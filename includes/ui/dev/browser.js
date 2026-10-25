@@ -108,11 +108,11 @@ class BrowserMockBridge {
   const saveSession = () => {
     const page = window.settingsPage;
     if (!page || !sessionSavingEnabled) return;
-    const content = document.querySelector('.settings-content');
+    const content = document.querySelector('.settings-page-shell');
     try {
       sessionStorage.setItem(sessionKey, JSON.stringify({
         section: page._currentSection, draft: page.automations.draft, editorMode: page.automations.editorMode,
-        timetable: page.automations.timetable, scrollTop: content?.scrollTop || 0
+        timetable: page.automations.timetable, initialDraft: page.automations.initialDraft, scrollTop: content?.scrollTop || 0
       }));
     } catch (error) { console.warn('Could not save browser preview draft', error); }
   };
@@ -123,10 +123,11 @@ class BrowserMockBridge {
     page.applyState({ ...bridge.data.state, theme: params.get('theme') === 'dark' ? 'dark' : 'light', openPage: saved?.section || params.get('page') || 'plugin-Automations' });
     if (saved?.draft) {
       page.automations._openEditor(saved.draft, saved.editorMode || 'edit');
+      if (saved.initialDraft) page.automations.initialDraft = saved.initialDraft;
       page.automations.timetable = saved.timetable || null;
       page.automations.render();
     }
-    requestAnimationFrame(() => { document.querySelector('.settings-content').scrollTop = saved?.scrollTop || 0; });
+    requestAnimationFrame(() => { document.querySelector('.settings-page-shell').scrollTop = saved?.scrollTop || 0; });
 
     const toolbar = document.createElement('div');
     toolbar.style.cssText = 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 12px;background:#fff3cd;color:#332700;font:13px sans-serif;';

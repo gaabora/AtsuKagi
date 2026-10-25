@@ -22,6 +22,7 @@
 - New runtime-loaded frontend files must be represented in compiled-build resource directives in `Haribol!.ahk`.
 - Browser preview scripts are development-only and must not be added to compiled resources or the production HTML.
 - `app.js` can pass `window.settingsDevHostBridge` to `SettingsPage`; an absent value selects the normal AHK bridge.
+- Automation styles are scoped to the Automations section, support both themes, and use its content width for compact layouts. Its editor footer stays visible within the page scroll area.
 
 ## Work Guidance
 

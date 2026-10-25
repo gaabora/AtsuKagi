@@ -12,6 +12,9 @@ class AutomationsController {
     this.pointerPaint = null;
     this.pendingPageRequest = null;
     this.lastPageRequestToken = '';
+    this.initialDraft = '';
+    this.showErrors = false;
+    this.pendingConfirmation = null;
   }
 
   applyState(state) {
@@ -80,7 +83,11 @@ class AutomationsController {
       return;
     }
 
-    if (this.draft && this.draft.id !== request.automationId && !window.confirm('Close the current automation editor and discard its unsaved changes?')) return;
+    if (this.draft && this.draft.id !== request.automationId && this.initialDraft !== JSON.stringify(this._stripUiFields(this.draft))) {
+      this._requestConfirmation('switch', request.automationId);
+      this.pendingConfirmation.request = request;
+      return;
+    }
     if (request.mode === 'edit') {
       if (!this.draft || this.draft.id !== request.automationId) this._openEditor(automation, 'edit');
       else {
@@ -97,174 +104,138 @@ class AutomationsController {
 
   render() {
     if (!this.root || !this.data) return;
+    const active = document.activeElement;
+    const focusAttributes = this.root.contains(active) ? [...active.attributes].filter((attribute) => attribute.name.startsWith('data-') && !attribute.name.startsWith('data-win-')) : [];
+    const focusScope = active?.closest('[data-trigger-index], [data-condition-id]');
+    const scopeAttribute = focusScope?.hasAttribute('data-condition-id') ? 'data-condition-id' : 'data-trigger-index';
+    const scopeSelector = focusScope ? `[${scopeAttribute}="${CSS.escape(focusScope.getAttribute(scopeAttribute))}"] ` : '';
+    const focusSelector = focusAttributes.length ? scopeSelector + active.tagName.toLowerCase() + focusAttributes.map((attribute) => `[${attribute.name}="${CSS.escape(attribute.value)}"]`).join('') : '';
+    const openDetails = [...this.root.querySelectorAll('details[open][data-detail-key]')].map((element) => element.dataset.detailKey);
+    this.root.closest('.settings-section').classList.toggle('automation-is-editing', !!this.draft);
     this.root.innerHTML = `
       <div class="automation-runner">
-        ${this._renderStatus()}
-        ${this._renderToolbar()}
-        ${this.message ? `<div class="automation-message automation-message-${this._escape(this.messageKind)}">${this._escape(this.message)}</div>` : ''}
-        ${this.draft ? this._renderEditor() : this._renderList()}
+        ${this.draft ? '' : this._renderStatus()}
+        ${this.message ? `<div role="status" class="automation-message automation-message-${this._escape(this.messageKind)}">${this._escape(this.message)}</div>` : ''}
+        ${this.draft ? this._renderEditor() : this._renderToolbar() + this._renderList()}
         ${this.timetable?.open ? this._renderTimetable() : ''}
-      </div>
-    `;
+        ${this.pendingConfirmation ? this._renderConfirmation() : ''}
+      </div>`;
+    this.root.querySelectorAll('details[data-detail-key]').forEach((element) => { if (openDetails.includes(element.dataset.detailKey)) element.open = true; });
+    if (focusSelector) this.root.querySelector(focusSelector)?.focus({ preventScroll: true });
   }
 
   _renderStatus() {
     const runtime = this.data.runtime || {};
-    const runningLabel = runtime.running ? 'Running' : 'Stopped';
-    const nextDue = runtime.nextDue?.known ? `${runtime.nextDue.name} in ${this._formatDuration(runtime.nextDue.secondsUntil)}` : 'No known next run';
+    const enabled = this.data.automations.filter((automation) => automation.enabled).length;
     const battery = runtime.battery || {};
     const batteryLabel = battery.hasBattery ? `${battery.percent}% ${battery.charging ? 'charging' : battery.powerSource || ''}` : 'No battery';
-    return `
-      <div class="setting-group automation-status-group">
-        <h3>Automation runner</h3>
-        <div class="automation-status-grid">
-          <div><span>Scheduler</span><strong>${this._escape(runningLabel)}</strong></div>
-          <div><span>Enabled</span><strong>${Number(runtime.enabledAutomations || 0)}</strong></div>
-          <div><span>Next</span><strong>${this._escape(nextDue)}</strong></div>
-          <div><span>Battery</span><strong>${this._escape(batteryLabel)}</strong></div>
-        </div>
-        <div class="automation-quick-actions">
-          <button type="button" class="app-btn app-btn-default" data-automation-action="show-battery-osd">Show battery OSD</button>
-          <button type="button" class="app-btn app-btn-default" data-automation-action="show-sleep-osd">Show sleep countdown</button>
-        </div>
-      </div>
-    `;
+    const nextLabel = runtime.nextDue?.known ? `Next: ${runtime.nextDue.name} in ${this._formatDuration(runtime.nextDue.secondsUntil)}` : 'No known next run';
+    return `<div class="automation-page-heading"><div><p class="automation-eyebrow">MAKE IT AUTOMATIC</p><h2>Automations</h2><p class="automation-muted">Small rules that take care of everyday tasks.</p></div><button type="button" class="app-btn" data-automation-action="settings" aria-expanded="${this.root.closest('.settings-section').classList.contains('show-automation-settings')}">Scheduler settings</button></div>
+      <div class="automation-status-bar"><span class="automation-badge ${runtime.running ? 'is-on' : ''}">${runtime.running ? 'Scheduler on' : 'Scheduler off'}</span><span>${enabled} of ${this.data.automations.length} rules enabled</span>${!runtime.running ? '<span>Scheduled rules will not run.</span>' : ''}</div><div class="automation-quick-actions"><span>${this._escape(nextLabel)} · ${this._escape(batteryLabel)}</span><button type="button" class="app-btn" data-automation-action="show-battery-osd">Show battery information</button><button type="button" class="app-btn" data-automation-action="show-sleep-osd">Show sleep countdown</button></div>`;
+  }
+
+  _renderConfirmation() {
+    const type = this.pendingConfirmation.type;
+    const discards = type === 'discard' || type === 'switch';
+    const title = discards ? 'Discard unsaved changes?' : type === 'delete' ? 'Delete this automation?' : 'Run without conditions?';
+    const text = discards ? 'Your edits have not been saved.' : type === 'delete' ? 'This removes the saved rule.' : 'This performs the action now. Triggers and conditions are ignored.';
+    return `<div class="automation-dialog-backdrop"><div class="automation-confirm" role="alertdialog" aria-modal="true" aria-labelledby="automation-confirm-title" aria-describedby="automation-confirm-text"><h3 id="automation-confirm-title">${title}</h3><p id="automation-confirm-text">${text}</p><div class="automation-inline-actions"><button type="button" class="app-btn" data-automation-action="dismiss-confirm">${discards ? 'Keep editing' : 'Cancel'}</button><button type="button" class="app-btn app-btn-primary" data-automation-action="accept-confirm">${discards ? 'Discard changes' : type === 'delete' ? 'Delete rule' : 'Run action'}</button></div></div></div>`;
+  }
+
+  _requestConfirmation(type, automationId = '') {
+    this.pendingConfirmation = { type, automationId };
+    this.render();
+    this.root.querySelector('[data-automation-action="dismiss-confirm"]')?.focus();
   }
 
   _renderToolbar() {
-    if (this.draft) {
-      return `
-        <div class="automation-toolbar">
-          <button type="button" class="app-btn app-btn-primary" data-automation-action="save-editor">Save automation</button>
-          <button type="button" class="app-btn app-btn-default" data-automation-action="cancel-editor">Cancel</button>
-        </div>
-      `;
-    }
-    return `
-      <div class="automation-toolbar">
-        <button type="button" class="app-btn app-btn-primary" data-automation-action="add">Add automation</button>
-        <select class="app-input" data-automation-example aria-label="Automation example">
-          <option value="keep-awake">Keep awake during work hours</option>
-          <option value="dismiss-popup">Dismiss a matching popup</option>
-          <option value="low-battery">Low battery warning</option>
-          <option value="fake-screensaver">Start fake screensaver</option>
-        </select>
-        <button type="button" class="app-btn app-btn-default" data-automation-action="add-example">Add example</button>
-      </div>
-    `;
+    return `<div class="automation-toolbar"><button type="button" class="app-btn app-btn-primary" data-automation-action="add">+ New automation</button><details class="automation-menu automation-templates"><summary>Start from a template</summary><div class="automation-menu-items">
+      ${[['keep-awake', 'Keep awake during work hours'], ['low-battery', 'Low battery warning'], ['fake-screensaver', 'Start a screensaver'], ['dismiss-popup', 'Dismiss a popup']].map(([key, label]) => `<button type="button" data-automation-action="template" data-template="${key}">${label}</button>`).join('')}
+      </div></details></div>`;
   }
 
   _renderList() {
     const automations = this.data.automations || [];
-    if (automations.length === 0) {
-      return '<div class="setting-group automation-empty">No automations yet. Add one or start from an example.</div>';
-    }
-    const rows = automations.map((automation) => this._renderAutomationRow(automation)).join('');
-    return `
-      <div class="setting-group automation-list-group">
-        <div class="automation-table" role="table">
-          <div class="automation-table-head" role="row">
-            <span>On</span><span>Name</span><span>Trigger</span><span>Action</span><span>Last result</span><span>Next or state</span><span>Actions</span>
-          </div>
-          ${rows}
-        </div>
-      </div>
-    `;
+    if (!automations.length) return `<div class="automation-empty"><span class="automation-empty-icon" aria-hidden="true">✦</span><h3>Your first automation starts here</h3><p>Choose when to run, add a condition, and pick an action.</p><button type="button" class="app-btn" data-automation-action="starter">Try a keep-awake rule</button></div>`;
+    return `<div class="automation-cards">${automations.map((automation) => this._renderAutomationRow(automation)).join('')}</div>`;
   }
 
   _renderAutomationRow(automation) {
     const runtime = this.data.runtime?.automations?.[automation.id] || {};
-    const lastResult = runtime.lastResult || {};
-    const lastLabel = lastResult.time ? `${lastResult.ok ? 'OK' : 'Failed'} ${this._formatTimestamp(lastResult.time)}` : 'Never';
-    const stateLabel = runtime.running ? 'Running now' : runtime.nextDue?.known ? `In ${this._formatDuration(runtime.nextDue.secondsUntil)}` : runtime.conditionPassed ? 'Conditions pass' : 'Waiting';
-    const validationErrors = Array.isArray(automation.validationErrors) ? automation.validationErrors : [];
-    return `
-      <div class="automation-row${validationErrors.length ? ' is-invalid' : ''}" role="row" data-automation-id="${this._escape(automation.id)}">
-        <label class="automation-cell automation-enabled-cell" data-label="Enabled"><input type="checkbox" data-automation-toggle="${this._escape(automation.id)}" ${automation.enabled ? 'checked' : ''}></label>
-        <div class="automation-cell" data-label="Name"><strong>${this._escape(automation.name)}</strong>${validationErrors.length ? `<small>${this._escape(validationErrors.join('; '))}</small>` : ''}</div>
-        <div class="automation-cell" data-label="Trigger">${this._escape(this._triggerSummary(automation.triggers || []))}</div>
-        <div class="automation-cell automation-action-text" data-label="Action">${this._escape(automation.action)}</div>
-        <div class="automation-cell" data-label="Last result">${this._escape(lastLabel)}</div>
-        <div class="automation-cell" data-label="Next or state">${this._escape(stateLabel)}</div>
-        <div class="automation-cell automation-row-actions" data-label="Actions">
-          <button type="button" data-automation-action="edit" data-id="${this._escape(automation.id)}">Edit</button>
-          <button type="button" data-automation-action="duplicate" data-id="${this._escape(automation.id)}">Duplicate</button>
-          <button type="button" data-automation-action="run" data-id="${this._escape(automation.id)}">Run</button>
-          <button type="button" data-automation-action="test" data-id="${this._escape(automation.id)}">Test</button>
-          <button type="button" data-automation-action="extend" data-id="${this._escape(automation.id)}">Extend</button>
-          <button type="button" data-automation-action="delete" data-id="${this._escape(automation.id)}">Delete</button>
-        </div>
-      </div>
-    `;
+    const errors = automation.validationErrors || [];
+    const state = errors.length ? 'Needs attention' : !automation.enabled ? 'Off' : !this.data.runtime.running ? 'Scheduler off' : runtime.running ? 'Running' : 'Enabled';
+    const lastResult = runtime.lastResult;
+    const lastLabel = lastResult?.time ? `Last run: ${lastResult.ok ? 'completed' : 'failed'} · ${this._formatTimestamp(lastResult.time)}` : 'No runs yet';
+    return `<article class="automation-card ${errors.length ? 'is-invalid' : ''}" data-automation-id="${this._escape(automation.id)}">
+      <div class="automation-card-top"><div><span class="automation-badge ${errors.length ? 'is-error' : automation.enabled ? 'is-on' : ''}">${state}</span><h3>${this._escape(automation.name)}</h3></div><label class="automation-switch"><input type="checkbox" role="switch" aria-label="Enable ${this._escape(automation.name)}" data-automation-toggle="${this._escape(automation.id)}" ${automation.enabled ? 'checked' : ''}><span aria-hidden="true"></span></label></div>
+      <div class="automation-rule-summary"><p><span>When</span>${this._escape(this._triggerSummary(automation.triggers || []))}</p>${automation.conditions?.length ? `<p><span>Only if</span>${this._escape(this._conditionSummaryList(automation.conditions))}</p>` : ''}<p><span>Do</span>${this._escape(this._actionLabel(automation.action))}</p></div>
+      ${errors.length ? `<p class="automation-field-error">${this._escape(errors.join(' '))}</p>` : ''}
+      <div class="automation-card-bottom"><small>${this._escape(runtime.nextDue?.known && automation.enabled && this.data.runtime.running ? `Next check in ${this._formatDuration(runtime.nextDue.secondsUntil)}` : lastLabel)}</small><div class="automation-row-actions"><button type="button" class="app-btn" data-automation-action="edit" data-id="${this._escape(automation.id)}">Edit</button><button type="button" class="app-btn" title="Run now if the conditions pass" data-automation-action="run" data-id="${this._escape(automation.id)}">Run now</button><details class="automation-menu"><summary aria-label="More options for ${this._escape(automation.name)}">•••</summary><div class="automation-menu-items">
+        ${[['duplicate', 'Make a copy'], ['extend', 'Extend schedule'], ['test', 'Run action without conditions'], ['delete', 'Delete automation']].map(([key, label]) => `<button type="button" ${key === 'delete' ? 'class="automation-danger"' : ''} data-automation-action="${key}" data-id="${this._escape(automation.id)}">${label}</button>`).join('')}
+      </div></details></div></div></article>`;
   }
 
   _renderEditor() {
+    const nameError = this.showErrors && !this.draft.name.trim();
+    return `<div class="automation-editor" data-automation-editor>
+      <div class="automation-editor-heading"><div><p class="automation-eyebrow">${this.editorMode === 'add' ? 'NEW RULE' : 'YOUR RULE'}</p><h2>${this.editorMode === 'add' ? 'Create an automation' : 'Edit automation'}</h2></div><button type="button" class="app-btn" data-automation-action="cancel-editor">Back to list</button></div>
+      <section class="automation-editor-panel"><div class="automation-form-grid"><label><span>Name</span><input class="app-input" placeholder="e.g. Keep awake at work" aria-label="Name" data-draft-field="name" aria-invalid="${!!nameError}" value="${this._escape(this.draft.name)}"><small class="automation-field-error" data-name-error>${nameError ? 'Give this automation a name.' : ''}</small></label><label class="automation-check"><input type="checkbox" data-draft-field="enabled" ${this.draft.enabled ? 'checked' : ''}>Enable this rule</label></div></section>
+      <section class="automation-editor-panel"><div class="automation-section-heading"><h3><span class="automation-step">1</span>When</h3><button type="button" class="app-btn" data-automation-action="add-schedule">+ Add trigger</button></div><p class="automation-muted">Run when any of these triggers is due. Times use your computer's local time.</p><div class="automation-trigger-list">${this.draft.triggers.map((trigger, idx) => this._renderTrigger(trigger, idx)).join('') || '<p class="automation-field-error">Add at least one trigger.</p>'}</div></section>
+      <section class="automation-editor-panel"><div class="automation-section-heading"><h3><span class="automation-step">2</span>Only if <small>optional</small></h3><button type="button" class="app-btn" data-automation-action="add-condition">+ Add condition</button></div><p class="automation-muted">All conditions below must be true. Leave empty to run without conditions.</p><div class="automation-condition-list">${this.draft.conditions.map((condition) => this._renderCondition(condition, 0)).join('')}</div><details data-detail-key="condition-tools" class="automation-details"><summary>More condition options</summary><div class="automation-inline-actions"><button type="button" class="app-btn" data-automation-action="add-or">Any of a group</button><button type="button" class="app-btn" data-automation-action="add-not">Exclude a condition</button></div></details></section>
+      <section class="automation-editor-panel"><h3><span class="automation-step">3</span>Do this</h3>${this._renderActionPicker()}</section>
+      <details data-detail-key="rule-options" class="automation-editor-panel automation-details"><summary>More settings</summary><div class="automation-options-grid">${this._renderOption('logRuns', 'Keep a run log')}${this._renderOption('notifyOnError', 'Notify me if the action fails')}${this._renderOption('catchUp', 'Run a missed schedule after startup or wake')}${this._renderOption('showInTray', 'Show in tray menu')}<label><span>When conditions stay true</span><select class="app-input" data-draft-option="conditionMode"><option value="each-trigger" ${this.draft.options.conditionMode === 'each-trigger' ? 'selected' : ''}>Run at every matching trigger</option><option value="on-enter" ${this.draft.options.conditionMode === 'on-enter' ? 'selected' : ''}>Run once, then wait for conditions to become false</option></select></label></div></details>
+      <div class="automation-preview" aria-live="polite">${this._renderPreview()}</div>
+      <div class="automation-editor-footer"><span>Changes apply after saving.</span><div><button type="button" class="app-btn" data-automation-action="cancel-editor">Cancel</button><button type="button" class="app-btn app-btn-primary" data-automation-action="save-editor">Save automation</button></div></div>
+    </div>`;
+  }
+
+  _renderPreview() {
     const errors = this._validateAutomation(this.draft);
-    const preview = this._automationPreview(this.draft);
-    const triggers = (this.draft.triggers || []).map((trigger, idx) => this._renderTrigger(trigger, idx)).join('');
-    const conditions = (this.draft.conditions || []).map((condition) => this._renderCondition(condition, 0)).join('');
-    const actionOptions = this.availableActions.map((action) => `<option value="${this._escape(`${action}()`)}"></option>`).join('');
-    return `
-      <div class="setting-group automation-editor" data-automation-editor>
-        <div class="automation-editor-heading"><h3>${this.editorMode === 'add' ? 'New automation' : 'Edit automation'}</h3><span>${this._escape(this.draft.id)}</span></div>
-        <div class="automation-form-grid">
-          <label><span>Name</span><input class="app-input" data-draft-field="name" value="${this._escape(this.draft.name)}"></label>
-          <label class="automation-check"><input type="checkbox" data-draft-field="enabled" ${this.draft.enabled ? 'checked' : ''}><span>Enabled</span></label>
-        </div>
+    return `<strong>Your rule</strong><p>${this._escape(this._automationPreview(this.draft))}</p><p class="automation-muted">${this._escape(this._nextRunPreview(this.draft))}${!this.draft.enabled ? ' This rule will be saved as off.' : ''}</p>${this.showErrors && errors.length ? `<div class="automation-validation">${errors.map((errorText) => `<div>${this._escape(errorText)}</div>`).join('')}</div>` : ''}`;
+  }
 
-        <div class="automation-editor-section">
-          <div class="automation-section-heading"><h4>Triggers</h4><div><button type="button" data-automation-action="add-schedule">Add schedule</button><button type="button" data-automation-action="add-interval">Add interval</button></div></div>
-          <div class="automation-trigger-list">${triggers || '<p class="automation-muted">At least one trigger is required.</p>'}</div>
-        </div>
-
-        <div class="automation-editor-section">
-          <div class="automation-section-heading"><h4>Conditions</h4><div><button type="button" data-automation-action="add-condition">Add condition</button><button type="button" data-automation-action="add-or">Add OR group</button><button type="button" data-automation-action="add-not">Add NOT</button></div></div>
-          <p class="automation-muted">Top-level conditions use AND.</p>
-          <div class="automation-condition-list">${conditions || '<p class="automation-muted">No conditions. The action can run whenever a trigger is due.</p>'}</div>
-        </div>
-
-        <div class="automation-editor-section">
-          <h4>Action and options</h4>
-          <label><span>Action string</span><input class="app-input" list="automation-action-suggestions" data-draft-field="action" value="${this._escape(this.draft.action)}"></label>
-          <datalist id="automation-action-suggestions">${actionOptions}</datalist>
-          <div class="automation-options-grid">
-            ${this._renderOption('logRuns', 'Log runs')}
-            ${this._renderOption('notifyOnError', 'Notify on error')}
-            ${this._renderOption('catchUp', 'Catch up missed schedules')}
-            ${this._renderOption('showInTray', 'Show in tray')}
-            <label><span>Repeat behavior</span><select class="app-input" data-draft-option="conditionMode"><option value="each-trigger" ${this.draft.options.conditionMode === 'each-trigger' ? 'selected' : ''}>Each trigger</option><option value="on-enter" ${this.draft.options.conditionMode === 'on-enter' ? 'selected' : ''}>Only when conditions become true</option></select></label>
-          </div>
-        </div>
-
-        <div class="automation-preview">
-          <strong>Preview</strong>
-          <p>${this._escape(preview)}</p>
-          <p>${this._escape(this._nextRunPreview(this.draft))}</p>
-          ${errors.length ? `<div class="automation-validation">${errors.map((errorText) => `<div>${this._escape(errorText)}</div>`).join('')}</div>` : '<div class="automation-validation is-valid">Ready to save.</div>'}
-        </div>
-      </div>
-    `;
+  _scheduleFields(trigger) {
+    const match = `${trigger.value}`.match(/^(\d+|\*) (\*|\d+(?:-\d+)?) \* \* (\*|[0-7](?:[-,][0-7])*)$/);
+    if (!match || Number(match[2].split('-').pop()) > 23 || (match[1] !== '*' && (Number(match[1]) > 59 || match[2] === '*' || match[2].includes('-')))) return trigger._schedule || { mode: 'custom' };
+    const hours = match[2] === '*' ? ['0', '23'] : match[2].split('-');
+    let days;
+    try { days = [...this._parseCron(trigger.value).fields[4].values]; } catch { return { mode: 'custom' }; }
+    return { mode: match[1] === '*' ? 'hours' : 'time', time: `${hours[0].padStart(2, '0')}:${match[1].padStart(2, '0')}`, start: hours[0], end: hours[1] || hours[0], days };
   }
 
   _renderTrigger(trigger, idx) {
-    const isSchedule = trigger.type === 'schedule';
-    const value = trigger.value ?? '';
-    const preview = isSchedule ? this._cronPreview(`${value}`) : this._intervalPreview(value);
-    return `
-      <div class="automation-trigger" data-trigger-index="${idx}">
-        <div class="automation-trigger-main">
-          <label><span>Type</span><select class="app-input" data-trigger-field="type"><option value="schedule" ${isSchedule ? 'selected' : ''}>Schedule</option><option value="interval" ${!isSchedule ? 'selected' : ''}>Interval</option></select></label>
-          <label><span>${isSchedule ? 'Cron expression' : 'Interval, ms'}</span><input class="app-input" data-trigger-field="value" type="${isSchedule ? 'text' : 'number'}" min="${isSchedule ? '' : '1000'}" max="${isSchedule ? '' : '59999'}" value="${this._escape(value)}"></label>
-          ${isSchedule ? `<label><span>Expiry, optional</span><input class="app-input" data-trigger-field="expires" type="date" value="${this._escape(trigger.expires || '')}"></label>` : ''}
-        </div>
-        <div class="automation-trigger-preview">${this._escape(preview)}</div>
-        <div class="automation-inline-actions">
-          ${isSchedule ? `<button type="button" data-automation-action="timetable" data-trigger-index="${idx}">7x24 timetable</button>` : ''}
-          <button type="button" data-automation-action="duplicate-trigger" data-trigger-index="${idx}">Duplicate</button>
-          <button type="button" data-automation-action="delete-trigger" data-trigger-index="${idx}">Delete</button>
-        </div>
-      </div>
-    `;
+    const schedule = trigger.type === 'schedule';
+    const fields = schedule ? this._scheduleFields(trigger) : { mode: 'interval' };
+    const mode = trigger._mode || fields.mode;
+    let inputs = '';
+    if (mode === 'interval') inputs = `<label><span>Check every, seconds</span><input class="app-input" type="number" min="1" max="59.999" step="0.001" data-trigger-seconds value="${Number(trigger.value) / 1000}"></label><p class="automation-muted">For checks faster than a minute. For longer intervals, use a schedule.</p>`;
+    else if (mode === 'custom') inputs = `<label><span>Cron expression</span><input class="app-input" data-trigger-field="value" value="${this._escape(trigger.value)}" placeholder="minute hour day month weekday"></label><p class="automation-muted">Five fields: minute, hour, day of month, month, weekday.</p>`;
+    else inputs = `${mode === 'time' ? `<label><span>At local time</span><input class="app-input" type="time" data-schedule-field="time" value="${fields.time || '09:00'}"></label>` : `<div class="automation-two-columns"><label><span>From hour</span><input class="app-input" type="number" min="0" max="23" data-schedule-field="start" value="${fields.start ?? 8}"></label><label><span>Through hour (included)</span><input class="app-input" type="number" min="0" max="23" data-schedule-field="end" value="${fields.end ?? 17}"></label></div>`}<div class="automation-days" role="group" aria-label="Days of the week">${[1, 2, 3, 4, 5, 6, 0].map((dayIdx) => `<label><input type="checkbox" data-schedule-day="${dayIdx}" ${fields.days?.includes(dayIdx) ? 'checked' : ''}><span>${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][dayIdx]}</span></label>`).join('')}</div>`;
+    let error = '';
+    try { if (schedule) this._parseCron(trigger.value); else if (Number(trigger.value) < 1000 || Number(trigger.value) >= 60000) error = 'Use an interval from 1 to 59.999 seconds.'; } catch (failure) { error = failure.message; }
+    return `<div class="automation-trigger" data-trigger-index="${idx}"><div class="automation-section-heading"><strong>Trigger ${idx + 1}</strong><button type="button" class="app-btn" data-automation-action="delete-trigger" data-trigger-index="${idx}" aria-label="Remove trigger ${idx + 1}">Remove</button></div><label><span>When to check</span><select class="app-input" aria-label="When to check" data-trigger-mode>${[['time', 'At a set time'], ['hours', 'Every minute during selected hours'], ['interval', 'Every few seconds'], ['custom', 'Custom schedule (cron)']].map(([key, label]) => `<option value="${key}" ${mode === key ? 'selected' : ''}>${label}</option>`).join('')}</select></label>${inputs}<p class="automation-trigger-preview ${error ? 'automation-field-error' : 'automation-muted'}">${this._escape(error || (schedule ? this._cronPreview(trigger.value) : this._intervalPreview(trigger.value)))}</p><details class="automation-details" data-detail-key="trigger-${idx}"><summary>More trigger options</summary><label><span>Stop after this date (optional)</span><input class="app-input" type="date" data-trigger-field="expires" value="${this._escape(trigger.expires || '')}"></label><div class="automation-inline-actions">${schedule ? `<button type="button" class="app-btn" data-automation-action="timetable" data-trigger-index="${idx}">Weekly grid</button>` : ''}<button type="button" class="app-btn" data-automation-action="duplicate-trigger" data-trigger-index="${idx}">Copy trigger</button></div></details></div>`;
+  }
+
+  _actionLabel(actionString) {
+    const labels = { PreventSleep: 'Keep the computer awake', ShowLowBatteryOsd: 'Show battery information', ShowTimeUntilSleep: 'Show time until sleep', StartFakeScreensaver: 'Start the black screensaver', StopFakeScreensaver: 'Stop the screensaver', DismissMatchingWindows: 'Dismiss matching windows' };
+    const name = this._actionName(actionString);
+    return labels[name] || name.replace(/([a-z])([A-Z])/g, '$1 $2') || 'Choose an action';
+  }
+
+  _renderActionPicker() {
+    const name = this._actionName(this.draft.action);
+    const simpleActions = ['PreventSleep', 'ShowLowBatteryOsd', 'ShowTimeUntilSleep', 'StartFakeScreensaver', 'StopFakeScreensaver'];
+    const isSimple = simpleActions.includes(name) && this.draft.action === `${name}()`;
+    const args = this._dismissArguments(this.draft.action);
+    const actionError = this.showErrors ? this._validateAutomation(this.draft).find((errorText) => /^(Action|Unknown action|Window selector|Choose a key)/.test(errorText)) || '' : '';
+    const unavailable = name && !this.availableActions.includes(name) ? `<option selected value="${this._escape(name)}">${this._escape(name)} (unavailable)</option>` : '';
+    const parameters = args ? `<label><span>Window selector</span><input class="app-input" data-action-param="0" value="${this._escape(args[0])}" placeholder="e.g. ahk_exe notepad.exe"></label><label><span>Key to send</span><input class="app-input" data-action-param="1" value="${this._escape(args[1])}" placeholder="{Escape}"></label><p class="automation-muted">Sends the key to matching windows without bringing them to the front.</p>` : '';
+    return `<label><span>Action</span><select class="app-input" aria-label="Action" aria-invalid="${!!actionError}" data-action-choice>${unavailable}<option value="">Choose an action</option>${this.availableActions.map((action) => `<option value="${this._escape(action)}" ${name === action ? 'selected' : ''}>${this._escape(this._actionLabel(`${action}()`))}</option>`).join('')}</select></label>${parameters}<details class="automation-details" data-detail-key="action-command" ${this.draft.action && !isSimple && !args ? 'open' : ''}><summary>Action command and parameters</summary><p class="automation-muted">Other actions with parameters use the same command format as hotkeys. Existing commands are kept as entered.</p><label><span>Command</span><input class="app-input" data-draft-field="action" value="${this._escape(this.draft.action)}" placeholder="ActionName()"></label></details><small class="automation-field-error" data-action-error>${this._escape(actionError)}</small>`;
+  }
+
+  _dismissArguments(action) {
+    const match = `${action}`.match(/^DismissMatchingWindows\(([^,()]*),\s*([^,()]*)\)$/);
+    return match ? [match[1].trim(), match[2].trim()] : null;
   }
 
   _renderCondition(condition, depth) {
@@ -272,11 +243,11 @@ class AutomationsController {
     const conditionId = condition._uiId;
     if (condition.type === 'or') {
       const children = Array.isArray(condition.value) ? condition.value.map((child) => this._renderCondition(child, depth + 1)).join('') : '';
-      return `<div class="automation-condition automation-condition-group" data-condition-id="${conditionId}" style="--condition-depth:${depth}"><div class="automation-condition-title"><strong>OR group</strong><div><button type="button" data-automation-action="add-condition-child" data-condition-id="${conditionId}">Add condition</button><button type="button" data-automation-action="wrap-condition-not" data-condition-id="${conditionId}">Wrap NOT</button><button type="button" data-automation-action="delete-condition" data-condition-id="${conditionId}">Delete</button></div></div>${children || '<p class="automation-muted">Add at least one condition.</p>'}</div>`;
+      return `<div class="automation-condition automation-condition-group" data-condition-id="${conditionId}" style="--condition-depth:${depth}"><div class="automation-condition-title"><strong>Any of these is true</strong><div><button type="button" data-automation-action="add-condition-child" data-condition-id="${conditionId}">Add condition</button><button type="button" data-automation-action="wrap-condition-not" data-condition-id="${conditionId}">Exclude group</button><button type="button" data-automation-action="delete-condition" data-condition-id="${conditionId}">Remove</button></div></div>${children || '<p class="automation-muted">Add at least one condition.</p>'}</div>`;
     }
     if (condition.type === 'not') {
       const child = condition.value && typeof condition.value === 'object' ? this._renderCondition(condition.value, depth + 1) : '';
-      return `<div class="automation-condition automation-condition-group" data-condition-id="${conditionId}" style="--condition-depth:${depth}"><div class="automation-condition-title"><strong>NOT</strong><button type="button" data-automation-action="delete-condition" data-condition-id="${conditionId}">Delete</button></div>${child}</div>`;
+      return `<div class="automation-condition automation-condition-group" data-condition-id="${conditionId}" style="--condition-depth:${depth}"><div class="automation-condition-title"><strong>This must be false</strong><button type="button" data-automation-action="delete-condition" data-condition-id="${conditionId}">Remove</button></div>${child}</div>`;
     }
 
     const typeOptions = this._conditionTypes().map((entry) => `<option value="${entry.value}" ${condition.type === entry.value ? 'selected' : ''}>${this._escape(entry.label)}</option>`).join('');
@@ -284,8 +255,8 @@ class AutomationsController {
       ? `<label class="automation-check"><input type="checkbox" data-condition-field="value" ${condition.value ? 'checked' : ''}><span>Required</span></label>`
       : condition.type === 'power-source'
         ? `<select class="app-input" data-condition-field="value"><option value="battery" ${condition.value === 'battery' ? 'selected' : ''}>Battery</option><option value="ac" ${condition.value === 'ac' ? 'selected' : ''}>AC power</option></select>`
-        : `<input class="app-input" data-condition-field="value" type="${this._conditionUsesNumber(condition.type) ? 'number' : 'text'}" value="${this._escape(condition.value ?? '')}">`;
-    return `<div class="automation-condition" data-condition-id="${conditionId}" style="--condition-depth:${depth}"><select class="app-input" data-condition-field="type">${typeOptions}</select>${input}<button type="button" data-automation-action="wrap-condition-not" data-condition-id="${conditionId}">NOT</button><button type="button" data-automation-action="delete-condition" data-condition-id="${conditionId}">Delete</button></div>`;
+        : `<input class="app-input" aria-label="${this._escape(this._conditionTypes().find((entry) => entry.value === condition.type)?.label || 'Condition value')}" data-condition-field="value" ${condition.type === 'idle' ? 'data-condition-seconds' : ''} type="${this._conditionUsesNumber(condition.type) ? 'number' : 'text'}" ${this._conditionUsesNumber(condition.type) ? 'min="0"' : 'placeholder="e.g. ahk_exe notepad.exe"'} value="${this._escape(condition.type === 'idle' ? Number(condition.value) / 1000 : condition.value ?? '')}">`;
+    return `<div class="automation-condition" data-condition-id="${conditionId}" style="--condition-depth:${depth}"><select class="app-input" aria-label="Condition type" data-condition-field="type">${typeOptions}</select>${input}<button type="button" data-automation-action="wrap-condition-not" data-condition-id="${conditionId}">Exclude</button><button type="button" data-automation-action="delete-condition" data-condition-id="${conditionId}">Remove</button></div>`;
   }
 
   _renderOption(key, label) {
@@ -302,9 +273,9 @@ class AutomationsController {
     const expressions = this._selectionToCron(this.timetable.selection);
     return `
       <div class="automation-dialog-backdrop" data-automation-timetable>
-        <div class="automation-timetable-dialog">
+        <div class="automation-timetable-dialog" role="dialog" aria-modal="true" aria-label="Weekly timetable">
           <div class="automation-section-heading"><h3>${this.timetable.mode === 'extend' ? 'Extend schedule' : 'Weekly timetable'}</h3><button type="button" data-automation-action="close-timetable">Close</button></div>
-          <p>Select hours. Drag cells to paint. Day and hour headers toggle a full row or column.</p>
+          <p>Select hours. Drag cells to paint. Day and hour headers toggle a full row or column. The rule checks every minute in each selected hour. Applying replaces this trigger, including its minute setting.</p>
           <div class="automation-timetable"><span></span>${hourHeaders}${rows}</div>
           <div class="automation-timetable-footer">
             <label><span>Expiry ${this.timetable.mode === 'extend' ? '(required)' : '(optional)'}</span><input class="app-input" type="date" data-timetable-expiry value="${this._escape(this.timetable.expiry || '')}"></label>
@@ -323,9 +294,24 @@ class AutomationsController {
     this.root.addEventListener('pointerdown', (event) => this._handlePointerDown(event));
     this.root.addEventListener('pointerover', (event) => this._handlePointerOver(event));
     document.addEventListener('pointerup', () => { this.pointerPaint = null; });
+    this.root.addEventListener('keydown', (event) => {
+      if (event.key === 'Tab' && (this.timetable || this.pendingConfirmation)) {
+        const controls = [...this.root.querySelectorAll('[aria-modal="true"] button, [aria-modal="true"] input')];
+        const next = event.shiftKey ? controls[controls.length - 1] : controls[0];
+        if ((event.shiftKey && document.activeElement === controls[0]) || (!event.shiftKey && document.activeElement === controls[controls.length - 1])) {
+          event.preventDefault();
+          next?.focus();
+        }
+      }
+      if (event.key !== 'Escape') return;
+      if (this.pendingConfirmation) { this.pendingConfirmation = null; this.render(); }
+      else if (this.timetable) this._closeTimetable();
+      else this.root.querySelectorAll('.automation-menu[open]').forEach((element) => { element.open = false; });
+    });
   }
 
   _handleClick(event) {
+    this.root.querySelectorAll('.automation-menu[open]').forEach((element) => { if (!element.contains(event.target)) element.open = false; });
     const dayHeader = event.target.closest('.automation-time-day[data-time-day]');
     if (dayHeader && this.timetable) {
       event.preventDefault();
@@ -352,6 +338,26 @@ class AutomationsController {
     const triggerIndex = Number(actionButton.dataset.triggerIndex);
     const conditionId = actionButton.dataset.conditionId || '';
     const actions = {
+      'dismiss-confirm': () => { this.pendingConfirmation = null; this.render(); },
+      'accept-confirm': () => {
+        const pending = this.pendingConfirmation;
+        this.pendingConfirmation = null;
+        if (pending.type === 'discard') this._closeEditor(true);
+        else if (pending.type === 'switch') {
+          this.pendingPageRequest = pending.request;
+          this.draft = null;
+          this._applyPageRequest();
+        }
+        else if (pending.type === 'delete') this._deleteAutomation(pending.automationId, true);
+        else this._runCommand('test', pending.automationId, true);
+      },
+      settings: () => {
+        const section = this.root.closest('.settings-section');
+        section.classList.toggle('show-automation-settings');
+        actionButton.setAttribute('aria-expanded', section.classList.contains('show-automation-settings'));
+      },
+      template: () => this._openEditor(this._exampleAutomation(actionButton.dataset.template), 'add'),
+      starter: () => this._openEditor(this._exampleAutomation('keep-awake'), 'add'),
       add: () => this._openEditor(this._emptyAutomation(), 'add'),
       edit: () => this._editAutomation(automationId),
       duplicate: () => this._duplicateAutomation(automationId),
@@ -359,7 +365,6 @@ class AutomationsController {
       test: () => this._runCommand('test', automationId),
       extend: () => this._extendAutomation(automationId),
       delete: () => this._deleteAutomation(automationId),
-      'add-example': () => this._addExample(),
       'save-editor': () => this._saveEditor(),
       'cancel-editor': () => this._closeEditor(),
       'add-schedule': () => this._addTrigger('schedule'),
@@ -400,7 +405,7 @@ class AutomationsController {
     }
     if (!this.draft) return;
     this._syncDraftInput(event.target);
-    this.render();
+    if (event.target.matches('select, [data-schedule-day]')) this.render();
   }
 
   _handlePointerDown(event) {
@@ -422,6 +427,36 @@ class AutomationsController {
   }
 
   _syncDraftInput(target) {
+    if (target.matches('[data-action-choice]')) {
+      this.draft.action = target.value === 'DismissMatchingWindows' ? 'DismissMatchingWindows(, {Escape})' : target.value ? `${target.value}()` : '';
+      return;
+    }
+    if (target.hasAttribute('data-action-param')) {
+      const args = [...this.root.querySelectorAll('[data-action-param]')].map((element) => element.value);
+      this.draft.action = `DismissMatchingWindows(${args.join(', ')})`;
+      const command = this.root.querySelector('[data-draft-field="action"]');
+      if (command) command.value = this.draft.action;
+      return;
+    }
+    const triggerRow = target.closest('[data-trigger-index]');
+    if (triggerRow && target.matches('[data-trigger-mode], [data-trigger-seconds], [data-schedule-field], [data-schedule-day]')) {
+      const trigger = this.draft.triggers[Number(triggerRow.dataset.triggerIndex)];
+      if (target.matches('[data-trigger-mode]')) {
+        trigger.type = target.value === 'interval' ? 'interval' : 'schedule';
+        trigger.value = target.value === 'interval' ? 1000 : target.value === 'hours' ? '* 8-17 * * 1-5' : '0 9 * * *';
+        trigger._mode = target.value;
+        delete trigger._schedule;
+      } else if (target.matches('[data-trigger-seconds]')) trigger.value = Math.round(Number(target.value) * 1000);
+      else {
+        const days = [...triggerRow.querySelectorAll('[data-schedule-day]:checked')].map((element) => element.dataset.scheduleDay).join(',');
+        const time = triggerRow.querySelector('[data-schedule-field="time"]')?.value.split(':');
+        const start = triggerRow.querySelector('[data-schedule-field="start"]')?.value;
+        const end = triggerRow.querySelector('[data-schedule-field="end"]')?.value;
+        trigger._schedule = { mode: time ? 'time' : 'hours', time: time?.join(':'), start, end, days: days ? days.split(',').map(Number) : [] };
+        trigger.value = time ? `${Number(time[1])} ${Number(time[0])} * * ${days || '-'}` : `* ${start}-${end} * * ${days || '-'}`;
+      }
+      return;
+    }
     if (target.dataset.draftField) {
       this.draft[target.dataset.draftField] = target.type === 'checkbox' ? target.checked : target.value;
       return;
@@ -450,7 +485,7 @@ class AutomationsController {
         condition.type = target.value;
         condition.value = this._defaultConditionValue(target.value);
       } else {
-        condition.value = target.type === 'checkbox' ? target.checked : this._conditionUsesNumber(condition.type) ? Number(target.value) : target.value;
+        condition.value = target.hasAttribute('data-condition-seconds') ? Math.round(Number(target.value) * 1000) : target.type === 'checkbox' ? target.checked : this._conditionUsesNumber(condition.type) ? Number(target.value) : target.value;
       }
     }
   }
@@ -464,13 +499,11 @@ class AutomationsController {
     }
     const previewRoot = this.root.querySelector('.automation-preview');
     if (!previewRoot) return;
-    const errors = this._validateAutomation(this.draft);
-    previewRoot.innerHTML = `
-      <strong>Preview</strong>
-      <p>${this._escape(this._automationPreview(this.draft))}</p>
-      <p>${this._escape(this._nextRunPreview(this.draft))}</p>
-      ${errors.length ? `<div class="automation-validation">${errors.map((errorText) => `<div>${this._escape(errorText)}</div>`).join('')}</div>` : '<div class="automation-validation is-valid">Ready to save.</div>'}
-    `;
+    previewRoot.innerHTML = this._renderPreview();
+    const nameError = this.root.querySelector('[data-name-error]');
+    if (nameError) nameError.textContent = this.showErrors && !this.draft.name.trim() ? 'Give this automation a name.' : '';
+    const nameInput = this.root.querySelector('[data-draft-field="name"]');
+    nameInput?.setAttribute('aria-invalid', this.showErrors && !this.draft.name.trim());
   }
 
   _openEditor(automation, mode) {
@@ -478,6 +511,8 @@ class AutomationsController {
     this.draft.options = { catchUp: false, conditionMode: 'each-trigger', logRuns: true, notifyOnError: false, showInTray: false, ...(this.draft.options || {}) };
     this._ensureConditionUiIds(this.draft.conditions || []);
     this.editorMode = mode;
+    this.initialDraft = JSON.stringify(this._stripUiFields(this.draft));
+    this.showErrors = false;
     this.timetable = null;
     this._clearMessage();
     this.render();
@@ -488,7 +523,8 @@ class AutomationsController {
     if (automation) this._openEditor(automation, 'edit');
   }
 
-  _closeEditor() {
+  _closeEditor(confirmed = false) {
+    if (!confirmed && this.draft && this.initialDraft !== JSON.stringify(this._stripUiFields(this.draft))) return this._requestConfirmation('discard');
     this.draft = null;
     this.editorMode = '';
     this.timetable = null;
@@ -499,8 +535,12 @@ class AutomationsController {
   _saveEditor() {
     const errors = this._validateAutomation(this.draft);
     if (errors.length) {
-      this._setMessage(errors.join(' '), 'error');
+      this.showErrors = true;
+      this._setMessage('Check the rule below before saving.', 'error');
       this.render();
+      const invalid = this.root.querySelector('[aria-invalid="true"]');
+      invalid?.focus();
+      invalid?.scrollIntoView({ block: 'center' });
       return;
     }
     const persistedDraft = this._stripUiFields(this.draft);
@@ -520,9 +560,10 @@ class AutomationsController {
     this._saveCollection([...this.data.automations, copy], 'Automation duplicated.');
   }
 
-  _deleteAutomation(automationId) {
+  _deleteAutomation(automationId, confirmed = false) {
     const automation = this.data.automations.find((entry) => entry.id === automationId);
-    if (!automation || !window.confirm(`Delete automation "${automation.name}"?`)) return;
+    if (!automation) return;
+    if (!confirmed) return this._requestConfirmation('delete', automationId);
     this._saveCollection(this.data.automations.filter((entry) => entry.id !== automationId), 'Automation deleted.');
   }
 
@@ -538,7 +579,8 @@ class AutomationsController {
     }
   }
 
-  _runCommand(command, automationId) {
+  _runCommand(command, automationId, confirmed = false) {
+    if (command === 'test' && !confirmed) return this._requestConfirmation('test', automationId);
     try {
       const result = command === 'test' ? this.hostBridge.testAutomationAction(automationId) : this.hostBridge.runAutomation(automationId);
       if (!result?.ok) throw new Error(result?.error || 'Automation action failed');
@@ -581,7 +623,7 @@ class AutomationsController {
   }
 
   _addTrigger(type) {
-    this.draft.triggers.push(type === 'interval' ? { type: 'interval', value: 1000 } : { type: 'schedule', value: '* * * * *' });
+    this.draft.triggers.push(type === 'interval' ? { type: 'interval', value: 1000 } : { type: 'schedule', value: '0 9 * * *' });
     this.render();
   }
 
@@ -663,6 +705,7 @@ class AutomationsController {
     }
     this.timetable = { open: true, mode, triggerIndex, selection, expiry };
     this.render();
+    this.root.querySelector('[data-automation-action="close-timetable"]')?.focus();
   }
 
   _closeTimetable() {
@@ -764,12 +807,6 @@ class AutomationsController {
     return weekdayValues.length ? `${weekdayText},0` : '0';
   }
 
-  _addExample() {
-    const select = this.root.querySelector('[data-automation-example]');
-    const example = this._exampleAutomation(select?.value || 'keep-awake');
-    this._openEditor(example, 'add');
-  }
-
   _exampleAutomation(exampleId) {
     const base = this._emptyAutomation();
     base.enabled = false;
@@ -798,7 +835,7 @@ class AutomationsController {
   }
 
   _emptyAutomation() {
-    return { id: this._newId(), name: '', enabled: false, triggers: [{ type: 'schedule', value: '* * * * *' }], conditions: [], action: '', options: { catchUp: false, conditionMode: 'each-trigger', logRuns: true, notifyOnError: false, showInTray: false } };
+    return { id: this._newId(), name: '', enabled: false, triggers: [{ type: 'schedule', value: '0 9 * * *' }], conditions: [], action: '', options: { catchUp: false, conditionMode: 'each-trigger', logRuns: true, notifyOnError: false, showInTray: false } };
   }
 
   _newLeafCondition() {
@@ -815,7 +852,7 @@ class AutomationsController {
 
   _conditionTypes() {
     return [
-      { value: 'idle', label: 'Physical idle, ms' },
+      { value: 'idle', label: 'No input for at least, seconds' },
       { value: 'window-exists', label: 'Window exists' },
       { value: 'window-active', label: 'Window is active' },
       { value: 'window-topmost', label: 'Window is topmost' },
@@ -845,6 +882,9 @@ class AutomationsController {
     if (!`${automation.name || ''}`.trim()) errors.push('Name cannot be empty.');
     if (!`${automation.action || ''}`.trim()) errors.push('Action cannot be empty.');
     else if (this.availableActions.length && !this.availableActions.includes(this._actionName(automation.action))) errors.push(`Unknown action: ${this._actionName(automation.action) || automation.action}.`);
+    const args = this._dismissArguments(automation.action);
+    if (args && !args[0]) errors.push('Window selector cannot be empty.');
+    if (args && !args[1]) errors.push('Choose a key to send to the matching windows.');
     if (!Array.isArray(automation.triggers) || !automation.triggers.length) errors.push('At least one trigger is required.');
     (automation.triggers || []).forEach((trigger, idx) => {
       if (trigger.type === 'interval') {
@@ -925,6 +965,11 @@ class AutomationsController {
   _cronPreview(expression) {
     try {
       const parsed = this._parseCron(expression);
+      const fields = this._scheduleFields({ value: expression });
+      if (fields.mode !== 'custom') {
+        const days = fields.days.length === 7 ? 'every day' : this._weekdayNames(new Set(fields.days));
+        return fields.mode === 'time' ? `At ${fields.time}, ${days}` : `Every minute from ${`${fields.start}`.padStart(2, '0')}:00 to ${`${fields.end}`.padStart(2, '0')}:59, ${days}`;
+      }
       const minuteText = parsed.fields[0].values.size === 60 ? 'Every minute' : `Minute ${this._compactNumbers([...parsed.fields[0].values])}`;
       const hourText = parsed.fields[1].values.size === 24 ? 'all day' : `at hour ${this._compactNumbers([...parsed.fields[1].values])}`;
       const dayOfMonthText = parsed.fields[2].restricted ? `day ${this._compactNumbers([...parsed.fields[2].values])} of month` : '';
@@ -971,26 +1016,31 @@ class AutomationsController {
   _automationPreview(automation) {
     const triggerText = this._triggerSummary(automation.triggers || []);
     const conditionText = this._conditionSummaryList(automation.conditions || []);
-    return `${triggerText}${conditionText ? ` if ${conditionText}` : ''}, then ${automation.action || 'choose an action'}.`;
+    return `${triggerText}${conditionText ? `, only if ${conditionText}` : ''}. Then: ${this._actionLabel(automation.action)}.`;
   }
 
   _triggerSummary(triggers) {
     if (!triggers.length) return 'No trigger';
-    return triggers.map((trigger) => trigger.type === 'schedule' ? this._cronPreview(trigger.value) : this._intervalPreview(trigger.value)).join(' OR ');
+    return triggers.map((trigger) => `${trigger.type === 'schedule' ? this._cronPreview(trigger.value) : this._intervalPreview(trigger.value)}${trigger.expires ? ` (through ${trigger.expires})` : ''}`).join(' or ');
   }
 
   _intervalPreview(value) {
     const interval = Number(value);
-    return Number.isInteger(interval) && interval >= 1000 && interval < 60000 ? `Every ${interval} ms` : 'Interval must be 1000-59999 ms';
+    return Number.isInteger(interval) && interval >= 1000 && interval < 60000 ? `Every ${interval / 1000} ${interval === 1000 ? 'second' : 'seconds'}` : 'Use an interval from 1 to 59.999 seconds';
   }
 
   _conditionSummaryList(conditions) {
-    return conditions.map((condition) => this._conditionSummary(condition)).join(' AND ');
+    return conditions.map((condition) => this._conditionSummary(condition)).join(' and ');
   }
 
   _conditionSummary(condition) {
-    if (condition.type === 'or') return `(${(condition.value || []).map((child) => this._conditionSummary(child)).join(' OR ')})`;
-    if (condition.type === 'not') return `NOT ${this._conditionSummary(condition.value || {})}`;
+    if (condition.type === 'or') return `(${(condition.value || []).map((child) => this._conditionSummary(child)).join(' or ')})`;
+    if (condition.type === 'not') return `not (${this._conditionSummary(condition.value || {})})`;
+    if (condition.type === 'idle') return `no input for at least ${Number(condition.value) / 1000} seconds`;
+    if (condition.type === 'battery-percent-at-most') return `battery is at ${condition.value}% or below`;
+    if (condition.type === 'battery-minutes-at-most') return `${condition.value} minutes of battery or less remain`;
+    if (condition.type === 'charging') return condition.value ? 'the battery is charging' : 'the battery is not charging';
+    if (condition.type === 'power-source') return condition.value === 'ac' ? 'the computer is plugged in' : 'the computer is on battery';
     const labels = Object.fromEntries(this._conditionTypes().map((entry) => [entry.value, entry.label]));
     return `${labels[condition.type] || condition.type} ${condition.value}`;
   }
@@ -1039,7 +1089,7 @@ class AutomationsController {
     if (!value || typeof value !== 'object') return value;
     const result = {};
     Object.entries(value).forEach(([key, entry]) => {
-      if (key !== '_uiId' && key !== 'validationErrors') result[key] = this._stripUiFields(entry);
+      if (!['_uiId', '_mode', '_schedule', 'validationErrors'].includes(key)) result[key] = this._stripUiFields(entry);
     });
     return result;
   }

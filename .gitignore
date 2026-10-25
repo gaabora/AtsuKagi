@@ -5,4 +5,4 @@
 tools/
 tmp/
 _debug.js
-.git~/
+*.sqlite3

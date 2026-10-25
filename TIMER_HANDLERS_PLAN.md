@@ -330,7 +330,7 @@ popups" in the UI.
 
 ### Automations Section
 
-Use a table on wide layouts and stacked cards on narrow layouts.
+Use cards at all widths. Keep Edit and Run now visible. Put copy, extend, run-without-conditions, and delete commands in a More menu. Scheduler settings are hidden until requested.
 
 Columns or summary fields:
 
@@ -365,9 +365,9 @@ General fields:
 
 Trigger editor:
 
-- Schedule expression with plain-language preview.
+- Time and weekday fields for simple schedules, with a plain-language preview. Keep cron input available for custom schedules and preserve existing expressions until edited.
 - Visual weekly timetable button for common hour/weekday expressions.
-- Interval milliseconds for sub-minute polling.
+- Interval seconds for sub-minute checks; keep milliseconds in stored data. Idle conditions also show seconds.
 - Optional expiry date for temporary schedule triggers.
 - Next matching occurrence preview.
 
@@ -383,7 +383,7 @@ Conditions editor:
 Action fields:
 
 - Action string.
-- Available-action picker or suggestions, if practical.
+- Available-action picker with readable names. Keep the full command field under extra options and expose selector and key fields for simple popup dismissal commands.
 - Run logging switch.
 - Visible notification on failure switch.
 - Catch-up switch for supported triggers.
@@ -394,8 +394,8 @@ Footer:
 - Human-readable automation preview.
 - Next-run or current-state preview.
 - Validation message.
-- Save.
-- Cancel.
+- Save and Cancel in a footer that stays visible while scrolling.
+- In-page confirmation before discarding changes, deleting a rule, or running an action without checking its conditions.
 
 Example generated preview format:
 
