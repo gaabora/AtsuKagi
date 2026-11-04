@@ -1,8 +1,15 @@
 #Requires AutoHotKey v2.0
+#SingleInstance Force
 #Include Yunit\Yunit.ahk
 #Include Yunit\Window.ahk
 #Include Yunit\Stdout.ahk
 #Include DescriptorTestHelpers.ahk
+#Include ..\lib\helpers.ahk
+#Include ..\lib\Notify.ahk
+#Include ..\includes\WindowsConstants.ahk
+#Include ..\includes\AKBase.ahk
+#Include ..\includes\AKPlugin.ahk
+#Include ..\plugins\WindowManager.ahk
 
 
 if (A_Args.Length && A_Args[1] = "--cli")
@@ -44,7 +51,148 @@ class WindowManagerTests {
       ], [
          "WindowTransparencyValue",
          "WindowOnTopBorderColor",
+         "ActiveWindowBorderEnabled",
+         "ActiveWindowBorderUseAccent",
+         "ActiveWindowBorderColor",
          "WindowTitlebarAreaHeight"
       ])
+   }
+
+   T02_ColorFormats() {
+      manager := WindowManagerTestDouble()
+      for color in ["#60CDFF", "0x60CDFF", "60CDFF", 0x60CDFF]
+         Yunit.assert(manager._parseBorderColor(color) = 0x60CDFF, "RGB color formats must agree")
+      Yunit.assert(manager._parseBorderColor(-1) = -1, "Reset must keep its sentinel")
+   }
+
+   T03_FocusRestoresOnTopColor() {
+      manager := WindowManagerTestDouble()
+      manager._windowBorderColors[101] := 0xAACCFF
+      manager.target := 101
+      manager._updateActiveWindowBorder()
+      Yunit.assert(manager.applied[101] = 0x60CDFF, "Active color must take priority")
+      manager.target := 102
+      manager._updateActiveWindowBorder()
+      Yunit.assert(manager.applied[101] = 0xAACCFF, "Focus loss must restore the on-top color")
+      Yunit.assert(manager.applied[102] = 0x60CDFF, "The new active window must get its color")
+      manager.target := 101
+      manager._updateActiveWindowBorder()
+      manager.SetWindowBorderColor(-1, 101)
+      manager.target := 0
+      manager._updateActiveWindowBorder()
+      Yunit.assert(manager.restored[101] = WindowFlags.DWM_COLOR_DEFAULT, "Clearing on-top while active must not restore its old color later")
+   }
+
+   T04_DisableRestoresNativeBorder() {
+      manager := WindowManagerTestDouble()
+      manager.target := 101
+      manager._updateActiveWindowBorder()
+      manager.Config.ActiveWindowBorderEnabled := false
+      manager._updateActiveWindowBorder()
+      Yunit.assert(manager.restored[101] = 0x112233, "Disabling must restore the original native border")
+      Yunit.assert(manager._activeBorderHwnd = 0, "Disabling must release the active window")
+   }
+
+   T05_CustomColorAndInvalidInput() {
+      manager := WindowManagerTestDouble()
+      manager.target := 101
+      manager.Config.ActiveWindowBorderUseAccent := false
+      manager.Config.ActiveWindowBorderColor := "#FF9900"
+      manager._updateActiveWindowBorder()
+      Yunit.assert(manager.applied[101] = 0xFF9900, "Custom color must apply without changing focus")
+      manager.Config.ActiveWindowBorderColor := "invalid"
+      manager._updateActiveWindowBorder()
+      Yunit.assert(manager.applied[101] = 0x60CDFF, "Invalid input must fall back to the accent without a timer error")
+   }
+
+   T06_LocationEventsAreCoalesced() {
+      manager := WindowManagerTestDouble()
+      manager._fallbackBorders[101] := {}
+      previousCritical := A_IsCritical
+      Critical("On")
+      try {
+         Loop 80
+            manager._onFallbackBorderWinEvent(0, WinEventConstants.EVENT_OBJECT_LOCATIONCHANGE, 101, 0, 0, 0, 0)
+         Yunit.assert(manager.updates = 0, "WinEvent callbacks must not move an overlay")
+         Yunit.assert(manager._dirtyBorderHwnds.Count = 1, "Repeated events must keep only the latest window update")
+         SetTimer(manager._borderUpdateTimer, 0)
+         manager._flushBorderUpdates()
+         Yunit.assert(manager.updates = 1, "One frame must update the window once")
+      } finally {
+         if (IsObject(manager._borderUpdateTimer))
+            SetTimer(manager._borderUpdateTimer, 0)
+         Critical(previousCritical)
+      }
+   }
+
+   T07_OverlayMoveDoesNotRebuildRegion() {
+      manager := WindowManagerOverlayTest()
+      owner := Gui("-Caption +ToolWindow")
+      previousCritical := A_IsCritical
+      Critical("On")
+      try {
+         owner.Show("NoActivate x20 y20 w240 h140")
+         manager._setFallbackBorder(owner.Hwnd, 0x60CDFF)
+         manager._stopFallbackBorderTracking()
+         SetTimer(manager._fallbackBorderTimer, 0)
+         overlayHwnd := manager._fallbackBorders[owner.Hwnd].gui.Hwnd
+         started := A_TickCount
+         Loop 40 {
+            DllCall("SetWindowPos", "Ptr", owner.Hwnd, "Ptr", 0, "Int", 20 + A_Index * 2, "Int", 30, "Int", 240, "Int", 140, "UInt", WindowFlags.SWP_NOZORDER | WindowFlags.SWP_NOACTIVATE)
+            manager._updateFallbackBorder(owner.Hwnd, manager._fallbackBorders[owner.Hwnd])
+         }
+         elapsed := A_TickCount - started
+         Yunit.assert(manager.regionUpdates = 1, "Moving must keep the existing border region")
+         Yunit.assert(elapsed < 1000, "Moving overlays must not add a window delay for each frame")
+         manager._setFallbackBorder(owner.Hwnd, 0xFF9900)
+         Yunit.assert(manager._fallbackBorders[owner.Hwnd].gui.Hwnd = overlayHwnd, "Color changes must reuse the overlay")
+         DllCall("SetWindowPos", "Ptr", owner.Hwnd, "Ptr", 0, "Int", 100, "Int", 30, "Int", 260, "Int", 160, "UInt", WindowFlags.SWP_NOZORDER | WindowFlags.SWP_NOACTIVATE)
+         manager._updateFallbackBorder(owner.Hwnd, manager._fallbackBorders[owner.Hwnd])
+         Yunit.assert(manager.regionUpdates = 2, "Resizing must update the border region")
+         manager._disposeWindowBorders()
+         Yunit.assert(!DllCall("IsWindow", "Ptr", overlayHwnd), "Cleanup must destroy the overlay")
+         if (A_Args.Length && A_Args[1] = "--cli")
+            FileAppend("Border geometry: 40 moves in " elapsed " ms; one region until resize.`n", "*")
+      } finally {
+         manager._disposeWindowBorders()
+         owner.Destroy()
+         Critical(previousCritical)
+      }
+   }
+}
+
+class WindowManagerTestDouble extends WindowManager {
+   __New() {
+      this.Config := {ActiveWindowBorderEnabled: true, ActiveWindowBorderUseAccent: true, ActiveWindowBorderColor: "0x0078D7"}
+      this.target := 0
+      this.applied := Map()
+      this.restored := Map()
+      this.updates := 0
+   }
+   _getActiveBorderTarget() => this.Config.ActiveWindowBorderEnabled ? this.target : 0
+   _checkHwnd(&hwnd, fnName) => true
+   _getThemeAccentColor() => 0x60CDFF
+   _getNativeBorderColor(hwnd) => 0x112233
+   _setNativeBorderColor(hwnd, colorRef) => this.restored[hwnd] := colorRef
+   _applyWindowBorderColor(color, hwnd) => this.applied[hwnd] := color
+   _removeFallbackBorder(hwnd) {
+   }
+   _refreshBorderMaintenance() {
+   }
+   _updateFallbackBorder(hwnd, state) => this.updates += 1
+}
+
+class WindowManagerOverlayTest extends WindowManager {
+   __New() {
+      this.Config := {ActiveWindowBorderEnabled: false}
+      this.regionUpdates := 0
+   }
+   _getVisibleWindowFrame(hwnd) {
+      WinGetPos(&posX, &posY, &width, &height, "ahk_id " hwnd)
+      return {x: posX, y: posY, w: width, h: height}
+   }
+   _setFallbackBorderRegion(hwnd, width, height) {
+      this.regionUpdates += 1
+      super._setFallbackBorderRegion(hwnd, width, height)
    }
 }

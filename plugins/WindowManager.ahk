@@ -6,6 +6,19 @@ class WindowManager extends AKPlugin {
   _fallbackBorderEventCallback := 0
   _fallbackBorderEventHook := 0
   _fallbackBorderThickness := 3
+  _windowBorderColors := Map()
+  _dirtyBorderHwnds := Map()
+  _borderUpdateTimer := ""
+  _borderUpdatePending := false
+  _activeBorderDirty := false
+  _activeBorderHwnd := 0
+  _activeBorderColor := -1
+  _activeBorderOriginalNative := 0xFFFFFFFF
+  _activeBorderEventHandler := ""
+  _activeBorderEventCallback := 0
+  _activeBorderEventHook := 0
+  _borderExitHandler := ""
+  _borderSuspended := false
 
   __DescribePlugin() {
     return Map(
@@ -30,7 +43,22 @@ class WindowManager extends AKPlugin {
           "key", "WindowOnTopBorderColor",
           "label", "On-Top Border Color",
           "description", "Border color for always-on-top window highlight",
-          "type", "color", "control", "color", "default", "0xAACCFF", "section", "General"
+          "type", "color", "control", "color", "default", "0xAACCFF", "section", "Window highlights"
+        ),
+        Map(
+          "key", "ActiveWindowBorderEnabled", "label", "Highlight active window",
+          "description", "Draw a border around the active window. Its previous border returns when focus changes",
+          "type", "boolean", "control", "checkbox", "default", true, "section", "Window highlights"
+        ),
+        Map(
+          "key", "ActiveWindowBorderUseAccent", "label", "Use Windows accent color",
+          "description", "Use the current Windows theme accent for the active window border",
+          "type", "boolean", "control", "checkbox", "default", true, "section", "Window highlights"
+        ),
+        Map(
+          "key", "ActiveWindowBorderColor", "label", "Custom active border color",
+          "description", "Used when Use Windows accent color is off",
+          "type", "color", "control", "color", "default", "0x0078D7", "section", "Window highlights"
         ),
         Map(
           "key", "WindowTitlebarAreaHeight",
@@ -74,6 +102,29 @@ class WindowManager extends AKPlugin {
 
   _processPluginConfig() {
     this.__ApplyDefaultConfig()
+  }
+
+  _init() {
+    this._borderUpdateTimer := ObjBindMethod(this, "_flushBorderUpdates")
+    this._fallbackBorderTimer := ObjBindMethod(this, "_updateFallbackBorders")
+    this._borderExitHandler := ObjBindMethod(this, "_disposeWindowBorders")
+    OnExit(this._borderExitHandler)
+    this._configureActiveBorder()
+  }
+
+  OnConfigChanged(key, value) {
+    if (key = "ActiveWindowBorderEnabled" || key = "ActiveWindowBorderUseAccent" || key = "ActiveWindowBorderColor")
+      this._configureActiveBorder()
+  }
+
+  BeforeAppSuspend() {
+    this._borderSuspended := true
+    this._configureActiveBorder()
+  }
+
+  AfterAppResume() {
+    this._borderSuspended := false
+    this._configureActiveBorder()
   }
 
   ShowHoveredWindowInfo() { ;;;
@@ -316,16 +367,30 @@ class WindowManager extends AKPlugin {
     if (!this._checkHwnd(&hwnd, A_ThisFunc))
       return false
 
+    color := this._parseBorderColor(color)
+    if (color = -1) {
+      if (this._windowBorderColors.Has(hwnd))
+        this._windowBorderColors.Delete(hwnd)
+      if (hwnd = this._activeBorderHwnd)
+        this._activeBorderOriginalNative := WindowFlags.DWM_COLOR_DEFAULT
+    } else this._windowBorderColors[hwnd] := color
+    result := this._applyWindowBorderColor(hwnd = this._activeBorderHwnd ? this._activeBorderColor : color, hwnd)
+    this._refreshBorderMaintenance()
+    return result
+  }
+
+  _applyWindowBorderColor(color, hwnd) {
+    if (!DllCall("IsWindow", "Ptr", hwnd, "Int"))
+      return false
     colorRef := WindowFlags.DWM_COLOR_DEFAULT
     if (color != -1) {
-      R := (color & 0xFF0000) >> 16
-      G := (color & 0xFF00) >> 8
-      B := (color & 0xFF)
-      colorRef := (B << 16) | (G << 8) | R
+      red := (color & 0xFF0000) >> 16
+      green := (color & 0xFF00) >> 8
+      blue := color & 0xFF
+      colorRef := (blue << 16) | (green << 8) | red
     }
 
-    nativeResult := -1
-    try nativeResult := DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", hwnd, "UInt", WindowFlags.DWMWA_BORDER_COLOR, "UInt*", colorRef, "UInt", Win32Sizes.DWORD)
+    nativeResult := this._setNativeBorderColor(hwnd, colorRef)
 
     if (color = -1 || nativeResult = 0) {
       this._removeFallbackBorder(hwnd)
@@ -510,9 +575,167 @@ class WindowManager extends AKPlugin {
     return false
   }
 
-  _setFallbackBorder(hwnd, color) {
-    this._removeFallbackBorder(hwnd)
+  _parseBorderColor(color) {
+    if (color = -1)
+      return -1
+    if (Type(color) = "String" && RegExMatch(Trim(color), "i)^(?:0x|#)?([0-9a-f]{6})$", &match))
+      return Integer("0x" match[1])
+    return Integer(color) & 0xFFFFFF
+  }
 
+  _setNativeBorderColor(hwnd, colorRef) {
+    try return DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", hwnd, "UInt", WindowFlags.DWMWA_BORDER_COLOR, "UInt*", colorRef, "UInt", Win32Sizes.DWORD)
+    return -1
+  }
+
+  _getNativeBorderColor(hwnd) {
+    colorRef := WindowFlags.DWM_COLOR_DEFAULT
+    try DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", hwnd, "UInt", WindowFlags.DWMWA_BORDER_COLOR, "UInt*", &colorRef, "UInt", Win32Sizes.DWORD)
+    return colorRef
+  }
+
+  _getThemeAccentColor() {
+    color := 0x0078D7
+    opaque := 0
+    try DllCall("dwmapi\DwmGetColorizationColor", "UInt*", &color, "Int*", &opaque)
+    return color & 0xFFFFFF
+  }
+
+  _configureActiveBorder() {
+    if (this.Config.ActiveWindowBorderEnabled && !this._borderSuspended) {
+      if (!this._activeBorderEventHook) {
+        this._activeBorderEventHandler := ObjBindMethod(this, "_onActiveBorderWinEvent")
+        this._activeBorderEventCallback := CallbackCreate(this._activeBorderEventHandler, "F", 7)
+        this._activeBorderEventHook := DllCall("SetWinEventHook", "UInt", WinEventConstants.EVENT_SYSTEM_FOREGROUND, "UInt", WinEventConstants.EVENT_SYSTEM_FOREGROUND,
+          "Ptr", 0, "Ptr", this._activeBorderEventCallback, "UInt", 0, "UInt", 0, "UInt", WinEventFlags.OUTOFCONTEXT, "Ptr")
+        if (!this._activeBorderEventHook) {
+          CallbackFree(this._activeBorderEventCallback)
+          this._activeBorderEventCallback := 0
+          this._activeBorderEventHandler := ""
+        }
+      }
+    } else this._stopActiveBorderTracking()
+    this._updateActiveWindowBorder()
+    this._refreshBorderMaintenance()
+  }
+
+  _stopActiveBorderTracking() {
+    if (this._activeBorderEventHook)
+      DllCall("UnhookWinEvent", "Ptr", this._activeBorderEventHook)
+    if (this._activeBorderEventCallback)
+      CallbackFree(this._activeBorderEventCallback)
+    this._activeBorderEventHook := 0
+    this._activeBorderEventCallback := 0
+    this._activeBorderEventHandler := ""
+  }
+
+  _onActiveBorderWinEvent(hook, event, hwnd, idObject, idChild, eventThread, eventTime) {
+    this._activeBorderDirty := true
+    this._queueBorderUpdate()
+  }
+
+  _getActiveBorderTarget() {
+    if (!this.Config.ActiveWindowBorderEnabled || this._borderSuspended)
+      return 0
+    hwnd := DllCall("GetForegroundWindow", "Ptr")
+    if (!hwnd || !this._isWindowVisibleForBorder(hwnd))
+      return 0
+    try {
+      windowClass := WinGetClass("ahk_id " hwnd)
+      if (windowClass = "Progman" || windowClass = "WorkerW" || windowClass = "Shell_TrayWnd" || windowClass = "Shell_SecondaryTrayWnd" || windowClass = "#32768")
+        return 0
+      if (this.IsWindowBlocklisted(hwnd, "WindowManager.HighlightActiveWindow"))
+        return 0
+      return hwnd
+    }
+    return 0
+  }
+
+  _updateActiveWindowBorder() {
+    hwnd := this._getActiveBorderTarget()
+    color := -1
+    if (hwnd) {
+      color := this._getThemeAccentColor()
+      if (!this.Config.ActiveWindowBorderUseAccent)
+        try color := this._parseBorderColor(this.Config.ActiveWindowBorderColor)
+    }
+    if (hwnd = this._activeBorderHwnd && color = this._activeBorderColor)
+      return
+    if (hwnd != this._activeBorderHwnd) {
+      previousHwnd := this._activeBorderHwnd
+      this._activeBorderHwnd := 0
+      if (previousHwnd) {
+        if (this._windowBorderColors.Has(previousHwnd))
+          this._applyWindowBorderColor(this._windowBorderColors[previousHwnd], previousHwnd)
+        else {
+          this._removeFallbackBorder(previousHwnd)
+          this._setNativeBorderColor(previousHwnd, this._activeBorderOriginalNative)
+        }
+      }
+      this._activeBorderOriginalNative := hwnd && !this._windowBorderColors.Has(hwnd) ? this._getNativeBorderColor(hwnd) : WindowFlags.DWM_COLOR_DEFAULT
+    }
+    this._activeBorderHwnd := hwnd
+    this._activeBorderColor := color
+    if (hwnd)
+      this._applyWindowBorderColor(color, hwnd)
+  }
+
+  _refreshBorderMaintenance() {
+    if (!IsObject(this._fallbackBorderTimer))
+      this._fallbackBorderTimer := ObjBindMethod(this, "_updateFallbackBorders")
+    needed := this._fallbackBorders.Count || this._windowBorderColors.Count || this.Config.ActiveWindowBorderEnabled && !this._borderSuspended
+    SetTimer(this._fallbackBorderTimer, needed ? 250 : 0)
+  }
+
+  _queueBorderUpdate() {
+    if (this._borderUpdatePending)
+      return
+    if (!IsObject(this._borderUpdateTimer))
+      this._borderUpdateTimer := ObjBindMethod(this, "_flushBorderUpdates")
+    this._borderUpdatePending := true
+    SetTimer(this._borderUpdateTimer, -16)
+  }
+
+  _flushBorderUpdates() {
+    this._borderUpdatePending := false
+    if (this._activeBorderDirty) {
+      this._activeBorderDirty := false
+      this._updateActiveWindowBorder()
+    }
+    dirtyHwnds := this._dirtyBorderHwnds
+    this._dirtyBorderHwnds := Map()
+    for hwnd in dirtyHwnds {
+      if (this._fallbackBorders.Has(hwnd))
+        this._updateFallbackBorder(hwnd, this._fallbackBorders[hwnd])
+    }
+  }
+
+  _disposeWindowBorders(*) {
+    this._borderSuspended := true
+    this._stopActiveBorderTracking()
+    this._stopFallbackBorderTracking()
+    if (IsObject(this._fallbackBorderTimer))
+      SetTimer(this._fallbackBorderTimer, 0)
+    if (IsObject(this._borderUpdateTimer))
+      SetTimer(this._borderUpdateTimer, 0)
+    if (this._activeBorderHwnd && !this._windowBorderColors.Has(this._activeBorderHwnd))
+      this._setNativeBorderColor(this._activeBorderHwnd, this._activeBorderOriginalNative)
+    for hwnd in this._windowBorderColors
+      this._setNativeBorderColor(hwnd, WindowFlags.DWM_COLOR_DEFAULT)
+    for hwnd, state in this._fallbackBorders
+      try state.gui.Destroy()
+    this._fallbackBorders.Clear()
+    this._windowBorderColors.Clear()
+    this._dirtyBorderHwnds.Clear()
+    this._activeBorderHwnd := 0
+    this._borderUpdatePending := false
+  }
+
+  _setFallbackBorder(hwnd, color) {
+    if (this._fallbackBorders.Has(hwnd)) {
+      this._fallbackBorders[hwnd].gui.BackColor := Format("{:06X}", color & 0xFFFFFF)
+      return
+    }
     borderGui := Gui("-Caption +ToolWindow +E0x20 +E0x08000000 +Owner" hwnd)
     borderGui.BackColor := Format("{:06X}", color & 0xFFFFFF)
     borderGui.Show("Hide NoActivate")
@@ -524,9 +747,7 @@ class WindowManager extends AKPlugin {
 
     this._updateFallbackBorder(hwnd, this._fallbackBorders[hwnd])
     this._startFallbackBorderTracking()
-    if (!IsObject(this._fallbackBorderTimer))
-      this._fallbackBorderTimer := ObjBindMethod(this, "_updateFallbackBorders")
-    SetTimer(this._fallbackBorderTimer, this._fallbackBorderEventHook ? 250 : 50)
+    this._refreshBorderMaintenance()
   }
 
   _removeFallbackBorder(hwnd) {
@@ -537,8 +758,6 @@ class WindowManager extends AKPlugin {
     try state.gui.Destroy()
     this._fallbackBorders.Delete(hwnd)
     if (this._fallbackBorders.Count = 0) {
-      if (IsObject(this._fallbackBorderTimer))
-        SetTimer(this._fallbackBorderTimer, 0)
       this._stopFallbackBorderTracking()
     }
   }
@@ -548,7 +767,7 @@ class WindowManager extends AKPlugin {
       return
 
     this._fallbackBorderEventHandler := ObjBindMethod(this, "_onFallbackBorderWinEvent")
-    this._fallbackBorderEventCallback := CallbackCreate(this._fallbackBorderEventHandler,, 7)
+    this._fallbackBorderEventCallback := CallbackCreate(this._fallbackBorderEventHandler, "F", 7)
     this._fallbackBorderEventHook := DllCall("SetWinEventHook",
       "UInt", WinEventConstants.EVENT_OBJECT_LOCATIONCHANGE,
       "UInt", WinEventConstants.EVENT_OBJECT_LOCATIONCHANGE,
@@ -556,7 +775,8 @@ class WindowManager extends AKPlugin {
       "Ptr", this._fallbackBorderEventCallback,
       "UInt", 0,
       "UInt", 0,
-      "UInt", WinEventFlags.OUTOFCONTEXT
+      "UInt", WinEventFlags.OUTOFCONTEXT,
+      "Ptr"
     )
     if (!this._fallbackBorderEventHook) {
       CallbackFree(this._fallbackBorderEventCallback)
@@ -580,10 +800,19 @@ class WindowManager extends AKPlugin {
         || idChild != WinEventConstants.CHILDID_SELF
         || !this._fallbackBorders.Has(hwnd))
       return
-    try this._updateFallbackBorder(hwnd, this._fallbackBorders[hwnd])
+    this._dirtyBorderHwnds[hwnd] := true
+    this._queueBorderUpdate()
   }
 
   _updateFallbackBorders() {
+    this._updateActiveWindowBorder()
+    staleColors := []
+    for hwnd in this._windowBorderColors {
+      if (!DllCall("IsWindow", "Ptr", hwnd, "Int"))
+        staleColors.Push(hwnd)
+    }
+    for hwnd in staleColors
+      this._windowBorderColors.Delete(hwnd)
     staleHwnds := []
     for hwnd, state in this._fallbackBorders {
       if (!this._updateFallbackBorder(hwnd, state))
@@ -591,6 +820,7 @@ class WindowManager extends AKPlugin {
     }
     for hwnd in staleHwnds
       this._removeFallbackBorder(hwnd)
+    this._refreshBorderMaintenance()
   }
 
   _updateFallbackBorder(hwnd, state) {
@@ -598,14 +828,16 @@ class WindowManager extends AKPlugin {
       return false
 
     if (!this._isWindowVisibleForBorder(hwnd)) {
-      try state.gui.Hide()
+      if (state.visible)
+        try state.gui.Hide()
       state.visible := false
       return true
     }
 
     frame := this._getVisibleWindowFrame(hwnd)
     if (!IsObject(frame)) {
-      try state.gui.Hide()
+      if (state.visible)
+        try state.gui.Hide()
       state.visible := false
       return true
     }
@@ -614,6 +846,10 @@ class WindowManager extends AKPlugin {
         || state.frame.x != frame.x || state.frame.y != frame.y
         || state.frame.w != frame.w || state.frame.h != frame.h
     ) {
+      sizeChanged := !IsObject(state.frame) || state.frame.w != frame.w || state.frame.h != frame.h
+      flags := WindowFlags.SWP_NOZORDER | WindowFlags.SWP_NOACTIVATE | WindowFlags.SWP_NOOWNERZORDER | WindowFlags.SWP_NOSENDCHANGING
+      if (!sizeChanged)
+        flags |= WindowFlags.SWP_NOSIZE
       DllCall(
         "SetWindowPos",
         "Ptr", state.gui.Hwnd,
@@ -622,9 +858,10 @@ class WindowManager extends AKPlugin {
         "Int", Round(frame.y),
         "Int", Round(frame.w),
         "Int", Round(frame.h),
-        "UInt", WindowFlags.SWP_NOZORDER | WindowFlags.SWP_NOACTIVATE
+        "UInt", flags
       )
-      this._setFallbackBorderRegion(state.gui.Hwnd, frame.w, frame.h)
+      if (sizeChanged)
+        this._setFallbackBorderRegion(state.gui.Hwnd, frame.w, frame.h)
       state.frame := frame
     }
     if (!state.visible) {

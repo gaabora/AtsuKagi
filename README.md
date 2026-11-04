@@ -130,6 +130,8 @@ The preview uses full-page live reload, not JavaScript module replacement. It ke
 
 The title bar search finds settings and actions by name, description, or assigned hotkey. For example, use `move window`, `drag anywhere`, `Win + Mouse Left`, or `#LButton`. Press Ctrl+K to focus search, use arrow keys to select a result, then press Enter to open its page and highlight the control. Search opens collapsed groups when needed. The remove button beside a hotkey asks for confirmation before it changes the assignment.
 
+Window Manager has a Window highlights group. Active window highlighting is enabled by default and uses the Windows accent color. Turn off Use Windows accent color to set a custom color. The active color takes priority over an on-top border while the window has focus; the on-top color returns after focus changes. You can review these controls in [the window highlights example](http://127.0.0.1:3000/?scenario=window-highlights&page=plugin-WindowManager).
+
 ## Advanced Docs
 
 - [ACTION_CATALOG.md](ACTION_CATALOG.md)

@@ -21,6 +21,7 @@
 - Restore the initial draft snapshot as well as its current edits, so Cancel still detects changes after reload. Read and restore scroll position from `.settings-page-shell`.
 - Browser run, test, OSD, and window commands are simulations. Never call AHK, execute shell commands, or change real application files.
 - Example payloads are UI fixtures, not a second scheduler or host validation implementation.
+- The window-highlights example exposes the Window Manager active and on-top border controls without restarting the application or changing its config.
 - `source=debug` uses real General, plugin, hotkey, and log payloads with simulated automation examples. Browser saves stay in source-specific storage; a changed snapshot replaces its prior settings copy. Snapshot regeneration triggers live reload.
 - Keep browser-only helpers out of the production controller lifecycle.
 

@@ -27,11 +27,21 @@ window.createSettingsDevData = (scenario) => {
       { ...field('PollingIntervalMs', 'Polling interval, ms', 'integer', 'number', 1000), validation: { min: 1000 } }
     ] }], actions: []
   };
+  const pages = [page];
+  if (scenario === 'window-highlights') pages.push({
+    id: 'WindowManager', title: 'Window Manager', description: 'Configure window-management behavior and action-related settings', enabled: true,
+    sections: [{ id: 'window-highlights', title: 'Window highlights', fields: [
+      { ...field('ActiveWindowBorderEnabled', 'Highlight active window', 'boolean', 'switch', true), description: 'Draw a border around the active window. Its previous border returns when focus changes' },
+      { ...field('ActiveWindowBorderUseAccent', 'Use Windows accent color', 'boolean', 'switch', true), description: 'Use the current Windows theme accent for the active window border' },
+      { ...field('ActiveWindowBorderColor', 'Custom active border color', 'color', 'color', '0x0078D7'), description: 'Used when Use Windows accent color is off' },
+      { ...field('WindowOnTopBorderColor', 'On-Top Border Color', 'color', 'color', '0xAACCFF'), description: 'Border color for always-on-top window highlight' }
+    ] }], actions: []
+  });
   return {
     state: {
       title: 'Haribol! - Browser preview', theme: 'light',
       generalPage: { sections: [{ title: 'Browser preview', fields: [] }] },
-      plugins: { available: ['Automations'], disabled: [], pages: [page], debugLevels: {}, globalDebugLevel: 0 },
+      plugins: { available: pages.map((entry) => entry.id), disabled: [], pages, debugLevels: {}, globalDebugLevel: 0 },
       hotkeys: [], defaultActionHotkeys: {}, logs: []
     },
     automations: scenario === 'empty' ? [] : automations,

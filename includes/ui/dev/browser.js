@@ -131,7 +131,7 @@ class BrowserMockBridge {
 
 (() => {
   const params = new URLSearchParams(location.search);
-  const scenarios = ['normal', 'empty', 'long', 'invalid', 'save-error'];
+  const scenarios = ['normal', 'empty', 'long', 'invalid', 'save-error', 'window-highlights'];
   const scenario = scenarios.includes(params.get('scenario')) ? params.get('scenario') : 'normal';
   const source = params.get('source') === 'debug' ? 'debug' : 'examples';
   const bridge = new BrowserMockBridge(scenario, source);

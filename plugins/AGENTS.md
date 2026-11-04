@@ -23,6 +23,8 @@
 - Resize-dialog directional input must support held horizontal and vertical keys together for diagonal resize and move operations, with modifiers evaluated while the keys are held.
 - Directional input applies one immediate step, then waits for the configured repeat delay before repeating at the configured polling interval.
 - `WindowManager.SetWindowBorderColor` uses the native DWM border attribute when supported and an event-driven, click-through owned border overlay when the native call is unavailable.
+- Window Manager can highlight the active window with the Windows accent or a custom color. Active color takes priority while focused; focus loss restores the requested on-top color or the original native border. Settings apply live, and suspend and exit release active highlighting.
+- Border WinEvent callbacks only queue work. Repeated events for one window merge into one frame update; overlay regions change only after a size change, and color changes reuse the same overlay.
 - Any plugin that applies a temporary border through `SetWindowBorderColor` must reset it through the same action so the Windows 10 fallback is cleaned up.
 - `WindowManager.ToggleWindowOnTop` must refuse enabling top-most state for maximized or fullscreen windows, while still allowing an existing top-most state to be disabled.
 - Mouse-driven plugins must extract the base key from `A_ThisHotkey` before calling key-state APIs.

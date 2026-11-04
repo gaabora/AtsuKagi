@@ -81,6 +81,7 @@ class WinEventFlags {
 }
 
 class WinEventConstants {
+  static EVENT_SYSTEM_FOREGROUND := 0x0003
   static EVENT_OBJECT_LOCATIONCHANGE := 0x800B
   static OBJID_WINDOW := 0
   static CHILDID_SELF := 0
