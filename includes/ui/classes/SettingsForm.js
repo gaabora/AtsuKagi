@@ -312,7 +312,7 @@ class SettingsForm {
 
     let html = '';
     hotkeys.forEach(hk => {
-      html += `<tr><td>${this._escapeHtml(hk.hotKey || '')}</td><td>${this._escapeHtml(hk.action || '')}</td></tr>`;
+      html += `<tr><td><span title="${this._escapeHtml(hk.hotKey || '')}">${this._escapeHtml(AK_HumanizeAhkHotkey(hk.hotKey || '') || hk.hotKey || '')}</span></td><td>${this._escapeHtml(hk.action || '')}</td></tr>`;
     });
 
     tbody.innerHTML = html;

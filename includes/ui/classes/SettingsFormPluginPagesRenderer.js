@@ -142,6 +142,16 @@ class SettingsFormPluginPagesRenderer {
     }
 
     this._reconcilePluginSections(shell.sections, page);
+    const hasFields = (page.sections || []).some((section) => section.fields?.length);
+    shell.footer.classList.toggle('hidden', !hasFields);
+    shell.sections.querySelector('[data-empty-settings]')?.remove();
+    if (!hasFields && !(page.actions || []).length) {
+      const message = document.createElement('p');
+      message.setAttribute('data-empty-settings', '');
+      message.className = 'field-description';
+      message.textContent = 'This plugin has no configurable settings.';
+      shell.sections.append(message);
+    }
 
     if (shell.actions.dataset.sig !== actionsSig) {
       shell.actions.innerHTML = (page.actions && page.actions.length > 0)

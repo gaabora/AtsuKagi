@@ -238,6 +238,8 @@ class SettingsPage {
         const sectionName = item.getAttribute('data-section') || item.getAttribute('onclick')?.match(/'([\w-]+)'/)?.[1];
         if (sectionName) {
           this._showSection(sectionName, item);
+          document.querySelector('.app-navbar-wrap.collapsed-float')?.classList.remove('collapsed-float');
+          document.querySelector('.app-navbar-overlay.show')?.classList.remove('show');
         }
       });
     }
@@ -700,6 +702,7 @@ class SettingsPage {
     const t0 = performance.now();
     const prevState = this._lastAppliedState || null;
     const changes = this.form.applyState(state, prevState);
+    SettingsUi.prepare(document.querySelector('.settings-content'));
     this.automations.applyState(state);
     const t1 = performance.now();
     // Keep exact incoming AHK payload for DevTools export/import replay.

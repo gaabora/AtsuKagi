@@ -20,6 +20,12 @@ const watcher = watch(uiRoot, { recursive: true }, (eventType, filename) => {
 });
 
 const heartbeat = setInterval(() => sendEvent(': heartbeat\n\n'), 15000);
+const snapshotWatcher = watch(resolve(uiRoot, '../..'), (eventType, filename) => {
+  if (filename === '_debug.js') {
+    clearTimeout(reloadTimer);
+    reloadTimer = setTimeout(() => sendEvent('event: reload\ndata: snapshot\n\n'), 120);
+  }
+});
 
 const server = Bun.serve({
   hostname: '127.0.0.1',
@@ -28,6 +34,17 @@ const server = Bun.serve({
   async fetch(request) {
     const url = new URL(request.url);
     if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405 });
+    if (url.pathname === '/__dev/state') {
+      try {
+        const script = await Bun.file(resolve(uiRoot, '../../_debug.js')).text();
+        const match = script.match(/const state = ([\s\S]*?);\s*\r?\n/);
+        if (!match) throw new Error('No settings snapshot found in _debug.js');
+        const state = JSON.parse(match[1]);
+        return Response.json({ ok: true, state }, { headers: { 'Cache-Control': 'no-store' } });
+      } catch (error) {
+        return Response.json({ ok: false, error: error instanceof Error ? error.message : 'Could not read _debug.js' }, { status: 400 });
+      }
+    }
     if (url.pathname === '/__dev/events') {
       let client: ReadableStreamDefaultController<Uint8Array>;
       const stream = new ReadableStream<Uint8Array>({
@@ -63,6 +80,7 @@ console.log('Browser mock data only. Save a UI file to reload the page. Restart 
 
 process.on('SIGINT', () => {
   watcher.close();
+  snapshotWatcher.close();
   clearInterval(heartbeat);
   clearTimeout(reloadTimer);
   server.stop(true);

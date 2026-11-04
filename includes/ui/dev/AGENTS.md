@@ -9,6 +9,7 @@
 - `server.ts` owns the Bun static server, development script injection, and file-change events.
 - `fixtures.js` owns small example settings payloads and automation scenarios.
 - `browser.js` owns `BrowserMockBridge`, preview controls, browser storage, and draft restore.
+- `server.ts` exposes the generated root `_debug.js` state through `/__dev/state` as parsed JSON. Never execute its script or expose other repository files.
 
 ## Local Contracts
 
@@ -20,11 +21,12 @@
 - Restore the initial draft snapshot as well as its current edits, so Cancel still detects changes after reload. Read and restore scroll position from `.settings-page-shell`.
 - Browser run, test, OSD, and window commands are simulations. Never call AHK, execute shell commands, or change real application files.
 - Example payloads are UI fixtures, not a second scheduler or host validation implementation.
+- `source=debug` uses real General, plugin, hotkey, and log payloads with simulated automation examples. Browser saves stay in source-specific storage; a changed snapshot replaces its prior settings copy. Snapshot regeneration triggers live reload.
 - Keep browser-only helpers out of the production controller lifecycle.
 
 ## Work Guidance
 
-- Keep preview scope focused on Automations. Add other host methods only when a preview needs them.
+- General settings, plugin settings and switches, and hotkey edits use the mock host; system actions and native file browsing remain simulated.
 - Restart the development server after changing `server.ts`.
 
 ## Verification

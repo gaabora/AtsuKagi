@@ -4,6 +4,7 @@ class AutomationsController {
     this.root = null;
     this.data = null;
     this.availableActions = [];
+    this.actionLabels = {};
     this.draft = null;
     this.editorMode = '';
     this.message = '';
@@ -18,6 +19,7 @@ class AutomationsController {
   }
 
   applyState(state) {
+    this.actionLabels = Object.fromEntries((state?.plugins?.pages || []).flatMap((page) => (page.actions || []).filter((action) => action.action && action.label).map((action) => [action.action, action.label])));
     this.availableActions = this._collectAvailableActions(state);
     this._capturePageRequest(state?.pageRequest);
     const section = document.getElementById('section-plugin-Automations');
@@ -120,6 +122,7 @@ class AutomationsController {
         ${this.timetable?.open ? this._renderTimetable() : ''}
         ${this.pendingConfirmation ? this._renderConfirmation() : ''}
       </div>`;
+    SettingsUi.prepare(this.root);
     this.root.querySelectorAll('details[data-detail-key]').forEach((element) => { if (openDetails.includes(element.dataset.detailKey)) element.open = true; });
     if (focusSelector) this.root.querySelector(focusSelector)?.focus({ preventScroll: true });
   }
@@ -130,8 +133,8 @@ class AutomationsController {
     const battery = runtime.battery || {};
     const batteryLabel = battery.hasBattery ? `${battery.percent}% ${battery.charging ? 'charging' : battery.powerSource || ''}` : 'No battery';
     const nextLabel = runtime.nextDue?.known ? `Next: ${runtime.nextDue.name} in ${this._formatDuration(runtime.nextDue.secondsUntil)}` : 'No known next run';
-    return `<div class="automation-page-heading"><div><p class="automation-eyebrow">MAKE IT AUTOMATIC</p><h2>Automations</h2><p class="automation-muted">Small rules that take care of everyday tasks.</p></div><button type="button" class="app-btn" data-automation-action="settings" aria-expanded="${this.root.closest('.settings-section').classList.contains('show-automation-settings')}">Scheduler settings</button></div>
-      <div class="automation-status-bar"><span class="automation-badge ${runtime.running ? 'is-on' : ''}">${runtime.running ? 'Scheduler on' : 'Scheduler off'}</span><span>${enabled} of ${this.data.automations.length} rules enabled</span>${!runtime.running ? '<span>Scheduled rules will not run.</span>' : ''}</div><div class="automation-quick-actions"><span>${this._escape(nextLabel)} · ${this._escape(batteryLabel)}</span><button type="button" class="app-btn" data-automation-action="show-battery-osd">Show battery information</button><button type="button" class="app-btn" data-automation-action="show-sleep-osd">Show sleep countdown</button></div>`;
+    return `<div class="automation-page-heading"><div><h2>Automations</h2><p class="automation-muted">Small rules that take care of everyday tasks.</p></div><button type="button" class="app-btn" data-automation-action="settings" aria-expanded="${this.root.closest('.settings-section').classList.contains('show-automation-settings')}">Scheduler settings</button></div>
+      <div class="automation-status-bar"><span class="ui-status ${runtime.running ? 'is-on' : ''}">${runtime.running ? 'Scheduler on' : 'Scheduler off'}</span><span>${enabled} of ${this.data.automations.length} rules enabled</span>${!runtime.running ? '<span>Scheduled rules will not run.</span>' : ''}</div><div class="automation-quick-actions"><span>${this._escape(nextLabel)} · ${this._escape(batteryLabel)}</span><button type="button" class="app-btn" data-automation-action="show-battery-osd">Show battery information</button><button type="button" class="app-btn" data-automation-action="show-sleep-osd">Show sleep countdown</button></div>`;
   }
 
   _renderConfirmation() {
@@ -139,7 +142,7 @@ class AutomationsController {
     const discards = type === 'discard' || type === 'switch';
     const title = discards ? 'Discard unsaved changes?' : type === 'delete' ? 'Delete this automation?' : 'Run without conditions?';
     const text = discards ? 'Your edits have not been saved.' : type === 'delete' ? 'This removes the saved rule.' : 'This performs the action now. Triggers and conditions are ignored.';
-    return `<div class="automation-dialog-backdrop"><div class="automation-confirm" role="alertdialog" aria-modal="true" aria-labelledby="automation-confirm-title" aria-describedby="automation-confirm-text"><h3 id="automation-confirm-title">${title}</h3><p id="automation-confirm-text">${text}</p><div class="automation-inline-actions"><button type="button" class="app-btn" data-automation-action="dismiss-confirm">${discards ? 'Keep editing' : 'Cancel'}</button><button type="button" class="app-btn app-btn-primary" data-automation-action="accept-confirm">${discards ? 'Discard changes' : type === 'delete' ? 'Delete rule' : 'Run action'}</button></div></div></div>`;
+    return SettingsUi.dialog('automation-confirm', title, `<p id="automation-confirm-text">${text}</p>`, `<button type="button" class="app-btn" data-automation-action="dismiss-confirm">${discards ? 'Keep editing' : 'Cancel'}</button><button type="button" class="app-btn app-btn-primary" data-automation-action="accept-confirm">${discards ? 'Discard changes' : type === 'delete' ? 'Delete rule' : 'Run action'}</button>`);
   }
 
   _requestConfirmation(type, automationId = '') {
@@ -149,7 +152,7 @@ class AutomationsController {
   }
 
   _renderToolbar() {
-    return `<div class="automation-toolbar"><button type="button" class="app-btn app-btn-primary" data-automation-action="add">+ New automation</button><details class="automation-menu automation-templates"><summary>Start from a template</summary><div class="automation-menu-items">
+    return `<div class="automation-toolbar"><button type="button" class="app-btn app-btn-primary" data-automation-action="add">+ New automation</button><details class="ui-menu automation-templates"><summary>Start from a template</summary><div class="ui-menu-items">
       ${[['keep-awake', 'Keep awake during work hours'], ['low-battery', 'Low battery warning'], ['fake-screensaver', 'Start a screensaver'], ['dismiss-popup', 'Dismiss a popup']].map(([key, label]) => `<button type="button" data-automation-action="template" data-template="${key}">${label}</button>`).join('')}
       </div></details></div>`;
   }
@@ -167,10 +170,10 @@ class AutomationsController {
     const lastResult = runtime.lastResult;
     const lastLabel = lastResult?.time ? `Last run: ${lastResult.ok ? 'completed' : 'failed'} · ${this._formatTimestamp(lastResult.time)}` : 'No runs yet';
     return `<article class="automation-card ${errors.length ? 'is-invalid' : ''}" data-automation-id="${this._escape(automation.id)}">
-      <div class="automation-card-top"><div><span class="automation-badge ${errors.length ? 'is-error' : automation.enabled ? 'is-on' : ''}">${state}</span><h3>${this._escape(automation.name)}</h3></div><label class="automation-switch"><input type="checkbox" role="switch" aria-label="Enable ${this._escape(automation.name)}" data-automation-toggle="${this._escape(automation.id)}" ${automation.enabled ? 'checked' : ''}><span aria-hidden="true"></span></label></div>
+      <div class="automation-card-top"><div><span class="ui-status ${errors.length ? 'is-error' : automation.enabled ? 'is-on' : ''}">${state}</span><h3>${this._escape(automation.name)}</h3></div><label class="app-switch"><input type="checkbox" role="switch" aria-label="Enable ${this._escape(automation.name)}" data-automation-toggle="${this._escape(automation.id)}" ${automation.enabled ? 'checked' : ''}><span class="app-switch-view" aria-hidden="true"></span></label></div>
       <div class="automation-rule-summary"><p><span>When</span>${this._escape(this._triggerSummary(automation.triggers || []))}</p>${automation.conditions?.length ? `<p><span>Only if</span>${this._escape(this._conditionSummaryList(automation.conditions))}</p>` : ''}<p><span>Do</span>${this._escape(this._actionLabel(automation.action))}</p></div>
       ${errors.length ? `<p class="automation-field-error">${this._escape(errors.join(' '))}</p>` : ''}
-      <div class="automation-card-bottom"><small>${this._escape(runtime.nextDue?.known && automation.enabled && this.data.runtime.running ? `Next check in ${this._formatDuration(runtime.nextDue.secondsUntil)}` : lastLabel)}</small><div class="automation-row-actions"><button type="button" class="app-btn" data-automation-action="edit" data-id="${this._escape(automation.id)}">Edit</button><button type="button" class="app-btn" title="Run now if the conditions pass" data-automation-action="run" data-id="${this._escape(automation.id)}">Run now</button><details class="automation-menu"><summary aria-label="More options for ${this._escape(automation.name)}">•••</summary><div class="automation-menu-items">
+      <div class="automation-card-bottom"><small>${this._escape(runtime.nextDue?.known && automation.enabled && this.data.runtime.running ? `Next check in ${this._formatDuration(runtime.nextDue.secondsUntil)}` : lastLabel)}</small><div class="automation-row-actions"><button type="button" class="app-btn" data-automation-action="edit" data-id="${this._escape(automation.id)}">Edit</button><button type="button" class="app-btn" title="Run now if the conditions pass" data-automation-action="run" data-id="${this._escape(automation.id)}">Run now</button><details class="ui-menu"><summary aria-label="More options for ${this._escape(automation.name)}">•••</summary><div class="ui-menu-items">
         ${[['duplicate', 'Make a copy'], ['extend', 'Extend schedule'], ['test', 'Run action without conditions'], ['delete', 'Delete automation']].map(([key, label]) => `<button type="button" ${key === 'delete' ? 'class="automation-danger"' : ''} data-automation-action="${key}" data-id="${this._escape(automation.id)}">${label}</button>`).join('')}
       </div></details></div></div></article>`;
   }
@@ -179,11 +182,11 @@ class AutomationsController {
     const nameError = this.showErrors && !this.draft.name.trim();
     return `<div class="automation-editor" data-automation-editor>
       <div class="automation-editor-heading"><div><p class="automation-eyebrow">${this.editorMode === 'add' ? 'NEW RULE' : 'YOUR RULE'}</p><h2>${this.editorMode === 'add' ? 'Create an automation' : 'Edit automation'}</h2></div><button type="button" class="app-btn" data-automation-action="cancel-editor">Back to list</button></div>
-      <section class="automation-editor-panel"><div class="automation-form-grid"><label><span>Name</span><input class="app-input" placeholder="e.g. Keep awake at work" aria-label="Name" data-draft-field="name" aria-invalid="${!!nameError}" value="${this._escape(this.draft.name)}"><small class="automation-field-error" data-name-error>${nameError ? 'Give this automation a name.' : ''}</small></label><label class="automation-check"><input type="checkbox" data-draft-field="enabled" ${this.draft.enabled ? 'checked' : ''}>Enable this rule</label></div></section>
+      <section class="automation-editor-panel"><div class="automation-form-grid">${SettingsUi.field('automation-name', 'Name', `<input id="automation-name" class="app-input-text" aria-describedby="automation-name-error" placeholder="e.g. Keep awake at work" aria-label="Name" data-draft-field="name" aria-invalid="${!!nameError}" value="${this._escape(this.draft.name)}">`, '', nameError ? 'Give this automation a name.' : '')}<label class="automation-check"><input type="checkbox" data-draft-field="enabled" ${this.draft.enabled ? 'checked' : ''}>Enable this rule</label></div></section>
       <section class="automation-editor-panel"><div class="automation-section-heading"><h3><span class="automation-step">1</span>When</h3><button type="button" class="app-btn" data-automation-action="add-schedule">+ Add trigger</button></div><p class="automation-muted">Run when any of these triggers is due. Times use your computer's local time.</p><div class="automation-trigger-list">${this.draft.triggers.map((trigger, idx) => this._renderTrigger(trigger, idx)).join('') || '<p class="automation-field-error">Add at least one trigger.</p>'}</div></section>
       <section class="automation-editor-panel"><div class="automation-section-heading"><h3><span class="automation-step">2</span>Only if <small>optional</small></h3><button type="button" class="app-btn" data-automation-action="add-condition">+ Add condition</button></div><p class="automation-muted">All conditions below must be true. Leave empty to run without conditions.</p><div class="automation-condition-list">${this.draft.conditions.map((condition) => this._renderCondition(condition, 0)).join('')}</div><details data-detail-key="condition-tools" class="automation-details"><summary>More condition options</summary><div class="automation-inline-actions"><button type="button" class="app-btn" data-automation-action="add-or">Any of a group</button><button type="button" class="app-btn" data-automation-action="add-not">Exclude a condition</button></div></details></section>
       <section class="automation-editor-panel"><h3><span class="automation-step">3</span>Do this</h3>${this._renderActionPicker()}</section>
-      <details data-detail-key="rule-options" class="automation-editor-panel automation-details"><summary>More settings</summary><div class="automation-options-grid">${this._renderOption('logRuns', 'Keep a run log')}${this._renderOption('notifyOnError', 'Notify me if the action fails')}${this._renderOption('catchUp', 'Run a missed schedule after startup or wake')}${this._renderOption('showInTray', 'Show in tray menu')}<label><span>When conditions stay true</span><select class="app-input" data-draft-option="conditionMode"><option value="each-trigger" ${this.draft.options.conditionMode === 'each-trigger' ? 'selected' : ''}>Run at every matching trigger</option><option value="on-enter" ${this.draft.options.conditionMode === 'on-enter' ? 'selected' : ''}>Run once, then wait for conditions to become false</option></select></label></div></details>
+      <details data-detail-key="rule-options" class="automation-editor-panel automation-details"><summary>More settings</summary><div class="automation-options-grid">${this._renderOption('logRuns', 'Keep a run log')}${this._renderOption('notifyOnError', 'Notify me if the action fails')}${this._renderOption('catchUp', 'Run a missed schedule after startup or wake')}${this._renderOption('showInTray', 'Show in tray menu')}<label><span>When conditions stay true</span><select class="app-input-text" data-draft-option="conditionMode"><option value="each-trigger" ${this.draft.options.conditionMode === 'each-trigger' ? 'selected' : ''}>Run at every matching trigger</option><option value="on-enter" ${this.draft.options.conditionMode === 'on-enter' ? 'selected' : ''}>Run once, then wait for conditions to become false</option></select></label></div></details>
       <div class="automation-preview" aria-live="polite">${this._renderPreview()}</div>
       <div class="automation-editor-footer"><span>Changes apply after saving.</span><div><button type="button" class="app-btn" data-automation-action="cancel-editor">Cancel</button><button type="button" class="app-btn app-btn-primary" data-automation-action="save-editor">Save automation</button></div></div>
     </div>`;
@@ -208,18 +211,28 @@ class AutomationsController {
     const fields = schedule ? this._scheduleFields(trigger) : { mode: 'interval' };
     const mode = trigger._mode || fields.mode;
     let inputs = '';
-    if (mode === 'interval') inputs = `<label><span>Check every, seconds</span><input class="app-input" type="number" min="1" max="59.999" step="0.001" data-trigger-seconds value="${Number(trigger.value) / 1000}"></label><p class="automation-muted">For checks faster than a minute. For longer intervals, use a schedule.</p>`;
-    else if (mode === 'custom') inputs = `<label><span>Cron expression</span><input class="app-input" data-trigger-field="value" value="${this._escape(trigger.value)}" placeholder="minute hour day month weekday"></label><p class="automation-muted">Five fields: minute, hour, day of month, month, weekday.</p>`;
-    else inputs = `${mode === 'time' ? `<label><span>At local time</span><input class="app-input" type="time" data-schedule-field="time" value="${fields.time || '09:00'}"></label>` : `<div class="automation-two-columns"><label><span>From hour</span><input class="app-input" type="number" min="0" max="23" data-schedule-field="start" value="${fields.start ?? 8}"></label><label><span>Through hour (included)</span><input class="app-input" type="number" min="0" max="23" data-schedule-field="end" value="${fields.end ?? 17}"></label></div>`}<div class="automation-days" role="group" aria-label="Days of the week">${[1, 2, 3, 4, 5, 6, 0].map((dayIdx) => `<label><input type="checkbox" data-schedule-day="${dayIdx}" ${fields.days?.includes(dayIdx) ? 'checked' : ''}><span>${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][dayIdx]}</span></label>`).join('')}</div>`;
-    let error = '';
-    try { if (schedule) this._parseCron(trigger.value); else if (Number(trigger.value) < 1000 || Number(trigger.value) >= 60000) error = 'Use an interval from 1 to 59.999 seconds.'; } catch (failure) { error = failure.message; }
-    return `<div class="automation-trigger" data-trigger-index="${idx}"><div class="automation-section-heading"><strong>Trigger ${idx + 1}</strong><button type="button" class="app-btn" data-automation-action="delete-trigger" data-trigger-index="${idx}" aria-label="Remove trigger ${idx + 1}">Remove</button></div><label><span>When to check</span><select class="app-input" aria-label="When to check" data-trigger-mode>${[['time', 'At a set time'], ['hours', 'Every minute during selected hours'], ['interval', 'Every few seconds'], ['custom', 'Custom schedule (cron)']].map(([key, label]) => `<option value="${key}" ${mode === key ? 'selected' : ''}>${label}</option>`).join('')}</select></label>${inputs}<p class="automation-trigger-preview ${error ? 'automation-field-error' : 'automation-muted'}">${this._escape(error || (schedule ? this._cronPreview(trigger.value) : this._intervalPreview(trigger.value)))}</p><details class="automation-details" data-detail-key="trigger-${idx}"><summary>More trigger options</summary><label><span>Stop after this date (optional)</span><input class="app-input" type="date" data-trigger-field="expires" value="${this._escape(trigger.expires || '')}"></label><div class="automation-inline-actions">${schedule ? `<button type="button" class="app-btn" data-automation-action="timetable" data-trigger-index="${idx}">Weekly grid</button>` : ''}<button type="button" class="app-btn" data-automation-action="duplicate-trigger" data-trigger-index="${idx}">Copy trigger</button></div></details></div>`;
+    if (mode === 'interval') inputs = `<label><span>Check every, seconds</span><input class="app-input-text" type="number" min="1" max="59.999" step="0.001" data-trigger-seconds value="${Number(trigger.value) / 1000}"></label><p class="automation-muted">For checks faster than a minute. For longer intervals, use a schedule.</p>`;
+    else if (mode === 'custom') inputs = `<label><span>Cron expression</span><input class="app-input-text" data-trigger-field="value" value="${this._escape(trigger.value)}" placeholder="minute hour day month weekday"></label><p class="automation-muted">Five fields: minute, hour, day of month, month, weekday.</p>`;
+    else inputs = `${mode === 'time' ? `<label><span>At local time</span><input class="app-input-text" type="time" data-schedule-field="time" value="${fields.time || '09:00'}"></label>` : `<div class="automation-two-columns"><label><span>From hour</span><input class="app-input-text" type="number" min="0" max="23" data-schedule-field="start" value="${fields.start ?? 8}"></label><label><span>Through hour (included)</span><input class="app-input-text" type="number" min="0" max="23" data-schedule-field="end" value="${fields.end ?? 17}"></label></div>`}${SettingsUi.dayPicker(fields.days)}`;
+    const error = this._triggerError(trigger);
+    return `<div class="automation-trigger" data-trigger-index="${idx}"><div class="automation-section-heading"><strong>Trigger ${idx + 1}</strong><button type="button" class="app-btn" data-automation-action="delete-trigger" data-trigger-index="${idx}" aria-label="Remove trigger ${idx + 1}">Remove</button></div><label><span>When to check</span><select class="app-input-text" aria-label="When to check" data-trigger-mode>${[['time', 'At a set time'], ['hours', 'Every minute during selected hours'], ['interval', 'Every few seconds'], ['custom', 'Custom schedule (cron)']].map(([key, label]) => `<option value="${key}" ${mode === key ? 'selected' : ''}>${label}</option>`).join('')}</select></label>${inputs}<p class="automation-trigger-preview ${error ? 'automation-field-error' : 'automation-muted'}">${this._escape(error || (schedule ? this._cronPreview(trigger.value) : this._intervalPreview(trigger.value)))}</p><details class="automation-details" data-detail-key="trigger-${idx}"><summary>More trigger options</summary><label><span>Stop after this date (optional)</span><input class="app-input-text" type="date" data-trigger-field="expires" value="${this._escape(trigger.expires || '')}"></label><div class="automation-inline-actions">${schedule ? `<button type="button" class="app-btn" data-automation-action="timetable" data-trigger-index="${idx}">Weekly grid</button>` : ''}<button type="button" class="app-btn" data-automation-action="duplicate-trigger" data-trigger-index="${idx}">Copy trigger</button></div></details></div>`;
+  }
+
+  _triggerError(trigger) {
+    if (trigger.expires && !this._validDate(trigger.expires)) return 'Choose a valid stop date.';
+    if (trigger.type === 'interval') {
+      const interval = Number(trigger.value);
+      return Number.isInteger(interval) && interval >= 1000 && interval < 60000 ? '' : 'Use an interval from 1 to 59.999 seconds.';
+    }
+    try { this._parseCron(trigger.value); }
+    catch (error) { return trigger._schedule?.days?.length === 0 ? 'Select at least one day.' : error.message; }
+    return '';
   }
 
   _actionLabel(actionString) {
     const labels = { PreventSleep: 'Keep the computer awake', ShowLowBatteryOsd: 'Show battery information', ShowTimeUntilSleep: 'Show time until sleep', StartFakeScreensaver: 'Start the black screensaver', StopFakeScreensaver: 'Stop the screensaver', DismissMatchingWindows: 'Dismiss matching windows' };
     const name = this._actionName(actionString);
-    return labels[name] || name.replace(/([a-z])([A-Z])/g, '$1 $2') || 'Choose an action';
+    return this.actionLabels[name] || labels[name] || name.replace(/([a-z])([A-Z])/g, '$1 $2') || 'Choose an action';
   }
 
   _renderActionPicker() {
@@ -227,10 +240,18 @@ class AutomationsController {
     const simpleActions = ['PreventSleep', 'ShowLowBatteryOsd', 'ShowTimeUntilSleep', 'StartFakeScreensaver', 'StopFakeScreensaver'];
     const isSimple = simpleActions.includes(name) && this.draft.action === `${name}()`;
     const args = this._dismissArguments(this.draft.action);
-    const actionError = this.showErrors ? this._validateAutomation(this.draft).find((errorText) => /^(Action|Unknown action|Window selector|Choose a key)/.test(errorText)) || '' : '';
-    const unavailable = name && !this.availableActions.includes(name) ? `<option selected value="${this._escape(name)}">${this._escape(name)} (unavailable)</option>` : '';
-    const parameters = args ? `<label><span>Window selector</span><input class="app-input" data-action-param="0" value="${this._escape(args[0])}" placeholder="e.g. ahk_exe notepad.exe"></label><label><span>Key to send</span><input class="app-input" data-action-param="1" value="${this._escape(args[1])}" placeholder="{Escape}"></label><p class="automation-muted">Sends the key to matching windows without bringing them to the front.</p>` : '';
-    return `<label><span>Action</span><select class="app-input" aria-label="Action" aria-invalid="${!!actionError}" data-action-choice>${unavailable}<option value="">Choose an action</option>${this.availableActions.map((action) => `<option value="${this._escape(action)}" ${name === action ? 'selected' : ''}>${this._escape(this._actionLabel(`${action}()`))}</option>`).join('')}</select></label>${parameters}<details class="automation-details" data-detail-key="action-command" ${this.draft.action && !isSimple && !args ? 'open' : ''}><summary>Action command and parameters</summary><p class="automation-muted">Other actions with parameters use the same command format as hotkeys. Existing commands are kept as entered.</p><label><span>Command</span><input class="app-input" data-draft-field="action" value="${this._escape(this.draft.action)}" placeholder="ActionName()"></label></details><small class="automation-field-error" data-action-error>${this._escape(actionError)}</small>`;
+    const actionError = this._actionError();
+    const unavailable = name && !this.availableActions.includes(name) ? `<option selected data-unavailable-action value="${this._escape(name)}">${this._escape(name)} (unavailable)</option>` : '';
+    const parameters = this._renderActionParameters(args);
+    return `<label><span>Action</span><select class="app-input-text" aria-label="Action" aria-invalid="${!!actionError}" data-action-choice>${unavailable}<option value="">Choose an action</option>${this.availableActions.map((action) => `<option value="${this._escape(action)}" ${name === action ? 'selected' : ''}>${this._escape(this._actionLabel(`${action}()`))}</option>`).join('')}</select></label><div data-action-parameters>${parameters}</div><details class="automation-details" data-detail-key="action-command" ${this.draft.action && !isSimple && !args ? 'open' : ''}><summary>Action command and parameters</summary><p class="automation-muted">Other actions with parameters use the same command format as hotkeys. Existing commands are kept as entered.</p><label><span>Command</span><input class="app-input-text" data-draft-field="action" value="${this._escape(this.draft.action)}" placeholder="ActionName()"></label></details><small class="automation-field-error" data-action-error>${this._escape(actionError)}</small>`;
+  }
+
+  _actionError() {
+    return this.showErrors ? this._validateAutomation(this.draft).find((errorText) => /^(Action|Unknown action|Window selector|Choose a key)/.test(errorText)) || '' : '';
+  }
+
+  _renderActionParameters(args) {
+    return args ? `<label><span>Window selector</span><input class="app-input-text" data-action-param="0" value="${this._escape(args[0])}" placeholder="e.g. ahk_exe notepad.exe"></label><label><span>Key to send</span><input class="app-input-text" data-action-param="1" value="${this._escape(args[1])}" placeholder="{Escape}"></label><p class="automation-muted">Sends the key to matching windows without bringing them to the front.</p>` : '';
   }
 
   _dismissArguments(action) {
@@ -254,9 +275,9 @@ class AutomationsController {
     const input = condition.type === 'charging'
       ? `<label class="automation-check"><input type="checkbox" data-condition-field="value" ${condition.value ? 'checked' : ''}><span>Required</span></label>`
       : condition.type === 'power-source'
-        ? `<select class="app-input" data-condition-field="value"><option value="battery" ${condition.value === 'battery' ? 'selected' : ''}>Battery</option><option value="ac" ${condition.value === 'ac' ? 'selected' : ''}>AC power</option></select>`
-        : `<input class="app-input" aria-label="${this._escape(this._conditionTypes().find((entry) => entry.value === condition.type)?.label || 'Condition value')}" data-condition-field="value" ${condition.type === 'idle' ? 'data-condition-seconds' : ''} type="${this._conditionUsesNumber(condition.type) ? 'number' : 'text'}" ${this._conditionUsesNumber(condition.type) ? 'min="0"' : 'placeholder="e.g. ahk_exe notepad.exe"'} value="${this._escape(condition.type === 'idle' ? Number(condition.value) / 1000 : condition.value ?? '')}">`;
-    return `<div class="automation-condition" data-condition-id="${conditionId}" style="--condition-depth:${depth}"><select class="app-input" aria-label="Condition type" data-condition-field="type">${typeOptions}</select>${input}<button type="button" data-automation-action="wrap-condition-not" data-condition-id="${conditionId}">Exclude</button><button type="button" data-automation-action="delete-condition" data-condition-id="${conditionId}">Remove</button></div>`;
+        ? `<select class="app-input-text" data-condition-field="value"><option value="battery" ${condition.value === 'battery' ? 'selected' : ''}>Battery</option><option value="ac" ${condition.value === 'ac' ? 'selected' : ''}>AC power</option></select>`
+        : `<input class="app-input-text" aria-label="${this._escape(this._conditionTypes().find((entry) => entry.value === condition.type)?.label || 'Condition value')}" data-condition-field="value" ${condition.type === 'idle' ? 'data-condition-seconds step="0.001"' : ''} type="${this._conditionUsesNumber(condition.type) ? 'number' : 'text'}" ${this._conditionUsesNumber(condition.type) ? 'min="0"' : 'placeholder="e.g. ahk_exe notepad.exe"'} value="${this._escape(condition.type === 'idle' ? Number(condition.value) / 1000 : condition.value ?? '')}">`;
+    return `<div class="automation-condition" data-condition-id="${conditionId}" style="--condition-depth:${depth}"><select class="app-input-text" aria-label="Condition type" data-condition-field="type">${typeOptions}</select>${input}<button type="button" data-automation-action="wrap-condition-not" data-condition-id="${conditionId}">Exclude</button><button type="button" data-automation-action="delete-condition" data-condition-id="${conditionId}">Remove</button></div>`;
   }
 
   _renderOption(key, label) {
@@ -264,28 +285,18 @@ class AutomationsController {
   }
 
   _renderTimetable() {
-    const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-    const hourHeaders = Array.from({ length: 24 }, (unusedValue, hour) => `<button type="button" class="automation-time-header" data-time-hour="${hour}">${`${hour}`.padStart(2, '0')}</button>`).join('');
-    const rows = dayNames.map((dayName, dayIdx) => {
-      const cells = Array.from({ length: 24 }, (unusedValue, hour) => `<button type="button" class="automation-time-cell${this.timetable.selection[dayIdx][hour] ? ' is-active' : ''}" data-time-day="${dayIdx}" data-time-hour="${hour}" aria-label="${dayName} ${hour}:00"></button>`).join('');
-      return `<button type="button" class="automation-time-day" data-time-day="${dayIdx}">${dayName}</button>${cells}`;
-    }).join('');
     const expressions = this._selectionToCron(this.timetable.selection);
-    return `
-      <div class="automation-dialog-backdrop" data-automation-timetable>
-        <div class="automation-timetable-dialog" role="dialog" aria-modal="true" aria-label="Weekly timetable">
-          <div class="automation-section-heading"><h3>${this.timetable.mode === 'extend' ? 'Extend schedule' : 'Weekly timetable'}</h3><button type="button" data-automation-action="close-timetable">Close</button></div>
-          <p>Select hours. Drag cells to paint. Day and hour headers toggle a full row or column. The rule checks every minute in each selected hour. Applying replaces this trigger, including its minute setting.</p>
-          <div class="automation-timetable"><span></span>${hourHeaders}${rows}</div>
-          <div class="automation-timetable-footer">
-            <label><span>Expiry ${this.timetable.mode === 'extend' ? '(required)' : '(optional)'}</span><input class="app-input" type="date" data-timetable-expiry value="${this._escape(this.timetable.expiry || '')}"></label>
-            <div><strong>Generated cron</strong><code>${this._escape(expressions.join(' | ') || 'Select at least one hour')}</code></div>
-            <div class="automation-inline-actions"><button type="button" class="app-btn app-btn-primary" data-automation-action="apply-timetable">Apply</button><button type="button" class="app-btn app-btn-default" data-automation-action="clear-timetable">Clear</button></div>
-          </div>
-        </div>
-      </div>
-    `;
+    return SettingsUi.dialog('automation-timetable', this.timetable.mode === 'extend' ? 'Extend schedule' : 'Weekly timetable', `
+      <p>Select hours with the pointer, Enter, or Space. Day and hour headers toggle a full row or column.</p>
+      <p class="field-description">Checks run every minute in selected hours. Applying replaces the current trigger and its minute setting.</p>
+      ${SettingsUi.weeklyGrid(this.timetable.selection)}
+      <label class="ui-field"><span>Stop date ${this.timetable.mode === 'extend' ? '(required)' : '(optional)'}</span><input class="app-input-text" type="date" data-timetable-expiry value="${this._escape(this.timetable.expiry || '')}"></label>
+      <div class="automation-timetable-footer"><strong>Generated cron</strong><code>${this._escape(expressions.join(' | ') || 'Select at least one hour')}</code></div>`, `
+      <button type="button" class="app-btn" data-automation-action="close-timetable">Cancel</button>
+      <button type="button" class="app-btn" data-automation-action="clear-timetable">Clear</button>
+      <button type="button" class="app-btn app-btn-primary" data-automation-action="apply-timetable">Apply</button>`, true);
   }
+
 
   _bindEvents() {
     this.root.addEventListener('click', (event) => this._handleClick(event));
@@ -295,24 +306,26 @@ class AutomationsController {
     this.root.addEventListener('pointerover', (event) => this._handlePointerOver(event));
     document.addEventListener('pointerup', () => { this.pointerPaint = null; });
     this.root.addEventListener('keydown', (event) => {
-      if (event.key === 'Tab' && (this.timetable || this.pendingConfirmation)) {
-        const controls = [...this.root.querySelectorAll('[aria-modal="true"] button, [aria-modal="true"] input')];
-        const next = event.shiftKey ? controls[controls.length - 1] : controls[0];
-        if ((event.shiftKey && document.activeElement === controls[0]) || (!event.shiftKey && document.activeElement === controls[controls.length - 1])) {
-          event.preventDefault();
-          next?.focus();
-        }
-      }
+      SettingsUi.trapModalFocus(this.root, event);
       if (event.key !== 'Escape') return;
       if (this.pendingConfirmation) { this.pendingConfirmation = null; this.render(); }
       else if (this.timetable) this._closeTimetable();
-      else this.root.querySelectorAll('.automation-menu[open]').forEach((element) => { element.open = false; });
+      else this.root.querySelectorAll('.ui-menu[open]').forEach((element) => { element.open = false; });
     });
   }
 
   _handleClick(event) {
-    this.root.querySelectorAll('.automation-menu[open]').forEach((element) => { if (!element.contains(event.target)) element.open = false; });
-    const dayHeader = event.target.closest('.automation-time-day[data-time-day]');
+    this.root.querySelectorAll('.ui-menu[open]').forEach((element) => { if (!element.contains(event.target)) element.open = false; });
+    const timeCell = event.target.closest('.ui-week-cell');
+    if (timeCell && this.timetable) {
+      if (event.detail === 0) {
+        const dayIdx = Number(timeCell.dataset.timeDay);
+        const hour = Number(timeCell.dataset.timeHour);
+        this._paintTimetableCell(dayIdx, hour, !this.timetable.selection[dayIdx][hour]);
+      }
+      return;
+    }
+    const dayHeader = event.target.closest('.ui-week-day[data-time-day]');
     if (dayHeader && this.timetable) {
       event.preventDefault();
       const dayIdx = Number(dayHeader.dataset.timeDay);
@@ -321,7 +334,7 @@ class AutomationsController {
       this.render();
       return;
     }
-    const hourHeader = event.target.closest('.automation-time-header[data-time-hour]');
+    const hourHeader = event.target.closest('.ui-week-hour[data-time-hour]');
     if (hourHeader && this.timetable) {
       event.preventDefault();
       const hour = Number(hourHeader.dataset.timeHour);
@@ -398,6 +411,10 @@ class AutomationsController {
   }
 
   _handleChange(event) {
+    if (event.target.matches('[data-timetable-expiry]') && this.timetable) {
+      this.timetable.expiry = event.target.value;
+      return;
+    }
     const toggle = event.target.closest('[data-automation-toggle]');
     if (toggle) {
       this._toggleAutomation(toggle.dataset.automationToggle, toggle.checked);
@@ -405,7 +422,7 @@ class AutomationsController {
     }
     if (!this.draft) return;
     this._syncDraftInput(event.target);
-    if (event.target.matches('select, [data-schedule-day]')) this.render();
+    if (event.target.matches('select, [data-day-value]')) this.render();
   }
 
   _handlePointerDown(event) {
@@ -439,7 +456,7 @@ class AutomationsController {
       return;
     }
     const triggerRow = target.closest('[data-trigger-index]');
-    if (triggerRow && target.matches('[data-trigger-mode], [data-trigger-seconds], [data-schedule-field], [data-schedule-day]')) {
+    if (triggerRow && target.matches('[data-trigger-mode], [data-trigger-seconds], [data-schedule-field], [data-day-value]')) {
       const trigger = this.draft.triggers[Number(triggerRow.dataset.triggerIndex)];
       if (target.matches('[data-trigger-mode]')) {
         trigger.type = target.value === 'interval' ? 'interval' : 'schedule';
@@ -448,7 +465,7 @@ class AutomationsController {
         delete trigger._schedule;
       } else if (target.matches('[data-trigger-seconds]')) trigger.value = Math.round(Number(target.value) * 1000);
       else {
-        const days = [...triggerRow.querySelectorAll('[data-schedule-day]:checked')].map((element) => element.dataset.scheduleDay).join(',');
+        const days = [...triggerRow.querySelectorAll('[data-day-value]:checked')].map((element) => element.dataset.dayValue).join(',');
         const time = triggerRow.querySelector('[data-schedule-field="time"]')?.value.split(':');
         const start = triggerRow.querySelector('[data-schedule-field="start"]')?.value;
         const end = triggerRow.querySelector('[data-schedule-field="end"]')?.value;
@@ -495,15 +512,39 @@ class AutomationsController {
     if (triggerElement) {
       const trigger = this.draft.triggers[Number(triggerElement.dataset.triggerIndex)];
       const previewElement = triggerElement.querySelector('.automation-trigger-preview');
-      if (previewElement) previewElement.textContent = trigger.type === 'schedule' ? this._cronPreview(trigger.value) : this._intervalPreview(trigger.value);
+      if (previewElement) {
+        const error = this._triggerError(trigger);
+        previewElement.textContent = error || (trigger.type === 'schedule' ? this._cronPreview(trigger.value) : this._intervalPreview(trigger.value));
+        previewElement.classList.toggle('automation-field-error', !!error);
+        previewElement.classList.toggle('automation-muted', !error);
+      }
     }
     const previewRoot = this.root.querySelector('.automation-preview');
     if (!previewRoot) return;
     previewRoot.innerHTML = this._renderPreview();
-    const nameError = this.root.querySelector('[data-name-error]');
+    if (this.message === 'Check the rule below before saving.' && !this._validateAutomation(this.draft).length) {
+      this._clearMessage();
+      this.root.querySelector('.automation-message')?.remove();
+    }
+    const nameError = this.root.querySelector('#automation-name-error');
     if (nameError) nameError.textContent = this.showErrors && !this.draft.name.trim() ? 'Give this automation a name.' : '';
     const nameInput = this.root.querySelector('[data-draft-field="name"]');
     nameInput?.setAttribute('aria-invalid', this.showErrors && !this.draft.name.trim());
+    const actionSelect = this.root.querySelector('[data-action-choice]');
+    const actionError = this._actionError();
+    const actionName = this._actionName(this.draft.action);
+    if (target.matches('[data-draft-field="action"]')) {
+      actionSelect.querySelectorAll('[data-unavailable-action]').forEach((option) => option.remove());
+      if (actionName && ![...actionSelect.options].some((option) => option.value === actionName)) {
+        const option = new Option(`${actionName} (unavailable)`, actionName);
+        option.setAttribute('data-unavailable-action', '');
+        actionSelect.add(option);
+      }
+      actionSelect.value = actionName;
+      this.root.querySelector('[data-action-parameters]').innerHTML = this._renderActionParameters(this._dismissArguments(this.draft.action));
+    }
+    actionSelect?.setAttribute('aria-invalid', !!actionError);
+    this.root.querySelector('[data-action-error]').textContent = actionError;
   }
 
   _openEditor(automation, mode) {
@@ -724,6 +765,7 @@ class AutomationsController {
     this.timetable.selection[dayIdx][hour] = enabled;
     const cell = this.root.querySelector(`[data-time-day="${dayIdx}"][data-time-hour="${hour}"]`);
     cell?.classList.toggle('is-active', enabled);
+    cell?.setAttribute('aria-pressed', enabled);
     const code = this.root.querySelector('.automation-timetable-footer code');
     if (code) code.textContent = this._selectionToCron(this.timetable.selection).join(' | ') || 'Select at least one hour';
   }
@@ -781,7 +823,6 @@ class AutomationsController {
   _compactNumbers(values) {
     if (!values.length) return '*';
     const sortedValues = [...new Set(values)].sort((firstValue, secondValue) => firstValue - secondValue);
-    if (sortedValues.length === 24 && sortedValues[0] === 0 && sortedValues[23] === 23) return '*';
     const parts = [];
     let rangeStart = sortedValues[0];
     let previousValue = sortedValues[0];
@@ -983,18 +1024,24 @@ class AutomationsController {
   }
 
   _nextRunPreview(automation) {
+    const now = new Date();
     let nextDate = null;
+    let nextInterval = null;
     (automation.triggers || []).forEach((trigger) => {
-      if (trigger.type !== 'schedule') return;
       try {
-        const candidate = this._findNextCron(this._parseCron(trigger.value));
-        if (candidate && (!nextDate || candidate < nextDate) && (!trigger.expires || candidate <= new Date(`${trigger.expires}T23:59:59`))) nextDate = candidate;
+        const interval = Number(trigger.value);
+        if (trigger.type === 'interval' && (!Number.isInteger(interval) || interval < 1000 || interval >= 60000)) return;
+        const candidate = trigger.type === 'interval' ? new Date(now.getTime() + interval) : this._findNextCron(this._parseCron(trigger.value));
+        if (!candidate || (trigger.expires && (!this._validDate(trigger.expires) || candidate > new Date(`${trigger.expires}T23:59:59`)))) return;
+        if (!nextDate || candidate < nextDate) {
+          nextDate = candidate;
+          nextInterval = trigger.type === 'interval' ? interval : null;
+        }
       } catch (error) {
       }
     });
-    const intervalValues = (automation.triggers || []).filter((trigger) => trigger.type === 'interval').map((trigger) => Number(trigger.value)).filter(Number.isFinite);
-    if (!nextDate && intervalValues.length) return `Next interval check in about ${Math.min(...intervalValues)} ms.`;
-    return nextDate ? `Next schedule match: ${nextDate.toLocaleString()}.` : 'Next run is not known.';
+    if (nextInterval !== null) return `Next interval check in about ${nextInterval / 1000} seconds after the rule starts.`;
+    return nextDate ? `Next schedule match: ${nextDate.toLocaleString()}.` : 'No upcoming check with the current triggers.';
   }
 
   _findNextCron(parsed) {

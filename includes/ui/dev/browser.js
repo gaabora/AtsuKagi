@@ -1,7 +1,7 @@
 class BrowserMockBridge {
-  constructor(scenario) {
+  constructor(scenario, source) {
     this.scenario = scenario;
-    this.storageKey = `haribol.ui-dev.data.v1.${scenario}`;
+    this.storageKey = `haribol.ui-dev.data.v1.${source}.${scenario}`;
     this.data = this.readStorage(localStorage, this.storageKey) || window.createSettingsDevData(scenario);
     this.availableActions = ['PreventSleep', 'DismissMatchingWindows', 'ShowLowBatteryOsd', 'ShowTimeUntilSleep', 'StartFakeScreensaver', 'StopFakeScreensaver'];
     this.logId = 0;
@@ -85,8 +85,38 @@ class BrowserMockBridge {
     return result;
   }
 
+  saveGeneralSetting(key, value) {
+    const field = this.data.state.generalPage?.sections.flatMap((section) => section.fields).find((entry) => entry.key === key);
+    if (!field) return { ok: false, error: 'Preview field not found' };
+    const previous = field.value;
+    field.value = value;
+    const result = this.persist();
+    if (!result.ok) field.value = previous;
+    return result;
+  }
+
+  saveHotkey(oldHotkey, hotkey, action) {
+    const previous = this.data.state.hotkeys;
+    this.data.state.hotkeys = previous.filter((entry) => entry.hotKey !== oldHotkey && entry.hotKey !== hotkey);
+    this.data.state.hotkeys.push({ hotKey: hotkey, action });
+    const result = this.persist();
+    if (!result.ok) this.data.state.hotkeys = previous;
+    return result;
+  }
+
+  addHotkey(hotkey, action) { return this.saveHotkey('', hotkey, action); }
+
+  removeHotkey(hotkey) {
+    const previous = this.data.state.hotkeys;
+    this.data.state.hotkeys = previous.filter((entry) => entry.hotKey !== hotkey);
+    const result = this.persist();
+    if (!result.ok) this.data.state.hotkeys = previous;
+    return result;
+  }
+
   togglePlugin(pluginId, enabled) {
-    this.data.state.plugins.disabled = enabled ? [] : [pluginId];
+    this.data.state.plugins.disabled = this.data.state.plugins.disabled.filter((entry) => entry !== pluginId);
+    if (!enabled) this.data.state.plugins.disabled.push(pluginId);
     return this.persist();
   }
 
@@ -100,8 +130,9 @@ class BrowserMockBridge {
   const params = new URLSearchParams(location.search);
   const scenarios = ['normal', 'empty', 'long', 'invalid', 'save-error'];
   const scenario = scenarios.includes(params.get('scenario')) ? params.get('scenario') : 'normal';
-  const bridge = new BrowserMockBridge(scenario);
-  const sessionKey = `haribol.ui-dev.session.v1.${scenario}`;
+  const source = params.get('source') === 'debug' ? 'debug' : 'examples';
+  const bridge = new BrowserMockBridge(scenario, source);
+  const sessionKey = `haribol.ui-dev.session.v1.${source}.${scenario}`;
   let sessionSavingEnabled = true;
   window.settingsDevHostBridge = bridge;
 
@@ -117,10 +148,25 @@ class BrowserMockBridge {
     } catch (error) { console.warn('Could not save browser preview draft', error); }
   };
 
-  document.addEventListener('DOMContentLoaded', () => {
+  document.addEventListener('DOMContentLoaded', async () => {
+    let sourceError = '';
+    if (source === 'debug') {
+      try {
+        const response = await fetch('/__dev/state');
+        const result = await response.json();
+        if (!result.ok) throw new Error(result.error);
+        const fingerprint = JSON.stringify(result.state);
+        if (bridge.data.debugFingerprint !== fingerprint) {
+          bridge.data.state = result.state;
+          bridge.data.debugFingerprint = fingerprint;
+        }
+        const actions = bridge.data.state.plugins.pages.flatMap((page) => (page.actions || []).map((action) => action.action));
+        bridge.availableActions = [...new Set([...bridge.availableActions, ...actions])].sort();
+      } catch (error) { sourceError = `Could not load _debug.js: ${error.message}`; }
+    }
     const saved = bridge.readStorage(sessionStorage, sessionKey);
     const page = window.settingsPage;
-    page.applyState({ ...bridge.data.state, theme: params.get('theme') === 'dark' ? 'dark' : 'light', openPage: saved?.section || params.get('page') || 'plugin-Automations' });
+    page.applyState({ ...bridge.data.state, theme: params.has('theme') ? (params.get('theme') === 'dark' ? 'dark' : 'light') : bridge.data.state.theme, openPage: saved?.section || params.get('page') || 'plugin-Automations' });
     if (saved?.draft) {
       page.automations._openEditor(saved.draft, saved.editorMode || 'edit');
       if (saved.initialDraft) page.automations.initialDraft = saved.initialDraft;
@@ -130,10 +176,21 @@ class BrowserMockBridge {
     requestAnimationFrame(() => { document.querySelector('.settings-page-shell').scrollTop = saved?.scrollTop || 0; });
 
     const toolbar = document.createElement('div');
-    toolbar.style.cssText = 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 12px;background:#fff3cd;color:#332700;font:13px sans-serif;';
-    toolbar.innerHTML = `<strong>Browser preview</strong><span>Mock data only</span><label>Example <select>${scenarios.map((entry) => `<option ${entry === scenario ? 'selected' : ''}>${entry}</option>`).join('')}</select></label><label>Dark theme <input type="checkbox" ${params.get('theme') === 'dark' ? 'checked' : ''}></label><button type="button">Reset example</button>`;
+    toolbar.className = 'ui-preview-toolbar';
+    toolbar.innerHTML = `<strong>Browser preview</strong><span>Browser changes only</span><label>Settings source <select data-preview-source><option value="examples" ${source === 'examples' ? 'selected' : ''}>Examples</option><option value="debug" ${source === 'debug' ? 'selected' : ''}>_debug.js</option></select></label><label>Automation example <select data-preview-scenario>${scenarios.map((entry) => `<option ${entry === scenario ? 'selected' : ''}>${entry}</option>`).join('')}</select></label><label>Dark theme <input type="checkbox" ${document.documentElement.dataset.theme === 'dark' ? 'checked' : ''}></label><button type="button">Reset example</button>`;
     document.querySelector('.settings-content').prepend(toolbar);
-    toolbar.querySelector('select').addEventListener('change', (event) => {
+    SettingsUi.prepare(toolbar);
+    toolbar.querySelector('[data-preview-source]').addEventListener('change', (event) => {
+      params.set('source', event.target.value);
+      location.search = params.toString();
+    });
+    if (sourceError) {
+      const error = document.createElement('p');
+      error.className = 'ui-field-error';
+      error.textContent = sourceError;
+      toolbar.append(error);
+    }
+    toolbar.querySelector('[data-preview-scenario]').addEventListener('change', (event) => {
       params.set('scenario', event.target.value);
       location.search = params.toString();
     });

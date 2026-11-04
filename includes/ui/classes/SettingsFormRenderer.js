@@ -9,8 +9,7 @@ class SettingsFormRenderer {
       return `
         <div class="setting-row plugin-setting-row" data-plugin-field-key="${this.form._escapeHtml(key)}" data-plugin-field-sig="${this.form._escapeHtml(pluginFieldSig || '')}">
           <div class="plugin-field-meta">
-            <label class="field-label">${this.form._escapeHtml(label)}</label>
-            ${description ? `<p class="field-description">${this.form._escapeHtml(description)}</p>` : ''}
+            ${SettingsUi.fieldMeta(inputIdBase, label, description)}
           </div>
           <div class="app-input-container">
             ${controlHtml}
@@ -22,8 +21,7 @@ class SettingsFormRenderer {
     return `
       <div class="setting-row">
         <div class="general-field-meta">
-          <label class="field-label" for="${this.form._escapeHtml(inputIdBase)}">${this.form._escapeHtml(label)}</label>
-          ${description ? `<p class="field-description">${this.form._escapeHtml(description)}</p>` : ''}
+          ${SettingsUi.fieldMeta(inputIdBase, label, description)}
         </div>
         <div class="app-input-container">
           ${controlHtml}
@@ -85,13 +83,13 @@ class SettingsFormRenderer {
         break;
       }
       case 'hotkey': {
-        const readable = AK_HumanizeAhkHotkey(`${value || ''}`) || 'Assign hotkey';
+        const readable = AK_HumanizeAhkHotkey(`${value ?? ''}`) || 'Assign hotkey';
         const hotkeyFieldId = isGeneral ? key : `pluginHotkey_${pluginId || 'plugin'}_${key}`.replace(/[^A-Za-z0-9_\-]/g, '_');
         const hotkeyBadgeClass = isGeneral ? 'hotkey-badge-large' : 'hotkey-badge-medium';
         const defaultHotkey = `${defaultValue || ''}`;
         controlHtml = `
           <div class="field-with-actions">
-            <input type="hidden" class="${fieldClass}" id="${this.form._escapeHtml(hotkeyFieldId)}" ${fieldAttrs} value="${this.form._escapeHtml(`${value || ''}`)}" />
+            <input type="hidden" class="${fieldClass}" id="${this.form._escapeHtml(hotkeyFieldId)}" ${fieldAttrs} value="${this.form._escapeHtml(`${value ?? ''}`)}" />
             <button type="button" class="app-btn hotkey-badge ${hotkeyBadgeClass}" data-hotkey-target="${this.form._escapeHtml(hotkeyFieldId)}" data-hotkey-display-for="${this.form._escapeHtml(hotkeyFieldId)}" data-hotkey-default="${this.form._escapeHtml(defaultHotkey)}" data-win-toggle="modal" data-win-target="#HotkeyRecorderDialog">
               <span class="hotkey-badge-label">${this.form._escapeHtml(readable)}</span>
             </button>
@@ -105,7 +103,7 @@ class SettingsFormRenderer {
         const colorSwatchId = `colorSwatch_${scope}_${pluginId || 'general'}_${key}`.replace(/[^A-Za-z0-9_]/g, '_');
         controlHtml = `
           <div class="field-with-actions">
-            <input class="app-input-text ${fieldClass}" type="text" id="${this.form._escapeHtml(colorInputId)}" ${fieldAttrs}${requiredAttr} data-color-swatch-id="${this.form._escapeHtml(colorSwatchId)}" value="${this.form._escapeHtml(`${value || ''}`)}" placeholder="${this.form._escapeHtml(`${defaultValue || ''}`)}" />
+            <input class="app-input-text ${fieldClass}" type="text" id="${this.form._escapeHtml(colorInputId)}" ${fieldAttrs}${requiredAttr} data-color-swatch-id="${this.form._escapeHtml(colorSwatchId)}" value="${this.form._escapeHtml(`${value ?? ''}`)}" placeholder="${this.form._escapeHtml(`${defaultValue || ''}`)}" />
             <div class="field-actions">
               <button id="${this.form._escapeHtml(colorBtnId)}" type="button" class="app-btn app-btn-subtle field-btn" data-color-input-id="${this.form._escapeHtml(colorInputId)}" data-color-swatch-id="${this.form._escapeHtml(colorSwatchId)}" data-win-toggle="modal" data-win-target="#ColorPickerDialog">
                 <span id="${this.form._escapeHtml(colorSwatchId)}" class="color-swatch-small" aria-hidden="true"></span>
@@ -126,7 +124,7 @@ class SettingsFormRenderer {
           : '';
         controlHtml = `
           <div class="field-with-actions">
-            <input class="app-input-text ${fieldClass}" type="text" id="${this.form._escapeHtml(inputIdBase)}" ${fieldAttrs}${requiredAttr} value="${this.form._escapeHtml(`${value || ''}`)}" />
+            <input class="app-input-text ${fieldClass}" type="text" id="${this.form._escapeHtml(inputIdBase)}" ${fieldAttrs}${requiredAttr} value="${this.form._escapeHtml(`${value ?? ''}`)}" />
             <div class="field-actions">${browseBtnHtml}</div>
           </div>
           ${pickerHtml}
@@ -182,7 +180,7 @@ class SettingsFormRenderer {
         const minAttr = Number.isFinite(Number(min)) ? ` min="${Number(min)}"` : '';
         const maxAttr = Number.isFinite(Number(max)) ? ` max="${Number(max)}"` : '';
         controlHtml = `
-          <input class="app-input-text ${fieldClass}" type="number" id="${this.form._escapeHtml(inputIdBase)}" ${fieldAttrs}${requiredAttr} value="${this.form._escapeHtml(`${value || ''}`)}"${minAttr}${maxAttr} />
+          <input class="app-input-text ${fieldClass}" type="number" id="${this.form._escapeHtml(inputIdBase)}" ${fieldAttrs}${requiredAttr} value="${this.form._escapeHtml(`${value ?? ''}`)}"${minAttr}${maxAttr} />
         `;
         break;
       }
@@ -208,7 +206,7 @@ class SettingsFormRenderer {
       }
       default: {
         controlHtml = `
-          <input class="app-input-text ${fieldClass}" type="text" id="${this.form._escapeHtml(inputIdBase)}" ${fieldAttrs}${requiredAttr} value="${this.form._escapeHtml(`${value || ''}`)}" />
+          <input class="app-input-text ${fieldClass}" type="text" id="${this.form._escapeHtml(inputIdBase)}" ${fieldAttrs}${requiredAttr} value="${this.form._escapeHtml(`${value ?? ''}`)}" />
         `;
       }
     }

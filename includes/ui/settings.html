@@ -98,8 +98,8 @@
       <!-- ═══ HOTKEYS ═══════════════════════════════════════════ -->
       <div id="section-hotkeys" class="settings-section">
         <div class="setting-group">
-          <!-- <h2>Hotkey Assignments</h2>
-          <p class="subtitle">Current hotkey bindings. Edit config.ini for advanced changes.</p> -->
+          <h2>Hotkeys</h2>
+          <p class="subtitle">Current key bindings. Change bindings on the General or plugin settings pages.</p>
           <div class="hotkeys-wrap">
             <div class="app-table-view-container">
               <table class="app-table-view">
@@ -123,9 +123,9 @@
         <div class="setting-group">
           <h2>Logs</h2>
           <div class="logs-toolbar" id="logs-toolbar">
-            <input type="text" id="logs-search" class="app-input-text logs-search-input" placeholder="Search logs..." autocomplete="off" />
+            <input type="text" id="logs-search" class="app-input-text logs-search-input" aria-label="Search logs" placeholder="Search logs..." autocomplete="off" />
             <div class="logs-filter-wrap">
-              <button type="button" id="logs-filter-btn" class="app-btn app-btn-subtle">All levels ▾</button>
+              <button type="button" id="logs-filter-btn" class="app-btn app-btn-subtle" aria-expanded="false" aria-controls="logs-filter-dropdown">All levels ▾</button>
               <div id="logs-filter-dropdown" class="logs-filter-dropdown">
                 <label><input type="checkbox" data-level="0" checked /> <span class="log-level-badge log-level-error">ERROR</span></label>
                 <label><input type="checkbox" data-level="1" checked /> <span class="log-level-badge log-level-warning">WARNING</span></label>
@@ -309,6 +309,7 @@
   
   <script src="classes/hotkeyUtils.js"></script>
   <script src="classes/SettingsFormSerializer.js"></script>
+  <script src="classes/SettingsUi.js"></script>
   <script src="classes/AhkHostBridge.js"></script>
   <script src="classes/LogsController.js"></script>
   <script src="classes/HotkeyRecorderController.js"></script>

@@ -7,6 +7,7 @@
 ## Ownership
 
 - Keep each class responsible for one settings concern.
+- `SettingsUi.js` owns shared field metadata, dialog shells and keyboard focus guards, day selection, weekly grids, and Windows UI control markup preparation.
 - `AhkHostBridge.js` is the frontend boundary for AHK callbacks.
 - `AutomationsController.js` owns the custom automation list, editor, validation, preview, and compact weekly timetable.
 - Renderer classes own generated markup contracts consumed by `SettingsPage`.
@@ -14,6 +15,9 @@
 ## Local Contracts
 
 - Preserve public methods called by `SettingsPage.js` and global bridge code.
+- Use bundled Windows UI buttons, text inputs, select wrappers, checkboxes, switches, and dialog markup. Shared additions use library theme variables and live outside feature-specific CSS.
+- Settings fields must associate their visible label and help text with the actual control. Numeric zero must stay visible.
+- Plugin pages without fields have no Reset All button; pages without fields or actions show an empty-state message.
 - Host return values must be normalized before page code relies on them.
 - `AhkHostBridge` owns JSON-normalized load, save, run, test, enable, disable, toggle, and OSD calls for `Automations`.
 - `AutomationsController` consumes one-time `automation` page requests and opens Edit or Extend by stable automation ID.
@@ -22,6 +26,9 @@
 - Action names have readable labels. The command field keeps support for existing parameter strings; simple popup commands also expose selector and key inputs.
 - Discard, delete, and run-without-conditions prompts use in-page dialogs with focus guards. A changed draft needs confirmation before Cancel closes it.
 - Keep `_mode` and `_schedule` editor data out of persisted automation records, together with condition UI IDs.
+- Command edits must update the action picker, popup parameter fields, and validation messages without replacing the focused command input.
+- Weekly timetable cells support pointer painting and native keyboard activation. Their `aria-pressed` state follows the selection.
+- The next-check preview compares valid schedule and interval triggers and skips entries past their stop date. It is an estimate, not the scheduler runtime state.
 - Keep structured automation UI out of the generic scalar plugin-field renderer.
 - Plugin list state includes `debugLevels` overrides and `globalDebugLevel`; `-1` in the selector means inherit the global level.
 

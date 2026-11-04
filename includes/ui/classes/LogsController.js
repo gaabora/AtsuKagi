@@ -194,18 +194,28 @@ class LogsController {
       filterBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
         filterDropdown.classList.toggle('open');
+        filterBtn.setAttribute('aria-expanded', filterDropdown.classList.contains('open'));
       });
       filterDropdown.addEventListener('click', (ev) => {
         ev.stopPropagation();
       });
-      document.addEventListener('click', () => filterDropdown.classList.remove('open'));
+      document.addEventListener('click', () => {
+        filterDropdown.classList.remove('open');
+        filterBtn.setAttribute('aria-expanded', 'false');
+      });
+      filterDropdown.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape') return;
+        filterDropdown.classList.remove('open');
+        filterBtn.setAttribute('aria-expanded', 'false');
+        filterBtn.focus();
+      });
 
       const checkboxes = filterDropdown.querySelectorAll('input[type="checkbox"][data-level]');
       const updateFilter = () => {
         const active = [];
         checkboxes.forEach((cb) => { if (cb.checked) active.push(Number(cb.dataset.level)); });
         this.setLevelFilter(active);
-        filterBtn.textContent = active.length === 5
+        filterBtn.textContent = active.length === checkboxes.length
           ? 'ALL ▾'
           : (active.map((level) => LogsController.levelLabel(level)).join(' ') || 'NONE') + ' ▾';
       };
