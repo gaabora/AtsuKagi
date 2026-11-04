@@ -113,15 +113,27 @@ class AutomationsController {
     const scopeSelector = focusScope ? `[${scopeAttribute}="${CSS.escape(focusScope.getAttribute(scopeAttribute))}"] ` : '';
     const focusSelector = focusAttributes.length ? scopeSelector + active.tagName.toLowerCase() + focusAttributes.map((attribute) => `[${attribute.name}="${CSS.escape(attribute.value)}"]`).join('') : '';
     const openDetails = [...this.root.querySelectorAll('details[open][data-detail-key]')].map((element) => element.dataset.detailKey);
+    const schedulerSlots = [...this.root.closest('.settings-section').querySelectorAll('[data-plugin-slot="sections"], [data-plugin-slot="actions"], [data-plugin-slot="footer"]')];
     this.root.closest('.settings-section').classList.toggle('automation-is-editing', !!this.draft);
     this.root.innerHTML = `
       <div class="automation-runner">
-        ${this.draft ? '' : this._renderStatus()}
+        ${this.draft ? '<div id="automation-scheduler-settings" class="automation-scheduler-settings"></div>' : this._renderStatus()}
         ${this.message ? `<div role="status" class="automation-message automation-message-${this._escape(this.messageKind)}">${this._escape(this.message)}</div>` : ''}
         ${this.draft ? this._renderEditor() : this._renderToolbar() + this._renderList()}
         ${this.timetable?.open ? this._renderTimetable() : ''}
         ${this.pendingConfirmation ? this._renderConfirmation() : ''}
       </div>`;
+    const schedulerPanel = this.root.querySelector('#automation-scheduler-settings');
+    schedulerSlots.forEach((slot) => {
+      if (slot.dataset.pluginSlot === 'actions' && slot.childElementCount) {
+        const details = document.createElement('details');
+        details.className = 'automation-details';
+        details.dataset.detailKey = 'scheduler-actions';
+        details.innerHTML = '<summary>Actions and hotkeys</summary>';
+        details.append(slot);
+        schedulerPanel.append(details);
+      } else schedulerPanel.append(slot);
+    });
     SettingsUi.prepare(this.root);
     this.root.querySelectorAll('details[data-detail-key]').forEach((element) => { if (openDetails.includes(element.dataset.detailKey)) element.open = true; });
     if (focusSelector) this.root.querySelector(focusSelector)?.focus({ preventScroll: true });
@@ -133,7 +145,8 @@ class AutomationsController {
     const battery = runtime.battery || {};
     const batteryLabel = battery.hasBattery ? `${battery.percent}% ${battery.charging ? 'charging' : battery.powerSource || ''}` : 'No battery';
     const nextLabel = runtime.nextDue?.known ? `Next: ${runtime.nextDue.name} in ${this._formatDuration(runtime.nextDue.secondsUntil)}` : 'No known next run';
-    return `<div class="automation-page-heading"><div><h2>Automations</h2><p class="automation-muted">Small rules that take care of everyday tasks.</p></div><button type="button" class="app-btn" data-automation-action="settings" aria-expanded="${this.root.closest('.settings-section').classList.contains('show-automation-settings')}">Scheduler settings</button></div>
+    return `<div class="automation-page-heading"><div><h2>Automations</h2><p class="automation-muted">Small rules that take care of everyday tasks.</p></div><button type="button" class="app-btn" data-automation-action="settings" aria-controls="automation-scheduler-settings" aria-expanded="${this.root.closest('.settings-section').classList.contains('show-automation-settings')}">Scheduler settings</button></div>
+      <div id="automation-scheduler-settings" class="automation-scheduler-settings"></div>
       <div class="automation-status-bar"><span class="ui-status ${runtime.running ? 'is-on' : ''}">${runtime.running ? 'Scheduler on' : 'Scheduler off'}</span><span>${enabled} of ${this.data.automations.length} rules enabled</span>${!runtime.running ? '<span>Scheduled rules will not run.</span>' : ''}</div><div class="automation-quick-actions"><span>${this._escape(nextLabel)} · ${this._escape(batteryLabel)}</span><button type="button" class="app-btn" data-automation-action="show-battery-osd">Show battery information</button><button type="button" class="app-btn" data-automation-action="show-sleep-osd">Show sleep countdown</button></div>`;
   }
 
@@ -166,11 +179,10 @@ class AutomationsController {
   _renderAutomationRow(automation) {
     const runtime = this.data.runtime?.automations?.[automation.id] || {};
     const errors = automation.validationErrors || [];
-    const state = errors.length ? 'Needs attention' : !automation.enabled ? 'Off' : !this.data.runtime.running ? 'Scheduler off' : runtime.running ? 'Running' : 'Enabled';
     const lastResult = runtime.lastResult;
-    const lastLabel = lastResult?.time ? `Last run: ${lastResult.ok ? 'completed' : 'failed'} · ${this._formatTimestamp(lastResult.time)}` : 'No runs yet';
+    const lastLabel = runtime.running ? 'Running now' : lastResult?.time ? `Last run: ${lastResult.ok ? 'completed' : 'failed'} · ${this._formatTimestamp(lastResult.time)}` : 'No runs yet';
     return `<article class="automation-card ${errors.length ? 'is-invalid' : ''}" data-automation-id="${this._escape(automation.id)}">
-      <div class="automation-card-top"><div><span class="ui-status ${errors.length ? 'is-error' : automation.enabled ? 'is-on' : ''}">${state}</span><h3>${this._escape(automation.name)}</h3></div><label class="app-switch"><input type="checkbox" role="switch" aria-label="Enable ${this._escape(automation.name)}" data-automation-toggle="${this._escape(automation.id)}" ${automation.enabled ? 'checked' : ''}><span class="app-switch-view" aria-hidden="true"></span></label></div>
+      <div class="automation-card-top"><h3>${this._escape(automation.name)}</h3><label class="app-switch"><input type="checkbox" role="switch" aria-label="Enable ${this._escape(automation.name)}" data-automation-toggle="${this._escape(automation.id)}" ${automation.enabled ? 'checked' : ''}><span class="app-switch-view" aria-hidden="true"></span></label></div>
       <div class="automation-rule-summary"><p><span>When</span>${this._escape(this._triggerSummary(automation.triggers || []))}</p>${automation.conditions?.length ? `<p><span>Only if</span>${this._escape(this._conditionSummaryList(automation.conditions))}</p>` : ''}<p><span>Do</span>${this._escape(this._actionLabel(automation.action))}</p></div>
       ${errors.length ? `<p class="automation-field-error">${this._escape(errors.join(' '))}</p>` : ''}
       <div class="automation-card-bottom"><small>${this._escape(runtime.nextDue?.known && automation.enabled && this.data.runtime.running ? `Next check in ${this._formatDuration(runtime.nextDue.secondsUntil)}` : lastLabel)}</small><div class="automation-row-actions"><button type="button" class="app-btn" data-automation-action="edit" data-id="${this._escape(automation.id)}">Edit</button><button type="button" class="app-btn" title="Run now if the conditions pass" data-automation-action="run" data-id="${this._escape(automation.id)}">Run now</button><details class="ui-menu"><summary aria-label="More options for ${this._escape(automation.name)}">•••</summary><div class="ui-menu-items">
@@ -182,7 +194,7 @@ class AutomationsController {
     const nameError = this.showErrors && !this.draft.name.trim();
     return `<div class="automation-editor" data-automation-editor>
       <div class="automation-editor-heading"><div><p class="automation-eyebrow">${this.editorMode === 'add' ? 'NEW RULE' : 'YOUR RULE'}</p><h2>${this.editorMode === 'add' ? 'Create an automation' : 'Edit automation'}</h2></div><button type="button" class="app-btn" data-automation-action="cancel-editor">Back to list</button></div>
-      <section class="automation-editor-panel"><div class="automation-form-grid">${SettingsUi.field('automation-name', 'Name', `<input id="automation-name" class="app-input-text" aria-describedby="automation-name-error" placeholder="e.g. Keep awake at work" aria-label="Name" data-draft-field="name" aria-invalid="${!!nameError}" value="${this._escape(this.draft.name)}">`, '', nameError ? 'Give this automation a name.' : '')}<label class="automation-check"><input type="checkbox" data-draft-field="enabled" ${this.draft.enabled ? 'checked' : ''}>Enable this rule</label></div></section>
+      <section class="automation-editor-panel"><div class="automation-form-grid">${SettingsUi.field('automation-name', 'Name', `<input id="automation-name" class="app-input-text" aria-describedby="automation-name-error" placeholder="e.g. Keep awake at work" aria-label="Name" data-draft-field="name" aria-invalid="${!!nameError}" value="${this._escape(this.draft.name)}">`, '', nameError ? 'Give this automation a name.' : '')}<div class="automation-enable-field"><span id="automation-enabled-label">Enable this rule</span><label class="app-switch"><input type="checkbox" role="switch" aria-labelledby="automation-enabled-label" data-draft-field="enabled" ${this.draft.enabled ? 'checked' : ''}><span class="app-switch-view" aria-hidden="true"></span></label></div></div></section>
       <section class="automation-editor-panel"><div class="automation-section-heading"><h3><span class="automation-step">1</span>When</h3><button type="button" class="app-btn" data-automation-action="add-schedule">+ Add trigger</button></div><p class="automation-muted">Run when any of these triggers is due. Times use your computer's local time.</p><div class="automation-trigger-list">${this.draft.triggers.map((trigger, idx) => this._renderTrigger(trigger, idx)).join('') || '<p class="automation-field-error">Add at least one trigger.</p>'}</div></section>
       <section class="automation-editor-panel"><div class="automation-section-heading"><h3><span class="automation-step">2</span>Only if <small>optional</small></h3><button type="button" class="app-btn" data-automation-action="add-condition">+ Add condition</button></div><p class="automation-muted">All conditions below must be true. Leave empty to run without conditions.</p><div class="automation-condition-list">${this.draft.conditions.map((condition) => this._renderCondition(condition, 0)).join('')}</div><details data-detail-key="condition-tools" class="automation-details"><summary>More condition options</summary><div class="automation-inline-actions"><button type="button" class="app-btn" data-automation-action="add-or">Any of a group</button><button type="button" class="app-btn" data-automation-action="add-not">Exclude a condition</button></div></details></section>
       <section class="automation-editor-panel"><h3><span class="automation-step">3</span>Do this</h3>${this._renderActionPicker()}</section>
@@ -850,7 +862,6 @@ class AutomationsController {
 
   _exampleAutomation(exampleId) {
     const base = this._emptyAutomation();
-    base.enabled = false;
     if (exampleId === 'dismiss-popup') {
       base.name = 'Dismiss matching popup';
       base.triggers = [{ type: 'interval', value: 1000 }];
@@ -876,7 +887,7 @@ class AutomationsController {
   }
 
   _emptyAutomation() {
-    return { id: this._newId(), name: '', enabled: false, triggers: [{ type: 'schedule', value: '0 9 * * *' }], conditions: [], action: '', options: { catchUp: false, conditionMode: 'each-trigger', logRuns: true, notifyOnError: false, showInTray: false } };
+    return { id: this._newId(), name: '', enabled: true, triggers: [{ type: 'schedule', value: '0 9 * * *' }], conditions: [], action: '', options: { catchUp: false, conditionMode: 'each-trigger', logRuns: true, notifyOnError: false, showInTray: false } };
   }
 
   _newLeafCondition() {

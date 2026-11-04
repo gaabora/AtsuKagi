@@ -21,7 +21,9 @@
 - Host return values must be normalized before page code relies on them.
 - `AhkHostBridge` owns JSON-normalized load, save, run, test, enable, disable, toggle, and OSD calls for `Automations`.
 - `AutomationsController` consumes one-time `automation` page requests and opens Edit or Extend by stable automation ID.
-- Automations use cards at all widths and a When, Only if, Do this editor. Scheduler controls stay behind the Scheduler settings button.
+- Automations use compact cards with the title and enable switch on the first row, without Enabled or Off badges. The When, Only if, Do this editor uses the same switch; new rules start enabled.
+- Scheduler controls expand below the Scheduler settings button. The automation controller keeps the original plugin slots and their controls inside this panel; the page renderer must find these nested slots.
+- The scheduler panel keeps action hotkey assignments in a separate collapsed Actions and hotkeys group.
 - Simple schedule fields edit the existing five-field cron value; custom schedules remain unchanged until the user edits them. Interval and idle inputs show seconds but store milliseconds.
 - Action names have readable labels. The command field keeps support for existing parameter strings; simple popup commands also expose selector and key inputs.
 - Discard, delete, and run-without-conditions prompts use in-page dialogs with focus guards. A changed draft needs confirmation before Cancel closes it.

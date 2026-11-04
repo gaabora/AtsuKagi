@@ -173,9 +173,9 @@ class SettingsFormPluginPagesRenderer {
 
   _ensurePluginPageShell(section) {
     let header = section.querySelector(':scope > [data-plugin-slot="header"]');
-    let sections = section.querySelector(':scope > [data-plugin-slot="sections"]');
-    let actions = section.querySelector(':scope > [data-plugin-slot="actions"]');
-    let footer = section.querySelector(':scope > [data-plugin-slot="footer"]');
+    let sections = section.querySelector('[data-plugin-slot="sections"]');
+    let actions = section.querySelector('[data-plugin-slot="actions"]');
+    let footer = section.querySelector('[data-plugin-slot="footer"]');
 
     if (!header) {
       header = document.createElement('div');

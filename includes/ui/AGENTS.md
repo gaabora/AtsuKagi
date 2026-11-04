@@ -24,6 +24,7 @@
 - `app.js` can pass `window.settingsDevHostBridge` to `SettingsPage`; an absent value selects the normal AHK bridge.
 - Automation styles are scoped to the Automations section, support both themes, and use its content width for compact layouts. Its editor footer stays visible within the page scroll area.
 - Windows UI in `vendor/windows-ui.min.css` is the base visual system. Do not give individual features separate palettes or reskin standard controls. Use `SettingsUi` and shared layout rules for missing components; keep vendored files unchanged unless an upstream defect requires a separate decision.
+- Editable fields use the shared Windows UI button surface for a lighter background across settings pages.
 
 ## Work Guidance
 
