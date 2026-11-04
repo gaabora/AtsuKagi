@@ -42,22 +42,13 @@ class SettingsFormActionsRenderer {
     const fullActionHandler = hotkeyRaw ? this.form.getFullActionHandlerForHotkey(hotkeyRaw) : '';
     const defaultHotkey = this.form.getDefaultHotkeyForAction(actionName);
     const emptyClass = hotkeyRaw ? '' : ' plugin-hotkey-badge-empty';
-    return `
-      <button
-        type="button"
-        class="app-btn plugin-hotkey-badge${emptyClass}"
+    return SettingsUi.hotkeyControl(readable || hotkeyRaw || 'Assign hotkey', `plugin-hotkey-badge${emptyClass}`, `
         data-hotkey-action="${this.form._escapeHtml(actionName)}"
         data-hotkey-action-full="${this.form._escapeHtml(fullActionHandler)}"
         data-hotkey-current="${this.form._escapeHtml(hotkeyRaw)}"
         data-hotkey-default="${this.form._escapeHtml(defaultHotkey)}"
         data-plugin-id="${this.form._escapeHtml(pluginId || '')}"
-        data-win-toggle="modal"
-        data-win-target="#HotkeyRecorderDialog"
-      >
-        <span class="plugin-hotkey-badge-label">${this.form._escapeHtml(readable || hotkeyRaw) || 'assign'}</span>
-        ${hotkeyRaw ? `<span class="hotkey-badge-remove" data-hotkey-remove="${this.form._escapeHtml(hotkeyRaw)}">&times;</span>` : ''}
-      </button>
-    `;
+    `, `data-action-hotkey-remove="${this.form._escapeHtml(hotkeyRaw)}"`, !!hotkeyRaw);
   }
 
   syncPluginActionHotkeys() {

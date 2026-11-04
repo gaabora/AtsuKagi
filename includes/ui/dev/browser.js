@@ -65,6 +65,8 @@ class BrowserMockBridge {
   minimize() { return this.simulate('Minimize settings'); }
   openDevTools() { alert('Open browser developer tools with F12.'); return true; }
   browseForFile(currentPath) { return currentPath; }
+  startHotkeyRecording() { return { success: false, error: 'Key recording is available in the application. Use Manual Setup in the browser preview.' }; }
+  stopHotkeyRecording() { return { ok: true }; }
 
   savePluginSetting(pluginId, key, value) {
     const page = this.data.state.plugins.pages.find((entry) => entry.id === pluginId);
@@ -107,6 +109,7 @@ class BrowserMockBridge {
   addHotkey(hotkey, action) { return this.saveHotkey('', hotkey, action); }
 
   removeHotkey(hotkey) {
+    if (this.scenario === 'save-error') return { ok: false, error: 'Example save failure. The hotkey was not removed.' };
     const previous = this.data.state.hotkeys;
     this.data.state.hotkeys = previous.filter((entry) => entry.hotKey !== hotkey);
     const result = this.persist();

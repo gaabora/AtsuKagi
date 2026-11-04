@@ -21,8 +21,13 @@
   <div class="settings-titlebar draggable">
     <span class="title-text" id="titleText">Settings</span>
 
-    <!-- TODO: [global search input] for actions that shows dynamic results dropdown-kinda thing and on click on item we navigate+scroll to the result -->
-     <!-- TODO: a button to search for hotkeys -->
+    <div class="settings-search no-drag" id="settings-search">
+      <input type="search" class="app-input-text" id="settings-search-input" role="combobox" aria-label="Search settings, actions, and hotkeys" aria-autocomplete="list" aria-expanded="false" aria-controls="settings-search-list" placeholder="Search actions or hotkeys (Ctrl+K)" autocomplete="off" />
+      <div class="settings-search-dropdown" id="settings-search-results" hidden>
+        <div id="settings-search-list" role="listbox" aria-label="Search results"></div>
+        <p id="settings-search-status" role="status"></p>
+      </div>
+    </div>
     <button class="title-btn no-drag" data-action="minimize-window">&#xE921;</button>
     <button class="title-btn title-btn-close no-drag" data-action="close-settings">&#xE8BB;</button>
   </div>
@@ -182,8 +187,8 @@
     </div>
   </div>
 
-  <div class="app-dialog" id="HotkeyRecorderDialog" data-win-toggle="modal" data-win-target="#HotkeyRecorderDialog" tabindex="-1">
-    <div class="app-dialog-modal hk-dialog" aria-modal="true" role="dialog">
+  <div class="app-dialog" id="HotkeyRecorderDialog" tabindex="-1">
+    <div class="app-dialog-modal hk-dialog" aria-modal="true" role="dialog" aria-labelledby="hotkeyDialogTitle">
 
       <!-- Header -->
       <div class="hk-header">
@@ -298,7 +303,7 @@
             </button>
           </div>
           <div class="hk-footer-right">
-            <button class="app-btn" type="button" id="canceHotkey" data-win-toggle="modal" data-win-target="#HotkeyRecorderDialog">Cancel</button>
+            <button class="app-btn" type="button" id="canceHotkey">Cancel</button>
             <button class="app-btn app-btn-primary" type="button" id="saveHotkey">Save Hotkey</button>
           </div>
         </div>
@@ -310,6 +315,7 @@
   <script src="classes/hotkeyUtils.js"></script>
   <script src="classes/SettingsFormSerializer.js"></script>
   <script src="classes/SettingsUi.js"></script>
+  <script src="classes/SettingsSearchController.js"></script>
   <script src="classes/AhkHostBridge.js"></script>
   <script src="classes/LogsController.js"></script>
   <script src="classes/HotkeyRecorderController.js"></script>

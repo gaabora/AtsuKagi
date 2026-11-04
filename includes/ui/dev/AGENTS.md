@@ -27,6 +27,7 @@
 ## Work Guidance
 
 - General settings, plugin settings and switches, and hotkey edits use the mock host; system actions and native file browsing remain simulated.
+- Native hotkey recording returns a Manual Setup hint without using AHK. The save-error scenario also rejects hotkey removal so the confirmation error can be checked.
 - Restart the development server after changing `server.ts`.
 
 ## Verification

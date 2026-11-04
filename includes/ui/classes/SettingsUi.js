@@ -15,6 +15,38 @@ class SettingsUi {
     return `<div class="app-dialog show ui-dialog"><div class="app-dialog-modal${wide ? ' ui-dialog-wide' : ''}" role="dialog" aria-modal="true" aria-labelledby="${id}-title"><div class="app-dialog-header"><h3 id="${id}-title">${this.escape(title)}</h3></div><div class="app-dialog-body">${body}</div><div class="app-dialog-footer">${footer}</div></div></div>`;
   }
 
+  static hotkeyControl(label, buttonClass, attributes, removeAttributes, assigned) {
+    return `<span class="ui-hotkey-control"><button type="button" class="app-btn ${buttonClass}" ${attributes}><span class="hotkey-badge-label">${this.escape(label)}</span></button><button type="button" class="app-btn app-btn-subtle ui-hotkey-remove" ${removeAttributes} aria-label="Remove ${this.escape(label)}" title="Remove hotkey" ${assigned ? '' : 'hidden'}>&times;</button></span>`;
+  }
+
+  static confirm(title, text, onConfirm) {
+    const previousFocus = document.activeElement;
+    const host = document.createElement('div');
+    host.innerHTML = this.dialog('settings-confirm', title, `<p>${this.escape(text)}</p><p class="ui-field-error" role="alert"></p>`, '<button type="button" class="app-btn" data-confirm-cancel>Cancel</button><button type="button" class="app-btn app-btn-primary" data-confirm-accept>Remove hotkey</button>');
+    const close = () => {
+      host.remove();
+      if (previousFocus?.isConnected) previousFocus.focus();
+    };
+    host.addEventListener('keydown', (event) => {
+      this.trapModalFocus(host, event);
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+      }
+    });
+    host.querySelector('[data-confirm-cancel]').addEventListener('click', close);
+    host.querySelector('[data-confirm-accept]').addEventListener('click', () => {
+      try {
+        const result = onConfirm();
+        if (result?.ok) close();
+        else host.querySelector('[role="alert"]').textContent = result?.error || 'Could not remove the hotkey. Try again.';
+      } catch (error) { host.querySelector('[role="alert"]').textContent = error.message; }
+    });
+    document.body.append(host);
+    host.querySelector('[data-confirm-cancel]').focus();
+  }
+
   static dayPicker(selectedDays) {
     const names = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     return `<div class="ui-day-picker" role="group" aria-label="Days of the week">${[1, 2, 3, 4, 5, 6, 0].map((dayIdx) => `<label><input class="app-checkbox" type="checkbox" data-day-value="${dayIdx}" ${selectedDays?.includes(dayIdx) ? 'checked' : ''}><span>${names[dayIdx]}</span></label>`).join('')}</div>`;

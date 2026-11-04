@@ -69,6 +69,7 @@ if (APP.Config.GENERAL.WelcomeMessage) {
 ;@Ahk2Exe-AddResource includes\ui\classes\SettingsFormPluginPagesRenderer.js, includes\ui\classes\SettingsFormPluginPagesRenderer.js
 ;@Ahk2Exe-AddResource includes\ui\classes\SettingsFormRenderer.js, includes\ui\classes\SettingsFormRenderer.js
 ;@Ahk2Exe-AddResource includes\ui\classes\SettingsUi.js, includes\ui\classes\SettingsUi.js
+;@Ahk2Exe-AddResource includes\ui\classes\SettingsSearchController.js, includes\ui\classes\SettingsSearchController.js
 ;@Ahk2Exe-AddResource includes\ui\classes\SettingsFormSerializer.js, includes\ui\classes\SettingsFormSerializer.js
 ;@Ahk2Exe-AddResource includes\ui\Pages\SettingsPage.js, includes\ui\Pages\SettingsPage.js
 ;@Ahk2Exe-AddResource includes\ui\vendor\windows-ui.min.css, includes\ui\vendor\windows-ui.min.css

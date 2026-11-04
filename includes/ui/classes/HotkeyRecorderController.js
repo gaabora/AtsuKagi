@@ -28,6 +28,8 @@ class HotkeyRecorderController {
   static RISKY_KEYS = new Set(['ESC', 'ENTER', 'LBUTTON', 'RBUTTON']);
 
   static KEY_CATALOG_SPECIAL = [
+    ['LShift', 'Left Shift'], ['RShift', 'Right Shift'], ['LCtrl', 'Left Ctrl'], ['RCtrl', 'Right Ctrl'],
+    ['LAlt', 'Left Alt'], ['RAlt', 'Right Alt'], ['LWin', 'Left Win'], ['RWin', 'Right Win'],
     ['Esc', 'Escape'], ['Tab', 'Tab'], ['Enter', 'Enter'], ['Space', 'Space'],
     ['Backspace', 'Backspace'], ['Delete', 'Delete'], ['Insert', 'Insert'],
     ['Home', 'Home'], ['End', 'End'], ['PgUp', 'Page Up'], ['PgDn', 'Page Down'],
@@ -47,8 +49,9 @@ class HotkeyRecorderController {
     ['WheelUp', 'Mouse Wheel Up'], ['WheelDown', 'Mouse Wheel Down']
   ];
 
-  constructor(dom, onActionHotkeyApplied = null) {
+  constructor(dom, onActionHotkeyApplied = null, hostBridge = new AhkHostBridge()) {
     this.dom = dom;
+    this.hostBridge = hostBridge;
     this.onActionHotkeyApplied = onActionHotkeyApplied;
     this.recording = false;
     this.targetId = '';
@@ -57,6 +60,7 @@ class HotkeyRecorderController {
     this.pendingRaw = '';
     this._defaultRaw = '';
     this.actionTarget = null;
+    this.opener = null;
     this._activeTab = 'auto';
     this._recordSeconds = 5;
     this._recordDeadline = 0;
@@ -85,6 +89,7 @@ class HotkeyRecorderController {
 
   init() {
     document.addEventListener('click', (ev) => {
+      if (ev.target.closest('[data-action-hotkey-remove], [data-hotkey-clear-field]')) return;
       const btn = ev.target.closest('[data-hotkey-target], [data-hotkey-selector], [data-hotkey-action]');
 
       if (ev.target.matches('.hotkey-mod-btn')) {
@@ -102,11 +107,20 @@ class HotkeyRecorderController {
 
     window._onAhkHotkeyRecorded = (data) => this._onAhkHotkeyUpdate(data);
     this._bindControls();
+    this._el('HotkeyRecorderDialog')?.addEventListener('keydown', (event) => {
+      SettingsUi.trapModalFocus(this._el('HotkeyRecorderDialog'), event);
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        this.close();
+      }
+    });
   }
 
   // --- Dialog open ---
 
   _onRecordButtonClick(btn) {
+    this.opener = btn;
     const dialog = this._el('HotkeyRecorderDialog');
     if (dialog) {
       dialog.classList.add('active', 'show');
@@ -126,7 +140,8 @@ class HotkeyRecorderController {
       };
       this.pendingRaw = this.actionTarget.replaceHotkeyRaw;
       this._defaultRaw = this.actionTarget.defaultHotkeyRaw;
-      this._setDialogTitle(`Assign ${this._humanizeLabel(this.actionTarget.fullActionHandler)}`);
+      const actionLabel = btn.closest('.plugin-action-item')?.querySelector('.plugin-action-name')?.textContent;
+      this._setDialogTitle(`Assign ${actionLabel || this._humanizeLabel(this.actionTarget.fullActionHandler)}`);
       this._initializeRecorderUI();
       return;
     }
@@ -254,7 +269,6 @@ class HotkeyRecorderController {
     this._startAhkRecording();
 
     if (!this.recording) {
-      this._setError('Failed to start recording. Try restarting the app.');
       this._setRecordButtonState();
       return;
     }
@@ -288,18 +302,19 @@ class HotkeyRecorderController {
     };
 
     try {
-      const result = window.chrome.webview.hostObjects.sync.StartHotkeyRecording(JSON.stringify(options));
-      const parsed = (typeof result === 'string') ? JSON.parse(result) : result;
+      const parsed = this.hostBridge.startHotkeyRecording(options);
       this.recording = !!parsed?.success;
+      this._setError(this.recording ? '' : parsed?.error || 'Could not start recording. Try Manual Setup.');
     } catch (e) {
       console.error('Failed to start AHK hotkey recording', e);
       this.recording = false;
+      this._setError('Could not start recording. Try Manual Setup.');
     }
     this._setRecordButtonState();
   }
 
   _stopAhkRecording(clearAutoWindow = true) {
-    try { window.chrome.webview.hostObjects.sync.StopHotkeyRecording(); }
+    try { this.hostBridge.stopHotkeyRecording(); }
     catch (e) { console.error('Failed to stop AHK hotkey recording', e); }
     this.recording = false;
     if (clearAutoWindow) {
@@ -395,10 +410,12 @@ class HotkeyRecorderController {
     this._updateManualPreview();
     this._setReadableDisplay(this.pendingRaw);
     this._setRecorderStatus('Ready to record. Press Record to capture a hotkey');
+    this._el('removeHotkey').disabled = !(this.actionTarget ? this.actionTarget.replaceHotkeyRaw : this.targetElement?.value);
     this._setSaveEnabled(true);
     this._setRecordButtonState();
     this._updateKeySelectionVisibility();
     this._updatePrefixKeyVisibility();
+    this._el('hotkeyTabAuto')?.focus();
     this._updateModifiersVisibility();
     this._setError('');
   }
@@ -730,17 +747,6 @@ class HotkeyRecorderController {
     return true;
   }
 
-  remove() {
-    this._stopAhkRecording();
-    this.pendingRaw = '';
-    this._clearManualModifiers();
-    this._ensureListSelection(this._el('hotkeyManualKeyList'), '');
-    this._ensureListSelection(this._el('hotkeyManualPrefixKeyList'), '');
-    this._setReadableDisplay(this.pendingRaw);
-    this._setError('');
-    this._setRecorderStatus('Hotkey cleared. Press Save to confirm.');
-  }
-
   reset() {
     this._stopAhkRecording();
     this.pendingRaw = this._str(this._defaultRaw);
@@ -786,6 +792,11 @@ class HotkeyRecorderController {
     if (label) label.textContent = text;
     else display.textContent = text;
     display.classList.toggle('is-empty', !readable);
+    const removeButton = display.closest('.ui-hotkey-control')?.querySelector('.ui-hotkey-remove');
+    if (removeButton) {
+      removeButton.hidden = !readable;
+      removeButton.setAttribute('aria-label', `Remove ${text}`);
+    }
   }
 
   _updateElementPreview(input, display) {
@@ -796,6 +807,12 @@ class HotkeyRecorderController {
 
   // --- Close/Cancel ---
 
-  cancel() { this._stopAhkRecording(); }
-  close() { this._stopAhkRecording(); }
+  cancel() { this.close(); }
+  close() {
+    this._stopAhkRecording();
+    const dialog = this._el('HotkeyRecorderDialog');
+    dialog?.classList.remove('active', 'show');
+    dialog?.style.removeProperty('display');
+    if (this.opener?.isConnected) this.opener.focus();
+  }
 }

@@ -100,6 +100,16 @@ class AhkHostBridge {
     return this._parseHostResult(this.host.RemoveHotkey(`${hotKey || ''}`));
   }
 
+  startHotkeyRecording(options) {
+    this._checkHostFunction('StartHotkeyRecording');
+    return this._parseHostResult(this.host.StartHotkeyRecording(JSON.stringify(options)));
+  }
+
+  stopHotkeyRecording() {
+    this._checkHostFunction('StopHotkeyRecording');
+    return this.host.StopHotkeyRecording();
+  }
+
   addHotkey(hotKey, action, allowRiskyHotkeys = false) {
     this._checkHostFunction('AddHotkey');
     return this._parseHostResult(this.host.AddHotkey(`${hotKey || ''}`, `${action || ''}`, allowRiskyHotkeys ? 1 : 0));

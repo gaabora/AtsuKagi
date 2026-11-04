@@ -8,6 +8,7 @@
 
 - Keep each class responsible for one settings concern.
 - `SettingsUi.js` owns shared field metadata, dialog shells and keyboard focus guards, day selection, weekly grids, and Windows UI control markup preparation.
+- `SettingsSearchController.js` owns the local search index, result ranking, and keyboard selection. It uses current field values and hotkey assignments with the loaded page descriptions.
 - `AhkHostBridge.js` is the frontend boundary for AHK callbacks.
 - `AutomationsController.js` owns the custom automation list, editor, validation, preview, and compact weekly timetable.
 - Renderer classes own generated markup contracts consumed by `SettingsPage`.
@@ -17,6 +18,9 @@
 - Preserve public methods called by `SettingsPage.js` and global bridge code.
 - Use bundled Windows UI buttons, text inputs, select wrappers, checkboxes, switches, and dialog markup. Shared additions use library theme variables and live outside feature-specific CSS.
 - Settings fields must associate their visible label and help text with the actual control. Numeric zero must stay visible.
+- Hotkey controls use separate assign and remove buttons in one visual group. Remove opens a shared confirmation dialog; Cancel and Escape leave the assignment unchanged. Failed saves keep the dialog and show the error.
+- `HotkeyRecorderController` owns its dialog open and close state and keyboard focus. Recording calls go through `AhkHostBridge`; the browser bridge supports Manual Setup and explains why native recording is unavailable.
+- Search matches words and text parts in any order and accepts readable or raw AHK hotkeys. Exact titles and key combinations rank first. Arrow keys select, Enter opens, Escape closes, and Ctrl+K focuses search. Results use escaped text and make no host changes.
 - Plugin pages without fields have no Reset All button; pages without fields or actions show an empty-state message.
 - Host return values must be normalized before page code relies on them.
 - `AhkHostBridge` owns JSON-normalized load, save, run, test, enable, disable, toggle, and OSD calls for `Automations`.
@@ -39,6 +43,9 @@
 - Reuse existing DOM and binding helpers instead of adding parallel event systems.
 
 ## Verification
+
+- In the browser snapshot preview, check hotkey remove Cancel, Escape, accept, and save-error behavior on fields and plugin actions. Check Manual Setup and return focus after closing the recorder.
+- Check search by a key combination, AHK key text, name parts, and description words. Check keyboard selection, empty results, collapsed targets, and changed automation drafts in both themes and a narrow window.
 
 ## Child DOX Index
 

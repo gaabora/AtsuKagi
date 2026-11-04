@@ -375,6 +375,7 @@ class AutomationsController {
         }
         else if (pending.type === 'delete') this._deleteAutomation(pending.automationId, true);
         else this._runCommand('test', pending.automationId, true);
+        pending.afterAccept?.();
       },
       settings: () => {
         const section = this.root.closest('.settings-section');

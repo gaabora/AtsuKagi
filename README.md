@@ -128,6 +128,8 @@ To review real settings, generate `_debug.js` by opening application Settings wi
 
 The preview uses full-page live reload, not JavaScript module replacement. It keeps the existing classic scripts and does not add a production bundling step. For example, add `&scenario=long&theme=dark` to the preview URL to inspect long text in the dark theme.
 
+The title bar search finds settings and actions by name, description, or assigned hotkey. For example, use `move window`, `drag anywhere`, `Win + Mouse Left`, or `#LButton`. Press Ctrl+K to focus search, use arrow keys to select a result, then press Enter to open its page and highlight the control. Search opens collapsed groups when needed. The remove button beside a hotkey asks for confirmation before it changes the assignment.
+
 ## Advanced Docs
 
 - [ACTION_CATALOG.md](ACTION_CATALOG.md)

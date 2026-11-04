@@ -4,9 +4,10 @@ class SettingsPage {
     this.hostBridge = hostBridge;
     this.form = new SettingsForm(this.dom);
     this.colorPicker = new ColorPickerController(this.dom);
-    this.hotkeyRecorder = new HotkeyRecorderController(this.dom, (actionName, hotkeyRaw, replaceRaw, allowRiskyHotkeys, fullActionHandler) => this._applyActionHotkey(actionName, hotkeyRaw, replaceRaw, allowRiskyHotkeys, fullActionHandler));
+    this.hotkeyRecorder = new HotkeyRecorderController(this.dom, (actionName, hotkeyRaw, replaceRaw, allowRiskyHotkeys, fullActionHandler) => this._applyActionHotkey(actionName, hotkeyRaw, replaceRaw, allowRiskyHotkeys, fullActionHandler), this.hostBridge);
     this.logs = new LogsController(this.hostBridge, (settingRef) => this._goToSetting(settingRef));
     this.automations = new AutomationsController(this.hostBridge);
+    this.search = new SettingsSearchController(this.form, (result) => this._goToSetting(result));
     this._isApplyingState = false;
     this._fieldSaveTimers = new Map();
     this._currentSection = null;
@@ -238,8 +239,6 @@ class SettingsPage {
         const sectionName = item.getAttribute('data-section') || item.getAttribute('onclick')?.match(/'([\w-]+)'/)?.[1];
         if (sectionName) {
           this._showSection(sectionName, item);
-          document.querySelector('.app-navbar-wrap.collapsed-float')?.classList.remove('collapsed-float');
-          document.querySelector('.app-navbar-overlay.show')?.classList.remove('show');
         }
       });
     }
@@ -265,7 +264,11 @@ class SettingsPage {
     }
     if (navEl) {
       navEl.classList.add('active');
+    } else {
+      document.querySelector(`.settings-nav [data-section="${CSS.escape(name)}"]`)?.classList.add('active');
     }
+    document.querySelector('.app-navbar-wrap.collapsed-float')?.classList.remove('collapsed-float');
+    document.querySelector('.app-navbar-overlay.show')?.classList.remove('show');
 
     const pageShell = document.querySelector('.settings-page-shell');
     const settingsContent = document.querySelector('.settings-content');
@@ -374,36 +377,9 @@ class SettingsPage {
     });
 
     this._bindOnce(removeBtn, 'boundHotkeyRemove', 'click', () => {
-        this.hotkeyRecorder.remove();
-
-        if (this.hotkeyRecorder.actionTarget) {
-          const actionName = `${this.hotkeyRecorder.actionTarget.actionName || ''}`.trim();
-          const replaceRaw = `${this.hotkeyRecorder.actionTarget.replaceHotkeyRaw || ''}`.trim();
-
-          const fallbackEntry = this.form._hotkeyEntries.find(
-            (e) => this.form._extractActionName(e.action) === actionName
-          );
-          const removedRaw = replaceRaw || `${fallbackEntry?.hotKey || ''}`.trim();
-          if (removedRaw) {
-            const result = this.hostBridge.removeHotkey(removedRaw);
-            if (result?.ok) {
-              this.form.removeHotkeyByRaw(removedRaw);
-              this._refreshActionHotkeys(actionName);
-              this.form._renderHotkeys(this.form._hotkeyEntries);
-              if (cancelBtn) cancelBtn.click();
-            }
-          }
-          return;
-        }
-
-        const input = this.hotkeyRecorder.targetElement
-          || (this.hotkeyRecorder.targetId ? this.dom.getField(this.hotkeyRecorder.targetId) : null);
-        if (!input) return;
-        input.value = '';
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-        input.dispatchEvent(new Event('change', { bubbles: true }));
-        if (this.hotkeyRecorder.targetId) this.hotkeyRecorder.updatePreview(this.hotkeyRecorder.targetId);
-        if (cancelBtn) cancelBtn.click();
+      const actionTarget = this.hotkeyRecorder.actionTarget;
+      const field = this.hotkeyRecorder.targetElement;
+      this._requestHotkeyRemoval(actionTarget?.replaceHotkeyRaw || field?.value, actionTarget?.actionName || '', actionTarget ? null : field, true);
     });
 
     this._bindOnce(resetBtn, 'boundHotkeyReset', 'click', () => {
@@ -555,25 +531,43 @@ class SettingsPage {
 
   _bindActionHotkeyRemoval() {
     document.addEventListener('click', (ev) => {
-      const removeBtn = ev.target.closest('[data-action-hotkey-remove]');
+      const removeBtn = ev.target.closest('[data-action-hotkey-remove], [data-hotkey-clear-field]');
       if (!removeBtn) return;
       ev.preventDefault();
       ev.stopPropagation();
 
-      const raw = `${removeBtn.getAttribute('data-action-hotkey-remove') || ''}`.trim();
-      if (!raw) return;
+      const field = document.getElementById(removeBtn.dataset.hotkeyClearField || '');
+      const raw = field?.value || removeBtn.dataset.actionHotkeyRemove;
       const actionItem = removeBtn.closest('.plugin-action-item');
       const actionName = `${actionItem?.getAttribute('data-action-name') || ''}`.trim();
 
-      const result = this.hostBridge.removeHotkey(raw);
-      if (!result?.ok) {
-        console.error('Failed to remove hotkey', { raw, error: result?.error });
-        return;
-      }
+      this._requestHotkeyRemoval(raw, actionName, field);
+    });
+  }
 
-      this.form.removeHotkeyByRaw(raw);
-      this._refreshActionHotkeys(actionName);
-      this.form._renderHotkeys(this.form._hotkeyEntries);
+  _requestHotkeyRemoval(raw, actionName, field = null, closeRecorder = false) {
+    if (!raw) return;
+    const label = field?.closest('.setting-row')?.querySelector('.field-label')?.textContent || document.querySelector(`.plugin-action-item[data-action-name="${CSS.escape(actionName)}"] .plugin-action-name`)?.textContent || actionName;
+    SettingsUi.confirm('Remove hotkey?', `Remove ${AK_HumanizeAhkHotkey(raw)} from ${label}?`, () => {
+      const pluginId = field?.dataset.pluginId;
+      const result = field ? (pluginId ? this.hostBridge.savePluginSetting(pluginId, field.dataset.key, '') : this.hostBridge.saveGeneralSetting(field.dataset.key, '')) : this.hostBridge.removeHotkey(raw);
+      if (!result?.ok) return result;
+      if (field) {
+        const saveKey = pluginId ? `plugin:${pluginId}:${field.dataset.key}` : `general:${field.dataset.key}`;
+        clearTimeout(this._fieldSaveTimers.get(saveKey));
+        this._fieldSaveTimers.delete(saveKey);
+        this._writeFieldValue(field, '');
+        this.hotkeyRecorder.updatePreview(field.id);
+        document.querySelector(`[data-hotkey-target="${CSS.escape(field.id)}"]`)?.focus();
+      } else {
+        this.form.removeHotkeyByRaw(raw);
+        this._refreshActionHotkeys(actionName);
+        this.form._renderHotkeys(this.form._hotkeyEntries);
+        document.querySelector(`[data-hotkey-action="${CSS.escape(actionName)}"]`)?.focus();
+      }
+      if (closeRecorder) this.hotkeyRecorder.close();
+      this.search.refresh();
+      return result;
     });
   }
 
@@ -667,6 +661,7 @@ class SettingsPage {
     this.form.assignActionHotkey(actionName, newRaw, replaceWith, fullActionHandler);
     this._refreshActionHotkeys(actionName);
     this.form._renderHotkeys(this.form._hotkeyEntries);
+    this.search.refresh();
     return { ok: true };
   }
 
@@ -704,6 +699,7 @@ class SettingsPage {
     const changes = this.form.applyState(state, prevState);
     SettingsUi.prepare(document.querySelector('.settings-content'));
     this.automations.applyState(state);
+    this.search.applyState(state);
     const t1 = performance.now();
     // Keep exact incoming AHK payload for DevTools export/import replay.
     this._lastAppliedState = state ? JSON.parse(JSON.stringify(state)) : null;
@@ -759,8 +755,16 @@ class SettingsPage {
   }
 
   _goToSetting(settingRef) {
-    const { page, section, key, index } = settingRef || {};
+    const { page, key, index, action, hotkey } = settingRef || {};
     if (!page) return;
+
+    if (page === 'plugin-Automations' && this.automations.draft) {
+      this.automations._closeEditor();
+      if (this.automations.pendingConfirmation) {
+        this.automations.pendingConfirmation.afterAccept = () => this._goToSetting(settingRef);
+        return;
+      }
+    }
 
     // Navigate to the page
     this._showSection(page);
@@ -768,7 +772,12 @@ class SettingsPage {
     // Find and scroll to the field
     let targetEl = null;
     const hotkeyIndex = Number(index);
-    if (page === 'hotkeys' && Number.isInteger(hotkeyIndex) && hotkeyIndex >= 0) {
+    if (action) {
+      targetEl = document.getElementById(`section-${page}`)?.querySelector(`.plugin-action-item[data-action-name="${CSS.escape(action)}"]`);
+    } else if (page === 'hotkeys' && hotkey) {
+      const rowIndex = this.form._hotkeyEntries.findIndex((entry) => entry.hotKey === hotkey);
+      targetEl = this.dom.getField('hotkeys-tbody')?.querySelectorAll('tr')[rowIndex];
+    } else if (page === 'hotkeys' && Number.isInteger(hotkeyIndex) && hotkeyIndex >= 0) {
       // For hotkeys, find the row at index
       const tbody = this.dom.getField('hotkeys-tbody');
       if (tbody) {
@@ -781,7 +790,7 @@ class SettingsPage {
       // For general/plugin pages, find the field
       const selector = key ? `[data-key="${CSS.escape(key)}"]` : null;
       if (selector) {
-        const sectionEl = this.dom.getSection(page);
+        const sectionEl = document.getElementById(`section-${page}`);
         if (sectionEl) {
           targetEl = sectionEl.querySelector(selector);
         }
@@ -789,6 +798,17 @@ class SettingsPage {
     }
 
     if (targetEl) {
+      if (targetEl.closest('#automation-scheduler-settings')) {
+        document.getElementById(`section-${page}`).classList.add('show-automation-settings');
+        document.querySelector('[data-automation-action="settings"]')?.setAttribute('aria-expanded', 'true');
+      }
+      for (let parent = targetEl.parentElement; parent; parent = parent.parentElement) {
+        if (parent.tagName === 'DETAILS') parent.open = true;
+      }
+      targetEl = targetEl.closest('.setting-row') || targetEl;
+      const control = targetEl.matches('button, input:not([type="hidden"]), select') ? targetEl : targetEl.querySelector('button, input:not([type="hidden"]), select');
+      if (control) control.focus({ preventScroll: true });
+      else { targetEl.tabIndex = -1; targetEl.focus({ preventScroll: true }); }
       targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
       // Add highlight class
       targetEl.classList.add('setting-highlight');
