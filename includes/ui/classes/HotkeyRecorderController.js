@@ -107,14 +107,16 @@ class HotkeyRecorderController {
 
     window._onAhkHotkeyRecorded = (data) => this._onAhkHotkeyUpdate(data);
     this._bindControls();
-    this._el('HotkeyRecorderDialog')?.addEventListener('keydown', (event) => {
-      SettingsUi.trapModalFocus(this._el('HotkeyRecorderDialog'), event);
-      if (event.key === 'Escape') {
+    document.addEventListener('keydown', (event) => {
+      const dialog = this._el('HotkeyRecorderDialog');
+      if (!dialog?.classList.contains('show') || document.querySelector('.ui-dialog.show')) return;
+      SettingsUi.trapModalFocus(dialog, event);
+      if (event.key === 'Escape' || event.key === 'Esc') {
         event.preventDefault();
         event.stopPropagation();
         this.close();
       }
-    });
+    }, true);
   }
 
   // --- Dialog open ---
@@ -337,6 +339,7 @@ class HotkeyRecorderController {
     if (!this.recording) return;
     const { raw, display } = data;
     if (!raw) return;
+    if (/^(Esc|Escape)$/i.test(raw) && !this._checked('hotkeyOptAllowRisky')) { this.close(); return; }
 
     if (this._checked('hotkeyOptUseCustomModifier')) {
       this._handleCustomComboCapture(raw);

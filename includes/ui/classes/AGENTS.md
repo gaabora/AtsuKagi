@@ -19,6 +19,8 @@
 - Use bundled Windows UI buttons, text inputs, select wrappers, checkboxes, switches, and dialog markup. Shared additions use library theme variables and live outside feature-specific CSS.
 - Settings fields must associate their visible label and help text with the actual control. Numeric zero must stay visible.
 - Hotkey controls use separate assign and remove buttons in one visual group. Remove opens a shared confirmation dialog; Cancel and Escape leave the assignment unchanged. Failed saves keep the dialog and show the error.
+- The hotkey remove control keeps the compact pill and its short divider. Its separate button must not change the badge appearance.
+- Escape closes the hotkey recorder even when focus is outside its modal. A confirmation above it handles Escape first. During recording, a plain Escape cancels unless risky hotkeys are explicitly allowed.
 - `HotkeyRecorderController` owns its dialog open and close state and keyboard focus. Recording calls go through `AhkHostBridge`; the browser bridge supports Manual Setup and explains why native recording is unavailable.
 - Search matches words and text parts in any order and accepts readable or raw AHK hotkeys. Exact titles and key combinations rank first. Arrow keys select, Enter opens, Escape closes, and Ctrl+K focuses search. Results use escaped text and make no host changes.
 - Plugin pages without fields have no Reset All button; pages without fields or actions show an empty-state message.
