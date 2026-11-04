@@ -35,6 +35,7 @@
 ## Verification
 
 - Use static review for cron ranges, duplicate guards, timer cleanup, descriptor parity, JSON replacement, and SQLite statement cleanup.
+- `tests/AutomationsTests.ahk` checks cron field splitting and matching, duplicate guards, interval cadence, expiry, on-enter rearming, manual-run condition rules, simultaneous triggers, and action failure isolation with fake backends.
 
 ## Child DOX Index
 

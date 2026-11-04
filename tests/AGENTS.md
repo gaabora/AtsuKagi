@@ -11,10 +11,11 @@
 - `RunAllTests.ahk` runs all suites through Yunit stdout mode for CLI/task output.
 - `RunAllTestsGui.ahk` opens each suite in Yunit window mode for manual GUI review.
 - `SyntheticWorkspacesSwitchTests.ahk` uses fake snapshot and placement backends and must not create covers, move real windows, or change real focus.
+- `AutomationsTests.ahk` checks the descriptor, cron parsing, and scheduler with fake time, idle state, battery access, and action execution. It must not start timers or perform real system actions.
 
 ## Local Contracts
 
-- Do not run tests under the current repository-wide user preference.
+- Run tests only when the user asks, as required by the repository-wide preference.
 - Keep temporary test artifacts out of tracked source.
 
 ## Work Guidance
@@ -24,7 +25,7 @@
 
 ## Verification
 
-- Static inspection only unless the user replaces the repository-wide no-test instruction.
+- Use `AutomationsTests.ahk --cli` through the configured AHK v2 runtime when the user requests automation tests. Read every PASS or FAIL line; the Yunit stdout adapter does not return a failure exit code.
 
 ## Child DOX Index
 

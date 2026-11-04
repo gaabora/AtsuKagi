@@ -75,7 +75,7 @@ class AutomationCron {
 
   static _splitFields(expression) {
     fields := []
-    for fieldText in StrSplit(expression, " `t") {
+    for fieldText in StrSplit(expression, [" ", "`t"]) {
       if (fieldText != "")
         fields.Push(fieldText)
     }
