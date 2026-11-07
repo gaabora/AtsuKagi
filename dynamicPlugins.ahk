@@ -3,6 +3,10 @@ if FileExist('plugins/Automations.ahk') {
   #Include plugins/Automations.ahk
   APP.AddPlugin('Automations')
 }
+if FileExist('plugins/MetricsLogger.ahk') {
+  #Include plugins/MetricsLogger.ahk
+  APP.AddPlugin('MetricsLogger')
+}
 if FileExist('plugins/SwapButtonsHandler.ahk') {
   #Include plugins/SwapButtonsHandler.ahk
   APP.AddPlugin('SwapButtonsHandler')
