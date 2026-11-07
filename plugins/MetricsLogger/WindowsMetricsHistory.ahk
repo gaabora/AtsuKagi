@@ -1,10 +1,14 @@
 class WindowsMetricsHistory {
   __New(path) {
     this._handle := 0
-    handle := 0
-    result := DllCall("winsqlite3\sqlite3_open16", "WStr", path, "Ptr*", &handle, "CDecl Int")
-    this._handle := handle
+    ; Keep SQLite loaded while its database handle is in use.
+    this._library := DllCall("LoadLibraryW", "WStr", A_WinDir "\System32\winsqlite3.dll", "Ptr")
+    if !this._library
+      throw OSError()
     try {
+      handle := 0
+      result := DllCall("winsqlite3\sqlite3_open16", "WStr", path, "Ptr*", &handle, "CDecl Int")
+      this._handle := handle
       if result
         throw Error("Cannot open metrics history (SQLite " result ")")
       DllCall("winsqlite3\sqlite3_busy_timeout", "Ptr", handle, "Int", 200, "CDecl Int")
@@ -44,6 +48,10 @@ class WindowsMetricsHistory {
     if this._handle {
       DllCall("winsqlite3\sqlite3_close_v2", "Ptr", this._handle, "CDecl Int")
       this._handle := 0
+    }
+    if this._library {
+      DllCall("FreeLibrary", "Ptr", this._library)
+      this._library := 0
     }
   }
 
