@@ -1,0 +1,148 @@
+class DeviceInputBindingsWindow {
+  __New(owner) {
+    this.owner := owner
+    this.visible := false
+    this.learning := false
+    this.pendingKey := ""
+    this.selectedKey := ""
+    this.definitions := []
+    this.parameterInputs := []
+    this.window := 0
+  }
+
+  Show(key := "") {
+    this.owner.DisableActions("Editing an assignment. Actions are stopped.")
+    this.visible := true
+    this.learning := key = ""
+    this.pendingKey := ""
+    this.selectedKey := key
+    this.showOptions := false
+    this.definitions := this.owner.app.GetAvailableActionDefinitions()
+    action := this.owner.bindings.bindings.Get(key, "")
+    selectedAction := 0
+    for idx, definition in this.definitions {
+      if (definition["action"] = DeviceInputBindings.ActionName(action))
+        selectedAction := idx
+    }
+    values := action is Map ? action["params"] : []
+    if (Type(action) = "String" && RegExMatch(action, "\((.*)\)$", &actionMatch))
+      values := SplitRespectingParens(actionMatch[1])
+    this._draw(selectedAction, values)
+  }
+
+  _draw(selectedAction, values := 0) {
+    if (this.window)
+      this.window.Destroy()
+    this.window := Gui("+Owner" this.owner.home.Hwnd, "K20 assignment")
+    this.window.SetFont("s10", "Segoe UI")
+    this.window.OnEvent("Close", this.Hide.Bind(this))
+    this.window.OnEvent("Escape", this.Hide.Bind(this))
+    this.inputLabel := this.window.Add("Text", "w480 r2", this.selectedKey = "" ? "1. Press a K20 button or turn the wheel." : "1. " DeviceInputBindings.ControlLabel(this.selectedKey))
+    this.window.Add("Button", "xm w150", "Use another button").OnEvent("Click", this._learn.Bind(this))
+    this.window.Add("Text", "xm y+18 w480", "2. Choose an action")
+    labels := []
+    for definition in this.definitions
+      labels.Push(definition.Get("label", "") != "" ? definition["label"] : RegExReplace(definition["action"], "([a-z])([A-Z])", "$1 $2"))
+    this.actionChoice := this.window.Add("DropDownList", "xm w480 r14", labels)
+    this.actionChoice.OnEvent("Change", this._changeAction.Bind(this))
+    this.parameterInputs := []
+    hasOptions := false
+    if (selectedAction) {
+      this.actionChoice.Choose(selectedAction)
+      definition := this.definitions[selectedAction]
+      this.window.Add("Text", "xm w480 r3", definition.Get("description", ""))
+      for idx, parameter in definition.Get("params", []) {
+        name := parameter is Map ? parameter["name"] : parameter
+        defaultValue := parameter is Map ? parameter.Get("default", "") : ""
+        optional := parameter is Map && parameter.Has("default")
+        value := values && idx <= values.Length ? values[idx] : defaultValue
+        hasOptions := hasOptions || optional
+        input := 0
+        if (!optional || this.showOptions) {
+          this.window.Add("Text", "xm w480", RegExReplace(name, "([a-z])([A-Z])", "$1 $2"))
+          input := this.window.Add("Edit", "xm w480", value)
+        }
+        this.parameterInputs.Push({input: input, optional: optional, defaultValue: defaultValue, savedValue: value})
+      }
+    }
+    if (hasOptions)
+      this.window.Add("Button", "xm w140", this.showOptions ? "Fewer options" : "More options").OnEvent("Click", this._toggleOptions.Bind(this))
+    this.saveButton := this.window.Add("Button", "xm y+18 w150 Default", "Save and use")
+    this.saveButton.OnEvent("Click", this._save.Bind(this))
+    this.saveButton.Enabled := this.selectedKey != "" && selectedAction != 0
+    this.window.Add("Button", "x+8 w100", "Cancel").OnEvent("Click", this.Hide.Bind(this))
+    this.status := this.window.Add("Text", "xm w480 r2", "Actions are stopped while this window is open.")
+    this.window.Show("AutoSize")
+  }
+
+  _changeAction(*) {
+    this.showOptions := false
+    this._draw(this.actionChoice.Value)
+  }
+
+  _toggleOptions(*) {
+    values := []
+    for parameter in this.parameterInputs
+      values.Push(parameter.input ? parameter.input.Value : parameter.savedValue)
+    this.showOptions := !this.showOptions
+    this._draw(this.actionChoice.Value, values)
+  }
+
+  Hide(*) {
+    this.visible := false
+    this.learning := false
+    this.pendingKey := ""
+    if (this.window)
+      this.window.Hide()
+  }
+
+  Observe(control) {
+    if (!this.visible || !this.learning || control.synthetic || control.state = "release")
+      return
+    this.pendingKey := control.controlId "." control.state
+    this.learning := false
+  }
+
+  Flush() {
+    if (this.pendingKey = "")
+      return
+    this.selectedKey := this.pendingKey
+    this.pendingKey := ""
+    this.inputLabel.Text := "1. " DeviceInputBindings.ControlLabel(this.selectedKey)
+    this.saveButton.Enabled := this.actionChoice.Value != 0
+    this.status.Text := "Choose an action, then click Save and use."
+  }
+
+  _learn(*) {
+    if (!this.owner.captureActive || !this.owner.HasCheckedK20()) {
+      this.status.Text := "Close this window and click Start first."
+      return
+    }
+    this.pendingKey := ""
+    this.learning := true
+    this.status.Text := "Press a K20 button or turn the wheel."
+  }
+
+  _save(*) {
+    if (this.selectedKey = "" || !this.actionChoice.Value)
+      return
+    try {
+      if (!this.owner.captureActive || !this.owner.HasCheckedK20())
+        throw Error("K20 stopped. Close this window and click Start again.")
+      values := []
+      for parameter in this.parameterInputs {
+        value := parameter.input ? parameter.input.Value : parameter.savedValue
+        if (value = "" && !parameter.optional)
+          throw Error("Fill in all action values.")
+        values.Push(value = "" && parameter.optional ? parameter.defaultValue : value)
+      }
+      action := Map("name", this.definitions[this.actionChoice.Value]["action"], "params", values)
+      this.owner.bindings.SaveBinding(this.owner.k20Mode, this.selectedKey, action)
+      this.Hide()
+      this.owner.RefreshAssignments()
+      this.owner.UseAssignments()
+    } catch Error as err {
+      this.status.Text := err.Message
+    }
+  }
+}

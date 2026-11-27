@@ -80,6 +80,7 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 - no need for backward compatibility, app is not yet released
 - when implementing tasks from md todo/fixme/plan document, mark completed sections or steps with ✅ emoji, and when the entire doc is completed, make its main header start with "# ✅ COMPLETED: "
 - do not do staging-unstaging/commiting until asked, user manages git himself. never push changes
+- The user allows a commit of the device input work after its UI cleanup is done. Keep unrelated staged work out of that commit.
 - never hard-wrap text at a fixed line width
 - never delete in code todo/fixme comments until they were implemented/fixed
 - if summarizing a completed work iteration, also say very briefly what will be the next step/stage to complete and if something is required from user (like review unclear decisions in doc) then say what is expected to be done by user now
@@ -92,3 +93,4 @@ Never try to sound academic or professional. Clarity is more important than prec
 ## Root Plan Index
 
 - `SYNTHETIC_WORKSPACES_PLAN.md` is the entry point and source-of-truth map for all synthetic workspace planning documents.
+- `DEVICE_INPUT_PLAN.md` owns independent device input, internal controls, HID profiles, capture recovery, and future MIDI work. `DeviceInputPrototype.ahk` is its standalone observer launcher. `plugins/DeviceInput.ahk` hosts the shared device window in Haribol with saved K20 action bindings. Internal Haribol events come before output devices visible to other apps.

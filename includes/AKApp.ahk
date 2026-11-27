@@ -789,8 +789,10 @@ class AKApp extends AKBase {
     return this._callActionHandler(actionHandler, actionInfo.params, ActionString, this._getCurrentHotkeyLabel())
   }
 
-  RunActionWithResult(ActionString, notifyOnError:=true) {
+  RunActionWithResult(ActionString, notifyOnError:=true, parameters?) {
     actionInfo := this._parseActionInfo(ActionString)
+    if (IsSet(parameters))
+      actionInfo.params := parameters
     if (actionInfo.fnName = "" || !this._actionExists(actionInfo.fnName)) {
       actionError := Error(actionInfo.fnName = "" ? "Action cannot be empty" : "Action not found: " actionInfo.fnName)
       this._handleActionError(actionError, ActionString, "core", notifyOnError)
@@ -813,6 +815,18 @@ class AKApp extends AKBase {
     for actionName, actionDefinition in this.AvailableActions
       actionNames.Push(actionName)
     return actionNames
+  }
+
+  GetAvailableActionDefinitions() {
+    definitions := []
+    for actionName in this.GetAvailableActionNames() {
+      if (!this._actionRegistry.Has(actionName))
+        continue
+      definition := this._actionRegistry[actionName].Clone()
+      definition["params"] := definition.Get("params", []).Clone()
+      definitions.Push(definition)
+    }
+    return definitions
   }
 
   GetConfigFilePath() {

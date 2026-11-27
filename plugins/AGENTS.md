@@ -35,6 +35,7 @@
 - `TextLocaleManager.SwitchSelectedTextLayout()` validates a compatible installed pair, the exact final HKL, and the target window before pasting; explicit layout names must use the same validation.
 - `TextLocaleManager.SwitchKeyboardLayout()` uses `INPUTLANGCHANGE_FORWARD` for its no-argument next-layout action and the exact resolved active HKL for named switching.
 - `Automations` stores user records in `automations.json` beside the active config, stores battery samples in `automation-history.sqlite3`, and keeps interval values in milliseconds with a first-release minimum of `1000 ms`.
+- `DeviceInput` opens the simple K20 controls through `ShowDeviceInput` and stops them through `PauseDeviceInput`. Its shared tray extension is registered in `OnPluginsReady`; callbacks use central action dispatch. Create the input backend only when opened. App suspend stops input and actions; resume needs Start. Device profiles, binding policy, and the native windows remain in `includes/`.
 - `MetricsLogger` collects local system, app, and drive metrics only when enabled. Its tray action opens the local history report.
 - Use AutoHotkey v2 syntax and existing plugin naming conventions.
 
