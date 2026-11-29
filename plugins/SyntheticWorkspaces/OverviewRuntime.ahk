@@ -1,0 +1,442 @@
+#Include WorkspaceGeometry.ahk
+#Include ..\..\lib\jsongo.ahk
+
+class SyntheticWorkspaceOverviewRuntime {
+  __New(workspaceRuntime, host) {
+    this.Runtime := workspaceRuntime
+    this.Host := host
+    this.DimOtherMonitors := true
+    this.InputSettings := Map("confirmKeys", ["Enter", "E"], "backKeys", ["Escape", "Q"], "ownedCodes", [])
+    this.OnOpenChanged := 0
+    this.LastError := ""
+    this._running := false
+    this._open := false
+    this._overviewSessionId := 0
+    this._capturedFocusId := ""
+    this._revision := 0
+    this._lastFingerprint := ""
+    this._lastState := 0
+    this._pushScheduled := false
+    this._requestReplies := Map()
+    this._requestFingerprints := Map()
+    this._requestOrder := []
+    this._previousChangeCallback := 0
+    this._changeCallback := this.RequestUpdate.Bind(this)
+    this._pushCallback := this._pushState.Bind(this)
+    this._commandCallback := this.HandleCommand.Bind(this)
+  }
+
+  Start() {
+    if (this._running)
+      return false
+    this._previousChangeCallback := this.Runtime.HasProp("OnChanged") ? this.Runtime.OnChanged : 0
+    this.Runtime.OnChanged := this._changeCallback
+    this._running := true
+    return true
+  }
+
+  Stop() {
+    if (!this._running)
+      return false
+    stopError := 0
+    try this.Hide()
+    catch Error as closeError
+      stopError := closeError
+    try this.Host.Close()
+    catch Error as hostError {
+      if (!IsObject(stopError))
+        stopError := hostError
+    }
+    this.Runtime.OnChanged := this._previousChangeCallback
+    this._previousChangeCallback := 0
+    this._running := false
+    if (IsObject(stopError))
+      throw stopError
+    return true
+  }
+
+  IsOpen() {
+    return this._open
+  }
+
+  Show() {
+    this._requireRunning()
+    if (this._open)
+      return false
+    if (this.Runtime.IsApplyingTransaction())
+      throw Error("Wait for the workspace switch to finish")
+    this.Runtime.Refresh()
+    this._capturedFocusId := this.Runtime.CaptureOverviewFocus()
+    this._overviewSessionId += 1
+    this._open := true
+    try {
+      this.Host.Open(this._commandCallback, this.GetState(), this.DimOtherMonitors)
+      this._notifyOpenChanged(true)
+      return true
+    } catch Error as openError {
+      try this._close(true)
+      throw openError
+    }
+  }
+
+  Hide() {
+    if (!this._open)
+      return false
+    return this._close(true)
+  }
+
+  Toggle() {
+    return this._open ? this.Hide() : this.Show()
+  }
+
+  HandleInput(action) {
+    if (!this._open)
+      return false
+    for allowedAction in ["north", "south", "west", "east", "confirm", "back"] {
+      if (action = allowedAction) {
+        this.Host.SendInput(action)
+        return true
+      }
+    }
+    throw ValueError("Unknown overview input action")
+  }
+
+  RequestUpdate() {
+    if (!this._running || !this._open || this._pushScheduled)
+      return false
+    this._pushScheduled := true
+    try this.Host.Schedule(this._pushCallback, 50)
+    catch Error as scheduleError {
+      this._pushScheduled := false
+      this.LastError := scheduleError.Message
+      return false
+    }
+    return true
+  }
+
+  GetState() {
+    if (this.Runtime.IsApplyingTransaction()) {
+      if (IsObject(this._lastState))
+        return this._clone(this._lastState)
+      throw Error("Wait for the workspace switch to finish")
+    }
+    state := this._projectState()
+    fingerprint := this._json(state) "|" this.Runtime.Model.GetRevision()
+    if (fingerprint != this._lastFingerprint) {
+      this._revision := Max(this._revision + 1, this.Runtime.Model.GetRevision())
+      this._lastFingerprint := fingerprint
+    }
+    state["modelRevision"] := this._revision
+    this._lastState := this._clone(state)
+    return state
+  }
+
+  HandleCommand(commandName, payload:=0) {
+    requestId := payload is Map ? payload.Get("requestId", "") : ""
+    requestFingerprint := ""
+    try {
+      this._requireRunning()
+      if (!(payload is Map))
+        throw ValueError("The overview command must contain a JSON object")
+      this._validateCommand(commandName, payload)
+      if (commandName = "GetWorkspaceOverviewState")
+        return this._reply(true, requestId)
+      requestFingerprint := commandName "|" this._json(payload)
+      if (this._requestReplies.Has(requestId)) {
+        if (this._requestFingerprints[requestId] != requestFingerprint)
+          return this._reply(false, requestId, "request-id-reused", "This request ID was already used for another command")
+        return this._clone(this._requestReplies[requestId])
+      }
+      if (!this._open)
+        return this._rememberReply(requestId, requestFingerprint, this._reply(false, requestId, "overview-closed", "The workspace overview is closed"))
+      if (this.Runtime.IsApplyingTransaction())
+        return this._reply(false, requestId, "workspace-busy", "Wait for the workspace switch to finish")
+      this.Runtime.Refresh()
+      state := this.GetState()
+      if (commandName != "CloseWorkspaceOverview" && payload["basedOnRevision"] != state["modelRevision"])
+        return this._rememberReply(requestId, requestFingerprint, this._reply(false, requestId, "stale-revision", "The workspace state changed. Select the item again"))
+      switch commandName {
+        case "SwitchWorkspace":
+          this.Runtime.Model.GetWorkspace(payload["workspaceId"])
+          this._close(false)
+          this.Runtime.SwitchWorkspace(payload["workspaceId"])
+        case "FocusWorkspaceWindow":
+          record := this._requireRecord(payload["runtimeRecordId"])
+          if (record.Classification != "managed" && record.Classification != "owned-dialog")
+            throw ValueError("This window cannot receive focus through the overview")
+          this._close(false)
+          this.Runtime.FocusWorkspaceWindow(record.RuntimeRecordId)
+        case "MoveWorkspaceWindow":
+          this.Runtime.Model.GetWorkspace(payload["workspaceId"])
+          record := this._requireRecord(payload["runtimeRecordId"])
+          this.Runtime.MoveWindowToWorkspace(payload["workspaceId"], record.Hwnd, true)
+        case "CloseWorkspaceOverview":
+          this.Hide()
+      }
+      this.LastError := ""
+      return this._rememberReply(requestId, requestFingerprint, this._reply(true, requestId))
+    } catch Error as commandError {
+      this.LastError := commandError.Message
+      reply := this._reply(false, Type(requestId) = "String" ? requestId : "", "command-rejected", commandError.Message)
+      if (requestFingerprint != "")
+        return this._rememberReply(requestId, requestFingerprint, reply)
+      return reply
+    }
+  }
+
+  _close(restoreFocus) {
+    capturedFocusId := this._capturedFocusId
+    this._capturedFocusId := ""
+    this._open := false
+    this._pushScheduled := false
+    closeError := 0
+    try this.Host.CancelScheduled()
+    catch Error as timerError
+      closeError := timerError
+    try this.Host.Hide()
+    catch Error as hostError {
+      if (!IsObject(closeError))
+        closeError := hostError
+    }
+    try this._notifyOpenChanged(false)
+    catch Error as inputError {
+      if (!IsObject(closeError))
+        closeError := inputError
+    }
+    if (restoreFocus) {
+      try this.Runtime.RestoreOverviewFocus(capturedFocusId)
+      catch Error as focusError {
+        if (!IsObject(closeError))
+          closeError := focusError
+      }
+    }
+    if (IsObject(closeError))
+      throw closeError
+    return true
+  }
+
+  _notifyOpenChanged(isOpen) {
+    if (IsObject(this.OnOpenChanged))
+      this.OnOpenChanged.Call(isOpen)
+  }
+
+  _pushState() {
+    this._pushScheduled := false
+    if (!this._running || !this._open)
+      return
+    if (this.Runtime.IsApplyingTransaction()) {
+      this.RequestUpdate()
+      return
+    }
+    try {
+      previousRevision := this._revision
+      state := this.GetState()
+      if (previousRevision != state["modelRevision"])
+        this.Host.SendState(state)
+    } catch Error as pushError
+      this.LastError := pushError.Message
+  }
+
+  _projectState() {
+    runtime := this.Runtime
+    monitors := []
+    rawMonitors := runtime.GetMonitors()
+    for monitor in rawMonitors {
+      left := monitor.Get("workLeft", monitor.Get("left", 0))
+      top := monitor.Get("workTop", monitor.Get("top", 0))
+      monitors.Push(Map("key", monitor["key"], "left", left, "top", top, "width", monitor["workRight"] - left, "height", monitor["workBottom"] - top, "primary", !!monitor.Get("primary", false)))
+    }
+    liveFocusId := runtime.CaptureOverviewFocus()
+    activeWindowId := this._rootRuntimeId(liveFocusId != "" ? liveFocusId : this._capturedFocusId)
+    activeWorkspaceId := runtime.Model.GetActiveWorkspaceId()
+    workspaces := []
+    defaults := this._slotDefaults()
+    for slotId in SyntheticWorkspaceModel.GetSlotIds() {
+      workspaceId := runtime.Model.GetWorkspaceIdForSlot(slotId)
+      workspace := runtime.Model.GetWorkspace(workspaceId)
+      slotDefaults := defaults[slotId]
+      workspaceColor := this._color(workspace.CustomColor, slotDefaults["color"])
+      windows := []
+      hasUnsupported := false
+      lastActiveId := this._lastActiveRuntimeId(workspace)
+      for record in runtime.Cache.GetAll() {
+        if (record.WorkspaceId != workspaceId || !this._isPreviewRoot(record))
+          continue
+        unsupported := record.Classification = "unsupported"
+        hasUnsupported := hasUnsupported || unsupported
+        icon := ""
+        if (HasMethod(this.Host, "ResolveIcon"))
+          try icon := this.Host.ResolveIcon(record)
+        if (Type(icon) != "String" || !RegExMatch(icon, "i)^data:image/(png|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=\r\n]+$"))
+          icon := ""
+        appName := RegExReplace(record.ExecutableName, "i)\.exe$", "")
+        if (appName = "")
+          appName := record.WindowClass
+        windows.Push(Map("runtimeRecordId", record.RuntimeRecordId, "workspaceId", workspaceId, "title", record.DisplayTitle, "appName", appName,
+          "color", this._color(record.BaseColor, workspaceColor), "icon", icon, "geometry", this._previewGeometry(record, rawMonitors),
+          "isActive", record.RuntimeRecordId = activeWindowId, "isLastActive", workspaceId != activeWorkspaceId && record.RuntimeRecordId = lastActiveId,
+          "unsupported", unsupported, "needsIdentityRule", !!record.NeedsIdentityRule, "identityReason", record.IdentityReason,
+          "sessionLabel", record.IdentitySessionLabel, "saveStatus", record.IdentitySaveStatus))
+      }
+      layoutName := "freeform"
+      for monitorKey, layout in workspace.LayoutsByMonitor {
+        layoutName := layout.Get("templateId", "freeform")
+        break
+      }
+      workspaces.Push(Map("id", workspaceId, "slot", slotId, "badge", slotDefaults["badge"], "directionLabel", slotDefaults["label"],
+        "label", workspace.CustomName != "" ? workspace.CustomName : slotDefaults["badge"], "color", workspaceColor, "layoutName", layoutName,
+        "windowCount", windows.Length, "isActive", workspaceId = activeWorkspaceId, "hasUnsupported", hasUnsupported, "windows", windows))
+    }
+    lastError := this.LastError
+    if (lastError = "" && runtime.HasProp("Persistence") && IsObject(runtime.Persistence) && runtime.Persistence.LastError != "")
+      lastError := "Changes are not saved. Check the workspace state file."
+    return Map("activeWorkspaceId", activeWorkspaceId, "activeWindowRuntimeId", activeWindowId, "isOpen", this._open, "overviewSessionId", this._overviewSessionId,
+      "monitors", monitors, "workspaces", workspaces, "input", this._clone(this.InputSettings), "lastError", lastError)
+  }
+
+  _previewGeometry(record, monitors) {
+    observed := record.State.Observed
+    desired := record.State.Desired
+    geometry := desired.Get("geometry", observed.Get("geometry", Map()))
+    if (record.Classification != "unsupported" && record.WorkspaceId = this.Runtime.Model.GetActiveWorkspaceId() && !observed.Get("minimized", false))
+      geometry := observed.Get("geometry", geometry)
+    if (!(geometry is Map) || !geometry.Has("width") || !geometry.Has("height") || geometry["width"] <= 0 || geometry["height"] <= 0)
+      geometry := Map("left", 0, "top", 0, "width", 320, "height", 200)
+    if (!monitors.Length)
+      return this._clone(geometry)
+    for monitor in monitors {
+      if (geometry["left"] < monitor["workRight"] && geometry["left"] + geometry["width"] > monitor["workLeft"] && geometry["top"] < monitor["workBottom"] && geometry["top"] + geometry["height"] > monitor["workTop"])
+        return this._clone(geometry)
+    }
+    if (desired.Get("placement", 0) is Map)
+      return SyntheticWorkspaceGeometry.Resolve(desired["placement"], monitors)["geometry"]
+    return SyntheticWorkspaceGeometry.Clamp(geometry, SyntheticWorkspaceGeometry.FindMonitorForRect(geometry, monitors))
+  }
+
+  _isPreviewRoot(record) {
+    return (record.Classification = "managed" || record.Classification = "unsupported") && !record.OwnerHwnd && (!record.RootOwnerHwnd || record.RootOwnerHwnd = record.Hwnd)
+  }
+
+  _rootRuntimeId(runtimeId) {
+    record := this.Runtime.Cache.GetByRuntimeId(runtimeId)
+    if (!IsObject(record))
+      return ""
+    rootRecord := this.Runtime.Cache.GetByHwnd(record.RootOwnerHwnd)
+    return IsObject(rootRecord) && this._isPreviewRoot(rootRecord) ? rootRecord.RuntimeRecordId : record.RuntimeRecordId
+  }
+
+  _lastActiveRuntimeId(workspace) {
+    for runtimeId in workspace.FocusHistory {
+      record := this.Runtime.Cache.GetByRuntimeId(runtimeId)
+      if (IsObject(record) && record.WorkspaceId = workspace.Id && this._isPreviewRoot(record))
+        return runtimeId
+    }
+    return ""
+  }
+
+  _requireRecord(runtimeId) {
+    record := this.Runtime.Cache.GetByRuntimeId(runtimeId)
+    if (!IsObject(record) || record.WorkspaceId = "" || (record.Classification != "managed" && record.Classification != "owned-dialog" && record.Classification != "unsupported"))
+      throw ValueError("The selected window is no longer available")
+    this.Runtime.Model.GetWorkspace(record.WorkspaceId)
+    return record
+  }
+
+  _validateCommand(commandName, payload) {
+    requiredKeys := ["requestId", "basedOnRevision"]
+    switch commandName {
+      case "GetWorkspaceOverviewState":
+        requiredKeys := []
+      case "SwitchWorkspace":
+        requiredKeys.Push("workspaceId")
+      case "FocusWorkspaceWindow":
+        requiredKeys.Push("runtimeRecordId")
+      case "MoveWorkspaceWindow":
+        requiredKeys.Push("workspaceId", "runtimeRecordId")
+      case "CloseWorkspaceOverview":
+      default:
+        throw ValueError("Unknown overview command")
+    }
+    for keyName, value in payload {
+      if (commandName = "GetWorkspaceOverviewState" && keyName = "requestId")
+        continue
+      allowed := false
+      for requiredKey in requiredKeys {
+        if (keyName == requiredKey)
+          allowed := true
+      }
+      if (!allowed)
+        throw ValueError("The overview command contains an unknown field")
+    }
+    for requiredKey in requiredKeys {
+      if (!payload.Has(requiredKey))
+        throw ValueError("The overview command is missing " requiredKey)
+    }
+    if (payload.Has("requestId") && (Type(payload["requestId"]) != "String" || !RegExMatch(payload["requestId"], "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")))
+      throw ValueError("The overview request ID is invalid")
+    if (payload.Has("basedOnRevision") && (Type(payload["basedOnRevision"]) != "Integer" || payload["basedOnRevision"] < 0))
+      throw ValueError("The overview revision is invalid")
+    for referenceName in ["workspaceId", "runtimeRecordId"] {
+      if (payload.Has(referenceName) && (Type(payload[referenceName]) != "String" || StrLen(payload[referenceName]) > 128 || payload[referenceName] = ""))
+        throw ValueError("The overview " referenceName " is invalid")
+    }
+  }
+
+  _reply(ok, requestId, errorCode:="", errorMessage:="") {
+    state := this.GetState()
+    reply := Map("ok", !!ok, "requestId", requestId, "modelRevision", state["modelRevision"], "state", state)
+    if (!ok)
+      reply["error"] := Map("code", errorCode, "message", errorMessage)
+    return reply
+  }
+
+  _rememberReply(requestId, fingerprint, reply) {
+    if (!this._requestReplies.Has(requestId))
+      this._requestOrder.Push(requestId)
+    this._requestReplies[requestId] := this._clone(reply)
+    this._requestFingerprints[requestId] := fingerprint
+    if (this._requestOrder.Length > 128) {
+      oldRequestId := this._requestOrder.RemoveAt(1)
+      this._requestReplies.Delete(oldRequestId)
+      this._requestFingerprints.Delete(oldRequestId)
+    }
+    return reply
+  }
+
+  _requireRunning() {
+    if (!this._running)
+      throw Error("The workspace overview is not running")
+  }
+
+  _color(value, fallback) {
+    value := LTrim("" value, "#")
+    return RegExMatch(value, "i)^[0-9a-f]{6}$") ? "#" StrUpper(value) : fallback
+  }
+
+  _slotDefaults() {
+    return Map("n", Map("badge", "⬆️", "label", "Top", "color", "#49A84A"), "ne", Map("badge", "↗️", "label", "Top Right", "color", "#8DA63E"),
+      "e", Map("badge", "➡️", "label", "Right", "color", "#D48A33"), "se", Map("badge", "↘️", "label", "Bottom Right", "color", "#D25B42"),
+      "s", Map("badge", "⬇️", "label", "Bottom", "color", "#C84C61"), "sw", Map("badge", "↙️", "label", "Bottom Left", "color", "#8556B4"),
+      "w", Map("badge", "⬅️", "label", "Left", "color", "#3D70C4"), "nw", Map("badge", "↖️", "label", "Top Left", "color", "#3F97A2"))
+  }
+
+  _json(value) {
+    return jsongo.Stringify(value)
+  }
+
+  _clone(value) {
+    if (value is Map) {
+      result := Map()
+      for propertyName, propertyValue in value
+        result[propertyName] := this._clone(propertyValue)
+      return result
+    }
+    if (value is Array) {
+      result := []
+      for item in value
+        result.Push(this._clone(item))
+      return result
+    }
+    return value
+  }
+}

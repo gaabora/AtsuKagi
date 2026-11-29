@@ -45,6 +45,8 @@
 - `AKApp.RegisterInputRouter` registers one app-owned router and its binding owner. The native binder skips owned bindings, and saved hotkey changes refresh routed action strings.
 - `AKApp.SetAppHotkeysSuspended` is the common suspend/resume path for manual suspend and hotkey recording. Recording also calls `SetInputRecording` to block new workspace ownership.
 - Logical context cleanup must retain consumed key-up guards until the corresponding physical keys are up.
+- Router contexts may have an injected foreground predicate. Physical seeding and temporary input loss cancel gestures without removing those context definitions; explicit close and disable still remove ownership.
+- Stopping hotkey recording refreshes routed bindings, including the currently open overview context.
 - Plugin debug overrides are stored in `[PLUGIN_DEBUG]`; missing plugin entries inherit `[GENERAL].DebugLevel`, and loaded plugins apply level changes without reload.
 - `AKBase.outputDebugLine` applies the instance debug threshold before writing to either `OutputDebug` or the settings log buffer.
 - Central action dispatch logs each action start at debug level with its hotkey plus active and hovered window context.

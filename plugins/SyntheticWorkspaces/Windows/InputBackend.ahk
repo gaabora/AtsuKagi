@@ -13,6 +13,10 @@ class WindowsSyntheticWorkspaceInputBackend {
         throw TypeError("Input router is missing a required method", -1, methodName)
     }
     this.Router := router
+    this._keyNames := WindowsSyntheticWorkspaceInputBackend.KEY_NAMES.Clone()
+    this._keyIdsByScan := WindowsSyntheticWorkspaceInputBackend.KEY_IDS_BY_SCAN.Clone()
+    this._additionalKeyIds := []
+    this._registeredKeyIds := Map()
     this._blockedCallback := blockedCallback
     this._acceptingInput := false
     this._isStarted := false
@@ -31,6 +35,8 @@ class WindowsSyntheticWorkspaceInputBackend {
     this._observerUpCallback := this._onObservedKeyUp.Bind(this)
     this.LastCallbackError := ""
     this.OnStopped := 0
+    this.OnGuardsDrained := 0
+    this._hadReleaseGuards := false
   }
 
   Start() {
@@ -88,9 +94,49 @@ class WindowsSyntheticWorkspaceInputBackend {
 
   GetPhysicalSnapshot() {
     snapshot := Map()
-    for keyId, physicalName in WindowsSyntheticWorkspaceInputBackend.KEY_NAMES
+    for keyId, physicalName in this._keyNames
       snapshot[keyId] := !!GetKeyState(physicalName, "P")
     return snapshot
+  }
+
+  ConfigureContextKeys(keyIds) {
+    for keyId in keyIds {
+      if (this._keyNames.Has(keyId))
+        continue
+      physicalName := this._resolveContextKey(keyId)
+      this._keyNames[keyId] := physicalName
+      scanCode := GetKeySC(physicalName)
+      if (scanCode)
+        this._keyIdsByScan[scanCode] := keyId
+      this._additionalKeyIds.Push(keyId)
+      if (this._isStarted)
+        this._registerKey(keyId)
+    }
+  }
+
+  _resolveContextKey(keyId) {
+    letterScans := Map("q", 0x010, "w", 0x011, "e", 0x012, "r", 0x013, "t", 0x014, "y", 0x015, "u", 0x016, "i", 0x017, "o", 0x018, "p", 0x019, "a", 0x01E, "s", 0x01F, "d", 0x020, "f", 0x021, "g", 0x022, "h", 0x023, "j", 0x024, "k", 0x025, "l", 0x026, "z", 0x02C, "x", 0x02D, "c", 0x02E, "v", 0x02F, "b", 0x030, "n", 0x031, "m", 0x032)
+    if (letterScans.Has(keyId))
+      return Format("sc{:03X}", letterScans[keyId])
+    if (RegExMatch(keyId, "^[0-9]$"))
+      return Format("sc{:03X}", keyId = "0" ? 0x00B : Integer(keyId) + 1)
+    namedKeys := Map("enter", "Enter", "escape", "Escape", "tab", "Tab", "backspace", "Backspace", "delete", "Delete", "insert", "Insert", "home", "Home", "end", "End", "pgup", "PgUp", "pgdn", "PgDn", "up", "Up", "down", "Down", "left", "Left", "right", "Right")
+    if (namedKeys.Has(keyId))
+      return namedKeys[keyId]
+    if (RegExMatch(keyId, "^f([1-9]|1[0-9]|2[0-4])$"))
+      return StrUpper(keyId)
+    throw ValueError("Unsupported overview input key", -1, keyId)
+  }
+
+  GetBindingKeyId(keyText) {
+    keyText := StrLower(keyText)
+    for keyId, physicalName in this._keyNames {
+      if (keyText = keyId || keyText = StrLower(physicalName))
+        return keyId
+      if (RegExMatch(keyText, "^vk[0-9a-f]{2}$") && Integer("0x" SubStr(keyText, 3)) = GetKeyVK(physicalName))
+        return keyId
+    }
+    return keyText
   }
 
   __Delete() {
@@ -98,8 +144,15 @@ class WindowsSyntheticWorkspaceInputBackend {
   }
 
   _registerHotkeys() {
-    for keyId in WindowsSyntheticWorkspaceInputBackend.SUPPRESSED_KEYS {
-      physicalName := WindowsSyntheticWorkspaceInputBackend.KEY_NAMES[keyId]
+    for keyId in WindowsSyntheticWorkspaceInputBackend.SUPPRESSED_KEYS
+      this._registerKey(keyId)
+    for keyId in this._additionalKeyIds
+      this._registerKey(keyId)
+  }
+
+  _registerKey(keyId) {
+    if (!this._registeredKeyIds.Has(keyId)) {
+      physicalName := this._keyNames[keyId]
       for isDown in [true, false] {
         hotkeyName := "*" physicalName (isDown ? "" : " up")
         predicate := this._shouldOwn.Bind(this, keyId, isDown)
@@ -109,6 +162,7 @@ class WindowsSyntheticWorkspaceInputBackend {
         finally HotIf()
         this._hotkeyRegistrations.Push(Map("name", hotkeyName, "predicate", predicate, "callback", callback))
       }
+      this._registeredKeyIds[keyId] := true
     }
   }
 
@@ -131,7 +185,7 @@ class WindowsSyntheticWorkspaceInputBackend {
       return
     try {
       if (this._isBlocked())
-        this.Router.Cancel("input-blocked")
+        this._cancelTransientInput("input-blocked")
       if (this._missingSinceByKey.Has(keyId))
         this._missingSinceByKey.Delete(keyId)
       this.Router.HandleKey(keyId, isDown, A_TickCount, this.GetPhysicalSnapshot(), true)
@@ -148,7 +202,7 @@ class WindowsSyntheticWorkspaceInputBackend {
     try {
       isBlocked := this._isBlocked()
       if (isBlocked && !this._lastBlocked)
-        this.Router.Cancel("input-blocked")
+        this._cancelTransientInput("input-blocked")
       physicalSnapshot := this.GetPhysicalSnapshot()
       if (!isBlocked && this._lastBlocked)
         this._seedExistingPhysicalKeys(physicalSnapshot)
@@ -190,8 +244,9 @@ class WindowsSyntheticWorkspaceInputBackend {
 
   _seedExistingPhysicalKeys(physicalSnapshot) {
     canBlockRouter := HasMethod(this.Router, "SetBlocked")
+    transientBlock := HasMethod(this.Router, "SetTransientBlocked")
     if (canBlockRouter)
-      this.Router.SetBlocked("backend-seed", true)
+      transientBlock ? this.Router.SetTransientBlocked("backend-seed", true) : this.Router.SetBlocked("backend-seed", true)
     try {
       for keyId, isDown in physicalSnapshot {
         if (isDown && !this.Router.ShouldConsume(keyId, false, physicalSnapshot))
@@ -199,8 +254,15 @@ class WindowsSyntheticWorkspaceInputBackend {
       }
     } finally {
       if (canBlockRouter)
-        this.Router.SetBlocked("backend-seed", false)
+        transientBlock ? this.Router.SetTransientBlocked("backend-seed", false) : this.Router.SetBlocked("backend-seed", false)
     }
+  }
+
+  _cancelTransientInput(reason) {
+    if (HasMethod(this.Router, "SuspendLogicalInput"))
+      this.Router.SuspendLogicalInput(reason)
+    else
+      this.Router.Cancel(reason)
   }
 
   _syncObserver() {
@@ -231,7 +293,7 @@ class WindowsSyntheticWorkspaceInputBackend {
       if (!this._acceptingInput || !this._needsObserver() || this._isBlocked())
         return
       keyId := this._getObservedKeyId(virtualKey, scanCode)
-      if (WindowsSyntheticWorkspaceInputBackend.KEY_IDS_BY_SCAN.Has(scanCode) && this.Router.ShouldConsume(keyId, true, this.GetPhysicalSnapshot()))
+      if (this._keyIdsByScan.Has(scanCode) && this.Router.ShouldConsume(keyId, true, this.GetPhysicalSnapshot()))
         return
       if (this._observedKeys.Has(keyId))
         return
@@ -247,7 +309,7 @@ class WindowsSyntheticWorkspaceInputBackend {
       return
     try {
       keyId := this._getObservedKeyId(virtualKey, scanCode)
-      isManaged := WindowsSyntheticWorkspaceInputBackend.KEY_IDS_BY_SCAN.Has(scanCode)
+      isManaged := this._keyIdsByScan.Has(scanCode)
       if (isManaged && this.Router.ShouldConsume(keyId, false, this.GetPhysicalSnapshot()))
         return
       if (!isManaged && !this._observedKeys.Has(keyId))
@@ -261,8 +323,8 @@ class WindowsSyntheticWorkspaceInputBackend {
   }
 
   _getObservedKeyId(virtualKey, scanCode) {
-    if (WindowsSyntheticWorkspaceInputBackend.KEY_IDS_BY_SCAN.Has(scanCode))
-      return WindowsSyntheticWorkspaceInputBackend.KEY_IDS_BY_SCAN[scanCode]
+    if (this._keyIdsByScan.Has(scanCode))
+      return this._keyIdsByScan[scanCode]
     if ((virtualKey >= 0x41 && virtualKey <= 0x5A) || (virtualKey >= 0x30 && virtualKey <= 0x39))
       return StrLower(Chr(virtualKey))
     keyName := GetKeyName(Format("vk{:02X}sc{:03X}", virtualKey, scanCode))
@@ -291,14 +353,19 @@ class WindowsSyntheticWorkspaceInputBackend {
       return
     if (changeType = WindowsSyntheticWorkspaceInputBackend.WTS_SESSION_LOCK) {
       this._sessionLocked := true
-      try this.Router.Cancel("session-lock")
+      try this._cancelTransientInput("session-lock")
       this._stopObserver()
     } else if (changeType = WindowsSyntheticWorkspaceInputBackend.WTS_SESSION_UNLOCK)
       this._sessionLocked := false
   }
 
   _completePendingStop() {
-    if (this._stopPending && !this.Router.HasReleaseGuards())
+    hasGuards := this.Router.HasReleaseGuards()
+    guardsDrained := this._hadReleaseGuards && !hasGuards
+    this._hadReleaseGuards := hasGuards
+    if (guardsDrained && !this._stopPending && IsObject(this.OnGuardsDrained))
+      this.OnGuardsDrained.Call()
+    if (this._stopPending && !hasGuards)
       this._finishStop()
   }
 
@@ -333,6 +400,7 @@ class WindowsSyntheticWorkspaceInputBackend {
       finally HotIf()
     }
     this._hotkeyRegistrations := []
+    this._registeredKeyIds := Map()
     if (this._sessionNotificationRegistered) {
       try DllCall("Wtsapi32\WTSUnRegisterSessionNotification", "Ptr", A_ScriptHwnd)
       this._sessionNotificationRegistered := false
@@ -344,5 +412,6 @@ class WindowsSyntheticWorkspaceInputBackend {
     this._missingSinceByKey := Map()
     this._sessionLocked := false
     this._lastBlocked := false
+    this._hadReleaseGuards := false
   }
 }

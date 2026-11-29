@@ -1,0 +1,72 @@
+:root {
+  color-scheme: dark;
+  font-family: "Segoe UI", sans-serif;
+  font-size: 14px;
+  color: #e8edf3;
+  background: #10151b;
+}
+* { box-sizing: border-box; }
+body { margin: 0; overflow: hidden; }
+button { font: inherit; color: inherit; }
+button:focus-visible, [tabindex]:focus-visible { outline: 3px solid #b8d5ff; outline-offset: -3px; }
+.overview-shell { height: 100vh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 12px; padding: 16px; }
+.overview-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+h1 { margin: 0; font-size: 21px; font-weight: 600; letter-spacing: -.3px; }
+.overview-header p { margin: 5px 0 0; color: #a6b4c4; font-size: 12px; }
+.overview-controls { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.overview-controls button { padding: 7px 12px; border: 1px solid #3a4858; border-radius: 7px; background: #202b37; cursor: pointer; }
+.overview-controls button:hover { background: #2d3d4e; }
+.overview-controls button:disabled { opacity: .4; cursor: default; }
+.overview-controls .primary-button { color: #102135; background: #b8d5ff; border-color: #b8d5ff; font-weight: 600; }
+.overview-controls .primary-button:hover { background: #d3e5ff; }
+.workspace-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(3, minmax(0, 1fr)); gap: 12px; min-height: 0; }
+.workspace-cell { position: relative; min-width: 0; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; border: 1px solid #364454; border-radius: 11px; background: #1b242e; overflow: hidden; cursor: pointer; }
+.workspace-cell:hover { background: #202d3a; border-color: #6b8198; }
+.workspace-cell.is-active { border-width: 2px; border-color: #d5e0ee; }
+.workspace-cell.is-selected { outline: 2px dashed #b8d5ff; outline-offset: -6px; }
+.workspace-cell.is-drop-target { outline: 4px solid #dcecff; outline-offset: -5px; background: #31455c; }
+.workspace-cell.is-pending { border-style: dashed; }
+.workspace-heading { display: flex; align-items: center; gap: 7px; padding: 9px 12px 6px; min-width: 0; border-top: 4px solid var(--workspace-color, #65758a); }
+.workspace-heading h2 { font-size: 14px; font-weight: 600; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slot-badge { font-size: 19px; flex: none; line-height: 1; }
+.cell-state { margin-left: auto; flex: none; border: 1px solid #b5c5d7; border-radius: 4px; padding: 1px 5px; font-size: 10px; font-weight: 600; }
+.workspace-preview { position: relative; margin: 0 8px; min-height: 0; }
+.preview-surface { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+.monitor-boundary { position: absolute; border: 1px solid #65788d; border-radius: 3px; background: #101820; pointer-events: none; }
+.monitor-label { position: absolute; bottom: 2px; right: 4px; color: #8fa2b8; font-size: 9px; white-space: nowrap; }
+.window-rect { position: absolute; display: flex; flex-direction: column; min-width: 2px; min-height: 2px; padding: 4px 5px; border: 1px solid rgba(0, 0, 0, .65); border-radius: 5px; overflow: hidden; box-shadow: 0 1px 4px #0007; touch-action: none; cursor: grab; user-select: none; }
+.window-rect:not(.is-active-window):not(.is-last-active) { opacity: .82; }
+.window-rect:hover { opacity: 1; filter: brightness(1.08); }
+.window-rect.is-active-window { border: 3px solid #fff; box-shadow: 0 0 0 1px #0b1018, 0 3px 9px #000b; z-index: 3; }
+.window-rect.is-last-active { border: 1px dashed #fff; box-shadow: 0 0 0 1px #0b1018; z-index: 2; }
+.window-rect.is-selected-window { outline: 2px solid #ffe9a6; outline-offset: 2px; z-index: 4; opacity: 1; }
+.window-title-line { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.window-icon { width: 14px; height: 14px; object-fit: contain; flex: none; }
+.window-icon-fallback { width: 14px; height: 14px; border: 1px solid currentColor; border-radius: 3px; display: inline-flex; align-items: center; justify-content: center; font-size: 9px; flex: none; }
+.window-title { font-size: 11px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.window-app { margin-top: 2px; font-size: 9px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.window-markers { display: flex; gap: 3px; margin-top: auto; padding-top: 2px; font-size: 9px; white-space: nowrap; overflow: hidden; }
+.window-markers span { padding: 0 3px; background: #10151bbf; border-radius: 3px; color: #fff; }
+.workspace-summary { min-width: 0; padding: 4px 12px 8px; color: #a6b4c4; font-size: 11px; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.workspace-warning { color: #f3cd8b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.empty-workspace { position: absolute; inset: 0; display: grid; place-items: center; color: #8092a6; font-size: 12px; pointer-events: none; }
+.control-center { align-items: center; justify-items: center; align-content: center; gap: 8px; background: #17212c; text-align: center; padding: 16px; }
+.control-center h2 { font-size: 18px; margin: 0; }
+.control-center p { max-width: 230px; font-size: 12px; color: #91a4ba; margin: 0; }
+.placeholder-label { border: 1px solid #42546a; border-radius: 4px; padding: 2px 7px; color: #a7b9ce; font-size: 10px; text-transform: uppercase; letter-spacing: 1px; }
+.overview-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 18px; color: #9eafc3; font-size: 11px; }
+#selection-info { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#message { flex: 1; color: #f1ca88; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#revision-info { white-space: nowrap; color: #8295ad; }
+.drag-ghost { position: fixed; top: 0; left: 0; z-index: 100; max-width: 260px; padding: 8px 12px; border: 1px solid #d9e8fb; border-radius: 6px; background: #24374b; color: #f3f7fc; box-shadow: 0 6px 24px #0009; pointer-events: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
+@media (max-width: 900px), (max-height: 600px) {
+  .overview-shell { padding: 8px; gap: 7px; }
+  .workspace-grid { gap: 7px; }
+  h1 { font-size: 17px; }
+  .overview-controls button { padding: 5px 8px; font-size: 12px; }
+  .workspace-heading { padding: 5px 8px 3px; }
+  .workspace-heading h2 { font-size: 12px; }
+  .workspace-summary { padding: 2px 8px 5px; font-size: 10px; }
+  .window-app { display: none; }
+}

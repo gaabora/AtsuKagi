@@ -53,6 +53,8 @@ class WorkspaceInputAppDouble {
     this.Actions.Push(actionText)
     if (RegExMatch(actionText, "^SwitchSyntheticWorkspace\((\w+)\)$", &slotMatch))
       this.Plugin.SwitchSyntheticWorkspace(slotMatch[1])
+    if (RegExMatch(actionText, "^NavigateSyntheticWorkspaceOverview\((\w+)\)$", &navigationMatch))
+      this.Plugin._overviewRuntime.HandleInput(navigationMatch[1])
     return true
   }
 
@@ -128,6 +130,27 @@ class WorkspaceInputRuntimeDouble {
   RestoreAllWindows() {
     this.RestoreCount += 1
     return true
+  }
+}
+
+class WorkspaceOverviewInputDouble {
+  __New() {
+    this.Actions := []
+    this.InputSettings := Map()
+    this.DimOtherMonitors := true
+  }
+
+  HandleInput(action) {
+    this.Actions.Push(action)
+    return true
+  }
+}
+
+class WorkspaceOverviewForegroundDouble {
+  Active := true
+
+  IsForeground() {
+    return this.Active
   }
 }
 
@@ -246,6 +269,80 @@ class SyntheticWorkspacesInputIntegrationTests {
     catch Error as caughtError
       stopError := caughtError
     Yunit.Assert(IsObject(stopError) && this.Runtime.RestoreCount = 1, "input cleanup failure must not skip emergency window recovery")
+  }
+
+  T11_ExtraOverviewKeysDispatchOnlyWhileOpenAndKeepPrimaryKeys() {
+    overview := WorkspaceOverviewInputDouble()
+    this.Plugin._overviewRuntime := overview
+    Yunit.Assert(!this.Router.ShouldConsume("e", true), "E must pass through outside the overview")
+    this.Plugin._setOverviewInputOpen(true)
+    Yunit.Assert(this.App.Owner.Call("e") && this.App.Owner.Call("^q") && this.App.Owner.Call("*W"), "overview keys must be claimed from the native app binder while open")
+    for keyId in ["e", "q", "enter", "escape"] {
+      this.Router.HandleKey(keyId, true, 10, Map())
+      this.Router.HandleKey(keyId, true, 11, Map(keyId, true))
+      this.Router.HandleKey(keyId, false, 12, Map())
+    }
+    Yunit.Assert(overview.Actions.Length = 4 && overview.Actions[1] = "confirm" && overview.Actions[2] = "back", "default E/Q must confirm/back once and keep Enter/Escape")
+    Yunit.Assert(this.App.Actions.Length = 4 && this.App.Actions[1] = "NavigateSyntheticWorkspaceOverview(confirm)", "overview selection must use the same central dispatcher as other managed input")
+    this.Plugin._setOverviewInputOpen(false)
+    Yunit.Assert(!this.Router.ShouldConsume("q", true) && this.Router.GetActiveContext() = "", "closing must remove local overview ownership")
+    Yunit.Assert(!this.App.Owner.Call("e") && !this.App.Owner.Call("q"), "closed overview keys must return to the native app binder")
+  }
+
+  T12_ConfiguredOverviewKeysReplaceOnlyExtras() {
+    overview := WorkspaceOverviewInputDouble()
+    this.Plugin._overviewRuntime := overview
+    this.Plugin.Config["OverviewConfirmKeys"] := "f, r"
+    this.Plugin.Config["OverviewBackKeys"] := "x"
+    this.Plugin._setOverviewInputOpen(true)
+    Yunit.Assert(!this.Router.ShouldConsume("e", true) && !this.Router.ShouldConsume("q", true), "changed extra keys must not keep the old E/Q actions")
+    for keyId in ["f", "r", "x", "enter", "escape"] {
+      this.Router.HandleKey(keyId, true, 10, Map())
+      this.Router.HandleKey(keyId, false, 11, Map())
+    }
+    Yunit.Assert(overview.Actions.Length = 5 && overview.Actions[3] = "back", "configured extra keys and primary keys must share the same handler")
+    this.Plugin.Config["OverviewConfirmKeys"] := ""
+    this.Plugin.Config["OverviewBackKeys"] := ""
+    this.Plugin.OnConfigChanged("OverviewConfirmKeys", "")
+    Yunit.Assert(!this.Router.ShouldConsume("f", true) && this.Router.ShouldConsume("enter", true), "empty extra settings must keep Enter/Escape only")
+  }
+
+  T13_OverviewCloseKeepsConsumedExtraKeyUpGuard() {
+    this.Plugin._overviewRuntime := WorkspaceOverviewInputDouble()
+    this.Plugin._setOverviewInputOpen(true)
+    this.Router.HandleKey("e", true, 10, Map())
+    this.Plugin._setOverviewInputOpen(false)
+    Yunit.Assert(this.Router.ShouldConsume("e", false) && !this.Router.ShouldConsume("q", true), "close must keep only an already consumed key-up")
+    this.Router.HandleKey("e", false, 20, Map())
+    Yunit.Assert(!this.Router.HasReleaseGuards(), "extra key release must clear the guard")
+  }
+
+  T14_OverviewNavigationStillWorksWithCapsInputDisabled() {
+    overview := WorkspaceOverviewInputDouble()
+    this.Plugin._overviewRuntime := overview
+    this.Plugin.Config["WorkspaceInputEnabled"] := false
+    this.Plugin.OnConfigChanged("WorkspaceInputEnabled", false)
+    this.Plugin._setOverviewInputOpen(true)
+    this.Router := this.App.InputRouter
+    this.Router.HandleKey("e", true, 10, Map())
+    this.Router.HandleKey("e", false, 11, Map())
+    Yunit.Assert(overview.Actions.Length = 1 && overview.Actions[1] = "confirm", "manual overview input must not depend on the CapsLock shortcut setting")
+    Yunit.Assert(!this.Router.ShouldConsume("capslock", true), "CapsLock must retain native behavior when its workspace mode is off")
+  }
+
+  T15_BackgroundOverviewPassesTypingButKeepsTheCapsToggle() {
+    this.Plugin._overviewRuntime := WorkspaceOverviewInputDouble()
+    this.Plugin._overviewHost := WorkspaceOverviewForegroundDouble()
+    this.Plugin._setOverviewInputOpen(true)
+    this.Plugin._overviewHost.Active := false
+    Yunit.Assert(!this.Router.ShouldConsume("e", true) && !this.Router.ShouldConsume("w", true), "a background overview must not consume normal application typing")
+    this.Router.HandleKey("capslock", true, 10, Map())
+    this.Router.HandleKey("space", true, 20, Map("capslock", true))
+    Yunit.Assert(this.App.Actions.Length = 1 && this.App.Actions[1] = "ToggleSyntheticWorkspaceOverview()", "the global CapsLock toggle must remain available outside overview focus")
+    this.Router.HandleKey("space", false, 30, Map("capslock", true))
+    this.Router.HandleKey("capslock", false, 40, Map())
+    this.Plugin._overviewHost.Active := true
+    Yunit.Assert(this.Router.ShouldConsume("e", true), "returning to the overview must restore its context without reopening")
   }
 }
 

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-- Own Windows-only window discovery, observed snapshots, classification, native window events, reconciliation timing, placement, desktop covers, focus, special-window state, unsupported-window offscreen handling, keyboard input, and state-file replacement for Synthetic Workspaces.
+- Own Windows-only window discovery, observed snapshots, classification, native window events, reconciliation timing, placement, desktop covers, focus, special-window state, unsupported-window offscreen handling, keyboard input, state-file replacement, and the native overview host for Synthetic Workspaces.
 
 ## Ownership
 
@@ -13,6 +13,7 @@
 - `OffscreenHelper.ahk` makes one bounded non-activating offscreen move attempt in a separate AutoHotkey process.
 - `InputBackend.ahk` owns conditional AHK key callbacks, layout-independent physical scan-code reads, the temporary pass-through observer, the input clock and physical repair timer, and session-lock notifications.
 - `StateFileBackend.ahk` owns UTF-8 file reads, same-folder temporary files, flush and close, atomic replacement, replacement-failure recovery, and the save timer.
+- `OverviewHost.ahk` owns a separate topmost borderless WebView, pointer-monitor bounds, non-activating dim layers, fixed JSON callbacks, app-icon PNG conversion, and combined state-push timing.
 
 ## Local Contracts
 
@@ -34,6 +35,11 @@
 - Input `Stop()` retains key-up guards until physical release and then unregisters; `Close()` performs final process-exit cleanup. Every timer, observer, callback, and WTS notification has a cleanup path.
 - Never move a non-responsive window from the main process; start the helper once when available, stop it after 500 ms, report an unavailable or rejected move, and do not remove covers only because its move was rejected.
 - State-file writes must flush and close the complete temporary file before `ReplaceFileW` or initial `MoveFileExW`. Never truncate the previous state file. Expose a recovery artifact when replacement fails, and remove only backend-owned successful temporary backups.
+- Keep the local state JSON and backend temporary/recovery files out of source control.
+- Overview resources use the dedicated `workspace-overview.invalid` origin and three packaged assets with explicit MIME and CSP. Remove vendor `gui` and `global` proxies; reject external navigation, frames, popups, and downloads.
+- Keep every overview/dim HWND in the internal-window predicate. Hide removes dim layers; Close removes WebView handlers, callbacks, controller, timers, and owned icon-conversion resources.
+- Extra overview letter keys use fixed physical scan codes. Retain old configured aliases until backend cleanup so an in-flight key-up remains guarded. Notify the plugin when release guards drain so normal app bindings return.
+- Temporary input blocking and physical seeding must not erase an open overview's context definitions. Full disable and close still remove logical ownership.
 
 ## Work Guidance
 
@@ -49,6 +55,8 @@
 - Run automated checks when the user authorizes tests.
 - `tests/SyntheticWorkspacesInputBackendTests.ahk` checks native callback registration, observer and timer cleanup, scan-code pass-through and suppression, and suspended key-up with controlled physical snapshots.
 - `tests/SyntheticWorkspacesStateStoreTests.ahk` checks native UTF-8 replacement, a locked destination, retry, timer cancellation, and close/reopen using test-owned files.
+- `tests/SyntheticWorkspacesOverviewHostTests.ahk` checks host bounds, security callbacks, cleanup, timers, and icon data without showing an overview.
+- `tests/SyntheticWorkspacesOverviewSmoke.ahk --cli` uses a real hidden WebView and sample data; no real workspace or application window is moved.
 
 ## Child DOX Index
 

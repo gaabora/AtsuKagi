@@ -575,6 +575,88 @@ class SyntheticWorkspacesSwitchTests {
       Yunit.assert(record.State.Desired["geometry"]["left"] = 900, "moving an active owner group must save its latest source rectangle before changing assignment")
       runtime.Stop()
    }
+
+   T20_OverviewFocusChoosesOneWindowInTheSwitchTransaction() {
+      global Yunit
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(2001), CreateSyntheticWorkspaceSwitchSnapshot(2002), CreateSyntheticWorkspaceSwitchSnapshot(2003)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      destinationId := model.GetWorkspaceIdForSlot("e")
+      runtime.Cache.GetByHwnd(2002).AssignWorkspace(destinationId)
+      runtime.Cache.GetByHwnd(2003).AssignWorkspace(destinationId)
+      runtime.FocusWorkspaceWindow(runtime.Cache.GetByHwnd(2003).RuntimeRecordId)
+      Yunit.assert(placement.ApplyCount = 1 && placement.VerifyCount = 1 && placement.LastPlan["focusHwnd"] = 2003, "overview focus must be part of one verified switch, not a second focus action")
+      Yunit.assert(model.GetActiveWorkspaceId() = destinationId && model.GetRevision() = 1, "the requested window and workspace must commit together")
+      runtime.Stop()
+   }
+
+   T21_OverviewFocusRestoresOnlyTheRequestedMinimizedGroup() {
+      global Yunit
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(2101, Map("minimized", true)), CreateSyntheticWorkspaceSwitchSnapshot(2102, Map("minimized", true))])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      placement.SnapshotBackend := snapshots
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      runtime.FocusWorkspaceWindow(runtime.Cache.GetByHwnd(2101).RuntimeRecordId)
+      Yunit.assert(!snapshots.SnapshotsByHwnd[2101]["minimized"] && snapshots.SnapshotsByHwnd[2102]["minimized"], "explicit overview focus must restore the chosen window without restoring another minimized window")
+      Yunit.assert(placement.LastPlan["focusHwnd"] = 2101, "the restored requested window must receive transaction focus")
+      runtime.Stop()
+   }
+
+   T22_OverviewFocusCaptureExcludesInternalWindowsAndUsesFallback() {
+      global Yunit
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(2201), CreateSyntheticWorkspaceSwitchSnapshot(2202), CreateSyntheticWorkspaceSwitchSnapshot(2203)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.InternalWindowCallback := (windowHwnd) => windowHwnd = 2203
+      runtime.Start()
+      placement.ForegroundHwnd := 2201
+      capturedId := runtime.CaptureOverviewFocus()
+      placement.ForegroundHwnd := 2203
+      Yunit.assert(capturedId != "" && runtime.CaptureOverviewFocus() = "" && !runtime.Cache.HasHwnd(2203), "internal overview windows must never enter focus capture or the runtime cache")
+      runtime.RestoreOverviewFocus(capturedId)
+      Yunit.assert(placement.LastPlan["focusHwnd"] = 2201, "closing the overview must restore the captured valid window")
+      snapshots.SnapshotsByHwnd.Delete(2201)
+      runtime.RestoreOverviewFocus(capturedId)
+      Yunit.assert(placement.LastPlan["focusHwnd"] = 2202, "closing after the captured window disappears must use the safe destination fallback")
+      runtime.Stop()
+   }
+
+   T23_FailedOverviewFocusDoesNotCommitWorkspaceOrHistory() {
+      global Yunit
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(2301), CreateSyntheticWorkspaceSwitchSnapshot(2302)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      placement.VerifyResults := [false, false]
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      destinationId := model.GetWorkspaceIdForSlot("s")
+      runtime.Cache.GetByHwnd(2302).AssignWorkspace(destinationId)
+      failed := false
+      try runtime.FocusWorkspaceWindow(runtime.Cache.GetByHwnd(2302).RuntimeRecordId)
+      catch Error
+         failed := true
+      Yunit.assert(failed && model.GetActiveWorkspaceId() != destinationId && !model.GetWorkspace(destinationId).FocusHistory.Length, "failed requested focus must not publish its candidate workspace or history")
+      Yunit.assert(placement.ApplyCount = 2 && placement.RollbackCount = 1 && !runtime.Cache.GetByHwnd(2302).State.Pending.Count, "requested focus must use the same bounded repair and cleanup")
+      runtime.Stop()
+   }
+
+   T24_OverviewDropPreservesItsForegroundWindow() {
+      global Yunit
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(2401)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      placement.ForegroundHwnd := 9000
+      runtime.MoveWindowToWorkspace(model.GetWorkspaceIdForSlot("w"), 2401, true)
+      Yunit.assert(placement.ForegroundHwnd = 9000 && placement.LastPlan["preserveForeground"] && !placement.LastPlan["focusHwnd"], "a drop must not put an application in front of the open overview")
+      runtime.Stop()
+   }
 }
 
 SyntheticWorkspaceSwitchAttemptNestedMove(runtime, destinationId) {

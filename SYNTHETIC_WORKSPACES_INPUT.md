@@ -122,6 +122,8 @@ Managed-input priority is:
 
 Within one level, the most recently pushed context wins. Every context has clear entry, exit, ownership, and pass-through rules. Closing a context stops new ownership but does not remove release guards for keys that are still down.
 
+An overview context has a foreground predicate. Losing foreground focus stops new overview-key ownership without blocking ordinary typing or the global CapsLock toggle. Physical seeding and temporary session lock clear pending gestures but keep context definitions; hotkey recording clears ownership and refreshes the current context on return. Restore native app bindings after the last consumed key-up, including configured extra overview keys.
+
 `CapsLock+Space` is a `workspace-system` binding in both closed and open overview states. Hotkey recording blocks it. After opening, overview navigation stays disabled until all keys used to open it are physically released.
 
 ### Backend boundary

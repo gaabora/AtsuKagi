@@ -54,4 +54,4 @@
 
 - [`Automations/AGENTS.md`](Automations/AGENTS.md): automation validation, scheduling, persistence, battery monitoring, and Windows system adapters.
 - [`MetricsLogger/AGENTS.md`](MetricsLogger/AGENTS.md): metrics sources, local history, and reports.
-- [`SyntheticWorkspaces/AGENTS.md`](SyntheticWorkspaces/AGENTS.md): Synthetic Workspaces portable engine, runtime events, and child platform backends.
+- [`SyntheticWorkspaces/AGENTS.md`](SyntheticWorkspaces/AGENTS.md): Synthetic Workspaces portable engine, persistence, input, overview control and frontend, and child platform backends.

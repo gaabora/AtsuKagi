@@ -103,6 +103,11 @@ class SyntheticWorkspaceOverviewTestDouble {
       this.LastAction := "toggle"
       return "toggle"
    }
+
+   HandleInput(action) {
+      this.LastAction := action
+      return true
+   }
 }
 
 class SyntheticWorkspaceFailingOverviewTestDouble extends SyntheticWorkspaceOverviewTestDouble {
@@ -121,9 +126,10 @@ class SyntheticWorkspacesPluginTests {
          "ShowSyntheticWorkspaceOverview",
          "HideSyntheticWorkspaceOverview",
          "ToggleSyntheticWorkspaceOverview",
+         "NavigateSyntheticWorkspaceOverview",
          "DisableSyntheticWorkspaces",
          "RestoreAllSyntheticWorkspaceWindows"
-      ], ["WorkspaceInputEnabled", "WorkspaceSwitchMode"])
+      ], ["WorkspaceInputEnabled", "WorkspaceSwitchMode", "OverviewConfirmKeys", "OverviewBackKeys", "DimOtherMonitorsInOverview"])
    }
 
    T02_DefaultServiceModelContainsEightMappedWorkspaces() {
@@ -241,6 +247,19 @@ class SyntheticWorkspacesPluginTests {
          Yunit.assert(plugin.DebugLines.Length = 1 && plugin.DebugLines[1]["level"] = 1, "a failed state load must use the inherited warning level and logger")
          Yunit.assert(InStr(plugin.DebugLines[1]["message"], "automatic saves are blocked"), "the warning must explain the safe write block without opening a dialog")
          Yunit.assert(service.IsRunning(), "a saved-state error must not block the valid in-memory service")
+      } finally plugin._shutdown()
+   }
+
+   T12_OverviewNavigationActionDelegatesThroughTheService() {
+      global Yunit
+      overview := SyntheticWorkspaceOverviewTestDouble()
+      service := SyntheticWorkspaceService(0, SyntheticWorkspaceRuntimeTestDouble(), overview)
+      plugin := SyntheticWorkspaces(Map(), service)
+      try {
+         plugin._init()
+         Yunit.assert(!plugin.NavigateSyntheticWorkspaceOverview("confirm"), "overview navigation must not act while closed")
+         plugin._setOverviewInputOpen(true)
+         Yunit.assert(plugin.NavigateSyntheticWorkspaceOverview("confirm") && overview.LastAction = "confirm", "the public navigation action must delegate through the portable service")
       } finally plugin._shutdown()
    }
 }

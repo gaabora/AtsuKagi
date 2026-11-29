@@ -832,6 +832,8 @@ class AKApp extends AKBase {
     this._inputRecording := !!active
     if (IsObject(this.InputRouter))
       this.InputRouter.SetBlocked("hotkey-recording", this._inputRecording)
+    if (!this._inputRecording)
+      this._refreshRoutedInputBindings()
   }
 
   IsInputRoutingBlocked() {

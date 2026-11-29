@@ -5,6 +5,7 @@
 #Include Yunit\Stdout.ahk
 #Include ..\plugins\SyntheticWorkspaces\Windows\InputBackend.ahk
 #Include ..\plugins\SyntheticWorkspaces\CapsLockSession.ahk
+#Include ..\plugins\SyntheticWorkspaces\OverviewInputBindings.ahk
 #Include ..\includes\InputRouter.ahk
 
 if (A_Args.Length && A_Args[1] = "--cli") {
@@ -406,6 +407,56 @@ class SyntheticWorkspacesInputBackendTests {
       Yunit.Assert(!router.HasReleaseGuards() && !actions.Length, "drained native key-up must clear suppression without a tap action")
     } finally
       backend.Close()
+  }
+
+  T16_RealExtraKeysAndPrimaryKeysShareOneOverviewRoute() {
+    foregroundBefore := DllCall("GetForegroundWindow", "Ptr")
+    actions := []
+    router := AKInputRouter((action) => actions.Push(action))
+    backend := SyntheticWorkspaceControlledInputBackend(router)
+    testGui := Gui("+ToolWindow", "Synthetic workspace overview key check")
+    inputEdit := testGui.Add("Edit", "w240")
+    testGui.Show("w270 h70")
+    try {
+      DllCall("SetForegroundWindow", "Ptr", testGui.Hwnd)
+      Yunit.Assert(DllCall("GetForegroundWindow", "Ptr") = testGui.Hwnd, "overview key check requires its own focused test window")
+      inputEdit.Focus()
+      bindings := SyntheticWorkspaceOverviewInputBindings.Build()
+      backend.ConfigureContextKeys(bindings["keyIds"])
+      router.SetOverviewOpen(true)
+      router.PushContext("overview-space", bindings["bindings"])
+      backend.NativeInputEnabled := true
+      backend.Start()
+      SendLevel(1)
+      for keyPair in [["e", "sc012"], ["q", "sc010"], ["enter", "Enter"], ["escape", "Escape"]] {
+        backend.PhysicalSnapshot[keyPair[1]] := true
+        SendEvent("{" keyPair[2] " down}")
+        Sleep(25)
+        backend.PhysicalSnapshot[keyPair[1]] := false
+        SendEvent("{" keyPair[2] " up}")
+        Sleep(25)
+      }
+      Yunit.Assert(actions.Length = 4 && actions[1] = actions[3] && actions[2] = actions[4] && inputEdit.Value = "", "native E/Q and Enter/Escape must dispatch once without reaching the edit control")
+      backend.PhysicalSnapshot["e"] := true
+      SendEvent("{sc012 down}")
+      Sleep(25)
+      router.SetOverviewOpen(false)
+      backend.PhysicalSnapshot["e"] := false
+      SendEvent("{sc012 up}")
+      Sleep(25)
+      Yunit.Assert(!router.HasReleaseGuards() && inputEdit.Value = "", "closing while E is held must consume its matching release and leave no guard")
+      SendEvent("{sc010}")
+      Sleep(25)
+      Yunit.Assert(inputEdit.Value != "", "Q must reach normal input after the overview closes, under any layout")
+    } finally {
+      backend.PhysicalSnapshot := Map()
+      SendEvent("{sc012 up}{sc010 up}{Enter up}{Escape up}")
+      SendLevel(0)
+      backend.Close()
+      testGui.Destroy()
+      if (foregroundBefore)
+        DllCall("SetForegroundWindow", "Ptr", foregroundBefore)
+    }
   }
 }
 

@@ -44,7 +44,29 @@ class AKInputRouter {
       this._blockedReasons.Delete(reason)
   }
 
-  PushContext(contextId, bindings:=0) {
+  SetTransientBlocked(reason, blocked) {
+    if (blocked) {
+      this._blockedReasons[reason] := true
+      this.SuspendLogicalInput(reason)
+    } else {
+      if (this._blockedReasons.Has(reason))
+        this._blockedReasons.Delete(reason)
+      if (this._overviewOpen)
+        this.SetOverviewOpen(true, this.GetHeldSnapshot())
+    }
+  }
+
+  SuspendLogicalInput(reason:="") {
+    if (IsObject(this._capsSession))
+      this._capsSession.Cancel(reason)
+    this._pendingBinding := 0
+    this._releaseBindings := Map()
+    this._committedBindings := Map()
+    if (this._overviewOpen)
+      this.SetOverviewOpen(true, this.GetHeldSnapshot())
+  }
+
+  PushContext(contextId, bindings:=0, activeWhen:=0) {
     if (Type(contextId) != "String" || contextId = "")
       throw ValueError("Input context requires an ID")
     if (!IsObject(bindings))
@@ -58,7 +80,7 @@ class AKInputRouter {
     normalizedBindings := []
     for idx, binding in bindings
       normalizedBindings.Push(this._normalizeBinding(binding, contextToken, idx, contextId))
-    this._contexts.Push(Map("id", contextId, "token", contextToken, "bindings", normalizedBindings))
+    this._contexts.Push(Map("id", contextId, "token", contextToken, "bindings", normalizedBindings, "activeWhen", activeWhen))
     this._pendingBinding := 0
     this._releaseBindings := Map()
     this._committedBindings := Map()
@@ -306,6 +328,8 @@ class AKInputRouter {
     selectedContext := ""
     selectedPriority := -1
     for context in this._contexts {
+      if (IsObject(context["activeWhen"]) && !context["activeWhen"].Call())
+        continue
       priority := this._contextPriority(context["id"])
       if (priority >= selectedPriority) {
         selectedPriority := priority
@@ -360,6 +384,8 @@ class AKInputRouter {
     selectedPriority := -1
     selectedSpecificity := -1
     for context in this._contexts {
+      if (IsObject(context["activeWhen"]) && !context["activeWhen"].Call())
+        continue
       if (systemOnly && context["id"] != "workspace-system")
         continue
       if (this._openingKeys.Count && InStr(context["id"], "overview-") = 1)

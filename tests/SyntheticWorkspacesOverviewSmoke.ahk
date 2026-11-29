@@ -1,0 +1,226 @@
+#Requires AutoHotkey v2.0
+#SingleInstance Off
+#Warn All, StdOut
+#Warn LocalSameAsGlobal, Off
+#Include ..\plugins\SyntheticWorkspaces\Windows\OverviewHost.ahk
+
+if (!A_Args.Length || A_Args[1] != "--cli")
+  ExitApp(2)
+
+overviewSmoke := SyntheticWorkspaceOverviewSmoke()
+OnError(overviewSmoke.OnUnhandledError.Bind(overviewSmoke))
+OnExit(overviewSmoke.OnExit.Bind(overviewSmoke))
+try {
+  overviewSmoke.Run()
+  ExitApp(0)
+} catch Error as smokeError {
+  FileAppend("FAIL: " smokeError.Message "`n", "*")
+  ExitApp(1)
+} finally overviewSmoke.Close()
+
+class SyntheticOverviewSmokeMonitor {
+  ReadMonitors() {
+    return [Map("key", "smoke-screen", "workLeft", 40, "workTop", 40, "workRight", 1000, "workBottom", 680, "primary", true)]
+  }
+
+  GetFallbackMonitorKey(monitors) {
+    return "smoke-screen"
+  }
+}
+
+class SyntheticOverviewSmokeHost extends WindowsSyntheticWorkspaceOverviewHost {
+  __New(showWindow) {
+    this.ShowWindow := showWindow
+    super.__New(SyntheticOverviewSmokeMonitor())
+  }
+
+  _showOptions(monitor) {
+    return (this.ShowWindow ? "NA " : "NA Hide ") super._showOptions(monitor)
+  }
+
+  ReadDom(expression) {
+    result := this._webView.Control.ExecuteScript(expression, 3000)
+    return jsongo.Parse(result)
+  }
+
+  Capture(path) {
+    stream := WebView2.CreateFileStream(path, "w")
+    capture := this._webView.Control.CapturePreviewAsync(0, stream)
+    capture.await(3000)
+  }
+}
+
+class SyntheticWorkspaceOverviewSmoke {
+  __New() {
+    this.Host := 0
+    this.State := this._createState()
+    this.GetCount := 0
+    this.MoveCount := 0
+    this.FocusCount := 0
+    this.LastFocusedId := ""
+  }
+
+  Run() {
+    showWindow := this._hasArgument("--show")
+    this.Host := SyntheticOverviewSmokeHost(showWindow)
+    priorForeground := DllCall("GetForegroundWindow", "Ptr")
+    this.Host.Open(this.HandleCommand.Bind(this), this.State, false)
+    this._assert(!priorForeground || DllCall("GetForegroundWindow", "Ptr") = priorForeground, "Non-activating host keeps the current foreground window")
+    styleCall := A_PtrSize = 8 ? "GetWindowLongPtrW" : "GetWindowLongW"
+    exStyle := DllCall(styleCall, "Ptr", this.Host.GetHostHwnd(), "Int", -20, "Ptr")
+    this._assert((exStyle & 0x8) != 0, "Overview owns topmost so active topmost applications cannot cover it")
+    this._waitFor("document.querySelectorAll('.workspace-cell').length === 9", "Nine overview cells load in the real WebView")
+    result := this.Host.ReadDom("({cells:document.querySelectorAll('.workspace-cell').length,workspaces:document.querySelectorAll('[data-workspace-id]').length,center:document.querySelector('[data-slot=center]')?.textContent||'',badges:[...document.querySelectorAll('.slot-badge')].map(node=>node.textContent),monitors:document.querySelectorAll('.monitor-boundary').length,windows:document.querySelectorAll('.window-rect').length,active:document.querySelectorAll('.is-active-window').length,last:document.querySelectorAll('.is-last-active').length,hints:document.querySelector('#key-hints')?.textContent||'',columns:getComputedStyle(document.querySelector('#workspace-grid')).gridTemplateColumns.split(' ').length,title:document.querySelector('[data-runtime-record-id=runtime-1001] .window-title')?.textContent||''})")
+    this._assert(result["workspaces"] = 8 && InStr(result["center"], "Control Center"), "Center is a Control Center placeholder, not a ninth workspace")
+    this._assert(result["badges"].Length = 8 && result["columns"] = 3, "Directional badges and three equal grid columns render")
+    this._assert(result["monitors"] = 16 && result["windows"] = 9, "Each workspace includes both monitor boundaries and its windows")
+    this._assert(result["active"] = 1 && result["last"] >= 1, "Active and last-active window markers remain separate")
+    this._assert(InStr(result["hints"], "E") && InStr(result["hints"], "Q"), "Configured extra confirmation and back keys are visible")
+    this._assert(result["title"] = 'Editor <test> & "quotes"', "Application metadata stays literal text")
+    this._assert(this.GetCount >= 1, "The real JavaScript bridge reads overview state")
+    proxyResult := this.Host.ReadDom("(()=>{let gui=false,global=false;try{void chrome.webview.hostObjects.sync.gui;gui=true}catch{}try{void chrome.webview.hostObjects.sync.global;global=true}catch{}return {gui,global}})()")
+    this._assert(!proxyResult["gui"] && !proxyResult["global"], "Broad vendor GUI and global proxies are not exposed")
+    if (this._hasArgument("--capture")) {
+      screenshotPath := A_Temp "\Haribol-overview-smoke-" ProcessExist() ".png"
+      this.Host.Capture(screenshotPath)
+      FileAppend("SCREENSHOT: " screenshotPath "`n", "*")
+    }
+    this.Host._webView.Control.ExecuteScriptAsync("(async()=>{try{window.__overviewSmokeMove=JSON.parse(await chrome.webview.hostObjects.MoveWorkspaceWindow(JSON.stringify({requestId:'smoke-drop',basedOnRevision:1,runtimeRecordId:'runtime-1002',workspaceId:'workspace-3'})))}catch(error){window.__overviewSmokeMove={ok:false,error:String(error)}}})()")
+    this._waitFor("!!window.__overviewSmokeMove?.ok", "A typed real bridge request moves only the sample window")
+    this._assert(this.MoveCount = 1 && this.State["workspaces"][3]["windows"].Length = 2, "The sample assignment changes exactly once")
+    this.Host.SendState(this.State)
+    this._waitFor("document.querySelector('[data-slot=e] [data-runtime-record-id=runtime-1002]') !== null", "Pushed state displays the accepted sample move")
+    this.Host.SendInput("confirm")
+    this._waitFor("document.querySelectorAll('.is-selected-window').length === 1", "Native action entry reaches the window-selection level")
+    this.Host.SendInput("confirm")
+    this._waitFor("window.WorkspaceOverview !== undefined", "Overview remains available for its command reply")
+    waitStarted := A_TickCount
+    while (!this.FocusCount && A_TickCount - waitStarted < 3000)
+      Sleep(25)
+    this._assert(this.FocusCount = 1 && this.LastFocusedId = "runtime-1001", "Confirm sends one typed focus command without changing a real application window")
+    this.Close()
+    this._assert(!this.Host.GetHostHwnd(), "Final cleanup destroys the real overview host")
+    FileAppend("OVERVIEW SMOKE PASSED`n", "*")
+  }
+
+  HandleCommand(commandName, payload) {
+    requestId := payload.Get("requestId", "")
+    switch commandName {
+      case "GetWorkspaceOverviewState":
+        this.GetCount += 1
+      case "MoveWorkspaceWindow":
+        movedWindow := 0
+        for workspace in this.State["workspaces"] {
+          for idx, windowRecord in workspace["windows"] {
+            if (windowRecord["runtimeRecordId"] != payload["runtimeRecordId"])
+              continue
+            movedWindow := workspace["windows"].RemoveAt(idx)
+            workspace["windowCount"] := workspace["windows"].Length
+            break
+          }
+          if (IsObject(movedWindow))
+            break
+        }
+        if (!IsObject(movedWindow))
+          throw Error("Sample window is missing")
+        for workspace in this.State["workspaces"] {
+          if (workspace["id"] = payload["workspaceId"]) {
+            movedWindow["workspaceId"] := workspace["id"]
+            workspace["windows"].Push(movedWindow)
+            workspace["windowCount"] := workspace["windows"].Length
+          }
+        }
+        this.MoveCount += 1
+        this.State["modelRevision"] += 1
+      case "FocusWorkspaceWindow":
+        this.FocusCount += 1
+        this.LastFocusedId := payload["runtimeRecordId"]
+        this.State["isOpen"] := false
+        this.State["modelRevision"] += 1
+        this.Host.Hide()
+      case "SwitchWorkspace":
+        this.State["activeWorkspaceId"] := payload["workspaceId"]
+        this.State["modelRevision"] += 1
+      case "CloseWorkspaceOverview":
+        this.State["isOpen"] := false
+        this.State["modelRevision"] += 1
+        this.Host.Hide()
+      default:
+        throw Error("Unknown sample command")
+    }
+    return Map("ok", true, "requestId", requestId, "modelRevision", this.State["modelRevision"], "state", this.State)
+  }
+
+  Close() {
+    if (IsObject(this.Host))
+      this.Host.Close()
+  }
+
+  OnExit(*) {
+    this.Close()
+  }
+
+  OnUnhandledError(error, mode) {
+    try FileAppend("FAIL: Unhandled overview smoke error: " error.Message "`n", "*")
+    this.Close()
+    ExitApp(1)
+    return true
+  }
+
+  _hasArgument(argument) {
+    for providedArgument in A_Args {
+      if (providedArgument = argument)
+        return true
+    }
+    return false
+  }
+
+  _waitFor(expression, description) {
+    startedAt := A_TickCount
+    while (A_TickCount - startedAt < 10000) {
+      try {
+        if (this.Host.ReadDom("({ready:!!(" expression ")})")["ready"]) {
+          this._assert(true, description)
+          return
+        }
+      }
+      Sleep(50)
+    }
+    throw Error(description " timed out")
+  }
+
+  _assert(condition, description) {
+    if (!condition)
+      throw Error(description)
+    FileAppend("PASS: " description "`n", "*")
+  }
+
+  _createState() {
+    slots := ["n", "ne", "e", "se", "s", "sw", "w", "nw"]
+    badges := ["⬆️", "↗️", "➡️", "↘️", "⬇️", "↙️", "⬅️", "↖️"]
+    colors := ["#49A84A", "#8DA63E", "#D48A33", "#D25B42", "#C84C61", "#8556B4", "#3D70C4", "#3F97A2"]
+    workspaces := []
+    for idx, slot in slots {
+      windowRecord := Map("runtimeRecordId", "runtime-" (1000 + idx), "workspaceId", "workspace-" idx, "title", idx = 1 ? 'Editor <test> & "quotes"' : "Sample window " idx,
+        "appName", "Sample App", "color", colors[idx], "icon", "", "geometry", Map("left", 80, "top", 80, "width", 560, "height", 340),
+        "isActive", idx = 1, "isLastActive", idx != 1, "unsupported", idx = 6, "needsIdentityRule", idx = 3,
+        "identityReason", idx = 3 ? "Several sample windows match" : "Stable sample identity", "sessionLabel", idx = 3 ? "1 of 2" : "", "saveStatus", idx = 3 ? "Not saved - define identity" : "Stable identity")
+      windows := [windowRecord]
+      if (idx = 1) {
+        secondWindow := windowRecord.Clone()
+        secondWindow["runtimeRecordId"] := "runtime-1002"
+        secondWindow["title"] := "Second editor"
+        secondWindow["geometry"] := Map("left", 700, "top", 100, "width", 480, "height", 300)
+        secondWindow["isActive"] := false
+        windows.Push(secondWindow)
+      }
+      if (idx = 2)
+        windowRecord["runtimeRecordId"] := "runtime-1010"
+      workspaces.Push(Map("id", "workspace-" idx, "slot", slot, "badge", badges[idx], "directionLabel", "Sample " slot, "label", badges[idx], "color", colors[idx], "layoutName", "freeform",
+        "windowCount", windows.Length, "isActive", idx = 1, "hasUnsupported", idx = 6, "windows", windows))
+    }
+    return Map("modelRevision", 1, "overviewSessionId", 1, "isOpen", true, "activeWorkspaceId", "workspace-1", "activeWindowRuntimeId", "runtime-1001", "workspaces", workspaces,
+      "monitors", [Map("key", "preview-left", "left", 0, "top", 0, "width", 1200, "height", 800), Map("key", "preview-right", "left", 1300, "top", 0, "width", 1200, "height", 800)],
+      "input", Map("confirmKeys", ["Enter", "E"], "backKeys", ["Escape", "Q"], "ownedCodes", ["KeyW", "KeyA", "KeyS", "KeyD", "Enter", "Escape", "KeyE", "KeyQ"]), "lastError", "")
+  }
+}

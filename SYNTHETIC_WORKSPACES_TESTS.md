@@ -17,7 +17,7 @@ The MVP gate passes only when:
 - [ ] Every MVP input check in [`TEST-3`](#test-3) passes.
 - [ ] Every MVP state and switching check in [`TEST-4`](#test-4) passes.
 - ✅ Every MVP persistence and identity check in [`TEST-5`](#test-5) passes.
-- [ ] Every MVP overview check in [`TEST-6`](#test-6) passes.
+- ✅ Every MVP overview check in [`TEST-6`](#test-6) passes.
 - [ ] Every static and integration check in [`TEST-7`](#test-7) passes.
 - [ ] No unresolved MVP-blocking decision remains in [`INPUT-3`](SYNTHETIC_WORKSPACES_INPUT.md#input-3), [`STATE-2`](SYNTHETIC_WORKSPACES_STATE.md#state-2), [`STATE-8`](SYNTHETIC_WORKSPACES_STATE.md#state-8), or [`OVERVIEW-2`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-2).
 
@@ -146,26 +146,29 @@ Automated evidence: `SyntheticWorkspacesIdentityTests.ahk` (18), `SyntheticWorks
 
 Canonical behavior: [`OVERVIEW-2`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-2) through [`OVERVIEW-5`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-5), [`OVERVIEW-9`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-9), and [`OVERVIEW-10`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-10).
 
-- [ ] The overview opens at the bounds selected by decision `UI-D01`.
-- [ ] Other monitors keep showing the active workspace, and the dim setting controls only their dim layer.
-- [ ] Every directional slot uses the arrow and initial color from the canonical [slot mapping](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-2-direction).
-- [ ] A slot without a custom name shows its arrow once, while a custom name keeps the arrow as its fixed badge.
-- [ ] The grid always contains nine equal cells.
-- [ ] Eight slots and the center Control Center stay in the correct cells.
-- [ ] The Control Center is clearly a placeholder, not a ninth workspace.
-- [ ] All monitor work areas and windows remain visible in each workspace preview.
-- [ ] Active workspace, active window, and inactive last-active window use different non-color-only markers.
-- [ ] Ambiguous and unsupported windows have visible markers.
-- [ ] Keyboard and pointer selection send the same result.
-- [ ] Direction navigation chooses the expected cell or nearest window.
-- [ ] Choosing a window switches and focuses through one state transaction.
-- [ ] Closing without a choice restores the prior valid foreground window.
-- [ ] A valid cross-workspace window drop changes assignment.
-- [ ] An ambiguous drop remains session-only instead of saving guessed identity.
-- [ ] A rejected drop restores only its prior UI state.
-- [ ] The visible model matches the newest host revision.
-- [ ] Stale replies cannot undo a newer accepted action.
-- [ ] Closing the overview removes every overview input context.
+- ✅ The overview opens at the bounds selected by decision `UI-D01`.
+- ✅ Other monitors keep showing the active workspace, and the dim setting controls only their dim layer.
+- ✅ Every directional slot uses the arrow and initial color from the canonical [slot mapping](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-2-direction).
+- ✅ A slot without a custom name shows its arrow once, while a custom name keeps the arrow as its fixed badge.
+- ✅ The grid always contains nine equal cells.
+- ✅ Eight slots and the center Control Center stay in the correct cells.
+- ✅ The Control Center is clearly a placeholder, not a ninth workspace.
+- ✅ All monitor work areas and windows remain visible in each workspace preview.
+- ✅ Active workspace, active window, and inactive last-active window use different non-color-only markers.
+- ✅ Ambiguous and unsupported windows have visible markers.
+- ✅ Keyboard and pointer selection send the same result.
+- ✅ Direction navigation chooses the expected cell or nearest window.
+- ✅ Choosing a window switches and focuses through one state transaction.
+- ✅ Closing without a choice restores the prior valid foreground window.
+- ✅ A valid cross-workspace window drop changes assignment.
+- ✅ An ambiguous drop remains session-only instead of saving guessed identity.
+- ✅ A rejected drop restores only its prior UI state.
+- ✅ The visible model matches the newest host revision.
+- ✅ Stale replies cannot undo a newer accepted action.
+- ✅ Closing the overview removes every overview input context.
+- ✅ Configurable extra confirm/back keys default to E/Q, keep Enter/Escape, reject conflicts, and pass through outside overview ownership.
+
+Automated evidence: the complete AHK runner passed 347 checks in 35 suites, including 17 overview-controller checks, 13 host checks, 9 overview-input checks, and native E/Q plus requested-focus coverage. `SyntheticWorkspacesOverviewUiTests.js` passed 31 checks. `SyntheticWorkspacesOverviewSmoke.ahk --cli --capture` passed 18 checks in a real hidden WebView: grid and monitor previews, literal titles, input hints, safe host objects, typed sample move/focus, state pushes, and cleanup. Host monitor/dim tests use injected multi-monitor data; native foreground tests use only test-owned windows. The running user application was not reloaded, and the final full-application gate remains open.
 
 <a id="test-7"></a>
 ## TEST-7: Static and integration checks

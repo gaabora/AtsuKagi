@@ -8,3 +8,5 @@ _debug.js
 *.sqlite3
 device-input-bindings.json
 device-input-bindings.json.pending
+synthetic-workspaces.json
+synthetic-workspaces.json.*.tmp*

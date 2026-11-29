@@ -71,6 +71,7 @@ Suggested public actions:
 - `ShowSyntheticWorkspaceOverview()`
 - `HideSyntheticWorkspaceOverview()`
 - `ToggleSyntheticWorkspaceOverview()`
+- `NavigateSyntheticWorkspaceOverview(Action)` for `north`, `south`, `west`, `east`, `confirm`, or `back` while the overview is active.
 - `DisableSyntheticWorkspaces()`
 - `RestoreAllSyntheticWorkspaceWindows()`
 

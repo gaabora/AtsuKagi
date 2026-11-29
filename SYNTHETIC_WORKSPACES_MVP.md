@@ -10,7 +10,7 @@ The MVP is complete only when all required steps below are marked `✅` and the 
 <a id="mvp-2"></a>
 ## MVP-2: Status rules
 
-- Current status: Stages 0 through 3 are complete and checked, including persistence and identity. Overview command dispatch is ready; the overview window belongs to Stage 4. The final full-application integration gate remains open.
+- Current status: Stages 0 through 4 are complete and checked, including the minimal overview and configurable extra confirm/back keys. The final full-application integration and compiled-build gate remains open.
 - Use `[ ]` for work that has not started.
 - Replace `[ ]` with `✅` only after the linked section is implemented and its checks pass.
 - Do not copy details from linked sections into this file.
@@ -64,13 +64,15 @@ Verification: 84 checks in the identity, schema, state-store, and persistence su
 <a id="mvp-7"></a>
 ## MVP-7: Stage 4 - minimal overview
 
-- [ ] Implement the overview host, grid, and focus lifecycle in [`OVERVIEW-3`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-3).
-- [ ] Implement the workspace and window display in [`OVERVIEW-4`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-4).
-- [ ] Implement MVP selection, keyboard navigation, and basic window movement in [`OVERVIEW-5`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-5).
-- [ ] Implement the MVP bridge commands and revision rules in [`OVERVIEW-9`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-9).
-- [ ] Keep the center Control Center cell as the placeholder defined in [`OVERVIEW-7`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-7).
+- ✅ Implement the overview host, grid, and focus lifecycle in [`OVERVIEW-3`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-3).
+- ✅ Implement the workspace and window display in [`OVERVIEW-4`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-4).
+- ✅ Implement MVP selection, keyboard navigation, and basic window movement in [`OVERVIEW-5`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-5).
+- ✅ Implement the MVP bridge commands and revision rules in [`OVERVIEW-9`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-9).
+- ✅ Keep the center Control Center cell as the placeholder defined in [`OVERVIEW-7`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-7).
 
 Stage result: users can see all eight workspaces, select a workspace or window, and move a window between workspaces.
+
+Verification: the complete AHK runner passed 347 checks in 35 suites. The frontend passed 31 Node checks, and the real hidden WebView passed 18 sample-data smoke checks. Native checks include E/Q plus Enter/Escape, guarded release after close, exact requested-window focus, and captured-focus restore. The user's application was not restarted; full application reload and compiled packaging remain Stage 5 work.
 
 <a id="mvp-8"></a>
 ## MVP-8: Stage 5 - integration and closeout

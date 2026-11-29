@@ -43,6 +43,9 @@ class SyntheticWorkspaceRuntime {
     this._activePlan := 0
     this._preserveForeground := false
     this.LastSwitchError := ""
+    this.OnChanged := 0
+    this.InternalWindowCallback := 0
+    this._requestedFocusRuntimeId := ""
     if (IsObject(this.Persistence))
       this.Persistence.Attach(this)
   }
@@ -125,6 +128,34 @@ class SyntheticWorkspaceRuntime {
     return this._transactionGuard
   }
 
+  GetMonitors() {
+    return this._cloneValue(this._monitors)
+  }
+
+  CaptureOverviewFocus() {
+    record := this.Cache.GetByHwnd(this._getForegroundHwnd())
+    return IsObject(record) && this._isManageableRecord(record) && record.WorkspaceId = this.Model.GetActiveWorkspaceId() ? record.RuntimeRecordId : ""
+  }
+
+  RestoreOverviewFocus(runtimeRecordId) {
+    if (!this.IsSwitchingEnabled())
+      return false
+    this.Refresh()
+    record := this.Cache.GetByRuntimeId(runtimeRecordId)
+    if (!IsObject(record) || !this._isManageableRecord(record) || record.WorkspaceId != this.Model.GetActiveWorkspaceId() || !record.State.Observed.Get("visible", false))
+      runtimeRecordId := ""
+    return this._runSwitchTransaction(this.Model.GetActiveWorkspaceId(), Map(), false, runtimeRecordId)
+  }
+
+  FocusWorkspaceWindow(runtimeRecordId) {
+    this._requireSwitchingAvailable()
+    this.Refresh()
+    record := this.Cache.GetByRuntimeId(runtimeRecordId)
+    if (!IsObject(record) || !this._isManageableRecord(record) || record.WorkspaceId = "" || !record.State.Observed.Get("visible", false))
+      throw ValueError("The selected workspace window is no longer available")
+    return this._runSwitchTransaction(record.WorkspaceId, Map(), false, runtimeRecordId)
+  }
+
   Refresh() {
     if (!this._isRunning)
       throw Error("Synthetic workspace runtime is not running")
@@ -156,6 +187,7 @@ class SyntheticWorkspaceRuntime {
     }
     this._repairRecoveredUnsupported()
     this._resolvePersistedWindows()
+    this._notifyStateChanged()
     return this.Cache.Count()
   }
 
@@ -169,6 +201,7 @@ class SyntheticWorkspaceRuntime {
       this.Refresh()
       this._repairWorkspaceStack()
       this._savePersistedState(false)
+      this._notifyStateChanged()
       return this.Cache.Count()
     }
     summaries := this.WindowBackend.ReadReconciliationWindowSnapshots()
@@ -208,6 +241,7 @@ class SyntheticWorkspaceRuntime {
     }
     this._repairWorkspaceStack()
     this._savePersistedState(false)
+    this._notifyStateChanged()
     return this.Cache.Count()
   }
 
@@ -224,12 +258,12 @@ class SyntheticWorkspaceRuntime {
     return this._runSwitchTransaction(workspaceId, Map())
   }
 
-  MoveWindowToWorkspace(workspaceId, windowHwnd:=0) {
+  MoveWindowToWorkspace(workspaceId, windowHwnd:=0, preserveForeground:=false) {
     this._requireSwitchingAvailable()
     this.Model.GetWorkspace(workspaceId)
     this.Refresh()
     assignmentRollback := this._assignOwnerGroupToWorkspace(this._resolveActionRecord(windowHwnd), workspaceId)
-    return this._runSwitchTransaction(this.Model.GetActiveWorkspaceId(), assignmentRollback)
+    return this._runSwitchTransaction(this.Model.GetActiveWorkspaceId(), assignmentRollback, preserveForeground)
   }
 
   MoveWindowAndSwitchWorkspace(workspaceId, windowHwnd:=0) {
@@ -290,7 +324,7 @@ class SyntheticWorkspaceRuntime {
     return this._isRunning && this._switchingEnabled && !this._suspended
   }
 
-  _runSwitchTransaction(destinationWorkspaceId, assignmentRollback, preserveForeground:=false) {
+  _runSwitchTransaction(destinationWorkspaceId, assignmentRollback, preserveForeground:=false, requestedFocusRuntimeId:="") {
     if (this._transactionGuard)
       throw Error("A synthetic workspace switch is already active")
     this.LastSwitchError := ""
@@ -300,6 +334,7 @@ class SyntheticWorkspaceRuntime {
     this._externalGeometryByRuntimeId := Map()
     this._transactionAssignments := assignmentRollback
     this._preserveForeground := preserveForeground
+    this._requestedFocusRuntimeId := requestedFocusRuntimeId
     sourceWorkspaceId := this.Model.GetActiveWorkspaceId()
     plan := 0
     rollbackSnapshot := 0
@@ -387,6 +422,7 @@ class SyntheticWorkspaceRuntime {
       this._transactionAssignments := Map()
       this._activePlan := 0
       this._preserveForeground := false
+      this._requestedFocusRuntimeId := ""
       try {
         if (IsObject(plan) && HasMethod(this.PlacementBackend, "CompleteTransaction"))
           this.PlacementBackend.CompleteTransaction(plan["transactionId"])
@@ -395,10 +431,18 @@ class SyntheticWorkspaceRuntime {
       }
       if (committed)
         this._savePersistedState(true)
+      this._notifyStateChanged()
     }
   }
 
   _buildSwitchPlan(transactionId, sourceWorkspaceId, destinationWorkspaceId, rollbackSnapshot, candidateFocusHistories, priorFocusHwnd) {
+    if (this._requestedFocusRuntimeId != "") {
+      focusRecord := this.Cache.GetByRuntimeId(this._requestedFocusRuntimeId)
+      if (!IsObject(focusRecord) || !this._isManageableRecord(focusRecord) || focusRecord.WorkspaceId != destinationWorkspaceId)
+        throw Error("The requested focus window changed during the workspace switch")
+      rootRecord := this.Cache.GetByHwnd(focusRecord.RootOwnerHwnd)
+      this._moveRuntimeIdToHistoryFront(candidateFocusHistories[destinationWorkspaceId], IsObject(rootRecord) ? rootRecord.RuntimeRecordId : focusRecord.RuntimeRecordId)
+    }
     windowPlans := []
     for record in this.Cache.GetAll() {
       if (this._isInternalWindow(record.Hwnd))
@@ -447,6 +491,12 @@ class SyntheticWorkspaceRuntime {
     priorWorkspaceId := this._transactionAssignments.Get(record.RuntimeRecordId, record.WorkspaceId)
     if (!isRepairPass && priorWorkspaceId = sourceWorkspaceId && this._isManageableRecord(record) && !record.RestoredPlacementPending)
       this._captureDesiredPlacement(candidateDesired, currentState)
+    requestedFocus := this.Cache.GetByRuntimeId(this._requestedFocusRuntimeId)
+    requestedRootHwnd := IsObject(requestedFocus) ? (requestedFocus.RootOwnerHwnd ? requestedFocus.RootOwnerHwnd : requestedFocus.Hwnd) : 0
+    recordRootHwnd := record.RootOwnerHwnd ? record.RootOwnerHwnd : record.Hwnd
+    isRequestedGroup := requestedRootHwnd && recordRootHwnd = requestedRootHwnd
+    if (isRequestedGroup)
+      candidateDesired["minimized"] := false
     if (isRepairPass && this._externalGeometryByRuntimeId.Has(record.RuntimeRecordId)) {
       externalGeometry := this._externalGeometryByRuntimeId[record.RuntimeRecordId]
       candidateDesired["geometry"] := this._cloneValue(externalGeometry)
@@ -464,12 +514,14 @@ class SyntheticWorkspaceRuntime {
     targetState["minimized"] := !!currentState.Get("minimized", false)
     if (this._isManageableRecord(record) && !!candidateDesired["fullscreen"])
       targetState["minimized"] := isActive ? !!candidateDesired["minimized"] : true
+    if (isRequestedGroup && isActive)
+      targetState["minimized"] := false
     if (isActive && this._isManageableRecord(record))
       this._resolveDesiredPlacement(candidateDesired, targetState)
     role := this._getWindowRole(record, isActive)
     applyGeometry := this._isManageableRecord(record) && isActive && !targetState["minimized"] && !this._valuesEqual(currentState.Get("geometry", Map()), targetState["geometry"])
     applyTopmost := this._isManageableRecord(record) && !!currentState.Get("topmost", false) != targetState["topmost"]
-    applyMinimized := this._isManageableRecord(record) && !!candidateDesired["fullscreen"] && !!currentState.Get("minimized", false) != targetState["minimized"]
+    applyMinimized := this._isManageableRecord(record) && (candidateDesired["fullscreen"] || isRequestedGroup) && !!currentState.Get("minimized", false) != targetState["minimized"]
     moveOffscreen := record.Classification = "unsupported" && record.WorkspaceId != "" && record.WorkspaceId != destinationWorkspaceId && !!currentState.Get("visible", false)
     return Map(
       "record", record,
@@ -914,7 +966,7 @@ class SyntheticWorkspaceRuntime {
   }
 
   _isInternalWindow(windowHwnd) {
-    return IsObject(this.PlacementBackend) && HasMethod(this.PlacementBackend, "IsInternalWindow") && this.PlacementBackend.IsInternalWindow(windowHwnd)
+    return (IsObject(this.PlacementBackend) && HasMethod(this.PlacementBackend, "IsInternalWindow") && this.PlacementBackend.IsInternalWindow(windowHwnd)) || (IsObject(this.InternalWindowCallback) && this.InternalWindowCallback.Call(windowHwnd))
   }
 
   _requireSwitchingAvailable() {
@@ -1013,6 +1065,7 @@ class SyntheticWorkspaceRuntime {
       this._savePersistedState(false)
       if (affectsStack)
         this._requestStackRepair(true)
+      this._notifyStateChanged()
       return removed
     }
     if (eventType != "create" && eventType != "activate" && eventType != "title" && eventType != "state" && eventType != "geometry" && eventType != "stack")
@@ -1034,6 +1087,7 @@ class SyntheticWorkspaceRuntime {
     if (record.Classification != "ignored" && eventType != "title" && eventType != "activate")
       this._requestStackRepair(eventType = "create")
     this._savePersistedState(false)
+    this._notifyStateChanged()
     return true
   }
 
@@ -1174,6 +1228,11 @@ class SyntheticWorkspaceRuntime {
       this._persistedRestoreRequested := true
     }
     return restored
+  }
+
+  _notifyStateChanged() {
+    if (!this._transactionGuard && IsObject(this.OnChanged))
+      try this.OnChanged.Call()
   }
 
   _hasRestoredWindowState() {

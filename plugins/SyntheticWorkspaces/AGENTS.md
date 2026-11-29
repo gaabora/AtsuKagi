@@ -2,7 +2,7 @@
 
 ## Purpose
 
-- Own feature-specific portable model, service, geometry, and CapsLock session code for synthetic workspaces.
+- Own feature-specific portable model, service, geometry, identity, persistence, overview control, and CapsLock session code for synthetic workspaces.
 - Own child platform backends behind the portable service boundary.
 
 ## Ownership
@@ -17,9 +17,12 @@
 - `WorkspacePersistence.ahk` connects live identity to saved profiles, workspace assignments, normalized placements, slot changes, and profile-based focus history.
 - `CapsLockSession.ahk` owns the portable CapsLock session, direction masks, fixed 100 ms stability rule, tap/legacy arbitration, and both switch modes.
 - `InputBindings.ahk` resolves configured CapsLock actions and the exact bindings owned by the app router.
+- `OverviewInputBindings.ahk` validates extra confirm/back keys, retains Enter/Escape, and builds centrally dispatched overview navigation bindings and visible hints.
+- `OverviewRuntime.ahk` owns overview lifecycle, safe snapshots, monotonic bridge revisions, idempotent typed requests, focus capture, and 50 ms combined state pushes.
 - `WorkspaceRuntime.ahk` owns initial refresh, event-driven cache updates, focus history, light reconciliation repair, guarded switch transactions, owner-group assignment, conditional rollback state, suspend recovery, and stale HWND removal.
 - The top-level `plugins/SyntheticWorkspaces.ahk` file owns the plugin descriptor, public actions, app suspend/resume hooks, and app-exit lifecycle.
 - `Windows/` owns Windows snapshots, classification, native event hooks, reconciliation timing, placement, desktop covers, focus, special-window state, the bounded offscreen helper, AppUserModelID reads, and cached app icons.
+- `ui/` owns the separate overview HTML, CSS, and JavaScript page, not the settings frontend.
 
 ## Local Contracts
 
@@ -45,7 +48,12 @@
 - Stop flushes queued committed state, cancels the save timer, and closes the file backend. A later Start reopens saving and restores the slot-map callback.
 - Workspace input uses `App.InputRouter` and central `RunAction` dispatch. Keep configured tap and exact Alt/Ctrl actions; do not invent missing legacy bindings.
 - `WorkspaceInputEnabled` and `WorkspaceSwitchMode` are descriptor-backed settings. Turning input off stops new ownership and restores native bindings after old consumed cycles end.
-- Keep overview command dispatch and its opening-key transition guard ready for the later overview host; do not report a missing overview runtime as an open window.
+- Overview navigation runs through `NavigateSyntheticWorkspaceOverview` and central action dispatch. Keep JavaScript keyboard handling passive to avoid double actions.
+- `OverviewConfirmKeys` and `OverviewBackKeys` add E/Q by default without removing Enter/Escape. Empty settings remove extras; conflicting command and WASD keys fail clearly. `DimOtherMonitorsInOverview` is enabled by default.
+- Keep one guarded transaction for a selected workspace window, including restoration from minimized state. A drop preserves overview foreground focus; close without a choice uses the captured live window or safe fallback.
+- Exclude overview and dim HWNDs from the cache, focus history, and inactive-window activation. Keep global CapsLock input available when the overview is not foreground, but pass ordinary typing through.
+- Host snapshots contain no HWND, PID, executable paths, or native icon handles. Bridge requests use current runtime IDs, strict fields, request IDs, and revisions; only data-image icons cross the bridge.
+- An overview session ID resets local selection to the active workspace after every reopen. Surface state-store errors with a safe user message, not private paths.
 
 ## Work Guidance
 
@@ -67,7 +75,11 @@
 - `tests/SyntheticWorkspacesStateSchemaTests.ahk` checks strict shapes, detached defaults, persistent references, visual-only app rules, launches, pins, and invalid versions.
 - `tests/SyntheticWorkspacesStateStoreTests.ahk` checks failed load and save, debounce, restart, native atomic replacement, locked files, UTF-8, and timer cleanup.
 - `tests/SyntheticWorkspacesPersistenceTests.ahk` checks fresh-runtime restore, profile focus IDs, failed transactions, missing monitors, reused HWNDs, profile changes, and safe save lifecycle.
+- `tests/SyntheticWorkspacesOverviewTests.ahk` checks typed commands, revisions, duplicate requests, preview data, state errors, and lifecycle with fake windows and host.
+- `tests/SyntheticWorkspacesOverviewInputTests.ahk` checks extra keys, physical aliases, context seeding, and release cleanup without taking foreground focus.
+- `tests/SyntheticWorkspacesOverviewSmoke.ahk --cli` checks the real hidden WebView and sample-only bridge operations. `--capture` writes a test PNG in the system temp folder; `--show` makes the sample visible without activation.
 
 ## Child DOX Index
 
 - [`Windows/AGENTS.md`](Windows/AGENTS.md): Windows-only snapshots, native events, placement, covers, focus, and recovery.
+- [`ui/AGENTS.md`](ui/AGENTS.md): overview rendering, local selection and drag, and revision-safe frontend requests.
