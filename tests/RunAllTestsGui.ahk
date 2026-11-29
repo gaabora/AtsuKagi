@@ -1,6 +1,7 @@
 #Requires AutoHotKey v2.0
 
 testFiles := [
+   "CliWarningsTests.ahk",
    "IniFileTests.ahk",
    "AKAppTests.ahk",
    "GeneralHandlersTests.ahk",
@@ -20,6 +21,10 @@ testFiles := [
    "InputRouterTests.ahk",
    "SyntheticWorkspacesInputBackendTests.ahk",
    "SyntheticWorkspacesInputIntegrationTests.ahk",
+   "SyntheticWorkspacesIdentityTests.ahk",
+   "SyntheticWorkspacesStateSchemaTests.ahk",
+   "SyntheticWorkspacesStateStoreTests.ahk",
+   "SyntheticWorkspacesPersistenceTests.ahk",
    "TextToSpeechTests.ahk",
    "AutomationsTests.ahk",
    "TouchGesturesSimulatorTests.ahk",

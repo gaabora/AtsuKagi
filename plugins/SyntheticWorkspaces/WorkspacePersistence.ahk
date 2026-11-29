@@ -1,0 +1,259 @@
+#Include WorkspaceStateSchema.ahk
+#Include WindowIdentityMatcher.ahk
+
+class SyntheticWorkspacePersistence {
+  __New(stateStore) {
+    this.Store := stateStore
+    this._state := stateStore.Current
+    this._matcher := SyntheticWorkspaceWindowIdentityMatcher()
+    this._runtime := 0
+    this._localError := ""
+  }
+
+  LastError {
+    get => this._localError != "" ? this._localError : this.Store.LastError
+    set => this._localError := value
+  }
+
+  Attach(runtime) {
+    this._runtime := runtime
+    runtime.Model.OnSlotMapChanged := this._saveSlotMap.Bind(this)
+  }
+
+  Open() {
+    if (HasMethod(this.Store, "Reopen") && !this.Store.Reopen())
+      throw Error(this.Store.LastError)
+    this._runtime.Model.OnSlotMapChanged := this._saveSlotMap.Bind(this)
+  }
+
+  ResolveWindows() {
+    runtime := this._runtime
+    records := runtime.Cache.GetAll()
+    profiles := this._state["windowProfiles"]
+    results := this._matcher.Evaluate(profiles, records)
+    addedProfile := false
+    for record in records {
+      result := results[record.RuntimeRecordId]
+      if (result["profileId"] != "" || result["ambiguous"] || (record.Classification != "managed" && record.Classification != "unsupported"))
+        continue
+      profile := this._matcher.BuildAutomaticProfile(record, records, this._nextProfileId())
+      if (!(profile is Map))
+        continue
+      profile["workspaceId"] := record.WorkspaceId
+      profiles.Push(profile)
+      addedProfile := true
+    }
+    if (addedProfile)
+      results := this._matcher.Evaluate(profiles, records)
+    profilesById := this._profilesById()
+    restored := false
+    for record in records {
+      result := results[record.RuntimeRecordId]
+      priorProfileId := record.MatchedProfileId
+      record.MatchedProfileId := result["saveEligible"] ? result["profileId"] : ""
+      record.IdentityConfidence := result["confidence"]
+      record.IdentityReason := result["reason"]
+      record.IdentitySaveEligible := result["saveEligible"]
+      record.NeedsIdentityRule := result["needsIdentityRule"]
+      record.IdentitySessionLabel := result["sessionLabel"]
+      record.IdentitySaveStatus := result["saveEligible"] ? "Stable identity" : "Not saved - define identity"
+      record.DisplayTitle := record.DefaultDisplayTitle
+      record.BaseColor := record.DefaultBaseColor
+      if (record.MatchedProfileId = "")
+        continue
+      profile := profilesById[record.MatchedProfileId]
+      if (record.LastStableProfileId != "" && record.LastStableProfileId != record.MatchedProfileId) {
+        record.IdentitySessionChanged := false
+        record.RestoredPlacementPending := false
+        record.State.Desired := Map("workspaceId", record.WorkspaceId)
+      }
+      if (priorProfileId != record.MatchedProfileId && !record.IdentitySessionChanged) {
+        restored := restored || record.WorkspaceId != profile["workspaceId"]
+        record.AssignWorkspace(profile["workspaceId"])
+        if (this._restorePlacement(record, profile))
+          restored := true
+      }
+      record.LastStableProfileId := record.MatchedProfileId
+      this._applyVisuals(record, profile["visuals"])
+    }
+    for record in records {
+      if (record.Classification != "owned-dialog")
+        continue
+      rootRecord := runtime.Cache.GetByHwnd(record.RootOwnerHwnd)
+      if (IsObject(rootRecord))
+        record.AssignWorkspace(rootRecord.WorkspaceId)
+    }
+    this._restoreFocusHistories(profilesById)
+    return restored
+  }
+
+  Save(immediate:=false) {
+    if (!IsObject(this._runtime) || this._runtime.IsApplyingTransaction())
+      return false
+    try {
+      candidate := this._buildCandidate()
+      saved := immediate ? this.Store.SaveNow(candidate) : this.Store.ScheduleSave(candidate)
+      if (saved)
+        this._state := candidate
+      this._localError := ""
+      return saved
+    } catch Error as saveError {
+      this.LastError := saveError.Message
+      return false
+    }
+  }
+
+  Close() {
+    if (IsObject(this._runtime))
+      this._runtime.Model.OnSlotMapChanged := 0
+    try {
+      this.Store.Flush()
+    } finally this.Store.Close()
+  }
+
+  _saveSlotMap() {
+    return this.Save(true)
+  }
+
+  _buildCandidate() {
+    candidate := SyntheticWorkspaceStateSchema.Validate(this._state)
+    runtime := this._runtime
+    candidate["activeWorkspaceId"] := runtime.Model.GetActiveWorkspaceId()
+    candidate["slotMap"] := runtime.Model.GetSlotMapSnapshot()
+    profilesById := Map()
+    for profile in candidate["windowProfiles"]
+      profilesById[profile["id"]] := profile
+    currentMatches := this._matcher.Evaluate(candidate["windowProfiles"], runtime.Cache.GetAll())
+    for record in runtime.Cache.GetAll() {
+      if (!this._canSaveRecord(record, currentMatches) || !profilesById.Has(record.MatchedProfileId))
+        continue
+      profile := profilesById[record.MatchedProfileId]
+      profile["workspaceId"] := record.WorkspaceId
+      placement := record.State.Desired.Get("placement", 0)
+      if (placement is Map && placement.Has("monitorKey") && placement.Has("normalized")) {
+        profile["placementsByMonitor"][placement["monitorKey"]] := this._clone(placement["normalized"])
+        profile["preferredMonitorKey"] := placement["monitorKey"]
+      }
+    }
+    workspaces := []
+    for savedWorkspace in candidate["workspaces"] {
+      workspace := runtime.Model.GetWorkspace(savedWorkspace["id"])
+      savedWorkspace["customName"] := workspace.CustomName
+      savedWorkspace["customColor"] := workspace.CustomColor
+      savedWorkspace["layoutsByMonitor"] := this._clone(workspace.LayoutsByMonitor)
+      for monitorKey, layout in savedWorkspace["layoutsByMonitor"]
+        layout["profileOrder"] := this._filterProfileIds(layout["profileOrder"], workspace.Id, profilesById)
+      focusIds := []
+      for runtimeRecordId in workspace.FocusHistory {
+        record := runtime.Cache.GetByRuntimeId(runtimeRecordId)
+        if (IsObject(record) && this._canSaveRecord(record, currentMatches) && record.WorkspaceId = workspace.Id)
+          this._appendUnique(focusIds, record.MatchedProfileId)
+      }
+      for profileId in this._filterProfileIds(savedWorkspace["focusHistory"], workspace.Id, profilesById)
+        this._appendUnique(focusIds, profileId)
+      savedWorkspace["focusHistory"] := focusIds
+      workspaces.Push(savedWorkspace)
+    }
+    candidate["workspaces"] := workspaces
+    return SyntheticWorkspaceStateSchema.Validate(candidate)
+  }
+
+  _restorePlacement(record, profile) {
+    placements := profile["placementsByMonitor"]
+    if (!placements.Count || record.State.Desired.Has("placement"))
+      return false
+    monitorKey := profile.Get("preferredMonitorKey", "")
+    if (!placements.Has(monitorKey))
+      monitorKey := record.State.Observed.Get("monitor", Map()).Get("key", "")
+    if (!placements.Has(monitorKey)) {
+      monitorKey := ""
+      for savedMonitorKey, normalized in placements {
+        monitorKey := savedMonitorKey
+        break
+      }
+    }
+    record.State.Desired["placement"] := Map("monitorKey", monitorKey, "normalized", this._clone(placements[monitorKey]))
+    record.RestoredPlacementPending := true
+    return true
+  }
+
+  _restoreFocusHistories(profilesById) {
+    runtime := this._runtime
+    runtimeIdsByProfile := Map()
+    for record in runtime.Cache.GetAll() {
+      if (record.IdentitySaveEligible && record.MatchedProfileId != "")
+        runtimeIdsByProfile[record.MatchedProfileId] := record.RuntimeRecordId
+    }
+    for savedWorkspace in this._state["workspaces"] {
+      workspace := runtime.Model.GetWorkspace(savedWorkspace["id"])
+      for profileId in savedWorkspace["focusHistory"] {
+        if (!runtimeIdsByProfile.Has(profileId) || profilesById[profileId]["workspaceId"] != workspace.Id)
+          continue
+        runtimeRecordId := runtimeIdsByProfile[profileId]
+        record := runtime.Cache.GetByRuntimeId(runtimeRecordId)
+        if (record.WorkspaceId = workspace.Id)
+          this._appendUnique(workspace.FocusHistory, runtimeRecordId)
+      }
+    }
+  }
+
+  _applyVisuals(record, visuals) {
+    if (visuals.Has("customTitle") && visuals["customTitle"] != "")
+      record.DisplayTitle := visuals["customTitle"]
+    if (visuals.Has("color") && visuals["color"] != "")
+      record.BaseColor := visuals["color"]
+  }
+
+  _profilesById() {
+    profilesById := Map()
+    for profile in this._state["windowProfiles"]
+      profilesById[profile["id"]] := profile
+    return profilesById
+  }
+
+  _canSaveRecord(record, currentMatches) {
+    result := currentMatches[record.RuntimeRecordId]
+    return record.IdentitySaveEligible && record.MatchedProfileId != "" && result["saveEligible"] && result["profileId"] = record.MatchedProfileId
+  }
+
+  _nextProfileId() {
+    profilesById := this._profilesById()
+    profileNumber := 1
+    while (profilesById.Has("window-profile-" profileNumber))
+      profileNumber += 1
+    return "window-profile-" profileNumber
+  }
+
+  _filterProfileIds(profileIds, workspaceId, profilesById) {
+    filteredIds := []
+    for profileId in profileIds {
+      if (profilesById.Has(profileId) && profilesById[profileId]["workspaceId"] = workspaceId)
+        this._appendUnique(filteredIds, profileId)
+    }
+    return filteredIds
+  }
+
+  _appendUnique(values, value) {
+    for existingValue in values {
+      if (existingValue = value)
+        return
+    }
+    values.Push(value)
+  }
+
+  _clone(value) {
+    if (value is Map) {
+      result := Map()
+      for propertyName, propertyValue in value
+        result[propertyName] := this._clone(propertyValue)
+      return result
+    }
+    if (value is Array) {
+      result := []
+      for item in value
+        result.Push(this._clone(item))
+      return result
+    }
+    return value
+  }
+}

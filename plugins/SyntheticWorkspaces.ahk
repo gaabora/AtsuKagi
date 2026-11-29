@@ -5,20 +5,31 @@
 #Include SyntheticWorkspaces\Windows\WorkspacePlacementBackend.ahk
 #Include SyntheticWorkspaces\InputBindings.ahk
 #Include SyntheticWorkspaces\Windows\InputBackend.ahk
+#Include SyntheticWorkspaces\WorkspacePersistence.ahk
+#Include SyntheticWorkspaces\WorkspaceStateStore.ahk
+#Include SyntheticWorkspaces\Windows\StateFileBackend.ahk
 #Include ..\includes\InputRouter.ahk
 
 class SyntheticWorkspaces extends AKPlugin {
   __New(app, service:=0, inputBackendFactory:=0) {
     super.__New(app)
+    this._stateLoadWarning := false
     if (IsObject(service))
       this._service := service
     else if (service = 0) {
-      workspaceModel := SyntheticWorkspaceService.CreateDefaultModel()
+      configFilePath := this.App.GetConfigFilePath()
+      SplitPath(configFilePath, , &configDirectory)
+      if (configDirectory = "")
+        configDirectory := A_ScriptDir
+      stateStore := SyntheticWorkspaceStateStore(WindowsSyntheticWorkspaceStateFileBackend(configDirectory "\synthetic-workspaces.json"))
+      this._stateLoadWarning := !stateStore.Load()
+      workspaceModel := SyntheticWorkspaceStateSchema.ToModel(stateStore.Current)
+      persistence := SyntheticWorkspacePersistence(stateStore)
       placementBackend := WindowsSyntheticWorkspacePlacementBackend()
       monitorBackend := WindowsSyntheticWorkspaceMonitorBackend()
       windowBackend := WindowsSyntheticWorkspaceWindowBackend(this._isWorkspaceWindowBlocklisted.Bind(this), 0, 0, placementBackend.IsInternalWindow.Bind(placementBackend), monitorBackend)
       windowEventService := WindowsSyntheticWorkspaceWindowEventService()
-      workspaceRuntime := SyntheticWorkspaceRuntime(workspaceModel, windowBackend, 0, windowEventService, placementBackend, monitorBackend)
+      workspaceRuntime := SyntheticWorkspaceRuntime(workspaceModel, windowBackend, 0, windowEventService, placementBackend, monitorBackend, persistence)
       this._service := SyntheticWorkspaceService(workspaceModel, workspaceRuntime)
     }
     else
@@ -70,6 +81,8 @@ class SyntheticWorkspaces extends AKPlugin {
   }
 
   _init() {
+    if (this._stateLoadWarning)
+      this.outputDebugLine(SyntheticWorkspaces.LOG_WARNING, "Workspace state could not be loaded. The saved file was not changed and automatic saves are blocked.", Map("source", "SyntheticWorkspaces"))
     if (!this._exitRegistered) {
       this._exitFn := this._onExit.Bind(this)
       OnExit(this._exitFn)

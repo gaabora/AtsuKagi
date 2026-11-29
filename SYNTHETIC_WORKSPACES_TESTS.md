@@ -16,7 +16,7 @@ The MVP gate passes only when:
 
 - [ ] Every MVP input check in [`TEST-3`](#test-3) passes.
 - [ ] Every MVP state and switching check in [`TEST-4`](#test-4) passes.
-- [ ] Every MVP persistence and identity check in [`TEST-5`](#test-5) passes.
+- ✅ Every MVP persistence and identity check in [`TEST-5`](#test-5) passes.
 - [ ] Every MVP overview check in [`TEST-6`](#test-6) passes.
 - [ ] Every static and integration check in [`TEST-7`](#test-7) passes.
 - [ ] No unresolved MVP-blocking decision remains in [`INPUT-3`](SYNTHETIC_WORKSPACES_INPUT.md#input-3), [`STATE-2`](SYNTHETIC_WORKSPACES_STATE.md#state-2), [`STATE-8`](SYNTHETIC_WORKSPACES_STATE.md#state-8), or [`OVERVIEW-2`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-2).
@@ -125,19 +125,21 @@ Engine verification evidence (2026-11-29): `tests/RunAllTests.ahk` passed 133 ch
 
 Canonical behavior: [`STATE-8`](SYNTHETIC_WORKSPACES_STATE.md#state-8) through [`STATE-11`](SYNTHETIC_WORKSPACES_STATE.md#state-11).
 
-- [ ] The generated default contains exactly eight valid mapped workspaces.
-- [ ] Workspace assignment, slot map, freeform geometry, and focus history survive restart.
-- [ ] HWND, PID, and runtime record IDs never appear as persistent identity.
-- [ ] One window matching tied top profiles becomes ambiguous instead of using file order.
-- [ ] One profile matching several live windows becomes ambiguous.
-- [ ] Two different VS Code projects can use different explicit profiles.
-- [ ] A fragile current-title draft is not saved automatically as stable identity.
-- [ ] Broad app visual rules never receive workspace placement or focus history.
-- [ ] Every saved focus and layout-order profile belongs to its workspace.
-- [ ] No second persisted template index can disagree with `profileOrder`.
-- [ ] Invalid JSON or invalid references leave the previous in-memory model active.
-- [ ] A failed save leaves the previous JSON file valid.
-- [ ] An unsupported schema version fails clearly without a guessed migration.
+- ✅ The generated default contains exactly eight valid mapped workspaces.
+- ✅ Workspace assignment, slot map, freeform geometry, and focus history survive restart.
+- ✅ HWND, PID, and runtime record IDs never appear as persistent identity.
+- ✅ One window matching tied top profiles becomes ambiguous instead of using file order.
+- ✅ One profile matching several live windows becomes ambiguous.
+- ✅ Two different VS Code projects can use different explicit profiles.
+- ✅ A fragile current-title draft is not saved automatically as stable identity.
+- ✅ Broad app visual rules never receive workspace placement or focus history.
+- ✅ Every saved focus and layout-order profile belongs to its workspace.
+- ✅ No second persisted template index can disagree with `profileOrder`.
+- ✅ Invalid JSON or invalid references leave the previous in-memory model active.
+- ✅ A failed save leaves the previous JSON file valid.
+- ✅ An unsupported schema version fails clearly without a guessed migration.
+
+Automated evidence: `SyntheticWorkspacesIdentityTests.ahk` (18), `SyntheticWorkspacesStateSchemaTests.ahk` (28), `SyntheticWorkspacesStateStoreTests.ahk` (25), and `SyntheticWorkspacesPersistenceTests.ahk` (13). Project matching and restart use simulated window metadata, including changed HWND, PID, and launch order. Atomic replacement, UTF-8, locked-file failure, and timer cleanup use real test-owned files. Full application reload remains in the integration gate.
 
 <a id="test-6"></a>
 ## TEST-6: MVP overview checks

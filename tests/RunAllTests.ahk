@@ -1,6 +1,7 @@
 #Requires AutoHotKey v2.0
 
 testFiles := [
+   "CliWarningsTests.ahk",
    "IniFileTests.ahk",
    "AKAppTests.ahk",
    "GeneralHandlersTests.ahk",
@@ -20,6 +21,10 @@ testFiles := [
    "InputRouterTests.ahk",
    "SyntheticWorkspacesInputBackendTests.ahk",
    "SyntheticWorkspacesInputIntegrationTests.ahk",
+   "SyntheticWorkspacesIdentityTests.ahk",
+   "SyntheticWorkspacesStateSchemaTests.ahk",
+   "SyntheticWorkspacesStateStoreTests.ahk",
+   "SyntheticWorkspacesPersistenceTests.ahk",
    "TextToSpeechTests.ahk",
    "AutomationsTests.ahk",
    "TouchGesturesSimulatorTests.ahk",
@@ -40,7 +45,18 @@ for testFile in testFiles {
    testPath := A_ScriptDir "\" testFile
    WriteOutput("`n== " testFile " ==`n")
 
-   command := quote ahkRuntime quote " /ErrorStdOut " quote testPath quote " --cli"
+   runtimeCommand := quote ahkRuntime quote " /ErrorStdOut /include " quote A_ScriptDir "\CliWarnings.ahk" quote
+   validation := shell.Exec(runtimeCommand " /Validate " quote testPath quote " --cli")
+   validationOutput := validation.StdOut.ReadAll()
+   validationErrors := validation.StdErr.ReadAll()
+   if (validation.ExitCode != 0 || validationOutput != "" || validationErrors != "") {
+      WriteOutput(validationOutput validationErrors)
+      failedSuites += 1
+      WriteOutput("SUITE FAIL: " testFile " (load check)`n")
+      continue
+   }
+
+   command := runtimeCommand " " quote testPath quote " --cli"
    exec := shell.Exec(command)
    output := exec.StdOut.ReadAll()
    errorOutput := exec.StdErr.ReadAll()

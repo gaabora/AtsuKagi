@@ -10,7 +10,7 @@ The MVP is complete only when all required steps below are marked `✅` and the 
 <a id="mvp-2"></a>
 ## MVP-2: Status rules
 
-- Current status: Stage 0, the Stage 1 workspace engine, and Stage 2 workspace input are complete and checked. Persistence and identity have not started. Overview command dispatch is ready; the overview window belongs to Stage 4.
+- Current status: Stages 0 through 3 are complete and checked, including persistence and identity. Overview command dispatch is ready; the overview window belongs to Stage 4. The final full-application integration gate remains open.
 - Use `[ ]` for work that has not started.
 - Replace `[ ]` with `✅` only after the linked section is implemented and its checks pass.
 - Do not copy details from linked sections into this file.
@@ -53,11 +53,13 @@ Stage result: the keyboard-only workspace version is useful and recoverable.
 <a id="mvp-6"></a>
 ## MVP-6: Stage 3 - persistence and identity
 
-- [ ] Implement the MVP identity behavior in [`STATE-9`](SYNTHETIC_WORKSPACES_STATE.md#state-9).
-- [ ] Implement the persisted schema, validation, and default generator in [`STATE-10`](SYNTHETIC_WORKSPACES_STATE.md#state-10).
-- [ ] Implement safe load, debounced save, and atomic replacement in [`STATE-11`](SYNTHETIC_WORKSPACES_STATE.md#state-11).
+- ✅ Implement the MVP identity behavior in [`STATE-9`](SYNTHETIC_WORKSPACES_STATE.md#state-9).
+- ✅ Implement the persisted schema, validation, and default generator in [`STATE-10`](SYNTHETIC_WORKSPACES_STATE.md#state-10).
+- ✅ Implement safe load, debounced save, and atomic replacement in [`STATE-11`](SYNTHETIC_WORKSPACES_STATE.md#state-11).
 
 Stage result: stable assignments, geometry, focus history, and slot mapping survive restart without saving runtime handles.
+
+Verification: 84 checks in the identity, schema, state-store, and persistence suites passed. Restart checks use fresh runtimes with new window handles and process IDs; native file checks use test-owned temporary files. The user's running application was not restarted.
 
 <a id="mvp-7"></a>
 ## MVP-7: Stage 4 - minimal overview

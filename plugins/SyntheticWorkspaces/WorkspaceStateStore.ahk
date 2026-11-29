@@ -1,0 +1,155 @@
+#Requires AutoHotkey v2.0
+#Include WorkspaceStateSchema.ahk
+#Include ..\..\lib\jsongo.ahk
+
+class SyntheticWorkspaceStateStore {
+  __New(backend, codec:=0) {
+    this._backend := backend
+    this._codec := IsObject(codec) ? codec : SyntheticWorkspaceStateJsonCodec()
+    this._current := SyntheticWorkspaceStateSchema.CreateDefault()
+    this._pending := 0
+    this._saveCallback := ObjBindMethod(this, "_savePending")
+    this._closed := false
+    this.HasLoaded := false
+    this.WriteBlocked := true
+    this.LastError := ""
+  }
+
+  Current {
+    get => SyntheticWorkspaceStateSchema.Validate(this._current)
+  }
+
+  HasPendingSave {
+    get => IsObject(this._pending)
+  }
+
+  Load() {
+    try {
+      this._requireOpen()
+      this._cancelPending()
+      sourceText := this._backend.ReadText()
+      candidate := Type(sourceText) = "Integer" && sourceText = 0 ? SyntheticWorkspaceStateSchema.CreateDefault() : this._codec.Parse(sourceText)
+      validated := SyntheticWorkspaceStateSchema.Validate(candidate)
+      this._current := validated
+      this.HasLoaded := true
+      this.WriteBlocked := false
+      this.LastError := ""
+      return true
+    } catch Error as caughtError {
+      this.WriteBlocked := true
+      this.LastError := caughtError.Message
+      return false
+    }
+  }
+
+  SaveNow(candidate) {
+    try {
+      this._requireOpen()
+      this._cancelPending()
+      this._requireWritable()
+      validated := SyntheticWorkspaceStateSchema.Validate(candidate)
+      outputText := this._codec.Stringify(validated)
+      this._backend.WriteAtomic(outputText)
+      this._current := validated
+      this.LastError := ""
+      return true
+    } catch Error as caughtError {
+      this.LastError := caughtError.Message
+      return false
+    }
+  }
+
+  ScheduleSave(candidate, delayMs:=250) {
+    try {
+      this._requireOpen()
+      this._requireWritable()
+      if (Type(delayMs) != "Integer" || delayMs < 1)
+        throw ValueError("The workspace save delay must be a positive integer.")
+      validated := SyntheticWorkspaceStateSchema.Validate(candidate)
+      this._backend.CancelScheduled()
+      this._pending := validated
+      this._backend.Schedule(this._saveCallback, delayMs)
+      return true
+    } catch Error as caughtError {
+      this.LastError := caughtError.Message
+      return false
+    }
+  }
+
+  Flush() {
+    if (this.HasPendingSave)
+      return this.SaveNow(this._pending)
+    return !this._closed
+  }
+
+  Reopen() {
+    if (!this._closed)
+      return true
+    try {
+      if (HasMethod(this._backend, "Reopen"))
+        this._backend.Reopen()
+      this._pending := 0
+      this._closed := false
+      return true
+    } catch Error as caughtError {
+      this.LastError := caughtError.Message
+      return false
+    }
+  }
+
+  Close() {
+    if (this._closed)
+      return true
+    this._closed := true
+    try {
+      this._cancelPending()
+      this._backend.Close()
+      return true
+    } catch Error as caughtError {
+      this.LastError := caughtError.Message
+      return false
+    }
+  }
+
+  _savePending() {
+    if (!this._closed && this.HasPendingSave)
+      this.SaveNow(this._pending)
+  }
+
+  _cancelPending() {
+    this._backend.CancelScheduled()
+    this._pending := 0
+  }
+
+  _requireOpen() {
+    if (this._closed)
+      throw Error("The workspace state store is closed.")
+  }
+
+  _requireWritable() {
+    if (!this.HasLoaded || this.WriteBlocked)
+      throw Error("Workspace state is not writable. Correct the state file and load it again.")
+  }
+}
+
+class SyntheticWorkspaceStateJsonCodec {
+  Parse(sourceText) {
+    previousSilent := jsongo.silent_error
+    try {
+      jsongo.silent_error := false
+      return jsongo.Parse(sourceText)
+    } finally {
+      jsongo.silent_error := previousSilent
+    }
+  }
+
+  Stringify(candidate) {
+    previousSilent := jsongo.silent_error
+    try {
+      jsongo.silent_error := false
+      return jsongo.Stringify(candidate, , 2)
+    } finally {
+      jsongo.silent_error := previousSilent
+    }
+  }
+}

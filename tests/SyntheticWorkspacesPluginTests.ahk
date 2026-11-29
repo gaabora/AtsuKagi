@@ -5,9 +5,16 @@
 #Include DescriptorTestHelpers.ahk
 
 class AKPlugin {
+   static LOG_WARNING := 1
+
    __New(app) {
       this.App := app
       this.Config := Map()
+      this.DebugLines := []
+   }
+
+   outputDebugLine(level, message, metadata:=0) {
+      this.DebugLines.Push(Map("level", level, "message", message, "metadata", metadata))
    }
 }
 
@@ -222,5 +229,18 @@ class SyntheticWorkspacesPluginTests {
       serviceSource := ReadRepoFile("plugins\SyntheticWorkspaces\WorkspaceService.ahk")
       forbiddenCallFound := RegExMatch(serviceSource, "i)\b(?:WinGet\w*|WinMove|DllCall|GetKeyState|A_ThisHotkey)\b")
       Yunit.assert(!forbiddenCallFound, "portable service should not contain native window or input calls")
+   }
+
+   T11_StateLoadWarningUsesInheritedLoggerWithoutADialog() {
+      global Yunit
+      service := SyntheticWorkspaceService(0, SyntheticWorkspaceRuntimeTestDouble())
+      plugin := SyntheticWorkspaces(Map(), service)
+      plugin._stateLoadWarning := true
+      try {
+         plugin._init()
+         Yunit.assert(plugin.DebugLines.Length = 1 && plugin.DebugLines[1]["level"] = 1, "a failed state load must use the inherited warning level and logger")
+         Yunit.assert(InStr(plugin.DebugLines[1]["message"], "automatic saves are blocked"), "the warning must explain the safe write block without opening a dialog")
+         Yunit.assert(service.IsRunning(), "a saved-state error must not block the valid in-memory service")
+      } finally plugin._shutdown()
    }
 }
