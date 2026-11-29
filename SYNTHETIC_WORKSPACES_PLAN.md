@@ -5,7 +5,6 @@
 
 - This document is the entry point for the synthetic workspaces plan.
 - The first implementation targets Windows and AutoHotkey.
-- No implementation stage is complete yet.
 - Current MVP scope and progress live in [`SYNTHETIC_WORKSPACES_MVP.md`](SYNTHETIC_WORKSPACES_MVP.md).
 - The source direction comes from [`ROADMAP.md`](ROADMAP.md) and the `one-left` notes in [`TODO.txt`](TODO.txt).
 

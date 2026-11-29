@@ -15,6 +15,9 @@
 - `WindowManagerTests.ahk` checks color and focus policy with fakes, merges location events, and checks moving, resizing, reusing, and cleaning up a real overlay on its own temporary GUI. It must not change user windows, focus, hotkeys, or config.
 - `SyntheticWorkspacesGeometryRuntimeTests.ahk` uses simulated monitor changes; `SyntheticWorkspacesGeometryTests.ahk` also reads real monitor inventory without mutation.
 - `SyntheticWorkspacesPlacementTests.ahk` owns and cleans every test HWND and process. Its real Windows checks use small test covers and require an interactive session for foreground focus.
+- `SyntheticWorkspacesInputTests.ahk` and `InputRouterTests.ahk` use fake clocks and input to check the portable session and router.
+- `SyntheticWorkspacesInputIntegrationTests.ahk` uses fake app/backend services and an in-memory IniFile section to check binding ownership and cleanup.
+- `SyntheticWorkspacesInputBackendTests.ahk` uses real AHK callbacks and its own edit window, with controlled physical snapshots. These checks do not claim to generate hardware key input.
 
 ## Local Contracts
 

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-- Own Windows-only window discovery, observed snapshots, classification, native window events, reconciliation timing, placement, desktop covers, focus, special-window state, and unsupported-window offscreen handling for Synthetic Workspaces.
+- Own Windows-only window discovery, observed snapshots, classification, native window events, reconciliation timing, placement, desktop covers, focus, special-window state, unsupported-window offscreen handling, and keyboard input for Synthetic Workspaces.
 
 ## Ownership
 
@@ -11,6 +11,7 @@
 - `WindowEventService.ahk` owns WinEvent hooks and the low-rate reconciliation timer.
 - `WorkspacePlacementBackend.ahk` applies prepared window state, z-order bands, covers, focus, verification, conditional rollback, and emergency restore.
 - `OffscreenHelper.ahk` makes one bounded non-activating offscreen move attempt in a separate AutoHotkey process.
+- `InputBackend.ahk` owns conditional AHK key callbacks, layout-independent physical scan-code reads, the temporary pass-through observer, the input clock and physical repair timer, and session-lock notifications.
 
 ## Local Contracts
 
@@ -28,6 +29,8 @@
 - Keep a per-transaction undo journal across the initial apply and its repair; rollback changes a property only while its current value still matches the applied value.
 - Restoring a responsive unsupported window returns its HWND so the runtime can refresh its geometry before planning.
 - Native event requests coalesce through a 50 ms reconciliation timer; cleanup stops both reconciliation timers.
+- Input uses dynamic AHK callbacks, not a permanent low-level hook. Stable commits check raw physical state; repair debounce must not keep a released chord eligible.
+- Input `Stop()` retains key-up guards until physical release and then unregisters; `Close()` performs final process-exit cleanup. Every timer, observer, callback, and WTS notification has a cleanup path.
 - Never move a non-responsive window from the main process; start the helper once when available, stop it after 500 ms, report an unavailable or rejected move, and do not remove covers only because its move was rejected.
 
 ## Work Guidance
@@ -42,6 +45,7 @@
 - `tests/SyntheticWorkspacesGeometryTests.ahk` checks real monitor inventory without window mutation.
 - `tests/SyntheticWorkspacesPlacementTests.ahk` uses real window operations only on test-created HWNDs and small cover areas. Use an interactive Windows session for foreground checks.
 - Run automated checks when the user authorizes tests.
+- `tests/SyntheticWorkspacesInputBackendTests.ahk` checks native callback registration, observer and timer cleanup, scan-code pass-through and suppression, and suspended key-up with controlled physical snapshots.
 
 ## Child DOX Index
 

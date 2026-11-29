@@ -8,6 +8,7 @@
 
 - `AKApp.ahk` owns application orchestration and public action/plugin registries.
 - `AKPlugin.ahk` owns plugin metadata and the plugin-to-app bridge.
+- `InputRouter.ahk` owns portable input contexts, held state, consumed key cycles, release guards, and action dispatch through an injected callback.
 - `AKGui.ahk` owns the AHK side of the settings WebView.
 - `defaultConfig.ahk` owns shipped configuration defaults.
 - `DeviceInputWindow.ahk` owns the simple K20 home screen, separate diagnostics and USB return windows, and one input backend per host. It defers device action calls to a timer.
@@ -41,6 +42,9 @@
 - Changes to plugin descriptors, action dispatch, or settings payloads must remain compatible across `AKApp.ahk`, `AKPlugin.ahk`, and `ui/`.
 - A plugin action may set `trayLabel` in its descriptor to add an unsuspended tray command that still runs through central action dispatch.
 - App suspend calls optional `BeforeAppSuspend()` plugin hooks before hotkeys suspend and optional `AfterAppResume()` hooks after hotkeys resume; hook failures are logged and shown without an AutoHotkey error window.
+- `AKApp.RegisterInputRouter` registers one app-owned router and its binding owner. The native binder skips owned bindings, and saved hotkey changes refresh routed action strings.
+- `AKApp.SetAppHotkeysSuspended` is the common suspend/resume path for manual suspend and hotkey recording. Recording also calls `SetInputRecording` to block new workspace ownership.
+- Logical context cleanup must retain consumed key-up guards until the corresponding physical keys are up.
 - Plugin debug overrides are stored in `[PLUGIN_DEBUG]`; missing plugin entries inherit `[GENERAL].DebugLevel`, and loaded plugins apply level changes without reload.
 - `AKBase.outputDebugLine` applies the instance debug threshold before writing to either `OutputDebug` or the settings log buffer.
 - Central action dispatch logs each action start at debug level with its hotkey plus active and hovered window context.
@@ -70,6 +74,9 @@
 
 - `tests/SyntheticWorkspacesSwitchTests.ahk` checks generic descriptor tray actions and plugin suspend/resume hooks statically.
 - Device input hardware checks are manual and listed in `../DEVICE_INPUT_PLAN.md`; direct HID access through RDP remains unverified until a physical check is done.
+- `tests/InputRouterTests.ahk` checks context priority, binding order, stable and release commits, pass-through, physical repair, and cleanup with fake input.
+- `tests/SyntheticWorkspacesInputIntegrationTests.ahk` checks configured action ownership, plugin/router/service dispatch, recording hooks, and failure cleanup.
+- Load-check the complete app with `/Validate /ErrorStdOut=UTF-8 Haribol!.ahk` without starting its UI or services.
 
 ## Child DOX Index
 

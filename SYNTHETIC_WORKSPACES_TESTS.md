@@ -36,33 +36,35 @@ Feasibility evidence (2026-07-25): [`SyntheticWorkspacesCapsLockPrototype.ahk`](
 
 ### Chords and commit
 
-- [ ] CapsLock tap runs the approved configured tap action.
-- [ ] In `while-held` mode, `CapsLock+W` held unchanged for 100 ms switches North once.
-- [ ] `CapsLock+W+D` and `CapsLock+D+W` held unchanged for 100 ms switch North East once.
-- [ ] Both direction press orders and release orders produce the same diagonal result.
-- [ ] Changing a valid mask before 100 ms restarts the timer and does not switch the earlier mask.
-- [ ] Keeping one valid chord held after its switch does not repeat.
-- [ ] Releasing all direction keys rearms another switch without requiring CapsLock release.
-- [ ] An invalid mask cancels only its timer; a later stable valid mask can still switch during the same CapsLock hold.
-- [ ] In `on-release` mode, no direction switches while CapsLock is held and CapsLock release switches once to the last valid mask.
-- [ ] Every cardinal and diagonal mapping reaches the correct slot.
-- [ ] A direction held before CapsLock remains application input and is ignored by that session.
-- [ ] W released before D starts a separate gesture and is not merged into a diagonal.
-- [ ] `CapsLock+W+Space` does not toggle the overview and does not stop later direction gestures.
+- ✅ CapsLock tap runs the approved configured tap action.
+- ✅ In `while-held` mode, `CapsLock+W` held unchanged for 100 ms switches North once.
+- ✅ `CapsLock+W+D` and `CapsLock+D+W` held unchanged for 100 ms switch North East once.
+- ✅ Both direction press orders and release orders produce the same diagonal result.
+- ✅ Changing a valid mask before 100 ms restarts the timer and does not switch the earlier mask.
+- ✅ Keeping one valid chord held after its switch does not repeat.
+- ✅ Releasing all direction keys rearms another switch without requiring CapsLock release.
+- ✅ An invalid mask cancels only its timer; a later stable valid mask can still switch during the same CapsLock hold.
+- ✅ In `on-release` mode, no direction switches while CapsLock is held and CapsLock release switches once to the last valid mask.
+- ✅ Every cardinal and diagonal mapping reaches the correct slot.
+- ✅ A direction held before CapsLock remains application input and is ignored by that session.
+- ✅ W released before D starts a separate gesture and is not merged into a diagonal.
+- ✅ `CapsLock+W+Space` does not toggle the overview and does not stop later direction gestures.
 - [ ] `CapsLock+Space` opens or closes the overview, sends no Space, and locks other Caps-mode actions until CapsLock release.
 - [ ] Keys still held from opening do not navigate the overview.
-- [ ] An unbound `CapsLock+Q` passes Q through and does not run the CapsLock tap action.
-- [ ] Keyboard auto-repeat does not dispatch an extra workspace action.
+- ✅ An unbound `CapsLock+Q` passes Q through and does not run the CapsLock tap action.
+- ✅ Keyboard auto-repeat does not dispatch an extra workspace action.
 
 ### Legacy and pass-through
 
-- [ ] Alt then CapsLock and CapsLock then Alt follow the approved exact legacy rule.
-- [ ] Ctrl then CapsLock and CapsLock then Ctrl follow the approved exact legacy rule.
-- [ ] Alt and Ctrl both held before CapsLock run no legacy or tap action, and their key-up events pass through.
-- [ ] WASD and Space reach normal applications when no owning context is active.
+- ✅ Alt then CapsLock and CapsLock then Alt follow the approved exact legacy rule.
+- ✅ Ctrl then CapsLock and CapsLock then Ctrl follow the approved exact legacy rule.
+- ✅ Alt and Ctrl both held before CapsLock run no legacy or tap action, and their key-up events pass through.
+- ✅ WASD and Space reach normal applications when no owning context is active.
 - [ ] Closing the overview releases its logical input ownership.
-- [ ] A consumed key remains guarded until its physical key-up after a context closes.
+- ✅ A consumed key remains guarded until its physical key-up after a context closes.
 - [ ] `workspace-system` toggle works from every overview subcontext unless hotkey recording owns input.
+
+Input implementation evidence (2026-11-29): `tests/RunAllTests.ahk` passed 209 checks across 27 suites. Input adds 28 session checks, 23 router checks, 15 Windows backend checks, and 10 plugin/core integration checks. The native checks use actual scan-code HotIf callbacks and a test-owned edit window, with controlled physical snapshots. They verify suppression, pass-through, suspended key-up, deferred cleanup, and a stable diagonal through backend, router, and session. The separate prototype hardware evidence above remains valid; automated input checks do not claim hardware key injection. `Haribol!.ahk` also passed `/Validate` without starting the app. The input route for CapsLock+Space and the opening-key guard are tested, but opening/closing the actual overview and navigation through its live subcontexts remain Stage 4 integration checks.
 
 <a id="test-4"></a>
 ## TEST-4: MVP state, window, and switching checks

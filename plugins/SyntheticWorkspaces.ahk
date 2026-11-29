@@ -3,9 +3,12 @@
 #Include SyntheticWorkspaces\Windows\WindowBackend.ahk
 #Include SyntheticWorkspaces\Windows\WindowEventService.ahk
 #Include SyntheticWorkspaces\Windows\WorkspacePlacementBackend.ahk
+#Include SyntheticWorkspaces\InputBindings.ahk
+#Include SyntheticWorkspaces\Windows\InputBackend.ahk
+#Include ..\includes\InputRouter.ahk
 
 class SyntheticWorkspaces extends AKPlugin {
-  __New(app, service:=0) {
+  __New(app, service:=0, inputBackendFactory:=0) {
     super.__New(app)
     if (IsObject(service))
       this._service := service
@@ -22,6 +25,14 @@ class SyntheticWorkspaces extends AKPlugin {
       throw TypeError("Synthetic Workspaces service must be an object")
     this._exitFn := 0
     this._exitRegistered := false
+    this._inputRouter := 0
+    this._inputBackend := 0
+    this._inputBackendFactory := inputBackendFactory
+    this._inputReady := false
+    this._inputConfigured := false
+    this._inputRuntimeDisabled := false
+    this._closingInput := false
+    this._overviewInputOpen := false
   }
 
   __DescribePlugin() {
@@ -36,7 +47,10 @@ class SyntheticWorkspaces extends AKPlugin {
         "description", "Configure synthetic workspace behavior",
         "icon", "icons10-grid-2"
       ),
-      "config", [],
+      "config", [
+        Map("key", "WorkspaceInputEnabled", "label", "CapsLock workspace input", "description", "Use CapsLock with physical WASD keys for workspaces and keep configured tap, Alt and Ctrl actions", "type", "boolean", "control", "switch", "default", true, "section", "Keyboard"),
+        Map("key", "WorkspaceSwitchMode", "label", "Workspace switch timing", "description", "Switch after a stable 100 ms chord or once when CapsLock is released", "type", "string", "control", "select", "default", "while-held", "section", "Keyboard", "options", [Map("value", "while-held", "label", "After 100 ms"), Map("value", "on-release", "label", "On CapsLock release")])
+      ],
       "actions", [
         Map("action", "SwitchSyntheticWorkspace", "label", "Switch synthetic workspace", "description", "Switch to the workspace currently mapped to a direction slot", "params", ["slot"], "category", "Workspace Navigation"),
         Map("action", "MoveWindowToSyntheticWorkspace", "label", "Move window to synthetic workspace", "description", "Move a specific or active window to the workspace mapped to a direction slot", "params", [Map("name", "slot"), Map("name", "hwnd", "default", 0)], "category", "Window Management"),
@@ -68,6 +82,88 @@ class SyntheticWorkspaces extends AKPlugin {
     }
   }
 
+  OnPluginsReady() {
+    this._inputReady := true
+    return this._configureWorkspaceInput()
+  }
+
+  OnConfigChanged(key, value) {
+    if (key != "WorkspaceInputEnabled" && key != "WorkspaceSwitchMode")
+      return
+    try this._configureWorkspaceInput()
+    finally this.App.RebindAllHotkeys()
+  }
+
+  _configureWorkspaceInput() {
+    if (!this._inputReady)
+      return false
+    enabledValue := this.Config.Has("WorkspaceInputEnabled") ? this.Config["WorkspaceInputEnabled"] : true
+    inputEnabled := enabledValue = true || StrLower(Trim("" enabledValue)) = "true"
+    if (!inputEnabled || this._inputRuntimeDisabled || !this._service.IsRunning()) {
+      this._stopWorkspaceInput()
+      return false
+    }
+    switchMode := this.Config.Has("WorkspaceSwitchMode") ? this.Config["WorkspaceSwitchMode"] : "while-held"
+    hotkeys := this.App.Config.Has("HOTKEYS") ? this.App.Config["HOTKEYS"] : Map()
+    session := SyntheticWorkspaceCapsLockSession(SyntheticWorkspaceInputBindings.Build(hotkeys, switchMode))
+    if (!IsObject(this._inputRouter))
+      this._inputRouter := AKInputRouter(this.App.RunAction.Bind(this.App), session)
+    else
+      this._inputRouter.SetCapsSession(session)
+    this._inputRouter.SetEnabled(true)
+    this._inputConfigured := true
+    this.App.RegisterInputRouter(this._inputRouter, this._ownsInputBinding.Bind(this), this._configureWorkspaceInput.Bind(this))
+    try {
+      if (!IsObject(this._inputBackend)) {
+        this._inputBackend := IsObject(this._inputBackendFactory) ? this._inputBackendFactory.Call(this._inputRouter, this._isInputBlocked.Bind(this)) : WindowsSyntheticWorkspaceInputBackend(this._inputRouter, this._isInputBlocked.Bind(this))
+        this._inputBackend.OnStopped := this._onInputBackendStopped.Bind(this)
+      }
+      return this._inputBackend.Start()
+    }
+    catch Error as backendStartError {
+      this._closeWorkspaceInput()
+      throw backendStartError
+    }
+  }
+
+  _ownsInputBinding(hotkeyText) {
+    return this._inputConfigured && SyntheticWorkspaceInputBindings.GetOwnedBindingId(hotkeyText) != ""
+  }
+
+  _isInputBlocked() {
+    return this._inputRuntimeDisabled || this.App.IsInputRoutingBlocked()
+  }
+
+  _stopWorkspaceInput() {
+    if (IsObject(this._inputRouter))
+      this._inputRouter.SetEnabled(false)
+    if (IsObject(this._inputBackend))
+      this._inputBackend.Stop()
+  }
+
+  _onInputBackendStopped() {
+    if (this._closingInput)
+      return
+    this._inputConfigured := false
+    this.App.UnregisterInputRouter(this._inputRouter)
+    this.App.RebindAllHotkeys()
+  }
+
+  _closeWorkspaceInput() {
+    this._closingInput := true
+    try {
+      if (IsObject(this._inputRouter))
+        this._inputRouter.SetEnabled(false)
+      if (IsObject(this._inputBackend))
+        this._inputBackend.Close()
+    } finally {
+      if (IsObject(this._inputRouter) && HasMethod(this.App, "UnregisterInputRouter"))
+        this.App.UnregisterInputRouter(this._inputRouter)
+      this._inputConfigured := false
+      this._closingInput := false
+    }
+  }
+
   SwitchSyntheticWorkspace(slot) {
     return this._service.SwitchSyntheticWorkspace(slot)
   }
@@ -81,28 +177,50 @@ class SyntheticWorkspaces extends AKPlugin {
   }
 
   ShowSyntheticWorkspaceOverview() {
-    return this._service.ShowSyntheticWorkspaceOverview()
+    result := this._service.ShowSyntheticWorkspaceOverview()
+    this._setOverviewInputOpen(true)
+    return result
   }
 
   HideSyntheticWorkspaceOverview() {
-    return this._service.HideSyntheticWorkspaceOverview()
+    try return this._service.HideSyntheticWorkspaceOverview()
+    finally this._setOverviewInputOpen(false)
   }
 
   ToggleSyntheticWorkspaceOverview() {
-    return this._service.ToggleSyntheticWorkspaceOverview()
+    result := this._service.ToggleSyntheticWorkspaceOverview()
+    this._setOverviewInputOpen(!this._overviewInputOpen)
+    return result
+  }
+
+  _setOverviewInputOpen(isOpen) {
+    this._overviewInputOpen := !!isOpen
+    if (IsObject(this._inputRouter))
+      this._inputRouter.SetOverviewOpen(isOpen, this._inputRouter.GetHeldSnapshot())
   }
 
   DisableSyntheticWorkspaces() {
-    result := this._service.DisableSyntheticWorkspaces()
-    this._unregisterExitCallback()
+    this._inputRuntimeDisabled := true
+    result := false
+    try this._stopWorkspaceInput()
+    finally {
+      try result := this._service.DisableSyntheticWorkspaces()
+      finally this._unregisterExitCallback()
+    }
     return result
   }
 
   RestoreAllSyntheticWorkspaceWindows() {
-    return this._service.RestoreAllSyntheticWorkspaceWindows()
+    this._inputRuntimeDisabled := true
+    result := false
+    try this._stopWorkspaceInput()
+    finally result := this._service.RestoreAllSyntheticWorkspaceWindows()
+    return result
   }
 
   BeforeAppSuspend() {
+    if (IsObject(this._inputRouter))
+      this._inputRouter.SetBlocked("suspended", true)
     if (!this._service.IsRunning())
       return false
     try return this._service.PrepareForSuspend()
@@ -115,7 +233,14 @@ class SyntheticWorkspaces extends AKPlugin {
   AfterAppResume() {
     if (!this._service.IsRunning())
       return false
-    try return this._service.ResumeAfterSuspend()
+    try {
+      result := this._service.ResumeAfterSuspend()
+      this._inputRuntimeDisabled := false
+      if (IsObject(this._inputRouter))
+        this._inputRouter.SetBlocked("suspended", false)
+      this._configureWorkspaceInput()
+      return result
+    }
     catch Error as resumeError {
       try this._service.Stop()
       throw resumeError
@@ -128,7 +253,9 @@ class SyntheticWorkspaces extends AKPlugin {
 
   _shutdown() {
     this._unregisterExitCallback()
-    return this._service.Stop()
+    try this._closeWorkspaceInput()
+    finally this._service.Stop()
+    return true
   }
 
   _unregisterExitCallback() {

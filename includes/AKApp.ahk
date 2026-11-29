@@ -2,6 +2,7 @@ class AKApp extends AKBase {
   static WM_INITMENUPOPUP := 0x0117
   ; public (let's agree on PascalCase)
   AvailableActions := Map()
+  InputRouter := 0
   ; AvailableHooks := Map() ; TODO: maybe implement when needed, currently unused
   ActionDeprecationMap := Map()  
 
@@ -22,6 +23,9 @@ class AKApp extends AKBase {
   _warnedActionCollisions := Map()
   _warnedActionNaming := Map()
   _pluginsReadyNotified := false
+  _inputBindingOwner := 0
+  _inputBindingsRefresh := 0
+  _inputRecording := false
   
   ; Plugin metadata registries
   _pluginRegistry := Map()        ; pluginId -> descriptor
@@ -80,6 +84,9 @@ class AKApp extends AKBase {
 
       if (this._getActionHandler(actionInfo.fnName) = -1)
         problems.Push("[HOTKEYS] '" hotkey "' references unknown action '" actionInfo.fnName "'")
+
+      if (this.IsHotkeyOwnedByInputRouter(hotkey))
+        continue
 
       universalHotkey := convertToUniversalVkHotkey(hotkey)
       if (seenHotkeys.Has(universalHotkey)) {
@@ -567,6 +574,7 @@ class AKApp extends AKBase {
   
   BindAllHotkeys() {
     this._notifyPluginsReady()
+    this._refreshRoutedInputBindings()
     runHotkeyActionFn := this._runHotkeyAction.bind(this)
     AKBase.ClearProblems()
 
@@ -651,14 +659,22 @@ class AKApp extends AKBase {
   }
 
   ToggleAppSuspend(some*) {
-    if (A_IsSuspended) {
-      Suspend
-      this._runPluginLifecycleHook("AfterAppResume")
-    } else {
-      this._runPluginLifecycleHook("BeforeAppSuspend")
-      Suspend
-    }
+    this.SetAppHotkeysSuspended(!A_IsSuspended)
     this.UpdateAppSuspendedStatus()
+  }
+
+  SetAppHotkeysSuspended(suspended) {
+    suspended := !!suspended
+    if (suspended = !!A_IsSuspended)
+      return false
+    if (suspended) {
+      this._runPluginLifecycleHook("BeforeAppSuspend")
+      Suspend(true)
+    } else {
+      Suspend(false)
+      this._runPluginLifecycleHook("AfterAppResume")
+    }
+    return true
   }
 
   _runPluginLifecycleHook(methodName) {
@@ -744,6 +760,8 @@ class AKApp extends AKBase {
   }
 
   BindHotkey(KeyCombination, HandlerFn, ActionName:='', Options:='On') {
+    if (this.IsHotkeyOwnedByInputRouter(KeyCombination))
+      return 0
     handlerFnType := Type(HandlerFn)
     if (handlerFnType != 'BoundFunc')
       throw TypeError("HandlerFn parameter must be of type BoundFunc, but got " . handlerFnType)
@@ -781,6 +799,48 @@ class AKApp extends AKBase {
     this._assignedHotkeys[hkDef['universal']] := hkDef
     this.outputDebugLine(AKApp.LOG_DEBUG, debugText " OK")
     return 0
+  }
+
+  RegisterInputRouter(router, bindingOwner, refreshCallback) {
+    if (IsObject(this.InputRouter) && this.InputRouter != router)
+      throw Error("The app already has an input router")
+    this.InputRouter := router
+    this._inputBindingOwner := bindingOwner
+    this._inputBindingsRefresh := refreshCallback
+    router.SetBlocked("hotkey-recording", this._inputRecording)
+    for hotkeyText, hotkeyDefinition in this._assignedHotkeys.Clone() {
+      if (bindingOwner.Call(hotkeyDefinition["original"]))
+        this._turnOffHotkey(hotkeyText)
+    }
+    return true
+  }
+
+  UnregisterInputRouter(router) {
+    if (!IsObject(this.InputRouter) || this.InputRouter != router)
+      return false
+    this.InputRouter := 0
+    this._inputBindingOwner := 0
+    this._inputBindingsRefresh := 0
+    return true
+  }
+
+  IsHotkeyOwnedByInputRouter(hotkeyText) {
+    return IsObject(this._inputBindingOwner) && !!this._inputBindingOwner.Call(hotkeyText)
+  }
+
+  SetInputRecording(active) {
+    this._inputRecording := !!active
+    if (IsObject(this.InputRouter))
+      this.InputRouter.SetBlocked("hotkey-recording", this._inputRecording)
+  }
+
+  IsInputRoutingBlocked() {
+    return this._inputRecording || A_IsSuspended
+  }
+
+  _refreshRoutedInputBindings() {
+    if (IsObject(this._inputBindingsRefresh))
+      this._inputBindingsRefresh.Call()
   }
 
   RunAction(ActionString) {
@@ -1574,6 +1634,7 @@ class AKApp extends AKBase {
       parsed[hk] := actionText
     }
     this.Config.HOTKEYS := parsed
+    this._refreshRoutedInputBindings()
   }
 
   _turnOffHotkey(hotkey) {

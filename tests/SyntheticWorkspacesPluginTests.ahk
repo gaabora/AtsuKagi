@@ -116,7 +116,7 @@ class SyntheticWorkspacesPluginTests {
          "ToggleSyntheticWorkspaceOverview",
          "DisableSyntheticWorkspaces",
          "RestoreAllSyntheticWorkspaceWindows"
-      ], [])
+      ], ["WorkspaceInputEnabled", "WorkspaceSwitchMode"])
    }
 
    T02_DefaultServiceModelContainsEightMappedWorkspaces() {

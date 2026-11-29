@@ -10,7 +10,7 @@ The MVP is complete only when all required steps below are marked `✅` and the 
 <a id="mvp-2"></a>
 ## MVP-2: Status rules
 
-- Current status: Stage 0 and the Stage 1 workspace engine are complete and checked. Workspace input has not started.
+- Current status: Stage 0, the Stage 1 workspace engine, and Stage 2 workspace input are complete and checked. Persistence and identity have not started. Overview command dispatch is ready; the overview window belongs to Stage 4.
 - Use `[ ]` for work that has not started.
 - Replace `[ ]` with `✅` only after the linked section is implemented and its checks pass.
 - Do not copy details from linked sections into this file.
@@ -41,12 +41,12 @@ Stage result: direct action calls can switch workspaces safely without keyboard 
 <a id="mvp-5"></a>
 ## MVP-5: Stage 2 - workspace input
 
-- [ ] Implement the direction model in [`INPUT-2`](SYNTHETIC_WORKSPACES_INPUT.md#input-2).
-- [ ] Implement router ownership, contexts, and dispatch in [`INPUT-4`](SYNTHETIC_WORKSPACES_INPUT.md#input-4).
-- [ ] Implement the CapsLock session in [`INPUT-5`](SYNTHETIC_WORKSPACES_INPUT.md#input-5).
-- [ ] Implement consumption and pass-through behavior in [`INPUT-6`](SYNTHETIC_WORKSPACES_INPUT.md#input-6).
-- [ ] Implement router cleanup and state repair in [`INPUT-7`](SYNTHETIC_WORKSPACES_INPUT.md#input-7).
-- [ ] Connect the approved workspace actions only after Stage 1 switching is safe.
+- ✅ Implement the direction model in [`INPUT-2`](SYNTHETIC_WORKSPACES_INPUT.md#input-2).
+- ✅ Implement router ownership, contexts, and dispatch in [`INPUT-4`](SYNTHETIC_WORKSPACES_INPUT.md#input-4).
+- ✅ Implement the CapsLock session in [`INPUT-5`](SYNTHETIC_WORKSPACES_INPUT.md#input-5).
+- ✅ Implement consumption and pass-through behavior in [`INPUT-6`](SYNTHETIC_WORKSPACES_INPUT.md#input-6).
+- ✅ Implement router cleanup and state repair in [`INPUT-7`](SYNTHETIC_WORKSPACES_INPUT.md#input-7).
+- ✅ Connect the approved workspace actions only after Stage 1 switching is safe.
 
 Stage result: the keyboard-only workspace version is useful and recoverable.
 
