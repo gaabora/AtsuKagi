@@ -25,6 +25,8 @@ class WindowsSyntheticWorkspaceWindowEventService {
     this._winEventCallback := 0
     this._winEventHooks := []
     this._reconciliationTimer := this._onReconciliationTimer.Bind(this)
+    this._requestedReconciliationTimer := this._onRequestedReconciliation.Bind(this)
+    this._reconciliationRequested := false
     this._timerStarted := false
     this._reconciliationPaused := false
     this._isRunning := false
@@ -72,6 +74,14 @@ class WindowsSyntheticWorkspaceWindowEventService {
     this._reconciliationPaused := !!paused
   }
 
+  RequestReconciliation() {
+    if (!this._isRunning || this._reconciliationRequested)
+      return false
+    this._reconciliationRequested := true
+    SetTimer(this._requestedReconciliationTimer, -50)
+    return true
+  }
+
   __Delete() {
     try this.Stop()
   }
@@ -94,6 +104,8 @@ class WindowsSyntheticWorkspaceWindowEventService {
 
   _cleanup() {
     this._isRunning := false
+    try SetTimer(this._requestedReconciliationTimer, 0)
+    this._reconciliationRequested := false
     if (this._timerStarted) {
       try SetTimer(this._reconciliationTimer, 0)
       this._timerStarted := false
@@ -133,6 +145,11 @@ class WindowsSyntheticWorkspaceWindowEventService {
     try this._reconciliationCallback.Call()
     catch Error as callbackError
       this.LastCallbackError := callbackError.Message
+  }
+
+  _onRequestedReconciliation() {
+    this._reconciliationRequested := false
+    this._onReconciliationTimer()
   }
 
   _getEventType(nativeEvent) {

@@ -10,6 +10,7 @@
 - `WorkspaceModel.ahk` owns stable workspace identity, directional slot mapping, active workspace state, published model revision, and separated runtime window state containers.
 - `WorkspaceService.ahk` owns the default in-memory model, direction-to-workspace action resolution, service and suspend lifecycle delegation, and explicit missing-capability errors.
 - `RuntimeWindowCache.ahk` owns complete live window records, stable session runtime IDs, and HWND indexes.
+- `WorkspaceGeometry.ahk` owns normalized freeform rectangles, reachable placement, monitor selection, and temporary missing-monitor projection without platform calls.
 - `WorkspaceRuntime.ahk` owns initial refresh, event-driven cache updates, focus history, light reconciliation repair, guarded switch transactions, owner-group assignment, conditional rollback state, suspend recovery, and stale HWND removal.
 - The top-level `plugins/SyntheticWorkspaces.ahk` file owns the plugin descriptor, public actions, app suspend/resume hooks, and app-exit lifecycle.
 - `Windows/` owns Windows snapshots, classification, native event hooks, reconciliation timing, placement, desktop covers, focus, special-window state, the bounded offscreen helper, AppUserModelID reads, and cached app icons.
@@ -26,6 +27,9 @@
 - Pending window properties keep the transaction ID, runtime record ID, prior value, and expected value, and one cleanup path clears them.
 - Emergency restore disables switching until a successful resume refresh.
 - Activating a managed window from an inactive workspace switches through the same guarded transaction.
+- Keep original window intent across the one repair pass, and let the placement backend keep an undo journal across both attempts.
+- Reconcile stack bands after relevant native events. Ignore tooltip-only changes, and preserve external foreground focus during a stack repair.
+- Keep missing-monitor placement until the user changes the projected window. An unchanged projection must return to its original monitor when that monitor returns.
 
 ## Work Guidance
 
@@ -37,9 +41,11 @@
 - `tests/SyntheticWorkspacesModelTests.ahk` checks the workspace and slot invariants.
 - `tests/SyntheticWorkspacesPluginTests.ahk` checks descriptor parity, slot resolution, delegation, lifecycle cleanup, and explicit missing capabilities.
 - `tests/SyntheticWorkspacesRuntimeTests.ahk` checks runtime records, cache repair, classification, assignment, and the read-only backend boundary.
-- Do not run automated tests under the current repository-wide user preference.
+- Run automated checks when the user authorizes tests.
 - `tests/SyntheticWorkspacesEventTests.ahk` checks event-driven cache updates, focus history, light reconciliation, identity/icon source contracts, and cleanup with fake events.
 - `tests/SyntheticWorkspacesSwitchTests.ahk` checks guarded apply, verification, one repair, conditional rollback, owner groups, focus fallback, move actions, suspend, emergency restore, and platform boundaries with fake backends.
+- `tests/SyntheticWorkspacesGeometryTests.ahk` checks portable geometry and read-only native monitor inventory; `tests/SyntheticWorkspacesGeometryRuntimeTests.ahk` checks placement through complete switch transactions with simulated monitor changes.
+- `tests/SyntheticWorkspacesPlacementTests.ahk` checks the real Windows backend using only its own test windows, small cover areas, and a separate frozen test process.
 
 ## Child DOX Index
 

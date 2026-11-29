@@ -10,9 +10,9 @@ The MVP is complete only when all required steps below are marked `✅` and the 
 <a id="mvp-2"></a>
 ## MVP-2: Status rules
 
-- Current status: Stage 0 through native events and reconciliation are complete; guarded switching and recovery are implemented and await verification; freeform geometry has not started.
+- Current status: Stage 0 and the Stage 1 workspace engine are complete and checked. Workspace input has not started.
 - Use `[ ]` for work that has not started.
-- Replace `[ ]` with `✅` only after the linked section is implemented.
+- Replace `[ ]` with `✅` only after the linked section is implemented and its checks pass.
 - Do not copy details from linked sections into this file.
 - If MVP scope changes, edit this file. If behavior changes, edit the linked owner document.
 
@@ -33,8 +33,8 @@ The MVP is complete only when all required steps below are marked `✅` and the 
 - ✅ Add the public plugin actions and lifecycle in [`STATE-3`](SYNTHETIC_WORKSPACES_STATE.md#state-3).
 - ✅ Implement the runtime window cache and classification in [`STATE-4`](SYNTHETIC_WORKSPACES_STATE.md#state-4).
 - ✅ Implement native events and reconciliation in [`STATE-5`](SYNTHETIC_WORKSPACES_STATE.md#state-5).
-- [ ] Implement guarded switching, covers, focus restore, and emergency recovery in [`STATE-6`](SYNTHETIC_WORKSPACES_STATE.md#state-6).
-- [ ] Implement the `freeform` geometry and monitor rules required by [`STATE-7`](SYNTHETIC_WORKSPACES_STATE.md#state-7).
+- ✅ Implement guarded switching, covers, focus restore, and emergency recovery in [`STATE-6`](SYNTHETIC_WORKSPACES_STATE.md#state-6).
+- ✅ Implement the `freeform` geometry and monitor rules required by [`STATE-7`](SYNTHETIC_WORKSPACES_STATE.md#state-7).
 
 Stage result: direct action calls can switch workspaces safely without keyboard bindings or overview UI.
 
@@ -74,6 +74,7 @@ Stage result: users can see all eight workspaces, select a workspace or window, 
 ## MVP-8: Stage 5 - integration and closeout
 
 - [ ] Complete the MVP checks in [`TEST-2`](SYNTHETIC_WORKSPACES_TESTS.md#test-2).
+- [ ] Package the bounded offscreen helper for compiled builds; script-mode engine checks use the separate AHK helper.
 - [ ] Finalize plugin descriptor settings and public action descriptions.
 - [ ] Review and document the safe default bindings.
 - [ ] Update the settings UI only for implemented global options.

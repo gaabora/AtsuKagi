@@ -13,10 +13,13 @@
 - `SyntheticWorkspacesSwitchTests.ahk` uses fake snapshot and placement backends and must not create covers, move real windows, or change real focus.
 - `AutomationsTests.ahk` checks the descriptor, cron parsing, and scheduler with fake time, idle state, battery access, and action execution. It must not start timers or perform real system actions.
 - `WindowManagerTests.ahk` checks color and focus policy with fakes, merges location events, and checks moving, resizing, reusing, and cleaning up a real overlay on its own temporary GUI. It must not change user windows, focus, hotkeys, or config.
+- `SyntheticWorkspacesGeometryRuntimeTests.ahk` uses simulated monitor changes; `SyntheticWorkspacesGeometryTests.ahk` also reads real monitor inventory without mutation.
+- `SyntheticWorkspacesPlacementTests.ahk` owns and cleans every test HWND and process. Its real Windows checks use small test covers and require an interactive session for foreground focus.
 
 ## Local Contracts
 
 - Run tests only when the user asks, as required by the repository-wide preference.
+- CLI runners must reject parse errors and missing PASS output even when AutoHotkey returns exit code zero.
 - Keep temporary test artifacts out of tracked source.
 - `DescriptorTestHelpers.ahk` routes AHK warnings to stdout so they cannot block tests with a warning dialog. Runtime and syntax errors also need `/ErrorStdOut` at launch.
 - On Windows, launch the AHK GUI executable with `Start-Process -WindowStyle Hidden -Wait`, redirect stdout and stderr, and read both files plus the exit code. A plain PowerShell `&` call can return before the GUI process finishes. Do not treat missing PASS/FAIL output as success.
@@ -30,6 +33,7 @@
 
 - Use `AutomationsTests.ahk --cli` through the configured AHK v2 runtime when the user requests automation tests. Read every PASS or FAIL line; the Yunit stdout adapter does not return a failure exit code.
 - Use `WindowManagerTests.ahk --cli` when window-border tests are requested. Read all seven PASS/FAIL results and the geometry timing line; existing library name warnings remain console output.
+- Run the affected suites through `--cli` after user approval. Native foreground tests need an interactive Windows session.
 
 ## Child DOX Index
 

@@ -96,25 +96,27 @@ Feasibility evidence (2026-07-26): [`SyntheticWorkspacesCoverPrototype.ahk`](Syn
 
 ### Switching and recovery
 
-- [ ] Switching refreshes and saves old geometry before restoring destination geometry.
-- [ ] Only active managed workspace windows are above the cover after a successful switch.
-- [ ] Last-active focus restores when valid.
-- [ ] Missing last-active focus uses the next safe runtime focus entry.
-- [ ] A session-only window can be last-active during the current run.
-- [ ] A failed verification keeps the previous committed active workspace.
-- [ ] An unexpected event during apply causes one bounded refresh and replan or a safe rollback.
-- [ ] Rollback does not overwrite a newer external window change.
-- [ ] Normal visible z-order is inactive owner groups, covers, active owner groups, and Haribol! shell UI; successfully moved unsupported windows stay outside the virtual desktop.
+- ✅ Switching refreshes and saves old geometry before restoring destination geometry.
+- ✅ Only active managed workspace windows are above the cover after a successful switch.
+- ✅ Last-active focus restores when valid.
+- ✅ Missing last-active focus uses the next safe runtime focus entry.
+- ✅ A session-only window can be last-active during the current run.
+- ✅ A failed verification keeps the previous committed active workspace.
+- ✅ An unexpected event during apply causes one bounded refresh and replan or a safe rollback.
+- ✅ Rollback does not overwrite a newer external window change.
+- ✅ Normal visible z-order is inactive owner groups, covers, active owner groups, and Haribol! shell UI; successfully moved unsupported windows stay outside the virtual desktop.
 - [ ] Suspend, reload, disable, and exit remove every cover and temporary topmost change.
 - [ ] Emergency tray restore works while normal hotkeys are suspended.
-- [ ] Emergency restore makes every manageable window reachable.
+- ✅ Emergency restore makes every manageable window reachable.
 
 ### Geometry and monitors
 
-- [ ] Freeform geometry restores from normalized work-area coordinates.
-- [ ] Every restored titlebar stays reachable.
-- [ ] A missing monitor uses the documented temporary fallback without deleting its saved placement.
-- [ ] Reconnecting the monitor restores the original saved placement when the user did not replace it.
+- ✅ Freeform geometry restores from normalized work-area coordinates.
+- ✅ Every restored titlebar stays reachable.
+- ✅ A missing monitor uses the documented temporary fallback without deleting its saved placement.
+- ✅ Reconnecting the monitor restores the original saved placement when the user did not replace it.
+
+Engine verification evidence (2026-11-29): `tests/RunAllTests.ahk` passed 133 checks across 23 suites. The engine checks include 19 switch tests, 12 geometry and monitor-inventory tests, 10 geometry/runtime tests, and 12 real Windows placement tests. The real Windows checks use only test-created windows, small cover areas, and a separate frozen test process. They cover native bands, topmost, minimize/restore, conditional rollback, helper timeout and recovery, focus, hook cleanup, and the service/runtime/backend path through A/B switching, Suspend, emergency restore, Resume, and Stop. Foreground checks ran in the interactive user session. Monitor removal, work-area changes, and reconnect are simulated by the geometry/runtime tests; no physical monitor was disconnected. The actual tray-menu click, full-app reload/exit, full-display fullscreen presentation, and compiled helper packaging remain part of the final integration gate.
 
 <a id="test-5"></a>
 ## TEST-5: MVP persistence and identity checks

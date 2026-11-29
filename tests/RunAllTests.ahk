@@ -13,6 +13,9 @@ testFiles := [
    "SyntheticWorkspacesRuntimeTests.ahk",
    "SyntheticWorkspacesEventTests.ahk",
    "SyntheticWorkspacesSwitchTests.ahk",
+   "SyntheticWorkspacesGeometryTests.ahk",
+   "SyntheticWorkspacesGeometryRuntimeTests.ahk",
+   "SyntheticWorkspacesPlacementTests.ahk",
    "TextToSpeechTests.ahk",
    "AutomationsTests.ahk",
    "TouchGesturesSimulatorTests.ahk",
@@ -43,7 +46,7 @@ for testFile in testFiles {
    if (errorOutput != "")
       WriteOutput(errorOutput)
 
-   if (exec.ExitCode != 0 || InStr(output, "FAIL:") || errorOutput != "") {
+   if (exec.ExitCode != 0 || InStr(output, "FAIL:") || InStr(output, "==>") || !InStr(output, "PASS:") || errorOutput != "") {
       failedSuites += 1
       WriteOutput("SUITE FAIL: " testFile "`n")
    } else {

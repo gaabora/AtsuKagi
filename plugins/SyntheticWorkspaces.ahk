@@ -12,9 +12,10 @@ class SyntheticWorkspaces extends AKPlugin {
     else if (service = 0) {
       workspaceModel := SyntheticWorkspaceService.CreateDefaultModel()
       placementBackend := WindowsSyntheticWorkspacePlacementBackend()
-      windowBackend := WindowsSyntheticWorkspaceWindowBackend(this._isWorkspaceWindowBlocklisted.Bind(this), 0, 0, placementBackend.IsInternalWindow.Bind(placementBackend))
+      monitorBackend := WindowsSyntheticWorkspaceMonitorBackend()
+      windowBackend := WindowsSyntheticWorkspaceWindowBackend(this._isWorkspaceWindowBlocklisted.Bind(this), 0, 0, placementBackend.IsInternalWindow.Bind(placementBackend), monitorBackend)
       windowEventService := WindowsSyntheticWorkspaceWindowEventService()
-      workspaceRuntime := SyntheticWorkspaceRuntime(workspaceModel, windowBackend, 0, windowEventService, placementBackend)
+      workspaceRuntime := SyntheticWorkspaceRuntime(workspaceModel, windowBackend, 0, windowEventService, placementBackend, monitorBackend)
       this._service := SyntheticWorkspaceService(workspaceModel, workspaceRuntime)
     }
     else

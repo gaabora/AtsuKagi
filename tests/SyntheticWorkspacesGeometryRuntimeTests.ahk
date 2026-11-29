@@ -1,0 +1,407 @@
+#Requires AutoHotKey v2.0
+#Include Yunit\Yunit.ahk
+#Include Yunit\Window.ahk
+#Include Yunit\Stdout.ahk
+#Include ..\plugins\SyntheticWorkspaces\WorkspaceRuntime.ahk
+
+if (A_Args.Length && A_Args[1] = "--cli")
+   Yunit.Use(YunitStdOut).Test(SyntheticWorkspacesGeometryRuntimeTests)
+else
+   Yunit.Use(YunitWindow).Test(SyntheticWorkspacesGeometryRuntimeTests)
+
+CloneSyntheticGeometryRuntimeValue(value) {
+   if (value is Map) {
+      clonedMap := Map()
+      for propertyName, propertyValue in value
+         clonedMap[propertyName] := CloneSyntheticGeometryRuntimeValue(propertyValue)
+      return clonedMap
+   }
+   if (value is Array) {
+      clonedArray := []
+      for item in value
+         clonedArray.Push(CloneSyntheticGeometryRuntimeValue(item))
+      return clonedArray
+   }
+   return value
+}
+
+SyntheticGeometryRuntimeValuesEqual(firstValue, secondValue) {
+   if (firstValue is Map) {
+      if (!(secondValue is Map) || firstValue.Count != secondValue.Count)
+         return false
+      for propertyName, propertyValue in firstValue {
+         if (!secondValue.Has(propertyName) || !SyntheticGeometryRuntimeValuesEqual(propertyValue, secondValue[propertyName]))
+            return false
+      }
+      return true
+   }
+   if (IsNumber(firstValue) && IsNumber(secondValue))
+      return Abs(firstValue - secondValue) < 0.00001
+   return firstValue = secondValue
+}
+
+class SyntheticGeometryRuntimeMonitorDouble {
+   __New() {
+      this.Primary := Map("key", "monitor-a", "primary", true, "left", 0, "top", 0, "right", 1000, "bottom", 800, "workLeft", 0, "workTop", 0, "workRight", 1000, "workBottom", 800)
+      this.Secondary := Map("key", "monitor-b", "primary", false, "left", 2000, "top", 0, "right", 3000, "bottom", 800, "workLeft", 2000, "workTop", 0, "workRight", 3000, "workBottom", 800)
+      this.Monitors := [this.Primary, this.Secondary]
+   }
+
+   ReadMonitors() {
+      return CloneSyntheticGeometryRuntimeValue(this.Monitors)
+   }
+
+   GetFallbackMonitorKey(monitors) {
+      return "monitor-a"
+   }
+}
+
+class SyntheticGeometryRuntimeSnapshotDouble {
+   __New(monitorBackend) {
+      this.MonitorBackend := monitorBackend
+      this.SnapshotsByHwnd := Map()
+      this.FullReadCount := 0
+      this.CloseCount := 0
+      this.AddWindow(1001, Map("left", 100, "top", 80, "width", 400, "height", 300))
+      this.AddWindow(1002, Map("left", 2100, "top", 100, "width", 400, "height", 300))
+   }
+
+   AddWindow(windowHwnd, geometry) {
+      this.SnapshotsByHwnd[windowHwnd] := Map(
+         "hwnd", windowHwnd,
+         "pid", windowHwnd + 1000,
+         "rootOwnerHwnd", windowHwnd,
+         "ownerHwnd", 0,
+         "classification", "managed",
+         "classificationReason", "controllable test window",
+         "geometry", CloneSyntheticGeometryRuntimeValue(geometry),
+         "visible", true,
+         "minimized", false,
+         "maximized", false,
+         "fullscreen", false,
+         "topmost", false,
+         "cloaked", false,
+         "responsive", true,
+         "stackIndex", windowHwnd - 1000
+      )
+   }
+
+   SetGeometry(windowHwnd, geometry) {
+      this.SnapshotsByHwnd[windowHwnd]["geometry"] := CloneSyntheticGeometryRuntimeValue(geometry)
+   }
+
+   ReadTopLevelWindowSnapshots() {
+      this.FullReadCount += 1
+      snapshots := []
+      for windowHwnd, snapshot in this.SnapshotsByHwnd
+         snapshots.Push(this.ReadWindowSnapshot(windowHwnd))
+      return snapshots
+   }
+
+   ReadWindowSnapshot(windowHwnd) {
+      if (!this.SnapshotsByHwnd.Has(windowHwnd))
+         return 0
+      snapshot := CloneSyntheticGeometryRuntimeValue(this.SnapshotsByHwnd[windowHwnd])
+      snapshot["monitor"] := CloneSyntheticGeometryRuntimeValue(SyntheticWorkspaceGeometry.FindMonitorForRect(snapshot["geometry"], this.MonitorBackend.Monitors))
+      return snapshot
+   }
+
+   Close() {
+      this.CloseCount += 1
+   }
+}
+
+class SyntheticGeometryRuntimePlacementDouble {
+   __New(snapshotBackend) {
+      this.SnapshotBackend := snapshotBackend
+      this.ForegroundHwnd := 1001
+      this.VerifyResults := []
+      this.ApplyCount := 0
+      this.RollbackCount := 0
+      this.EmergencyCount := 0
+      this._appliedByHwnd := Map()
+   }
+
+   Start() {
+      return true
+   }
+
+   ApplyPlan(plan) {
+      this.ApplyCount += 1
+      for windowPlan in plan["windows"] {
+         windowHwnd := windowPlan["hwnd"]
+         snapshot := this.SnapshotBackend.SnapshotsByHwnd[windowHwnd]
+         if (!this._appliedByHwnd.Has(windowHwnd))
+            this._appliedByHwnd[windowHwnd] := Map("prior", CloneSyntheticGeometryRuntimeValue(snapshot), "expected", Map())
+         for propertyName in ["geometry", "topmost", "minimized"] {
+            if (!windowPlan.Get("apply" StrTitle(propertyName), false))
+               continue
+            targetValue := CloneSyntheticGeometryRuntimeValue(windowPlan["target"][propertyName])
+            snapshot[propertyName] := targetValue
+            this._appliedByHwnd[windowHwnd]["expected"][propertyName] := CloneSyntheticGeometryRuntimeValue(targetValue)
+            if (propertyName = "minimized")
+               snapshot["fullscreen"] := targetValue ? false : !!windowPlan["candidateDesired"].Get("fullscreen", false)
+         }
+      }
+      this.ForegroundHwnd := plan.Get("focusHwnd", 0)
+      return Map("success", true, "unsafeStack", false, "reason", "")
+   }
+
+   VerifyPlan(plan) {
+      return this.VerifyResults.Length ? this.VerifyResults.RemoveAt(1) : true
+   }
+
+   RollbackPlan(plan) {
+      this.RollbackCount += 1
+      for windowHwnd, appliedState in this._appliedByHwnd {
+         snapshot := this.SnapshotBackend.SnapshotsByHwnd[windowHwnd]
+         for propertyName, expectedValue in appliedState["expected"] {
+            if (SyntheticGeometryRuntimeValuesEqual(snapshot[propertyName], expectedValue))
+               snapshot[propertyName] := CloneSyntheticGeometryRuntimeValue(appliedState["prior"][propertyName])
+         }
+      }
+      this._appliedByHwnd := Map()
+      return true
+   }
+
+   CommitPlan(plan) {
+      this._appliedByHwnd := Map()
+   }
+
+   EmergencyRestore(records) {
+      this.EmergencyCount += 1
+      return true
+   }
+
+   RepairRecoveredUnsupported(records) {
+      return []
+   }
+
+   GetForegroundHwnd() {
+      return this.ForegroundHwnd
+   }
+
+   IsInternalWindow(windowHwnd) {
+      return false
+   }
+
+   Close() {
+      return true
+   }
+}
+
+class SyntheticGeometryRuntimeFixture {
+   __New() {
+      workspaces := []
+      slotMap := Map()
+      workspaceNumber := 1
+      for slotId in SyntheticWorkspaceModel.GetSlotIds() {
+         workspaceId := "workspace-" workspaceNumber
+         workspaces.Push(SyntheticWorkspaceRecord(workspaceId))
+         slotMap[slotId] := workspaceId
+         workspaceNumber += 1
+      }
+      this.Model := SyntheticWorkspaceModel(workspaces, slotMap, slotMap["n"])
+      this.SourceWorkspaceId := slotMap["n"]
+      this.DestinationWorkspaceId := slotMap["e"]
+      this.Monitors := SyntheticGeometryRuntimeMonitorDouble()
+      this.Snapshots := SyntheticGeometryRuntimeSnapshotDouble(this.Monitors)
+      this.Placement := SyntheticGeometryRuntimePlacementDouble(this.Snapshots)
+      this.Runtime := SyntheticWorkspaceRuntime(this.Model, this.Snapshots, 0, 0, this.Placement, this.Monitors)
+      this.Runtime.Start()
+      this.DestinationRecord := this.Runtime.Cache.GetByHwnd(1002)
+      this.DestinationRecord.AssignWorkspace(this.DestinationWorkspaceId)
+      this.SavedSecondaryPlacement := SyntheticWorkspaceGeometry.Capture(this.Snapshots.SnapshotsByHwnd[1002]["geometry"], this.Monitors.Secondary)
+      this.DestinationRecord.State.Desired["placement"] := CloneSyntheticGeometryRuntimeValue(this.SavedSecondaryPlacement)
+      this.DestinationRecord.State.Desired["geometry"] := CloneSyntheticGeometryRuntimeValue(this.Snapshots.SnapshotsByHwnd[1002]["geometry"])
+   }
+
+   DisconnectSecondary() {
+      this.Monitors.Monitors := [this.Monitors.Primary]
+      this.Snapshots.SetGeometry(1002, Map("left", 20, "top", 30, "width", 400, "height", 300))
+   }
+
+   Stop() {
+      this.Runtime.Stop()
+   }
+}
+
+class SyntheticWorkspacesGeometryRuntimeTests {
+   T01_SwitchCapturesRefreshedSourceAsNormalizedGeometry() {
+      global Yunit
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         sourceGeometry := Map("left", 250, "top", 200, "width", 500, "height", 400)
+         fixture.Snapshots.SetGeometry(1001, sourceGeometry)
+         fixture.Runtime.SwitchWorkspace(fixture.DestinationWorkspaceId)
+         savedPlacement := fixture.Runtime.Cache.GetByHwnd(1001).State.Desired["placement"]
+         Yunit.assert(savedPlacement["monitorKey"] = "monitor-a", "source save should use its stable monitor key")
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(savedPlacement["normalized"], Map("left", 0.25, "top", 0.25, "width", 0.5, "height", 0.5)), "source save should use the refreshed rectangle relative to the work area")
+      } finally fixture.Stop()
+   }
+
+   T02_MissingMonitorProjectsWithoutReplacingItsPlacement() {
+      global Yunit
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         fixture.DisconnectSecondary()
+         fixture.Runtime.SwitchWorkspace(fixture.DestinationWorkspaceId)
+         desiredState := fixture.DestinationRecord.State.Desired
+         expectedGeometry := Map("left", 100, "top", 100, "width", 400, "height", 300)
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1002]["geometry"], expectedGeometry), "missing monitor should project normalized destination geometry onto the fallback monitor")
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(desiredState["placement"], fixture.SavedSecondaryPlacement), "projection must keep the original missing-monitor placement unchanged")
+         Yunit.assert(desiredState.Has("temporaryFallback") && desiredState["temporaryFallback"]["monitorKey"] = "monitor-a", "projection should record a temporary fallback for later user-move detection")
+      } finally fixture.Stop()
+   }
+
+   T03_ReconnectReturnsAnUnchangedProjectionToItsSavedMonitor() {
+      global Yunit
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         fixture.DisconnectSecondary()
+         fixture.Runtime.SwitchWorkspace(fixture.DestinationWorkspaceId)
+         fixture.Runtime.SwitchWorkspace(fixture.SourceWorkspaceId)
+         fixture.Monitors.Monitors := [fixture.Monitors.Primary, fixture.Monitors.Secondary]
+         fixture.Runtime.SwitchWorkspace(fixture.DestinationWorkspaceId)
+         desiredState := fixture.DestinationRecord.State.Desired
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1002]["geometry"], Map("left", 2100, "top", 100, "width", 400, "height", 300)), "reconnected monitor should receive its original saved placement when the projection was untouched")
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(desiredState["placement"], fixture.SavedSecondaryPlacement) && !desiredState.Has("temporaryFallback"), "successful return should clear only the temporary projection marker")
+      } finally fixture.Stop()
+   }
+
+   T04_UserMoveOnTheFallbackReplacesTheMissingMonitorPlacement() {
+      global Yunit
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         fixture.DisconnectSecondary()
+         fixture.Runtime.SwitchWorkspace(fixture.DestinationWorkspaceId)
+         userGeometry := Map("left", 300, "top", 220, "width", 450, "height", 350)
+         fixture.Snapshots.SetGeometry(1002, userGeometry)
+         fixture.Runtime.SwitchWorkspace(fixture.SourceWorkspaceId)
+         desiredState := fixture.DestinationRecord.State.Desired
+         expectedPlacement := SyntheticWorkspaceGeometry.Capture(userGeometry, fixture.Monitors.Primary)
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(desiredState["placement"], expectedPlacement) && !desiredState.Has("temporaryFallback"), "an explicit user move on the projection should accept the new fallback-monitor placement")
+         fixture.Monitors.Monitors := [fixture.Monitors.Primary, fixture.Monitors.Secondary]
+         fixture.Runtime.SwitchWorkspace(fixture.DestinationWorkspaceId)
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1002]["geometry"], userGeometry), "reconnecting the old monitor must not undo an accepted user move")
+      } finally fixture.Stop()
+   }
+
+   T05_FailedVerificationDoesNotCommitNormalizedCandidateState() {
+      global Yunit
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         sourceRecord := fixture.Runtime.Cache.GetByHwnd(1001)
+         originalPlacement := SyntheticWorkspaceGeometry.Capture(fixture.Snapshots.SnapshotsByHwnd[1001]["geometry"], fixture.Monitors.Primary)
+         sourceRecord.State.Desired["placement"] := CloneSyntheticGeometryRuntimeValue(originalPlacement)
+         fixture.Snapshots.SetGeometry(1001, Map("left", 250, "top", 200, "width", 500, "height", 400))
+         fixture.Placement.VerifyResults := [false, false]
+         switchError := 0
+         try fixture.Runtime.SwitchWorkspace(fixture.DestinationWorkspaceId)
+         catch Error as caughtError
+            switchError := caughtError
+         Yunit.assert(IsObject(switchError) && fixture.Model.GetActiveWorkspaceId() = fixture.SourceWorkspaceId && fixture.Model.GetRevision() = 0, "failed geometry verification should leave the prior workspace and revision committed")
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(sourceRecord.State.Desired["placement"], originalPlacement), "failed switch must not save its newly captured normalized geometry")
+         Yunit.assert(fixture.Placement.ApplyCount = 2 && fixture.Placement.RollbackCount = 1, "geometry verification failure should use at most one repair and one rollback")
+      } finally fixture.Stop()
+   }
+
+   T06_NormalizedPlacementAdaptsToAChangedWorkArea() {
+      global Yunit
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         fixture.Snapshots.SetGeometry(1001, Map("left", 250, "top", 200, "width", 500, "height", 400))
+         fixture.Runtime.SwitchWorkspace(fixture.DestinationWorkspaceId)
+         fixture.Monitors.Primary["workRight"] := 2000
+         fixture.Monitors.Primary["workBottom"] := 1000
+         fixture.Monitors.Primary["right"] := 2000
+         fixture.Monitors.Primary["bottom"] := 1000
+         fixture.Runtime.SwitchWorkspace(fixture.SourceWorkspaceId)
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1001]["geometry"], Map("left", 500, "top", 250, "width", 1000, "height", 500)), "returning to a workspace should resolve normalized geometry against the current monitor work area")
+      } finally fixture.Stop()
+   }
+
+   T07_MissingMonitorKeepsAMaximizedWindowOnTheFallbackWorkArea() {
+      global Yunit
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         savedMaximizedGeometry := Map("left", 2000, "top", 0, "width", 1000, "height", 800)
+         fixture.Snapshots.SetGeometry(1002, savedMaximizedGeometry)
+         fixture.Snapshots.SnapshotsByHwnd[1002]["maximized"] := true
+         fixture.DestinationRecord.State.Desired["geometry"] := CloneSyntheticGeometryRuntimeValue(savedMaximizedGeometry)
+         fixture.DestinationRecord.State.Desired["maximized"] := true
+         fixture.DestinationRecord.State.Desired["specialMonitorKey"] := "monitor-b"
+         fixture.DisconnectSecondary()
+         fallbackWorkArea := Map("left", 0, "top", 0, "width", 1000, "height", 800)
+         fixture.Snapshots.SetGeometry(1002, fallbackWorkArea)
+         fixture.Runtime.SwitchWorkspace(fixture.DestinationWorkspaceId)
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1002]["geometry"], fallbackWorkArea), "a maximized window from a missing monitor must remain reachable on the fallback work area")
+         Yunit.assert(fixture.DestinationRecord.State.Desired["specialMonitorKey"] = "monitor-b", "temporary fallback must keep the maximized window's original monitor for reconnection")
+      } finally fixture.Stop()
+   }
+
+   T08_UnchangedSpecialWindowProjectionReturnsToItsOriginalMonitor() {
+      global Yunit
+      for specialStateName in ["fullscreen", "maximized"] {
+         fixture := SyntheticGeometryRuntimeFixture()
+         try {
+            savedSpecialGeometry := Map("left", 2000, "top", 0, "width", 1000, "height", 800)
+            fixture.Snapshots.SetGeometry(1002, savedSpecialGeometry)
+            fixture.Snapshots.SnapshotsByHwnd[1002][specialStateName] := true
+            fixture.DestinationRecord.State.Desired["geometry"] := CloneSyntheticGeometryRuntimeValue(savedSpecialGeometry)
+            fixture.DestinationRecord.State.Desired[specialStateName] := true
+            fixture.DestinationRecord.State.Desired["specialMonitorKey"] := "monitor-b"
+            fixture.DisconnectSecondary()
+            fixture.Runtime.SwitchWorkspace(fixture.DestinationWorkspaceId)
+            fixture.Runtime.SwitchWorkspace(fixture.SourceWorkspaceId)
+            Yunit.assert(fixture.DestinationRecord.State.Desired["specialMonitorKey"] = "monitor-b", "leaving an untouched " specialStateName " fallback must keep its missing monitor key")
+            fixture.Monitors.Monitors := [fixture.Monitors.Primary, fixture.Monitors.Secondary]
+            fixture.Runtime.SwitchWorkspace(fixture.DestinationWorkspaceId)
+            Yunit.assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1002]["geometry"], savedSpecialGeometry), "reconnecting the monitor should return the unchanged " specialStateName " window to its original monitor")
+            Yunit.assert(!fixture.DestinationRecord.State.Desired.Has("temporaryFallback"), "a returned " specialStateName " window should clear its temporary projection marker")
+         } finally fixture.Stop()
+      }
+   }
+
+   T09_ActiveWorkspaceKeepsNormalizedIntentAfterWorkAreaChange() {
+      global Yunit
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         fixture.Snapshots.SetGeometry(1001, Map("left", 250, "top", 200, "width", 500, "height", 400))
+         fixture.Runtime.SwitchWorkspace(fixture.SourceWorkspaceId)
+         sourceRecord := fixture.Runtime.Cache.GetByHwnd(1001)
+         originalPlacement := CloneSyntheticGeometryRuntimeValue(sourceRecord.State.Desired["placement"])
+         fixture.Monitors.Primary["workRight"] := 2000
+         fixture.Monitors.Primary["workBottom"] := 1000
+         fixture.Monitors.Primary["right"] := 2000
+         fixture.Monitors.Primary["bottom"] := 1000
+         fixture.Runtime.Reconcile()
+         expectedGeometry := Map("left", 500, "top", 250, "width", 1000, "height", 500)
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1001]["geometry"], expectedGeometry), "a work-area change while the workspace stays active should restore its existing normalized intent")
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(sourceRecord.State.Desired["placement"], originalPlacement), "system topology changes must not recapture old pixel geometry as new normalized intent")
+      } finally fixture.Stop()
+   }
+
+   T10_SystemReflowOnFallbackKeepsTheMissingMonitorPlacement() {
+      global Yunit
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         fixture.DisconnectSecondary()
+         fixture.Runtime.SwitchWorkspace(fixture.DestinationWorkspaceId)
+         fixture.Monitors.Primary["workRight"] := 800
+         fixture.Monitors.Primary["workBottom"] := 600
+         fixture.Monitors.Primary["right"] := 800
+         fixture.Monitors.Primary["bottom"] := 600
+         fixture.Snapshots.SetGeometry(1002, Map("left", 20, "top", 30, "width", 400, "height", 300))
+         fixture.Runtime.Reconcile()
+         desiredState := fixture.DestinationRecord.State.Desired
+         expectedFallback := Map("left", 80, "top", 75, "width", 320, "height", 225)
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1002]["geometry"], expectedFallback), "a changed fallback work area should re-project the saved normalized geometry")
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(desiredState["placement"], fixture.SavedSecondaryPlacement), "Windows reflow after a topology change must not replace the missing-monitor placement as a user move")
+         fixture.Monitors.Monitors := [fixture.Monitors.Primary, fixture.Monitors.Secondary]
+         fixture.Runtime.Reconcile()
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1002]["geometry"], Map("left", 2100, "top", 100, "width", 400, "height", 300)), "reconnection after fallback reflow should still restore the original monitor geometry")
+         Yunit.assert(!fixture.DestinationRecord.State.Desired.Has("temporaryFallback"), "successful reconnection should clear the temporary fallback marker")
+      } finally fixture.Stop()
+   }
+}

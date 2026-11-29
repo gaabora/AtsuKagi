@@ -1,3 +1,5 @@
+#Include MonitorBackend.ahk
+
 class WindowsSyntheticWorkspaceWindowBackend {
   static WS_EX_TOPMOST := 0x00000008
   static WS_EX_TOOLWINDOW := 0x00000080
@@ -12,15 +14,18 @@ class WindowsSyntheticWorkspaceWindowBackend {
   static VT_LPWSTR := 31
   static SHELL_CLASSES := Map("Shell_TrayWnd", true, "Shell_SecondaryTrayWnd", true, "Progman", true, "WorkerW", true)
 
-  __New(blocklistCallback:=0, globalWindowCallback:=0, shellProcessId:=0, internalWindowCallback:=0) {
+  __New(blocklistCallback:=0, globalWindowCallback:=0, shellProcessId:=0, internalWindowCallback:=0, monitorBackend:=0) {
     this._blocklistCallback := blocklistCallback
     this._globalWindowCallback := globalWindowCallback
     this._shellProcessId := shellProcessId ? shellProcessId : DllCall("GetCurrentProcessId", "UInt")
     this._internalWindowCallback := internalWindowCallback
     this._iconHandlesByPath := Map()
+    this._monitorBackend := IsObject(monitorBackend) ? monitorBackend : WindowsSyntheticWorkspaceMonitorBackend()
+    this._monitors := []
   }
 
   ReadTopLevelWindowSnapshots() {
+    this._monitors := this._monitorBackend.ReadMonitors()
     snapshots := []
     previousDetectHiddenWindows := A_DetectHiddenWindows
     DetectHiddenWindows(true)
@@ -61,6 +66,7 @@ class WindowsSyntheticWorkspaceWindowBackend {
   }
 
   ReadReconciliationWindowSnapshots() {
+    this._monitors := this._monitorBackend.ReadMonitors()
     snapshots := []
     previousDetectHiddenWindows := A_DetectHiddenWindows
     DetectHiddenWindows(true)
@@ -272,6 +278,10 @@ class WindowsSyntheticWorkspaceWindowBackend {
     monitorHandle := DllCall("MonitorFromWindow", "Ptr", windowHwnd, "UInt", WindowsSyntheticWorkspaceWindowBackend.MONITOR_DEFAULTTONEAREST, "Ptr")
     if (!monitorHandle)
       return Map()
+    for monitor in this._monitors {
+      if (monitor["handle"] = monitorHandle)
+        return monitor.Clone()
+    }
     monitorInfo := Buffer(40, 0)
     NumPut("UInt", monitorInfo.Size, monitorInfo, 0)
     if (!DllCall("User32\GetMonitorInfoW", "Ptr", monitorHandle, "Ptr", monitorInfo.Ptr))
