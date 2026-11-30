@@ -7,6 +7,7 @@ class SettingsPage {
     this.hotkeyRecorder = new HotkeyRecorderController(this.dom, (actionName, hotkeyRaw, replaceRaw, allowRiskyHotkeys, fullActionHandler) => this._applyActionHotkey(actionName, hotkeyRaw, replaceRaw, allowRiskyHotkeys, fullActionHandler), this.hostBridge);
     this.logs = new LogsController(this.hostBridge, (settingRef) => this._goToSetting(settingRef));
     this.automations = new AutomationsController(this.hostBridge);
+    this.syntheticWorkspaces = new SyntheticWorkspacesController(this.hostBridge);
     this.search = new SettingsSearchController(this.form, (result) => this._goToSetting(result));
     this._isApplyingState = false;
     this._fieldSaveTimers = new Map();
@@ -699,6 +700,7 @@ class SettingsPage {
     const changes = this.form.applyState(state, prevState);
     SettingsUi.prepare(document.querySelector('.settings-content'));
     this.automations.applyState(state);
+    this.syntheticWorkspaces.applyState(state);
     this.search.applyState(state);
     const t1 = performance.now();
     // Keep exact incoming AHK payload for DevTools export/import replay.

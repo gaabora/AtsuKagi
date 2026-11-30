@@ -26,6 +26,7 @@ testFiles := [
    "SyntheticWorkspacesStateSchemaTests.ahk",
    "SyntheticWorkspacesStateStoreTests.ahk",
    "SyntheticWorkspacesPersistenceTests.ahk",
+   "SyntheticWorkspacesSettingsTests.ahk",
    "SyntheticWorkspacesOverviewTests.ahk",
    "SyntheticWorkspacesOverviewHostTests.ahk",
    "SyntheticWorkspacesOverviewInputTests.ahk",

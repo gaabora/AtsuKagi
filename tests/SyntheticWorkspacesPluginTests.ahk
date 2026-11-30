@@ -129,7 +129,7 @@ class SyntheticWorkspacesPluginTests {
          "NavigateSyntheticWorkspaceOverview",
          "DisableSyntheticWorkspaces",
          "RestoreAllSyntheticWorkspaceWindows"
-      ], ["WorkspaceInputEnabled", "WorkspaceSwitchMode", "OverviewConfirmKeys", "OverviewBackKeys", "DimOtherMonitorsInOverview"])
+      ], ["WorkspaceInputEnabled", "WorkspaceSwitchMode", "OverviewConfirmKeys", "OverviewBackKeys", "DimOtherMonitorsInOverview"], "plugins\SyntheticWorkspaces\SettingsDescriptor.ahk")
    }
 
    T02_DefaultServiceModelContainsEightMappedWorkspaces() {

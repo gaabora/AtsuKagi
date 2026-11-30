@@ -1,0 +1,217 @@
+class SyntheticWorkspacesController {
+  constructor(hostBridge) {
+    this.hostBridge = hostBridge;
+    this.root = null;
+    this.settings = null;
+    this.rows = new Map();
+    this.nextRowId = 1;
+    this.actionPending = false;
+    this.actionError = '';
+  }
+
+  applyState(state) {
+    const section = document.getElementById('section-plugin-SyntheticWorkspaces');
+    if (!section) return;
+    if (!this.root || this.root.parentElement !== section) {
+      this.root = document.createElement('div');
+      this.root.className = 'setting-group synthetic-workspaces-settings';
+      this.root.setAttribute('data-synthetic-workspaces-controller', '');
+      this.root.innerHTML = '<h3>Workspaces</h3><p data-sw-status role="status"></p><p data-sw-message class="field-description"></p><p data-sw-error class="ui-field-error" role="alert"></p><div class="synthetic-workspaces-toolbar"><button type="button" class="app-btn app-btn-primary" data-sw-action="overview">Open overview</button><button type="button" class="app-btn" data-sw-action="restore">Restore all windows</button></div><p data-sw-action-reason class="field-description"></p><div data-sw-rows class="synthetic-workspaces-rows"></div>';
+      section.insertBefore(this.root, section.querySelector('[data-plugin-slot="sections"]'));
+      this.rows.clear();
+      this.root.addEventListener('input', (event) => this._onInput(event));
+      this.root.addEventListener('change', (event) => this._onChange(event));
+      this.root.addEventListener('click', (event) => this._onClick(event));
+    }
+    this.actionError = '';
+    this._applySettings(state?.syntheticWorkspaces);
+  }
+
+  _applySettings(settings) {
+    this.settings = settings && Array.isArray(settings.workspaces) ? settings : null;
+    const list = this.root.querySelector('[data-sw-rows]');
+    const workspaces = this.settings?.workspaces || [];
+    const wantedIds = new Set(workspaces.map((workspace) => workspace.id));
+    for (const [workspaceId, row] of this.rows) {
+      if (!wantedIds.has(workspaceId)) {
+        row.element.remove();
+        this.rows.delete(workspaceId);
+      }
+    }
+    for (const workspace of workspaces) {
+      let row = this.rows.get(workspace.id);
+      if (!row) {
+        row = this._createRow(workspace.id);
+        this.rows.set(workspace.id, row);
+        list.append(row.element);
+      }
+      this._updateRow(row, workspace);
+    }
+    const labels = { disabled: 'Plugin is disabled.', running: 'Workspaces are running.', stopped: 'Workspaces are stopped.', error: 'Workspaces need attention.' };
+    this.root.querySelector('[data-sw-status]').textContent = this.settings ? labels[this.settings.status] || 'Workspace status is not available.' : 'Workspace details are not in this snapshot.';
+    this.root.querySelector('[data-sw-message]').textContent = this.settings?.message || '';
+    this.root.querySelector('[data-sw-error]').textContent = this.actionError || this.settings?.error || '';
+    this.root.querySelector('[data-sw-action-reason]').textContent = this.hostBridge.readOnly ? 'This browser snapshot is read-only. Open the application to change settings or run actions.' : this.settings?.actionReason || '';
+    this._updateButtons();
+    SettingsUi.prepare(this.root);
+  }
+
+  _createRow(workspaceId) {
+    const inputPrefix = `synthetic-workspace-${this.nextRowId++}`;
+    const element = document.createElement('div');
+    element.className = 'synthetic-workspace-row';
+    element.dataset.workspaceId = workspaceId;
+    const nameId = `${inputPrefix}-name`;
+    const colorId = `${inputPrefix}-color`;
+    const swatchId = `${inputPrefix}-swatch`;
+    const errorId = `${inputPrefix}-error`;
+    const nameControl = `<input type="text" class="app-input-text" id="${nameId}" data-sw-field="customName" aria-describedby="${nameId}-help ${errorId}">`;
+    const colorControl = `<div class="field-with-actions"><input type="text" class="app-input-text" id="${colorId}" data-sw-field="customColor" data-color-swatch-id="${swatchId}" aria-describedby="${colorId}-help ${errorId}"><div class="field-actions"><button type="button" class="app-btn app-btn-subtle field-btn" data-color-input-id="${colorId}" data-color-swatch-id="${swatchId}" data-win-toggle="modal" data-win-target="#ColorPickerDialog" aria-label="Choose workspace color"><span id="${swatchId}" class="color-swatch-small" aria-hidden="true"></span><span>Pick</span></button></div></div>`;
+    element.innerHTML = `<h4 data-sw-direction></h4><div class="synthetic-workspace-fields">${SettingsUi.field(nameId, 'Name', nameControl, 'Leave empty to use the direction arrow.')}${SettingsUi.field(colorId, 'Color', colorControl, 'Leave empty to use the default color.')}<button type="button" class="app-btn app-btn-subtle" data-sw-reset>Reset name and color</button></div><p class="ui-field-error" id="${errorId}" data-sw-row-error role="alert"></p>`;
+    return { element, workspaceId, name: element.querySelector('[data-sw-field="customName"]'), color: element.querySelector('[data-sw-field="customColor"]'),
+      swatch: element.querySelector('.color-swatch-small'), direction: element.querySelector('[data-sw-direction]'), error: element.querySelector('[data-sw-row-error]'),
+      saved: { customName: '', customColor: '' }, versions: { customName: 0, customColor: 0 }, dirty: new Set(), pending: false, queuedRequest: null, defaultColor: '' };
+  }
+
+  _updateRow(row, workspace) {
+    row.saved = { customName: `${workspace.customName || ''}`, customColor: `${workspace.customColor || ''}` };
+    row.defaultColor = workspace.defaultColor || '';
+    row.direction.textContent = `${workspace.badge || ''} ${workspace.directionLabel || workspace.slot || ''}`.trim();
+    row.name.placeholder = workspace.badge || workspace.directionLabel || '';
+    row.color.placeholder = row.defaultColor;
+    row.color.dataset.colorDefault = row.defaultColor;
+    for (const [field, input] of [['customName', row.name], ['customColor', row.color]]) {
+      if (!row.dirty.has(field) && document.activeElement !== input) this._setValue(input, row.saved[field]);
+    }
+    this._paintSwatch(row);
+  }
+
+  _updateButtons() {
+    const editable = !!this.settings?.canEdit && !this.hostBridge.readOnly;
+    for (const row of this.rows.values()) {
+      row.name.disabled = !editable;
+      row.color.disabled = !editable;
+      row.element.querySelectorAll('button').forEach((button) => { button.disabled = !editable; });
+    }
+    this.root.querySelector('[data-sw-action="overview"]').disabled = !this.settings?.canOpenOverview || !!this.hostBridge.readOnly || this.actionPending;
+    this.root.querySelector('[data-sw-action="restore"]').disabled = !this.settings?.canRestoreWindows || !!this.hostBridge.readOnly || this.actionPending;
+  }
+
+  _rowForInput(input) {
+    const element = input?.closest('[data-workspace-id]');
+    return element ? this.rows.get(element.dataset.workspaceId) : null;
+  }
+
+  _onInput(event) {
+    const field = event.target?.dataset?.swField;
+    if (field !== 'customName' && field !== 'customColor') return;
+    const row = this._rowForInput(event.target);
+    if (!row) return;
+    row.versions[field] += 1;
+    row.dirty.add(field);
+    row.error.textContent = '';
+    if (field === 'customColor') this._paintSwatch(row);
+  }
+
+  _onChange(event) {
+    if (!event.target?.dataset?.swField) return;
+    this._onInput(event);
+    const row = this._rowForInput(event.target);
+    if (row) void this._saveRow(row);
+  }
+
+  _onClick(event) {
+    const action = event.target.closest('[data-sw-action]');
+    if (action) {
+      void this._runAction(action.dataset.swAction);
+      return;
+    }
+    const reset = event.target.closest('[data-sw-reset]');
+    const row = reset ? this._rowForInput(reset) : null;
+    if (row) void this._saveRow(row, true);
+  }
+
+  _saveRow(row, reset = false) {
+    if (!this.settings?.canEdit || this.hostBridge.readOnly) return;
+    const customColor = reset ? '' : this._normalizeColor(row.color.value);
+    if (customColor === null) {
+      row.error.textContent = 'Use six hex digits for the color, or leave it empty.';
+      return;
+    }
+    const request = { reset, customName: reset ? '' : row.name.value, customColor, versions: { ...row.versions } };
+    if (row.pending) {
+      row.queuedRequest = request;
+      return;
+    }
+    return this._saveRequest(row, request);
+  }
+
+  async _saveRequest(row, request) {
+    row.pending = true;
+    try {
+      const result = await (request.reset ? this.hostBridge.resetSyntheticWorkspaceAppearance(row.workspaceId)
+        : this.hostBridge.saveSyntheticWorkspaceAppearance(row.workspaceId, request.customName, request.customColor));
+      if (!result?.ok) throw new Error(result?.error || 'Could not save workspace settings.');
+      if (!result.settings || !Array.isArray(result.settings.workspaces)) throw new Error('The application did not return updated workspace settings.');
+      for (const field of ['customName', 'customColor']) {
+        if (row.versions[field] === request.versions[field]) row.dirty.delete(field);
+      }
+      row.error.textContent = '';
+      this._applySettings(result.settings);
+    } catch (error) {
+      for (const [field, input] of [['customName', row.name], ['customColor', row.color]]) {
+        if (row.versions[field] !== request.versions[field]) continue;
+        row.dirty.delete(field);
+        this._setValue(input, row.saved[field]);
+      }
+      this._paintSwatch(row);
+      row.error.textContent = error.message || 'Could not save workspace settings.';
+    } finally {
+      row.pending = false;
+      const queued = row.queuedRequest;
+      row.queuedRequest = null;
+      if (queued && this.settings?.canEdit && !this.hostBridge.readOnly) void this._saveRequest(row, queued);
+    }
+  }
+
+  async _runAction(command) {
+    const allowed = command === 'overview' ? this.settings?.canOpenOverview : command === 'restore' && this.settings?.canRestoreWindows;
+    if (!allowed || this.hostBridge.readOnly || this.actionPending) return;
+    this.actionPending = true;
+    this.actionError = '';
+    this._updateButtons();
+    try {
+      const result = await this.hostBridge.runSyntheticWorkspaceSettingsAction(command);
+      if (result?.settings) this._applySettings(result.settings);
+      if (!result?.ok) throw new Error(result?.error || 'The workspace action could not run.');
+    } catch (error) {
+      this.actionError = error.message || 'The workspace action could not run.';
+      this.root.querySelector('[data-sw-error]').textContent = this.actionError;
+    } finally {
+      this.actionPending = false;
+      this._updateButtons();
+    }
+  }
+
+  _normalizeColor(value) {
+    const text = `${value || ''}`.trim();
+    if (!text) return '';
+    const match = /^(?:#|0x)?([0-9a-f]{6})$/i.exec(text);
+    return match ? match[1].toUpperCase() : null;
+  }
+
+  _paintSwatch(row) {
+    const color = this._normalizeColor(row.color.value) || this._normalizeColor(row.defaultColor);
+    row.swatch.style.background = color ? `#${color}` : 'transparent';
+  }
+
+  _setValue(input, value) {
+    if (input.value === value) return;
+    const selectionStart = input.selectionStart;
+    const selectionEnd = input.selectionEnd;
+    input.value = value;
+    if (document.activeElement === input && typeof selectionStart === 'number') {
+      input.setSelectionRange(Math.min(selectionStart, value.length), Math.min(selectionEnd, value.length));
+    }
+  }
+}

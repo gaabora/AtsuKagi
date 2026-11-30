@@ -1,3 +1,7 @@
+#Include ..\plugins\SyntheticWorkspaces\SettingsDescriptor.ahk
+#Include ..\plugins\SyntheticWorkspaces\SettingsService.ahk
+#Include ..\plugins\SyntheticWorkspaces\Windows\StateFileBackend.ahk
+
 class AKApp extends AKBase {
   static WM_INITMENUPOPUP := 0x0117
   ; public (let's agree on PascalCase)
@@ -38,6 +42,8 @@ class AKApp extends AKBase {
   _trayMenuReady := false
   _generalTypeIndex := 0
   _pluginTypeIndex := 0
+  _syntheticWorkspaceSettings := 0
+  _syntheticWorkspaceStartupError := ""
 
   __New(ConfigFile:=0) {
     this.ActionDeprecationMap["RemapTo"] := "RemapKeyTo"
@@ -369,8 +375,11 @@ class AKApp extends AKBase {
   GetPluginSettingsPages() {
     pages := []
     disabledPlugins := this._getDisabledPlugins()
+    descriptors := this._pluginRegistry.Clone()
+    if (!descriptors.Has("SyntheticWorkspaces") && ArrayContains(this._getAvailablePlugins(), "SyntheticWorkspaces"))
+      descriptors["SyntheticWorkspaces"] := SyntheticWorkspaceSettingsDescriptor.Describe()
     
-    for pluginId, descriptor in this._pluginRegistry {
+    for pluginId, descriptor in descriptors {
       if (!descriptor.Has("page"))
         continue
       
@@ -437,6 +446,7 @@ class AKApp extends AKBase {
         }
       }
     }
+    pluginConfig := IsObject(pluginInstance) ? pluginInstance.Config : (this.Config.Has(pluginId) ? this.Config[pluginId] : 0)
     
     for fieldDesc in configSchema {
       if (!fieldDesc.Has("section"))
@@ -459,8 +469,9 @@ class AKApp extends AKBase {
       
       for fieldDesc in fields {
         fieldKey := fieldDesc.Has("key") ? fieldDesc["key"] : ""
-        currentValue := fieldKey && IsObject(pluginInstance) ? 
-                        (pluginInstance.Config.Has(fieldKey) ? pluginInstance.Config[fieldKey] : "") : ""
+        currentValue := fieldDesc.Get("default", "")
+        if (fieldKey && IsObject(pluginConfig) && HasMethod(pluginConfig, "Has") && pluginConfig.Has(fieldKey))
+          currentValue := pluginConfig[fieldKey]
         fieldType := fieldDesc.Has("type") ? fieldDesc["type"] : "string"
         fieldControl := fieldDesc.Has("control") ? fieldDesc["control"] : ""
         if (fieldControl = "") {
@@ -540,6 +551,8 @@ class AKApp extends AKBase {
       libObj._processPluginConfig()
       libObj._init()
     } catch Error as loadError {
+      if (className = "SyntheticWorkspaces")
+        this._syntheticWorkspaceStartupError := "Synthetic Workspaces could not start. Open Logs for details."
       errorDetails := "Plugin failed to load: " className "`n" Type(loadError) ": " loadError.Message "`nFile: " loadError.File "`nLine: " loadError.Line "`nWhat: " loadError.What "`nExtra: " loadError.Extra "`nStack:`n" loadError.Stack
       try errorDetails .= "`nNumber: " loadError.Number
       try this.outputDebugLine(AKApp.LOG_ERROR, errorDetails, Map("source", className, "settingRef", Map("page", "plugins")))
@@ -548,6 +561,8 @@ class AKApp extends AKBase {
       try this.ShowInfo(className " could not start. Other plugins can still run. Open Logs for details.", "Plugin failed to load", 8000, "error")
       return false
     }
+    if (className = "SyntheticWorkspaces")
+      this._syntheticWorkspaceStartupError := ""
     this._addedLibs[className] := libObj
     
     ; Register plugin descriptor metadata
@@ -1478,6 +1493,120 @@ class AKApp extends AKBase {
     return pluginInstance.GetAutomationsJson()
   }
 
+  GetSyntheticWorkspaceSettingsService() {
+    if (!IsObject(this._syntheticWorkspaceSettings)) {
+      SplitPath(this.GetConfigFilePath(), , &configDirectory)
+      if (configDirectory = "")
+        configDirectory := A_ScriptDir
+      stateStore := SyntheticWorkspaceStateStore(WindowsSyntheticWorkspaceStateFileBackend(configDirectory "\synthetic-workspaces.json"))
+      stateStore.Load()
+      this._syntheticWorkspaceSettings := SyntheticWorkspaceSettingsService(stateStore)
+    }
+    return this._syntheticWorkspaceSettings
+  }
+
+  GetSyntheticWorkspaceSettingsSnapshot() {
+    try snapshot := this.GetSyntheticWorkspaceSettingsService().GetSnapshot()
+    catch Error as settingsError {
+      try this.outputDebugLine(AKApp.LOG_ERROR, "Workspace settings could not be read: " settingsError.Message, Map("source", "SyntheticWorkspaces"))
+      snapshot := Map("canEdit", false, "error", "Workspace settings could not be read. Open Logs for details.", "workspaces", [])
+    }
+    enabled := !ArrayContains(this._getDisabledPlugins(), "SyntheticWorkspaces")
+    loaded := this._addedLibs.Has("SyntheticWorkspaces")
+    runtimeStatus := loaded && HasMethod(this._addedLibs["SyntheticWorkspaces"], "GetSettingsRuntimeStatus") ? this._addedLibs["SyntheticWorkspaces"].GetSettingsRuntimeStatus() : Map()
+    running := !!runtimeStatus.Get("running", false)
+    switchingEnabled := !!runtimeStatus.Get("switchingEnabled", false)
+    runtimeFailed := !!runtimeStatus.Get("failed", false)
+    status := "stopped"
+    message := "Synthetic Workspaces is not running. Reload the app to start it."
+    if (!enabled && !running) {
+      status := "disabled"
+      message := "Synthetic Workspaces is turned off. Enable it in Plugins, then reload the app."
+    } else if (this._syntheticWorkspaceStartupError != "") {
+      status := "error"
+      message := this._syntheticWorkspaceStartupError
+    } else if (running) {
+      if (A_IsSuspended) {
+        status := "stopped"
+        message := "Workspaces are paused while Haribol is suspended."
+      } else if (switchingEnabled) {
+        status := "running"
+        message := "Synthetic Workspaces is running."
+      } else {
+        status := runtimeFailed ? "error" : "stopped"
+        message := runtimeFailed ? "Workspace switching stopped after an error. Restore the windows or reload the app." : "Workspace switching is stopped. Reload the app to start it."
+      }
+    }
+    if (enabled && snapshot["error"] != "") {
+      status := "error"
+      message := snapshot["error"]
+    }
+    if (!enabled && running)
+      message .= " It will stop after the app reloads."
+    if (status = "error" && snapshot["error"] = "")
+      snapshot["error"] := message
+    snapshot["enabled"] := enabled
+    snapshot["loaded"] := loaded
+    snapshot["running"] := running
+    snapshot["switchingEnabled"] := switchingEnabled
+    snapshot["status"] := status
+    snapshot["message"] := message
+    snapshot["canOpenOverview"] := running && switchingEnabled && !A_IsSuspended && this.IsActionAvailable("ShowSyntheticWorkspaceOverview")
+    snapshot["canRestoreWindows"] := running && !A_IsSuspended && this.IsActionAvailable("RestoreAllSyntheticWorkspaceWindows")
+    snapshot["actionReason"] := snapshot["canOpenOverview"] && snapshot["canRestoreWindows"] ? "" : (A_IsSuspended ? "Resume Haribol before using workspace actions." : message)
+    return snapshot
+  }
+
+  SaveSyntheticWorkspaceAppearance(payloadJson) {
+    try {
+      if (Type(payloadJson) != "String")
+        throw ValueError("The workspace settings request must be JSON text.")
+      payload := SyntheticWorkspaceStateJsonCodec().Parse(payloadJson)
+      if (!(payload is Map) || payload.Count != 3)
+        throw ValueError("The workspace settings request needs exactly three fields.")
+      for fieldName in ["workspaceId", "customName", "customColor"] {
+        if (!payload.Has(fieldName) || Type(payload[fieldName]) != "String")
+          throw ValueError("The workspace settings request has an invalid field.")
+      }
+      result := this.GetSyntheticWorkspaceSettingsService().SaveAppearance(payload)
+    } catch Error as settingsError {
+      try this.outputDebugLine(AKApp.LOG_WARNING, "Workspace settings were not saved: " settingsError.Message, Map("source", "SyntheticWorkspaces"))
+      result := Map("ok", false, "error", "The workspace settings request is not valid. Open Logs for details.")
+    }
+    return this._syntheticWorkspaceSettingsResult(result)
+  }
+
+  ResetSyntheticWorkspaceAppearance(workspaceId) {
+    try {
+      if (Type(workspaceId) != "String" || workspaceId = "")
+        throw ValueError("The workspace ID is required.")
+      result := this.GetSyntheticWorkspaceSettingsService().ResetAppearance(workspaceId)
+    } catch Error as settingsError {
+      try this.outputDebugLine(AKApp.LOG_WARNING, "Workspace settings were not reset: " settingsError.Message, Map("source", "SyntheticWorkspaces"))
+      result := Map("ok", false, "error", "The workspace settings could not be reset. Open Logs for details.")
+    }
+    return this._syntheticWorkspaceSettingsResult(result)
+  }
+
+  _syntheticWorkspaceSettingsResult(result) {
+    result["settings"] := this.GetSyntheticWorkspaceSettingsSnapshot()
+    return jsongo.Stringify(result)
+  }
+
+  RunSyntheticWorkspaceSettingsAction(command) {
+    actions := Map("overview", "ShowSyntheticWorkspaceOverview", "restore", "RestoreAllSyntheticWorkspaceWindows")
+    if (Type(command) != "String" || !actions.Has(command))
+      return this._jsonAtomicResult(false, "Unknown workspace settings action.")
+    snapshot := this.GetSyntheticWorkspaceSettingsSnapshot()
+    if (!snapshot[command = "overview" ? "canOpenOverview" : "canRestoreWindows"])
+      return this._syntheticWorkspaceSettingsResult(Map("ok", false, "error", snapshot["actionReason"]))
+    result := this.RunActionWithResult(actions[command])
+    safeResult := Map("ok", !!result["ok"])
+    if (!result["ok"])
+      safeResult["error"] := "The workspace action failed. Open Logs for details."
+    return this._syntheticWorkspaceSettingsResult(safeResult)
+  }
+
   SaveAutomationsFromSettings(payload) {
     pluginInstance := this._findPluginInstanceById("Automations")
     if (!pluginInstance || !HasMethod(pluginInstance, "SaveAutomationsJson"))
@@ -2023,6 +2152,11 @@ class AKApp extends AKBase {
         fieldType := fieldDesc.Has("type") ? fieldDesc["type"] : "string"
         typeIndex[pluginId]["" fieldDesc["key"]] := fieldType
       }
+    }
+    if (!typeIndex.Has("SyntheticWorkspaces")) {
+      typeIndex["SyntheticWorkspaces"] := Map()
+      for fieldDesc in SyntheticWorkspaceSettingsDescriptor.Describe()["config"]
+        typeIndex["SyntheticWorkspaces"][fieldDesc["key"]] := fieldDesc.Get("type", "string")
     }
     this._pluginTypeIndex := typeIndex
     return typeIndex

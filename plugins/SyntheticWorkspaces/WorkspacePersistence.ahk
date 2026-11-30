@@ -1,5 +1,6 @@
 #Include WorkspaceStateSchema.ahk
 #Include WindowIdentityMatcher.ahk
+#Include SettingsService.ahk
 
 class SyntheticWorkspacePersistence {
   __New(stateStore) {
@@ -8,6 +9,7 @@ class SyntheticWorkspacePersistence {
     this._matcher := SyntheticWorkspaceWindowIdentityMatcher()
     this._runtime := 0
     this._localError := ""
+    this._savingAppearance := false
   }
 
   LastError {
@@ -88,7 +90,7 @@ class SyntheticWorkspacePersistence {
   }
 
   Save(immediate:=false) {
-    if (!IsObject(this._runtime) || this._runtime.IsApplyingTransaction())
+    if (this._savingAppearance || !IsObject(this._runtime) || this._runtime.IsApplyingTransaction())
       return false
     try {
       candidate := this._buildCandidate()
@@ -109,6 +111,50 @@ class SyntheticWorkspacePersistence {
     try {
       this.Store.Flush()
     } finally this.Store.Close()
+  }
+
+  GetAppearanceState() {
+    candidate := SyntheticWorkspaceStateSchema.Validate(this._state)
+    if (!IsObject(this._runtime))
+      return candidate
+    candidate["slotMap"] := this._runtime.Model.GetSlotMapSnapshot()
+    for savedWorkspace in candidate["workspaces"] {
+      workspace := this._runtime.Model.GetWorkspace(savedWorkspace["id"])
+      savedWorkspace["customName"] := workspace.CustomName
+      savedWorkspace["customColor"] := workspace.CustomColor
+    }
+    return candidate
+  }
+
+  SaveAppearance(request) {
+    if (this._savingAppearance)
+      return Map("ok", false, "error", "Workspace settings are being saved. Try again.")
+    this._savingAppearance := true
+    try {
+      if (IsObject(this._runtime) && this._runtime.IsApplyingTransaction())
+        throw Error("A workspace change is in progress. Try again.")
+      candidate := IsObject(this._runtime) && this._runtime.IsSwitchingEnabled() ? this._buildCandidate() : SyntheticWorkspaceStateSchema.Validate(this._state)
+      candidate := SyntheticWorkspaceSettingsService.ApplyAppearance(candidate, request)
+      if (!this.Store.Reopen() || !this.Store.SaveNow(candidate, true))
+        throw Error("Workspace settings could not be saved. The previous settings are still active.")
+      this._state := candidate
+      this._localError := ""
+      if (IsObject(this._runtime)) {
+        for savedWorkspace in candidate["workspaces"] {
+          if (savedWorkspace["id"] != request["workspaceId"])
+            continue
+          workspace := this._runtime.Model.GetWorkspace(savedWorkspace["id"])
+          workspace.CustomName := savedWorkspace["customName"]
+          workspace.CustomColor := savedWorkspace["customColor"]
+        }
+        this._runtime.Model.PublishRevision()
+        this._runtime._notifyStateChanged()
+      }
+      return Map("ok", true)
+    } catch Error as appearanceError {
+      this._localError := appearanceError.Message
+      return Map("ok", false, "error", appearanceError.Message)
+    } finally this._savingAppearance := false
   }
 
   _saveSlotMap() {

@@ -20,16 +20,17 @@ AssertSourceContainsAll(source, needles, messagePrefix) {
    }
 }
 
-AssertPluginSourceContract(pluginName, expectedActions, expectedConfigKeys) {
+AssertPluginSourceContract(pluginName, expectedActions, expectedConfigKeys, descriptorPath:="") {
    source := ReadRepoFile("plugins\" pluginName ".ahk")
+   descriptorSource := descriptorPath != "" ? ReadRepoFile(descriptorPath) : source
    AssertSourceMatches(source, "m)^class\s+" pluginName "\s+extends\s+AKPlugin\b", pluginName " class must extend AKPlugin")
    AssertSourceContains(source, "__DescribePlugin()", pluginName " must describe itself")
-   AssertSourceContains(source, '"id", "' pluginName '"', pluginName " descriptor id must match filename/class")
+   AssertSourceContains(descriptorSource, '"id", "' pluginName '"', pluginName " descriptor id must match filename/class")
    for actionName in expectedActions {
-      AssertSourceContains(source, '"action", "' actionName '"', pluginName " descriptor must declare action " actionName)
+      AssertSourceContains(descriptorSource, '"action", "' actionName '"', pluginName " descriptor must declare action " actionName)
       AssertSourceMatches(source, "m)^\s*" actionName "\([^`r`n{]*\)\s*\{", pluginName " must implement action " actionName)
    }
    for keyName in expectedConfigKeys {
-      AssertSourceContains(source, '"key", "' keyName '"', pluginName " descriptor must declare config key " keyName)
+      AssertSourceContains(descriptorSource, '"key", "' keyName '"', pluginName " descriptor must declare config key " keyName)
    }
 }

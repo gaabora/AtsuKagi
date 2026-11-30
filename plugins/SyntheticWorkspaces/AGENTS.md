@@ -15,12 +15,13 @@
 - `WorkspaceStateSchema.ahk` owns schema version 1, the complete default state, detached validation, reference namespaces, and model creation. Action pins require the host action-ID map during validation.
 - `WorkspaceStateStore.ahk` owns complete-candidate load, committed snapshots, 250 ms save debounce, write blocking after invalid load, and save-error diagnostics through an injected file backend.
 - `WorkspacePersistence.ahk` connects live identity to saved profiles, workspace assignments, normalized placements, slot changes, and profile-based focus history.
+- `SettingsDescriptor.ahk` owns the shared plugin metadata and fixed slot appearance defaults. `SettingsService.ahk` owns read-only settings snapshots and strict name/color edits through the same state store as the runtime.
 - `CapsLockSession.ahk` owns the portable CapsLock session, direction masks, fixed 100 ms stability rule, tap/legacy arbitration, and both switch modes.
 - `InputBindings.ahk` resolves configured CapsLock actions and the exact bindings owned by the app router.
 - `OverviewInputBindings.ahk` validates extra confirm/back keys, retains Enter/Escape, and builds centrally dispatched overview navigation bindings and visible hints.
 - `OverviewRuntime.ahk` owns overview lifecycle, safe snapshots, monotonic bridge revisions, idempotent typed requests, focus capture, and 50 ms combined state pushes.
 - `WorkspaceRuntime.ahk` owns initial refresh, event-driven cache updates, focus history, light reconciliation repair, guarded switch transactions, owner-group assignment, conditional rollback state, suspend recovery, and stale HWND removal.
-- The top-level `plugins/SyntheticWorkspaces.ahk` file owns the plugin descriptor, public actions, app suspend/resume hooks, and app-exit lifecycle.
+- The top-level `plugins/SyntheticWorkspaces.ahk` file delegates the shared descriptor and owns public actions, app suspend/resume hooks, runtime status, and app-exit lifecycle.
 - `Windows/` owns Windows snapshots, classification, native event hooks, reconciliation timing, placement, desktop covers, focus, special-window state, the bounded offscreen helper, AppUserModelID reads, and cached app icons.
 - `ui/` owns the separate overview HTML, CSS, and JavaScript page, not the settings frontend.
 
@@ -56,6 +57,8 @@
 - Exclude overview and dim HWNDs from the cache, focus history, and inactive-window activation. Keep global CapsLock input available when the overview is not foreground, but pass ordinary typing through.
 - Host snapshots contain no HWND, PID, executable paths, or native icon handles. Bridge requests use current runtime IDs, strict fields, request IDs, and revisions; only data-image icons cross the bridge.
 - An overview session ID resets local selection to the active workspace after every reopen. Surface state-store errors with a safe user message, not private paths.
+- Appearance edits save a complete validated candidate before changing the live model and publishing its revision. Keep all other state and queued committed geometry after a failed appearance save. Reject edits during a switch, and do not capture post-failure observed geometry.
+- The state store blocks nested saves while an atomic write is active. Appearance writes can preserve a previous pending save on failure; normal timer-write failure keeps its existing cancel-and-report behavior.
 
 ## Work Guidance
 
@@ -79,6 +82,7 @@
 - `tests/SyntheticWorkspacesPersistenceTests.ahk` checks fresh-runtime restore, profile focus IDs, failed transactions, missing monitors, reused HWNDs, profile changes, and safe save lifecycle.
 - `tests/SyntheticWorkspacesOverviewTests.ahk` checks typed commands, revisions, duplicate requests, preview data, state errors, and lifecycle with fake windows and host.
 - `tests/SyntheticWorkspacesOverviewInputTests.ahk` checks extra keys, physical aliases, context seeding, and release cleanup without taking foreground focus.
+- `tests/SyntheticWorkspacesSettingsTests.ahk` checks inactive and live appearance saves, reset, complete-state preservation, blocked loads, pending saves, and failed writes with fake files and windows.
 - `tests/SyntheticWorkspacesOverviewSmoke.ahk --cli` checks the real hidden WebView and sample-only bridge operations. `--capture` writes a test PNG in the system temp folder; `--show` makes the sample visible without activation.
 
 ## Child DOX Index

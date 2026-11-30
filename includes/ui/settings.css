@@ -1025,6 +1025,19 @@ body {
 .ui-preview-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px; margin-bottom: 20px; border: 1px dashed var(--color-ui-border-default); border-radius: 4px; color: var(--color-text-default); background: var(--color-navbar-bg-default); font-size: 12px; }
 .ui-preview-toolbar label { display: inline-flex; align-items: center; gap: 6px; }
 .ui-preview-toolbar select { max-width: 230px; }
+
+.synthetic-workspaces-toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.synthetic-workspaces-rows { display: grid; gap: 16px; margin-top: 20px; }
+.synthetic-workspace-row { border-top: 1px solid var(--color-ui-border-default); padding-top: 16px; }
+.synthetic-workspace-row h4 { margin: 0 0 10px; }
+.synthetic-workspace-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: start; gap: 12px; }
+.synthetic-workspace-fields .app-input-text { width: 100%; min-width: 0; }
+.synthetic-workspace-fields .field-with-actions { flex-wrap: nowrap; }
+.synthetic-workspace-fields > button { align-self: center; }
+@media (max-width: 720px) {
+  .synthetic-workspace-fields { grid-template-columns: minmax(0, 1fr); }
+  .synthetic-workspace-fields > button { justify-self: start; }
+}
 .setting-row > .general-field-meta, .setting-row > .plugin-field-meta { flex: 1 1 40%; min-width: 0; }
 .setting-row .field-description { overflow-wrap: anywhere; }
 .setting-row .app-input-container { min-width: 0; flex: 1 1 50%; }

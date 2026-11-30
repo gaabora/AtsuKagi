@@ -78,6 +78,9 @@
 - `AKGui.ShowSettings` accepts an optional page ID and one-time page request so a tray command can open a specific editor without keeping forced navigation state.
 - `AKApp` calls `OnPluginsReady()` once after all dynamic plugins and their actions are registered, before hotkeys are bound.
 - Plugin creation, configuration, and `_init()` failures stay inside `AKApp.AddPlugin`: report the error without a modal dialog, do not publish the failed instance, and continue loading other plugins and binding hotkeys.
+- Synthetic Workspaces settings use a lightweight descriptor and one app-owned state store even when the plugin is disabled. Reading settings must not construct the window engine. The loaded plugin shares that store through its persistence service.
+- Workspace settings callbacks accept only a typed appearance request, a reset workspace ID, or the `overview`/`restore` command allowlist. Return safe status data without native handles or private paths; run window actions through central dispatch.
+- Workspace action availability follows the current runtime, not only the saved plugin-enable switch. A pending disable must not remove recovery before reload.
 - `AKBase.ShowInfo` supports `info`, `success`, `warning`, and `error` notification styles through its fourth parameter.
 - `AKBase.ShowInfo` uses live `[GENERAL]` notification appearance settings; a timeout of `-1` uses `NotificationDurationMs`.
 - The General settings page owns global notification position, typography, padding, width, corner radius, and border controls.

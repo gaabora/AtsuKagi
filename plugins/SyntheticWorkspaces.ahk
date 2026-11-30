@@ -7,6 +7,8 @@
 #Include SyntheticWorkspaces\Windows\InputBackend.ahk
 #Include SyntheticWorkspaces\WorkspacePersistence.ahk
 #Include SyntheticWorkspaces\WorkspaceStateStore.ahk
+#Include SyntheticWorkspaces\SettingsDescriptor.ahk
+#Include SyntheticWorkspaces\SettingsService.ahk
 #Include SyntheticWorkspaces\Windows\StateFileBackend.ahk
 #Include SyntheticWorkspaces\OverviewInputBindings.ahk
 #Include SyntheticWorkspaces\OverviewRuntime.ahk
@@ -23,14 +25,12 @@ class SyntheticWorkspaces extends AKPlugin {
     if (IsObject(service))
       this._service := service
     else if (service = 0) {
-      configFilePath := this.App.GetConfigFilePath()
-      SplitPath(configFilePath, , &configDirectory)
-      if (configDirectory = "")
-        configDirectory := A_ScriptDir
-      stateStore := SyntheticWorkspaceStateStore(WindowsSyntheticWorkspaceStateFileBackend(configDirectory "\synthetic-workspaces.json"))
-      this._stateLoadWarning := !stateStore.Load()
+      settingsService := this.App.GetSyntheticWorkspaceSettingsService()
+      stateStore := settingsService.Store
+      this._stateLoadWarning := stateStore.WriteBlocked
       workspaceModel := SyntheticWorkspaceStateSchema.ToModel(stateStore.Current)
       persistence := SyntheticWorkspacePersistence(stateStore)
+      settingsService.AttachPersistence(persistence)
       placementBackend := WindowsSyntheticWorkspacePlacementBackend()
       this._placementBackend := placementBackend
       monitorBackend := WindowsSyntheticWorkspaceMonitorBackend()
@@ -61,37 +61,15 @@ class SyntheticWorkspaces extends AKPlugin {
   }
 
   __DescribePlugin() {
-    return Map(
-      "plugin", Map(
-        "id", "SyntheticWorkspaces",
-        "title", "Synthetic Workspaces",
-        "description", "Manage eight directional workspaces without changing Windows virtual desktops",
-        "category", "Window Management"
-      ),
-      "page", Map(
-        "description", "Configure synthetic workspace behavior",
-        "icon", "icons10-grid-2"
-      ),
-      "config", [
-        Map("key", "WorkspaceInputEnabled", "label", "CapsLock workspace input", "description", "Use CapsLock with physical WASD keys for workspaces and keep configured tap, Alt and Ctrl actions", "type", "boolean", "control", "switch", "default", true, "section", "Keyboard"),
-        Map("key", "WorkspaceSwitchMode", "label", "Workspace switch timing", "description", "Switch after a stable 100 ms chord or once when CapsLock is released", "type", "string", "control", "select", "default", "while-held", "section", "Keyboard", "options", [Map("value", "while-held", "label", "After 100 ms"), Map("value", "on-release", "label", "On CapsLock release")]),
-        Map("key", "OverviewConfirmKeys", "label", "Extra overview confirm keys", "description", "Comma-separated single keys, for example e, f. Enter always confirms. Leave empty for Enter only", "type", "string", "control", "text", "default", "e", "section", "Overview"),
-        Map("key", "OverviewBackKeys", "label", "Extra overview back keys", "description", "Comma-separated single keys, for example q, r. Escape always goes back. Do not use WASD or confirm keys", "type", "string", "control", "text", "default", "q", "section", "Overview"),
-        Map("key", "DimOtherMonitorsInOverview", "label", "Dim other monitors in overview", "description", "Keep the active workspace visible under a dim layer on other monitors", "type", "boolean", "control", "switch", "default", true, "section", "Overview")
-      ],
-      "actions", [
-        Map("action", "SwitchSyntheticWorkspace", "label", "Switch synthetic workspace", "description", "Switch to the workspace currently mapped to a direction slot", "params", ["slot"], "category", "Workspace Navigation"),
-        Map("action", "MoveWindowToSyntheticWorkspace", "label", "Move window to synthetic workspace", "description", "Move a specific or active window to the workspace mapped to a direction slot", "params", [Map("name", "slot"), Map("name", "hwnd", "default", 0)], "category", "Window Management"),
-        Map("action", "MoveWindowAndSwitchSyntheticWorkspace", "label", "Move window and switch synthetic workspace", "description", "Move a specific or active window to a direction slot and switch to its workspace", "params", [Map("name", "slot"), Map("name", "hwnd", "default", 0)], "category", "Window Management"),
-        Map("action", "ShowSyntheticWorkspaceOverview", "label", "Show synthetic workspace overview", "description", "Open the synthetic workspace overview", "params", [], "category", "Workspace Overview"),
-        Map("action", "HideSyntheticWorkspaceOverview", "label", "Hide synthetic workspace overview", "description", "Close the synthetic workspace overview", "params", [], "category", "Workspace Overview"),
-        Map("action", "ToggleSyntheticWorkspaceOverview", "label", "Toggle synthetic workspace overview", "description", "Open or close the synthetic workspace overview", "params", [], "category", "Workspace Overview"),
-        Map("action", "NavigateSyntheticWorkspaceOverview", "label", "Navigate workspace overview", "description", "Select north, south, west or east, confirm a selection, or go back while the overview is active", "params", ["action"], "category", "Workspace Overview"),
-        Map("action", "DisableSyntheticWorkspaces", "label", "Disable synthetic workspaces", "description", "Stop synthetic workspace services and restore safe window access", "params", [], "category", "Recovery"),
-        Map("action", "RestoreAllSyntheticWorkspaceWindows", "label", "Restore all synthetic workspace windows", "description", "Make every window managed by synthetic workspaces reachable", "params", [], "category", "Recovery", "trayLabel", "Restore synthetic workspace windows")
-      ],
-      "hooks", []
-    )
+    return SyntheticWorkspaceSettingsDescriptor.Describe()
+  }
+
+  GetSettingsRuntimeStatus() {
+    running := HasMethod(this._service, "IsRunning") && this._service.IsRunning()
+    runtime := HasProp(this._service, "_workspaceRuntime") ? this._service._workspaceRuntime : 0
+    switchingEnabled := running && IsObject(runtime) && HasMethod(runtime, "IsSwitchingEnabled") && runtime.IsSwitchingEnabled()
+    failed := IsObject(runtime) && HasProp(runtime, "LastSwitchError") && runtime.LastSwitchError != ""
+    return Map("running", !!running, "switchingEnabled", !!switchingEnabled, "failed", !!failed)
   }
 
   _processPluginConfig() {

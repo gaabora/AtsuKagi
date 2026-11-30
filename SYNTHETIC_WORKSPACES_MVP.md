@@ -81,7 +81,7 @@ Verification: the complete AHK runner passed 347 checks in 35 suites. The fronte
 - [ ] Package the bounded offscreen helper for compiled builds; script-mode engine checks use the separate AHK helper.
 - [ ] Finalize plugin descriptor settings and public action descriptions.
 - [ ] Review and document the safe default bindings.
-- [ ] Update the settings UI only for implemented global options.
+- ✅ Add the main settings page for implemented global options and workspace names/colors, as defined in [`OVERVIEW-5`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-5).
 - [ ] Update `README.md` and `ACTION_CATALOG.md`.
 - [ ] Update `ROADMAP.md` only after the MVP works.
 - [ ] Remove only code made obsolete by this implementation.

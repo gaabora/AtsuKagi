@@ -426,7 +426,8 @@ class SyntheticWorkspacesSwitchTests {
       Yunit.assert(!RegExMatch(runtimeSource, "i)\b(?:WinGet\w*|WinMove|DllCall)\b"), "portable switch runtime should not call Windows APIs")
       AssertSourceContainsAll(placementSource, ['Gui("+ToolWindow -Caption +E0x08000000"', "SetWindowPos", "RollbackPlan(plan)", "RemoveAllCovers()", "OFFSCREEN_HELPER_TIMEOUT_MS := 500", "ProcessClose(helperPid)"], "Windows placement and cleanup contract")
       AssertSourceContainsAll(helperSource, ["#SingleInstance Off", "SWP_NOSENDCHANGING", "SetWindowPos"], "bounded offscreen helper contract")
-      AssertSourceContainsAll(pluginSource, ['"trayLabel", "Restore synthetic workspace windows"', "BeforeAppSuspend()", "AfterAppResume()"], "plugin emergency lifecycle contract")
+      AssertSourceContains(ReadRepoFile("plugins\SyntheticWorkspaces\SettingsDescriptor.ahk"), '"trayLabel", "Restore synthetic workspace windows"', "plugin descriptor emergency action")
+      AssertSourceContainsAll(pluginSource, ["BeforeAppSuspend()", "AfterAppResume()"], "plugin emergency lifecycle contract")
       AssertSourceContainsAll(serviceSource, ["PrepareForSuspend()", "ResumeAfterSuspend()", "RestoreAllSyntheticWorkspaceWindows()"], "service recovery delegation contract")
       AssertSourceContainsAll(appSource, ['_runPluginLifecycleHook("BeforeAppSuspend")', '_runPluginLifecycleHook("AfterAppResume")', "_trayActionByLabel"], "unsuspended generic tray and suspend hook contract")
    }

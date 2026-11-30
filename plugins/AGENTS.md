@@ -8,6 +8,7 @@
 ## Ownership
 
 - Each top-level plugin owns its descriptor, configuration defaults, action implementation, and private helpers.
+- Synthetic Workspaces keeps its shared descriptor in `SyntheticWorkspaces/SettingsDescriptor.ahk` so the core can show its settings without starting the plugin.
 - Feature subdirectories own internal model, service, and backend modules and are not separate dynamic plugins.
 - Shared dispatch, metadata processing, blocklists, and settings integration belong in `includes/`.
 - `dynamicPlugins.ahk` at the repository root is generated from this directory and is not hand-maintained as plugin source.

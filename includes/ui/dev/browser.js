@@ -147,11 +147,38 @@ class BrowserMockBridge {
     this.data.state.plugins.debugLevels[pluginId] = level;
     return this.persist();
   }
+
+  saveSyntheticWorkspaceAppearance(workspaceId, customName, customColor) {
+    if (this.readOnly) return this.readOnlyFailure();
+    if (this.scenario === 'save-error') return { ok: false, error: 'Example save failure. The workspace was not changed.' };
+    const settings = this.data.state.syntheticWorkspaces;
+    const workspace = settings?.workspaces.find((entry) => entry.id === workspaceId);
+    if (!workspace || !settings.canEdit) return { ok: false, error: 'Workspace settings are not available.' };
+    if (typeof customName !== 'string' || typeof customColor !== 'string' || !/^(?:[0-9a-f]{6})?$/i.test(customColor)) return { ok: false, error: 'Use six HEX digits for the color, or leave it empty.' };
+    const previous = structuredClone(settings);
+    Object.assign(workspace, { customName, customColor: customColor.toUpperCase(), label: customName || workspace.badge, color: customColor ? `#${customColor.toUpperCase()}` : workspace.defaultColor });
+    const result = this.persist();
+    if (!result.ok) this.data.state.syntheticWorkspaces = previous;
+    return { ...result, settings: structuredClone(this.data.state.syntheticWorkspaces) };
+  }
+
+  resetSyntheticWorkspaceAppearance(workspaceId) {
+    if (this.readOnly) return this.readOnlyFailure();
+    return this.saveSyntheticWorkspaceAppearance(workspaceId, '', '');
+  }
+
+  runSyntheticWorkspaceSettingsAction(command) {
+    if (this.readOnly) return this.readOnlyFailure();
+    const settings = this.data.state.syntheticWorkspaces;
+    if (!['overview', 'restore'].includes(command)) return { ok: false, error: 'Unknown workspace command.' };
+    if (!(command === 'overview' ? settings?.canOpenOverview : settings?.canRestoreWindows)) return { ok: false, error: settings?.actionReason || 'Workspace actions are not available.' };
+    return this.simulate(command === 'overview' ? 'Open workspace overview' : 'Restore all workspace windows');
+  }
 }
 
 (() => {
   const params = new URLSearchParams(location.search);
-  const scenarios = ['normal', 'empty', 'long', 'invalid', 'save-error', 'window-highlights'];
+  const scenarios = ['normal', 'empty', 'long', 'invalid', 'save-error', 'window-highlights', 'workspaces', 'workspaces-disabled', 'workspaces-error'];
   const scenario = scenarios.includes(params.get('scenario')) ? params.get('scenario') : 'normal';
   const source = params.get('source') === 'debug' ? 'debug' : 'examples';
   const bridge = new BrowserMockBridge(scenario, source);
@@ -190,7 +217,7 @@ class BrowserMockBridge {
     const page = window.settingsPage;
     if (!sourceError) {
       page.applyState({ ...bridge.data.state, theme: params.has('theme') ? (params.get('theme') === 'dark' ? 'dark' : 'light') : bridge.data.state.theme,
-        openPage: saved?.section || params.get('page') || (bridge.readOnly ? bridge.data.state.openPage || 'plugins' : 'plugin-Automations') });
+        openPage: saved?.section || params.get('page') || (bridge.readOnly ? bridge.data.state.openPage || 'plugins' : scenario.startsWith('workspaces') ? 'plugin-SyntheticWorkspaces' : 'plugin-Automations') });
     } else {
       document.querySelectorAll('.settings-section, .settings-sidebar-shell, #settings-search').forEach((element) => { element.style.display = 'none'; });
       if (params.has('theme')) document.documentElement.dataset.theme = params.get('theme') === 'dark' ? 'dark' : 'light';
@@ -205,7 +232,7 @@ class BrowserMockBridge {
 
     const toolbar = document.createElement('div');
     toolbar.className = 'ui-preview-toolbar';
-    const scenarioControl = bridge.readOnly ? '' : `<label>Automation example <select data-preview-scenario>${scenarios.map((entry) => `<option ${entry === scenario ? 'selected' : ''}>${entry}</option>`).join('')}</select></label>`;
+    const scenarioControl = bridge.readOnly ? '' : `<label>UI example <select data-preview-scenario>${scenarios.map((entry) => `<option ${entry === scenario ? 'selected' : ''}>${entry}</option>`).join('')}</select></label>`;
     toolbar.innerHTML = `<strong>Browser preview</strong><span>${bridge.readOnly ? 'Read-only application snapshot. Not a live connection.' : 'Browser changes only'}</span><label>Settings source <select data-preview-source><option value="examples" ${source === 'examples' ? 'selected' : ''}>Examples</option><option value="debug" ${source === 'debug' ? 'selected' : ''}>_debug.js</option></select></label>${scenarioControl}<label>Dark theme <input type="checkbox" ${document.documentElement.dataset.theme === 'dark' ? 'checked' : ''}></label><button type="button">${bridge.readOnly ? 'Reload snapshot' : 'Reset example'}</button>`;
     document.querySelector('.settings-content').prepend(toolbar);
     SettingsUi.prepare(toolbar);

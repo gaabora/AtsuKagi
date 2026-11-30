@@ -1,4 +1,5 @@
 #Include WorkspaceGeometry.ahk
+#Include SettingsDescriptor.ahk
 #Include ..\..\lib\jsongo.ahk
 
 class SyntheticWorkspaceOverviewRuntime {
@@ -414,10 +415,7 @@ class SyntheticWorkspaceOverviewRuntime {
   }
 
   _slotDefaults() {
-    return Map("n", Map("badge", "⬆️", "label", "Top", "color", "#49A84A"), "ne", Map("badge", "↗️", "label", "Top Right", "color", "#8DA63E"),
-      "e", Map("badge", "➡️", "label", "Right", "color", "#D48A33"), "se", Map("badge", "↘️", "label", "Bottom Right", "color", "#D25B42"),
-      "s", Map("badge", "⬇️", "label", "Bottom", "color", "#C84C61"), "sw", Map("badge", "↙️", "label", "Bottom Left", "color", "#8556B4"),
-      "w", Map("badge", "⬅️", "label", "Left", "color", "#3D70C4"), "nw", Map("badge", "↖️", "label", "Top Left", "color", "#3F97A2"))
+    return SyntheticWorkspaceSettingsDescriptor.GetSlotInfo()
   }
 
   _json(value) {

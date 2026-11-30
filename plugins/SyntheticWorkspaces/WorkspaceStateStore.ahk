@@ -10,6 +10,7 @@ class SyntheticWorkspaceStateStore {
     this._pending := 0
     this._saveCallback := ObjBindMethod(this, "_savePending")
     this._closed := false
+    this._saving := false
     this.HasLoaded := false
     this.WriteBlocked := true
     this.LastError := ""
@@ -42,7 +43,11 @@ class SyntheticWorkspaceStateStore {
     }
   }
 
-  SaveNow(candidate) {
+  SaveNow(candidate, preservePendingOnFailure:=false) {
+    if (this._saving)
+      return false
+    priorPending := this._pending
+    this._saving := true
     try {
       this._requireOpen()
       this._cancelPending()
@@ -54,12 +59,18 @@ class SyntheticWorkspaceStateStore {
       this.LastError := ""
       return true
     } catch Error as caughtError {
+      if (preservePendingOnFailure && IsObject(priorPending) && !this._closed) {
+        this._pending := priorPending
+        try this._backend.Schedule(this._saveCallback, 250)
+      }
       this.LastError := caughtError.Message
       return false
-    }
+    } finally this._saving := false
   }
 
   ScheduleSave(candidate, delayMs:=250) {
+    if (this._saving)
+      return false
     try {
       this._requireOpen()
       this._requireWritable()
@@ -112,7 +123,7 @@ class SyntheticWorkspaceStateStore {
   }
 
   _savePending() {
-    if (!this._closed && this.HasPendingSave)
+    if (!this._closed && !this._saving && this.HasPendingSave)
       this.SaveNow(this._pending)
   }
 

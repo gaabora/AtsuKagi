@@ -148,6 +148,17 @@ Visual states:
 - A rejected drop restores the prior UI state and shows the returned reason.
 - Moving or resizing inside one workspace preview is outside the MVP and belongs to [`OVERVIEW-6`](#overview-6).
 
+### Main application settings
+
+- Keep a Synthetic Workspaces page in the main settings UI when the plugin is disabled or cannot start. Reading this page must not start window services.
+- Show the current plugin state and a safe failure message. Keep technical details in Logs. A pending disable takes effect after reload; keep recovery available while the engine is still running.
+- Show eight rows in fixed direction order. Each row edits the stable workspace ID's custom name and color and can reset these two fields. An empty value uses the current slot default.
+- Keep the existing CapsLock input, switch timing, extra confirm/back keys, and other-monitor dim settings on this page.
+- Open overview and Restore all windows run only after a button click and through central action dispatch. Disable unavailable actions and show the reason.
+- Save name and color with the complete current state. Preserve assignments, profiles, geometry, layouts, focus history, and slot mapping. Publish the appearance only after a successful write.
+- A failed appearance write keeps queued committed geometry available for a later save. An invalid state file blocks appearance edits without replacing that file.
+- This page does not implement slot swapping, layout templates, window rules, or inactive-window handling modes. Overview toolbars and their keyboard commands stay outside the MVP.
+
 <a id="overview-6"></a>
 ## OVERVIEW-6: Later drag, snap, and settings
 

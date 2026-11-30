@@ -187,6 +187,23 @@ Canonical boundaries: [`PLAN-4`](SYNTHETIC_WORKSPACES_PLAN.md#plan-4), [`STATE-3
 - [ ] No unrelated TODO or FIXME comment was removed.
 - [ ] The final DOX pass is complete.
 
+### Main settings page
+
+Canonical behavior: the main application settings in [`OVERVIEW-5`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-5).
+
+- ✅ The page remains available when the plugin is disabled or startup fails, without starting window services.
+- ✅ Five global options keep their saved values and scalar types while the plugin is off.
+- ✅ Eight rows use stable workspace IDs, fixed direction badges, custom names/colors, and inherited defaults after reset.
+- ✅ Appearance edits preserve assignments, geometry, profiles, layouts, focus history, and slot mapping.
+- ✅ Invalid requests, invalid saved state, busy switching, and failed writes do not publish a partial appearance change.
+- ✅ Failed appearance writes retain queued committed geometry. Nested saves cannot replace a newly saved appearance with old values.
+- ✅ Host pushes and delayed replies keep newer drafts, focus, and text selection. Errors remain beside the matching row.
+- ✅ Overview and restore use only the checked command allowlist and central dispatch. Disabled, stopped, failed, and read-only states block unavailable actions.
+- ✅ A pending plugin disable keeps recovery available until reload stops the running engine.
+- ✅ Browser examples remain separate from real snapshots. Old snapshots do not gain invented workspace data.
+
+Evidence: 331 AHK checks passed across 20 suites, including 17 settings-service and 20 app-host checks. The complete app load check had no warnings. The browser/settings suites passed 25 Node checks, and the overview frontend passed 31. `SyntheticWorkspacesSettingsTests.ahk` uses fake files and windows. `AKAppTests.ahk` checks disabled-page metadata, scalar values, narrow callbacks, action gating, and the real settings-payload builder with a fake WebView. Browser checks cover name/color persistence after reload, reset, default picker color, inline save failure, disabled actions, and light/dark rendering. The running Haribol application was not restarted; full-application and compiled-build checks remain open.
+
 <a id="test-8"></a>
 ## TEST-8: Later feature checks
 

@@ -27,6 +27,7 @@
 - `SyntheticWorkspacesIdentityTests.ahk` and `SyntheticWorkspacesStateSchemaTests.ahk` use portable records and validated state maps.
 - `SyntheticWorkspacesStateStoreTests.ahk` uses fake clocks plus native file operations only on its own temporary files. `SyntheticWorkspacesPersistenceTests.ahk` uses fake windows and fresh runtimes, not the user's application session.
 - `SyntheticWorkspacesOverviewTests.ahk` and `SyntheticWorkspacesOverviewInputTests.ahk` check portable commands, revisions, lifecycle, and configured extra keys without foreground changes.
+- `SyntheticWorkspacesSettingsTests.ahk` uses a fake file backend and fake runtime to check appearance saves without changing user windows or settings. Browser settings checks run separately in `includes/ui/dev/` with Node.
 - `SyntheticWorkspacesOverviewHostTests.ahk` uses fake WebView/monitor objects plus native timer and icon checks, not visible app windows.
 - `SyntheticWorkspacesOverviewUiTests.js` uses Node's built-in assertion module for frontend navigation, geometry, requests, and stale replies. Run it separately with a Node runtime; the AHK test runner has no Node dependency.
 - `SyntheticWorkspacesOverviewSmoke.ahk --cli` checks real hidden WebView rendering and bridge calls against sample data only. Optional `--capture` writes a temp PNG; `--show` displays a non-activating sample, not the user's workspace state.
@@ -54,6 +55,7 @@
 - Run the affected suites through `--cli` after user approval. Native foreground tests need an interactive Windows session.
 - `AKAppTests.ahk` also checks that workspace integration keeps structured action parameters, action metadata, DeviceInput dispatch call sites, and settings frontend resources.
 - `AKAppTests.ahk` uses fake plugins to check that startup failures do not publish a failed instance or block later plugins. These checks must not start the real application or show notifications.
+- `AKAppTests.ahk` also checks the disabled workspace settings page, saved scalar types, safe status payloads, strict appearance callbacks, and centrally dispatched action allowlists.
 
 ## Child DOX Index
 

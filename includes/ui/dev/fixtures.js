@@ -28,6 +28,40 @@ window.createSettingsDevData = (scenario) => {
     ] }], actions: []
   };
   const pages = [page];
+  const workspaceDefaults = [
+    ['n', '⬆️', 'Top', '#49A84A'], ['ne', '↗️', 'Top Right', '#8DA63E'],
+    ['e', '➡️', 'Right', '#D48A33'], ['se', '↘️', 'Bottom Right', '#D25B42'],
+    ['s', '⬇️', 'Bottom', '#C84C61'], ['sw', '↙️', 'Bottom Left', '#8556B4'],
+    ['w', '⬅️', 'Left', '#3D70C4'], ['nw', '↖️', 'Top Left', '#3F97A2']
+  ];
+  const workspaceDisabled = scenario === 'workspaces-disabled';
+  const workspaceFailed = scenario === 'workspaces-error';
+  const workspaceRunning = !workspaceDisabled && !workspaceFailed;
+  const syntheticWorkspaces = {
+    enabled: !workspaceDisabled, loaded: workspaceRunning, running: workspaceRunning, switchingEnabled: workspaceRunning,
+    status: workspaceDisabled ? 'disabled' : workspaceFailed ? 'error' : 'running',
+    message: workspaceDisabled ? 'The plugin is disabled. Enable it on the Plugins page, then reload Haribol.' : workspaceFailed ? 'The workspace engine could not start. Other plugins can still work.' : 'Workspace switching is running.',
+    error: workspaceFailed ? 'Example startup failure. No real windows were changed.' : '', canEdit: true,
+    canOpenOverview: workspaceRunning, canRestoreWindows: workspaceRunning,
+    actionReason: workspaceRunning ? '' : 'Start the plugin before using window actions.',
+    workspaces: workspaceDefaults.map(([slot, badge, directionLabel, defaultColor], idx) => ({
+      id: `workspace-${idx + 1}`, slot, badge, directionLabel, defaultColor, customName: '', customColor: '', label: badge, color: defaultColor
+    }))
+  };
+  pages.push({
+    id: 'SyntheticWorkspaces', title: 'Synthetic Workspaces', description: 'Manage eight directional workspaces without changing Windows virtual desktops', enabled: !workspaceDisabled,
+    sections: [
+      { id: 'keyboard', title: 'Keyboard', fields: [
+        { ...field('WorkspaceInputEnabled', 'CapsLock workspace input', 'boolean', 'switch', true), description: 'Use CapsLock with physical WASD keys for workspaces.' },
+        { ...field('WorkspaceSwitchMode', 'Workspace switch timing', 'string', 'select', 'while-held'), options: [{ value: 'while-held', label: 'After 100 ms' }, { value: 'on-release', label: 'On CapsLock release' }] }
+      ] },
+      { id: 'overview', title: 'Overview', fields: [
+        { ...field('OverviewConfirmKeys', 'Extra overview confirm keys', 'string', 'text', 'e'), description: 'Enter always confirms. Leave empty for Enter only.' },
+        { ...field('OverviewBackKeys', 'Extra overview back keys', 'string', 'text', 'q'), description: 'Escape always goes back. Do not use WASD or confirm keys.' },
+        field('DimOtherMonitorsInOverview', 'Dim other monitors in overview', 'boolean', 'switch', true)
+      ] }
+    ], actions: []
+  });
   if (scenario === 'window-highlights') pages.push({
     id: 'WindowManager', title: 'Window Manager', description: 'Configure window-management behavior and action-related settings', enabled: true,
     sections: [{ id: 'window-highlights', title: 'Window highlights', fields: [
@@ -40,8 +74,9 @@ window.createSettingsDevData = (scenario) => {
   return {
     state: {
       title: 'Haribol! - Browser preview', theme: 'light',
+      syntheticWorkspaces,
       generalPage: { sections: [{ title: 'Browser preview', fields: [] }] },
-      plugins: { available: pages.map((entry) => entry.id), disabled: [], pages, debugLevels: {}, globalDebugLevel: 0 },
+      plugins: { available: pages.map((entry) => entry.id), disabled: workspaceDisabled ? ['SyntheticWorkspaces'] : [], pages, debugLevels: {}, globalDebugLevel: 0 },
       hotkeys: [], defaultActionHotkeys: {}, logs: []
     },
     automations: scenario === 'empty' ? [] : automations,

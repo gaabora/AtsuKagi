@@ -75,6 +75,9 @@ class AKGui extends AKBase {
     nw.AddCallbackToScript("SaveSettingsJson", (wv, payload:="") => this._saveSettingsJson(payload))
     nw.AddCallbackToScript("SaveGeneralSetting", (wv, key:="", value:="") => this._saveGeneralSetting(key, value))
     nw.AddCallbackToScript("SavePluginSetting", (wv, pluginId:="", key:="", value:="") => this._savePluginSetting(pluginId, key, value))
+    nw.AddCallbackToScript("SaveSyntheticWorkspaceAppearance", (wv, payload:="") => this.App.SaveSyntheticWorkspaceAppearance(payload))
+    nw.AddCallbackToScript("ResetSyntheticWorkspaceAppearance", (wv, workspaceId:="") => this.App.ResetSyntheticWorkspaceAppearance(workspaceId))
+    nw.AddCallbackToScript("RunSyntheticWorkspaceSettingsAction", (wv, command:="") => this.App.RunSyntheticWorkspaceSettingsAction(command))
     nw.AddCallbackToScript("GetAutomations", (wv, *) => this.App.GetAutomationsForSettings())
     nw.AddCallbackToScript("SaveAutomations", (wv, payload:="") => this.App.SaveAutomationsFromSettings(payload))
     nw.AddCallbackToScript("RunAutomation", (wv, automationId:="") => this.App.RunAutomationFromSettings(automationId))
@@ -160,6 +163,7 @@ class AKGui extends AKBase {
       "defaultActionHotkeys", this.App.GetDefaultActionHotkeys(),
       "hotkeys", hotkeys,
       "logs", AKBase.GetUiLogs(),
+      "syntheticWorkspaces", this.App.GetSyntheticWorkspaceSettingsSnapshot(),
       "theme", theme,
       "title", this.App.ScriptName " — Settings"
     )

@@ -50,6 +50,21 @@ class AhkHostBridge {
     return this._parseHostResult(this.host.GetAutomations());
   }
 
+  saveSyntheticWorkspaceAppearance(workspaceId, customName, customColor) {
+    this._checkHostFunction('SaveSyntheticWorkspaceAppearance');
+    return this._parseHostResult(this.host.SaveSyntheticWorkspaceAppearance(JSON.stringify({ workspaceId, customName, customColor })));
+  }
+
+  resetSyntheticWorkspaceAppearance(workspaceId) {
+    this._checkHostFunction('ResetSyntheticWorkspaceAppearance');
+    return this._parseHostResult(this.host.ResetSyntheticWorkspaceAppearance(workspaceId));
+  }
+
+  runSyntheticWorkspaceSettingsAction(command) {
+    this._checkHostFunction('RunSyntheticWorkspaceSettingsAction');
+    return this._parseHostResult(this.host.RunSyntheticWorkspaceSettingsAction(command));
+  }
+
   saveAutomations(automationData) {
     this._checkHostFunction('SaveAutomations');
     return this._parseHostResult(this.host.SaveAutomations(JSON.stringify(automationData)));

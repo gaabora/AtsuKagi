@@ -48,7 +48,7 @@ class ColorPickerController {
         const swatchId = ev.target.getAttribute('data-color-swatch-id');
         const swatch = swatchId ? document.getElementById(swatchId) : null;
         if (swatch) {
-          this._updatePluginSwatch(swatch, ev.target.value || '');
+          this._updatePluginSwatch(swatch, ev.target.value || ev.target.dataset.colorDefault || '');
         }
       }
     };
@@ -95,9 +95,10 @@ class ColorPickerController {
 
   syncFromTarget() {
     const activeInput = this.targetInput || this.colorInput;
-    const parsed = this._parseAhkHexColor(activeInput?.value || '');
+    const colorValue = activeInput?.value || activeInput?.dataset.colorDefault || '';
+    const parsed = this._parseAhkHexColor(colorValue);
     if (this.dialogHex) {
-      this.dialogHex.value = activeInput?.value || '';
+      this.dialogHex.value = colorValue;
     }
     if (parsed) {
       if (this.colorWheel) {
@@ -105,15 +106,15 @@ class ColorPickerController {
         this.colorWheel.redraw();
       }
       if (this.dialogPreview) {
-        this.dialogPreview.style.background = this._toCssColor(activeInput?.value || '');
+        this.dialogPreview.style.background = this._toCssColor(colorValue);
       }
     } else if (this.dialogPreview) {
       this.dialogPreview.style.background = '#ffffff';
     }
     if (activeInput === this.colorInput) {
-      this._updateMainSwatch(activeInput?.value || '');
+      this._updateMainSwatch(colorValue);
     } else {
-      this._updatePluginSwatch(this.targetSwatch, activeInput?.value || '');
+      this._updatePluginSwatch(this.targetSwatch, colorValue);
     }
   }
 
@@ -144,7 +145,7 @@ class ColorPickerController {
       const swatchId = input.getAttribute('data-color-swatch-id');
       const swatch = swatchId ? document.getElementById(swatchId) : null;
       if (swatch) {
-        this._updatePluginSwatch(swatch, input.value || '');
+        this._updatePluginSwatch(swatch, input.value || input.dataset.colorDefault || '');
       }
     });
   }

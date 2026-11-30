@@ -7,7 +7,7 @@
 ## Ownership
 
 - `server.ts` owns the Bun static server, development script injection, and file-change events.
-- `fixtures.js` owns small example settings payloads and automation scenarios.
+- `fixtures.js` owns small example settings payloads, automation scenarios, and workspace running/disabled/startup-error examples.
 - `browser.js` owns `BrowserMockBridge`, preview controls, browser storage, and draft restore.
 - `browser.test.js` checks the read-only snapshot boundary and example-mode storage with fake browser services.
 - `server.ts` exposes the generated root `_debug.js` state through `/__dev/state` as parsed JSON. Never execute its script or expose other repository files.
@@ -22,6 +22,7 @@
 - Restore the initial draft snapshot as well as its current edits, so Cancel still detects changes after reload. Read and restore scroll position from `.settings-page-shell`.
 - Browser run, test, OSD, and window commands are simulations. Never call AHK, execute shell commands, or change real application files.
 - Example payloads are UI fixtures, not a second scheduler or host validation implementation.
+- Workspace appearance examples save only in browser storage. The save-error scenario keeps previous values; overview and restore commands are simulated and never affect real windows. A real snapshot never gets workspace rows from these examples.
 - The window-highlights example exposes the Window Manager active and on-top border controls without restarting the application or changing its config.
 - `source=debug` displays the real General, plugin, hotkey, and log snapshot with its file modification time. It is read-only and must not load edited settings or drafts from browser storage. Missing or invalid snapshots show an error, not examples or cached settings. Automation rules are unavailable because the snapshot does not include them. Snapshot regeneration triggers live reload; it is not a live AHK connection.
 - Keep browser-only helpers out of the production controller lifecycle.
@@ -35,6 +36,7 @@
 ## Verification
 
 - Run `node --test includes/ui/dev/browser.test.js` after changes to snapshot loading or the browser bridge. Check both the read-only snapshot and the editable example mode in the browser.
+- Run `node --test includes/ui/dev/synthetic-workspaces.test.js` for controller draft, save, reset, failure, and shared color-picker checks.
 ## Child DOX Index
 
 - No child DOX files.
