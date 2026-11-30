@@ -35,6 +35,7 @@
 - Native foreground and keyboard checks need a short period without external mouse or keyboard input. Do not count an interrupted focus check as a pass or repeat it while the user is working.
 - Keep temporary test artifacts out of tracked source.
 - `DescriptorTestHelpers.ahk` routes AHK warnings to stdout so they cannot block tests with a warning dialog. Runtime and syntax errors also need `/ErrorStdOut` at launch.
+- `DescriptorTestHelpers.ahk` and `CliWarnings.ahk` use the default warning set, with optional local/global name-shadow checks off. Keep unset-variable and unreachable-code warnings enabled.
 - On Windows, launch the AHK GUI executable with `Start-Process -WindowStyle Hidden -Wait`, redirect stdout and stderr, and read both files plus the exit code. A plain PowerShell `&` call can return before the GUI process finishes. Do not treat missing PASS/FAIL output as success.
 
 ## Work Guidance
@@ -45,8 +46,9 @@
 ## Verification
 
 - Use `AutomationsTests.ahk --cli` through the configured AHK v2 runtime when the user requests automation tests. Read every PASS or FAIL line; the Yunit stdout adapter does not return a failure exit code.
-- Use `WindowManagerTests.ahk --cli` when window-border tests are requested. Read all seven PASS/FAIL results and the geometry timing line; existing library name warnings remain console output.
+- Use `WindowManagerTests.ahk --cli` when window-border tests are requested. Read all seven PASS/FAIL results and the geometry timing line.
 - Run the affected suites through `--cli` after user approval. Native foreground tests need an interactive Windows session.
+- `AKAppTests.ahk` also checks that workspace integration keeps structured action parameters, action metadata, DeviceInput dispatch call sites, and settings frontend resources.
 
 ## Child DOX Index
 
