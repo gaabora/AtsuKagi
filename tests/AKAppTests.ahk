@@ -96,12 +96,13 @@ class AKAppTests {
          Yunit.assert(app.AvailableActions.Count = 0, stage)
          Yunit.assert(app.Notifications.Length = 1, stage)
          Yunit.assert(app.Notifications[1].style = "error", stage)
-         Yunit.assert(app.Logs.Length = 1, stage)
-         Yunit.assert(app.Logs[1].level = AKApp.LOG_ERROR, stage)
-         Yunit.assert(app.Logs[1].meta["source"] = "AKAppStartupFailingPluginFake", stage)
+         errorLog := app.Logs[app.Logs.Length]
+         Yunit.assert(errorLog.level = AKApp.LOG_ERROR, stage)
+         Yunit.assert(errorLog.meta["source"] = "AKAppStartupFailingPluginFake", stage)
          for detail in ["Test " stage " failure", "File:", "Line:", "Stack:"]
-            Yunit.assert(InStr(app.Logs[1].text, detail), stage ": " detail)
-         Yunit.assert(!InStr(app.Logs[1].text, "Plugin loaded:"), stage)
+            Yunit.assert(InStr(errorLog.text, detail), stage ": " detail)
+         Yunit.assert(!InStr(errorLog.text, "Plugin loaded:"), stage)
+         Yunit.assert(app._pluginStartupStages.Count = 0)
       }
    }
 
@@ -145,18 +146,20 @@ class AKAppTests {
       plugin := app._addedLibs["AKAppStartupLaterPluginFake"]
       Yunit.assert(plugin.debugLevel = AKApp.LOG_TRACE)
       Yunit.assert(plugin.ConfigProcessed && plugin.Initialized)
-      Yunit.assert(app.Logs.Length = 1)
-      Yunit.assert(app.Logs[1].text = "Plugin loaded: AKAppStartupLaterPluginFake")
+      Yunit.assert(app.Logs[app.Logs.Length].text = "Plugin loaded: AKAppStartupLaterPluginFake")
+      Yunit.assert(app._pluginStartupStages.Count = 0)
       Yunit.assert(app.Notifications.Length = 0)
    }
 
-   T10_DisabledWorkspacePageUsesSavedValuesAndDefaultTypes() {
+   T10_DisabledWorkspacePageIsHiddenWithoutLosingSavedValues() {
       app := AKAppWorkspaceSettingsAppFake()
       app.Config.GENERAL.DisabledPlugins := "SyntheticWorkspaces"
       app.Config["SyntheticWorkspaces"] := Map("WorkspaceInputEnabled", false, "OverviewBackKeys", "r")
+      Yunit.assert(app.GetPluginSettingsPages().Length = 0)
+      app.Config.GENERAL.DisabledPlugins := ""
       pages := app.GetPluginSettingsPages()
       Yunit.assert(pages.Length = 1 && pages[1]["id"] = "SyntheticWorkspaces")
-      Yunit.assert(!pages[1]["enabled"])
+      Yunit.assert(pages[1]["enabled"])
       values := Map()
       for section in pages[1]["sections"] {
          for field in section["fields"]
@@ -192,9 +195,9 @@ class AKAppTests {
       snapshot := app.GetSyntheticWorkspaceSettingsSnapshot()
       Yunit.assert(snapshot["status"] = "disabled")
       Yunit.assert(!snapshot["enabled"] && !snapshot["loaded"] && !snapshot["running"])
-      Yunit.assert(snapshot["canEdit"] && snapshot["workspaces"].Length = 8)
+      Yunit.assert(!snapshot["canEdit"] && snapshot["workspaces"].Length = 0)
       Yunit.assert(!snapshot["canOpenOverview"] && !snapshot["canRestoreWindows"])
-      Yunit.assert(app._addedLibs.Count = 0 && app.SettingsReads = 1)
+      Yunit.assert(app._addedLibs.Count = 0 && app.SettingsReads = 0)
       Yunit.assert(app.ConfigSaves = 0)
       Yunit.assert(!snapshot.Has("hwnd") && !snapshot.Has("path"))
    }
@@ -209,7 +212,8 @@ class AKAppTests {
       Yunit.assert(snapshot["canEdit"])
       Yunit.assert(InStr(snapshot["message"], "Open Logs"))
       Yunit.assert(!InStr(snapshot["error"], "private") && !InStr(snapshot["error"], ":\"))
-      Yunit.assert(InStr(app.Logs[1].text, "private") && InStr(app.Logs[1].text, "Stack:"))
+      errorLog := app.Logs[app.Logs.Length]
+      Yunit.assert(InStr(errorLog.text, "private") && InStr(errorLog.text, "Stack:"))
       Yunit.assert(app.AvailableActions.Count = 0 && app._pluginRegistry.Count = 0)
    }
 
@@ -330,6 +334,233 @@ class AKAppTests {
       Yunit.assert(!result["ok"] && result["settings"]["status"] = "disabled")
       Yunit.assert(!result["settings"]["canRestoreWindows"])
    }
+
+   T21_AllDisabledPluginPagesAreHidden() {
+      app := AKAppWorkspaceSettingsAppFake()
+      app._pluginRegistry["LateSettingsPlugin"] := LateSettingsPlugin.Prototype.__DescribePlugin.Call(0)
+      app.Config.GENERAL.DisabledPlugins := "SyntheticWorkspaces,LateSettingsPlugin"
+      Yunit.assert(app.GetPluginSettingsPages().Length = 0)
+      app.Config.GENERAL.DisabledPlugins := "SyntheticWorkspaces"
+      pages := app.GetPluginSettingsPages()
+      Yunit.assert(pages.Length = 1 && pages[1]["id"] = "LateSettingsPlugin")
+      Yunit.assert(app.SettingsReads = 0)
+   }
+
+   T22_LoadingStatusKeepsTheCurrentStageWithoutReadingState() {
+      app := AKAppWorkspaceSettingsAppFake()
+      app._pluginsReadyNotified := false
+      snapshot := app.GetSyntheticWorkspaceSettingsSnapshot()
+      Yunit.assert(snapshot["status"] = "loading")
+      Yunit.assert(app.ReportPluginStartupStage("SyntheticWorkspaces", "Reading window metadata: 4 of 10"))
+      snapshot := app.GetSyntheticWorkspaceSettingsSnapshot()
+      Yunit.assert(snapshot["status"] = "loading" && InStr(snapshot["message"], "4 of 10"))
+      Yunit.assert(snapshot["startupStage"] = "Reading window metadata: 4 of 10")
+      Yunit.assert(app.Logs[app.Logs.Length].level = AKApp.LOG_TRACE)
+      Yunit.assert(snapshot["error"] = "" && !snapshot["canEdit"])
+      Yunit.assert(app.SettingsReads = 0 && !IsObject(app._syntheticWorkspaceSettings))
+      Yunit.assert(!app.ReportPluginStartupStage("SyntheticWorkspaces", "Reading window metadata: 4 of 10"))
+      Yunit.assert(app.AddPlugin("SyntheticWorkspaces"))
+      Yunit.assert(!app._pluginStartupStages.Has("SyntheticWorkspaces"))
+      Yunit.assert(!app.ReportPluginStartupStage("SyntheticWorkspaces", "Later reconciliation"))
+      Yunit.assert(app.GetSyntheticWorkspaceSettingsSnapshot()["status"] = "running")
+   }
+
+   T23_FailedStartupReportsItsLastStageAndClearsLoading() {
+      app := AKAppWorkspaceSettingsAppFake()
+      app._pluginsReadyNotified := false
+      app.FailureStage := "init"
+      Yunit.assert(!app.AddPlugin("SyntheticWorkspaces"))
+      snapshot := app.GetSyntheticWorkspaceSettingsSnapshot()
+      Yunit.assert(snapshot["status"] = "error")
+      Yunit.assert(InStr(snapshot["message"], "Starting plugin"))
+      Yunit.assert(snapshot["startupStage"] = "" && app._pluginStartupStages.Count = 0)
+      Yunit.assert(InStr(app.Logs[app.Logs.Length].text, "Startup stage: Starting plugin"))
+      Yunit.assert(InStr(app._pluginStartupErrors["SyntheticWorkspaces"], "Test init failure"))
+      Yunit.assert(!InStr(jsongo.Stringify(snapshot), "Stack:"))
+   }
+
+   T24_StartupCompletionRefreshesLatePluginPagesWithoutActivation() {
+      app := AKAppWorkspaceSettingsAppFake()
+      app.Config.GENERAL.DebugLevel := AKApp.LOG_INFO
+      app._pluginsReadyNotified := false
+      gui := AKAppWorkspaceSettingsGuiFake(app)
+      view := AKAppWorkspaceWebViewFake()
+      gui._settingsGui := view
+      app.GUI := gui
+      Yunit.assert(gui.RefreshSettingsState())
+      Yunit.assert(RegExMatch(view.Script, "m)const state = (.*);$", &beforeMatch))
+      before := jsongo.Parse(beforeMatch[1])
+      Yunit.assert(before["plugins"]["pages"].Length = 1)
+      Yunit.assert(before["syntheticWorkspaces"]["status"] = "loading")
+      Yunit.assert(app.AddPlugin("SyntheticWorkspaces"))
+      Yunit.assert(app.AddPlugin("LateSettingsPlugin"))
+      app.BindAllHotkeys()
+      Yunit.assert(RegExMatch(view.Script, "m)const state = (.*);$", &afterMatch))
+      after := jsongo.Parse(afterMatch[1])
+      Yunit.assert(after["plugins"]["pages"].Length = 2)
+      Yunit.assert(after["syntheticWorkspaces"]["status"] = "running")
+      Yunit.assert(InStr(view.Script, '"preserveView":1'))
+      Yunit.assert(view.ScriptCalls = 2 && gui.Activations = 0)
+   }
+
+   T25_ReopenRefreshesStateAndKeepsNavigationUnlessRequested() {
+      app := AKAppWorkspaceSettingsAppFake()
+      app.Config.GENERAL.DebugLevel := AKApp.LOG_INFO
+      gui := AKAppWorkspaceSettingsGuiFake(app)
+      view := AKAppWorkspaceWebViewFake()
+      gui._settingsGui := view
+      app.Settings.State["workspaces"][1]["customName"] := "Fresh name"
+      gui.ShowSettings()
+      Yunit.assert(InStr(view.Script, "Fresh name") && InStr(view.Script, '"preserveView":1'))
+      Yunit.assert(view.ScriptCalls = 1 && gui.Activations = 1)
+      gui.ShowSettings("plugins")
+      Yunit.assert(InStr(view.Script, '"openPage":"plugins"') && InStr(view.Script, '"preserveView":0'))
+      Yunit.assert(view.ScriptCalls = 2 && gui.Activations = 2)
+   }
+
+   T26_HotkeyBindingKeepsStartupErrorLogs() {
+      previousLogs := AKBase._uiLogs
+      previousLogId := AKBase._nextLogId
+      try {
+         AKBase._uiLogs := []
+         app := AKAppBufferedStartupAppFake()
+         app.FailureStage := "init"
+         Yunit.assert(!app.AddPlugin("AKAppStartupFailingPluginFake"))
+         app.FailureStage := ""
+         Yunit.assert(app.AddPlugin("AKAppStartupLaterPluginFake"))
+         app.BindAllHotkeys()
+         foundError := false
+         for entry in AKBase.GetUiLogs() {
+            if (entry["level"] = AKApp.LOG_ERROR && InStr(entry["text"], "Test init failure") && InStr(entry["text"], "Stack:"))
+               foundError := true
+         }
+         Yunit.assert(foundError)
+         Yunit.assert(InStr(app._pluginStartupErrors["AKAppStartupFailingPluginFake"], "Test init failure"))
+      } finally {
+         AKBase._uiLogs := previousLogs
+         AKBase._nextLogId := previousLogId
+      }
+   }
+
+   T27_PluginToggleRefreshesHiddenPagesOnlyAfterSuccess() {
+      app := AKAppWorkspaceSettingsAppFake()
+      app.Config.GENERAL.DebugLevel := AKApp.LOG_INFO
+      gui := AKAppWorkspaceSettingsGuiFake(app)
+      view := AKAppWorkspaceWebViewFake()
+      gui._settingsGui := view
+      Yunit.assert(jsongo.Parse(gui._togglePlugin("SyntheticWorkspaces", false))["ok"])
+      Yunit.assert(RegExMatch(view.Script, "m)const state = (.*);$", &stateMatch))
+      state := jsongo.Parse(stateMatch[1])
+      Yunit.assert(state["plugins"]["pages"].Length = 0)
+      Yunit.assert(state["syntheticWorkspaces"]["status"] = "disabled")
+      Yunit.assert(app.SettingsReads = 0 && gui.Activations = 0)
+      app.ToggleSucceeds := false
+      Yunit.assert(!jsongo.Parse(gui._togglePlugin("SyntheticWorkspaces", true))["ok"])
+      Yunit.assert(view.ScriptCalls = 1)
+   }
+
+   T28_QuietRefreshKeepsPendingOneTimeNavigation() {
+      app := AKAppWorkspaceSettingsAppFake()
+      app.Config.GENERAL.DebugLevel := AKApp.LOG_INFO
+      gui := AKAppWorkspaceSettingsGuiFake(app)
+      view := AKAppWorkspaceWebViewFake()
+      gui._settingsGui := view
+      Yunit.assert(gui._setSettingsNavigationRequest("plugin-Automations", Map("kind", "automation", "automationId", "test-rule")))
+      Yunit.assert(gui.RefreshSettingsState())
+      Yunit.assert(gui._settingsOpenPage = "plugin-Automations" && IsObject(gui._settingsPageRequest))
+      Yunit.assert(!InStr(view.Script, '"pageRequest"'))
+      gui._populateSettingsPage(view)
+      Yunit.assert(InStr(view.Script, '"openPage":"plugin-Automations"') && InStr(view.Script, '"automationId":"test-rule"'))
+      Yunit.assert(gui._settingsOpenPage = "" && gui._settingsPageRequest = 0)
+      Yunit.assert(gui.Activations = 0)
+   }
+
+   T29_DebugSettingsOpenOnlyAfterPluginStartup() {
+      core := ReadRepoFile("includes\AKApp.ahk")
+      Yunit.assert(RegExMatch(core, "ms)^  _initGUI\([^)]*\)\s*\{.*?^  \}", &guiInit))
+      Yunit.assert(!InStr(guiInit[0], "ShowSettings"))
+      main := ReadRepoFile("Haribol!.ahk")
+      pluginLoad := InStr(main, "#Include dynamicPlugins.ahk")
+      hotkeyBinding := InStr(main, "APP.BindAllHotkeys()")
+      debugSettings := InStr(main, "APP.GUI.ShowSettings()")
+      Yunit.assert(pluginLoad > 0 && hotkeyBinding > pluginLoad && debugSettings > hotkeyBinding)
+      AssertSourceMatches(main, "s)APP\.BindAllHotkeys\(\)\s+if \(APP\.Config\.GENERAL\.DebugLevel >= 4\)\s+APP\.GUI\.ShowSettings\(\)", "automatic debug settings must open only after plugins and hotkeys are ready")
+   }
+
+   T30_StartupTraceStaysOffWithoutTheExplicitFlag() {
+      app := AKAppStartupTraceAppFake()
+      Yunit.assert(!app._startupTraceEnabled)
+      Yunit.assert(!app._writeStartupTrace("Test output"))
+      app.ReportPluginStartupStage("TestPlugin", "Test stage")
+      Yunit.assert(app.TraceLines.Length = 0)
+      source := ReadRepoFile("includes\AKApp.ahk")
+      AssertSourceContains(source, 'this._startupTraceEnabled := ArrayContains(A_Args, "--startup-trace")', "stdout tracing must require the explicit launch flag")
+   }
+
+   T31_StartupTraceIncludesStagesFullFailureAndCompletion() {
+      app := AKAppStartupTraceAppFake()
+      app._startupTraceEnabled := true
+      app.FailureStage := "init"
+      Yunit.assert(!app.AddPlugin("AKAppStartupFailingPluginFake"))
+      foundStage := false
+      foundError := false
+      for line in app.TraceLines {
+         if (InStr(line, "STARTUP STAGE | AKAppStartupFailingPluginFake | Starting plugin"))
+            foundStage := true
+         if (InStr(line, "STARTUP ERROR | AKAppStartupFailingPluginFake") && InStr(line, "Test init failure") && InStr(line, "File:") && InStr(line, "Stack:"))
+            foundError := true
+      }
+      Yunit.assert(foundStage && foundError)
+      app.FailureStage := ""
+      Yunit.assert(app.AddPlugin("AKAppStartupLaterPluginFake"))
+      app.BindAllHotkeys()
+      Yunit.assert(InStr(app.TraceLines[app.TraceLines.Length], "STARTUP COMPLETE | plugins=1"))
+   }
+
+   T32_StartupTraceWriteFailureDoesNotStopPluginLoading() {
+      app := AKAppStartupTraceAppFake()
+      app._startupTraceEnabled := true
+      app.FailTraceWrite := true
+      Yunit.assert(!app._writeStartupTrace("Test output"))
+      Yunit.assert(app.AddPlugin("AKAppStartupLaterPluginFake"))
+      app.BindAllHotkeys()
+      Yunit.assert(app.Hotkeys.Length = 1 && app.ReadyCount = 1)
+   }
+
+   T33_SettingsTraceCoversDocumentLoadAndStateApplication() {
+      app := AKAppWorkspaceTraceAppFake()
+      app._startupTraceEnabled := true
+      app.Config.GENERAL.DebugLevel := AKApp.LOG_INFO
+      gui := AKAppWorkspaceSettingsGuiFake(app)
+      view := AKAppWorkspaceWebViewFake()
+      gui._onSettingsDocumentReady(view)
+      Yunit.assert(view.ScriptCalls = 1 && app.TraceLines.Length = 6)
+      Yunit.assert(InStr(app.TraceLines[1], "SETTINGS | DOMContentLoaded begin"))
+      Yunit.assert(InStr(app.TraceLines[3], "SETTINGS | Apply state begin"))
+      Yunit.assert(InStr(app.TraceLines[6], "SETTINGS | DOMContentLoaded end"))
+      source := ReadRepoFile("includes\AKGui.ahk")
+      for phase in ["WebView constructor", "Callback registration", "Navigate", "Show"] {
+         AssertSourceContains(source, 'this._traceSettingsStartup("' phase ' begin")', "settings tracing must mark the start of " phase)
+         AssertSourceContains(source, 'this._traceSettingsStartup("' phase ' end")', "settings tracing must mark the end of " phase)
+      }
+   }
+
+   T34_SettingsTraceRemainsOptionalAndCannotBreakRefresh() {
+      gui := AKAppWorkspaceSettingsGuiFake(Map())
+      Yunit.assert(!gui._traceSettingsStartup("Test stage"))
+      app := AKAppWorkspaceTraceAppFake()
+      app.Config.GENERAL.DebugLevel := AKApp.LOG_INFO
+      gui := AKAppWorkspaceSettingsGuiFake(app)
+      view := AKAppWorkspaceWebViewFake()
+      gui._onSettingsDocumentReady(view)
+      Yunit.assert(app.TraceLines.Length = 0 && view.ScriptCalls = 1)
+      app := AKAppThrowingGuiTraceAppFake()
+      app.Config.GENERAL.DebugLevel := AKApp.LOG_INFO
+      gui := AKAppWorkspaceSettingsGuiFake(app)
+      gui._settingsGui := view
+      Yunit.assert(gui.RefreshSettingsState())
+      Yunit.assert(view.ScriptCalls = 2)
+   }
 }
 
 class AKAppStartupAppFake extends AKApp {
@@ -412,6 +643,44 @@ class AKAppStartupFailingPluginFake extends AKPlugin {
 class AKAppStartupLaterPluginFake extends AKAppStartupFailingPluginFake {
 }
 
+class AKAppBufferedStartupAppFake extends AKAppStartupAppFake {
+   outputDebugLine(level, text, meta := 0) {
+      super.outputDebugLine(level, text, meta)
+      AKBase._bufferLogMessage(text, level, meta)
+   }
+}
+
+class AKAppStartupTraceAppFake extends AKAppStartupAppFake {
+   __New() {
+      super.__New()
+      this.TraceLines := []
+      this.FailTraceWrite := false
+   }
+
+   _appendStartupTrace(text) {
+      if (this.FailTraceWrite)
+         throw Error("Test stdout write failure")
+      this.TraceLines.Push(text)
+   }
+}
+
+class AKAppWorkspaceTraceAppFake extends AKAppWorkspaceSettingsAppFake {
+   __New() {
+      super.__New()
+      this.TraceLines := []
+   }
+
+   _appendStartupTrace(text) {
+      this.TraceLines.Push(text)
+   }
+}
+
+class AKAppThrowingGuiTraceAppFake extends AKAppWorkspaceSettingsAppFake {
+   _writeStartupTrace(*) {
+      throw Error("Test trace failure")
+   }
+}
+
 class AKAppWorkspaceSettingsAppFake extends AKAppStartupAppFake {
    __New() {
       super.__New()
@@ -424,6 +693,8 @@ class AKAppWorkspaceSettingsAppFake extends AKAppStartupAppFake {
       this.RuntimeRunning := true
       this.RuntimeSwitchingEnabled := true
       this.RuntimeFailed := false
+      this._pluginsReadyNotified := true
+      this.ToggleSucceeds := true
    }
 
    _getAvailablePlugins() {
@@ -446,21 +717,45 @@ class AKAppWorkspaceSettingsAppFake extends AKAppStartupAppFake {
    GetDefaultActionHotkeys() {
       return Map()
    }
+
+   TogglePlugin(pluginId, enabled) {
+      if (!this.ToggleSucceeds)
+         return jsongo.Stringify(Map("ok", false, "error", "Test save failure"))
+      this.Config.GENERAL.DisabledPlugins := enabled ? "" : pluginId
+      return jsongo.Stringify(Map("ok", true))
+   }
 }
 
 class AKAppWorkspaceSettingsGuiFake extends AKGui {
    __New(app) {
       this.App := app
+      this.Activations := 0
    }
 
    IsDarkTheme() {
       return false
    }
+
+   _activateSettingsWindow() {
+      this.Activations += 1
+   }
 }
 
 class AKAppWorkspaceWebViewFake {
+   __New() {
+      this.Script := ""
+      this.ScriptCalls := 0
+   }
+
    ExecuteScriptAsync(script) {
       this.Script := script
+      this.ScriptCalls += 1
+   }
+}
+
+class LateSettingsPlugin extends AKPlugin {
+   __DescribePlugin() {
+      return Map("plugin", Map("id", "LateSettingsPlugin"), "page", Map("description", "Late settings"), "config", [], "actions", [])
    }
 }
 

@@ -47,6 +47,9 @@ class SyntheticWorkspaceRuntime {
     this.LastSwitchError := ""
     this.OnChanged := 0
     this.InternalWindowCallback := 0
+    this.StartupProgress := 0
+    this._starting := false
+    this._windowEventDeliveryFailed := false
     this._requestedFocusRuntimeId := ""
     if (IsObject(this.Persistence))
       this.Persistence.Attach(this)
@@ -56,22 +59,32 @@ class SyntheticWorkspaceRuntime {
     if (this._isRunning)
       return false
     this._isRunning := true
+    this._starting := true
+    this._windowEventDeliveryFailed := false
     try {
-      if (IsObject(this.Persistence))
+      if (IsObject(this.Persistence)) {
+        this._reportStartupStage("Opening workspace persistence")
         this.Persistence.Open()
-      if (IsObject(this.PlacementBackend) && HasMethod(this.PlacementBackend, "Start"))
+      }
+      if (IsObject(this.PlacementBackend) && HasMethod(this.PlacementBackend, "Start")) {
+        this._reportStartupStage("Starting desktop placement")
         this.PlacementBackend.Start()
+      }
       this.Refresh()
-      if (IsObject(this.WindowEventService))
+      if (IsObject(this.WindowEventService)) {
+        this._reportStartupStage("Starting window events")
         this.WindowEventService.Start(this._nativeEventCallback, this._reconciliationCallback)
+      }
       this._switchingEnabled := true
       this._suspended := false
       if (IsObject(this.Persistence)) {
+        this._reportStartupStage("Restoring committed workspace state")
         if (IsObject(this.PlacementBackend) && this._hasRestoredWindowState())
           this._runSwitchTransaction(this.Model.GetActiveWorkspaceId(), Map())
         else
           this._savePersistedState(false)
       }
+      this._reportStartupStage("The workspace runtime is ready")
       return true
     } catch Error as startError {
       this._isRunning := false
@@ -83,7 +96,7 @@ class SyntheticWorkspaceRuntime {
       if (IsObject(this.Persistence))
         this.Persistence.Close()
       throw startError
-    }
+    } finally this._starting := false
   }
 
   Stop() {
@@ -161,10 +174,13 @@ class SyntheticWorkspaceRuntime {
   Refresh() {
     if (!this._isRunning)
       throw Error("Synthetic workspace runtime is not running")
+    this._reportStartupStage("Reading workspace monitors")
     this._refreshMonitors()
+    this._reportStartupStage("Reading workspace window snapshots")
     snapshots := this.WindowBackend.ReadTopLevelWindowSnapshots()
     if (!(snapshots is Array))
       throw TypeError("Window backend must return an Array of snapshots")
+    this._reportStartupStage("Updating the workspace cache: " snapshots.Length " snapshots")
     seenHwnds := Map()
     dialogSnapshots := []
     for snapshot in snapshots {
@@ -187,8 +203,11 @@ class SyntheticWorkspaceRuntime {
       if (!seenHwnds.Has(cachedHwnd))
         this.Cache.RemoveByHwnd(cachedHwnd)
     }
+    this._reportStartupStage("Checking recovered unsupported windows")
     this._repairRecoveredUnsupported()
+    this._reportStartupStage("Resolving saved window profiles: " this.Cache.Count() " windows")
     this._resolvePersistedWindows()
+    this._reportStartupStage("Workspace discovery is complete: " this.Cache.Count() " windows")
     this._notifyStateChanged()
     return this.Cache.Count()
   }
@@ -197,6 +216,8 @@ class SyntheticWorkspaceRuntime {
     if (!this._isRunning)
       throw Error("Synthetic workspace runtime is not running")
     if (this._transactionGuard)
+      return this.Cache.Count()
+    if (!this._drainCapturedWindowEvents())
       return this.Cache.Count()
     this._refreshMonitors()
     if (!HasMethod(this.WindowBackend, "ReadReconciliationWindowSnapshots")) {
@@ -370,12 +391,16 @@ class SyntheticWorkspaceRuntime {
         }
         this._markPlanPending(plan)
         this._activePlan := plan
-        this._transactionPhase := "apply"
+        this._transactionPhase := "before-apply"
+        this._drainCapturedWindowEvents()
         applyResult := 0
-        try applyResult := this.PlacementBackend.ApplyPlan(plan)
-        catch Error as applyError {
-          lastFailureReason := "phase=apply " applyError.Message
-          applyResult := Map("success", false, "unsafeStack", true, "reason", applyError.Message)
+        if (!this._transactionStale) {
+          this._transactionPhase := "apply"
+          try applyResult := this.PlacementBackend.ApplyPlan(plan)
+          catch Error as applyError {
+            lastFailureReason := "phase=apply " applyError.Message
+            applyResult := Map("success", false, "unsafeStack", true, "reason", applyError.Message)
+          }
         }
         applySucceeded := IsObject(applyResult) ? !!applyResult.Get("success", false) : !!applyResult
         if (IsObject(applyResult)) {
@@ -394,8 +419,16 @@ class SyntheticWorkspaceRuntime {
             lastFailureReason := "phase=verify " this.PlacementBackend.LastVerificationError
         }
         if (verified && !this._transactionStale) {
+          this._transactionPhase := "after-verify"
+          this._drainCapturedWindowEvents()
+        }
+        if (verified && !this._transactionStale) {
           this._transactionPhase := "read-back"
           this._readBackPlan(plan)
+        }
+        if (verified && !this._transactionStale) {
+          this._transactionPhase := "before-commit"
+          this._drainCapturedWindowEvents()
         }
         if (this._transactionStale)
           lastFailureReason := this._transactionFailureReason != "" ? this._transactionFailureReason : "phase=" this._transactionPhase " window state changed during workspace switch"
@@ -422,7 +455,7 @@ class SyntheticWorkspaceRuntime {
       }
       if (IsObject(rollbackSnapshot))
         this._restoreRuntimeSnapshot(rollbackSnapshot)
-      if (unsafeStack || !rollbackSucceeded) {
+      if (unsafeStack || !rollbackSucceeded || this._windowEventDeliveryFailed) {
         try this.PlacementBackend.EmergencyRestore(this.Cache.GetAll())
         this._switchingEnabled := false
       }
@@ -1097,9 +1130,13 @@ class SyntheticWorkspaceRuntime {
     if (eventType = "activate" && this._isManageableRecord(record)) {
       this._recordFocus(record, eventData.Get("eventTime", 0))
       if (IsObject(this.PlacementBackend) && this.IsSwitchingEnabled() && record.WorkspaceId != "" && record.WorkspaceId != this.Model.GetActiveWorkspaceId()) {
-        try this.SwitchWorkspace(record.WorkspaceId)
-        catch Error as activationSwitchError
-          this.LastSwitchError := activationSwitchError.Message
+        if (IsObject(this.WindowEventService) && HasMethod(this.WindowEventService, "IsDeliveringEvent") && this.WindowEventService.IsDeliveringEvent())
+          this._requestStackRepair(true)
+        else {
+          try this.SwitchWorkspace(record.WorkspaceId)
+          catch Error as activationSwitchError
+            this.LastSwitchError := activationSwitchError.Message
+        }
       }
     }
     if (record.Classification != "ignored" && eventType != "title" && eventType != "activate")
@@ -1143,6 +1180,34 @@ class SyntheticWorkspaceRuntime {
         this._externalGeometryByRuntimeId[record.RuntimeRecordId] := this._cloneValue(record.State.Observed["geometry"])
     }
     return true
+  }
+
+  _drainCapturedWindowEvents() {
+    if (!IsObject(this.WindowEventService) || !HasMethod(this.WindowEventService, "DrainPending"))
+      return true
+    result := this.WindowEventService.DrainPending(128, 100)
+    if (result["status"] = "failed") {
+      firstFailure := !this._windowEventDeliveryFailed
+      this._windowEventDeliveryFailed := true
+      this._switchingEnabled := false
+      this.LastSwitchError := "Native window event delivery failed: " result.Get("reason", "unknown failure")
+      if (!this._transactionGuard && firstFailure) {
+        this._lastCommittedPlan := 0
+        if (IsObject(this.PlacementBackend))
+          try this.PlacementBackend.EmergencyRestore(this.Cache.GetAll())
+        this._clearAllPending()
+        this._notifyStateChanged()
+      }
+      throw Error(this.LastSwitchError)
+    }
+    if (result["status"] = "settled" && !result.Get("pending", 0))
+      return true
+    if (this._transactionGuard) {
+      this._transactionStale := true
+      if (this._transactionFailureReason = "")
+        this._transactionFailureReason := "phase=" this._transactionPhase " event=queue property=pending-window-events"
+    }
+    return false
   }
 
   _pendingEventMatches(record, eventType, priorState) {
@@ -1278,6 +1343,11 @@ class SyntheticWorkspaceRuntime {
   _notifyStateChanged() {
     if (!this._transactionGuard && IsObject(this.OnChanged))
       try this.OnChanged.Call()
+  }
+
+  _reportStartupStage(stage) {
+    if (this._starting && IsObject(this.StartupProgress))
+      try this.StartupProgress.Call(stage)
   }
 
   _hasRestoredWindowState() {

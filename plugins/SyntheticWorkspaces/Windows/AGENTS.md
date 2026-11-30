@@ -18,7 +18,10 @@
 ## Local Contracts
 
 - Return `managed`, `owned-dialog`, `global`, `shell`, `ignored`, or `unsupported` with a non-empty reason.
+- Native `WS_CHILD` windows are not workspace windows. Filter their native events before runtime delivery; accessibility child-object IDs are a different check. Direct child snapshots are ignored before app identity, icon, or other expensive metadata reads.
+- Keep real top-level owned dialogs under the normal rules. Do not exclude an entire application or guess rendering roles from its class name.
 - Restore `DetectHiddenWindows` after every enumeration attempt.
+- An optional discovery progress callback reports the current operation and window count before native metadata reads. Diagnostics must not change classification or read window content.
 - Use non-blocking responsiveness checks and never wait on a target window.
 - Read AppUserModelID from the window property store and report a clear reason when it is missing or unavailable.
 - Cache one extracted icon per executable path and destroy owned icon handles on close.
@@ -31,6 +34,8 @@
 - Keep a per-transaction undo journal across the initial apply and its repair; rollback changes a property only while its current value still matches the applied value.
 - Restoring a responsive unsupported window returns its HWND so the runtime can refresh its geometry before planning.
 - Native event requests coalesce through a 50 ms reconciliation timer; cleanup stops both reconciliation timers.
+- Native WinEvent callbacks only filter and queue events. Deliver them through a bounded non-reentrant worker, keep create/destroy order, and coalesce repeated property events only within a window lifetime. Queue overflow or callback failure must block a transaction commit.
+- Transaction barriers drain captured events before apply and before commit. Keep real state-change guards and external geometry intent; do not clear a stale flag to force success. Queued inactive-window activation uses the existing reconciliation request outside event delivery.
 - Keep native CREATE and SHOW events distinct so restoring a known window is not treated as a new window.
 - `VerifyPlan` keeps its boolean result and resets `LastVerificationError` for each call. Failures name the property, runtime window where known, and expected and actual state without native handles or private paths.
 - Input uses dynamic AHK callbacks, not a permanent low-level hook. Stable commits check raw physical state; repair debounce must not keep a released chord eligible.
@@ -53,6 +58,8 @@
 - `tests/SyntheticWorkspacesEventTests.ahk` checks native event coverage and cleanup statically, and checks runtime behavior with fake events and snapshots.
 - `tests/SyntheticWorkspacesSwitchTests.ahk` checks the placement contract statically and the portable transaction through a fake placement backend.
 - `tests/SyntheticWorkspacesGeometryTests.ahk` checks real monitor inventory without window mutation.
+- `tests/SyntheticWorkspacesDiscoveryProbe.ahk` reads native window metadata only, with progress output and a parent-process timeout. It must not start the workspace engine, hooks, input, covers, or placement operations.
+- `tests/SyntheticWorkspacesReadOnlyRuntimeProbe.ahk` combines native read-only discovery with the saved state read into memory and fake placement/events. It may run logical services but must not write app files, register native hooks, take input, move windows, or show a GUI.
 - `tests/SyntheticWorkspacesPlacementTests.ahk` uses real window operations only on test-created HWNDs and small cover areas. Use an interactive Windows session for foreground checks.
 - `tests/SyntheticWorkspacesWindowsContractTests.ahk` checks event mapping and verification diagnostics with fake native reads only. It must not create windows or start hooks.
 - Run automated checks when the user authorizes tests.

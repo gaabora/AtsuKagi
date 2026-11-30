@@ -3,7 +3,7 @@ class SettingsFormPluginPagesRenderer {
     this.form = form;
   }
 
-  renderPluginSettingsPages(pages) {
+  renderPluginSettingsPages(pages, disabledPlugins = []) {
     const nav = document.querySelector('.settings-nav');
     const content = document.querySelector('.settings-content');
     if (!nav || !content) return;
@@ -23,7 +23,8 @@ class SettingsFormPluginPagesRenderer {
 
     const getNavLink = (node) => node?.matches?.('.nav-item') ? node : node?.querySelector?.('.nav-item');
 
-    const sortedPages = [...(pages || [])].filter((page) => page && page.id).sort((a, b) => {
+    const disabled = new Set(disabledPlugins.map((pluginId) => `${pluginId}`.toLowerCase()));
+    const sortedPages = [...(pages || [])].filter((page) => page && page.id && page.enabled !== false && page.enabled !== 0 && !disabled.has(`${page.id}`.toLowerCase())).sort((a, b) => {
       const ao = Number.isFinite(Number(a?.navOrder)) ? Number(a.navOrder) : 100;
       const bo = Number.isFinite(Number(b?.navOrder)) ? Number(b.navOrder) : 100;
       if (ao !== bo) return ao - bo;

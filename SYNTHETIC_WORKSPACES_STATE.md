@@ -130,6 +130,8 @@ The backend classifies each top-level window and gives a diagnostic reason:
 | `ignored` | Hidden, cloaked, tool, or other non-user window |
 | `unsupported` | Window that cannot join normal operations and needs the unsupported-window fallback |
 
+Native child windows are controls or rendering surfaces, not separate workspace windows. Reject `WS_CHILD` events before runtime delivery, even when the accessibility object ID is `OBJID_WINDOW` with child ID zero. A root-owner relation alone does not make a child window a dialog. Classify direct child snapshot requests as `ignored` without reading app identity or icons.
+
 <a id="state-4-special"></a>
 ### MVP special-window policy
 
@@ -164,6 +166,7 @@ Drag eligibility and workspace eligibility are different. Do not reuse a private
 ## STATE-5: Window cache and events
 
 - Native create, destroy, activate, title, state, and geometry events update the cached model.
+- Native callbacks queue events and do not read full window metadata inline. A bounded worker preserves create/destroy order and combines repeated property events only within one window lifetime. A switch must check captured pending events before apply and commit; a queue failure cannot count as successful verification.
 - Read complete window snapshots, including owner and root owner.
 - Read AppUserModelID with a clear unavailable result.
 - Read command lines only for an enabled advanced identity rule and never log the full value.

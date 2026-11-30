@@ -129,6 +129,7 @@ test('debug rejects settings, hotkey, automation, and action changes before muta
   const before = JSON.stringify(preview.bridge.data);
   const mutations = [
     ['persist', []],
+    ['finishExampleReload', []],
     ['saveAutomations', [{ automations: [] }]],
     ['setEnabled', ['test-rule', true]],
     ['enableAutomation', ['test-rule']],
@@ -293,17 +294,33 @@ test('workspace example failures keep the previous data and unavailable actions 
   assert.equal(preview.calls.logs.length, 1);
 });
 
-test('workspace scenarios keep eight stable rows while disabled or after a startup failure', () => {
+test('workspace examples keep stable identities and truthful off/loading flags', () => {
   const context = { window: {} };
   vm.runInNewContext(readFileSync(join(__dirname, 'fixtures.js'), 'utf8'), context);
-  for (const scenario of ['workspaces', 'workspaces-disabled', 'workspaces-error']) {
+  for (const scenario of ['workspaces', 'workspaces-disabled', 'workspaces-error', 'workspaces-loading']) {
     const data = context.window.createSettingsDevData(scenario);
     const settings = data.state.syntheticWorkspaces;
     assert.equal(settings.workspaces.length, 8);
     assert.equal(new Set(settings.workspaces.map((workspace) => workspace.id)).size, 8);
-    assert.equal(settings.canEdit, true);
+    assert.equal(settings.canEdit, scenario !== 'workspaces-disabled');
     assert.equal(settings.canOpenOverview, scenario === 'workspaces');
     assert.equal(settings.canRestoreWindows, scenario === 'workspaces');
     assert.equal(data.state.plugins.pages.some((page) => page.id === 'SyntheticWorkspaces'), true);
+    assert.equal(data.state.plugins.pages.find((page) => page.id === 'SyntheticWorkspaces').enabled, scenario !== 'workspaces-disabled');
   }
+});
+
+test('example plugin enable keeps the Plugins switch and simulates startup on reload', () => {
+  const fixturesContext = { window: {} };
+  vm.runInNewContext(readFileSync(join(__dirname, 'fixtures.js'), 'utf8'), fixturesContext);
+  const cached = structuredClone(fixturesContext.window.createSettingsDevData('workspaces-disabled'));
+  const preview = createPreview({ search: '?source=examples&scenario=workspaces-disabled', cachedData: cached });
+  assert.equal(preview.bridge.togglePlugin('SyntheticWorkspaces', true).ok, true);
+  assert.equal(preview.bridge.data.state.plugins.available.includes('SyntheticWorkspaces'), true);
+  assert.equal(preview.bridge.data.state.syntheticWorkspaces.status, 'stopped');
+  assert.equal(preview.bridge.data.state.syntheticWorkspaces.canOpenOverview, false);
+  const reloaded = createPreview({ search: '?source=examples&scenario=workspaces-disabled', cachedData: preview.bridge.data });
+  assert.equal(reloaded.bridge.data.state.syntheticWorkspaces.status, 'running');
+  assert.equal(reloaded.bridge.data.state.syntheticWorkspaces.canOpenOverview, true);
+  assert.equal(reloaded.calls.logs.length, 0);
 });

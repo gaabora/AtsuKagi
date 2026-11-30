@@ -12,6 +12,7 @@
 
 - Preserve compatibility with `SettingsDom`, renderer output, and `AhkHostBridge`.
 - State application must not trigger unintended persistence callbacks.
+- Background state refresh uses `preserveView` to keep the selected page, drafts, focus, and scroll position. A disabled selected plugin page returns to Plugins. Keep the exact incoming payload for replay; filter only the displayed page list.
 - Apply the Synthetic Workspaces controller after the standard plugin page slots exist. Keep its global scalar settings in the normal form renderer.
 - `SettingsPage` accepts an optional host bridge; its default is `AhkHostBridge`. Browser development passes a mock with the same methods.
 - Apply shared `SettingsUi.prepare` to generated settings markup before refreshing controllers.

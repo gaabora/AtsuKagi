@@ -18,6 +18,7 @@
 class SyntheticWorkspaces extends AKPlugin {
   __New(app, service:=0, inputBackendFactory:=0) {
     super.__New(app)
+    this._startupReporting := true
     this._stateLoadWarning := false
     this._overviewRuntime := 0
     this._overviewHost := 0
@@ -25,23 +26,36 @@ class SyntheticWorkspaces extends AKPlugin {
     if (IsObject(service))
       this._service := service
     else if (service = 0) {
+      this._reportStartupStage("Reading saved workspace settings")
       settingsService := this.App.GetSyntheticWorkspaceSettingsService()
       stateStore := settingsService.Store
       this._stateLoadWarning := stateStore.WriteBlocked
+      this._reportStartupStage("Creating the workspace model")
       workspaceModel := SyntheticWorkspaceStateSchema.ToModel(stateStore.Current)
+      this._reportStartupStage("Creating workspace persistence")
       persistence := SyntheticWorkspacePersistence(stateStore)
       settingsService.AttachPersistence(persistence)
+      this._reportStartupStage("Preparing desktop placement")
       placementBackend := WindowsSyntheticWorkspacePlacementBackend()
       this._placementBackend := placementBackend
+      this._reportStartupStage("Preparing monitor discovery")
       monitorBackend := WindowsSyntheticWorkspaceMonitorBackend()
+      this._reportStartupStage("Preparing the overview host")
       this._overviewHost := WindowsSyntheticWorkspaceOverviewHost(monitorBackend)
-      windowBackend := WindowsSyntheticWorkspaceWindowBackend(this._isWorkspaceWindowBlocklisted.Bind(this), 0, 0, this._isInternalWorkspaceWindow.Bind(this), monitorBackend)
+      this._reportStartupStage("Preparing window discovery")
+      windowBackend := WindowsSyntheticWorkspaceWindowBackend(this._isWorkspaceWindowBlocklisted.Bind(this), 0, 0, this._isInternalWorkspaceWindow.Bind(this), monitorBackend, this._reportStartupStage.Bind(this))
+      this._reportStartupStage("Preparing window events")
       windowEventService := WindowsSyntheticWorkspaceWindowEventService()
+      this._reportStartupStage("Preparing the workspace runtime")
       workspaceRuntime := SyntheticWorkspaceRuntime(workspaceModel, windowBackend, 0, windowEventService, placementBackend, monitorBackend, persistence)
+      workspaceRuntime.StartupProgress := this._reportStartupStage.Bind(this)
       workspaceRuntime.InternalWindowCallback := this._overviewHost.IsInternalWindow.Bind(this._overviewHost)
+      this._reportStartupStage("Preparing the overview runtime")
       this._overviewRuntime := SyntheticWorkspaceOverviewRuntime(workspaceRuntime, this._overviewHost)
       this._overviewRuntime.OnOpenChanged := this._setOverviewInputOpen.Bind(this)
+      this._reportStartupStage("Preparing the workspace service")
       this._service := SyntheticWorkspaceService(workspaceModel, workspaceRuntime, this._overviewRuntime)
+      this._service.StartupProgress := this._reportStartupStage.Bind(this)
     }
     else
       throw TypeError("Synthetic Workspaces service must be an object")
@@ -73,10 +87,12 @@ class SyntheticWorkspaces extends AKPlugin {
   }
 
   _processPluginConfig() {
+    this._reportStartupStage("Applying workspace settings")
     this.__ApplyDefaultConfig()
   }
 
   _init() {
+    this._reportStartupStage("Preparing overview input settings")
     this._configureOverviewOptions()
     if (this._stateLoadWarning)
       this.outputDebugLine(SyntheticWorkspaces.LOG_WARNING, "Workspace state could not be loaded. The saved file was not changed and automatic saves are blocked.", Map("source", "SyntheticWorkspaces"))
@@ -85,11 +101,19 @@ class SyntheticWorkspaces extends AKPlugin {
       OnExit(this._exitFn)
       this._exitRegistered := true
     }
-    try return this._service.Start()
+    try {
+      this._reportStartupStage("Starting workspace services")
+      return this._service.Start()
+    }
     catch Error as startError {
       this._unregisterExitCallback()
       throw startError
-    }
+    } finally this._startupReporting := false
+  }
+
+  _reportStartupStage(stage) {
+    if (this._startupReporting && HasMethod(this.App, "ReportPluginStartupStage"))
+      try this.App.ReportPluginStartupStage("SyntheticWorkspaces", stage)
   }
 
   OnPluginsReady() {

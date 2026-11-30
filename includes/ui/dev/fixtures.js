@@ -36,14 +36,15 @@ window.createSettingsDevData = (scenario) => {
   ];
   const workspaceDisabled = scenario === 'workspaces-disabled';
   const workspaceFailed = scenario === 'workspaces-error';
-  const workspaceRunning = !workspaceDisabled && !workspaceFailed;
+  const workspaceLoading = scenario === 'workspaces-loading';
+  const workspaceRunning = !workspaceDisabled && !workspaceFailed && !workspaceLoading;
   const syntheticWorkspaces = {
     enabled: !workspaceDisabled, loaded: workspaceRunning, running: workspaceRunning, switchingEnabled: workspaceRunning,
-    status: workspaceDisabled ? 'disabled' : workspaceFailed ? 'error' : 'running',
-    message: workspaceDisabled ? 'The plugin is disabled. Enable it on the Plugins page, then reload Haribol.' : workspaceFailed ? 'The workspace engine could not start. Other plugins can still work.' : 'Workspace switching is running.',
-    error: workspaceFailed ? 'Example startup failure. No real windows were changed.' : '', canEdit: true,
+    status: workspaceDisabled ? 'disabled' : workspaceFailed ? 'error' : workspaceLoading ? 'loading' : 'running',
+    message: workspaceDisabled ? 'The plugin is disabled. Enable it on the Plugins page, then reload the browser example.' : workspaceFailed ? 'The workspace engine could not start. Other plugins can still work.' : workspaceLoading ? 'The app is loading plugins. Wait for startup to finish.' : 'Workspace switching is running.',
+    error: workspaceFailed ? 'Example startup failure. No real windows were changed.' : '', canEdit: !workspaceDisabled,
     canOpenOverview: workspaceRunning, canRestoreWindows: workspaceRunning,
-    actionReason: workspaceRunning ? '' : 'Start the plugin before using window actions.',
+    actionReason: workspaceRunning ? '' : workspaceLoading ? 'Wait for startup to finish before using window actions.' : 'Start the plugin before using window actions.',
     workspaces: workspaceDefaults.map(([slot, badge, directionLabel, defaultColor], idx) => ({
       id: `workspace-${idx + 1}`, slot, badge, directionLabel, defaultColor, customName: '', customColor: '', label: badge, color: defaultColor
     }))

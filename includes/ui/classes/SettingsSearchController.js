@@ -50,7 +50,11 @@ class SettingsSearchController {
       }));
     };
     addFields('general', 'General', this.state?.generalPage?.sections);
+    const disabled = new Set((this.state?.plugins?.disabled || []).map((pluginId) => `${pluginId}`.toLowerCase()));
     (this.state?.plugins?.pages || []).forEach((page) => {
+      if (page.enabled === false || page.enabled === 0 || disabled.has(`${page.id}`.toLowerCase())) {
+        return;
+      }
       addFields(`plugin-${page.id}`, page.title || page.id, page.sections);
       (page.actions || []).forEach((action) => {
         const keys = this.form.getHotkeysForAction(action.action);

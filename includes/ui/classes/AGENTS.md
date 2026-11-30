@@ -25,6 +25,7 @@
 - `HotkeyRecorderController` owns its dialog open and close state and keyboard focus. Recording calls go through `AhkHostBridge`; the browser bridge supports Manual Setup and explains why native recording is unavailable.
 - Search matches words and text parts in any order and accepts readable or raw AHK hotkeys. Exact titles and key combinations rank first. Arrow keys select, Enter opens, Escape closes, and Ctrl+K focuses search. Results use escaped text and make no host changes.
 - Plugin pages without fields have no Reset All button; pages without fields or actions show an empty-state message.
+- Plugin page rendering and search omit disabled plugins. Remove stale page and navigation nodes when a later payload disables a plugin. Workspace loading status shows the current safe startup step and leaves window actions unavailable until ready.
 - Host return values must be normalized before page code relies on them.
 - Workspace appearance calls use stable workspace IDs and exact name/color fields. Use the shared color picker; an empty custom color opens with `data-color-default` rather than white. Snapshot mode disables all workspace writes and actions.
 - `AhkHostBridge` owns JSON-normalized load, save, run, test, enable, disable, toggle, and OSD calls for `Automations`.

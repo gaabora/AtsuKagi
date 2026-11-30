@@ -18,6 +18,7 @@
 - Host calls must remain compatible with callbacks registered in `includes/AKGui.ahk`.
 - Dynamic control IDs and `data-*` attributes are contracts shared by renderers, controllers, and page logic.
 - The Plugins page exposes enable state and per-plugin log levels; enable changes require reload, while log-level changes apply immediately.
+- Disabled plugins have no related settings page, navigation item, or search result, including in older browser snapshots. Keep their enable switches on Plugins. Hiding a selected plugin page returns to Plugins without a host action.
 - The dynamically rendered General page includes global notification appearance controls backed by `[GENERAL]`.
 - New runtime-loaded frontend files must be represented in compiled-build resource directives in `Haribol!.ahk`.
 - Browser preview scripts are development-only and must not be added to compiled resources or the production HTML.

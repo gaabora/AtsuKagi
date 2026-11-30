@@ -44,8 +44,13 @@ class AKApp extends AKBase {
   _pluginTypeIndex := 0
   _syntheticWorkspaceSettings := 0
   _syntheticWorkspaceStartupError := ""
+  _pluginStartupStages := Map()
+  _pluginStartupErrors := Map()
+  _startupTraceEnabled := false
 
   __New(ConfigFile:=0) {
+    this._startupTraceEnabled := ArrayContains(A_Args, "--startup-trace")
+    this._writeStartupTrace("STARTUP BEGIN")
     this.ActionDeprecationMap["RemapTo"] := "RemapKeyTo"
 
     Loop 20 {
@@ -376,7 +381,7 @@ class AKApp extends AKBase {
     pages := []
     disabledPlugins := this._getDisabledPlugins()
     descriptors := this._pluginRegistry.Clone()
-    if (!descriptors.Has("SyntheticWorkspaces") && ArrayContains(this._getAvailablePlugins(), "SyntheticWorkspaces"))
+    if (!descriptors.Has("SyntheticWorkspaces") && !ArrayContains(disabledPlugins, "SyntheticWorkspaces") && ArrayContains(this._getAvailablePlugins(), "SyntheticWorkspaces"))
       descriptors["SyntheticWorkspaces"] := SyntheticWorkspaceSettingsDescriptor.Describe()
     
     for pluginId, descriptor in descriptors {
@@ -395,6 +400,8 @@ class AKApp extends AKBase {
           break
         }
       }
+      if (!isEnabled)
+        continue
       
       ; Build page model
       page := Map(
@@ -543,18 +550,28 @@ class AKApp extends AKBase {
   }
 
   AddPlugin(className, debug:="") {
+    this.ReportPluginStartupStage(className, "Creating plugin")
     try {
       libObj := %className%(this)
       if (!IsObject(libObj))
         throw Error("Unable to create plugin instance")
+      this.ReportPluginStartupStage(className, "Setting plugin log level")
       libObj.Debug(debug = "" ? this._getPluginDebugLevel(className) : debug)
+      this.ReportPluginStartupStage(className, "Reading plugin settings")
       libObj._processPluginConfig()
+      this.ReportPluginStartupStage(className, "Starting plugin")
       libObj._init()
     } catch Error as loadError {
+      startupStage := this._pluginStartupStages.Get(className, "Starting plugin")
+      if (this._pluginStartupStages.Has(className))
+        this._pluginStartupStages.Delete(className)
       if (className = "SyntheticWorkspaces")
-        this._syntheticWorkspaceStartupError := "Synthetic Workspaces could not start. Open Logs for details."
+        this._syntheticWorkspaceStartupError := "Synthetic Workspaces could not start. Last stage: " startupStage ". Open Logs for details."
       errorDetails := "Plugin failed to load: " className "`n" Type(loadError) ": " loadError.Message "`nFile: " loadError.File "`nLine: " loadError.Line "`nWhat: " loadError.What "`nExtra: " loadError.Extra "`nStack:`n" loadError.Stack
+      errorDetails .= "`nStartup stage: " startupStage
       try errorDetails .= "`nNumber: " loadError.Number
+      this._pluginStartupErrors[className] := errorDetails
+      this._writeStartupTrace("STARTUP ERROR | " className "`n" errorDetails)
       try this.outputDebugLine(AKApp.LOG_ERROR, errorDetails, Map("source", className, "settingRef", Map("page", "plugins")))
       catch
         OutputDebug(errorDetails)
@@ -563,6 +580,7 @@ class AKApp extends AKBase {
     }
     if (className = "SyntheticWorkspaces")
       this._syntheticWorkspaceStartupError := ""
+    this.ReportPluginStartupStage(className, "Registering plugin actions")
     this._addedLibs[className] := libObj
     
     ; Register plugin descriptor metadata
@@ -591,16 +609,46 @@ class AKApp extends AKBase {
     for actionString, description in actions {
       this._registerAction(libObj, actionString, className, description)
     }
+    if (this._pluginStartupStages.Has(className))
+      this._pluginStartupStages.Delete(className)
+    if (this._pluginStartupErrors.Has(className))
+      this._pluginStartupErrors.Delete(className)
     this.outputDebugLine(AKApp.LOG_INFO, "Plugin loaded: " className, Map("source", className, "settingRef", Map("page", "plugins")))
     return true
+  }
+
+  ReportPluginStartupStage(pluginId, stage) {
+    if (Type(pluginId) != "String" || Type(stage) != "String" || this._addedLibs.Has(pluginId))
+      return false
+    stageText := SubStr(Trim(RegExReplace(stage, "[\r\n]+", " ")), 1, 160)
+    if (pluginId = "" || stageText = "" || this._pluginStartupStages.Get(pluginId, "") = stageText)
+      return false
+    this._pluginStartupStages[pluginId] := stageText
+    this._writeStartupTrace("STARTUP STAGE | " pluginId " | " stageText)
+    logLevel := RegExMatch(stageText, "^Reading (?:window metadata|window app identity|the window app icon): ") ? AKApp.LOG_TRACE : AKApp.LOG_DEBUG
+    try this.outputDebugLine(logLevel, "Plugin startup: " pluginId " - " stageText, Map("source", pluginId))
+    return true
+  }
+
+  _writeStartupTrace(message) {
+    if (!this._startupTraceEnabled)
+      return false
+    try {
+      this._appendStartupTrace(A_TickCount " | " message "`n")
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  _appendStartupTrace(text) {
+    FileAppend(text, "*", "UTF-8")
   }
   
   BindAllHotkeys() {
     this._notifyPluginsReady()
     this._refreshRoutedInputBindings()
     runHotkeyActionFn := this._runHotkeyAction.bind(this)
-    AKBase.ClearProblems()
-
     configProblems := this._validateHotkeysConfig()
     AKBase._hasBindingProblems := (configProblems.Length > 0)
     for problem in configProblems {
@@ -618,6 +666,9 @@ class AKApp extends AKBase {
     if (configProblems.Length = 0)
       this.outputDebugLine(AKApp.LOG_INFO, "Hotkey binding validation passed", Map("source", "hotkeys"))
     this._updateStartupDiagnostics()
+    if (HasProp(this, "GUI") && IsObject(this.GUI) && HasMethod(this.GUI, "RefreshSettingsState"))
+      try this.GUI.RefreshSettingsState()
+    this._writeStartupTrace("STARTUP COMPLETE | plugins=" this._addedLibs.Count)
   }
 
   _notifyPluginsReady() {
@@ -1075,8 +1126,6 @@ class AKApp extends AKBase {
 
   _initGUI() {
     this.GUI :=  AKGui(this)
-    if (this.Config.GENERAL.DebugLevel >= 4)
-      this.GUI.ShowSettings()
   }
 
   _unbindAssignedHotkeyByAction(actionName) {
@@ -1506,22 +1555,30 @@ class AKApp extends AKBase {
   }
 
   GetSyntheticWorkspaceSettingsSnapshot() {
-    try snapshot := this.GetSyntheticWorkspaceSettingsService().GetSnapshot()
-    catch Error as settingsError {
-      try this.outputDebugLine(AKApp.LOG_ERROR, "Workspace settings could not be read: " settingsError.Message, Map("source", "SyntheticWorkspaces"))
-      snapshot := Map("canEdit", false, "error", "Workspace settings could not be read. Open Logs for details.", "workspaces", [])
-    }
     enabled := !ArrayContains(this._getDisabledPlugins(), "SyntheticWorkspaces")
     loaded := this._addedLibs.Has("SyntheticWorkspaces")
     runtimeStatus := loaded && HasMethod(this._addedLibs["SyntheticWorkspaces"], "GetSettingsRuntimeStatus") ? this._addedLibs["SyntheticWorkspaces"].GetSettingsRuntimeStatus() : Map()
     running := !!runtimeStatus.Get("running", false)
     switchingEnabled := !!runtimeStatus.Get("switchingEnabled", false)
     runtimeFailed := !!runtimeStatus.Get("failed", false)
+    loading := enabled && this._syntheticWorkspaceStartupError = "" && (this._pluginStartupStages.Has("SyntheticWorkspaces") || (!loaded && !this._pluginsReadyNotified))
+    startupStage := loading ? this._pluginStartupStages.Get("SyntheticWorkspaces", "Waiting for plugin startup") : ""
+    snapshot := Map("canEdit", false, "error", "", "workspaces", [])
+    if ((enabled || running) && !loading) {
+      try snapshot := this.GetSyntheticWorkspaceSettingsService().GetSnapshot()
+      catch Error as settingsError {
+        try this.outputDebugLine(AKApp.LOG_ERROR, "Workspace settings could not be read: " settingsError.Message, Map("source", "SyntheticWorkspaces"))
+        snapshot["error"] := "Workspace settings could not be read. Open Logs for details."
+      }
+    }
     status := "stopped"
     message := "Synthetic Workspaces is not running. Reload the app to start it."
     if (!enabled && !running) {
       status := "disabled"
       message := "Synthetic Workspaces is turned off. Enable it in Plugins, then reload the app."
+    } else if (loading) {
+      status := "loading"
+      message := "Synthetic Workspaces is starting. " startupStage "."
     } else if (this._syntheticWorkspaceStartupError != "") {
       status := "error"
       message := this._syntheticWorkspaceStartupError
@@ -1551,6 +1608,7 @@ class AKApp extends AKBase {
     snapshot["switchingEnabled"] := switchingEnabled
     snapshot["status"] := status
     snapshot["message"] := message
+    snapshot["startupStage"] := startupStage
     snapshot["canOpenOverview"] := running && switchingEnabled && !A_IsSuspended && this.IsActionAvailable("ShowSyntheticWorkspaceOverview")
     snapshot["canRestoreWindows"] := running && !A_IsSuspended && this.IsActionAvailable("RestoreAllSyntheticWorkspaceWindows")
     snapshot["actionReason"] := snapshot["canOpenOverview"] && snapshot["canRestoreWindows"] ? "" : (A_IsSuspended ? "Resume Haribol before using workspace actions." : message)

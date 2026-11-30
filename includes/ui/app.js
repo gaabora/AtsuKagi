@@ -49,7 +49,7 @@ class SettingsDom {
 (function initialize() {
   window.settingsPage = new SettingsPage(window.settingsDevHostBridge);
   window.SettingsPageBridge = {
-    applyState: (state) => window.settingsPage.applyState(state),
+    applyState: (state, options) => window.settingsPage.applyState(state, options),
     refresh: () => window.settingsPage.refreshUI(),
     appendLogs: (entries) => {
       if (window.settingsPage && window.settingsPage.logs) {

@@ -82,6 +82,53 @@ class SyntheticWorkspaceSnapshotBackendTestDouble {
 }
 
 class SyntheticWorkspacesRuntimeTests {
+   T10_OnlyOwnedKnownD3DSurfacesAreExcluded() {
+      backend := WindowsSyntheticWorkspaceWindowBackend(0, 0, 900)
+      cases := [
+         Map("snapshot", CreateSyntheticWorkspaceRuntimeSnapshot(1001, Map("windowClass", "Intermediate D3D Window", "ownerHwnd", 1000, "rootOwnerHwnd", 1000)), "expected", "owned-dialog"),
+         Map("snapshot", CreateSyntheticWorkspaceRuntimeSnapshot(1002, Map("windowClass", "Intermediate D3D Window", "rootOwnerHwnd", 1000)), "expected", "owned-dialog"),
+         Map("snapshot", CreateSyntheticWorkspaceRuntimeSnapshot(1003, Map("windowClass", "Intermediate D3D Window")), "expected", "managed"),
+         Map("snapshot", CreateSyntheticWorkspaceRuntimeSnapshot(1004, Map("windowClass", "#32770", "ownerHwnd", 1000, "rootOwnerHwnd", 1000)), "expected", "owned-dialog"),
+         Map("snapshot", CreateSyntheticWorkspaceRuntimeSnapshot(1005, Map("windowClass", "Chrome_WidgetWin_1", "executableName", "ChatGPT.exe")), "expected", "managed"),
+         Map("snapshot", CreateSyntheticWorkspaceRuntimeSnapshot(1006, Map("windowClass", "Intermediate D3D Window Custom", "ownerHwnd", 1000, "rootOwnerHwnd", 1000)), "expected", "owned-dialog"),
+         Map("snapshot", CreateSyntheticWorkspaceRuntimeSnapshot(1007, Map("child", true, "windowClass", "Intermediate D3D Window", "rootOwnerHwnd", 1000)), "expected", "ignored")
+      ]
+      for item in cases {
+         result := backend.ClassifySnapshot(item["snapshot"])
+         Yunit.assert(result["class"] = item["expected"], "only actual child controls may be excluded as rendering surfaces")
+         if (item["expected"] = "ignored")
+            Yunit.assert(InStr(result["reason"], "child control"), "the exclusion must explain the child control")
+      }
+      backend.Close()
+   }
+
+   T09_FailedProgressCallbackDoesNotStopTheRuntime() {
+      snapshots := SyntheticWorkspaceSnapshotBackendTestDouble([CreateSyntheticWorkspaceRuntimeSnapshot(101)])
+      runtime := SyntheticWorkspaceRuntime(CreateSyntheticWorkspaceRuntimeModel(), snapshots)
+      runtime.StartupProgress := (stage) => Integer("invalid stage")
+      try {
+         Yunit.assert(runtime.Start() && runtime.IsRunning() && runtime.Cache.Count() = 1, "diagnostic callback errors must not stop discovery or runtime startup")
+      } finally runtime.Stop()
+   }
+
+   T00_StartupProgressCountsSnapshotsWithoutRuntimeIdentity() {
+      stages := []
+      snapshots := SyntheticWorkspaceSnapshotBackendTestDouble([CreateSyntheticWorkspaceRuntimeSnapshot(101)])
+      runtime := SyntheticWorkspaceRuntime(CreateSyntheticWorkspaceRuntimeModel(), snapshots)
+      runtime.StartupProgress := (stage) => stages.Push(stage)
+      try {
+         runtime.Start()
+         text := ""
+         for stage in stages
+            text .= stage "`n"
+         Yunit.assert(InStr(text, "Updating the workspace cache: 1 snapshots") && InStr(text, "Resolving saved window profiles: 1 windows"), "startup progress must expose bounded counts before cache and profile work")
+         Yunit.assert(!RegExMatch(text, "i)(hwnd|pid|101|1101|C:\\|Test\.exe)"), "startup phases must not include native identity or private metadata")
+         stageCount := stages.Length
+         runtime.Refresh()
+         Yunit.assert(stages.Length = stageCount, "ordinary refresh must not continue publishing startup progress")
+      } finally runtime.Stop()
+   }
+
    T01_RuntimeRecordKeepsCompleteSeparatedState() {
       global Yunit
       cache := SyntheticWorkspaceRuntimeWindowCache()

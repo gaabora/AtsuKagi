@@ -3,6 +3,7 @@
 class WindowsSyntheticWorkspaceWindowBackend {
   static WS_EX_TOPMOST := 0x00000008
   static WS_EX_TOOLWINDOW := 0x00000080
+  static WS_CHILD := 0x40000000
   static GW_OWNER := 4
   static GA_ROOTOWNER := 3
   static MONITOR_DEFAULTTONEAREST := 2
@@ -14,7 +15,7 @@ class WindowsSyntheticWorkspaceWindowBackend {
   static VT_LPWSTR := 31
   static SHELL_CLASSES := Map("Shell_TrayWnd", true, "Shell_SecondaryTrayWnd", true, "Progman", true, "WorkerW", true)
 
-  __New(blocklistCallback:=0, globalWindowCallback:=0, shellProcessId:=0, internalWindowCallback:=0, monitorBackend:=0) {
+  __New(blocklistCallback:=0, globalWindowCallback:=0, shellProcessId:=0, internalWindowCallback:=0, monitorBackend:=0, startupProgress:=0) {
     this._blocklistCallback := blocklistCallback
     this._globalWindowCallback := globalWindowCallback
     this._shellProcessId := shellProcessId ? shellProcessId : DllCall("GetCurrentProcessId", "UInt")
@@ -22,27 +23,50 @@ class WindowsSyntheticWorkspaceWindowBackend {
     this._iconHandlesByPath := Map()
     this._monitorBackend := IsObject(monitorBackend) ? monitorBackend : WindowsSyntheticWorkspaceMonitorBackend()
     this._monitors := []
+    this.StartupProgress := startupProgress
+    this._discoveryActive := false
+    this._discoveryIndex := 0
+    this._discoveryTotal := 0
   }
 
   ReadTopLevelWindowSnapshots() {
-    this._monitors := this._monitorBackend.ReadMonitors()
-    snapshots := []
-    previousDetectHiddenWindows := A_DetectHiddenWindows
-    DetectHiddenWindows(true)
+    this._discoveryActive := true
+    this._discoveryIndex := 0
+    this._discoveryTotal := 0
     try {
-      stackIndex := 1
-      for windowHwnd in WinGetList() {
-        try snapshot := this._readWindowSnapshot(windowHwnd, stackIndex)
-        catch Error as snapshotError
-          snapshot := this._createFailedSnapshot(windowHwnd, stackIndex)
-        this._applyClassification(snapshot)
-        snapshots.Push(snapshot)
-        stackIndex += 1
+      this._reportDiscoveryStage("Reading native monitor inventory")
+      this._monitors := this._monitorBackend.ReadMonitors()
+      snapshots := []
+      previousDetectHiddenWindows := A_DetectHiddenWindows
+      DetectHiddenWindows(true)
+      try {
+        this._reportDiscoveryStage("Reading the native window list")
+        windowHwnds := WinGetList()
+        this._discoveryTotal := windowHwnds.Length
+        stackIndex := 1
+        for windowHwnd in windowHwnds {
+          this._discoveryIndex := stackIndex
+          this._reportDiscoveryStage("Reading window metadata")
+          try snapshot := this._readWindowSnapshot(windowHwnd, stackIndex)
+          catch Error as snapshotError
+            snapshot := this._createFailedSnapshot(windowHwnd, stackIndex)
+          this._applyClassification(snapshot)
+          snapshots.Push(snapshot)
+          stackIndex += 1
+        }
+      } finally {
+        DetectHiddenWindows(previousDetectHiddenWindows)
       }
+      this._reportDiscoveryStage("Native window discovery is complete")
+      return snapshots
     } finally {
-      DetectHiddenWindows(previousDetectHiddenWindows)
+      this._discoveryActive := false
     }
-    return snapshots
+  }
+
+  _reportDiscoveryStage(stage) {
+    if (this._discoveryActive && IsObject(this.StartupProgress))
+      try this.StartupProgress.Call(stage (this._discoveryTotal ? ": " this._discoveryIndex " of " this._discoveryTotal : ""))
   }
 
   ReadWindowSnapshot(windowHwnd) {
@@ -103,6 +127,8 @@ class WindowsSyntheticWorkspaceWindowBackend {
   ClassifySnapshot(snapshot) {
     if (!(snapshot is Map))
       throw TypeError("Window classification snapshot must be a Map")
+    if (snapshot.Get("child", false))
+      return Map("class", "ignored", "reason", "window is a child control, not a top-level workspace window")
     internalWindowResult := this._readRule(this._internalWindowCallback, snapshot.Get("hwnd", 0))
     if (internalWindowResult["matched"])
       return Map("class", "ignored", "reason", "window is an internal synthetic workspace surface")
@@ -141,11 +167,21 @@ class WindowsSyntheticWorkspaceWindowBackend {
   }
 
   _readWindowSnapshot(windowHwnd, stackIndex) {
+    if (this._readWindowStyle(windowHwnd) & WindowsSyntheticWorkspaceWindowBackend.WS_CHILD) {
+      snapshot := this._createFailedSnapshot(windowHwnd, stackIndex)
+      snapshot["child"] := true
+      snapshot["snapshotFailed"] := false
+      snapshot["metadataReadable"] := true
+      snapshot["protected"] := false
+      snapshot["appUserModelIdReason"] := "AppUserModelID is not read for a child window"
+      return snapshot
+    }
     selector := "ahk_id " windowHwnd
     snapshot := Map(
       "hwnd", windowHwnd,
       "pid", 0,
       "isHaribolShell", false,
+      "child", false,
       "executablePath", "",
       "executableName", "",
       "windowClass", "",
@@ -204,10 +240,12 @@ class WindowsSyntheticWorkspaceWindowBackend {
     globalRuleResult := this._readRule(this._globalWindowCallback, windowHwnd)
     snapshot["globalWindow"] := globalRuleResult["matched"]
     snapshot["globalRuleCheckFailed"] := globalRuleResult["failed"]
+    this._reportDiscoveryStage("Reading window app identity")
     appUserModelIdResult := this._readAppUserModelId(windowHwnd)
     snapshot["appUserModelId"] := appUserModelIdResult["value"]
     snapshot["appUserModelIdAvailable"] := appUserModelIdResult["available"]
     snapshot["appUserModelIdReason"] := appUserModelIdResult["reason"]
+    this._reportDiscoveryStage("Reading the window app icon")
     snapshot["icon"] := this._readCachedIcon(snapshot["executablePath"])
     snapshot["displayTitle"] := snapshot["title"]
     return snapshot
@@ -253,6 +291,11 @@ class WindowsSyntheticWorkspaceWindowBackend {
       "baseColor", "",
       "colorPreset", ""
     )
+  }
+
+  _readWindowStyle(windowHwnd) {
+    styleCall := A_PtrSize = 8 ? "GetWindowLongPtrW" : "GetWindowLongW"
+    return DllCall(styleCall, "Ptr", windowHwnd, "Int", -16, "Ptr")
   }
 
   _readVisibleFrame(windowHwnd) {

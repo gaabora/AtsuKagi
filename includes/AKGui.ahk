@@ -47,13 +47,13 @@ class AKGui extends AKBase {
 
   ; ── Settings Window (WebViewGui / HTML-based) ──────────────────────────────
   ShowSettings(openPage:="", pageRequest:=0) {
+    this._traceSettingsStartup("ShowSettings begin")
     hasNavigationRequest := this._setSettingsNavigationRequest(openPage, pageRequest)
     ; If already open, just focus it
     if (this._settingsGui != 0) {
       try {
-        if (hasNavigationRequest)
-          this._populateSettingsPage(this._settingsGui)
-        WinActivate("ahk_id " this._settingsGui.hWnd)
+        this._populateSettingsPage(this._settingsGui, !hasNavigationRequest)
+        this._activateSettingsWindow()
         return
       } catch {
         this._settingsGui := 0
@@ -61,7 +61,9 @@ class AKGui extends AKBase {
     }
 
     webViewSettings := this._getWebViewSettings()
+    this._traceSettingsStartup("WebView constructor begin")
     nw := WebViewGui("+Resize -Caption",,, webViewSettings)
+    this._traceSettingsStartup("WebView constructor end")
     ; Lock down built-in browser UI chrome for app-like behavior.
     try nw.AreDefaultContextMenusEnabled := false
     try nw.IsStatusBarEnabled := false
@@ -72,6 +74,7 @@ class AKGui extends AKBase {
     this.outputDebugLine(AKApp.LOG_DEBUG, "Settings window opened", Map("source", "core"))
 
     ; Register JS → AHK callbacks
+    this._traceSettingsStartup("Callback registration begin")
     nw.AddCallbackToScript("SaveSettingsJson", (wv, payload:="") => this._saveSettingsJson(payload))
     nw.AddCallbackToScript("SaveGeneralSetting", (wv, key:="", value:="") => this._saveGeneralSetting(key, value))
     nw.AddCallbackToScript("SavePluginSetting", (wv, pluginId:="", key:="", value:="") => this._savePluginSetting(pluginId, key, value))
@@ -100,15 +103,50 @@ class AKGui extends AKBase {
     nw.AddCallbackToScript("CloseSettings", (wv, *) => this._closeSettings())
     nw.AddCallbackToScript("BrowseForFile", (wv, currentPath:="") => this._browseForFile(currentPath))
     nw.AddCallbackToScript("OpenDevTools", (wv, *) => this._openDevTools())
+    this._traceSettingsStartup("Callback registration end")
 
     ; Populate form after page finishes loading
-    nw.DOMContentLoaded((ICoreWebView2, Args) => this._populateSettingsPage(nw))
+    nw.DOMContentLoaded((ICoreWebView2, Args) => this._onSettingsDocumentReady(nw))
 
     nw.OnEvent("Close", (*) => this._onSettingsClosed())
+    this._traceSettingsStartup("Navigate begin")
     nw.Navigate("includes/ui/settings.html")
+    this._traceSettingsStartup("Navigate end")
+    this._traceSettingsStartup("Show begin")
     nw.Show("w820 h560") ; TODO: save size/position of conf window, before restoring (probably using some global restore function and inside it check if window restores to visible area, not off-screen and to active monitor) -need to think about this kind of behavior globally for any app and possible problems
+    this._traceSettingsStartup("Show end")
     ; if (this.App.Config.GENERAL.DebugLevel >= 4)
     ;   this._openDevTools()
+  }
+
+  _traceSettingsStartup(stage) {
+    try {
+      if (HasMethod(this.App, "_writeStartupTrace"))
+        return this.App._writeStartupTrace("SETTINGS | " stage)
+    }
+    return false
+  }
+
+  _onSettingsDocumentReady(nw) {
+    this._traceSettingsStartup("DOMContentLoaded begin")
+    this._populateSettingsPage(nw)
+    this._traceSettingsStartup("DOMContentLoaded end")
+  }
+
+  RefreshSettingsState() {
+    if (this._settingsGui = 0)
+      return false
+    try {
+      this._populateSettingsPage(this._settingsGui, true)
+      return true
+    } catch Error as refreshError {
+      try this.outputDebugLine(AKApp.LOG_WARNING, "Settings could not be refreshed: " refreshError.Message, Map("source", "core"))
+      return false
+    }
+  }
+
+  _activateSettingsWindow() {
+    WinActivate("ahk_id " this._settingsGui.hWnd)
   }
 
   _getWebViewSettings() {
@@ -137,7 +175,8 @@ class AKGui extends AKBase {
     return settings
   }
 
-  _populateSettingsPage(nw) {
+  _populateSettingsPage(nw, preserveView:=false) {
+    this._traceSettingsStartup("Populate begin")
     cfg := this.App.Config
 
     availablePlugins := this.App._getAvailablePlugins()
@@ -168,12 +207,14 @@ class AKGui extends AKBase {
       "title", this.App.ScriptName " — Settings"
     )
 
-    if (this._settingsOpenPage != "")
-      state["openPage"] := this._settingsOpenPage
-    if (IsObject(this._settingsPageRequest))
-      state["pageRequest"] := this._settingsPageRequest
-    this._settingsOpenPage := ""
-    this._settingsPageRequest := 0
+    if (!preserveView) {
+      if (this._settingsOpenPage != "")
+        state["openPage"] := this._settingsOpenPage
+      if (IsObject(this._settingsPageRequest))
+        state["pageRequest"] := this._settingsPageRequest
+      this._settingsOpenPage := ""
+      this._settingsPageRequest := 0
+    }
 
     if (AKBase._hasBindingProblems && !state.Has("openPage")) {
       state["openPage"] := "logs"
@@ -183,13 +224,16 @@ class AKGui extends AKBase {
     js := "(() => {`n"
     js .= "  const state = " . jsongo.Stringify(state) . ";`n"
     js .= "  if (window.SettingsPageBridge && typeof window.SettingsPageBridge.applyState === 'function') {`n"
-    js .= "    try { window.SettingsPageBridge.applyState(state); } catch (error) { console.error('Failed to apply settings state', error); }`n"
+    js .= "    try { window.SettingsPageBridge.applyState(state, " jsongo.Stringify(Map("preserveView", !!preserveView)) "); } catch (error) { console.error('Failed to apply settings state', error); }`n"
     js .= "  }`n"
     js .= "})();`n"
 
     if (this.App.Config.GENERAL.DebugLevel >= 4)
       FileOpen(A_ScriptDir "\_debug.js", "w", "UTF-8").Write(js)
+    this._traceSettingsStartup("Apply state begin")
     nw.ExecuteScriptAsync(js)
+    this._traceSettingsStartup("Apply state end")
+    this._traceSettingsStartup("Populate end")
   }
 
   _setSettingsNavigationRequest(openPage, pageRequest) {
@@ -306,7 +350,10 @@ class AKGui extends AKBase {
   }
 
   _togglePlugin(pluginId, enabled) {
-    return this.App.TogglePlugin(pluginId, enabled)
+    result := this.App.TogglePlugin(pluginId, enabled)
+    if (jsongo.Parse(result).Get("ok", false))
+      this.RefreshSettingsState()
+    return result
   }
 
   _setPluginDebugLevel(pluginId, level) {

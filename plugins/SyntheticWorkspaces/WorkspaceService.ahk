@@ -13,6 +13,8 @@ class SyntheticWorkspaceService {
     this._workspaceRuntime := workspaceRuntime
     this._overviewRuntime := overviewRuntime
     this._isRunning := false
+    this._starting := false
+    this.StartupProgress := 0
   }
 
   static CreateDefaultModel() {
@@ -29,29 +31,42 @@ class SyntheticWorkspaceService {
   }
 
   Start() {
-    if (this._isRunning)
+    if (this._isRunning || this._starting)
       return false
+    this._starting := true
     workspaceStarted := false
     try {
       if (IsObject(this._workspaceRuntime)) {
+        this._reportStartupStage("Starting the workspace runtime")
+        this._requireStartupActive()
         this._callCapability(this._workspaceRuntime, "Start", "workspace runtime lifecycle")
         workspaceStarted := true
+        this._requireStartupActive()
       }
-      if (IsObject(this._overviewRuntime))
+      if (IsObject(this._overviewRuntime)) {
+        this._reportStartupStage("Starting the overview runtime")
+        this._requireStartupActive()
         this._callCapability(this._overviewRuntime, "Start", "overview runtime lifecycle")
+        this._requireStartupActive()
+      }
+      this._requireStartupActive()
       this._isRunning := true
+      this._reportStartupStage("Workspace services are ready")
+      this._requireStartupActive()
       return true
     } catch Error as startError {
       if (workspaceStarted)
         try this._callCapability(this._workspaceRuntime, "Stop", "workspace runtime lifecycle")
+      this._isRunning := false
       throw startError
-    }
+    } finally this._starting := false
   }
 
   Stop() {
-    if (!this._isRunning)
+    if (!this._isRunning && !this._starting)
       return false
     this._isRunning := false
+    this._starting := false
     stopError := 0
     if (IsObject(this._overviewRuntime)) {
       try this._callCapability(this._overviewRuntime, "Stop", "overview runtime lifecycle")
@@ -72,6 +87,16 @@ class SyntheticWorkspaceService {
 
   IsRunning() {
     return this._isRunning
+  }
+
+  _reportStartupStage(stage) {
+    if (IsObject(this.StartupProgress))
+      try this.StartupProgress.Call(stage)
+  }
+
+  _requireStartupActive() {
+    if (!this._starting)
+      throw Error("Workspace startup was cancelled")
   }
 
   SwitchSyntheticWorkspace(slotId) {

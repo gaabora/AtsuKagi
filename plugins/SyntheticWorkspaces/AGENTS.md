@@ -32,6 +32,8 @@
 - Keep observed, desired, and pending runtime window state in separate maps.
 - Public plugin actions must delegate to `SyntheticWorkspaceService`.
 - Missing workspace or overview runtimes must fail clearly instead of reporting success.
+- Stopping during service startup must clean an already-starting runtime and cancel the remaining startup steps. Do not publish the service as running after such cancellation.
+- Startup reports safe stage names through the optional host callback. Native discovery progress reports counts and operation names, not window handles, process IDs, titles, or paths. Missing or failed diagnostics callbacks must not change startup behavior.
 - Portable files must not call `WinGet*`, `WinMove`, `DllCall`, or other platform APIs.
 - A switch commits the active workspace and one model revision only after apply and read-back verification; it permits one refresh and repair pass.
 - Transaction events must reflect a relevant state change. Ignore unchanged notifications and non-focus events for excluded windows. Keep a distinct show event for expected restoration, and keep real creation, disappearance, external geometry, and unexpected focus changes guarded.

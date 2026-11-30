@@ -32,6 +32,9 @@ APP.AddPlugin('GeneralHandlers')
 
 APP.BindAllHotkeys()
 
+if (APP.Config.GENERAL.DebugLevel >= 4)
+  APP.GUI.ShowSettings()
+
 launchSuspendRequested := GetKeyState("Ctrl", "P")
 
 if (launchSuspendRequested) {

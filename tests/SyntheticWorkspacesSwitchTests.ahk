@@ -4,6 +4,8 @@
 #Include Yunit\Stdout.ahk
 #Include DescriptorTestHelpers.ahk
 #Include ..\plugins\SyntheticWorkspaces\WorkspaceRuntime.ahk
+#Include ..\plugins\SyntheticWorkspaces\Windows\WindowBackend.ahk
+#Include ..\plugins\SyntheticWorkspaces\Windows\WindowEventService.ahk
 
 if (A_Args.Length && A_Args[1] = "--cli")
    Yunit.Use(YunitStdOut).Test(SyntheticWorkspacesSwitchTests)
@@ -140,6 +142,60 @@ class SyntheticWorkspaceSwitchSnapshotBackendTestDouble {
    }
 }
 
+class SyntheticWorkspaceClassifiedSwitchSnapshotBackend extends SyntheticWorkspaceSwitchSnapshotBackendTestDouble {
+   __New(snapshots) {
+      this.Classifier := WindowsSyntheticWorkspaceWindowBackend(0, 0, 900)
+      this.OnFullRead := 0
+      this.OnSingleRead := 0
+      super.__New(snapshots)
+   }
+
+   SetSnapshot(snapshot) {
+      classification := this.Classifier.ClassifySnapshot(snapshot)
+      snapshot["classification"] := classification["class"]
+      snapshot["classificationReason"] := classification["reason"]
+      super.SetSnapshot(snapshot)
+   }
+
+   ReadTopLevelWindowSnapshots() {
+      snapshots := super.ReadTopLevelWindowSnapshots()
+      if (IsObject(this.OnFullRead))
+         this.OnFullRead.Call()
+      return snapshots
+   }
+
+   ReadWindowSnapshot(windowHwnd) {
+      snapshot := super.ReadWindowSnapshot(windowHwnd)
+      if (IsObject(this.OnSingleRead)) {
+         snapshot := CloneSyntheticWorkspaceSwitchValue(snapshot)
+         this.OnSingleRead.Call()
+      }
+      return snapshot
+   }
+
+   ReadReconciliationWindowSnapshots() {
+      return this.ReadTopLevelWindowSnapshots()
+   }
+}
+
+class SyntheticWorkspaceQueuedSwitchEventService extends WindowsSyntheticWorkspaceWindowEventService {
+   Start(eventCallback, reconciliationCallback) {
+      this._eventCallback := eventCallback
+      this._reconciliationCallback := reconciliationCallback
+      this._isRunning := true
+      return true
+   }
+
+   _isChildWindow(windowHwnd) => false
+
+   _scheduleEventDrain() {
+      if (this._isRunning && !this._drainingEvents && this._pendingEvents.Length && this._eventDeliveryError = "")
+         this._eventDrainScheduled := true
+   }
+
+   RequestReconciliation() => true
+}
+
 class SyntheticWorkspacePlacementBackendTestDouble {
    __New() {
       this.StartCount := 0
@@ -155,6 +211,7 @@ class SyntheticWorkspacePlacementBackendTestDouble {
       this.LastVerificationError := ""
       this.LastPlan := 0
       this.OnApply := 0
+      this.OnVerify := 0
       this.ExternalChangeOnApplyCount := 0
       this.ExternalChangeHwnd := 0
       this.ExternalChangeProperty := ""
@@ -203,6 +260,8 @@ class SyntheticWorkspacePlacementBackendTestDouble {
 
    VerifyPlan(plan) {
       this.VerifyCount += 1
+      if (IsObject(this.OnVerify))
+         this.OnVerify.Call(plan, this)
       this.LastVerificationError := this.VerifyErrors.Length ? this.VerifyErrors.RemoveAt(1) : ""
       return this.VerifyResults.Length ? this.VerifyResults.RemoveAt(1) : true
    }
@@ -815,6 +874,196 @@ class SyntheticWorkspacesSwitchTests {
          runtime.Stop()
       }
    }
+
+   T36_OwnedD3DGeometryCreationAndDestructionDoNotCancelTheSwitch() {
+      for eventType in ["geometry", "create", "destroy"] {
+         model := CreateSyntheticWorkspaceSwitchModel()
+         initialSnapshots := [CreateSyntheticWorkspaceSwitchSnapshot(3601)]
+         if (eventType != "create")
+            initialSnapshots.Push(CreateSyntheticWorkspaceSwitchRenderingSurface(3602, 3601))
+         snapshots := SyntheticWorkspaceClassifiedSwitchSnapshotBackend(initialSnapshots)
+         placement := SyntheticWorkspacePlacementBackendTestDouble()
+         runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+         runtime.Start()
+         placement.OnApply := SyntheticWorkspaceSwitchChangeRenderingSurface.Bind(runtime, snapshots, eventType, 3602, 3601)
+         runtime.SwitchWorkspace(model.GetActiveWorkspaceId())
+         Yunit.assert(placement.ApplyCount = 1 && placement.VerifyCount = 1 && model.GetRevision() = 1, "an actual-classified owned rendering surface must not invalidate a verified workspace switch")
+         runtime.Stop()
+      }
+   }
+
+   T37_RealModalAndManagedGeometryChangesStillFailAfterOneRepair() {
+      for windowClass in ["#32770", "Chrome_WidgetWin_1"] {
+         model := CreateSyntheticWorkspaceSwitchModel()
+         owned := windowClass = "#32770"
+         changed := CreateSyntheticWorkspaceSwitchSnapshot(3702, Map("windowClass", windowClass, "executableName", "ChatGPT.exe", "ownerHwnd", owned ? 3701 : 0, "rootOwnerHwnd", owned ? 3701 : 3702))
+         snapshots := SyntheticWorkspaceClassifiedSwitchSnapshotBackend([CreateSyntheticWorkspaceSwitchSnapshot(3701), changed])
+         placement := SyntheticWorkspacePlacementBackendTestDouble()
+         runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+         runtime.Start()
+         expectedClass := owned ? "owned-dialog" : "managed"
+         Yunit.assert(runtime.Cache.GetByHwnd(3702).Classification = expectedClass, "normal app windows and modal dialogs must stay managed")
+         placement.OnApply := (plan, backend) => SyntheticWorkspaceSwitchRepeatedGeometryChange(runtime, snapshots, 3702)
+         failed := false
+         try runtime.SwitchWorkspace(model.GetActiveWorkspaceId())
+         catch Error
+            failed := true
+         Yunit.assert(failed && placement.ApplyCount = 2 && !model.GetRevision(), "repeated external geometry changes must remain guarded after the one repair attempt")
+         AssertSourceContainsAll(runtime.LastSwitchError, ["attempt=2", "event=geometry", "class=" expectedClass, "property=geometry"], "real window geometry failure")
+         runtime.Stop()
+      }
+   }
+
+   T38_OwnedD3DNotificationsDuringRefreshDoNotMakeThePlanStale() {
+      for eventType in ["geometry", "create", "destroy"] {
+         model := CreateSyntheticWorkspaceSwitchModel()
+         initialSnapshots := [CreateSyntheticWorkspaceSwitchSnapshot(3801)]
+         if (eventType != "create")
+            initialSnapshots.Push(CreateSyntheticWorkspaceSwitchRenderingSurface(3802, 3801))
+         snapshots := SyntheticWorkspaceClassifiedSwitchSnapshotBackend(initialSnapshots)
+         placement := SyntheticWorkspacePlacementBackendTestDouble()
+         runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+         runtime.Start()
+         phases := []
+         snapshots.OnFullRead := SyntheticWorkspaceSwitchRenderingSurfaceDuringRefresh.Bind(runtime, snapshots, eventType, 3802, 3801, phases)
+         runtime.SwitchWorkspace(model.GetActiveWorkspaceId())
+         Yunit.assert(phases.Length = 1 && phases[1] = "refresh" && placement.ApplyCount = 1 && model.GetRevision() = 1, "auxiliary rendering notifications during initial refresh must not make the first plan stale")
+         snapshots.OnFullRead := 0
+         runtime.Stop()
+      }
+   }
+
+   T39_QueuedGeometryDuringVerificationCannotBeCommitted() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(3901)])
+      events := SyntheticWorkspaceQueuedSwitchEventService()
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, events, placement)
+      runtime.Start()
+      placement.OnVerify := (plan, backend) => QueueSyntheticWorkspaceExternalGeometry(snapshots, events, 3901)
+      failed := false
+      try runtime.SwitchWorkspace(model.GetActiveWorkspaceId())
+      catch Error
+         failed := true
+      Yunit.assert(failed && placement.ApplyCount = 2 && placement.VerifyCount = 2 && !model.GetRevision(), "events captured during verification must be delivered before committing")
+      AssertSourceContainsAll(runtime.LastSwitchError, ["phase=after-verify", "event=geometry", "property=geometry"], "queued geometry guard")
+      runtime.Stop()
+   }
+
+   T40_PreApplyDrainSkipsTheStalePlanBeforeNativeChanges() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceClassifiedSwitchSnapshotBackend([CreateSyntheticWorkspaceSwitchSnapshot(4001)])
+      events := SyntheticWorkspaceQueuedSwitchEventService()
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, events, placement)
+      runtime.Start()
+      snapshots.OnFullRead := QueueSyntheticWorkspaceCreatedWindow.Bind(snapshots, events)
+      runtime.SwitchWorkspace(model.GetActiveWorkspaceId())
+      Yunit.assert(snapshots.FullReadCount = 3 && placement.ApplyCount = 1 && model.GetRevision() = 1, "a queued creation must rebuild the plan before the first apply")
+      Yunit.assert(placement.LastPlan["windows"].Length = 2, "the one repair must include the newly created managed window")
+      runtime.Stop()
+   }
+
+   T41_EventOverflowCannotCommitAndRestoresSafeWindowAccess() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(4101)])
+      events := SyntheticWorkspaceQueuedSwitchEventService()
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, events, placement)
+      runtime.Start()
+      loop WindowsSyntheticWorkspaceWindowEventService.MAX_PENDING_EVENTS + 1
+         events._queueWindowEvent(Map("type", "create", "hwnd", A_Index, "nativeEvent", 0, "eventTime", 1))
+      try runtime.SwitchWorkspace(model.GetActiveWorkspaceId())
+      Yunit.assert(!model.GetRevision() && !placement.ApplyCount && placement.EmergencyCount = 1, "overflow must fail before apply and restore safe access")
+      Yunit.assert(!runtime.IsSwitchingEnabled() && !runtime.Cache.GetByHwnd(4101).State.Pending.Count && events.DrainPending()["status"] = "failed", "transaction pending state must clear while event failure stays sticky")
+      runtime.Stop()
+   }
+
+   T42_OutsideTransactionDeliveryFailureAlsoRestoresWindowAccess() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(4201)])
+      events := SyntheticWorkspaceQueuedSwitchEventService()
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, events, placement)
+      runtime.Start()
+      events._eventCallback := (eventData) => Integer("invalid event callback")
+      events._queueWindowEvent(Map("type", "geometry", "hwnd", 4201, "nativeEvent", 0, "eventTime", 1))
+      try runtime.Reconcile()
+      Yunit.assert(!runtime.IsSwitchingEnabled() && placement.EmergencyCount = 1 && runtime.LastSwitchError != "", "a broken delivery callback must not leave windows behind covers")
+      runtime.Stop()
+   }
+
+   T43_QueuedGeometryCapturedDuringReadBackBlocksCommit() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceClassifiedSwitchSnapshotBackend([CreateSyntheticWorkspaceSwitchSnapshot(4301)])
+      events := SyntheticWorkspaceQueuedSwitchEventService()
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, events, placement)
+      runtime.Start()
+      snapshots.OnSingleRead := () => QueueSyntheticWorkspaceReadBackGeometry(runtime, snapshots, events, 4301)
+      try runtime.SwitchWorkspace(model.GetActiveWorkspaceId())
+      Yunit.assert(!model.GetRevision() && placement.ApplyCount = 2, "events captured after snapshot reads must be checked before commit")
+      AssertSourceContainsAll(runtime.LastSwitchError, ["phase=before-commit", "event=geometry"], "read-back queued geometry")
+      runtime.Stop()
+   }
+
+   T44_QueuedActivationSwitchesThroughReconciliationOutsideDelivery() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceClassifiedSwitchSnapshotBackend([CreateSyntheticWorkspaceSwitchSnapshot(4401), CreateSyntheticWorkspaceSwitchSnapshot(4402)])
+      events := SyntheticWorkspaceQueuedSwitchEventService()
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, events, placement)
+      runtime.Start()
+      destination := model.GetWorkspaceIdForSlot("e")
+      runtime.Cache.GetByHwnd(4402).AssignWorkspace(destination)
+      placement.ForegroundHwnd := 4402
+      events._onWinEvent(0, WindowsSyntheticWorkspaceWindowEventService.EVENT_SYSTEM_FOREGROUND, 4402, 0, 0, 0, 1)
+      events.DrainPending(64, 100)
+      Yunit.assert(!placement.ApplyCount && model.GetActiveWorkspaceId() != destination, "activation delivery must not recursively start a switch")
+      runtime.Reconcile()
+      Yunit.assert(model.GetActiveWorkspaceId() = destination && placement.ApplyCount = 1, "reconciliation must perform the same guarded activation switch after delivery")
+      runtime.Stop()
+   }
+}
+
+QueueSyntheticWorkspaceReadBackGeometry(runtime, snapshots, events, windowHwnd) {
+   if (runtime._transactionPhase = "read-back")
+      QueueSyntheticWorkspaceExternalGeometry(snapshots, events, windowHwnd)
+}
+
+QueueSyntheticWorkspaceExternalGeometry(snapshots, events, windowHwnd) {
+   snapshots.SnapshotsByHwnd[windowHwnd]["geometry"]["left"] += 100
+   events._onWinEvent(0, WindowsSyntheticWorkspaceWindowEventService.EVENT_OBJECT_LOCATIONCHANGE, windowHwnd, 0, 0, 0, 1)
+}
+
+QueueSyntheticWorkspaceCreatedWindow(snapshots, events) {
+   snapshots.OnFullRead := 0
+   snapshots.SetSnapshot(CreateSyntheticWorkspaceSwitchSnapshot(4002))
+   events._onWinEvent(0, WindowsSyntheticWorkspaceWindowEventService.EVENT_OBJECT_CREATE, 4002, 0, 0, 0, 1)
+}
+
+CreateSyntheticWorkspaceSwitchRenderingSurface(windowHwnd, ownerHwnd) {
+   return CreateSyntheticWorkspaceSwitchSnapshot(windowHwnd, Map("windowClass", "Intermediate D3D Window", "executableName", "ChatGPT.exe", "child", true, "ownerHwnd", ownerHwnd, "rootOwnerHwnd", ownerHwnd))
+}
+
+SyntheticWorkspaceSwitchChangeRenderingSurface(runtime, snapshots, eventType, windowHwnd, ownerHwnd, *) {
+   if (eventType = "create")
+      snapshots.SetSnapshot(CreateSyntheticWorkspaceSwitchRenderingSurface(windowHwnd, ownerHwnd))
+   else if (eventType = "destroy")
+      snapshots.SnapshotsByHwnd.Delete(windowHwnd)
+   else
+      snapshots.SnapshotsByHwnd[windowHwnd]["geometry"]["left"] += 100
+   runtime._handleNativeWindowEvent(Map("type", eventType, "hwnd", windowHwnd))
+}
+
+SyntheticWorkspaceSwitchRepeatedGeometryChange(runtime, snapshots, windowHwnd) {
+   snapshots.SnapshotsByHwnd[windowHwnd]["geometry"]["left"] += 100
+   runtime._handleNativeWindowEvent(Map("type", "geometry", "hwnd", windowHwnd))
+}
+
+SyntheticWorkspaceSwitchRenderingSurfaceDuringRefresh(runtime, snapshots, eventType, windowHwnd, ownerHwnd, phases) {
+   phases.Push(runtime._transactionPhase)
+   SyntheticWorkspaceSwitchChangeRenderingSurface(runtime, snapshots, eventType, windowHwnd, ownerHwnd)
 }
 
 SyntheticWorkspaceSwitchAttemptNestedMove(runtime, destinationId) {

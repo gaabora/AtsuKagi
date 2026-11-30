@@ -11,7 +11,12 @@ class SyntheticWorkspacesController {
 
   applyState(state) {
     const section = document.getElementById('section-plugin-SyntheticWorkspaces');
-    if (!section) return;
+    const page = state?.plugins?.pages?.find((entry) => entry.id === 'SyntheticWorkspaces');
+    const disabled = page?.enabled === false || page?.enabled === 0 || (state?.plugins?.disabled || []).some((pluginId) => `${pluginId}`.toLowerCase() === 'syntheticworkspaces');
+    if (!section || disabled || state?.syntheticWorkspaces?.enabled === false || state?.syntheticWorkspaces?.enabled === 0) {
+      this._discardView();
+      return;
+    }
     if (!this.root || this.root.parentElement !== section) {
       this.root = document.createElement('div');
       this.root.className = 'setting-group synthetic-workspaces-settings';
@@ -25,6 +30,16 @@ class SyntheticWorkspacesController {
     }
     this.actionError = '';
     this._applySettings(state?.syntheticWorkspaces);
+  }
+
+  _discardView() {
+    for (const row of this.rows.values()) row.queuedRequest = null;
+    this.root?.remove();
+    this.root = null;
+    this.settings = null;
+    this.rows.clear();
+    this.actionPending = false;
+    this.actionError = '';
   }
 
   _applySettings(settings) {
@@ -47,11 +62,11 @@ class SyntheticWorkspacesController {
       }
       this._updateRow(row, workspace);
     }
-    const labels = { disabled: 'Plugin is disabled.', running: 'Workspaces are running.', stopped: 'Workspaces are stopped.', error: 'Workspaces need attention.' };
+    const labels = { loading: 'Workspaces are starting.', disabled: 'Plugin is disabled.', running: 'Workspaces are running.', stopped: 'Workspaces are stopped.', error: 'Workspaces need attention.' };
     this.root.querySelector('[data-sw-status]').textContent = this.settings ? labels[this.settings.status] || 'Workspace status is not available.' : 'Workspace details are not in this snapshot.';
     this.root.querySelector('[data-sw-message]').textContent = this.settings?.message || '';
     this.root.querySelector('[data-sw-error]').textContent = this.actionError || this.settings?.error || '';
-    this.root.querySelector('[data-sw-action-reason]').textContent = this.hostBridge.readOnly ? 'This browser snapshot is read-only. Open the application to change settings or run actions.' : this.settings?.actionReason || '';
+    this.root.querySelector('[data-sw-action-reason]').textContent = this.hostBridge.readOnly ? 'This browser snapshot is read-only. Open the application to change settings or run actions.' : this.settings?.actionReason || (this.settings?.status === 'loading' ? 'Wait for startup to finish before using window actions.' : '');
     this._updateButtons();
     SettingsUi.prepare(this.root);
   }
@@ -87,14 +102,16 @@ class SyntheticWorkspacesController {
   }
 
   _updateButtons() {
+    if (!this.root) return;
     const editable = !!this.settings?.canEdit && !this.hostBridge.readOnly;
     for (const row of this.rows.values()) {
       row.name.disabled = !editable;
       row.color.disabled = !editable;
       row.element.querySelectorAll('button').forEach((button) => { button.disabled = !editable; });
     }
-    this.root.querySelector('[data-sw-action="overview"]').disabled = !this.settings?.canOpenOverview || !!this.hostBridge.readOnly || this.actionPending;
-    this.root.querySelector('[data-sw-action="restore"]').disabled = !this.settings?.canRestoreWindows || !!this.hostBridge.readOnly || this.actionPending;
+    const loading = this.settings?.status === 'loading';
+    this.root.querySelector('[data-sw-action="overview"]').disabled = loading || !this.settings?.canOpenOverview || !!this.hostBridge.readOnly || this.actionPending;
+    this.root.querySelector('[data-sw-action="restore"]').disabled = loading || !this.settings?.canRestoreWindows || !!this.hostBridge.readOnly || this.actionPending;
   }
 
   _rowForInput(input) {
@@ -151,6 +168,7 @@ class SyntheticWorkspacesController {
     try {
       const result = await (request.reset ? this.hostBridge.resetSyntheticWorkspaceAppearance(row.workspaceId)
         : this.hostBridge.saveSyntheticWorkspaceAppearance(row.workspaceId, request.customName, request.customColor));
+      if (this.rows.get(row.workspaceId) !== row) return;
       if (!result?.ok) throw new Error(result?.error || 'Could not save workspace settings.');
       if (!result.settings || !Array.isArray(result.settings.workspaces)) throw new Error('The application did not return updated workspace settings.');
       for (const field of ['customName', 'customColor']) {
@@ -170,26 +188,32 @@ class SyntheticWorkspacesController {
       row.pending = false;
       const queued = row.queuedRequest;
       row.queuedRequest = null;
-      if (queued && this.settings?.canEdit && !this.hostBridge.readOnly) void this._saveRequest(row, queued);
+      if (queued && this.rows.get(row.workspaceId) === row && this.settings?.canEdit && !this.hostBridge.readOnly) void this._saveRequest(row, queued);
     }
   }
 
   async _runAction(command) {
     const allowed = command === 'overview' ? this.settings?.canOpenOverview : command === 'restore' && this.settings?.canRestoreWindows;
-    if (!allowed || this.hostBridge.readOnly || this.actionPending) return;
+    if (!allowed || this.settings?.status === 'loading' || this.hostBridge.readOnly || this.actionPending) return;
+    const requestRoot = this.root;
     this.actionPending = true;
     this.actionError = '';
     this._updateButtons();
     try {
       const result = await this.hostBridge.runSyntheticWorkspaceSettingsAction(command);
+      if (this.root !== requestRoot) return;
       if (result?.settings) this._applySettings(result.settings);
       if (!result?.ok) throw new Error(result?.error || 'The workspace action could not run.');
     } catch (error) {
-      this.actionError = error.message || 'The workspace action could not run.';
-      this.root.querySelector('[data-sw-error]').textContent = this.actionError;
+      if (this.root === requestRoot) {
+        this.actionError = error.message || 'The workspace action could not run.';
+        this.root.querySelector('[data-sw-error]').textContent = this.actionError;
+      }
     } finally {
-      this.actionPending = false;
-      this._updateButtons();
+      if (this.root === requestRoot) {
+        this.actionPending = false;
+        this._updateButtons();
+      }
     }
   }
 

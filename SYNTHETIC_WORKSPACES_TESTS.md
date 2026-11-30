@@ -191,18 +191,27 @@ Canonical boundaries: [`PLAN-4`](SYNTHETIC_WORKSPACES_PLAN.md#plan-4), [`STATE-3
 
 Canonical behavior: the main application settings in [`OVERVIEW-5`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-5).
 
-- ✅ The page remains available when the plugin is disabled or startup fails, without starting window services.
-- ✅ Five global options keep their saved values and scalar types while the plugin is off.
+- ✅ Disabled plugin pages, navigation items, and search results are absent; the common Plugins page remains available.
+- ✅ The enabled page shows loading until startup completes and remains available after a startup failure, without reading disabled-plugin state.
+- ✅ Five global options keep their saved values and scalar types when the plugin is enabled again.
+- ✅ Startup completion and settings reopen refresh page data without losing current drafts, selection, focus, or scroll position.
+- ✅ Hotkey binding keeps full startup errors in Logs instead of clearing them.
 - ✅ Eight rows use stable workspace IDs, fixed direction badges, custom names/colors, and inherited defaults after reset.
 - ✅ Appearance edits preserve assignments, geometry, profiles, layouts, focus history, and slot mapping.
 - ✅ Invalid requests, invalid saved state, busy switching, and failed writes do not publish a partial appearance change.
 - ✅ Failed appearance writes retain queued committed geometry. Nested saves cannot replace a newly saved appearance with old values.
 - ✅ Host pushes and delayed replies keep newer drafts, focus, and text selection. Errors remain beside the matching row.
 - ✅ Overview and restore use only the checked command allowlist and central dispatch. Disabled, stopped, failed, and read-only states block unavailable actions.
-- ✅ A pending plugin disable keeps recovery available until reload stops the running engine.
+- ✅ A pending plugin disable hides its settings page at once and keeps central/tray recovery available until reload stops the running engine.
 - ✅ Browser examples remain separate from real snapshots. Old snapshots do not gain invented workspace data.
+- ✅ Child rendering surfaces do not cancel startup restoration on geometry/create/destroy events. Real dialog and main-window changes remain guarded without class-name exceptions.
+- ✅ Native child-window events do not reach runtime metadata queries; a direct child snapshot avoids app identity and icon reads.
+- ✅ Closing a partially started service cleans its runtime and prevents later startup steps from publishing it as running.
+- ✅ Native callbacks never reenter metadata reads. Queued changes during verification block stale commits; queue order, bounds, failure, activation, and cleanup are checked.
 
-Evidence: 331 AHK checks passed across 20 suites, including 17 settings-service and 20 app-host checks. The complete app load check had no warnings. The browser/settings suites passed 25 Node checks, and the overview frontend passed 31. `SyntheticWorkspacesSettingsTests.ahk` uses fake files and windows. `AKAppTests.ahk` checks disabled-page metadata, scalar values, narrow callbacks, action gating, and the real settings-payload builder with a fake WebView. Browser checks cover name/color persistence after reload, reset, default picker color, inline save failure, disabled actions, and light/dark rendering. The running Haribol application was not restarted; full-application and compiled-build checks remain open.
+Evidence (2026-11-30): 368 AHK checks passed across 20 safe suites, including 17 settings-service, 34 app-host, 44 switch, and 16 Windows contract checks. Every suite load check and the complete app `/Validate` check passed without warnings or errors. The browser/settings suites passed 32 Node checks, and the overview frontend passed 31. Settings, lifecycle, and transaction tests use fake files, windows, or native reads; they do not move user windows. Tests cover disabled-page removal, scalar values, loading/error states, quiet refresh, narrow callbacks, central action gating, partial-start cleanup, queued event order and bounds, read-back barriers, deferred activation, and failure recovery.
+
+Browser checks cover saved appearance, reset, inline failures, disabled-page navigation and search, loading, enable/disable, and the real read-only snapshot. With user approval, both a traced launch and a normal launch started all 14 enabled plugins and completed settings WebView creation and state delivery. The fresh application snapshot reported workspace runtime and switching enabled with no startup errors. Native read-only discovery and logical-runtime probes also passed before these launches. This verifies startup with the current user environment, not the full input, tray, reload/exit, multi-monitor, or compiled-build integration gate; those checks remain open.
 
 <a id="test-8"></a>
 ## TEST-8: Later feature checks

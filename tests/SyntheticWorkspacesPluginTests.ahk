@@ -117,6 +117,47 @@ class SyntheticWorkspaceFailingOverviewTestDouble extends SyntheticWorkspaceOver
    }
 }
 
+class SyntheticWorkspaceCancellingRuntimeTestDouble extends SyntheticWorkspaceRuntimeTestDouble {
+   __New() {
+      super.__New()
+      this.OnStart := 0
+      this.Running := false
+   }
+
+   Start() {
+      super.Start()
+      this.Running := true
+      this.OnStart.Call()
+      this.Running := true
+      return true
+   }
+
+   Stop() {
+      this.Running := false
+      return super.Stop()
+   }
+}
+
+class SyntheticWorkspaceFailingStartOverviewTestDouble extends SyntheticWorkspaceOverviewTestDouble {
+   Start() {
+      this.StartCount += 1
+      throw Error("Test overview start failed")
+   }
+}
+
+class SyntheticWorkspaceStartupAppTestDouble {
+   __New() {
+      this.Stages := []
+      this.FailReports := false
+   }
+
+   ReportPluginStartupStage(pluginId, stage) {
+      if (this.FailReports)
+         throw Error("Test startup reporting failed")
+      this.Stages.Push(Map("pluginId", pluginId, "stage", stage))
+   }
+}
+
 class SyntheticWorkspacesPluginTests {
    T01_PluginDescriptorContract() {
       AssertPluginSourceContract("SyntheticWorkspaces", [
@@ -261,5 +302,67 @@ class SyntheticWorkspacesPluginTests {
          plugin._setOverviewInputOpen(true)
          Yunit.assert(plugin.NavigateSyntheticWorkspaceOverview("confirm") && overview.LastAction = "confirm", "the public navigation action must delegate through the portable service")
       } finally plugin._shutdown()
+   }
+
+   T13_PluginReportsStartupStagesOnlyUntilItsServiceStarts() {
+      app := SyntheticWorkspaceStartupAppTestDouble()
+      service := SyntheticWorkspaceService(0, SyntheticWorkspaceRuntimeTestDouble())
+      plugin := SyntheticWorkspaces(app, service)
+      try {
+         plugin._init()
+         stageCount := app.Stages.Length
+         Yunit.assert(stageCount >= 2 && app.Stages[1]["pluginId"] = "SyntheticWorkspaces", "the optional app API must receive safe plugin startup stages")
+         plugin._reportStartupStage("A later operation")
+         Yunit.assert(app.Stages.Length = stageCount, "later operations must not restart the startup status")
+      } finally plugin._shutdown()
+   }
+
+   T14_ServiceReportsRuntimeOrderWithoutStartingNativeServices() {
+      stages := []
+      service := SyntheticWorkspaceService(0, SyntheticWorkspaceRuntimeTestDouble(), SyntheticWorkspaceOverviewTestDouble())
+      service.StartupProgress := (stage) => stages.Push(stage)
+      try {
+         service.Start()
+         Yunit.assert(stages.Length = 3 && InStr(stages[1], "workspace runtime") && InStr(stages[2], "overview runtime") && InStr(stages[3], "ready"), "service phases must identify which runtime is starting")
+      } finally service.Stop()
+   }
+
+   T15_FailedProgressCallbacksDoNotStopThePluginOrService() {
+      app := SyntheticWorkspaceStartupAppTestDouble()
+      app.FailReports := true
+      service := SyntheticWorkspaceService(0, SyntheticWorkspaceRuntimeTestDouble(), SyntheticWorkspaceOverviewTestDouble())
+      service.StartupProgress := (stage) => Integer("invalid stage")
+      plugin := SyntheticWorkspaces(app, service)
+      try {
+         Yunit.assert(plugin._init() && service.IsRunning(), "diagnostic callback errors must not stop plugin or service startup")
+      } finally plugin._shutdown()
+   }
+
+   T16_StopDuringRuntimeStartupCleansUpAndCancelsPublication() {
+      workspaceRuntime := SyntheticWorkspaceCancellingRuntimeTestDouble()
+      overviewRuntime := SyntheticWorkspaceOverviewTestDouble()
+      service := SyntheticWorkspaceService(0, workspaceRuntime, overviewRuntime)
+      workspaceRuntime.OnStart := () => service.Stop()
+      cancelled := false
+      try service.Start()
+      catch Error as startError
+         cancelled := InStr(startError.Message, "cancelled")
+      Yunit.assert(cancelled && !service.IsRunning() && !service._starting, "a stopped startup must not publish a running service")
+      Yunit.assert(!workspaceRuntime.Running && workspaceRuntime.StopCount >= 1 && !overviewRuntime.StartCount, "partial runtime resources must be stopped and the overview must not start")
+      stoppedCount := workspaceRuntime.StopCount
+      Yunit.assert(!service.Stop() && workspaceRuntime.StopCount = stoppedCount, "cleanup after a cancelled startup must remain idempotent")
+   }
+
+   T17_OverviewStartFailureStillStopsTheStartedWorkspaceRuntime() {
+      workspaceRuntime := SyntheticWorkspaceRuntimeTestDouble()
+      overviewRuntime := SyntheticWorkspaceFailingStartOverviewTestDouble()
+      service := SyntheticWorkspaceService(0, workspaceRuntime, overviewRuntime)
+      failed := false
+      try service.Start()
+      catch Error as startError
+         failed := InStr(startError.Message, "overview start failed")
+      Yunit.assert(failed && !service.IsRunning() && !service._starting, "failed overview startup must clear both service lifecycle flags")
+      Yunit.assert(workspaceRuntime.StartCount = 1 && workspaceRuntime.StopCount = 1, "overview failure must retain workspace rollback cleanup")
+      Yunit.assert(!service.Stop() && workspaceRuntime.StopCount = 1, "later stop must not repeat completed cleanup")
    }
 }

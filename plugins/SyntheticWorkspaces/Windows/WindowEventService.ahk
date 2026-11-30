@@ -14,6 +14,8 @@ class WindowsSyntheticWorkspaceWindowEventService {
   static CHILDID_SELF := 0
   static WINEVENT_OUTOFCONTEXT := 0x0000
   static WINEVENT_SKIPOWNPROCESS := 0x0002
+  static WS_CHILD := 0x40000000
+  static MAX_PENDING_EVENTS := 2048
 
   __New(reconciliationIntervalMs:=1500) {
     if (!IsNumber(reconciliationIntervalMs) || reconciliationIntervalMs < 1)
@@ -26,6 +28,12 @@ class WindowsSyntheticWorkspaceWindowEventService {
     this._winEventHooks := []
     this._reconciliationTimer := this._onReconciliationTimer.Bind(this)
     this._requestedReconciliationTimer := this._onRequestedReconciliation.Bind(this)
+    this._eventDrainTimer := this._onEventDrainTimer.Bind(this)
+    this._pendingEvents := []
+    this._coalescibleByHwnd := Map()
+    this._eventDrainScheduled := false
+    this._drainingEvents := false
+    this._eventDeliveryError := ""
     this._reconciliationRequested := false
     this._timerStarted := false
     this._reconciliationPaused := false
@@ -70,6 +78,92 @@ class WindowsSyntheticWorkspaceWindowEventService {
     return this._isRunning
   }
 
+  IsDeliveringEvent() {
+    return this._drainingEvents
+  }
+
+  DrainPending(maxEvents:=64, maxDurationMs:=8) {
+    if (this._eventDeliveryError != "")
+      return this._eventDrainResult("failed")
+    if (this._drainingEvents)
+      return this._eventDrainResult("busy")
+    this._drainingEvents := true
+    startedAt := A_TickCount
+    delivered := 0
+    try {
+      while (this._isRunning && this._pendingEvents.Length && delivered < maxEvents) {
+        eventData := this._pendingEvents.RemoveAt(1)
+        windowHwnd := eventData["hwnd"]
+        eventType := eventData["type"]
+        if (this._coalescibleByHwnd.Has(windowHwnd)) {
+          byType := this._coalescibleByHwnd[windowHwnd]
+          if (byType.Has(eventType) && byType[eventType] = eventData)
+            byType.Delete(eventType)
+          if (!byType.Count)
+            this._coalescibleByHwnd.Delete(windowHwnd)
+        }
+        try this._eventCallback.Call(eventData)
+        catch Error as deliveryError {
+          this._eventDeliveryError := deliveryError.Message
+          this.LastCallbackError := deliveryError.Message
+          break
+        }
+        delivered += 1
+        if (this._eventDeliveryError != "" || A_TickCount - startedAt >= maxDurationMs)
+          break
+      }
+    } finally {
+      this._drainingEvents := false
+      this._scheduleEventDrain()
+    }
+    return this._eventDrainResult(this._eventDeliveryError != "" ? "failed" : this._pendingEvents.Length ? "busy" : "settled")
+  }
+
+  _eventDrainResult(status) {
+    return Map("status", status, "pending", this._pendingEvents.Length, "reason", this._eventDeliveryError)
+  }
+
+  _queueWindowEvent(eventData) {
+    if (this._eventDeliveryError != "")
+      return
+    windowHwnd := eventData["hwnd"]
+    eventType := eventData["type"]
+    coalescible := eventType = "geometry" || eventType = "state" || eventType = "stack" || eventType = "title"
+    if (eventType = "create" || eventType = "destroy") {
+      if (this._coalescibleByHwnd.Has(windowHwnd))
+        this._coalescibleByHwnd.Delete(windowHwnd)
+    } else if (coalescible && this._coalescibleByHwnd.Has(windowHwnd) && this._coalescibleByHwnd[windowHwnd].Has(eventType)) {
+      queued := this._coalescibleByHwnd[windowHwnd][eventType]
+      queued["nativeEvent"] := eventData["nativeEvent"]
+      queued["eventTime"] := eventData["eventTime"]
+      return
+    }
+    if (this._pendingEvents.Length >= WindowsSyntheticWorkspaceWindowEventService.MAX_PENDING_EVENTS) {
+      this._eventDeliveryError := "Native window event queue overflow"
+      this.LastCallbackError := this._eventDeliveryError
+      return
+    }
+    this._pendingEvents.Push(eventData)
+    if (coalescible) {
+      if (!this._coalescibleByHwnd.Has(windowHwnd))
+        this._coalescibleByHwnd[windowHwnd] := Map()
+      this._coalescibleByHwnd[windowHwnd][eventType] := eventData
+    }
+    this._scheduleEventDrain()
+  }
+
+  _scheduleEventDrain() {
+    if (!this._isRunning || this._drainingEvents || this._eventDrainScheduled || !this._pendingEvents.Length || this._eventDeliveryError != "")
+      return
+    this._eventDrainScheduled := true
+    SetTimer(this._eventDrainTimer, -1)
+  }
+
+  _onEventDrainTimer() {
+    this._eventDrainScheduled := false
+    this.DrainPending()
+  }
+
   SetReconciliationPaused(paused) {
     this._reconciliationPaused := !!paused
   }
@@ -104,6 +198,11 @@ class WindowsSyntheticWorkspaceWindowEventService {
 
   _cleanup() {
     this._isRunning := false
+    try SetTimer(this._eventDrainTimer, 0)
+    this._eventDrainScheduled := false
+    this._pendingEvents := []
+    this._coalescibleByHwnd := Map()
+    this._eventDeliveryError := ""
     try SetTimer(this._requestedReconciliationTimer, 0)
     this._reconciliationRequested := false
     if (this._timerStarted) {
@@ -130,17 +229,17 @@ class WindowsSyntheticWorkspaceWindowEventService {
     isChildObjectEvent := nativeEvent >= WindowsSyntheticWorkspaceWindowEventService.EVENT_OBJECT_CREATE && (objectId != WindowsSyntheticWorkspaceWindowEventService.OBJID_WINDOW || childId != WindowsSyntheticWorkspaceWindowEventService.CHILDID_SELF)
     if (isChildObjectEvent)
       return
+    if (this._isChildWindow(windowHwnd))
+      return
     eventType := this._getEventType(nativeEvent)
     if (eventType = "")
       return
     eventData := Map("type", eventType, "hwnd", windowHwnd, "nativeEvent", nativeEvent, "eventTime", eventTime)
-    try this._eventCallback.Call(eventData)
-    catch Error as callbackError
-      this.LastCallbackError := callbackError.Message
+    this._queueWindowEvent(eventData)
   }
 
   _onReconciliationTimer() {
-    if (!this._isRunning || this._reconciliationPaused)
+    if (!this._isRunning || this._reconciliationPaused || this._drainingEvents)
       return
     try this._reconciliationCallback.Call()
     catch Error as callbackError
@@ -172,6 +271,11 @@ class WindowsSyntheticWorkspaceWindowEventService {
         return "state"
     }
     return ""
+  }
+
+  _isChildWindow(windowHwnd) {
+    styleCall := A_PtrSize = 8 ? "GetWindowLongPtrW" : "GetWindowLongW"
+    return !!(DllCall(styleCall, "Ptr", windowHwnd, "Int", -16, "Ptr") & WindowsSyntheticWorkspaceWindowEventService.WS_CHILD)
   }
 
   _requireCallback(callback, callbackName) {

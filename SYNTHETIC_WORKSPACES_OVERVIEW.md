@@ -150,8 +150,12 @@ Visual states:
 
 ### Main application settings
 
-- Keep a Synthetic Workspaces page in the main settings UI when the plugin is disabled or cannot start. Reading this page must not start window services.
-- Show the current plugin state and a safe failure message. Keep technical details in Logs. A pending disable takes effect after reload; keep recovery available while the engine is still running.
+- Show the Synthetic Workspaces settings page only while the plugin is enabled. Hide disabled plugin pages, navigation items, and search results. The common Plugins page remains available to enable them.
+- Keep the enabled plugin's page available while it starts or after startup fails. Reading this page must not start window services or load disabled-plugin state.
+- Show the current plugin state and a safe failure message. Use a loading state and the current startup step until registration finishes, not a false stopped state. Keep technical details in Logs.
+- Refresh an open settings window after startup and when it is opened again. Keep the selected page, drafts, focus, and scroll position unless that page was disabled; then show Plugins.
+- Automatic debug settings open after plugin startup and hotkey binding, not during workspace restoration.
+- A saved disable takes effect after reload. Hide its settings page at once, but keep central recovery and its tray command available while the engine is still running.
 - Show eight rows in fixed direction order. Each row edits the stable workspace ID's custom name and color and can reset these two fields. An empty value uses the current slot default.
 - Keep the existing CapsLock input, switch timing, extra confirm/back keys, and other-monitor dim settings on this page.
 - Open overview and Restore all windows run only after a button click and through central action dispatch. Disable unavailable actions and show the reason.

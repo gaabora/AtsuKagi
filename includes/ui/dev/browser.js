@@ -4,6 +4,7 @@ class BrowserMockBridge {
     this.readOnly = source === 'debug';
     this.storageKey = `haribol.ui-dev.data.v1.${source}.${scenario}`;
     this.data = this.readOnly ? { state: null, automations: [], runtime: {} } : this.readStorage(localStorage, this.storageKey) || window.createSettingsDevData(scenario);
+    if (!this.readOnly && this.data.pluginReloadPending) this.finishExampleReload();
     this.availableActions = this.readOnly ? [] : ['PreventSleep', 'DismissMatchingWindows', 'ShowLowBatteryOsd', 'ShowTimeUntilSleep', 'StartFakeScreensaver', 'StopFakeScreensaver'];
     this.logId = 0;
   }
@@ -82,6 +83,24 @@ class BrowserMockBridge {
     return { ok: false, success: false, error: 'This snapshot is read-only. Open the application to change settings or run actions.' };
   }
 
+  finishExampleReload() {
+    if (this.readOnly) return this.readOnlyFailure();
+    const disabled = this.data.state.plugins.disabled;
+    (this.data.state.plugins.pages || []).forEach((page) => { page.enabled = !disabled.includes(page.id); });
+    const settings = this.data.state.syntheticWorkspaces;
+    if (settings) {
+      const enabled = !disabled.includes('SyntheticWorkspaces');
+      const failed = this.scenario === 'workspaces-error';
+      const loading = this.scenario === 'workspaces-loading';
+      const running = enabled && !failed && !loading;
+      Object.assign(settings, { enabled, loaded: running, running, switchingEnabled: running, canEdit: enabled,
+        status: !enabled ? 'disabled' : failed ? 'error' : loading ? 'loading' : 'running', canOpenOverview: running, canRestoreWindows: running });
+      settings.message = !enabled ? 'The plugin is disabled.' : loading ? 'The app is loading plugins. Wait for startup to finish.' : failed ? 'The workspace engine could not start.' : 'Workspace switching is running.';
+      settings.actionReason = running ? '' : loading ? 'Wait for startup to finish before using window actions.' : 'Start the plugin before using window actions.';
+    }
+    delete this.data.pluginReloadPending;
+  }
+
   savePluginSetting(pluginId, key, value) {
     if (this.readOnly) return this.readOnlyFailure();
     const page = this.data.state.plugins.pages.find((entry) => entry.id === pluginId);
@@ -137,9 +156,27 @@ class BrowserMockBridge {
 
   togglePlugin(pluginId, enabled) {
     if (this.readOnly) return this.readOnlyFailure();
+    const previous = structuredClone(this.data.state);
     this.data.state.plugins.disabled = this.data.state.plugins.disabled.filter((entry) => entry !== pluginId);
     if (!enabled) this.data.state.plugins.disabled.push(pluginId);
-    return this.persist();
+    const page = this.data.state.plugins.pages.find((entry) => entry.id === pluginId);
+    if (page) page.enabled = enabled;
+    if (pluginId === 'SyntheticWorkspaces' && this.data.state.syntheticWorkspaces) {
+      const settings = this.data.state.syntheticWorkspaces;
+      settings.enabled = enabled;
+      settings.canEdit = enabled;
+      if (enabled && !settings.running) {
+        settings.status = 'stopped';
+        settings.message = 'The enable change is saved. Reload the browser example to start the plugin.';
+      }
+    }
+    this.data.pluginReloadPending = true;
+    const result = this.persist();
+    if (!result.ok) {
+      this.data.state = previous;
+      delete this.data.pluginReloadPending;
+    } else window.settingsPage?.applyState(this.data.state, { preserveView: true });
+    return result;
   }
 
   setPluginDebugLevel(pluginId, level) {
@@ -178,7 +215,7 @@ class BrowserMockBridge {
 
 (() => {
   const params = new URLSearchParams(location.search);
-  const scenarios = ['normal', 'empty', 'long', 'invalid', 'save-error', 'window-highlights', 'workspaces', 'workspaces-disabled', 'workspaces-error'];
+  const scenarios = ['normal', 'empty', 'long', 'invalid', 'save-error', 'window-highlights', 'workspaces', 'workspaces-disabled', 'workspaces-error', 'workspaces-loading'];
   const scenario = scenarios.includes(params.get('scenario')) ? params.get('scenario') : 'normal';
   const source = params.get('source') === 'debug' ? 'debug' : 'examples';
   const bridge = new BrowserMockBridge(scenario, source);

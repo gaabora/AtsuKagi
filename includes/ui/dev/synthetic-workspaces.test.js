@@ -8,6 +8,9 @@ const classesDirectory = path.join(__dirname, '..', 'classes');
 const controllerSource = readFileSync(path.join(classesDirectory, 'SyntheticWorkspacesController.js'), 'utf8');
 const bridgeSource = readFileSync(path.join(classesDirectory, 'AhkHostBridge.js'), 'utf8');
 const pickerSource = readFileSync(path.join(classesDirectory, 'ColorPickerController.js'), 'utf8');
+const rendererSource = readFileSync(path.join(classesDirectory, 'SettingsFormPluginPagesRenderer.js'), 'utf8');
+const searchSource = readFileSync(path.join(classesDirectory, 'SettingsSearchController.js'), 'utf8');
+const pageSource = readFileSync(path.join(classesDirectory, '..', 'Pages', 'SettingsPage.js'), 'utf8');
 
 function createSettings(overrides = {}) {
   return {
@@ -47,7 +50,7 @@ function createHarness(hostBridge = {}) {
     nodes.set(selector, { textContent: '', disabled: false });
   }
   nodes.set('[data-sw-rows]', { children: [], append(element) { this.children.push(element); } });
-  const root = { parentElement: null, innerHTML: '', setAttribute() {}, addEventListener() {}, querySelector(selector) { return nodes.get(selector); }, querySelectorAll() { return []; } };
+  const root = { parentElement: null, innerHTML: '', remove() { this.parentElement = null; }, setAttribute() {}, addEventListener() {}, querySelector(selector) { return nodes.get(selector); }, querySelectorAll() { return []; } };
   const section = { querySelector() { return null; }, insertBefore(element) { element.parentElement = this; } };
   const document = { activeElement: null, getElementById(id) { return id === 'section-plugin-SyntheticWorkspaces' ? section : null; }, createElement() { return root; } };
   const context = vm.createContext({ document, window: {}, SettingsUi: { prepare() {} }, console });
@@ -73,7 +76,7 @@ test('an old snapshot does not invent workspace data or usable actions', () => {
 
 test('eight real rows use host permissions and metadata stays text', () => {
   const { controller, nodes, root } = createHarness();
-  const settings = createSettings({ enabled: false, loaded: false, running: false, switchingEnabled: false, status: 'error', error: '<failed>', canEdit: false, canOpenOverview: false, canRestoreWindows: false });
+  const settings = createSettings({ loaded: false, running: false, switchingEnabled: false, status: 'error', error: '<failed>', canEdit: false, canOpenOverview: false, canRestoreWindows: false });
   settings.workspaces[0].directionLabel = '<img src=x onerror=fail()>';
   controller.applyState({ syntheticWorkspaces: settings });
   assert.equal(controller.rows.size, 8);
@@ -260,4 +263,161 @@ test('the shared picker uses an inherited default without writing the input', ()
   assert.equal(picker.dialogHex.value, '#49A84A');
   assert.deepEqual(Array.from(picker.colorWheel.rgb), [73, 168, 74]);
   assert.equal(picker.targetSwatch.style.background, '#49A84A');
+});
+
+test('turning the plugin off removes only its owned view and drops queued writes', async () => {
+  let finishSave;
+  let calls = 0;
+  const settings = createSettings();
+  const { controller } = createHarness({ saveSyntheticWorkspaceAppearance() { calls += 1; return new Promise((resolve) => { finishSave = resolve; }); } });
+  controller.applyState({ syntheticWorkspaces: settings });
+  const row = controller.rows.get('workspace-1');
+  markInput(controller, row.name, 'First');
+  const saving = controller._saveRow(row);
+  markInput(controller, row.name, 'Queued');
+  controller._saveRow(row);
+  controller.applyState({ syntheticWorkspaces: settings, plugins: { disabled: ['SyntheticWorkspaces'] } });
+  assert.equal(controller.root, null);
+  assert.equal(controller.rows.size, 0);
+  assert.equal(controller.settings, null);
+  finishSave({ ok: true, settings });
+  await saving;
+  assert.equal(calls, 1);
+  assert.equal(controller.root, null);
+});
+
+test('a historical disabled workspace page cannot create rows', () => {
+  for (const state of [
+    { syntheticWorkspaces: createSettings({ enabled: false }) },
+    { syntheticWorkspaces: createSettings(), plugins: { pages: [{ id: 'SyntheticWorkspaces', enabled: 0 }] } }
+  ]) {
+    const { controller } = createHarness();
+    controller.applyState(state);
+    assert.equal(controller.rows.size, 0);
+    assert.equal(controller.root, null);
+  }
+});
+
+test('loading status shows startup help and cannot run window actions', async () => {
+  let calls = 0;
+  const { controller, nodes } = createHarness({ runSyntheticWorkspaceSettingsAction() { calls += 1; } });
+  controller.applyState({ syntheticWorkspaces: createSettings({ status: 'loading', message: 'Loading plugins.' }) });
+  assert.equal(nodes.get('[data-sw-status]').textContent, 'Workspaces are starting.');
+  assert.equal(nodes.get('[data-sw-message]').textContent, 'Loading plugins.');
+  assert.match(nodes.get('[data-sw-action-reason]').textContent, /startup/);
+  assert.equal(nodes.get('[data-sw-action="overview"]').disabled, true);
+  assert.equal(nodes.get('[data-sw-action="restore"]').disabled, true);
+  await controller._runAction('overview');
+  await controller._runAction('restore');
+  assert.equal(calls, 0);
+  const row = controller.rows.get('workspace-1');
+  markInput(controller, row.name, 'Draft during startup');
+  controller.applyState({ syntheticWorkspaces: createSettings() });
+  assert.equal(controller.rows.get('workspace-1'), row);
+  assert.equal(row.name.value, 'Draft during startup');
+  assert.equal(nodes.get('[data-sw-status]').textContent, 'Workspaces are running.');
+});
+
+function createRendererHarness() {
+  const links = new Map();
+  const sections = new Map();
+  const pluginsSlot = {};
+  const nav = {
+    querySelector(selector) {
+      if (selector === '[data-section="plugins"]') return { closest() { return pluginsSlot; } };
+      if (selector === '[data-section="hotkeys"]') return null;
+      const match = /data-section="([^"]+)"/.exec(selector);
+      return match ? links.get(match[1]) : null;
+    },
+    querySelectorAll() { return [...links.values()]; },
+    appendChild(wrapper) { const link = wrapper.children[0]; links.set(link.getAttribute('data-section'), link); }
+  };
+  const content = { querySelectorAll() { return [...sections.values()]; }, appendChild(section) { sections.set(section.id, section); } };
+  const document = {
+    querySelector(selector) { return selector === '.settings-nav' ? nav : content; },
+    getElementById(id) { return sections.get(id); },
+    createElement() {
+      return {
+        children: [], attributes: {}, dataset: {}, className: '',
+        setAttribute(name, value) { this.attributes[name] = value; }, getAttribute(name) { return this.attributes[name]; },
+        appendChild(child) { this.children.push(child); child.parentElement = this; },
+        matches(selector) { return selector === '.nav-item' && this.className === 'nav-item'; },
+        querySelector() { return this.children[0] || null; }, closest() { return this.parentElement || this; },
+        remove() { sections.delete(this.id); links.delete(this.getAttribute('data-section') || this.children[0]?.getAttribute('data-section')); }
+      };
+    }
+  };
+  const context = vm.createContext({ document, CSS: { escape: String }, SettingsFormSerializer: { signature: JSON.stringify } });
+  vm.runInContext(`${rendererSource}\nthis.Renderer = SettingsFormPluginPagesRenderer;`, context);
+  const renderer = new context.Renderer({ _escapeHtml: String, _isPluginResetAllBound: true });
+  renderer._upsertPluginPage = () => {};
+  return { renderer, links, sections };
+}
+
+test('the renderer removes disabled pages and navigation, then adds late enabled pages', () => {
+  const { renderer, links, sections } = createRendererHarness();
+  renderer.renderPluginSettingsPages([{ id: 'First', enabled: true }]);
+  assert.equal(links.has('plugin-First'), true);
+  assert.equal(sections.has('section-plugin-First'), true);
+  renderer.renderPluginSettingsPages([{ id: 'First', enabled: false }, { id: 'Late', enabled: true }, { id: 'Blocked', enabled: true }], ['blocked']);
+  assert.equal(links.has('plugin-First'), false);
+  assert.equal(sections.has('section-plugin-First'), false);
+  assert.equal(links.has('plugin-Late'), true);
+  assert.equal(sections.has('section-plugin-Late'), true);
+  assert.equal(links.has('plugin-Blocked'), false);
+  assert.equal(sections.has('section-plugin-Blocked'), false);
+});
+
+test('search never targets a disabled page, but global hotkey repairs remain available', () => {
+  const context = vm.createContext({ document: { getElementById() { return null; } }, CSS: { escape: String } });
+  vm.runInContext(`${searchSource}\nthis.Search = SettingsSearchController;`, context);
+  const search = Object.create(context.Search.prototype);
+  search.state = { plugins: { disabled: ['First'], pages: [
+    { id: 'First', enabled: true, sections: [{ fields: [{ key: 'Hidden' }] }], actions: [{ action: 'HiddenAction' }] },
+    { id: 'Off', enabled: false, sections: [{ fields: [{ key: 'AlsoHidden' }] }] },
+    { id: 'Visible', enabled: true, sections: [{ fields: [{ key: 'Shown' }] }], actions: [{ action: 'VisibleAction' }] }
+  ] } };
+  search.form = { _hotkeyEntries: [{ hotKey: 'F1', action: 'HiddenAction()' }], getHotkeysForAction(action) { return action === 'HiddenAction' ? ['F1'] : []; } };
+  const entries = search._entries();
+  assert.equal(entries.some((entry) => entry.page === 'plugin-First' || entry.page === 'plugin-Off'), false);
+  assert.equal(entries.some((entry) => entry.page === 'plugin-Visible'), true);
+  assert.equal(entries.some((entry) => entry.page === 'hotkeys' && entry.hotkey === 'F1'), true);
+});
+
+test('quiet refresh preserves navigation, focus, and exact replay while late pages arrive', () => {
+  const shell = { scrollTop: 72 };
+  const document = { activeElement: null, querySelector(selector) { return selector === '.settings-page-shell' ? shell : null; } };
+  const context = vm.createContext({ document, CSS: { escape: String }, performance: { now() { return 0; } }, SettingsUi: { prepare() {} }, console });
+  vm.runInContext(`${pageSource}\nthis.Page = SettingsPage;`, context);
+  const page = Object.create(context.Page.prototype);
+  const applied = [];
+  const navigated = [];
+  const control = { isConnected: true, disabled: false, selectionStart: 2, selectionEnd: 4, selectionDirection: 'backward',
+    closest() { return { id: 'section-plugin-First' }; }, focus() { document.activeElement = this; },
+    setSelectionRange(start, end, direction) { this.selectionStart = start; this.selectionEnd = end; this.selectionDirection = direction; } };
+  document.activeElement = control;
+  Object.assign(page, {
+    _currentSection: 'plugin-First', _lastAppliedState: { plugins: { pages: [{ id: 'First', enabled: true }], disabled: [] } },
+    form: { applyState(state) { applied.push(state); document.activeElement = null; shell.scrollTop = 0; return {}; } },
+    automations: { applyState() {} }, syntheticWorkspaces: { applyState() {} }, search: { applyState() {} },
+    _applyUIScaling() {}, _isVerboseUiDebug() { return false; }, dom: { getNavItem() { return null; } },
+    _showSection(name) { navigated.push(name); this._currentSection = name; }
+  });
+  const state = { openPage: 'logs', pageRequest: { kind: 'automation' }, plugins: { disabled: [], pages: [{ id: 'First', enabled: true }, { id: 'Late', enabled: true }] } };
+  page.applyState(state, { preserveView: 1 });
+  assert.equal(applied[0].openPage, 'plugin-First');
+  assert.equal(applied[0].pageRequest, undefined);
+  assert.equal(applied[0].plugins.pages.length, 2);
+  assert.equal(document.activeElement, control);
+  assert.equal(control.selectionDirection, 'backward');
+  assert.equal(shell.scrollTop, 72);
+  assert.equal(navigated.length, 0);
+  assert.equal(JSON.stringify(page._lastAppliedState), JSON.stringify(state));
+  const disabled = structuredClone(state);
+  disabled.plugins.disabled = ['First'];
+  page.applyState(disabled, { preserveView: 1 });
+  assert.equal(applied[1].plugins.pages.some((entry) => entry.id === 'First'), false);
+  assert.deepEqual(navigated, ['plugins']);
+  assert.equal(document.activeElement, null);
+  assert.equal(shell.scrollTop, 0);
 });

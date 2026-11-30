@@ -693,14 +693,22 @@ class SettingsPage {
   /**
    * Apply state from AHK
    */
-  applyState(state) {
+  applyState(state, options = {}) {
     this._isApplyingState = true;
+    const priorSection = this._currentSection;
+    const focusedControl = options.preserveView ? document.activeElement : null;
+    const selectionStart = focusedControl?.selectionStart;
+    const selectionEnd = focusedControl?.selectionEnd;
+    const selectionDirection = focusedControl?.selectionDirection;
+    const pageShell = document.querySelector('.settings-page-shell');
+    const scrollTop = pageShell?.scrollTop;
     const t0 = performance.now();
-    const prevState = this._lastAppliedState || null;
-    const changes = this.form.applyState(state, prevState);
+    const viewState = this._visibleState(state, options);
+    const prevState = this._visibleState(this._lastAppliedState || null, options);
+    const changes = this.form.applyState(viewState, prevState);
     SettingsUi.prepare(document.querySelector('.settings-content'));
-    this.automations.applyState(state);
-    this.syntheticWorkspaces.applyState(state);
+    this.automations.applyState(viewState);
+    this.syntheticWorkspaces.applyState(viewState);
     this.search.applyState(state);
     const t1 = performance.now();
     // Keep exact incoming AHK payload for DevTools export/import replay.
@@ -725,8 +733,8 @@ class SettingsPage {
       });
     }
 
-    const openPage = `${state?.openPage || ''}`.trim();
-    if (openPage) {
+    const openPage = `${viewState?.openPage || ''}`.trim();
+    if (openPage && (!options.preserveView || openPage !== this._currentSection)) {
       const navEl = this.dom.getNavItem(openPage) || document.querySelector(`.settings-nav .nav-item[data-section="${CSS.escape(openPage)}"]`);
       this._showSection(openPage, navEl);
     }
@@ -735,7 +743,29 @@ class SettingsPage {
       this.logs.setLevelFilter(state.logLevelFilter);
     }
 
+    if (options.preserveView && focusedControl?.isConnected && !focusedControl.disabled) {
+      const section = focusedControl.closest?.('.settings-section');
+      if (!section || section.id === `section-${this._currentSection}`) {
+        if (document.activeElement !== focusedControl) focusedControl.focus({ preventScroll: true });
+        if (typeof selectionStart === 'number' && typeof focusedControl.setSelectionRange === 'function') {
+          focusedControl.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+        }
+      }
+    }
+    if (options.preserveView && pageShell && priorSection === this._currentSection && typeof scrollTop === 'number') pageShell.scrollTop = scrollTop;
+
     this._isApplyingState = false;
+  }
+
+  _visibleState(state, options = {}) {
+    if (!state) return state;
+    const disabled = new Set((state.plugins?.disabled || []).map((pluginId) => `${pluginId}`.toLowerCase()));
+    const pages = (state.plugins?.pages || []).filter((page) => page && page.enabled !== false && page.enabled !== 0 && !disabled.has(`${page.id}`.toLowerCase()));
+    let openPage = `${options.preserveView ? this._currentSection || state.openPage || '' : state.openPage || this._currentSection || ''}`;
+    if (openPage.startsWith('plugin-') && !pages.some((page) => `plugin-${page.id}` === openPage)) openPage = 'plugins';
+    const viewState = { ...state, plugins: { ...state.plugins, pages }, openPage };
+    if (options.preserveView) delete viewState.pageRequest;
+    return viewState;
   }
 
   _isVerboseUiDebug(state) { //FIXME: wth is this, why not use apps debug level

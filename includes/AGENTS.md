@@ -78,7 +78,13 @@
 - `AKGui.ShowSettings` accepts an optional page ID and one-time page request so a tray command can open a specific editor without keeping forced navigation state.
 - `AKApp` calls `OnPluginsReady()` once after all dynamic plugins and their actions are registered, before hotkeys are bound.
 - Plugin creation, configuration, and `_init()` failures stay inside `AKApp.AddPlugin`: report the error without a modal dialog, do not publish the failed instance, and continue loading other plugins and binding hotkeys.
-- Synthetic Workspaces settings use a lightweight descriptor and one app-owned state store even when the plugin is disabled. Reading settings must not construct the window engine. The loaded plugin shares that store through its persistence service.
+- Disabled plugins have no related settings page, navigation item, or search result. The common Plugins page remains available. Apply this rule immediately after a saved disable, even when runtime shutdown still needs reload.
+- Synthetic Workspaces settings use a lightweight descriptor and one app-owned state store while enabled. Reading settings must not construct the window engine or load disabled workspace state. The loaded plugin shares that store through its persistence service.
+- Refresh existing settings after startup and on reopening without activating it during a background refresh. Preserve the current view and edits; move to Plugins only if the selected plugin page was disabled.
+- Automatic debug settings open only after dynamic plugins and hotkey binding finish. Do not create a visible settings window from the app constructor while workspace restoration is still running.
+- Plugin startup reports its current step until success or failure. Synthetic Workspaces must not appear stopped while its constructor or initialization is still running.
+- Hotkey binding and rebinding must not clear startup logs. Keep technical startup errors until the user clears the log.
+- The optional `--startup-trace` argument writes startup stages, full startup errors, and a completion marker to stdout for a diagnostic launch. No flag means no extra stdout output; trace output failures must not stop startup.
 - Workspace settings callbacks accept only a typed appearance request, a reset workspace ID, or the `overview`/`restore` command allowlist. Return safe status data without native handles or private paths; run window actions through central dispatch.
 - Workspace action availability follows the current runtime, not only the saved plugin-enable switch. A pending disable must not remove recovery before reload.
 - `AKBase.ShowInfo` supports `info`, `success`, `warning`, and `error` notification styles through its fourth parameter.
