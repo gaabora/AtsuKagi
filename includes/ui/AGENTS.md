@@ -11,7 +11,7 @@
 - `classes/` owns reusable settings controllers and renderers.
 - `Pages/` owns page-level orchestration.
 - `vendor/` owns bundled third-party frontend assets.
-- `dev/` owns the Bun browser preview with mock host data; the root `package.json` exposes `bun run dev`.
+- `dev/` owns the Bun browser preview with mock examples and read-only real settings snapshots; the root `package.json` exposes `bun run dev`.
 
 ## Local Contracts
 
@@ -34,7 +34,7 @@
 
 ## Verification
 
-- Do not run automated tests under the current repository-wide user preference.
+- Run automated checks only when the user authorizes them.
 
 ## Child DOX Index
 

@@ -116,21 +116,21 @@ Install [Bun](https://bun.sh/) if it is not available. From the repository root,
 bun run dev
 ```
 
-Open [the Automations preview](http://127.0.0.1:3000/?page=plugin-Automations). No package install or application build is needed. The server uses the same HTML, CSS, and JavaScript as the application. Save a UI file to reload the browser page automatically. Restart the command after changes to `includes/ui/dev/server.ts`.
+Open [the Automations preview](http://127.0.0.1:3001/?page=plugin-Automations). No package install or application build is needed. The server uses the same HTML, CSS, and JavaScript as the application. Save a UI file to reload the browser page automatically. Restart the command after changes to `includes/ui/dev/server.ts`.
 
-To review real settings, generate `_debug.js` by opening application Settings with Debug or Trace logging enabled, then choose `_debug.js` in the browser preview source selector. You can also open [the snapshot preview](http://127.0.0.1:3000/?source=debug&page=general). The server parses the saved state as JSON and never executes the generated script. General settings, plugin pages, hotkeys, and logs come from this snapshot. Automation rules remain examples because the snapshot does not contain them. Changes affect browser storage only. A new snapshot replaces its previous browser copy and reloads the preview.
+To review real settings, generate `_debug.js` by opening application Settings with Debug or Trace logging enabled, then open [the read-only snapshot](http://127.0.0.1:3001/?source=debug&page=plugins) or choose `_debug.js` in the source selector. The server parses the saved state as JSON and never executes the generated script. The preview shows the snapshot time. General settings, plugin pages, hotkeys, and logs come from that file, not a live app connection. Saves and actions are disabled, browser edits are ignored, and automation rules are unavailable because the snapshot does not contain them. A missing or invalid snapshot shows an error instead of examples. Opening Settings again refreshes the snapshot and reloads the browser preview. The snapshot contains local settings and logs; do not publish it.
 
-- The preview bar selects normal data, an empty list, long text, an invalid rule, or a save error. It also switches the theme and resets the current example.
+- In example mode, the preview bar selects normal data, an empty list, long text, an invalid rule, or a save error. It also switches the theme and resets the current example.
 - Mock automation changes stay in browser storage. The open section, automation draft, timetable, and scroll position are restored after a page reload in the same tab.
 - Run and Test only add simulated log entries. They do not run Windows commands. The preview has no scheduler and does not check real battery or window state.
 - The mock host supports General and plugin settings and hotkey edits. Native input recording and file browsing require the application. Use F12 for browser developer tools.
-- The development server listens only on `127.0.0.1:3000`. It serves files from `includes/ui/`, not the repository root.
+- The development server listens only on `127.0.0.1:3001`. It serves files from `includes/ui/`, not the repository root. The only extra endpoint reads the known `_debug.js` snapshot; it cannot write app settings or call AHK.
 
 The preview uses full-page live reload, not JavaScript module replacement. It keeps the existing classic scripts and does not add a production bundling step. For example, add `&scenario=long&theme=dark` to the preview URL to inspect long text in the dark theme.
 
 The title bar search finds settings and actions by name, description, or assigned hotkey. For example, use `move window`, `drag anywhere`, `Win + Mouse Left`, or `#LButton`. Press Ctrl+K to focus search, use arrow keys to select a result, then press Enter to open its page and highlight the control. Search opens collapsed groups when needed. The remove button beside a hotkey asks for confirmation before it changes the assignment.
 
-Window Manager has a Window highlights group. Active window highlighting is enabled by default and uses the Windows accent color. Turn off Use Windows accent color to set a custom color. The active color takes priority over an on-top border while the window has focus; the on-top color returns after focus changes. You can review these controls in [the window highlights example](http://127.0.0.1:3000/?scenario=window-highlights&page=plugin-WindowManager).
+Window Manager has a Window highlights group. Active window highlighting is enabled by default and uses the Windows accent color. Turn off Use Windows accent color to set a custom color. The active color takes priority over an on-top border while the window has focus; the on-top color returns after focus changes. You can review these controls in [the window highlights example](http://127.0.0.1:3001/?scenario=window-highlights&page=plugin-WindowManager).
 
 ## Advanced Docs
 

@@ -1,24 +1,28 @@
 class BrowserMockBridge {
   constructor(scenario, source) {
     this.scenario = scenario;
+    this.readOnly = source === 'debug';
     this.storageKey = `haribol.ui-dev.data.v1.${source}.${scenario}`;
-    this.data = this.readStorage(localStorage, this.storageKey) || window.createSettingsDevData(scenario);
-    this.availableActions = ['PreventSleep', 'DismissMatchingWindows', 'ShowLowBatteryOsd', 'ShowTimeUntilSleep', 'StartFakeScreensaver', 'StopFakeScreensaver'];
+    this.data = this.readOnly ? { state: null, automations: [], runtime: {} } : this.readStorage(localStorage, this.storageKey) || window.createSettingsDevData(scenario);
+    this.availableActions = this.readOnly ? [] : ['PreventSleep', 'DismissMatchingWindows', 'ShowLowBatteryOsd', 'ShowTimeUntilSleep', 'StartFakeScreensaver', 'StopFakeScreensaver'];
     this.logId = 0;
   }
 
   readStorage(storage, key) {
+    if (this.readOnly) return null;
     try { return JSON.parse(storage.getItem(key) || 'null'); }
     catch (error) { console.warn('Could not read browser preview data', error); return null; }
   }
 
   persist() {
+    if (this.readOnly) return this.readOnlyFailure();
     try { localStorage.setItem(this.storageKey, JSON.stringify(this.data)); }
     catch (error) { return { ok: false, error: `Could not save browser data: ${error.message}` }; }
     return { ok: true };
   }
 
   getAutomations() {
+    if (this.readOnly) return { ok: false, error: 'Automation data is not part of this snapshot. This view is read-only.' };
     return structuredClone({
       ok: true, schemaVersion: 1, automations: this.data.automations, availableActions: this.availableActions,
       runtime: { ...this.data.runtime, enabledAutomations: this.data.automations.filter((automation) => automation.enabled).length }
@@ -26,6 +30,7 @@ class BrowserMockBridge {
   }
 
   saveAutomations(payload) {
+    if (this.readOnly) return this.readOnlyFailure();
     if (this.scenario === 'save-error') return { ok: false, error: 'Example save failure. Your changes were not saved.' };
     const previous = this.data.automations;
     this.data.automations = structuredClone(payload.automations);
@@ -35,6 +40,7 @@ class BrowserMockBridge {
   }
 
   setEnabled(automationId, enabled) {
+    if (this.readOnly) return this.readOnlyFailure();
     const collection = structuredClone(this.data.automations);
     const automation = collection.find((entry) => entry.id === automationId);
     if (!automation) return { ok: false, error: 'Automation not found' };
@@ -45,11 +51,13 @@ class BrowserMockBridge {
   enableAutomation(automationId) { return this.setEnabled(automationId, true); }
   disableAutomation(automationId) { return this.setEnabled(automationId, false); }
   toggleAutomation(automationId) {
+    if (this.readOnly) return this.readOnlyFailure();
     const automation = this.data.automations.find((entry) => entry.id === automationId);
     return this.setEnabled(automationId, !automation?.enabled);
   }
 
   simulate(label) {
+    if (this.readOnly) return this.readOnlyFailure();
     console.info(`[Browser preview] ${label}. No system action was run.`);
     window.SettingsPageBridge?.appendLogs([{ id: ++this.logId, level: 3, time: new Date().toLocaleTimeString(), text: `[Browser preview] ${label}` }]);
     return { ok: true };
@@ -59,16 +67,23 @@ class BrowserMockBridge {
   testAutomationAction(automationId) { return this.simulate(`Test action ${automationId}`); }
   showLowBatteryOsd() { return this.simulate('Show battery OSD'); }
   showTimeUntilSleep() { return this.simulate('Show sleep countdown'); }
-  clearLogs() { return { ok: true }; }
+  clearLogs() { return this.readOnly ? this.readOnlyFailure() : { ok: true }; }
   setLogPageActive() { return { ok: true }; }
   closeSettings() { return this.simulate('Close settings'); }
   minimize() { return this.simulate('Minimize settings'); }
   openDevTools() { alert('Open browser developer tools with F12.'); return true; }
-  browseForFile(currentPath) { return currentPath; }
-  startHotkeyRecording() { return { success: false, error: 'Key recording is available in the application. Use Manual Setup in the browser preview.' }; }
-  stopHotkeyRecording() { return { ok: true }; }
+  browseForFile(currentPath) { return this.readOnly ? '' : currentPath; }
+  startHotkeyRecording() {
+    return this.readOnly ? this.readOnlyFailure() : { success: false, error: 'Key recording is available in the application. Use Manual Setup in the browser preview.' };
+  }
+  stopHotkeyRecording() { return this.readOnly ? this.readOnlyFailure() : { ok: true }; }
+
+  readOnlyFailure() {
+    return { ok: false, success: false, error: 'This snapshot is read-only. Open the application to change settings or run actions.' };
+  }
 
   savePluginSetting(pluginId, key, value) {
+    if (this.readOnly) return this.readOnlyFailure();
     const page = this.data.state.plugins.pages.find((entry) => entry.id === pluginId);
     const field = page?.sections.flatMap((section) => section.fields).find((entry) => entry.key === key);
     if (!field) return { ok: false, error: 'Preview field not found' };
@@ -88,6 +103,7 @@ class BrowserMockBridge {
   }
 
   saveGeneralSetting(key, value) {
+    if (this.readOnly) return this.readOnlyFailure();
     const field = this.data.state.generalPage?.sections.flatMap((section) => section.fields).find((entry) => entry.key === key);
     if (!field) return { ok: false, error: 'Preview field not found' };
     const previous = field.value;
@@ -98,6 +114,7 @@ class BrowserMockBridge {
   }
 
   saveHotkey(oldHotkey, hotkey, action) {
+    if (this.readOnly) return this.readOnlyFailure();
     const previous = this.data.state.hotkeys;
     this.data.state.hotkeys = previous.filter((entry) => entry.hotKey !== oldHotkey && entry.hotKey !== hotkey);
     this.data.state.hotkeys.push({ hotKey: hotkey, action });
@@ -109,6 +126,7 @@ class BrowserMockBridge {
   addHotkey(hotkey, action) { return this.saveHotkey('', hotkey, action); }
 
   removeHotkey(hotkey) {
+    if (this.readOnly) return this.readOnlyFailure();
     if (this.scenario === 'save-error') return { ok: false, error: 'Example save failure. The hotkey was not removed.' };
     const previous = this.data.state.hotkeys;
     this.data.state.hotkeys = previous.filter((entry) => entry.hotKey !== hotkey);
@@ -118,12 +136,14 @@ class BrowserMockBridge {
   }
 
   togglePlugin(pluginId, enabled) {
+    if (this.readOnly) return this.readOnlyFailure();
     this.data.state.plugins.disabled = this.data.state.plugins.disabled.filter((entry) => entry !== pluginId);
     if (!enabled) this.data.state.plugins.disabled.push(pluginId);
     return this.persist();
   }
 
   setPluginDebugLevel(pluginId, level) {
+    if (this.readOnly) return this.readOnlyFailure();
     this.data.state.plugins.debugLevels[pluginId] = level;
     return this.persist();
   }
@@ -136,7 +156,7 @@ class BrowserMockBridge {
   const source = params.get('source') === 'debug' ? 'debug' : 'examples';
   const bridge = new BrowserMockBridge(scenario, source);
   const sessionKey = `haribol.ui-dev.session.v1.${source}.${scenario}`;
-  let sessionSavingEnabled = true;
+  let sessionSavingEnabled = !bridge.readOnly;
   window.settingsDevHostBridge = bridge;
 
   const saveSession = () => {
@@ -153,23 +173,28 @@ class BrowserMockBridge {
 
   document.addEventListener('DOMContentLoaded', async () => {
     let sourceError = '';
-    if (source === 'debug') {
+    let snapshotModifiedAt = '';
+    if (bridge.readOnly) {
       try {
         const response = await fetch('/__dev/state');
         const result = await response.json();
         if (!result.ok) throw new Error(result.error);
-        const fingerprint = JSON.stringify(result.state);
-        if (bridge.data.debugFingerprint !== fingerprint) {
-          bridge.data.state = result.state;
-          bridge.data.debugFingerprint = fingerprint;
-        }
+        if (!result.state || !Array.isArray(result.state.plugins?.pages)) throw new Error('The settings snapshot is not valid.');
+        bridge.data.state = result.state;
+        snapshotModifiedAt = typeof result.snapshotModifiedAt === 'string' ? result.snapshotModifiedAt : '';
         const actions = bridge.data.state.plugins.pages.flatMap((page) => (page.actions || []).map((action) => action.action));
-        bridge.availableActions = [...new Set([...bridge.availableActions, ...actions])].sort();
+        bridge.availableActions = [...new Set(actions)].sort();
       } catch (error) { sourceError = `Could not load _debug.js: ${error.message}`; }
     }
-    const saved = bridge.readStorage(sessionStorage, sessionKey);
+    const saved = bridge.readOnly ? null : bridge.readStorage(sessionStorage, sessionKey);
     const page = window.settingsPage;
-    page.applyState({ ...bridge.data.state, theme: params.has('theme') ? (params.get('theme') === 'dark' ? 'dark' : 'light') : bridge.data.state.theme, openPage: saved?.section || params.get('page') || 'plugin-Automations' });
+    if (!sourceError) {
+      page.applyState({ ...bridge.data.state, theme: params.has('theme') ? (params.get('theme') === 'dark' ? 'dark' : 'light') : bridge.data.state.theme,
+        openPage: saved?.section || params.get('page') || (bridge.readOnly ? bridge.data.state.openPage || 'plugins' : 'plugin-Automations') });
+    } else {
+      document.querySelectorAll('.settings-section, .settings-sidebar-shell, #settings-search').forEach((element) => { element.style.display = 'none'; });
+      if (params.has('theme')) document.documentElement.dataset.theme = params.get('theme') === 'dark' ? 'dark' : 'light';
+    }
     if (saved?.draft) {
       page.automations._openEditor(saved.draft, saved.editorMode || 'edit');
       if (saved.initialDraft) page.automations.initialDraft = saved.initialDraft;
@@ -180,7 +205,8 @@ class BrowserMockBridge {
 
     const toolbar = document.createElement('div');
     toolbar.className = 'ui-preview-toolbar';
-    toolbar.innerHTML = `<strong>Browser preview</strong><span>Browser changes only</span><label>Settings source <select data-preview-source><option value="examples" ${source === 'examples' ? 'selected' : ''}>Examples</option><option value="debug" ${source === 'debug' ? 'selected' : ''}>_debug.js</option></select></label><label>Automation example <select data-preview-scenario>${scenarios.map((entry) => `<option ${entry === scenario ? 'selected' : ''}>${entry}</option>`).join('')}</select></label><label>Dark theme <input type="checkbox" ${document.documentElement.dataset.theme === 'dark' ? 'checked' : ''}></label><button type="button">Reset example</button>`;
+    const scenarioControl = bridge.readOnly ? '' : `<label>Automation example <select data-preview-scenario>${scenarios.map((entry) => `<option ${entry === scenario ? 'selected' : ''}>${entry}</option>`).join('')}</select></label>`;
+    toolbar.innerHTML = `<strong>Browser preview</strong><span>${bridge.readOnly ? 'Read-only application snapshot. Not a live connection.' : 'Browser changes only'}</span><label>Settings source <select data-preview-source><option value="examples" ${source === 'examples' ? 'selected' : ''}>Examples</option><option value="debug" ${source === 'debug' ? 'selected' : ''}>_debug.js</option></select></label>${scenarioControl}<label>Dark theme <input type="checkbox" ${document.documentElement.dataset.theme === 'dark' ? 'checked' : ''}></label><button type="button">${bridge.readOnly ? 'Reload snapshot' : 'Reset example'}</button>`;
     document.querySelector('.settings-content').prepend(toolbar);
     SettingsUi.prepare(toolbar);
     toolbar.querySelector('[data-preview-source]').addEventListener('change', (event) => {
@@ -192,8 +218,12 @@ class BrowserMockBridge {
       error.className = 'ui-field-error';
       error.textContent = sourceError;
       toolbar.append(error);
+    } else if (bridge.readOnly) {
+      const timestamp = document.createElement('span');
+      timestamp.textContent = `Snapshot time: ${snapshotModifiedAt || 'not available'}`;
+      toolbar.append(timestamp);
     }
-    toolbar.querySelector('[data-preview-scenario]').addEventListener('change', (event) => {
+    toolbar.querySelector('[data-preview-scenario]')?.addEventListener('change', (event) => {
       params.set('scenario', event.target.value);
       location.search = params.toString();
     });
@@ -203,10 +233,24 @@ class BrowserMockBridge {
     });
     toolbar.querySelector('button').addEventListener('click', () => {
       sessionSavingEnabled = false;
-      localStorage.removeItem(bridge.storageKey);
-      sessionStorage.removeItem(sessionKey);
+      if (!bridge.readOnly) {
+        localStorage.removeItem(bridge.storageKey);
+        sessionStorage.removeItem(sessionKey);
+      }
       location.reload();
     });
+
+    if (bridge.readOnly) {
+      const disableEditing = () => {
+        const selector = '.settings-section:not(#section-logs) input, .settings-section:not(#section-logs) select, .settings-section:not(#section-logs) textarea, .settings-section:not(#section-logs) button, .title-btn, #logs-clear';
+        document.querySelectorAll(selector).forEach((control) => {
+          control.disabled = true;
+          control.title = 'Read-only application snapshot';
+        });
+      };
+      disableEditing();
+      new MutationObserver(disableEditing).observe(document.body, { childList: true, subtree: true });
+    }
 
     for (const eventName of ['input', 'change', 'click']) document.addEventListener(eventName, () => queueMicrotask(saveSession));
     window.addEventListener('beforeunload', saveSession);

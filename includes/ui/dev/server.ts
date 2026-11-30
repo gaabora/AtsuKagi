@@ -1,5 +1,5 @@
 import { watch } from 'node:fs';
-import { realpath } from 'node:fs/promises';
+import { realpath, stat } from 'node:fs/promises';
 import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -29,18 +29,20 @@ const snapshotWatcher = watch(resolve(uiRoot, '../..'), (eventType, filename) =>
 
 const server = Bun.serve({
   hostname: '127.0.0.1',
-  port: 3000,
+  port: 3001,
   idleTimeout: 0,
   async fetch(request) {
     const url = new URL(request.url);
     if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405 });
     if (url.pathname === '/__dev/state') {
       try {
-        const script = await Bun.file(resolve(uiRoot, '../../_debug.js')).text();
+        const snapshotPath = resolve(uiRoot, '../../_debug.js');
+        const script = await Bun.file(snapshotPath).text();
         const match = script.match(/const state = ([\s\S]*?);\s*\r?\n/);
         if (!match) throw new Error('No settings snapshot found in _debug.js');
         const state = JSON.parse(match[1]);
-        return Response.json({ ok: true, state }, { headers: { 'Cache-Control': 'no-store' } });
+        const snapshotModifiedAt = (await stat(snapshotPath)).mtime.toISOString();
+        return Response.json({ ok: true, state, snapshotModifiedAt }, { headers: { 'Cache-Control': 'no-store' } });
       } catch (error) {
         return Response.json({ ok: false, error: error instanceof Error ? error.message : 'Could not read _debug.js' }, { status: 400 });
       }
@@ -76,7 +78,9 @@ const server = Bun.serve({
 });
 
 console.log(`Settings UI: ${server.url}?page=plugin-Automations`);
-console.log('Browser mock data only. Save a UI file to reload the page. Restart this command after server.ts changes.');
+console.log(`Read-only settings snapshot: ${server.url}?source=debug&page=plugins`);
+console.log('Examples use browser storage only. Debug snapshots are read-only, not a live app connection. Save a UI file to reload the page.');
+console.log('Restart this command after server.ts changes.');
 
 process.on('SIGINT', () => {
   watcher.close();
