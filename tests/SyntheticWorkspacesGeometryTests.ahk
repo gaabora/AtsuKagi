@@ -1,0 +1,143 @@
+#Requires AutoHotKey v2.0
+#Include Yunit\Yunit.ahk
+#Include Yunit\Window.ahk
+#Include Yunit\Stdout.ahk
+#Include ..\plugins\SyntheticWorkspaces\WorkspaceGeometry.ahk
+#Include ..\plugins\SyntheticWorkspaces\Windows\MonitorBackend.ahk
+
+if (A_Args.Length && A_Args[1] = "--cli")
+   Yunit.Use(YunitStdOut).Test(SyntheticWorkspacesGeometryTests)
+else
+   Yunit.Use(YunitWindow).Test(SyntheticWorkspacesGeometryTests)
+
+CreateSyntheticGeometryMonitor(key, left, top, width, height, primary:=false) {
+   return Map("key", key, "workLeft", left, "workTop", top, "workRight", left + width, "workBottom", top + height, "primary", primary)
+}
+
+AssertSyntheticGeometryRect(actual, left, top, width, height, message) {
+   global Yunit
+   Yunit.assert(actual["left"] = left && actual["top"] = top && actual["width"] = width && actual["height"] = height, message)
+}
+
+class SyntheticWorkspacesGeometryTests {
+   T01_CaptureUsesMonitorWorkAreaRatherThanScreenOrigin() {
+      global Yunit
+      monitor := CreateSyntheticGeometryMonitor("left-screen", -1920, 40, 1920, 1040)
+      geometry := Map("left", -1440, "top", 300, "width", 960, "height", 520)
+      placement := SyntheticWorkspaceGeometry.Capture(geometry, monitor)
+      normalized := placement["normalized"]
+      Yunit.assert(placement["monitorKey"] = "left-screen", "capture should retain the stable monitor key")
+      Yunit.assert(normalized["left"] = 0.25 && normalized["top"] = 0.25 && normalized["width"] = 0.5 && normalized["height"] = 0.5, "capture should use work-area coordinates including negative screen origins")
+   }
+
+   T02_NormalizedPlacementScalesToChangedWorkArea() {
+      monitor := CreateSyntheticGeometryMonitor("screen", 0, 0, 1000, 800)
+      placement := SyntheticWorkspaceGeometry.Capture(Map("left", 100, "top", 200, "width", 500, "height", 400), monitor)
+      resizedMonitor := CreateSyntheticGeometryMonitor("screen", 2000, -100, 2000, 1600)
+      resolved := SyntheticWorkspaceGeometry.Resolve(placement, [resizedMonitor])
+      AssertSyntheticGeometryRect(resolved["geometry"], 2200, 300, 1000, 800, "same stable monitor should restore scaled geometry after resolution or work-area changes")
+   }
+
+   T03_MissingMonitorUsesPointerFallbackWithoutEditingPlacement() {
+      global Yunit
+      missingMonitor := CreateSyntheticGeometryMonitor("missing", 2000, 0, 1000, 800)
+      placement := SyntheticWorkspaceGeometry.Capture(Map("left", 2100, "top", 100, "width", 500, "height", 400), missingMonitor)
+      primaryMonitor := CreateSyntheticGeometryMonitor("primary", 0, 0, 1000, 800, true)
+      pointerMonitor := CreateSyntheticGeometryMonitor("pointer", -1600, 0, 1600, 1000)
+      resolved := SyntheticWorkspaceGeometry.Resolve(placement, [primaryMonitor, pointerMonitor], "pointer")
+      AssertSyntheticGeometryRect(resolved["geometry"], -1440, 125, 800, 500, "missing monitor should project normalized geometry onto the pointer monitor")
+      Yunit.assert(resolved["isFallback"] && resolved["monitorKey"] = "pointer", "temporary placement should identify fallback use")
+      Yunit.assert(placement["monitorKey"] = "missing" && placement["normalized"]["left"] = 0.1, "fallback must not overwrite the original placement")
+   }
+
+   T04_ReconnectingMonitorReturnsToItsSavedPlacement() {
+      global Yunit
+      originalMonitor := CreateSyntheticGeometryMonitor("original", -1800, 0, 1800, 1000)
+      temporaryMonitor := CreateSyntheticGeometryMonitor("temporary", 0, 0, 1200, 800, true)
+      placement := SyntheticWorkspaceGeometry.Capture(Map("left", -1500, "top", 200, "width", 900, "height", 500), originalMonitor)
+      SyntheticWorkspaceGeometry.Resolve(placement, [temporaryMonitor])
+      restored := SyntheticWorkspaceGeometry.Resolve(placement, [temporaryMonitor, originalMonitor], "temporary")
+      AssertSyntheticGeometryRect(restored["geometry"], -1500, 200, 900, 500, "reconnected original monitor should recover its saved geometry")
+      Yunit.assert(!restored["isFallback"] && restored["monitorKey"] = "original", "original monitor should win over a fallback preference")
+   }
+
+   T05_UnavailablePointerFallbackUsesPrimaryMonitor() {
+      global Yunit
+      placement := Map("monitorKey", "absent", "normalized", Map("left", 0.1, "top", 0.1, "width", 0.5, "height", 0.5))
+      monitors := [CreateSyntheticGeometryMonitor("secondary", -1200, 0, 1200, 800), CreateSyntheticGeometryMonitor("primary", 0, 0, 2000, 1200, true)]
+      restored := SyntheticWorkspaceGeometry.Resolve(placement, monitors, "also-absent")
+      Yunit.assert(restored["monitorKey"] = "primary", "missing pointer-monitor key should use the primary monitor")
+   }
+
+   T06_ClampKeepsOversizedWindowAndTitlebarInsideWorkArea() {
+      monitor := CreateSyntheticGeometryMonitor("screen", 100, 40, 1200, 800)
+      clamped := SyntheticWorkspaceGeometry.Clamp(Map("left", -5000, "top", -1000, "width", 3000, "height", 2000), monitor)
+      AssertSyntheticGeometryRect(clamped, 100, 40, 1200, 800, "oversized unreachable geometry should be limited to the available work area")
+   }
+
+   T07_ClampRepairsBottomRightAndTooSmallWindow() {
+      monitor := CreateSyntheticGeometryMonitor("screen", 0, 20, 1000, 780)
+      clamped := SyntheticWorkspaceGeometry.Clamp(Map("left", 4000, "top", 5000, "width", 1, "height", 1), monitor)
+      AssertSyntheticGeometryRect(clamped, 840, 736, 160, 64, "small window should keep a usable titlebar inside the work area")
+   }
+
+   T08_FindMonitorUsesLargestOverlapAndNearestFallback() {
+      global Yunit
+      monitors := [CreateSyntheticGeometryMonitor("left", -1000, 0, 1000, 800), CreateSyntheticGeometryMonitor("right", 0, 0, 1000, 800)]
+      overlapping := SyntheticWorkspaceGeometry.FindMonitorForRect(Map("left", -100, "top", 50, "width", 700, "height", 500), monitors)
+      outside := SyntheticWorkspaceGeometry.FindMonitorForRect(Map("left", -3000, "top", 50, "width", 700, "height", 500), monitors)
+      Yunit.assert(overlapping["key"] = "right" && outside["key"] = "left", "monitor lookup should use overlap before nearest distance")
+   }
+
+   T09_InvalidGeometryAndWorkAreasAreRejected() {
+      global Yunit
+      monitor := CreateSyntheticGeometryMonitor("screen", 0, 0, 1000, 800)
+      rejectedCount := 0
+      for geometry in [Map("left", 0, "top", 0, "width", 0, "height", 500), Map("left", "bad", "top", 0, "width", 500, "height", 500), Map("left", 0, "top", 0, "width", 2000000, "height", 500)] {
+         try SyntheticWorkspaceGeometry.Capture(geometry, monitor)
+         catch
+            rejectedCount += 1
+      }
+      try SyntheticWorkspaceGeometry.Capture(Map("left", 0, "top", 0, "width", 500, "height", 500), CreateSyntheticGeometryMonitor("invalid", 0, 0, 0, 800))
+      catch
+         rejectedCount += 1
+      Yunit.assert(rejectedCount = 4, "invalid numeric geometry, nonpositive size, and invalid work areas must be rejected")
+   }
+
+   T10_InvalidSavedPlacementAndNoMonitorsFailClearly() {
+      global Yunit
+      rejectedCount := 0
+      monitor := CreateSyntheticGeometryMonitor("screen", 0, 0, 1000, 800)
+      try SyntheticWorkspaceGeometry.Resolve(Map("monitorKey", "screen"), [monitor])
+      catch
+         rejectedCount += 1
+      try SyntheticWorkspaceGeometry.Resolve(Map("monitorKey", "screen", "normalized", Map("left", 0, "top", 0, "width", 0.5, "height", 0.5)), [])
+      catch
+         rejectedCount += 1
+      Yunit.assert(rejectedCount = 2, "invalid saved placement and empty monitor inventory should fail explicitly")
+   }
+
+   T11_StableKeySurvivesInventoryOrderChanges() {
+      global Yunit
+      leftMonitor := CreateSyntheticGeometryMonitor("left", -1200, 0, 1200, 800)
+      rightMonitor := CreateSyntheticGeometryMonitor("right", 0, 0, 1000, 800, true)
+      placement := SyntheticWorkspaceGeometry.Capture(Map("left", -1100, "top", 100, "width", 600, "height", 400), leftMonitor)
+      restored := SyntheticWorkspaceGeometry.Resolve(placement, [rightMonitor, leftMonitor])
+      Yunit.assert(restored["monitorKey"] = "left", "monitor numbers and enumeration order must not select the wrong saved monitor")
+   }
+
+   T12_WindowsInventoryHasStableKeysAndValidFallback() {
+      global Yunit
+      backend := WindowsSyntheticWorkspaceMonitorBackend()
+      monitors := backend.ReadMonitors()
+      Yunit.assert(monitors is Array && monitors.Length > 0, "Windows monitor inventory should return at least one current monitor")
+      keys := Map()
+      for monitor in monitors {
+         Yunit.assert(monitor["key"] != "" && !keys.Has(monitor["key"]), "Windows monitor keys should be non-empty and unique")
+         Yunit.assert(monitor["workRight"] > monitor["workLeft"] && monitor["workBottom"] > monitor["workTop"], "Windows work areas should be valid")
+         Yunit.assert(monitor["identitySource"] = "display-device-path" || monitor["identitySource"] = "device-name-and-geometry", "monitor identity should have a clear source")
+         keys[monitor["key"]] := true
+      }
+      Yunit.assert(keys.Has(backend.GetFallbackMonitorKey(monitors)), "pointer or primary fallback must name a current monitor")
+   }
+}

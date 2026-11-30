@@ -9,6 +9,15 @@ class SyntheticWorkspaceRuntimeWindowRecord {
     this.WorkspaceId := ""
     this.LastFocusTime := 0
     this.MatchedProfileId := ""
+    this.IdentityConfidence := "none"
+    this.IdentityReason := "Identity has not been checked"
+    this.IdentitySaveEligible := false
+    this.NeedsIdentityRule := true
+    this.IdentitySessionLabel := ""
+    this.IdentitySaveStatus := "Not saved - define identity"
+    this.IdentitySessionChanged := false
+    this.LastStableProfileId := ""
+    this.RestoredPlacementPending := false
     this.UpdateSnapshot(snapshot)
     this.AssignWorkspace(workspaceId)
   }
@@ -57,9 +66,11 @@ class SyntheticWorkspaceRuntimeWindowRecord {
       "stackIndex", snapshot.Get("stackIndex", 0)
     )
     this.State.Observed := observedState
-    this.DisplayTitle := snapshot.Get("displayTitle", this.Title)
+    this.DefaultDisplayTitle := snapshot.Get("displayTitle", this.Title)
+    this.DisplayTitle := this.DefaultDisplayTitle
     this.Icon := snapshot.Get("icon", 0)
-    this.BaseColor := snapshot.Get("baseColor", "")
+    this.DefaultBaseColor := snapshot.Get("baseColor", "")
+    this.BaseColor := this.DefaultBaseColor
     this.ColorPreset := snapshot.Get("colorPreset", "")
   }
 
@@ -117,9 +128,13 @@ class SyntheticWorkspaceRuntimeWindowCache {
       throw ValueError("Runtime window snapshot must contain a valid HWND", -1, windowHwnd)
     if (this._recordsByHwnd.Has(windowHwnd)) {
       record := this._recordsByHwnd[windowHwnd]
-      record.UpdateSnapshot(snapshot)
-      record.AssignWorkspace(workspaceId)
-      return record
+      snapshotPid := snapshot.Get("pid", 0)
+      if (!record.Pid || !snapshotPid || record.Pid = snapshotPid) {
+        record.UpdateSnapshot(snapshot)
+        record.AssignWorkspace(workspaceId)
+        return record
+      }
+      this.RemoveByHwnd(windowHwnd)
     }
     runtimeRecordId := "runtime-" this._nextRuntimeNumber
     this._nextRuntimeNumber += 1

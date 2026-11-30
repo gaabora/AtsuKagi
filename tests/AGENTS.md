@@ -10,19 +10,35 @@
 - `Yunit/` is bundled third-party test infrastructure.
 - `RunAllTests.ahk` runs all suites through Yunit stdout mode for CLI/task output.
 - `RunAllTestsGui.ahk` opens each suite in Yunit window mode for manual GUI review.
+- `CliWarnings.ahk` sends default load warnings to stdout without changing the main script path. `RunAllTests.ahk` injects it for validation and execution, and skips a suite if its load check reports a warning or error.
+- `CliWarningsTests.ahk` uses small test-owned scripts to check warning capture and unchanged script paths and arguments.
 - `SyntheticWorkspacesSwitchTests.ahk` uses fake snapshot and placement backends and must not create covers, move real windows, or change real focus.
 - `AutomationsTests.ahk` checks the descriptor, cron parsing, and scheduler with fake time, idle state, battery access, and action execution. It must not start timers or perform real system actions.
 - `DeviceInputProfileTests.ahk` checks portable controls, HID field and axis rules, and primary-keyboard proof with prepared events. It must not read devices or block input.
 - `DeviceInputRoutingTests.ahk` checks device action queues, diagnostics disconnect handling, and editor source ownership with fake services. It must not create visible windows or run app actions.
 - `DeviceInputBackendTests.ahk` checks native packet decoding with prepared buffers and fake constructors. It must not enumerate devices, open HID readers, or change K20 mode.
 - `WindowManagerTests.ahk` checks color and focus policy with fakes, merges location events, and checks moving, resizing, reusing, and cleaning up a real overlay on its own temporary GUI. It also simulates a denied owner and checks the separate border. It must not change user windows, focus, hotkeys, or config.
+- `SyntheticWorkspacesGeometryRuntimeTests.ahk` uses simulated monitor changes; `SyntheticWorkspacesGeometryTests.ahk` also reads real monitor inventory without mutation.
+- `SyntheticWorkspacesPlacementTests.ahk` owns and cleans every test HWND and process. Its real Windows checks use small test covers and require an interactive session for foreground focus.
+- `SyntheticWorkspacesInputTests.ahk` and `InputRouterTests.ahk` use fake clocks and input to check the portable session and router.
+- `SyntheticWorkspacesInputIntegrationTests.ahk` uses fake app/backend services and an in-memory IniFile section to check binding ownership and cleanup.
+- `SyntheticWorkspacesInputBackendTests.ahk` uses real AHK callbacks and its own edit window, with controlled physical snapshots. These checks do not claim to generate hardware key input.
+- `SyntheticWorkspacesIdentityTests.ahk` and `SyntheticWorkspacesStateSchemaTests.ahk` use portable records and validated state maps.
+- `SyntheticWorkspacesStateStoreTests.ahk` uses fake clocks plus native file operations only on its own temporary files. `SyntheticWorkspacesPersistenceTests.ahk` uses fake windows and fresh runtimes, not the user's application session.
+- `SyntheticWorkspacesOverviewTests.ahk` and `SyntheticWorkspacesOverviewInputTests.ahk` check portable commands, revisions, lifecycle, and configured extra keys without foreground changes.
+- `SyntheticWorkspacesOverviewHostTests.ahk` uses fake WebView/monitor objects plus native timer and icon checks, not visible app windows.
+- `SyntheticWorkspacesOverviewUiTests.js` uses Node's built-in assertion module for frontend navigation, geometry, requests, and stale replies. Run it separately with a Node runtime; the AHK test runner has no Node dependency.
+- `SyntheticWorkspacesOverviewSmoke.ahk --cli` checks real hidden WebView rendering and bridge calls against sample data only. Optional `--capture` writes a temp PNG; `--show` displays a non-activating sample, not the user's workspace state.
 
 ## Local Contracts
 
 - Run tests only when the user asks, as required by the repository-wide preference.
+- CLI runners must reject parse errors and missing PASS output even when AutoHotkey returns exit code zero.
+- CLI load warnings must fail the suite through captured output, not open a modal dialog or start that suite's test windows.
+- Native foreground and keyboard checks need a short period without external mouse or keyboard input. Do not count an interrupted focus check as a pass or repeat it while the user is working.
 - Keep temporary test artifacts out of tracked source.
 - `DescriptorTestHelpers.ahk` routes AHK warnings to stdout so they cannot block tests with a warning dialog. Runtime and syntax errors also need `/ErrorStdOut` at launch.
-- Keep optional local/global name-shadow warnings off. Keep unset-variable and unreachable-code warnings enabled.
+- `DescriptorTestHelpers.ahk` and `CliWarnings.ahk` use the default warning set, with optional local/global name-shadow checks off. Keep unset-variable and unreachable-code warnings enabled.
 - On Windows, launch the AHK GUI executable with `Start-Process -WindowStyle Hidden -Wait`, redirect stdout and stderr, and read both files plus the exit code. A plain PowerShell `&` call can return before the GUI process finishes. Do not treat missing PASS/FAIL output as success.
 
 ## Work Guidance
@@ -34,6 +50,8 @@
 
 - Use `AutomationsTests.ahk --cli` through the configured AHK v2 runtime when the user requests automation tests. Read every PASS or FAIL line; the Yunit stdout adapter does not return a failure exit code.
 - Use `WindowManagerTests.ahk --cli` when window-border tests are requested. Read all PASS/FAIL results and the geometry timing line.
+- Run the affected suites through `--cli` after user approval. Native foreground tests need an interactive Windows session.
+- `AKAppTests.ahk` also checks that workspace integration keeps structured action parameters, action metadata, DeviceInput dispatch call sites, and settings frontend resources.
 
 ## Child DOX Index
 

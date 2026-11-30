@@ -1,0 +1,351 @@
+#Requires AutoHotkey v2.0
+#Include Yunit\Yunit.ahk
+#Include Yunit\Window.ahk
+#Include Yunit\Stdout.ahk
+#Include DescriptorTestHelpers.ahk
+#Include ..\lib\IniFile.ahk
+
+class AKPlugin {
+  __New(app) {
+    this.App := app
+    this.Config := Map()
+  }
+}
+
+#Include ..\plugins\SyntheticWorkspaces.ahk
+
+if (A_Args.Length && A_Args[1] = "--cli")
+  Yunit.Use(YunitStdOut).Test(SyntheticWorkspacesInputIntegrationTests)
+else
+  Yunit.Use(YunitWindow).Test(SyntheticWorkspacesInputIntegrationTests)
+
+class WorkspaceInputAppDouble {
+  __New() {
+    this.Config := Map("HOTKEYS", Map("CapsLock", "CustomTap()", "!CapsLock", "CustomAlt()", "^CapsLock", "CustomCtrl()"))
+    this.InputRouter := 0
+    this.Actions := []
+    this.RebindCount := 0
+    this.Blocked := false
+    this.Plugin := 0
+  }
+
+  RegisterInputRouter(router, owner, refresh) {
+    this.InputRouter := router
+    this.Owner := owner
+    this.Refresh := refresh
+    router.SetBlocked("hotkey-recording", this.Blocked)
+  }
+
+  UnregisterInputRouter(router) {
+    if (this.InputRouter = router)
+      this.InputRouter := 0
+  }
+
+  IsInputRoutingBlocked() {
+    return this.Blocked
+  }
+
+  RebindAllHotkeys() {
+    this.RebindCount += 1
+  }
+
+  RunAction(actionText) {
+    this.Actions.Push(actionText)
+    if (RegExMatch(actionText, "^SwitchSyntheticWorkspace\((\w+)\)$", &slotMatch))
+      this.Plugin.SwitchSyntheticWorkspace(slotMatch[1])
+    if (RegExMatch(actionText, "^NavigateSyntheticWorkspaceOverview\((\w+)\)$", &navigationMatch))
+      this.Plugin._overviewRuntime.HandleInput(navigationMatch[1])
+    return true
+  }
+
+  CreateInputBackend(router, blockedCallback) {
+    this.Backend := WorkspaceInputBackendDouble(router)
+    return this.Backend
+  }
+}
+
+class WorkspaceInputBackendDouble {
+  __New(router) {
+    this.Router := router
+    this.StartCount := 0
+    this.StopCount := 0
+    this.CloseCount := 0
+    this.OnStopped := 0
+    this.ThrowOnStop := false
+  }
+
+  Start() {
+    this.StartCount += 1
+    return true
+  }
+
+  Stop() {
+    this.StopCount += 1
+    if (this.ThrowOnStop)
+      throw Error("simulated input stop failure")
+    if (!this.Router.HasReleaseGuards())
+      this.OnStopped.Call()
+    return true
+  }
+
+  Close() {
+    this.CloseCount += 1
+  }
+
+  FinishPendingStop() {
+    if (!this.Router.HasReleaseGuards())
+      this.OnStopped.Call()
+  }
+}
+
+class WorkspaceInputRuntimeDouble {
+  __New() {
+    this.LastWorkspaceId := ""
+    this.StartCount := 0
+    this.StopCount := 0
+    this.RestoreCount := 0
+  }
+
+  Start() {
+    this.StartCount += 1
+  }
+
+  Stop() {
+    this.StopCount += 1
+  }
+
+  SwitchWorkspace(workspaceId) {
+    this.LastWorkspaceId := workspaceId
+    return true
+  }
+
+  PrepareForSuspend() {
+    return true
+  }
+
+  ResumeAfterSuspend() {
+    return true
+  }
+
+  RestoreAllWindows() {
+    this.RestoreCount += 1
+    return true
+  }
+}
+
+class WorkspaceOverviewInputDouble {
+  __New() {
+    this.Actions := []
+    this.InputSettings := Map()
+    this.DimOtherMonitors := true
+  }
+
+  HandleInput(action) {
+    this.Actions.Push(action)
+    return true
+  }
+}
+
+class WorkspaceOverviewForegroundDouble {
+  Active := true
+
+  IsForeground() {
+    return this.Active
+  }
+}
+
+class SyntheticWorkspacesInputIntegrationTests {
+  Begin() {
+    this.App := WorkspaceInputAppDouble()
+    this.Runtime := WorkspaceInputRuntimeDouble()
+    this.Service := SyntheticWorkspaceService(0, this.Runtime)
+    this.Plugin := SyntheticWorkspaces(this.App, this.Service, this.App.CreateInputBackend.Bind(this.App))
+    this.App.Plugin := this.Plugin
+    this.Plugin._init()
+    this.Plugin.OnPluginsReady()
+    this.Router := this.App.InputRouter
+  }
+
+  End() {
+    this.Plugin._shutdown()
+  }
+
+  T01_CapsDirectionReachesTheServiceThroughCentralDispatch() {
+    this.Router.HandleKey("capslock", true, 0, Map())
+    this.Router.HandleKey("w", true, 10, Map("capslock", true))
+    this.Router.HandleKey("d", true, 20, Map("capslock", true, "w", true))
+    this.Router.Tick(120)
+    Yunit.Assert(this.App.Actions.Length = 1 && this.App.Actions[1] = "SwitchSyntheticWorkspace(ne)", "stable direction should use the central action callback once")
+    Yunit.Assert(this.Runtime.LastWorkspaceId = this.Service.Model.GetWorkspaceIdForSlot("ne"), "service should receive the workspace mapped to the selected slot")
+  }
+
+  T02_ConfiguredTapAndSideSpecificLegacyActionsStayConfigured() {
+    this.App.Config["HOTKEYS"]["<!CapsLock"] := "CustomLeftAlt()"
+    this.App.Refresh.Call()
+    this.Router.HandleKey("capslock", true, 0, Map())
+    this.Router.HandleKey("capslock", false, 10, Map())
+    this.Router.HandleKey("capslock", true, 20, Map("lalt", true))
+    this.Router.HandleKey("capslock", false, 30, Map("lalt", true))
+    Yunit.Assert(this.App.Actions[1] = "CustomTap()" && this.App.Actions[2] = "CustomLeftAlt()", "router should preserve configured tap and exact side action")
+  }
+
+  T03_OwnedBindingsSkipNativeBinderAndUnrelatedBindingsStayNative() {
+    for hotkeyText in ["CapsLock", "!CapsLock", "^CapsLock", "<!CapsLock", "CapsLock & W", "CapsLock & D & W", "CapsLock & Space", "vk14", "CapsLock & sc011"]
+      Yunit.Assert(this.App.Owner.Call(hotkeyText), "router should own " hotkeyText)
+    for hotkeyText in ["+^CapsLock", "#CapsLock", "^W", "W", "CapsLock & Q", "CapsLock & W & S"]
+      Yunit.Assert(!this.App.Owner.Call(hotkeyText), "native binder should retain " hotkeyText)
+  }
+
+  T04_DisablingWaitsForConsumedKeyUpsBeforeRestoringNativeBindings() {
+    this.Router.HandleKey("capslock", true, 0, Map())
+    this.Router.HandleKey("w", true, 1, Map("capslock", true))
+    this.Plugin.Config["WorkspaceInputEnabled"] := false
+    this.Plugin.OnConfigChanged("WorkspaceInputEnabled", false)
+    Yunit.Assert(this.Router.HasReleaseGuards() && this.App.Owner.Call("CapsLock"), "logical disable should retain consumed key guards and binder ownership")
+    this.Router.HandleKey("w", false, 2, Map("capslock", true))
+    this.Router.HandleKey("capslock", false, 3, Map())
+    this.App.Backend.FinishPendingStop()
+    Yunit.Assert(!this.Router.HasReleaseGuards() && this.App.InputRouter = 0 && !this.App.Owner.Call("CapsLock"), "native bindings should return after the complete consumed cycles end")
+    Yunit.Assert(!this.App.Actions.Length, "disable must not dispatch the cancelled CapsLock tap")
+  }
+
+  T05_OnReleaseSettingCommitsTheLastValidDirectionOnce() {
+    this.Plugin.Config["WorkspaceSwitchMode"] := "on-release"
+    this.Plugin.OnConfigChanged("WorkspaceSwitchMode", "on-release")
+    this.Router.HandleKey("capslock", true, 0, Map())
+    this.Router.HandleKey("s", true, 1, Map("capslock", true))
+    this.Router.HandleKey("a", true, 2, Map("capslock", true, "s", true))
+    this.Router.Tick(1000)
+    Yunit.Assert(!this.App.Actions.Length, "on-release mode should not dispatch while held")
+    this.Router.HandleKey("capslock", false, 1001, Map("s", true, "a", true))
+    Yunit.Assert(this.App.Actions.Length = 1 && this.App.Actions[1] = "SwitchSyntheticWorkspace(sw)", "CapsLock release should commit the last valid direction")
+  }
+
+  T06_SuspendAndRecordingCancelLogicalInputWithReleaseGuards() {
+    this.Router.HandleKey("capslock", true, 0, Map())
+    this.Router.HandleKey("d", true, 1, Map("capslock", true))
+    this.Plugin.BeforeAppSuspend()
+    Yunit.Assert(this.Router.HasReleaseGuards() && !this.Router.IsSessionActive(), "suspend should clear logical session and keep physical release guards")
+    this.Router.RepairPhysicalState(Map(), 200)
+    this.Plugin.AfterAppResume()
+    this.Router.SetBlocked("hotkey-recording", true)
+    Yunit.Assert(!this.Router.ShouldConsume("capslock", true, Map()), "hotkey recording must block new workspace ownership")
+    Yunit.Assert(!this.App.Actions.Length, "cancelled sessions must not dispatch actions")
+  }
+
+  T07_ActualIniSectionBindingsAreReadAndMissingLegacyIsNotInvented() {
+    iniPath := A_Temp "\haribol-input-" DllCall("GetCurrentProcessId", "UInt") "-" A_TickCount ".ini"
+    FileAppend("[HOTKEYS]`nCapsLock=IniTap()`n", iniPath, "UTF-8")
+    ini := IniFile(iniPath)
+    ini.__pIniFile_Settings["SAVE_AUTOMATICALLY"] := false
+    ini.HOTKEYS := Map("CapsLock", "IniTap()", "CapsLock & D & W", "CustomDiagonal()")
+    options := SyntheticWorkspaceInputBindings.Build(ini.HOTKEYS)
+    Yunit.Assert(options["tapAction"] = "IniTap()" && options["workspaceActions"]["ne"] = "CustomDiagonal()", "actual IniFile sections must keep configured actions")
+    Yunit.Assert(options["altAction"] = "" && options["ctrlAction"] = "", "absent exact legacy bindings should not be silently created")
+  }
+
+  T08_CoreBinderAndRecordingHooksUseTheAppOwnedRouter() {
+    appSource := ReadRepoFile("includes\AKApp.ahk")
+    guiSource := ReadRepoFile("includes\AKGui.ahk")
+    AssertSourceContainsAll(appSource, ["RegisterInputRouter(router", 'bindingOwner.Call(hotkeyDefinition["original"])', "this._turnOffHotkey(hotkeyText)", "IsHotkeyOwnedByInputRouter(KeyCombination)", "_refreshRoutedInputBindings()", 'SetBlocked("hotkey-recording"'], "app input ownership contract")
+    AssertSourceContainsAll(guiSource, ["this.App.SetInputRecording(true)", "this.App.SetInputRecording(false)"], "recording transition contract")
+  }
+
+  T09_FailedBackendConstructionReturnsOwnershipToTheNativeBinder() {
+    this.Plugin._shutdown()
+    this.Plugin := SyntheticWorkspaces(this.App, this.Service, (router, blockedCallback) => FailWorkspaceInputBackendConstruction())
+    this.Plugin._init()
+    startError := 0
+    try this.Plugin.OnPluginsReady()
+    catch Error as caughtError
+      startError := caughtError
+    Yunit.Assert(IsObject(startError) && this.App.InputRouter = 0 && !this.App.Owner.Call("CapsLock"), "failed backend creation must not leave CapsLock owned without callbacks")
+  }
+
+  T10_InputStopFailureStillRunsEmergencyWindowRecovery() {
+    this.App.Backend.ThrowOnStop := true
+    stopError := 0
+    try this.Plugin.RestoreAllSyntheticWorkspaceWindows()
+    catch Error as caughtError
+      stopError := caughtError
+    Yunit.Assert(IsObject(stopError) && this.Runtime.RestoreCount = 1, "input cleanup failure must not skip emergency window recovery")
+  }
+
+  T11_ExtraOverviewKeysDispatchOnlyWhileOpenAndKeepPrimaryKeys() {
+    overview := WorkspaceOverviewInputDouble()
+    this.Plugin._overviewRuntime := overview
+    Yunit.Assert(!this.Router.ShouldConsume("e", true), "E must pass through outside the overview")
+    this.Plugin._setOverviewInputOpen(true)
+    Yunit.Assert(this.App.Owner.Call("e") && this.App.Owner.Call("^q") && this.App.Owner.Call("*W"), "overview keys must be claimed from the native app binder while open")
+    for keyId in ["e", "q", "enter", "escape"] {
+      this.Router.HandleKey(keyId, true, 10, Map())
+      this.Router.HandleKey(keyId, true, 11, Map(keyId, true))
+      this.Router.HandleKey(keyId, false, 12, Map())
+    }
+    Yunit.Assert(overview.Actions.Length = 4 && overview.Actions[1] = "confirm" && overview.Actions[2] = "back", "default E/Q must confirm/back once and keep Enter/Escape")
+    Yunit.Assert(this.App.Actions.Length = 4 && this.App.Actions[1] = "NavigateSyntheticWorkspaceOverview(confirm)", "overview selection must use the same central dispatcher as other managed input")
+    this.Plugin._setOverviewInputOpen(false)
+    Yunit.Assert(!this.Router.ShouldConsume("q", true) && this.Router.GetActiveContext() = "", "closing must remove local overview ownership")
+    Yunit.Assert(!this.App.Owner.Call("e") && !this.App.Owner.Call("q"), "closed overview keys must return to the native app binder")
+  }
+
+  T12_ConfiguredOverviewKeysReplaceOnlyExtras() {
+    overview := WorkspaceOverviewInputDouble()
+    this.Plugin._overviewRuntime := overview
+    this.Plugin.Config["OverviewConfirmKeys"] := "f, r"
+    this.Plugin.Config["OverviewBackKeys"] := "x"
+    this.Plugin._setOverviewInputOpen(true)
+    Yunit.Assert(!this.Router.ShouldConsume("e", true) && !this.Router.ShouldConsume("q", true), "changed extra keys must not keep the old E/Q actions")
+    for keyId in ["f", "r", "x", "enter", "escape"] {
+      this.Router.HandleKey(keyId, true, 10, Map())
+      this.Router.HandleKey(keyId, false, 11, Map())
+    }
+    Yunit.Assert(overview.Actions.Length = 5 && overview.Actions[3] = "back", "configured extra keys and primary keys must share the same handler")
+    this.Plugin.Config["OverviewConfirmKeys"] := ""
+    this.Plugin.Config["OverviewBackKeys"] := ""
+    this.Plugin.OnConfigChanged("OverviewConfirmKeys", "")
+    Yunit.Assert(!this.Router.ShouldConsume("f", true) && this.Router.ShouldConsume("enter", true), "empty extra settings must keep Enter/Escape only")
+  }
+
+  T13_OverviewCloseKeepsConsumedExtraKeyUpGuard() {
+    this.Plugin._overviewRuntime := WorkspaceOverviewInputDouble()
+    this.Plugin._setOverviewInputOpen(true)
+    this.Router.HandleKey("e", true, 10, Map())
+    this.Plugin._setOverviewInputOpen(false)
+    Yunit.Assert(this.Router.ShouldConsume("e", false) && !this.Router.ShouldConsume("q", true), "close must keep only an already consumed key-up")
+    this.Router.HandleKey("e", false, 20, Map())
+    Yunit.Assert(!this.Router.HasReleaseGuards(), "extra key release must clear the guard")
+  }
+
+  T14_OverviewNavigationStillWorksWithCapsInputDisabled() {
+    overview := WorkspaceOverviewInputDouble()
+    this.Plugin._overviewRuntime := overview
+    this.Plugin.Config["WorkspaceInputEnabled"] := false
+    this.Plugin.OnConfigChanged("WorkspaceInputEnabled", false)
+    this.Plugin._setOverviewInputOpen(true)
+    this.Router := this.App.InputRouter
+    this.Router.HandleKey("e", true, 10, Map())
+    this.Router.HandleKey("e", false, 11, Map())
+    Yunit.Assert(overview.Actions.Length = 1 && overview.Actions[1] = "confirm", "manual overview input must not depend on the CapsLock shortcut setting")
+    Yunit.Assert(!this.Router.ShouldConsume("capslock", true), "CapsLock must retain native behavior when its workspace mode is off")
+  }
+
+  T15_BackgroundOverviewPassesTypingButKeepsTheCapsToggle() {
+    this.Plugin._overviewRuntime := WorkspaceOverviewInputDouble()
+    this.Plugin._overviewHost := WorkspaceOverviewForegroundDouble()
+    this.Plugin._setOverviewInputOpen(true)
+    this.Plugin._overviewHost.Active := false
+    Yunit.Assert(!this.Router.ShouldConsume("e", true) && !this.Router.ShouldConsume("w", true), "a background overview must not consume normal application typing")
+    this.Router.HandleKey("capslock", true, 10, Map())
+    this.Router.HandleKey("space", true, 20, Map("capslock", true))
+    Yunit.Assert(this.App.Actions.Length = 1 && this.App.Actions[1] = "ToggleSyntheticWorkspaceOverview()", "the global CapsLock toggle must remain available outside overview focus")
+    this.Router.HandleKey("space", false, 30, Map("capslock", true))
+    this.Router.HandleKey("capslock", false, 40, Map())
+    this.Plugin._overviewHost.Active := true
+    Yunit.Assert(this.Router.ShouldConsume("e", true), "returning to the overview must restore its context without reopening")
+  }
+}
+
+FailWorkspaceInputBackendConstruction() {
+  throw Error("simulated input backend creation failure")
+}

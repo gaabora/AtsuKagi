@@ -128,10 +128,13 @@ Visual states:
 
 - Overview focus starts on the active workspace.
 - `W`, `A`, `S`, and `D` move between the 3 by 3 cells.
-- `Enter` on a workspace switches to it or enters its window-selection level.
+- `Enter` on a nonempty workspace enters its window-selection level. On an empty workspace it switches directly.
 - Inside a workspace, direction keys choose the nearest window in that direction by rectangle-center geometry.
 - `Enter` on a window switches to its workspace and focuses it.
 - `Escape` goes back one level and then closes the overview.
+- Keep `Enter` and `Escape` available. `OverviewConfirmKeys` and `OverviewBackKeys` add comma-separated single keys, with physical `E` and `Q` as defaults. Empty values remove only the extra keys. Reject overlaps between confirm, back, and WASD navigation.
+- Extra keys act only while the overview has foreground focus. The global CapsLock overview toggle remains available when focus is elsewhere.
+- Visible Choose, Back, Switch workspace, and Close controls provide pointer alternatives to the keyboard.
 - Pointer and keyboard selection produce the same host command.
 - Search and configuration keys are not active in the MVP.
 

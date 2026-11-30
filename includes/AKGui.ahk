@@ -381,16 +381,18 @@ class AKGui extends AKBase {
   }
 
   _suspendHotkeysForRecording() {
+    this.App.SetInputRecording(true)
     if (A_IsSuspended)
       return
-    Suspend(true)
+    this.App.SetAppHotkeysSuspended(true)
     this._recordingSuspendedByRecorder := true
   }
 
   _resumeHotkeysAfterRecording() {
+    this.App.SetInputRecording(false)
     if (!this._recordingSuspendedByRecorder)
       return
-    Suspend(false)
+    this.App.SetAppHotkeysSuspended(false)
     this._recordingSuspendedByRecorder := false
   }
 

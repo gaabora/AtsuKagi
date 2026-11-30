@@ -1,6 +1,7 @@
 #Requires AutoHotKey v2.0
 
 testFiles := [
+   "CliWarningsTests.ahk",
    "IniFileTests.ahk",
    "AKAppTests.ahk",
    "GeneralHandlersTests.ahk",
@@ -13,6 +14,20 @@ testFiles := [
    "SyntheticWorkspacesRuntimeTests.ahk",
    "SyntheticWorkspacesEventTests.ahk",
    "SyntheticWorkspacesSwitchTests.ahk",
+   "SyntheticWorkspacesGeometryTests.ahk",
+   "SyntheticWorkspacesGeometryRuntimeTests.ahk",
+   "SyntheticWorkspacesPlacementTests.ahk",
+   "SyntheticWorkspacesInputTests.ahk",
+   "InputRouterTests.ahk",
+   "SyntheticWorkspacesInputBackendTests.ahk",
+   "SyntheticWorkspacesInputIntegrationTests.ahk",
+   "SyntheticWorkspacesIdentityTests.ahk",
+   "SyntheticWorkspacesStateSchemaTests.ahk",
+   "SyntheticWorkspacesStateStoreTests.ahk",
+   "SyntheticWorkspacesPersistenceTests.ahk",
+   "SyntheticWorkspacesOverviewTests.ahk",
+   "SyntheticWorkspacesOverviewHostTests.ahk",
+   "SyntheticWorkspacesOverviewInputTests.ahk",
    "TextToSpeechTests.ahk",
    "AutomationsTests.ahk",
    "DeviceInputProfileTests.ahk",
@@ -36,7 +51,18 @@ for testFile in testFiles {
    testPath := A_ScriptDir "\" testFile
    WriteOutput("`n== " testFile " ==`n")
 
-   command := quote ahkRuntime quote " /ErrorStdOut " quote testPath quote " --cli"
+   runtimeCommand := quote ahkRuntime quote " /ErrorStdOut /include " quote A_ScriptDir "\CliWarnings.ahk" quote
+   validation := shell.Exec(runtimeCommand " /Validate " quote testPath quote " --cli")
+   validationOutput := validation.StdOut.ReadAll()
+   validationErrors := validation.StdErr.ReadAll()
+   if (validation.ExitCode != 0 || validationOutput != "" || validationErrors != "") {
+      WriteOutput(validationOutput validationErrors)
+      failedSuites += 1
+      WriteOutput("SUITE FAIL: " testFile " (load check)`n")
+      continue
+   }
+
+   command := runtimeCommand " " quote testPath quote " --cli"
    exec := shell.Exec(command)
    output := exec.StdOut.ReadAll()
    errorOutput := exec.StdErr.ReadAll()
@@ -46,7 +72,7 @@ for testFile in testFiles {
    if (errorOutput != "")
       WriteOutput(errorOutput)
 
-   if (exec.ExitCode != 0 || InStr(output, "FAIL:") || errorOutput != "") {
+   if (exec.ExitCode != 0 || InStr(output, "FAIL:") || InStr(output, "==>") || !InStr(output, "PASS:") || errorOutput != "") {
       failedSuites += 1
       WriteOutput("SUITE FAIL: " testFile "`n")
    } else {

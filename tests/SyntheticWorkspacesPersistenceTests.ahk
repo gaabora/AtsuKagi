@@ -1,0 +1,586 @@
+#Requires AutoHotkey v2.0
+#Include Yunit\Yunit.ahk
+#Include Yunit\Window.ahk
+#Include Yunit\Stdout.ahk
+#Include ..\plugins\SyntheticWorkspaces\WorkspaceRuntime.ahk
+#Include ..\plugins\SyntheticWorkspaces\WorkspacePersistence.ahk
+
+if (A_Args.Length && A_Args[1] = "--cli")
+  Yunit.Use(YunitStdOut).Test(SyntheticWorkspacesPersistenceTests)
+else
+  Yunit.Use(YunitWindow).Test(SyntheticWorkspacesPersistenceTests)
+
+CloneSyntheticPersistenceTestValue(value) {
+  if (value is Map) {
+    cloned := Map()
+    for fieldName, fieldValue in value
+      cloned[fieldName] := CloneSyntheticPersistenceTestValue(fieldValue)
+    return cloned
+  }
+  if (value is Array) {
+    cloned := []
+    for item in value
+      cloned.Push(CloneSyntheticPersistenceTestValue(item))
+    return cloned
+  }
+  return value
+}
+
+SyntheticPersistenceTestValuesEqual(firstValue, secondValue) {
+  if (firstValue is Map) {
+    if (!(secondValue is Map) || firstValue.Count != secondValue.Count)
+      return false
+    for fieldName, fieldValue in firstValue {
+      if (!secondValue.Has(fieldName) || !SyntheticPersistenceTestValuesEqual(fieldValue, secondValue[fieldName]))
+        return false
+    }
+    return true
+  }
+  if (IsNumber(firstValue) && IsNumber(secondValue))
+    return Abs(firstValue - secondValue) < 0.00001
+  return firstValue = secondValue
+}
+
+AssertSyntheticPersistenceHasNoRuntimeIdentity(value) {
+  global Yunit
+  if (value is Map) {
+    for fieldName, fieldValue in value {
+      Yunit.assert(!RegExMatch(fieldName, "i)^(hwnd|pid|runtimeRecordId|rootOwnerHwnd|ownerHwnd|popupHwnd)$"), "export must not contain runtime identity keys")
+      AssertSyntheticPersistenceHasNoRuntimeIdentity(fieldValue)
+    }
+  } else if (value is Array) {
+    for item in value
+      AssertSyntheticPersistenceHasNoRuntimeIdentity(item)
+  } else if (Type(value) = "String") {
+    Yunit.assert(!RegExMatch(value, "^runtime-\d+$"), "saved references must use profile IDs instead of runtime IDs")
+  }
+}
+
+FindSyntheticPersistenceTestProfile(state, profileId) {
+  for profile in state["windowProfiles"] {
+    if (profile["id"] = profileId)
+      return profile
+  }
+  return 0
+}
+
+class SyntheticPersistenceStoreDouble {
+  __New(state) {
+    this.Current := SyntheticWorkspaceStateSchema.Validate(state)
+    this.LastError := ""
+    this.Pending := 0
+    this.SaveCount := 0
+    this.ScheduleCount := 0
+    this.FlushCount := 0
+    this.CloseCount := 0
+    this.ReopenCount := 0
+    this.Closed := false
+    this.FailSave := false
+  }
+
+  SaveNow(candidate) {
+    this.SaveCount += 1
+    this.Pending := 0
+    if (this.FailSave || this.Closed) {
+      this.LastError := this.Closed ? "Test store is closed" : "Test disk write failed"
+      return false
+    }
+    this.Current := SyntheticWorkspaceStateSchema.Validate(candidate)
+    this.LastError := ""
+    return true
+  }
+
+  ScheduleSave(candidate) {
+    this.ScheduleCount += 1
+    if (this.Closed) {
+      this.LastError := "Test store is closed"
+      return false
+    }
+    this.Pending := SyntheticWorkspaceStateSchema.Validate(candidate)
+    this.LastError := ""
+    return true
+  }
+
+  Flush() {
+    this.FlushCount += 1
+    return this.Pending is Map ? this.SaveNow(this.Pending) : true
+  }
+
+  Close() {
+    this.CloseCount += 1
+    this.Closed := true
+    this.Pending := 0
+    return true
+  }
+
+  Reopen() {
+    if (this.Closed)
+      this.ReopenCount += 1
+    this.Closed := false
+    return true
+  }
+}
+
+class SyntheticPersistenceMonitorDouble {
+  __New() {
+    this.Primary := Map("key", "monitor-a", "primary", true, "left", 0, "top", 0, "right", 1000, "bottom", 800,
+      "workLeft", 0, "workTop", 0, "workRight", 1000, "workBottom", 800)
+  }
+
+  ReadMonitors() {
+    return [CloneSyntheticPersistenceTestValue(this.Primary)]
+  }
+
+  GetFallbackMonitorKey(monitors) {
+    return "monitor-a"
+  }
+}
+
+class SyntheticPersistenceSnapshotDouble {
+  __New(monitorBackend, hwndBase:=1000, reverseOrder:=false, sameApp:=false) {
+    this.Monitors := monitorBackend
+    this.SnapshotsByHwnd := Map()
+    this.Order := reverseOrder ? [hwndBase + 2, hwndBase + 1] : [hwndBase + 1, hwndBase + 2]
+    this.AddWindow(hwndBase + 1, "Editor", 100)
+    this.AddWindow(hwndBase + 2, sameApp ? "Editor" : "Browser", 500)
+  }
+
+  AddWindow(windowHwnd, appName, left) {
+    this.SnapshotsByHwnd[windowHwnd] := Map(
+      "hwnd", windowHwnd, "pid", windowHwnd + 10000, "ownerHwnd", 0, "rootOwnerHwnd", windowHwnd,
+      "executablePath", "C:\Apps\" appName ".exe", "executableName", appName ".exe", "windowClass", appName "Window",
+      "appUserModelId", "Example." appName, "appUserModelIdAvailable", true, "title", appName " document",
+      "classification", "managed", "classificationReason", "Test root window", "metadataReadable", true,
+      "geometry", Map("left", left, "top", 80, "width", 400, "height", 300), "monitor", this.Monitors.Primary,
+      "visible", true, "minimized", false, "maximized", false, "fullscreen", false, "topmost", false,
+      "cloaked", false, "responsive", true, "stackIndex", windowHwnd
+    )
+  }
+
+  ReadTopLevelWindowSnapshots() {
+    snapshots := []
+    for windowHwnd in this.Order {
+      if (this.SnapshotsByHwnd.Has(windowHwnd))
+        snapshots.Push(this.ReadWindowSnapshot(windowHwnd))
+    }
+    return snapshots
+  }
+
+  ReadWindowSnapshot(windowHwnd) {
+    return this.SnapshotsByHwnd.Has(windowHwnd) ? CloneSyntheticPersistenceTestValue(this.SnapshotsByHwnd[windowHwnd]) : 0
+  }
+
+  ReadReconciliationWindowSnapshots() {
+    return this.ReadTopLevelWindowSnapshots()
+  }
+
+  Close() {
+    return true
+  }
+}
+
+class SyntheticPersistenceEventDouble {
+  Start(eventCallback, reconciliationCallback) {
+    this._eventCallback := eventCallback
+    this._reconciliationCallback := reconciliationCallback
+    return true
+  }
+
+  Stop() {
+    return true
+  }
+
+  SetReconciliationPaused(paused) {
+    return true
+  }
+
+  RequestReconciliation() {
+    return true
+  }
+
+  Emit(eventType, windowHwnd) {
+    return this._eventCallback.Call(Map("type", eventType, "hwnd", windowHwnd, "eventTime", 1234))
+  }
+}
+
+class SyntheticPersistencePlacementDouble {
+  __New(snapshotBackend) {
+    this.Snapshots := snapshotBackend
+    this.ForegroundHwnd := snapshotBackend.Order[1]
+    this.VerifyResults := []
+    this.RollbackCount := 0
+    this.LastPlan := 0
+    this._priorSnapshots := Map()
+  }
+
+  Start() {
+    return true
+  }
+
+  ApplyPlan(plan) {
+    this.LastPlan := plan
+    for windowPlan in plan["windows"] {
+      windowHwnd := windowPlan["hwnd"]
+      snapshot := this.Snapshots.SnapshotsByHwnd[windowHwnd]
+      if (!this._priorSnapshots.Has(windowHwnd))
+        this._priorSnapshots[windowHwnd] := CloneSyntheticPersistenceTestValue(snapshot)
+      for fieldName in ["geometry", "topmost", "minimized"] {
+        if (windowPlan.Get("apply" StrTitle(fieldName), false))
+          snapshot[fieldName] := CloneSyntheticPersistenceTestValue(windowPlan["target"][fieldName])
+      }
+    }
+    if (!plan.Get("preserveForeground", false))
+      this.ForegroundHwnd := plan.Get("focusHwnd", 0)
+    return Map("success", true, "unsafeStack", false, "reason", "")
+  }
+
+  VerifyPlan(plan) {
+    return this.VerifyResults.Length ? this.VerifyResults.RemoveAt(1) : true
+  }
+
+  VerifyStackPlan(plan) {
+    return true
+  }
+
+  RollbackPlan(plan) {
+    this.RollbackCount += 1
+    for windowHwnd, snapshot in this._priorSnapshots
+      this.Snapshots.SnapshotsByHwnd[windowHwnd] := CloneSyntheticPersistenceTestValue(snapshot)
+    this._priorSnapshots := Map()
+    return true
+  }
+
+  CommitPlan(plan) {
+    this._priorSnapshots := Map()
+  }
+
+  EmergencyRestore(records) {
+    return true
+  }
+
+  RepairRecoveredUnsupported(records) {
+    return []
+  }
+
+  GetForegroundHwnd() {
+    return this.ForegroundHwnd
+  }
+
+  IsInternalWindow(windowHwnd) {
+    return false
+  }
+
+  Close() {
+    return true
+  }
+}
+
+class SyntheticPersistenceFixture {
+  __New(state:=0, hwndBase:=1000, reverseOrder:=false, sameApp:=false) {
+    if (!(state is Map))
+      state := SyntheticWorkspaceStateSchema.CreateDefault()
+    this.Store := SyntheticPersistenceStoreDouble(state)
+    this.Persistence := SyntheticWorkspacePersistence(this.Store)
+    this.Model := SyntheticWorkspaceStateSchema.ToModel(state)
+    this.Monitors := SyntheticPersistenceMonitorDouble()
+    this.Snapshots := SyntheticPersistenceSnapshotDouble(this.Monitors, hwndBase, reverseOrder, sameApp)
+    this.Events := SyntheticPersistenceEventDouble()
+    this.Placement := SyntheticPersistencePlacementDouble(this.Snapshots)
+    this.Runtime := SyntheticWorkspaceRuntime(this.Model, this.Snapshots, 0, this.Events, this.Placement, this.Monitors, this.Persistence)
+    this.EditorHwnd := hwndBase + 1
+    this.BrowserHwnd := hwndBase + 2
+    this.SourceWorkspaceId := state["slotMap"]["n"]
+    this.DestinationWorkspaceId := state["slotMap"]["e"]
+    this.Runtime.Start()
+  }
+
+  Stop() {
+    if (this.Runtime.IsRunning())
+      this.Runtime.Stop()
+  }
+}
+
+class SyntheticWorkspacesPersistenceTests {
+  T01_AssignmentSlotsGeometryAndFocusSurviveFreshRuntime() {
+    global Yunit
+    fixture := SyntheticPersistenceFixture()
+    fresh := 0
+    try {
+      editor := fixture.Runtime.Cache.GetByHwnd(fixture.EditorHwnd)
+      oldRuntimeId := editor.RuntimeRecordId
+      fixture.Runtime.MoveWindowAndSwitchWorkspace(fixture.DestinationWorkspaceId, fixture.EditorHwnd)
+      fixture.Snapshots.SnapshotsByHwnd[fixture.EditorHwnd]["geometry"] := Map("left", 250, "top", 200, "width", 500, "height", 400)
+      fixture.Events.Emit("geometry", fixture.EditorHwnd)
+      fixture.Runtime.SwitchWorkspace(fixture.SourceWorkspaceId)
+      fixture.Model.SwapSlots("n", "w")
+      Yunit.assert(fixture.Persistence.Save(true), "committed runtime state must save")
+      saved := CloneSyntheticPersistenceTestValue(fixture.Store.Current)
+      savedProfile := FindSyntheticPersistenceTestProfile(saved, editor.MatchedProfileId)
+      expectedNormalized := Map("left", 0.25, "top", 0.25, "width", 0.5, "height", 0.5)
+      Yunit.assert(savedProfile["workspaceId"] = fixture.DestinationWorkspaceId, "the profile must save its workspace assignment")
+      Yunit.assert(SyntheticPersistenceTestValuesEqual(savedProfile["placementsByMonitor"]["monitor-a"], expectedNormalized), "freeform placement must save as a normalized rectangle")
+      AssertSyntheticPersistenceHasNoRuntimeIdentity(saved)
+      fresh := SyntheticPersistenceFixture(saved, 2000, true)
+      restored := fresh.Runtime.Cache.GetByHwnd(fresh.EditorHwnd)
+      Yunit.assert(restored.Hwnd != editor.Hwnd && restored.Pid != editor.Pid && restored.RuntimeRecordId != oldRuntimeId, "restart must use new OS and session IDs")
+      Yunit.assert(restored.WorkspaceId = fixture.DestinationWorkspaceId && restored.MatchedProfileId = editor.MatchedProfileId, "stable identity must restore assignment after restart")
+      Yunit.assert(fresh.Model.GetWorkspaceIdForSlot("w") = fixture.SourceWorkspaceId, "the swapped slot map must survive restart")
+      Yunit.assert(SyntheticPersistenceTestValuesEqual(restored.State.Desired["placement"]["normalized"], expectedNormalized), "saved placement must restore with the new runtime record")
+      focusHistory := fresh.Model.GetWorkspace(fixture.DestinationWorkspaceId).FocusHistory
+      Yunit.assert(focusHistory.Length && focusHistory[1] = restored.RuntimeRecordId, "saved profile focus must resolve to the new runtime record")
+    } finally {
+      if (IsObject(fresh))
+        fresh.Stop()
+      fixture.Stop()
+    }
+  }
+
+  T02_SameAppAmbiguousMoveRemainsSessionOnly() {
+    global Yunit
+    fixture := SyntheticPersistenceFixture(0, 1000, false, true)
+    try {
+      fixture.Runtime.MoveWindowToWorkspace(fixture.DestinationWorkspaceId, fixture.EditorHwnd)
+      editor := fixture.Runtime.Cache.GetByHwnd(fixture.EditorHwnd)
+      Yunit.assert(editor.WorkspaceId = fixture.DestinationWorkspaceId && editor.NeedsIdentityRule && !editor.IdentitySaveEligible, "an ambiguous root may move for this session only")
+      Yunit.assert(fixture.Persistence.Save(true), "other valid state may still save")
+      Yunit.assert(fixture.Store.Current["windowProfiles"].Length = 0, "ambiguous same-app roots must not get guessed automatic profiles")
+      Yunit.assert(editor.IdentitySessionLabel != "", "ambiguous same-app roots need a visible session label")
+    } finally fixture.Stop()
+  }
+
+  T03_MissingMonitorPlacementStaysInSavedProfile() {
+    global Yunit
+    state := SyntheticWorkspaceStateSchema.CreateDefault()
+    missingPlacement := Map("left", 0.1, "top", 0.2, "width", 0.4, "height", 0.5)
+    profile := Map("id", "saved-editor", "source", "user", "priority", 100, "identityConfirmed", false,
+      "match", Map("executableName", "Editor.exe"), "workspaceId", state["slotMap"]["e"],
+      "placementsByMonitor", Map("missing-monitor", missingPlacement), "visuals", Map())
+    state["windowProfiles"].Push(profile)
+    fixture := SyntheticPersistenceFixture(state)
+    try {
+      fixture.Runtime.SwitchWorkspace(fixture.DestinationWorkspaceId)
+      Yunit.assert(fixture.Persistence.Save(true), "projection must remain valid saved state")
+      savedProfile := FindSyntheticPersistenceTestProfile(fixture.Store.Current, "saved-editor")
+      Yunit.assert(SyntheticPersistenceTestValuesEqual(savedProfile["placementsByMonitor"]["missing-monitor"], missingPlacement), "a temporary monitor projection must not replace its saved monitor placement")
+      record := fixture.Runtime.Cache.GetByHwnd(fixture.EditorHwnd)
+      Yunit.assert(record.State.Desired["placement"]["monitorKey"] = "missing-monitor", "the live desired state must keep the missing monitor key")
+    } finally fixture.Stop()
+  }
+
+  T04_FailedTransactionDoesNotSaveCandidateAssignment() {
+    global Yunit
+    fixture := SyntheticPersistenceFixture()
+    try {
+      Yunit.assert(fixture.Persistence.Save(true), "the prior committed state must save")
+      baselineSaveCount := fixture.Store.SaveCount
+      baselineScheduleCount := fixture.Store.ScheduleCount
+      editor := fixture.Runtime.Cache.GetByHwnd(fixture.EditorHwnd)
+      profileId := editor.MatchedProfileId
+      fixture.Placement.VerifyResults := [false, false]
+      rejected := false
+      try fixture.Runtime.MoveWindowAndSwitchWorkspace(fixture.DestinationWorkspaceId, fixture.EditorHwnd)
+      catch Error
+        rejected := true
+      Yunit.assert(rejected && fixture.Placement.RollbackCount = 1, "the fake failed transaction must roll back")
+      Yunit.assert(fixture.Store.SaveCount = baselineSaveCount && fixture.Store.ScheduleCount = baselineScheduleCount, "an uncommitted transaction must not write or queue state")
+      Yunit.assert(FindSyntheticPersistenceTestProfile(fixture.Store.Current, profileId)["workspaceId"] = fixture.SourceWorkspaceId, "failed assignment must not enter the saved profile")
+      Yunit.assert(editor.WorkspaceId = fixture.SourceWorkspaceId && fixture.Model.GetActiveWorkspaceId() = fixture.SourceWorkspaceId, "failed apply must keep the prior committed model")
+    } finally fixture.Stop()
+  }
+
+  T05_DiskFailureDoesNotRollBackSuccessfulSwitch() {
+    global Yunit
+    fixture := SyntheticPersistenceFixture()
+    try {
+      Yunit.assert(fixture.Persistence.Save(true), "the prior state must save")
+      fixture.Store.FailSave := true
+      Yunit.assert(fixture.Runtime.MoveWindowAndSwitchWorkspace(fixture.DestinationWorkspaceId, fixture.EditorHwnd), "a disk error must not turn a verified workspace switch into an apply error")
+      editor := fixture.Runtime.Cache.GetByHwnd(fixture.EditorHwnd)
+      Yunit.assert(editor.WorkspaceId = fixture.DestinationWorkspaceId && fixture.Model.GetActiveWorkspaceId() = fixture.DestinationWorkspaceId, "the successful switch must stay committed after disk failure")
+      Yunit.assert(fixture.Placement.RollbackCount = 0 && fixture.Persistence.LastError != "", "disk failure needs diagnostics, not window rollback")
+      fixture.Store.FailSave := false
+      Yunit.assert(fixture.Persistence.Save(true), "the current committed state must save when the disk works again")
+    } finally fixture.Stop()
+  }
+
+  T06_SlotSwapSavesImmediately() {
+    global Yunit
+    fixture := SyntheticPersistenceFixture()
+    try {
+      baselineSaveCount := fixture.Store.SaveCount
+      fixture.Model.SwapSlots("n", "e")
+      Yunit.assert(fixture.Store.SaveCount = baselineSaveCount + 1, "a slot swap must use an immediate save")
+      Yunit.assert(fixture.Store.Current["slotMap"]["e"] = fixture.SourceWorkspaceId, "the immediate save must contain the new slot mapping")
+    } finally fixture.Stop()
+  }
+
+  T07_GeometryEventUsesQueuedSaveAndCloseFlushesIt() {
+    global Yunit
+    fixture := SyntheticPersistenceFixture()
+    try {
+      baselineSaveCount := fixture.Store.SaveCount
+      baselineScheduleCount := fixture.Store.ScheduleCount
+      fixture.Snapshots.SnapshotsByHwnd[fixture.EditorHwnd]["geometry"] := Map("left", 200, "top", 160, "width", 500, "height", 400)
+      fixture.Events.Emit("geometry", fixture.EditorHwnd)
+      Yunit.assert(fixture.Store.ScheduleCount > baselineScheduleCount && fixture.Store.SaveCount = baselineSaveCount, "a geometry event must queue state instead of writing immediately")
+      Yunit.assert(fixture.Store.Pending is Map, "the latest geometry candidate must wait for a queued save")
+      fixture.Runtime.Stop()
+      Yunit.assert(fixture.Store.FlushCount = 1 && fixture.Store.CloseCount = 1, "runtime stop must flush and close its state store")
+      editorProfile := FindSyntheticPersistenceTestProfile(fixture.Store.Current, "window-profile-1")
+      expectedNormalized := Map("left", 0.2, "top", 0.2, "width", 0.5, "height", 0.5)
+      Yunit.assert(SyntheticPersistenceTestValuesEqual(editorProfile["placementsByMonitor"]["monitor-a"], expectedNormalized), "cleanup must save the final normalized geometry before clearing the cache")
+    } finally fixture.Stop()
+  }
+
+  T08_ReusedHwndWithNewProcessGetsNewSessionRecord() {
+    global Yunit
+    fixture := SyntheticPersistenceFixture()
+    try {
+      fixture.Runtime.MoveWindowToWorkspace(fixture.DestinationWorkspaceId, fixture.EditorHwnd)
+      oldRecord := fixture.Runtime.Cache.GetByHwnd(fixture.EditorHwnd)
+      oldRecord.State.Desired["staleIdentityMarker"] := true
+      replacement := fixture.Snapshots.SnapshotsByHwnd[fixture.EditorHwnd]
+      replacement["pid"] += 999
+      replacement["executablePath"] := "C:\Apps\Replacement.exe"
+      replacement["executableName"] := "Replacement.exe"
+      replacement["windowClass"] := "ReplacementWindow"
+      replacement["appUserModelId"] := "Example.Replacement"
+      replacement["title"] := "A new application"
+      fixture.Events.Emit("create", fixture.EditorHwnd)
+      newRecord := fixture.Runtime.Cache.GetByHwnd(fixture.EditorHwnd)
+      Yunit.assert(newRecord.RuntimeRecordId != oldRecord.RuntimeRecordId, "a reused HWND with a new PID must get a new session record")
+      Yunit.assert(newRecord.WorkspaceId = fixture.SourceWorkspaceId, "a new application must not inherit the old HWND assignment")
+      Yunit.assert(!newRecord.State.Desired.Has("staleIdentityMarker") && !newRecord.State.Pending.Count, "a reused HWND must not inherit old desired or pending state")
+      Yunit.assert(newRecord.MatchedProfileId != oldRecord.MatchedProfileId, "a new application must not inherit the old profile")
+    } finally fixture.Stop()
+  }
+
+  T09_EventsAndStopAfterFailedApplyDoNotSavePartialGeometry() {
+    global Yunit
+    fixture := SyntheticPersistenceFixture()
+    try {
+      Yunit.assert(fixture.Persistence.Save(true), "the original placement must save before the failed apply")
+      editor := fixture.Runtime.Cache.GetByHwnd(fixture.EditorHwnd)
+      profileId := editor.MatchedProfileId
+      originalPlacement := CloneSyntheticPersistenceTestValue(FindSyntheticPersistenceTestProfile(fixture.Store.Current, profileId)["placementsByMonitor"]["monitor-a"])
+      baselineSaveCount := fixture.Store.SaveCount
+      baselineScheduleCount := fixture.Store.ScheduleCount
+      fixture.Snapshots.SnapshotsByHwnd[fixture.EditorHwnd]["geometry"] := Map("left", 350, "top", 240, "width", 450, "height", 350)
+      fixture.Placement.VerifyResults := [false, false]
+      rejected := false
+      try fixture.Runtime.MoveWindowAndSwitchWorkspace(fixture.DestinationWorkspaceId, fixture.EditorHwnd)
+      catch Error
+        rejected := true
+      Yunit.assert(rejected && !fixture.Runtime.IsSwitchingEnabled(), "the failed apply must enter the safe stopped-switch state")
+      fixture.Events.Emit("geometry", fixture.EditorHwnd)
+      fixture.Runtime.Reconcile()
+      fixture.Runtime.Stop()
+      savedProfile := FindSyntheticPersistenceTestProfile(fixture.Store.Current, profileId)
+      Yunit.assert(fixture.Store.SaveCount = baselineSaveCount && fixture.Store.ScheduleCount = baselineScheduleCount, "events and shutdown after a failed apply must not write or queue observed partial state")
+      Yunit.assert(SyntheticPersistenceTestValuesEqual(savedProfile["placementsByMonitor"]["monitor-a"], originalPlacement), "post-failure events and shutdown must keep the last saved placement")
+      Yunit.assert(savedProfile["workspaceId"] = fixture.SourceWorkspaceId, "post-failure cleanup must keep the last saved assignment")
+    } finally fixture.Stop()
+  }
+
+  T10_LaterBornInactiveProfileRestoresThroughNormalTransaction() {
+    global Yunit
+    state := SyntheticWorkspaceStateSchema.CreateDefault()
+    normalized := Map("left", 0.2, "top", 0.25, "width", 0.4, "height", 0.5)
+    state["windowProfiles"].Push(Map("id", "late-app", "source", "user", "priority", 100, "identityConfirmed", false,
+      "match", Map("executableName", "Late.exe"), "workspaceId", state["slotMap"]["e"],
+      "placementsByMonitor", Map("monitor-a", normalized), "visuals", Map()))
+    fixture := SyntheticPersistenceFixture(state)
+    try {
+      fixture.Snapshots.AddWindow(1003, "Late", 600)
+      fixture.Snapshots.Order.Push(1003)
+      fixture.Events.Emit("create", 1003)
+      fixture.Runtime.Reconcile()
+      record := fixture.Runtime.Cache.GetByHwnd(1003)
+      Yunit.assert(record.WorkspaceId = fixture.DestinationWorkspaceId && record.MatchedProfileId = "late-app", "a later-born window must restore its saved inactive assignment")
+      Yunit.assert(fixture.Model.GetActiveWorkspaceId() = fixture.SourceWorkspaceId, "restoring an inactive profile must not switch the active workspace")
+      inactivePlanned := false
+      if (fixture.Placement.LastPlan is Map) {
+        for windowPlan in fixture.Placement.LastPlan["windows"] {
+          if (windowPlan["hwnd"] = 1003 && windowPlan["role"] = "inactive")
+            inactivePlanned := true
+        }
+      }
+      Yunit.assert(inactivePlanned, "a later-born inactive profile must enter a verified stack transaction, even without an older committed plan")
+      fixture.Runtime.SwitchWorkspace(fixture.DestinationWorkspaceId)
+      expectedGeometry := Map("left", 200, "top", 200, "width", 400, "height", 400)
+      Yunit.assert(SyntheticPersistenceTestValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1003]["geometry"], expectedGeometry), "activating the later-born profile must apply its saved normalized placement")
+    } finally fixture.Stop()
+  }
+
+  T11_StopAndStartAgainReopensSavingAndSlotCallback() {
+    global Yunit
+    fixture := SyntheticPersistenceFixture()
+    try {
+      fixture.Runtime.MoveWindowToWorkspace(fixture.DestinationWorkspaceId, fixture.EditorHwnd)
+      profileId := fixture.Runtime.Cache.GetByHwnd(fixture.EditorHwnd).MatchedProfileId
+      fixture.Runtime.Stop()
+      Yunit.assert(fixture.Store.Closed, "stop must close the store")
+      Yunit.assert(fixture.Runtime.Start(), "the same runtime must start again after stop")
+      Yunit.assert(!fixture.Store.Closed && fixture.Store.ReopenCount = 1, "start must reopen the closed store")
+      editor := fixture.Runtime.Cache.GetByHwnd(fixture.EditorHwnd)
+      Yunit.assert(editor.MatchedProfileId = profileId && editor.WorkspaceId = fixture.DestinationWorkspaceId, "restart of the same runtime must restore its saved assignment")
+      baselineSaveCount := fixture.Store.SaveCount
+      fixture.Model.SwapSlots("n", "e")
+      Yunit.assert(fixture.Store.SaveCount = baselineSaveCount + 1 && fixture.Persistence.LastError = "", "restart must restore the slot-change save callback")
+      Yunit.assert(fixture.Store.Current["slotMap"]["e"] = fixture.SourceWorkspaceId, "the reopened store must receive changed slots")
+    } finally fixture.Stop()
+  }
+
+  T12_ProfileChangeUsesNewAssignmentAndPlacementAfterManualMove() {
+    global Yunit
+    state := SyntheticWorkspaceStateSchema.CreateDefault()
+    firstNormalized := Map("left", 0.1, "top", 0.1, "width", 0.3, "height", 0.4)
+    secondNormalized := Map("left", 0.5, "top", 0.25, "width", 0.3, "height", 0.5)
+    state["windowProfiles"].Push(Map("id", "project-one", "source", "user", "priority", 100, "identityConfirmed", false,
+      "match", Map("executableName", "Editor.exe", "title", Map("mode", "contains", "value", "Project One")),
+      "workspaceId", state["slotMap"]["n"], "placementsByMonitor", Map("monitor-a", firstNormalized), "visuals", Map()))
+    state["windowProfiles"].Push(Map("id", "project-two", "source", "user", "priority", 100, "identityConfirmed", false,
+      "match", Map("executableName", "Editor.exe", "title", Map("mode", "contains", "value", "Project Two")),
+      "workspaceId", state["slotMap"]["e"], "placementsByMonitor", Map("monitor-a", secondNormalized), "visuals", Map()))
+    fixture := SyntheticPersistenceFixture(state)
+    try {
+      fixture.Snapshots.SnapshotsByHwnd[fixture.EditorHwnd]["title"] := "Project One - Editor"
+      fixture.Events.Emit("title", fixture.EditorHwnd)
+      fixture.Runtime.Reconcile()
+      editor := fixture.Runtime.Cache.GetByHwnd(fixture.EditorHwnd)
+      Yunit.assert(editor.MatchedProfileId = "project-one", "the first explicit project must become the stable profile")
+      manualWorkspaceId := fixture.Model.GetWorkspaceIdForSlot("s")
+      fixture.Runtime.MoveWindowToWorkspace(manualWorkspaceId, fixture.EditorHwnd)
+      Yunit.assert(editor.WorkspaceId = manualWorkspaceId && editor.IdentitySessionChanged, "the first project must have a manual session assignment before its title changes")
+      fixture.Snapshots.SnapshotsByHwnd[fixture.EditorHwnd]["title"] := "Project Two - Editor"
+      fixture.Events.Emit("title", fixture.EditorHwnd)
+      fixture.Runtime.Reconcile()
+      Yunit.assert(editor.MatchedProfileId = "project-two" && editor.WorkspaceId = fixture.DestinationWorkspaceId, "a real profile change must use the new profile assignment despite the old manual move")
+      Yunit.assert(SyntheticPersistenceTestValuesEqual(editor.State.Desired["placement"]["normalized"], secondNormalized), "a real profile change must replace old desired placement with the new profile placement")
+      fixture.Runtime.SwitchWorkspace(fixture.DestinationWorkspaceId)
+      expectedGeometry := Map("left", 500, "top", 200, "width", 300, "height", 400)
+      Yunit.assert(SyntheticPersistenceTestValuesEqual(fixture.Snapshots.SnapshotsByHwnd[fixture.EditorHwnd]["geometry"], expectedGeometry), "the new project must use its own saved geometry")
+      Yunit.assert(fixture.Persistence.Save(true), "the new committed profile state must save")
+      savedSecond := FindSyntheticPersistenceTestProfile(fixture.Store.Current, "project-two")
+      Yunit.assert(savedSecond["workspaceId"] = fixture.DestinationWorkspaceId && SyntheticPersistenceTestValuesEqual(savedSecond["placementsByMonitor"]["monitor-a"], secondNormalized), "the new profile must not be overwritten with old assignment or geometry")
+    } finally fixture.Stop()
+  }
+
+  T13_NewAmbiguityClearsOldUniqueProfileVisuals() {
+    global Yunit
+    state := SyntheticWorkspaceStateSchema.CreateDefault()
+    state["windowProfiles"].Push(Map("id", "unique-editor", "source", "user", "priority", 100, "identityConfirmed", false,
+      "match", Map("executableName", "Editor.exe"), "workspaceId", state["slotMap"]["n"],
+      "placementsByMonitor", Map(), "visuals", Map("customTitle", "Saved editor title", "color", "123456")))
+    fixture := SyntheticPersistenceFixture(state)
+    try {
+      editor := fixture.Runtime.Cache.GetByHwnd(fixture.EditorHwnd)
+      Yunit.assert(editor.DisplayTitle = "Saved editor title" && editor.BaseColor = "123456", "the initially unique profile must apply its own visuals")
+      fixture.Snapshots.AddWindow(1003, "Editor", 600)
+      fixture.Snapshots.Order.Push(1003)
+      fixture.Events.Emit("create", 1003)
+      Yunit.assert(editor.MatchedProfileId = "" && editor.NeedsIdentityRule, "a second same-app root must make the old profile ambiguous")
+      Yunit.assert(editor.DisplayTitle = editor.Title && editor.BaseColor = "", "new ambiguity must clear stale unique-profile title and color on the old record without a new snapshot")
+    } finally fixture.Stop()
+  }
+}

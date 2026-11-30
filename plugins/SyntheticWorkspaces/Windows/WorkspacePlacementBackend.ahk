@@ -8,6 +8,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
   static SWP_NOACTIVATE := 0x0010
   static SWP_NOOWNERZORDER := 0x0200
   static SWP_NOSENDCHANGING := 0x0400
+  static SWP_ASYNCWINDOWPOS := 0x4000
   static WS_EX_TOPMOST := 0x00000008
   static DWMWA_EXTENDED_FRAME_BOUNDS := 9
   static WM_MOUSEACTIVATE := 0x0021
@@ -19,6 +20,8 @@ class WindowsSyntheticWorkspacePlacementBackend {
     this._temporaryTopmostByHwnd := Map()
     this._temporaryMinimizedByHwnd := Map()
     this._offscreenByHwnd := Map()
+    this._appliedByTransaction := Map()
+    this._currentTransactionId := ""
     this._mouseActivateCallback := this._onMouseActivate.Bind(this)
     this._messageCallbackRegistered := false
     this._isStarted := false
@@ -39,9 +42,9 @@ class WindowsSyntheticWorkspacePlacementBackend {
     this._requirePlan(plan)
     if (!this._isStarted)
       throw Error("Synthetic workspace placement backend is not started")
+    this._currentTransactionId := plan.Get("transactionId", "")
     if (!this._ensureCovers() || !this._verifyCoverGeometry())
       return Map("success", false, "unsafeStack", true, "reason", "desktop covers could not be created or verified")
-    this._restoreResponsiveOffscreen(plan["windows"])
     for windowPlan in plan["windows"] {
       if (!this._applyWindowPlan(windowPlan))
         return Map("success", false, "unsafeStack", true, "reason", "a window state operation failed")
@@ -62,11 +65,24 @@ class WindowsSyntheticWorkspacePlacementBackend {
     return Map("success", true, "unsafeStack", false, "reason", "")
   }
 
+  CompleteTransaction(transactionId) {
+    if (this._appliedByTransaction.Has(transactionId))
+      this._appliedByTransaction.Delete(transactionId)
+    if (this._currentTransactionId = transactionId)
+      this._currentTransactionId := ""
+  }
+
+  VerifyStackPlan(plan) {
+    return this._verifyCoverGeometry() && this._verifyStack(plan)
+  }
+
   VerifyPlan(plan) {
     this._requirePlan(plan)
     if (!this._verifyCoverGeometry() || !this._verifyWindowPlans(plan["windows"]) || !this._verifyStack(plan))
       return false
     foregroundHwnd := this.GetForegroundHwnd()
+    if (plan.Get("preserveForeground", false))
+      return foregroundHwnd = plan.Get("priorFocusHwnd", 0)
     focusHwnd := plan.Get("focusHwnd", 0)
     if (focusHwnd)
       return foregroundHwnd = focusHwnd
@@ -80,8 +96,10 @@ class WindowsSyntheticWorkspacePlacementBackend {
   RollbackPlan(plan) {
     this._requirePlan(plan)
     rollbackSucceeded := true
-    for windowPlan in plan["windows"] {
-      if (!this._rollbackWindowPlan(windowPlan))
+    transactionId := plan.Get("transactionId", "")
+    appliedWindows := this._appliedByTransaction.Get(transactionId, Map())
+    for windowHwnd, appliedState in appliedWindows {
+      if (!this._rollbackAppliedWindow(windowHwnd, appliedState))
         rollbackSucceeded := false
     }
     expectedFocusHwnd := plan.Get("focusHwnd", 0)
@@ -89,6 +107,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
     if (expectedFocusHwnd && this.GetForegroundHwnd() = expectedFocusHwnd && priorFocusHwnd && this._isWindow(priorFocusHwnd))
       rollbackSucceeded := this._focusWindow(priorFocusHwnd) && rollbackSucceeded
     this.RemoveAllCovers()
+    this.CompleteTransaction(transactionId)
     return rollbackSucceeded
   }
 
@@ -115,17 +134,20 @@ class WindowsSyntheticWorkspacePlacementBackend {
     this._temporaryMinimizedByHwnd := Map()
     this.RepairRecoveredUnsupported(records)
     this._stopAllOffscreenHelpers()
+    this._appliedByTransaction := Map()
+    this._currentTransactionId := ""
     return restoreSucceeded
   }
 
   RepairRecoveredUnsupported(records) {
     responsiveHwnds := Map()
+    repairedHwnds := []
     for record in records {
       if (record.Classification = "unsupported" && this._offscreenByHwnd.Has(record.Hwnd)) {
         offscreenState := this._offscreenByHwnd[record.Hwnd]
         diagnosticText := offscreenState.Get("helperPid", 0) ? "offscreen helper attempt is running; covers remain in place" : offscreenState.Get("moved", false) ? "window moved outside the virtual desktop while unsupported" : "offscreen move was unavailable or rejected; covers remain in place"
         this._setUnsupportedDiagnostic(record, diagnosticText)
-      } else if (record.Responsive)
+      } else if (record.Classification != "unsupported" && record.Responsive && !DllCall("IsHungAppWindow", "Ptr", record.Hwnd))
         responsiveHwnds[record.Hwnd] := true
     }
     offscreenHwnds := []
@@ -133,13 +155,21 @@ class WindowsSyntheticWorkspacePlacementBackend {
       offscreenHwnds.Push(windowHwnd)
     for windowHwnd in offscreenHwnds {
       offscreenState := this._offscreenByHwnd[windowHwnd]
-      if (!responsiveHwnds.Has(windowHwnd) || !this._isWindow(windowHwnd))
+      if (!this._isWindow(windowHwnd)) {
+        this._cancelOffscreenHelper(offscreenState)
+        this._offscreenByHwnd.Delete(windowHwnd)
+        continue
+      }
+      if (!responsiveHwnds.Has(windowHwnd))
         continue
       if (offscreenState.Get("helperPid", 0))
         this._finishOffscreenAttempt(windowHwnd)
-      if (this._moveOuterWindow(windowHwnd, offscreenState["geometry"]))
+      if (this._moveOuterWindow(windowHwnd, offscreenState["geometry"])) {
         this._offscreenByHwnd.Delete(windowHwnd)
+        repairedHwnds.Push(windowHwnd)
+      }
     }
+    return repairedHwnds
   }
 
   IsInternalWindow(windowHwnd) {
@@ -178,31 +208,46 @@ class WindowsSyntheticWorkspacePlacementBackend {
   }
 
   _ensureCovers() {
-    monitorCount := MonitorGetCount()
-    if (this._coversByMonitor.Count = monitorCount && this._verifyCoverGeometry())
+    coverAreas := this._readCoverAreas()
+    if (this._coversByMonitor.Count = coverAreas.Length && this._verifyCoverGeometry())
       return true
     this.RemoveAllCovers()
     try {
-      monitorNumber := 1
-      while (monitorNumber <= monitorCount) {
-        MonitorGetWorkArea(monitorNumber, &workLeft, &workTop, &workRight, &workBottom)
+      for monitorNumber, coverArea in coverAreas {
+        workLeft := coverArea["left"]
+        workTop := coverArea["top"]
+        workRight := workLeft + coverArea["width"]
+        workBottom := workTop + coverArea["height"]
         coverGui := Gui("+ToolWindow -Caption +E0x08000000", "Haribol synthetic workspace cover")
         coverGui.BackColor := "101820"
         coverGui.Show("NA x" workLeft " y" workTop " w" (workRight - workLeft) " h" (workBottom - workTop))
         this._coversByMonitor[monitorNumber] := Map("gui", coverGui, "hwnd", coverGui.Hwnd, "left", workLeft, "top", workTop, "width", workRight - workLeft, "height", workBottom - workTop)
-        monitorNumber += 1
       }
     } catch {
       this.RemoveAllCovers()
       return false
     }
-    return this._coversByMonitor.Count = monitorCount
+    return this._coversByMonitor.Count = coverAreas.Length
+  }
+
+  _readCoverAreas() {
+    coverAreas := []
+    monitorNumber := 1
+    while (monitorNumber <= MonitorGetCount()) {
+      MonitorGetWorkArea(monitorNumber, &workLeft, &workTop, &workRight, &workBottom)
+      coverAreas.Push(Map("left", workLeft, "top", workTop, "width", workRight - workLeft, "height", workBottom - workTop))
+      monitorNumber += 1
+    }
+    return coverAreas
   }
 
   _verifyCoverGeometry() {
-    if (this._coversByMonitor.Count != MonitorGetCount())
+    coverAreas := this._readCoverAreas()
+    if (this._coversByMonitor.Count != coverAreas.Length)
       return false
     for monitorNumber, coverRecord in this._coversByMonitor {
+      if (!this._rectsMatch(coverRecord, coverAreas[monitorNumber]))
+        return false
       windowHwnd := coverRecord["hwnd"]
       if (!this._isWindow(windowHwnd) || !DllCall("IsWindowVisible", "Ptr", windowHwnd))
         return false
@@ -217,67 +262,98 @@ class WindowsSyntheticWorkspacePlacementBackend {
 
   _applyWindowPlan(windowPlan) {
     windowHwnd := windowPlan["hwnd"]
+    if (windowPlan.Get("role", "") = "ignored" || windowPlan.Get("role", "") = "shell" || windowPlan["classification"] = "unsupported")
+      return true
     if (!this._isWindow(windowHwnd))
       return false
-    targetState := windowPlan["target"]
-    if (windowPlan.Get("applyGeometry", false) && !this._moveWindow(windowHwnd, targetState["geometry"]))
+    if (DllCall("IsHungAppWindow", "Ptr", windowHwnd))
       return false
+    targetState := windowPlan["target"]
+    if (windowPlan.Get("applyGeometry", false)) {
+      if (!this._moveWindow(windowHwnd, targetState["geometry"]))
+        return false
+      this._recordApplied(windowHwnd, "geometry", windowPlan["prior"]["geometry"], targetState["geometry"])
+    }
     if (windowPlan.Get("applyTopmost", false)) {
       if (!this._temporaryTopmostByHwnd.Has(windowHwnd))
         this._temporaryTopmostByHwnd[windowHwnd] := windowPlan["prior"]["topmost"]
       if (!this._setTopmost(windowHwnd, targetState["topmost"]))
         return false
+      this._recordApplied(windowHwnd, "topmost", windowPlan["prior"]["topmost"], targetState["topmost"])
     }
     if (windowPlan.Get("applyMinimized", false)) {
       if (!this._temporaryMinimizedByHwnd.Has(windowHwnd))
         this._temporaryMinimizedByHwnd[windowHwnd] := Map("minimized", windowPlan["prior"]["minimized"], "geometry", windowPlan["prior"]["geometry"])
       if (!this._setMinimized(windowHwnd, targetState["minimized"], targetState["geometry"]))
         return false
+      this._recordApplied(windowHwnd, "minimized", windowPlan["prior"]["minimized"], targetState["minimized"])
     }
     return true
   }
 
   _verifyWindowPlans(windowPlans) {
     for windowPlan in windowPlans {
-      if (windowPlan["classification"] = "unsupported")
+      if (windowPlan["classification"] = "unsupported" || windowPlan.Get("role", "") = "ignored" || windowPlan.Get("role", "") = "shell")
         continue
       windowHwnd := windowPlan["hwnd"]
       if (!this._isWindow(windowHwnd))
         return false
       targetState := windowPlan["target"]
-      if (windowPlan.Get("applyTopmost", false) && this._readTopmost(windowHwnd) != targetState["topmost"])
+      if (this._readTopmost(windowHwnd) != targetState["topmost"])
         return false
-      if (windowPlan.Get("applyMinimized", false) && this._isMinimized(windowHwnd) != targetState["minimized"])
+      if (this._isMinimized(windowHwnd) != targetState["minimized"])
         return false
-      if (windowPlan.Get("applyGeometry", false) && !this._rectsMatch(this._readVisibleFrame(windowHwnd), targetState["geometry"]))
+      verifyGeometry := windowPlan.Get("applyGeometry", false) || (windowPlan.Get("role", "") = "active" && !targetState["minimized"])
+      if (verifyGeometry && !this._rectsMatch(this._readVisibleFrame(windowHwnd), targetState["geometry"]))
         return false
     }
     return true
   }
 
-  _rollbackWindowPlan(windowPlan) {
-    if (windowPlan["classification"] = "unsupported")
-      return true
-    windowHwnd := windowPlan["hwnd"]
+  _recordApplied(windowHwnd, propertyName, priorValue, expectedValue) {
+    transactionId := this._currentTransactionId
+    if (!this._appliedByTransaction.Has(transactionId))
+      this._appliedByTransaction[transactionId] := Map()
+    appliedWindows := this._appliedByTransaction[transactionId]
+    if (!appliedWindows.Has(windowHwnd))
+      appliedWindows[windowHwnd] := Map("prior", Map(), "expected", Map())
+    appliedState := appliedWindows[windowHwnd]
+    if (!appliedState["prior"].Has(propertyName))
+      appliedState["prior"][propertyName] := priorValue
+    appliedState["expected"][propertyName] := expectedValue
+  }
+
+  _rollbackAppliedWindow(windowHwnd, appliedState) {
     if (!this._isWindow(windowHwnd))
       return true
-    priorState := windowPlan["prior"]
-    targetState := windowPlan["target"]
-    rollbackSucceeded := true
-    if (windowPlan.Get("applyGeometry", false) && this._rectsMatch(this._readVisibleFrame(windowHwnd), targetState["geometry"]))
-      rollbackSucceeded := this._moveWindow(windowHwnd, priorState["geometry"]) && rollbackSucceeded
-    if (windowPlan.Get("applyTopmost", false) && this._readTopmost(windowHwnd) = targetState["topmost"]) {
-      rollbackSucceeded := this._setTopmost(windowHwnd, priorState["topmost"]) && rollbackSucceeded
-    }
-    if (windowPlan.Get("applyMinimized", false) && this._isMinimized(windowHwnd) = targetState["minimized"]) {
-      rollbackSucceeded := this._setMinimized(windowHwnd, priorState["minimized"], priorState["geometry"]) && rollbackSucceeded
-    }
-    return rollbackSucceeded
+    if (DllCall("IsHungAppWindow", "Ptr", windowHwnd))
+      return false
+    priorState := appliedState["prior"]
+    expectedState := appliedState["expected"]
+    restored := true
+    if (expectedState.Has("minimized") && this._isMinimized(windowHwnd) = expectedState["minimized"])
+      restored := this._setMinimized(windowHwnd, priorState["minimized"], priorState.Get("geometry", Map())) && restored
+    if (expectedState.Has("geometry") && this._rectsMatch(this._readVisibleFrame(windowHwnd), expectedState["geometry"]))
+      restored := this._moveWindow(windowHwnd, priorState["geometry"]) && restored
+    if (expectedState.Has("topmost") && this._readTopmost(windowHwnd) = expectedState["topmost"])
+      restored := this._setTopmost(windowHwnd, priorState["topmost"]) && restored
+    return restored
   }
 
   _applyStack(plan) {
+    shellHwnds := []
+    this._appendVisibleHwnds(shellHwnds, plan.Get("shellHwnds", []))
+    for shellHwnd in shellHwnds {
+      priorTopmost := this._readTopmost(shellHwnd)
+      if (!this._temporaryTopmostByHwnd.Has(shellHwnd))
+        this._temporaryTopmostByHwnd[shellHwnd] := priorTopmost
+      if (!priorTopmost) {
+        if (!this._setTopmost(shellHwnd, true))
+          return false
+        this._recordApplied(shellHwnd, "topmost", priorTopmost, true)
+      }
+    }
     topDownHwnds := []
-    this._appendVisibleHwnds(topDownHwnds, plan.Get("shellHwnds", []))
     this._appendGroups(topDownHwnds, plan.Get("activeGroups", []))
     for monitorNumber, coverRecord in this._coversByMonitor
       topDownHwnds.Push(coverRecord["hwnd"])
@@ -288,27 +364,74 @@ class WindowsSyntheticWorkspacePlacementBackend {
         return false
       upperHwnd := windowHwnd
     }
+    specialHwnds := []
+    this._appendGroups(specialHwnds, plan.Get("specialTopmostGroups", []))
+    idx := specialHwnds.Length
+    while (idx >= 1) {
+      windowHwnd := specialHwnds[idx]
+      if (!this._setStackPosition(windowHwnd, WindowsSyntheticWorkspacePlacementBackend.HWND_TOPMOST))
+        return false
+      idx -= 1
+    }
+    idx := shellHwnds.Length
+    while (idx >= 1) {
+      if (!this._setStackPosition(shellHwnds[idx], WindowsSyntheticWorkspacePlacementBackend.HWND_TOPMOST))
+        return false
+      idx -= 1
+    }
     return true
   }
 
   _verifyStack(plan) {
-    expectedTopDown := []
-    this._appendVisibleHwnds(expectedTopDown, plan.Get("shellHwnds", []))
-    this._appendGroups(expectedTopDown, plan.Get("activeGroups", []))
-    for monitorNumber, coverRecord in this._coversByMonitor
-      expectedTopDown.Push(coverRecord["hwnd"])
-    this._appendGroups(expectedTopDown, plan.Get("inactiveGroups", []))
     ranksByHwnd := Map()
     stackRank := 1
     for windowHwnd in WinGetList() {
       ranksByHwnd[windowHwnd] := stackRank
       stackRank += 1
     }
-    previousRank := 0
-    for windowHwnd in expectedTopDown {
-      if (!ranksByHwnd.Has(windowHwnd) || ranksByHwnd[windowHwnd] <= previousRank)
+    coverRanks := []
+    for monitorNumber, coverRecord in this._coversByMonitor {
+      if (!ranksByHwnd.Has(coverRecord["hwnd"]))
         return false
-      previousRank := ranksByHwnd[windowHwnd]
+      coverRanks.Push(ranksByHwnd[coverRecord["hwnd"]])
+    }
+    if (!coverRanks.Length)
+      return false
+    highestCoverRank := Min(coverRanks*)
+    lowestCoverRank := Max(coverRanks*)
+    if (lowestCoverRank - highestCoverRank + 1 != coverRanks.Length)
+      return false
+    activeHwnds := []
+    inactiveHwnds := []
+    shellHwnds := []
+    specialHwnds := []
+    this._appendGroups(activeHwnds, plan.Get("activeGroups", []))
+    this._appendGroups(inactiveHwnds, plan.Get("inactiveGroups", []))
+    this._appendGroups(specialHwnds, plan.Get("specialTopmostGroups", []))
+    this._appendVisibleHwnds(shellHwnds, plan.Get("shellHwnds", []))
+    for windowHwnd in activeHwnds {
+      if (!ranksByHwnd.Has(windowHwnd) || ranksByHwnd[windowHwnd] >= highestCoverRank || this._readTopmost(windowHwnd))
+        return false
+    }
+    for windowHwnd in inactiveHwnds {
+      if (!ranksByHwnd.Has(windowHwnd) || ranksByHwnd[windowHwnd] <= lowestCoverRank || this._readTopmost(windowHwnd))
+        return false
+    }
+    for windowHwnd in specialHwnds {
+      if (!ranksByHwnd.Has(windowHwnd) || ranksByHwnd[windowHwnd] >= highestCoverRank || !this._readTopmost(windowHwnd))
+        return false
+    }
+    for shellHwnd in shellHwnds {
+      if (!ranksByHwnd.Has(shellHwnd) || !this._readTopmost(shellHwnd))
+        return false
+      for windowHwnd in activeHwnds {
+        if (ranksByHwnd[shellHwnd] >= ranksByHwnd[windowHwnd])
+          return false
+      }
+      for windowHwnd in specialHwnds {
+        if (ranksByHwnd[shellHwnd] >= ranksByHwnd[windowHwnd])
+          return false
+      }
     }
     return true
   }
@@ -320,12 +443,14 @@ class WindowsSyntheticWorkspacePlacementBackend {
 
   _appendVisibleHwnds(targetHwnds, sourceHwnds) {
     for windowHwnd in sourceHwnds {
-      if (this._isWindow(windowHwnd) && DllCall("IsWindowVisible", "Ptr", windowHwnd) && !this._isMinimized(windowHwnd))
+      if (this._isWindow(windowHwnd) && !DllCall("IsHungAppWindow", "Ptr", windowHwnd) && DllCall("IsWindowVisible", "Ptr", windowHwnd) && !this._isMinimized(windowHwnd))
         targetHwnds.Push(windowHwnd)
     }
   }
 
   _applyFocus(plan) {
+    if (plan.Get("preserveForeground", false))
+      return true
     focusHwnd := plan.Get("focusHwnd", 0)
     if (focusHwnd)
       return this._focusWindow(focusHwnd)
@@ -348,6 +473,8 @@ class WindowsSyntheticWorkspacePlacementBackend {
   _startOffscreenAttempt(windowPlan) {
     windowHwnd := windowPlan["hwnd"]
     if (this._offscreenByHwnd.Has(windowHwnd))
+      return this._offscreenByHwnd[windowHwnd].Get("helperPid", 0) || this._offscreenByHwnd[windowHwnd].Get("moved", false)
+    if (windowPlan["record"].Responsive)
       return false
     offscreenState := Map("geometry", this._readWindowRect(windowHwnd), "helperPid", 0, "timer", 0, "moved", false, "record", windowPlan["record"])
     this._offscreenByHwnd[windowHwnd] := offscreenState
@@ -373,11 +500,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
     if (!this._offscreenByHwnd.Has(windowHwnd))
       return
     offscreenState := this._offscreenByHwnd[windowHwnd]
-    helperPid := offscreenState.Get("helperPid", 0)
-    if (helperPid && ProcessExist(helperPid))
-      try ProcessClose(helperPid)
-    offscreenState["helperPid"] := 0
-    offscreenState["timer"] := 0
+    this._cancelOffscreenHelper(offscreenState)
     actualRect := this._readWindowRect(windowHwnd)
     offscreenState["moved"] := this._isRectOutsideVirtualDesktop(actualRect)
     diagnosticText := offscreenState["moved"] ? "window moved outside the virtual desktop while unsupported" : "offscreen move was rejected; covers remain in place and the window may stay above a cover"
@@ -385,39 +508,51 @@ class WindowsSyntheticWorkspacePlacementBackend {
   }
 
   _stopAllOffscreenHelpers() {
-    for windowHwnd, offscreenState in this._offscreenByHwnd {
-      timerCallback := offscreenState.Get("timer", 0)
-      if (IsObject(timerCallback))
-        try SetTimer(timerCallback, 0)
-      helperPid := offscreenState.Get("helperPid", 0)
-      if (helperPid && ProcessExist(helperPid))
-        try ProcessClose(helperPid)
-      offscreenState["helperPid"] := 0
-      offscreenState["timer"] := 0
-    }
+    for windowHwnd, offscreenState in this._offscreenByHwnd
+      this._cancelOffscreenHelper(offscreenState)
   }
 
-  _restoreResponsiveOffscreen(windowPlans) {
-    records := []
-    for windowPlan in windowPlans
-      records.Push(windowPlan["record"])
-    this.RepairRecoveredUnsupported(records)
+  _cancelOffscreenHelper(offscreenState) {
+    timerCallback := offscreenState.Get("timer", 0)
+    if (IsObject(timerCallback))
+      try SetTimer(timerCallback, 0)
+    helperPid := offscreenState.Get("helperPid", 0)
+    if (helperPid && ProcessExist(helperPid))
+      try ProcessClose(helperPid)
+    offscreenState["helperPid"] := 0
+    offscreenState["timer"] := 0
   }
 
   _setTopmost(windowHwnd, enabled) {
+    if (!this._isWindow(windowHwnd) || DllCall("IsHungAppWindow", "Ptr", windowHwnd))
+      return false
     insertAfterHwnd := enabled ? WindowsSyntheticWorkspacePlacementBackend.HWND_TOPMOST : WindowsSyntheticWorkspacePlacementBackend.HWND_NOTOPMOST
     return this._setStackPosition(windowHwnd, insertAfterHwnd)
   }
 
   _setMinimized(windowHwnd, minimized, geometry) {
+    if (!this._isWindow(windowHwnd) || DllCall("IsHungAppWindow", "Ptr", windowHwnd))
+      return false
     if (minimized) {
-      DllCall("ShowWindow", "Ptr", windowHwnd, "Int", 6)
-      return this._isMinimized(windowHwnd)
+      DllCall("ShowWindowAsync", "Ptr", windowHwnd, "Int", 6)
+      return this._waitForMinimizedState(windowHwnd, true)
     }
-    DllCall("ShowWindow", "Ptr", windowHwnd, "Int", 9)
+    DllCall("ShowWindowAsync", "Ptr", windowHwnd, "Int", 9)
+    if (!this._waitForMinimizedState(windowHwnd, false))
+      return false
     if (IsObject(geometry) && geometry.Count)
-      this._moveWindow(windowHwnd, geometry)
-    return !this._isMinimized(windowHwnd)
+      return this._moveWindow(windowHwnd, geometry)
+    return true
+  }
+
+  _waitForMinimizedState(windowHwnd, minimized) {
+    deadline := A_TickCount + 150
+    while (this._isWindow(windowHwnd) && A_TickCount <= deadline) {
+      if (this._isMinimized(windowHwnd) = minimized)
+        return true
+      Sleep(10)
+    }
+    return false
   }
 
   _moveWindow(windowHwnd, geometry) {
@@ -439,12 +574,16 @@ class WindowsSyntheticWorkspacePlacementBackend {
   _moveOuterWindow(windowHwnd, geometry) {
     if (!(geometry is Map) || !geometry.Has("left") || !geometry.Has("top") || !geometry.Has("width") || !geometry.Has("height"))
       return false
-    flags := WindowsSyntheticWorkspacePlacementBackend.SWP_NOZORDER | WindowsSyntheticWorkspacePlacementBackend.SWP_NOACTIVATE | WindowsSyntheticWorkspacePlacementBackend.SWP_NOOWNERZORDER
+    if (!this._isWindow(windowHwnd) || DllCall("IsHungAppWindow", "Ptr", windowHwnd))
+      return false
+    flags := WindowsSyntheticWorkspacePlacementBackend.SWP_NOZORDER | WindowsSyntheticWorkspacePlacementBackend.SWP_NOACTIVATE | WindowsSyntheticWorkspacePlacementBackend.SWP_NOOWNERZORDER | WindowsSyntheticWorkspacePlacementBackend.SWP_ASYNCWINDOWPOS
     return !!DllCall("SetWindowPos", "Ptr", windowHwnd, "Ptr", 0, "Int", geometry["left"], "Int", geometry["top"], "Int", geometry["width"], "Int", geometry["height"], "UInt", flags)
   }
 
   _setStackPosition(windowHwnd, insertAfterHwnd) {
-    flags := WindowsSyntheticWorkspacePlacementBackend.SWP_NOMOVE | WindowsSyntheticWorkspacePlacementBackend.SWP_NOSIZE | WindowsSyntheticWorkspacePlacementBackend.SWP_NOACTIVATE | WindowsSyntheticWorkspacePlacementBackend.SWP_NOOWNERZORDER
+    if (!this._isWindow(windowHwnd) || DllCall("IsHungAppWindow", "Ptr", windowHwnd))
+      return false
+    flags := WindowsSyntheticWorkspacePlacementBackend.SWP_NOMOVE | WindowsSyntheticWorkspacePlacementBackend.SWP_NOSIZE | WindowsSyntheticWorkspacePlacementBackend.SWP_NOACTIVATE | WindowsSyntheticWorkspacePlacementBackend.SWP_NOOWNERZORDER | WindowsSyntheticWorkspacePlacementBackend.SWP_ASYNCWINDOWPOS
     return !!DllCall("SetWindowPos", "Ptr", windowHwnd, "Ptr", insertAfterHwnd, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", flags)
   }
 

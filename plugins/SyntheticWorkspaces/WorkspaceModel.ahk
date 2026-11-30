@@ -46,6 +46,7 @@ class SyntheticWorkspaceModel {
     this._requireKnownWorkspace(activeWorkspaceId)
     this._activeWorkspaceId := activeWorkspaceId
     this._revision := 0
+    this.OnSlotMapChanged := 0
   }
 
   static GetSlotIds() {
@@ -119,6 +120,8 @@ class SyntheticWorkspaceModel {
     firstWorkspaceId := this._slotMap[firstSlotId]
     this._slotMap[firstSlotId] := this._slotMap[secondSlotId]
     this._slotMap[secondSlotId] := firstWorkspaceId
+    if (IsObject(this.OnSlotMapChanged))
+      this.OnSlotMapChanged.Call()
   }
 
   _validateAndCopyWorkspaces(workspaces) {

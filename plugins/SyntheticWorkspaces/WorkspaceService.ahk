@@ -107,6 +107,11 @@ class SyntheticWorkspaceService {
     return this._callCapability(this._overviewRuntime, "Toggle", "toggling the workspace overview")
   }
 
+  NavigateOverview(action) {
+    this._requireRunning()
+    return this._callCapability(this._overviewRuntime, "HandleInput", "overview navigation", action)
+  }
+
   DisableSyntheticWorkspaces() {
     this._requireRunning()
     return this.Stop()
@@ -114,11 +119,20 @@ class SyntheticWorkspaceService {
 
   RestoreAllSyntheticWorkspaceWindows() {
     this._requireRunning()
-    return this._callCapability(this._workspaceRuntime, "RestoreAllWindows", "restoring synthetic workspace windows")
+    restoreResult := false
+    try {
+      if (IsObject(this._overviewRuntime))
+        this._callCapability(this._overviewRuntime, "Hide", "hiding the workspace overview for recovery")
+    } finally {
+      restoreResult := this._callCapability(this._workspaceRuntime, "RestoreAllWindows", "restoring synthetic workspace windows")
+    }
+    return restoreResult
   }
 
   PrepareForSuspend() {
     this._requireRunning()
+    if (IsObject(this._overviewRuntime))
+      this._callCapability(this._overviewRuntime, "Hide", "hiding the workspace overview before suspend")
     return this._callCapability(this._workspaceRuntime, "PrepareForSuspend", "preparing synthetic workspaces for suspend")
   }
 

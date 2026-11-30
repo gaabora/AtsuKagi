@@ -71,6 +71,7 @@ Suggested public actions:
 - `ShowSyntheticWorkspaceOverview()`
 - `HideSyntheticWorkspaceOverview()`
 - `ToggleSyntheticWorkspaceOverview()`
+- `NavigateSyntheticWorkspaceOverview(Action)` for `north`, `south`, `west`, `east`, `confirm`, or `back` while the overview is active.
 - `DisableSyntheticWorkspaces()`
 - `RestoreAllSyntheticWorkspaceWindows()`
 
@@ -349,6 +350,8 @@ Top-level schema version 1 contains:
 
 A workspace record contains a stable ID, nullable custom name and color, layouts by monitor, and filtered focus-history profile IDs. A layout record contains a template ID, gaps, and one `profileOrder`. A window profile contains its match rule, one workspace ID, placements by monitor, and unique visuals. Quick-launch fields are defined in [`OVERVIEW-7`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-7).
 
+`placementsByMonitor` maps stable monitor keys to normalized rectangles. Optional `preferredMonitorKey` identifies the last intended monitor and must refer to a saved placement. Keep this key during temporary missing-monitor projection.
+
 The default-state generator creates all eight workspace records and the complete slot map.
 
 Validation requires:
@@ -372,11 +375,13 @@ Validation requires:
 
 - Parse and validate a complete candidate before replacing the current in-memory model.
 - Invalid JSON or invalid data leaves the previous valid model active.
+- An invalid existing source blocks automatic writes until a corrected source passes an explicit load. A missing file uses the default state.
 - Write a complete temporary file through the platform persistence backend.
 - Flush and close the temporary file before replacement.
 - Replace the old file atomically when the platform supports it.
 - A failed save leaves the previous valid file unchanged.
 - Debounce rapid UI geometry and color updates.
+- Keep a delayed-write error visible until a real write or load succeeds. Queueing a retry is not a successful write.
 - Save immediately after a completed workspace switch, slot swap, assignment, or identity-rule edit.
 - Never delete a missing monitor's saved placement during temporary fallback.
 - Persist committed state only. Never persist a partly applied transaction.

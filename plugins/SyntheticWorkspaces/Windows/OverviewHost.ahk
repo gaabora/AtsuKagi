@@ -1,0 +1,398 @@
+#Include MonitorBackend.ahk
+#Include ..\..\..\lib\jsongo.ahk
+#Include ..\..\..\lib\WebViewToo-main\Lib\WebViewToo.ahk
+
+class WindowsSyntheticWorkspaceOverviewHost {
+  static ORIGIN := "https://workspace-overview.invalid"
+  static PAGE_URL := "https://workspace-overview.invalid/overview.html"
+  static COMMANDS := ["GetWorkspaceOverviewState", "SwitchWorkspace", "FocusWorkspaceWindow", "MoveWorkspaceWindow", "CloseWorkspaceOverview"]
+
+  __New(monitorBackend:=0, webViewFactory:=0) {
+    this._monitorBackend := IsObject(monitorBackend) ? monitorBackend : WindowsSyntheticWorkspaceMonitorBackend()
+    this._webViewFactory := webViewFactory
+    this._webView := 0
+    this._commandCallback := 0
+    this._latestState := Map()
+    this._internalHwnds := Map()
+    this._dimLayers := []
+    this._eventTokens := []
+    this._callbackNames := []
+    this._scheduledCallback := 0
+    this._iconsByHandle := Map()
+    this._assetBytes := Map()
+    this._gdiplusToken := 0
+    this._gdiplusModule := 0
+    this._documentReady := false
+    this._isOpen := false
+    this._nextCloseNumber := 1
+    SplitPath(A_LineFile,, &sourceDirectory)
+    this._projectDirectory := A_IsCompiled ? A_ScriptDir : sourceDirectory "\..\..\.."
+    this.LastError := ""
+  }
+
+  Open(commandCallback, state, dimOtherMonitors:=true) {
+    if (!IsObject(commandCallback) || !HasMethod(commandCallback, "Call"))
+      throw TypeError("Overview host requires a command callback")
+    if (!(state is Map))
+      throw TypeError("Overview host requires a state Map")
+    this._commandCallback := commandCallback
+    this._latestState := state
+    monitors := this._monitorBackend.ReadMonitors()
+    selectedMonitor := this._selectMonitor(monitors)
+    try {
+      if (!IsObject(this._webView))
+        this._createWebView()
+      this._removeDimLayers()
+      if (dimOtherMonitors) {
+        for monitor in monitors {
+          if (monitor["key"] = selectedMonitor["key"])
+            continue
+          dimLayer := this._createDimLayer(monitor)
+          this._dimLayers.Push(dimLayer)
+          this._internalHwnds[dimLayer.Hwnd] := true
+        }
+      }
+      this._webView.Show(this._showOptions(selectedMonitor))
+      this._isOpen := true
+      this.SendState(state)
+      this.LastError := ""
+      return true
+    } catch Error as openError {
+      this.LastError := openError.Message
+      this.Close()
+      throw openError
+    }
+  }
+
+  Hide() {
+    this.CancelScheduled()
+    this._isOpen := false
+    try {
+      if (IsObject(this._webView))
+        this._webView.Hide()
+    } finally this._removeDimLayers()
+    return true
+  }
+
+  Close() {
+    this.CancelScheduled()
+    this._isOpen := false
+    this._removeDimLayers()
+    if (IsObject(this._webView)) {
+      view := this._webView
+      this._webView := 0
+      for eventEntry in this._eventTokens {
+        try view.Control.wv.%eventEntry["removeMethod"]%(eventEntry["token"])
+      }
+      for callbackName in this._callbackNames
+        try view.RemoveCallbackFromScript(callbackName)
+      try view.RemoveHostObjectFromScript("gui")
+      try view.RemoveHostObjectFromScript("global")
+      try view.Control.wvc.Close()
+      if (view.Control.HasProp("Hwnd") && WebViewCtrl.ActiveHwnds.Has(view.Control.Hwnd))
+        WebViewCtrl.ActiveHwnds.Delete(view.Control.Hwnd)
+      try view.Destroy()
+    }
+    this._eventTokens := []
+    this._callbackNames := []
+    this._internalHwnds := Map()
+    this._documentReady := false
+    this._commandCallback := 0
+    this._iconsByHandle := Map()
+    this._assetBytes := Map()
+    if (this._gdiplusToken) {
+      DllCall("Gdiplus\GdiplusShutdown", "Ptr", this._gdiplusToken)
+      this._gdiplusToken := 0
+    }
+    if (this._gdiplusModule) {
+      DllCall("FreeLibrary", "Ptr", this._gdiplusModule)
+      this._gdiplusModule := 0
+    }
+    return true
+  }
+
+  GetHostHwnd() {
+    return IsObject(this._webView) ? this._webView.Hwnd : 0
+  }
+
+  IsForeground() {
+    windowHwnd := this.GetHostHwnd()
+    return this._isOpen && windowHwnd && DllCall("GetForegroundWindow", "Ptr") = windowHwnd
+  }
+
+  IsInternalWindow(windowHwnd) {
+    if (this._internalHwnds.Has(windowHwnd))
+      return true
+    rootHwnd := windowHwnd ? DllCall("GetAncestor", "Ptr", windowHwnd, "UInt", 3, "Ptr") : 0
+    return rootHwnd && this._internalHwnds.Has(rootHwnd)
+  }
+
+  SendState(state) {
+    this._latestState := state
+    if (IsObject(this._webView) && this._documentReady)
+      this._webView.ExecuteScriptAsync("window.WorkspaceOverview?.receiveState(" this._stringify(state) ");")
+    return true
+  }
+
+  SendInput(action) {
+    if (!this._isOpen || !this._documentReady)
+      return false
+    if (action != "north" && action != "south" && action != "west" && action != "east" && action != "confirm" && action != "back")
+      throw ValueError("Unknown overview input action")
+    this._webView.ExecuteScriptAsync("window.WorkspaceOverview?.input(" this._stringify(action) ");")
+    return true
+  }
+
+  Schedule(callback, delayMs) {
+    this.CancelScheduled()
+    this._scheduledCallback := callback
+    SetTimer(callback, -delayMs)
+  }
+
+  CancelScheduled() {
+    if (IsObject(this._scheduledCallback))
+      SetTimer(this._scheduledCallback, 0)
+    this._scheduledCallback := 0
+  }
+
+  ResolveIcon(record) {
+    iconHandle := record is Map ? record.Get("icon", 0) : record.Icon
+    if (Type(iconHandle) != "Integer" || !iconHandle)
+      return ""
+    if (!this._iconsByHandle.Has(iconHandle)) {
+      try this._iconsByHandle[iconHandle] := this._encodeIcon(iconHandle)
+      catch
+        this._iconsByHandle[iconHandle] := ""
+    }
+    return this._iconsByHandle[iconHandle]
+  }
+
+  _createWebView() {
+    this._documentReady := false
+    settings := {DefaultWidth: 640, DefaultHeight: 480}
+    loaderPath := this._projectDirectory "\lib\WebViewToo-main\Lib\" (A_PtrSize * 8) "bit\WebView2Loader.dll"
+    if (A_IsCompiled) {
+      loaderName := (A_PtrSize * 8) "bit\WebView2Loader.dll"
+      WebViewCtrl.CreateFileFromResource(loaderName, WebViewCtrl.TempDir)
+      settings.DllPath := WebViewCtrl.TempDir "\" loaderName
+    } else if (FileExist(loaderPath))
+      settings.DllPath := loaderPath
+    view := IsObject(this._webViewFactory) ? this._webViewFactory.Call(settings) : WebViewGui("+AlwaysOnTop -Caption -DPIScale", "Haribol! - Workspaces",, settings)
+    this._webView := view
+    this._internalHwnds[view.Hwnd] := true
+    view.RemoveHostObjectFromScript("gui")
+    try view.RemoveHostObjectFromScript("global")
+    try view.Control.wv.ClearVirtualHostNameToFolderMapping("ahk.localhost")
+    for settingName in ["AreDefaultContextMenusEnabled", "IsStatusBarEnabled", "AreDevToolsEnabled", "AreDefaultScriptDialogsEnabled", "IsZoomControlEnabled", "AreBrowserAcceleratorKeysEnabled"]
+      try view.Control.wv.Settings.%settingName% := false
+    this._registerCoreEvent("NavigationStarting", this._onNavigation.Bind(this))
+    this._registerCoreEvent("FrameNavigationStarting", this._onFrameNavigation.Bind(this))
+    this._registerCoreEvent("NewWindowRequested", this._onNewWindow.Bind(this))
+    this._registerCoreEvent("DownloadStarting", this._onDownload.Bind(this))
+    this._registerCoreEvent("DOMContentLoaded", this._onDocumentReady.Bind(this))
+    this._registerCoreEvent("WebResourceRequested", this._onAssetRequest.Bind(this))
+    view.Control.wv.AddWebResourceRequestedFilter(WindowsSyntheticWorkspaceOverviewHost.ORIGIN "/*", 0)
+    for commandName in WindowsSyntheticWorkspaceOverviewHost.COMMANDS {
+      view.AddCallbackToScript(commandName, this._dispatchCommand.Bind(this, commandName))
+      this._callbackNames.Push(commandName)
+    }
+    for assetName in ["overview.html", "overview.css", "overview.js"]
+      view.Control.AddRoute("/" assetName, this._readAsset.Bind(this, assetName), "workspace-overview.invalid")
+    view.OnEvent("Close", this._onGuiClose.Bind(this))
+    view.Navigate(WindowsSyntheticWorkspaceOverviewHost.PAGE_URL)
+  }
+
+  _registerCoreEvent(eventName, callback) {
+    core := this._webView.Control.wv
+    token := core.%"add_" eventName%(callback)
+    this._eventTokens.Push(Map("removeMethod", "remove_" eventName, "token", token, "callback", callback))
+  }
+
+  _readAsset(assetName, *) {
+    if (!this._assetBytes.Has(assetName)) {
+      resourcePath := "plugins\SyntheticWorkspaces\ui\" assetName
+      this._assetBytes[assetName] := A_IsCompiled ? WebViewCtrl.ExeRead(resourcePath) : FileRead(this._projectDirectory "\" resourcePath, "RAW")
+    }
+    return this._assetBytes[assetName]
+  }
+
+  _onAssetRequest(core, args) {
+    if (!RegExMatch(args.Request.Uri, "^https://workspace-overview\.invalid/(overview\.(html|css|js))$", &assetMatch)) {
+      args.Response := this._makeResourceResponse(core, Buffer(0), "text/plain", 403)
+      return
+    }
+    assetName := assetMatch[1]
+    mimeType := assetMatch[2] = "js" ? "text/javascript" : assetMatch[2] = "css" ? "text/css" : "text/html"
+    try args.Response := this._makeResourceResponse(core, this._readAsset(assetName), mimeType, 200)
+    catch Error as assetError {
+      this.LastError := "Overview asset is unavailable"
+      args.Response := this._makeResourceResponse(core, Buffer(0), "text/plain", 404)
+    }
+  }
+
+  _makeResourceResponse(core, bytes, mimeType, statusCode) {
+    headers := "Content-Type: " mimeType "; charset=utf-8`r`nX-Content-Type-Options: nosniff`r`nCache-Control: no-store"
+    headers .= "`r`nContent-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    stream := WebView2.CreateMemStream(bytes)
+    return core.Environment.CreateWebResourceResponse(stream, statusCode, statusCode = 200 ? "OK" : "Unavailable", headers)
+  }
+
+  _onNavigation(core, args) {
+    try core.RemoveHostObjectFromScript("global")
+    try core.RemoveHostObjectFromScript("gui")
+    if (StrCompare(args.Uri, WindowsSyntheticWorkspaceOverviewHost.PAGE_URL, false) != 0)
+      args.Cancel := true
+  }
+
+  _onFrameNavigation(core, args) {
+    args.Cancel := true
+  }
+
+  _onNewWindow(core, args) {
+    args.Handled := true
+  }
+
+  _onDownload(core, args) {
+    args.Cancel := true
+    args.Handled := true
+  }
+
+  _onDocumentReady(core, args) {
+    if (StrCompare(core.Source, WindowsSyntheticWorkspaceOverviewHost.PAGE_URL, false) != 0)
+      return
+    this._documentReady := true
+    this.SendState(this._latestState)
+  }
+
+  _dispatchCommand(commandName, view, payload:="") {
+    requestId := ""
+    try {
+      if (!IsObject(this._commandCallback) || StrCompare(view.Control.wv.Source, WindowsSyntheticWorkspaceOverviewHost.PAGE_URL, false) != 0)
+        throw Error("Overview command source is not allowed")
+      if (Type(payload) != "String" || StrLen(payload) > 65536)
+        throw ValueError("Overview command must contain a small JSON object")
+      previousSilent := jsongo.silent_error
+      try {
+        jsongo.silent_error := false
+        request := payload = "" ? Map() : jsongo.Parse(payload)
+      } finally jsongo.silent_error := previousSilent
+      if (!(request is Map))
+        throw TypeError("Overview command must contain a JSON object")
+      requestId := request.Get("requestId", "")
+      response := this._commandCallback.Call(commandName, request)
+      return this._stringify(response)
+    } catch Error as commandError {
+      this.LastError := commandError.Message
+      safeRequestId := Type(requestId) = "String" && StrLen(requestId) <= 128 ? requestId : ""
+      return this._stringify(Map("ok", false, "requestId", safeRequestId, "modelRevision", this._latestState.Get("modelRevision", 0), "error", Map("code", "invalid-request", "message", commandError.Message)))
+    }
+  }
+
+  _onGuiClose(*) {
+    try {
+      request := Map("requestId", "host-close-" this._nextCloseNumber, "basedOnRevision", this._latestState.Get("modelRevision", 0))
+      this._nextCloseNumber += 1
+      this._commandCallback.Call("CloseWorkspaceOverview", request)
+    } catch Error as closeError {
+      this.LastError := closeError.Message
+      this.Hide()
+    }
+    return true
+  }
+
+  _selectMonitor(monitors) {
+    if (!(monitors is Array) || !monitors.Length)
+      throw Error("No monitor is available for the overview")
+    selectedKey := this._monitorBackend.GetFallbackMonitorKey(monitors)
+    for monitor in monitors {
+      if (monitor["key"] = selectedKey)
+        return monitor
+    }
+    return monitors[1]
+  }
+
+  _showOptions(monitor) {
+    width := monitor["workRight"] - monitor["workLeft"]
+    height := monitor["workBottom"] - monitor["workTop"]
+    if (width <= 0 || height <= 0)
+      throw ValueError("Overview monitor work area must have a positive size")
+    return "x" monitor["workLeft"] " y" monitor["workTop"] " w" width " h" height
+  }
+
+  _createDimLayer(monitor) {
+    layer := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x20 -DPIScale +Owner" this._webView.Hwnd, "Haribol! - Workspace dim layer")
+    try {
+      layer.BackColor := "000000"
+      WinSetTransparent(110, "ahk_id " layer.Hwnd)
+      layer.Show("NA " this._showOptions(monitor))
+      return layer
+    } catch Error as dimError {
+      layer.Destroy()
+      throw dimError
+    }
+  }
+
+  _removeDimLayers() {
+    for layer in this._dimLayers {
+      this._internalHwnds.Delete(layer.Hwnd)
+      try layer.Destroy()
+    }
+    this._dimLayers := []
+  }
+
+  _stringify(value) {
+    previousSilent := jsongo.silent_error
+    try {
+      jsongo.silent_error := false
+      return jsongo.Stringify(value)
+    } finally jsongo.silent_error := previousSilent
+  }
+
+  _encodeIcon(iconHandle) {
+    if (!this._gdiplusToken) {
+      if (!this._gdiplusModule)
+        this._gdiplusModule := DllCall("LoadLibraryW", "WStr", "gdiplus.dll", "Ptr")
+      if (!this._gdiplusModule)
+        throw Error("Cannot load icon conversion")
+      startupInput := Buffer(A_PtrSize = 8 ? 24 : 16, 0)
+      NumPut("UInt", 1, startupInput)
+      if (DllCall("Gdiplus\GdiplusStartup", "Ptr*", &startupToken := 0, "Ptr", startupInput, "Ptr", 0, "UInt") != 0)
+        throw Error("Cannot start icon conversion")
+      this._gdiplusToken := startupToken
+    }
+    bitmap := 0
+    stream := 0
+    dataHandle := 0
+    dataPointer := 0
+    try {
+      if (DllCall("Gdiplus\GdipCreateBitmapFromHICON", "Ptr", iconHandle, "Ptr*", &bitmap, "UInt") != 0)
+        throw Error("Cannot read the app icon")
+      if (DllCall("Ole32\CreateStreamOnHGlobal", "Ptr", 0, "Int", true, "Ptr*", &stream, "Int") != 0)
+        throw Error("Cannot create icon output")
+      encoder := Buffer(16, 0)
+      DllCall("Ole32\CLSIDFromString", "WStr", "{557CF406-1A04-11D3-9A73-0000F81EF32E}", "Ptr", encoder)
+      if (DllCall("Gdiplus\GdipSaveImageToStream", "Ptr", bitmap, "Ptr", stream, "Ptr", encoder, "Ptr", 0, "UInt") != 0)
+        throw Error("Cannot encode the app icon")
+      if (DllCall("Ole32\GetHGlobalFromStream", "Ptr", stream, "Ptr*", &dataHandle, "Int") != 0)
+        throw Error("Cannot read encoded icon data")
+      ComCall(5, stream, "Int64", 0, "UInt", 2, "UInt64*", &byteCount := 0)
+      dataPointer := DllCall("GlobalLock", "Ptr", dataHandle, "Ptr")
+      if (!dataPointer || !byteCount || byteCount > 1048576)
+        throw Error("Encoded app icon has an invalid size")
+      characterCount := 0
+      if (!DllCall("Crypt32\CryptBinaryToStringW", "Ptr", dataPointer, "UInt", byteCount, "UInt", 0x40000001, "Ptr", 0, "UInt*", &characterCount))
+        throw Error("Cannot prepare icon text")
+      textBuffer := Buffer(characterCount * 2, 0)
+      if (!DllCall("Crypt32\CryptBinaryToStringW", "Ptr", dataPointer, "UInt", byteCount, "UInt", 0x40000001, "Ptr", textBuffer, "UInt*", &characterCount))
+        throw Error("Cannot convert icon text")
+      return "data:image/png;base64," StrGet(textBuffer)
+    } finally {
+      if (dataPointer)
+        DllCall("GlobalUnlock", "Ptr", dataHandle)
+      if (stream)
+        ObjRelease(stream)
+      if (bitmap)
+        DllCall("Gdiplus\GdipDisposeImage", "Ptr", bitmap)
+    }
+  }
+}

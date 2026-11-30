@@ -16,8 +16,8 @@ The MVP gate passes only when:
 
 - [ ] Every MVP input check in [`TEST-3`](#test-3) passes.
 - [ ] Every MVP state and switching check in [`TEST-4`](#test-4) passes.
-- [ ] Every MVP persistence and identity check in [`TEST-5`](#test-5) passes.
-- [ ] Every MVP overview check in [`TEST-6`](#test-6) passes.
+- ✅ Every MVP persistence and identity check in [`TEST-5`](#test-5) passes.
+- ✅ Every MVP overview check in [`TEST-6`](#test-6) passes.
 - [ ] Every static and integration check in [`TEST-7`](#test-7) passes.
 - [ ] No unresolved MVP-blocking decision remains in [`INPUT-3`](SYNTHETIC_WORKSPACES_INPUT.md#input-3), [`STATE-2`](SYNTHETIC_WORKSPACES_STATE.md#state-2), [`STATE-8`](SYNTHETIC_WORKSPACES_STATE.md#state-8), or [`OVERVIEW-2`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-2).
 
@@ -36,33 +36,35 @@ Feasibility evidence (2026-07-25): [`SyntheticWorkspacesCapsLockPrototype.ahk`](
 
 ### Chords and commit
 
-- [ ] CapsLock tap runs the approved configured tap action.
-- [ ] In `while-held` mode, `CapsLock+W` held unchanged for 100 ms switches North once.
-- [ ] `CapsLock+W+D` and `CapsLock+D+W` held unchanged for 100 ms switch North East once.
-- [ ] Both direction press orders and release orders produce the same diagonal result.
-- [ ] Changing a valid mask before 100 ms restarts the timer and does not switch the earlier mask.
-- [ ] Keeping one valid chord held after its switch does not repeat.
-- [ ] Releasing all direction keys rearms another switch without requiring CapsLock release.
-- [ ] An invalid mask cancels only its timer; a later stable valid mask can still switch during the same CapsLock hold.
-- [ ] In `on-release` mode, no direction switches while CapsLock is held and CapsLock release switches once to the last valid mask.
-- [ ] Every cardinal and diagonal mapping reaches the correct slot.
-- [ ] A direction held before CapsLock remains application input and is ignored by that session.
-- [ ] W released before D starts a separate gesture and is not merged into a diagonal.
-- [ ] `CapsLock+W+Space` does not toggle the overview and does not stop later direction gestures.
+- ✅ CapsLock tap runs the approved configured tap action.
+- ✅ In `while-held` mode, `CapsLock+W` held unchanged for 100 ms switches North once.
+- ✅ `CapsLock+W+D` and `CapsLock+D+W` held unchanged for 100 ms switch North East once.
+- ✅ Both direction press orders and release orders produce the same diagonal result.
+- ✅ Changing a valid mask before 100 ms restarts the timer and does not switch the earlier mask.
+- ✅ Keeping one valid chord held after its switch does not repeat.
+- ✅ Releasing all direction keys rearms another switch without requiring CapsLock release.
+- ✅ An invalid mask cancels only its timer; a later stable valid mask can still switch during the same CapsLock hold.
+- ✅ In `on-release` mode, no direction switches while CapsLock is held and CapsLock release switches once to the last valid mask.
+- ✅ Every cardinal and diagonal mapping reaches the correct slot.
+- ✅ A direction held before CapsLock remains application input and is ignored by that session.
+- ✅ W released before D starts a separate gesture and is not merged into a diagonal.
+- ✅ `CapsLock+W+Space` does not toggle the overview and does not stop later direction gestures.
 - [ ] `CapsLock+Space` opens or closes the overview, sends no Space, and locks other Caps-mode actions until CapsLock release.
 - [ ] Keys still held from opening do not navigate the overview.
-- [ ] An unbound `CapsLock+Q` passes Q through and does not run the CapsLock tap action.
-- [ ] Keyboard auto-repeat does not dispatch an extra workspace action.
+- ✅ An unbound `CapsLock+Q` passes Q through and does not run the CapsLock tap action.
+- ✅ Keyboard auto-repeat does not dispatch an extra workspace action.
 
 ### Legacy and pass-through
 
-- [ ] Alt then CapsLock and CapsLock then Alt follow the approved exact legacy rule.
-- [ ] Ctrl then CapsLock and CapsLock then Ctrl follow the approved exact legacy rule.
-- [ ] Alt and Ctrl both held before CapsLock run no legacy or tap action, and their key-up events pass through.
-- [ ] WASD and Space reach normal applications when no owning context is active.
+- ✅ Alt then CapsLock and CapsLock then Alt follow the approved exact legacy rule.
+- ✅ Ctrl then CapsLock and CapsLock then Ctrl follow the approved exact legacy rule.
+- ✅ Alt and Ctrl both held before CapsLock run no legacy or tap action, and their key-up events pass through.
+- ✅ WASD and Space reach normal applications when no owning context is active.
 - [ ] Closing the overview releases its logical input ownership.
-- [ ] A consumed key remains guarded until its physical key-up after a context closes.
+- ✅ A consumed key remains guarded until its physical key-up after a context closes.
 - [ ] `workspace-system` toggle works from every overview subcontext unless hotkey recording owns input.
+
+Input implementation evidence (2026-11-29): `tests/RunAllTests.ahk` passed 209 checks across 27 suites. Input adds 28 session checks, 23 router checks, 15 Windows backend checks, and 10 plugin/core integration checks. The native checks use actual scan-code HotIf callbacks and a test-owned edit window, with controlled physical snapshots. They verify suppression, pass-through, suspended key-up, deferred cleanup, and a stable diagonal through backend, router, and session. The separate prototype hardware evidence above remains valid; automated input checks do not claim hardware key injection. `Haribol!.ahk` also passed `/Validate` without starting the app. The input route for CapsLock+Space and the opening-key guard are tested, but opening/closing the actual overview and navigation through its live subcontexts remain Stage 4 integration checks.
 
 <a id="test-4"></a>
 ## TEST-4: MVP state, window, and switching checks
@@ -96,70 +98,77 @@ Feasibility evidence (2026-07-26): [`SyntheticWorkspacesCoverPrototype.ahk`](Syn
 
 ### Switching and recovery
 
-- [ ] Switching refreshes and saves old geometry before restoring destination geometry.
-- [ ] Only active managed workspace windows are above the cover after a successful switch.
-- [ ] Last-active focus restores when valid.
-- [ ] Missing last-active focus uses the next safe runtime focus entry.
-- [ ] A session-only window can be last-active during the current run.
-- [ ] A failed verification keeps the previous committed active workspace.
-- [ ] An unexpected event during apply causes one bounded refresh and replan or a safe rollback.
-- [ ] Rollback does not overwrite a newer external window change.
-- [ ] Normal visible z-order is inactive owner groups, covers, active owner groups, and Haribol! shell UI; successfully moved unsupported windows stay outside the virtual desktop.
+- ✅ Switching refreshes and saves old geometry before restoring destination geometry.
+- ✅ Only active managed workspace windows are above the cover after a successful switch.
+- ✅ Last-active focus restores when valid.
+- ✅ Missing last-active focus uses the next safe runtime focus entry.
+- ✅ A session-only window can be last-active during the current run.
+- ✅ A failed verification keeps the previous committed active workspace.
+- ✅ An unexpected event during apply causes one bounded refresh and replan or a safe rollback.
+- ✅ Rollback does not overwrite a newer external window change.
+- ✅ Normal visible z-order is inactive owner groups, covers, active owner groups, and Haribol! shell UI; successfully moved unsupported windows stay outside the virtual desktop.
 - [ ] Suspend, reload, disable, and exit remove every cover and temporary topmost change.
 - [ ] Emergency tray restore works while normal hotkeys are suspended.
-- [ ] Emergency restore makes every manageable window reachable.
+- ✅ Emergency restore makes every manageable window reachable.
 
 ### Geometry and monitors
 
-- [ ] Freeform geometry restores from normalized work-area coordinates.
-- [ ] Every restored titlebar stays reachable.
-- [ ] A missing monitor uses the documented temporary fallback without deleting its saved placement.
-- [ ] Reconnecting the monitor restores the original saved placement when the user did not replace it.
+- ✅ Freeform geometry restores from normalized work-area coordinates.
+- ✅ Every restored titlebar stays reachable.
+- ✅ A missing monitor uses the documented temporary fallback without deleting its saved placement.
+- ✅ Reconnecting the monitor restores the original saved placement when the user did not replace it.
+
+Engine verification evidence (2026-11-29): `tests/RunAllTests.ahk` passed 133 checks across 23 suites. The engine checks include 19 switch tests, 12 geometry and monitor-inventory tests, 10 geometry/runtime tests, and 12 real Windows placement tests. The real Windows checks use only test-created windows, small cover areas, and a separate frozen test process. They cover native bands, topmost, minimize/restore, conditional rollback, helper timeout and recovery, focus, hook cleanup, and the service/runtime/backend path through A/B switching, Suspend, emergency restore, Resume, and Stop. Foreground checks ran in the interactive user session. Monitor removal, work-area changes, and reconnect are simulated by the geometry/runtime tests; no physical monitor was disconnected. The actual tray-menu click, full-app reload/exit, full-display fullscreen presentation, and compiled helper packaging remain part of the final integration gate.
 
 <a id="test-5"></a>
 ## TEST-5: MVP persistence and identity checks
 
 Canonical behavior: [`STATE-8`](SYNTHETIC_WORKSPACES_STATE.md#state-8) through [`STATE-11`](SYNTHETIC_WORKSPACES_STATE.md#state-11).
 
-- [ ] The generated default contains exactly eight valid mapped workspaces.
-- [ ] Workspace assignment, slot map, freeform geometry, and focus history survive restart.
-- [ ] HWND, PID, and runtime record IDs never appear as persistent identity.
-- [ ] One window matching tied top profiles becomes ambiguous instead of using file order.
-- [ ] One profile matching several live windows becomes ambiguous.
-- [ ] Two different VS Code projects can use different explicit profiles.
-- [ ] A fragile current-title draft is not saved automatically as stable identity.
-- [ ] Broad app visual rules never receive workspace placement or focus history.
-- [ ] Every saved focus and layout-order profile belongs to its workspace.
-- [ ] No second persisted template index can disagree with `profileOrder`.
-- [ ] Invalid JSON or invalid references leave the previous in-memory model active.
-- [ ] A failed save leaves the previous JSON file valid.
-- [ ] An unsupported schema version fails clearly without a guessed migration.
+- ✅ The generated default contains exactly eight valid mapped workspaces.
+- ✅ Workspace assignment, slot map, freeform geometry, and focus history survive restart.
+- ✅ HWND, PID, and runtime record IDs never appear as persistent identity.
+- ✅ One window matching tied top profiles becomes ambiguous instead of using file order.
+- ✅ One profile matching several live windows becomes ambiguous.
+- ✅ Two different VS Code projects can use different explicit profiles.
+- ✅ A fragile current-title draft is not saved automatically as stable identity.
+- ✅ Broad app visual rules never receive workspace placement or focus history.
+- ✅ Every saved focus and layout-order profile belongs to its workspace.
+- ✅ No second persisted template index can disagree with `profileOrder`.
+- ✅ Invalid JSON or invalid references leave the previous in-memory model active.
+- ✅ A failed save leaves the previous JSON file valid.
+- ✅ An unsupported schema version fails clearly without a guessed migration.
+
+Automated evidence: `SyntheticWorkspacesIdentityTests.ahk` (18), `SyntheticWorkspacesStateSchemaTests.ahk` (28), `SyntheticWorkspacesStateStoreTests.ahk` (25), and `SyntheticWorkspacesPersistenceTests.ahk` (13). Project matching and restart use simulated window metadata, including changed HWND, PID, and launch order. Atomic replacement, UTF-8, locked-file failure, and timer cleanup use real test-owned files. Full application reload remains in the integration gate.
 
 <a id="test-6"></a>
 ## TEST-6: MVP overview checks
 
 Canonical behavior: [`OVERVIEW-2`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-2) through [`OVERVIEW-5`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-5), [`OVERVIEW-9`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-9), and [`OVERVIEW-10`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-10).
 
-- [ ] The overview opens at the bounds selected by decision `UI-D01`.
-- [ ] Other monitors keep showing the active workspace, and the dim setting controls only their dim layer.
-- [ ] Every directional slot uses the arrow and initial color from the canonical [slot mapping](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-2-direction).
-- [ ] A slot without a custom name shows its arrow once, while a custom name keeps the arrow as its fixed badge.
-- [ ] The grid always contains nine equal cells.
-- [ ] Eight slots and the center Control Center stay in the correct cells.
-- [ ] The Control Center is clearly a placeholder, not a ninth workspace.
-- [ ] All monitor work areas and windows remain visible in each workspace preview.
-- [ ] Active workspace, active window, and inactive last-active window use different non-color-only markers.
-- [ ] Ambiguous and unsupported windows have visible markers.
-- [ ] Keyboard and pointer selection send the same result.
-- [ ] Direction navigation chooses the expected cell or nearest window.
-- [ ] Choosing a window switches and focuses through one state transaction.
-- [ ] Closing without a choice restores the prior valid foreground window.
-- [ ] A valid cross-workspace window drop changes assignment.
-- [ ] An ambiguous drop remains session-only instead of saving guessed identity.
-- [ ] A rejected drop restores only its prior UI state.
-- [ ] The visible model matches the newest host revision.
-- [ ] Stale replies cannot undo a newer accepted action.
-- [ ] Closing the overview removes every overview input context.
+- ✅ The overview opens at the bounds selected by decision `UI-D01`.
+- ✅ Other monitors keep showing the active workspace, and the dim setting controls only their dim layer.
+- ✅ Every directional slot uses the arrow and initial color from the canonical [slot mapping](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-2-direction).
+- ✅ A slot without a custom name shows its arrow once, while a custom name keeps the arrow as its fixed badge.
+- ✅ The grid always contains nine equal cells.
+- ✅ Eight slots and the center Control Center stay in the correct cells.
+- ✅ The Control Center is clearly a placeholder, not a ninth workspace.
+- ✅ All monitor work areas and windows remain visible in each workspace preview.
+- ✅ Active workspace, active window, and inactive last-active window use different non-color-only markers.
+- ✅ Ambiguous and unsupported windows have visible markers.
+- ✅ Keyboard and pointer selection send the same result.
+- ✅ Direction navigation chooses the expected cell or nearest window.
+- ✅ Choosing a window switches and focuses through one state transaction.
+- ✅ Closing without a choice restores the prior valid foreground window.
+- ✅ A valid cross-workspace window drop changes assignment.
+- ✅ An ambiguous drop remains session-only instead of saving guessed identity.
+- ✅ A rejected drop restores only its prior UI state.
+- ✅ The visible model matches the newest host revision.
+- ✅ Stale replies cannot undo a newer accepted action.
+- ✅ Closing the overview removes every overview input context.
+- ✅ Configurable extra confirm/back keys default to E/Q, keep Enter/Escape, reject conflicts, and pass through outside overview ownership.
+
+Automated evidence: the complete AHK runner passed 347 checks in 35 suites, including 17 overview-controller checks, 13 host checks, 9 overview-input checks, and native E/Q plus requested-focus coverage. `SyntheticWorkspacesOverviewUiTests.js` passed 31 checks. `SyntheticWorkspacesOverviewSmoke.ahk --cli --capture` passed 18 checks in a real hidden WebView: grid and monitor previews, literal titles, input hints, safe host objects, typed sample move/focus, state pushes, and cleanup. Host monitor/dim tests use injected multi-monitor data; native foreground tests use only test-owned windows. The running user application was not reloaded, and the final full-application gate remains open.
 
 <a id="test-7"></a>
 ## TEST-7: Static and integration checks
