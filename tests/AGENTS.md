@@ -12,6 +12,9 @@
 - `RunAllTestsGui.ahk` opens each suite in Yunit window mode for manual GUI review.
 - `SyntheticWorkspacesSwitchTests.ahk` uses fake snapshot and placement backends and must not create covers, move real windows, or change real focus.
 - `AutomationsTests.ahk` checks the descriptor, cron parsing, and scheduler with fake time, idle state, battery access, and action execution. It must not start timers or perform real system actions.
+- `DeviceInputProfileTests.ahk` checks portable controls, HID field and axis rules, and primary-keyboard proof with prepared events. It must not read devices or block input.
+- `DeviceInputRoutingTests.ahk` checks device action queues, diagnostics disconnect handling, and editor source ownership with fake services. It must not create visible windows or run app actions.
+- `DeviceInputBackendTests.ahk` checks native packet decoding with prepared buffers and fake constructors. It must not enumerate devices, open HID readers, or change K20 mode.
 - `WindowManagerTests.ahk` checks color and focus policy with fakes, merges location events, and checks moving, resizing, reusing, and cleaning up a real overlay on its own temporary GUI. It also simulates a denied owner and checks the separate border. It must not change user windows, focus, hotkeys, or config.
 
 ## Local Contracts

@@ -18,6 +18,8 @@ class WindowsRawInputBackend {
     this.onInput := onInput
     this.onDevicesChanged := onDevicesChanged
     this.devices := Map()
+    this.identityCache := Map()
+    this.containerKey := this._PropertyKey("{8C7ED206-3F8A-4827-B3AB-AE9E1FAEFC6C}", 2)
     this.registrations := Map()
     this.errors := []
     this.errorTimes := Map()
@@ -161,6 +163,19 @@ class WindowsRawInputBackend {
         inventory[pathKey] := {handle: 0, kind: device.kind, path: device.path, ids: device.ids, usagePage: device.usagePage, usage: device.usage, name: device.name, rawAvailable: false, hid: device}
       }
     }
+    for pathKey, record in inventory {
+      if (!this.identityCache.Has(pathKey) || A_TickCount - this.identityCache[pathKey].Get("checkedAt", 0) > 5000) {
+        try this.identityCache[pathKey] := this.ReadIdentity(record.path)
+        catch Error as err
+          this.identityCache[pathKey] := Map("id", "", "group", "path:" pathKey, "known", false, "error", err.Message)
+        this.identityCache[pathKey]["checkedAt"] := A_TickCount
+      }
+      record.identity := this.identityCache[pathKey]
+    }
+    for pathKey in this.identityCache.Clone() {
+      if (!inventory.Has(pathKey))
+        this.identityCache.Delete(pathKey)
+    }
     return inventory
   }
 
@@ -195,6 +210,74 @@ class WindowsRawInputBackend {
   }
 
   GetUsbDeviceInstanceId(devicePath) {
+    return this._findDeviceInstanceId(devicePath, true)
+  }
+
+  GetDeviceInstanceId(devicePath) {
+    return this._findDeviceInstanceId(devicePath, false)
+  }
+
+  ReadIdentity(devicePath) {
+    deviceSet := DllCall("setupapi\SetupDiCreateDeviceInfoList", "Ptr", 0, "Ptr", 0, "Ptr")
+    if (deviceSet = -1)
+      throw OSError(A_LastError, "SetupDiCreateDeviceInfoList")
+    try {
+      interfaceData := Buffer(24 + A_PtrSize, 0)
+      NumPut("UInt", interfaceData.Size, interfaceData)
+      if (!DllCall("setupapi\SetupDiOpenDeviceInterfaceW", "Ptr", deviceSet, "WStr", devicePath, "UInt", 0, "Ptr", interfaceData))
+        throw OSError(A_LastError, "SetupDiOpenDeviceInterfaceW")
+      deviceInfo := Buffer(24 + A_PtrSize, 0)
+      NumPut("UInt", deviceInfo.Size, deviceInfo)
+      DllCall("setupapi\SetupDiGetDeviceInterfaceDetailW", "Ptr", deviceSet, "Ptr", interfaceData, "Ptr", 0, "UInt", 0, "Ptr", 0, "Ptr", deviceInfo)
+      if (A_LastError != 122)
+        throw OSError(A_LastError, "SetupDiGetDeviceInterfaceDetailW")
+      deviceNode := NumGet(deviceInfo, 20, "UInt")
+      instanceId := this._readDeviceInstanceId(deviceNode)
+      propertyType := 0
+      propertySize := 16
+      container := Buffer(16, 0)
+      result := DllCall("cfgmgr32\CM_Get_DevNode_PropertyW", "UInt", deviceNode, "Ptr", this.containerKey, "UInt*", &propertyType, "Ptr", container, "UInt*", &propertySize, "UInt", 0, "UInt")
+      known := result = 0 && propertyType = 13 && propertySize = 16 && (NumGet(container, 0, "UInt64") || NumGet(container, 8, "UInt64"))
+      if (known) {
+        text := Buffer(80, 0)
+        DllCall("ole32\StringFromGUID2", "Ptr", container, "Ptr", text, "Int", 40)
+        group := "container:" StrUpper(StrGet(text, "UTF-16"))
+      } else {
+        group := "path:" StrUpper(devicePath)
+      }
+      return Map("id", instanceId, "group", group, "known", known, "physical", this._isPhysicalNode(deviceNode), "error", "")
+    } finally {
+      DllCall("setupapi\SetupDiDestroyDeviceInfoList", "Ptr", deviceSet)
+    }
+  }
+
+  GetControlLabel(key) {
+    if (RegExMatch(key, "^Key\.SC([0-9A-F]+)\.VK([0-9A-F]+)\.E([0-3])\.", &keyMatch)) {
+      scanCode := Integer("0x" keyMatch[1]) | ((Integer(keyMatch[3]) & 1) ? 0x100 : 0)
+      name := GetKeyName(Format("vk{}sc{:03X}", keyMatch[2], scanCode))
+      return (name = "" ? "Key " keyMatch[2] : name) (InStr(key, ".release") ? " released" : "")
+    }
+    return ""
+  }
+
+  _isPhysicalNode(deviceNode) {
+    loop 8 {
+      try instanceId := this._readDeviceInstanceId(deviceNode)
+      catch
+        return false
+      if (RegExMatch(instanceId, "i)^(ACPI\\|USB\\VID_[0-9A-F]{4}&PID_[0-9A-F]{4}\\)"))
+        return true
+      if (!RegExMatch(instanceId, "i)^(HID\\|USB\\VID_)"))
+        return false
+      parentNode := 0
+      if (DllCall("cfgmgr32\CM_Get_Parent", "UInt*", &parentNode, "UInt", deviceNode, "UInt", 0, "UInt") != 0)
+        return false
+      deviceNode := parentNode
+    }
+    return false
+  }
+
+  _findDeviceInstanceId(devicePath, usbParent) {
     deviceSet := DllCall("setupapi\SetupDiCreateDeviceInfoList", "Ptr", 0, "Ptr", 0, "Ptr")
     if (deviceSet = -1)
       throw OSError(A_LastError, "SetupDiCreateDeviceInfoList")
@@ -214,6 +297,8 @@ class WindowsRawInputBackend {
         try instanceId := this._readDeviceInstanceId(deviceNode)
         catch Error as err
           throw Error(err.Message "; parent chain=" parentChain)
+        if (!usbParent)
+          return instanceId
         parentChain .= (parentChain = "" ? "" : " -> ") instanceId
         if (RegExMatch(instanceId, "i)^USB\\VID_[0-9A-F]{4}&PID_[0-9A-F]{4}\\"))
           return instanceId
@@ -312,13 +397,18 @@ class WindowsRawInputBackend {
   }
 
   _OnDeviceChange(wParam, lParam, message, windowHandle) {
-    if (windowHandle = this.window.Hwnd)
+    if (windowHandle = this.window.Hwnd) {
+      if (wParam = 2 && this.devices.Has(lParam))
+        this.onInput.Call({handle: lParam, path: this.devices[lParam].path, kind: "Status", details: "Input disconnected", movementOnly: false, tick: A_TickCount})
       SetTimer(this.refreshCallback, -100)
+    }
   }
 
   _OnInput(wParam, lParam, message, windowHandle) {
     if (windowHandle != this.window.Hwnd)
       return
+    priorCritical := A_IsCritical
+    Critical("On")
     try {
       packetSize := 0
       result := DllCall("GetRawInputData", "Ptr", lParam, "UInt", WindowsRawInputBackend.RID_INPUT, "Ptr", 0, "UInt*", &packetSize, "UInt", this.headerSize, "UInt")
@@ -340,6 +430,8 @@ class WindowsRawInputBackend {
         this._ReadHid(packet, result, deviceHandle)
     } catch Error as err {
       this._ReportError(err.Message)
+    } finally {
+      Critical(priorCritical)
     }
     ; No return value: let AutoHotkey call DefWindowProc for WM_INPUT cleanup.
   }
@@ -351,7 +443,7 @@ class WindowsRawInputBackend {
     virtualKey := NumGet(packet, offset + 6, "UShort")
     state := flags & 1 ? "up" : "down"
     details := Format("{} scan={:04X} vk={:02X} flags={:04X}", state, scanCode, virtualKey, flags)
-    this.onInput.Call({handle: deviceHandle, kind: "Keyboard", details: details, movementOnly: false, canIdentify: !(flags & 1), tick: A_TickCount})
+    this.onInput.Call({handle: deviceHandle, kind: "Keyboard", scanCode: scanCode, virtualKey: virtualKey, flags: flags, details: details, movementOnly: false, canIdentify: !(flags & 1), tick: A_TickCount})
   }
 
   _ReadMouse(packet, deviceHandle) {
@@ -363,7 +455,7 @@ class WindowsRawInputBackend {
     deltaY := NumGet(packet, offset + 16, "Int")
     details := Format("buttons={:04X} data={} x={} y={} flags={:04X}", buttonFlags, buttonData, deltaX, deltaY, flags)
     canIdentify := (buttonFlags & WindowsRawInputBackend.MOUSE_BUTTON_DOWN_OR_WHEEL) != 0
-    this.onInput.Call({handle: deviceHandle, kind: "Mouse", details: details, movementOnly: buttonFlags = 0, canIdentify: canIdentify, tick: A_TickCount})
+    this.onInput.Call({handle: deviceHandle, kind: "Mouse", buttonFlags: buttonFlags, buttonData: buttonData, details: details, movementOnly: buttonFlags = 0, canIdentify: canIdentify, tick: A_TickCount})
   }
 
   _ReadHid(packet, packetSize, deviceHandle) {
@@ -386,13 +478,13 @@ class WindowsRawInputBackend {
       this._ReportError("HID packet preview clipped: " reportCount " reports, first 32 shown")
   }
 
-  _ReportError(message) {
+  _ReportError(message, path := "") {
     if (this.errorTimes.Has(message) && A_TickCount - this.errorTimes[message] < 5000)
       return
     this.errorTimes[message] := A_TickCount
     this.errors.Push(A_TickCount " | " message)
     if (this.errors.Length > 100)
       this.errors.RemoveAt(1)
-    this.onInput.Call({handle: 0, kind: "Status", details: message, movementOnly: false, tick: A_TickCount})
+    this.onInput.Call({handle: 0, path: path, kind: "Status", details: message, movementOnly: false, tick: A_TickCount})
   }
 }

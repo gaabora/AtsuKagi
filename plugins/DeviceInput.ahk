@@ -8,10 +8,10 @@ class DeviceInput extends AKPlugin {
 
   __DescribePlugin() {
     return Map(
-      "plugin", Map("id", "DeviceInput", "title", "Device Input", "description", "Map checked K20 buttons and wheel steps to Haribol actions", "category", "Input"),
+      "plugin", Map("id", "DeviceInput", "title", "Device Input", "description", "Map device keys, buttons, and wheel steps to Haribol actions", "category", "Input"),
       "actions", [
-        Map("action", "ShowDeviceInput", "label", "Open device input", "description", "Open K20 controls and action assignments", "params", []),
-        Map("action", "PauseDeviceInput", "label", "Pause device input", "description", "Stop device recording and disable device actions", "params", [])
+        Map("action", "ShowDeviceInput", "label", "Open device input", "description", "Open device controls, HID profiles, and assignments", "params", []),
+        Map("action", "PauseDeviceInput", "label", "Stop all device input", "description", "Stop input and actions for all devices", "params", [])
       ]
     )
   }
@@ -22,8 +22,8 @@ class DeviceInput extends AKPlugin {
 
   _getTrayItems() {
     return [
-      Map("label", "Open K20 controls", "callback", this._runTrayAction.Bind(this, "ShowDeviceInput")),
-      Map("label", "Stop device input", "callback", this._runTrayAction.Bind(this, "PauseDeviceInput"))
+      Map("label", "Open device controls", "callback", this._runTrayAction.Bind(this, "ShowDeviceInput")),
+      Map("label", "Stop all device input", "callback", this._runTrayAction.Bind(this, "PauseDeviceInput"))
     ]
   }
 

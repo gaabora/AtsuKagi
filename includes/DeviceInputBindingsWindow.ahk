@@ -1,10 +1,15 @@
+#Include ../lib/helpers.ahk
+
 class DeviceInputBindingsWindow {
   __New(owner) {
     this.owner := owner
     this.visible := false
     this.learning := false
     this.pendingKey := ""
+    this.pendingPath := ""
+    this.pendingValueHint := false
     this.selectedKey := ""
+    this.selectedPath := ""
     this.definitions := []
     this.parameterInputs := []
     this.window := 0
@@ -12,10 +17,11 @@ class DeviceInputBindingsWindow {
 
   Show(key := "") {
     this.owner.DisableActions("Editing an assignment. Actions are stopped.")
-    this.visible := true
+    this.visible := false
     this.learning := key = ""
     this.pendingKey := ""
     this.selectedKey := key
+    this.selectedPath := this.owner.currentHomePath
     this.showOptions := false
     this.definitions := this.owner.app.GetAvailableActionDefinitions()
     action := this.owner.bindings.bindings.Get(key, "")
@@ -31,13 +37,14 @@ class DeviceInputBindingsWindow {
   }
 
   _draw(selectedAction, values := 0) {
+    this.visible := false
     if (this.window)
       this.window.Destroy()
-    this.window := Gui("+Owner" this.owner.home.Hwnd, "K20 assignment")
+    this.window := Gui("+Owner" this.owner.home.Hwnd, "Device assignment")
     this.window.SetFont("s10", "Segoe UI")
     this.window.OnEvent("Close", this.Hide.Bind(this))
     this.window.OnEvent("Escape", this.Hide.Bind(this))
-    this.inputLabel := this.window.Add("Text", "w480 r2", this.selectedKey = "" ? "1. Press a K20 button or turn the wheel." : "1. " DeviceInputBindings.ControlLabel(this.selectedKey))
+    this.inputLabel := this.window.Add("Text", "w480 r2", this.selectedKey = "" ? "1. Press a button on the selected device or turn its wheel." : "1. " this.owner.GetControlLabel(this.selectedKey))
     this.window.Add("Button", "xm w150", "Use another button").OnEvent("Click", this._learn.Bind(this))
     this.window.Add("Text", "xm y+18 w480", "2. Choose an action")
     labels := []
@@ -67,11 +74,12 @@ class DeviceInputBindingsWindow {
     }
     if (hasOptions)
       this.window.Add("Button", "xm w140", this.showOptions ? "Fewer options" : "More options").OnEvent("Click", this._toggleOptions.Bind(this))
-    this.saveButton := this.window.Add("Button", "xm y+18 w150 Default", "Save and use")
+    this.saveButton := this.window.Add("Button", "xm y+18 w150", "Save and use")
     this.saveButton.OnEvent("Click", this._save.Bind(this))
     this.saveButton.Enabled := this.selectedKey != "" && selectedAction != 0
     this.window.Add("Button", "x+8 w100", "Cancel").OnEvent("Click", this.Hide.Bind(this))
     this.status := this.window.Add("Text", "xm w480 r2", "Actions are stopped while this window is open.")
+    this.visible := true
     this.window.Show("AutoSize")
   }
 
@@ -92,43 +100,54 @@ class DeviceInputBindingsWindow {
     this.visible := false
     this.learning := false
     this.pendingKey := ""
+    this.pendingValueHint := false
     if (this.window)
       this.window.Hide()
   }
 
   Observe(control) {
-    if (!this.visible || !this.learning || control.synthetic || control.state = "release")
+    if (this.visible && this.learning && !control.synthetic && control.state = "value")
+      this.pendingValueHint := true
+    if (!this.visible || !this.learning || control.synthetic || (control.state != "press" && control.state != "step"))
       return
     this.pendingKey := control.controlId "." control.state
+    this.pendingPath := control.path
     this.learning := false
   }
 
   Flush() {
+    if (this.pendingValueHint) {
+      this.pendingValueHint := false
+      this.status.Text := "This control reports a position. It needs an axis rule. Press a button or turn a relative wheel."
+    }
     if (this.pendingKey = "")
       return
+    this.owner.SelectInputPath(this.pendingPath)
     this.selectedKey := this.pendingKey
+    this.selectedPath := this.pendingPath
     this.pendingKey := ""
-    this.inputLabel.Text := "1. " DeviceInputBindings.ControlLabel(this.selectedKey)
+    this.inputLabel.Text := "1. " this.owner.GetControlLabel(this.selectedKey)
     this.saveButton.Enabled := this.actionChoice.Value != 0
     this.status.Text := "Choose an action, then click Save and use."
   }
 
   _learn(*) {
-    if (!this.owner.captureActive || !this.owner.HasCheckedK20()) {
+    if (!this.owner.HasInputSource()) {
       this.status.Text := "Close this window and click Start first."
       return
     }
     this.pendingKey := ""
     this.learning := true
-    this.status.Text := "Press a K20 button or turn the wheel."
+    this.status.Text := "Press a button on the selected device or turn its wheel."
   }
 
   _save(*) {
     if (this.selectedKey = "" || !this.actionChoice.Value)
       return
     try {
-      if (!this.owner.captureActive || !this.owner.HasCheckedK20())
-        throw Error("K20 stopped. Close this window and click Start again.")
+      this.owner.SelectInputPath(this.selectedPath)
+      if (!this.owner.HasInputSource())
+        throw Error("Device input stopped. Close this window and click Start again.")
       values := []
       for parameter in this.parameterInputs {
         value := parameter.input ? parameter.input.Value : parameter.savedValue
@@ -137,7 +156,7 @@ class DeviceInputBindingsWindow {
         values.Push(value = "" && parameter.optional ? parameter.defaultValue : value)
       }
       action := Map("name", this.definitions[this.actionChoice.Value]["action"], "params", values)
-      this.owner.bindings.SaveBinding(this.owner.k20Mode, this.selectedKey, action)
+      this.owner.bindings.SaveBinding(this.owner.source, this.selectedKey, action)
       this.Hide()
       this.owner.RefreshAssignments()
       this.owner.UseAssignments()

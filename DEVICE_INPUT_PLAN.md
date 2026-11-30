@@ -29,7 +29,14 @@ This document owns device identity, device input, report mapping, capture modes,
 - ✅ Put the selected input result first in reports. Include direct read request count, received packet count, and elapsed time when the read stops.
 - ✅ Add explicit K20 USB mode control in `includes/WindowsK20ModeBackend.ahk`, with a checked target and firmware, a saved recovery record, and manual USB return controls. Report version 3 includes mode and recovery state.
 - ✅ Add `includes/K20InputProfile.ahk` for named button and wheel events from checked K20 USB raw reports. Keep byte parsing and held state separate from Windows calls and action dispatch. Report version 4 includes control IDs and a separate raw report history.
-- ✅ Add a native K20 binding editor with input learning, the app action list, action parameters, and save or clear controls. Keep binding policy in `includes/DeviceInputBindings.ahk` and Windows file access in `includes/WindowsDeviceInputBindingStore.ahk`. Report version 5 includes binding state and action results. Opening the editor and running bindings still need a successful manual check.
+- ✅ Add a native binding editor with input learning, named actions, value fields, and Save and use. The user confirmed that the simple K20 screen and assignments work. Detailed failure checks remain open.
+- ✅ Add a shared screen for standard keyboards, mouse buttons and wheels, standard HID controls, and the checked K20 profile. Show names, input types, Refresh, and last named input. Keep the full inventory and HEX in Diagnostics.
+- ✅ Add `includes/DeviceInputProfile.ahk` for control state and `includes/WindowsHidReportParser.ahk` for read-only Windows HID parsing. Use capability data and data indices, with no guessed vendor fields. These new paths still need device checks.
+- ✅ Store assignments per input path in version 2 of the binding file. Read existing K20 records and convert them only after a successful save. Report version 7 includes active sessions, input identity, profiles, and raw packet history.
+- ✅ Add a separate HID profile editor with explicit bit fields, optional packet selectors and direction codes, four report samples, and draft-only bit suggestions. Add absolute-axis steps and threshold buttons with dead zone and hysteresis. The new editor still needs hardware checks.
+- ✅ Group input collections by Windows Container ID. Keep unknown groups separate. Add independent active sessions and HID readers. Selecting another device keeps running sessions active; Start adds a group and Stop device stops only that group. These paths still need hardware checks.
+- ✅ Add a local main-keyboard proof with a separate physical group, observed F6/F7/F8 press and release, a 30-second limit, and invalidation after loss or identity change. This is preparation only; ordinary key suppression is not implemented.
+- ✅ Fix device-list refresh races after sleep or reconnect. Publish complete inventory rows, render from one snapshot, and prevent nested home updates. Selection and profile opening skip missing paths. Sleep and Bluetooth reconnect still need a manual check after this fix.
 - ✅ Use direct device instance IDs for USB parent lookup. Include parent IDs and CONFIGRET codes in lookup errors instead of treating a failed lookup as a Bluetooth connection.
 - ✅ Keep SetupAPI and CfgMgr32 loaded for the script lifetime. Unloading them between native calls can invalidate device-node IDs and cause `CR_INVALID_DEVNODE` (5).
 - ✅ Confirm K20 USB firmware lookup, raw-mode switching, and direct input on Windows 10.0.19044, AHK 2.0.24 x64, with admin rights in local session 2. Firmware was `HUION_T21h_230511`; the report contained 54 packets with report ID 8 and length 12, with no backend errors. The user confirmed normal keys returned after the USB recovery steps.
@@ -42,7 +49,7 @@ Run `DeviceInputPrototype.ahk` with AutoHotkey v2 for standalone observation. Op
 
 Raw Input registers keyboard and mouse collections plus the HID usages found in its own device list. A separate SetupAPI scan lists present HID interfaces exposed by Windows, including interfaces absent from the Raw Input list. Auto refresh updates both scans. If an entire scan fails, keep its previous list and report the failure. An interface that cannot be opened for metadata stays listed with an error.
 
-The Listed by column shows Raw Input, HID list, or Raw + HID. Merge entries only when the full interface paths match, ignoring case. Different paths remain separate, including when Windows exposes several paths for one physical device. Do not merge by name or VID:PID.
+The Listed by column in Diagnostics shows Raw Input, HID list, or Raw + HID. Merge these inventory rows only by the full interface path, ignoring case. The home screen groups those rows by Windows Container ID. Unknown containers remain separate. Do not merge or group by name or VID:PID.
 
 HID list means an interface was found, not that it can be read. Some collections reject access or produce no input. A vendor collection can use a custom format. The prototype does not claim full HID, Bluetooth, or K20 support.
 
@@ -81,7 +88,7 @@ The user accepted physical USB return. No software return command is confirmed. 
 1. Connect K20 by USB and click Start. One matching K20 is selected for you. If several are connected, select the one you want. The screen states that normal-key return needs USB unplug and K20 power off.
 2. Start checks the physical USB parent, actual HID IDs, product name `Huion Keydial_K20`, vendor collection, and firmware string 201. Firmware must match `HUION_T21h_` plus a six-digit date. It opens the reader and saves the target and pending return flag in `DeviceInputPrototype.k20-recovery.ini` before requesting string 200. A failed check or save sends no mode request.
 3. Press buttons and turn the wheel. Only report ID 8 with 12 bytes confirms raw input. Diagnostics contains the interface list, events, HEX, and Copy report. A failed mode response can still require USB return.
-4. To return, click Restore normal keys. Unplug USB, turn K20 off, reconnect to the same port, turn it on, and check its normal keys. Click Keys work now. Confirmation needs an observed disconnect, the saved path and physical USB parent, and the user's normal-key check. Keep the record file after clearing its pending flag.
+4. To return, click Restore K20 keys. Unplug USB, turn K20 off, reconnect to the same port, turn it on, and check its normal keys. Click Keys work now. Confirmation needs an observed disconnect, the saved path and physical USB parent, and the user's normal-key check. Keep the record file after clearing its pending flag.
 
 Stop cancels input and actions; it does not restore normal keys. Start can resume reading before a disconnect, with fresh USB and firmware checks and no second mode request. After a disconnect, finish normal-key return first. App startup never changes mode or enables actions. If disconnect happened while the app was closed, repeat the return steps with the window open. An unreadable record blocks new mode requests. The confirmed USB result does not prove support for other firmware, Bluetooth, or every Windows session.
 
@@ -118,25 +125,31 @@ The user also confirmed reset releases with held buttons during pause and USB di
 
 Remaining manual checks: resume or reconnect and check a fresh press. Check named events through Raw Input, unknown report handling, physical key positions and rotation direction, and main-keyboard separation while the K20 profile is active.
 
-### K20 action bindings
+### Device action assignments
 
-✅ The normal screen uses Start, Stop, and a list of saved assignments. Full device inventory and capture tools are in Diagnostics. The assignment editor learns a real press or wheel step and uses named actions plus value fields. It has no protocol-event table or action-code input.
+✅ The normal screen shows device name and input type, Refresh, Start, Stop, last named input, and saved assignments. Full inventory and capture tools are in Diagnostics. The editor learns a real press or wheel step and uses named actions plus value fields.
 
-1. Open Haribol tray > Device input > Open K20 controls. Click Start.
-2. Click Add assignment. Press a K20 button or turn the wheel. Choose an action. Fill in its values if needed. Optional values are under More options.
-3. Click Save and use. Release held K20 buttons. The assignment is active. To change it, select its row and click Change. Remove clears that row.
+1. Open Haribol tray > Device input > Open device controls. Select the input and click Start. One connected K20 button interface can be selected for you; other inputs need a manual choice.
+2. Click Add assignment. Press a button on the selected device or turn its wheel. Choose an action. Fill in its values if needed. Optional values are under More options.
+3. Click Save and use. Release held buttons. The assignment is active. Select its row and click Change to edit it. Remove clears that row.
 
 Example: choose Go to desktop and enter `2` in desktop Number. Do not write `GoToDesktop(2)` in the editor.
 
-Opening the editor stops actions and clears pending commands. Save and use enables actions; Cancel leaves them stopped until Start. Stop, app suspend, device loss, failed actions, and stale or full command queues disable actions. Resume needs Start. Closing the hosted home screen hides it and keeps running input active. Closing Diagnostics only hides it. Stop does not restore normal K20 keys; use Restore normal keys.
+Opening the editor stops actions and clears pending commands. Save and use enables actions; Cancel leaves them stopped until Start. Stop, app suspend, device loss, failed actions, and stale or full command queues disable actions. Resume needs Start. Closing the hosted home screen keeps running input active. Closing Diagnostics only hides it. Stop does not restore normal K20 keys; use Restore K20 keys.
+
+Several inputs can be active at the same time. Windows Container ID groups inputs of one physical device; unknown inputs stay separate by path. Changing the selected group shows its assignments and keeps other sessions running. Start adds supported inputs of that group. Stop device stops that group; Stop all and the tray stop action stop all sessions. A K20 group uses the checked vendor profile rather than recording its silent keyboard inputs. The current mode/recovery controller supports one K20 raw-mode target at a time; other standard devices can run beside it.
+
+Keyboard input uses its Raw Input source path, scan code, virtual key, and E0/E1 flags. Repeated key-down packets do not repeat an action. Mouse input supports five buttons and both wheel axes; pointer motion cannot become an assignment. Normal keys and mouse input still reach other apps. A main-keyboard event cannot enter another source's assignments. Flirc keyboard input can use this path, but a physical check is still needed.
+
+Standard HID parsing uses capability data and `HidP_GetData` to match report IDs, link collections, usages, and data indices. Button state is kept per report ID. Relative fields produce signed direction events. Absolute values can feed saved axis rules. Vendor fields need explicit user rules. Reports over 256 bytes and native value arrays remain outside the parser. K20 keeps its separate checked mode and USB return rules.
 
 The plugin creates one input backend when first opened. Use the source script or a new compiled build; an older EXE does not contain these changes. Do not hand-edit generated `dynamicPlugins.ahk`. The standalone viewer cannot assign app actions.
 
-`device-input-bindings.json` beside the active config stores schema version 1, the exact interface path, physical USB instance, firmware, and event assignments. New actions store a name and a parameter array; existing action strings remain readable. Text values, including commas, pass directly to central dispatch without action-string parsing. A complete pending file replaces the destination only after writing succeeds. Failed pending data is kept. An invalid file blocks saving and enabling; it is not overwritten. Runtime enable state is not saved. Git ignores binding and pending files.
+`device-input-bindings.json` beside the active config stores schema version 2 and a map of records. Each keeps its path, OS instance ID, input layout, assignments, and optional user profile. K20 uses its checked USB instance and firmware. Version 1 records become version 2 only on a successful save. Actions store names and parameter arrays; old action strings remain readable. A complete pending file replaces the destination after writing succeeds. Failed pending data is kept. Invalid files block saves and actions and are not overwritten. Runtime enable state and main-keyboard proof are not saved. Git ignores binding and pending files.
 
 Real events enter a separate queue. A 25 ms timer calls `AKApp.RunActionWithResult` outside input callbacks, with at most eight commands or eight ms of work per turn. A full 128-command queue, a command older than one second, or a failed action disables actions. Synthetic reset releases never run assignments. The exact checked target must match; another device or USB port cannot inherit assignments. Window actions use normal active or hovered window context when called.
 
-Manual checks still needed: Start, add one button assignment, Save and use, and check the action result. Check an action with a required value, text containing a comma, both wheel steps, Change, Remove, and Cancel. Check saved assignments after restart with actions off; Start after Stop without a second mode request; USB return after disconnect; and main-keyboard, synthetic-release, suspend, failure, and identity guards. These checks have not been run.
+✅ Basic K20 use is confirmed by the user. New checks: keep existing K20 assignments through version 2 saving; assign different actions to the same key on two keyboards; check Flirc, media buttons, a standard HID button, signed relative fields, and multiple report IDs. Switch devices and restart to check separate records with actions off. Check unknown formats, invalid files, target mismatch, Cancel, Stop, disconnect, suspend, and action failures. Also check action values, text with commas, both wheel directions, Change, Remove, and K20 USB return. These checks remain open.
 
 ### Find a device by unplugging it
 
@@ -162,9 +175,9 @@ The window keeps the last 400 events. A pending queue holds up to 400 events and
 
 Raw Input device skips are separate from both streams. Each scan keeps its returned device count, skipped count, and at most five examples with the device type and failed API stage. A Windows error code of zero stays visible as zero; do not invent an access-denied reason. Repeated device skips must not fill the event list or replace direct HID errors.
 
-Report version 5 starts with SELECTED INPUT, including the last read state, then K20 mode, recovery state, action bindings, and control IDs. K20 RAW REPORTS keeps bytes apart from named events. Direct reads count ReadFile requests as well as received packets. A successful open with zero read requests is different from an issued read that received zero packets. Pause keeps the counts and elapsed time in the stopped state.
+Report version 7 includes SELECTED INPUT, K20 mode, active sessions with group and source identity, held controls, user field and axis counts, and the last 120 HID packets per active source. Diagnostic K20 observer history stays separate. Direct readers count ReadFile requests and received packets. A successful open with zero read requests is different from a read that received zero packets.
 
-Session handles and row numbers are for diagnosis only. HID inventory rows without Raw Input use handle 0; direct events use their interface path for identity. The window keeps rows by device path and updates the current handle after a reconnect. It never resumes recording automatically after the watched path leaves. A device path and VID:PID are not a complete long-term device identity. The prototype reads HID capabilities and decodes the checked K20 raw profile. Generic descriptor parsing, physical device grouping, and recovery-keyboard checks remain future work.
+Session handles and row numbers are for diagnosis only. HID rows without Raw Input use handle 0; direct events use their path. The window updates handles after a reconnect and does not restart a lost source. Path and VID:PID alone are not a complete long-term identity. Standard parsing, explicit vendor fields, OS container grouping, parallel readers, and the checked K20 profile are present. Safe ordinary-key capture remains open work.
 
 ## Shared input model
 
@@ -190,6 +203,18 @@ Example: a dial step can switch a workspace directly. It does not first need to 
 
 ## HID profiles and learning
 
+✅ The profile editor and axis rule engine are implemented. Hardware checks remain open.
+
+Open Profiles for the selected device. Select its HID input and click Read for preview. Add a HID field with a name, report ID, bit offset, bit width, and type. Bit offsets include the report ID byte, so the next byte starts at bit 8. Signed fields use two's complement. A packet selector can match one byte, such as byte 1 equal to 224. Leave selector byte at -1 when it is not needed. Relative direction codes are optional and explicit.
+
+The four sample buttons capture released, pressed, released again, and pressed again reports. Only stable changed bits become candidates. Counters can still match; a candidate is never saved or treated as a key without a user rule. Profiles support up to 128 fields, 64 axis rules, 32 bits per field, and 256 report bytes. K20's checked built-in fields cannot be replaced in this editor.
+
+For an absolute axis, move it once and open Add axis rule, or select a custom absolute field. Steps need Units per step; the first value only sets the baseline. Wrap range is optional. Threshold buttons need Center, Dead zone, and Release margin. Example: center 0, dead zone 100, margin 20 presses above 100 and releases at 80 or below. Positive and negative buttons are separate controls. An axis burst over 64 steps stops its source and reports the rule.
+
+Save profile stops the edited input. Click Start on the main screen, then Add assignment and move or press the new control. Saving uses the complete-file replacement rule above. Input metadata and reported device version are saved with custom field rules; a mismatch keeps preview available and leaves actions off until review and save. Deleting a custom control removes its own saved assignments only after the profile save succeeds.
+
+Still needed: check real vendor packets and multiplexed selectors, direction codes, first-sample axis state, dead zone, hysteresis, wrap, held threshold reset, failed saves, and input format mismatch. Preview and profile edits must not change drivers or write device reports.
+
 1. Select a physical device and an input collection. Standard collections use the common keyboard, mouse, or HID parser.
 2. Read the HID report descriptor where the OS allows it. Use report IDs, usage pages, usages, bit offsets, sizes, ranges, and signed values to read fields.
 3. Record idle data, press and release a button, then repeat. For a dial, record turns in both directions.
@@ -213,6 +238,10 @@ For K20, check USB and Bluetooth separately, with the Huion software active and 
 - A count of keyboard entries, a virtual keyboard, or an RDP input source does not prove that a local recovery keyboard works.
 
 ## Capture modes and admin helper
+
+Ordinary key suppression is not implemented. Key protection currently checks only a separate main keyboard in the local session. Press and release F6, F7, then F8 on that keyboard. The proof expires after 30 seconds and clears on disconnect or identity change. The same physical group and unverified or virtual input cannot qualify. No UAC helper, trial, heartbeat, or kernel fail-open path is claimed by this check.
+
+The user accepts an external driver if recovery and scope are suitable. Interception was not selected because of its documented reconnect ID exhaustion. The signed Windows Keyboard & Mouse Filter alternative has a one-hour demo and a paid full version. The user decision about that dependency is pending. No driver was installed or enabled. This stage remains open until a suitable driver, helper, trial restore, and failure checks are complete.
 
 | Mode | Behavior |
 |---|---|
@@ -254,15 +283,20 @@ Do not offer a blocking or PnP takeover mode until recovery works for that backe
 
 ## Delivery and checks
 
+✅ Automated checks cover portable key state, HID fields and axes, main-keyboard proof, per-source action queues, editor source ownership, and native packet buffers in `tests/DeviceInputProfileTests.ahk`, `tests/DeviceInputRoutingTests.ahk`, and `tests/DeviceInputBackendTests.ahk`. These 36 checks use prepared data and fake services. They do not access real devices, change K20 mode, or prove hardware recovery. The main app and standalone launcher also pass a warning-free load check.
+
 1. **Observe real devices:** use the current prototype with Flirc and K20. Check names and generic-name fallback, list refresh with recording paused, unplug and return marks, stable row selection, manual source choice after button search, default mouse exclusion, source separation, down/up events, dial data, and USB/Bluetooth differences. Compare session data and both source counts in RDP and at the console. Try Read HID on selected K20 input collections; check access-denied errors, packet bytes, no duplicate Raw Input events, idle GUI response, pause, switching between readers, unplug during a pending read, reconnect, error report retention, and exit. Check K20 firmware lookup, rejected targets, no mode request on failed checks or recovery-save failure, report 8 after a raw request, failure with unknown mode, USB return, and pending recovery after app restart. Check normal typing throughout. Pending physical check.
-2. **Create internal controls:** add descriptor-based HID fields, saved profiles, per-device state, and a small learning UI. Check repeated presses, releases, held modifiers on another keyboard, dial direction, and reconnect identity.
-3. **Run actions:** ✅ Connect checked K20 controls to central app actions with a saved binding editor. App integration and execution need manual checks. Check that the same key from the main keyboard does not trigger the device binding. Check suspend and failure state cleanup. Other device profiles remain future work.
-4. **Add safe blocking where supported:** first prove physical grouping and primary-keyboard identity. Then add the helper, trial restore, and a supported blocking backend. Check UAC cancel, app/helper failure, primary unplug, target unplug, reconnect, and sleep before normal use.
+2. **Create internal controls:** ✅ Add standard controls, vendor bit fields, editable profiles, axis rules, OS physical grouping, and several active sources. Implementation is present; manual checks remain for real packets, axis rules, parallel devices, source isolation, and disconnect recovery.
+3. **Run actions:** ✅ Connect K20 and standard controls to central actions with saved per-device records. Basic K20 use is confirmed. Check generic paths and version 1 data conversion. Check that the main keyboard cannot trigger another device's assignments. Check suspend and failure cleanup.
+4. **Add safe blocking where supported:** Physical grouping and the primary-keyboard proof are implemented as preparation only. Ordinary-key suppression is not implemented. Resolve the driver dependency, then add the helper, trial restore, and a verified fail-open backend. Check UAC cancel, owner/helper failure, primary unplug, target unplug, reconnect, and sleep before enabling normal use.
 5. **Add gestures and MIDI:** add the requested gesture rules, MIDI input, and output adapters. Check press/release and note cleanup, loops, and device loss.
 6. **Add native backends:** move the shared model to C++ or Rust and add each OS adapter with clear capability reporting. Reuse saved control names and binding behavior where their meaning is the same.
 
 ## Technical references
 
+- [Microsoft Container ID grouping](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/devpkey-device-containerid) defines the OS grouping used by the device screen.
+- [AutoHotInterception known issues](https://github.com/evilC/AutoHotInterception#known-issues) documents the reconnect limit. [Windows Keyboard & Mouse Filter](https://github.com/titanfyre/Windows-Keyboard-Mouse-Filter) documents its signed demo, limits, and full-version licensing.
+- [Microsoft HID input parsing](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidpi/nf-hidpi-hidp_getdata), [button capabilities](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidpi/ns-hidpi-_hidp_button_caps), and [value capabilities](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidpi/ns-hidpi-_hidp_value_caps) define standard input fields and data indices.
 - [Microsoft Raw Input model](https://learn.microsoft.com/en-us/windows/win32/inputdev/about-raw-input) and [Raw Input registration flags](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-rawinputdevice).
 - [Microsoft Raw Input registration scope](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registerrawinputdevices): one receiver window per device class in one process. The `DeviceInput` plugin owns one shared device window and backend in the app; do not create a second registration owner in that process.
 - [Microsoft keyboard and mouse HID clients](https://learn.microsoft.com/en-us/windows-hardware/drivers/hid/keyboard-and-mouse-hid-client-drivers).

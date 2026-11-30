@@ -93,4 +93,4 @@ Never try to sound academic or professional. Clarity is more important than prec
 ## Root Plan Index
 
 - `SYNTHETIC_WORKSPACES_PLAN.md` is the entry point and source-of-truth map for all synthetic workspace planning documents.
-- `DEVICE_INPUT_PLAN.md` owns independent device input, internal controls, HID profiles, capture recovery, and future MIDI work. `DeviceInputPrototype.ahk` is its standalone observer launcher. `plugins/DeviceInput.ahk` hosts the shared device window in Haribol with saved K20 action bindings. Internal Haribol events come before output devices visible to other apps.
+- `DEVICE_INPUT_PLAN.md` owns independent device input, internal controls, HID profiles, capture recovery, and future MIDI work. `DeviceInputPrototype.ahk` is its standalone observer launcher. `plugins/DeviceInput.ahk` hosts the shared device window with per-device assignments for standard input and the K20 profile. Internal Haribol events come before output devices visible to other apps.

@@ -23,6 +23,7 @@
 - Resize-dialog directional input must support held horizontal and vertical keys together for diagonal resize and move operations, with modifiers evaluated while the keys are held.
 - Directional input applies one immediate step, then waits for the configured repeat delay before repeating at the configured polling interval.
 - `WindowManager.SetWindowBorderColor` uses the native DWM border attribute when supported and an event-driven, click-through owned border overlay when the native call is unavailable.
+- If Windows refuses an owned border, Window Manager uses a separate click-through border only while the target has focus. It skips the border if both attempts fail.
 - Window Manager can highlight the active window with the Windows accent or a custom color. Active color takes priority while focused; focus loss restores the requested on-top color or the original native border. Settings apply live, and suspend and exit release active highlighting.
 - Border WinEvent callbacks only queue work. Repeated events for one window merge into one frame update; overlay regions change only after a size change, and color changes reuse the same overlay.
 - Any plugin that applies a temporary border through `SetWindowBorderColor` must reset it through the same action so the Windows 10 fallback is cleaned up.
@@ -35,7 +36,7 @@
 - `TextLocaleManager.SwitchSelectedTextLayout()` validates a compatible installed pair, the exact final HKL, and the target window before pasting; explicit layout names must use the same validation.
 - `TextLocaleManager.SwitchKeyboardLayout()` uses `INPUTLANGCHANGE_FORWARD` for its no-argument next-layout action and the exact resolved active HKL for named switching.
 - `Automations` stores user records in `automations.json` beside the active config, stores battery samples in `automation-history.sqlite3`, and keeps interval values in milliseconds with a first-release minimum of `1000 ms`.
-- `DeviceInput` opens the simple K20 controls through `ShowDeviceInput` and stops them through `PauseDeviceInput`. Its shared tray extension is registered in `OnPluginsReady`; callbacks use central action dispatch. Create the input backend only when opened. App suspend stops input and actions; resume needs Start. Device profiles, binding policy, and the native windows remain in `includes/`.
+- `DeviceInput` opens grouped device controls through `ShowDeviceInput` and stops every session through `PauseDeviceInput`. Its shared tray extension is registered in `OnPluginsReady`; callbacks use central action dispatch. Create the input backend only when opened. App suspend stops all input and actions; resume needs Start. Profiles, parallel sessions, binding policy, primary-keyboard proof, and native windows remain in `includes/`. Ordinary key suppression remains unavailable until its driver and recovery helper are verified.
 - `MetricsLogger` collects local system, app, and drive metrics only when enabled. Its tray action opens the local history report.
 - Use AutoHotkey v2 syntax and existing plugin naming conventions.
 

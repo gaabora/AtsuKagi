@@ -7,12 +7,12 @@ class WindowsDeviceInputBindingStore {
 
   Load() {
     if (!FileExist(this.path))
-      return Map("schemaVersion", 1, "target", Map(), "bindings", Map())
+      return Map("schemaVersion", 2, "devices", Map())
     return jsongo.Parse(FileRead(this.path, "UTF-8"))
   }
 
-  Save(target, bindings) {
-    text := jsongo.Stringify(Map("schemaVersion", 1, "target", target, "bindings", bindings), , 2)
+  Save(devices) {
+    text := jsongo.Stringify(Map("schemaVersion", 2, "devices", devices), , 2)
     pendingPath := this.path ".pending"
     pendingFile := FileOpen(pendingPath, "w", "UTF-8-RAW")
     if (!pendingFile)

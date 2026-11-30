@@ -2,14 +2,31 @@
 #Include WindowsRawInputBackend.ahk
 #Include WindowsK20ModeBackend.ahk
 #Include K20InputProfile.ahk
+#Include DeviceInputProfile.ahk
+#Include WindowsHidReportParser.ahk
 #Include WindowsDeviceInputBindingStore.ahk
 #Include DeviceInputBindings.ahk
 #Include DeviceInputBindingsWindow.ahk
+#Include HidUserProfile.ahk
+#Include DeviceInputSessions.ahk
+#Include HidProfileWindow.ahk
+#Include DeviceInputProtection.ahk
+#Include DeviceInputProtectionWindow.ahk
 
 class DeviceInputWindow {
   __New(app := 0) {
     this.app := app
     this.bindings := 0
+    this.sessions := 0
+    this.profileEditor := 0
+    this.protection := DeviceInputProtection()
+    this.protectionWindow := 0
+    this.groups := Map()
+    this.groupRows := Map()
+    this.homeGroups := []
+    this.currentGroupId := ""
+    this.pendingSessionErrors := Map()
+    this.assignmentPaths := []
     this.bindingEditor := 0
     this.devices := Map()
     this.entries := []
@@ -24,13 +41,16 @@ class DeviceInputWindow {
     this.filterPath := ""
     this.pendingEvents := []
     this.k20Profile := 0
+    this.source := Map()
+    this.lastInputLabel := ""
+    this.lastInputPath := ""
     this.k20RawReports := []
     this.droppedEvents := 0
     this.cleanedUp := false
-    this.armPending := false
-    this.homePaths := []
     this.assignmentKeys := []
     this.homeDeviceSignature := ""
+    this.updatingHome := false
+    this.currentHomePath := ""
     this._createHome()
     this.window := Gui("+Owner" this.home.Hwnd " +Resize +MinSize760x620", "Device input diagnostics")
     this.window.MarginX := 12
@@ -76,6 +96,10 @@ class DeviceInputWindow {
       this.bindings := DeviceInputBindings(store, this.app.IsActionAvailable.Bind(this.app))
       this.bindingEditor := DeviceInputBindingsWindow(this)
     }
+    this.sessions := DeviceInputSessions(this.backend, this.k20Mode, this.bindings, this._queueControl.Bind(this), this._sessionError.Bind(this))
+    if (this.app)
+      this.profileEditor := HidProfileWindow(this)
+    this.protectionWindow := DeviceInputProtectionWindow(this)
     this.dispatchCallback := this._dispatchBindings.Bind(this)
     this._CreateK20Window()
     OnExit(this.exitCallback)
@@ -88,7 +112,7 @@ class DeviceInputWindow {
     this.RefreshAssignments()
     this._updateHome()
     if (this.k20Mode.restoreRequired)
-      this.homeStatus.Text := "K20 was used by Haribol. Click Start to continue, or Restore normal keys."
+      this.homeStatus.Text := "K20 was used by Haribol. Select K20 buttons and click Start, or use Restore K20 keys."
     if (!this.k20Mode.recordReadable)
       this.homeStatus.Text := this.k20Mode.status
     this.home.Show()
@@ -102,58 +126,63 @@ class DeviceInputWindow {
 
   Pause() {
     this._PauseCapture("Device input paused")
+    this.protection.Clear("Input stopped. Check the main keyboard again before blocking.")
+    this.protectionWindow.Hide()
     if (this.bindingEditor)
       this.bindingEditor.Hide()
-    this.status.Text := "Stopped. Click Start to use K20 again."
+    if (this.profileEditor)
+      this.profileEditor.Hide()
+    this.status.Text := "Stopped. Click Start to use the selected device again."
     this.homeStatus.Text := this.status.Text
   }
 
   DisableActions(reason) {
-    this.armPending := false
+    if (this.sessions)
+      this.sessions.Disarm()
     if (this.bindings)
       this.bindings.Disable(reason)
   }
 
-  HasCheckedK20() {
-    pathKey := StrUpper(this.k20Mode.targetPath)
-    return this.devices.Has(pathKey) && this._CanDecodeK20(this.devices[pathKey])
+  HasInputSource() {
+    return this.sessions && this.sessions.active.Has(this.currentHomePath) && !this.sessions.active[this.currentHomePath].invalidProfile && !this.sessions.active[this.currentHomePath].requiresProfile
+  }
+
+  SelectInputPath(path) {
+    this.currentHomePath := StrUpper(path)
+    this.source := this.sessions.active.Has(this.currentHomePath) ? this.sessions.active[this.currentHomePath].source : Map()
+    if (this.bindings)
+      this.bindings.SelectPath(path)
+  }
+
+  _sessionError(path, message) {
+    this.pendingSessionErrors[path] := message
+  }
+
+  GetControlLabel(key, path := "") {
+    pathKey := path = "" ? this.currentHomePath : StrUpper(path)
+    if (this.bindings) {
+      label := HidUserProfile(this.bindings.GetProfile(pathKey)).Label(key)
+      if (label != "")
+        return label
+    }
+    label := this.backend.GetControlLabel(key)
+    return label != "" ? label : DeviceInputBindings.ControlLabel(key)
   }
 
   _showBindings(*) {
-    if (this.bindingEditor && this.captureActive && this.HasCheckedK20())
+    if (this.bindingEditor && this.HasInputSource())
       this.bindingEditor.Show()
   }
 
   UseAssignments() {
-    this.armPending := !!this.bindings && this.bindings.bindings.Count > 0
-    if (this.bindings && !this.bindings.bindings.Count) {
-      this.bindings.lastStatus := "Ready. Click Add assignment, then press a K20 button."
-      this.homeStatus.Text := this.bindings.lastStatus
-    }
+    for pathKey, session in this.sessions.active
+      session.armPending := true
     this._armAssignments()
   }
 
   _armAssignments() {
-    if (!this.armPending)
-      return
-    try {
-      if (A_IsSuspended || !this.captureActive || !this.HasCheckedK20())
-        throw Error("K20 is stopped. Click Start when Haribol is active.")
-      if (this.filterPath != "" && this.filterPath != StrUpper(this.k20Mode.targetPath))
-        throw Error("Click Start to use K20 assignments.")
-      if (this.bindingEditor.visible)
-        return
-      if (this.k20Profile && this.k20Profile.buttons) {
-        this.homeStatus.Text := "Release all K20 buttons to use your assignments."
-        return
-      }
-      this.bindings.Enable(this.k20Mode)
-      this.armPending := false
-      this.homeStatus.Text := "Running. Your K20 assignments are active."
-    } catch Error as err {
-      this.DisableActions(err.Message)
-      this.homeStatus.Text := err.Message
-    }
+    if ((!this.bindingEditor || !this.bindingEditor.visible) && (!this.profileEditor || !this.profileEditor.visible) && (!this.protectionWindow || !this.protectionWindow.visible))
+      this.sessions.Arm()
   }
 
   _dispatchBindings(*) {
@@ -161,11 +190,11 @@ class DeviceInputWindow {
       return
     startedTick := A_TickCount
     loop 8 {
-      if (A_IsSuspended || !this.captureActive || !this.HasCheckedK20()) {
+      if (A_IsSuspended || !this.sessions.active.Count) {
         this.DisableActions("Input is not ready. Actions stopped.")
         return
       }
-      request := this.bindings.TakeNext(this.k20Mode, A_TickCount)
+      request := this.bindings.TakeNext(this.sessions.Sources(), A_TickCount)
       if (!request)
         return
       result := request.action is Map ? this.app.RunActionWithResult(request.action["name"], true, request.action["params"]) : this.app.RunActionWithResult(request.action)
@@ -180,21 +209,24 @@ class DeviceInputWindow {
   }
 
   _createHome() {
-    this.home := Gui(, this.app ? "Haribol - K20" : "K20 input viewer")
+    this.home := Gui(, this.app ? "Haribol - Device input" : "Device input viewer")
     this.home.SetFont("s10", "Segoe UI")
     this.home.OnEvent("Close", this._Close.Bind(this))
     this.home.OnEvent("Escape", this._Close.Bind(this))
     this.home.Add("Text", "w560", "Device")
     this.homeDevice := this.home.Add("DropDownList", "xm w560 r6")
     this.homeDevice.OnEvent("Change", this._changeHomeDevice.Bind(this))
+    this.home.Add("Button", "xm w110", "Refresh").OnEvent("Click", this._Refresh.Bind(this))
     this.homeStart := this.home.Add("Button", "xm y+12 w110 Default", "Start")
     this.homeStart.OnEvent("Click", this._startHome.Bind(this))
-    this.homeStop := this.home.Add("Button", "x+8 w110", "Stop")
+    this.homeStop := this.home.Add("Button", "x+8 w110", "Stop all")
     this.homeStop.OnEvent("Click", (*) => this.Pause())
-    this.homeStatus := this.home.Add("Text", "xm w560 r3", "Connect K20 by USB, then click Start.")
-    this.home.Add("Text", "xm w560 r2", "Start gives K20 buttons to Haribol. To restore normal keys, unplug USB and turn K20 off.")
+    this.home.Add("Button", "x+8 w110", "Stop device").OnEvent("Click", this._stopGroup.Bind(this))
+    this.homeStatus := this.home.Add("Text", "xm w560 r3", "Choose a device, then click Start.")
+    this.homeHint := this.home.Add("Text", "xm w560 r2", "Normal keyboard and mouse input stays active. Choose only the device you want to assign.")
+    this.homeInput := this.home.Add("Text", "xm w560", "Last input: none")
     this.home.Add("Text", "xm y+12 w560", this.app ? "Your assignments" : "Standalone viewer. Open Device input in Haribol to assign actions.")
-    this.homeRows := this.home.Add("ListView", "xm w560 r7 -Multi NoSortHdr", ["K20 input", "Action"])
+    this.homeRows := this.home.Add("ListView", "xm w560 r7 -Multi NoSortHdr", ["Device input", "Action"])
     this.homeRows.ModifyCol(1, 155)
     this.homeRows.ModifyCol(2, 380)
     this.homeRows.OnEvent("DoubleClick", this._editAssignment.Bind(this))
@@ -205,105 +237,230 @@ class DeviceInputWindow {
     this.homeEdit.OnEvent("Click", this._editAssignment.Bind(this))
     this.homeRemove := this.home.Add("Button", "x+8 w100", "Remove")
     this.homeRemove.OnEvent("Click", this._removeAssignment.Bind(this))
-    this.home.Add("Button", "xm y+18 w175", "Restore normal keys").OnEvent("Click", this._ShowK20Mode.Bind(this))
+    this.homeProfiles := this.home.Add("Button", "x+8 w100", "Profiles...")
+    this.homeProfiles.OnEvent("Click", this._showProfiles.Bind(this))
+    this.homeRestore := this.home.Add("Button", "xm y+18 w175", "Restore K20 keys")
+    this.homeRestore.OnEvent("Click", this._ShowK20Mode.Bind(this))
     this.home.Add("Button", "x+8 w120", "Diagnostics...").OnEvent("Click", this._showDiagnostics.Bind(this))
+    this.home.Add("Button", "x+8 w160", "Key protection...").OnEvent("Click", (*) => this.protectionWindow.Show())
   }
 
   _updateHome(*) {
-    paths := []
-    signature := ""
-    for pathKey, device in this.devices {
-      if (this.k20Mode.IsCandidate(device) && device.name = "Huion Keydial_K20") {
-        paths.Push(pathKey)
-        signature .= pathKey "`n"
+    if (this.updatingHome)
+      return
+    priorCritical := A_IsCritical
+    Critical("On")
+    this.updatingHome := true
+    try this._renderHome(this.devices)
+    finally {
+      this.updatingHome := false
+      Critical(priorCritical)
+    }
+  }
+
+  _renderHome(devices) {
+    groups := Map()
+    for pathKey, device in devices {
+      if (!device.rawAvailable && (!device.hid || !device.hid.inputBytes))
+        continue
+      groupId := device.identity["group"]
+      if (!groups.Has(groupId)) {
+        if (!this.groupRows.Has(groupId))
+          this.groupRows[groupId] := this.groupRows.Count + 1
+        groups[groupId] := {id: groupId, name: device.name, members: [], known: device.identity["known"]}
       }
+      groups[groupId].members.Push(pathKey)
+      if (this.k20Mode.IsCandidate(device))
+        groups[groupId].name := device.name
+    }
+    this.groups := groups
+    signature := ""
+    for groupId, group in groups {
+      signature .= groupId ":" group.name ":"
+      for pathKey in group.members
+        signature .= pathKey ";"
     }
     if (signature != this.homeDeviceSignature) {
-      selectedPath := this.homeDevice.Value > 1 ? this.homePaths[this.homeDevice.Value - 1] : ""
-      this.homePaths := paths
       this.homeDeviceSignature := signature
-      labels := [paths.Length ? "Choose your K20" : "K20 not found. Connect it by USB."]
-      selectedRow := paths.Length = 1 ? 2 : 1
-      for idx, pathKey in paths {
-        labels.Push("Huion K20 USB" (paths.Length > 1 ? " " idx : ""))
-        if (pathKey = selectedPath)
-          selectedRow := idx + 1
+      this.homeGroups := []
+      labels := [groups.Count ? "Choose a device" : "No devices found. Connect a device and click Refresh."]
+      selectedRow := 1
+      k20Groups := []
+      for groupId, group in groups {
+        this.homeGroups.Push(groupId)
+        labels.Push(group.name " (#" this.groupRows[groupId] ", " group.members.Length " inputs)")
+        if (groupId = this.currentGroupId)
+          selectedRow := this.homeGroups.Length + 1
+        for pathKey in group.members {
+          if (this.k20Mode.IsCandidate(devices[pathKey])) {
+            k20Groups.Push(this.homeGroups.Length + 1)
+            break
+          }
+        }
       }
+      if (this.currentGroupId = "" && k20Groups.Length = 1)
+        selectedRow := k20Groups[1]
       this.homeDevice.Delete()
       this.homeDevice.Add(labels)
       this.homeDevice.Choose(selectedRow)
     } else if (!this.homeDevice.Value) {
-      this.homeDevice.Add(["K20 not found. Connect it by USB."])
+      this.homeDevice.Add(["No devices found. Connect a device and click Refresh."])
       this.homeDevice.Choose(1)
     }
-    ready := this.captureActive && this.HasCheckedK20() && this.filterPath = StrUpper(this.k20Mode.targetPath)
-    this.homeStart.Enabled := this.homeDevice.Value > 1 && !A_IsSuspended
-    this.homeStop.Enabled := this.captureActive
-    this.homeAdd.Enabled := !!this.app && ready
-    this.homeEdit.Enabled := !!this.app && ready && this.homeRows.GetNext() > 0
+    groupId := this.homeDevice.Value > 1 ? this.homeGroups[this.homeDevice.Value - 1] : ""
+    if (groupId != this.currentGroupId)
+      this._changeHomeDevice()
+    this.homeStart.Enabled := groupId != "" && !A_IsSuspended
+    this.homeStop.Enabled := this.sessions.active.Count > 0 || this.captureActive
+    this.homeAdd.Enabled := !!this.app && this.HasInputSource()
+    this.homeEdit.Enabled := this.homeAdd.Enabled && this.homeRows.GetNext() > 0
     this.homeRemove.Enabled := this.homeEdit.Enabled
-    if (this.bindings && !this.bindings.enabled && !this.armPending && this.bindings.lastStatus != "Actions are off.")
-      this.homeStatus.Text := this.bindings.lastStatus
+    this.homeProfiles.Enabled := !!this.app && groupId != ""
+    this.homeRestore.Enabled := this.k20Mode.restoreRequired
+    if (this.lastInputLabel != "")
+      this.homeInput.Text := "Last input: " this.GetControlLabel(this.lastInputLabel, this.lastInputPath)
   }
 
   _changeHomeDevice(*) {
-    this.Pause()
+    if (this.bindingEditor)
+      this.bindingEditor.Hide()
+    this.currentGroupId := this.homeDevice.Value > 1 ? this.homeGroups[this.homeDevice.Value - 1] : ""
+    devices := this.devices
+    group := this.groups.Get(this.currentGroupId, 0)
+    path := ""
+    if (group) {
+      for pathKey in group.members {
+        if (!devices.Has(pathKey))
+          continue
+        if (path = "" || this.sessions.active.Has(pathKey))
+          path := pathKey
+        if (this.k20Mode.IsCandidate(devices[pathKey])) {
+          path := pathKey
+          break
+        }
+      }
+      for pathKey in group.members {
+        session := this.sessions.active.Get(pathKey, 0)
+        if (session && !session.requiresProfile && !session.invalidProfile) {
+          path := pathKey
+          break
+        }
+      }
+    }
+    this.SelectInputPath(path)
+    this.RefreshAssignments()
+    this.lastInputLabel := ""
+    this.homeInput.Text := "Last input: none"
+    this.homeHint.Text := "Start adds this device. Other running devices stay active. Stop all stops every input."
+  }
+
+  _stopGroup(*) {
+    group := this.groups.Get(this.currentGroupId, 0)
+    if (!group)
+      return
+    for pathKey in group.members
+      this.sessions.Stop(pathKey)
+    this.source := Map()
+    this.homeStatus.Text := "Selected device stopped. Other devices stay active."
+  }
+
+  _showProfiles(*) {
+    group := this.groups.Get(this.currentGroupId, 0)
+    if (this.profileEditor && group)
+      this.profileEditor.Show(group)
+  }
+
+  _deviceRole(device) {
+    if (this.k20Mode.IsCandidate(device))
+      return "K20 buttons"
+    if (this._IsMouse(device))
+      return "Mouse"
+    if (device.kind = "Keyboard")
+      return device.kind
+    return device.usagePage = 12 ? "Media buttons" : device.usagePage >= 0xFF00 ? "Custom HID" : "HID buttons / controls"
   }
 
   _startHome(*) {
-    selectedRow := this.homeDevice.Value
-    if (selectedRow <= 1)
+    group := this.groups.Get(this.currentGroupId, 0)
+    devices := this.devices
+    if (!group || A_IsSuspended)
       return
-    try {
-      if (A_IsSuspended)
-        throw Error("Enable Haribol first.")
-      pathKey := this.homePaths[selectedRow - 1]
-      if (!this.devices.Has(pathKey))
-        throw Error("Reconnect K20 by USB.")
-      if (this.bindings && this.bindings.target.Count && StrUpper(this.bindings.target["path"]) != pathKey)
-        throw Error("These assignments use another K20 or USB port. Reconnect the saved K20 to the same port.")
-      this._PauseCapture("Starting K20")
-      this.findMode := ""
-      this.filterPath := pathKey
-      this.captureRoute := "direct"
-      if (this.k20Mode.restoreRequired)
-        this.k20Mode.ResumeReading(this.devices[pathKey])
-      else
-        this.k20Mode.EnableRaw(this.devices[pathKey])
-      this.captureActive := !!this.backend.hidBackend.reader
-      this.captureButton.Text := this.captureActive ? "Pause recording" : "Start recording"
-      if (!this.captureActive)
-        throw Error(this.k20Mode.status)
-      this.homeStatus.Text := this.app ? "Ready. Click Add assignment, then press a K20 button." : "Ready. Press K20 buttons. Open Diagnostics to see events."
-      if (this.bindings)
-        this.bindings.lastStatus := this.homeStatus.Text
-      this.UseAssignments()
-    } catch Error as err {
-      this.DisableActions(err.Message)
-      this.homeStatus.Text := err.Message
+    if (this.captureActive)
+      this._PauseCapture("Leaving diagnostics capture")
+    k20Path := ""
+    for pathKey in group.members {
+      if (devices.Has(pathKey) && this.k20Mode.IsCandidate(devices[pathKey])) {
+        k20Path := pathKey
+        break
+      }
     }
+    failures := []
+    started := 0
+    for pathKey in group.members {
+      if (k20Path != "" && pathKey != k20Path)
+        continue
+      device := devices.Get(pathKey, 0)
+      if (!device)
+        continue
+      try {
+        this.sessions.Start(device)
+        started += 1
+      } catch Error as err {
+        failures.Push(this._deviceRole(device) ": " err.Message)
+      }
+    }
+    if (k20Path != "")
+      this.SelectInputPath(k20Path)
+    else if (!this.sessions.active.Has(this.currentHomePath) || this.sessions.active[this.currentHomePath].requiresProfile || this.sessions.active[this.currentHomePath].invalidProfile) {
+      for pathKey in group.members {
+        if (this.sessions.active.Has(pathKey) && !this.sessions.active[pathKey].requiresProfile && !this.sessions.active[pathKey].invalidProfile) {
+          this.SelectInputPath(pathKey)
+          break
+        }
+      }
+    }
+    this.UseAssignments()
+    this.RefreshAssignments()
+    this.homeStatus.Text := started ? "Running: " this.sessions.active.Count " inputs. Click Add assignment to learn a button." : "No input started. Open Profiles or Diagnostics."
+    if (failures.Length)
+      this.homeStatus.Text .= "`n" failures[1]
+    if (this.sessions.active.Has(this.currentHomePath) && this.sessions.active[this.currentHomePath].requiresProfile)
+      this.homeStatus.Text .= "`nThis input needs a field or axis rule. Open Profiles."
     this._updateHome()
   }
 
   RefreshAssignments() {
     this.homeRows.Delete()
     this.assignmentKeys := []
+    this.assignmentPaths := []
     if (!this.bindings)
       return
     labels := Map()
     for definition in this.app.GetAvailableActionDefinitions()
       labels[definition["action"]] := definition.Get("label", definition["action"])
-    for key, action in this.bindings.bindings {
-      name := DeviceInputBindings.ActionName(action)
-      this.assignmentKeys.Push(key)
-      this.homeRows.Add("", DeviceInputBindings.ControlLabel(key), labels.Get(name, name))
+    group := this.groups.Get(this.currentGroupId, 0)
+    if (!group)
+      return
+    selectedPath := this.currentHomePath
+    for pathKey in group.members {
+      record := this.bindings.devices.Get(pathKey, Map("bindings", Map()))
+      this.SelectInputPath(pathKey)
+      for key, action in record["bindings"] {
+        name := DeviceInputBindings.ActionName(action)
+        this.assignmentKeys.Push(key)
+        this.assignmentPaths.Push(pathKey)
+        this.homeRows.Add("", this.GetControlLabel(key), labels.Get(name, name))
+      }
     }
+    this.SelectInputPath(selectedPath)
   }
 
   _editAssignment(*) {
     row := this.homeRows.GetNext()
-    if (row && this.homeEdit.Enabled)
+    if (row && this.homeEdit.Enabled) {
+      this.SelectInputPath(this.assignmentPaths[row])
       this.bindingEditor.Show(this.assignmentKeys[row])
+    }
   }
 
   _removeAssignment(*) {
@@ -312,7 +469,10 @@ class DeviceInputWindow {
       return
     try {
       this.DisableActions("Changing assignments")
-      this.bindings.SaveBinding(this.k20Mode, this.assignmentKeys[row], "")
+      this.SelectInputPath(this.assignmentPaths[row])
+      if (!this.HasInputSource())
+        throw Error("Start this input before changing its assignment")
+      this.bindings.SaveBinding(this.source, this.assignmentKeys[row], "")
       this.RefreshAssignments()
       this.UseAssignments()
     } catch Error as err {
@@ -360,7 +520,8 @@ class DeviceInputWindow {
   }
 
   _ReturnK20ViaUsb(*) {
-    this._PauseCapture()
+    if (this.k20Mode.targetPath != "")
+      this.sessions.Stop(this.k20Mode.targetPath, "K20 USB return")
     if (this.k20Mode.restoreRequired)
       this.k20Mode.BeginRecovery()
     this.status.Text := this.k20Mode.status
@@ -368,10 +529,12 @@ class DeviceInputWindow {
   }
 
   _ConfirmK20Normal(*) {
-    this._PauseCapture()
+    if (this.k20Mode.targetPath != "")
+      this.sessions.Stop(this.k20Mode.targetPath, "K20 USB return")
     restored := this.k20Mode.ConfirmNormalInput(this.devices)
     this.status.Text := this.k20Mode.status
-    this.DisableActions(this.k20Mode.status)
+    if (this.bindings)
+      this.bindings.Disable(this.k20Mode.status, this.k20Mode.targetPath)
     this.homeStatus.Text := this.k20Mode.status
     if (restored)
       this.k20Window.Hide()
@@ -383,17 +546,18 @@ class DeviceInputWindow {
   }
 
   _OnDevicesChanged(devices) {
-    this.devices := devices
+    this.sessions.Refresh(devices)
+    this.protection.Refresh(devices, this.backend.sessionInfo.remote, A_TickCount)
     this.k20Mode.ObserveDevices(devices)
     if (this.k20Profile) {
       profilePath := StrUpper(this.k20Profile.devicePath)
       if (!devices.Has(profilePath) || !this._CanDecodeK20(devices[profilePath]))
-        this._ResetK20Profile("Device left or profile no longer matches")
+        this._resetProfiles("Device left or profile no longer matches")
     }
     currentEntriesByHandle := Map()
     currentPaths := Map()
     firstUnpluggedRow := 0
-    for pathKey, device in this.devices {
+    for pathKey, device in devices {
       devicePath := StrUpper(device.path)
       currentPaths[devicePath] := true
       if (!this.entriesByPath.Has(devicePath)) {
@@ -426,13 +590,14 @@ class DeviceInputWindow {
           firstUnpluggedRow := entry.row
         this.status.Text := "Found unplugged rows. Reconnect the device, select a marked row, then click Watch selected."
       }
-      if (devicePath = this.filterPath) {
+      if (this.captureActive && devicePath = this.filterPath) {
         this._PauseCapture("Device disconnected")
         this.status.Text := "Watched device disconnected. Reconnect it and click Watch selected to record again."
       }
       this._RenderEntry(entry)
     }
     this.entriesByHandle := currentEntriesByHandle
+    this.devices := devices
     if (firstUnpluggedRow)
       this.deviceList.Modify(firstUnpluggedRow, "Select Focus Vis")
     this.hasSnapshot := true
@@ -515,7 +680,9 @@ class DeviceInputWindow {
     this.captureActive := false
     this.captureButton.Text := "Start recording"
     this.backend.hidBackend.StopReading()
-    this._ResetK20Profile(reason)
+    if (this.sessions)
+      this.sessions.Stop("", reason)
+    this._resetProfiles(reason)
   }
 
   _ToggleCapture(*) {
@@ -600,12 +767,17 @@ class DeviceInputWindow {
   _OnInput(event) {
     if (event.kind != "Status") {
       this.k20Mode.ObserveInput(event)
+      isDirect := event.kind = "Direct HID"
+      activeEntry := isDirect ? this.entriesByPath.Get(StrUpper(event.path), 0) : this.entriesByHandle.Get(event.handle, 0)
+      if (activeEntry)
+        this.protection.Observe(activeEntry.device, event)
+      if (this.sessions && this.sessions.Observe(event, activeEntry))
+        return
       if (!this.captureActive && this.findMode != "button")
         return
-      isDirect := event.kind = "Direct HID"
       if (this.captureActive && ((this.captureRoute = "direct") != isDirect))
         return
-      entry := isDirect ? this.entriesByPath.Get(StrUpper(event.path), 0) : this.entriesByHandle.Get(event.handle, 0)
+      entry := activeEntry
       if (!this.includeMouse.Value && (event.kind = "Mouse" || (entry && this._IsMouse(entry.device))))
         return
       if (event.movementOnly && !this.includeMovement.Value)
@@ -622,7 +794,7 @@ class DeviceInputWindow {
       event.deviceName := entry ? "#" entry.row " " entry.device.name : "Unknown source (" event.handle ")"
       if (entry && (isDirect || event.kind = "HID") && this._CanDecodeK20(entry.device)) {
         if (this.k20Profile && StrUpper(this.k20Profile.devicePath) != StrUpper(event.path))
-          this._ResetK20Profile("Input source changed")
+          this._resetProfiles("Input source changed")
         if (!this.k20Profile)
           this.k20Profile := K20InputProfile(event.path)
         controls := this.k20Profile.Decode(event.reportData, event.tick)
@@ -631,15 +803,20 @@ class DeviceInputWindow {
           this.k20RawReports.RemoveAt(1)
         if (controls) {
           for control in controls
-            this._QueueK20Control(control)
+            this._queueControl(control)
           return
         }
         event.details := "Unknown K20 report | " event.details
       }
     } else {
       event.deviceName := "Backend"
+      if (event.HasOwnProp("path") && event.path != "") {
+        this.sessions.Stop(event.path, event.details)
+        if (this.protection.primaryPaths.Has(StrUpper(event.path)))
+          this.protection.Clear("Main keyboard disconnected. Check it again before blocking.")
+      }
       if (this.k20Profile && (this.captureRoute = "raw" || !this.backend.hidBackend.reader))
-        this._ResetK20Profile("Input backend error")
+        this._resetProfiles("Input backend error")
     }
     this._QueueEvent(event)
   }
@@ -648,26 +825,30 @@ class DeviceInputWindow {
     return this.k20Mode.IsCandidate(device) && device.name = "Huion Keydial_K20" && StrUpper(device.path) = StrUpper(this.k20Mode.targetPath) && RegExMatch(this.k20Mode.firmware, WindowsK20ModeBackend.FIRMWARE_PATTERN)
   }
 
-  _QueueK20Control(control) {
+  _queueControl(control, source := 0) {
     entry := this.entriesByPath.Get(StrUpper(control.path), 0)
-    control.deviceName := entry ? "#" entry.row " " entry.device.name : "K20"
-    control.kind := "K20 control"
+    control.deviceName := entry ? "#" entry.row " " entry.device.name : "Device"
+    control.kind := "Device control"
     control.details := control.controlId " " control.state " value=" control.value
     if (control.synthetic)
       control.details .= " (reset: " control.reason ")"
-    if (this.bindingEditor)
+    else if ((control.state = "press" || control.state = "step") && entry && entry.device.identity["group"] = this.currentGroupId) {
+      this.lastInputLabel := control.controlId "." control.state
+      this.lastInputPath := control.path
+    }
+    if (this.bindingEditor && entry && entry.device.identity["group"] = this.currentGroupId)
       this.bindingEditor.Observe(control)
     if (this.bindings)
-      this.bindings.Queue(control, this.k20Mode)
+      this.bindings.Queue(control, source ? source : Map())
     this._QueueEvent(control)
   }
 
-  _ResetK20Profile(reason) {
+  _resetProfiles(reason) {
     this.DisableActions(reason ". Actions are off.")
-    if (!this.k20Profile)
-      return
-    for control in this.k20Profile.Reset(A_TickCount, reason)
-      this._QueueK20Control(control)
+    if (this.k20Profile) {
+      for control in this.k20Profile.Reset(A_TickCount, reason)
+        this._queueControl(control)
+    }
     this.k20Profile := 0
   }
 
@@ -679,6 +860,15 @@ class DeviceInputWindow {
   }
 
   _Flush(*) {
+    errors := this.pendingSessionErrors
+    this.pendingSessionErrors := Map()
+    for pathKey, message in errors {
+      this.homeStatus.Text := message
+      this._QueueEvent({tick: A_TickCount, deviceName: "Device input", kind: "Error", details: pathKey " | " message})
+    }
+    if (this.profileEditor)
+      this.profileEditor.Flush()
+    this.protectionWindow.Flush()
     this._UpdateK20Window()
     if (this.bindings) {
       this.bindingEditor.Flush()
@@ -710,7 +900,8 @@ class DeviceInputWindow {
 
   _CopyReport(*) {
     this._Flush()
-    report := "Haribol device input (HID + Raw Input; report 5)`r`nAHK " A_AhkVersion "; pointer bytes=" A_PtrSize "; admin=" A_IsAdmin "; Windows=" A_OSVersion "`r`n"
+    this.SelectInputPath(this.currentHomePath)
+    report := "Haribol device input (HID + Raw Input; report 7)`r`nAHK " A_AhkVersion "; pointer bytes=" A_PtrSize "; admin=" A_IsAdmin "; Windows=" A_OSVersion "`r`n"
     session := this.backend.sessionInfo
     report .= "Session=" session.sessionId "; remote=" session.remote "; console session=" session.consoleId "`r`n"
     report .= "Raw Input listed=" this.backend.rawListedCount "; usable rows=" this.backend.devices.Count "; skipped=" this.backend.rawSkippedCount "; HID interfaces=" this.backend.hidBackend.devices.Count "`r`n"
@@ -725,15 +916,26 @@ class DeviceInputWindow {
       report .= "No source selected.`r`n"
     }
     report .= "`r`n" this.k20Mode.GetReport()
+    report .= "`r`nINPUT PROFILE`r`n"
+    for field, value in this.source
+      report .= field "=" value "`r`n"
+    report .= "`r`nACTIVE INPUTS`r`nCount=" this.sessions.active.Count "`r`n"
+    for pathKey, session in this.sessions.active {
+      report .= session.device.name " | " session.route " | " session.groupId " | " pathKey "`r`n"
+      report .= "Profile needed=" session.requiresProfile "; profile mismatch=" session.invalidProfile "; fields=" session.user.definition["fields"].Length "; axes=" session.user.definition["axes"].Length "`r`n"
+      report .= "Held controls=" (session.k20 ? session.profile.buttons : session.profile.held.Count) "; held axis buttons=" session.user.held.Count "`r`n"
+      for rawReport in session.rawReports
+        report .= rawReport "`r`n"
+    }
     report .= "`r`nACTION BINDINGS`r`nHost=" (this.app ? "Haribol" : "standalone observer") "`r`n"
     if (this.bindings) {
-      report .= "Enabled=" this.bindings.enabled "; pending actions=" this.bindings.pendingActions.Length "; status=" this.bindings.lastStatus "`r`nFile=" this.bindings.store.path "`r`n"
+      report .= "Enabled=" this.bindings.enabled "; saved devices=" this.bindings.devices.Count "; pending actions=" this.bindings.pendingActions.Length "; status=" this.bindings.lastStatus "`r`nFile=" this.bindings.store.path "`r`n"
       for key, action in this.bindings.bindings
         report .= key " -> " DeviceInputBindings.ActionText(action) "`r`n"
     }
     report .= "`r`nK20 CONTROLS`r`nDirect HID or Raw Input vendor reports. Check firmware for the selected K20 before decoding.`r`n"
     report .= "Buttons: K20.Button01 through K20.Button19; press=1, release=0.`r`nWheel: K20.WheelPositive step=+1; K20.WheelNegative step=-1. Physical rotation direction is not confirmed.`r`n"
-    report .= "Active profile=" (this.k20Profile ? this.k20Profile.devicePath : "none") "; held mask=" (this.k20Profile ? Format("0x{:05X}", this.k20Profile.buttons) : "0") "`r`n"
+    report .= "Diagnostic observer profile=" (this.k20Profile ? this.k20Profile.devicePath : "none") "; held mask=" (this.k20Profile ? Format("0x{:05X}", this.k20Profile.buttons) : "0") "`r`n"
     report .= "`r`nRAW INPUT SKIPS (latest scan; at most 5 examples)`r`n"
     report .= "Skipped=" this.backend.rawSkippedCount ". These entries are separate from HID read results.`r`n"
     for skippedText in this.backend.rawSkippedSamples
@@ -775,6 +977,8 @@ class DeviceInputWindow {
   _Close(*) {
     if (this.app) {
       this.bindingEditor.Hide()
+      this.profileEditor.Hide()
+      this.protectionWindow.Hide()
       this.k20Window.Hide()
       this.window.Hide()
       this.home.Hide()
@@ -789,10 +993,11 @@ class DeviceInputWindow {
     if (this.cleanedUp)
       return
     this.cleanedUp := true
+    this.sessions.Stop("", "App exit")
     SetTimer(this.flushCallback, 0)
     SetTimer(this.refreshCallback, 0)
     SetTimer(this.dispatchCallback, 0)
-    this._ResetK20Profile("App exit")
+    this._resetProfiles("App exit")
     this.backend.Stop()
   }
 }

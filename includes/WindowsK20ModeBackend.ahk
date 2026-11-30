@@ -43,7 +43,7 @@ class WindowsK20ModeBackend {
 
   EnableRaw(device) {
     if (!this.recordReadable || this.restoreRequired) {
-      this.status := "Click Restore normal keys before another raw-mode request."
+      this.status := "Click Restore K20 keys before another raw-mode request."
       return false
     }
     this.firmware := ""
@@ -68,14 +68,14 @@ class WindowsK20ModeBackend {
       if (result) {
         this.status := "Raw-mode request returned success. Waiting for report 8; mode is not confirmed yet. Return requires USB unplug and K20 power off."
       } else {
-        this.status := "Raw-mode request returned failure, Windows error " errorCode ". Device mode is unknown. Click Restore normal keys even after this error."
+        this.status := "Raw-mode request returned failure, Windows error " errorCode ". Device mode is unknown. Click Restore K20 keys even after this error."
         this.onError.Call(this.status " | " this.targetPath)
       }
       return result != 0
     } catch Error as err {
       if (!commandAttempted)
-        this.hidBackend.StopReading()
-      this.status := "K20 raw-mode request failed: " err.Message (commandAttempted ? ". Device mode is unknown; click Restore normal keys." : ". No raw-mode request was sent.")
+          this.hidBackend.StopReading("K20 start failed", device.path)
+      this.status := "K20 raw-mode request failed: " err.Message (commandAttempted ? ". Device mode is unknown; click Restore K20 keys." : ". No raw-mode request was sent.")
       this.onError.Call(this.status)
       return false
     } finally {
@@ -85,7 +85,7 @@ class WindowsK20ModeBackend {
   }
 
   BeginRecovery() {
-    this.hidBackend.StopReading()
+    this.hidBackend.StopReading("K20 USB return", this.targetPath)
     this.status := "1. Unplug the K20 USB cable. 2. Turn K20 off. 3. Reconnect it to the same USB port and turn it on. 4. Check its normal keys, then click Keys work now."
   }
 
@@ -93,7 +93,7 @@ class WindowsK20ModeBackend {
     opened := 0
     try {
       if (!this.recordReadable || !this.restoreRequired || this.seenDisconnect || StrUpper(device.path) != StrUpper(this.targetPath))
-        throw Error("Click Restore normal keys and finish the USB return steps first.")
+        throw Error("Click Restore K20 keys and finish the USB return steps first.")
       opened := this._openCheckedDevice(device, this.usbInstanceId)
       if (this._readFirmware(opened.handle) != this.firmware)
         throw Error("The K20 identity changed. Finish the USB return steps first.")
@@ -102,7 +102,7 @@ class WindowsK20ModeBackend {
       this.status := "K20 reading resumed. No mode request was sent."
       return true
     } catch Error as err {
-      this.hidBackend.StopReading()
+      this.hidBackend.StopReading("K20 resume failed", device.path)
       this.status := err.Message
       this.onError.Call(this.status)
       return false
@@ -132,7 +132,7 @@ class WindowsK20ModeBackend {
     if (!this.restoreRequired || event.kind != "Direct HID" || StrUpper(event.path) != StrUpper(this.targetPath))
       return
     if (event.reportId = 8 && event.reportLength = 12)
-      this.status := "Raw report 8 received from K20. To return, click Restore normal keys and follow the power-off steps."
+      this.status := "Raw report 8 received from K20. To return, click Restore K20 keys and follow the power-off steps."
   }
 
   ConfirmNormalInput(devices) {

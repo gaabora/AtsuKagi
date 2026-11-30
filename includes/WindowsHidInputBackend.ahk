@@ -14,6 +14,8 @@ class WindowsHidInputBackend {
     this.getDeviceName := getDeviceName
     this.devices := Map()
     this.reader := 0
+    this.readers := Map()
+    this.pollCursor := 0
     this.retiredReaders := []
     this.hidGuid := Buffer(16, 0)
     DllCall("hid\HidD_GetHidGuid", "Ptr", this.hidGuid)
@@ -56,8 +58,10 @@ class WindowsHidInputBackend {
       DllCall("setupapi\SetupDiDestroyDeviceInfoList", "Ptr", deviceSet)
     }
     this.devices := devices
-    if (this.reader && !this.devices.Has(StrUpper(this.reader.device.path)))
-      this.StopReading("Disconnected")
+    for pathKey in this.readers.Clone() {
+      if (!this.devices.Has(pathKey))
+        this.StopReading("Disconnected", pathKey)
+    }
     return this.devices
   }
 
@@ -112,8 +116,11 @@ class WindowsHidInputBackend {
   }
 
   StartReading(devicePath) {
-    this.StopReading()
     pathKey := StrUpper(devicePath)
+    if (this.readers.Has(pathKey)) {
+      this.reader := this.readers[pathKey]
+      return true
+    }
     if (!this.devices.Has(pathKey))
       return false
     device := this.devices[pathKey]
@@ -132,6 +139,7 @@ class WindowsHidInputBackend {
       if (!eventHandle)
         throw OSError(A_LastError, "CreateEventW")
       this.reader := {device: device, file: fileHandle, event: eventHandle, buffer: Buffer(device.inputBytes, 0), overlapped: 0, pending: false, packets: 0, requests: 0, startedTick: A_TickCount}
+      this.readers[pathKey] := this.reader
       device.readState := "Opened; read requests=0; packets=0"
       SetTimer(this.pollCallback, 25)
       return true
@@ -145,20 +153,30 @@ class WindowsHidInputBackend {
     }
   }
 
-  StopReading(reason := "Stopped") {
+  HasReader(path) {
+    return this.readers.Has(StrUpper(path))
+  }
+
+  StopReading(reason := "Stopped", path := "") {
     priorCritical := A_IsCritical
     Critical("On")
     try {
-      if (this.reader) {
-        reader := this.reader
-        this.reader := 0
+      for pathKey, reader in this.readers.Clone() {
+        if (path != "" && pathKey != StrUpper(path))
+          continue
+        this.readers.Delete(pathKey)
         reader.device.readState := reason "; read requests=" reader.requests "; packets=" reader.packets "; elapsed ms=" (A_TickCount - reader.startedTick)
         if (reader.pending && !DllCall("CancelIoEx", "Ptr", reader.file, "Ptr", reader.overlapped) && A_LastError != WindowsHidInputBackend.ERROR_NOT_FOUND)
-          this.onError.Call("HID read cancellation failed. Windows error " A_LastError " | " reader.device.path)
+          this.onError.Call("HID read cancellation failed. Windows error " A_LastError " | " reader.device.path, reader.device.path)
         this.retiredReaders.Push(reader)
       }
+      this.reader := 0
+      for pathKey, reader in this.readers {
+        this.reader := reader
+        break
+      }
       this._releaseRetired()
-      if (!this.reader && !this.retiredReaders.Length)
+      if (!this.readers.Count && !this.retiredReaders.Length)
         SetTimer(this.pollCallback, 0)
     } finally {
       Critical(priorCritical)
@@ -186,50 +204,67 @@ class WindowsHidInputBackend {
     Critical("On")
     try {
       this._releaseRetired()
-      if (this.reader) {
-        reader := this.reader
-        pollStarted := A_TickCount
-        loop 32 {
-          if (!reader.pending) {
-            reader.overlapped := Buffer(A_PtrSize * 3 + 8, 0)
-            NumPut("Ptr", reader.event, reader.overlapped, A_PtrSize * 2 + 8)
-            DllCall("ResetEvent", "Ptr", reader.event)
-            reader.requests += 1
-            reader.device.readState := "Waiting for input; read requests=" reader.requests "; packets=" reader.packets
-            result := DllCall("ReadFile", "Ptr", reader.file, "Ptr", reader.buffer, "UInt", reader.buffer.Size, "Ptr", 0, "Ptr", reader.overlapped)
-            if (!result && A_LastError != WindowsHidInputBackend.ERROR_IO_PENDING)
-              throw OSError(A_LastError, "ReadFile")
-            reader.pending := true
-          }
-          bytesRead := 0
-          if (!DllCall("GetOverlappedResult", "Ptr", reader.file, "Ptr", reader.overlapped, "UInt*", &bytesRead, "Int", 0)) {
-            if (A_LastError = WindowsHidInputBackend.ERROR_IO_INCOMPLETE)
+      snapshot := []
+      for pathKey, reader in this.readers
+        snapshot.Push(reader)
+      pollStartedAll := A_TickCount
+      loop snapshot.Length {
+        this.pollCursor := Mod(this.pollCursor, snapshot.Length) + 1
+        reader := snapshot[this.pollCursor]
+        pathKey := StrUpper(reader.device.path)
+        if (!this.readers.Has(pathKey))
+          continue
+        try {
+          pollStarted := A_TickCount
+          loop 8 {
+            if (!reader.pending) {
+              reader.overlapped := Buffer(A_PtrSize * 3 + 8, 0)
+              NumPut("Ptr", reader.event, reader.overlapped, A_PtrSize * 2 + 8)
+              DllCall("ResetEvent", "Ptr", reader.event)
+              reader.requests += 1
+              reader.device.readState := "Waiting for input; read requests=" reader.requests "; packets=" reader.packets
+              result := DllCall("ReadFile", "Ptr", reader.file, "Ptr", reader.buffer, "UInt", reader.buffer.Size, "Ptr", 0, "Ptr", reader.overlapped)
+              if (!result && A_LastError != WindowsHidInputBackend.ERROR_IO_PENDING)
+                throw OSError(A_LastError, "ReadFile")
+              reader.pending := true
+            }
+            bytesRead := 0
+            if (!DllCall("GetOverlappedResult", "Ptr", reader.file, "Ptr", reader.overlapped, "UInt*", &bytesRead, "Int", 0)) {
+              if (A_LastError = WindowsHidInputBackend.ERROR_IO_INCOMPLETE)
+                break
+              throw OSError(A_LastError, "GetOverlappedResult")
+            }
+            reader.pending := false
+            if (!bytesRead)
+              throw Error("HID read returned no data")
+            reader.packets += 1
+            reader.device.readState := "Reading; read requests=" reader.requests "; packets=" reader.packets
+            reportHex := ""
+            loop Min(bytesRead, 256)
+              reportHex .= Format("{:02X} ", NumGet(reader.buffer, A_Index - 1, "UChar"))
+            details := "bytes=" bytesRead " " RTrim(reportHex) (bytesRead > 256 ? " [clipped]" : "")
+            reportData := Buffer(Min(bytesRead, 256), 0)
+            DllCall("RtlMoveMemory", "Ptr", reportData, "Ptr", reader.buffer, "UPtr", reportData.Size)
+            this.onInput.Call({handle: 0, path: reader.device.path, kind: "Direct HID", details: details, reportData: reportData, reportId: NumGet(reader.buffer, 0, "UChar"), reportLength: bytesRead, movementOnly: false, canIdentify: true, tick: A_TickCount})
+            if (!this.readers.Has(pathKey) || this.readers[pathKey] != reader)
               break
-            throw OSError(A_LastError, "GetOverlappedResult")
+            if (A_TickCount - pollStarted >= 10)
+              break
           }
-          reader.pending := false
-          if (!bytesRead)
-            throw Error("HID read returned no data")
-          reader.packets += 1
-          reader.device.readState := "Reading; read requests=" reader.requests "; packets=" reader.packets
-          reportHex := ""
-          loop Min(bytesRead, 256)
-            reportHex .= Format("{:02X} ", NumGet(reader.buffer, A_Index - 1, "UChar"))
-          details := "bytes=" bytesRead " " RTrim(reportHex) (bytesRead > 256 ? " [clipped]" : "")
-          reportData := Buffer(Min(bytesRead, 256), 0)
-          DllCall("RtlMoveMemory", "Ptr", reportData, "Ptr", reader.buffer, "UPtr", reportData.Size)
-          this.onInput.Call({handle: 0, path: reader.device.path, kind: "Direct HID", details: details, reportData: reportData, reportId: NumGet(reader.buffer, 0, "UChar"), reportLength: bytesRead, movementOnly: false, canIdentify: true, tick: A_TickCount})
-          if (A_TickCount - pollStarted >= 10)
-            break
+        } catch Error as err {
+          errorText := "Direct HID read failed: " err.Message
+          this.StopReading(errorText, pathKey)
+          this.onError.Call(errorText " | " reader.device.path, reader.device.path)
         }
+        if (A_TickCount - pollStartedAll >= 8)
+          break
       }
-      if (!this.reader && !this.retiredReaders.Length)
+      if (!this.readers.Count && !this.retiredReaders.Length)
         SetTimer(this.pollCallback, 0)
     } catch Error as err {
       errorText := "Direct HID read failed: " err.Message
-      devicePath := this.reader ? this.reader.device.path : "unknown"
       this.StopReading(errorText)
-      this.onError.Call(errorText " | " devicePath)
+      this.onError.Call(errorText)
     } finally {
       Critical(priorCritical)
     }
