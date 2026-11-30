@@ -397,8 +397,7 @@ class WindowManager extends AKPlugin {
       return nativeResult = 0
     }
 
-    this._setFallbackBorder(hwnd, color)
-    return true
+    return this._setFallbackBorder(hwnd, color)
   }
 
   ; builtin in win10+ todo if ever need win 7 support
@@ -637,7 +636,7 @@ class WindowManager extends AKPlugin {
   _getActiveBorderTarget() {
     if (!this.Config.ActiveWindowBorderEnabled || this._borderSuspended)
       return 0
-    hwnd := DllCall("GetForegroundWindow", "Ptr")
+    hwnd := this._getForegroundWindow()
     if (!hwnd || !this._isWindowVisibleForBorder(hwnd))
       return 0
     try {
@@ -733,21 +732,58 @@ class WindowManager extends AKPlugin {
 
   _setFallbackBorder(hwnd, color) {
     if (this._fallbackBorders.Has(hwnd)) {
-      this._fallbackBorders[hwnd].gui.BackColor := Format("{:06X}", color & 0xFFFFFF)
-      return
+      state := this._fallbackBorders[hwnd]
+      if (state.foregroundOnly && hwnd != this._activeBorderHwnd) {
+        this._removeFallbackBorder(hwnd)
+        return false
+      }
+      state.gui.BackColor := Format("{:06X}", color & 0xFFFFFF)
+      return true
     }
-    borderGui := Gui("-Caption +ToolWindow +E0x20 +E0x08000000 +Owner" hwnd)
+
+    foregroundOnly := false
+    try borderGui := this._createFallbackBorderGui(hwnd)
+    catch OSError {
+      if (hwnd != this._activeBorderHwnd || hwnd != this._getForegroundWindow())
+        return false
+      foregroundOnly := true
+      try borderGui := this._createFallbackBorderGui()
+      catch OSError
+        return false
+      if (!IsObject(borderGui))
+        return false
+    }
     borderGui.BackColor := Format("{:06X}", color & 0xFFFFFF)
     borderGui.Show("Hide NoActivate")
     this._fallbackBorders[hwnd] := {
       gui: borderGui,
       frame: "",
-      visible: false
+      visible: false,
+      foregroundOnly: foregroundOnly
     }
 
-    this._updateFallbackBorder(hwnd, this._fallbackBorders[hwnd])
+    if (!this._updateFallbackBorder(hwnd, this._fallbackBorders[hwnd])) {
+      this._removeFallbackBorder(hwnd)
+      return false
+    }
     this._startFallbackBorderTracking()
     this._refreshBorderMaintenance()
+    return true
+  }
+
+  _getForegroundWindow() => DllCall("GetForegroundWindow", "Ptr")
+
+  _createFallbackBorderGui(ownerHwnd := 0) {
+    options := "-Caption +ToolWindow +E0x20 +E0x08000000"
+    if (ownerHwnd)
+      return Gui(options " +Owner" ownerHwnd)
+
+    ; WS_EX_LAYERED lets WS_EX_TRANSPARENT pass clicks to other apps.
+    borderGui := Gui(options " +AlwaysOnTop +E0x80000")
+    if (DllCall("SetLayeredWindowAttributes", "Ptr", borderGui.Hwnd, "UInt", 0, "UChar", 255, "UInt", 0x2, "Int"))
+      return borderGui
+    borderGui.Destroy()
+    return false
   }
 
   _removeFallbackBorder(hwnd) {
@@ -827,7 +863,7 @@ class WindowManager extends AKPlugin {
     if (!DllCall("IsWindow", "Ptr", hwnd, "Int"))
       return false
 
-    if (!this._isWindowVisibleForBorder(hwnd)) {
+    if ((state.foregroundOnly && hwnd != this._getForegroundWindow()) || !this._isWindowVisibleForBorder(hwnd)) {
       if (state.visible)
         try state.gui.Hide()
       state.visible := false

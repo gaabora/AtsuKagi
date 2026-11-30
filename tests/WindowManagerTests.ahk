@@ -159,6 +159,41 @@ class WindowManagerTests {
          Critical(previousCritical)
       }
    }
+
+   T08_OverlayOwnerAccessDenied() {
+      manager := WindowManagerDeniedOwnerTest()
+      owner := Gui("-Caption +ToolWindow")
+      previousCritical := A_IsCritical
+      Critical("On")
+      try {
+         owner.Show("NoActivate x20 y20 w240 h140")
+         manager.target := owner.Hwnd
+         manager._windowBorderColors[owner.Hwnd] := 0xFF9900
+         manager._updateActiveWindowBorder()
+         state := manager._fallbackBorders[owner.Hwnd]
+         overlayHwnd := state.gui.Hwnd
+         Yunit.assert(state.foregroundOnly && DllCall("IsWindowVisible", "Ptr", overlayHwnd, "Int"), "Access denied must show the separate overlay")
+         Yunit.assert(!DllCall("GetWindow", "Ptr", overlayHwnd, "UInt", 4, "Ptr"), "The separate overlay must have no owner")
+         exStyle := DllCall("GetWindowLongW", "Ptr", overlayHwnd, "Int", -20, "UInt")
+         Yunit.assert((exStyle & 0x8080020) = 0x8080020, "The separate overlay must pass clicks and keep focus on the target")
+
+         manager.target := 0
+         manager._updateFallbackBorder(owner.Hwnd, state)
+         Yunit.assert(!DllCall("IsWindowVisible", "Ptr", overlayHwnd, "Int"), "The separate overlay must hide as soon as it sees focus loss")
+         manager._updateActiveWindowBorder()
+         Yunit.assert(!DllCall("IsWindow", "Ptr", overlayHwnd, "Int"), "Focus loss must remove the separate overlay even with a requested color")
+
+         manager.target := owner.Hwnd
+         manager.denySeparateOverlay := true
+         manager._updateActiveWindowBorder()
+         Yunit.assert(manager._fallbackBorders.Count = 0, "A second denial must leave no overlay")
+         Yunit.assert(!manager._applyWindowBorderColor(0x60CDFF, owner.Hwnd), "A second denial must report failure")
+      } finally {
+         manager._disposeWindowBorders()
+         owner.Destroy()
+         Critical(previousCritical)
+      }
+   }
 }
 
 class WindowManagerTestDouble extends WindowManager {
@@ -194,5 +229,26 @@ class WindowManagerOverlayTest extends WindowManager {
    _setFallbackBorderRegion(hwnd, width, height) {
       this.regionUpdates += 1
       super._setFallbackBorderRegion(hwnd, width, height)
+   }
+}
+
+class WindowManagerDeniedOwnerTest extends WindowManagerOverlayTest {
+   target := 0
+   denySeparateOverlay := false
+
+   __New() {
+      super.__New()
+      this.Config.ActiveWindowBorderUseAccent := true
+   }
+
+   _getActiveBorderTarget() => this._getForegroundWindow()
+   _getForegroundWindow() => this.target
+   _getThemeAccentColor() => 0x60CDFF
+   _setNativeBorderColor(hwnd, colorRef) => -1
+
+   _createFallbackBorderGui(ownerHwnd := 0) {
+      if (ownerHwnd || this.denySeparateOverlay)
+         throw OSError(5)
+      return super._createFallbackBorderGui()
    }
 }

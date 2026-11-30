@@ -1,5 +1,6 @@
 #Requires AutoHotKey v2.0
 #Warn All, StdOut
+#Warn LocalSameAsGlobal, Off
 
 ReadRepoFile(relativePath) {
    return FileRead(A_ScriptDir "\..\" relativePath)
