@@ -62,9 +62,12 @@ Feasibility evidence (2026-07-25): [`SyntheticWorkspacesCapsLockPrototype.ahk`](
 - ✅ WASD and Space reach normal applications when no owning context is active.
 - [ ] Closing the overview releases its logical input ownership.
 - ✅ A consumed key remains guarded until its physical key-up after a context closes.
+- ✅ Ordinary CapsLock sessions and active overview key releases do not rebuild native app bindings. A configured native binding returns once after its old ownership ends and the last consumed key-up guard drains.
 - [ ] `workspace-system` toggle works from every overview subcontext unless hotkey recording owns input.
 
 Input implementation evidence (2026-11-29): `tests/RunAllTests.ahk` passed 209 checks across 27 suites. Input adds 28 session checks, 23 router checks, 15 Windows backend checks, and 10 plugin/core integration checks. The native checks use actual scan-code HotIf callbacks and a test-owned edit window, with controlled physical snapshots. They verify suppression, pass-through, suspended key-up, deferred cleanup, and a stable diagonal through backend, router, and session. The separate prototype hardware evidence above remains valid; automated input checks do not claim hardware key injection. `Haribol!.ahk` also passed `/Validate` without starting the app. The input route for CapsLock+Space and the opening-key guard are tested, but opening/closing the actual overview and navigation through its live subcontexts remain Stage 4 integration checks.
+
+Binding regression evidence (2026-11-30): 135 checks passed in six affected suites: app host (36), input integration (22), overview input (9), CapsLock session (28), router (23), and plugin (17). Each suite passed its strict load check without warnings. Integration checks call the native backend's release-notification and key-alias logic without starting input or registering hotkeys. They cover ordinary taps, rearmed direction gestures, held overview keys, changed scan-code/virtual-key aliases, repeated configuration, missing native bindings, and one backend-stop refresh. The app-host check calls native `Hotkey` disabling on a test-owned variant that stays disabled in an always-false context, and checks that a failed disable retains its entry. These checks send no keys, change no focus, and do not restart the user app.
 
 <a id="test-4"></a>
 ## TEST-4: MVP state, window, and switching checks

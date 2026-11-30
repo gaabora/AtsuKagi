@@ -1834,13 +1834,15 @@ class AKApp extends AKBase {
     this._refreshRoutedInputBindings()
   }
 
-  _turnOffHotkey(hotkey) {
-    hotkeyText := Trim("" hotkey)
+  _turnOffHotkey(hotkeyName) {
+    hotkeyText := Trim("" hotkeyName)
     if (!hotkeyText)
       return
-    if (this._assignedHotkeys.Has(hotkeyText))
-      this._assignedHotkeys.Delete(hotkeyText)
-    try Hotkey(hotkeyText, "Off")
+    try {
+      Hotkey(hotkeyText, "Off")
+      if (this._assignedHotkeys.Has(hotkeyText))
+        this._assignedHotkeys.Delete(hotkeyText)
+    }
     catch Error as err
       this.outputDebugLine(AKApp.LOG_DEBUG, "Failed to unbind hotkey " hotkeyText ": " err.Message, Map("source", "hotkeys"))
   }

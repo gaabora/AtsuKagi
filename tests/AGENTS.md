@@ -24,7 +24,7 @@
 - `SyntheticWorkspacesDiscoveryProbe.ahk` is a separate read-only native discovery probe, not a default test-runner suite. Launch it hidden with a parent timeout, collect progress and the completion marker, and stop only the test-owned process if it exceeds the limit. It must not start the workspace engine, hooks, input, covers, or placement.
 - `SyntheticWorkspacesReadOnlyRuntimeProbe.ahk` is also outside the default runners. It reads native snapshots and saved state, uses fake placement/events and a memory-only writer, and must leave the state-file hash unchanged.
 - `SyntheticWorkspacesInputTests.ahk` and `InputRouterTests.ahk` use fake clocks and input to check the portable session and router.
-- `SyntheticWorkspacesInputIntegrationTests.ahk` uses fake app/backend services and an in-memory IniFile section to check binding ownership and cleanup.
+- `SyntheticWorkspacesInputIntegrationTests.ahk` uses fake app/backend services and an in-memory IniFile section to check binding ownership and cleanup. Its backend double inherits native key-alias reads and release-guard notification logic but never starts native input, hotkeys, or timers.
 - `SyntheticWorkspacesInputBackendTests.ahk` uses real AHK callbacks and its own edit window, with controlled physical snapshots. These checks do not claim to generate hardware key input.
 - `SyntheticWorkspacesIdentityTests.ahk` and `SyntheticWorkspacesStateSchemaTests.ahk` use portable records and validated state maps.
 - `SyntheticWorkspacesStateStoreTests.ahk` uses fake clocks plus native file operations only on its own temporary files. `SyntheticWorkspacesPersistenceTests.ahk` uses fake windows and fresh runtimes, not the user's application session.
@@ -58,6 +58,7 @@
 - `AKAppTests.ahk` also checks that workspace integration keeps structured action parameters, action metadata, DeviceInput dispatch call sites, and settings frontend resources.
 - `AKAppTests.ahk` uses fake plugins to check that startup failures do not publish a failed instance or block later plugins. These checks must not start the real application or show notifications.
 - `AKAppTests.ahk` also checks disabled-page exclusion, saved scalar types, safe loading and runtime status, strict appearance callbacks, centrally dispatched action allowlists, and settings refresh after startup and reopening.
+- `AKAppTests.ahk` checks native hotkey disabling with a test-owned F24 variant that starts disabled and uses an always-false context. It must not send keys or take focus. A failed disable must keep its bookkeeping entry.
 
 ## Child DOX Index
 

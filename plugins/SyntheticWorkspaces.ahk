@@ -72,6 +72,7 @@ class SyntheticWorkspaces extends AKPlugin {
     this._overviewContextToken := 0
     this._capsInputEnabled := false
     this._overviewKeyIds := []
+    this._nativeBindingRestorePending := false
   }
 
   __DescribePlugin() {
@@ -136,6 +137,7 @@ class SyntheticWorkspaces extends AKPlugin {
     overviewBindings := this._configureOverviewOptions()
     this._overviewKeyIds := overviewBindings["keyIds"]
     this._capsInputEnabled := inputEnabled
+    this._deferGuardedBindingRestore()
     if ((!inputEnabled && !this._overviewInputOpen) || this._inputRuntimeDisabled || !this._service.IsRunning()) {
       this._stopWorkspaceInput()
       return false
@@ -169,10 +171,10 @@ class SyntheticWorkspaces extends AKPlugin {
     }
   }
 
-  _ownsInputBinding(hotkeyText) {
+  _ownsInputBinding(hotkeyText, includeReleaseGuards:=true) {
     if (!this._inputConfigured)
       return false
-    keepsGuards := IsObject(this._inputRouter) && this._inputRouter.HasReleaseGuards()
+    keepsGuards := includeReleaseGuards && IsObject(this._inputRouter) && this._inputRouter.HasReleaseGuards()
     if ((this._capsInputEnabled || keepsGuards) && SyntheticWorkspaceInputBindings.GetOwnedBindingId(hotkeyText) != "")
       return true
     ownedKeys := Map()
@@ -196,9 +198,22 @@ class SyntheticWorkspaces extends AKPlugin {
     return false
   }
 
+  _deferGuardedBindingRestore() {
+    if (!this._inputConfigured || !IsObject(this._inputRouter) || !this._inputRouter.HasReleaseGuards() || !this.App.Config.Has("HOTKEYS"))
+      return
+    for hotkeyText, actionText in this.App.Config["HOTKEYS"] {
+      if (this._ownsInputBinding(hotkeyText) && !this._ownsInputBinding(hotkeyText, false)) {
+        this._nativeBindingRestorePending := true
+        return
+      }
+    }
+  }
+
   _onInputGuardsDrained() {
-    if (this._inputReady && !this._closingInput)
-      this.App.RebindAllHotkeys()
+    if (!this._inputReady || this._closingInput || !this._nativeBindingRestorePending)
+      return
+    this._nativeBindingRestorePending := false
+    this.App.RebindAllHotkeys()
   }
 
   _isInputBlocked() {
@@ -219,6 +234,7 @@ class SyntheticWorkspaces extends AKPlugin {
   _onInputBackendStopped() {
     if (this._closingInput)
       return
+    this._nativeBindingRestorePending := false
     this._inputConfigured := false
     this.App.UnregisterInputRouter(this._inputRouter)
     this.App.RebindAllHotkeys()
@@ -234,6 +250,7 @@ class SyntheticWorkspaces extends AKPlugin {
     } finally {
       if (IsObject(this._inputRouter) && HasMethod(this.App, "UnregisterInputRouter"))
         this.App.UnregisterInputRouter(this._inputRouter)
+      this._nativeBindingRestorePending := false
       this._inputConfigured := false
       this._closingInput := false
     }

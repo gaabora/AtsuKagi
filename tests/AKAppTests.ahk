@@ -561,6 +561,37 @@ class AKAppTests {
       Yunit.assert(gui.RefreshSettingsState())
       Yunit.assert(view.ScriptCalls = 2)
    }
+
+   T35_TurnOffHotkeyCallsTheNativeFunction() {
+      app := AKAppStartupAppFake()
+      keyName := "F24"
+      neverActive := (*) => false
+      HotIf(neverActive)
+      try {
+         Hotkey(keyName, (*) => 0, "Off")
+         app._assignedHotkeys[keyName] := Map("original", keyName)
+         app._turnOffHotkey(keyName)
+         Yunit.assert(!app._assignedHotkeys.Has(keyName))
+         Yunit.assert(app.Logs.Length = 0, "Native disable must not call a local string")
+      } finally {
+         Hotkey(keyName, "Off")
+         HotIf()
+      }
+   }
+
+   T36_FailedNativeDisableKeepsTheAssignedHotkey() {
+      app := AKAppStartupAppFake()
+      keyName := "InvalidHotkeyForAKAppTest"
+      definition := Map("original", keyName)
+      app._assignedHotkeys[keyName] := definition
+      app._turnOffHotkey(keyName)
+      Yunit.assert(app._assignedHotkeys.Has(keyName))
+      Yunit.assert(app._assignedHotkeys[keyName] = definition)
+      Yunit.assert(app.Logs.Length = 1)
+      Yunit.assert(app.Logs[1].level = AKApp.LOG_DEBUG)
+      Yunit.assert(app.Logs[1].meta["source"] = "hotkeys")
+      Yunit.assert(InStr(app.Logs[1].text, "Failed to unbind hotkey " keyName))
+   }
 }
 
 class AKAppStartupAppFake extends AKApp {

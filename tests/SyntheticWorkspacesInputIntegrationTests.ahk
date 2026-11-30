@@ -25,6 +25,7 @@ class WorkspaceInputAppDouble {
     this.InputRouter := 0
     this.Actions := []
     this.RebindCount := 0
+    this.RefreshOnRebind := false
     this.Blocked := false
     this.Plugin := 0
   }
@@ -47,6 +48,8 @@ class WorkspaceInputAppDouble {
 
   RebindAllHotkeys() {
     this.RebindCount += 1
+    if (this.RefreshOnRebind && IsObject(this.InputRouter))
+      this.Refresh.Call()
   }
 
   RunAction(actionText) {
@@ -64,9 +67,9 @@ class WorkspaceInputAppDouble {
   }
 }
 
-class WorkspaceInputBackendDouble {
+class WorkspaceInputBackendDouble extends WindowsSyntheticWorkspaceInputBackend {
   __New(router) {
-    this.Router := router
+    super.__New(router)
     this.StartCount := 0
     this.StopCount := 0
     this.CloseCount := 0
@@ -83,18 +86,19 @@ class WorkspaceInputBackendDouble {
     this.StopCount += 1
     if (this.ThrowOnStop)
       throw Error("simulated input stop failure")
-    if (!this.Router.HasReleaseGuards())
+    this._stopPending := this.Router.HasReleaseGuards()
+    if (!this._stopPending)
       this.OnStopped.Call()
     return true
   }
 
   Close() {
     this.CloseCount += 1
+    return super.Close()
   }
 
   FinishPendingStop() {
-    if (!this.Router.HasReleaseGuards())
-      this.OnStopped.Call()
+    this._completePendingStop()
   }
 }
 
@@ -343,6 +347,110 @@ class SyntheticWorkspacesInputIntegrationTests {
     this.Router.HandleKey("capslock", false, 40, Map())
     this.Plugin._overviewHost.Active := true
     Yunit.Assert(this.Router.ShouldConsume("e", true), "returning to the overview must restore its context without reopening")
+  }
+
+  T16_CapsTapDoesNotRebindNativeHotkeys() {
+    initialRebindCount := this.App.RebindCount
+    for tapIndex in [0, 100] {
+      this.Router.HandleKey("capslock", true, tapIndex, Map())
+      this.App.Backend._completePendingStop()
+      this.Router.HandleKey("capslock", false, tapIndex + 10, Map())
+      this.App.Backend._completePendingStop()
+    }
+    Yunit.Assert(this.App.Actions.Length = 2 && this.App.Actions[1] = "CustomTap()", "each CapsLock tap must keep its configured action")
+    Yunit.Assert(this.App.RebindCount = initialRebindCount, "ordinary CapsLock release must not rebind any native hotkeys")
+  }
+
+  T17_RearmedCapsChordsDoNotRebindNativeHotkeys() {
+    initialRebindCount := this.App.RebindCount
+    this.Router.HandleKey("capslock", true, 0, Map())
+    this.App.Backend._completePendingStop()
+    this.Router.HandleKey("w", true, 10, Map("capslock", true))
+    this.Router.Tick(110)
+    this.Router.HandleKey("w", false, 120, Map("capslock", true))
+    this.App.Backend._completePendingStop()
+    this.Router.HandleKey("d", true, 130, Map("capslock", true))
+    this.Router.Tick(230)
+    this.Router.HandleKey("d", false, 240, Map("capslock", true))
+    this.Router.HandleKey("capslock", false, 250, Map())
+    this.App.Backend._completePendingStop()
+    Yunit.Assert(this.App.Actions.Length = 2 && this.App.Actions[1] = "SwitchSyntheticWorkspace(n)" && this.App.Actions[2] = "SwitchSyntheticWorkspace(e)", "one CapsLock hold must keep both direction gestures")
+    Yunit.Assert(this.App.RebindCount = initialRebindCount, "direction releases must not rebind native hotkeys")
+  }
+
+  T18_OverviewCloseRestoresGuardedNativeBindingOnce() {
+    this.App.Config["HOTKEYS"]["e"] := "NativeE()"
+    this.App.RefreshOnRebind := true
+    this.Plugin._overviewRuntime := WorkspaceOverviewInputDouble()
+    this.Plugin._setOverviewInputOpen(true)
+    this.Router.HandleKey("e", true, 10, Map())
+    this.App.Backend._completePendingStop()
+    this.Plugin._setOverviewInputOpen(false)
+    initialRebindCount := this.App.RebindCount
+    Yunit.Assert(this.App.Owner.Call("e") && this.Plugin._nativeBindingRestorePending, "a held old overview key must keep native binding restoration pending")
+    this.Router.HandleKey("e", false, 20, Map())
+    this.App.Backend._completePendingStop()
+    this.App.Backend._completePendingStop()
+    Yunit.Assert(this.App.RebindCount = initialRebindCount + 1 && !this.App.Owner.Call("e"), "release must restore a configured native binding exactly once")
+    Yunit.Assert(!this.Plugin._nativeBindingRestorePending, "the deferred restore must clear before rebind")
+  }
+
+  T19_ChangedOverviewKeysKeepOldAliasesUntilRelease() {
+    this.App.Config["HOTKEYS"]["sc012"] := "NativeScanE()"
+    this.App.Config["HOTKEYS"]["vk45"] := "NativeVirtualE()"
+    this.App.RefreshOnRebind := true
+    this.Plugin._overviewRuntime := WorkspaceOverviewInputDouble()
+    this.Plugin._setOverviewInputOpen(true)
+    this.Router.HandleKey("e", true, 10, Map())
+    this.App.Backend._completePendingStop()
+    this.Plugin.Config["OverviewConfirmKeys"] := "f"
+    this.Plugin.OnConfigChanged("OverviewConfirmKeys", "f")
+    this.App.Refresh.Call()
+    this.App.Refresh.Call()
+    initialRebindCount := this.App.RebindCount
+    Yunit.Assert(this.Plugin._nativeBindingRestorePending && this.App.Owner.Call("sc012") && this.App.Owner.Call("vk45"), "old key aliases must remain guarded across repeated configuration")
+    this.Router.HandleKey("e", false, 20, Map())
+    this.App.Backend._completePendingStop()
+    Yunit.Assert(this.App.RebindCount = initialRebindCount + 1, "changed extra keys must restore their old native bindings once")
+    Yunit.Assert(!this.App.Owner.Call("sc012") && !this.App.Owner.Call("vk45") && this.App.Owner.Call("f"), "old aliases must return while the new overview key stays owned")
+  }
+
+  T20_GuardReleaseWithoutNativeBindingDoesNotRebind() {
+    this.Plugin._overviewRuntime := WorkspaceOverviewInputDouble()
+    this.Plugin._setOverviewInputOpen(true)
+    this.Router.HandleKey("e", true, 10, Map())
+    this.App.Backend._completePendingStop()
+    this.Plugin._setOverviewInputOpen(false)
+    initialRebindCount := this.App.RebindCount
+    this.Router.HandleKey("e", false, 20, Map())
+    this.App.Backend._completePendingStop()
+    Yunit.Assert(this.App.RebindCount = initialRebindCount && !this.Plugin._nativeBindingRestorePending, "there is no native E binding to restore in this config")
+  }
+
+  T21_DisableUsesOnlyTheBackendStopRefreshAfterRelease() {
+    this.Router.HandleKey("capslock", true, 0, Map())
+    this.App.Backend._completePendingStop()
+    this.Plugin.Config["WorkspaceInputEnabled"] := false
+    this.Plugin.OnConfigChanged("WorkspaceInputEnabled", false)
+    initialRebindCount := this.App.RebindCount
+    Yunit.Assert(this.Plugin._nativeBindingRestorePending, "disabled CapsLock bindings must wait for the consumed key-up")
+    this.Router.HandleKey("capslock", false, 10, Map())
+    this.App.Backend._completePendingStop()
+    this.App.Backend._completePendingStop()
+    Yunit.Assert(this.App.RebindCount = initialRebindCount + 1 && this.App.InputRouter = 0, "backend stop must restore native bindings without a second guards-drained refresh")
+    Yunit.Assert(!this.Plugin._nativeBindingRestorePending, "backend stop must clear any deferred binding restore")
+  }
+
+  T22_ActiveOverviewKeyReleaseDoesNotRebind() {
+    this.App.Config["HOTKEYS"]["e"] := "NativeE()"
+    this.Plugin._overviewRuntime := WorkspaceOverviewInputDouble()
+    this.Plugin._setOverviewInputOpen(true)
+    initialRebindCount := this.App.RebindCount
+    this.Router.HandleKey("e", true, 10, Map())
+    this.App.Backend._completePendingStop()
+    this.Router.HandleKey("e", false, 20, Map())
+    this.App.Backend._completePendingStop()
+    Yunit.Assert(this.App.RebindCount = initialRebindCount && this.App.Owner.Call("e"), "a key still owned by the open overview must not trigger native rebinding")
   }
 }
 
