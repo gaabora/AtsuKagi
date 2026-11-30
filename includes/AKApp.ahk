@@ -532,15 +532,22 @@ class AKApp extends AKBase {
   }
 
   AddPlugin(className, debug:="") {
-    libObj := %className%(this)
-    if (!IsObject(libObj)) {
-      this.outputDebugLine(AKApp.LOG_ERROR, "Plugin failed to load: " className " - unable to create instance", Map("source", className, "settingRef", Map("page", "plugins")))
-      this.ShowWarning("AddPlugin ERROR: Unable to create instance of " className)
-      return
+    try {
+      libObj := %className%(this)
+      if (!IsObject(libObj))
+        throw Error("Unable to create plugin instance")
+      libObj.Debug(debug = "" ? this._getPluginDebugLevel(className) : debug)
+      libObj._processPluginConfig()
+      libObj._init()
+    } catch Error as loadError {
+      errorDetails := "Plugin failed to load: " className "`n" Type(loadError) ": " loadError.Message "`nFile: " loadError.File "`nLine: " loadError.Line "`nWhat: " loadError.What "`nExtra: " loadError.Extra "`nStack:`n" loadError.Stack
+      try errorDetails .= "`nNumber: " loadError.Number
+      try this.outputDebugLine(AKApp.LOG_ERROR, errorDetails, Map("source", className, "settingRef", Map("page", "plugins")))
+      catch
+        OutputDebug(errorDetails)
+      try this.ShowInfo(className " could not start. Other plugins can still run. Open Logs for details.", "Plugin failed to load", 8000, "error")
+      return false
     }
-    libObj.Debug(debug = "" ? this._getPluginDebugLevel(className) : debug)
-    libObj._processPluginConfig()
-    libObj._init()
     this._addedLibs[className] := libObj
     
     ; Register plugin descriptor metadata
@@ -570,6 +577,7 @@ class AKApp extends AKBase {
       this._registerAction(libObj, actionString, className, description)
     }
     this.outputDebugLine(AKApp.LOG_INFO, "Plugin loaded: " className, Map("source", className, "settingRef", Map("page", "plugins")))
+    return true
   }
   
   BindAllHotkeys() {

@@ -49,7 +49,7 @@
 ## Verification
 
 - Review descriptor/action parity and configured call sites statically.
-- Do not run automated tests under the current repository-wide user preference.
+- Run automated checks only when the user authorizes them.
 
 ## Child DOX Index
 

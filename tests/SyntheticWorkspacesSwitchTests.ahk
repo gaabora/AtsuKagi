@@ -151,6 +151,8 @@ class SyntheticWorkspacePlacementBackendTestDouble {
       this.ForegroundHwnd := 0
       this.PendingSeen := false
       this.VerifyResults := []
+      this.VerifyErrors := []
+      this.LastVerificationError := ""
       this.LastPlan := 0
       this.OnApply := 0
       this.ExternalChangeOnApplyCount := 0
@@ -201,6 +203,7 @@ class SyntheticWorkspacePlacementBackendTestDouble {
 
    VerifyPlan(plan) {
       this.VerifyCount += 1
+      this.LastVerificationError := this.VerifyErrors.Length ? this.VerifyErrors.RemoveAt(1) : ""
       return this.VerifyResults.Length ? this.VerifyResults.RemoveAt(1) : true
    }
 
@@ -657,6 +660,160 @@ class SyntheticWorkspacesSwitchTests {
       Yunit.assert(placement.ForegroundHwnd = 9000 && placement.LastPlan["preserveForeground"] && !placement.LastPlan["focusHwnd"], "a drop must not put an application in front of the open overview")
       runtime.Stop()
    }
+
+   T25_IgnoredWindowsShellEventsDoNotCancelTheTransaction() {
+      for eventType in ["create", "show", "state", "geometry", "stack", "destroy"] {
+         model := CreateSyntheticWorkspaceSwitchModel()
+         shell := CreateSyntheticWorkspaceSwitchSnapshot(2502, Map("classification", "shell", "classificationReason", "Windows shell"))
+         snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(2501), shell])
+         placement := SyntheticWorkspacePlacementBackendTestDouble()
+         runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+         runtime.Start()
+         placement.OnApply := SyntheticWorkspaceSwitchEmitNotification.Bind(runtime, eventType, 2502)
+         runtime.SwitchWorkspace(model.GetActiveWorkspaceId())
+         Yunit.assert(placement.ApplyCount = 1 && model.GetRevision() = 1, "excluded Windows shell notifications must not cancel a verified switch")
+         runtime.Stop()
+      }
+   }
+
+   T26_UnchangedManagedNotificationsDoNotNeedPendingWrites() {
+      for eventType in ["state", "geometry", "show"] {
+         model := CreateSyntheticWorkspaceSwitchModel()
+         snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(2601)])
+         placement := SyntheticWorkspacePlacementBackendTestDouble()
+         runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+         runtime.Start()
+         placement.OnApply := SyntheticWorkspaceSwitchEmitNotification.Bind(runtime, eventType, 2601)
+         runtime.SwitchWorkspace(model.GetActiveWorkspaceId())
+         Yunit.assert(placement.ApplyCount = 1 && placement.VerifyCount = 1, "a notification without a tracked state change must not trigger repair")
+         runtime.Stop()
+      }
+   }
+
+   T27_ExpectedShowDuringRestoreIsNotANewWindow() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(2701, Map("minimized", true))])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      placement.SnapshotBackend := snapshots
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      placement.OnApply := SyntheticWorkspaceSwitchEmitRestoreShow.Bind(runtime, 2701)
+      runtime.FocusWorkspaceWindow(runtime.Cache.GetByHwnd(2701).RuntimeRecordId)
+      Yunit.assert(placement.ApplyCount = 1 && !snapshots.SnapshotsByHwnd[2701]["minimized"], "restoring a known selected window must accept its expected show notification")
+      runtime.Stop()
+   }
+
+   T28_ExternalStateChangesStillAbortAndIdentifyTheProperty() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(2801)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      placement.SnapshotBackend := snapshots
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      placement.OnApply := (plan, backend) => SyntheticWorkspaceSwitchFlipTopmost(runtime, snapshots, 2801)
+      failed := false
+      try runtime.SwitchWorkspace(model.GetActiveWorkspaceId())
+      catch Error
+         failed := true
+      Yunit.assert(failed && placement.ApplyCount = 2 && !model.GetRevision(), "repeated real state changes must not be committed")
+      AssertSourceContainsAll(runtime.LastSwitchError, ["attempt=2", "phase=apply", "event=state", "runtime=runtime-1", "class=managed", "property=topmost"], "state failure details")
+      runtime.Stop()
+   }
+
+   T29_ExternalGeometryStillUsesOneRepairAndKeepsTheNewRectangle() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(2901)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      placement.SnapshotBackend := snapshots
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      placement.OnApply := (plan, backend) => SyntheticWorkspaceSwitchMoveExternally(runtime, snapshots, placement, 2901)
+      runtime.SwitchWorkspace(model.GetActiveWorkspaceId())
+      Yunit.assert(placement.ApplyCount = 2 && placement.LastPlan["windows"][1]["target"]["geometry"]["left"] = 900, "a real move must replan once and keep the user's new rectangle")
+      runtime.Stop()
+   }
+
+   T30_DisappearedManagedWindowsStillRequireRepair() {
+      for eventType in ["destroy", "geometry"] {
+         model := CreateSyntheticWorkspaceSwitchModel()
+         snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(3001)])
+         placement := SyntheticWorkspacePlacementBackendTestDouble()
+         runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+         runtime.Start()
+         placement.OnApply := SyntheticWorkspaceSwitchRemoveWindow.Bind(runtime, snapshots, placement, 3001, eventType)
+         runtime.SwitchWorkspace(model.GetActiveWorkspaceId())
+         Yunit.assert(placement.ApplyCount = 2 && !runtime.Cache.HasHwnd(3001), "a removed managed window must invalidate the old plan, including a delayed non-destroy notification")
+         runtime.Stop()
+      }
+   }
+
+   T31_ShowOfANewManagedWindowStillRequiresRepair() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(3101)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      placement.OnApply := (plan, backend) => SyntheticWorkspaceSwitchShowNewWindow(runtime, snapshots, placement)
+      runtime.SwitchWorkspace(model.GetActiveWorkspaceId())
+      Yunit.assert(placement.ApplyCount = 2 && runtime.Cache.HasHwnd(3102), "a newly shown managed window must not be mistaken for an expected restore")
+      runtime.Stop()
+   }
+
+   T32_SecondAttemptReportsItsOwnVerificationFailure() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(3201)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      placement.VerifyResults := [false]
+      placement.VerifyErrors := ["runtime=runtime-1 class=managed property=geometry expected=planned observed=changed"]
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      placement.OnApply := (plan, backend) => SyntheticWorkspaceSwitchEmitUnexpectedCreate(runtime, snapshots, placement)
+      try runtime.SwitchWorkspace(model.GetActiveWorkspaceId())
+      AssertSourceContainsAll(runtime.LastSwitchError, ["attempt=2", "phase=verify", "property=geometry", "expected=planned", "observed=changed"], "fresh backend verification details")
+      Yunit.assert(!InStr(runtime.LastSwitchError, "event=create") && placement.VerifyCount = 1, "an earlier stale event must not replace the last attempt's verification reason")
+      runtime.Stop()
+   }
+
+   T33_ReadBackIdentityChangesHaveTheirOwnFailurePhase() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(3301)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      placement.OnApply := (plan, backend) => SyntheticWorkspaceSwitchChangeClassification(snapshots, 3301)
+      try runtime.SwitchWorkspace(model.GetActiveWorkspaceId())
+      AssertSourceContainsAll(runtime.LastSwitchError, ["attempt=2", "phase=read-back", "event=read-back", "runtime=runtime-1", "property=identity"], "read-back failure details")
+      Yunit.assert(placement.ApplyCount = 2 && !model.GetRevision(), "a changed window identity must not be committed after a successful native verification")
+      runtime.Stop()
+   }
+
+   T34_AnIgnoredWindowTakingForegroundStillCancelsTheSwitch() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      ignored := CreateSyntheticWorkspaceSwitchSnapshot(3402, Map("classification", "ignored", "classificationReason", "tool window"))
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(3401), ignored])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      placement.OnApply := (plan, backend) => SyntheticWorkspaceSwitchTakeForeground(runtime, placement, 3402)
+      try runtime.SwitchWorkspace(model.GetActiveWorkspaceId())
+      Yunit.assert(placement.ApplyCount = 2 && !model.GetRevision() && InStr(runtime.LastSwitchError, "event=activate"), "ignoring background notifications must not ignore a real external foreground move")
+      runtime.Stop()
+   }
+
+   T35_IgnoredIdentityChangesStayOutsideThePlan() {
+      for classification in ["shell", "ignored"] {
+         model := CreateSyntheticWorkspaceSwitchModel()
+         excluded := CreateSyntheticWorkspaceSwitchSnapshot(3502, Map("classification", classification, "classificationReason", "excluded surface"))
+         snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(3501), excluded])
+         placement := SyntheticWorkspacePlacementBackendTestDouble()
+         runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+         runtime.Start()
+         placement.OnApply := SyntheticWorkspaceSwitchReplaceIgnoredWindow.Bind(runtime, snapshots, 3502)
+         runtime.SwitchWorkspace(model.GetActiveWorkspaceId())
+         Yunit.assert(placement.ApplyCount = 1 && model.GetRevision() = 1, "a replacement that stays excluded must not cancel the plan")
+         runtime.Stop()
+      }
+   }
 }
 
 SyntheticWorkspaceSwitchAttemptNestedMove(runtime, destinationId) {
@@ -667,4 +824,53 @@ SyntheticWorkspaceSwitchEmitUnexpectedCreate(runtime, snapshotBackend, placement
    placementBackend.OnApply := 0
    snapshotBackend.SetSnapshot(CreateSyntheticWorkspaceSwitchSnapshot(303))
    runtime._handleNativeWindowEvent(Map("type", "create", "hwnd", 303, "eventTime", 1))
+}
+
+SyntheticWorkspaceSwitchFlipTopmost(runtime, snapshots, windowHwnd) {
+   snapshots.SnapshotsByHwnd[windowHwnd]["topmost"] := !snapshots.SnapshotsByHwnd[windowHwnd]["topmost"]
+   runtime._handleNativeWindowEvent(Map("type", "state", "hwnd", windowHwnd))
+}
+
+SyntheticWorkspaceSwitchMoveExternally(runtime, snapshots, placement, windowHwnd) {
+   placement.OnApply := 0
+   snapshots.SnapshotsByHwnd[windowHwnd]["geometry"] := Map("left", 900, "top", 80, "width", 900, "height", 700)
+   runtime._handleNativeWindowEvent(Map("type", "geometry", "hwnd", windowHwnd))
+}
+
+SyntheticWorkspaceSwitchRemoveWindow(runtime, snapshots, placement, windowHwnd, eventType, *) {
+   placement.OnApply := 0
+   snapshots.SnapshotsByHwnd.Delete(windowHwnd)
+   runtime._handleNativeWindowEvent(Map("type", eventType, "hwnd", windowHwnd))
+}
+
+SyntheticWorkspaceSwitchEmitNotification(runtime, eventType, windowHwnd, *) {
+   runtime._handleNativeWindowEvent(Map("type", eventType, "hwnd", windowHwnd))
+}
+
+SyntheticWorkspaceSwitchEmitRestoreShow(runtime, windowHwnd, *) {
+   runtime.Cache.GetByHwnd(windowHwnd).State.Observed["minimized"] := true
+   runtime._handleNativeWindowEvent(Map("type", "show", "hwnd", windowHwnd))
+}
+
+SyntheticWorkspaceSwitchReplaceIgnoredWindow(runtime, snapshots, windowHwnd, *) {
+   snapshot := snapshots.SnapshotsByHwnd[windowHwnd]
+   snapshot["classification"] := snapshot["classification"] = "shell" ? "ignored" : "shell"
+   snapshot["pid"] += 1
+   runtime._handleNativeWindowEvent(Map("type", "state", "hwnd", windowHwnd))
+}
+
+SyntheticWorkspaceSwitchShowNewWindow(runtime, snapshots, placement) {
+   placement.OnApply := 0
+   snapshots.SetSnapshot(CreateSyntheticWorkspaceSwitchSnapshot(3102))
+   runtime._handleNativeWindowEvent(Map("type", "show", "hwnd", 3102))
+}
+
+SyntheticWorkspaceSwitchChangeClassification(snapshots, windowHwnd) {
+   snapshot := snapshots.SnapshotsByHwnd[windowHwnd]
+   snapshot["classification"] := snapshot["classification"] = "managed" ? "global" : "managed"
+}
+
+SyntheticWorkspaceSwitchTakeForeground(runtime, placement, windowHwnd) {
+   placement.ForegroundHwnd := windowHwnd
+   runtime._handleNativeWindowEvent(Map("type", "activate", "hwnd", windowHwnd))
 }

@@ -31,6 +31,8 @@
 - Keep a per-transaction undo journal across the initial apply and its repair; rollback changes a property only while its current value still matches the applied value.
 - Restoring a responsive unsupported window returns its HWND so the runtime can refresh its geometry before planning.
 - Native event requests coalesce through a 50 ms reconciliation timer; cleanup stops both reconciliation timers.
+- Keep native CREATE and SHOW events distinct so restoring a known window is not treated as a new window.
+- `VerifyPlan` keeps its boolean result and resets `LastVerificationError` for each call. Failures name the property, runtime window where known, and expected and actual state without native handles or private paths.
 - Input uses dynamic AHK callbacks, not a permanent low-level hook. Stable commits check raw physical state; repair debounce must not keep a released chord eligible.
 - Input `Stop()` retains key-up guards until physical release and then unregisters; `Close()` performs final process-exit cleanup. Every timer, observer, callback, and WTS notification has a cleanup path.
 - Never move a non-responsive window from the main process; start the helper once when available, stop it after 500 ms, report an unavailable or rejected move, and do not remove covers only because its move was rejected.
@@ -52,6 +54,7 @@
 - `tests/SyntheticWorkspacesSwitchTests.ahk` checks the placement contract statically and the portable transaction through a fake placement backend.
 - `tests/SyntheticWorkspacesGeometryTests.ahk` checks real monitor inventory without window mutation.
 - `tests/SyntheticWorkspacesPlacementTests.ahk` uses real window operations only on test-created HWNDs and small cover areas. Use an interactive Windows session for foreground checks.
+- `tests/SyntheticWorkspacesWindowsContractTests.ahk` checks event mapping and verification diagnostics with fake native reads only. It must not create windows or start hooks.
 - Run automated checks when the user authorizes tests.
 - `tests/SyntheticWorkspacesInputBackendTests.ahk` checks native callback registration, observer and timer cleanup, scan-code pass-through and suppression, and suspended key-up with controlled physical snapshots.
 - `tests/SyntheticWorkspacesStateStoreTests.ahk` checks native UTF-8 replacement, a locked destination, retry, timer cancellation, and close/reopen using test-owned files.

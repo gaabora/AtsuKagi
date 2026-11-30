@@ -77,6 +77,7 @@
 - Settings automation callbacks delegate through `AKApp` to the loaded `Automations` plugin and return JSON strings to the WebView.
 - `AKGui.ShowSettings` accepts an optional page ID and one-time page request so a tray command can open a specific editor without keeping forced navigation state.
 - `AKApp` calls `OnPluginsReady()` once after all dynamic plugins and their actions are registered, before hotkeys are bound.
+- Plugin creation, configuration, and `_init()` failures stay inside `AKApp.AddPlugin`: report the error without a modal dialog, do not publish the failed instance, and continue loading other plugins and binding hotkeys.
 - `AKBase.ShowInfo` supports `info`, `success`, `warning`, and `error` notification styles through its fourth parameter.
 - `AKBase.ShowInfo` uses live `[GENERAL]` notification appearance settings; a timeout of `-1` uses `NotificationDurationMs`.
 - The General settings page owns global notification position, typography, padding, width, corner radius, and border controls.

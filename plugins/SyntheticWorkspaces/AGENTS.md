@@ -33,6 +33,8 @@
 - Missing workspace or overview runtimes must fail clearly instead of reporting success.
 - Portable files must not call `WinGet*`, `WinMove`, `DllCall`, or other platform APIs.
 - A switch commits the active workspace and one model revision only after apply and read-back verification; it permits one refresh and repair pass.
+- Transaction events must reflect a relevant state change. Ignore unchanged notifications and non-focus events for excluded windows. Keep a distinct show event for expected restoration, and keep real creation, disappearance, external geometry, and unexpected focus changes guarded.
+- Switch errors identify the failed attempt and phase. Use current event or backend verification details, not a reason from an earlier attempt. Diagnostics use runtime IDs rather than native handles or private paths.
 - Pending window properties keep the transaction ID, runtime record ID, prior value, and expected value, and one cleanup path clears them.
 - Emergency restore disables switching until a successful resume refresh.
 - Activating a managed window from an inactive workspace switches through the same guarded transaction.

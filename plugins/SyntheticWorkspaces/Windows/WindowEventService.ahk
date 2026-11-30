@@ -156,8 +156,10 @@ class WindowsSyntheticWorkspaceWindowEventService {
     switch nativeEvent {
       case WindowsSyntheticWorkspaceWindowEventService.EVENT_SYSTEM_FOREGROUND:
         return "activate"
-      case WindowsSyntheticWorkspaceWindowEventService.EVENT_OBJECT_CREATE, WindowsSyntheticWorkspaceWindowEventService.EVENT_OBJECT_SHOW:
+      case WindowsSyntheticWorkspaceWindowEventService.EVENT_OBJECT_CREATE:
         return "create"
+      case WindowsSyntheticWorkspaceWindowEventService.EVENT_OBJECT_SHOW:
+        return "show"
       case WindowsSyntheticWorkspaceWindowEventService.EVENT_OBJECT_DESTROY:
         return "destroy"
       case WindowsSyntheticWorkspaceWindowEventService.EVENT_OBJECT_NAMECHANGE:

@@ -20,6 +20,7 @@
 - `WindowManagerTests.ahk` checks color and focus policy with fakes, merges location events, and checks moving, resizing, reusing, and cleaning up a real overlay on its own temporary GUI. It also simulates a denied owner and checks the separate border. It must not change user windows, focus, hotkeys, or config.
 - `SyntheticWorkspacesGeometryRuntimeTests.ahk` uses simulated monitor changes; `SyntheticWorkspacesGeometryTests.ahk` also reads real monitor inventory without mutation.
 - `SyntheticWorkspacesPlacementTests.ahk` owns and cleans every test HWND and process. Its real Windows checks use small test covers and require an interactive session for foreground focus.
+- `SyntheticWorkspacesWindowsContractTests.ahk` checks native event mapping and placement verification reasons with fake backends, without windows, hooks, or focus changes.
 - `SyntheticWorkspacesInputTests.ahk` and `InputRouterTests.ahk` use fake clocks and input to check the portable session and router.
 - `SyntheticWorkspacesInputIntegrationTests.ahk` uses fake app/backend services and an in-memory IniFile section to check binding ownership and cleanup.
 - `SyntheticWorkspacesInputBackendTests.ahk` uses real AHK callbacks and its own edit window, with controlled physical snapshots. These checks do not claim to generate hardware key input.
@@ -52,6 +53,7 @@
 - Use `WindowManagerTests.ahk --cli` when window-border tests are requested. Read all PASS/FAIL results and the geometry timing line.
 - Run the affected suites through `--cli` after user approval. Native foreground tests need an interactive Windows session.
 - `AKAppTests.ahk` also checks that workspace integration keeps structured action parameters, action metadata, DeviceInput dispatch call sites, and settings frontend resources.
+- `AKAppTests.ahk` uses fake plugins to check that startup failures do not publish a failed instance or block later plugins. These checks must not start the real application or show notifications.
 
 ## Child DOX Index
 

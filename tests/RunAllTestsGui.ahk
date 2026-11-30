@@ -17,6 +17,7 @@ testFiles := [
    "SyntheticWorkspacesGeometryTests.ahk",
    "SyntheticWorkspacesGeometryRuntimeTests.ahk",
    "SyntheticWorkspacesPlacementTests.ahk",
+   "SyntheticWorkspacesWindowsContractTests.ahk",
    "SyntheticWorkspacesInputTests.ahk",
    "InputRouterTests.ahk",
    "SyntheticWorkspacesInputBackendTests.ahk",

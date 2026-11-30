@@ -39,6 +39,8 @@ class SyntheticWorkspaceRuntime {
     this._suspended := false
     this._transactionGuard := false
     this._transactionStale := false
+    this._transactionFailureReason := ""
+    this._transactionPhase := ""
     this._nextTransactionNumber := 1
     this._activePlan := 0
     this._preserveForeground := false
@@ -330,6 +332,8 @@ class SyntheticWorkspaceRuntime {
     this.LastSwitchError := ""
     this._transactionGuard := true
     this._transactionStale := false
+    this._transactionFailureReason := ""
+    this._transactionPhase := "refresh"
     this._transactionCandidates := Map()
     this._externalGeometryByRuntimeId := Map()
     this._transactionAssignments := assignmentRollback
@@ -354,36 +358,47 @@ class SyntheticWorkspaceRuntime {
       plan := this._buildSwitchPlan(transactionId, sourceWorkspaceId, destinationWorkspaceId, rollbackSnapshot, candidateFocusHistories, priorFocusHwnd)
       attemptNumber := 1
       while (attemptNumber <= 2) {
+        lastFailureReason := "phase=apply window state operation failed"
         if (!this._switchingEnabled)
           throw Error("Synthetic workspace switching was disabled during the transaction")
         if (attemptNumber = 2) {
           this._transactionStale := false
+          this._transactionFailureReason := ""
+          this._transactionPhase := "refresh"
           this.Refresh()
           plan := this._buildSwitchPlan(transactionId, sourceWorkspaceId, destinationWorkspaceId, rollbackSnapshot, candidateFocusHistories, priorFocusHwnd)
         }
         this._markPlanPending(plan)
         this._activePlan := plan
+        this._transactionPhase := "apply"
         applyResult := 0
         try applyResult := this.PlacementBackend.ApplyPlan(plan)
         catch Error as applyError {
-          lastFailureReason := applyError.Message
+          lastFailureReason := "phase=apply " applyError.Message
           applyResult := Map("success", false, "unsafeStack", true, "reason", applyError.Message)
         }
         applySucceeded := IsObject(applyResult) ? !!applyResult.Get("success", false) : !!applyResult
         if (IsObject(applyResult)) {
           unsafeStack := unsafeStack || !!applyResult.Get("unsafeStack", false)
           if (applyResult.Get("reason", "") != "")
-            lastFailureReason := applyResult["reason"]
+            lastFailureReason := "phase=apply " applyResult["reason"]
         }
         verified := false
         if (applySucceeded && !this._transactionStale) {
+          this._transactionPhase := "verify"
+          lastFailureReason := "phase=verify workspace switch verification failed"
           try verified := !!this.PlacementBackend.VerifyPlan(plan)
           catch Error as verifyError
-            lastFailureReason := verifyError.Message
-        } else if (this._transactionStale)
-          lastFailureReason := "window state changed during workspace switch"
-        if (verified && !this._transactionStale)
+            lastFailureReason := "phase=verify " verifyError.Message
+          if (!verified && HasProp(this.PlacementBackend, "LastVerificationError") && Type(this.PlacementBackend.LastVerificationError) = "String" && this.PlacementBackend.LastVerificationError != "")
+            lastFailureReason := "phase=verify " this.PlacementBackend.LastVerificationError
+        }
+        if (verified && !this._transactionStale) {
+          this._transactionPhase := "read-back"
           this._readBackPlan(plan)
+        }
+        if (this._transactionStale)
+          lastFailureReason := this._transactionFailureReason != "" ? this._transactionFailureReason : "phase=" this._transactionPhase " window state changed during workspace switch"
         if (applySucceeded && verified && !this._transactionStale && this.IsSwitchingEnabled()) {
           this._commitSwitchPlan(plan)
           this._lastCommittedPlan := plan
@@ -391,6 +406,7 @@ class SyntheticWorkspaceRuntime {
           committed := true
           return true
         }
+        lastFailureReason := "attempt=" attemptNumber " " lastFailureReason
         this._clearPlanPending(plan)
         attemptNumber += 1
       }
@@ -417,6 +433,8 @@ class SyntheticWorkspaceRuntime {
       this._clearAllPending()
       this._transactionGuard := false
       this._transactionStale := false
+      this._transactionFailureReason := ""
+      this._transactionPhase := ""
       this._transactionCandidates := Map()
       this._externalGeometryByRuntimeId := Map()
       this._transactionAssignments := Map()
@@ -662,8 +680,8 @@ class SyntheticWorkspaceRuntime {
       if (windowPlan["role"] = "ignored")
         continue
       record := this._refreshWindow(windowPlan["hwnd"])
-      if (!IsObject(record) || record.Classification != windowPlan["classification"])
-        this._transactionStale := true
+      if (!IsObject(record) || record.Classification != windowPlan["classification"] || record.RuntimeRecordId != windowPlan["runtimeRecordId"])
+        this._markTransactionStale("read-back", windowPlan["record"], "identity")
     }
   }
 
@@ -1068,12 +1086,12 @@ class SyntheticWorkspaceRuntime {
       this._notifyStateChanged()
       return removed
     }
-    if (eventType != "create" && eventType != "activate" && eventType != "title" && eventType != "state" && eventType != "geometry" && eventType != "stack")
+    if (eventType != "create" && eventType != "show" && eventType != "activate" && eventType != "title" && eventType != "state" && eventType != "geometry" && eventType != "stack")
       return false
     record := this._refreshWindow(windowHwnd)
     if (!IsObject(record))
       return false
-    if (eventType = "create")
+    if (eventType = "create" || eventType = "show")
       this._repairOwnedDialogsForRoot(windowHwnd)
     this._resolvePersistedWindows()
     if (eventType = "activate" && this._isManageableRecord(record)) {
@@ -1085,37 +1103,49 @@ class SyntheticWorkspaceRuntime {
       }
     }
     if (record.Classification != "ignored" && eventType != "title" && eventType != "activate")
-      this._requestStackRepair(eventType = "create")
+      this._requestStackRepair(eventType = "create" || eventType = "show")
     this._savePersistedState(false)
     this._notifyStateChanged()
     return true
   }
 
   _handleTransactionWindowEvent(eventType, windowHwnd) {
+    priorRecord := this.Cache.GetByHwnd(windowHwnd)
     if (eventType = "destroy") {
-      destroyedRecord := this.Cache.GetByHwnd(windowHwnd)
-      if (IsObject(destroyedRecord) && destroyedRecord.Classification != "ignored")
-        this._transactionStale := true
+      if (IsObject(priorRecord) && this._getWindowRole(priorRecord, false) != "ignored")
+        this._markTransactionStale(eventType, priorRecord, "window")
       return this.Cache.RemoveByHwnd(windowHwnd)
     }
-    if (eventType != "create" && eventType != "activate" && eventType != "title" && eventType != "state" && eventType != "geometry" && eventType != "stack")
+    if (eventType != "create" && eventType != "show" && eventType != "activate" && eventType != "title" && eventType != "state" && eventType != "geometry" && eventType != "stack")
       return false
+    priorState := IsObject(priorRecord) ? this._cloneValue(priorRecord.State.Observed) : Map()
+    priorRuntimeId := IsObject(priorRecord) ? priorRecord.RuntimeRecordId : ""
+    priorClass := IsObject(priorRecord) ? priorRecord.Classification : ""
+    priorRole := IsObject(priorRecord) ? this._getWindowRole(priorRecord, false) : "ignored"
     record := this._refreshWindow(windowHwnd)
     if (!IsObject(record)) {
-      this._transactionStale := true
+      if (IsObject(priorRecord) && this._getWindowRole(priorRecord, false) != "ignored")
+        this._markTransactionStale(eventType, priorRecord, "window")
       return false
     }
-    if (record.Classification = "ignored" && eventType != "activate")
+    if (eventType = "activate" && this._getForegroundHwnd() != windowHwnd)
       return true
-    if (eventType = "create" || (eventType != "title" && !this._pendingEventMatches(record, eventType))) {
-      this._transactionStale := true
+    if (priorRole = "ignored" && this._getWindowRole(record, false) = "ignored" && eventType != "activate")
+      return true
+    if (priorRuntimeId != "" && (record.RuntimeRecordId != priorRuntimeId || record.Classification != priorClass))
+      this._markTransactionStale(eventType, record, "identity")
+    if (this._getWindowRole(record, false) = "ignored" && eventType != "activate")
+      return true
+    if (eventType = "create" || priorRuntimeId = "" || (eventType != "title" && !this._pendingEventMatches(record, eventType, priorState))) {
+      propertyName := eventType = "state" || eventType = "show" ? this._unexpectedStateProperty(record, priorState) : eventType
+      this._markTransactionStale(eventType, record, propertyName)
       if (eventType = "geometry")
         this._externalGeometryByRuntimeId[record.RuntimeRecordId] := this._cloneValue(record.State.Observed["geometry"])
     }
     return true
   }
 
-  _pendingEventMatches(record, eventType) {
+  _pendingEventMatches(record, eventType, priorState) {
     pendingState := record.State.Pending
     observedState := record.State.Observed
     if (eventType = "stack")
@@ -1125,15 +1155,30 @@ class SyntheticWorkspaceRuntime {
     if (eventType = "geometry") {
       if (pendingState.Has("geometry") && this._rectanglesEqual(observedState.Get("geometry", Map()), pendingState["geometry"]["expected"]))
         return true
-      return pendingState.Has("offscreen") || pendingState.Has("minimized")
+      return pendingState.Has("offscreen") || pendingState.Has("minimized") || this._rectanglesEqual(observedState.Get("geometry", Map()), priorState.Get("geometry", Map()))
     }
-    if (eventType = "state") {
-      for propertyName in ["topmost", "minimized"] {
-        if (pendingState.Has(propertyName) && observedState.Get(propertyName, false) = pendingState[propertyName]["expected"])
-          return true
-      }
-    }
+    if (eventType = "state" || eventType = "show")
+      return this._unexpectedStateProperty(record, priorState) = ""
     return false
+  }
+
+  _unexpectedStateProperty(record, priorState) {
+    for propertyName in ["topmost", "minimized", "maximized", "visible", "cloaked"] {
+      observedValue := record.State.Observed.Get(propertyName, false)
+      if (observedValue = priorState.Get(propertyName, false))
+        continue
+      if (!record.State.Pending.Has(propertyName) || observedValue != record.State.Pending[propertyName]["expected"])
+        return propertyName
+    }
+    return ""
+  }
+
+  _markTransactionStale(eventType, record, propertyName) {
+    this._transactionStale := true
+    if (this._transactionFailureReason = "") {
+      this._transactionFailureReason := "phase=" this._transactionPhase " event=" eventType " runtime=" record.RuntimeRecordId " class=" record.Classification " property=" propertyName
+      this._transactionFailureReason .= " app=" record.ExecutableName " windowClass=" record.WindowClass
+    }
   }
 
   _expectedFallbackFocus(record) {

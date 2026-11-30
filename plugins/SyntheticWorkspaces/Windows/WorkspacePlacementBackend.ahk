@@ -16,6 +16,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
   static OFFSCREEN_HELPER_TIMEOUT_MS := 500
 
   __New() {
+    this.LastVerificationError := ""
     this._coversByMonitor := Map()
     this._temporaryTopmostByHwnd := Map()
     this._temporaryMinimizedByHwnd := Map()
@@ -77,20 +78,48 @@ class WindowsSyntheticWorkspacePlacementBackend {
   }
 
   VerifyPlan(plan) {
+    this.LastVerificationError := ""
     this._requirePlan(plan)
-    if (!this._verifyCoverGeometry() || !this._verifyWindowPlans(plan["windows"]) || !this._verifyStack(plan))
+    if (!this._verifyCoverGeometry())
+      return this._verificationFailed("property=cover expected=complete-monitor-coverage actual=missing-or-changed-cover")
+    if (!this._verifyWindowPlans(plan["windows"]))
       return false
+    if (!this._verifyStack(plan))
+      return this.LastVerificationError != "" ? false : this._verificationFailed("property=stack expected=workspace-bands actual=invalid-z-order")
     foregroundHwnd := this.GetForegroundHwnd()
-    if (plan.Get("preserveForeground", false))
-      return foregroundHwnd = plan.Get("priorFocusHwnd", 0)
+    if (plan.Get("preserveForeground", false)) {
+      if (foregroundHwnd != plan.Get("priorFocusHwnd", 0))
+        return this._verificationFailed("property=focus expected=" this._describePlanWindow(plan, plan.Get("priorFocusHwnd", 0)) " actual=" this._describePlanWindow(plan, foregroundHwnd))
+      return true
+    }
     focusHwnd := plan.Get("focusHwnd", 0)
-    if (focusHwnd)
-      return foregroundHwnd = focusHwnd
+    if (focusHwnd) {
+      if (foregroundHwnd != focusHwnd)
+        return this._verificationFailed("property=focus expected=" this._describePlanWindow(plan, focusHwnd) " actual=" this._describePlanWindow(plan, foregroundHwnd))
+      return true
+    }
     for inactiveHwnd in plan.Get("inactiveHwnds", []) {
       if (foregroundHwnd = inactiveHwnd)
-        return false
+        return this._verificationFailed("property=focus expected=active-or-shell-window actual=" this._describePlanWindow(plan, foregroundHwnd))
     }
     return true
+  }
+
+  _verificationFailed(reason) {
+    this.LastVerificationError := reason
+    return false
+  }
+
+  _describePlanWindow(plan, windowHwnd) {
+    for windowPlan in plan["windows"] {
+      if (windowPlan["hwnd"] = windowHwnd)
+        return windowPlan.Get("runtimeRecordId", "unknown-window")
+    }
+    return windowHwnd ? "outside-plan" : "no-window"
+  }
+
+  _describeVerificationRect(rect) {
+    return "[x=" rect.Get("left", "?") " y=" rect.Get("top", "?") " w=" rect.Get("width", "?") " h=" rect.Get("height", "?") "]"
   }
 
   RollbackPlan(plan) {
@@ -297,15 +326,20 @@ class WindowsSyntheticWorkspacePlacementBackend {
         continue
       windowHwnd := windowPlan["hwnd"]
       if (!this._isWindow(windowHwnd))
-        return false
+        return this._verificationFailed("property=exists runtime=" windowPlan.Get("runtimeRecordId", "unknown-window") " expected=live-window actual=missing-window")
       targetState := windowPlan["target"]
-      if (this._readTopmost(windowHwnd) != targetState["topmost"])
-        return false
-      if (this._isMinimized(windowHwnd) != targetState["minimized"])
-        return false
+      actualTopmost := this._readTopmost(windowHwnd)
+      if (actualTopmost != targetState["topmost"])
+        return this._verificationFailed("property=topmost runtime=" windowPlan.Get("runtimeRecordId", "unknown-window") " expected=" targetState["topmost"] " actual=" actualTopmost)
+      actualMinimized := this._isMinimized(windowHwnd)
+      if (actualMinimized != targetState["minimized"])
+        return this._verificationFailed("property=minimized runtime=" windowPlan.Get("runtimeRecordId", "unknown-window") " expected=" targetState["minimized"] " actual=" actualMinimized)
       verifyGeometry := windowPlan.Get("applyGeometry", false) || (windowPlan.Get("role", "") = "active" && !targetState["minimized"])
-      if (verifyGeometry && !this._rectsMatch(this._readVisibleFrame(windowHwnd), targetState["geometry"]))
-        return false
+      if (verifyGeometry) {
+        actualGeometry := this._readVisibleFrame(windowHwnd)
+        if (!this._rectsMatch(actualGeometry, targetState["geometry"]))
+          return this._verificationFailed("property=geometry runtime=" windowPlan.Get("runtimeRecordId", "unknown-window") " expected=" this._describeVerificationRect(targetState["geometry"]) " actual=" this._describeVerificationRect(actualGeometry))
+      }
     }
     return true
   }
@@ -392,15 +426,15 @@ class WindowsSyntheticWorkspacePlacementBackend {
     coverRanks := []
     for monitorNumber, coverRecord in this._coversByMonitor {
       if (!ranksByHwnd.Has(coverRecord["hwnd"]))
-        return false
+        return this._verificationFailed("property=stack monitor=" monitorNumber " expected=visible-cover actual=missing-cover")
       coverRanks.Push(ranksByHwnd[coverRecord["hwnd"]])
     }
     if (!coverRanks.Length)
-      return false
+      return this._verificationFailed("property=stack expected=desktop-covers actual=no-covers")
     highestCoverRank := Min(coverRanks*)
     lowestCoverRank := Max(coverRanks*)
     if (lowestCoverRank - highestCoverRank + 1 != coverRanks.Length)
-      return false
+      return this._verificationFailed("property=stack expected=adjacent-covers actual=split-cover-band")
     activeHwnds := []
     inactiveHwnds := []
     shellHwnds := []
@@ -411,26 +445,26 @@ class WindowsSyntheticWorkspacePlacementBackend {
     this._appendVisibleHwnds(shellHwnds, plan.Get("shellHwnds", []))
     for windowHwnd in activeHwnds {
       if (!ranksByHwnd.Has(windowHwnd) || ranksByHwnd[windowHwnd] >= highestCoverRank || this._readTopmost(windowHwnd))
-        return false
+        return this._verificationFailed("property=stack runtime=" this._describePlanWindow(plan, windowHwnd) " expected=above-covers-normal-band actual=rank:" ranksByHwnd.Get(windowHwnd, "missing") ",topmost:" this._readTopmost(windowHwnd))
     }
     for windowHwnd in inactiveHwnds {
       if (!ranksByHwnd.Has(windowHwnd) || ranksByHwnd[windowHwnd] <= lowestCoverRank || this._readTopmost(windowHwnd))
-        return false
+        return this._verificationFailed("property=stack runtime=" this._describePlanWindow(plan, windowHwnd) " expected=below-covers-normal-band actual=rank:" ranksByHwnd.Get(windowHwnd, "missing") ",topmost:" this._readTopmost(windowHwnd))
     }
     for windowHwnd in specialHwnds {
       if (!ranksByHwnd.Has(windowHwnd) || ranksByHwnd[windowHwnd] >= highestCoverRank || !this._readTopmost(windowHwnd))
-        return false
+        return this._verificationFailed("property=stack runtime=" this._describePlanWindow(plan, windowHwnd) " expected=above-covers-topmost actual=rank:" ranksByHwnd.Get(windowHwnd, "missing") ",topmost:" this._readTopmost(windowHwnd))
     }
     for shellHwnd in shellHwnds {
       if (!ranksByHwnd.Has(shellHwnd) || !this._readTopmost(shellHwnd))
-        return false
+        return this._verificationFailed("property=stack runtime=" this._describePlanWindow(plan, shellHwnd) " expected=shell-topmost actual=missing-or-not-topmost")
       for windowHwnd in activeHwnds {
         if (ranksByHwnd[shellHwnd] >= ranksByHwnd[windowHwnd])
-          return false
+          return this._verificationFailed("property=stack runtime=" this._describePlanWindow(plan, shellHwnd) " expected=shell-above-active actual=below:" this._describePlanWindow(plan, windowHwnd))
       }
       for windowHwnd in specialHwnds {
         if (ranksByHwnd[shellHwnd] >= ranksByHwnd[windowHwnd])
-          return false
+          return this._verificationFailed("property=stack runtime=" this._describePlanWindow(plan, shellHwnd) " expected=shell-above-topmost actual=below:" this._describePlanWindow(plan, windowHwnd))
       }
     }
     return true
