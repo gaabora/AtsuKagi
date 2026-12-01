@@ -212,6 +212,19 @@ class SyntheticWorkspaceFailingCompletionBackend extends SyntheticWorkspacePlace
    }
 }
 
+class SyntheticWorkspaceBusyActivationEvents {
+   __New() {
+      this.RequestCount := 0
+   }
+   Start(eventCallback, reconciliationCallback) => true
+   Stop() => true
+   SetReconciliationPaused(paused) => true
+   RequestReconciliation() {
+      this.RequestCount += 1
+      return true
+   }
+}
+
 class SyntheticWorkspacePlacementBackendTestDouble {
    __New() {
       this.StartCount := 0
@@ -349,6 +362,24 @@ class SyntheticWorkspaceDelayedPlacementBackendTestDouble extends SyntheticWorks
             return true
       }
       return false
+   }
+}
+
+class SyntheticWorkspaceBatchSnapshotBackend extends SyntheticWorkspaceClassifiedSwitchSnapshotBackend {
+   __New(snapshots) {
+      super.__New(snapshots)
+      this.BatchCount := 0
+      this.OnBatch := 0
+   }
+
+   ReadWindowSnapshots(windowHwnds) {
+      this.BatchCount += 1
+      if (IsObject(this.OnBatch))
+         this.OnBatch.Call()
+      results := Map()
+      for windowHwnd in windowHwnds
+         results[windowHwnd] := this.SnapshotsByHwnd.Get(windowHwnd, 0)
+      return results
    }
 }
 
@@ -1437,6 +1468,113 @@ class SyntheticWorkspacesSwitchTests {
       Yunit.assert(model.GetRevision() = 1 && !placement.RollbackCount && InStr(result["details"]["reason"], "completion cleanup failure"), "the journal must describe the existing commit and cleanup error without changing transaction behavior")
       runtime.Stop()
    }
+   T68_ActivityStaysBusyThroughPreparationCleanupAndSaving() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceClassifiedSwitchSnapshotBackend([CreateSyntheticWorkspaceSwitchSnapshot(6801)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      activities := []
+      runtime.OnActivityChanged := () => activities.Push(runtime.GetActivity())
+      runtime.MoveWindowToWorkspace(model.GetWorkspaceIdForSlot("e"), 6801, true, runtime.Cache.GetByHwnd(6801).RuntimeRecordId)
+      phases := Map()
+      priorSequence := -1
+      for activity in activities {
+         Yunit.assert(activity["sequence"] > priorSequence, "activity sequence must increase without publishing a model revision")
+         priorSequence := activity["sequence"]
+         if (activity["phase"] != "") {
+            phases[activity["phase"]] := true
+            Yunit.assert(activity["busy"], "preparation, apply, cleanup, and save must all remain busy")
+         }
+      }
+      Yunit.assert(phases.Has("refresh-target") && phases.Has("apply") && phases.Has("cleanup") && phases.Has("save"), "activity must cover work before and after the native transaction guard")
+      Yunit.assert(!runtime.GetActivity()["busy"] && model.GetRevision() = 1, "idle must return after one committed model revision")
+      runtime.Stop()
+   }
+
+   T69_NestedMoveDuringFreshPreparationCannotClearTheOuterBusyState() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceClassifiedSwitchSnapshotBackend([CreateSyntheticWorkspaceSwitchSnapshot(6901)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      attempts := []
+      snapshots.OnFullRead := () => TrySyntheticWorkspaceNestedPreparation(runtime, model.GetWorkspaceIdForSlot("w"), attempts)
+      runtime.MoveWindowToWorkspace(model.GetWorkspaceIdForSlot("e"), 6901, true)
+      snapshots.OnFullRead := 0
+      Yunit.assert(attempts.Length = 1 && attempts[1] && placement.ApplyCount = 1, "a nested preparation request must be rejected without releasing the outer busy guard")
+      Yunit.assert(runtime.Cache.GetByHwnd(6901).WorkspaceId = model.GetWorkspaceIdForSlot("e") && !runtime.IsBusy(), "only the original move may commit and clear busy")
+      runtime.Stop()
+   }
+
+   T70_IgnoredRecordsStayInTheCacheButNotInPlacementOrRollbackPlans() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshotList := [CreateSyntheticWorkspaceSwitchSnapshot(7001)]
+      loop 500
+         snapshotList.Push(CreateSyntheticWorkspaceSwitchSnapshot(7100 + A_Index, Map("classification", "ignored", "classificationReason", "hidden sample")))
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble(snapshotList)
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      runtime.SwitchWorkspace(model.GetActiveWorkspaceId())
+      Yunit.assert(runtime.Cache.Count() = 501 && placement.LastPlan["windows"].Length = 1 && runtime._captureRuntimeSnapshot().Count = 1, "ignored records must stay observable without hundreds of unused plan copies")
+      Yunit.assert(model.GetRevision() = 1 && placement.ApplyCount = 1, "plan filtering must not skip the verified transaction")
+      runtime.Stop()
+   }
+
+   T71_BatchedReadBackStillRejectsReusedNativeWindowIdentity() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceBatchSnapshotBackend([CreateSyntheticWorkspaceSwitchSnapshot(7101)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      snapshots.OnBatch := () => snapshots.SnapshotsByHwnd[7101]["pid"] += 1
+      try runtime.SwitchWorkspace(model.GetActiveWorkspaceId())
+      Yunit.assert(snapshots.BatchCount = 2 && snapshots.SingleReadCount = 0 && placement.ApplyCount = 2, "each attempt must use one fresh batch instead of per-window reads")
+      Yunit.assert(!model.GetRevision() && !runtime.IsBusy() && InStr(runtime.LastSwitchError, "property=identity"), "a changed native lifetime in a batch must still block commit")
+      runtime.Stop()
+   }
+
+   T72_InactiveActivationDuringPreparationAndCleanupIsDeferred() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(7201), CreateSyntheticWorkspaceSwitchSnapshot(7202)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      events := SyntheticWorkspaceBusyActivationEvents()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, events, placement)
+      runtime.Start()
+      runtime.Cache.GetByHwnd(7202).AssignWorkspace(model.GetWorkspaceIdForSlot("w"))
+      phases := Map()
+      failures := []
+      runtime.OnFailure := (message) => failures.Push(message)
+      runtime.OnActivityChanged := () => EmitSyntheticWorkspaceBusyActivation(runtime, phases, 7202)
+      try {
+         destinationId := model.GetWorkspaceIdForSlot("e")
+         runtime.MoveWindowToWorkspace(destinationId, 7201, true, runtime.Cache.GetByHwnd(7201).RuntimeRecordId)
+         Yunit.assert(phases.Has("refresh-target") && phases.Has("cleanup"), "both unguarded busy phases must receive an inactive-window activation")
+         Yunit.assert(runtime.LastSwitchError = "" && !failures.Length, "expected busy activation must not become a runtime failure")
+         Yunit.assert(events.RequestCount = 2 && placement.ApplyCount = 1 && model.GetRevision() = 1, "busy activation must defer through reconciliation without a nested transaction")
+         Yunit.assert(runtime.Cache.GetByHwnd(7201).WorkspaceId = destinationId && !runtime.IsBusy(), "the original move must commit and release busy after cleanup")
+      } finally runtime.Stop()
+   }
+}
+
+EmitSyntheticWorkspaceBusyActivation(runtime, phases, windowHwnd) {
+   activity := runtime.GetActivity()
+   phase := activity["phase"]
+   if (!activity["busy"] || runtime.IsApplyingTransaction() || (phase != "refresh-target" && phase != "cleanup") || phases.Has(phase))
+      return
+   phases[phase] := true
+   runtime._handleNativeWindowEvent(Map("type", "activate", "hwnd", windowHwnd))
+}
+
+TrySyntheticWorkspaceNestedPreparation(runtime, destinationId, attempts) {
+   if (runtime.IsApplyingTransaction())
+      return
+   rejected := false
+   try runtime.MoveWindowToWorkspace(destinationId, 6901, true)
+   catch Error
+      rejected := true
+   attempts.Push(rejected && runtime.IsBusy())
 }
 
 GetSyntheticWorkspaceTraceStages(diagnostics, stage) {

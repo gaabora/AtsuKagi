@@ -121,6 +121,95 @@ class SyntheticWorkspaceContractPlanWaiter extends SyntheticWorkspaceContractPla
   }
 }
 
+class SyntheticWorkspaceContractStackBackend extends WindowsSyntheticWorkspacePlacementBackend {
+  __New() {
+    super.__New()
+    this.Stack := [201, 202, 401, 402]
+    this.Live := Map(201, true, 202, true, 401, true, 402, true)
+    this.Deferred := []
+    this.CloseAnchorOnRaise := false
+    this.FocusCount := 0
+    this.ForegroundHwnd := 999
+    this.RejectLocalRaiseAfterFocus := false
+    this.LocalRaiseCount := 0
+    this._isStarted := true
+  }
+
+  _ensureCovers() {
+    return true
+  }
+
+  _verifyCoverGeometry() {
+    return true
+  }
+
+  _appendVisibleHwnds(targetHwnds, sourceHwnds) {
+    for windowHwnd in sourceHwnds {
+      if (this.Live.Has(windowHwnd))
+        targetHwnds.Push(windowHwnd)
+    }
+  }
+
+  _isWindow(windowHwnd) {
+    return this.Live.Has(windowHwnd)
+  }
+
+  _readTopmost(windowHwnd) {
+    return this.Live.Has(windowHwnd)
+  }
+
+  _setStackPosition(windowHwnd, insertAfter) {
+    if (!this.Live.Has(windowHwnd) || (insertAfter > 0 && !this.Live.Has(insertAfter)))
+      return false
+    if (windowHwnd < 300)
+      this.Deferred.Push([windowHwnd, insertAfter])
+    else {
+      if (this.RejectLocalRaiseAfterFocus && this.FocusCount)
+        return false
+      this.LocalRaiseCount += 1
+      this._applyPosition(windowHwnd, insertAfter)
+      if (this.CloseAnchorOnRaise && windowHwnd = 401)
+        this.Live.Delete(402)
+    }
+    return true
+  }
+
+  _focusWindow(windowHwnd) {
+    this.FocusCount += 1
+    this.ForegroundHwnd := windowHwnd
+    this._applyPosition(windowHwnd, WindowsSyntheticWorkspacePlacementBackend.HWND_TOPMOST)
+    return true
+  }
+
+  DrainForeignQueue() {
+    for request in this.Deferred
+      this._applyPosition(request[1], request[2])
+  }
+
+  _applyPosition(windowHwnd, insertAfter) {
+    for idx, existingHwnd in this.Stack {
+      if (existingHwnd = windowHwnd) {
+        this.Stack.RemoveAt(idx)
+        break
+      }
+    }
+    insertIndex := 1
+    if (insertAfter > 0) {
+      for idx, existingHwnd in this.Stack {
+        if (existingHwnd = insertAfter) {
+          insertIndex := idx + 1
+          break
+        }
+      }
+    }
+    this.Stack.InsertAt(insertIndex, windowHwnd)
+  }
+
+  Close() {
+    return false
+  }
+}
+
 class SyntheticWorkspacesWindowsContractTests {
   Begin() {
     this.Backend := SyntheticWorkspaceContractPlacementBackend()
@@ -333,6 +422,58 @@ class SyntheticWorkspacesWindowsContractTests {
     backend := SyntheticWorkspaceContractPlanWaiter([true])
     Yunit.Assert(!backend.WaitForPlan(this.Plan, () => (Sleep(260), true)) && backend.VerifyCount = 1, "a slow guard must not turn a late confirmation into a successful commit")
     Yunit.Assert(InStr(backend.LastVerificationError, "property=settle") && InStr(backend.LastVerificationError, "deadline-expired"), "a late verified state must have a clear confirmation-deadline reason")
+  }
+
+  T26_DelayedForeignTopmostStaysBelowTheLowestShell() {
+    backend := SyntheticWorkspaceContractStackBackend()
+    plan := Map("shellHwnds", [401, 402], "specialTopmostGroups", [[201, 202]])
+    Yunit.Assert(backend._applyStack(plan) && backend.Deferred.Length = 2, "special windows must keep non-blocking foreign requests")
+    Yunit.Assert(backend.Deferred[1][1] = 202 && backend.Deferred[2][1] = 201, "an owned group must retain its top-down order through reverse queue submission")
+    for request in backend.Deferred
+      Yunit.Assert(request[2] = 402, "each delayed special request must stay below the lowest shell, not use HWND_TOPMOST")
+    backend.DrainForeignQueue()
+    Yunit.Assert(backend.Stack[1] = 401 && backend.Stack[2] = 402 && backend.Stack[3] = 201 && backend.Stack[4] = 202, "foreign completion must preserve both shell and owned-group order")
+  }
+
+  T27_SpecialWindowsKeepTheTopmostFallbackWithoutAShell() {
+    backend := SyntheticWorkspaceContractStackBackend()
+    Yunit.Assert(backend._applyStack(Map("specialTopmostGroups", [[201, 202]])), "a plan without a shell must still place special windows")
+    for request in backend.Deferred
+      Yunit.Assert(request[2] = WindowsSyntheticWorkspacePlacementBackend.HWND_TOPMOST, "a missing shell band must retain the native topmost fallback")
+    backend.DrainForeignQueue()
+    Yunit.Assert(backend.Stack[1] = 201 && backend.Stack[2] = 202, "the no-shell fallback must retain special-group order")
+  }
+
+  T28_ClosedShellAnchorRejectsForeignPlacement() {
+    backend := SyntheticWorkspaceContractStackBackend()
+    backend.CloseAnchorOnRaise := true
+    plan := Map("shellHwnds", [401, 402], "specialTopmostGroups", [[201, 202]])
+    Yunit.Assert(!backend._applyStack(plan) && !backend.Deferred.Length, "a shell that closed during placement must fail before posting requests with its stale anchor")
+  }
+
+  T29_FocusReorderKeepsTheShellBandWithoutResubmittingForeignJobs() {
+    backend := SyntheticWorkspaceContractStackBackend()
+    plan := Map("windows", [], "shellHwnds", [401, 402], "specialTopmostGroups", [[201, 202]], "focusHwnd", 201)
+    Yunit.Assert(backend.ApplyPlan(plan)["success"], "the fake focus action must apply without native calls")
+    Yunit.Assert(backend.FocusCount = 1 && backend.ForegroundHwnd = 201, "shell ordering must not take focus from the selected foreign window")
+    Yunit.Assert(backend.Stack[1] = 401 && backend.Stack[2] = 402, "focus may raise a topmost window, so the shell band must be restored afterward")
+    Yunit.Assert(backend.Deferred.Length = 2, "restoring the local shell band must not submit foreign placement again")
+    backend.DrainForeignQueue()
+    Yunit.Assert(backend.Stack[1] = 401 && backend.Stack[2] = 402 && backend.Stack[3] = 201 && backend.Stack[4] = 202, "later foreign completion must retain both shell and owned-group order after focus")
+  }
+
+  T30_FailedShellRaiseAfterFocusRejectsTheApply() {
+    backend := SyntheticWorkspaceContractStackBackend()
+    backend.RejectLocalRaiseAfterFocus := true
+    plan := Map("windows", [], "shellHwnds", [401, 402], "specialTopmostGroups", [[201, 202]], "focusHwnd", 201)
+    result := backend.ApplyPlan(plan)
+    Yunit.Assert(!result["success"] && result["unsafeStack"] && backend.Deferred.Length = 2, "a failed post-focus shell raise must not report a safe apply or resubmit foreign requests")
+  }
+
+  T31_PreservedForegroundDoesNotRepeatTheLocalShellRaise() {
+    backend := SyntheticWorkspaceContractStackBackend()
+    plan := Map("windows", [], "shellHwnds", [401, 402], "specialTopmostGroups", [[201, 202]], "focusHwnd", 201, "preserveForeground", true)
+    Yunit.Assert(backend.ApplyPlan(plan)["success"] && !backend.FocusCount && backend.LocalRaiseCount = 2, "a preserved-foreground apply must not add focus work or a second local shell pass")
   }
 
 }

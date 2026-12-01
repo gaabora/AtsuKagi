@@ -34,6 +34,7 @@ class SyntheticWorkspaceRuntime {
     this._transactionAssignments := Map()
     this._lastCommittedPlan := 0
     this._stackRepairRequested := false
+    this._stackRepairTrigger := ""
     this._nativeEventCallback := this._handleNativeWindowEvent.Bind(this)
     this._reconciliationCallback := this.Reconcile.Bind(this)
     this._isRunning := false
@@ -49,6 +50,11 @@ class SyntheticWorkspaceRuntime {
     this.LastSwitchError := ""
     this.OnFailure := 0
     this.OnChanged := 0
+    this.OnActivityChanged := 0
+    this._activitySequence := 0
+    this._activityAttempt := 0
+    this._preparingOperation := false
+    this._finishingTransaction := false
     this.InternalWindowCallback := 0
     this.StartupProgress := 0
     this._starting := false
@@ -133,6 +139,10 @@ class SyntheticWorkspaceRuntime {
     this._suspended := false
     this._transactionGuard := false
     this._transactionStale := false
+    this._preparingOperation := false
+    this._activityAttempt := 0
+    this._finishingTransaction := false
+    this._publishActivity()
     if (IsObject(stopError))
       throw stopError
     return true
@@ -144,6 +154,38 @@ class SyntheticWorkspaceRuntime {
 
   IsApplyingTransaction() {
     return this._transactionGuard
+  }
+
+  IsBusy() {
+    return this._transactionGuard || this._preparingOperation || this._finishingTransaction
+  }
+
+  GetActivity() {
+    phase := this._transactionGuard || this._finishingTransaction ? this._transactionPhase : this._preparingOperation ? "refresh-target" : ""
+    return Map("sequence", this._activitySequence, "busy", this.IsBusy(), "phase", phase, "attempt", this._activityAttempt, "switchingEnabled", !!this.IsSwitchingEnabled())
+  }
+
+  _publishActivity() {
+    this._activitySequence += 1
+    if (IsObject(this.OnActivityChanged)) {
+      try this.OnActivityChanged.Call()
+      catch Any {
+      }
+    }
+  }
+
+  _setTransactionPhase(phase, attempt:=-1) {
+    this._transactionPhase := phase
+    if (attempt >= 0)
+      this._activityAttempt := attempt
+    this._publishActivity()
+  }
+
+  _endPreparation() {
+    if (!this._preparingOperation)
+      return
+    this._preparingOperation := false
+    this._publishActivity()
   }
 
   DrainPendingWindowEvents() {
@@ -168,10 +210,14 @@ class SyntheticWorkspaceRuntime {
     startedAt := this._diagnosticNow()
     succeeded := false
     reason := ""
+    preparationStarted := false
     this._trace("operation.start", details)
     try {
-      if (!this.IsSwitchingEnabled())
+      if (!this.IsSwitchingEnabled() || this.IsBusy())
         return false
+      this._preparingOperation := true
+      preparationStarted := true
+      this._publishActivity()
       this.Refresh(details)
       record := this.Cache.GetByRuntimeId(runtimeRecordId)
       if (!IsObject(record) || !this._isManageableRecord(record) || record.WorkspaceId != this.Model.GetActiveWorkspaceId() || !record.State.Observed.Get("visible", false))
@@ -181,7 +227,11 @@ class SyntheticWorkspaceRuntime {
     } catch Error as operationError {
       reason := operationError.Message
       throw operationError
-    } finally this._finishDiagnosticOperation(details, startedAt, succeeded, reason)
+    } finally {
+      if (preparationStarted)
+        this._endPreparation()
+      this._finishDiagnosticOperation(details, startedAt, succeeded, reason)
+    }
   }
 
   FocusWorkspaceWindow(runtimeRecordId, diagnosticContext:=0) {
@@ -189,9 +239,13 @@ class SyntheticWorkspaceRuntime {
     startedAt := this._diagnosticNow()
     succeeded := false
     reason := ""
+    preparationStarted := false
     this._trace("operation.start", details)
     try {
       this._requireSwitchingAvailable()
+      this._preparingOperation := true
+      preparationStarted := true
+      this._publishActivity()
       this.Refresh(details)
       record := this.Cache.GetByRuntimeId(runtimeRecordId)
       if (!IsObject(record) || !this._isManageableRecord(record) || record.WorkspaceId = "" || !record.State.Observed.Get("visible", false))
@@ -202,7 +256,11 @@ class SyntheticWorkspaceRuntime {
     } catch Error as operationError {
       reason := operationError.Message
       throw operationError
-    } finally this._finishDiagnosticOperation(details, startedAt, succeeded, reason)
+    } finally {
+      if (preparationStarted)
+        this._endPreparation()
+      this._finishDiagnosticOperation(details, startedAt, succeeded, reason)
+    }
   }
 
   Refresh(diagnosticContext:=0) {
@@ -216,15 +274,22 @@ class SyntheticWorkspaceRuntime {
       this._trace("refresh.start", diagnosticContext)
     try {
       this._reportStartupStage("Reading workspace monitors")
+      phaseStartedAt := diagnosticContext is Map ? this._diagnosticNow() : -1
       this._refreshMonitors()
+      if (diagnosticContext is Map)
+        this._trace("refresh.monitors", diagnosticContext, phaseStartedAt)
       this._reportStartupStage("Reading workspace window snapshots")
+      phaseStartedAt := diagnosticContext is Map ? this._diagnosticNow() : -1
       snapshots := this.WindowBackend.ReadTopLevelWindowSnapshots()
+      if (diagnosticContext is Map)
+        this._trace("refresh.native", diagnosticContext, phaseStartedAt)
       if (!(snapshots is Array))
         throw TypeError("Window backend must return an Array of snapshots")
       snapshotCount := snapshots.Length
       this._reportStartupStage("Updating the workspace cache: " snapshots.Length " snapshots")
       seenHwnds := Map()
       dialogSnapshots := []
+      phaseStartedAt := diagnosticContext is Map ? this._diagnosticNow() : -1
       for snapshot in snapshots {
         this._validateSnapshot(snapshot)
         windowHwnd := snapshot["hwnd"]
@@ -247,8 +312,13 @@ class SyntheticWorkspaceRuntime {
       }
       this._reportStartupStage("Checking recovered unsupported windows")
       this._repairRecoveredUnsupported()
+      if (diagnosticContext is Map)
+        this._trace("refresh.cache", diagnosticContext, phaseStartedAt, "debug", Map("count", snapshotCount, "actual", this.Cache.Count()))
       this._reportStartupStage("Resolving saved window profiles: " this.Cache.Count() " windows")
+      phaseStartedAt := diagnosticContext is Map ? this._diagnosticNow() : -1
       this._resolvePersistedWindows()
+      if (diagnosticContext is Map)
+        this._trace("refresh.identity", diagnosticContext, phaseStartedAt)
       this._reportStartupStage("Workspace discovery is complete: " this.Cache.Count() " windows")
       this._notifyStateChanged()
       succeeded := true
@@ -265,7 +335,7 @@ class SyntheticWorkspaceRuntime {
   Reconcile() {
     if (!this._isRunning)
       throw Error("Synthetic workspace runtime is not running")
-    if (this._transactionGuard)
+    if (this.IsBusy())
       return this.Cache.Count()
     if (!this._drainCapturedWindowEvents())
       return this.Cache.Count()
@@ -347,9 +417,13 @@ class SyntheticWorkspaceRuntime {
     startedAt := this._diagnosticNow()
     succeeded := false
     reason := ""
+    preparationStarted := false
     this._trace("operation.start", details)
     try {
       this._requireSwitchingAvailable()
+      this._preparingOperation := true
+      preparationStarted := true
+      this._publishActivity()
       this.Model.GetWorkspace(workspaceId)
       expectedRecord := expectedRuntimeId != "" ? this.Cache.GetByRuntimeId(expectedRuntimeId) : 0
       if (expectedRuntimeId != "" && (!IsObject(expectedRecord) || expectedRecord.Hwnd != windowHwnd))
@@ -372,7 +446,11 @@ class SyntheticWorkspaceRuntime {
     } catch Error as operationError {
       reason := operationError.Message
       throw operationError
-    } finally this._finishDiagnosticOperation(details, startedAt, succeeded, reason)
+    } finally {
+      if (preparationStarted)
+        this._endPreparation()
+      this._finishDiagnosticOperation(details, startedAt, succeeded, reason)
+    }
   }
 
   MoveWindowAndSwitchWorkspace(workspaceId, windowHwnd:=0) {
@@ -391,6 +469,7 @@ class SyntheticWorkspaceRuntime {
     saveCurrentPlacement := !this._transactionGuard && this.IsSwitchingEnabled()
     this._transactionStale := true
     this._switchingEnabled := false
+    this._publishActivity()
     this._lastCommittedPlan := 0
     if (!this._transactionGuard)
       try this.Refresh()
@@ -422,6 +501,7 @@ class SyntheticWorkspaceRuntime {
       this.Refresh()
       this._switchingEnabled := true
       this._suspended := false
+      this._publishActivity()
       return true
     } catch Error as resumeError {
       this._switchingEnabled := false
@@ -440,7 +520,7 @@ class SyntheticWorkspaceRuntime {
     this._transactionGuard := true
     this._transactionStale := false
     this._transactionFailureReason := ""
-    this._transactionPhase := "refresh"
+    this._setTransactionPhase("refresh", 0)
     this._transactionCandidates := Map()
     this._externalGeometryByRuntimeId := Map()
     this._transactionAssignments := assignmentRollback
@@ -460,6 +540,7 @@ class SyntheticWorkspaceRuntime {
     try {
       this.SetReconciliationPaused(true)
       this.Refresh(traceDetails)
+      prepareStartedAt := this._diagnosticNow()
       priorFocusHwnd := this._getForegroundHwnd()
       rollbackSnapshot := this._captureRuntimeSnapshot()
       candidateFocusHistories := this._buildCandidateFocusHistories(sourceWorkspaceId, priorFocusHwnd)
@@ -467,6 +548,7 @@ class SyntheticWorkspaceRuntime {
       this._nextTransactionNumber += 1
       traceDetails["transactionId"] := transactionId
       plan := this._buildSwitchPlan(transactionId, sourceWorkspaceId, destinationWorkspaceId, rollbackSnapshot, candidateFocusHistories, priorFocusHwnd)
+      this._trace("plan.prepare", traceDetails, prepareStartedAt, "debug", Map("count", plan["windows"].Length))
       attemptNumber := 1
       while (attemptNumber <= 2) {
         traceDetails["attempt"] := attemptNumber
@@ -478,19 +560,21 @@ class SyntheticWorkspaceRuntime {
         if (attemptNumber = 2) {
           this._transactionStale := false
           this._transactionFailureReason := ""
-          this._transactionPhase := "refresh"
+          this._setTransactionPhase("refresh", attemptNumber)
           this.Refresh(traceDetails)
+          prepareStartedAt := this._diagnosticNow()
           plan := this._buildSwitchPlan(transactionId, sourceWorkspaceId, destinationWorkspaceId, rollbackSnapshot, candidateFocusHistories, priorFocusHwnd)
+          this._trace("plan.prepare", traceDetails, prepareStartedAt, "debug", Map("count", plan["windows"].Length))
         }
         this._markPlanPending(plan)
         this._activePlan := plan
-        this._transactionPhase := "before-apply"
+        this._setTransactionPhase("before-apply", attemptNumber)
         this._drainCapturedWindowEvents()
         applyResult := 0
         applyAttempted := !this._transactionStale
         applyStartedAt := -1
         if (!this._transactionStale) {
-          this._transactionPhase := "apply"
+          this._setTransactionPhase("apply")
           applyStartedAt := this._diagnosticNow()
           this._trace("apply.start", traceDetails, -1, "debug", Map("count", plan["windows"].Length, "pendingCount", plan["pendingEntries"].Length))
           try applyResult := this.PlacementBackend.ApplyPlan(plan)
@@ -511,7 +595,7 @@ class SyntheticWorkspaceRuntime {
           this._trace("apply.skipped", traceDetails, -1, "warning", Map("reason", this._transactionFailureReason))
         verified := false
         if (applySucceeded && !this._transactionStale) {
-          this._transactionPhase := "verify"
+          this._setTransactionPhase("verify")
           verifyStartedAt := this._diagnosticNow()
           this._trace("verify.start", traceDetails)
           lastFailureReason := "phase=verify workspace switch verification failed"
@@ -535,11 +619,11 @@ class SyntheticWorkspaceRuntime {
             throw Error("Synthetic workspace switch was stopped during confirmation")
         }
         if (verified && !this._transactionStale) {
-          this._transactionPhase := "after-verify"
+          this._setTransactionPhase("after-verify")
           this._drainCapturedWindowEvents()
         }
         if (verified && !this._transactionStale) {
-          this._transactionPhase := "read-back"
+          this._setTransactionPhase("read-back")
           readBackStartedAt := this._diagnosticNow()
           readBackSucceeded := false
           this._trace("read-back.start", traceDetails)
@@ -549,7 +633,7 @@ class SyntheticWorkspaceRuntime {
           } finally this._trace("read-back.end", traceDetails, readBackStartedAt, readBackSucceeded ? "debug" : "error", Map("success", readBackSucceeded, "reason", this._transactionFailureReason))
         }
         if (verified && !this._transactionStale) {
-          this._transactionPhase := "before-commit"
+          this._setTransactionPhase("before-commit")
           this._drainCapturedWindowEvents()
         }
         if (this._transactionStale)
@@ -597,10 +681,11 @@ class SyntheticWorkspaceRuntime {
       if (!committed)
         this._restoreAssignments(assignmentRollback)
       this._clearAllPending()
+      this._finishingTransaction := true
       this._transactionGuard := false
       this._transactionStale := false
       this._transactionFailureReason := ""
-      this._transactionPhase := ""
+      this._setTransactionPhase("cleanup")
       this._transactionCandidates := Map()
       this._externalGeometryByRuntimeId := Map()
       this._transactionAssignments := Map()
@@ -608,15 +693,22 @@ class SyntheticWorkspaceRuntime {
       this._preserveForeground := false
       this._requestedFocusRuntimeId := ""
       try {
-        if (IsObject(plan) && HasMethod(this.PlacementBackend, "CompleteTransaction"))
-          this.PlacementBackend.CompleteTransaction(plan["transactionId"])
+        try {
+          if (IsObject(plan) && HasMethod(this.PlacementBackend, "CompleteTransaction"))
+            this.PlacementBackend.CompleteTransaction(plan["transactionId"])
+        } finally this.SetReconciliationPaused(false)
+        if (committed) {
+          this._setTransactionPhase("save")
+          saveStartedAt := this._diagnosticNow()
+          this._savePersistedState(true)
+          this._trace("state.save", traceDetails, saveStartedAt)
+        }
+        this._trace("transaction.end", traceDetails, transactionStartedAt, committed ? "debug" : "error", Map("committed", committed, "switchingEnabled", this.IsSwitchingEnabled(), "activeWorkspaceId", this.Model.GetActiveWorkspaceId()))
+        this._notifyStateChanged()
       } finally {
-        this.SetReconciliationPaused(false)
+        this._finishingTransaction := false
+        this._setTransactionPhase("", 0)
       }
-      if (committed)
-        this._savePersistedState(true)
-      this._trace("transaction.end", traceDetails, transactionStartedAt, committed ? "debug" : "error", Map("committed", committed, "switchingEnabled", this.IsSwitchingEnabled(), "activeWorkspaceId", this.Model.GetActiveWorkspaceId()))
-      this._notifyStateChanged()
     }
   }
 
@@ -636,7 +728,7 @@ class SyntheticWorkspaceRuntime {
     }
     windowPlans := []
     for record in this.Cache.GetAll() {
-      if (this._isInternalWindow(record.Hwnd))
+      if (this._getWindowRole(record, false) = "ignored" || this._isInternalWindow(record.Hwnd))
         continue
       windowPlans.Push(this._buildWindowPlan(record, sourceWorkspaceId, destinationWorkspaceId, rollbackSnapshot))
     }
@@ -849,10 +941,26 @@ class SyntheticWorkspaceRuntime {
       this.Refresh(diagnosticContext)
       return
     }
+    batchSnapshots := 0
+    if (HasMethod(this.WindowBackend, "ReadWindowSnapshots")) {
+      windowHwnds := []
+      for windowPlan in plan["windows"] {
+        if (windowPlan["role"] != "ignored")
+          windowHwnds.Push(windowPlan["hwnd"])
+      }
+      batchSnapshots := this.WindowBackend.ReadWindowSnapshots(windowHwnds)
+      if (!(batchSnapshots is Map))
+        throw TypeError("Window read-back batch must be a Map")
+    }
     for windowPlan in plan["windows"] {
       if (windowPlan["role"] = "ignored")
         continue
-      record := this._refreshWindow(windowPlan["hwnd"])
+      if (batchSnapshots is Map) {
+        if (!batchSnapshots.Has(windowPlan["hwnd"]))
+          throw ValueError("Window read-back batch is incomplete")
+        record := this._acceptWindowSnapshot(windowPlan["hwnd"], batchSnapshots[windowPlan["hwnd"]])
+      } else
+        record := this._refreshWindow(windowPlan["hwnd"])
       if (!IsObject(record) || record.Classification != windowPlan["classification"] || record.RuntimeRecordId != windowPlan["runtimeRecordId"])
         this._markTransactionStale("read-back", windowPlan["record"], "identity")
     }
@@ -860,8 +968,11 @@ class SyntheticWorkspaceRuntime {
 
   _captureRuntimeSnapshot() {
     snapshotByRuntimeId := Map()
-    for record in this.Cache.GetAll()
+    for record in this.Cache.GetAll() {
+      if (this._getWindowRole(record, false) = "ignored")
+        continue
       snapshotByRuntimeId[record.RuntimeRecordId] := Map("observed", this._cloneValue(record.State.Observed), "desired", this._cloneValue(record.State.Desired), "workspaceId", record.WorkspaceId)
+    }
     return snapshotByRuntimeId
   }
 
@@ -1062,14 +1173,15 @@ class SyntheticWorkspaceRuntime {
     return true
   }
 
-  _requestStackRepair(forceReplan:=false) {
+  _requestStackRepair(forceReplan:=false, trigger:="window-event") {
     this._stackRepairRequested := this._stackRepairRequested || forceReplan
+    this._stackRepairTrigger := trigger
     if (IsObject(this.WindowEventService) && HasMethod(this.WindowEventService, "RequestReconciliation"))
       this.WindowEventService.RequestReconciliation()
   }
 
   _repairWorkspaceStack() {
-    if (!this.IsSwitchingEnabled() || this._transactionGuard || !IsObject(this.PlacementBackend))
+    if (!this.IsSwitchingEnabled() || this.IsBusy() || !IsObject(this.PlacementBackend))
       return
     if (!IsObject(this._lastCommittedPlan) && !this._persistedRestoreRequested)
       return
@@ -1078,7 +1190,10 @@ class SyntheticWorkspaceRuntime {
       stackValid := !!this.PlacementBackend.VerifyStackPlan(this._lastCommittedPlan)
     if (!this._stackRepairRequested && stackValid)
       return
+    repairReason := this._stackRepairRequested ? this._stackRepairTrigger : "stack-read-back-failed"
+    this._trace("repair.start", Map("reason", repairReason, "property", "stack", "result", "requested"))
     this._stackRepairRequested := false
+    this._stackRepairTrigger := ""
     foregroundRecord := this.Cache.GetByHwnd(this._getForegroundHwnd())
     preserveForeground := !IsObject(foregroundRecord) || !this._isManageableRecord(foregroundRecord)
     try this._runSwitchTransaction(this.Model.GetActiveWorkspaceId(), Map(), preserveForeground)
@@ -1165,7 +1280,7 @@ class SyntheticWorkspaceRuntime {
       throw Error("Synthetic workspace runtime is not running")
     if (!this._switchingEnabled || this._suspended)
       throw Error("Synthetic workspace switching is disabled until the runtime resumes")
-    if (this._transactionGuard)
+    if (this.IsBusy())
       throw Error("A synthetic workspace switch is already active")
     if (!IsObject(this.PlacementBackend))
       throw Error("Synthetic Workspaces capability unavailable: workspace placement")
@@ -1270,7 +1385,7 @@ class SyntheticWorkspaceRuntime {
     if (eventType = "activate" && this._isManageableRecord(record)) {
       this._recordFocus(record, eventData.Get("eventTime", 0))
       if (IsObject(this.PlacementBackend) && this.IsSwitchingEnabled() && record.WorkspaceId != "" && record.WorkspaceId != this.Model.GetActiveWorkspaceId()) {
-        if (IsObject(this.WindowEventService) && HasMethod(this.WindowEventService, "IsDeliveringEvent") && this.WindowEventService.IsDeliveringEvent())
+        if (this.IsBusy() || (IsObject(this.WindowEventService) && HasMethod(this.WindowEventService, "IsDeliveringEvent") && this.WindowEventService.IsDeliveringEvent()))
           this._requestStackRepair(true)
         else {
           try this.SwitchWorkspace(record.WorkspaceId)
@@ -1280,7 +1395,7 @@ class SyntheticWorkspaceRuntime {
       }
     }
     if (record.Classification != "ignored" && eventType != "title" && eventType != "activate")
-      this._requestStackRepair(eventType = "create" || eventType = "show")
+      this._requestStackRepair(eventType = "create" || eventType = "show", "event-" eventType)
     this._savePersistedState(false)
     this._notifyStateChanged()
     return true
@@ -1396,11 +1511,17 @@ class SyntheticWorkspaceRuntime {
 
   _refreshWindow(windowHwnd) {
     snapshot := this.WindowBackend.ReadWindowSnapshot(windowHwnd)
+    return this._acceptWindowSnapshot(windowHwnd, snapshot)
+  }
+
+  _acceptWindowSnapshot(windowHwnd, snapshot) {
     if (!(snapshot is Map) || this._isInternalWindow(windowHwnd)) {
       this.Cache.RemoveByHwnd(windowHwnd)
       return 0
     }
     this._validateSnapshot(snapshot)
+    if (snapshot["hwnd"] != windowHwnd)
+      throw ValueError("Window snapshot does not match the requested window")
     existingRecord := this.Cache.GetByHwnd(windowHwnd)
     workspaceId := this._resolveBaseWorkspaceId(snapshot["classification"], existingRecord, snapshot.Get("pid", 0))
     record := this.Cache.Upsert(snapshot, workspaceId)
@@ -1536,8 +1657,10 @@ class SyntheticWorkspaceRuntime {
   _reportFailure(message, diagnosticContext:=0) {
     changed := this.LastSwitchError != message
     this.LastSwitchError := message
-    if (changed)
+    if (changed) {
+      this._publishActivity()
       this._trace("failure", diagnosticContext, -1, "error", Map("reason", message, "switchingEnabled", this.IsSwitchingEnabled()))
+    }
     if (changed && IsObject(this.OnFailure))
       try this.OnFailure.Call(message)
   }

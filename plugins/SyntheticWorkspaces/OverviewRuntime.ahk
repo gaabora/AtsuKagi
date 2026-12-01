@@ -35,6 +35,11 @@ class SyntheticWorkspaceOverviewRuntime {
     this._diagnosticsScheduled := false
     this._lastDiagnosticsSequence := -1
     this._previousDiagnosticsCallback := 0
+    this._activityCallback := this.RequestActivityUpdate.Bind(this)
+    this._activityPushCallback := this._flushActivity.Bind(this)
+    this._activityScheduled := false
+    this._previousActivityCallback := 0
+    this._lastActivitySequence := -1
   }
 
   Start() {
@@ -44,6 +49,8 @@ class SyntheticWorkspaceOverviewRuntime {
     this.Runtime.OnChanged := this._changeCallback
     this._previousDiagnosticsCallback := this.Diagnostics.OnChanged
     this.Diagnostics.OnChanged := this._diagnosticsCallback
+    this._previousActivityCallback := this.Runtime.HasProp("OnActivityChanged") ? this.Runtime.OnActivityChanged : 0
+    this.Runtime.OnActivityChanged := this._activityCallback
     this._running := true
     return true
   }
@@ -56,6 +63,9 @@ class SyntheticWorkspaceOverviewRuntime {
     catch Error as closeError
       stopError := closeError
     this._flushDiagnostics()
+    try this.Host.CancelActivity()
+    catch Any {
+    }
     try this.Host.CancelDiagnostics()
     catch Any {
     }
@@ -68,6 +78,9 @@ class SyntheticWorkspaceOverviewRuntime {
     this._previousChangeCallback := 0
     this.Diagnostics.OnChanged := this._previousDiagnosticsCallback
     this._previousDiagnosticsCallback := 0
+    this.Runtime.OnActivityChanged := this._previousActivityCallback
+    this._previousActivityCallback := 0
+    this._activityScheduled := false
     this._diagnosticsScheduled := false
     this._running := false
     if (IsObject(stopError))
@@ -83,7 +96,7 @@ class SyntheticWorkspaceOverviewRuntime {
     this._requireRunning()
     if (this._open)
       return false
-    if (this.Runtime.IsApplyingTransaction())
+    if (this._runtimeIsBusy())
       throw Error("Wait for the workspace switch to finish")
     this._capturedFocusId := this.Runtime.CaptureOverviewFocus()
     this._overviewSessionId += 1
@@ -91,7 +104,8 @@ class SyntheticWorkspaceOverviewRuntime {
     this._trace("overview.open", Map("result", "requested"))
     try {
       try this.Host.SendDiagnostics(this.Diagnostics.GetSnapshot())
-      this.Host.Open(this._commandCallback, this.GetState(), this.DimOtherMonitors)
+      this.Host.SendActivity(this.Runtime.GetActivity())
+      this.Host.Open(this._commandCallback, this.GetState(true), this.DimOtherMonitors)
       this._notifyOpenChanged(true)
       return true
     } catch Error as openError {
@@ -136,13 +150,17 @@ class SyntheticWorkspaceOverviewRuntime {
     return true
   }
 
-  GetState() {
-    if (this.Runtime.IsApplyingTransaction()) {
+  GetState(profile:=false) {
+    if (this._runtimeIsBusy()) {
       if (IsObject(this._lastState))
         return this._clone(this._lastState)
       throw Error("Wait for the workspace switch to finish")
     }
+    startedAt := profile ? this._diagnosticNow() : -1
     state := this._projectState()
+    if (profile)
+      this._trace("overview.project", Map("count", this.Runtime.Cache.Count()), startedAt)
+    startedAt := profile ? this._diagnosticNow() : -1
     commandFingerprint := this._commandFingerprint(state)
     if (commandFingerprint != this._lastCommandFingerprint) {
       this._commandRevision += 1
@@ -156,6 +174,8 @@ class SyntheticWorkspaceOverviewRuntime {
     }
     state["modelRevision"] := this._revision
     this._lastState := this._clone(state)
+    if (profile)
+      this._trace("overview.snapshot", Map("currentRevision", this._commandRevision), startedAt)
     return state
   }
 
@@ -223,7 +243,7 @@ class SyntheticWorkspaceOverviewRuntime {
       }
       if (!this._open)
         return this._rememberReply(requestId, requestFingerprint, this._reply(false, requestId, "overview-closed", "The workspace overview is closed"))
-      if (this.Runtime.IsApplyingTransaction())
+      if (this._runtimeIsBusy())
         return this._reply(false, requestId, "workspace-busy", "Wait for the workspace switch to finish")
       if (commandName != "CloseWorkspaceOverview") {
         if (!this.Runtime.IsSwitchingEnabled())
@@ -232,7 +252,7 @@ class SyntheticWorkspaceOverviewRuntime {
           return this._reply(false, requestId, "workspace-busy", "Wait for the workspace window updates to finish")
         if (!this.Runtime.IsSwitchingEnabled())
           return this._rememberReply(requestId, requestFingerprint, this._reply(false, requestId, "workspace-stopped", this._stoppedMessage()))
-        state := this.GetState()
+        state := this.GetState(true)
         if (payload["basedOnRevision"] != state["commandRevision"])
           return this._rememberReply(requestId, requestFingerprint, this._reply(false, requestId, "stale-revision", "The workspace state changed. Select the item again"))
       }
@@ -271,6 +291,7 @@ class SyntheticWorkspaceOverviewRuntime {
     this._open := false
     this._pushScheduled := false
     this._diagnosticsScheduled := false
+    this._activityScheduled := false
     closeError := 0
     try this.Host.CancelScheduled()
     catch Error as timerError
@@ -294,14 +315,18 @@ class SyntheticWorkspaceOverviewRuntime {
     }
     this._trace("overview.close", Map("result", IsObject(closeError) ? "failed" : "closed", "operation", restoreFocus ? "restore-focus" : "selection"))
     this.RequestDiagnosticsUpdate()
+    this.RequestActivityUpdate()
     if (IsObject(closeError))
       throw closeError
     return true
   }
 
   _notifyOpenChanged(isOpen) {
-    if (IsObject(this.OnOpenChanged))
-      this.OnOpenChanged.Call(isOpen)
+    startedAt := this._diagnosticNow()
+    try {
+      if (IsObject(this.OnOpenChanged))
+        this.OnOpenChanged.Call(isOpen)
+    } finally this._trace("overview.input-config", Map("result", isOpen ? "open" : "closed"), startedAt)
   }
 
   RequestDiagnosticsUpdate() {
@@ -329,6 +354,40 @@ class SyntheticWorkspaceOverviewRuntime {
       try this.Host.SendDiagnostics(snapshot)
       if (IsObject(this.OnDiagnostics))
         try this.OnDiagnostics.Call(snapshot)
+    } catch Any {
+    }
+  }
+
+  _runtimeIsBusy() {
+    return HasMethod(this.Runtime, "IsBusy") ? this.Runtime.IsBusy() : this.Runtime.IsApplyingTransaction()
+  }
+
+  RequestActivityUpdate() {
+    if (!this._running || this._activityScheduled)
+      return false
+    this._activityScheduled := true
+    try {
+      this.Host.ScheduleActivity(this._activityPushCallback, 10)
+      return true
+    } catch Any {
+      this._activityScheduled := false
+      return false
+    }
+  }
+
+  _flushActivity() {
+    this._activityScheduled := false
+    try {
+      activity := this.Runtime.GetActivity()
+      if (!activity["busy"] && this._open && this._pushScheduled) {
+        this.Host.CancelScheduled()
+        this._pushState()
+        activity := this.Runtime.GetActivity()
+      }
+      if (activity["sequence"] = this._lastActivitySequence)
+        return
+      this._lastActivitySequence := activity["sequence"]
+      this.Host.SendActivity(activity)
     } catch Any {
     }
   }
@@ -375,7 +434,7 @@ class SyntheticWorkspaceOverviewRuntime {
     this._pushScheduled := false
     if (!this._running || !this._open)
       return
-    if (this.Runtime.IsApplyingTransaction()) {
+    if (this._runtimeIsBusy()) {
       this.RequestUpdate()
       return
     }

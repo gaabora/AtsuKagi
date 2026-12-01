@@ -654,4 +654,30 @@ class SyntheticWorkspacesOverviewHostTests {
       Yunit.assert(view.PendingPromises[2].Resolve("false") = false)
     } finally host.Close()
   }
+
+  T28_ActivityHasAnIndependentTimerAndCachedDelivery() {
+    view := SyntheticOverviewHostWebViewDouble()
+    host := SyntheticOverviewHostTestAdapter(view)
+    activity := Map("sequence", 1, "busy", true, "phase", "verify", "attempt", 1, "switchingEnabled", true)
+    calls := Map("state", 0, "diagnostics", 0, "activity", 0)
+    try {
+      host.SendActivity(activity)
+      host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7), false)
+      view.Control.wv.Emit("DOMContentLoaded", {})
+      foundActivity := false
+      for statement in view.Statements
+        foundActivity := foundActivity || InStr(statement, "receiveActivity")
+      Yunit.assert(foundActivity && host._latestActivity = activity, "activity must be sent from its own cached payload when the document is ready")
+      host.Schedule((*) => calls["state"] += 1, 25)
+      host.ScheduleDiagnostics((*) => calls["diagnostics"] += 1, 25)
+      host.ScheduleActivity((*) => calls["activity"] += 1, 25)
+      Sleep(90)
+      Yunit.assert(calls["state"] = 1 && calls["diagnostics"] = 1 && calls["activity"] = 1, "activity must not cancel model or journal work")
+      host.ScheduleActivity((*) => calls["activity"] += 1, 25)
+      host.Hide()
+      Sleep(60)
+      Yunit.assert(calls["activity"] = 1 && host._latestActivity = activity, "hide cancels activity work but keeps its current payload")
+    } finally host.Close()
+    Yunit.assert(!host._latestActivity.Count && !host._scheduledActivityCallback, "close clears activity payloads and timers")
+  }
 }

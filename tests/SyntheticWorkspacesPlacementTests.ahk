@@ -16,7 +16,7 @@ if (A_Args.Length >= 2 && A_Args[1] = "--unresponsive-fixture") {
 }
 
 if (A_Args.Length >= 3 && A_Args[1] = "--owner-fixture") {
-  StartSyntheticWorkspaceNativeOwnerFixture(A_Args[2], A_Args[3] = "dialog")
+  StartSyntheticWorkspaceNativeOwnerFixture(A_Args[2], A_Args[3] = "dialog", A_Args[3] = "topmost")
   return
 }
 
@@ -38,10 +38,10 @@ StartSyntheticWorkspaceNativeHangFixture(token) {
   Persistent(true)
 }
 
-StartSyntheticWorkspaceNativeOwnerFixture(token, withDialog) {
+StartSyntheticWorkspaceNativeOwnerFixture(token, withDialog, alreadyTopmost:=false) {
   static anchorGui := 0, rootGui := 0, dialogGui := 0
   anchorGui := CreateSyntheticWorkspacePlacementWindow("foreign anchor " token, "224466")
-  rootGui := CreateSyntheticWorkspacePlacementWindow("foreign root " token, "225522")
+  rootGui := CreateSyntheticWorkspacePlacementWindow("foreign root " token, "225522", alreadyTopmost ? "+AlwaysOnTop" : "")
   if (withDialog)
     dialogGui := CreateSyntheticWorkspacePlacementWindow("foreign dialog " token, "226655", "+Owner" rootGui.Hwnd)
   OnMessage(0x8002, (messageParams*) => DllCall("Sleep", "UInt", 150))
@@ -50,9 +50,9 @@ StartSyntheticWorkspaceNativeOwnerFixture(token, withDialog) {
 }
 
 class SyntheticWorkspaceForeignOwnerFixture {
-  __New(withDialog) {
+  __New(withDialog, alreadyTopmost:=false) {
     token := A_TickCount "-" ProcessExist()
-    commandLine := '"' A_AhkPath '" /ErrorStdOut=UTF-8 "' A_ScriptFullPath '" --owner-fixture "' token '" "' (withDialog ? "dialog" : "single") '"'
+    commandLine := '"' A_AhkPath '" /ErrorStdOut=UTF-8 "' A_ScriptFullPath '" --owner-fixture "' token '" "' (alreadyTopmost ? "topmost" : withDialog ? "dialog" : "single") '"'
     Run(commandLine, A_ScriptDir, "Hide", &fixturePid)
     this.Pid := fixturePid
     try {
@@ -471,6 +471,36 @@ class SyntheticWorkspacesPlacementTests {
       finally fixture.Close()
     }
   }
+
+  T16_DelayedAlreadyTopmostWindowStaysBelowTheLocalShell() {
+    fixture := SyntheticWorkspaceForeignOwnerFixture(false, true)
+    shellGui := 0
+    try {
+      shellGui := CreateSyntheticWorkspacePlacementWindow("local topmost shell", "665522", "+AlwaysOnTop")
+      specialPlan := CreateSyntheticWorkspaceNativeWindowPlan(this.Backend, {Hwnd: fixture.RootHwnd})
+      shellPlan := CreateSyntheticWorkspaceNativeWindowPlan(this.Backend, shellGui, "shell")
+      shellPlan["record"].SetClassification("shell", "test-owned local shell")
+      shellPlan["record"].ExecutableName := "AutoHotkey64.exe"
+      shellPlan["record"].WindowClass := "AutoHotkeyGUI"
+      plan := CreateSyntheticWorkspaceNativePlan([specialPlan, shellPlan], [], [], [[fixture.RootHwnd]], [shellGui.Hwnd])
+      Yunit.Assert(this.Backend._readTopmost(fixture.RootHwnd), "the foreign window must already be topmost before its delayed request")
+      PostMessage(0x8002, 0, 0,, "ahk_id " fixture.RootHwnd)
+      applied := this.Backend.ApplyPlan(plan)["success"]
+      early := this.Backend.WaitForPlan(plan, () => true)
+      Sleep(200)
+      late := this.Backend.VerifyPlan(plan)
+      reason := RegExReplace(this.Backend.LastVerificationError, "native-\d+", "test-window")
+      FileAppend("NATIVE TOPMOST: early=" early " late=" late " reason=" reason "`n", "*")
+      Yunit.Assert(this.Backend.GetForegroundHwnd() = this.ForegroundBefore, "the cross-queue topmost test must keep the original foreground")
+      Yunit.Assert(applied && early && late, "a delayed foreign topmost request must not overtake the already-verified local shell")
+    } finally {
+      try fixture.Close()
+      finally {
+        if (IsObject(shellGui))
+          shellGui.Destroy()
+      }
+    }
+  }
 }
 
 class SyntheticWorkspacesForeignOwnerPlacementTests {
@@ -494,5 +524,9 @@ class SyntheticWorkspacesForeignOwnerPlacementTests {
 
   T03_ForeignRuntimeMove() {
     SyntheticWorkspacesPlacementTests.Prototype.T15_ForeignRuntimeMoveCommitsAfterOneDelayedApply.Call(this)
+  }
+
+  T04_ForeignTopmostAndLocalShell() {
+    SyntheticWorkspacesPlacementTests.Prototype.T16_DelayedAlreadyTopmostWindowStaysBelowTheLocalShell.Call(this)
   }
 }

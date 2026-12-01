@@ -312,7 +312,7 @@ class SyntheticWorkspacesEventTests {
       backendSource := ReadRepoFile("plugins\SyntheticWorkspaces\Windows\WindowBackend.ahk")
       AssertSourceContainsAll(eventSource, ["SetWinEventHook", "UnhookWinEvent", "CallbackFree", "SetTimer(this._reconciliationTimer, 0)", "reconciliationIntervalMs:=1500"], "native event service cleanup contract")
       AssertSourceContainsAll(eventSource, ["EVENT_OBJECT_CREATE", "EVENT_OBJECT_DESTROY", "EVENT_SYSTEM_FOREGROUND", "EVENT_OBJECT_NAMECHANGE", "EVENT_OBJECT_STATECHANGE", "EVENT_OBJECT_LOCATIONCHANGE"], "native event coverage")
-      AssertSourceContainsAll(backendSource, ["ReadWindowSnapshot(windowHwnd)", "ReadReconciliationWindowSnapshots()", "SHGetPropertyStoreForWindow", "ExtractIconExW", "DestroyIcon"], "Windows snapshot identity and icon contract")
+      AssertSourceContainsAll(backendSource, ["ReadWindowSnapshot(windowHwnd)", "ReadWindowSnapshots(windowHwnds)", "ReadReconciliationWindowSnapshots()", "SHGetPropertyStoreForWindow", "ExtractIconExW", "DestroyIcon"], "Windows snapshot identity and icon contract")
       Yunit.assert(!RegExMatch(backendSource, "i)Win32_Process|CommandLine"), "disabled advanced identity must not read command lines")
    }
 }

@@ -34,7 +34,8 @@ function state(revision = 1) {
     }))
   };
 }
-function readyModel() { const model = new OverviewModel('test'); model.receiveState(state()); return model; }
+function activity(sequence = 0, busy = false, fields = {}) { return { sequence, busy, phase: busy ? 'verify' : 'idle', attempt: busy ? 1 : 0, switchingEnabled: true, ...fields }; }
+function readyModel() { const model = new OverviewModel('test'); model.receiveActivity(activity()); model.receiveState(state()); return model; }
 function requestFields(request) { return { command: request.command, workspaceId: request.payload.workspaceId, runtimeRecordId: request.payload.runtimeRecordId }; }
 
 test('T01_NineCellsUseTheFixedSlotPositions', () => {
@@ -412,6 +413,7 @@ test('T37_StoppedReasonTakesPriorityOverAnOldCommandError', () => {
 
 test('T38_DisplayUpdatesKeepClickAndDropCommandPinsStable', () => {
   const model = new OverviewModel('separate-revisions');
+  model.receiveActivity(activity());
   model.receiveState({ ...state(10), commandRevision: 4 });
   const dragRevision = model.commandRevision;
   const newer = { ...state(11), commandRevision: 4, lastError: 'Changes are not saved.' };
@@ -552,37 +554,80 @@ test('T46_JournalSurvivesViewSessionsWithoutChangingModelRevisions', () => {
 
 function journalDom() {
   const elements = new Map();
+  const frames = [];
+  const timers = new Map();
+  let nextTimer = 1;
   let gridRenders = 0;
+  let journalRenders = 0;
   let focusCalls = 0;
   let copiedText = '';
-  function makeElement(id = '') {
-    return {
-      id, listeners: {}, scrollTop: 0, scrollHeight: 0, clientHeight: 50, dataset: {}, style: {}, disabled: false,
+  function makeElement(id = '', tag = 'div') {
+    const node = {
+      id, tag, listeners: {}, children: [], attributes: {}, className: '', scrollTop: 0, scrollHeight: 0, clientHeight: 50, clientWidth: 100, dataset: {}, style: { setProperty(field, value) { this[field] = value; } }, disabled: false,
       addEventListener(name, callback) { this.listeners[name] = callback; },
-      matches(selector) { return selector === '.overview-shell button' && ['journal-copy', 'journal-clear'].includes(this.id); },
-      closest() { return null; },
+      matches(selector) {
+        if (selector === '.overview-shell button') return this.id.endsWith('-button') || ['journal-copy', 'journal-clear'].includes(this.id);
+        if (selector.startsWith('.')) return this.className.split(' ').includes(selector.slice(1));
+        if (selector === '[data-slot]') return this.dataset.slot !== undefined;
+        if (selector === '[data-workspace-id]') return this.dataset.workspaceId !== undefined;
+        const slot = selector.match(/^\[data-slot="([^"]+)"\]$/);
+        return !!slot && this.dataset.slot === slot[1];
+      },
+      closest(selector) { return this.matches(selector) ? this : this.parentElement?.closest(selector) || null; },
       click() { if (!this.disabled) return this.listeners.click?.(); },
-      focus() { focusCalls += 1; },
-      querySelector() { return null; },
-      querySelectorAll() { return []; },
-      replaceChildren() { gridRenders += 1; },
-      set textContent(value) { this.content = value; this.scrollHeight = value.split('\n').length * 18; },
+      focus() { focusCalls += 1; document.activeElement = this; },
+      querySelector(selector) { return this.querySelectorAll(selector)[0] || null; },
+      querySelectorAll(selector) {
+        const result = [];
+        for (const child of this.children) {
+          if (child.matches(selector)) result.push(child);
+          result.push(...child.querySelectorAll(selector));
+        }
+        return result;
+      },
+      append(...children) {
+        for (const child of children) {
+          if (child.tag === 'fragment') this.append(...child.children);
+          else { child.parentElement = this; this.children.push(child); }
+        }
+      },
+      replaceChildren(...children) { if (this.id === 'workspace-grid') gridRenders += 1; this.children = []; this.append(...children); },
+      setAttribute(field, value) { this.attributes[field] = String(value); },
+      setPointerCapture() {}, releasePointerCapture() {}, remove() {},
+      set textContent(value) { if (this.id === 'journal-lines') journalRenders += 1; this.content = String(value); this.scrollHeight = this.content.split('\n').length * 18; },
       get textContent() { return this.content || ''; }
     };
+    node.classList = {
+      toggle(name, enabled) { const classes = new Set(node.className.split(' ').filter(Boolean)); if (enabled) classes.add(name); else classes.delete(name); node.className = [...classes].join(' '); },
+      add(name) { this.toggle(name, true); }, remove(name) { this.toggle(name, false); }
+    };
+    return node;
   }
   const document = {
     activeElement: null,
     getElementById(id) { if (!elements.has(id)) elements.set(id, makeElement(id)); return elements.get(id); },
-    addEventListener() {}
+    createElement(tag) { return makeElement('', tag); }, createDocumentFragment() { return makeElement('', 'fragment'); },
+    addEventListener() {}, body: makeElement('body')
   };
+  const commands = [];
+  const neverReply = command => payload => { commands.push({ command, payload: JSON.parse(payload) }); return new Promise(() => {}); };
   const window = {
     document, navigator: { clipboard: { async writeText(text) { copiedText = text; } } },
     performance: { now: () => 10 },
-    chrome: { webview: { hostObjects: { GetWorkspaceOverviewState: () => new Promise(() => {}) } } },
-    addEventListener() {}, requestAnimationFrame() {}
+    chrome: { webview: { hostObjects: Object.fromEntries(['GetWorkspaceOverviewState', 'MoveWorkspaceWindow', 'FocusWorkspaceWindow', 'SwitchWorkspace', 'CloseWorkspaceOverview'].map(command => [command, neverReply(command)])) } },
+    addEventListener() {}, requestAnimationFrame(callback) { frames.push(callback); },
+    setTimeout(callback) { const timerId = nextTimer++; timers.set(timerId, callback); return timerId; },
+    clearTimeout(timerId) { timers.delete(timerId); }
   };
   vm.runInNewContext(fs.readFileSync(path.join(uiPath, 'overview.js'), 'utf8'), { window, ResizeObserver: class { observe() {} } });
-  return { window, document, elements, counts: () => ({ gridRenders, focusCalls }), copied: () => copiedText };
+  const fixture = {
+    window, document, elements, commands, counts: () => ({ gridRenders, focusCalls }), copied: () => copiedText,
+    journalRenders: () => journalRenders, pendingFrames: () => frames.length, pendingTimers: () => timers.size,
+    flushFrames() { for (const callback of frames.splice(0)) callback(); },
+    flushTimers() { const callbacks = [...timers.values()]; timers.clear(); for (const callback of callbacks) callback(); },
+    ready() { window.WorkspaceOverview.receiveActivity(activity()); window.WorkspaceOverview.receiveState(state()); this.flushFrames(); this.flushTimers(); }
+  };
+  return fixture;
 }
 
 test('T47_DiagnosticsUpdateOnlyJournalAndKeepManualScrollAndFocus', () => {
@@ -594,6 +639,7 @@ test('T47_DiagnosticsUpdateOnlyJournalAndKeepManualScrollAndFocus', () => {
   const before = fixture.counts();
   const snapshot = { sequence: 1, nowMs: 1000, entries: [{ sequence: 1, timeMs: 900, stage: 'background-failure', details: { reason: 'Apply failed' } }] };
   assert.equal(fixture.window.WorkspaceOverview.receiveDiagnostics(snapshot), true);
+  fixture.flushTimers();
   assert.match(lines.textContent, /background-failure/);
   assert.equal(lines.scrollTop, 42);
   assert.equal(fixture.document.activeElement, lines);
@@ -628,6 +674,7 @@ test('T49_ActionLoggingDoesNotObservePassiveKeysOrFloodPointerMoves', () => {
   fixture.window.WorkspaceOverview.input('random-text-key', 'KeyX');
   assert.equal(fixture.elements.get('journal-lines').textContent, before);
   fixture.window.WorkspaceOverview.input('north', 'KeyW');
+  fixture.flushTimers();
   assert.match(fixture.elements.get('journal-lines').textContent, /ACTION.*action=north.*keyId=KeyW/);
   assert.match(fixture.elements.get('journal-lines').textContent, /LOCAL.*no command sent/);
 });
@@ -667,6 +714,175 @@ test('T52_UnknownHostDurationIsNotShownAsZero', () => {
   journal.append('LOCAL', { action: 'confirm' });
   assert.equal(journal.entries[1].elapsedMs, 0);
   assert.match(journal.text(), /LOCAL.*\| 0 ms/);
+});
+
+test('T55_UnknownActivityIsFailClosedWithoutChangingWorkspaceState', () => {
+  const model = new OverviewModel('unknown-activity');
+  model.receiveState(state());
+  const before = clone(model.state);
+  assert.equal(model.canChangeWindows(), false);
+  assert.equal(model.switchSelected(), null);
+  assert.equal(model.moveWindow('window-one', 'workspace-e'), null);
+  assert.equal(model.activateWindow('window-one'), null);
+  assert.match(model.windowActionReason(), /Waiting for engine status/);
+  for (const invalid of [{}, activity(-1), activity(1, 'true'), activity(1, false, { switchingEnabled: undefined }), activity(1, false, { attempt: -1 })]) assert.equal(model.receiveActivity(invalid), false);
+  assert.deepEqual(model.state, before);
+  assert.equal(model.commandRevision, 1);
+  assert.equal(model.revision, 1);
+  const html = fs.readFileSync(path.join(uiPath, 'overview.html'), 'utf8');
+  assert.match(html, /id="confirm-button"[^>]*\bdisabled/);
+  assert.match(html, /id="switch-button"[^>]*\bdisabled/);
+});
+
+test('T56_BusyBlocksAllWindowActionsButKeepsViewBackAndClose', () => {
+  const model = readyModel();
+  const before = clone(model.state);
+  model.receiveActivity(activity(1, true));
+  assert.equal(model.canChangeWindows(), false);
+  assert.equal(model.moveWindow('window-one', 'workspace-e'), null);
+  assert.equal(model.activateWindow('window-one'), null);
+  assert.equal(model.switchSelected(), null);
+  for (const command of ['SwitchWorkspace', 'FocusWorkspaceWindow', 'MoveWorkspaceWindow']) assert.equal(model.createRequest(command), null);
+  assert.equal(model.input('back'), null);
+  assert.equal(model.level, 'space');
+  assert.equal(model.input('confirm'), null);
+  assert.equal(model.level, 'window');
+  model.input('east');
+  assert.equal(model.selectedWindowId, 'window-two');
+  assert.equal(model.input('back'), null);
+  assert.equal(model.input('back').command, 'CloseWorkspaceOverview');
+  assert.deepEqual(model.state, before);
+  assert.equal(model.commandRevision, 1);
+  assert.equal(model.revision, 1);
+});
+
+test('T57_IdleNeedsBothCapabilitiesAndCannotUseAnOlderActivity', () => {
+  const model = readyModel();
+  model.receiveActivity(activity(2, true));
+  assert.equal(model.receiveActivity(activity(1, false)), true);
+  assert.equal(model.canChangeWindows(), false);
+  model.receiveActivity(activity(3, false, { switchingEnabled: 0 }));
+  assert.equal(model.canChangeWindows(), false);
+  model.receiveActivity(activity(4, false));
+  assert.equal(model.canChangeWindows(), true);
+  model.receiveState({ ...state(2), switchingEnabled: 0, lastError: 'Stopped after a real failure.' });
+  model.receiveActivity(activity(5, false));
+  assert.equal(model.canChangeWindows(), false);
+  assert.equal(model.errorMessage(), 'Stopped after a real failure.');
+  model.receiveState(state(3));
+  model.receiveActivity(activity(6, 0, { switchingEnabled: 1 }));
+  assert.equal(model.canChangeWindows(), true);
+});
+
+test('T58_BusyUpdatesControlsWithoutGridOrJournalChangesAndStopsAnActiveDrag', () => {
+  const fixture = journalDom();
+  fixture.ready();
+  fixture.window.WorkspaceOverview.input('confirm', 'Enter');
+  fixture.flushFrames();
+  fixture.flushTimers();
+  const before = fixture.counts();
+  const priorText = fixture.elements.get('journal-lines').textContent;
+  assert.equal(fixture.window.WorkspaceOverview.receiveActivity(activity(1, true)), true);
+  assert.equal(fixture.elements.get('switch-button').disabled, true);
+  assert.equal(fixture.elements.get('confirm-button').disabled, true);
+  assert.match(fixture.elements.get('activity-status').textContent, /Busy: verify/);
+  assert.doesNotMatch(fixture.elements.get('key-hints').textContent, /Drag a window to move it/);
+  assert.deepEqual(fixture.counts(), before);
+  assert.equal(fixture.elements.get('journal-lines').textContent, priorText);
+  fixture.window.WorkspaceOverview.receiveActivity(activity(2));
+  const grid = fixture.elements.get('workspace-grid');
+  const rectangle = grid.querySelector('.window-rect');
+  const pointer = { target: rectangle, button: 0, isPrimary: true, pointerId: 7, clientX: 0, clientY: 0, preventDefault() {} };
+  grid.listeners.pointerdown(pointer);
+  fixture.document.elementFromPoint = () => grid.querySelector('[data-slot="e"]');
+  grid.listeners.pointermove({ ...pointer, clientX: 20, clientY: 20 });
+  fixture.window.WorkspaceOverview.receiveActivity(activity(3, true));
+  grid.listeners.pointerup({ ...pointer, clientX: 20, clientY: 20 });
+  fixture.flushFrames();
+  fixture.flushTimers();
+  assert.match(fixture.elements.get('journal-lines').textContent, /DRAG CANCEL.*Engine is busy/);
+  assert.equal(fixture.commands.filter(request => request.command === 'MoveWorkspaceWindow').length, 0);
+  assert.equal(fixture.counts().gridRenders, before.gridRenders);
+});
+
+test('T59_RepeatedDisplayPushesAndSelectionInputsShareOneFrameWithoutGridReplacement', () => {
+  const fixture = journalDom();
+  fixture.ready();
+  const grid = fixture.elements.get('workspace-grid');
+  const originalCell = grid.children[0];
+  const before = fixture.window.WorkspaceOverview.getRenderStats();
+  for (let idx = 2; idx <= 101; idx += 1) {
+    fixture.window.WorkspaceOverview.receiveState({ ...state(idx), commandRevision: 1 });
+    fixture.window.WorkspaceOverview.input('east', 'KeyD');
+  }
+  assert.equal(fixture.pendingFrames(), 1);
+  fixture.flushFrames();
+  const after = fixture.window.WorkspaceOverview.getRenderStats();
+  assert.equal(after.frames, before.frames + 1);
+  assert.equal(after.gridBuilds, before.gridBuilds);
+  assert.equal(grid.children[0], originalCell);
+  assert.equal(grid.querySelector('[data-slot="ne"]').attributes['aria-selected'], 'true');
+  const latest = state(102);
+  latest.workspaces[0].windows[0].title = 'Changed preview';
+  fixture.window.WorkspaceOverview.receiveState(latest);
+  fixture.flushFrames();
+  assert.equal(fixture.window.WorkspaceOverview.getRenderStats().gridBuilds, before.gridBuilds + 1);
+});
+
+test('T60_JournalBurstUsesOneTimerAndDoesNotDelayCommands', () => {
+  const fixture = journalDom();
+  fixture.ready();
+  const journalRenders = fixture.journalRenders();
+  for (let idx = 1; idx <= 50; idx += 1) fixture.window.WorkspaceOverview.receiveDiagnostics({ sequence: idx, nowMs: 1000, entries: [{ sequence: idx, timeMs: 1000, stage: 'phase', details: {} }] });
+  assert.equal(fixture.pendingTimers(), 1);
+  assert.equal(fixture.journalRenders(), journalRenders);
+  fixture.elements.get('switch-button').click();
+  assert.equal(fixture.commands.filter(request => request.command === 'SwitchWorkspace').length, 1);
+  assert.equal(fixture.journalRenders(), journalRenders);
+  fixture.flushTimers();
+  assert.equal(fixture.journalRenders(), journalRenders + 1);
+  assert.equal(fixture.window.WorkspaceOverview.receiveDiagnostics({ sequence: 50, entries: [] }), true);
+  assert.equal(fixture.pendingTimers(), 0);
+});
+
+test('T61_RenderTimingIsDetachedAndDoesNotCreateAnotherGridFrame', () => {
+  const fixture = journalDom();
+  let timeMs = 0;
+  fixture.window.performance.now = () => { timeMs += 20; return timeMs; };
+  fixture.ready();
+  const stats = fixture.window.WorkspaceOverview.getRenderStats();
+  assert.equal(stats.lastRenderMs, 20);
+  assert.equal(stats.gridBuilds, 1);
+  stats.gridBuilds = 999;
+  assert.equal(fixture.window.WorkspaceOverview.getRenderStats().gridBuilds, 1);
+  assert.equal(fixture.pendingFrames(), 0);
+  assert.match(fixture.elements.get('journal-lines').textContent, /UI RENDER.*20 ms/);
+  process.stdout.write('PROFILE: Overview UI fake DOM: one initial grid build; 20 ms injected frame; no render loop\n');
+});
+
+test('T62_DisplayUpdatesDuringDragKeepNodesAndTheOriginalCommandPin', () => {
+  const fixture = journalDom();
+  fixture.ready();
+  const grid = fixture.elements.get('workspace-grid');
+  const rectangle = grid.querySelector('.window-rect');
+  const originalCell = grid.children[0];
+  const pointer = { target: rectangle, button: 0, isPrimary: true, pointerId: 9, clientX: 0, clientY: 0, preventDefault() {} };
+  grid.listeners.pointerdown(pointer);
+  fixture.document.elementFromPoint = () => grid.querySelector('[data-slot="e"]');
+  grid.listeners.pointermove({ ...pointer, clientX: 20, clientY: 20 });
+  const updated = { ...state(4), commandRevision: 1 };
+  updated.workspaces[0].windows[0].title = 'A new title while dragging';
+  fixture.window.WorkspaceOverview.receiveState(updated);
+  fixture.flushFrames();
+  assert.equal(grid.children[0], originalCell);
+  grid.listeners.pointerup({ ...pointer, clientX: 20, clientY: 20 });
+  const moves = fixture.commands.filter(request => request.command === 'MoveWorkspaceWindow');
+  assert.equal(moves.length, 1);
+  assert.equal(moves[0].payload.basedOnRevision, 1);
+  assert.equal(moves[0].payload.workspaceId, 'workspace-e');
+  assert.equal(fixture.pendingFrames(), 1);
+  fixture.flushFrames();
+  assert.equal(fixture.window.WorkspaceOverview.getRenderStats().gridBuilds, 2);
 });
 
 async function copyChecks() {

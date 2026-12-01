@@ -58,6 +58,9 @@ h1 { margin: 0; font-size: 21px; font-weight: 600; letter-spacing: -.3px; }
 #selection-info { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #message { flex: 1; color: #f1ca88; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #revision-info { white-space: nowrap; color: #8295ad; }
+#activity-status { white-space: nowrap; color: #91b79a; }
+#activity-status.is-busy { color: #f1ca88; }
+.window-rect[aria-disabled="true"] { cursor: default; }
 .overview-journal { min-height: 0; border: 1px solid #364454; border-radius: 7px; background: #141d27; }
 .overview-journal > summary { padding: 6px 10px; cursor: pointer; color: #c9d7e7; font-size: 12px; }
 .overview-journal[open] { height: clamp(150px, 22vh, 190px); }

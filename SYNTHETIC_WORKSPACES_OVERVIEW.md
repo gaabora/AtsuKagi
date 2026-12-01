@@ -324,6 +324,7 @@ Bridge rules:
 - Use JSON for structured input and output.
 - Include a monotonic `modelRevision` in every full state and pushed update.
 - Include a separate monotonic `commandRevision` for session, open/enabled state, slot mapping, and live preview-window identity and workspace assignment. Window titles, preview geometry, focus markers, appearance, messages, and model publication alone must not change this revision.
+- Send live activity through a separate sequence with `busy`, `phase`, `attempt`, and `switchingEnabled`. It does not change either revision. Combine host activity sends with a 10 ms timer and send queued final state before idle activity.
 - Give each mutation a unique `requestId` and `basedOnRevision` from `commandRevision`, not from the display revision. A drag keeps the command revision from its start.
 - Return the same request ID and the resulting revision in success or error.
 - Reject a stale mutation when it could overwrite newer host state.
@@ -345,12 +346,15 @@ Bridge rules:
 - A failed WebView command does not change persisted state.
 - Opening or closing the overview cannot change the active application unexpectedly.
 - Overview close always removes its router contexts.
+- Show live ready, busy phase, or unavailable status. Move, Focus, and Switch need a current state capability, a known live capability, and idle activity. Busy updates cancel an active drag and block new window actions; they do not queue an old command for later execution. View selection remains available.
+- Combine repeated view updates into one animation frame. Keep grid nodes when only selection or availability changes. Combine Journal text updates with one 50 ms timer. These timers must not delay commands or replace native verification.
 
 ### Action journal
 
 - Show a visible, collapsible Journal panel below the grid, with Copy and Clear view controls and a scroll area. Keep at most 300 rows and preserve manual scroll position.
 - Record only action-related input: overview navigation, selection, buttons, and drag start, drop, or cancellation. Do not record ordinary typing, pointer movement, or unrelated controls.
 - Distinguish local selection, sent requests, confirmed results, rejection, retry, and rollback. Show the request and transaction IDs, safe window identity, source and destination workspace, actual final assignment, and phase and total durations. Show unknown time as unknown.
+- Split explicit action timings into native refresh, cache update, identity, plan, read-back, saving, overview projection, WebView setup, and input configuration. Keep frontend render counts and elapsed render time separate from total command time.
 - Retain the host journal and local view history across overview hide and reopen. Clear view hides earlier rows without clearing the main application log. No diagnostic data belongs in the saved workspace file.
 - Use a separate diagnostic sequence and delivery channel. Journal updates must not change either state revision, replace the workspace grid, or take focus.
 - Keep host records in bounded memory, with an injected monotonic clock. Forward batches to the existing application log. Errors in diagnostics must not change the result of a workspace command.

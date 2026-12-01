@@ -26,6 +26,8 @@ class SyntheticOverviewRuntimeDouble {
     this.RestoreCount := 0
     this.RestoredId := ""
     this.Busy := false
+    this.ActivitySequence := 0
+    this.OnActivityChanged := 0
     this.RestoreFails := false
     this.FocusFails := false
     this.MoveFails := false
@@ -51,6 +53,12 @@ class SyntheticOverviewRuntimeDouble {
 
   IsApplyingTransaction() {
     return this.Busy
+  }
+
+  IsBusy() => this.Busy
+
+  GetActivity() {
+    return Map("sequence", this.ActivitySequence, "busy", this.Busy, "phase", this.Busy ? "verify" : "", "attempt", this.Busy ? 1 : 0, "switchingEnabled", !!this.SwitchingEnabled)
   }
 
   Refresh() {
@@ -144,6 +152,8 @@ class SyntheticOverviewHostDouble {
     this.DiagnosticSnapshots := []
     this.DiagnosticScheduleCount := 0
     this.DiagnosticScheduled := 0
+    this.Activities := []
+    this.ActivityScheduled := 0
   }
 
   Open(callback, state, dimOtherMonitors:=true) {
@@ -158,6 +168,7 @@ class SyntheticOverviewHostDouble {
   Hide() {
     this.HideCount += 1
     this.CancelDiagnostics()
+    this.CancelActivity()
     if (this.HideFails)
       throw Error("Test WebView hide failed")
   }
@@ -177,6 +188,24 @@ class SyntheticOverviewHostDouble {
 
   SendDiagnostics(snapshot) {
     this.DiagnosticSnapshots.Push(snapshot)
+  }
+
+  SendActivity(activity) {
+    this.Activities.Push(activity)
+  }
+
+  ScheduleActivity(callback, delayMs) {
+    this.ActivityScheduled := callback
+  }
+
+  CancelActivity() {
+    this.ActivityScheduled := 0
+  }
+
+  FireActivity() {
+    callback := this.ActivityScheduled
+    this.ActivityScheduled := 0
+    callback.Call()
   }
 
   ScheduleDiagnostics(callback, delayMs) {
@@ -732,6 +761,34 @@ class SyntheticWorkspacesOverviewTests {
       details := entries[entries.Length]["details"]
       Yunit.assert(fixture.Runtime.MoveCount = 1 && details["replayed"] && InStr(details["result"], "no command repeated"), "cached replies must be distinct from another actual move")
     } finally fixture.Stop()
+  }
+
+  T35_LiveBusyActivityUsesItsOwnTimerAndKeepsBothRevisions() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Overview.Show()
+      before := fixture.Overview.GetState()
+      stateCount := fixture.Host.States.Length
+      fixture.Runtime.Busy := true
+      fixture.Runtime.ActivitySequence += 1
+      fixture.Runtime.OnActivityChanged.Call()
+      fixture.Host.FireActivity()
+      activity := fixture.Host.Activities[fixture.Host.Activities.Length]
+      Yunit.assert(activity["busy"] && activity["phase"] = "verify" && fixture.Host.States.Length = stateCount, "busy must arrive through the independent activity channel without a state push")
+      reply := fixture.Overview.HandleCommand("MoveWorkspaceWindow", Map("requestId", "busy-live", "basedOnRevision", before["commandRevision"], "runtimeRecordId", fixture.Runtime.Cache.GetByHwnd(1001).RuntimeRecordId, "workspaceId", "workspace-3"))
+      Yunit.assert(!reply["ok"] && reply["error"]["code"] = "workspace-busy" && !fixture.Runtime.MoveCount && !fixture.Runtime.RefreshCount, "the host must keep rejecting busy mutations before any read or move")
+      Yunit.assert(reply["state"]["modelRevision"] = before["modelRevision"] && reply["state"]["commandRevision"] = before["commandRevision"], "live activity must not invalidate a command revision")
+      fixture.Runtime.Busy := false
+      fixture.Runtime.SwitchingEnabled := false
+      fixture.Runtime.ActivitySequence += 1
+      fixture.Runtime.OnActivityChanged.Call()
+      fixture.Host.FireActivity()
+      activity := fixture.Host.Activities[fixture.Host.Activities.Length]
+      Yunit.assert(!activity["busy"] && !activity["switchingEnabled"], "idle after a failure must not advertise live switching capability")
+    } finally {
+      fixture.Runtime.Busy := false
+      fixture.Stop()
+    }
   }
 }
 

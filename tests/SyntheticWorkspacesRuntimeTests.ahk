@@ -81,7 +81,168 @@ class SyntheticWorkspaceSnapshotBackendTestDouble {
    }
 }
 
+class SyntheticWindowMetadataMonitorDouble {
+   __New() {
+      this.ReadCount := 0
+   }
+
+   ReadMonitors() {
+      this.ReadCount += 1
+      return [Map("key", "test-monitor")]
+   }
+}
+
+class SyntheticWindowMetadataBackendDouble extends WindowsSyntheticWorkspaceWindowBackend {
+   __New(internalRule:=0) {
+      this.TestMonitors := SyntheticWindowMetadataMonitorDouble()
+      super.__New(0, 0, 900, internalRule, this.TestMonitors)
+      this.MetadataReadCount := 0
+      this.CurrentIdentity := "first-app-id"
+   }
+
+   _readWindowAppMetadata(snapshot, windowHwnd) {
+      this.MetadataReadCount += 1
+      snapshot["executablePath"] := "C:\Apps\Test.exe"
+      snapshot["executableName"] := "Test.exe"
+      snapshot["appUserModelId"] := this.CurrentIdentity
+      snapshot["appUserModelIdAvailable"] := true
+   }
+}
+
+class SyntheticWindowBatchBackendDouble extends SyntheticWindowMetadataBackendDouble {
+   __New() {
+      super.__New()
+      this.Rows := Map(1101, CreateSyntheticWorkspaceRuntimeSnapshot(1101), 1102, CreateSyntheticWorkspaceRuntimeSnapshot(1102))
+      this.Ranks := Map(1101, 3, 1102, 4)
+      this.RankReadCount := 0
+      this.SnapshotReadCount := 0
+      this.RemoveDuringRead := 0
+      this.FailRanks := false
+   }
+
+   _readStackRanks() {
+      this.RankReadCount += 1
+      if (this.FailRanks)
+         throw Error("Test rank read failed")
+      return this.Ranks.Clone()
+   }
+
+   _isWindow(windowHwnd) {
+      return this.Rows.Has(windowHwnd)
+   }
+
+   _readWindowSnapshot(windowHwnd, stackIndex) {
+      this.SnapshotReadCount += 1
+      if (this.RemoveDuringRead = windowHwnd) {
+         this.Rows.Delete(windowHwnd)
+         throw Error("Test window disappeared")
+      }
+      snapshot := this.Rows[windowHwnd].Clone()
+      snapshot["stackIndex"] := stackIndex
+      return this._completeWindowSnapshot(snapshot, windowHwnd)
+   }
+}
+
 class SyntheticWorkspacesRuntimeTests {
+   T11_IgnoredHeaderReadsDoNotNeedAppMetadata() {
+      backend := SyntheticWindowMetadataBackendDouble()
+      for propertyName in ["visible", "cloaked", "toolWindow"] {
+         snapshot := CreateSyntheticWorkspaceRuntimeSnapshot(1001, Map("executablePath", "", "executableName", "", "title", "Fresh title", "topmost", true))
+         snapshot[propertyName] := propertyName != "visible"
+         backend._completeWindowSnapshot(snapshot, 1001)
+         backend._applyClassification(snapshot)
+         Yunit.assert(snapshot["classification"] = "ignored" && backend.MetadataReadCount = 0)
+         Yunit.assert(snapshot["title"] = "Fresh title" && snapshot["topmost"] && snapshot["pid"] = 2001)
+         Yunit.assert(snapshot["geometry"]["width"] = 800 && snapshot["rootOwnerHwnd"] = 1001 && snapshot["appUserModelId"] = "")
+      }
+   }
+
+   T12_ExcludedMetadataFastPathKeepsShellAndFailurePriority() {
+      for overrides in [Map("visible", false, "pid", 900), Map("visible", false, "windowClass", "WorkerW"), Map("visible", false, "snapshotFailed", true)] {
+         backend := SyntheticWindowMetadataBackendDouble()
+         snapshot := CreateSyntheticWorkspaceRuntimeSnapshot(1001, overrides)
+         backend._completeWindowSnapshot(snapshot, 1001)
+         backend._applyClassification(snapshot)
+         Yunit.assert(backend.MetadataReadCount = 1 && snapshot["classification"] != "ignored")
+      }
+      backend := SyntheticWindowMetadataBackendDouble((*) => Integer("failed internal rule"))
+      snapshot := CreateSyntheticWorkspaceRuntimeSnapshot(1001, Map("visible", false))
+      backend._completeWindowSnapshot(snapshot, 1001)
+      backend._applyClassification(snapshot)
+      Yunit.assert(backend.MetadataReadCount = 1 && snapshot["classification"] = "unsupported" && snapshot["classificationReason"] = "internal-window check failed")
+      backend := SyntheticWindowMetadataBackendDouble((*) => true)
+      snapshot := CreateSyntheticWorkspaceRuntimeSnapshot(1001, Map("pid", 900))
+      backend._completeWindowSnapshot(snapshot, 1001)
+      backend._applyClassification(snapshot)
+      Yunit.assert(!backend.MetadataReadCount && snapshot["classification"] = "ignored", "an internal surface keeps priority over a shell process")
+   }
+
+   T13_ShownWindowsAndAppIdentityAreAlwaysFresh() {
+      backend := SyntheticWindowMetadataBackendDouble()
+      hidden := CreateSyntheticWorkspaceRuntimeSnapshot(1001, Map("visible", false))
+      backend._completeWindowSnapshot(hidden, 1001)
+      shown := CreateSyntheticWorkspaceRuntimeSnapshot(1001)
+      backend._completeWindowSnapshot(shown, 1001)
+      Yunit.assert(shown["appUserModelId"] = "first-app-id" && backend.MetadataReadCount = 1)
+      backend.CurrentIdentity := "changed-app-id"
+      changed := CreateSyntheticWorkspaceRuntimeSnapshot(1001)
+      backend._completeWindowSnapshot(changed, 1001)
+      Yunit.assert(changed["pid"] = shown["pid"] && changed["appUserModelId"] = "changed-app-id" && backend.MetadataReadCount = 2, "same live HWND and process must not freeze AppUserModelID")
+   }
+
+   T14_InternalRuleRunsOnceForEachCompletedSnapshot() {
+      ruleState := Map("calls", 0)
+      backend := SyntheticWindowMetadataBackendDouble((*) => (ruleState["calls"] += 1, false))
+      loop 2 {
+         snapshot := CreateSyntheticWorkspaceRuntimeSnapshot(1001)
+         backend._completeWindowSnapshot(snapshot, 1001)
+         backend._applyClassification(snapshot)
+         Yunit.assert(ruleState["calls"] = A_Index && snapshot["classification"] = "managed")
+      }
+   }
+
+   T15_WindowBatchReadsRanksAndMonitorsOnce() {
+      backend := SyntheticWindowBatchBackendDouble()
+      previousDetectHiddenWindows := A_DetectHiddenWindows
+      result := backend.ReadWindowSnapshots([1101, 1102, 1199])
+      Yunit.assert(backend.RankReadCount = 1 && backend.TestMonitors.ReadCount = 1 && backend.SnapshotReadCount = 2)
+      Yunit.assert(result.Count = 3 && result[1199] = 0 && result[1101]["stackIndex"] = 3 && result[1102]["stackIndex"] = 4)
+      Yunit.assert(result[1101]["classification"] = "managed" && A_DetectHiddenWindows = previousDetectHiddenWindows)
+   }
+
+   T16_WindowBatchDoesNotCachePidOrCurrentState() {
+      backend := SyntheticWindowBatchBackendDouble()
+      first := backend.ReadWindowSnapshots([1101])
+      backend.Rows[1101]["pid"] := 9001
+      backend.Rows[1101]["title"] := "Changed title"
+      backend.Rows[1101]["topmost"] := true
+      backend.Rows[1101]["ownerHwnd"] := 1102
+      backend.Rows[1101]["rootOwnerHwnd"] := 1102
+      backend.Ranks[1101] := 8
+      second := backend.ReadWindowSnapshots([1101])
+      Yunit.assert(first[1101]["pid"] != second[1101]["pid"] && second[1101]["pid"] = 9001)
+      Yunit.assert(second[1101]["title"] = "Changed title" && second[1101]["topmost"] && second[1101]["stackIndex"] = 8)
+      Yunit.assert(second[1101]["classification"] = "owned-dialog" && backend.MetadataReadCount = 2 && backend.RankReadCount = 2)
+   }
+
+   T17_WindowBatchKeepsOtherRowsWhenAWindowDisappears() {
+      backend := SyntheticWindowBatchBackendDouble()
+      backend.RemoveDuringRead := 1101
+      result := backend.ReadWindowSnapshots([1101, 1102])
+      Yunit.assert(result[1101] = 0 && result[1102]["classification"] = "managed" && backend.SnapshotReadCount = 2)
+   }
+
+   T18_WindowBatchRestoresReadModeAfterFailure() {
+      backend := SyntheticWindowBatchBackendDouble()
+      backend.FailRanks := true
+      previousDetectHiddenWindows := A_DetectHiddenWindows
+      caught := false
+      try backend.ReadWindowSnapshots([1101])
+      catch Error
+         caught := true
+      Yunit.assert(caught && A_DetectHiddenWindows = previousDetectHiddenWindows)
+   }
+
    T10_OnlyOwnedKnownD3DSurfacesAreExcluded() {
       backend := WindowsSyntheticWorkspaceWindowBackend(0, 0, 900)
       cases := [

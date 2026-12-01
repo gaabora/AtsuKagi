@@ -63,6 +63,12 @@ class WindowsSyntheticWorkspacePlacementBackend {
       return Map("success", false, "unsafeStack", true, "reason", "z-order band placement failed")
     if (!this._applyFocus(plan))
       return Map("success", false, "unsafeStack", false, "reason", "destination focus failed")
+    if (!plan.Get("preserveForeground", false)) {
+      shellHwnds := []
+      this._appendVisibleHwnds(shellHwnds, plan.Get("shellHwnds", []))
+      if (!this._raiseShellBand(shellHwnds))
+        return Map("success", false, "unsafeStack", true, "reason", "shell band placement after focus failed")
+    }
     return Map("success", true, "unsafeStack", false, "reason", "")
   }
 
@@ -428,15 +434,25 @@ class WindowsSyntheticWorkspacePlacementBackend {
         return false
       upperHwnd := windowHwnd
     }
+    if (!this._raiseShellBand(shellHwnds))
+      return false
+    ; A late foreign request must keep its final position below the shell.
+    specialAnchor := shellHwnds.Length ? shellHwnds[shellHwnds.Length] : WindowsSyntheticWorkspacePlacementBackend.HWND_TOPMOST
+    if (shellHwnds.Length && (!this._isWindow(specialAnchor) || !this._readTopmost(specialAnchor)))
+      return false
     specialHwnds := []
     this._appendGroups(specialHwnds, plan.Get("specialTopmostGroups", []))
     idx := specialHwnds.Length
     while (idx >= 1) {
       windowHwnd := specialHwnds[idx]
-      if (!this._setStackPosition(windowHwnd, WindowsSyntheticWorkspacePlacementBackend.HWND_TOPMOST))
+      if (!this._setStackPosition(windowHwnd, specialAnchor))
         return false
       idx -= 1
     }
+    return true
+  }
+
+  _raiseShellBand(shellHwnds) {
     idx := shellHwnds.Length
     while (idx >= 1) {
       if (!this._setStackPosition(shellHwnds[idx], WindowsSyntheticWorkspacePlacementBackend.HWND_TOPMOST))

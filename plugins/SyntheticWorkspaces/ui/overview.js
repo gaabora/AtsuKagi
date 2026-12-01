@@ -206,6 +206,7 @@
       this.state = null;
       this.revision = -1;
       this.commandRevision = -1;
+      this.activity = { sequence: -1, busy: true, phase: '', attempt: 0, switchingEnabled: false };
       this.selectedSlot = 'n';
       this.selectedWindowId = '';
       this.level = 'space';
@@ -241,8 +242,20 @@
     workspaceForSlot(slot) { return this.state?.workspaces.find(workspace => workspace.slot === slot); }
     workspaceForWindow(runtimeRecordId) { return this.state?.workspaces.find(workspace => workspace.windows.some(windowRecord => windowRecord.runtimeRecordId === runtimeRecordId)); }
     defaultWindow(windows) { return (windows.find(windowRecord => windowRecord.isActive) || windows.find(windowRecord => windowRecord.isLastActive) || windows[0])?.runtimeRecordId || ''; }
-    canChangeWindows() { return this.state?.switchingEnabled === true || this.state?.switchingEnabled === 1; }
-    errorMessage() { return (this.canChangeWindows() ? this.lastError || this.state?.lastError : this.state?.lastError || this.lastError) || ''; }
+    receiveActivity(activity) {
+      if (!activity || !Number.isInteger(activity.sequence) || activity.sequence < 0 || ![true, false, 0, 1].includes(activity.busy) || ![true, false, 0, 1].includes(activity.switchingEnabled) || typeof activity.phase !== 'string' || !Number.isInteger(activity.attempt) || activity.attempt < 0) return false;
+      if (activity.sequence > this.activity.sequence) this.activity = { sequence: activity.sequence, busy: !!activity.busy, phase: activity.phase.slice(0, 80), attempt: activity.attempt, switchingEnabled: !!activity.switchingEnabled };
+      return true;
+    }
+    hasWindowCapability() { return this.state?.switchingEnabled === true || this.state?.switchingEnabled === 1; }
+    canChangeWindows() { return this.hasWindowCapability() && this.activity.sequence >= 0 && this.activity.switchingEnabled && !this.activity.busy; }
+    windowActionReason() {
+      if (!this.hasWindowCapability()) return this.state?.lastError || 'Window actions are unavailable';
+      if (this.activity.sequence < 0) return 'Waiting for engine status';
+      if (!this.activity.switchingEnabled) return 'Window actions are unavailable';
+      return this.activity.busy ? 'Engine is busy: ' + (this.activity.phase || 'working') : '';
+    }
+    errorMessage() { return (this.hasWindowCapability() ? this.lastError || this.state?.lastError : this.state?.lastError || this.lastError) || ''; }
     canConfirm() {
       const workspace = this.workspaceForSlot(this.selectedSlot);
       return !!workspace && (this.canChangeWindows() || (this.level === 'space' && workspace.windows.length > 0));
@@ -364,6 +377,12 @@
   const grid = document.getElementById('workspace-grid');
   let drag = null;
   let ghost = null;
+  let renderScheduled = false;
+  let journalTimer = null;
+  let encodedState = null;
+  let displayKey = '';
+  let renderedGridKey = '';
+  const renderStats = { frames: 0, gridBuilds: 0, lastRenderMs: 0, totalRenderMs: 0 };
 
   function renderJournal() {
     const scrollTop = journalLines.scrollTop;
@@ -375,13 +394,21 @@
 
   function trace(stage, details = {}, elapsedMs = 0) {
     journal.append(stage, details, elapsedMs);
-    renderJournal();
+    scheduleJournal();
+  }
+
+  function scheduleJournal() {
+    if (journalTimer !== null) return;
+    journalTimer = root.setTimeout(() => {
+      journalTimer = null;
+      renderJournal();
+    }, 50);
   }
 
   function performAction(action, choose, details = {}) {
     trace('ACTION', { action, ...details });
     const request = choose();
-    if (!request) trace('LOCAL', { action, selectedSlot: model.selectedSlot.toUpperCase(), level: model.level, runtimeRecordId: model.selectedWindowId, result: 'view only; no command sent', reason: model.canChangeWindows() ? '' : 'Window actions are unavailable' });
+    if (!request) trace('LOCAL', { action, selectedSlot: model.selectedSlot.toUpperCase(), level: model.level, runtimeRecordId: model.selectedWindowId, result: 'view only; no command sent', reason: model.windowActionReason() });
     send(request);
   }
 
@@ -486,43 +513,90 @@
   }
 
   function render() {
+    if (renderScheduled) return;
+    renderScheduled = true;
+    root.requestAnimationFrame(flushRender);
+  }
+
+  function updateAvailability() {
+    const workspace = model.workspaceForSlot(model.selectedSlot);
+    document.getElementById('confirm-button').disabled = !model.canConfirm();
+    document.getElementById('switch-button').disabled = !workspace || !model.canChangeWindows();
+    const status = document.getElementById('activity-status');
+    status.textContent = model.activity.sequence < 0 ? 'Waiting for engine status' : model.activity.busy ? 'Busy: ' + (model.activity.phase || 'working') + (model.activity.attempt ? ' · attempt ' + model.activity.attempt : '') : model.canChangeWindows() ? 'Ready' : 'Window actions are unavailable';
+    status.classList.toggle('is-busy', model.activity.sequence < 0 || model.activity.busy);
+    grid.setAttribute('aria-busy', String(model.activity.sequence < 0 || model.activity.busy));
+    for (const rectangle of grid.querySelectorAll('.window-rect')) rectangle.setAttribute('aria-disabled', String(!model.canChangeWindows()));
+    const input = model.state?.input || {};
+    const keyLabels = values => (values || []).map(value => String(value).length === 1 ? String(value).toUpperCase() : String(value)).join(' / ');
+    document.getElementById('key-hints').textContent = 'W A S D: select · ' + (keyLabels(input.confirmKeys) || 'Enter') + ': confirm · ' + (keyLabels(input.backKeys) || 'Escape') + ': back · ' + (model.canChangeWindows() ? 'Drag a window to move it' : model.windowActionReason());
+  }
+
+  function flushRender() {
+    renderScheduled = false;
     if (!model.state) return;
+    const startedAt = root.performance.now();
     const focusedSlot = document.activeElement?.closest('[data-slot]')?.dataset.slot;
-    const fragment = document.createDocumentFragment();
-    const workspaces = model.displayWorkspaces();
-    for (const slot of SLOT_GRID) {
-      if (slot === 'center') {
-        const center = element('article', 'workspace-cell control-center');
-        center.dataset.slot = 'center';
-        center.tabIndex = model.selectedSlot === slot ? 0 : -1;
-        center.setAttribute('role', 'gridcell');
-        center.setAttribute('aria-selected', String(model.selectedSlot === slot));
-        center.classList.toggle('is-selected', model.selectedSlot === slot);
-        center.append(element('span', 'placeholder-label', 'Placeholder'), element('h2', '', 'Control Center'), element('p', '', 'Search, launches and settings are not part of this version.'));
-        fragment.append(center);
-      } else {
-        const workspace = workspaces.find(candidate => candidate.slot === slot);
-        if (workspace) fragment.append(renderWorkspace(workspace));
-      }
+    if (encodedState !== model.state) {
+      encodedState = model.state;
+      displayKey = JSON.stringify([model.state.monitors, model.state.workspaces]);
     }
-    grid.replaceChildren(fragment);
-    if (focusedSlot) grid.querySelector('[data-slot="' + model.selectedSlot + '"]')?.focus({ preventScroll: true });
+    const pendingMoves = [...model.pending.values()].filter(request => request.command === 'MoveWorkspaceWindow').map(request => [request.payload.runtimeRecordId, request.payload.workspaceId]);
+    const gridKey = displayKey + '|' + JSON.stringify(pendingMoves);
+    const rebuildGrid = !drag && gridKey !== renderedGridKey;
+    if (rebuildGrid) {
+      const fragment = document.createDocumentFragment();
+      const workspaces = model.displayWorkspaces();
+      for (const slot of SLOT_GRID) {
+        if (slot === 'center') {
+          const center = element('article', 'workspace-cell control-center');
+          center.dataset.slot = 'center';
+          center.tabIndex = model.selectedSlot === slot ? 0 : -1;
+          center.setAttribute('role', 'gridcell');
+          center.setAttribute('aria-selected', String(model.selectedSlot === slot));
+          center.classList.toggle('is-selected', model.selectedSlot === slot);
+          center.append(element('span', 'placeholder-label', 'Placeholder'), element('h2', '', 'Control Center'), element('p', '', 'Search, launches and settings are not part of this version.'));
+          fragment.append(center);
+        } else {
+          const workspace = workspaces.find(candidate => candidate.slot === slot);
+          if (workspace) fragment.append(renderWorkspace(workspace));
+        }
+      }
+      grid.replaceChildren(fragment);
+      renderedGridKey = gridKey;
+      renderStats.gridBuilds += 1;
+      if (focusedSlot) grid.querySelector('[data-slot="' + model.selectedSlot + '"]')?.focus({ preventScroll: true });
+      resizePreviews();
+    }
+    for (const cell of grid.querySelectorAll('[data-slot]')) {
+      const selected = cell.dataset.slot === model.selectedSlot;
+      cell.tabIndex = selected ? 0 : -1;
+      cell.setAttribute('aria-selected', String(selected));
+      cell.classList.toggle('is-selected', selected);
+      cell.classList.toggle('is-pending', [...model.pending.values()].some(request => request.payload.workspaceId === cell.dataset.workspaceId));
+    }
+    for (const rectangle of grid.querySelectorAll('.window-rect')) rectangle.classList.toggle('is-selected-window', model.level === 'window' && rectangle.dataset.runtimeRecordId === model.selectedWindowId);
     const workspace = model.workspaceForSlot(model.selectedSlot);
     const selectedWindow = workspace?.windows.find(windowRecord => windowRecord.runtimeRecordId === model.selectedWindowId);
     document.getElementById('selection-info').textContent = selectedWindow ? 'Window: ' + selectedWindow.title : workspace ? 'Workspace: ' + (workspace.label === workspace.badge ? workspace.directionLabel : workspace.label) : 'Control Center placeholder';
     document.getElementById('message').textContent = model.errorMessage();
     document.getElementById('revision-info').textContent = 'Revision ' + model.revision + (model.pending.size ? ' · ' + model.pending.size + ' pending' : '');
     document.getElementById('confirm-button').textContent = model.level === 'window' ? 'Switch to window' : 'Choose';
-    document.getElementById('confirm-button').disabled = !model.canConfirm();
-    document.getElementById('switch-button').disabled = !workspace || !model.canChangeWindows();
-    const input = model.state.input || {};
-    const keyLabels = values => (values || []).map(value => String(value).length === 1 ? String(value).toUpperCase() : String(value)).join(' / ');
-    document.getElementById('key-hints').textContent = 'W A S D: select · ' + (keyLabels(input.confirmKeys) || 'Enter') + ': confirm · ' + (keyLabels(input.backKeys) || 'Escape') + ': back · ' + (model.canChangeWindows() ? 'Drag a window to move it' : 'Window actions are unavailable');
-    root.requestAnimationFrame(resizePreviews);
+    updateAvailability();
+    renderStats.frames += 1;
+    renderStats.lastRenderMs = Math.max(0, root.performance.now() - startedAt);
+    renderStats.totalRenderMs += renderStats.lastRenderMs;
+    if (renderStats.lastRenderMs >= 16) trace('UI RENDER', { phase: rebuildGrid ? 'grid rebuild' : 'selection and controls', windowCount: model.state.workspaces.reduce((count, item) => count + item.windows.length, 0) }, renderStats.lastRenderMs);
   }
 
   async function send(request) {
     if (!request) { render(); return; }
+    if (['MoveWorkspaceWindow', 'FocusWorkspaceWindow', 'SwitchWorkspace'].includes(request.command) && !model.canChangeWindows()) {
+      model.pending.delete(request.payload.requestId);
+      trace('NOT SENT', { requestId: request.payload.requestId, command: request.command, reason: model.windowActionReason() });
+      render();
+      return;
+    }
     const startedAt = root.performance.now();
     const sourceWorkspace = model.workspaceForWindow(request.payload.runtimeRecordId) || model.state?.workspaces.find(workspace => workspace.id === model.state.activeWorkspaceId);
     const sourceWorkspaceId = sourceWorkspace?.id || '';
@@ -539,12 +613,12 @@
       const stateIgnored = response.modelRevision < model.revision;
       model.applyReply(response);
       journal.recordReply(request, response, sourceWorkspaceId, root.performance.now() - startedAt, stateIgnored);
-      renderJournal();
+      scheduleJournal();
     } catch (error) {
       const response = { ok: false, requestId: request.payload.requestId, modelRevision: model.revision, error: { message: error.message || 'The overview command failed' } };
       model.applyReply(response);
       journal.recordReply(request, response, sourceWorkspaceId, root.performance.now() - startedAt);
-      renderJournal();
+      scheduleJournal();
     }
     render();
   }
@@ -582,7 +656,7 @@
   });
   grid.addEventListener('pointermove', event => {
     if (!drag || event.pointerId !== drag.pointerId) return;
-    if (!model.canChangeWindows()) { finishDrag('Window actions are unavailable'); return; }
+    if (!model.canChangeWindows()) { finishDrag(model.windowActionReason()); return; }
     if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 6) return;
     if (!drag.moved) trace('DRAG START', { runtimeRecordId: drag.runtimeRecordId, sourceWorkspaceId: drag.sourceWorkspaceId, requestedRevision: drag.basedOnRevision });
     drag.moved = true;
@@ -607,7 +681,7 @@
       trace('DROP', { runtimeRecordId: completed.runtimeRecordId, sourceWorkspaceId: completed.sourceWorkspaceId, destinationWorkspaceId: completed.targetWorkspaceId });
       const request = model.moveWindow(completed.runtimeRecordId, completed.targetWorkspaceId);
       if (request) request.payload.basedOnRevision = completed.basedOnRevision;
-      else trace('DRAG CANCEL', { runtimeRecordId: completed.runtimeRecordId, reason: model.canChangeWindows() ? 'No valid different workspace target' : 'Window actions are unavailable' });
+      else trace('DRAG CANCEL', { runtimeRecordId: completed.runtimeRecordId, reason: model.windowActionReason() || 'No valid different workspace target' });
       send(request);
     } else performAction('click-window', () => model.activateWindow(completed.runtimeRecordId), { runtimeRecordId: completed.runtimeRecordId });
   });
@@ -645,9 +719,18 @@
     receiveDiagnostics(snapshot) {
       if (!snapshot || !Number.isInteger(snapshot.sequence) || snapshot.sequence < 0 || !Array.isArray(snapshot.entries)) return false;
       const changed = journal.receiveDiagnostics(snapshot);
-      if (changed) renderJournal();
+      if (changed) scheduleJournal();
       return true;
     },
+    receiveActivity(activity) {
+      const previousSequence = model.activity.sequence;
+      if (!model.receiveActivity(activity)) return false;
+      if (model.activity.sequence === previousSequence) return true;
+      if (drag && !model.canChangeWindows()) finishDrag(model.windowActionReason());
+      updateAvailability();
+      return true;
+    },
+    getRenderStats() { return { ...renderStats }; },
     input(action, keyId = '') {
       if (!['north', 'south', 'west', 'east', 'confirm', 'back'].includes(action)) return;
       if (drag) finishDrag('Another overview action was selected');

@@ -19,7 +19,7 @@
 - `CapsLockSession.ahk` owns the portable CapsLock session, direction masks, fixed 100 ms stability rule, tap/legacy arbitration, and both switch modes.
 - `InputBindings.ahk` resolves configured CapsLock actions and the exact bindings owned by the app router.
 - `OverviewInputBindings.ahk` validates extra confirm/back keys, retains Enter/Escape, and builds centrally dispatched overview navigation bindings and visible hints.
-- `OverviewRuntime.ahk` owns overview lifecycle, safe snapshots, monotonic bridge revisions, idempotent typed requests, focus capture, and 50 ms combined state pushes.
+- `OverviewRuntime.ahk` owns overview lifecycle, safe snapshots, monotonic bridge revisions, idempotent typed requests, focus capture, 50 ms combined state pushes, and separate 10 ms live activity updates.
 - `WorkspaceDiagnostics.ahk` owns the bounded in-memory action journal, safe scalar fields, injected monotonic time, and detached diagnostic snapshots.
 - `WorkspaceRuntime.ahk` owns initial refresh, event-driven cache updates, focus history, light reconciliation repair, guarded switch transactions, owner-group assignment, conditional rollback state, suspend recovery, and stale HWND removal.
 - The top-level `plugins/SyntheticWorkspaces.ahk` file delegates the shared descriptor and owns public actions, app suspend/resume hooks, runtime status, and app-exit lifecycle.
@@ -37,6 +37,8 @@
 - Startup reports safe stage names through the optional host callback. Native discovery progress reports counts and operation names, not window handles, process IDs, titles, or paths. Missing or failed diagnostics callbacks must not change startup behavior.
 - Portable files must not call `WinGet*`, `WinMove`, `DllCall`, or other platform APIs.
 - A switch commits the active workspace and one model revision only after apply and read-back verification; it permits one refresh and repair pass.
+- Runtime busy state covers selected-window preparation, the transaction, cleanup, and saving. Publish its sequence, phase, attempt, and switching capability outside model revisions. Reject nested window actions; defer inactive-window activation through reconciliation while busy. Send a queued complete state before the final idle activity update.
+- Keep ignored windows in the full live cache, but omit them from placement and rollback plans. Read planned windows through the optional batch snapshot boundary without losing fresh identity, classification, or read-back checks.
 - After a successful apply, an optional placement wait may read back delayed native results. Keep the same plan, transaction guard, pending entries, and event checks during this bounded wait. A real external change, stop, or event-delivery failure stops the wait. Keep the later read-back and commit barriers.
 - Transaction events must reflect a relevant state change. Ignore unchanged notifications and non-focus events for excluded windows. Keep a distinct show event for expected restoration, and keep real creation, disappearance, external geometry, and unexpected focus changes guarded.
 - Switch errors identify the failed attempt and phase. Use current event or backend verification details, not a reason from an earlier attempt. Diagnostics use runtime IDs rather than native handles or private paths.
@@ -67,6 +69,7 @@
 - Keep the last 300 diagnostic records across overview hide and reopen. Only overview action input, command results, transaction phases, and delivery failures belong in this journal, not ordinary typing, pointer movement, unchanged snapshots, or routine scans. Do not write a separate log file or save diagnostics in workspace state.
 - Diagnostic delivery uses its own sequence and 50 ms timer, separate from both model revisions and state pushes. An append changes memory and schedules work only. Failed clocks, observers, or output must not change command results, guards, or focus. Missing time is unknown, not zero.
 - Correlate requests and transactions with explicit detached context. Record final window assignment after commit or rollback; a requested or optimistic move is not a confirmed move. Keep command IDs, phase times, attempts, and safe failure reasons, without titles, native IDs, or paths.
+- Explicit action timing separates native refresh, cache update, identity matching, plan preparation, read-back, saving, overview projection, and input configuration. Routine scans remain quiet. Stack repair records its trigger without private window data.
 - Overview action bindings pass their configured key ID through central dispatch only to label diagnostics. This is not a keyboard observer. The plugin also sends diagnostic batches to the existing app logger, with detailed phases at DEBUG and failures at ERROR.
 - Exclude overview and dim HWNDs from the cache, focus history, and inactive-window activation. Keep global CapsLock input available when the overview is not foreground, but pass ordinary typing through.
 - Host snapshots contain no HWND, PID, executable paths, or native icon handles. Bridge requests use current runtime IDs, strict fields, request IDs, and revisions; only data-image icons cross the bridge.

@@ -13,6 +13,8 @@ class WindowsSyntheticWorkspaceOverviewHost {
     this._webView := 0
     this._commandCallback := 0
     this._latestState := Map()
+    this._latestActivity := Map()
+    this._scheduledActivityCallback := 0
     this._latestDiagnostics := 0
     this._internalHwnds := Map()
     this._dimLayers := []
@@ -66,6 +68,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
       this._webView.Show(this._showOptions(selectedMonitor))
       this._isOpen := true
       this.SendState(state)
+      this.SendActivity(this._latestActivity)
       this.LastError := ""
       return true
     } catch Error as openError {
@@ -78,6 +81,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
   Hide() {
     this.CancelScheduled()
     this.CancelDiagnostics()
+    this.CancelActivity()
     this._isOpen := false
     try {
       if (IsObject(this._webView))
@@ -89,6 +93,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
   Close() {
     this.CancelScheduled()
     this.CancelDiagnostics()
+    this.CancelActivity()
     this._deliveryGeneration += 1
     this._isOpen := false
     this._removeDimLayers()
@@ -113,6 +118,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
     this._documentReady := false
     this._commandCallback := 0
     this._latestDiagnostics := 0
+    this._latestActivity := Map()
     this._diagnosticsDeliveryFailed := false
     this._iconsByHandle := Map()
     this._assetBytes := Map()
@@ -170,6 +176,25 @@ class WindowsSyntheticWorkspaceOverviewHost {
         this._recordDeliveryFailure("diagnostics", "invalid-snapshot", -1, this._deliveryGeneration)
     }
     return true
+  }
+
+  SendActivity(activity) {
+    this._latestActivity := activity
+    if (this._isOpen && this._documentReady && activity.Has("sequence"))
+      this._sendDelivery("activity", "receiveActivity", this._stringify(activity))
+    return true
+  }
+
+  ScheduleActivity(callback, delayMs) {
+    this.CancelActivity()
+    this._scheduledActivityCallback := callback
+    SetTimer(callback, -Max(1, delayMs))
+  }
+
+  CancelActivity() {
+    if (IsObject(this._scheduledActivityCallback))
+      SetTimer(this._scheduledActivityCallback, 0)
+    this._scheduledActivityCallback := 0
   }
 
   GetDiagnosticTimeMs() {
@@ -348,6 +373,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
     if (StrCompare(core.Source, WindowsSyntheticWorkspaceOverviewHost.PAGE_URL, false) != 0)
       return
     this._documentReady := true
+    this.SendActivity(this._latestActivity)
     this.SendState(this._latestState)
     if (IsObject(this._latestDiagnostics))
       this.SendDiagnostics(this._latestDiagnostics)

@@ -17,7 +17,7 @@ The MVP gate passes only when:
 - [ ] Every MVP input check in [`TEST-3`](#test-3) passes.
 - [ ] Every MVP state and switching check in [`TEST-4`](#test-4) passes.
 - ✅ Every MVP persistence and identity check in [`TEST-5`](#test-5) passes.
-- ✅ Every MVP overview check in [`TEST-6`](#test-6) passes.
+- [ ] Every MVP overview check in [`TEST-6`](#test-6) passes in the current full application. Component and sample checks do not replace this run.
 - [ ] Every static and integration check in [`TEST-7`](#test-7) passes.
 - [ ] No unresolved MVP-blocking decision remains in [`INPUT-3`](SYNTHETIC_WORKSPACES_INPUT.md#input-3), [`STATE-2`](SYNTHETIC_WORKSPACES_STATE.md#state-2), [`STATE-8`](SYNTHETIC_WORKSPACES_STATE.md#state-8), or [`OVERVIEW-2`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-2).
 
@@ -120,6 +120,8 @@ Feasibility evidence (2026-07-26): [`SyntheticWorkspacesCoverPrototype.ahk`](Syn
 
 Focused native evidence (2026-12-01): `SyntheticWorkspacesPlacementTests.ahk --foreign-owner-cli` checks test-owned windows in a separate process, including a real owner/dialog relation. With an imposed 150 ms delay, immediate verification fails and bounded confirmation succeeds. A real runtime move then commits the whole group with one apply and one model revision, without changing foreground focus. No production owner-order change was needed for these checks. This does not identify the window from an earlier live-session failure or complete the full-application gate.
 
+Topmost race evidence (2026-12-01): the recorded live failure was a shell window below a managed topmost application window after both repair attempts. A separate native sample reproduced a delayed already-topmost foreign request overtaking the local shell after early verification had succeeded. After relative anchoring, all four non-activating native samples passed, foreground stayed unchanged, child-process cleanup passed, and the saved-state hash stayed unchanged. The 31 fake Windows-contract checks also cover focus raising a foreign window, local shell reassertion without activation, failed reassertion, and no repeated foreign requests. Real native focus was not tested in this block. The one 250 ms confirmation window, read-back, event guards, and one repair limit remain.
+
 ### Geometry and monitors
 
 - ✅ Freeform geometry restores from normalized work-area coordinates.
@@ -181,12 +183,16 @@ Canonical behavior: [`OVERVIEW-2`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-2) 
 - ✅ Title, preview geometry, focus, appearance, and message updates change only the display revision. Clicks and drops use a separate command revision; disappearance, native-window reuse, source assignment, slot, session, and support changes still reject old commands.
 - ✅ A move checks its expected runtime identity and source again after the fresh window read, before changing assignments.
 - ✅ The overview journal separates action input, local selection, sent requests, confirmed assignment, rejection, and elapsed time. Host diagnostics use a separate bounded channel without changing model revisions or replacing grid nodes; Copy uses the displayed text, Clear view does not restore old records, and history survives reopen.
+- ✅ Separate live busy activity blocks Move, Focus, and Switch during preparation, apply, cleanup, and saving without changing revisions. The queued final state arrives before idle. Busy cancels an active drag instead of retrying it later.
+- ✅ Repeated frontend updates share one animation frame. Selection and availability updates preserve grid nodes; Journal updates use one separate 50 ms timer without delaying commands.
 
 Automated evidence: the complete AHK runner passed 347 checks in 35 suites, including 17 overview-controller checks, 13 host checks, 9 overview-input checks, and native E/Q plus requested-focus coverage. `SyntheticWorkspacesOverviewUiTests.js` passed 31 checks. `SyntheticWorkspacesOverviewSmoke.ahk --cli --capture` passed 18 checks in a real hidden WebView: grid and monitor previews, literal titles, input hints, safe host objects, typed sample move/focus, state pushes, and cleanup. Host monitor/dim tests use injected multi-monitor data; native foreground tests use only test-owned windows. The running user application was not reloaded, and the final full-application gate remains open.
 
 Focused revision evidence (2026-12-01): 27 overview-controller checks, 40 frontend checks, and the 23-check hidden WebView smoke passed. The smoke uses different display and command revision values, so a command sent with the display revision fails. The running user application was not restarted.
 
 Action-journal evidence (2026-12-01): 10 journal checks, 34 overview-controller checks, 27 host checks, 67 switch checks, and 54 frontend checks passed. The hidden overview smoke passed 32 checks, including visible journal delivery, preserved grid and focus, safe text, a fake clipboard, Clear view, and retained history. The separate hidden settings-action smoke also passed 22 checks. No user windows, real keyboard input, saved workspace state, or real clipboard were changed. The live-session failure is not considered fixed by these diagnostic checks.
+
+Busy and render evidence (2026-12-01): 35 controller, 28 host, and 62 frontend checks passed. The real hidden overview WebView passed 38 checks, including live busy controls and 100 unchanged pushes combined into one frame with zero grid rebuilds; that frame took 0.50 ms in this sample. The separate hidden settings-action smoke passed 22 checks. Focus and saved-state hash stayed unchanged. These sample timings are not the total overview opening time in the user app.
 
 <a id="test-7"></a>
 ## TEST-7: Static and integration checks
@@ -237,6 +243,10 @@ Browser checks cover saved appearance, reset, inline failures, disabled-page nav
 Deferred-action evidence (2026-12-01): app-host tests passed 44 checks, including queue-only callbacks, one pending job, typed IDs and completion envelopes, availability changes, close cancellation, safe errors, and reentry prevention. Browser/settings tests passed 40 Node checks. `SyntheticWorkspacesSettingsActionSmoke.ahk --cli` passed 22 checks with a real hidden settings WebView, production queue and JavaScript bridge, and two successive creations of a real hidden overview WebView. Each request completed once, settings stayed responsive, both windows stayed hidden, and the foreground window did not change. The smoke uses sample state and separate temporary profiles, not the running app or user windows. Restricted-launch attempts stalled during initial renderer setup and were not counted as passes; the normal-session check passed.
 
 Stopped-state and read-count regression evidence (2026-12-01): the safe AHK run passed 424 checks across 21 suites, including 52 switch, 22 overview, 20 plugin, and 15 overview-host checks. All suite and complete-app load checks were clean. Browser/settings tests passed 43 checks and overview JavaScript passed 37. The real hidden overview smoke passed 23 checks, including stopped-state controls and view-only selection; the hidden settings-action smoke passed 22. Foreground focus did not change. The current real settings snapshot was also checked in the browser: its repeated failure text appears once. Read-count assertions use fake native backends; they do not claim a measured speedup of the user's live application. Debug logs now record total overview opening, WebView creation, and document-ready durations. The user app was not restarted, and its earlier unlogged failure cannot be recovered from the saved snapshot; its root cause still needs a new recorded failure.
+
+Stability and speed regression evidence (2026-12-01): the final safe AHK run passed 503 checks across 22 suites, including 72 switch, 19 runtime, and 31 Windows-contract checks. All suite, application, and performance-probe load checks were clean. Browser/settings passed 43 checks and overview JavaScript passed 62. The new busy-activation test failed before the fix, then passed without nested placement or a false runtime error. No working application restart, user-window mutation, real keyboard input, or real clipboard access was used.
+
+Performance evidence uses the same summary-only native probe before and after the metadata change, with the same 587 windows and classification counts. The warm median changed from 209.05 to 100.22 ms; the cold scan changed from 367.60 to 129.31 ms. Expensive metadata calls changed from 570 to 67 per scan because structurally ignored windows no longer need them; managed and unsupported metadata stays fresh. A separate read-only logical probe measured startup at 445.70 ms, a simulated move at 415.12 ms, and projection without UI icons at 11.08 ms. Placement, events, host, timers, and file writes were fake in that logical probe. These measurements do not prove full live command or cold WebView opening speed. The current full-application gate remains open.
 
 <a id="test-8"></a>
 ## TEST-8: Later feature checks

@@ -208,6 +208,10 @@ Each pending entry records the transaction ID, runtime record ID, property, prio
 
 A successful native apply can return before Windows finishes an asynchronous operation. Keep the guard and pending entries active while reading back the result. The Windows backend allows one 250 ms retry window per apply, without applying the plan again inside that wait. Process captured events between checks. Stop waiting on a real external change, service stop, or event-delivery failure. Keep the final read-back, commit barriers, and single repair limit. This retry window does not put a hard time limit on an individual native read or event callback.
 
+Busy state also covers the fresh selected-window check before the transaction and cleanup and saving after it. Do not accept another window action during these stages. Keep busy activity separate from model revisions and publish idle only after the final state is ready.
+
+Keep ignored records in the complete cache, but exclude them from placement and rollback plans. Batch read-back can share one stack and monitor inventory; each planned window still needs fresh identity and state checks.
+
 ### Desktop covers
 
 - Create one non-activating cover per monitor.
@@ -215,6 +219,7 @@ A successful native apply can return before Windows finishes an asynchronous ope
 - Treat a root owner and its owned dialogs as one stacking group.
 - Keep every monitor cover in one contiguous band between inactive and active groups.
 - Keep overview and other Haribol! shell UI above active application windows.
+- Raise the local shell band before queuing foreign special-topmost windows below its lowest member. A delayed foreign request must keep this relative order, even when its topmost bit was already set. After an explicit focus action, raise only the local shell band again without activation; do not resubmit foreign placement. Keep full read-back verification.
 - Apply the special-window policy from [`STATE-4`](#state-4-special) outside the normal band.
 - Keep covers in place when Windows rejects an unsupported offscreen move, and expose the failed window in diagnostics.
 - If cover placement cannot be verified, remove all covers and stop synthetic mode.

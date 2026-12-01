@@ -17,14 +17,15 @@
       </div>
       <nav class="overview-controls" aria-label="Overview controls">
         <button id="back-button" type="button">Back</button>
-        <button id="confirm-button" type="button" class="primary-button">Choose</button>
-        <button id="switch-button" type="button">Switch workspace</button>
+        <button id="confirm-button" type="button" class="primary-button" disabled>Choose</button>
+        <button id="switch-button" type="button" disabled>Switch workspace</button>
         <button id="close-button" type="button" aria-label="Close overview">Close</button>
       </nav>
     </header>
     <section id="workspace-grid" class="workspace-grid" role="grid" aria-label="Eight workspaces and Control Center"></section>
     <footer class="overview-footer">
       <span id="selection-info">Loading workspaces…</span>
+      <span id="activity-status" role="status">Waiting for engine status</span>
       <span id="message" role="status" aria-live="polite"></span>
       <span id="revision-info">Waiting for host</span>
     </footer>
