@@ -40,6 +40,7 @@
 - `VerifyPlan` keeps its boolean result and resets `LastVerificationError` for each call. Failures name the property, runtime window where known, and expected and actual state without native handles or private paths.
 - Input uses dynamic AHK callbacks, not a permanent low-level hook. Stable commits check raw physical state; repair debounce must not keep a released chord eligible.
 - Input `Stop()` retains key-up guards until physical release and then unregisters; `Close()` performs final process-exit cleanup. Every timer, observer, callback, and WTS notification has a cleanup path.
+- An accepted native down owns its matching up before the logical down callback runs. Transfer that pending ownership to the router on delivery; blocked or stopped delayed callbacks drain without starting a gesture. Missing-callback repair and final cleanup clear pending native keys without inventing a tap. `HasReleaseGuards()` includes native and router guards; `GetPendingNativeKeys()` returns a detached snapshot for the app binder.
 - Never move a non-responsive window from the main process; start the helper once when available, stop it after 500 ms, report an unavailable or rejected move, and do not remove covers only because its move was rejected.
 - State-file writes must flush and close the complete temporary file before `ReplaceFileW` or initial `MoveFileExW`. Never truncate the previous state file. Expose a recovery artifact when replacement fails, and remove only backend-owned successful temporary backups.
 - Keep the local state JSON and backend temporary/recovery files out of source control.
@@ -64,6 +65,7 @@
 - `tests/SyntheticWorkspacesWindowsContractTests.ahk` checks event mapping and verification diagnostics with fake native reads only. It must not create windows or start hooks.
 - Run automated checks when the user authorizes tests.
 - `tests/SyntheticWorkspacesInputBackendTests.ahk` checks native callback registration, observer and timer cleanup, scan-code pass-through and suppression, and suspended key-up with controlled physical snapshots.
+- `tests/SyntheticWorkspacesFastTapTests.ahk` checks down/up predicate ordering, callback handoff, blocked input, repeat, repair, stop, cleanup, and pending-key snapshots without starting native input or showing windows.
 - `tests/SyntheticWorkspacesStateStoreTests.ahk` checks native UTF-8 replacement, a locked destination, retry, timer cancellation, and close/reopen using test-owned files.
 - `tests/SyntheticWorkspacesOverviewHostTests.ahk` checks host bounds, security callbacks, cleanup, timers, and icon data without showing an overview.
 - `tests/SyntheticWorkspacesOverviewSmoke.ahk --cli` uses a real hidden WebView and sample data; no real workspace or application window is moved.

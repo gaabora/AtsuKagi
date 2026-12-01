@@ -24,6 +24,7 @@ class WindowsSyntheticWorkspaceInputBackend {
     this._sessionLocked := false
     this._lastBlocked := false
     this._hotkeyRegistrations := []
+    this._pendingNativeDowns := Map()
     this._missingSinceByKey := Map()
     this._inputObserver := 0
     this._observedKeys := Map()
@@ -74,7 +75,7 @@ class WindowsSyntheticWorkspaceInputBackend {
     this._acceptingInput := false
     this.Router.Cancel("backend-stop")
     this._stopObserver()
-    this._stopPending := this.Router.HasReleaseGuards()
+    this._stopPending := this.HasReleaseGuards()
     if (!this._stopPending)
       this._finishStop()
     return true
@@ -90,6 +91,14 @@ class WindowsSyntheticWorkspaceInputBackend {
 
   IsRunning() {
     return this._acceptingInput
+  }
+
+  HasReleaseGuards() {
+    return this._pendingNativeDowns.Count > 0 || this.Router.HasReleaseGuards()
+  }
+
+  GetPendingNativeKeys() {
+    return this._pendingNativeDowns.Clone()
   }
 
   GetPhysicalSnapshot() {
@@ -170,10 +179,15 @@ class WindowsSyntheticWorkspaceInputBackend {
     if (!this._isStarted)
       return false
     try {
+      if (this._pendingNativeDowns.Has(keyId))
+        return true
       physicalSnapshot := this.GetPhysicalSnapshot()
       if (!this._acceptingInput || this._isBlocked() || this._lastBlocked)
         return this.Router.ShouldConsume(keyId, false, physicalSnapshot)
-      return this.Router.ShouldConsume(keyId, isDown, physicalSnapshot)
+      shouldConsume := this.Router.ShouldConsume(keyId, isDown, physicalSnapshot)
+      if (isDown && shouldConsume)
+        this._pendingNativeDowns[keyId] := true
+      return shouldConsume
     } catch Error as callbackError {
       this.LastCallbackError := callbackError.Message
       return false
@@ -184,11 +198,18 @@ class WindowsSyntheticWorkspaceInputBackend {
     if (!this._isStarted)
       return
     try {
-      if (this._isBlocked())
+      isBlocked := this._isBlocked() || this._lastBlocked
+      if (isBlocked)
         this._cancelTransientInput("input-blocked")
       if (this._missingSinceByKey.Has(keyId))
         this._missingSinceByKey.Delete(keyId)
-      this.Router.HandleKey(keyId, isDown, A_TickCount, this.GetPhysicalSnapshot(), true)
+      physicalSnapshot := this.GetPhysicalSnapshot()
+      ; A delayed native down can drain after blocking, but must not start a new gesture.
+      if (!isDown || (this._acceptingInput && !isBlocked) || !this.Router.ShouldConsume(keyId, true, physicalSnapshot)) {
+        this.Router.HandleKey(keyId, isDown, A_TickCount, physicalSnapshot, true)
+        if (this._pendingNativeDowns.Has(keyId))
+          this._pendingNativeDowns.Delete(keyId)
+      }
       this._syncObserver()
       this._completePendingStop()
     } catch Error as callbackError {
@@ -222,6 +243,8 @@ class WindowsSyntheticWorkspaceInputBackend {
   _filterRepairSnapshot(physicalSnapshot, nowMs) {
     repairedSnapshot := physicalSnapshot.Clone()
     heldSnapshot := this.Router.GetHeldSnapshot()
+    for keyId in this._pendingNativeDowns
+      heldSnapshot[keyId] := true
     for keyId, isDown in heldSnapshot {
       if (!isDown || physicalSnapshot.Get(keyId, false)) {
         if (this._missingSinceByKey.Has(keyId))
@@ -232,6 +255,8 @@ class WindowsSyntheticWorkspaceInputBackend {
         this._missingSinceByKey[keyId] := nowMs
       if (nowMs - this._missingSinceByKey[keyId] < 50)
         repairedSnapshot[keyId] := true
+      else if (this._pendingNativeDowns.Has(keyId))
+        this._pendingNativeDowns.Delete(keyId)
     }
     return repairedSnapshot
   }
@@ -360,7 +385,7 @@ class WindowsSyntheticWorkspaceInputBackend {
   }
 
   _completePendingStop() {
-    hasGuards := this.Router.HasReleaseGuards()
+    hasGuards := this.HasReleaseGuards()
     guardsDrained := this._hadReleaseGuards && !hasGuards
     this._hadReleaseGuards := hasGuards
     if (guardsDrained && !this._stopPending && IsObject(this.OnGuardsDrained))
@@ -383,7 +408,7 @@ class WindowsSyntheticWorkspaceInputBackend {
     this._acceptingInput := false
     try this.Router.Cancel("backend-error")
     this._stopObserver()
-    this._stopPending := this.Router.HasReleaseGuards()
+    this._stopPending := this.HasReleaseGuards()
     if (!this._stopPending)
       this._finishStop()
   }
@@ -401,6 +426,7 @@ class WindowsSyntheticWorkspaceInputBackend {
     }
     this._hotkeyRegistrations := []
     this._registeredKeyIds := Map()
+    this._pendingNativeDowns := Map()
     if (this._sessionNotificationRegistered) {
       try DllCall("Wtsapi32\WTSUnRegisterSessionNotification", "Ptr", A_ScriptHwnd)
       this._sessionNotificationRegistered := false

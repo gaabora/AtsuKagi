@@ -283,7 +283,8 @@ class AKAppTests {
       AssertSourceContains(source, 'nw.AddCallbackToScript("SaveSyntheticWorkspaceAppearance",', "settings must expose appearance saves")
       AssertSourceContains(source, 'nw.AddCallbackToScript("ResetSyntheticWorkspaceAppearance",', "settings must expose appearance reset")
       AssertSourceContains(source, 'nw.AddCallbackToScript("RunSyntheticWorkspaceSettingsAction",', "settings must expose bounded workspace commands")
-      AssertSourceContains(source, "this.App.RunSyntheticWorkspaceSettingsAction(command)", "commands must use the checked host method")
+      AssertSourceContains(source, 'this._queueSyntheticWorkspaceSettingsAction(nw, command, requestId)', "settings callbacks must only queue workspace commands")
+      AssertSourceContains(source, 'this.App.RunSyntheticWorkspaceSettingsAction(request["command"])', "deferred commands must use the checked host method")
    }
 
    T18_WorkspaceSettingsGetterKeepsOneSharedService() {
@@ -592,6 +593,112 @@ class AKAppTests {
       Yunit.assert(app.Logs[1].meta["source"] = "hotkeys")
       Yunit.assert(InStr(app.Logs[1].text, "Failed to unbind hotkey " keyName))
    }
+
+   T37_WorkspaceActionWaitsUntilTheSettingsCallbackReturns() {
+      app := AKAppDeferredWorkspaceAppFake()
+      Yunit.assert(app.AddPlugin("SyntheticWorkspaces"))
+      gui := AKAppWorkspaceActionGuiFake(app)
+      accepted := jsongo.Parse(gui._queueSyntheticWorkspaceSettingsAction(gui._settingsGui, "overview", "queue-1"))
+      Yunit.assert(accepted["ok"] && accepted["queued"] && accepted["requestId"] = "queue-1")
+      Yunit.assert(gui.Schedules = 1 && app.ActionCalls.Length = 0 && gui.Replies.Length = 0)
+      gui._runPendingWorkspaceSettingsAction()
+      gui._runPendingWorkspaceSettingsAction()
+      Yunit.assert(app.ActionCalls.Length = 1 && app.ActionCalls[1] = "overview")
+      Yunit.assert(gui.Replies.Length = 1 && gui.Replies[1]["requestId"] = "queue-1")
+      Yunit.assert(jsongo.Parse(gui.Replies[1]["result"])["ok"] && !IsObject(gui._workspaceActionRequest))
+   }
+
+   T38_WorkspaceActionQueueRejectsInvalidAndBusyRequests() {
+      gui := AKAppWorkspaceActionGuiFake(AKAppDeferredWorkspaceAppFake())
+      for command in ["RunAnything()", "", 1] {
+         result := jsongo.Parse(gui._queueSyntheticWorkspaceSettingsAction(gui._settingsGui, command, "bad-command"))
+         Yunit.assert(!result["ok"])
+      }
+      for requestId in ["", "bad id", "<script>", Format("{:065}", 0)] {
+         result := jsongo.Parse(gui._queueSyntheticWorkspaceSettingsAction(gui._settingsGui, "overview", requestId))
+         Yunit.assert(!result["ok"])
+      }
+      Yunit.assert(gui.Schedules = 0)
+      Yunit.assert(jsongo.Parse(gui._queueSyntheticWorkspaceSettingsAction(gui._settingsGui, "overview", "first"))["ok"])
+      Yunit.assert(!jsongo.Parse(gui._queueSyntheticWorkspaceSettingsAction(gui._settingsGui, "restore", "second"))["ok"])
+      Yunit.assert(gui.Schedules = 1 && gui._workspaceActionRequest["requestId"] = "first")
+      gui._cancelPendingWorkspaceSettingsAction()
+   }
+
+   T39_ClosingSettingsCancelsAQueuedWorkspaceAction() {
+      app := AKAppDeferredWorkspaceAppFake()
+      gui := AKAppWorkspaceActionGuiFake(app)
+      previousView := gui._settingsGui
+      gui._queueSyntheticWorkspaceSettingsAction(previousView, "overview", "cancelled")
+      gui._cancelPendingWorkspaceSettingsAction()
+      gui._settingsGui := AKAppWorkspaceWebViewFake()
+      gui._runPendingWorkspaceSettingsAction()
+      Yunit.assert(app.ActionCalls.Length = 0 && gui.Replies.Length = 0 && !IsObject(gui._workspaceActionRequest))
+      Yunit.assert(!jsongo.Parse(gui._queueSyntheticWorkspaceSettingsAction(previousView, "overview", "stale-view"))["ok"])
+      source := ReadRepoFile("includes\AKGui.ahk")
+      AssertSourceMatches(source, "s)_closeSettings\(\)\s*\{\s*this\._cancelPendingWorkspaceSettingsAction\(\)", "settings close must stop pending action timers")
+      AssertSourceMatches(source, "s)_onSettingsClosed\(\)\s*\{\s*this\._cancelPendingWorkspaceSettingsAction\(\)", "native settings close must stop pending action timers")
+   }
+
+   T40_DeferredWorkspaceActionRechecksAvailability() {
+      app := AKAppDeferredWorkspaceAppFake()
+      Yunit.assert(app.AddPlugin("SyntheticWorkspaces"))
+      gui := AKAppWorkspaceActionGuiFake(app)
+      gui._queueSyntheticWorkspaceSettingsAction(gui._settingsGui, "overview", "unavailable")
+      app.RuntimeSwitchingEnabled := false
+      gui._runPendingWorkspaceSettingsAction()
+      result := jsongo.Parse(gui.Replies[1]["result"])
+      Yunit.assert(!result["ok"] && app.ActionCalls.Length = 0)
+      Yunit.assert(!result["settings"]["canOpenOverview"])
+   }
+
+   T41_UnexpectedDeferredErrorsReturnSafeResults() {
+      app := AKAppDeferredWorkspaceAppFake()
+      app.FailAction := true
+      gui := AKAppWorkspaceActionGuiFake(app)
+      gui._queueSyntheticWorkspaceSettingsAction(gui._settingsGui, "overview", "failure")
+      gui._runPendingWorkspaceSettingsAction()
+      result := jsongo.Parse(gui.Replies[1]["result"])
+      Yunit.assert(!result["ok"] && InStr(result["error"], "Open Logs"))
+      Yunit.assert(!InStr(gui.Replies[1]["result"], "private") && !IsObject(gui._workspaceActionRequest))
+      Yunit.assert(InStr(app.Logs[1].text, "Test private failure"))
+   }
+
+   T42_RunningWorkspaceActionCannotReenterOrReplyToANewView() {
+      app := AKAppDeferredWorkspaceAppFake()
+      Yunit.assert(app.AddPlugin("SyntheticWorkspaces"))
+      gui := AKAppWorkspaceActionGuiFake(app)
+      app.ActionHook := gui.CloseDuringWorkspaceAction.Bind(gui)
+      gui._queueSyntheticWorkspaceSettingsAction(gui._settingsGui, "overview", "old-view")
+      gui._runPendingWorkspaceSettingsAction()
+      Yunit.assert(app.ActionCalls.Length = 1 && gui.Replies.Length = 0)
+      Yunit.assert(!gui.NestedAccepted && !IsObject(gui._workspaceActionRequest))
+      Yunit.assert(jsongo.Parse(gui._queueSyntheticWorkspaceSettingsAction(gui._settingsGui, "overview", "new-view"))["ok"])
+      gui._cancelPendingWorkspaceSettingsAction()
+   }
+
+   T43_WorkspaceResultUsesTheTypedWebMessageChannel() {
+      gui := AKAppWorkspaceActionGuiFake(AKAppDeferredWorkspaceAppFake())
+      nativeCore := AKAppWorkspaceMessageCoreFake()
+      view := {Control: {wv: nativeCore}}
+      result := jsongo.Stringify(Map("ok", false, "error", '<test> "quoted"'))
+      AKGui.Prototype._postWorkspaceSettingsActionResult.Call(gui, view, "wire-1", result)
+      envelope := jsongo.Parse(nativeCore.Message)
+      Yunit.assert(envelope["type"] = "synthetic-workspace-settings-result" && envelope["requestId"] = "wire-1")
+      Yunit.assert(envelope["result"] = result && jsongo.Parse(envelope["result"])["error"] = '<test> "quoted"')
+   }
+
+   T44_FailedWorkspaceSchedulingDoesNotKeepABusyRequest() {
+      gui := AKAppWorkspaceActionGuiFake(AKAppDeferredWorkspaceAppFake())
+      gui.FailSchedule := true
+      result := jsongo.Parse(gui._queueSyntheticWorkspaceSettingsAction(gui._settingsGui, "overview", "schedule-failure"))
+      Yunit.assert(!result["ok"] && !IsObject(gui._workspaceActionRequest))
+      gui._runPendingWorkspaceSettingsAction()
+      Yunit.assert(gui.Replies.Length = 0)
+      gui.FailSchedule := false
+      Yunit.assert(jsongo.Parse(gui._queueSyntheticWorkspaceSettingsAction(gui._settingsGui, "overview", "retry"))["ok"])
+      gui._cancelPendingWorkspaceSettingsAction()
+   }
 }
 
 class AKAppStartupAppFake extends AKApp {
@@ -781,6 +888,59 @@ class AKAppWorkspaceWebViewFake {
    ExecuteScriptAsync(script) {
       this.Script := script
       this.ScriptCalls += 1
+   }
+}
+
+class AKAppDeferredWorkspaceAppFake extends AKAppWorkspaceSettingsAppFake {
+   ActionHook := 0
+   FailAction := false
+
+   RunSyntheticWorkspaceSettingsAction(command) {
+      if (IsObject(this.ActionHook))
+         this.ActionHook.Call()
+      if (this.FailAction)
+         throw Error("Test private failure")
+      return super.RunSyntheticWorkspaceSettingsAction(command)
+   }
+}
+
+class AKAppWorkspaceActionGuiFake extends AKAppWorkspaceSettingsGuiFake {
+   __New(app) {
+      super.__New(app)
+      this._settingsGui := AKAppWorkspaceWebViewFake()
+      this.Schedules := 0
+      this.Replies := []
+      this.FailSchedule := false
+      this.NestedAccepted := false
+   }
+
+   _scheduleWorkspaceSettingsAction() {
+      if (this.FailSchedule)
+         throw Error("Test timer scheduling failure")
+      this.Schedules += 1
+   }
+
+   _postWorkspaceSettingsActionResult(view, requestId, result) {
+      this.Replies.Push(Map("view", view, "requestId", requestId, "result", result))
+   }
+
+   outputDebugLine(level, text, meta:=0) {
+      this.App.outputDebugLine(level, text, meta)
+   }
+
+   CloseDuringWorkspaceAction() {
+      this._runPendingWorkspaceSettingsAction()
+      this._cancelPendingWorkspaceSettingsAction()
+      this._settingsGui := AKAppWorkspaceWebViewFake()
+      this.NestedAccepted := jsongo.Parse(this._queueSyntheticWorkspaceSettingsAction(this._settingsGui, "overview", "nested"))["ok"]
+   }
+}
+
+class AKAppWorkspaceMessageCoreFake {
+   Message := ""
+
+   PostWebMessageAsJson(message) {
+      this.Message := message
    }
 }
 

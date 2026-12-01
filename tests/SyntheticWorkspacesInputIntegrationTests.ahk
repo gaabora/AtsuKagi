@@ -86,7 +86,7 @@ class WorkspaceInputBackendDouble extends WindowsSyntheticWorkspaceInputBackend 
     this.StopCount += 1
     if (this.ThrowOnStop)
       throw Error("simulated input stop failure")
-    this._stopPending := this.Router.HasReleaseGuards()
+    this._stopPending := this.HasReleaseGuards()
     if (!this._stopPending)
       this.OnStopped.Call()
     return true
@@ -451,6 +451,36 @@ class SyntheticWorkspacesInputIntegrationTests {
     this.Router.HandleKey("e", false, 20, Map())
     this.App.Backend._completePendingStop()
     Yunit.Assert(this.App.RebindCount = initialRebindCount && this.App.Owner.Call("e"), "a key still owned by the open overview must not trigger native rebinding")
+  }
+
+  T23_DisableKeepsAnAcceptedNativeCapsCycleOwned() {
+    this.App.Backend._pendingNativeDowns["capslock"] := true
+    this.App.Backend._completePendingStop()
+    this.Plugin.Config["WorkspaceInputEnabled"] := false
+    this.Plugin.OnConfigChanged("WorkspaceInputEnabled", false)
+    initialRebindCount := this.App.RebindCount
+    Yunit.Assert(!this.Router.HasReleaseGuards() && this.App.Backend.HasReleaseGuards(), "native acceptance must remain visible before the logical down callback")
+    Yunit.Assert(this.App.Owner.Call("CapsLock") && this.Plugin._nativeBindingRestorePending, "disable must not return an accepted native cycle to the app binder early")
+    this.App.Backend._pendingNativeDowns.Delete("capslock")
+    this.App.Backend._completePendingStop()
+    Yunit.Assert(this.App.RebindCount = initialRebindCount + 1 && this.App.InputRouter = 0 && !this.App.Owner.Call("CapsLock"), "the backend stop refresh returns native CapsLock only after its cycle drains")
+    Yunit.Assert(!this.App.Actions.Length)
+  }
+
+  T24_OverviewCloseKeepsAnAcceptedNativeExtraKeyOwned() {
+    this.App.Config["HOTKEYS"]["sc012"] := "NativeE()"
+    this.Plugin._overviewRuntime := WorkspaceOverviewInputDouble()
+    this.Plugin._setOverviewInputOpen(true)
+    this.App.Backend._pendingNativeDowns["e"] := true
+    this.App.Backend._completePendingStop()
+    this.Plugin._setOverviewInputOpen(false)
+    initialRebindCount := this.App.RebindCount
+    Yunit.Assert(!this.Router.HasReleaseGuards() && this.App.Owner.Call("sc012"), "closing must keep the native-accepted E cycle even before its logical callback")
+    Yunit.Assert(this.Plugin._nativeBindingRestorePending)
+    this.App.Backend._pendingNativeDowns.Delete("e")
+    this.App.Backend._completePendingStop()
+    Yunit.Assert(this.App.RebindCount = initialRebindCount + 1 && !this.App.Owner.Call("sc012"), "the exact native extra-key binding returns after native guards drain")
+    Yunit.Assert(!this.App.Actions.Length)
   }
 }
 

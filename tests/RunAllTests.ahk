@@ -21,6 +21,7 @@ testFiles := [
    "SyntheticWorkspacesInputTests.ahk",
    "InputRouterTests.ahk",
    "SyntheticWorkspacesInputBackendTests.ahk",
+   "SyntheticWorkspacesFastTapTests.ahk",
    "SyntheticWorkspacesInputIntegrationTests.ahk",
    "SyntheticWorkspacesIdentityTests.ahk",
    "SyntheticWorkspacesStateSchemaTests.ahk",

@@ -130,6 +130,8 @@ An overview context has a foreground predicate. Losing foreground focus stops ne
 
 For the AHK version, the Windows backend should register suppressing wildcard down/up callbacks only for the small managed key set and only while an owning `HotIf` context is active. It may use physical `GetKeyState(..., "P")` reads to seed or repair state.
 
+Native acceptance must retain the complete down/up pair even when a fast key-up reaches its predicate before the key-down callback runs. Pending native ownership also counts while input is being disabled or an overview context closes. Physical repair cancels a missed cycle; it must not create a replacement tap action.
+
 A permanent low-level hook is a fallback only if dynamic hotkeys cannot reliably observe or consume a required sequence. Core binding records and context behavior must not depend on which Windows backend is used.
 
 The feasibility prototype passed the required physical-key checks on 2026-07-25. The MVP can use dynamic AHK callbacks; a permanent low-level hook is not required.
@@ -190,7 +192,7 @@ Session rules:
 14. If direction mode started first, Space is consumed but does not toggle the overview or stop later direction gestures.
 15. An accepted legacy chord dispatches once, sets `isActionLocked`, and accepts no other Caps-mode action until CapsLock is released.
 16. An unbound non-modifier key passes through and sets `tapCancelled`.
-17. A session with no accepted action and no `tapCancelled` runs the configured CapsLock tap action on release.
+17. A session with no accepted action and no `tapCancelled` runs the configured CapsLock tap action on release. There is no minimum hold time for a plain tap; the 100 ms delay applies only to direction commits.
 18. `isActionLocked` prevents a second Caps-mode action during the same hold.
 19. Opening the overview starts a transition guard. Navigation starts only after every opening key is released.
 20. Releasing CapsLock does not close an overview opened by `CapsLock+Space`.

@@ -38,6 +38,7 @@
 
 - Run `node --test includes/ui/dev/browser.test.js` after changes to snapshot loading or the browser bridge. Check both the read-only snapshot and the editable example mode in the browser.
 - Run `node --test includes/ui/dev/synthetic-workspaces.test.js` for controller draft, save, reset, failure, and shared color-picker checks.
+- The workspace suite also checks the real AHK bridge with a fake message channel: queue acknowledgement is not completion, early messages wait for acknowledgement, and errors, duplicates, unknown IDs, and timeouts cannot leave pending requests.
 ## Child DOX Index
 
 - No child DOX files.

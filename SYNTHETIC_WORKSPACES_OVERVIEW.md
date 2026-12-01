@@ -159,6 +159,7 @@ Visual states:
 - Show eight rows in fixed direction order. Each row edits the stable workspace ID's custom name and color and can reset these two fields. An empty value uses the current slot default.
 - Keep the existing CapsLock input, switch timing, extra confirm/back keys, and other-monitor dim settings on this page.
 - Open overview and Restore all windows run only after a button click and through central action dispatch. Disable unavailable actions and show the reason.
+- Defer these actions until the settings WebView callback returns, then send the actual result by request ID. A queue acknowledgement is not a successful action. Closing settings cancels work that has not started and prevents replies from updating a replacement settings window.
 - Save name and color with the complete current state. Preserve assignments, profiles, geometry, layouts, focus history, and slot mapping. Publish the appearance only after a successful write.
 - A failed appearance write keeps queued committed geometry available for a later save. An invalid state file blocks appearance edits without replacing that file.
 - This page does not implement slot swapping, layout templates, window rules, or inactive-window handling modes. Overview toolbars and their keyboard commands stay outside the MVP.

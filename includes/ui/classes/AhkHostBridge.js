@@ -1,6 +1,9 @@
 class AhkHostBridge {
   constructor() {
     this.host = this._resolveHost();
+    this._workspaceActionRequests = new Map();
+    this._workspaceActionSequence = 0;
+    this._workspaceActionChannel = null;
   }
 
   _resolveHost() {
@@ -61,8 +64,61 @@ class AhkHostBridge {
   }
 
   runSyntheticWorkspaceSettingsAction(command) {
-    this._checkHostFunction('RunSyntheticWorkspaceSettingsAction');
-    return this._parseHostResult(this.host.RunSyntheticWorkspaceSettingsAction(command));
+    return new Promise((resolve) => {
+      let requestId = '';
+      try {
+        if (command !== 'overview' && command !== 'restore') throw new Error('Unknown workspace action.');
+        this._checkHostFunction('RunSyntheticWorkspaceSettingsAction');
+        if (!this._workspaceActionChannel) {
+          const channel = window.chrome?.webview;
+          if (typeof channel?.addEventListener !== 'function') throw new Error('The workspace result channel is not available.');
+          channel.addEventListener('message', (event) => this._handleWorkspaceActionResult(event));
+          this._workspaceActionChannel = channel;
+        }
+        requestId = `sw_${Date.now().toString(36)}_${++this._workspaceActionSequence}`;
+        const pending = { resolve, acknowledged: false, resultReceived: false, result: null, timer: null };
+        this._workspaceActionRequests.set(requestId, pending);
+        pending.timer = setTimeout(() => this._finishWorkspaceAction(requestId, { ok: false, error: 'The workspace action did not reply in time.' }), 20000);
+        const ack = this._parseHostResult(this.host.RunSyntheticWorkspaceSettingsAction(command, requestId));
+        if (ack?.ok !== true && ack?.ok !== 1) {
+          this._finishWorkspaceAction(requestId, { ok: false, error: ack?.error || 'The workspace action was not queued.' });
+          return;
+        }
+        if ((ack.queued !== true && ack.queued !== 1) || ack.requestId !== requestId) throw new Error('The application returned an invalid workspace queue reply.');
+        pending.acknowledged = true;
+        if (pending.resultReceived) this._finishWorkspaceAction(requestId, pending.result);
+      } catch (error) {
+        const result = { ok: false, error: error.message || 'The workspace action could not be queued.' };
+        if (requestId) this._finishWorkspaceAction(requestId, result);
+        else resolve(result);
+      }
+    });
+  }
+
+  _handleWorkspaceActionResult(event) {
+    const message = event?.data;
+    if (message?.type !== 'synthetic-workspace-settings-result' || typeof message.requestId !== 'string') return;
+    const pending = this._workspaceActionRequests.get(message.requestId);
+    if (!pending || pending.resultReceived) return;
+    let result;
+    try {
+      if (typeof message.result !== 'string') throw new Error('Invalid result');
+      result = JSON.parse(message.result);
+      if (!result || typeof result !== 'object' || Array.isArray(result) || ![true, false, 0, 1].includes(result.ok)) throw new Error('Invalid result');
+    } catch (error) {
+      result = { ok: false, error: 'The application sent an invalid workspace action result.' };
+    }
+    pending.resultReceived = true;
+    pending.result = result;
+    if (pending.acknowledged) this._finishWorkspaceAction(message.requestId, result);
+  }
+
+  _finishWorkspaceAction(requestId, result) {
+    const pending = this._workspaceActionRequests.get(requestId);
+    if (!pending) return;
+    this._workspaceActionRequests.delete(requestId);
+    if (pending.timer !== null) clearTimeout(pending.timer);
+    pending.resolve(result);
   }
 
   saveAutomations(automationData) {

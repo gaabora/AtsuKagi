@@ -54,6 +54,7 @@
 - Workspace input uses `App.InputRouter` and central `RunAction` dispatch. Keep configured tap and exact Alt/Ctrl actions; do not invent missing legacy bindings.
 - `WorkspaceInputEnabled` and `WorkspaceSwitchMode` are descriptor-backed settings. Turning input off stops new ownership and restores native bindings after old consumed cycles end.
 - Ordinary CapsLock taps, direction gestures, and active overview key releases do not rebind all app hotkeys. During an explicit input change, defer restoration only for configured native bindings kept by release guards. Preserve that pending restore across repeated configuration and clear it before one release-time refresh or backend cleanup.
+- Binding ownership includes native key-down acceptance that has not reached the logical router yet. Use backend guard and pending-key snapshots when disabling input or closing overview before that callback runs.
 - Overview navigation runs through `NavigateSyntheticWorkspaceOverview` and central action dispatch. Keep JavaScript keyboard handling passive to avoid double actions.
 - `OverviewConfirmKeys` and `OverviewBackKeys` add E/Q by default without removing Enter/Escape. Empty settings remove extras; conflicting command and WASD keys fail clearly. `DimOtherMonitorsInOverview` is enabled by default.
 - Keep one guarded transaction for a selected workspace window, including restoration from minimized state. A drop preserves overview foreground focus; close without a choice uses the captured live window or safe fallback.

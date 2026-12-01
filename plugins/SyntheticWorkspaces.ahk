@@ -174,7 +174,7 @@ class SyntheticWorkspaces extends AKPlugin {
   _ownsInputBinding(hotkeyText, includeReleaseGuards:=true) {
     if (!this._inputConfigured)
       return false
-    keepsGuards := includeReleaseGuards && IsObject(this._inputRouter) && this._inputRouter.HasReleaseGuards()
+    keepsGuards := includeReleaseGuards && this._hasInputReleaseGuards()
     if ((this._capsInputEnabled || keepsGuards) && SyntheticWorkspaceInputBindings.GetOwnedBindingId(hotkeyText) != "")
       return true
     ownedKeys := Map()
@@ -185,6 +185,10 @@ class SyntheticWorkspaces extends AKPlugin {
     if (keepsGuards) {
       for keyId in this._inputRouter.GetMappingsSnapshot()["releaseGuards"]
         ownedKeys[keyId] := true
+      if (IsObject(this._inputBackend) && HasMethod(this._inputBackend, "GetPendingNativeKeys")) {
+        for keyId in this._inputBackend.GetPendingNativeKeys()
+          ownedKeys[keyId] := true
+      }
     }
     for keyText in StrSplit(StrLower(Trim(hotkeyText)), "&") {
       keyText := RegExReplace(Trim(keyText), "i)\s+up$", "")
@@ -199,7 +203,7 @@ class SyntheticWorkspaces extends AKPlugin {
   }
 
   _deferGuardedBindingRestore() {
-    if (!this._inputConfigured || !IsObject(this._inputRouter) || !this._inputRouter.HasReleaseGuards() || !this.App.Config.Has("HOTKEYS"))
+    if (!this._inputConfigured || !this._hasInputReleaseGuards() || !this.App.Config.Has("HOTKEYS"))
       return
     for hotkeyText, actionText in this.App.Config["HOTKEYS"] {
       if (this._ownsInputBinding(hotkeyText) && !this._ownsInputBinding(hotkeyText, false)) {
@@ -207,6 +211,10 @@ class SyntheticWorkspaces extends AKPlugin {
         return
       }
     }
+  }
+
+  _hasInputReleaseGuards() {
+    return (IsObject(this._inputRouter) && this._inputRouter.HasReleaseGuards()) || (IsObject(this._inputBackend) && HasMethod(this._inputBackend, "HasReleaseGuards") && this._inputBackend.HasReleaseGuards())
   }
 
   _onInputGuardsDrained() {

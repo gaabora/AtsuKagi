@@ -26,6 +26,7 @@
 - `SyntheticWorkspacesInputTests.ahk` and `InputRouterTests.ahk` use fake clocks and input to check the portable session and router.
 - `SyntheticWorkspacesInputIntegrationTests.ahk` uses fake app/backend services and an in-memory IniFile section to check binding ownership and cleanup. Its backend double inherits native key-alias reads and release-guard notification logic but never starts native input, hotkeys, or timers.
 - `SyntheticWorkspacesInputBackendTests.ahk` uses real AHK callbacks and its own edit window, with controlled physical snapshots. These checks do not claim to generate hardware key input.
+- `SyntheticWorkspacesFastTapTests.ahk` uses real backend/router methods with prepared physical state. It calls no native Start, hotkey registration, observer, or input injection, and uses no windows. Both default runners include it.
 - `SyntheticWorkspacesIdentityTests.ahk` and `SyntheticWorkspacesStateSchemaTests.ahk` use portable records and validated state maps.
 - `SyntheticWorkspacesStateStoreTests.ahk` uses fake clocks plus native file operations only on its own temporary files. `SyntheticWorkspacesPersistenceTests.ahk` uses fake windows and fresh runtimes, not the user's application session.
 - `SyntheticWorkspacesOverviewTests.ahk` and `SyntheticWorkspacesOverviewInputTests.ahk` check portable commands, revisions, lifecycle, and configured extra keys without foreground changes.
@@ -33,6 +34,7 @@
 - `SyntheticWorkspacesOverviewHostTests.ahk` uses fake WebView/monitor objects plus native timer and icon checks, not visible app windows.
 - `SyntheticWorkspacesOverviewUiTests.js` uses Node's built-in assertion module for frontend navigation, geometry, requests, and stale replies. Run it separately with a Node runtime; the AHK test runner has no Node dependency.
 - `SyntheticWorkspacesOverviewSmoke.ahk --cli` checks real hidden WebView rendering and bridge calls against sample data only. Optional `--capture` writes a temp PNG; `--show` displays a non-activating sample, not the user's workspace state.
+- `SyntheticWorkspacesSettingsActionSmoke.ahk --cli` is a separate hidden two-WebView check, not a default runner suite. It uses production queue and JavaScript bridge code, an isolated temporary profile, and a sample overview. Launch it in the normal interactive Windows session with a parent timeout of 30 seconds; renderer setup can stall in a restricted child process. It must keep both windows hidden, preserve foreground focus, and never start the user app, input, or placement.
 
 ## Local Contracts
 
@@ -59,6 +61,7 @@
 - `AKAppTests.ahk` uses fake plugins to check that startup failures do not publish a failed instance or block later plugins. These checks must not start the real application or show notifications.
 - `AKAppTests.ahk` also checks disabled-page exclusion, saved scalar types, safe loading and runtime status, strict appearance callbacks, centrally dispatched action allowlists, and settings refresh after startup and reopening.
 - `AKAppTests.ahk` checks native hotkey disabling with a test-owned F24 variant that starts disabled and uses an always-false context. It must not send keys or take focus. A failed disable must keep its bookkeeping entry.
+- `AKAppTests.ahk` checks workspace action deferral, single-request bounds, request IDs, availability rechecks, safe error replies, close cancellation, running-job reentry, and the typed completion envelope with fake WebViews.
 
 ## Child DOX Index
 

@@ -233,12 +233,11 @@ test('only an explicit action calls the host and errors stay inline', async () =
   assert.equal(nodes.get('[data-sw-error]').textContent, '<action failed>');
 });
 
-test('the AHK bridge keeps one exact typed payload and normalizes replies', () => {
+test('the appearance AHK bridge keeps one exact typed payload and normalizes replies', () => {
   const calls = [];
   const host = {
     SaveSyntheticWorkspaceAppearance(payload) { calls.push(JSON.parse(payload)); return '{"ok":true,"settings":{"workspaces":[]}}'; },
-    ResetSyntheticWorkspaceAppearance(workspaceId) { return JSON.stringify({ ok: true, id: workspaceId }); },
-    RunSyntheticWorkspaceSettingsAction(command) { return JSON.stringify({ ok: true, command }); }
+    ResetSyntheticWorkspaceAppearance(workspaceId) { return JSON.stringify({ ok: true, id: workspaceId }); }
   };
   const context = vm.createContext({ window: { chrome: { webview: { hostObjects: { sync: host } } } }, console });
   vm.runInContext(`${bridgeSource}\nthis.Bridge = AhkHostBridge;`, context);
@@ -246,7 +245,157 @@ test('the AHK bridge keeps one exact typed payload and normalizes replies', () =
   assert.equal(bridge.saveSyntheticWorkspaceAppearance('workspace-1', 'Имя, "one"', 'AABBCC').ok, true);
   assert.deepEqual(calls, [{ workspaceId: 'workspace-1', customName: 'Имя, "one"', customColor: 'AABBCC' }]);
   assert.equal(bridge.resetSyntheticWorkspaceAppearance('workspace-2').id, 'workspace-2');
-  assert.equal(bridge.runSyntheticWorkspaceSettingsAction('restore').command, 'restore');
+});
+
+function createQueuedBridge(queue = null, withChannel = true) {
+  const harness = { calls: [], listeners: [], timers: new Map(), delays: [], timerId: 0 };
+  harness.post = (message) => harness.listeners.forEach((listener) => listener({ data: message }));
+  harness.reply = (requestId, result) => harness.post({ type: 'synthetic-workspace-settings-result', requestId, result: JSON.stringify(result) });
+  const host = { RunSyntheticWorkspaceSettingsAction(command, requestId) {
+    harness.calls.push({ command, requestId });
+    return queue ? queue(command, requestId, harness) : JSON.stringify({ ok: true, queued: true, requestId });
+  } };
+  const channel = { hostObjects: { sync: host } };
+  if (withChannel) channel.addEventListener = (name, listener) => { assert.equal(name, 'message'); harness.listeners.push(listener); };
+  const context = vm.createContext({ window: { chrome: { webview: channel } }, console,
+    setTimeout(callback, delay) { const timerId = ++harness.timerId; harness.timers.set(timerId, callback); harness.delays.push(delay); return timerId; },
+    clearTimeout(timerId) { harness.timers.delete(timerId); }
+  });
+  vm.runInContext(`${bridgeSource}\nthis.Bridge = AhkHostBridge;`, context);
+  harness.bridge = new context.Bridge();
+  return harness;
+}
+
+test('queue acknowledgement is not workspace action success', async () => {
+  const harness = createQueuedBridge();
+  let settled = false;
+  const pending = harness.bridge.runSyntheticWorkspaceSettingsAction('overview');
+  pending.then(() => { settled = true; });
+  await Promise.resolve();
+  assert.equal(settled, false);
+  assert.equal(harness.calls.length, 1);
+  const requestId = harness.calls[0].requestId;
+  assert.match(requestId, /^[A-Za-z0-9_-]{1,64}$/);
+  assert.deepEqual(harness.delays, [20000]);
+  harness.post({ type: 'other-message', requestId, result: '{"ok":true}' });
+  harness.reply('unknown-request', { ok: true });
+  await Promise.resolve();
+  assert.equal(settled, false);
+  harness.reply(requestId, { ok: 1, settings: { status: 'running' } });
+  const result = await pending;
+  assert.equal(result.ok, 1);
+  assert.equal(result.settings.status, 'running');
+  assert.equal(harness.bridge._workspaceActionRequests.size, 0);
+  assert.equal(harness.timers.size, 0);
+});
+
+test('workspace results are matched out of order and duplicate replies are ignored', async () => {
+  const harness = createQueuedBridge();
+  let firstSettled = false;
+  const first = harness.bridge.runSyntheticWorkspaceSettingsAction('overview');
+  first.then(() => { firstSettled = true; });
+  const second = harness.bridge.runSyntheticWorkspaceSettingsAction('restore');
+  const firstId = harness.calls[0].requestId;
+  const secondId = harness.calls[1].requestId;
+  assert.notEqual(firstId, secondId);
+  assert.equal(harness.listeners.length, 1);
+  harness.reply(secondId, { ok: false, error: 'Restore failed.' });
+  assert.equal((await second).error, 'Restore failed.');
+  harness.reply(secondId, { ok: true });
+  await Promise.resolve();
+  assert.equal(firstSettled, false);
+  assert.equal(harness.bridge._workspaceActionRequests.size, 1);
+  harness.reply(firstId, { ok: true });
+  assert.equal((await first).ok, true);
+  assert.equal(harness.timers.size, 0);
+});
+
+test('the request exists before the queue call and an early result waits for a valid ack', async () => {
+  const harness = createQueuedBridge((command, requestId, services) => {
+    assert.equal(services.bridge._workspaceActionRequests.has(requestId), true);
+    services.reply(requestId, { ok: true, command });
+    return JSON.stringify({ ok: 1, queued: 1, requestId });
+  });
+  assert.equal((await harness.bridge.runSyntheticWorkspaceSettingsAction('overview')).command, 'overview');
+  assert.equal(harness.bridge._workspaceActionRequests.size, 0);
+  assert.equal(harness.timers.size, 0);
+  const invalid = createQueuedBridge((command, requestId, services) => {
+    services.reply(requestId, { ok: true });
+    return JSON.stringify({ ok: true, queued: true, requestId: 'different-request' });
+  });
+  assert.equal((await invalid.bridge.runSyntheticWorkspaceSettingsAction('overview')).ok, false);
+});
+
+test('invalid queue replies fail closed without an inline success fallback', async () => {
+  const replies = [
+    () => '{"ok":true,"command":"overview"}',
+    (requestId) => JSON.stringify({ ok: true, queued: false, requestId }),
+    () => '{"ok":true,"queued":true,"requestId":"wrong"}',
+    () => 'not JSON',
+    () => '{"ok":false,"error":"Queue is full."}'
+  ];
+  for (const reply of replies) {
+    const harness = createQueuedBridge((command, requestId) => reply(requestId));
+    const result = await harness.bridge.runSyntheticWorkspaceSettingsAction('overview');
+    assert.equal(result.ok, false);
+    assert.equal(typeof result.error, 'string');
+    assert.equal(harness.calls.length, 1);
+    assert.equal(harness.bridge._workspaceActionRequests.size, 0);
+    assert.equal(harness.timers.size, 0);
+  }
+});
+
+test('a malformed matching result resolves an error and releases its timer', async () => {
+  for (const result of ['not JSON', 'null', '{}', { ok: true }]) {
+    const harness = createQueuedBridge();
+    const pending = harness.bridge.runSyntheticWorkspaceSettingsAction('overview');
+    harness.post({ type: 'synthetic-workspace-settings-result', requestId: harness.calls[0].requestId, result });
+    assert.equal((await pending).ok, false);
+    assert.equal(harness.bridge._workspaceActionRequests.size, 0);
+    assert.equal(harness.timers.size, 0);
+  }
+});
+
+test('an unanswered workspace action times out and late results stay ignored', async () => {
+  const harness = createQueuedBridge();
+  const pending = harness.bridge.runSyntheticWorkspaceSettingsAction('overview');
+  const requestId = harness.calls[0].requestId;
+  [...harness.timers.values()][0]();
+  const result = await pending;
+  assert.equal(result.ok, false);
+  assert.match(result.error, /reply in time/);
+  harness.reply(requestId, { ok: true });
+  assert.equal(harness.bridge._workspaceActionRequests.size, 0);
+  assert.equal(harness.timers.size, 0);
+});
+
+test('missing result channels, invalid commands, and queue exceptions cannot run inline', async () => {
+  const noChannel = createQueuedBridge(null, false);
+  assert.match((await noChannel.bridge.runSyntheticWorkspaceSettingsAction('overview')).error, /channel/);
+  assert.equal(noChannel.calls.length, 0);
+  const unknown = createQueuedBridge();
+  assert.equal((await unknown.bridge.runSyntheticWorkspaceSettingsAction('unknown')).ok, false);
+  assert.equal(unknown.calls.length, 0);
+  const broken = createQueuedBridge(() => { throw new Error('Queue failed.'); });
+  assert.equal((await broken.bridge.runSyntheticWorkspaceSettingsAction('overview')).error, 'Queue failed.');
+  assert.equal(broken.bridge._workspaceActionRequests.size, 0);
+  assert.equal(broken.timers.size, 0);
+});
+
+test('the workspace controller stays pending until the queued action result arrives', async () => {
+  const harness = createQueuedBridge();
+  const { controller, nodes } = createHarness(harness.bridge);
+  controller.applyState({ syntheticWorkspaces: createSettings() });
+  const action = controller._runAction('overview');
+  await Promise.resolve();
+  assert.equal(controller.actionPending, true);
+  assert.equal(nodes.get('[data-sw-action="overview"]').disabled, true);
+  assert.equal(nodes.get('[data-sw-error]').textContent, '');
+  harness.reply(harness.calls[0].requestId, { ok: false, error: 'Overview could not open.' });
+  await action;
+  assert.equal(controller.actionPending, false);
+  assert.equal(nodes.get('[data-sw-error]').textContent, 'Overview could not open.');
+  assert.equal(nodes.get('[data-sw-action="overview"]').disabled, false);
 });
 
 test('the shared picker uses an inherited default without writing the input', () => {

@@ -16,6 +16,7 @@
 ## Local Contracts
 
 - Host calls must remain compatible with callbacks registered in `includes/AKGui.ahk`.
+- Workspace window actions use deferred request IDs and completion messages. Do not start a second WebView inside a synchronous settings host callback.
 - Dynamic control IDs and `data-*` attributes are contracts shared by renderers, controllers, and page logic.
 - The Plugins page exposes enable state and per-plugin log levels; enable changes require reload, while log-level changes apply immediately.
 - Disabled plugins have no related settings page, navigation item, or search result, including in older browser snapshots. Keep their enable switches on Plugins. Hiding a selected plugin page returns to Plugins without a host action.
