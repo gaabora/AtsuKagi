@@ -233,6 +233,40 @@ test('only an explicit action calls the host and errors stay inline', async () =
   assert.equal(nodes.get('[data-sw-error]').textContent, '<action failed>');
 });
 
+test('repeated workspace failure text appears once in its alert after trimming', () => {
+  const { controller, nodes, root } = createHarness();
+  controller.applyState({ syntheticWorkspaces: createSettings({ status: 'error', message: '  Same failure ', error: 'Same failure', actionReason: '\tSame failure\n' }) });
+  assert.equal(nodes.get('[data-sw-error]').textContent, 'Same failure');
+  assert.equal(nodes.get('[data-sw-message]').textContent, '');
+  assert.equal(nodes.get('[data-sw-action-reason]').textContent, '');
+  assert.equal(nodes.get('[data-sw-message]').hidden, true);
+  assert.equal(nodes.get('[data-sw-action-reason]').hidden, true);
+  assert.match(root.innerHTML, /data-sw-error[^>]*role="alert"/);
+});
+
+test('distinct workspace errors and help are not removed as duplicates', async () => {
+  const { controller, nodes } = createHarness({ runSyntheticWorkspaceSettingsAction() { return { ok: false, error: 'Action failed.' }; } });
+  controller.applyState({ syntheticWorkspaces: createSettings({ message: 'Runtime failed.', error: ' Runtime failed. ', actionReason: 'Use recovery before switching.' }) });
+  await controller._runAction('overview');
+  assert.equal(nodes.get('[data-sw-error]').textContent, 'Action failed.\nRuntime failed.');
+  assert.equal(nodes.get('[data-sw-message]').textContent, '');
+  assert.equal(nodes.get('[data-sw-action-reason]').textContent, 'Use recovery before switching.');
+  controller.applyState({ syntheticWorkspaces: createSettings({ message: 'Status detail.', error: 'Disk error.', actionReason: 'Recovery detail.' }) });
+  assert.equal(nodes.get('[data-sw-error]').textContent, 'Disk error.');
+  assert.equal(nodes.get('[data-sw-message]').textContent, 'Status detail.');
+  assert.equal(nodes.get('[data-sw-action-reason]').textContent, 'Recovery detail.');
+  assert.equal(nodes.get('[data-sw-message]').hidden, false);
+  assert.equal(nodes.get('[data-sw-action-reason]').hidden, false);
+});
+
+test('read-only help remains visible beside a deduplicated runtime error', () => {
+  const { controller, nodes } = createHarness({ readOnly: true });
+  controller.applyState({ syntheticWorkspaces: createSettings({ message: 'Same failure', error: 'Same failure', actionReason: 'Same failure' }) });
+  assert.equal(nodes.get('[data-sw-error]').textContent, 'Same failure');
+  assert.equal(nodes.get('[data-sw-message]').textContent, '');
+  assert.match(nodes.get('[data-sw-action-reason]').textContent, /read-only/);
+});
+
 test('the appearance AHK bridge keeps one exact typed payload and normalizes replies', () => {
   const calls = [];
   const host = {

@@ -31,7 +31,12 @@ class SyntheticOverviewSmokeMonitor {
 class SyntheticOverviewSmokeHost extends WindowsSyntheticWorkspaceOverviewHost {
   __New(showWindow) {
     this.ShowWindow := showWindow
-    super.__New(SyntheticOverviewSmokeMonitor())
+    super.__New(SyntheticOverviewSmokeMonitor(), this._createSampleWebView.Bind(this))
+  }
+
+  _createSampleWebView(settings) {
+    settings.DataDir := A_Temp "\Haribol-overview-smoke-" ProcessExist() "-" A_TickCount
+    return WebViewGui("+AlwaysOnTop -Caption -DPIScale", "Haribol overview sample",, settings)
   }
 
   _showOptions(monitor) {
@@ -98,6 +103,18 @@ class SyntheticWorkspaceOverviewSmoke {
     while (!this.FocusCount && A_TickCount - waitStarted < 3000)
       Sleep(25)
     this._assert(this.FocusCount = 1 && this.LastFocusedId = "runtime-1001", "Confirm sends one typed focus command without changing a real application window")
+    this.State["isOpen"] := true
+    this.State["switchingEnabled"] := false
+    this.State["lastError"] := "Workspace switching is stopped. Restore the windows or reload the app."
+    this.State["modelRevision"] += 1
+    this.Host.Open(this.HandleCommand.Bind(this), this.State, false)
+    this._waitFor("document.getElementById('switch-button').disabled && document.getElementById('message').textContent.includes('Workspace switching is stopped')", "A stopped runtime shows its reason and disables switching")
+    this._assert(this.Host.ReadDom("[...document.querySelectorAll('.window-rect')].every(node => node.getAttribute('aria-disabled') === 'true')"), "Stopped window previews do not offer mutation actions")
+    this.Host.SendInput("confirm")
+    this._waitFor("document.querySelectorAll('.is-selected-window').length === 1", "Stopped overview still permits view-only window selection")
+    this.Host.SendInput("confirm")
+    this._waitFor("document.getElementById('confirm-button').disabled", "Stopped overview disables confirmation that would focus a window")
+    this._assert(this.FocusCount = 1, "Stopped confirmation cannot send another focus command")
     this.Close()
     this._assert(!this.Host.GetHostHwnd(), "Final cleanup destroys the real overview host")
     FileAppend("OVERVIEW SMOKE PASSED`n", "*")
@@ -219,7 +236,7 @@ class SyntheticWorkspaceOverviewSmoke {
       workspaces.Push(Map("id", "workspace-" idx, "slot", slot, "badge", badges[idx], "directionLabel", "Sample " slot, "label", badges[idx], "color", colors[idx], "layoutName", "freeform",
         "windowCount", windows.Length, "isActive", idx = 1, "hasUnsupported", idx = 6, "windows", windows))
     }
-    return Map("modelRevision", 1, "overviewSessionId", 1, "isOpen", true, "activeWorkspaceId", "workspace-1", "activeWindowRuntimeId", "runtime-1001", "workspaces", workspaces,
+    return Map("modelRevision", 1, "overviewSessionId", 1, "isOpen", true, "switchingEnabled", true, "activeWorkspaceId", "workspace-1", "activeWindowRuntimeId", "runtime-1001", "workspaces", workspaces,
       "monitors", [Map("key", "preview-left", "left", 0, "top", 0, "width", 1200, "height", 800), Map("key", "preview-right", "left", 1300, "top", 0, "width", 1200, "height", 800)],
       "input", Map("confirmKeys", ["Enter", "E"], "backKeys", ["Escape", "Q"], "ownedCodes", ["KeyW", "KeyA", "KeyS", "KeyD", "Enter", "Escape", "KeyE", "KeyQ"]), "lastError", "")
   }

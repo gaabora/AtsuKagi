@@ -27,7 +27,11 @@ class SyntheticOverviewRuntimeDouble {
     this.RestoreFails := false
     this.FocusFails := false
     this.RefreshCount := 0
-    this.RemoveOnRefresh := 0
+    this.RemoveOnDrain := 0
+    this.DrainCount := 0
+    this.DrainSettled := true
+    this.OnDrain := 0
+    this.SwitchingEnabled := true
     this.AddWindow(1001, "workspace-1", "Editor")
     this.AddWindow(1002, "workspace-3", "Browser")
     this.ForegroundId := this.Cache.GetByHwnd(1001).RuntimeRecordId
@@ -47,11 +51,22 @@ class SyntheticOverviewRuntimeDouble {
 
   Refresh() {
     this.RefreshCount += 1
-    if (this.RemoveOnRefresh) {
-      this.Cache.RemoveByHwnd(this.RemoveOnRefresh)
-      this.RemoveOnRefresh := 0
-    }
     return this.Cache.Count()
+  }
+
+  IsSwitchingEnabled() {
+    return this.SwitchingEnabled
+  }
+
+  DrainPendingWindowEvents() {
+    this.DrainCount += 1
+    if (IsObject(this.OnDrain))
+      this.OnDrain.Call()
+    if (this.RemoveOnDrain) {
+      this.Cache.RemoveByHwnd(this.RemoveOnDrain)
+      this.RemoveOnDrain := 0
+    }
+    return this.DrainSettled
   }
 
   GetMonitors() {
@@ -308,7 +323,7 @@ class SyntheticWorkspacesOverviewTests {
         reply := fixture.Request("SwitchWorkspace", extra, "bad-" idx)
         Yunit.assert(!reply["ok"] && fixture.Runtime.SwitchCount = 0 && fixture.Overview.IsOpen(), "unknown references or executable browser fields must fail before close or mutation")
       }
-      fixture.Runtime.RemoveOnRefresh := 1002
+      fixture.Runtime.RemoveOnDrain := 1002
       reply := fixture.Request("FocusWorkspaceWindow", Map("runtimeRecordId", fixture.Runtime.Cache.GetByHwnd(1002).RuntimeRecordId), "closed-window")
       Yunit.assert(!reply["ok"] && fixture.Runtime.FocusCount = 0, "a window closed since the browser snapshot must not receive focus")
     } finally fixture.Stop()
@@ -421,4 +436,79 @@ class SyntheticWorkspacesOverviewTests {
       Yunit.assert(state["lastError"] = "" && state["modelRevision"] > failedRevision, "a successful later save must clear the file warning in a newer state")
     } finally fixture.Stop()
   }
+
+  T18_CachedShowStateAndCloseDoNotReadAllWindows() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Overview.Show()
+      reply := fixture.Overview.HandleCommand("GetWorkspaceOverviewState", Map("requestId", "cached-state"))
+      Yunit.assert(reply["ok"] && reply["state"]["switchingEnabled"], "state must report the live switching capability")
+      reply := fixture.Request("CloseWorkspaceOverview")
+      Yunit.assert(reply["ok"] && !fixture.Overview.IsOpen(), "close must keep its normal cleanup")
+      Yunit.assert(!fixture.Runtime.RefreshCount && !fixture.Runtime.DrainCount, "show, read state, and close must not add full scans or event drains")
+    } finally fixture.Stop()
+  }
+
+  T19_CapturedChangesDrainBeforeTheRevisionCheck() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Overview.Show()
+      record := fixture.Runtime.Cache.GetByHwnd(1001)
+      payload := Map("requestId", "captured-change", "basedOnRevision", fixture.Overview.GetState()["modelRevision"], "workspaceId", "workspace-3", "runtimeRecordId", record.RuntimeRecordId)
+      fixture.Runtime.OnDrain := () => record.DisplayTitle := "Changed while queued"
+      reply := fixture.Overview.HandleCommand("MoveWorkspaceWindow", payload)
+      Yunit.assert(!reply["ok"] && reply["error"]["code"] = "stale-revision" && !fixture.Runtime.MoveCount, "captured native changes must invalidate the old browser revision before mutation")
+      Yunit.assert(fixture.Runtime.DrainCount = 1 && !fixture.Runtime.RefreshCount, "the overview must drain once instead of reading all windows")
+    } finally fixture.Stop()
+  }
+
+  T20_StoppedRuntimeRejectsMutationsWithoutReadsAndStillCloses() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Overview.Show()
+      fixture.Runtime.SwitchingEnabled := false
+      fixture.Runtime.LastSwitchError := "Native failure C:\Private\window-state.json ahk_id 12345"
+      fixture.Overview.LastError := fixture.Runtime.LastSwitchError
+      runtimeId := fixture.Runtime.Cache.GetByHwnd(1001).RuntimeRecordId
+      for command in ["SwitchWorkspace", "FocusWorkspaceWindow", "MoveWorkspaceWindow"] {
+        extras := command = "SwitchWorkspace" ? Map("workspaceId", "workspace-3") : command = "FocusWorkspaceWindow" ? Map("runtimeRecordId", runtimeId) : Map("workspaceId", "workspace-3", "runtimeRecordId", runtimeId)
+        reply := fixture.Request(command, extras, "stopped-" command)
+        Yunit.assert(!reply["ok"] && reply["error"]["code"] = "workspace-stopped" && !reply["state"]["switchingEnabled"], "stopped switching must reject " command " with its current capability")
+        Yunit.assert(!InStr(jsongo.Stringify(reply), "Private") && !InStr(jsongo.Stringify(reply), "ahk_id"), "native failures must stay out of overview replies")
+      }
+      Yunit.assert(!fixture.Runtime.RefreshCount && !fixture.Runtime.DrainCount && !fixture.Runtime.MoveCount && !fixture.Runtime.FocusCount && !fixture.Runtime.SwitchCount, "disabled mutations must fail before scans, drains, or actions")
+      stateReply := fixture.Overview.HandleCommand("GetWorkspaceOverviewState", Map("requestId", "stopped-state"))
+      Yunit.assert(stateReply["ok"] && fixture.Request("CloseWorkspaceOverview")["ok"], "state and close must remain available after an engine failure")
+    } finally fixture.Stop()
+  }
+
+  T21_BusyEventDrainCanRetryWithoutAMutation() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Overview.Show()
+      fixture.Runtime.DrainSettled := false
+      extras := Map("workspaceId", "workspace-3", "runtimeRecordId", fixture.Runtime.Cache.GetByHwnd(1001).RuntimeRecordId)
+      reply := fixture.Request("MoveWorkspaceWindow", extras, "drain-busy")
+      Yunit.assert(!reply["ok"] && reply["error"]["code"] = "workspace-busy" && !fixture.Runtime.MoveCount && fixture.Overview.IsOpen(), "an unsettled event queue must reject a mutation without closing the overview")
+      fixture.Runtime.DrainSettled := true
+      reply := fixture.Request("MoveWorkspaceWindow", extras, "drain-busy")
+      Yunit.assert(reply["ok"] && fixture.Runtime.MoveCount = 1 && fixture.Runtime.DrainCount = 2 && !fixture.Runtime.RefreshCount, "the same request may run once after the bounded drain settles")
+    } finally fixture.Stop()
+  }
+
+  T22_DrainFailureReturnsOnlyASafeRuntimeMessage() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Overview.Show()
+      fixture.Runtime.OnDrain := FailSyntheticOverviewCapturedEvents.Bind(fixture.Runtime)
+      reply := fixture.Request("SwitchWorkspace", Map("workspaceId", "workspace-3"))
+      Yunit.assert(!reply["ok"] && !reply["state"]["switchingEnabled"] && !fixture.Runtime.SwitchCount, "a failed event drain must block the action")
+      Yunit.assert(!InStr(jsongo.Stringify(reply), "Private") && InStr(reply["state"]["lastError"], "switching is stopped"), "a native queue error must use a safe overview error")
+    } finally fixture.Stop()
+  }
+}
+
+FailSyntheticOverviewCapturedEvents(runtime) {
+  runtime.SwitchingEnabled := false
+  throw Error("Native callback failure C:\Private\window-state.json")
 }

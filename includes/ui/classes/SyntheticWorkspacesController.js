@@ -64,11 +64,24 @@ class SyntheticWorkspacesController {
     }
     const labels = { loading: 'Workspaces are starting.', disabled: 'Plugin is disabled.', running: 'Workspaces are running.', stopped: 'Workspaces are stopped.', error: 'Workspaces need attention.' };
     this.root.querySelector('[data-sw-status]').textContent = this.settings ? labels[this.settings.status] || 'Workspace status is not available.' : 'Workspace details are not in this snapshot.';
-    this.root.querySelector('[data-sw-message]').textContent = this.settings?.message || '';
-    this.root.querySelector('[data-sw-error]').textContent = this.actionError || this.settings?.error || '';
-    this.root.querySelector('[data-sw-action-reason]').textContent = this.hostBridge.readOnly ? 'This browser snapshot is read-only. Open the application to change settings or run actions.' : this.settings?.actionReason || (this.settings?.status === 'loading' ? 'Wait for startup to finish before using window actions.' : '');
+    this._updateMessages();
     this._updateButtons();
     SettingsUi.prepare(this.root);
+  }
+
+  _updateMessages() {
+    const errors = [...new Set([this.actionError, this.settings?.error].map((value) => `${value || ''}`.trim()).filter(Boolean))];
+    const shown = new Set(errors);
+    this.root.querySelector('[data-sw-error]').textContent = errors.join('\n');
+    const reason = this.hostBridge.readOnly ? 'This browser snapshot is read-only. Open the application to change settings or run actions.'
+      : this.settings?.actionReason || (this.settings?.status === 'loading' ? 'Wait for startup to finish before using window actions.' : '');
+    for (const [selector, value] of [['[data-sw-message]', this.settings?.message], ['[data-sw-action-reason]', reason]]) {
+      const text = `${value || ''}`.trim();
+      const paragraph = this.root.querySelector(selector);
+      paragraph.textContent = shown.has(text) ? '' : text;
+      paragraph.hidden = !paragraph.textContent;
+      if (text) shown.add(text);
+    }
   }
 
   _createRow(workspaceId) {
@@ -198,6 +211,7 @@ class SyntheticWorkspacesController {
     const requestRoot = this.root;
     this.actionPending = true;
     this.actionError = '';
+    this._updateMessages();
     this._updateButtons();
     try {
       const result = await this.hostBridge.runSyntheticWorkspaceSettingsAction(command);
@@ -207,7 +221,7 @@ class SyntheticWorkspacesController {
     } catch (error) {
       if (this.root === requestRoot) {
         this.actionError = error.message || 'The workspace action could not run.';
-        this.root.querySelector('[data-sw-error]').textContent = this.actionError;
+        this._updateMessages();
       }
     } finally {
       if (this.root === requestRoot) {

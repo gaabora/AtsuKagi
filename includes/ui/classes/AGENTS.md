@@ -29,6 +29,7 @@
 - Host return values must be normalized before page code relies on them.
 - `AhkHostBridge.runSyntheticWorkspaceSettingsAction` returns a Promise for the typed completion message, not the queue reply. Register the pending request before calling the host, require its matching acknowledgement, ignore unknown or duplicate result IDs, and clear pending timers on success, failure, or the 20-second timeout. A missing result channel must not fall back to inline execution.
 - Workspace appearance calls use stable workspace IDs and exact name/color fields. Use the shared color picker; an empty custom color opens with `data-color-default` rather than white. Snapshot mode disables all workspace writes and actions.
+- Workspace status, error, and action-reason text must not repeat the same trimmed message. Keep error alerts and distinct explanations, including read-only help; hide empty message blocks.
 - `AhkHostBridge` owns JSON-normalized load, save, run, test, enable, disable, toggle, and OSD calls for `Automations`.
 - `AutomationsController` consumes one-time `automation` page requests and opens Edit or Extend by stable automation ID.
 - Automations use compact cards with the title and enable switch on the first row, without Enabled or Off badges. The When, Only if, Do this editor uses the same switch; new rules start enabled.

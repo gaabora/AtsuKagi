@@ -46,6 +46,7 @@
 - Keep the local state JSON and backend temporary/recovery files out of source control.
 - Overview resources use the dedicated `workspace-overview.invalid` origin and three packaged assets with explicit MIME and CSP. Remove vendor `gui` and `global` proxies; reject external navigation, frames, popups, and downloads.
 - Keep every overview/dim HWND in the internal-window predicate. Hide removes dim layers; Close removes WebView handlers, callbacks, controller, timers, and owned icon-conversion resources.
+- The optional overview timing callback reports WebView creation and document-ready durations without handles, titles, or paths. Failed timing reports must not change host behavior. The plugin also logs total opening duration at debug level.
 - Extra overview letter keys use fixed physical scan codes. Retain old configured aliases until backend cleanup so an in-flight key-up remains guarded. Notify the plugin when release guards drain so normal app bindings return.
 - Temporary input blocking and physical seeding must not erase an open overview's context definitions. Full disable and close still remove logical ownership.
 

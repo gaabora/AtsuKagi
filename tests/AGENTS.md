@@ -30,10 +30,12 @@
 - `SyntheticWorkspacesIdentityTests.ahk` and `SyntheticWorkspacesStateSchemaTests.ahk` use portable records and validated state maps.
 - `SyntheticWorkspacesStateStoreTests.ahk` uses fake clocks plus native file operations only on its own temporary files. `SyntheticWorkspacesPersistenceTests.ahk` uses fake windows and fresh runtimes, not the user's application session.
 - `SyntheticWorkspacesOverviewTests.ahk` and `SyntheticWorkspacesOverviewInputTests.ahk` check portable commands, revisions, lifecycle, and configured extra keys without foreground changes.
+- Overview tests also count full reads: opening uses none, and a successful drop retains only the Move pre-refresh and transaction refresh. Event drain must settle before revision checks; busy, stopped, stale, and reused-window cases must not bypass host guards. Switch tests check original background-failure reports and callback failure isolation.
 - `SyntheticWorkspacesSettingsTests.ahk` uses a fake file backend and fake runtime to check appearance saves without changing user windows or settings. Browser settings checks run separately in `includes/ui/dev/` with Node.
 - `SyntheticWorkspacesOverviewHostTests.ahk` uses fake WebView/monitor objects plus native timer and icon checks, not visible app windows.
 - `SyntheticWorkspacesOverviewUiTests.js` uses Node's built-in assertion module for frontend navigation, geometry, requests, and stale replies. Run it separately with a Node runtime; the AHK test runner has no Node dependency.
 - `SyntheticWorkspacesOverviewSmoke.ahk --cli` checks real hidden WebView rendering and bridge calls against sample data only. Optional `--capture` writes a temp PNG; `--show` displays a non-activating sample, not the user's workspace state.
+- The overview smoke uses an isolated temporary WebView profile and checks stopped-state controls and view-only selection. Sample overview payloads must include the explicit `switchingEnabled` capability.
 - `SyntheticWorkspacesSettingsActionSmoke.ahk --cli` is a separate hidden two-WebView check, not a default runner suite. It uses production queue and JavaScript bridge code, an isolated temporary profile, and a sample overview. Launch it in the normal interactive Windows session with a parent timeout of 30 seconds; renderer setup can stall in a restricted child process. It must keep both windows hidden, preserve foreground focus, and never start the user app, input, or placement.
 
 ## Local Contracts

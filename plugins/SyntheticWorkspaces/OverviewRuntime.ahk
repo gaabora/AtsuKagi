@@ -66,7 +66,6 @@ class SyntheticWorkspaceOverviewRuntime {
       return false
     if (this.Runtime.IsApplyingTransaction())
       throw Error("Wait for the workspace switch to finish")
-    this.Runtime.Refresh()
     this._capturedFocusId := this.Runtime.CaptureOverviewFocus()
     this._overviewSessionId += 1
     this._open := true
@@ -152,10 +151,17 @@ class SyntheticWorkspaceOverviewRuntime {
         return this._rememberReply(requestId, requestFingerprint, this._reply(false, requestId, "overview-closed", "The workspace overview is closed"))
       if (this.Runtime.IsApplyingTransaction())
         return this._reply(false, requestId, "workspace-busy", "Wait for the workspace switch to finish")
-      this.Runtime.Refresh()
-      state := this.GetState()
-      if (commandName != "CloseWorkspaceOverview" && payload["basedOnRevision"] != state["modelRevision"])
-        return this._rememberReply(requestId, requestFingerprint, this._reply(false, requestId, "stale-revision", "The workspace state changed. Select the item again"))
+      if (commandName != "CloseWorkspaceOverview") {
+        if (!this.Runtime.IsSwitchingEnabled())
+          return this._rememberReply(requestId, requestFingerprint, this._reply(false, requestId, "workspace-stopped", this._stoppedMessage()))
+        if (!this.Runtime.DrainPendingWindowEvents())
+          return this._reply(false, requestId, "workspace-busy", "Wait for the workspace window updates to finish")
+        if (!this.Runtime.IsSwitchingEnabled())
+          return this._rememberReply(requestId, requestFingerprint, this._reply(false, requestId, "workspace-stopped", this._stoppedMessage()))
+        state := this.GetState()
+        if (payload["basedOnRevision"] != state["modelRevision"])
+          return this._rememberReply(requestId, requestFingerprint, this._reply(false, requestId, "stale-revision", "The workspace state changed. Select the item again"))
+      }
       switch commandName {
         case "SwitchWorkspace":
           this.Runtime.Model.GetWorkspace(payload["workspaceId"])
@@ -177,8 +183,8 @@ class SyntheticWorkspaceOverviewRuntime {
       this.LastError := ""
       return this._rememberReply(requestId, requestFingerprint, this._reply(true, requestId))
     } catch Error as commandError {
-      this.LastError := commandError.Message
-      reply := this._reply(false, Type(requestId) = "String" ? requestId : "", "command-rejected", commandError.Message)
+      this.LastError := this.Runtime.IsSwitchingEnabled() ? commandError.Message : this._stoppedMessage()
+      reply := this._reply(false, Type(requestId) = "String" ? requestId : "", "command-rejected", this.LastError)
       if (requestFingerprint != "")
         return this._rememberReply(requestId, requestFingerprint, reply)
       return reply
@@ -288,11 +294,16 @@ class SyntheticWorkspaceOverviewRuntime {
         "label", workspace.CustomName != "" ? workspace.CustomName : slotDefaults["badge"], "color", workspaceColor, "layoutName", layoutName,
         "windowCount", windows.Length, "isActive", workspaceId = activeWorkspaceId, "hasUnsupported", hasUnsupported, "windows", windows))
     }
-    lastError := this.LastError
+    switchingEnabled := !!runtime.IsSwitchingEnabled()
+    lastError := switchingEnabled ? this.LastError : this._stoppedMessage()
     if (lastError = "" && runtime.HasProp("Persistence") && IsObject(runtime.Persistence) && runtime.Persistence.LastError != "")
       lastError := "Changes are not saved. Check the workspace state file."
-    return Map("activeWorkspaceId", activeWorkspaceId, "activeWindowRuntimeId", activeWindowId, "isOpen", this._open, "overviewSessionId", this._overviewSessionId,
+    return Map("activeWorkspaceId", activeWorkspaceId, "activeWindowRuntimeId", activeWindowId, "isOpen", this._open, "overviewSessionId", this._overviewSessionId, "switchingEnabled", switchingEnabled,
       "monitors", monitors, "workspaces", workspaces, "input", this._clone(this.InputSettings), "lastError", lastError)
+  }
+
+  _stoppedMessage() {
+    return "Workspace switching is stopped. Restore the windows or reload the app."
   }
 
   _previewGeometry(record, monitors) {

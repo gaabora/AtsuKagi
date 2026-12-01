@@ -45,6 +45,7 @@ class SyntheticWorkspaceRuntime {
     this._activePlan := 0
     this._preserveForeground := false
     this.LastSwitchError := ""
+    this.OnFailure := 0
     this.OnChanged := 0
     this.InternalWindowCallback := 0
     this.StartupProgress := 0
@@ -141,6 +142,14 @@ class SyntheticWorkspaceRuntime {
 
   IsApplyingTransaction() {
     return this._transactionGuard
+  }
+
+  DrainPendingWindowEvents() {
+    if (!this._isRunning)
+      throw Error("Synthetic workspace runtime is not running")
+    if (this._transactionGuard)
+      return false
+    return this._drainCapturedWindowEvents()
   }
 
   GetMonitors() {
@@ -445,8 +454,8 @@ class SyntheticWorkspaceRuntime {
       }
       throw Error("Synthetic workspace switch failed: " lastFailureReason)
     } catch Error as transactionError {
-      this.LastSwitchError := transactionError.Message
       this._switchingEnabled := false
+      this._reportFailure(transactionError.Message)
       this._lastCommittedPlan := 0
       if (IsObject(plan)) {
         try rollbackSucceeded := !!this.PlacementBackend.RollbackPlan(plan)
@@ -943,7 +952,7 @@ class SyntheticWorkspaceRuntime {
     preserveForeground := !IsObject(foregroundRecord) || !this._isManageableRecord(foregroundRecord)
     try this._runSwitchTransaction(this.Model.GetActiveWorkspaceId(), Map(), preserveForeground)
     catch Error as repairError {
-      this.LastSwitchError := repairError.Message
+      this._reportFailure(repairError.Message)
       try this.RestoreAllWindows()
     }
   }
@@ -1135,7 +1144,7 @@ class SyntheticWorkspaceRuntime {
         else {
           try this.SwitchWorkspace(record.WorkspaceId)
           catch Error as activationSwitchError
-            this.LastSwitchError := activationSwitchError.Message
+            this._reportFailure(activationSwitchError.Message)
         }
       }
     }
@@ -1190,7 +1199,7 @@ class SyntheticWorkspaceRuntime {
       firstFailure := !this._windowEventDeliveryFailed
       this._windowEventDeliveryFailed := true
       this._switchingEnabled := false
-      this.LastSwitchError := "Native window event delivery failed: " result.Get("reason", "unknown failure")
+      this._reportFailure("Native window event delivery failed: " result.Get("reason", "unknown failure"))
       if (!this._transactionGuard && firstFailure) {
         this._lastCommittedPlan := 0
         if (IsObject(this.PlacementBackend))
@@ -1343,6 +1352,13 @@ class SyntheticWorkspaceRuntime {
   _notifyStateChanged() {
     if (!this._transactionGuard && IsObject(this.OnChanged))
       try this.OnChanged.Call()
+  }
+
+  _reportFailure(message) {
+    changed := this.LastSwitchError != message
+    this.LastSwitchError := message
+    if (changed && IsObject(this.OnFailure))
+      try this.OnFailure.Call(message)
   }
 
   _reportStartupStage(stage) {

@@ -136,6 +136,12 @@
     workspaceForSlot(slot) { return this.state?.workspaces.find(workspace => workspace.slot === slot); }
     workspaceForWindow(runtimeRecordId) { return this.state?.workspaces.find(workspace => workspace.windows.some(windowRecord => windowRecord.runtimeRecordId === runtimeRecordId)); }
     defaultWindow(windows) { return (windows.find(windowRecord => windowRecord.isActive) || windows.find(windowRecord => windowRecord.isLastActive) || windows[0])?.runtimeRecordId || ''; }
+    canChangeWindows() { return this.state?.switchingEnabled === true || this.state?.switchingEnabled === 1; }
+    errorMessage() { return (this.canChangeWindows() ? this.lastError || this.state?.lastError : this.state?.lastError || this.lastError) || ''; }
+    canConfirm() {
+      const workspace = this.workspaceForSlot(this.selectedSlot);
+      return !!workspace && (this.canChangeWindows() || (this.level === 'space' && workspace.windows.length > 0));
+    }
 
     selectSlot(slot) {
       if (!SLOT_GRID.includes(slot)) return;
@@ -194,6 +200,7 @@
 
     createRequest(command, fields = {}) {
       if (!COMMANDS.has(command)) throw new Error('Unknown overview command');
+      if (['SwitchWorkspace', 'FocusWorkspaceWindow', 'MoveWorkspaceWindow'].includes(command) && !this.canChangeWindows()) return null;
       const order = this.nextRequest++;
       const payload = { requestId: this.requestPrefix + '-' + order };
       if (command !== 'GetWorkspaceOverviewState') payload.basedOnRevision = Math.max(0, this.revision);
@@ -262,6 +269,7 @@
     const rectangle = element('div', 'window-rect');
     rectangle.dataset.runtimeRecordId = windowRecord.runtimeRecordId;
     rectangle.setAttribute('role', 'button');
+    rectangle.setAttribute('aria-disabled', String(!model.canChangeWindows()));
     rectangle.setAttribute('aria-label', [windowRecord.title, windowRecord.appName, windowRecord.saveStatus].filter(Boolean).join('. '));
     rectangle.classList.toggle('is-active-window', !!windowRecord.isActive);
     rectangle.classList.toggle('is-last-active', !!windowRecord.isLastActive && !windowRecord.isActive);
@@ -368,14 +376,14 @@
     const workspace = model.workspaceForSlot(model.selectedSlot);
     const selectedWindow = workspace?.windows.find(windowRecord => windowRecord.runtimeRecordId === model.selectedWindowId);
     document.getElementById('selection-info').textContent = selectedWindow ? 'Window: ' + selectedWindow.title : workspace ? 'Workspace: ' + (workspace.label === workspace.badge ? workspace.directionLabel : workspace.label) : 'Control Center placeholder';
-    document.getElementById('message').textContent = model.lastError || model.state.lastError || '';
+    document.getElementById('message').textContent = model.errorMessage();
     document.getElementById('revision-info').textContent = 'Revision ' + model.revision + (model.pending.size ? ' · ' + model.pending.size + ' pending' : '');
     document.getElementById('confirm-button').textContent = model.level === 'window' ? 'Switch to window' : 'Choose';
-    document.getElementById('confirm-button').disabled = !workspace;
-    document.getElementById('switch-button').disabled = !workspace;
+    document.getElementById('confirm-button').disabled = !model.canConfirm();
+    document.getElementById('switch-button').disabled = !workspace || !model.canChangeWindows();
     const input = model.state.input || {};
     const keyLabels = values => (values || []).map(value => String(value).length === 1 ? String(value).toUpperCase() : String(value)).join(' / ');
-    document.getElementById('key-hints').textContent = 'W A S D: select · ' + (keyLabels(input.confirmKeys) || 'Enter') + ': confirm · ' + (keyLabels(input.backKeys) || 'Escape') + ': back · Drag a window to move it';
+    document.getElementById('key-hints').textContent = 'W A S D: select · ' + (keyLabels(input.confirmKeys) || 'Enter') + ': confirm · ' + (keyLabels(input.backKeys) || 'Escape') + ': back · ' + (model.canChangeWindows() ? 'Drag a window to move it' : 'Window actions are unavailable');
     root.requestAnimationFrame(resizePreviews);
   }
 
@@ -417,12 +425,18 @@
   grid.addEventListener('pointerdown', event => {
     const rectangle = event.target.closest('.window-rect');
     if (!rectangle || event.button !== 0 || !event.isPrimary) return;
+    if (!model.canChangeWindows()) {
+      model.activateWindow(rectangle.dataset.runtimeRecordId);
+      render();
+      return;
+    }
     event.preventDefault();
     drag = { pointerId: event.pointerId, element: rectangle, runtimeRecordId: rectangle.dataset.runtimeRecordId, startX: event.clientX, startY: event.clientY, moved: false, targetWorkspaceId: '', basedOnRevision: model.revision };
     rectangle.setPointerCapture(event.pointerId);
   });
   grid.addEventListener('pointermove', event => {
     if (!drag || event.pointerId !== drag.pointerId) return;
+    if (!model.canChangeWindows()) { finishDrag(); return; }
     if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 6) return;
     drag.moved = true;
     if (!ghost) {
@@ -461,7 +475,7 @@
   root.WorkspaceOverview = {
     receiveState(state) {
       if (!model.receiveState(state)) return;
-      if (drag && model.workspaceForWindow(drag.runtimeRecordId)) return;
+      if (drag && model.canChangeWindows() && model.workspaceForWindow(drag.runtimeRecordId)) return;
       if (drag) finishDrag();
       render();
     },

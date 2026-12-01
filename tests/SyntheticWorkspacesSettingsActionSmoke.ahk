@@ -107,7 +107,7 @@ class SettingsActionSmokeApp {
       workspaces.Push(Map("id", "workspace-" idx, "slot", slot, "badge", StrUpper(slot), "directionLabel", "Sample " slot, "label", "Sample " slot,
         "color", "#49A84A", "layoutName", "freeform", "windowCount", 0, "isActive", idx = 1, "hasUnsupported", false, "windows", []))
     }
-    return Map("modelRevision", 1, "overviewSessionId", 1, "isOpen", true, "activeWorkspaceId", "workspace-1", "activeWindowRuntimeId", "", "workspaces", workspaces,
+    return Map("modelRevision", 1, "overviewSessionId", 1, "isOpen", true, "switchingEnabled", true, "activeWorkspaceId", "workspace-1", "activeWindowRuntimeId", "", "workspaces", workspaces,
       "monitors", [Map("key", "smoke-screen", "left", 0, "top", 0, "width", 640, "height", 480)],
       "input", Map("confirmKeys", ["Enter"], "backKeys", ["Escape"], "ownedCodes", []), "lastError", "")
   }

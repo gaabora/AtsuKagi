@@ -351,4 +351,31 @@ class SyntheticWorkspacesOverviewHostTests {
       Yunit.assert(InStr(hostSource, "Content-Security-Policy:") && InStr(hostSource, "X-Content-Type-Options: nosniff"), "native resource responses must enforce local-only content and strict types")
     } finally host.Close()
   }
+
+  T14_OpeningReportsCreationAndDocumentReadyTime() {
+    view := SyntheticOverviewHostWebViewDouble()
+    host := SyntheticOverviewHostTestAdapter(view)
+    timings := []
+    host.OnTiming := (stage, elapsedMs) => timings.Push(Map("stage", stage, "elapsedMs", elapsedMs))
+    try {
+      host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7), false)
+      Yunit.assert(timings.Length = 1 && timings[1]["stage"] = "WebView creation" && timings[1]["elapsedMs"] >= 0)
+      view.Control.wv.Emit("DOMContentLoaded", {})
+      Yunit.assert(timings.Length = 2 && timings[2]["stage"] = "document ready" && timings[2]["elapsedMs"] >= 0)
+      host.Hide()
+      host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 8), false)
+      Yunit.assert(timings.Length = 2, "opening an existing WebView must not report a new creation")
+    } finally host.Close()
+  }
+
+  T15_FailedTimingReportsDoNotBreakTheOverview() {
+    view := SyntheticOverviewHostWebViewDouble()
+    host := SyntheticOverviewHostTestAdapter(view)
+    host.OnTiming := (stage, elapsedMs) => Integer("invalid timing callback")
+    try {
+      Yunit.assert(host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7), false))
+      view.Control.wv.Emit("DOMContentLoaded", {})
+      Yunit.assert(host._isOpen && host._documentReady && view.Statements.Length > 0)
+    } finally host.Close()
+  }
 }

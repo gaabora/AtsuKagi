@@ -173,6 +173,8 @@ Canonical behavior: [`OVERVIEW-2`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-2) 
 - ✅ Stale replies cannot undo a newer accepted action.
 - ✅ Closing the overview removes every overview input context.
 - ✅ Configurable extra confirm/back keys default to E/Q, keep Enter/Escape, reject conflicts, and pass through outside overview ownership.
+- ✅ Stopped or missing switching capability blocks drag, focus, and switching before host commands, while view-only selection and closing stay available. A stopped-state reason is not hidden by an older command error.
+- ✅ Opening performs no full window scan. A drop settles captured events before revision validation and keeps the selected-window and transaction checks, with two full reads instead of three on the successful no-repair path.
 
 Automated evidence: the complete AHK runner passed 347 checks in 35 suites, including 17 overview-controller checks, 13 host checks, 9 overview-input checks, and native E/Q plus requested-focus coverage. `SyntheticWorkspacesOverviewUiTests.js` passed 31 checks. `SyntheticWorkspacesOverviewSmoke.ahk --cli --capture` passed 18 checks in a real hidden WebView: grid and monitor previews, literal titles, input hints, safe host objects, typed sample move/focus, state pushes, and cleanup. Host monitor/dim tests use injected multi-monitor data; native foreground tests use only test-owned windows. The running user application was not reloaded, and the final full-application gate remains open.
 
@@ -202,6 +204,8 @@ Canonical behavior: the main application settings in [`OVERVIEW-5`](SYNTHETIC_WO
 - ✅ Five global options keep their saved values and scalar types when the plugin is enabled again.
 - ✅ Startup completion and settings reopen refresh page data without losing current drafts, selection, focus, or scroll position.
 - ✅ Hotkey binding keeps full startup errors in Logs instead of clearing them.
+- ✅ Identical status, error, and action-reason text appears once. Distinct errors and read-only help remain visible, and empty message blocks are hidden.
+- ✅ Original background engine failures reach Logs without duplicate reports or raw technical details in UI state. Diagnostic callbacks cannot change runtime recovery.
 - ✅ Eight rows use stable workspace IDs, fixed direction badges, custom names/colors, and inherited defaults after reset.
 - ✅ Appearance edits preserve assignments, geometry, profiles, layouts, focus history, and slot mapping.
 - ✅ Invalid requests, invalid saved state, busy switching, and failed writes do not publish a partial appearance change.
@@ -221,6 +225,8 @@ Evidence (2026-11-30): 368 AHK checks passed across 20 safe suites, including 17
 Browser checks cover saved appearance, reset, inline failures, disabled-page navigation and search, loading, enable/disable, and the real read-only snapshot. With user approval, both a traced launch and a normal launch started all 14 enabled plugins and completed settings WebView creation and state delivery. The fresh application snapshot reported workspace runtime and switching enabled with no startup errors. Native read-only discovery and logical-runtime probes also passed before these launches. This verifies startup with the current user environment, not the full input, tray, reload/exit, multi-monitor, or compiled-build integration gate; those checks remain open.
 
 Deferred-action evidence (2026-12-01): app-host tests passed 44 checks, including queue-only callbacks, one pending job, typed IDs and completion envelopes, availability changes, close cancellation, safe errors, and reentry prevention. Browser/settings tests passed 40 Node checks. `SyntheticWorkspacesSettingsActionSmoke.ahk --cli` passed 22 checks with a real hidden settings WebView, production queue and JavaScript bridge, and two successive creations of a real hidden overview WebView. Each request completed once, settings stayed responsive, both windows stayed hidden, and the foreground window did not change. The smoke uses sample state and separate temporary profiles, not the running app or user windows. Restricted-launch attempts stalled during initial renderer setup and were not counted as passes; the normal-session check passed.
+
+Stopped-state and read-count regression evidence (2026-12-01): the safe AHK run passed 424 checks across 21 suites, including 52 switch, 22 overview, 20 plugin, and 15 overview-host checks. All suite and complete-app load checks were clean. Browser/settings tests passed 43 checks and overview JavaScript passed 37. The real hidden overview smoke passed 23 checks, including stopped-state controls and view-only selection; the hidden settings-action smoke passed 22. Foreground focus did not change. The current real settings snapshot was also checked in the browser: its repeated failure text appears once. Read-count assertions use fake native backends; they do not claim a measured speedup of the user's live application. Debug logs now record total overview opening, WebView creation, and document-ready durations. The user app was not restarted, and its earlier unlogged failure cannot be recovered from the saved snapshot; its root cause still needs a new recorded failure.
 
 <a id="test-8"></a>
 ## TEST-8: Later feature checks

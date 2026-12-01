@@ -19,6 +19,7 @@
 - Enter on a nonempty workspace enters window selection. Enter on a window switches and focuses it; an empty workspace switches directly.
 - Pointer and keyboard activation use the same typed host commands.
 - Keep drag state local until one valid cross-workspace drop. Resolve state from the host after each accepted or rejected command.
+- Window mutations require an explicit `switchingEnabled` value of `true` or `1`. A missing, false, or zero value blocks drag, focus, and workspace-switch requests, including commands already being selected when a stopped-state push arrives. Keep view-only selection, Back, and Close available. Show the stopped-state reason before an older command error.
 - Never send an HWND, raw executable path, arbitrary action string, or script text to the host.
 - Ignore older model revisions. A rejected request may undo only its own local pending change.
 - Treat window titles and application metadata as text, not HTML.

@@ -1024,6 +1024,132 @@ class SyntheticWorkspacesSwitchTests {
       Yunit.assert(model.GetActiveWorkspaceId() = destination && placement.ApplyCount = 1, "reconciliation must perform the same guarded activation switch after delivery")
       runtime.Stop()
    }
+
+   T45_BackgroundRepairReportsTheOriginalFailureOnce() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(4501)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      runtime.SwitchWorkspace(model.GetActiveWorkspaceId())
+      failures := []
+      runtime.OnFailure := failures.Push.Bind(failures)
+      placement.StackValid := false
+      placement.VerifyResults := [false, false]
+      runtime._repairWorkspaceStack()
+      Yunit.assert(failures.Length = 1 && failures[1] = runtime.LastSwitchError, "nested transaction and background repair catches must report one original failure")
+      AssertSourceContainsAll(failures[1], ["attempt=2", "phase=verify"], "background failure details")
+      Yunit.assert(!runtime.IsSwitchingEnabled() && placement.EmergencyCount = 1 && placement.RollbackCount = 1, "reporting a failure must preserve guarded rollback and emergency restore")
+      runtime.Stop()
+   }
+
+   T46_FailedDiagnosticsCannotChangeTheTransactionFailure() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(4601)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      runtime.OnFailure := (message) => Integer("failed diagnostic callback")
+      placement.VerifyResults := [false, false]
+      errorMessage := ""
+      try runtime.SwitchWorkspace(model.GetActiveWorkspaceId())
+      catch Error as switchError
+         errorMessage := switchError.Message
+      Yunit.assert(errorMessage = runtime.LastSwitchError && InStr(errorMessage, "Synthetic workspace switch failed"), "an optional callback failure must not replace the original transaction error")
+      Yunit.assert(!runtime.IsSwitchingEnabled() && !model.GetRevision() && placement.RollbackCount = 1, "a failed diagnostic sink must not change rollback or commit policy")
+      runtime.Stop()
+   }
+
+   T47_QueueFaultReportsOnceAcrossNestedAndLaterCatches() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(4701)])
+      events := SyntheticWorkspaceQueuedSwitchEventService()
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, events, placement)
+      runtime.Start()
+      failures := []
+      runtime.OnFailure := failures.Push.Bind(failures)
+      events._eventDeliveryError := "test native delivery failure"
+      try runtime.SwitchWorkspace(model.GetActiveWorkspaceId())
+      try runtime.DrainPendingWindowEvents()
+      Yunit.assert(failures.Length = 1 && failures[1] = "Native window event delivery failed: test native delivery failure", "a sticky queue failure must report once, not once for each catch or retry")
+      Yunit.assert(!runtime.IsSwitchingEnabled() && !placement.ApplyCount && placement.EmergencyCount = 1 && !model.GetRevision(), "a queue diagnostic must preserve the safe failure cleanup")
+      runtime.Stop()
+   }
+
+   T48_OverviewEventSyncUsesCapturedEventsWithoutAFullScan() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(4801)])
+      events := SyntheticWorkspaceQueuedSwitchEventService()
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, events, placement)
+      runtime.Start()
+      fullReads := snapshots.FullReadCount
+      snapshots.SnapshotsByHwnd[4801]["title"] := "Updated captured title"
+      snapshots.SnapshotsByHwnd[4801]["displayTitle"] := "Updated captured title"
+      events._queueWindowEvent(Map("type", "title", "hwnd", 4801, "nativeEvent", 0, "eventTime", 1))
+      Yunit.assert(runtime.DrainPendingWindowEvents() && runtime.Cache.GetByHwnd(4801).DisplayTitle = "Updated captured title", "the overview sync must apply captured native updates")
+      Yunit.assert(snapshots.FullReadCount = fullReads && snapshots.SingleReadCount = 1 && !placement.ApplyCount, "event sync must use only one changed-window read, not a desktop scan or placement")
+      runtime.Stop()
+   }
+
+   T49_MoveKeepsItsFreshTargetAndGuardedPlanningReads() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(4901)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      fullReads := snapshots.FullReadCount
+      runtime.MoveWindowToWorkspace(model.GetWorkspaceIdForSlot("e"), 4901, true)
+      Yunit.assert(snapshots.FullReadCount = fullReads + 2 && snapshots.SingleReadCount = 1, "a move must retain the fresh target read and guarded transaction read plus read-back")
+      Yunit.assert(placement.ApplyCount = 1 && model.GetRevision() = 1, "scan reduction outside the transaction must not add another mutation")
+      runtime.Stop()
+   }
+
+   T50_FreshFocusReadRejectsAReusedNativeWindow() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(5001)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      runtimeId := runtime.Cache.GetByHwnd(5001).RuntimeRecordId
+      snapshots.SetSnapshot(CreateSyntheticWorkspaceSwitchSnapshot(5001, Map("pid", 17000)))
+      rejected := false
+      try runtime.FocusWorkspaceWindow(runtimeId)
+      catch Error
+         rejected := true
+      Yunit.assert(rejected && !runtime.Cache.GetByRuntimeId(runtimeId) && !placement.ApplyCount && !model.GetRevision(), "fresh focus validation must reject a reused native window before any placement")
+      runtime.Stop()
+   }
+
+   T51_FocusKeepsItsFreshTargetAndGuardedPlanningReads() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(5101)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      fullReads := snapshots.FullReadCount
+      runtime.FocusWorkspaceWindow(runtime.Cache.GetByHwnd(5101).RuntimeRecordId)
+      Yunit.assert(snapshots.FullReadCount = fullReads + 2 && snapshots.SingleReadCount = 1 && placement.ApplyCount = 1, "focus must retain fresh target validation, the guarded read, and one read-back")
+      runtime.Stop()
+   }
+
+   T52_AsyncActivationFailureReportsOnceAndKeepsRollback() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(5201), CreateSyntheticWorkspaceSwitchSnapshot(5202)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      runtime.Cache.GetByHwnd(5202).AssignWorkspace(model.GetWorkspaceIdForSlot("e"))
+      placement.ForegroundHwnd := 5202
+      placement.VerifyResults := [false, false]
+      failures := []
+      runtime.OnFailure := failures.Push.Bind(failures)
+      runtime._handleNativeWindowEvent(Map("type", "activate", "hwnd", 5202, "eventTime", 1))
+      Yunit.assert(failures.Length = 1 && failures[1] = runtime.LastSwitchError && InStr(failures[1], "attempt=2"), "an async activation catch must retain and report the original switch failure once")
+      Yunit.assert(!runtime.IsSwitchingEnabled() && placement.RollbackCount = 1 && !model.GetRevision(), "async diagnostics must keep the original rollback and no-commit behavior")
+      runtime.Stop()
+   }
 }
 
 QueueSyntheticWorkspaceReadBackGeometry(runtime, snapshots, events, windowHwnd) {

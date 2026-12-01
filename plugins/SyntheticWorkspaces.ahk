@@ -19,6 +19,7 @@ class SyntheticWorkspaces extends AKPlugin {
   __New(app, service:=0, inputBackendFactory:=0) {
     super.__New(app)
     this._startupReporting := true
+    this._lastReportedRuntimeError := ""
     this._stateLoadWarning := false
     this._overviewRuntime := 0
     this._overviewHost := 0
@@ -42,6 +43,7 @@ class SyntheticWorkspaces extends AKPlugin {
       monitorBackend := WindowsSyntheticWorkspaceMonitorBackend()
       this._reportStartupStage("Preparing the overview host")
       this._overviewHost := WindowsSyntheticWorkspaceOverviewHost(monitorBackend)
+      this._overviewHost.OnTiming := this._reportOverviewTiming.Bind(this)
       this._reportStartupStage("Preparing window discovery")
       windowBackend := WindowsSyntheticWorkspaceWindowBackend(this._isWorkspaceWindowBlocklisted.Bind(this), 0, 0, this._isInternalWorkspaceWindow.Bind(this), monitorBackend, this._reportStartupStage.Bind(this))
       this._reportStartupStage("Preparing window events")
@@ -49,6 +51,7 @@ class SyntheticWorkspaces extends AKPlugin {
       this._reportStartupStage("Preparing the workspace runtime")
       workspaceRuntime := SyntheticWorkspaceRuntime(workspaceModel, windowBackend, 0, windowEventService, placementBackend, monitorBackend, persistence)
       workspaceRuntime.StartupProgress := this._reportStartupStage.Bind(this)
+      workspaceRuntime.OnFailure := this._reportRuntimeFailure.Bind(this)
       workspaceRuntime.InternalWindowCallback := this._overviewHost.IsInternalWindow.Bind(this._overviewHost)
       this._reportStartupStage("Preparing the overview runtime")
       this._overviewRuntime := SyntheticWorkspaceOverviewRuntime(workspaceRuntime, this._overviewHost)
@@ -84,7 +87,26 @@ class SyntheticWorkspaces extends AKPlugin {
     runtime := HasProp(this._service, "_workspaceRuntime") ? this._service._workspaceRuntime : 0
     switchingEnabled := running && IsObject(runtime) && HasMethod(runtime, "IsSwitchingEnabled") && runtime.IsSwitchingEnabled()
     failed := IsObject(runtime) && HasProp(runtime, "LastSwitchError") && runtime.LastSwitchError != ""
+    if (failed)
+      this._reportRuntimeFailure(runtime.LastSwitchError)
+    else
+      this._lastReportedRuntimeError := ""
     return Map("running", !!running, "switchingEnabled", !!switchingEnabled, "failed", !!failed)
+  }
+
+  _reportRuntimeFailure(message) {
+    if (Type(message) != "String" || message = "" || message = this._lastReportedRuntimeError)
+      return false
+    try {
+      this.outputDebugLine(SyntheticWorkspaces.LOG_ERROR, "Workspace runtime failed: " message, Map("source", "SyntheticWorkspaces"))
+      this._lastReportedRuntimeError := message
+      return true
+    }
+    return false
+  }
+
+  _reportOverviewTiming(stage, elapsedMs) {
+    try this.outputDebugLine(SyntheticWorkspaces.LOG_DEBUG, "Overview " stage " took " elapsedMs " ms", Map("source", "SyntheticWorkspaces"))
   }
 
   _processPluginConfig() {
@@ -277,9 +299,12 @@ class SyntheticWorkspaces extends AKPlugin {
   }
 
   ShowSyntheticWorkspaceOverview() {
-    result := this._service.ShowSyntheticWorkspaceOverview()
-    this._setOverviewInputOpen(true)
-    return result
+    startedAt := A_TickCount
+    try {
+      result := this._service.ShowSyntheticWorkspaceOverview()
+      this._setOverviewInputOpen(true)
+      return result
+    } finally this._reportOverviewTiming("open", A_TickCount - startedAt)
   }
 
   HideSyntheticWorkspaceOverview() {

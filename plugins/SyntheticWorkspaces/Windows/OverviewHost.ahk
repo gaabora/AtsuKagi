@@ -28,6 +28,8 @@ class WindowsSyntheticWorkspaceOverviewHost {
     SplitPath(A_LineFile,, &sourceDirectory)
     this._projectDirectory := A_IsCompiled ? A_ScriptDir : sourceDirectory "\..\..\.."
     this.LastError := ""
+    this.OnTiming := 0
+    this._openStartedAt := 0
   }
 
   Open(commandCallback, state, dimOtherMonitors:=true) {
@@ -37,11 +39,15 @@ class WindowsSyntheticWorkspaceOverviewHost {
       throw TypeError("Overview host requires a state Map")
     this._commandCallback := commandCallback
     this._latestState := state
+    this._openStartedAt := A_TickCount
     monitors := this._monitorBackend.ReadMonitors()
     selectedMonitor := this._selectMonitor(monitors)
     try {
-      if (!IsObject(this._webView))
+      if (!IsObject(this._webView)) {
+        createStartedAt := A_TickCount
         this._createWebView()
+        this._reportTiming("WebView creation", A_TickCount - createStartedAt)
+      }
       this._removeDimLayers()
       if (dimOtherMonitors) {
         for monitor in monitors {
@@ -262,6 +268,12 @@ class WindowsSyntheticWorkspaceOverviewHost {
       return
     this._documentReady := true
     this.SendState(this._latestState)
+    this._reportTiming("document ready", A_TickCount - this._openStartedAt)
+  }
+
+  _reportTiming(stage, elapsedMs) {
+    if (IsObject(this.OnTiming))
+      try this.OnTiming.Call(stage, elapsedMs)
   }
 
   _dispatchCommand(commandName, view, payload:="") {

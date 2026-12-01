@@ -167,6 +167,7 @@ Drag eligibility and workspace eligibility are different. Do not reuse a private
 
 - Native create, destroy, activate, title, state, and geometry events update the cached model.
 - Native callbacks queue events and do not read full window metadata inline. A bounded worker preserves create/destroy order and combines repeated property events only within one window lifetime. A switch must check captured pending events before apply and commit; a queue failure cannot count as successful verification.
+- Record original background switch failures in the application log, including failures caught during stack repair or activation. Repeated handling of one failure must not create duplicate reports or change recovery behavior. Public UI payloads show a safe stopped reason instead of raw technical details.
 - Read complete window snapshots, including owner and root owner.
 - Read AppUserModelID with a clear unavailable result.
 - Read command lines only for an enabled advanced identity rule and never log the full value.

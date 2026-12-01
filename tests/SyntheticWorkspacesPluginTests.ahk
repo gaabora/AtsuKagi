@@ -5,7 +5,9 @@
 #Include DescriptorTestHelpers.ahk
 
 class AKPlugin {
+   static LOG_ERROR := 0
    static LOG_WARNING := 1
+   static LOG_DEBUG := 4
 
    __New(app) {
       this.App := app
@@ -155,6 +157,21 @@ class SyntheticWorkspaceStartupAppTestDouble {
       if (this.FailReports)
          throw Error("Test startup reporting failed")
       this.Stages.Push(Map("pluginId", pluginId, "stage", stage))
+   }
+}
+
+class SyntheticWorkspaceDiagnosticRuntimeTestDouble extends SyntheticWorkspaceRuntimeTestDouble {
+   LastSwitchError := ""
+   SwitchingEnabled := true
+
+   IsSwitchingEnabled() {
+      return this.SwitchingEnabled
+   }
+}
+
+class SyntheticWorkspaceFailingLogPlugin extends SyntheticWorkspaces {
+   outputDebugLine(*) {
+      throw Error("Test logger failure")
    }
 }
 
@@ -364,5 +381,53 @@ class SyntheticWorkspacesPluginTests {
       Yunit.assert(failed && !service.IsRunning() && !service._starting, "failed overview startup must clear both service lifecycle flags")
       Yunit.assert(workspaceRuntime.StartCount = 1 && workspaceRuntime.StopCount = 1, "overview failure must retain workspace rollback cleanup")
       Yunit.assert(!service.Stop() && workspaceRuntime.StopCount = 1, "later stop must not repeat completed cleanup")
+   }
+
+   T18_RuntimeStatusLogsTheOriginalFailureOnceWithoutExposingIt() {
+      runtime := SyntheticWorkspaceDiagnosticRuntimeTestDouble()
+      service := SyntheticWorkspaceService(0, runtime)
+      plugin := SyntheticWorkspaces(Map(), service)
+      try {
+         plugin._init()
+         runtime.LastSwitchError := "attempt=2 phase=verify property=geometry Test original failure"
+         runtime.SwitchingEnabled := false
+         firstStatus := plugin.GetSettingsRuntimeStatus()
+         plugin.GetSettingsRuntimeStatus()
+         Yunit.assert(firstStatus["failed"] && !firstStatus["switchingEnabled"])
+         Yunit.assert(plugin.DebugLines.Length = 1 && plugin.DebugLines[1]["level"] = 0)
+         Yunit.assert(InStr(plugin.DebugLines[1]["message"], runtime.LastSwitchError) && plugin.DebugLines[1]["metadata"]["source"] = "SyntheticWorkspaces")
+         Yunit.assert(!InStr(jsongo.Stringify(firstStatus), "Test original failure"), "settings status must not include the technical runtime failure")
+         runtime.LastSwitchError := ""
+         plugin.GetSettingsRuntimeStatus()
+         runtime.LastSwitchError := "attempt=2 phase=verify property=geometry Test original failure"
+         plugin.GetSettingsRuntimeStatus()
+         Yunit.assert(plugin.DebugLines.Length = 2, "the same failure may be logged again after recovery")
+         source := ReadRepoFile("plugins\SyntheticWorkspaces.ahk")
+         AssertSourceContains(source, "workspaceRuntime.OnFailure := this._reportRuntimeFailure.Bind(this)", "background failures must reach the plugin log without a settings read")
+      } finally plugin._shutdown()
+   }
+
+   T19_RuntimeLoggingFailureDoesNotChangeTheRuntimeStatus() {
+      runtime := SyntheticWorkspaceDiagnosticRuntimeTestDouble()
+      service := SyntheticWorkspaceService(0, runtime)
+      plugin := SyntheticWorkspaceFailingLogPlugin(Map(), service)
+      try {
+         plugin._init()
+         runtime.LastSwitchError := "Test original failure"
+         runtime.SwitchingEnabled := false
+         status := plugin.GetSettingsRuntimeStatus()
+         Yunit.assert(status["failed"] && !status["switchingEnabled"] && service.IsRunning())
+      } finally plugin._shutdown()
+   }
+
+   T20_OverviewOpeningReportsElapsedTimeWithoutNativeWindows() {
+      service := SyntheticWorkspaceService(0, SyntheticWorkspaceRuntimeTestDouble(), SyntheticWorkspaceOverviewTestDouble())
+      plugin := SyntheticWorkspaces(Map(), service)
+      try {
+         plugin._init()
+         Yunit.assert(plugin.ShowSyntheticWorkspaceOverview() = "show")
+         Yunit.assert(plugin.DebugLines.Length = 1 && plugin.DebugLines[1]["level"] = 4)
+         Yunit.assert(RegExMatch(plugin.DebugLines[1]["message"], "^Overview open took \d+ ms$"))
+      } finally plugin._shutdown()
    }
 }

@@ -23,7 +23,7 @@ function clone(value) { return JSON.parse(JSON.stringify(value)); }
 function windowRecord(runtimeRecordId, left, top, fields = {}) { return { runtimeRecordId, title: runtimeRecordId, appName: 'Editor', geometry: rectangle(left, top), ...fields }; }
 function state(revision = 1) {
   return {
-    modelRevision: revision, overviewSessionId: 1, activeWorkspaceId: 'workspace-n', activeWindowRuntimeId: 'window-one', isOpen: true,
+    modelRevision: revision, overviewSessionId: 1, activeWorkspaceId: 'workspace-n', activeWindowRuntimeId: 'window-one', isOpen: true, switchingEnabled: true,
     input: { confirmKeys: ['Enter', 'E'], backKeys: ['Escape', 'Q'], ownedCodes: ['Enter', 'KeyE', 'Escape', 'KeyQ'] },
     monitors: [{ key: 'monitor-a', ...rectangle(0, 0, 1000, 800) }, { key: 'monitor-b', ...rectangle(-800, 50, 800, 600) }],
     workspaces: Object.entries(SLOT_DETAILS).map(([slot, details]) => ({
@@ -328,6 +328,85 @@ test('T31_NewSessionResetsSelectionWithoutACloseReply', () => {
   assert.equal(model.selectedSlot, 'w');
   assert.equal(model.level, 'space');
   assert.equal(model.pending.size, 0);
+});
+
+test('T32_DisabledOrMissingAvailabilityCannotCreateWindowActions', () => {
+  for (const available of [false, 0, undefined, 'true', 2]) {
+    const model = new OverviewModel('blocked');
+    const candidate = state();
+    if (available === undefined) delete candidate.switchingEnabled;
+    else candidate.switchingEnabled = available;
+    model.receiveState(candidate);
+    assert.equal(model.canChangeWindows(), false);
+    assert.equal(model.moveWindow('window-one', 'workspace-e'), null);
+    assert.equal(model.activateWindow('window-one'), null);
+    assert.equal(model.switchSelected(), null);
+    for (const command of ['SwitchWorkspace', 'FocusWorkspaceWindow', 'MoveWorkspaceWindow']) assert.equal(model.createRequest(command), null);
+    assert.equal(model.pending.size, 0);
+    assert.equal(model.displayWorkspaces().find(workspace => workspace.slot === 'n').windows.length, 2);
+    assert.equal(model.displayWorkspaces().find(workspace => workspace.slot === 'e').windows.length, 0);
+  }
+});
+
+test('T33_BlockedOverviewStillAllowsBrowsingBackAndClose', () => {
+  const model = readyModel();
+  model.receiveState({ ...state(2), switchingEnabled: 0, lastError: 'Window actions are stopped.' });
+  assert.equal(model.canConfirm(), true);
+  assert.equal(model.input('confirm'), null);
+  assert.equal(model.level, 'window');
+  assert.equal(model.canConfirm(), false);
+  model.input('east');
+  assert.equal(model.selectedWindowId, 'window-two');
+  assert.equal(model.input('confirm'), null);
+  assert.equal(model.pending.size, 0);
+  assert.equal(model.input('back'), null);
+  model.selectSlot('e');
+  assert.equal(model.canConfirm(), false);
+  assert.equal(model.input('confirm'), null);
+  assert.equal(model.input('back').command, 'CloseWorkspaceOverview');
+  assert.equal(model.createRequest('GetWorkspaceOverviewState').command, 'GetWorkspaceOverviewState');
+  assert.equal(model.state.lastError, 'Window actions are stopped.');
+});
+
+test('T34_NumericAvailabilityCanReenableVerifiedWindowRequests', () => {
+  const model = readyModel();
+  model.receiveState({ ...state(2), switchingEnabled: 0 });
+  assert.equal(model.moveWindow('window-one', 'workspace-e'), null);
+  model.receiveState({ ...state(3), switchingEnabled: 1 });
+  assert.equal(model.canChangeWindows(), true);
+  const request = model.moveWindow('window-one', 'workspace-e');
+  assert.equal(request.command, 'MoveWorkspaceWindow');
+  assert.equal(request.payload.basedOnRevision, 3);
+  assert.equal(model.displayWorkspaces().find(workspace => workspace.slot === 'e').windows[0].runtimeRecordId, 'window-one');
+});
+
+test('T35_DOMDragAndMutationButtonsUseTheAvailabilityGuard', () => {
+  const source = fs.readFileSync(path.join(uiPath, 'overview.js'), 'utf8');
+  const pointerDown = source.slice(source.indexOf("grid.addEventListener('pointerdown'"), source.indexOf("grid.addEventListener('pointermove'"));
+  assert.ok(pointerDown.indexOf('if (!model.canChangeWindows())') < pointerDown.indexOf('drag = {'));
+  assert.match(pointerDown, /if \(!model\.canChangeWindows\(\)\)[\s\S]*return;/);
+  assert.match(source, /getElementById\('confirm-button'\)\.disabled = !model\.canConfirm\(\)/);
+  assert.match(source, /getElementById\('switch-button'\)\.disabled = !workspace \|\| !model\.canChangeWindows\(\)/);
+  assert.match(source, /aria-disabled.*!model\.canChangeWindows\(\)/);
+  assert.match(source, /drag && model\.canChangeWindows\(\) && model\.workspaceForWindow/);
+});
+
+test('T36_DragKeepsItsOriginalRevisionInsteadOfSilentlyRebasing', () => {
+  const source = fs.readFileSync(path.join(uiPath, 'overview.js'), 'utf8');
+  assert.match(source, /basedOnRevision: model\.revision/);
+  assert.match(source, /request\.payload\.basedOnRevision = completed\.basedOnRevision/);
+});
+
+test('T37_StoppedReasonTakesPriorityOverAnOldCommandError', () => {
+  const model = readyModel();
+  model.lastError = 'Old stale-revision reply.';
+  model.receiveState({ ...state(2), switchingEnabled: 0, lastError: 'Switching stopped after verification failed.' });
+  assert.equal(model.errorMessage(), 'Switching stopped after verification failed.');
+  model.receiveState({ ...state(3), switchingEnabled: 1, lastError: 'State notice.' });
+  model.lastError = 'Current command failed.';
+  assert.equal(model.errorMessage(), 'Current command failed.');
+  model.lastError = '';
+  assert.equal(model.errorMessage(), 'State notice.');
 });
 
 process.stdout.write('Passed checks: ' + passedChecks + '\n');

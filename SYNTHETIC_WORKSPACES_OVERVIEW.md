@@ -146,6 +146,8 @@ Visual states:
 - The host persists the move only under the identity rules in [`STATE-9`](SYNTHETIC_WORKSPACES_STATE.md#state-9).
 - An ambiguous or session-only window may move for the current session without guessed persistent identity.
 - A rejected drop restores the prior UI state and shows the returned reason.
+- A stopped engine leaves the overview available for viewing and closing, but disables drag, focus, and workspace switching. The host enforces the same rule before expensive reads. Send an explicit switching capability in every overview snapshot.
+- Opening uses the event-driven window cache. Before a mutating command, settle captured window events and then compare its revision. Keep the fresh selected-window checks and guarded transaction reads before applying a change.
 - Moving or resizing inside one workspace preview is outside the MVP and belongs to [`OVERVIEW-6`](#overview-6).
 
 ### Main application settings
@@ -153,6 +155,7 @@ Visual states:
 - Show the Synthetic Workspaces settings page only while the plugin is enabled. Hide disabled plugin pages, navigation items, and search results. The common Plugins page remains available to enable them.
 - Keep the enabled plugin's page available while it starts or after startup fails. Reading this page must not start window services or load disabled-plugin state.
 - Show the current plugin state and a safe failure message. Use a loading state and the current startup step until registration finishes, not a false stopped state. Keep technical details in Logs.
+- Show each distinct explanation once, even when status, error, and disabled-action reason contain the same text. Preserve a separate action error or read-only explanation when it differs.
 - Refresh an open settings window after startup and when it is opened again. Keep the selected page, drafts, focus, and scroll position unless that page was disabled; then show Plugins.
 - Automatic debug settings open after plugin startup and hotkey binding, not during workspace restoration.
 - A saved disable takes effect after reload. Hide its settings page at once, but keep central recovery and its tray command available while the engine is still running.
