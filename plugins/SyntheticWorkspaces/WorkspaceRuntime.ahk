@@ -55,6 +55,9 @@ class SyntheticWorkspaceRuntime {
     this._activityAttempt := 0
     this._preparingOperation := false
     this._finishingTransaction := false
+    this._overviewCommandDepth := 0
+    this._eventUpdatesPending := false
+    this._flushingEventUpdates := false
     this.InternalWindowCallback := 0
     this.StartupProgress := 0
     this._starting := false
@@ -82,6 +85,8 @@ class SyntheticWorkspaceRuntime {
       this.Refresh()
       if (IsObject(this.WindowEventService)) {
         this._reportStartupStage("Starting window events")
+        if (HasProp(this.WindowEventService, "OnBatchCompleted"))
+          this.WindowEventService.OnBatchCompleted := this._flushWindowEventBatch.Bind(this)
         this.WindowEventService.Start(this._nativeEventCallback, this._reconciliationCallback)
       }
       this._switchingEnabled := true
@@ -142,6 +147,8 @@ class SyntheticWorkspaceRuntime {
     this._preparingOperation := false
     this._activityAttempt := 0
     this._finishingTransaction := false
+    this._overviewCommandDepth := 0
+    this._eventUpdatesPending := false
     this._publishActivity()
     if (IsObject(stopError))
       throw stopError
@@ -162,7 +169,25 @@ class SyntheticWorkspaceRuntime {
 
   GetActivity() {
     phase := this._transactionGuard || this._finishingTransaction ? this._transactionPhase : this._preparingOperation ? "refresh-target" : ""
-    return Map("sequence", this._activitySequence, "busy", this.IsBusy(), "phase", phase, "attempt", this._activityAttempt, "switchingEnabled", !!this.IsSwitchingEnabled())
+    if (phase = "" && this._overviewCommandDepth)
+      phase := "overview-command"
+    return Map("sequence", this._activitySequence, "busy", this.IsBusy() || this.IsBackgroundWorkPaused(), "phase", phase, "attempt", this._activityAttempt, "switchingEnabled", !!this.IsSwitchingEnabled())
+  }
+
+  IsBackgroundWorkPaused() => this._overviewCommandDepth > 0
+
+  BeginOverviewCommand() {
+    this._overviewCommandDepth += 1
+    this._publishActivity()
+  }
+
+  EndOverviewCommand() {
+    if (!this._overviewCommandDepth)
+      return
+    this._overviewCommandDepth -= 1
+    this._publishActivity()
+    if (!this._overviewCommandDepth && (this._eventUpdatesPending || this._stackRepairRequested))
+      this._requestStackRepair()
   }
 
   _publishActivity() {
@@ -316,6 +341,7 @@ class SyntheticWorkspaceRuntime {
         this._trace("refresh.cache", diagnosticContext, phaseStartedAt, "debug", Map("count", snapshotCount, "actual", this.Cache.Count()))
       this._reportStartupStage("Resolving saved window profiles: " this.Cache.Count() " windows")
       phaseStartedAt := diagnosticContext is Map ? this._diagnosticNow() : -1
+      this._eventUpdatesPending := false
       this._resolvePersistedWindows()
       if (diagnosticContext is Map)
         this._trace("refresh.identity", diagnosticContext, phaseStartedAt)
@@ -335,7 +361,7 @@ class SyntheticWorkspaceRuntime {
   Reconcile() {
     if (!this._isRunning)
       throw Error("Synthetic workspace runtime is not running")
-    if (this.IsBusy())
+    if (this.IsBusy() || this.IsBackgroundWorkPaused())
       return this.Cache.Count()
     if (!this._drainCapturedWindowEvents())
       return this.Cache.Count()
@@ -373,6 +399,7 @@ class SyntheticWorkspaceRuntime {
         this.Cache.RemoveByHwnd(cachedHwnd)
     }
     this._repairRecoveredUnsupported()
+    this._eventUpdatesPending := false
     this._resolvePersistedWindows()
     foregroundRecord := this.Cache.GetByHwnd(this._getForegroundHwnd())
     if (IsObject(foregroundRecord) && this._isManageableRecord(foregroundRecord)) {
@@ -1181,7 +1208,7 @@ class SyntheticWorkspaceRuntime {
   }
 
   _repairWorkspaceStack() {
-    if (!this.IsSwitchingEnabled() || this.IsBusy() || !IsObject(this.PlacementBackend))
+    if (!this.IsSwitchingEnabled() || this.IsBusy() || this.IsBackgroundWorkPaused() || !IsObject(this.PlacementBackend))
       return
     if (!IsObject(this._lastCommittedPlan) && !this._persistedRestoreRequested)
       return
@@ -1367,25 +1394,25 @@ class SyntheticWorkspaceRuntime {
       destroyedRecord := this.Cache.GetByHwnd(windowHwnd)
       affectsStack := IsObject(destroyedRecord) && destroyedRecord.Classification != "ignored"
       removed := this.Cache.RemoveByHwnd(windowHwnd)
-      this._resolvePersistedWindows()
-      this._savePersistedState(false)
       if (affectsStack)
         this._requestStackRepair(true)
-      this._notifyStateChanged()
+      if (affectsStack)
+        this._queueWindowEventUpdate()
       return removed
     }
     if (eventType != "create" && eventType != "show" && eventType != "activate" && eventType != "title" && eventType != "state" && eventType != "geometry" && eventType != "stack")
       return false
+    priorRecord := this.Cache.GetByHwnd(windowHwnd)
+    priorClass := IsObject(priorRecord) ? priorRecord.Classification : "ignored"
     record := this._refreshWindow(windowHwnd)
     if (!IsObject(record))
       return false
     if (eventType = "create" || eventType = "show")
       this._repairOwnedDialogsForRoot(windowHwnd)
-    this._resolvePersistedWindows()
     if (eventType = "activate" && this._isManageableRecord(record)) {
       this._recordFocus(record, eventData.Get("eventTime", 0))
       if (IsObject(this.PlacementBackend) && this.IsSwitchingEnabled() && record.WorkspaceId != "" && record.WorkspaceId != this.Model.GetActiveWorkspaceId()) {
-        if (this.IsBusy() || (IsObject(this.WindowEventService) && HasMethod(this.WindowEventService, "IsDeliveringEvent") && this.WindowEventService.IsDeliveringEvent()))
+        if (this.IsBusy() || this.IsBackgroundWorkPaused() || (IsObject(this.WindowEventService) && HasMethod(this.WindowEventService, "IsDeliveringEvent") && this.WindowEventService.IsDeliveringEvent()))
           this._requestStackRepair(true)
         else {
           try this.SwitchWorkspace(record.WorkspaceId)
@@ -1396,9 +1423,30 @@ class SyntheticWorkspaceRuntime {
     }
     if (record.Classification != "ignored" && eventType != "title" && eventType != "activate")
       this._requestStackRepair(eventType = "create" || eventType = "show", "event-" eventType)
-    this._savePersistedState(false)
-    this._notifyStateChanged()
+    if (record.Classification != "ignored" || priorClass != "ignored")
+      this._queueWindowEventUpdate()
     return true
+  }
+
+  _queueWindowEventUpdate() {
+    this._eventUpdatesPending := true
+    if (!IsObject(this.WindowEventService) || !HasProp(this.WindowEventService, "OnBatchCompleted"))
+      this._flushWindowEventBatch()
+  }
+
+  _flushWindowEventBatch(force:=false) {
+    if (!this._isRunning || !this._eventUpdatesPending || this._transactionGuard || this._flushingEventUpdates || (!force && this.IsBackgroundWorkPaused()))
+      return
+    this._eventUpdatesPending := false
+    this._flushingEventUpdates := true
+    try {
+      repairWasRequested := this._stackRepairRequested
+      this._resolvePersistedWindows()
+      if (!repairWasRequested && this._stackRepairRequested)
+        this._requestStackRepair(false, this._stackRepairTrigger != "" ? this._stackRepairTrigger : "profile-restore")
+      this._savePersistedState(false)
+      this._notifyStateChanged()
+    } finally this._flushingEventUpdates := false
   }
 
   _handleTransactionWindowEvent(eventType, windowHwnd) {
@@ -1438,8 +1486,10 @@ class SyntheticWorkspaceRuntime {
   }
 
   _drainCapturedWindowEvents() {
-    if (!IsObject(this.WindowEventService) || !HasMethod(this.WindowEventService, "DrainPending"))
+    if (!IsObject(this.WindowEventService) || !HasMethod(this.WindowEventService, "DrainPending")) {
+      this._flushWindowEventBatch(true)
       return true
+    }
     result := this.WindowEventService.DrainPending(128, 100)
     if (result["status"] = "failed") {
       firstFailure := !this._windowEventDeliveryFailed
@@ -1455,8 +1505,10 @@ class SyntheticWorkspaceRuntime {
       }
       throw Error(this.LastSwitchError)
     }
-    if (result["status"] = "settled" && !result.Get("pending", 0))
+    if (result["status"] = "settled" && !result.Get("pending", 0)) {
+      this._flushWindowEventBatch(true)
       return true
+    }
     if (this._transactionGuard) {
       this._transactionStale := true
       if (this._transactionFailureReason = "")

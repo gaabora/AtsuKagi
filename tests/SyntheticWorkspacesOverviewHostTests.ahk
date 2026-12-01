@@ -680,4 +680,32 @@ class SyntheticWorkspacesOverviewHostTests {
     } finally host.Close()
     Yunit.assert(!host._latestActivity.Count && !host._scheduledActivityCallback, "close clears activity payloads and timers")
   }
+
+  T29_CommandScopeCoversReplyJsonAndAlwaysEnds() {
+    view := SyntheticOverviewHostWebViewDouble()
+    host := SyntheticOverviewHostScopeAdapter(view)
+    try {
+      host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7), false)
+      host.OnCommandStarted := () => host.ScopeDepth += 1
+      host.OnCommandFinished := () => host.ScopeDepth -= 1
+      host.CheckScope := true
+      reply := jsongo.Parse(host._dispatchCommand("MoveWorkspaceWindow", view, '{"requestId":"scope"}'))
+      Yunit.assert(reply["ok"] && host.SerializedInScope && !host.ScopeDepth, "the background-work pause must include JSON construction and end after it")
+      host._commandCallback := (*) => Integer("test command failure")
+      reply := jsongo.Parse(host._dispatchCommand("MoveWorkspaceWindow", view, '{"requestId":"scope-failure"}'))
+      Yunit.assert(!reply["ok"] && !host.ScopeDepth, "a failed command must release the same scope after its error reply")
+    } finally host.Close()
+  }
+}
+
+class SyntheticOverviewHostScopeAdapter extends SyntheticOverviewHostTestAdapter {
+  ScopeDepth := 0
+  CheckScope := false
+  SerializedInScope := false
+
+  _stringify(value) {
+    if (this.CheckScope)
+      this.SerializedInScope := this.ScopeDepth = 1
+    return super._stringify(value)
+  }
 }

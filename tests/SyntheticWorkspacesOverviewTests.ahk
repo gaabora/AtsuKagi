@@ -790,6 +790,24 @@ class SyntheticWorkspacesOverviewTests {
       fixture.Stop()
     }
   }
+  T36_CommandDefersModelAndJournalPushesUntilItsReplyExists() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Overview.Show()
+      counts := Map("states", fixture.Host.States.Length, "diagnostics", fixture.Host.DiagnosticSnapshots.Length)
+      fixture.Runtime.OnMove := () => TrySyntheticOverviewMidCommandPush(fixture, counts)
+      record := fixture.Runtime.Cache.GetByHwnd(1001)
+      reply := fixture.Request("MoveWorkspaceWindow", Map("workspaceId", "workspace-3", "runtimeRecordId", record.RuntimeRecordId), "scoped-move")
+      Yunit.assert(reply["ok"] && counts["unchanged"], "state and journal timers must not do full output work inside a command")
+      Yunit.assert(!fixture.Overview._commandScopeDepth && IsObject(fixture.Host.Scheduled) && IsObject(fixture.Host.DiagnosticScheduled), "the final reply must release and schedule the combined output")
+    } finally fixture.Stop()
+  }
+}
+
+TrySyntheticOverviewMidCommandPush(fixture, counts) {
+  fixture.Overview._pushState()
+  fixture.Overview._flushDiagnostics()
+  counts["unchanged"] := fixture.Host.States.Length = counts["states"] && fixture.Host.DiagnosticSnapshots.Length = counts["diagnostics"]
 }
 
 FailSyntheticOverviewCapturedEvents(runtime) {

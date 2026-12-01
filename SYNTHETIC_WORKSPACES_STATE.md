@@ -167,6 +167,7 @@ Drag eligibility and workspace eligibility are different. Do not reuse a private
 
 - Native create, destroy, activate, title, state, and geometry events update the cached model.
 - Native callbacks queue events and do not read full window metadata inline. A bounded worker preserves create/destroy order and combines repeated property events only within one window lifetime. A switch must check captured pending events before apply and commit; a queue failure cannot count as successful verification.
+- Update observed window state per event, but combine full identity resolution, save scheduling, and publication once per delivered batch. Ignored-only events need no full profile or save rebuild. A settled command drain must flush pending identity work before revision validation.
 - Record original background switch failures in the application log, including failures caught during stack repair or activation. Repeated handling of one failure must not create duplicate reports or change recovery behavior. Public UI payloads show a safe stopped reason instead of raw technical details.
 - Read complete window snapshots, including owner and root owner.
 - Read AppUserModelID with a clear unavailable result.
@@ -209,6 +210,8 @@ Each pending entry records the transaction ID, runtime record ID, property, prio
 A successful native apply can return before Windows finishes an asynchronous operation. Keep the guard and pending entries active while reading back the result. The Windows backend allows one 250 ms retry window per apply, without applying the plan again inside that wait. Process captured events between checks. Stop waiting on a real external change, service stop, or event-delivery failure. Keep the final read-back, commit barriers, and single repair limit. This retry window does not put a hard time limit on an individual native read or event callback.
 
 Busy state also covers the fresh selected-window check before the transaction and cleanup and saving after it. Do not accept another window action during these stages. Keep busy activity separate from model revisions and publish idle only after the final state is ready.
+
+Pause background reconciliation while the overview opens, handles a command, projects state, or constructs its reply JSON. Keep native events and the command's own guarded transaction active. Release the pause on success, error, and stop; then resume pending combined work.
 
 Keep ignored records in the complete cache, but exclude them from placement and rollback plans. Batch read-back can share one stack and monitor inventory; each planned window still needs fresh identity and state checks.
 
@@ -392,6 +395,7 @@ Validation requires:
 - Replace the old file atomically when the platform supports it.
 - A failed save leaves the previous valid file unchanged.
 - Debounce rapid UI geometry and color updates.
+- For ordinary geometry and focus saves, debounce candidate capture and validation as well as file output. A busy transaction or overview command defers capture; an immediate committed save replaces older queued capture. Never capture partly applied observed state after switching stops.
 - Keep a delayed-write error visible until a real write or load succeeds. Queueing a retry is not a successful write.
 - Save immediately after a completed workspace switch, slot swap, assignment, or identity-rule edit.
 - Never delete a missing monitor's saved placement during temporary fallback.

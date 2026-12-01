@@ -8,6 +8,7 @@ class SyntheticWorkspaceStateStore {
     this._codec := IsObject(codec) ? codec : SyntheticWorkspaceStateJsonCodec()
     this._current := SyntheticWorkspaceStateSchema.CreateDefault()
     this._pending := 0
+    this._pendingCapture := 0
     this._saveCallback := ObjBindMethod(this, "_savePending")
     this._closed := false
     this._saving := false
@@ -21,7 +22,7 @@ class SyntheticWorkspaceStateStore {
   }
 
   HasPendingSave {
-    get => IsObject(this._pending)
+    get => IsObject(this._pending) || IsObject(this._pendingCapture)
   }
 
   Load() {
@@ -47,6 +48,7 @@ class SyntheticWorkspaceStateStore {
     if (this._saving)
       return false
     priorPending := this._pending
+    priorCapture := this._pendingCapture
     this._saving := true
     try {
       this._requireOpen()
@@ -59,8 +61,9 @@ class SyntheticWorkspaceStateStore {
       this.LastError := ""
       return true
     } catch Error as caughtError {
-      if (preservePendingOnFailure && IsObject(priorPending) && !this._closed) {
+      if (preservePendingOnFailure && (IsObject(priorPending) || IsObject(priorCapture)) && !this._closed) {
         this._pending := priorPending
+        this._pendingCapture := priorCapture
         try this._backend.Schedule(this._saveCallback, 250)
       }
       this.LastError := caughtError.Message
@@ -78,6 +81,7 @@ class SyntheticWorkspaceStateStore {
         throw ValueError("The workspace save delay must be a positive integer.")
       validated := SyntheticWorkspaceStateSchema.Validate(candidate)
       this._backend.CancelScheduled()
+      this._pendingCapture := 0
       this._pending := validated
       this._backend.Schedule(this._saveCallback, delayMs)
       return true
@@ -87,7 +91,40 @@ class SyntheticWorkspaceStateStore {
     }
   }
 
+  ScheduleCapture(callback, delayMs:=250) {
+    if (this._saving)
+      return false
+    try {
+      this._requireOpen()
+      this._requireWritable()
+      if (!IsObject(callback) || !HasMethod(callback, "Call") || Type(delayMs) != "Integer" || delayMs < 1)
+        throw ValueError("The deferred workspace capture requires a callback and a positive delay.")
+      this._backend.CancelScheduled()
+      this._pending := 0
+      this._pendingCapture := callback
+      this._backend.Schedule(this._saveCallback, delayMs)
+      return true
+    } catch Error as caughtError {
+      this.LastError := caughtError.Message
+      return false
+    }
+  }
+
   Flush() {
+    if (IsObject(this._pendingCapture)) {
+      try {
+        candidate := this._pendingCapture.Call()
+        if (!IsObject(candidate)) {
+          this._backend.Schedule(this._saveCallback, 250)
+          return false
+        }
+        return this.SaveNow(candidate)
+      } catch Error as caughtError {
+        this._cancelPending()
+        this.LastError := caughtError.Message
+        return false
+      }
+    }
     if (this.HasPendingSave)
       return this.SaveNow(this._pending)
     return !this._closed
@@ -100,6 +137,7 @@ class SyntheticWorkspaceStateStore {
       if (HasMethod(this._backend, "Reopen"))
         this._backend.Reopen()
       this._pending := 0
+      this._pendingCapture := 0
       this._closed := false
       return true
     } catch Error as caughtError {
@@ -124,12 +162,13 @@ class SyntheticWorkspaceStateStore {
 
   _savePending() {
     if (!this._closed && !this._saving && this.HasPendingSave)
-      this.SaveNow(this._pending)
+      this.Flush()
   }
 
   _cancelPending() {
     this._backend.CancelScheduled()
     this._pending := 0
+    this._pendingCapture := 0
   }
 
   _requireOpen() {

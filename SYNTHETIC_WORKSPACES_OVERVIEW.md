@@ -348,6 +348,8 @@ Bridge rules:
 - Overview close always removes its router contexts.
 - Show live ready, busy phase, or unavailable status. Move, Focus, and Switch need a current state capability, a known live capability, and idle activity. Busy updates cancel an active drag and block new window actions; they do not queue an old command for later execution. View selection remains available.
 - Combine repeated view updates into one animation frame. Keep grid nodes when only selection or availability changes. Combine Journal text updates with one 50 ms timer. These timers must not delay commands or replace native verification.
+- Opening and closing overview must not rebuild all app hotkeys or all settings. Update only overview context and affected native bindings, with consumed key-up and pending native-down guards intact. Keep an enabled CapsLock backend and session running.
+- Keep background repairs and full model or journal output outside mutation command and reply construction. Process required native events at the existing barriers. Resume combined output after the reply exists, and prevent nested state projection.
 
 ### Action journal
 

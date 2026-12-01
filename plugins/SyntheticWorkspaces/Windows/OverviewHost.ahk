@@ -12,6 +12,8 @@ class WindowsSyntheticWorkspaceOverviewHost {
     this._webViewFactory := webViewFactory
     this._webView := 0
     this._commandCallback := 0
+    this.OnCommandStarted := 0
+    this.OnCommandFinished := 0
     this._latestState := Map()
     this._latestActivity := Map()
     this._scheduledActivityCallback := 0
@@ -117,6 +119,8 @@ class WindowsSyntheticWorkspaceOverviewHost {
     this._internalHwnds := Map()
     this._documentReady := false
     this._commandCallback := 0
+    this.OnCommandStarted := 0
+    this.OnCommandFinished := 0
     this._latestDiagnostics := 0
     this._latestActivity := Map()
     this._diagnosticsDeliveryFailed := false
@@ -387,6 +391,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
 
   _dispatchCommand(commandName, view, payload:="") {
     requestId := ""
+    scopeStarted := false
     try {
       if (!IsObject(this._commandCallback) || StrCompare(view.Control.wv.Source, WindowsSyntheticWorkspaceOverviewHost.PAGE_URL, false) != 0)
         throw Error("Overview command source is not allowed")
@@ -400,12 +405,30 @@ class WindowsSyntheticWorkspaceOverviewHost {
       if (!(request is Map))
         throw TypeError("Overview command must contain a JSON object")
       requestId := request.Get("requestId", "")
+      if (commandName != "GetWorkspaceOverviewState" && IsObject(this.OnCommandStarted)) {
+        this.OnCommandStarted.Call()
+        scopeStarted := true
+      }
       response := this._commandCallback.Call(commandName, request)
-      return this._stringify(response)
+      startedAt := -1
+      try startedAt := this.GetDiagnosticTimeMs()
+      catch Any {
+      }
+      try return this._stringify(response)
+      finally {
+        if (IsObject(this.Diagnostics)) {
+          try this.Diagnostics.Write("overview.reply-json", Map("requestId", requestId), startedAt)
+          catch Any {
+          }
+        }
+      }
     } catch Error as commandError {
       this.LastError := commandError.Message
       safeRequestId := Type(requestId) = "String" && StrLen(requestId) <= 128 ? requestId : ""
       return this._stringify(Map("ok", false, "requestId", safeRequestId, "modelRevision", this._latestState.Get("modelRevision", 0), "error", Map("code", "invalid-request", "message", commandError.Message)))
+    } finally {
+      if (scopeStarted && IsObject(this.OnCommandFinished))
+        this.OnCommandFinished.Call()
     }
   }
 

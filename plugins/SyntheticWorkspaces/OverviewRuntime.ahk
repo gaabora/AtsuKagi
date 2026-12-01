@@ -40,6 +40,9 @@ class SyntheticWorkspaceOverviewRuntime {
     this._activityScheduled := false
     this._previousActivityCallback := 0
     this._lastActivitySequence := -1
+    this._commandScopeDepth := 0
+    this._handlingCommand := false
+    this._buildingState := false
   }
 
   Start() {
@@ -51,6 +54,8 @@ class SyntheticWorkspaceOverviewRuntime {
     this.Diagnostics.OnChanged := this._diagnosticsCallback
     this._previousActivityCallback := this.Runtime.HasProp("OnActivityChanged") ? this.Runtime.OnActivityChanged : 0
     this.Runtime.OnActivityChanged := this._activityCallback
+    this.Host.OnCommandStarted := this._beginCommandScope.Bind(this)
+    this.Host.OnCommandFinished := this._endCommandScope.Bind(this)
     this._running := true
     return true
   }
@@ -82,6 +87,8 @@ class SyntheticWorkspaceOverviewRuntime {
     this._previousActivityCallback := 0
     this._activityScheduled := false
     this._diagnosticsScheduled := false
+    this._commandScopeDepth := 0
+    this._handlingCommand := false
     this._running := false
     if (IsObject(stopError))
       throw stopError
@@ -93,6 +100,14 @@ class SyntheticWorkspaceOverviewRuntime {
   }
 
   Show() {
+    if (this._commandScopeDepth)
+      throw Error("Wait for the overview command to finish")
+    this._beginCommandScope()
+    try return this._show()
+    finally this._endCommandScope()
+  }
+
+  _show() {
     this._requireRunning()
     if (this._open)
       return false
@@ -151,11 +166,24 @@ class SyntheticWorkspaceOverviewRuntime {
   }
 
   GetState(profile:=false) {
-    if (this._runtimeIsBusy()) {
+    if (this._runtimeIsBusy() || this._buildingState) {
       if (IsObject(this._lastState))
         return this._clone(this._lastState)
       throw Error("Wait for the workspace switch to finish")
     }
+    this._buildingState := true
+    pausesBackground := HasMethod(this.Runtime, "BeginOverviewCommand")
+    if (pausesBackground)
+      this.Runtime.BeginOverviewCommand()
+    try return this._buildState(profile)
+    finally {
+      this._buildingState := false
+      if (pausesBackground)
+        this.Runtime.EndOverviewCommand()
+    }
+  }
+
+  _buildState(profile) {
     startedAt := profile ? this._diagnosticNow() : -1
     state := this._projectState()
     if (profile)
@@ -193,6 +221,18 @@ class SyntheticWorkspaceOverviewRuntime {
   HandleCommand(commandName, payload:=0) {
     if (commandName = "GetWorkspaceOverviewState")
       return this._handleCommand(commandName, payload)
+    if (this._handlingCommand || this._buildingState)
+      return this._reply(false, payload is Map ? payload.Get("requestId", "") : "", "workspace-busy", "Wait for the overview command to finish")
+    this._handlingCommand := true
+    this._beginCommandScope()
+    try return this._runCommand(commandName, payload)
+    finally {
+      this._handlingCommand := false
+      this._endCommandScope()
+    }
+  }
+
+  _runCommand(commandName, payload) {
     startedAt := this._diagnosticNow()
     details := this._commandDetails(commandName, payload)
     replayed := details.Has("requestId") && Type(details["requestId"]) = "String" && this._requestReplies.Has(details["requestId"])
@@ -346,6 +386,8 @@ class SyntheticWorkspaceOverviewRuntime {
 
   _flushDiagnostics() {
     this._diagnosticsScheduled := false
+    if (this._commandScopeDepth)
+      return
     try {
       snapshot := this.Diagnostics.GetSnapshot()
       if (snapshot["sequence"] = this._lastDiagnosticsSequence)
@@ -360,6 +402,26 @@ class SyntheticWorkspaceOverviewRuntime {
 
   _runtimeIsBusy() {
     return HasMethod(this.Runtime, "IsBusy") ? this.Runtime.IsBusy() : this.Runtime.IsApplyingTransaction()
+  }
+
+  _beginCommandScope() {
+    this._commandScopeDepth += 1
+    if (HasMethod(this.Runtime, "BeginOverviewCommand"))
+      this.Runtime.BeginOverviewCommand()
+  }
+
+  _endCommandScope() {
+    if (!this._commandScopeDepth)
+      return
+    try {
+      if (HasMethod(this.Runtime, "EndOverviewCommand"))
+        this.Runtime.EndOverviewCommand()
+    } finally this._commandScopeDepth -= 1
+    if (!this._commandScopeDepth) {
+      this.RequestUpdate()
+      this.RequestDiagnosticsUpdate()
+      this.RequestActivityUpdate()
+    }
   }
 
   RequestActivityUpdate() {
@@ -434,7 +496,7 @@ class SyntheticWorkspaceOverviewRuntime {
     this._pushScheduled := false
     if (!this._running || !this._open)
       return
-    if (this._runtimeIsBusy()) {
+    if (this._runtimeIsBusy() || this._commandScopeDepth || this._buildingState) {
       this.RequestUpdate()
       return
     }
@@ -598,7 +660,7 @@ class SyntheticWorkspaceOverviewRuntime {
   }
 
   _reply(ok, requestId, errorCode:="", errorMessage:="") {
-    state := this.GetState()
+    state := this.GetState(this._handlingCommand)
     reply := Map("ok", !!ok, "requestId", requestId, "modelRevision", state["modelRevision"], "state", state)
     if (!ok)
       reply["error"] := Map("code", errorCode, "message", errorMessage)
@@ -606,9 +668,11 @@ class SyntheticWorkspaceOverviewRuntime {
   }
 
   _rememberReply(requestId, fingerprint, reply) {
+    startedAt := this._diagnosticNow()
     if (!this._requestReplies.Has(requestId))
       this._requestOrder.Push(requestId)
     this._requestReplies[requestId] := this._clone(reply)
+    this._trace("overview.reply-cache", Map("requestId", requestId), startedAt)
     this._requestFingerprints[requestId] := fingerprint
     if (this._requestOrder.Length > 128) {
       oldRequestId := this._requestOrder.RemoveAt(1)

@@ -476,6 +476,18 @@ class SyntheticWorkspacesWindowsContractTests {
     Yunit.Assert(backend.ApplyPlan(plan)["success"] && !backend.FocusCount && backend.LocalRaiseCount = 2, "a preserved-foreground apply must not add focus work or a second local shell pass")
   }
 
+  T32_EventBatchCompletionRunsOnceInsideTheDeliveryGuard() {
+    events := SyntheticWorkspaceContractEventService()
+    completions := []
+    events.OnBatchCompleted := () => completions.Push(events.IsDeliveringEvent())
+    loop 20
+      events._onWinEvent(0, WindowsSyntheticWorkspaceWindowEventService.EVENT_OBJECT_NAMECHANGE, 1000 + A_Index, 0, 0, 0, 1)
+    result := events.DrainPending(64, 1000)
+    Yunit.Assert(result["status"] = "settled" && events.Events.Length = 20 && completions.Length = 1 && completions[1], "one completed native batch must use the existing non-reentrant guard")
+    events.Stop()
+    Yunit.Assert(!IsObject(events.OnBatchCompleted), "cleanup must release the batch callback")
+  }
+
 }
 
 SlowSyntheticWorkspaceRetryGuard(state) {

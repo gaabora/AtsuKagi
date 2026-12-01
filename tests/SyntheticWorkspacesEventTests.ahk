@@ -315,4 +315,47 @@ class SyntheticWorkspacesEventTests {
       AssertSourceContainsAll(backendSource, ["ReadWindowSnapshot(windowHwnd)", "ReadWindowSnapshots(windowHwnds)", "ReadReconciliationWindowSnapshots()", "SHGetPropertyStoreForWindow", "ExtractIconExW", "DestroyIcon"], "Windows snapshot identity and icon contract")
       Yunit.assert(!RegExMatch(backendSource, "i)Win32_Process|CommandLine"), "disabled advanced identity must not read command lines")
    }
+
+   T10_EventBurstResolvesAndSchedulesOnlyOncePerBatch() {
+      backend := SyntheticWorkspaceEventBackendTestDouble([CreateSyntheticWorkspaceEventSnapshot(1001), CreateSyntheticWorkspaceEventSnapshot(1002, Map("classification", "ignored"))])
+      events := SyntheticWorkspaceBatchEventDouble()
+      persistence := SyntheticWorkspaceEventPersistenceDouble()
+      runtime := SyntheticWorkspaceRuntime(CreateSyntheticWorkspaceEventModel(), backend, 0, events, 0, 0, persistence)
+      runtime.Start()
+      persistence.Resolves := 0
+      persistence.Saves := 0
+      changes := []
+      runtime.OnChanged := () => changes.Push(true)
+      loop 100 {
+         backend.SnapshotsByHwnd[1001]["geometry"]["left"] := A_Index
+         events.Emit("geometry", 1001)
+         events.Emit("title", 1002)
+      }
+      Yunit.assert(!persistence.Resolves && !persistence.Saves && !changes.Length, "native events must update records without rebuilding all profiles or save data inline")
+      events.OnBatchCompleted.Call()
+      Yunit.assert(persistence.Resolves = 1 && persistence.Saves = 1 && changes.Length = 1, "one batch must combine identity, save scheduling, and publication")
+      events.OnBatchCompleted.Call()
+      Yunit.assert(persistence.Resolves = 1 && runtime.Cache.GetByHwnd(1001).State.Observed["geometry"]["left"] = 100, "an empty batch must do no work and keep the latest observed state")
+      runtime.Stop()
+   }
+}
+
+class SyntheticWorkspaceBatchEventDouble extends SyntheticWorkspaceEventServiceTestDouble {
+   OnBatchCompleted := 0
+}
+
+class SyntheticWorkspaceEventPersistenceDouble {
+   Resolves := 0
+   Saves := 0
+   Attach(runtime) => true
+   Open() => true
+   Close() => true
+   ResolveWindows() {
+      this.Resolves += 1
+      return false
+   }
+   Save(immediate:=false) {
+      this.Saves += 1
+      return true
+   }
 }

@@ -10,6 +10,7 @@ class SyntheticWorkspacePersistence {
     this._runtime := 0
     this._localError := ""
     this._savingAppearance := false
+    this._captureCallback := this._captureDeferredState.Bind(this)
   }
 
   LastError {
@@ -93,9 +94,12 @@ class SyntheticWorkspacePersistence {
     if (this._savingAppearance || !IsObject(this._runtime) || this._runtime.IsApplyingTransaction())
       return false
     try {
-      candidate := this._buildCandidate()
-      saved := immediate ? this.Store.SaveNow(candidate) : this.Store.ScheduleSave(candidate)
-      if (saved)
+      if (immediate) {
+        candidate := this._buildCandidate()
+        saved := this.Store.SaveNow(candidate)
+      } else
+        saved := this.Store.ScheduleCapture(this._captureCallback)
+      if (saved && immediate)
         this._state := candidate
       this._localError := ""
       return saved
@@ -103,6 +107,15 @@ class SyntheticWorkspacePersistence {
       this.LastError := saveError.Message
       return false
     }
+  }
+
+  _captureDeferredState() {
+    if (!this._runtime.IsSwitchingEnabled())
+      return this._state
+    if (this._runtime.IsApplyingTransaction() || (HasMethod(this._runtime, "IsBusy") && this._runtime.IsBusy()) || (HasMethod(this._runtime, "IsBackgroundWorkPaused") && this._runtime.IsBackgroundWorkPaused()))
+      return 0
+    this._state := this._buildCandidate()
+    return this._state
   }
 
   Close() {

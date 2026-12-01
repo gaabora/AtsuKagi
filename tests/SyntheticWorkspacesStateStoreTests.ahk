@@ -418,10 +418,55 @@ class SyntheticWorkspacesStateStoreTests {
     store.Close()
   }
 
+  T26_CaptureWorkIsCombinedBeforeCandidateConstruction() {
+    backend := SyntheticWorkspaceStateStoreFakeBackend()
+    store := SyntheticWorkspaceStateStore(backend)
+    store.Load()
+    captures := Map("count", 0, "workspaceId", "workspace-2")
+    loop 100
+      Yunit.Assert(store.ScheduleCapture(() => CaptureSyntheticWorkspaceTestState(captures)))
+    Yunit.Assert(!captures["count"] && store.HasPendingSave && !backend.Writes.Length, "a save burst must not construct any candidate inline")
+    captures["workspaceId"] := "workspace-3"
+    backend.Advance(250)
+    Yunit.Assert(captures["count"] = 1 && backend.Writes.Length = 1 && store.Current["activeWorkspaceId"] = "workspace-3", "one timer must capture and validate the latest committed state")
+    store.Close()
+  }
+
+  T27_FailedAppearanceWriteKeepsTheDeferredCapture() {
+    backend := SyntheticWorkspaceStateStoreFakeBackend()
+    store := SyntheticWorkspaceStateStore(backend)
+    store.Load()
+    captures := Map("count", 0, "workspaceId", "workspace-2")
+    store.ScheduleCapture(() => CaptureSyntheticWorkspaceTestState(captures))
+    backend.WriteFails := true
+    Yunit.Assert(!store.SaveNow(CreateSyntheticWorkspaceStateStoreCandidate("workspace-4"), true) && store.HasPendingSave, "a failed explicit edit must keep the previous capture request")
+    backend.WriteFails := false
+    backend.Advance(250)
+    Yunit.Assert(captures["count"] = 1 && store.Current["activeWorkspaceId"] = "workspace-2", "the retained capture must still save after the failed edit")
+    store.Close()
+  }
+
+  T28_BusyCaptureWaitsAndCloseCancelsIt() {
+    backend := SyntheticWorkspaceStateStoreFakeBackend()
+    store := SyntheticWorkspaceStateStore(backend)
+    store.Load()
+    store.ScheduleCapture(() => 0)
+    backend.Advance(250)
+    Yunit.Assert(store.HasPendingSave && IsObject(backend.Callback) && !backend.Writes.Length, "a busy capture must not write or lose its request")
+    store.Close()
+    backend.Advance(1000)
+    Yunit.Assert(!store.HasPendingSave && !backend.Writes.Length, "close must cancel deferred capture and its retry")
+  }
+
 }
 
 CreateSyntheticWorkspaceStateStoreCandidate(activeWorkspaceId) {
   candidate := SyntheticWorkspaceStateSchema.CreateDefault()
   candidate["activeWorkspaceId"] := activeWorkspaceId
   return candidate
+}
+
+CaptureSyntheticWorkspaceTestState(captures) {
+  captures["count"] += 1
+  return CreateSyntheticWorkspaceStateStoreCandidate(captures["workspaceId"])
 }

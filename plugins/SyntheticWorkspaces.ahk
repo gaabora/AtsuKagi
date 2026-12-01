@@ -258,7 +258,7 @@ class SyntheticWorkspaces extends AKPlugin {
     if (!this._inputReady || this._closingInput || !this._nativeBindingRestorePending)
       return
     this._nativeBindingRestorePending := false
-    this.App.RebindAllHotkeys()
+    this.App.RefreshInputOwnedHotkeys()
   }
 
   _isInputBlocked() {
@@ -282,7 +282,7 @@ class SyntheticWorkspaces extends AKPlugin {
     this._nativeBindingRestorePending := false
     this._inputConfigured := false
     this.App.UnregisterInputRouter(this._inputRouter)
-    this.App.RebindAllHotkeys()
+    this.App.RefreshInputOwnedHotkeys()
   }
 
   _closeWorkspaceInput() {
@@ -335,12 +335,22 @@ class SyntheticWorkspaces extends AKPlugin {
 
   _setOverviewInputOpen(isOpen) {
     changed := this._overviewInputOpen != !!isOpen
+    if (!changed)
+      return
     this._overviewInputOpen := !!isOpen
     if (IsObject(this._inputRouter))
       this._inputRouter.SetOverviewOpen(isOpen, this._inputRouter.GetHeldSnapshot())
     if (changed && this._inputReady && !this._inputRuntimeDisabled) {
-      this._configureWorkspaceInput()
-      this.App.RebindAllHotkeys()
+      if (!this._inputConfigured || !this._capsInputEnabled)
+        this._configureWorkspaceInput()
+      else {
+        this._deferGuardedBindingRestore()
+        bindings := this._configureOverviewOptions()
+        this._overviewKeyIds := bindings["keyIds"]
+        this._refreshOverviewContext(bindings)
+        this._inputBackend.ConfigureContextKeys(bindings["keyIds"])
+      }
+      this.App.RefreshInputOwnedHotkeys()
     }
   }
 

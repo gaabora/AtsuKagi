@@ -37,6 +37,7 @@
 - Restoring a responsive unsupported window returns its HWND so the runtime can refresh its geometry before planning.
 - Native event requests coalesce through a 50 ms reconciliation timer; cleanup stops both reconciliation timers.
 - Native WinEvent callbacks only filter and queue events. Deliver them through a bounded non-reentrant worker, keep create/destroy order, and coalesce repeated property events only within a window lifetime. Queue overflow or callback failure must block a transaction commit.
+- Invoke the optional batch-complete callback once after a delivered batch, while its delivery guard is still active. A failed batch callback is an event-delivery failure. Cleanup releases the callback. This boundary combines portable identity and save scheduling, not native window-state checks.
 - Transaction barriers drain captured events before apply and before commit. Keep real state-change guards and external geometry intent; do not clear a stale flag to force success. Queued inactive-window activation uses the existing reconciliation request outside event delivery.
 - Keep native CREATE and SHOW events distinct so restoring a known window is not treated as a new window.
 - `VerifyPlan` keeps its boolean result and resets `LastVerificationError` for each call. Failures name the property, runtime window where known, and expected and actual state without native handles or private paths. Stack and focus diagnostics can include the canonical class, executable name, and native window class, but not a title or process ID.
@@ -49,6 +50,7 @@
 - Keep the local state JSON and backend temporary/recovery files out of source control.
 - Overview resources use the dedicated `workspace-overview.invalid` origin and three packaged assets with explicit MIME and CSP. Remove vendor `gui` and `global` proxies; reject external navigation, frames, popups, and downloads.
 - Keep every overview/dim HWND in the internal-window predicate. Hide removes dim layers; Close removes WebView handlers, callbacks, controller, timers, and owned icon-conversion resources.
+- Mutation command scope includes callback execution and reply JSON, including error replies. Always end it in finally. State-only requests do not start a mutation scope. Close clears both scope callbacks. Reply serialization timing must not change command results.
 - The optional overview timing callback reports WebView creation and document-ready durations without handles, titles, or paths. Failed timing reports must not change host behavior. The plugin also logs total opening duration at debug level.
 - Overview diagnostics use a separate cached payload, receiver, and timer. Diagnostic updates must not change model revisions, rebuild the grid, or cancel a model push. Hide cancels scheduled sends but keeps the cached diagnostics and shared in-memory journal; Close clears host-owned delivery state and ignores late promise results.
 - Live activity has its own cached payload and 10 ms timer, separate from state and diagnostics. Deliver it through the same nonblocking acknowledgement check. Hide cancels its pending send; Close also clears its cache. Activity must not cancel a state or diagnostic push.
@@ -81,6 +83,7 @@
 - `tests/SyntheticWorkspacesOverviewHostTests.ahk` checks host bounds, security callbacks, cleanup, timers, and icon data without showing an overview.
 - The host suite also checks the independent diagnostic timer and payload, safe delivery failures, boolean acknowledgements, late-result cleanup, and nonblocking vendor promise rejection with fake WebViews.
 - `tests/SyntheticWorkspacesOverviewSmoke.ahk --cli` uses a real hidden WebView and sample data; no real workspace or application window is moved.
+- `tests/SyntheticWorkspacesCommandSmoke.ahk --cli` also connects the production queue, runtime, persistence, and reply JSON with fake native hooks, placement, and writes. Keep the 501-record sample hidden and the foreground and app-state hash unchanged.
 
 ## Child DOX Index
 

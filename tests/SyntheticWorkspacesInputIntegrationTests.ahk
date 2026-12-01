@@ -25,6 +25,7 @@ class WorkspaceInputAppDouble {
     this.InputRouter := 0
     this.Actions := []
     this.RebindCount := 0
+    this.FullRebindCount := 0
     this.RefreshOnRebind := false
     this.Blocked := false
     this.Plugin := 0
@@ -48,8 +49,13 @@ class WorkspaceInputAppDouble {
 
   RebindAllHotkeys() {
     this.RebindCount += 1
+    this.FullRebindCount += 1
     if (this.RefreshOnRebind && IsObject(this.InputRouter))
       this.Refresh.Call()
+  }
+
+  RefreshInputOwnedHotkeys() {
+    this.RebindCount += 1
   }
 
   RunAction(actionText) {
@@ -482,6 +488,17 @@ class SyntheticWorkspacesInputIntegrationTests {
     this.App.Backend._completePendingStop()
     Yunit.Assert(this.App.RebindCount = initialRebindCount + 1 && !this.App.Owner.Call("sc012"), "the exact native extra-key binding returns after native guards drain")
     Yunit.Assert(!this.App.Actions.Length)
+  }
+
+  T25_OverviewOpenAndCloseKeepTheCapsSessionAndUnrelatedBindings() {
+    this.Plugin._overviewRuntime := WorkspaceOverviewInputDouble()
+    startCount := this.App.Backend.StartCount
+    fullRebindCount := this.App.FullRebindCount
+    this.Plugin._setOverviewInputOpen(true)
+    this.Plugin._setOverviewInputOpen(false)
+    Yunit.Assert(this.App.FullRebindCount = fullRebindCount, "overview transitions must not rebind all app hotkeys or refresh settings")
+    Yunit.Assert(this.App.Backend.StartCount = startCount, "overview transitions must not restart the configured CapsLock backend")
+    Yunit.Assert(this.Router.ShouldConsume("capslock", true) && !this.App.Owner.Call("e"), "CapsLock must stay configured while ordinary overview keys return")
   }
 }
 

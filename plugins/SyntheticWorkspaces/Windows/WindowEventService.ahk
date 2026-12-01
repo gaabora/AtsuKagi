@@ -39,6 +39,7 @@ class WindowsSyntheticWorkspaceWindowEventService {
     this._reconciliationPaused := false
     this._isRunning := false
     this.LastCallbackError := ""
+    this.OnBatchCompleted := 0
   }
 
   Start(eventCallback, reconciliationCallback) {
@@ -111,6 +112,13 @@ class WindowsSyntheticWorkspaceWindowEventService {
         delivered += 1
         if (this._eventDeliveryError != "" || A_TickCount - startedAt >= maxDurationMs)
           break
+      }
+      if (delivered && this._eventDeliveryError = "" && IsObject(this.OnBatchCompleted)) {
+        try this.OnBatchCompleted.Call()
+        catch Error as deliveryError {
+          this._eventDeliveryError := deliveryError.Message
+          this.LastCallbackError := deliveryError.Message
+        }
       }
     } finally {
       this._drainingEvents := false
@@ -221,6 +229,7 @@ class WindowsSyntheticWorkspaceWindowEventService {
     this._eventCallback := 0
     this._reconciliationCallback := 0
     this._reconciliationPaused := false
+    this.OnBatchCompleted := 0
   }
 
   _onWinEvent(hookHandle, nativeEvent, windowHwnd, objectId, childId, eventThreadId, eventTime) {

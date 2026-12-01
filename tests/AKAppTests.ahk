@@ -699,6 +699,39 @@ class AKAppTests {
       Yunit.assert(jsongo.Parse(gui._queueSyntheticWorkspaceSettingsAction(gui._settingsGui, "overview", "retry"))["ok"])
       gui._cancelPendingWorkspaceSettingsAction()
    }
+
+   T45_InputOwnershipRefreshTouchesOnlyChangedNativeBindings() {
+      app := AKAppOwnershipRefreshFake()
+      app.RefreshInputOwnedHotkeys()
+      Yunit.assert(app.Disabled.Length = 1 && app.Disabled[1] = "F24" && !app.Bound.Length, "only the newly owned native binding must be disabled")
+      app.Owned := false
+      app.RefreshInputOwnedHotkeys()
+      Yunit.assert(app.Bound.Length = 1 && app.Bound[1][1] = "F24", "only the released native binding must be restored")
+      app.RefreshInputOwnedHotkeys()
+      Yunit.assert(app.Bound.Length = 1 && app.Disabled.Length = 1, "unchanged ownership must not perform native work")
+   }
+}
+
+class AKAppOwnershipRefreshFake extends AKApp {
+   __New() {
+      this.Config := Map("GENERAL", {ReloadAppHotkey: "^F23", SuspendAppHotkey: "^F22"}, "HOTKEYS", Map("F24", "OwnedAction()", "F21", "OtherAction()"))
+      this.Config.DefineProp("GENERAL", {Value: this.Config["GENERAL"]})
+      this.Config.DefineProp("HOTKEYS", {Value: this.Config["HOTKEYS"]})
+      this._assignedHotkeys := Map("F24", true, "F21", true, "^F23", true, "^F22", true)
+      this.Owned := true
+      this.Bound := []
+      this.Disabled := []
+   }
+
+   IsHotkeyOwnedByInputRouter(hotkeyText) => this.Owned && hotkeyText = "F24"
+   _turnOffHotkey(hotkeyText) {
+      this.Disabled.Push(hotkeyText)
+      this._assignedHotkeys.Delete(hotkeyText)
+   }
+   BindHotkey(hotkeyText, callback, actionText, options:="On") {
+      this.Bound.Push([hotkeyText, actionText, options])
+      this._assignedHotkeys[hotkeyText] := true
+   }
 }
 
 class AKAppStartupAppFake extends AKApp {

@@ -696,6 +696,31 @@ class AKApp extends AKBase {
     this.BindAllHotkeys()
   }
 
+  RefreshInputOwnedHotkeys() {
+    bindings := []
+    if (this.Config.Has("GENERAL")) {
+      for settingKey, actionName in Map("ReloadAppHotkey", "ReloadApp", "SuspendAppHotkey", "ToggleAppSuspend") {
+        general := this.Config.GENERAL
+        hotkeyText := general is Map ? general.Get(settingKey, "") : HasProp(general, settingKey) ? general.%settingKey% : ""
+        if (hotkeyText != "")
+          bindings.Push([hotkeyText, this.%actionName%.Bind(this), actionName, actionName = "ToggleAppSuspend" ? "On S" : "On"])
+      }
+    }
+    if (this.Config.Has("HOTKEYS")) {
+      callback := this._runHotkeyAction.Bind(this)
+      for hotkeyText, actionText in this.Config.HOTKEYS
+        bindings.Push([hotkeyText, callback, actionText, "On"])
+    }
+    for binding in bindings {
+      universalHotkey := convertToUniversalVkHotkey(binding[1])
+      if (this.IsHotkeyOwnedByInputRouter(binding[1])) {
+        if (this._assignedHotkeys.Has(universalHotkey))
+          this._turnOffHotkey(universalHotkey)
+      } else if (!this._assignedHotkeys.Has(universalHotkey))
+        this.BindHotkey(binding*)
+    }
+  }
+
   ApplySettings(oldDisabledPlugins := "") {
     debugLevel := Integer(this.Config.GENERAL.DebugLevel)
     this.Debug(debugLevel)

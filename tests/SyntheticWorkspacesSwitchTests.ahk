@@ -1556,6 +1556,24 @@ class SyntheticWorkspacesSwitchTests {
          Yunit.assert(runtime.Cache.GetByHwnd(7201).WorkspaceId = destinationId && !runtime.IsBusy(), "the original move must commit and release busy after cleanup")
       } finally runtime.Stop()
    }
+
+   T73_OverviewCommandPausesBackgroundRepairButKeepsItsOwnMove() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(7301)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      runtime.BeginOverviewCommand()
+      try {
+         readCount := snapshots.FullReadCount
+         runtime.Reconcile()
+         Yunit.assert(snapshots.FullReadCount = readCount && runtime.GetActivity()["busy"] && !runtime.IsBusy(), "background work must wait without blocking the command's own public operation")
+         runtime.MoveWindowToWorkspace(model.GetWorkspaceIdForSlot("e"), 7301, true)
+         Yunit.assert(placement.ApplyCount = 1 && runtime.GetActivity()["busy"] && runtime.GetActivity()["phase"] = "overview-command", "reply preparation must stay busy after the native operation commits")
+      } finally runtime.EndOverviewCommand()
+      Yunit.assert(!runtime.IsBackgroundWorkPaused() && !runtime.GetActivity()["busy"], "the command scope must release background work and activity")
+      runtime.Stop()
+   }
 }
 
 EmitSyntheticWorkspaceBusyActivation(runtime, phases, windowHwnd) {

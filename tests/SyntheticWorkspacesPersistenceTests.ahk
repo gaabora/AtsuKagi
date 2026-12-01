@@ -101,8 +101,18 @@ class SyntheticPersistenceStoreDouble {
     return true
   }
 
+  ScheduleCapture(callback) {
+    this.ScheduleCount += 1
+    if (this.Closed)
+      return false
+    this.Pending := callback
+    return true
+  }
+
   Flush() {
     this.FlushCount += 1
+    if (IsObject(this.Pending) && HasMethod(this.Pending, "Call"))
+      return this.SaveNow(this.Pending.Call())
     return this.Pending is Map ? this.SaveNow(this.Pending) : true
   }
 
@@ -423,7 +433,7 @@ class SyntheticWorkspacesPersistenceTests {
       fixture.Snapshots.SnapshotsByHwnd[fixture.EditorHwnd]["geometry"] := Map("left", 200, "top", 160, "width", 500, "height", 400)
       fixture.Events.Emit("geometry", fixture.EditorHwnd)
       Yunit.assert(fixture.Store.ScheduleCount > baselineScheduleCount && fixture.Store.SaveCount = baselineSaveCount, "a geometry event must queue state instead of writing immediately")
-      Yunit.assert(fixture.Store.Pending is Map, "the latest geometry candidate must wait for a queued save")
+      Yunit.assert(IsObject(fixture.Store.Pending) && HasMethod(fixture.Store.Pending, "Call"), "geometry capture itself must wait for the queued save")
       fixture.Runtime.Stop()
       Yunit.assert(fixture.Store.FlushCount = 1 && fixture.Store.CloseCount = 1, "runtime stop must flush and close its state store")
       editorProfile := FindSyntheticPersistenceTestProfile(fixture.Store.Current, "window-profile-1")

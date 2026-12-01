@@ -60,6 +60,7 @@
 - A plugin action may set `trayLabel` in its descriptor to add an unsuspended tray command that still runs through central action dispatch.
 - App suspend calls optional `BeforeAppSuspend()` plugin hooks before hotkeys suspend and optional `AfterAppResume()` hooks after hotkeys resume; hook failures are logged and shown without an AutoHotkey error window.
 - `AKApp.RegisterInputRouter` registers one app-owned router and its binding owner. The native binder skips owned bindings, and saved hotkey changes refresh routed action strings.
+- `AKApp.RefreshInputOwnedHotkeys` changes only native bindings whose router ownership changed, including the two app control keys. It must not reconfigure the router, rebind unchanged keys, rebuild settings, or run startup validation. Full settings changes can still use the full rebind path.
 - `AKApp.SetAppHotkeysSuspended` is the common suspend/resume path for manual suspend and hotkey recording. Recording also calls `SetInputRecording` to block new workspace ownership.
 - Logical context cleanup must retain consumed key-up guards until the corresponding physical keys are up.
 - A normal consumed key release must not rebuild native app bindings when router ownership is unchanged. Restore a deferred configured binding only after its old ownership and release guards end.
