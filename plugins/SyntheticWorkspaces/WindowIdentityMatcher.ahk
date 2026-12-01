@@ -1,10 +1,18 @@
 class SyntheticWorkspaceWindowIdentityMatcher {
-  Evaluate(profiles, runtimeRecords) {
+  Evaluate(profiles, runtimeRecords, &roots:=0) {
     results := Map()
     roots := []
     recordsByHwnd := Map()
+    needsOwnerIndex := false
+    for profile in profiles {
+      if (profile["match"].Has("rootOwner")) {
+        needsOwnerIndex := true
+        break
+      }
+    }
     for record in runtimeRecords {
-      recordsByHwnd[this._recordValue(record, "hwnd", 0)] := record
+      if (needsOwnerIndex)
+        recordsByHwnd[this._recordValue(record, "hwnd", 0)] := record
       result := this._emptyResult("No matching identity rule")
       if (this._isRoot(record)) {
         roots.Push(record)

@@ -524,7 +524,7 @@ class SyntheticWorkspaceRuntime {
     return this._isRunning && this._switchingEnabled && !this._suspended
   }
 
-  _runSwitchTransaction(destinationWorkspaceId, assignmentRollback, preserveForeground:=false, selection:=0, diagnosticContext:=0) {
+  _runSwitchTransaction(destinationWorkspaceId, assignmentRollback, preserveForeground:=false, selection:=0, diagnosticContext:=0, priorCoverSample:=0) {
     if (this._transactionGuard)
       throw Error("A synthetic workspace switch is already active")
     this.LastSwitchError := ""
@@ -539,7 +539,7 @@ class SyntheticWorkspaceRuntime {
     this._requestedFocusRuntimeId := ""
     sourceWorkspaceId := this.Model.GetActiveWorkspaceId()
     traceDetails := this._operationDetails(diagnosticContext, "SwitchWorkspace", "", sourceWorkspaceId, destinationWorkspaceId)
-    traceDestination := diagnosticContext is Map && traceDetails["command"] = "SwitchWorkspace"
+    traceDestination := diagnosticContext is Map && (traceDetails["command"] = "SwitchWorkspace" || traceDetails["command"] = "RepairWorkspaceStack")
     transactionStartedAt := this._diagnosticNow()
     this._trace("transaction.start", traceDetails)
     plan := 0
@@ -613,7 +613,7 @@ class SyntheticWorkspaceRuntime {
         }
         if (traceDestination) {
           plan["captureDestinationBands"] := true
-          this._traceDestinationWindows(plan, traceDetails, false)
+          this._traceDestinationWindows(plan, traceDetails, false, attemptNumber = 1 ? priorCoverSample : 0)
         }
         this._markPlanPending(plan)
         this._activePlan := plan
@@ -1244,17 +1244,26 @@ class SyntheticWorkspaceRuntime {
     if (!IsObject(this._lastCommittedPlan) && !this._persistedRestoreRequested)
       return
     stackValid := false
-    if (IsObject(this._lastCommittedPlan) && HasMethod(this.PlacementBackend, "VerifyStackPlan"))
-      stackValid := !!this.PlacementBackend.VerifyStackPlan(this._lastCommittedPlan)
+    priorCoverSample := 0
+    priorPlan := this._lastCommittedPlan
+    if (IsObject(priorPlan) && HasMethod(this.PlacementBackend, "VerifyStackPlan")) {
+      priorPlan["captureDestinationBands"] := true
+      priorPlan["destinationCoverSample"] := 0
+      try stackValid := !!this.PlacementBackend.VerifyStackPlan(priorPlan)
+      finally priorPlan["captureDestinationBands"] := false
+      priorCoverSample := priorPlan["destinationCoverSample"]
+    }
     if (!this._stackRepairRequested && stackValid)
       return
-    repairReason := this._stackRepairRequested ? this._stackRepairTrigger : "stack-read-back-failed"
+    repairReason := this._stackRepairRequested ? (this._stackRepairTrigger != "" ? this._stackRepairTrigger : "replan-requested") : "stack-read-back-failed"
     this._trace("repair.start", Map("reason", repairReason, "property", "stack", "result", "requested"))
     this._stackRepairRequested := false
     this._stackRepairTrigger := ""
+    activeWorkspaceId := this.Model.GetActiveWorkspaceId()
     foregroundRecord := this.Cache.GetByHwnd(this._getForegroundHwnd())
-    preserveForeground := !IsObject(foregroundRecord) || !this._isManageableRecord(foregroundRecord)
-    try this._runSwitchTransaction(this.Model.GetActiveWorkspaceId(), Map(), preserveForeground)
+    preserveForeground := !IsObject(foregroundRecord) || !this._isManageableRecord(foregroundRecord) || foregroundRecord.WorkspaceId = "" || foregroundRecord.WorkspaceId = activeWorkspaceId
+    details := Map("command", "RepairWorkspaceStack", "reason", repairReason)
+    try this._runSwitchTransaction(activeWorkspaceId, Map(), preserveForeground, 0, details, priorCoverSample)
     catch Error as repairError {
       this._reportFailure(repairError.Message)
       try this.RestoreAllWindows()
@@ -1695,11 +1704,14 @@ class SyntheticWorkspaceRuntime {
       return -1
   }
 
-  _traceDestinationWindows(plan, details, readBack) {
+  _traceDestinationWindows(plan, details, readBack, priorCoverSample:=0) {
     try {
-      stage := readBack ? "destination.read-back" : "destination.plan"
+      isRepair := details["command"] = "RepairWorkspaceStack"
+      stage := isRepair ? (readBack ? "repair.after" : "repair.before") : (readBack ? "destination.read-back" : "destination.plan")
       windowCount := 0
-      coverSample := plan.Get("destinationCoverSample", Map())
+      coverSample := readBack ? plan.Get("destinationCoverSample", 0) : priorCoverSample
+      if (!(coverSample is Map))
+        coverSample := Map()
       for windowPlan in plan["windows"] {
         if (windowPlan["workspaceId"] != plan["destinationWorkspaceId"])
           continue

@@ -1626,6 +1626,32 @@ class SyntheticWorkspacesSwitchTests {
          Yunit.assert(summaries.Length = 3 && summaries[3]["details"]["result"] = "no-destination-windows", "distinguish an empty plan from a minimized window")
       } finally runtime.Stop()
    }
+
+   T76_BackgroundRepairReportsTheActiveWindowAndPreservesForeground() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(7601), CreateSyntheticWorkspaceSwitchSnapshot(7602)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      try {
+         activeId := model.GetActiveWorkspaceId()
+         record := runtime.Cache.GetByHwnd(7601)
+         runtime.Cache.GetByHwnd(7602).AssignWorkspace(model.GetWorkspaceIdForSlot("w"))
+         runtime.SwitchWorkspace(activeId)
+         placement.ForegroundHwnd := 7601
+         placement.StackValid := false
+         placement.OnVerify := (plan, backend) => plan["destinationCoverSample"] := Map(record.RuntimeRecordId, "above")
+         runtime._requestStackRepair(true, "event-geometry")
+         runtime._repairWorkspaceStack()
+         Yunit.assert(placement.ApplyCount = 2 && placement.LastPlan["preserveForeground"] && placement.ForegroundHwnd = 7601, "background repair must keep the active foreground window")
+         beforeRows := GetSyntheticWorkspaceTraceStages(runtime.Diagnostics, "repair.before")
+         afterRows := GetSyntheticWorkspaceTraceStages(runtime.Diagnostics, "repair.after")
+         Yunit.assert(beforeRows.Length = 2 && afterRows.Length = 2 && beforeRows[2]["details"]["windowCount"] = 1, "only the active workspace windows need repair evidence")
+         before := beforeRows[1]["details"]
+         after := afterRows[1]["details"]
+         Yunit.assert(before["reason"] = "event-geometry" && before["transactionId"] = after["transactionId"] && before["runtimeRecordId"] = after["runtimeRecordId"] && InStr(after["actual"], "cover=above"), "repair evidence must link one live window, trigger, and transaction to the result")
+      } finally runtime.Stop()
+   }
 }
 
 DelaySyntheticWorkspaceGeometryForRepair(runtime, snapshots, record, isExpected, plan, placement) {

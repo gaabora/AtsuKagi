@@ -33,13 +33,13 @@ class SyntheticWorkspacePersistence {
     runtime := this._runtime
     records := runtime.Cache.GetAll()
     profiles := this._state["windowProfiles"]
-    results := this._matcher.Evaluate(profiles, records)
+    results := this._matcher.Evaluate(profiles, records, &roots)
     addedProfile := false
-    for record in records {
+    for record in roots {
       result := results[record.RuntimeRecordId]
-      if (result["profileId"] != "" || result["ambiguous"] || (record.Classification != "managed" && record.Classification != "unsupported"))
+      if (result["profileId"] != "" || result["ambiguous"])
         continue
-      profile := this._matcher.BuildAutomaticProfile(record, records, this._nextProfileId())
+      profile := this._matcher.BuildAutomaticProfile(record, roots, this._nextProfileId())
       if (!(profile is Map))
         continue
       profile["workspaceId"] := record.WorkspaceId

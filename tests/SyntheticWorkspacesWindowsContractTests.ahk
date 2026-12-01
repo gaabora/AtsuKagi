@@ -194,6 +194,13 @@ class SyntheticWorkspaceContractStackBackend extends WindowsSyntheticWorkspacePl
 
   _verifyStack(plan) => this.Stack[1] = 401 && this.Stack[2] = 402
 
+  _readStackRanks() {
+    ranks := Map()
+    for idx, windowHwnd in this.Stack
+      ranks[windowHwnd] := idx
+    return ranks
+  }
+
   DrainForeignQueue() {
     for request in this.Deferred
       this._applyPosition(request[1], request[2])
@@ -518,6 +525,36 @@ class SyntheticWorkspacesWindowsContractTests {
     plan := Map("windows", [Map("hwnd", 201, "runtimeRecordId", "runtime-201", "role", "ignored")], "shellHwnds", [401, 402], "specialTopmostGroups", [[201, 202]], "focusHwnd", 201)
     result := backend.ApplyPlan(plan)
     Yunit.Assert(!result["success"] && !result["unsafeStack"] && InStr(result["reason"], "request-not-accepted expected=runtime-201 actual=outside-plan"), "a refused request must not be reported as a successful apply")
+  }
+
+  T35_NormalBandsDoNotDependOnAnotherForeignRequestFinishingFirst() {
+    backend := SyntheticWorkspaceContractStackBackend()
+    backend.Live[501] := true
+    backend.Live[502] := true
+    backend.Live[203] := true
+    backend.Stack := [201, 202, 501, 502, 203]
+    backend._coversByMonitor := Map(1, Map("hwnd", 501), 2, Map("hwnd", 502))
+    plan := Map("activeGroups", [[203]], "inactiveGroups", [[201], [202]])
+    Yunit.Assert(backend._applyStack(plan), "normal placement must accept both desktop bands")
+    Yunit.Assert(!backend.LocalRaiseCount, "a contiguous local cover band must not move on a normal switch")
+    idx := backend.Deferred.Length
+    while (idx >= 1) {
+      request := backend.Deferred[idx]
+      backend._applyPosition(request[1], request[2])
+      idx -= 1
+    }
+    Yunit.Assert(backend.Stack[1] = 203 && backend.Stack[2] = 501 && backend.Stack[3] = 502, "reverse foreign completion must leave active above and both inactive windows below the covers")
+  }
+
+  T36_SplitCoversAreRejoinedBeforeForeignPlacement() {
+    backend := SyntheticWorkspaceContractStackBackend()
+    backend.Live[501] := true
+    backend.Live[502] := true
+    backend.Stack := [502, 201, 501, 202]
+    backend._coversByMonitor := Map(1, Map("hwnd", 501), 2, Map("hwnd", 502))
+    Yunit.Assert(backend._applyStack(Map("activeGroups", [[202]], "inactiveGroups", [[201]])), "the local band can be repaired before queuing foreign jobs")
+    backend.DrainForeignQueue()
+    Yunit.Assert(backend.Stack[1] = 202 && backend.Stack[2] = 501 && backend.Stack[3] = 502 && backend.Stack[4] = 201, "a split band must close without using a foreign window as its anchor")
   }
 
 }

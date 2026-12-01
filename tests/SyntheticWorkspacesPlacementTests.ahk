@@ -501,6 +501,35 @@ class SyntheticWorkspacesPlacementTests {
       }
     }
   }
+
+  T17_IndependentForeignQueuesKeepTheNormalCoverBands() {
+    slowFixture := SyntheticWorkspaceForeignOwnerFixture(false)
+    fastFixture := 0
+    try {
+      fastFixture := SyntheticWorkspaceForeignOwnerFixture(false)
+      activeHwnd := fastFixture.AnchorHwnd
+      slowHwnd := slowFixture.RootHwnd
+      fastHwnd := fastFixture.RootHwnd
+      activePlan := CreateSyntheticWorkspaceNativeWindowPlan(this.Backend, {Hwnd: activeHwnd})
+      slowPlan := CreateSyntheticWorkspaceNativeWindowPlan(this.Backend, {Hwnd: slowHwnd})
+      fastPlan := CreateSyntheticWorkspaceNativeWindowPlan(this.Backend, {Hwnd: fastHwnd})
+      primePlan := CreateSyntheticWorkspaceNativePlan([activePlan, slowPlan, fastPlan], [[activeHwnd], [slowHwnd], [fastHwnd]])
+      Yunit.Assert(this.Backend.ApplyPlan(primePlan)["success"] && this.Backend.WaitForPlan(primePlan, () => true), "both foreign roots must start above the covers")
+      slowPlan["role"] := "inactive"
+      fastPlan["role"] := "inactive"
+      plan := CreateSyntheticWorkspaceNativePlan([activePlan, slowPlan, fastPlan], [[activeHwnd]], [[slowHwnd], [fastHwnd]])
+      PostMessage(0x8002, 0, 0,, "ahk_id " slowHwnd)
+      Yunit.Assert(this.Backend.ApplyPlan(plan)["success"] && this.Backend.WaitForPlan(plan, () => true), "both inactive foreign roots must settle below the same local cover band")
+      Sleep(170)
+      Yunit.Assert(this.Backend.VerifyPlan(plan) && this.Backend.GetForegroundHwnd() = this.ForegroundBefore, "late placement must keep both bands without changing foreground focus")
+    } finally {
+      try slowFixture.Close()
+      finally {
+        if (IsObject(fastFixture))
+          fastFixture.Close()
+      }
+    }
+  }
 }
 
 class SyntheticWorkspacesForeignOwnerPlacementTests {
@@ -528,5 +557,9 @@ class SyntheticWorkspacesForeignOwnerPlacementTests {
 
   T04_ForeignTopmostAndLocalShell() {
     SyntheticWorkspacesPlacementTests.Prototype.T16_DelayedAlreadyTopmostWindowStaysBelowTheLocalShell.Call(this)
+  }
+
+  T05_IndependentForeignNormalBands() {
+    SyntheticWorkspacesPlacementTests.Prototype.T17_IndependentForeignQueuesKeepTheNormalCoverBands.Call(this)
   }
 }

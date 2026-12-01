@@ -438,17 +438,16 @@ class WindowsSyntheticWorkspacePlacementBackend {
         this._recordApplied(shellHwnd, "topmost", priorTopmost, true)
       }
     }
-    topDownHwnds := []
-    this._appendGroups(topDownHwnds, plan.Get("activeGroups", []))
-    for monitorNumber, coverRecord in this._coversByMonitor
-      topDownHwnds.Push(coverRecord["hwnd"])
-    this._appendGroups(topDownHwnds, plan.Get("inactiveGroups", []))
-    upperHwnd := WindowsSyntheticWorkspacePlacementBackend.HWND_TOP
-    for idx, windowHwnd in topDownHwnds {
-      if (!this._setStackPosition(windowHwnd, idx = 1 ? WindowsSyntheticWorkspacePlacementBackend.HWND_TOP : upperHwnd))
-        return false
-      upperHwnd := windowHwnd
-    }
+    coverAnchor := this._coversByMonitor.Count ? this._prepareCoverBand() : 0
+    if (this._coversByMonitor.Count && !coverAnchor)
+      return false
+    activeHwnds := []
+    inactiveHwnds := []
+    this._appendGroups(activeHwnds, plan.Get("activeGroups", []))
+    this._appendGroups(inactiveHwnds, plan.Get("inactiveGroups", []))
+    ; Foreign queues can finish in any order. Never use another foreign window as the boundary.
+    if (!this._placeBandBottomUp(activeHwnds, WindowsSyntheticWorkspacePlacementBackend.HWND_TOP) || (inactiveHwnds.Length && (!coverAnchor || !this._placeBandBottomUp(inactiveHwnds, coverAnchor))))
+      return false
     if (!this._raiseShellBand(shellHwnds))
       return false
     ; A late foreign request must keep its final position below the shell.
@@ -457,10 +456,40 @@ class WindowsSyntheticWorkspacePlacementBackend {
       return false
     specialHwnds := []
     this._appendGroups(specialHwnds, plan.Get("specialTopmostGroups", []))
-    idx := specialHwnds.Length
+    return this._placeBandBottomUp(specialHwnds, specialAnchor)
+  }
+
+  _prepareCoverBand() {
+    coverHwnds := []
+    for monitorNumber, coverRecord in this._coversByMonitor
+      coverHwnds.Push(coverRecord["hwnd"])
+    if (coverHwnds.Length = 1)
+      return coverHwnds[1]
+    ranksByHwnd := this._readStackRanks()
+    highestRank := 0
+    lowestRank := 0
+    lowestHwnd := 0
+    for coverHwnd in coverHwnds {
+      rank := ranksByHwnd.Get(coverHwnd, 0)
+      if (!rank)
+        return 0
+      if (!highestRank || rank < highestRank)
+        highestRank := rank
+      if (rank > lowestRank) {
+        lowestRank := rank
+        lowestHwnd := coverHwnd
+      }
+    }
+    if (lowestRank - highestRank + 1 = coverHwnds.Length)
+      return lowestHwnd
+    ; Only local windows move here, before any foreign request uses the new anchor.
+    return this._placeBandBottomUp(coverHwnds, WindowsSyntheticWorkspacePlacementBackend.HWND_TOP) ? coverHwnds[coverHwnds.Length] : 0
+  }
+
+  _placeBandBottomUp(windowHwnds, anchorHwnd) {
+    idx := windowHwnds.Length
     while (idx >= 1) {
-      windowHwnd := specialHwnds[idx]
-      if (!this._setStackPosition(windowHwnd, specialAnchor))
+      if (!this._setStackPosition(windowHwnds[idx], anchorHwnd))
         return false
       idx -= 1
     }
@@ -468,22 +497,21 @@ class WindowsSyntheticWorkspacePlacementBackend {
   }
 
   _raiseShellBand(shellHwnds) {
-    idx := shellHwnds.Length
-    while (idx >= 1) {
-      if (!this._setStackPosition(shellHwnds[idx], WindowsSyntheticWorkspacePlacementBackend.HWND_TOPMOST))
-        return false
-      idx -= 1
-    }
-    return true
+    return this._placeBandBottomUp(shellHwnds, WindowsSyntheticWorkspacePlacementBackend.HWND_TOPMOST)
   }
 
-  _verifyStack(plan) {
+  _readStackRanks() {
     ranksByHwnd := Map()
     stackRank := 1
     for windowHwnd in WinGetList() {
       ranksByHwnd[windowHwnd] := stackRank
       stackRank += 1
     }
+    return ranksByHwnd
+  }
+
+  _verifyStack(plan) {
+    ranksByHwnd := this._readStackRanks()
     coverRanks := []
     for monitorNumber, coverRecord in this._coversByMonitor {
       if (!ranksByHwnd.Has(coverRecord["hwnd"]))

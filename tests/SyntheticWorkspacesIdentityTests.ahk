@@ -242,4 +242,25 @@ class SyntheticWorkspacesIdentityTests {
     source := FileRead(matcherPath)
     Yunit.assert(!RegExMatch(source, "i)\b(DllCall|WinGet\w*|WinMove|WinActivate|FileRead|FileAppend|RegRead|GetKeyState)\s*\("), "identity matching must use passed records only")
   }
+
+  T19_ReuseExactProfileRootsWithoutDroppingOtherResults() {
+    matcher := SyntheticWorkspaceWindowIdentityMatcher()
+    root := CreateSyntheticWorkspaceIdentityWindow()
+    otherRoot := CreateSyntheticWorkspaceIdentityWindow("runtime-2", 102)
+    otherRoot["classification"] := "unsupported"
+    records := [root, otherRoot]
+    loop 500 {
+      ignored := CreateSyntheticWorkspaceIdentityWindow("ignored-" A_Index, 200 + A_Index)
+      ignored["classification"] := "ignored"
+      records.Push(ignored)
+    }
+    dialog := CreateSyntheticWorkspaceIdentityWindow("dialog", 900)
+    dialog["classification"] := "owned-dialog"
+    dialog["ownerHwnd"] := root["hwnd"]
+    records.Push(dialog)
+    results := matcher.Evaluate([], records, &roots)
+    Yunit.assert(roots.Length = 2 && roots[1] = root && roots[2] = otherRoot, "one full pass must return only the real profile roots")
+    Yunit.assert(results.Count = 503 && !results["ignored-1"]["needsIdentityRule"] && !results["dialog"]["needsIdentityRule"], "non-root identity results must remain present")
+    Yunit.assert(!matcher.BuildAutomaticProfile(root, roots, "auto-editor"), "an unsupported root with the same identity must still prevent unsafe automatic persistence")
+  }
 }
