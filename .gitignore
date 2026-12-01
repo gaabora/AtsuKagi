@@ -5,6 +5,7 @@
 tools/
 tmp/
 _debug.js
+logs/
 *.sqlite3
 device-input-bindings.json
 device-input-bindings.json.pending

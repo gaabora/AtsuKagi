@@ -13,6 +13,7 @@
 - `OffscreenHelper.ahk` makes one bounded non-activating offscreen move attempt in a separate AutoHotkey process.
 - `InputBackend.ahk` owns conditional AHK key callbacks, layout-independent physical scan-code reads, the temporary pass-through observer, the input clock and physical repair timer, and session-lock notifications.
 - `StateFileBackend.ahk` owns UTF-8 file reads, same-folder temporary files, flush and close, atomic replacement, replacement-failure recovery, and the save timer.
+- `DiagnosticsFileBackend.ahk` owns per-run JSONL files, UTC timestamps, queued UTF-8 output, retry, and exit flushing.
 - `OverviewHost.ahk` owns a separate topmost borderless WebView, pointer-monitor bounds, non-activating dim layers, fixed JSON callbacks, app-icon PNG conversion, state-push timing, and a separate diagnostic channel with nonblocking delivery checks.
 
 ## Local Contracts
@@ -48,6 +49,9 @@
 - Never move a non-responsive window from the main process; start the helper once when available, stop it after 500 ms, report an unavailable or rejected move, and do not remove covers only because its move was rejected.
 - State-file writes must flush and close the complete temporary file before `ReplaceFileW` or initial `MoveFileExW`. Never truncate the previous state file. Expose a recovery artifact when replacement fails, and remove only backend-owned successful temporary backups.
 - Keep the local state JSON and backend temporary/recovery files out of source control.
+- File diagnostics resolve their directory once and create a unique file with `CREATE_NEW`. Never overwrite or remove earlier logs. Keep `logs/` out of source control. Add UTC milliseconds and a session ID to each safe journal record.
+- Queue records without inline serialization or disk writes. Use one 100 ms timer and batches of at most 128 queued records. Bound the queue at 4096 records and report overflow with a `log.gap` count. Permit live readers; on a failed or partial write, retain unwritten bytes and retry after 1000 ms without a dialog or a changed workspace result. Close every native file handle.
+- Close drains queued output until completion or the first failure, then cancels the timer and exit callback. The fallback exit callback returns zero and must not cancel process exit. Do not promise saved output after a forced process termination or an unavailable disk.
 - Overview resources use the dedicated `workspace-overview.invalid` origin and three packaged assets with explicit MIME and CSP. Remove vendor `gui` and `global` proxies; reject external navigation, frames, popups, and downloads.
 - Keep every overview/dim HWND in the internal-window predicate. Hide removes dim layers; Close removes WebView handlers, callbacks, controller, timers, and owned icon-conversion resources.
 - Mutation command scope includes callback execution and reply JSON, including error replies. Always end it in finally. State-only requests do not start a mutation scope. Close clears both scope callbacks. Reply serialization timing must not change command results.
@@ -80,6 +84,7 @@
 - `tests/SyntheticWorkspacesInputBackendTests.ahk` checks native callback registration, observer and timer cleanup, scan-code pass-through and suppression, and suspended key-up with controlled physical snapshots.
 - `tests/SyntheticWorkspacesFastTapTests.ahk` checks down/up predicate ordering, callback handoff, blocked input, repeat, repair, stop, cleanup, and pending-key snapshots without starting native input or showing windows.
 - `tests/SyntheticWorkspacesStateStoreTests.ahk` checks native UTF-8 replacement, a locked destination, retry, timer cancellation, and close/reopen using test-owned files.
+- `tests/SyntheticWorkspacesFileLogTests.ahk` checks the native writer and timer using only test-owned temporary files and one bounded child process for normal-exit flushing. It must not start input, window placement, or the working app.
 - `tests/SyntheticWorkspacesOverviewHostTests.ahk` checks host bounds, security callbacks, cleanup, timers, and icon data without showing an overview.
 - The host suite also checks the independent diagnostic timer and payload, safe delivery failures, boolean acknowledgements, late-result cleanup, and nonblocking vendor promise rejection with fake WebViews.
 - `tests/SyntheticWorkspacesOverviewSmoke.ahk --cli` uses a real hidden WebView and sample data; no real workspace or application window is moved.

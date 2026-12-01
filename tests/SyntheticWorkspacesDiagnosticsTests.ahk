@@ -93,6 +93,20 @@ class SyntheticWorkspacesDiagnosticsTests {
     snapshot := journal.GetSnapshot()
     Yunit.Assert(snapshot["sequence"] = 1 && snapshot["entries"][1]["elapsedMs"] = -1, "arbitrary thrown values must not break the operation that records diagnostics")
   }
+
+  T11_RecordObserverIsDetachedAndIndependentOfViewNotifications() {
+    journal := SyntheticWorkspaceDiagnostics(() => 100)
+    records := []
+    journal.OnRecord := (entry) => records.Push(entry)
+    journal.OnChanged := ThrowSyntheticWorkspaceDiagnosticValue
+    journal.Write("command.start", Map("requestId", "direct-record"))
+    records[1]["details"]["requestId"] := "changed"
+    Yunit.Assert(journal.GetSnapshot()["entries"][1]["details"]["requestId"] = "direct-record", "a file sink must not change the in-memory journal")
+    journal.OnRecord := ThrowSyntheticWorkspaceDiagnosticValue
+    journal.OnChanged := () => records.Push(true)
+    journal.Write("command.end")
+    Yunit.Assert(records.Length = 2 && journal.GetSnapshot()["sequence"] = 2, "failed file output must not prevent UI notifications or change the operation")
+  }
 }
 
 ThrowSyntheticWorkspaceDiagnosticValue(*) {

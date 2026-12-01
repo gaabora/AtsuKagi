@@ -430,4 +430,45 @@ class SyntheticWorkspacesPluginTests {
          Yunit.assert(RegExMatch(plugin.DebugLines[1]["message"], "^Overview open took \d+ ms$"))
       } finally plugin._shutdown()
    }
+
+   T21_FileJournalKeepsLifecycleWithoutAnyOverview() {
+      service := SyntheticWorkspaceService(0, SyntheticWorkspaceRuntimeTestDouble())
+      plugin := SyntheticWorkspaces(Map(), service)
+      directory := A_Temp "\Haribol-PluginLog-" ProcessExist() "-" A_TickCount "-" Random(1, 0x7FFFFFFF)
+      writer := WindowsSyntheticWorkspaceDiagnosticsFileBackend(directory)
+      plugin._attachDiagnosticsLog(writer)
+      try {
+         plugin._init()
+         plugin._diagnostics.Write("command.start", Map("requestId", "headless-command"))
+      } finally plugin._shutdown()
+      content := FileRead(writer.Path, "UTF-8")
+      Yunit.assert(InStr(content, "session.start") && InStr(content, "headless-command") && InStr(content, "session.end"), "plugin shutdown must flush lifecycle and commands without a WebView")
+      Yunit.assert(!writer.PendingCount && writer._closed && !writer._scheduled, "shutdown must close the file timer and empty its queue")
+   }
+
+   T22_FailedConstructionStillCreatesASeparateSafeFile() {
+      directory := A_Temp "\Haribol-FailedPluginLog-" ProcessExist() "-" A_TickCount "-" Random(1, 0x7FFFFFFF)
+      app := SyntheticWorkspaceFileLogAppDouble(directory "\config.ini")
+      failed := false
+      try SyntheticWorkspaceConstructionFailurePlugin(app)
+      catch Error
+         failed := true
+      files := []
+      loop files directory "\logs\*.jsonl"
+         files.Push(A_LoopFileFullPath)
+      Yunit.assert(failed && files.Length = 1, "a construction failure must flush its own run log")
+      content := FileRead(files[1], "UTF-8")
+      Yunit.assert(InStr(content, "startup.failure") && InStr(content, "session.start") && !InStr(content, "Private"), "the failed-start log must retain the safe error and session boundary")
+   }
+}
+
+class SyntheticWorkspaceFileLogAppDouble {
+   __New(configPath) => this.Path := configPath
+   GetConfigFilePath() => this.Path
+}
+
+class SyntheticWorkspaceConstructionFailurePlugin extends SyntheticWorkspaces {
+   _createWorkspaceService() {
+      throw Error("Test constructor failure C:\Private\workspace.txt")
+   }
 }

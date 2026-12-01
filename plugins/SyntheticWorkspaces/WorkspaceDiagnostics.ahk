@@ -9,6 +9,7 @@ class SyntheticWorkspaceDiagnostics {
   __New(clock:=0) {
     this.Clock := clock
     this.OnChanged := 0
+    this.OnRecord := 0
     this._entries := []
     this._sequence := 0
     this._dropped := 0
@@ -49,6 +50,13 @@ class SyntheticWorkspaceDiagnostics {
       if (this._entries.Length > SyntheticWorkspaceDiagnostics.MAX_ENTRIES) {
         this._entries.RemoveAt(1)
         this._dropped += 1
+      }
+      if (IsObject(this.OnRecord)) {
+        detached := this._entries[this._entries.Length].Clone()
+        detached["details"] := safeDetails.Clone()
+        try this.OnRecord.Call(detached)
+        catch Any {
+        }
       }
       if (IsObject(this.OnChanged))
         this.OnChanged.Call()

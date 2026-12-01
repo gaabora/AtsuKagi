@@ -13,6 +13,7 @@
 #Include SyntheticWorkspaces\OverviewInputBindings.ahk
 #Include SyntheticWorkspaces\OverviewRuntime.ahk
 #Include SyntheticWorkspaces\Windows\OverviewHost.ahk
+#Include SyntheticWorkspaces\Windows\DiagnosticsFileBackend.ahk
 #Include ..\includes\InputRouter.ahk
 
 class SyntheticWorkspaces extends AKPlugin {
@@ -21,6 +22,7 @@ class SyntheticWorkspaces extends AKPlugin {
     this._startupReporting := true
     this._lastReportedRuntimeError := ""
     this._diagnostics := 0
+    this._fileDiagnostics := 0
     this._lastDiagnosticsSequence := 0
     this._stateLoadWarning := false
     this._overviewRuntime := 0
@@ -29,41 +31,15 @@ class SyntheticWorkspaces extends AKPlugin {
     if (IsObject(service))
       this._service := service
     else if (service = 0) {
-      this._reportStartupStage("Reading saved workspace settings")
-      settingsService := this.App.GetSyntheticWorkspaceSettingsService()
-      stateStore := settingsService.Store
-      this._stateLoadWarning := stateStore.WriteBlocked
-      this._reportStartupStage("Creating the workspace model")
-      workspaceModel := SyntheticWorkspaceStateSchema.ToModel(stateStore.Current)
-      this._reportStartupStage("Creating workspace persistence")
-      persistence := SyntheticWorkspacePersistence(stateStore)
-      settingsService.AttachPersistence(persistence)
-      this._reportStartupStage("Preparing desktop placement")
-      placementBackend := WindowsSyntheticWorkspacePlacementBackend()
-      this._placementBackend := placementBackend
-      this._reportStartupStage("Preparing monitor discovery")
-      monitorBackend := WindowsSyntheticWorkspaceMonitorBackend()
-      this._reportStartupStage("Preparing the overview host")
-      this._overviewHost := WindowsSyntheticWorkspaceOverviewHost(monitorBackend)
-      this._overviewHost.OnTiming := this._reportOverviewTiming.Bind(this)
-      this._diagnostics := SyntheticWorkspaceDiagnostics(this._overviewHost.GetDiagnosticTimeMs.Bind(this._overviewHost))
-      this._overviewHost.Diagnostics := this._diagnostics
-      this._reportStartupStage("Preparing window discovery")
-      windowBackend := WindowsSyntheticWorkspaceWindowBackend(this._isWorkspaceWindowBlocklisted.Bind(this), 0, 0, this._isInternalWorkspaceWindow.Bind(this), monitorBackend, this._reportStartupStage.Bind(this))
-      this._reportStartupStage("Preparing window events")
-      windowEventService := WindowsSyntheticWorkspaceWindowEventService()
-      this._reportStartupStage("Preparing the workspace runtime")
-      workspaceRuntime := SyntheticWorkspaceRuntime(workspaceModel, windowBackend, 0, windowEventService, placementBackend, monitorBackend, persistence, this._diagnostics)
-      workspaceRuntime.StartupProgress := this._reportStartupStage.Bind(this)
-      workspaceRuntime.OnFailure := this._reportRuntimeFailure.Bind(this)
-      workspaceRuntime.InternalWindowCallback := this._overviewHost.IsInternalWindow.Bind(this._overviewHost)
-      this._reportStartupStage("Preparing the overview runtime")
-      this._overviewRuntime := SyntheticWorkspaceOverviewRuntime(workspaceRuntime, this._overviewHost)
-      this._overviewRuntime.OnOpenChanged := this._setOverviewInputOpen.Bind(this)
-      this._overviewRuntime.OnDiagnostics := this._reportDiagnostics.Bind(this)
-      this._reportStartupStage("Preparing the workspace service")
-      this._service := SyntheticWorkspaceService(workspaceModel, workspaceRuntime, this._overviewRuntime)
-      this._service.StartupProgress := this._reportStartupStage.Bind(this)
+      SplitPath(this.App.GetConfigFilePath(),, &configDirectory)
+      if (configDirectory = "")
+        configDirectory := "."
+      this._attachDiagnosticsLog(WindowsSyntheticWorkspaceDiagnosticsFileBackend(configDirectory "\logs"))
+      try this._createWorkspaceService()
+      catch Error as constructionError {
+        this._finishFailedStartup(constructionError.Message)
+        throw constructionError
+      }
     }
     else
       throw TypeError("Synthetic Workspaces service must be an object")
@@ -81,6 +57,64 @@ class SyntheticWorkspaces extends AKPlugin {
     this._capsInputEnabled := false
     this._overviewKeyIds := []
     this._nativeBindingRestorePending := false
+  }
+
+  _createWorkspaceService() {
+    this._reportStartupStage("Reading saved workspace settings")
+    settingsService := this.App.GetSyntheticWorkspaceSettingsService()
+    stateStore := settingsService.Store
+    this._stateLoadWarning := stateStore.WriteBlocked
+    this._reportStartupStage("Creating the workspace model")
+    workspaceModel := SyntheticWorkspaceStateSchema.ToModel(stateStore.Current)
+    this._reportStartupStage("Creating workspace persistence")
+    persistence := SyntheticWorkspacePersistence(stateStore)
+    settingsService.AttachPersistence(persistence)
+    this._reportStartupStage("Preparing desktop placement")
+    placementBackend := WindowsSyntheticWorkspacePlacementBackend()
+    this._placementBackend := placementBackend
+    this._reportStartupStage("Preparing monitor discovery")
+    monitorBackend := WindowsSyntheticWorkspaceMonitorBackend()
+    this._reportStartupStage("Preparing the overview host")
+    this._overviewHost := WindowsSyntheticWorkspaceOverviewHost(monitorBackend)
+    this._overviewHost.OnTiming := this._reportOverviewTiming.Bind(this)
+    this._overviewHost.Diagnostics := this._diagnostics
+    this._reportStartupStage("Preparing window discovery")
+    windowBackend := WindowsSyntheticWorkspaceWindowBackend(this._isWorkspaceWindowBlocklisted.Bind(this), 0, 0, this._isInternalWorkspaceWindow.Bind(this), monitorBackend, this._reportStartupStage.Bind(this))
+    this._reportStartupStage("Preparing window events")
+    windowEventService := WindowsSyntheticWorkspaceWindowEventService()
+    this._reportStartupStage("Preparing the workspace runtime")
+    workspaceRuntime := SyntheticWorkspaceRuntime(workspaceModel, windowBackend, 0, windowEventService, placementBackend, monitorBackend, persistence, this._diagnostics)
+    workspaceRuntime.StartupProgress := this._reportStartupStage.Bind(this)
+    workspaceRuntime.OnFailure := this._reportRuntimeFailure.Bind(this)
+    workspaceRuntime.InternalWindowCallback := this._overviewHost.IsInternalWindow.Bind(this._overviewHost)
+    this._reportStartupStage("Preparing the overview runtime")
+    this._overviewRuntime := SyntheticWorkspaceOverviewRuntime(workspaceRuntime, this._overviewHost)
+    this._overviewRuntime.OnOpenChanged := this._setOverviewInputOpen.Bind(this)
+    this._overviewRuntime.OnDiagnostics := this._reportDiagnostics.Bind(this)
+    this._reportStartupStage("Preparing the workspace service")
+    this._service := SyntheticWorkspaceService(workspaceModel, workspaceRuntime, this._overviewRuntime)
+    this._service.StartupProgress := this._reportStartupStage.Bind(this)
+  }
+
+  _attachDiagnosticsLog(backend) {
+    this._fileDiagnostics := backend
+    this._fileDiagnostics.OnFailure := this._reportFileLogFailure.Bind(this)
+    this._diagnostics := SyntheticWorkspaceDiagnostics(backend.Now.Bind(backend))
+    this._diagnostics.OnRecord := backend.Queue.Bind(backend)
+    this._diagnostics.Write("session.start")
+  }
+
+  _reportFileLogFailure(message) {
+    try this.outputDebugLine(SyntheticWorkspaces.LOG_ERROR, "Workspace file log is unavailable: " message, Map("source", "SyntheticWorkspaces"))
+    catch Any {
+    }
+  }
+
+  _finishFailedStartup(message) {
+    if (IsObject(this._diagnostics))
+      this._diagnostics.Write("startup.failure", Map("reason", message), -1, "error")
+    if (IsObject(this._fileDiagnostics))
+      this._fileDiagnostics.Close()
   }
 
   __DescribePlugin() {
@@ -111,6 +145,10 @@ class SyntheticWorkspaces extends AKPlugin {
   }
 
   _reportOverviewTiming(stage, elapsedMs) {
+    if (IsObject(this._diagnostics)) {
+      nowMs := this._diagnostics.Now()
+      this._diagnostics.Write("overview.timing", Map("operation", stage), nowMs >= elapsedMs ? nowMs - elapsedMs : -1)
+    }
     try this.outputDebugLine(SyntheticWorkspaces.LOG_DEBUG, "Overview " stage " took " elapsedMs " ms", Map("source", "SyntheticWorkspaces"))
   }
 
@@ -136,7 +174,7 @@ class SyntheticWorkspaces extends AKPlugin {
       this.outputDebugLine(SyntheticWorkspaces.LOG_WARNING, "Workspace state could not be loaded. The saved file was not changed and automatic saves are blocked.", Map("source", "SyntheticWorkspaces"))
     if (!this._exitRegistered) {
       this._exitFn := this._onExit.Bind(this)
-      OnExit(this._exitFn)
+      OnExit(this._exitFn, -1)
       this._exitRegistered := true
     }
     try {
@@ -145,11 +183,14 @@ class SyntheticWorkspaces extends AKPlugin {
     }
     catch Error as startError {
       this._unregisterExitCallback()
+      this._finishFailedStartup(startError.Message)
       throw startError
     } finally this._startupReporting := false
   }
 
   _reportStartupStage(stage) {
+    if (this._startupReporting && IsObject(this._diagnostics) && !RegExMatch(stage, "^Reading (?:window metadata|window app identity|the window app icon): "))
+      this._diagnostics.Write("startup.stage", Map("reason", stage))
     if (this._startupReporting && HasMethod(this.App, "ReportPluginStartupStage"))
       try this.App.ReportPluginStartupStage("SyntheticWorkspaces", stage)
   }
@@ -441,8 +482,15 @@ class SyntheticWorkspaces extends AKPlugin {
   _shutdown() {
     this._inputReady := false
     this._unregisterExitCallback()
-    try this._closeWorkspaceInput()
-    finally this._service.Stop()
+    try {
+      try this._closeWorkspaceInput()
+      finally this._service.Stop()
+    } finally {
+      if (IsObject(this._fileDiagnostics)) {
+        this._diagnostics.Write("session.end")
+        this._fileDiagnostics.Close()
+      }
+    }
     return true
   }
 

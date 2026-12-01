@@ -11,6 +11,7 @@ testFiles := [
    "TextLocaleManagerTests.ahk",
    "SyntheticWorkspacesModelTests.ahk",
    "SyntheticWorkspacesDiagnosticsTests.ahk",
+   "SyntheticWorkspacesFileLogTests.ahk",
    "SyntheticWorkspacesPluginTests.ahk",
    "SyntheticWorkspacesRuntimeTests.ahk",
    "SyntheticWorkspacesEventTests.ahk",
