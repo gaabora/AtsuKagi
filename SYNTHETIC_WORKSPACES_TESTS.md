@@ -167,23 +167,23 @@ Canonical behavior: [`OVERVIEW-2`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-2) 
 - ✅ All monitor work areas and windows remain visible in each workspace preview.
 - ✅ Active workspace, active window, and inactive last-active window use different non-color-only markers.
 - ✅ Ambiguous and unsupported windows have visible markers.
-- ✅ Keyboard and pointer selection send the same result.
+- ✅ A click on a workspace opens it even if it has windows. A click on a window opens that window. Keyboard selection still sends the typed focus or switch command.
 - ✅ Direction navigation chooses the expected cell or nearest window.
 - ✅ Choosing a window switches and focuses through one state transaction.
 - ✅ Closing without a choice restores the prior valid foreground window.
 - ✅ A valid cross-workspace window drop changes assignment.
 - ✅ An ambiguous drop remains session-only instead of saving guessed identity.
-- ✅ A rejected drop restores only its prior UI state.
+- ✅ A pending or rejected drop leaves the window in its confirmed workspace. A rejected drop shows the reason.
 - ✅ The visible model matches the newest host revision.
 - ✅ Stale replies cannot undo a newer accepted action.
 - ✅ Closing the overview removes every overview input context.
 - ✅ Configurable extra confirm/back keys default to E/Q, keep Enter/Escape, reject conflicts, and pass through outside overview ownership.
 - ✅ Stopped or missing switching capability blocks drag, focus, and switching before host commands, while view-only selection and closing stay available. A stopped-state reason is not hidden by an older command error.
-- ✅ Opening performs no full window scan. A drop settles captured events before revision validation and keeps the selected-window and transaction checks, with two full reads instead of three on the successful no-repair path.
+- ✅ Opening performs no full window scan. A drop settles captured events before revision validation. One guarded full scan validates the selection and builds the plan before separate read-back. Repair still takes a new scan.
 - ✅ Title, preview geometry, focus, appearance, and message updates change only the display revision. Clicks and drops use a separate command revision; disappearance, native-window reuse, source assignment, slot, session, and support changes still reject old commands.
 - ✅ A move checks its expected runtime identity and source again after the fresh window read, before changing assignments.
 - ✅ The overview journal separates action input, local selection, sent requests, confirmed assignment, rejection, and elapsed time. Host diagnostics use a separate bounded channel without changing model revisions or replacing grid nodes; Copy uses the displayed text, Clear view does not restore old records, and history survives reopen.
-- ✅ Separate live busy activity blocks Move, Focus, and Switch during preparation, apply, cleanup, and saving without changing revisions. The queued final state arrives before idle. Busy cancels an active drag instead of retrying it later.
+- ✅ Separate live busy activity blocks Move, Focus, and Switch during preparation, apply, cleanup, and saving without changing revisions. The queued final state arrives before idle. Temporary busy activity does not cancel a drag. A release while busy sends nothing and shows a reason. A release after an unrelated state update uses the current revision only after the target checks.
 - ✅ Repeated frontend updates share one animation frame. Selection and availability updates preserve grid nodes; Journal updates use one separate 50 ms timer without delaying commands.
 - ✅ Overview open and close use targeted native binding changes without restarting the configured CapsLock backend or rebuilding all settings. Consumed and native-accepted key cycles remain guarded until release.
 - ✅ Command scope defers background reconciliation, full model pushes, and journal output through reply JSON. Queued events still update observed state and pass the transaction barriers; state projection cannot nest.
@@ -198,6 +198,8 @@ Action-journal evidence (2026-12-01): 10 journal checks, 34 overview-controller 
 Busy and render evidence (2026-12-01): 35 controller, 28 host, and 62 frontend checks passed. The real hidden overview WebView passed 38 checks, including live busy controls and 100 unchanged pushes combined into one frame with zero grid rebuilds; that frame took 0.50 ms in this sample. The separate hidden settings-action smoke passed 22 checks. Focus and saved-state hash stayed unchanged. These sample timings are not the total overview opening time in the user app.
 
 Per-run file evidence (2026-12-01): the safe AHK run passed 525 checks across 23 suites, including 9 native file-log checks, 11 journal checks, and 22 plugin checks. Suite and complete-application load checks were clean. File checks use temporary files, a real output timer, shared and exclusive readers, an imposed short write, and a hidden child process for normal-exit flushing. Plugin checks cover startup failure and shutdown without the native workspace engine. The working app was not restarted. These checks verify logging, not the unresolved live switching delay or hidden-window report.
+
+Simplified overview evidence (2026-12-01): 64 frontend checks, 525 safe AHK checks, and 48 checks in two hidden WebView samples passed. The sample move verifies one fresh full scan after startup and one apply and commit. The tests reject a reused selection without placement or disabling switching. The working app was not restarted and its saved-state hash did not change. The full-application gate stays open until live pointer actions, focus and placement, and timings are checked in the user's session.
 
 <a id="test-7"></a>
 ## TEST-7: Static and integration checks

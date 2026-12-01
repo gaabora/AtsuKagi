@@ -61,12 +61,15 @@ class WindowsSyntheticWorkspacePlacementBackend {
     }
     if (!this._applyStack(plan))
       return Map("success", false, "unsafeStack", true, "reason", "z-order band placement failed")
-    if (!this._applyFocus(plan))
-      return Map("success", false, "unsafeStack", false, "reason", "destination focus failed")
+    focusHwnd := plan.Get("focusHwnd", 0)
+    if (!this._applyFocus(plan)) {
+      expectedFocus := focusHwnd ? this._describePlanWindow(plan, focusHwnd) : "active-or-shell-window"
+      return Map("success", false, "unsafeStack", false, "reason", "property=focus request-not-accepted expected=" expectedFocus " actual=" this._describePlanWindow(plan, this.GetForegroundHwnd()))
+    }
+    plan["pendingFocusShellRaise"] := false
     if (!plan.Get("preserveForeground", false)) {
-      shellHwnds := []
-      this._appendVisibleHwnds(shellHwnds, plan.Get("shellHwnds", []))
-      if (!this._raiseShellBand(shellHwnds))
+      plan["pendingFocusShellRaise"] := focusHwnd && plan.Get("shellHwnds", []).Length && this.GetForegroundHwnd() != focusHwnd
+      if (!plan["pendingFocusShellRaise"] && !this._raiseShellAfterFocus(plan))
         return Map("success", false, "unsafeStack", true, "reason", "shell band placement after focus failed")
     }
     return Map("success", true, "unsafeStack", false, "reason", "")
@@ -112,6 +115,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
   }
 
   WaitForPlan(plan, continueCallback) {
+    this.LastVerificationError := ""
     startedAt := A_TickCount
     firstVerification := true
     loop {
@@ -120,9 +124,20 @@ class WindowsSyntheticWorkspacePlacementBackend {
           return false
       }
       firstVerification := false
+      if (plan.Get("pendingFocusShellRaise", false) && this.GetForegroundHwnd() = plan["focusHwnd"]) {
+        if (!continueCallback.Call() || A_TickCount - startedAt >= 250)
+          return false
+        if (!this._raiseShellAfterFocus(plan)) {
+          plan["unsafeStack"] := true
+          return this._verificationFailed("property=stack expected=shell-above-active actual=local-raise-failed")
+        }
+        plan["pendingFocusShellRaise"] := false
+      }
       verified := this.VerifyPlan(plan)
       if (!continueCallback.Call())
         return false
+      if (verified && plan.Get("pendingFocusShellRaise", false))
+        verified := this._verificationFailed("property=stack expected=shell-above-active actual=waiting-for-post-focus-raise")
       if (verified)
         return A_TickCount - startedAt < 250 ? true : this._verificationFailed("property=settle expected=confirmation-within-250ms actual=deadline-expired")
       remainingMs := 250 - (A_TickCount - startedAt)
@@ -170,7 +185,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
     expectedFocusHwnd := plan.Get("focusHwnd", 0)
     priorFocusHwnd := plan.Get("priorFocusHwnd", 0)
     if (expectedFocusHwnd && this.GetForegroundHwnd() = expectedFocusHwnd && priorFocusHwnd && this._isWindow(priorFocusHwnd))
-      rollbackSucceeded := this._focusWindow(priorFocusHwnd) && rollbackSucceeded
+      rollbackSucceeded := this._requestFocus(priorFocusHwnd) && this.GetForegroundHwnd() = priorFocusHwnd && rollbackSucceeded
     this.RemoveAllCovers()
     this.CompleteTransaction(transactionId)
     return rollbackSucceeded
@@ -479,6 +494,16 @@ class WindowsSyntheticWorkspacePlacementBackend {
       return this._verificationFailed("property=stack expected=desktop-covers actual=no-covers")
     highestCoverRank := Min(coverRanks*)
     lowestCoverRank := Max(coverRanks*)
+    if (plan.Get("captureDestinationBands", false)) {
+      sample := Map()
+      for windowPlan in plan["windows"] {
+        if (windowPlan["workspaceId"] != plan["destinationWorkspaceId"])
+          continue
+        rank := ranksByHwnd.Get(windowPlan["hwnd"], 0)
+        sample[windowPlan["runtimeRecordId"]] := !rank ? "not-in-stack" : rank < highestCoverRank ? "above" : rank > lowestCoverRank ? "below" : "inside-cover-band"
+      }
+      plan["destinationCoverSample"] := sample
+    }
     if (lowestCoverRank - highestCoverRank + 1 != coverRanks.Length)
       return this._verificationFailed("property=stack expected=adjacent-covers actual=split-cover-band")
     activeHwnds := []
@@ -533,21 +558,28 @@ class WindowsSyntheticWorkspacePlacementBackend {
       return true
     focusHwnd := plan.Get("focusHwnd", 0)
     if (focusHwnd)
-      return this._focusWindow(focusHwnd)
+      return this._requestFocus(focusHwnd)
     for shellHwnd in plan.Get("shellHwnds", []) {
       if (this._isWindow(shellHwnd) && DllCall("IsWindowVisible", "Ptr", shellHwnd))
-        return this._focusWindow(shellHwnd)
+        return this._requestFocus(shellHwnd)
     }
     desktopHwnd := WinExist("ahk_class Progman")
-    return desktopHwnd ? this._focusWindow(desktopHwnd) : true
+    return desktopHwnd ? this._requestFocus(desktopHwnd) : true
   }
 
-  _focusWindow(windowHwnd) {
+  _raiseShellAfterFocus(plan) {
+    shellHwnds := []
+    this._appendVisibleHwnds(shellHwnds, plan.Get("shellHwnds", []))
+    return this._raiseShellBand(shellHwnds)
+  }
+
+  _requestFocus(windowHwnd) {
     if (!this._isWindow(windowHwnd) || this._isMinimized(windowHwnd))
       return false
+    if (this.GetForegroundHwnd() = windowHwnd)
+      return true
     try DllCall("AllowSetForegroundWindow", "Int", -1)
-    DllCall("SetForegroundWindow", "Ptr", windowHwnd)
-    return this.GetForegroundHwnd() = windowHwnd
+    return !!DllCall("SetForegroundWindow", "Ptr", windowHwnd, "Int")
   }
 
   _startOffscreenAttempt(windowPlan) {

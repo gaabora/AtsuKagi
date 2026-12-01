@@ -248,19 +248,17 @@
       return true;
     }
     hasWindowCapability() { return this.state?.switchingEnabled === true || this.state?.switchingEnabled === 1; }
-    canChangeWindows() { return this.hasWindowCapability() && this.activity.sequence >= 0 && this.activity.switchingEnabled && !this.activity.busy; }
+    pendingAction() { return [...this.pending.values()].find(request => request.command !== 'GetWorkspaceOverviewState'); }
+    canChangeWindows() { return this.hasWindowCapability() && this.activity.sequence >= 0 && this.activity.switchingEnabled && !this.activity.busy && !this.pendingAction(); }
     windowActionReason() {
       if (!this.hasWindowCapability()) return this.state?.lastError || 'Window actions are unavailable';
       if (this.activity.sequence < 0) return 'Waiting for engine status';
       if (!this.activity.switchingEnabled) return 'Window actions are unavailable';
-      return this.activity.busy ? 'Engine is busy: ' + (this.activity.phase || 'working') : '';
+      const pending = this.pendingAction();
+      if (pending) return ({ MoveWorkspaceWindow: 'Moving window…', FocusWorkspaceWindow: 'Opening window…', SwitchWorkspace: 'Switching workspace…', CloseWorkspaceOverview: 'Closing overview…' })[pending.command];
+      return this.activity.busy ? 'Updating workspaces…' : '';
     }
     errorMessage() { return (this.hasWindowCapability() ? this.lastError || this.state?.lastError : this.state?.lastError || this.lastError) || ''; }
-    canConfirm() {
-      const workspace = this.workspaceForSlot(this.selectedSlot);
-      return !!workspace && (this.canChangeWindows() || (this.level === 'space' && workspace.windows.length > 0));
-    }
-
     selectSlot(slot) {
       if (!SLOT_GRID.includes(slot)) return;
       this.selectedSlot = slot;
@@ -299,7 +297,7 @@
       return null;
     }
 
-    activateSlot(slot) { this.selectSlot(slot); return this.input('confirm'); }
+    activateSlot(slot) { this.selectSlot(slot); return this.switchSelected(); }
 
     activateWindow(runtimeRecordId) {
       const workspace = this.workspaceForWindow(runtimeRecordId);
@@ -326,44 +324,27 @@
     createRequest(command, fields = {}) {
       if (!COMMANDS.has(command)) throw new Error('Unknown overview command');
       if (['SwitchWorkspace', 'FocusWorkspaceWindow', 'MoveWorkspaceWindow'].includes(command) && !this.canChangeWindows()) return null;
+      if (command === 'CloseWorkspaceOverview' && this.pendingAction()) return null;
       const order = this.nextRequest++;
       const payload = { requestId: this.requestPrefix + '-' + order };
       if (command !== 'GetWorkspaceOverviewState') payload.basedOnRevision = Math.max(0, this.commandRevision);
       for (const field of ['workspaceId', 'runtimeRecordId']) {
         if (Object.hasOwn(fields, field)) payload[field] = fields[field];
       }
-      const request = { command, payload, order };
+      const request = { command, payload };
       this.pending.set(payload.requestId, request);
       return request;
     }
 
     applyReply(reply) {
       if (!reply || !this.pending.has(reply.requestId)) return false;
-      const completed = this.pending.get(reply.requestId);
       this.pending.delete(reply.requestId);
       const isCurrent = Number.isInteger(reply.modelRevision) && reply.modelRevision >= this.revision;
       if (isCurrent && reply.state) this.receiveState(reply.state);
-      if (isCurrent && reply.ok && completed.payload.runtimeRecordId) {
-        for (const [requestId, pending] of this.pending) {
-          if (pending.payload.runtimeRecordId === completed.payload.runtimeRecordId && pending.order < completed.order) this.pending.delete(requestId);
-        }
-      }
       if (isCurrent) this.lastError = reply.ok ? '' : (reply.error?.message || String(reply.error || 'The command was rejected'));
       return true;
     }
 
-    displayWorkspaces() {
-      const workspaces = (this.state?.workspaces || []).map(workspace => ({ ...workspace, windows: [...workspace.windows] }));
-      for (const request of this.pending.values()) {
-        if (request.command !== 'MoveWorkspaceWindow') continue;
-        const source = workspaces.find(workspace => workspace.windows.some(windowRecord => windowRecord.runtimeRecordId === request.payload.runtimeRecordId));
-        const target = workspaces.find(workspace => workspace.id === request.payload.workspaceId);
-        if (!source || !target || source === target) continue;
-        const recordIndex = source.windows.findIndex(windowRecord => windowRecord.runtimeRecordId === request.payload.runtimeRecordId);
-        target.windows.push(source.windows.splice(recordIndex, 1)[0]);
-      }
-      return workspaces;
-    }
   }
 
   const exported = { SLOT_GRID, SLOT_DETAILS, OverviewModel, OverviewJournal, copyJournalText, nextSlot, nearestWindow, previewBounds, rectPercent, fitPreview, safeColor, textColor, safeIcon, workspaceHeading };
@@ -445,13 +426,14 @@
       const icon = element('img', 'window-icon');
       icon.src = iconUri;
       icon.alt = '';
+      icon.draggable = false;
       titleLine.append(icon);
     } else titleLine.append(element('span', 'window-icon-fallback', (windowRecord.appName || '?').slice(0, 1).toUpperCase()));
     titleLine.append(element('span', 'window-title', windowRecord.title || 'Untitled window'));
-    rectangle.append(titleLine, element('div', 'window-app', windowRecord.appName || 'Application'));
+    rectangle.append(titleLine);
     const markers = element('div', 'window-markers');
     if (windowRecord.isActive) markers.append(element('span', '', 'Active'));
-    else if (windowRecord.isLastActive) markers.append(element('span', '', 'Last active'));
+    else if (windowRecord.isLastActive) markers.append(element('span', '', 'Last used'));
     if (windowRecord.sessionLabel) markers.append(element('span', '', windowRecord.sessionLabel.replace(' of ', '/')));
     if (windowRecord.unsupported) markers.append(element('span', '', '! Unsupported'));
     if (windowRecord.needsIdentityRule) markers.append(element('span', '', '! Identity'));
@@ -471,7 +453,6 @@
     cell.style.setProperty('--workspace-color', safeColor(workspace.color, details.color));
     cell.classList.toggle('is-active', !!workspace.isActive);
     cell.classList.toggle('is-selected', model.selectedSlot === workspace.slot);
-    cell.classList.toggle('is-pending', [...model.pending.values()].some(request => request.payload.workspaceId === workspace.id));
     const heading = element('header', 'workspace-heading');
     const label = workspaceHeading(workspace);
     heading.append(element('span', 'slot-badge', label.badge));
@@ -493,20 +474,14 @@
     for (const windowRecord of workspace.windows) surface.append(renderWindow(windowRecord, bounds));
     preview.append(surface);
     if (!workspace.windows.length) preview.append(element('span', 'empty-workspace', 'No windows'));
-    const summary = element('div', 'workspace-summary');
-    summary.append(element('span', '', (workspace.layoutName || 'Freeform') + ' · ' + workspace.windows.length + (workspace.windows.length === 1 ? ' window' : ' windows')));
-    const warnings = [];
-    if (workspace.windows.some(windowRecord => windowRecord.unsupported)) warnings.push('! Unsupported');
-    if (workspace.windows.some(windowRecord => windowRecord.needsIdentityRule)) warnings.push('! Needs identity rule');
-    summary.append(element('span', 'workspace-warning', warnings.join(' · ')));
-    cell.append(heading, preview, summary);
+    cell.append(heading, preview);
     return cell;
   }
 
   function resizePreviews() {
     for (const surface of grid.querySelectorAll('.preview-surface')) {
       const bounds = { width: Number(surface.dataset.previewWidth), height: Number(surface.dataset.previewHeight) };
-      const dimensions = fitPreview(bounds, Math.max(0, surface.parentElement.clientWidth - 12), Math.max(0, surface.parentElement.clientHeight - 8));
+      const dimensions = fitPreview(bounds, surface.parentElement.clientWidth, surface.parentElement.clientHeight);
       surface.style.width = dimensions.width + 'px';
       surface.style.height = dimensions.height + 'px';
     }
@@ -519,17 +494,18 @@
   }
 
   function updateAvailability() {
-    const workspace = model.workspaceForSlot(model.selectedSlot);
-    document.getElementById('confirm-button').disabled = !model.canConfirm();
-    document.getElementById('switch-button').disabled = !workspace || !model.canChangeWindows();
+    const available = model.canChangeWindows();
+    const busy = model.activity.busy || !!model.pendingAction();
     const status = document.getElementById('activity-status');
-    status.textContent = model.activity.sequence < 0 ? 'Waiting for engine status' : model.activity.busy ? 'Busy: ' + (model.activity.phase || 'working') + (model.activity.attempt ? ' · attempt ' + model.activity.attempt : '') : model.canChangeWindows() ? 'Ready' : 'Window actions are unavailable';
-    status.classList.toggle('is-busy', model.activity.sequence < 0 || model.activity.busy);
-    grid.setAttribute('aria-busy', String(model.activity.sequence < 0 || model.activity.busy));
-    for (const rectangle of grid.querySelectorAll('.window-rect')) rectangle.setAttribute('aria-disabled', String(!model.canChangeWindows()));
+    const message = model.errorMessage();
+    status.textContent = !model.state ? 'Loading workspaces…' : available || (message && !model.hasWindowCapability()) ? '' : model.windowActionReason();
+    document.getElementById('message').textContent = message;
+    grid.setAttribute('aria-busy', String(busy));
+    grid.classList.toggle('actions-unavailable', !available);
+    for (const rectangle of grid.querySelectorAll('.window-rect')) rectangle.setAttribute('aria-disabled', String(!available));
     const input = model.state?.input || {};
     const keyLabels = values => (values || []).map(value => String(value).length === 1 ? String(value).toUpperCase() : String(value)).join(' / ');
-    document.getElementById('key-hints').textContent = 'W A S D: select · ' + (keyLabels(input.confirmKeys) || 'Enter') + ': confirm · ' + (keyLabels(input.backKeys) || 'Escape') + ': back · ' + (model.canChangeWindows() ? 'Drag a window to move it' : model.windowActionReason());
+    document.getElementById('key-hints').textContent = 'Click a workspace or window · Drag to move · WASD: select · ' + (keyLabels(input.confirmKeys) || 'Enter') + ': confirm · ' + (keyLabels(input.backKeys) || 'Escape') + ': back';
   }
 
   function flushRender() {
@@ -541,12 +517,11 @@
       encodedState = model.state;
       displayKey = JSON.stringify([model.state.monitors, model.state.workspaces]);
     }
-    const pendingMoves = [...model.pending.values()].filter(request => request.command === 'MoveWorkspaceWindow').map(request => [request.payload.runtimeRecordId, request.payload.workspaceId]);
-    const gridKey = displayKey + '|' + JSON.stringify(pendingMoves);
+    const gridKey = displayKey;
     const rebuildGrid = !drag && gridKey !== renderedGridKey;
     if (rebuildGrid) {
       const fragment = document.createDocumentFragment();
-      const workspaces = model.displayWorkspaces();
+      const workspaces = model.state.workspaces;
       for (const slot of SLOT_GRID) {
         if (slot === 'center') {
           const center = element('article', 'workspace-cell control-center');
@@ -555,7 +530,7 @@
           center.setAttribute('role', 'gridcell');
           center.setAttribute('aria-selected', String(model.selectedSlot === slot));
           center.classList.toggle('is-selected', model.selectedSlot === slot);
-          center.append(element('span', 'placeholder-label', 'Placeholder'), element('h2', '', 'Control Center'), element('p', '', 'Search, launches and settings are not part of this version.'));
+          center.append(element('h2', '', 'Control Center'));
           fragment.append(center);
         } else {
           const workspace = workspaces.find(candidate => candidate.slot === slot);
@@ -573,15 +548,8 @@
       cell.tabIndex = selected ? 0 : -1;
       cell.setAttribute('aria-selected', String(selected));
       cell.classList.toggle('is-selected', selected);
-      cell.classList.toggle('is-pending', [...model.pending.values()].some(request => request.payload.workspaceId === cell.dataset.workspaceId));
     }
     for (const rectangle of grid.querySelectorAll('.window-rect')) rectangle.classList.toggle('is-selected-window', model.level === 'window' && rectangle.dataset.runtimeRecordId === model.selectedWindowId);
-    const workspace = model.workspaceForSlot(model.selectedSlot);
-    const selectedWindow = workspace?.windows.find(windowRecord => windowRecord.runtimeRecordId === model.selectedWindowId);
-    document.getElementById('selection-info').textContent = selectedWindow ? 'Window: ' + selectedWindow.title : workspace ? 'Workspace: ' + (workspace.label === workspace.badge ? workspace.directionLabel : workspace.label) : 'Control Center placeholder';
-    document.getElementById('message').textContent = model.errorMessage();
-    document.getElementById('revision-info').textContent = 'Revision ' + model.revision + (model.pending.size ? ' · ' + model.pending.size + ' pending' : '');
-    document.getElementById('confirm-button').textContent = model.level === 'window' ? 'Switch to window' : 'Choose';
     updateAvailability();
     renderStats.frames += 1;
     renderStats.lastRenderMs = Math.max(0, root.performance.now() - startedAt);
@@ -591,12 +559,6 @@
 
   async function send(request) {
     if (!request) { render(); return; }
-    if (['MoveWorkspaceWindow', 'FocusWorkspaceWindow', 'SwitchWorkspace'].includes(request.command) && !model.canChangeWindows()) {
-      model.pending.delete(request.payload.requestId);
-      trace('NOT SENT', { requestId: request.payload.requestId, command: request.command, reason: model.windowActionReason() });
-      render();
-      return;
-    }
     const startedAt = root.performance.now();
     const sourceWorkspace = model.workspaceForWindow(request.payload.runtimeRecordId) || model.state?.workspaces.find(workspace => workspace.id === model.state.activeWorkspaceId);
     const sourceWorkspaceId = sourceWorkspace?.id || '';
@@ -624,17 +586,28 @@
   }
 
   function finishDrag(reason = '') {
-    const hadDrag = !!drag;
-    if (drag) {
-      if (reason) trace('DRAG CANCEL', { runtimeRecordId: drag.runtimeRecordId, sourceWorkspaceId: drag.sourceWorkspaceId, destinationWorkspaceId: drag.targetWorkspaceId, reason });
-      try { drag.element.releasePointerCapture(drag.pointerId); } catch (error) { /* The pointer can already be released. */ }
-    }
+    const previous = drag;
     drag = null;
+    if (previous) {
+      if (reason) trace('DRAG CANCEL', { runtimeRecordId: previous.runtimeRecordId, sourceWorkspaceId: previous.sourceWorkspaceId, destinationWorkspaceId: previous.targetWorkspaceId, reason });
+      try { previous.element.releasePointerCapture(previous.pointerId); } catch (error) { /* The pointer can already be released. */ }
+    }
     ghost?.remove();
     ghost = null;
     document.body.classList.remove('is-dragging');
     for (const target of grid.querySelectorAll('.is-drop-target')) target.classList.remove('is-drop-target');
-    if (hadDrag) render();
+    if (previous) render();
+  }
+
+  function dragSourceIsCurrent(gesture) {
+    const source = model.workspaceForWindow(gesture.runtimeRecordId);
+    return model.state.isOpen !== false && model.state.isOpen !== 0 && gesture.sessionId === model.state.overviewSessionId && source?.id === gesture.sourceWorkspaceId && source.slot === gesture.sourceSlot;
+  }
+
+  function dropCellAt(event, gesture) {
+    const cell = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-workspace-id]');
+    if (!cell || cell.dataset.workspaceId === gesture.sourceWorkspaceId) return null;
+    return model.workspaceForSlot(cell.dataset.slot)?.id === cell.dataset.workspaceId ? cell : null;
   }
 
   grid.addEventListener('click', event => {
@@ -644,19 +617,20 @@
   });
   grid.addEventListener('pointerdown', event => {
     const rectangle = event.target.closest('.window-rect');
-    if (!rectangle || event.button !== 0 || !event.isPrimary) return;
+    if (!rectangle || drag || event.button !== 0 || !event.isPrimary) return;
     if (!model.canChangeWindows()) {
       performAction('click-window', () => model.activateWindow(rectangle.dataset.runtimeRecordId), { runtimeRecordId: rectangle.dataset.runtimeRecordId });
       return;
     }
     event.preventDefault();
-    drag = { pointerId: event.pointerId, element: rectangle, runtimeRecordId: rectangle.dataset.runtimeRecordId, sourceWorkspaceId: model.workspaceForWindow(rectangle.dataset.runtimeRecordId)?.id || '', startX: event.clientX, startY: event.clientY, moved: false, targetWorkspaceId: '', basedOnRevision: model.commandRevision };
+    const source = model.workspaceForWindow(rectangle.dataset.runtimeRecordId);
+    if (!source) return;
+    drag = { pointerId: event.pointerId, element: rectangle, runtimeRecordId: rectangle.dataset.runtimeRecordId, sourceWorkspaceId: source.id, sourceSlot: source.slot, sessionId: model.state.overviewSessionId, startX: event.clientX, startY: event.clientY, moved: false, targetWorkspaceId: '', basedOnRevision: model.commandRevision };
     trace('ACTION', { action: 'window-press', runtimeRecordId: drag.runtimeRecordId, sourceWorkspaceId: drag.sourceWorkspaceId });
     rectangle.setPointerCapture(event.pointerId);
   });
   grid.addEventListener('pointermove', event => {
     if (!drag || event.pointerId !== drag.pointerId) return;
-    if (!model.canChangeWindows()) { finishDrag(model.windowActionReason()); return; }
     if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 6) return;
     if (!drag.moved) trace('DRAG START', { runtimeRecordId: drag.runtimeRecordId, sourceWorkspaceId: drag.sourceWorkspaceId, requestedRevision: drag.basedOnRevision });
     drag.moved = true;
@@ -668,31 +642,36 @@
     }
     ghost.style.transform = 'translate(' + (event.clientX + 12) + 'px, ' + (event.clientY + 12) + 'px)';
     for (const target of grid.querySelectorAll('.is-drop-target')) target.classList.remove('is-drop-target');
-    const destination = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-workspace-id]');
-    const source = model.workspaceForWindow(drag.runtimeRecordId);
-    drag.targetWorkspaceId = destination && destination.dataset.workspaceId !== source?.id ? destination.dataset.workspaceId : '';
+    const destination = dropCellAt(event, drag);
+    drag.targetWorkspaceId = destination?.dataset.workspaceId || '';
     if (drag.targetWorkspaceId) destination.classList.add('is-drop-target');
   });
   grid.addEventListener('pointerup', event => {
     if (!drag || event.pointerId !== drag.pointerId) return;
     const completed = drag;
+    const moved = completed.moved || Math.hypot(event.clientX - completed.startX, event.clientY - completed.startY) >= 6;
+    const destination = moved ? dropCellAt(event, completed) : null;
+    const reason = !dragSourceIsCurrent(completed) ? 'The source window changed. Try again.' : !model.canChangeWindows() ? model.windowActionReason() + ' Try again.' : '';
+    if (reason || (moved && !destination)) {
+      finishDrag(reason || 'Drop outside a different workspace');
+      if (reason) model.lastError = reason;
+      return;
+    }
     finishDrag();
-    if (completed.moved) {
-      trace('DROP', { runtimeRecordId: completed.runtimeRecordId, sourceWorkspaceId: completed.sourceWorkspaceId, destinationWorkspaceId: completed.targetWorkspaceId });
-      const request = model.moveWindow(completed.runtimeRecordId, completed.targetWorkspaceId);
-      if (request) request.payload.basedOnRevision = completed.basedOnRevision;
-      else trace('DRAG CANCEL', { runtimeRecordId: completed.runtimeRecordId, reason: model.windowActionReason() || 'No valid different workspace target' });
+    if (moved) {
+      trace('DROP', { runtimeRecordId: completed.runtimeRecordId, sourceWorkspaceId: completed.sourceWorkspaceId, destinationWorkspaceId: destination.dataset.workspaceId });
+      const request = model.moveWindow(completed.runtimeRecordId, destination.dataset.workspaceId);
+      if (request) model.lastError = '';
       send(request);
     } else performAction('click-window', () => model.activateWindow(completed.runtimeRecordId), { runtimeRecordId: completed.runtimeRecordId });
   });
-  grid.addEventListener('pointercancel', () => finishDrag('Pointer was cancelled'));
+  grid.addEventListener('pointercancel', event => { if (drag?.pointerId === event.pointerId) finishDrag('Pointer was cancelled'); });
+  grid.addEventListener('lostpointercapture', event => { if (drag?.pointerId === event.pointerId) finishDrag('Pointer capture was lost'); });
+  grid.addEventListener('dragstart', event => event.preventDefault());
   root.addEventListener('blur', () => finishDrag('Overview lost focus'));
   document.addEventListener('keydown', event => {
     if ((model.state?.input?.ownedCodes || []).includes(event.code)) event.preventDefault();
   }, true);
-  document.getElementById('back-button').addEventListener('click', () => performAction('back', () => model.input('back'), { target: 'Back button' }));
-  document.getElementById('confirm-button').addEventListener('click', () => performAction('confirm', () => model.input('confirm'), { target: 'Choose button' }));
-  document.getElementById('switch-button').addEventListener('click', () => performAction('switch', () => model.switchSelected(), { target: 'Switch workspace button' }));
   document.getElementById('close-button').addEventListener('click', () => performAction('close', () => model.createRequest('CloseWorkspaceOverview'), { target: 'Close button' }));
   document.getElementById('journal-clear').addEventListener('click', () => {
     journal.clearView();
@@ -712,8 +691,10 @@
       if (!model.receiveState(state)) return;
       if (previousSession !== model.state.overviewSessionId) trace('VIEW OPEN', { session: model.state.overviewSessionId, currentRevision: model.commandRevision });
       if (previousAvailability !== model.canChangeWindows()) trace('AVAILABILITY', { result: model.canChangeWindows() ? 'Window actions are available' : 'Window actions are unavailable', reason: model.state.lastError || '' });
-      if (drag && model.canChangeWindows() && model.workspaceForWindow(drag.runtimeRecordId)) return;
-      if (drag) finishDrag(model.canChangeWindows() ? 'The source window disappeared' : 'Window actions are unavailable');
+      if (drag && (!model.hasWindowCapability() || !dragSourceIsCurrent(drag))) {
+        finishDrag(model.hasWindowCapability() ? 'The source window or overview changed' : 'Window actions are unavailable');
+        if (previousSession === model.state.overviewSessionId && model.hasWindowCapability()) model.lastError = 'The source window changed. Try again.';
+      }
       render();
     },
     receiveDiagnostics(snapshot) {
@@ -726,7 +707,6 @@
       const previousSequence = model.activity.sequence;
       if (!model.receiveActivity(activity)) return false;
       if (model.activity.sequence === previousSequence) return true;
-      if (drag && !model.canChangeWindows()) finishDrag(model.windowActionReason());
       updateAvailability();
       return true;
     },

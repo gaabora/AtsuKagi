@@ -15,25 +15,17 @@
         <h1>Workspace overview</h1>
         <p id="key-hints">W A S D: select · Enter: confirm · Escape: back</p>
       </div>
-      <nav class="overview-controls" aria-label="Overview controls">
-        <button id="back-button" type="button">Back</button>
-        <button id="confirm-button" type="button" class="primary-button" disabled>Choose</button>
-        <button id="switch-button" type="button" disabled>Switch workspace</button>
-        <button id="close-button" type="button" aria-label="Close overview">Close</button>
-      </nav>
+      <button id="close-button" type="button" aria-label="Close overview">Close</button>
     </header>
     <section id="workspace-grid" class="workspace-grid" role="grid" aria-label="Eight workspaces and Control Center"></section>
     <footer class="overview-footer">
-      <span id="selection-info">Loading workspaces…</span>
-      <span id="activity-status" role="status">Waiting for engine status</span>
-      <span id="message" role="status" aria-live="polite"></span>
-      <span id="revision-info">Waiting for host</span>
+      <span id="activity-status" role="status">Loading workspaces…</span>
+      <span id="message" role="status"></span>
     </footer>
-    <details id="journal-panel" class="overview-journal" open>
+    <details id="journal-panel" class="overview-journal">
       <summary>Journal <span id="journal-count">0 / 300</span></summary>
       <div class="journal-body">
         <div class="journal-toolbar">
-          <span>Action inputs and results only</span>
           <button id="journal-copy" type="button">Copy</button>
           <button id="journal-clear" type="button">Clear view</button>
           <span id="journal-status" role="status"></span>

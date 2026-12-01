@@ -95,13 +95,12 @@ Each workspace cell shows:
 
 - Resolved workspace label and fixed badge from the [slot mapping](#overview-2-direction).
 - Resolved workspace color.
-- Selected layout name or icon.
-- Window count.
+- Window count in the accessible label.
 - Active-workspace state.
 - Urgent or unsupported-window marker when needed.
 - A miniature surface with monitor bounds and window rectangles.
 
-The active workspace uses a strong non-color-only outer marker.
+The active workspace has an Active label. Use compact spacing and background fills, with no decorative borders. Keep a keyboard focus outline.
 
 ### Window rectangle
 
@@ -110,14 +109,14 @@ Each rectangle shows as space allows:
 - Solid resolved base color.
 - App icon.
 - Display title.
-- App name or short extra line.
+- App name in the tooltip.
 - Same-app instance marker such as `2/3`.
 - Ambiguous or unsupported marker.
 
 Visual states:
 
-- The real active window uses a thick white rounded border and shadow.
-- The last-active window in each inactive workspace uses a different, thinner marker.
+- The real active window has an Active label.
+- The last-active window in each inactive workspace has a Last used label.
 - Other windows may be dimmed but stay readable.
 - Color is never the only active, warning, or error signal.
 
@@ -134,20 +133,19 @@ Visual states:
 - `Escape` goes back one level and then closes the overview.
 - Keep `Enter` and `Escape` available. `OverviewConfirmKeys` and `OverviewBackKeys` add comma-separated single keys, with physical `E` and `Q` as defaults. Empty values remove only the extra keys. Reject overlaps between confirm, back, and WASD navigation.
 - Extra keys act only while the overview has foreground focus. The global CapsLock overview toggle remains available when focus is elsewhere.
-- Visible Choose, Back, Switch workspace, and Close controls provide pointer alternatives to the keyboard.
-- Pointer and keyboard selection produce the same host command.
+- Clicking a workspace opens that workspace, empty or not. Clicking a window opens its workspace and focuses that window. The only main toolbar action is Close. Keyboard navigation keeps both selection levels.
 - Search and configuration keys are not active in the MVP.
 
 ### Basic window movement
 
 - A window rectangle may be dragged to a different workspace cell.
 - The UI keeps drag state local until a valid drop.
-- A valid drop sends one host command that changes the workspace assignment.
+- Use the release point to select the destination. A valid drop sends one host command that changes the workspace assignment.
 - The host persists the move only under the identity rules in [`STATE-9`](SYNTHETIC_WORKSPACES_STATE.md#state-9).
 - An ambiguous or session-only window may move for the current session without guessed persistent identity.
-- A rejected drop restores the prior UI state and shows the returned reason.
+- Keep the window in its confirmed workspace until the host confirms the move. A rejected drop shows the reason without moving the card first.
 - A stopped engine leaves the overview available for viewing and closing, but disables drag, focus, and workspace switching. The host enforces the same rule before expensive reads. Send an explicit switching capability in every overview snapshot.
-- Opening uses the event-driven window cache. Before a mutating command, settle captured window events and then compare its command revision. Keep the fresh selected-window checks and guarded transaction reads before applying a change. A move must still refer to the same runtime window and source workspace after its fresh read.
+- Opening uses the event-driven window cache. Before a mutating command, settle captured window events and then compare its command revision. Use the first guarded scan for both selection validation and planning. A move must still refer to the same runtime window and source workspace after this scan. Keep the separate read-back and bounded repair.
 - Moving or resizing inside one workspace preview is outside the MVP and belongs to [`OVERVIEW-6`](#overview-6).
 
 ### Main application settings
@@ -325,10 +323,10 @@ Bridge rules:
 - Include a monotonic `modelRevision` in every full state and pushed update.
 - Include a separate monotonic `commandRevision` for session, open/enabled state, slot mapping, and live preview-window identity and workspace assignment. Window titles, preview geometry, focus markers, appearance, messages, and model publication alone must not change this revision.
 - Send live activity through a separate sequence with `busy`, `phase`, `attempt`, and `switchingEnabled`. It does not change either revision. Combine host activity sends with a 10 ms timer and send queued final state before idle activity.
-- Give each mutation a unique `requestId` and `basedOnRevision` from `commandRevision`, not from the display revision. A drag keeps the command revision from its start.
+- Give each mutation a unique `requestId` and `basedOnRevision` from `commandRevision`, not from the display revision. At drop, use the latest revision only if the overview session, window identity and source slot, and the workspace at the actual release point still match the displayed targets.
 - Return the same request ID and the resulting revision in success or error.
 - Reject a stale mutation when it could overwrite newer host state.
-- JavaScript ignores older revisions and rolls back only the optimistic change linked to a rejected request ID.
+- JavaScript ignores older revisions and applies only confirmed assignments.
 - Validate every slot ID, workspace ID, runtime record ID, profile ID, app-rule ID, quick-launch ID, and typed search result ID on the host.
 - Never trust an HWND from JavaScript. Resolve a runtime record against the current cache.
 - Return structured success or error data.
@@ -340,20 +338,20 @@ Bridge rules:
 
 - The host is the source of truth after every accepted or rejected mutation.
 - UI drag and settings state stays local until a command is accepted.
-- A failed command restores only the visual change linked to its `requestId`.
+- A failed command leaves confirmed assignments unchanged and shows the error linked to its `requestId`.
 - A stale reply cannot undo a newer accepted change.
 - A new view selection clears the old local command error, but keeps any current host warning.
 - A failed WebView command does not change persisted state.
 - Opening or closing the overview cannot change the active application unexpectedly.
 - Overview close always removes its router contexts.
-- Show live ready, busy phase, or unavailable status. Move, Focus, and Switch need a current state capability, a known live capability, and idle activity. Busy updates cancel an active drag and block new window actions; they do not queue an old command for later execution. View selection remains available.
+- Show a short wait reason while updating workspaces or waiting for the current command. Move, Focus, and Switch need a current state capability, a known live capability, and idle activity. Temporary busy updates keep an active drag. A drop while still busy shows an error and does not queue a command. View selection remains available.
 - Combine repeated view updates into one animation frame. Keep grid nodes when only selection or availability changes. Combine Journal text updates with one 50 ms timer. These timers must not delay commands or replace native verification.
 - Opening and closing overview must not rebuild all app hotkeys or all settings. Update only overview context and affected native bindings, with consumed key-up and pending native-down guards intact. Keep an enabled CapsLock backend and session running.
 - Keep background repairs and full model or journal output outside mutation command and reply construction. Process required native events at the existing barriers. Resume combined output after the reply exists, and prevent nested state projection.
 
 ### Action journal
 
-- Show a visible, collapsible Journal panel below the grid, with Copy and Clear view controls and a scroll area. Keep at most 300 rows and preserve manual scroll position.
+- Show a Journal below the grid, collapsed by default, with Copy and Clear view controls and a scroll area. Keep at most 300 rows and preserve manual scroll position.
 - Record only action-related input: overview navigation, selection, buttons, and drag start, drop, or cancellation. Do not record ordinary typing, pointer movement, or unrelated controls.
 - Distinguish local selection, sent requests, confirmed results, rejection, retry, and rollback. Show the request and transaction IDs, safe window identity, source and destination workspace, actual final assignment, and phase and total durations. Show unknown time as unknown.
 - Split explicit action timings into native refresh, cache update, identity, plan, read-back, saving, overview projection, WebView setup, and input configuration. Keep frontend render counts and elapsed render time separate from total command time.

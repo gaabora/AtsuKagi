@@ -243,11 +243,8 @@ class SyntheticWorkspaceRuntime {
       this._preparingOperation := true
       preparationStarted := true
       this._publishActivity()
-      this.Refresh(details)
-      record := this.Cache.GetByRuntimeId(runtimeRecordId)
-      if (!IsObject(record) || !this._isManageableRecord(record) || record.WorkspaceId != this.Model.GetActiveWorkspaceId() || !record.State.Observed.Get("visible", false))
-        runtimeRecordId := ""
-      succeeded := this._runSwitchTransaction(this.Model.GetActiveWorkspaceId(), Map(), false, runtimeRecordId, details)
+      selection := Map("kind", "restore-focus", "runtimeRecordId", runtimeRecordId)
+      succeeded := this._runSwitchTransaction(this.Model.GetActiveWorkspaceId(), Map(), false, selection, details)
       return succeeded
     } catch Error as operationError {
       reason := operationError.Message
@@ -271,12 +268,8 @@ class SyntheticWorkspaceRuntime {
       this._preparingOperation := true
       preparationStarted := true
       this._publishActivity()
-      this.Refresh(details)
-      record := this.Cache.GetByRuntimeId(runtimeRecordId)
-      if (!IsObject(record) || !this._isManageableRecord(record) || record.WorkspaceId = "" || !record.State.Observed.Get("visible", false))
-        throw ValueError("The selected workspace window is no longer available")
-      details["destinationWorkspaceId"] := record.WorkspaceId
-      succeeded := this._runSwitchTransaction(record.WorkspaceId, Map(), false, runtimeRecordId, details)
+      selection := Map("kind", "focus", "runtimeRecordId", runtimeRecordId)
+      succeeded := this._runSwitchTransaction(this.Model.GetActiveWorkspaceId(), Map(), false, selection, details)
       return succeeded
     } catch Error as operationError {
       reason := operationError.Message
@@ -431,7 +424,7 @@ class SyntheticWorkspaceRuntime {
     try {
       this._requireSwitchingAvailable()
       this.Model.GetWorkspace(workspaceId)
-      succeeded := this._runSwitchTransaction(workspaceId, Map(), false, "", details)
+      succeeded := this._runSwitchTransaction(workspaceId, Map(), false, 0, details)
       return succeeded
     } catch Error as operationError {
       reason := operationError.Message
@@ -458,17 +451,8 @@ class SyntheticWorkspaceRuntime {
       expectedSourceId := IsObject(expectedRecord) ? expectedRecord.WorkspaceId : ""
       if (expectedSourceId != "")
         details["sourceWorkspaceId"] := expectedSourceId
-      this.Refresh(details)
-      if (expectedRuntimeId != "") {
-        refreshedRecord := this.Cache.GetByHwnd(windowHwnd)
-        if (!IsObject(refreshedRecord) || refreshedRecord.RuntimeRecordId != expectedRuntimeId || refreshedRecord.WorkspaceId != expectedSourceId)
-          throw ValueError("The selected workspace window changed before the move")
-      }
-      record := this._resolveActionRecord(windowHwnd)
-      details["runtimeRecordId"] := record.RuntimeRecordId
-      details["sourceWorkspaceId"] := record.WorkspaceId
-      assignmentRollback := this._assignOwnerGroupToWorkspace(record, workspaceId)
-      succeeded := this._runSwitchTransaction(this.Model.GetActiveWorkspaceId(), assignmentRollback, preserveForeground, "", details)
+      selection := Map("kind", "move", "hwnd", windowHwnd, "runtimeRecordId", expectedRuntimeId, "sourceWorkspaceId", expectedSourceId, "workspaceId", workspaceId)
+      succeeded := this._runSwitchTransaction(this.Model.GetActiveWorkspaceId(), Map(), preserveForeground, selection, details)
       return succeeded
     } catch Error as operationError {
       reason := operationError.Message
@@ -540,7 +524,7 @@ class SyntheticWorkspaceRuntime {
     return this._isRunning && this._switchingEnabled && !this._suspended
   }
 
-  _runSwitchTransaction(destinationWorkspaceId, assignmentRollback, preserveForeground:=false, requestedFocusRuntimeId:="", diagnosticContext:=0) {
+  _runSwitchTransaction(destinationWorkspaceId, assignmentRollback, preserveForeground:=false, selection:=0, diagnosticContext:=0) {
     if (this._transactionGuard)
       throw Error("A synthetic workspace switch is already active")
     this.LastSwitchError := ""
@@ -552,9 +536,10 @@ class SyntheticWorkspaceRuntime {
     this._externalGeometryByRuntimeId := Map()
     this._transactionAssignments := assignmentRollback
     this._preserveForeground := preserveForeground
-    this._requestedFocusRuntimeId := requestedFocusRuntimeId
+    this._requestedFocusRuntimeId := ""
     sourceWorkspaceId := this.Model.GetActiveWorkspaceId()
-    traceDetails := this._operationDetails(diagnosticContext, "SwitchWorkspace", requestedFocusRuntimeId, sourceWorkspaceId, destinationWorkspaceId)
+    traceDetails := this._operationDetails(diagnosticContext, "SwitchWorkspace", "", sourceWorkspaceId, destinationWorkspaceId)
+    traceDestination := diagnosticContext is Map && traceDetails["command"] = "SwitchWorkspace"
     transactionStartedAt := this._diagnosticNow()
     this._trace("transaction.start", traceDetails)
     plan := 0
@@ -563,11 +548,42 @@ class SyntheticWorkspaceRuntime {
     committed := false
     unsafeStack := false
     rollbackSucceeded := true
+    checkingSelection := false
     lastFailureReason := "workspace switch verification failed"
     try {
       this.SetReconciliationPaused(true)
       this.Refresh(traceDetails)
       prepareStartedAt := this._diagnosticNow()
+      if (selection is Map) {
+        checkingSelection := true
+        if (selection["kind"] = "move") {
+          windowHwnd := selection["hwnd"]
+          expectedRuntimeId := selection["runtimeRecordId"]
+          if (expectedRuntimeId != "") {
+            record := this.Cache.GetByHwnd(windowHwnd)
+            if (!IsObject(record) || record.RuntimeRecordId != expectedRuntimeId || record.WorkspaceId != selection["sourceWorkspaceId"])
+              throw ValueError("The selected workspace window changed before the move")
+          }
+          record := this._resolveActionRecord(windowHwnd)
+          traceDetails["runtimeRecordId"] := record.RuntimeRecordId
+          traceDetails["sourceWorkspaceId"] := record.WorkspaceId
+          assignmentRollback := this._assignOwnerGroupToWorkspace(record, selection["workspaceId"])
+          this._transactionAssignments := assignmentRollback
+        } else {
+          runtimeRecordId := selection["runtimeRecordId"]
+          record := this.Cache.GetByRuntimeId(runtimeRecordId)
+          available := IsObject(record) && this._isWorkspaceAssignableRecord(record) && this._isManageableRecord(record) && record.WorkspaceId != "" && record.State.Observed.Get("visible", false)
+          if (selection["kind"] = "focus") {
+            if (!available)
+              throw ValueError("The selected workspace window is no longer available")
+            destinationWorkspaceId := record.WorkspaceId
+            traceDetails["destinationWorkspaceId"] := destinationWorkspaceId
+          }
+          if (available && record.WorkspaceId = destinationWorkspaceId)
+            this._requestedFocusRuntimeId := runtimeRecordId
+        }
+        checkingSelection := false
+      }
       priorFocusHwnd := this._getForegroundHwnd()
       rollbackSnapshot := this._captureRuntimeSnapshot()
       candidateFocusHistories := this._buildCandidateFocusHistories(sourceWorkspaceId, priorFocusHwnd)
@@ -585,13 +601,19 @@ class SyntheticWorkspaceRuntime {
         if (!this._switchingEnabled)
           throw Error("Synthetic workspace switching was disabled during the transaction")
         if (attemptNumber = 2) {
+          previousPlan := plan
           this._transactionStale := false
           this._transactionFailureReason := ""
           this._setTransactionPhase("refresh", attemptNumber)
           this.Refresh(traceDetails)
           prepareStartedAt := this._diagnosticNow()
           plan := this._buildSwitchPlan(transactionId, sourceWorkspaceId, destinationWorkspaceId, rollbackSnapshot, candidateFocusHistories, priorFocusHwnd)
+          this._clearPlanPending(previousPlan)
           this._trace("plan.prepare", traceDetails, prepareStartedAt, "debug", Map("count", plan["windows"].Length))
+        }
+        if (traceDestination) {
+          plan["captureDestinationBands"] := true
+          this._traceDestinationWindows(plan, traceDetails, false)
         }
         this._markPlanPending(plan)
         this._activePlan := plan
@@ -641,6 +663,7 @@ class SyntheticWorkspaceRuntime {
           }
           if (!verified && HasProp(this.PlacementBackend, "LastVerificationError") && Type(this.PlacementBackend.LastVerificationError) = "String" && this.PlacementBackend.LastVerificationError != "")
             lastFailureReason := "phase=verify " this.PlacementBackend.LastVerificationError
+          unsafeStack := unsafeStack || plan.Get("unsafeStack", false)
           this._trace("verify.end", traceDetails, verifyStartedAt, verified ? "debug" : "error", Map("success", verified, "reason", verified ? "" : lastFailureReason))
           if (!this._transactionGuard || this._activePlan != plan || !this.IsRunning())
             throw Error("Synthetic workspace switch was stopped during confirmation")
@@ -671,14 +694,18 @@ class SyntheticWorkspaceRuntime {
           this._lastCommittedPlan := plan
           this._stackRepairRequested := false
           committed := true
+          if (traceDestination)
+            this._traceDestinationWindows(plan, traceDetails, true)
           return true
         }
         lastFailureReason := "attempt=" attemptNumber " " lastFailureReason
-        this._clearPlanPending(plan)
+        this._clearPlanPending(plan, attemptNumber = 1 && applyAttempted && !unsafeStack)
         attemptNumber += 1
       }
       throw Error("Synthetic workspace switch failed: " lastFailureReason)
     } catch Error as transactionError {
+      if (checkingSelection && !this._windowEventDeliveryFailed)
+        throw transactionError
       this._switchingEnabled := false
       this._reportFailure(transactionError.Message, traceDetails)
       this._lastCommittedPlan := 0
@@ -698,9 +725,11 @@ class SyntheticWorkspaceRuntime {
       }
       throw transactionError
     } finally {
+      if (IsObject(plan) && traceDestination)
+        plan["captureDestinationBands"] := false
       if (diagnosticContext is Map) {
         diagnosticContext["committed"] := committed
-        for fieldName in ["transactionId", "attempt"] {
+        for fieldName in ["transactionId", "attempt", "runtimeRecordId", "sourceWorkspaceId", "destinationWorkspaceId"] {
           if (traceDetails.Has(fieldName))
             diagnosticContext[fieldName] := traceDetails[fieldName]
         }
@@ -927,10 +956,12 @@ class SyntheticWorkspaceRuntime {
       pendingEntry["record"].State.Pending[pendingEntry["property"]] := pendingEntry
   }
 
-  _clearPlanPending(plan) {
+  _clearPlanPending(plan, keepGeometry:=false) {
     for pendingEntry in plan["pendingEntries"] {
       record := pendingEntry["record"]
       propertyName := pendingEntry["property"]
+      if (keepGeometry && propertyName = "geometry")
+        continue
       if (record.State.Pending.Has(propertyName) && record.State.Pending[propertyName].Get("transactionId", "") = plan["transactionId"])
         record.State.Pending.Delete(propertyName)
     }
@@ -1662,6 +1693,43 @@ class SyntheticWorkspaceRuntime {
     try return this.Diagnostics.Now()
     catch Any
       return -1
+  }
+
+  _traceDestinationWindows(plan, details, readBack) {
+    try {
+      stage := readBack ? "destination.read-back" : "destination.plan"
+      windowCount := 0
+      coverSample := plan.Get("destinationCoverSample", Map())
+      for windowPlan in plan["windows"] {
+        if (windowPlan["workspaceId"] != plan["destinationWorkspaceId"])
+          continue
+        windowCount += 1
+        runtimeId := windowPlan["runtimeRecordId"]
+        record := this.Cache.GetByRuntimeId(runtimeId)
+        actual := readBack && IsObject(record) ? record.State.Observed : windowPlan["current"]
+        state := readBack && !IsObject(record) ? "missing" : this._describeDestinationVisibility(actual)
+        state .= " cover=" coverSample.Get(runtimeId, "not-checked")
+        this._trace(stage, details, -1, "debug", Map("runtimeRecordId", runtimeId, "appName", windowPlan["record"].ExecutableName, "result", windowPlan["classification"],
+          "expected", this._describeDestinationVisibility(windowPlan["target"]), "actual", state))
+      }
+      this._trace(stage, details, -1, "debug", Map("windowCount", windowCount, "result", windowCount ? "destination-windows" : "no-destination-windows", "committed", readBack))
+    } catch Any {
+    }
+  }
+
+  _describeDestinationVisibility(snapshot) {
+    geometry := snapshot.Get("geometry", Map())
+    onScreen := "unknown"
+    if (this._monitors.Length && geometry.Count) {
+      onScreen := "no"
+      for monitor in this._monitors {
+        if (geometry["left"] < monitor["right"] && geometry["top"] < monitor["bottom"] && geometry["left"] + geometry["width"] > monitor["left"] && geometry["top"] + geometry["height"] > monitor["top"]) {
+          onScreen := "yes"
+          break
+        }
+      }
+    }
+    return "visible=" (snapshot.Get("visible", false) ? 1 : 0) " minimized=" (snapshot.Get("minimized", false) ? 1 : 0) " cloaked=" (snapshot.Get("cloaked", false) ? 1 : 0) " on-screen=" onScreen
   }
 
   _trace(stage, details:=0, startedAt:=-1, level:="debug", extraDetails:=0) {

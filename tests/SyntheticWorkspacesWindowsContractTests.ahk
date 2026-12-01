@@ -130,6 +130,8 @@ class SyntheticWorkspaceContractStackBackend extends WindowsSyntheticWorkspacePl
     this.CloseAnchorOnRaise := false
     this.FocusCount := 0
     this.ForegroundHwnd := 999
+    this.DelayFocus := false
+    this.RejectFocus := false
     this.RejectLocalRaiseAfterFocus := false
     this.LocalRaiseCount := 0
     this._isStarted := true
@@ -174,12 +176,23 @@ class SyntheticWorkspaceContractStackBackend extends WindowsSyntheticWorkspacePl
     return true
   }
 
-  _focusWindow(windowHwnd) {
+  _requestFocus(windowHwnd) {
     this.FocusCount += 1
-    this.ForegroundHwnd := windowHwnd
-    this._applyPosition(windowHwnd, WindowsSyntheticWorkspacePlacementBackend.HWND_TOPMOST)
+    if (this.RejectFocus)
+      return false
+    if (!this.DelayFocus)
+      this.ConfirmFocus(windowHwnd)
     return true
   }
+
+  ConfirmFocus(windowHwnd) {
+    this.ForegroundHwnd := windowHwnd
+    this._applyPosition(windowHwnd, WindowsSyntheticWorkspacePlacementBackend.HWND_TOPMOST)
+  }
+
+  GetForegroundHwnd() => this.ForegroundHwnd
+
+  _verifyStack(plan) => this.Stack[1] = 401 && this.Stack[2] = 402
 
   DrainForeignQueue() {
     for request in this.Deferred
@@ -486,6 +499,25 @@ class SyntheticWorkspacesWindowsContractTests {
     Yunit.Assert(result["status"] = "settled" && events.Events.Length = 20 && completions.Length = 1 && completions[1], "one completed native batch must use the existing non-reentrant guard")
     events.Stop()
     Yunit.Assert(!IsObject(events.OnBatchCompleted), "cleanup must release the batch callback")
+  }
+
+  T33_AcceptedFocusCanArriveAfterApply() {
+    backend := SyntheticWorkspaceContractStackBackend()
+    backend.DelayFocus := true
+    plan := Map("windows", [], "shellHwnds", [401, 402], "specialTopmostGroups", [[201, 202]], "focusHwnd", 201)
+    Yunit.Assert(backend.ApplyPlan(plan)["success"] && backend.GetForegroundHwnd() = 999 && backend.LocalRaiseCount = 2, "an accepted request must reach verification without assuming that focus changed")
+    Yunit.Assert(!backend.VerifyPlan(plan) && InStr(backend.LastVerificationError, "property=focus"), "an accepted request alone must not pass verification")
+    backend.ConfirmFocus(201)
+    Yunit.Assert(!backend.WaitForPlan(plan, () => false) && backend.LocalRaiseCount = 2, "a stale guard must block the late local shell raise")
+    Yunit.Assert(backend.WaitForPlan(plan, () => true) && backend.LocalRaiseCount = 4 && backend.FocusCount = 1 && backend.Deferred.Length = 2, "once focus arrives, raise the shell only once without resending foreign placement or focus")
+  }
+
+  T34_RefusedFocusHasAClearApplyReason() {
+    backend := SyntheticWorkspaceContractStackBackend()
+    backend.RejectFocus := true
+    plan := Map("windows", [Map("hwnd", 201, "runtimeRecordId", "runtime-201", "role", "ignored")], "shellHwnds", [401, 402], "specialTopmostGroups", [[201, 202]], "focusHwnd", 201)
+    result := backend.ApplyPlan(plan)
+    Yunit.Assert(!result["success"] && !result["unsafeStack"] && InStr(result["reason"], "request-not-accepted expected=runtime-201 actual=outside-plan"), "a refused request must not be reported as a successful apply")
   }
 
 }

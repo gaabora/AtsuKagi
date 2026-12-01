@@ -141,6 +141,7 @@ test('T14_PointerAndKeyboardUseTheSameFocusCommand', () => {
   const pointer = readyModel();
   assert.deepEqual(requestFields(pointer.activateWindow('window-two')), requestFields(keyboard.input('confirm')));
   assert.deepEqual(requestFields(readyModel().activateSlot('e')), requestFields((() => { const model = readyModel(); model.selectSlot('e'); return model.input('confirm'); })()));
+  assert.deepEqual(requestFields(readyModel().activateSlot('n')), { command: 'SwitchWorkspace', workspaceId: 'workspace-n', runtimeRecordId: undefined });
 });
 
 test('T15_ControlCenterIsFocusableButDoesNotSwitch', () => {
@@ -166,41 +167,40 @@ test('T16_CrossWorkspaceMoveRequiresKnownDifferentTarget', () => {
 test('T17_CommandsHaveUniqueIdsAndNoRawWindowOrActionFields', () => {
   const model = readyModel();
   const first = model.createRequest('MoveWorkspaceWindow', { workspaceId: 'workspace-e', runtimeRecordId: 'window-one', hwnd: 1234, action: 'Run anything', executablePath: 'secret' });
+  assert.equal(model.moveWindow('window-two', 'workspace-w'), null);
+  model.applyReply({ requestId: first.payload.requestId, ok: true, modelRevision: 1 });
   const second = model.createRequest('MoveWorkspaceWindow', { workspaceId: 'workspace-w', runtimeRecordId: 'window-two' });
   assert.notEqual(first.payload.requestId, second.payload.requestId);
   assert.deepEqual(Object.keys(first.payload), ['requestId', 'basedOnRevision', 'workspaceId', 'runtimeRecordId']);
   assert.throws(() => model.createRequest('RunAction'));
 });
 
-test('T18_OptimisticMoveDoesNotChangeAuthoritativeState', () => {
+test('T18_MoveKeepsTheWindowInItsSourceUntilTheHostConfirms', () => {
   const model = readyModel();
   const original = clone(model.state);
   model.moveWindow('window-one', 'workspace-e');
-  assert.equal(model.displayWorkspaces().find(workspace => workspace.slot === 'e').windows[0].runtimeRecordId, 'window-one');
+  assert.equal(model.workspaceForWindow('window-one').slot, 'n');
   assert.deepEqual(model.state, original);
 });
 
-test('T19_RejectionRollsBackOnlyItsOwnMove', () => {
+test('T19_RejectedMoveDoesNotChangeAssignmentAndUnblocksTheNextAction', () => {
   const model = readyModel();
   const first = model.moveWindow('window-one', 'workspace-e');
-  const second = model.moveWindow('window-two', 'workspace-w');
+  assert.equal(model.moveWindow('window-two', 'workspace-w'), null);
   model.applyReply({ ok: false, requestId: first.payload.requestId, modelRevision: 1, error: { message: 'Window changed' }, state: state() });
-  const visible = model.displayWorkspaces();
-  assert.equal(visible.find(workspace => workspace.slot === 'n').windows[0].runtimeRecordId, 'window-one');
-  assert.equal(visible.find(workspace => workspace.slot === 'w').windows[0].runtimeRecordId, 'window-two');
-  assert.equal(model.pending.has(second.payload.requestId), true);
+  assert.equal(model.workspaceForWindow('window-one').slot, 'n');
+  assert.equal(model.workspaceForWindow('window-two').slot, 'n');
+  assert.equal(model.canChangeWindows(), true);
   assert.equal(model.lastError, 'Window changed');
 });
 
 test('T20_OldReplyCannotUndoANewerAcceptedMove', () => {
   const model = readyModel();
   const first = model.moveWindow('window-one', 'workspace-e');
-  const second = model.moveWindow('window-one', 'workspace-w');
   const newest = state(3);
   newest.workspaces.find(workspace => workspace.slot === 'w').windows.push(newest.workspaces[0].windows.shift());
-  model.applyReply({ ok: true, requestId: second.payload.requestId, modelRevision: 3, state: newest });
-  assert.equal(model.displayWorkspaces().find(workspace => workspace.slot === 'w').windows[0].runtimeRecordId, 'window-one');
-  assert.equal(model.pending.has(first.payload.requestId), false);
+  model.receiveState(newest);
+  assert.equal(model.workspaceForWindow('window-one').slot, 'w');
   model.applyReply({ ok: false, requestId: first.payload.requestId, modelRevision: 2, error: { message: 'Old failure' }, state: state(2) });
   assert.equal(model.revision, 3);
   assert.equal(model.workspaceForWindow('window-one').slot, 'w');
@@ -251,7 +251,7 @@ test('T24_ColorsAndIconsCannotInjectExternalContent', () => {
 
 test('T25_FrontendDoesNotDispatchKeyboardActionsTwice', () => {
   const source = fs.readFileSync(path.join(uiPath, 'overview.js'), 'utf8');
-  const listener = source.slice(source.indexOf("document.addEventListener('keydown'"), source.indexOf("document.getElementById('back-button').addEventListener"));
+  const listener = source.slice(source.indexOf("document.addEventListener('keydown'"), source.indexOf("document.getElementById('close-button').addEventListener"));
   assert.match(listener, /ownedCodes/);
   assert.match(listener, /preventDefault/);
   assert.doesNotMatch(listener, /model\.input|send\(|\.click\(/);
@@ -345,25 +345,22 @@ test('T32_DisabledOrMissingAvailabilityCannotCreateWindowActions', () => {
     assert.equal(model.switchSelected(), null);
     for (const command of ['SwitchWorkspace', 'FocusWorkspaceWindow', 'MoveWorkspaceWindow']) assert.equal(model.createRequest(command), null);
     assert.equal(model.pending.size, 0);
-    assert.equal(model.displayWorkspaces().find(workspace => workspace.slot === 'n').windows.length, 2);
-    assert.equal(model.displayWorkspaces().find(workspace => workspace.slot === 'e').windows.length, 0);
+    assert.equal(model.workspaceForSlot('n').windows.length, 2);
+    assert.equal(model.workspaceForSlot('e').windows.length, 0);
   }
 });
 
 test('T33_BlockedOverviewStillAllowsBrowsingBackAndClose', () => {
   const model = readyModel();
   model.receiveState({ ...state(2), switchingEnabled: 0, lastError: 'Window actions are stopped.' });
-  assert.equal(model.canConfirm(), true);
   assert.equal(model.input('confirm'), null);
   assert.equal(model.level, 'window');
-  assert.equal(model.canConfirm(), false);
   model.input('east');
   assert.equal(model.selectedWindowId, 'window-two');
   assert.equal(model.input('confirm'), null);
   assert.equal(model.pending.size, 0);
   assert.equal(model.input('back'), null);
   model.selectSlot('e');
-  assert.equal(model.canConfirm(), false);
   assert.equal(model.input('confirm'), null);
   assert.equal(model.input('back').command, 'CloseWorkspaceOverview');
   assert.equal(model.createRequest('GetWorkspaceOverviewState').command, 'GetWorkspaceOverviewState');
@@ -379,24 +376,27 @@ test('T34_NumericAvailabilityCanReenableVerifiedWindowRequests', () => {
   const request = model.moveWindow('window-one', 'workspace-e');
   assert.equal(request.command, 'MoveWorkspaceWindow');
   assert.equal(request.payload.basedOnRevision, 3);
-  assert.equal(model.displayWorkspaces().find(workspace => workspace.slot === 'e').windows[0].runtimeRecordId, 'window-one');
+  assert.equal(model.workspaceForWindow('window-one').slot, 'n');
 });
 
-test('T35_DOMDragAndMutationButtonsUseTheAvailabilityGuard', () => {
+test('T35_DOMDragChecksAvailabilityAtPressAndRelease', () => {
   const source = fs.readFileSync(path.join(uiPath, 'overview.js'), 'utf8');
   const pointerDown = source.slice(source.indexOf("grid.addEventListener('pointerdown'"), source.indexOf("grid.addEventListener('pointermove'"));
   assert.ok(pointerDown.indexOf('if (!model.canChangeWindows())') < pointerDown.indexOf('drag = {'));
   assert.match(pointerDown, /if \(!model\.canChangeWindows\(\)\)[\s\S]*return;/);
-  assert.match(source, /getElementById\('confirm-button'\)\.disabled = !model\.canConfirm\(\)/);
-  assert.match(source, /getElementById\('switch-button'\)\.disabled = !workspace \|\| !model\.canChangeWindows\(\)/);
-  assert.match(source, /aria-disabled.*!model\.canChangeWindows\(\)/);
-  assert.match(source, /drag && model\.canChangeWindows\(\) && model\.workspaceForWindow/);
+  assert.match(source, /aria-disabled.*String\(!available\)/);
+  assert.match(source, /!dragSourceIsCurrent\(completed\).* !model\.canChangeWindows\(\)/);
 });
 
-test('T36_DragKeepsItsOriginalCommandRevisionInsteadOfSilentlyRebasing', () => {
-  const source = fs.readFileSync(path.join(uiPath, 'overview.js'), 'utf8');
-  assert.match(source, /basedOnRevision: model\.commandRevision/);
-  assert.match(source, /request\.payload\.basedOnRevision = completed\.basedOnRevision/);
+test('T36_ASecondCommandWaitsForTheFirstReply', () => {
+  const model = readyModel();
+  const request = model.moveWindow('window-one', 'workspace-e');
+  assert.equal(model.windowActionReason(), 'Moving window…');
+  assert.equal(model.activateSlot('e'), null);
+  assert.equal(model.activateWindow('window-two'), null);
+  assert.equal(model.createRequest('CloseWorkspaceOverview'), null);
+  model.applyReply({ ok: true, requestId: request.payload.requestId, modelRevision: 1 });
+  assert.equal(model.activateSlot('e').command, 'SwitchWorkspace');
 });
 
 test('T37_StoppedReasonTakesPriorityOverAnOldCommandError', () => {
@@ -422,9 +422,11 @@ test('T38_DisplayUpdatesKeepClickAndDropCommandPinsStable', () => {
   model.receiveState(newer);
   assert.equal(model.revision, 11);
   assert.equal(model.commandRevision, dragRevision);
-  assert.equal(model.activateSlot('e').payload.basedOnRevision, 4);
-  assert.equal(model.activateWindow('window-one').payload.basedOnRevision, 4);
-  assert.equal(model.moveWindow('window-two', 'workspace-e').payload.basedOnRevision, dragRevision);
+  for (const choose of [() => model.activateSlot('e'), () => model.activateWindow('window-one'), () => model.moveWindow('window-two', 'workspace-e')]) {
+    const request = choose();
+    assert.equal(request.payload.basedOnRevision, dragRevision);
+    model.applyReply({ ok: true, requestId: request.payload.requestId, modelRevision: 11 });
+  }
   model.receiveState({ ...state(12), commandRevision: 5 });
   assert.equal(model.switchSelected().payload.basedOnRevision, 5);
 });
@@ -446,7 +448,8 @@ test('T40_NewViewSelectionsClearOnlyOldLocalCommandErrors', () => {
   const model = readyModel();
   model.state.lastError = 'Changes are not saved.';
   model.lastError = 'The workspace state changed. Select the item again';
-  assert.equal(model.activateSlot('n'), null);
+  model.selectSlot('n');
+  assert.equal(model.input('confirm'), null);
   assert.equal(model.level, 'window');
   assert.equal(model.lastError, '');
   assert.equal(model.errorMessage(), 'Changes are not saved.');
@@ -518,7 +521,7 @@ test('T45_MoveIsConfirmedOnlyByReturnedHostAssignment', () => {
   const model = readyModel();
   const journal = new OverviewJournal(() => 10000);
   const request = model.moveWindow('window-one', 'workspace-e');
-  assert.equal(model.displayWorkspaces().find(workspace => workspace.slot === 'e').windows.length, 1);
+  assert.equal(model.workspaceForSlot('e').windows.length, 0);
   journal.recordReply(request, { ok: true, modelRevision: 1, state: state() }, 'workspace-n', 82);
   assert.equal(journal.entries[0].stage, 'REPLY');
   assert.equal(journal.entries[0].details.actualWorkspaceId, 'workspace-n');
@@ -664,7 +667,7 @@ test('T48_ConfirmOnClearViewDoesNotSendAWorkspaceCommand', () => {
 
 test('T49_ActionLoggingDoesNotObservePassiveKeysOrFloodPointerMoves', () => {
   const source = fs.readFileSync(path.join(uiPath, 'overview.js'), 'utf8');
-  const keyListener = source.slice(source.indexOf("document.addEventListener('keydown'"), source.indexOf("document.getElementById('back-button').addEventListener"));
+  const keyListener = source.slice(source.indexOf("document.addEventListener('keydown'"), source.indexOf("document.getElementById('close-button').addEventListener"));
   assert.doesNotMatch(keyListener, /trace\(|journal\./);
   assert.match(source, /if \(!drag\.moved\) trace\('DRAG START'/);
   assert.match(source, /finishDrag\('Pointer was cancelled'\)/);
@@ -730,8 +733,8 @@ test('T55_UnknownActivityIsFailClosedWithoutChangingWorkspaceState', () => {
   assert.equal(model.commandRevision, 1);
   assert.equal(model.revision, 1);
   const html = fs.readFileSync(path.join(uiPath, 'overview.html'), 'utf8');
-  assert.match(html, /id="confirm-button"[^>]*\bdisabled/);
-  assert.match(html, /id="switch-button"[^>]*\bdisabled/);
+  assert.doesNotMatch(html, /id="(?:confirm|switch|back)-button"/);
+  assert.match(html, /id="close-button"/);
 });
 
 test('T56_BusyBlocksAllWindowActionsButKeepsViewBackAndClose', () => {
@@ -774,7 +777,7 @@ test('T57_IdleNeedsBothCapabilitiesAndCannotUseAnOlderActivity', () => {
   assert.equal(model.canChangeWindows(), true);
 });
 
-test('T58_BusyUpdatesControlsWithoutGridOrJournalChangesAndStopsAnActiveDrag', () => {
+test('T58_BusyUpdatesStatusButOnlyBlocksTheDropIfItIsStillBusy', () => {
   const fixture = journalDom();
   fixture.ready();
   fixture.window.WorkspaceOverview.input('confirm', 'Enter');
@@ -783,10 +786,8 @@ test('T58_BusyUpdatesControlsWithoutGridOrJournalChangesAndStopsAnActiveDrag', (
   const before = fixture.counts();
   const priorText = fixture.elements.get('journal-lines').textContent;
   assert.equal(fixture.window.WorkspaceOverview.receiveActivity(activity(1, true)), true);
-  assert.equal(fixture.elements.get('switch-button').disabled, true);
-  assert.equal(fixture.elements.get('confirm-button').disabled, true);
-  assert.match(fixture.elements.get('activity-status').textContent, /Busy: verify/);
-  assert.doesNotMatch(fixture.elements.get('key-hints').textContent, /Drag a window to move it/);
+  assert.equal(fixture.elements.get('workspace-grid').attributes['aria-busy'], 'true');
+  assert.match(fixture.elements.get('activity-status').textContent, /Updating workspaces/);
   assert.deepEqual(fixture.counts(), before);
   assert.equal(fixture.elements.get('journal-lines').textContent, priorText);
   fixture.window.WorkspaceOverview.receiveActivity(activity(2));
@@ -800,7 +801,8 @@ test('T58_BusyUpdatesControlsWithoutGridOrJournalChangesAndStopsAnActiveDrag', (
   grid.listeners.pointerup({ ...pointer, clientX: 20, clientY: 20 });
   fixture.flushFrames();
   fixture.flushTimers();
-  assert.match(fixture.elements.get('journal-lines').textContent, /DRAG CANCEL.*Engine is busy/);
+  assert.match(fixture.elements.get('journal-lines').textContent, /DRAG CANCEL.*Updating workspaces/);
+  assert.match(fixture.elements.get('message').textContent, /Try again/);
   assert.equal(fixture.commands.filter(request => request.command === 'MoveWorkspaceWindow').length, 0);
   assert.equal(fixture.counts().gridRenders, before.gridRenders);
 });
@@ -836,7 +838,8 @@ test('T60_JournalBurstUsesOneTimerAndDoesNotDelayCommands', () => {
   for (let idx = 1; idx <= 50; idx += 1) fixture.window.WorkspaceOverview.receiveDiagnostics({ sequence: idx, nowMs: 1000, entries: [{ sequence: idx, timeMs: 1000, stage: 'phase', details: {} }] });
   assert.equal(fixture.pendingTimers(), 1);
   assert.equal(fixture.journalRenders(), journalRenders);
-  fixture.elements.get('switch-button').click();
+  const grid = fixture.elements.get('workspace-grid');
+  grid.listeners.click({ target: grid.querySelector('[data-slot="n"]') });
   assert.equal(fixture.commands.filter(request => request.command === 'SwitchWorkspace').length, 1);
   assert.equal(fixture.journalRenders(), journalRenders);
   fixture.flushTimers();
@@ -860,7 +863,7 @@ test('T61_RenderTimingIsDetachedAndDoesNotCreateAnotherGridFrame', () => {
   process.stdout.write('PROFILE: Overview UI fake DOM: one initial grid build; 20 ms injected frame; no render loop\n');
 });
 
-test('T62_DisplayUpdatesDuringDragKeepNodesAndTheOriginalCommandPin', () => {
+test('T62_UnrelatedUpdatesAndTransientBusyKeepDragAndUseTheLatestRevision', () => {
   const fixture = journalDom();
   fixture.ready();
   const grid = fixture.elements.get('workspace-grid');
@@ -870,19 +873,63 @@ test('T62_DisplayUpdatesDuringDragKeepNodesAndTheOriginalCommandPin', () => {
   grid.listeners.pointerdown(pointer);
   fixture.document.elementFromPoint = () => grid.querySelector('[data-slot="e"]');
   grid.listeners.pointermove({ ...pointer, clientX: 20, clientY: 20 });
-  const updated = { ...state(4), commandRevision: 1 };
+  fixture.window.WorkspaceOverview.receiveActivity(activity(1, true));
+  const updated = { ...state(4), commandRevision: 2 };
   updated.workspaces[0].windows[0].title = 'A new title while dragging';
   fixture.window.WorkspaceOverview.receiveState(updated);
   fixture.flushFrames();
   assert.equal(grid.children[0], originalCell);
+  fixture.window.WorkspaceOverview.receiveActivity(activity(2));
   grid.listeners.pointerup({ ...pointer, clientX: 20, clientY: 20 });
   const moves = fixture.commands.filter(request => request.command === 'MoveWorkspaceWindow');
   assert.equal(moves.length, 1);
-  assert.equal(moves[0].payload.basedOnRevision, 1);
+  assert.equal(moves[0].payload.basedOnRevision, 2);
   assert.equal(moves[0].payload.workspaceId, 'workspace-e');
   assert.equal(fixture.pendingFrames(), 1);
   fixture.flushFrames();
   assert.equal(fixture.window.WorkspaceOverview.getRenderStats().gridBuilds, 2);
+});
+
+test('T63_DropUsesTheReleasePointAndRejectsAChangedSource', () => {
+  for (const changedSource of [false, true]) {
+    const fixture = journalDom();
+    fixture.ready();
+    const grid = fixture.elements.get('workspace-grid');
+    const pointer = { target: grid.querySelector('.window-rect'), button: 0, isPrimary: true, pointerId: 10, clientX: 0, clientY: 0, preventDefault() {} };
+    grid.listeners.pointerdown(pointer);
+    fixture.document.elementFromPoint = () => grid.querySelector('[data-slot="e"]');
+    grid.listeners.pointermove({ ...pointer, clientX: 20 });
+    if (changedSource) {
+      const updated = state(2);
+      updated.workspaces.find(workspace => workspace.slot === 'w').windows.push(updated.workspaces[0].windows.shift());
+      fixture.window.WorkspaceOverview.receiveState(updated);
+    }
+    fixture.document.elementFromPoint = () => grid.querySelector('[data-slot="se"]');
+    grid.listeners.pointerup({ ...pointer, clientX: 40 });
+    const moves = fixture.commands.filter(request => request.command === 'MoveWorkspaceWindow');
+    assert.equal(moves.length, changedSource ? 0 : 1);
+    if (!changedSource) assert.equal(moves[0].payload.workspaceId, 'workspace-se');
+  }
+});
+
+test('T64_PointerClickSendsOneDirectCommandForTheClickedTarget', () => {
+  const workspaceView = journalDom();
+  workspaceView.ready();
+  const workspaceGrid = workspaceView.elements.get('workspace-grid');
+  const workspace = workspaceGrid.querySelector('[data-slot="n"]');
+  workspaceGrid.listeners.click({ target: workspace });
+  workspaceGrid.listeners.click({ target: workspace });
+  assert.deepEqual(workspaceView.commands.slice(1).map(requestFields), [{ command: 'SwitchWorkspace', workspaceId: 'workspace-n', runtimeRecordId: undefined }]);
+
+  const windowView = journalDom();
+  windowView.ready();
+  const windowGrid = windowView.elements.get('workspace-grid');
+  const rectangle = windowGrid.querySelector('.window-rect');
+  const pointer = { target: rectangle, button: 0, isPrimary: true, pointerId: 11, clientX: 20, clientY: 20, preventDefault() {} };
+  windowGrid.listeners.pointerdown(pointer);
+  windowGrid.listeners.pointerup(pointer);
+  windowGrid.listeners.click({ target: rectangle });
+  assert.deepEqual(windowView.commands.slice(1).map(requestFields), [{ command: 'FocusWorkspaceWindow', workspaceId: undefined, runtimeRecordId: 'window-one' }]);
 });
 
 async function copyChecks() {

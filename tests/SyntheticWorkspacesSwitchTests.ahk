@@ -1173,7 +1173,7 @@ class SyntheticWorkspacesSwitchTests {
       runtime.Start()
       fullReads := snapshots.FullReadCount
       runtime.MoveWindowToWorkspace(model.GetWorkspaceIdForSlot("e"), 4901, true)
-      Yunit.assert(snapshots.FullReadCount = fullReads + 2 && snapshots.SingleReadCount = 1, "a move must retain the fresh target read and guarded transaction read plus read-back")
+      Yunit.assert(snapshots.FullReadCount = fullReads + 1 && snapshots.SingleReadCount = 1, "one fresh scan must validate the move and build its plan; keep read-back")
       Yunit.assert(placement.ApplyCount = 1 && model.GetRevision() = 1, "scan reduction outside the transaction must not add another mutation")
       runtime.Stop()
    }
@@ -1190,7 +1190,7 @@ class SyntheticWorkspacesSwitchTests {
       try runtime.FocusWorkspaceWindow(runtimeId)
       catch Error
          rejected := true
-      Yunit.assert(rejected && !runtime.Cache.GetByRuntimeId(runtimeId) && !placement.ApplyCount && !model.GetRevision(), "fresh focus validation must reject a reused native window before any placement")
+      Yunit.assert(rejected && !runtime.Cache.GetByRuntimeId(runtimeId) && !placement.ApplyCount && !model.GetRevision() && runtime.IsSwitchingEnabled(), "reject a reused native window without placement or stopping workspace switching")
       runtime.Stop()
    }
 
@@ -1202,7 +1202,7 @@ class SyntheticWorkspacesSwitchTests {
       runtime.Start()
       fullReads := snapshots.FullReadCount
       runtime.FocusWorkspaceWindow(runtime.Cache.GetByHwnd(5101).RuntimeRecordId)
-      Yunit.assert(snapshots.FullReadCount = fullReads + 2 && snapshots.SingleReadCount = 1 && placement.ApplyCount = 1, "focus must retain fresh target validation, the guarded read, and one read-back")
+      Yunit.assert(snapshots.FullReadCount = fullReads + 1 && snapshots.SingleReadCount = 1 && placement.ApplyCount = 1, "one fresh scan must validate the focus target and build its plan; keep read-back")
       runtime.Stop()
    }
 
@@ -1355,7 +1355,7 @@ class SyntheticWorkspacesSwitchTests {
       Yunit.assert(result["details"]["sourceWorkspaceId"] = sourceId && result["details"]["destinationWorkspaceId"] = destinationId && result["details"]["activeWorkspaceId"] = sourceId, "the move destination must not be replaced by the active transaction workspace")
       Yunit.assert(result["details"]["requestId"] = "move-trace" && result["details"]["command"] = "MoveWorkspaceWindow" && !context.Has("transactionId"), "request context must be explicit and detached from caller data")
       Yunit.assert(GetSyntheticWorkspaceTraceStages(diagnostics, "apply.end")[1]["elapsedMs"] = 20 && GetSyntheticWorkspaceTraceStages(diagnostics, "verify.end")[1]["elapsedMs"] = 30 && result["elapsedMs"] = 50, "stage and operation durations must use the injected clock")
-      Yunit.assert(model.GetRevision() = 1 && snapshots.FullReadCount = 3 && snapshots.SingleReadCount = 1, "diagnostic writes must not publish model revisions or read additional native snapshots")
+      Yunit.assert(model.GetRevision() = 1 && snapshots.FullReadCount = 2 && snapshots.SingleReadCount = 1, "diagnostic writes must not publish model revisions or read additional native snapshots")
       runtime.Stop()
    }
 
@@ -1426,7 +1426,7 @@ class SyntheticWorkspacesSwitchTests {
       runtime.Stop()
    }
 
-   T65_EarlyReusedWindowRejectionHasNoTransactionTrace() {
+   T65_FreshReuseRejectionDoesNotApplyOrDisableSwitching() {
       model := CreateSyntheticWorkspaceSwitchModel()
       snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(6501)])
       placement := SyntheticWorkspacePlacementBackendTestDouble()
@@ -1437,7 +1437,7 @@ class SyntheticWorkspacesSwitchTests {
       try runtime.MoveWindowToWorkspace(model.GetWorkspaceIdForSlot("e"), 6501, true, runtimeId, Map("requestId", "reused-move"))
       result := GetSyntheticWorkspaceTraceStages(runtime.Diagnostics, "operation.end")[1]
       Yunit.assert(!result["details"]["success"] && result["details"]["actualWorkspaceId"] = "" && InStr(result["details"]["reason"], "changed before the move"), "a vanished source identity must have a rejected result, not a restored assignment to a new window")
-      Yunit.assert(!GetSyntheticWorkspaceTraceStages(runtime.Diagnostics, "transaction.start").Length && !placement.ApplyCount, "fresh identity rejection must occur before any transaction or native apply")
+      Yunit.assert(GetSyntheticWorkspaceTraceStages(runtime.Diagnostics, "refresh.end").Length = 1 && !placement.ApplyCount && runtime.IsSwitchingEnabled(), "fresh identity rejection must take one scan without placement or stopping workspace switching")
       runtime.Stop()
    }
 
@@ -1574,6 +1574,75 @@ class SyntheticWorkspacesSwitchTests {
       Yunit.assert(!runtime.IsBackgroundWorkPaused() && !runtime.GetActivity()["busy"], "the command scope must release background work and activity")
       runtime.Stop()
    }
+
+   T74_RepairRefreshAcceptsOnlyTheAlreadyRequestedRectangle() {
+      for isExpected in [true, false] {
+         model := CreateSyntheticWorkspaceSwitchModel()
+         snapshots := SyntheticWorkspaceClassifiedSwitchSnapshotBackend([CreateSyntheticWorkspaceSwitchSnapshot(7401)])
+         placement := SyntheticWorkspacePlacementBackendTestDouble()
+         placement.VerifyResults := [false, true]
+         runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+         runtime.Start()
+         destinationId := model.GetWorkspaceIdForSlot("e")
+         record := runtime.Cache.GetByHwnd(7401)
+         record.AssignWorkspace(destinationId)
+         requested := Map("left", 800, "top", 50, "width", 800, "height", 600)
+         record.State.Desired["geometry"] := requested
+         placement.OnApply := DelaySyntheticWorkspaceGeometryForRepair.Bind(runtime, snapshots, record, isExpected)
+         try {
+            if (isExpected) {
+               Yunit.assert(runtime.SwitchWorkspace(destinationId) && placement.ApplyCount = 2 && model.GetActiveWorkspaceId() = destinationId && !record.State.Pending.Count, "delayed geometry that matches the first apply must not block the repair")
+            } else {
+               rejected := false
+               try runtime.SwitchWorkspace(destinationId)
+               catch Error
+                  rejected := true
+               Yunit.assert(rejected && placement.ApplyCount = 1 && !model.GetRevision() && InStr(runtime.LastSwitchError, "phase=refresh event=geometry"), "an unrelated move during repair must still block the second apply")
+            }
+         } finally runtime.Stop()
+      }
+   }
+
+   T75_DestinationLogSeparatesPlanAndReadBackWithoutPrivateData() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(7501, Map("minimized", true, "title", "Private example")), CreateSyntheticWorkspaceSwitchSnapshot(7502)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      destinationId := model.GetWorkspaceIdForSlot("s")
+      record := runtime.Cache.GetByHwnd(7501)
+      record.AssignWorkspace(destinationId)
+      placement.OnVerify := (plan, backend) => plan["destinationCoverSample"] := Map(record.RuntimeRecordId, "below")
+      try {
+         runtime.SwitchWorkspace(destinationId, Map("requestId", "destination-sample"))
+         planned := GetSyntheticWorkspaceTraceStages(runtime.Diagnostics, "destination.plan")
+         confirmed := GetSyntheticWorkspaceTraceStages(runtime.Diagnostics, "destination.read-back")
+         Yunit.assert(planned.Length = 2 && confirmed.Length = 2 && confirmed[2]["details"]["windowCount"] = 1, "report only the destination window and a count for each stage")
+         details := confirmed[1]["details"]
+         Yunit.assert(details["requestId"] = "destination-sample" && details["runtimeRecordId"] = record.RuntimeRecordId && InStr(details["actual"], "minimized=1") && InStr(details["actual"], "cover=below"))
+         Yunit.assert(!details.Has("title") && !details.Has("executablePath") && !details.Has("hwnd") && details["appName"] = "App.exe", "report only a safe identity")
+         runtime.SwitchWorkspace(model.GetWorkspaceIdForSlot("e"))
+         summaries := GetSyntheticWorkspaceTraceStages(runtime.Diagnostics, "destination.read-back")
+         Yunit.assert(summaries.Length = 3 && summaries[3]["details"]["result"] = "no-destination-windows", "distinguish an empty plan from a minimized window")
+      } finally runtime.Stop()
+   }
+}
+
+DelaySyntheticWorkspaceGeometryForRepair(runtime, snapshots, record, isExpected, plan, placement) {
+   if (placement.ApplyCount != 1)
+      return
+   windowPlan := plan["windows"][1]
+   record.State.Observed["geometry"] := windowPlan["current"]["geometry"].Clone()
+   geometry := windowPlan["target"]["geometry"].Clone()
+   if (!isExpected)
+      geometry["left"] += 100
+   snapshots.OnFullRead := PublishSyntheticWorkspaceRepairGeometry.Bind(runtime, snapshots, record.Hwnd, geometry)
+}
+
+PublishSyntheticWorkspaceRepairGeometry(runtime, snapshots, windowHwnd, geometry) {
+   snapshots.OnFullRead := 0
+   snapshots.SnapshotsByHwnd[windowHwnd]["geometry"] := geometry
+   runtime._handleNativeWindowEvent(Map("type", "geometry", "hwnd", windowHwnd))
 }
 
 EmitSyntheticWorkspaceBusyActivation(runtime, phases, windowHwnd) {
@@ -1586,8 +1655,6 @@ EmitSyntheticWorkspaceBusyActivation(runtime, phases, windowHwnd) {
 }
 
 TrySyntheticWorkspaceNestedPreparation(runtime, destinationId, attempts) {
-   if (runtime.IsApplyingTransaction())
-      return
    rejected := false
    try runtime.MoveWindowToWorkspace(destinationId, 6901, true)
    catch Error

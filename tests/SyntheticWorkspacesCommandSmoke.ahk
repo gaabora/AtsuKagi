@@ -144,7 +144,7 @@ class SyntheticWorkspaceCommandSmoke {
     this.Assert(persistence.Captures = capturesBefore, "The event burst does not construct save data inline")
     FileAppend("PERF: eventBurst=501 elapsedMs=" (A_TickCount - startedAt) " resolves=1 captures=0`n", "*")
     overview.Show()
-    this.WaitDom("document.querySelectorAll('.workspace-cell').length === 9 && document.getElementById('activity-status').textContent === 'Ready'")
+    this.WaitDom("document.querySelectorAll('.workspace-cell').length === 9 && !document.getElementById('workspace-grid').classList.contains('actions-unavailable')")
     this.Assert(!DllCall("IsWindowVisible", "Ptr", this.Host.GetHostHwnd()), "The real command overview stays hidden")
     state := overview.GetState()
     runtimeId := runtime.Cache.GetByHwnd(1001).RuntimeRecordId
@@ -160,7 +160,7 @@ class SyntheticWorkspaceCommandSmoke {
     elapsedMs := A_TickCount - startedAt
     reply := this.Host.ReadDom("window.__pipelineReply")
     this.Assert(reply is Map && reply["ok"] && runtime.Cache.GetByHwnd(1001).WorkspaceId = "workspace-3", "The real bridge returns the committed move, not an optimistic result")
-    this.Assert(backend.FullReads = readCount + 2 && backend.ApplyCount = 1 && model.GetRevision() = 1, "One command keeps its two fresh reads, one apply, and one model revision")
+    this.Assert(backend.FullReads = readCount + 1 && backend.ApplyCount = 1 && model.GetRevision() = 1, "One fresh scan validates the target and builds the plan before one apply and one model revision")
     this.Assert(replyProbe["protected"] && !runtime.IsBackgroundWorkPaused(), "Background repair waits through reply JSON and the scope then ends")
     this.Assert(persistence.Captures = capturesBefore + 1, "The move builds one immediate committed save, not one save per event")
     FileAppend("PERF: pipelineMoveMs=" elapsedMs " cacheWindows=" runtime.Cache.Count() " fullReads=2 applies=1 captures=1`n", "*")

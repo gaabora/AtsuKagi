@@ -207,7 +207,9 @@ A switch is one guarded transaction:
 
 Each pending entry records the transaction ID, runtime record ID, property, prior value, and expected target. A failed transaction does not change or save `activeWorkspaceId`.
 
-A successful native apply can return before Windows finishes an asynchronous operation. Keep the guard and pending entries active while reading back the result. The Windows backend allows one 250 ms retry window per apply, without applying the plan again inside that wait. Process captured events between checks. Stop waiting on a real external change, service stop, or event-delivery failure. Keep the final read-back, commit barriers, and single repair limit. This retry window does not put a hard time limit on an individual native read or event callback.
+A successful native apply can return before Windows finishes an asynchronous operation, including a foreground change. Keep the guard and pending entries active while reading back the result. The Windows backend allows one 250 ms confirmation window per apply. Process captured events between checks. Stop waiting on a real external change, service stop, or event-delivery failure. Do not send the placement or focus request again during this wait. Keep the final read-back, commit barriers, and single repair limit. This window does not put a hard time limit on an individual native read or event callback.
+
+During the repair refresh, a late geometry event can match the rectangle already requested in the first safe apply. Keep that expected rectangle for its original runtime record until the new plan is ready. A different rectangle remains an external change. For an explicit workspace switch, log the destination count and observed window state before apply and after confirmed read-back, without adding a desktop scan. Use runtime IDs and app names. The sampled cover relation is not proof that the window was visible to the user.
 
 Busy state also covers the fresh selected-window check before the transaction and cleanup and saving after it. Do not accept another window action during these stages. Keep busy activity separate from model revisions and publish idle only after the final state is ready.
 
@@ -222,7 +224,7 @@ Keep ignored records in the complete cache, but exclude them from placement and 
 - Treat a root owner and its owned dialogs as one stacking group.
 - Keep every monitor cover in one contiguous band between inactive and active groups.
 - Keep overview and other Haribol! shell UI above active application windows.
-- Raise the local shell band before queuing foreign special-topmost windows below its lowest member. A delayed foreign request must keep this relative order, even when its topmost bit was already set. After an explicit focus action, raise only the local shell band again without activation; do not resubmit foreign placement. Keep full read-back verification.
+- Raise the local shell band before queuing foreign special-topmost windows below its lowest member. A delayed foreign request must keep this relative order, even when its topmost bit was already set. Once the explicit focus target reaches the foreground, raise only the local shell band again without activation; do not resubmit foreign placement. A delayed local raise needs the live transaction guard. Keep full read-back verification.
 - Apply the special-window policy from [`STATE-4`](#state-4-special) outside the normal band.
 - Keep covers in place when Windows rejects an unsupported offscreen move, and expose the failed window in diagnostics.
 - If cover placement cannot be verified, remove all covers and stop synthetic mode.
