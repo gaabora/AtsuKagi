@@ -90,7 +90,7 @@ class SyntheticWorkspaceOverviewSmoke {
       this.Host.Capture(screenshotPath)
       FileAppend("SCREENSHOT: " screenshotPath "`n", "*")
     }
-    this.Host._webView.Control.ExecuteScriptAsync("(async()=>{try{window.__overviewSmokeMove=JSON.parse(await chrome.webview.hostObjects.MoveWorkspaceWindow(JSON.stringify({requestId:'smoke-drop',basedOnRevision:1,runtimeRecordId:'runtime-1002',workspaceId:'workspace-3'})))}catch(error){window.__overviewSmokeMove={ok:false,error:String(error)}}})()")
+    this.Host._webView.Control.ExecuteScriptAsync("(async()=>{try{window.__overviewSmokeMove=JSON.parse(await chrome.webview.hostObjects.MoveWorkspaceWindow(JSON.stringify({requestId:'smoke-drop',basedOnRevision:50,runtimeRecordId:'runtime-1002',workspaceId:'workspace-3'})))}catch(error){window.__overviewSmokeMove={ok:false,error:String(error)}}})()")
     this._waitFor("!!window.__overviewSmokeMove?.ok", "A typed real bridge request moves only the sample window")
     this._assert(this.MoveCount = 1 && this.State["workspaces"][3]["windows"].Length = 2, "The sample assignment changes exactly once")
     this.Host.SendState(this.State)
@@ -107,6 +107,7 @@ class SyntheticWorkspaceOverviewSmoke {
     this.State["switchingEnabled"] := false
     this.State["lastError"] := "Workspace switching is stopped. Restore the windows or reload the app."
     this.State["modelRevision"] += 1
+    this.State["commandRevision"] += 1
     this.Host.Open(this.HandleCommand.Bind(this), this.State, false)
     this._waitFor("document.getElementById('switch-button').disabled && document.getElementById('message').textContent.includes('Workspace switching is stopped')", "A stopped runtime shows its reason and disables switching")
     this._assert(this.Host.ReadDom("[...document.querySelectorAll('.window-rect')].every(node => node.getAttribute('aria-disabled') === 'true')"), "Stopped window previews do not offer mutation actions")
@@ -122,6 +123,8 @@ class SyntheticWorkspaceOverviewSmoke {
 
   HandleCommand(commandName, payload) {
     requestId := payload.Get("requestId", "")
+    if (commandName != "GetWorkspaceOverviewState" && commandName != "CloseWorkspaceOverview" && payload.Get("basedOnRevision", -1) != this.State["commandRevision"])
+      throw Error("The sample command used the display revision instead of the command revision")
     switch commandName {
       case "GetWorkspaceOverviewState":
         this.GetCount += 1
@@ -149,18 +152,22 @@ class SyntheticWorkspaceOverviewSmoke {
         }
         this.MoveCount += 1
         this.State["modelRevision"] += 1
+        this.State["commandRevision"] += 1
       case "FocusWorkspaceWindow":
         this.FocusCount += 1
         this.LastFocusedId := payload["runtimeRecordId"]
         this.State["isOpen"] := false
         this.State["modelRevision"] += 1
+        this.State["commandRevision"] += 1
         this.Host.Hide()
       case "SwitchWorkspace":
         this.State["activeWorkspaceId"] := payload["workspaceId"]
         this.State["modelRevision"] += 1
+        this.State["commandRevision"] += 1
       case "CloseWorkspaceOverview":
         this.State["isOpen"] := false
         this.State["modelRevision"] += 1
+        this.State["commandRevision"] += 1
         this.Host.Hide()
       default:
         throw Error("Unknown sample command")
@@ -236,7 +243,7 @@ class SyntheticWorkspaceOverviewSmoke {
       workspaces.Push(Map("id", "workspace-" idx, "slot", slot, "badge", badges[idx], "directionLabel", "Sample " slot, "label", badges[idx], "color", colors[idx], "layoutName", "freeform",
         "windowCount", windows.Length, "isActive", idx = 1, "hasUnsupported", idx = 6, "windows", windows))
     }
-    return Map("modelRevision", 1, "overviewSessionId", 1, "isOpen", true, "switchingEnabled", true, "activeWorkspaceId", "workspace-1", "activeWindowRuntimeId", "runtime-1001", "workspaces", workspaces,
+    return Map("modelRevision", 1, "commandRevision", 50, "overviewSessionId", 1, "isOpen", true, "switchingEnabled", true, "activeWorkspaceId", "workspace-1", "activeWindowRuntimeId", "runtime-1001", "workspaces", workspaces,
       "monitors", [Map("key", "preview-left", "left", 0, "top", 0, "width", 1200, "height", 800), Map("key", "preview-right", "left", 1300, "top", 0, "width", 1200, "height", 800)],
       "input", Map("confirmKeys", ["Enter", "E"], "backKeys", ["Escape", "Q"], "ownedCodes", ["KeyW", "KeyA", "KeyS", "KeyD", "Enter", "Escape", "KeyE", "KeyQ"]), "lastError", "")
   }

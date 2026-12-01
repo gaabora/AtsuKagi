@@ -16,6 +16,8 @@ class SyntheticWorkspaceOverviewRuntime {
     this._capturedFocusId := ""
     this._revision := 0
     this._lastFingerprint := ""
+    this._commandRevision := 0
+    this._lastCommandFingerprint := ""
     this._lastState := 0
     this._pushScheduled := false
     this._requestReplies := Map()
@@ -121,6 +123,12 @@ class SyntheticWorkspaceOverviewRuntime {
       throw Error("Wait for the workspace switch to finish")
     }
     state := this._projectState()
+    commandFingerprint := this._commandFingerprint(state)
+    if (commandFingerprint != this._lastCommandFingerprint) {
+      this._commandRevision += 1
+      this._lastCommandFingerprint := commandFingerprint
+    }
+    state["commandRevision"] := this._commandRevision
     fingerprint := this._json(state) "|" this.Runtime.Model.GetRevision()
     if (fingerprint != this._lastFingerprint) {
       this._revision := Max(this._revision + 1, this.Runtime.Model.GetRevision())
@@ -129,6 +137,17 @@ class SyntheticWorkspaceOverviewRuntime {
     state["modelRevision"] := this._revision
     this._lastState := this._clone(state)
     return state
+  }
+
+  _commandFingerprint(state) {
+    workspaces := []
+    for workspace in state["workspaces"] {
+      windows := []
+      for record in workspace["windows"]
+        windows.Push(Map("runtimeRecordId", record["runtimeRecordId"], "unsupported", record["unsupported"]))
+      workspaces.Push(Map("id", workspace["id"], "slot", workspace["slot"], "windows", windows))
+    }
+    return this._json(Map("isOpen", state["isOpen"], "overviewSessionId", state["overviewSessionId"], "switchingEnabled", state["switchingEnabled"], "workspaces", workspaces))
   }
 
   HandleCommand(commandName, payload:=0) {
@@ -159,7 +178,7 @@ class SyntheticWorkspaceOverviewRuntime {
         if (!this.Runtime.IsSwitchingEnabled())
           return this._rememberReply(requestId, requestFingerprint, this._reply(false, requestId, "workspace-stopped", this._stoppedMessage()))
         state := this.GetState()
-        if (payload["basedOnRevision"] != state["modelRevision"])
+        if (payload["basedOnRevision"] != state["commandRevision"])
           return this._rememberReply(requestId, requestFingerprint, this._reply(false, requestId, "stale-revision", "The workspace state changed. Select the item again"))
       }
       switch commandName {
@@ -176,7 +195,7 @@ class SyntheticWorkspaceOverviewRuntime {
         case "MoveWorkspaceWindow":
           this.Runtime.Model.GetWorkspace(payload["workspaceId"])
           record := this._requireRecord(payload["runtimeRecordId"])
-          this.Runtime.MoveWindowToWorkspace(payload["workspaceId"], record.Hwnd, true)
+          this.Runtime.MoveWindowToWorkspace(payload["workspaceId"], record.Hwnd, true, record.RuntimeRecordId)
         case "CloseWorkspaceOverview":
           this.Hide()
       }

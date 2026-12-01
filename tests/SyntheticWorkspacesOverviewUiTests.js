@@ -23,7 +23,7 @@ function clone(value) { return JSON.parse(JSON.stringify(value)); }
 function windowRecord(runtimeRecordId, left, top, fields = {}) { return { runtimeRecordId, title: runtimeRecordId, appName: 'Editor', geometry: rectangle(left, top), ...fields }; }
 function state(revision = 1) {
   return {
-    modelRevision: revision, overviewSessionId: 1, activeWorkspaceId: 'workspace-n', activeWindowRuntimeId: 'window-one', isOpen: true, switchingEnabled: true,
+    modelRevision: revision, commandRevision: revision, overviewSessionId: 1, activeWorkspaceId: 'workspace-n', activeWindowRuntimeId: 'window-one', isOpen: true, switchingEnabled: true,
     input: { confirmKeys: ['Enter', 'E'], backKeys: ['Escape', 'Q'], ownedCodes: ['Enter', 'KeyE', 'Escape', 'KeyQ'] },
     monitors: [{ key: 'monitor-a', ...rectangle(0, 0, 1000, 800) }, { key: 'monitor-b', ...rectangle(-800, 50, 800, 600) }],
     workspaces: Object.entries(SLOT_DETAILS).map(([slot, details]) => ({
@@ -391,9 +391,9 @@ test('T35_DOMDragAndMutationButtonsUseTheAvailabilityGuard', () => {
   assert.match(source, /drag && model\.canChangeWindows\(\) && model\.workspaceForWindow/);
 });
 
-test('T36_DragKeepsItsOriginalRevisionInsteadOfSilentlyRebasing', () => {
+test('T36_DragKeepsItsOriginalCommandRevisionInsteadOfSilentlyRebasing', () => {
   const source = fs.readFileSync(path.join(uiPath, 'overview.js'), 'utf8');
-  assert.match(source, /basedOnRevision: model\.revision/);
+  assert.match(source, /basedOnRevision: model\.commandRevision/);
   assert.match(source, /request\.payload\.basedOnRevision = completed\.basedOnRevision/);
 });
 
@@ -407,6 +407,56 @@ test('T37_StoppedReasonTakesPriorityOverAnOldCommandError', () => {
   assert.equal(model.errorMessage(), 'Current command failed.');
   model.lastError = '';
   assert.equal(model.errorMessage(), 'State notice.');
+});
+
+test('T38_DisplayUpdatesKeepClickAndDropCommandPinsStable', () => {
+  const model = new OverviewModel('separate-revisions');
+  model.receiveState({ ...state(10), commandRevision: 4 });
+  const dragRevision = model.commandRevision;
+  const newer = { ...state(11), commandRevision: 4, lastError: 'Changes are not saved.' };
+  newer.workspaces[0].windows[0].title = 'A new tab';
+  newer.workspaces[0].windows[0].geometry.left = 300;
+  model.receiveState(newer);
+  assert.equal(model.revision, 11);
+  assert.equal(model.commandRevision, dragRevision);
+  assert.equal(model.activateSlot('e').payload.basedOnRevision, 4);
+  assert.equal(model.activateWindow('window-one').payload.basedOnRevision, 4);
+  assert.equal(model.moveWindow('window-two', 'workspace-e').payload.basedOnRevision, dragRevision);
+  model.receiveState({ ...state(12), commandRevision: 5 });
+  assert.equal(model.switchSelected().payload.basedOnRevision, 5);
+});
+
+test('T39_HostSnapshotsRequireAnExplicitValidCommandRevision', () => {
+  const model = readyModel();
+  for (const commandRevision of [undefined, -1, 1.5, '2', null]) {
+    const candidate = { ...state(9), commandRevision };
+    if (commandRevision === undefined) delete candidate.commandRevision;
+    assert.equal(model.receiveState(candidate), false);
+  }
+  assert.equal(model.revision, 1);
+  assert.equal(model.commandRevision, 1);
+  assert.equal(model.receiveState({ ...state(10), commandRevision: 0 }), true);
+  assert.equal(model.switchSelected().payload.basedOnRevision, 0);
+});
+
+test('T40_NewViewSelectionsClearOnlyOldLocalCommandErrors', () => {
+  const model = readyModel();
+  model.state.lastError = 'Changes are not saved.';
+  model.lastError = 'The workspace state changed. Select the item again';
+  assert.equal(model.activateSlot('n'), null);
+  assert.equal(model.level, 'window');
+  assert.equal(model.lastError, '');
+  assert.equal(model.errorMessage(), 'Changes are not saved.');
+  model.lastError = 'Old failure';
+  model.input('east');
+  assert.equal(model.lastError, '');
+  model.lastError = 'Old failure';
+  model.input('back');
+  assert.equal(model.lastError, '');
+  model.lastError = 'Old failure';
+  model.selectSlot('center');
+  assert.equal(model.lastError, '');
+  assert.equal(model.pending.size, 0);
 });
 
 process.stdout.write('Passed checks: ' + passedChecks + '\n');

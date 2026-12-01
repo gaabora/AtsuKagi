@@ -15,6 +15,16 @@ if (A_Args.Length >= 2 && A_Args[1] = "--unresponsive-fixture") {
   return
 }
 
+if (A_Args.Length >= 3 && A_Args[1] = "--owner-fixture") {
+  StartSyntheticWorkspaceNativeOwnerFixture(A_Args[2], A_Args[3] = "dialog")
+  return
+}
+
+if (A_Args.Length && A_Args[1] = "--foreign-owner-cli") {
+  Yunit.Use(YunitStdOut).Test(SyntheticWorkspacesForeignOwnerPlacementTests)
+  ExitApp()
+}
+
 if (A_Args.Length && A_Args[1] = "--cli") {
   Yunit.Use(YunitStdOut).Test(SyntheticWorkspacesPlacementTests)
   ExitApp()
@@ -28,6 +38,45 @@ StartSyntheticWorkspaceNativeHangFixture(token) {
   Persistent(true)
 }
 
+StartSyntheticWorkspaceNativeOwnerFixture(token, withDialog) {
+  static anchorGui := 0, rootGui := 0, dialogGui := 0
+  anchorGui := CreateSyntheticWorkspacePlacementWindow("foreign anchor " token, "224466")
+  rootGui := CreateSyntheticWorkspacePlacementWindow("foreign root " token, "225522")
+  if (withDialog)
+    dialogGui := CreateSyntheticWorkspacePlacementWindow("foreign dialog " token, "226655", "+Owner" rootGui.Hwnd)
+  OnMessage(0x8002, (messageParams*) => DllCall("Sleep", "UInt", 150))
+  SetTimer(() => ExitApp(), -12000)
+  Persistent(true)
+}
+
+class SyntheticWorkspaceForeignOwnerFixture {
+  __New(withDialog) {
+    token := A_TickCount "-" ProcessExist()
+    commandLine := '"' A_AhkPath '" /ErrorStdOut=UTF-8 "' A_ScriptFullPath '" --owner-fixture "' token '" "' (withDialog ? "dialog" : "single") '"'
+    Run(commandLine, A_ScriptDir, "Hide", &fixturePid)
+    this.Pid := fixturePid
+    try {
+      this.AnchorHwnd := WinWait("SW native check foreign anchor " token " ahk_pid " fixturePid,, 3)
+      this.RootHwnd := WinWait("SW native check foreign root " token " ahk_pid " fixturePid,, 3)
+      this.DialogHwnd := withDialog ? WinWait("SW native check foreign dialog " token " ahk_pid " fixturePid,, 3) : 0
+      if (!this.AnchorHwnd || !this.RootHwnd || (withDialog && !this.DialogHwnd))
+        throw Error("The test-owned foreign process did not create its sample windows")
+    } catch Error as fixtureError {
+      this.Close()
+      throw fixtureError
+    }
+  }
+
+  Close() {
+    if (ProcessExist(this.Pid)) {
+      ProcessClose(this.Pid)
+      ProcessWaitClose(this.Pid, 2)
+    }
+    if (ProcessExist(this.Pid))
+      throw Error("The test-owned foreign process did not stop")
+  }
+}
+
 class SyntheticWorkspaceScopedPlacementBackend extends WindowsSyntheticWorkspacePlacementBackend {
   _readCoverAreas() {
     MonitorGetWorkArea(MonitorGetPrimary(), &workLeft, &workTop, &workRight, &workBottom)
@@ -36,6 +85,21 @@ class SyntheticWorkspaceScopedPlacementBackend extends WindowsSyntheticWorkspace
 
   _applyFocus(plan) {
     return plan.Get("focusHwnd", 0) ? super._applyFocus(plan) : true
+  }
+}
+
+class SyntheticWorkspaceCountedPlacementBackend extends SyntheticWorkspaceScopedPlacementBackend {
+  __New() {
+    super.__New()
+    this.ApplyCount := 0
+    this.BeforeApply := 0
+  }
+
+  ApplyPlan(plan) {
+    this.ApplyCount += 1
+    if (IsObject(this.BeforeApply))
+      this.BeforeApply.Call()
+    return super.ApplyPlan(plan)
   }
 }
 
@@ -63,7 +127,8 @@ class SyntheticWorkspaceScopedNativeSnapshotBackend extends WindowsSyntheticWork
 
   _applyClassification(snapshot) {
     isShell := snapshot["hwnd"] = this.ShellHwnd
-    snapshot["classification"] := isShell ? "shell" : "managed"
+    isOwned := snapshot.Get("ownerHwnd", 0) || snapshot.Get("rootOwnerHwnd", snapshot["hwnd"]) != snapshot["hwnd"]
+    snapshot["classification"] := isShell ? "shell" : isOwned ? "owned-dialog" : "managed"
     snapshot["classificationReason"] := "explicitly scoped native test window"
     snapshot["isHaribolShell"] := isShell
   }
@@ -338,5 +403,96 @@ class SyntheticWorkspacesPlacementTests {
       service.Stop()
     }
     Yunit.Assert(!this.Backend._coversByMonitor.Count && !this.Backend._readTopmost(shellGui.Hwnd) && this.Backend._readTopmost(topmostAGui.Hwnd), "stop must remove covers and restore original real special-window state")
+  }
+
+  T13_ForeignOwnerAndDialogMoveBelowTheSameCoverBand() {
+    fixture := SyntheticWorkspaceForeignOwnerFixture(true)
+    try {
+      anchorPlan := CreateSyntheticWorkspaceNativeWindowPlan(this.Backend, {Hwnd: fixture.AnchorHwnd})
+      rootPlan := CreateSyntheticWorkspaceNativeWindowPlan(this.Backend, {Hwnd: fixture.RootHwnd})
+      dialogPlan := CreateSyntheticWorkspaceNativeWindowPlan(this.Backend, {Hwnd: fixture.DialogHwnd})
+      primePlan := CreateSyntheticWorkspaceNativePlan([anchorPlan, rootPlan, dialogPlan], [[fixture.DialogHwnd, fixture.RootHwnd], [fixture.AnchorHwnd]])
+      Yunit.Assert(this.Backend.ApplyPlan(primePlan)["success"] && this.Backend.WaitForPlan(primePlan, () => true), "the foreign owner group must start above the test covers")
+      rootPlan["role"] := "inactive"
+      dialogPlan["role"] := "inactive"
+      plan := CreateSyntheticWorkspaceNativePlan([anchorPlan, rootPlan, dialogPlan], [[fixture.AnchorHwnd]], [[fixture.DialogHwnd, fixture.RootHwnd]])
+      Yunit.Assert(DllCall("GetWindow", "Ptr", fixture.DialogHwnd, "UInt", 4, "Ptr") = fixture.RootHwnd, "the foreign sample must have a real native owner relation")
+      PostMessage(0x8002, 0, 0,, "ahk_id " fixture.RootHwnd)
+      applied := this.Backend.ApplyPlan(plan)["success"]
+      immediate := this.Backend.VerifyPlan(plan)
+      settled := this.Backend.WaitForPlan(plan, () => true)
+      FileAppend("NATIVE OWNER: immediate=" immediate " settled=" settled " reason=" RegExReplace(this.Backend.LastVerificationError, "native-\d+", "test-window") "`n", "*")
+      Yunit.Assert(applied && settled, "both foreign owner and dialog must settle below the same covers")
+      Yunit.Assert(this.Backend.GetForegroundHwnd() = this.ForegroundBefore, "foreign owner placement must not activate a test window")
+    } finally fixture.Close()
+  }
+
+  T14_ForeignAsyncPlacementWaitsForItsNativeAck() {
+    fixture := SyntheticWorkspaceForeignOwnerFixture(false)
+    try {
+      anchorPlan := CreateSyntheticWorkspaceNativeWindowPlan(this.Backend, {Hwnd: fixture.AnchorHwnd})
+      rootPlan := CreateSyntheticWorkspaceNativeWindowPlan(this.Backend, {Hwnd: fixture.RootHwnd})
+      primePlan := CreateSyntheticWorkspaceNativePlan([anchorPlan, rootPlan], [[fixture.RootHwnd], [fixture.AnchorHwnd]])
+      Yunit.Assert(this.Backend.ApplyPlan(primePlan)["success"] && this.Backend.WaitForPlan(primePlan, () => true), "the foreign single window must start above the covers")
+      rootPlan["role"] := "inactive"
+      plan := CreateSyntheticWorkspaceNativePlan([anchorPlan, rootPlan], [[fixture.AnchorHwnd]], [[fixture.RootHwnd]])
+      PostMessage(0x8002, 0, 0,, "ahk_id " fixture.RootHwnd)
+      applied := this.Backend.ApplyPlan(plan)["success"]
+      immediate := this.Backend.VerifyPlan(plan)
+      settled := this.Backend.WaitForPlan(plan, () => true)
+      FileAppend("NATIVE ASYNC: immediate=" immediate " settled=" settled "`n", "*")
+      Yunit.Assert(applied && !immediate && settled, "a delayed foreign acknowledgement must fail immediate verification but pass the bounded read-back wait")
+      Yunit.Assert(this.Backend.GetForegroundHwnd() = this.ForegroundBefore, "waiting for the foreign process must preserve foreground focus")
+    } finally fixture.Close()
+  }
+
+  T15_ForeignRuntimeMoveCommitsAfterOneDelayedApply() {
+    fixture := SyntheticWorkspaceForeignOwnerFixture(true)
+    backend := SyntheticWorkspaceCountedPlacementBackend()
+    snapshots := SyntheticWorkspaceScopedNativeSnapshotBackend([fixture.AnchorHwnd, fixture.RootHwnd, fixture.DialogHwnd], 0)
+    model := SyntheticWorkspaceService.CreateDefaultModel()
+    runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, backend, snapshots._monitorBackend)
+    try {
+      runtime.Start()
+      Yunit.Assert(runtime.Cache.GetByHwnd(fixture.DialogHwnd).Classification = "owned-dialog" && runtime.Cache.GetByHwnd(fixture.DialogHwnd).RootOwnerHwnd = fixture.RootHwnd, "the scoped native snapshot must retain its real owned-dialog classification")
+      runtime._runSwitchTransaction(model.GetActiveWorkspaceId(), Map(), true)
+      priorApplies := backend.ApplyCount
+      priorRevision := model.GetRevision()
+      sourceId := model.GetActiveWorkspaceId()
+      destinationId := model.GetWorkspaceIdForSlot("e")
+      backend.BeforeApply := () => PostMessage(0x8002, 0, 0,, "ahk_id " fixture.RootHwnd)
+      moved := runtime.MoveWindowToWorkspace(destinationId, fixture.RootHwnd, true)
+      Yunit.Assert(moved && backend.ApplyCount = priorApplies + 1 && model.GetRevision() = priorRevision + 1, "the real foreign-window runtime must commit after one delayed apply, not enter a false repair")
+      Yunit.Assert(runtime.Cache.GetByHwnd(fixture.RootHwnd).WorkspaceId = destinationId && runtime.Cache.GetByHwnd(fixture.DialogHwnd).WorkspaceId = destinationId, "the real runtime must move the entire native owner group")
+      Yunit.Assert(model.GetActiveWorkspaceId() = sourceId && runtime.IsSwitchingEnabled() && backend.GetForegroundHwnd() = this.ForegroundBefore, "the native move must keep its source workspace, switching capability, and foreground focus")
+      FileAppend("NATIVE RUNTIME: applies=" (backend.ApplyCount - priorApplies) " commits=" (model.GetRevision() - priorRevision) "`n", "*")
+    } finally {
+      try runtime.Stop()
+      finally fixture.Close()
+    }
+  }
+}
+
+class SyntheticWorkspacesForeignOwnerPlacementTests {
+  Begin() {
+    this.Backend := SyntheticWorkspaceScopedPlacementBackend()
+    this.Backend.Start()
+    this.ForegroundBefore := this.Backend.GetForegroundHwnd()
+  }
+
+  End() {
+    this.Backend.Close()
+  }
+
+  T01_ForeignInactiveOwnerGroup() {
+    SyntheticWorkspacesPlacementTests.Prototype.T13_ForeignOwnerAndDialogMoveBelowTheSameCoverBand.Call(this)
+  }
+
+  T02_ForeignDelayedAcknowledgement() {
+    SyntheticWorkspacesPlacementTests.Prototype.T14_ForeignAsyncPlacementWaitsForItsNativeAck.Call(this)
+  }
+
+  T03_ForeignRuntimeMove() {
+    SyntheticWorkspacesPlacementTests.Prototype.T15_ForeignRuntimeMoveCommitsAfterOneDelayedApply.Call(this)
   }
 }

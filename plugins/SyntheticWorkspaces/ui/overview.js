@@ -102,6 +102,7 @@
     constructor(requestPrefix = Date.now().toString(36) + Math.random().toString(36).slice(2)) {
       this.state = null;
       this.revision = -1;
+      this.commandRevision = -1;
       this.selectedSlot = 'n';
       this.selectedWindowId = '';
       this.level = 'space';
@@ -113,10 +114,11 @@
 
     receiveState(value) {
       const state = value?.state || value;
-      if (!state || !Number.isInteger(state.modelRevision) || state.modelRevision < this.revision || !Array.isArray(state.workspaces) || !Array.isArray(state.monitors)) return false;
+      if (!state || !Number.isInteger(state.modelRevision) || state.modelRevision < this.revision || !Number.isInteger(state.commandRevision) || state.commandRevision < 0 || !Array.isArray(state.workspaces) || !Array.isArray(state.monitors)) return false;
       const opening = this.state === null || (Object.hasOwn(state, 'overviewSessionId') && state.overviewSessionId !== this.state.overviewSessionId) || (Object.hasOwn(this.state, 'isOpen') && !this.state.isOpen && !!state.isOpen);
       this.state = state;
       this.revision = state.modelRevision;
+      this.commandRevision = state.commandRevision;
       if (opening) {
         this.selectedSlot = state.workspaces.find(workspace => workspace.id === state.activeWorkspaceId)?.slot || 'n';
         this.selectedWindowId = '';
@@ -148,6 +150,7 @@
       this.selectedSlot = slot;
       this.level = 'space';
       this.selectedWindowId = '';
+      this.lastError = '';
     }
 
     input(action) {
@@ -156,6 +159,7 @@
         if (this.level === 'window') {
           this.level = 'space';
           this.selectedWindowId = '';
+          this.lastError = '';
           return null;
         }
         return this.createRequest('CloseWorkspaceOverview');
@@ -167,10 +171,14 @@
         if (!workspace.windows.length) return this.createRequest('SwitchWorkspace', { workspaceId: workspace.id });
         this.level = 'window';
         this.selectedWindowId = this.defaultWindow(workspace.windows);
+        this.lastError = '';
         return null;
       }
       if (!['north', 'south', 'west', 'east'].includes(action)) return null;
-      if (this.level === 'window') this.selectedWindowId = nearestWindow(workspace?.windows || [], this.selectedWindowId, action);
+      if (this.level === 'window') {
+        this.selectedWindowId = nearestWindow(workspace?.windows || [], this.selectedWindowId, action);
+        this.lastError = '';
+      }
       else this.selectSlot(nextSlot(this.selectedSlot, action));
       return null;
     }
@@ -183,6 +191,7 @@
       this.selectedSlot = workspace.slot;
       this.level = 'window';
       this.selectedWindowId = runtimeRecordId;
+      this.lastError = '';
       return this.input('confirm');
     }
 
@@ -203,7 +212,7 @@
       if (['SwitchWorkspace', 'FocusWorkspaceWindow', 'MoveWorkspaceWindow'].includes(command) && !this.canChangeWindows()) return null;
       const order = this.nextRequest++;
       const payload = { requestId: this.requestPrefix + '-' + order };
-      if (command !== 'GetWorkspaceOverviewState') payload.basedOnRevision = Math.max(0, this.revision);
+      if (command !== 'GetWorkspaceOverviewState') payload.basedOnRevision = Math.max(0, this.commandRevision);
       for (const field of ['workspaceId', 'runtimeRecordId']) {
         if (Object.hasOwn(fields, field)) payload[field] = fields[field];
       }
@@ -431,7 +440,7 @@
       return;
     }
     event.preventDefault();
-    drag = { pointerId: event.pointerId, element: rectangle, runtimeRecordId: rectangle.dataset.runtimeRecordId, startX: event.clientX, startY: event.clientY, moved: false, targetWorkspaceId: '', basedOnRevision: model.revision };
+    drag = { pointerId: event.pointerId, element: rectangle, runtimeRecordId: rectangle.dataset.runtimeRecordId, startX: event.clientX, startY: event.clientY, moved: false, targetWorkspaceId: '', basedOnRevision: model.commandRevision };
     rectangle.setPointerCapture(event.pointerId);
   });
   grid.addEventListener('pointermove', event => {

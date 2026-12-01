@@ -292,9 +292,9 @@ class SyntheticWorkspacesOverviewHostTests {
     view := SyntheticOverviewHostWebViewDouble()
     host := SyntheticOverviewHostTestAdapter(view)
     try {
-      host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7), false)
+      host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7, "commandRevision", 3), false)
       Yunit.assert(view.Events["Close"].Call(), "native close must be handled by the overview controller")
-      Yunit.assert(host.Commands[1]["name"] = "CloseWorkspaceOverview" && host.Commands[1]["payload"]["basedOnRevision"] = 7, "native close must use a revisioned canonical command")
+      Yunit.assert(host.Commands[1]["name"] = "CloseWorkspaceOverview" && host.Commands[1]["payload"]["basedOnRevision"] = 3, "native close must use the command revision, not the display revision")
     } finally host.Close()
   }
 

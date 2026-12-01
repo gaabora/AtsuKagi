@@ -111,11 +111,14 @@ Feasibility evidence (2026-07-26): [`SyntheticWorkspacesCoverPrototype.ahk`](Syn
 - ✅ A session-only window can be last-active during the current run.
 - ✅ A failed verification keeps the previous committed active workspace.
 - ✅ An unexpected event during apply causes one bounded refresh and replan or a safe rollback.
+- ✅ Delayed native confirmation keeps the transaction guard and pending state active, without a second apply inside the wait. External changes, stop, timeout, and event-delivery failure cannot force a commit or replace the original event-delivery error.
 - ✅ Rollback does not overwrite a newer external window change.
 - ✅ Normal visible z-order is inactive owner groups, covers, active owner groups, and Haribol! shell UI; successfully moved unsupported windows stay outside the virtual desktop.
 - [ ] Suspend, reload, disable, and exit remove every cover and temporary topmost change.
 - [ ] Emergency tray restore works while normal hotkeys are suspended.
 - ✅ Emergency restore makes every manageable window reachable.
+
+Focused native evidence (2026-12-01): `SyntheticWorkspacesPlacementTests.ahk --foreign-owner-cli` checks test-owned windows in a separate process, including a real owner/dialog relation. With an imposed 150 ms delay, immediate verification fails and bounded confirmation succeeds. A real runtime move then commits the whole group with one apply and one model revision, without changing foreground focus. No production owner-order change was needed for these checks. This does not identify the window from an earlier live-session failure or complete the full-application gate.
 
 ### Geometry and monitors
 
@@ -175,8 +178,12 @@ Canonical behavior: [`OVERVIEW-2`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-2) 
 - ✅ Configurable extra confirm/back keys default to E/Q, keep Enter/Escape, reject conflicts, and pass through outside overview ownership.
 - ✅ Stopped or missing switching capability blocks drag, focus, and switching before host commands, while view-only selection and closing stay available. A stopped-state reason is not hidden by an older command error.
 - ✅ Opening performs no full window scan. A drop settles captured events before revision validation and keeps the selected-window and transaction checks, with two full reads instead of three on the successful no-repair path.
+- ✅ Title, preview geometry, focus, appearance, and message updates change only the display revision. Clicks and drops use a separate command revision; disappearance, native-window reuse, source assignment, slot, session, and support changes still reject old commands.
+- ✅ A move checks its expected runtime identity and source again after the fresh window read, before changing assignments.
 
 Automated evidence: the complete AHK runner passed 347 checks in 35 suites, including 17 overview-controller checks, 13 host checks, 9 overview-input checks, and native E/Q plus requested-focus coverage. `SyntheticWorkspacesOverviewUiTests.js` passed 31 checks. `SyntheticWorkspacesOverviewSmoke.ahk --cli --capture` passed 18 checks in a real hidden WebView: grid and monitor previews, literal titles, input hints, safe host objects, typed sample move/focus, state pushes, and cleanup. Host monitor/dim tests use injected multi-monitor data; native foreground tests use only test-owned windows. The running user application was not reloaded, and the final full-application gate remains open.
+
+Focused revision evidence (2026-12-01): 27 overview-controller checks, 40 frontend checks, and the 23-check hidden WebView smoke passed. The smoke uses different display and command revision values, so a command sent with the display revision fails. The running user application was not restarted.
 
 <a id="test-7"></a>
 ## TEST-7: Static and integration checks

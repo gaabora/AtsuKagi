@@ -22,6 +22,8 @@
 - Window mutations require an explicit `switchingEnabled` value of `true` or `1`. A missing, false, or zero value blocks drag, focus, and workspace-switch requests, including commands already being selected when a stopped-state push arrives. Keep view-only selection, Back, and Close available. Show the stopped-state reason before an older command error.
 - Never send an HWND, raw executable path, arbitrary action string, or script text to the host.
 - Ignore older model revisions. A rejected request may undo only its own local pending change.
+- `modelRevision` orders full display snapshots. Commands use `commandRevision` in `basedOnRevision`; this revision changes only for the open session, switching capability, slot mapping, or live window identity, source workspace, and support status. Titles, preview geometry, focus markers, and messages do not invalidate commands. A drag keeps its starting command revision.
+- Require both revision fields in host snapshots. Clear an old local command error when the user makes a new view selection; keep current host warnings visible.
 - Treat window titles and application metadata as text, not HTML.
 - Keep all frontend files in compiled-build resources.
 

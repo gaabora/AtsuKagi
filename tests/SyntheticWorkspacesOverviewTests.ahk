@@ -105,9 +105,10 @@ class SyntheticOverviewRuntimeDouble {
     return true
   }
 
-  MoveWindowToWorkspace(workspaceId, windowHwnd, preserveForeground:=false) {
+  MoveWindowToWorkspace(workspaceId, windowHwnd, preserveForeground:=false, expectedRuntimeId:="") {
     this.MoveCount += 1
     this.MovePreservesForeground := preserveForeground
+    this.MoveExpectedRuntimeId := expectedRuntimeId
     this.Cache.GetByHwnd(windowHwnd).AssignWorkspace(workspaceId)
     this.Model.PublishRevision()
     this._notify()
@@ -188,7 +189,7 @@ class SyntheticOverviewFixture {
   }
 
   Request(commandName, extras:=0, requestId:="test-request") {
-    payload := Map("requestId", requestId, "basedOnRevision", this.Overview.GetState()["modelRevision"])
+    payload := Map("requestId", requestId, "basedOnRevision", this.Overview.GetState()["commandRevision"])
     if (extras is Map) {
       for keyName, value in extras
         payload[keyName] := value
@@ -282,6 +283,7 @@ class SyntheticWorkspacesOverviewTests {
       Yunit.assert(reply["ok"] && reply["requestId"] = "move-one" && fixture.Runtime.MoveCount = 1, "a drop must produce one move and a matching structured reply")
       Yunit.assert(record.WorkspaceId = "workspace-3" && fixture.Overview.IsOpen(), "moving a session-only window must not close the overview")
       Yunit.assert(fixture.Runtime.MovePreservesForeground, "a drop must keep the overview foreground instead of focusing the active application")
+      Yunit.assert(fixture.Runtime.MoveExpectedRuntimeId = record.RuntimeRecordId, "the fresh move check must retain the selected runtime identity")
       Yunit.assert(reply["modelRevision"] = reply["state"]["modelRevision"], "all reply revisions must describe the returned complete state")
     } finally fixture.Stop()
   }
@@ -290,7 +292,7 @@ class SyntheticWorkspacesOverviewTests {
     fixture := SyntheticOverviewFixture()
     try {
       fixture.Overview.Show()
-      payload := Map("requestId", "move-once", "basedOnRevision", fixture.Overview.GetState()["modelRevision"], "workspaceId", "workspace-3", "runtimeRecordId", fixture.Runtime.Cache.GetByHwnd(1001).RuntimeRecordId)
+      payload := Map("requestId", "move-once", "basedOnRevision", fixture.Overview.GetState()["commandRevision"], "workspaceId", "workspace-3", "runtimeRecordId", fixture.Runtime.Cache.GetByHwnd(1001).RuntimeRecordId)
       first := fixture.Overview.HandleCommand("MoveWorkspaceWindow", payload)
       second := fixture.Overview.HandleCommand("MoveWorkspaceWindow", payload)
       Yunit.assert(first["ok"] && second["ok"] && fixture.Runtime.MoveCount = 1, "replayed requests must return their first reply without another mutation")
@@ -300,17 +302,25 @@ class SyntheticWorkspacesOverviewTests {
     } finally fixture.Stop()
   }
 
-  T08_ChangedObservedStateRejectsStaleMutation() {
+  T08_DisplayChangesDoNotInvalidateAMove() {
     fixture := SyntheticOverviewFixture()
     try {
       fixture.Overview.Show()
-      previousRevision := fixture.Overview.GetState()["modelRevision"]
+      before := fixture.Overview.GetState()
       record := fixture.Runtime.Cache.GetByHwnd(1001)
       record.DisplayTitle := "New document"
-      payload := Map("requestId", "stale-move", "basedOnRevision", previousRevision, "workspaceId", "workspace-3", "runtimeRecordId", record.RuntimeRecordId)
+      record.State.Observed["geometry"]["left"] := 250
+      fixture.Runtime.ForegroundId := fixture.Runtime.Cache.GetByHwnd(1002).RuntimeRecordId
+      fixture.Runtime.Model.GetWorkspace("workspace-3").FocusHistory := []
+      fixture.Runtime.Model.GetWorkspace("workspace-1").CustomName := "Work"
+      fixture.Runtime.Model.PublishRevision()
+      fixture.Overview.LastError := "An old command failed"
+      after := fixture.Overview.GetState()
+      Yunit.assert(after["modelRevision"] > before["modelRevision"] && after["commandRevision"] = before["commandRevision"], "title, preview geometry, focus, appearance, model publications, and messages must update only the display revision")
+      payload := Map("requestId", "display-move", "basedOnRevision", before["commandRevision"], "workspaceId", "workspace-3", "runtimeRecordId", record.RuntimeRecordId)
       reply := fixture.Overview.HandleCommand("MoveWorkspaceWindow", payload)
-      Yunit.assert(!reply["ok"] && reply["error"]["code"] = "stale-revision" && fixture.Runtime.MoveCount = 0, "a title or geometry update must invalidate a mutation based on older browser state")
-      Yunit.assert(reply["modelRevision"] > previousRevision && reply["state"]["workspaces"][1]["windows"][1]["title"] = "New document", "a rejection must carry the newest host state")
+      Yunit.assert(reply["ok"] && fixture.Runtime.MoveCount = 1 && record.WorkspaceId = "workspace-3", "a drop must remain valid after display-only updates")
+      Yunit.assert(reply["state"]["commandRevision"] > before["commandRevision"], "the committed source-workspace change must publish a new command revision")
     } finally fixture.Stop()
   }
 
@@ -454,10 +464,10 @@ class SyntheticWorkspacesOverviewTests {
     try {
       fixture.Overview.Show()
       record := fixture.Runtime.Cache.GetByHwnd(1001)
-      payload := Map("requestId", "captured-change", "basedOnRevision", fixture.Overview.GetState()["modelRevision"], "workspaceId", "workspace-3", "runtimeRecordId", record.RuntimeRecordId)
-      fixture.Runtime.OnDrain := () => record.DisplayTitle := "Changed while queued"
+      payload := Map("requestId", "captured-change", "basedOnRevision", fixture.Overview.GetState()["commandRevision"], "workspaceId", "workspace-3", "runtimeRecordId", record.RuntimeRecordId)
+      fixture.Runtime.OnDrain := () => record.AssignWorkspace("workspace-2")
       reply := fixture.Overview.HandleCommand("MoveWorkspaceWindow", payload)
-      Yunit.assert(!reply["ok"] && reply["error"]["code"] = "stale-revision" && !fixture.Runtime.MoveCount, "captured native changes must invalidate the old browser revision before mutation")
+      Yunit.assert(!reply["ok"] && reply["error"]["code"] = "stale-revision" && !fixture.Runtime.MoveCount, "a captured source-workspace change must invalidate the old command revision before mutation")
       Yunit.assert(fixture.Runtime.DrainCount = 1 && !fixture.Runtime.RefreshCount, "the overview must drain once instead of reading all windows")
     } finally fixture.Stop()
   }
@@ -506,9 +516,92 @@ class SyntheticWorkspacesOverviewTests {
       Yunit.assert(!InStr(jsongo.Stringify(reply), "Private") && InStr(reply["state"]["lastError"], "switching is stopped"), "a native queue error must use a safe overview error")
     } finally fixture.Stop()
   }
+
+  T23_QueuedTitleChangeDoesNotRejectAWorkspaceClick() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Overview.Show()
+      before := fixture.Overview.GetState()
+      record := fixture.Runtime.Cache.GetByHwnd(1001)
+      fixture.Runtime.OnDrain := () => record.DisplayTitle := "Changed while queued"
+      payload := Map("requestId", "display-switch", "basedOnRevision", before["commandRevision"], "workspaceId", "workspace-4")
+      reply := fixture.Overview.HandleCommand("SwitchWorkspace", payload)
+      Yunit.assert(reply["ok"] && fixture.Runtime.SwitchCount = 1 && fixture.Runtime.DrainCount = 1, "a title event queued before a workspace click must not reject the switch")
+      Yunit.assert(reply["modelRevision"] > before["modelRevision"] && !fixture.Overview.IsOpen(), "the accepted click must close the overview and return a newer display state")
+    } finally fixture.Stop()
+  }
+
+  T24_DisplayChangesDoNotRejectAWindowFocusChoice() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Overview.Show()
+      before := fixture.Overview.GetState()
+      record := fixture.Runtime.Cache.GetByHwnd(1002)
+      record.DisplayTitle := "Another tab"
+      record.State.Observed["minimized"] := true
+      payload := Map("requestId", "display-focus", "basedOnRevision", before["commandRevision"], "runtimeRecordId", record.RuntimeRecordId)
+      reply := fixture.Overview.HandleCommand("FocusWorkspaceWindow", payload)
+      Yunit.assert(reply["ok"] && fixture.Runtime.FocusCount = 1, "a display update or minimized state must not cancel a fresh focus choice")
+    } finally fixture.Stop()
+  }
+
+  T25_ReusedWindowHandleRejectsTheOldRuntimeIdentity() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Overview.Show()
+      before := fixture.Overview.GetState()
+      oldRuntimeId := fixture.Runtime.Cache.GetByHwnd(1001).RuntimeRecordId
+      fixture.Runtime.OnDrain := ReplaceSyntheticOverviewWindow.Bind(fixture.Runtime)
+      payload := Map("requestId", "reused-move", "basedOnRevision", before["commandRevision"], "workspaceId", "workspace-3", "runtimeRecordId", oldRuntimeId)
+      reply := fixture.Overview.HandleCommand("MoveWorkspaceWindow", payload)
+      Yunit.assert(!reply["ok"] && reply["error"]["code"] = "stale-revision" && !fixture.Runtime.MoveCount, "a reused HWND must not move the replacement window")
+      Yunit.assert(fixture.Runtime.Cache.GetByHwnd(1001).RuntimeRecordId != oldRuntimeId, "the replacement must have a new runtime identity")
+    } finally fixture.Stop()
+  }
+
+  T26_SlotChangesAndReopenedSessionsRejectOldCommands() {
+    for changeKind in ["slot", "session"] {
+      fixture := SyntheticOverviewFixture()
+      try {
+        fixture.Overview.Show()
+        before := fixture.Overview.GetState()
+        if (changeKind = "slot")
+          fixture.Runtime.Model.SwapSlots("n", "e")
+        else {
+          fixture.Overview.Hide()
+          fixture.Overview.Show()
+        }
+        payload := Map("requestId", "old-" changeKind, "basedOnRevision", before["commandRevision"], "workspaceId", "workspace-4")
+        reply := fixture.Overview.HandleCommand("SwitchWorkspace", payload)
+        Yunit.assert(!reply["ok"] && reply["error"]["code"] = "stale-revision" && !fixture.Runtime.SwitchCount, "a changed " changeKind " must reject a command from the old view")
+      } finally fixture.Stop()
+    }
+  }
+
+  T27_DisappearanceAndSupportChangesStillInvalidateCommands() {
+    for changeKind in ["disappearance", "support"] {
+      fixture := SyntheticOverviewFixture()
+      try {
+        fixture.Overview.Show()
+        before := fixture.Overview.GetState()
+        record := fixture.Runtime.Cache.GetByHwnd(1001)
+        if (changeKind = "disappearance")
+          fixture.Runtime.Cache.RemoveByHwnd(record.Hwnd)
+        else
+          record.SetClassification("unsupported", "Test window stopped responding")
+        payload := Map("requestId", "changed-" changeKind, "basedOnRevision", before["commandRevision"], "workspaceId", "workspace-3", "runtimeRecordId", record.RuntimeRecordId)
+        reply := fixture.Overview.HandleCommand("MoveWorkspaceWindow", payload)
+        Yunit.assert(!reply["ok"] && reply["error"]["code"] = "stale-revision" && !fixture.Runtime.MoveCount, "a real window " changeKind " must still invalidate the command")
+      } finally fixture.Stop()
+    }
+  }
 }
 
 FailSyntheticOverviewCapturedEvents(runtime) {
   runtime.SwitchingEnabled := false
   throw Error("Native callback failure C:\Private\window-state.json")
+}
+
+ReplaceSyntheticOverviewWindow(runtime) {
+  return runtime.Cache.Upsert(Map("hwnd", 1001, "pid", 9001, "ownerHwnd", 0, "rootOwnerHwnd", 1001, "classification", "managed", "classificationReason", "Replacement window", "title", "Replacement", "visible", true), "workspace-1")
 }

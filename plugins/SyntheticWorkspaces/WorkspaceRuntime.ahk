@@ -290,10 +290,19 @@ class SyntheticWorkspaceRuntime {
     return this._runSwitchTransaction(workspaceId, Map())
   }
 
-  MoveWindowToWorkspace(workspaceId, windowHwnd:=0, preserveForeground:=false) {
+  MoveWindowToWorkspace(workspaceId, windowHwnd:=0, preserveForeground:=false, expectedRuntimeId:="") {
     this._requireSwitchingAvailable()
     this.Model.GetWorkspace(workspaceId)
+    expectedRecord := expectedRuntimeId != "" ? this.Cache.GetByRuntimeId(expectedRuntimeId) : 0
+    if (expectedRuntimeId != "" && (!IsObject(expectedRecord) || expectedRecord.Hwnd != windowHwnd))
+      throw ValueError("The selected workspace window is no longer available")
+    expectedSourceId := IsObject(expectedRecord) ? expectedRecord.WorkspaceId : ""
     this.Refresh()
+    if (expectedRuntimeId != "") {
+      refreshedRecord := this.Cache.GetByHwnd(windowHwnd)
+      if (!IsObject(refreshedRecord) || refreshedRecord.RuntimeRecordId != expectedRuntimeId || refreshedRecord.WorkspaceId != expectedSourceId)
+        throw ValueError("The selected workspace window changed before the move")
+    }
     assignmentRollback := this._assignOwnerGroupToWorkspace(this._resolveActionRecord(windowHwnd), workspaceId)
     return this._runSwitchTransaction(this.Model.GetActiveWorkspaceId(), assignmentRollback, preserveForeground)
   }
@@ -421,11 +430,21 @@ class SyntheticWorkspaceRuntime {
         if (applySucceeded && !this._transactionStale) {
           this._transactionPhase := "verify"
           lastFailureReason := "phase=verify workspace switch verification failed"
-          try verified := !!this.PlacementBackend.VerifyPlan(plan)
-          catch Error as verifyError
+          try {
+            if (HasMethod(this.PlacementBackend, "WaitForPlan"))
+              verified := !!this.PlacementBackend.WaitForPlan(plan, this._continuePlanVerification.Bind(this, plan))
+            else
+              verified := !!this.PlacementBackend.VerifyPlan(plan)
+          }
+          catch Error as verifyError {
+            if (this._windowEventDeliveryFailed)
+              throw verifyError
             lastFailureReason := "phase=verify " verifyError.Message
+          }
           if (!verified && HasProp(this.PlacementBackend, "LastVerificationError") && Type(this.PlacementBackend.LastVerificationError) = "String" && this.PlacementBackend.LastVerificationError != "")
             lastFailureReason := "phase=verify " this.PlacementBackend.LastVerificationError
+          if (!this._transactionGuard || this._activePlan != plan || !this.IsRunning())
+            throw Error("Synthetic workspace switch was stopped during confirmation")
         }
         if (verified && !this._transactionStale) {
           this._transactionPhase := "after-verify"
@@ -493,6 +512,12 @@ class SyntheticWorkspaceRuntime {
         this._savePersistedState(true)
       this._notifyStateChanged()
     }
+  }
+
+  _continuePlanVerification(plan) {
+    if (!this._transactionGuard || this._activePlan != plan || this._transactionStale || !this.IsSwitchingEnabled())
+      return false
+    return this._drainCapturedWindowEvents() && this._transactionGuard && this._activePlan = plan && !this._transactionStale && this.IsSwitchingEnabled()
   }
 
   _buildSwitchPlan(transactionId, sourceWorkspaceId, destinationWorkspaceId, rollbackSnapshot, candidateFocusHistories, priorFocusHwnd) {

@@ -302,7 +302,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
 
   _onGuiClose(*) {
     try {
-      request := Map("requestId", "host-close-" this._nextCloseNumber, "basedOnRevision", this._latestState.Get("modelRevision", 0))
+      request := Map("requestId", "host-close-" this._nextCloseNumber, "basedOnRevision", this._latestState.Get("commandRevision", 0))
       this._nextCloseNumber += 1
       this._commandCallback.Call("CloseWorkspaceOverview", request)
     } catch Error as closeError {

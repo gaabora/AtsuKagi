@@ -106,6 +106,21 @@ class SyntheticWorkspaceContractPlacementBackend extends WindowsSyntheticWorkspa
   }
 }
 
+class SyntheticWorkspaceContractPlanWaiter extends SyntheticWorkspaceContractPlacementBackend {
+  __New(results) {
+    super.__New()
+    this.Results := results
+    this.VerifyCount := 0
+  }
+
+  VerifyPlan(plan) {
+    this.VerifyCount += 1
+    verified := this.Results.Length ? this.Results.RemoveAt(1) : false
+    this.LastVerificationError := verified ? "" : "property=stack expected=settled actual=pending"
+    return verified
+  }
+}
+
 class SyntheticWorkspacesWindowsContractTests {
   Begin() {
     this.Backend := SyntheticWorkspaceContractPlacementBackend()
@@ -252,6 +267,81 @@ class SyntheticWorkspacesWindowsContractTests {
     Yunit.Assert(failing.DrainPending()["status"] = "failed" && failing.LastCallbackError != "", "callback failures must be sticky until cleanup")
   }
 
+  T17_PlanWaiterChecksCapturedEventsEvenAfterImmediateVerification() {
+    backend := SyntheticWorkspaceContractPlanWaiter([true])
+    callbacks := []
+    Yunit.Assert(backend.WaitForPlan(this.Plan, () => (callbacks.Push(true), true)) && callbacks.Length = 1 && backend.VerifyCount = 1, "verified placement must still pass the captured-event guard before success")
+  }
+
+  T18_PlanWaiterAcceptsOnlyTheLaterVerifiedState() {
+    backend := SyntheticWorkspaceContractPlanWaiter([false, false, true])
+    callbacks := []
+    Yunit.Assert(backend.WaitForPlan(this.Plan, () => (callbacks.Push(true), true)) && backend.VerifyCount = 3 && callbacks.Length = 5, "pending placement must be guarded after verification and before each retry")
+    Yunit.Assert(backend.LastVerificationError = "", "a later successful verification must clear its pending reason")
+  }
+
+  T19_PlanWaiterStopsImmediatelyWhenTheTransactionBecomesStale() {
+    backend := SyntheticWorkspaceContractPlanWaiter([false, true])
+    Yunit.Assert(!backend.WaitForPlan(this.Plan, () => false) && backend.VerifyCount = 1, "a real external change must stop settling before another verification")
+    Yunit.Assert(InStr(backend.LastVerificationError, "property=stack"), "an aborted wait must retain its last verification reason")
+    verifiedBackend := SyntheticWorkspaceContractPlanWaiter([true])
+    Yunit.Assert(!verifiedBackend.WaitForPlan(this.Plan, () => false), "a verified native state must not bypass a stale transaction guard")
+  }
+
+  T20_PlanWaiterKeepsOneDeadlineWithoutReapplying() {
+    backend := SyntheticWorkspaceContractPlanWaiter([])
+    startedAt := A_TickCount
+    Yunit.Assert(!backend.WaitForPlan(this.Plan, () => true), "unconfirmed placement must fail when the one deadline ends")
+    Yunit.Assert(A_TickCount - startedAt >= 250 && backend.VerifyCount > 1 && InStr(backend.LastVerificationError, "actual=pending"), "the bounded wait must retain the final read-back reason")
+  }
+
+  T21_PlanWaiterDoesNotHideCallbackFailures() {
+    backend := SyntheticWorkspaceContractPlanWaiter([true])
+    caughtMessage := ""
+    try backend.WaitForPlan(this.Plan, () => Integer("failed event guard"))
+    catch Error as guardError
+      caughtMessage := guardError.Message
+    Yunit.Assert(caughtMessage != "" && backend.VerifyCount = 1, "a captured-event callback failure must propagate through the normal transaction cleanup")
+  }
+
+  T22_PlanWaiterChecksForStopBeforeAnotherNativeRead() {
+    backend := SyntheticWorkspaceContractPlanWaiter([false, true])
+    callbacks := []
+    continued := backend.WaitForPlan(this.Plan, () => (callbacks.Push(true), callbacks.Length = 1))
+    Yunit.Assert(!continued && backend.VerifyCount = 1 && callbacks.Length = 2, "stop during a local yield must prevent the next native verification")
+  }
+
+  T23_StackDiagnosticsDescribeOnlySafeWindowIdentity() {
+    this.WindowPlan["record"] := {Classification: "owned-dialog", ExecutableName: "AutoHotkey64.exe", WindowClass: "#32770", Title: "Private title", Hwnd: 101, Pid: 900, ExecutablePath: "C:\Private\app.exe"}
+    description := this.Backend._describePlanWindow(this.Plan, 101)
+    for detail in ["test-window", "class=owned-dialog", "app=AutoHotkey64.exe", "windowClass=#32770"]
+      Yunit.Assert(InStr(description, detail), "verification identity must include " detail)
+    Yunit.Assert(!InStr(description, "Private") && !RegExMatch(description, "i)(title|hwnd|pid|path)="), "verification identity must not contain window content or native identifiers")
+    this.WindowPlan.Delete("record")
+    Yunit.Assert(this.Backend._describePlanWindow(this.Plan, 101) = "test-window", "record-free fake plans must keep the runtime-ID fallback")
+  }
+
+  T24_PlanWaiterDoesNotReadAfterASlowRetryGuard() {
+    backend := SyntheticWorkspaceContractPlanWaiter([false, true])
+    guardState := Map("calls", 0)
+    settled := backend.WaitForPlan(this.Plan, SlowSyntheticWorkspaceRetryGuard.Bind(guardState))
+    Yunit.Assert(!settled && backend.VerifyCount = 1 && guardState["calls"] = 2, "a guard that uses the remaining budget must prevent a later native read")
+    Yunit.Assert(InStr(backend.LastVerificationError, "actual=pending"), "an expired retry must preserve its last native verification failure")
+  }
+
+  T25_PlanWaiterDoesNotAcceptALateGuardedSuccess() {
+    backend := SyntheticWorkspaceContractPlanWaiter([true])
+    Yunit.Assert(!backend.WaitForPlan(this.Plan, () => (Sleep(260), true)) && backend.VerifyCount = 1, "a slow guard must not turn a late confirmation into a successful commit")
+    Yunit.Assert(InStr(backend.LastVerificationError, "property=settle") && InStr(backend.LastVerificationError, "deadline-expired"), "a late verified state must have a clear confirmation-deadline reason")
+  }
+
+}
+
+SlowSyntheticWorkspaceRetryGuard(state) {
+  state["calls"] += 1
+  if (state["calls"] = 2)
+    Sleep(260)
+  return true
 }
 
 ReadSyntheticContractMetadataAndEmit(eventService, state) {

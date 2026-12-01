@@ -147,7 +147,7 @@ Visual states:
 - An ambiguous or session-only window may move for the current session without guessed persistent identity.
 - A rejected drop restores the prior UI state and shows the returned reason.
 - A stopped engine leaves the overview available for viewing and closing, but disables drag, focus, and workspace switching. The host enforces the same rule before expensive reads. Send an explicit switching capability in every overview snapshot.
-- Opening uses the event-driven window cache. Before a mutating command, settle captured window events and then compare its revision. Keep the fresh selected-window checks and guarded transaction reads before applying a change.
+- Opening uses the event-driven window cache. Before a mutating command, settle captured window events and then compare its command revision. Keep the fresh selected-window checks and guarded transaction reads before applying a change. A move must still refer to the same runtime window and source workspace after its fresh read.
 - Moving or resizing inside one workspace preview is outside the MVP and belongs to [`OVERVIEW-6`](#overview-6).
 
 ### Main application settings
@@ -323,7 +323,8 @@ Bridge rules:
 
 - Use JSON for structured input and output.
 - Include a monotonic `modelRevision` in every full state and pushed update.
-- Give each mutation a unique `requestId` and `basedOnRevision`.
+- Include a separate monotonic `commandRevision` for session, open/enabled state, slot mapping, and live preview-window identity and workspace assignment. Window titles, preview geometry, focus markers, appearance, messages, and model publication alone must not change this revision.
+- Give each mutation a unique `requestId` and `basedOnRevision` from `commandRevision`, not from the display revision. A drag keeps the command revision from its start.
 - Return the same request ID and the resulting revision in success or error.
 - Reject a stale mutation when it could overwrite newer host state.
 - JavaScript ignores older revisions and rolls back only the optimistic change linked to a rejected request ID.
@@ -340,6 +341,7 @@ Bridge rules:
 - UI drag and settings state stays local until a command is accepted.
 - A failed command restores only the visual change linked to its `requestId`.
 - A stale reply cannot undo a newer accepted change.
+- A new view selection clears the old local command error, but keeps any current host warning.
 - A failed WebView command does not change persisted state.
 - Opening or closing the overview cannot change the active application unexpectedly.
 - Overview close always removes its router contexts.

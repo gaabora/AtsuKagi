@@ -105,6 +105,27 @@ class WindowsSyntheticWorkspacePlacementBackend {
     return true
   }
 
+  WaitForPlan(plan, continueCallback) {
+    startedAt := A_TickCount
+    firstVerification := true
+    loop {
+      if (!firstVerification) {
+        if (A_TickCount - startedAt >= 250 || !continueCallback.Call() || A_TickCount - startedAt >= 250)
+          return false
+      }
+      firstVerification := false
+      verified := this.VerifyPlan(plan)
+      if (!continueCallback.Call())
+        return false
+      if (verified)
+        return A_TickCount - startedAt < 250 ? true : this._verificationFailed("property=settle expected=confirmation-within-250ms actual=deadline-expired")
+      remainingMs := 250 - (A_TickCount - startedAt)
+      if (remainingMs <= 0)
+        return false
+      Sleep(Min(10, remainingMs))
+    }
+  }
+
   _verificationFailed(reason) {
     this.LastVerificationError := reason
     return false
@@ -112,8 +133,17 @@ class WindowsSyntheticWorkspacePlacementBackend {
 
   _describePlanWindow(plan, windowHwnd) {
     for windowPlan in plan["windows"] {
-      if (windowPlan["hwnd"] = windowHwnd)
-        return windowPlan.Get("runtimeRecordId", "unknown-window")
+      if (windowPlan["hwnd"] != windowHwnd)
+        continue
+      description := windowPlan.Get("runtimeRecordId", "unknown-window")
+      record := windowPlan.Get("record", 0)
+      if (IsObject(record)) {
+        for label, propertyName in Map("class", "Classification", "app", "ExecutableName", "windowClass", "WindowClass") {
+          if (HasProp(record, propertyName))
+            description .= " " label "=" record.%propertyName%
+        }
+      }
+      return description
     }
     return windowHwnd ? "outside-plan" : "no-window"
   }

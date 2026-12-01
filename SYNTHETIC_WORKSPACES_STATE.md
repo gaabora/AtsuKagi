@@ -206,6 +206,8 @@ A switch is one guarded transaction:
 
 Each pending entry records the transaction ID, runtime record ID, property, prior value, and expected target. A failed transaction does not change or save `activeWorkspaceId`.
 
+A successful native apply can return before Windows finishes an asynchronous operation. Keep the guard and pending entries active while reading back the result. The Windows backend allows one 250 ms retry window per apply, without applying the plan again inside that wait. Process captured events between checks. Stop waiting on a real external change, service stop, or event-delivery failure. Keep the final read-back, commit barriers, and single repair limit. This retry window does not put a hard time limit on an individual native read or event callback.
+
 ### Desktop covers
 
 - Create one non-activating cover per monitor.
