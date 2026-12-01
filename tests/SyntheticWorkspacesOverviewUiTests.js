@@ -3,8 +3,9 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const uiPath = path.join(__dirname, '..', 'plugins', 'SyntheticWorkspaces', 'ui');
-const { SLOT_GRID, SLOT_DETAILS, OverviewModel, nextSlot, nearestWindow, previewBounds, rectPercent, fitPreview, safeColor, textColor, safeIcon, workspaceHeading } = require(path.join(uiPath, 'overview.js'));
+const { SLOT_GRID, SLOT_DETAILS, OverviewModel, OverviewJournal, copyJournalText, nextSlot, nearestWindow, previewBounds, rectPercent, fitPreview, safeColor, textColor, safeIcon, workspaceHeading } = require(path.join(uiPath, 'overview.js'));
 let passedChecks = 0;
 
 function test(name, callback) {
@@ -459,4 +460,250 @@ test('T40_NewViewSelectionsClearOnlyOldLocalCommandErrors', () => {
   assert.equal(model.pending.size, 0);
 });
 
-process.stdout.write('Passed checks: ' + passedChecks + '\n');
+test('T41_JournalKeepsAtMost300CombinedRows', () => {
+  const journal = new OverviewJournal(() => 10000);
+  for (let idx = 1; idx <= 305; idx += 1) journal.append('ACTION', { action: 'confirm', number: idx });
+  assert.equal(journal.entries.length, 300);
+  assert.equal(journal.entries[0].details.number, '6');
+  journal.receiveDiagnostics({ sequence: 2, nowMs: 2000, entries: [1, 2].map(sequence => ({ sequence, timeMs: 2000, stage: 'host-result', details: { requestId: 'host-' + sequence } })) });
+  assert.equal(journal.entries.length, 300);
+  assert.equal(journal.entries.filter(entry => entry.origin === 'HOST').length, 2);
+});
+
+test('T42_HostRowsMergeOnceWithTheirMappedTime', () => {
+  const journal = new OverviewJournal(() => 10000);
+  const first = { sequence: 1, timeMs: 900, stage: 'command-rejected', elapsedMs: 14.6, details: { requestId: 'request-one', errorCode: 'stale-revision' } };
+  const snapshot = { sequence: 1, nowMs: 1000, entries: [first, first], dropped: 0 };
+  assert.equal(journal.receiveDiagnostics(snapshot), true);
+  assert.equal(journal.entries.length, 1);
+  assert.equal(journal.entries[0].timeMs, 9900);
+  assert.equal(journal.entries[0].elapsedMs, 15);
+  assert.equal(journal.receiveDiagnostics(snapshot), false);
+  assert.equal(journal.receiveDiagnostics({ sequence: 0, entries: [] }), false);
+  assert.equal(journal.entries.length, 1);
+  assert.equal(journal.receiveDiagnostics({ sequence: 2, nowMs: 1000, entries: [], dropped: 5 }), true);
+  assert.equal(journal.dropped, 5);
+});
+
+test('T43_ClearViewDoesNotRestoreOlderHostRows', () => {
+  const journal = new OverviewJournal(() => 10000);
+  const entry = sequence => ({ sequence, timeMs: 1000, stage: 'event-' + sequence, details: {} });
+  journal.receiveDiagnostics({ sequence: 2, nowMs: 1000, entries: [entry(1), entry(2)] });
+  journal.append('ACTION', { action: 'confirm' });
+  journal.clearView();
+  assert.equal(journal.entries.length, 0);
+  assert.equal(journal.hostSequence, 2);
+  journal.receiveDiagnostics({ sequence: 2, nowMs: 1000, entries: [entry(1), entry(2)] });
+  assert.equal(journal.entries.length, 0);
+  journal.receiveDiagnostics({ sequence: 3, nowMs: 1000, entries: [entry(1), entry(2), entry(3)] });
+  assert.equal(journal.entries.length, 1);
+  assert.equal(journal.entries[0].stage, 'event-3');
+});
+
+test('T44_JournalUsesBoundedScalarTextOnly', () => {
+  const journal = new OverviewJournal(() => 10000);
+  const entry = journal.append('REJECT\nnext', { reason: '<img>\nA'.repeat(100), nested: { secret: true }, list: ['key'], valid: true });
+  assert.equal(entry.stage, 'REJECT next');
+  assert.equal(entry.details.reason.length, 300);
+  assert.equal(entry.details.valid, 'true');
+  assert.equal(Object.hasOwn(entry.details, 'nested'), false);
+  assert.equal(Object.hasOwn(entry.details, 'list'), false);
+  assert.equal(journal.text().split('\n').length, 1);
+  assert.match(journal.text(), /UI REJECT next/);
+});
+
+test('T45_MoveIsConfirmedOnlyByReturnedHostAssignment', () => {
+  const model = readyModel();
+  const journal = new OverviewJournal(() => 10000);
+  const request = model.moveWindow('window-one', 'workspace-e');
+  assert.equal(model.displayWorkspaces().find(workspace => workspace.slot === 'e').windows.length, 1);
+  journal.recordReply(request, { ok: true, modelRevision: 1, state: state() }, 'workspace-n', 82);
+  assert.equal(journal.entries[0].stage, 'REPLY');
+  assert.equal(journal.entries[0].details.actualWorkspaceId, 'workspace-n');
+  const confirmed = state(2);
+  confirmed.workspaces.find(workspace => workspace.slot === 'e').windows.push(confirmed.workspaces[0].windows.shift());
+  journal.recordReply(request, { ok: true, modelRevision: 2, state: confirmed }, 'workspace-n', 93);
+  assert.equal(journal.entries[1].stage, 'CONFIRMED');
+  assert.equal(journal.entries[1].details.sourceWorkspaceId, 'workspace-n');
+  assert.equal(journal.entries[1].details.sourceSlot, 'N');
+  assert.equal(journal.entries[1].details.destinationSlot, 'E');
+  assert.equal(journal.entries[1].details.actualWorkspaceId, 'workspace-e');
+  assert.equal(journal.entries[1].details.actualSlot, 'E');
+  assert.equal(journal.entries[1].elapsedMs, 93);
+  journal.recordReply(request, { ok: false, modelRevision: 3, error: { code: 'stale-revision', message: 'Select the item again' } }, 'workspace-n', 101);
+  assert.equal(journal.entries[2].stage, 'REJECT');
+  assert.equal(journal.entries[2].details.requestId, request.payload.requestId);
+  assert.equal(journal.entries[2].details.errorCode, 'stale-revision');
+});
+
+test('T46_JournalSurvivesViewSessionsWithoutChangingModelRevisions', () => {
+  const model = readyModel();
+  const journal = new OverviewJournal(() => 10000);
+  const original = clone(model.state);
+  journal.append('ACTION', { action: 'confirm' });
+  journal.receiveDiagnostics({ sequence: 1, nowMs: 1000, entries: [{ sequence: 1, timeMs: 1000, stage: 'background-failure', details: { reason: 'Stack verification failed' } }] });
+  assert.deepEqual(model.state, original);
+  assert.equal(model.revision, 1);
+  assert.equal(model.commandRevision, 1);
+  model.receiveState({ ...state(2), isOpen: false });
+  model.receiveState({ ...state(3), overviewSessionId: 2 });
+  assert.equal(journal.entries.length, 2);
+});
+
+function journalDom() {
+  const elements = new Map();
+  let gridRenders = 0;
+  let focusCalls = 0;
+  let copiedText = '';
+  function makeElement(id = '') {
+    return {
+      id, listeners: {}, scrollTop: 0, scrollHeight: 0, clientHeight: 50, dataset: {}, style: {}, disabled: false,
+      addEventListener(name, callback) { this.listeners[name] = callback; },
+      matches(selector) { return selector === '.overview-shell button' && ['journal-copy', 'journal-clear'].includes(this.id); },
+      closest() { return null; },
+      click() { if (!this.disabled) return this.listeners.click?.(); },
+      focus() { focusCalls += 1; },
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+      replaceChildren() { gridRenders += 1; },
+      set textContent(value) { this.content = value; this.scrollHeight = value.split('\n').length * 18; },
+      get textContent() { return this.content || ''; }
+    };
+  }
+  const document = {
+    activeElement: null,
+    getElementById(id) { if (!elements.has(id)) elements.set(id, makeElement(id)); return elements.get(id); },
+    addEventListener() {}
+  };
+  const window = {
+    document, navigator: { clipboard: { async writeText(text) { copiedText = text; } } },
+    performance: { now: () => 10 },
+    chrome: { webview: { hostObjects: { GetWorkspaceOverviewState: () => new Promise(() => {}) } } },
+    addEventListener() {}, requestAnimationFrame() {}
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(uiPath, 'overview.js'), 'utf8'), { window, ResizeObserver: class { observe() {} } });
+  return { window, document, elements, counts: () => ({ gridRenders, focusCalls }), copied: () => copiedText };
+}
+
+test('T47_DiagnosticsUpdateOnlyJournalAndKeepManualScrollAndFocus', () => {
+  const fixture = journalDom();
+  const lines = fixture.elements.get('journal-lines');
+  lines.scrollTop = 42;
+  lines.scrollHeight = 900;
+  fixture.document.activeElement = lines;
+  const before = fixture.counts();
+  const snapshot = { sequence: 1, nowMs: 1000, entries: [{ sequence: 1, timeMs: 900, stage: 'background-failure', details: { reason: 'Apply failed' } }] };
+  assert.equal(fixture.window.WorkspaceOverview.receiveDiagnostics(snapshot), true);
+  assert.match(lines.textContent, /background-failure/);
+  assert.equal(lines.scrollTop, 42);
+  assert.equal(fixture.document.activeElement, lines);
+  assert.deepEqual(fixture.counts(), before);
+  assert.equal(fixture.window.WorkspaceOverview.receiveDiagnostics(snapshot), true);
+  assert.equal(fixture.window.WorkspaceOverview.receiveDiagnostics({ sequence: 0, entries: [] }), true);
+  assert.equal(fixture.window.WorkspaceOverview.receiveDiagnostics({ sequence: 2 }), false);
+  assert.deepEqual(fixture.counts(), before);
+});
+
+test('T48_ConfirmOnClearViewDoesNotSendAWorkspaceCommand', () => {
+  const fixture = journalDom();
+  fixture.window.WorkspaceOverview.receiveDiagnostics({ sequence: 1, entries: [{ sequence: 1, stage: 'background-failure', details: {} }] });
+  fixture.document.activeElement = fixture.elements.get('journal-clear');
+  fixture.window.WorkspaceOverview.input('confirm', 'Enter');
+  assert.equal(fixture.elements.get('journal-lines').textContent, '');
+  assert.equal(fixture.elements.get('journal-status').textContent, 'View cleared');
+  fixture.window.WorkspaceOverview.receiveDiagnostics({ sequence: 1, entries: [{ sequence: 1, stage: 'background-failure', details: {} }] });
+  assert.equal(fixture.elements.get('journal-lines').textContent, '');
+  assert.equal(fixture.counts().gridRenders, 0);
+});
+
+test('T49_ActionLoggingDoesNotObservePassiveKeysOrFloodPointerMoves', () => {
+  const source = fs.readFileSync(path.join(uiPath, 'overview.js'), 'utf8');
+  const keyListener = source.slice(source.indexOf("document.addEventListener('keydown'"), source.indexOf("document.getElementById('back-button').addEventListener"));
+  assert.doesNotMatch(keyListener, /trace\(|journal\./);
+  assert.match(source, /if \(!drag\.moved\) trace\('DRAG START'/);
+  assert.match(source, /finishDrag\('Pointer was cancelled'\)/);
+  assert.match(source, /finishDrag\('Overview lost focus'\)/);
+  const fixture = journalDom();
+  const before = fixture.elements.get('journal-lines').textContent;
+  fixture.window.WorkspaceOverview.input('random-text-key', 'KeyX');
+  assert.equal(fixture.elements.get('journal-lines').textContent, before);
+  fixture.window.WorkspaceOverview.input('north', 'KeyW');
+  assert.match(fixture.elements.get('journal-lines').textContent, /ACTION.*action=north.*keyId=KeyW/);
+  assert.match(fixture.elements.get('journal-lines').textContent, /LOCAL.*no command sent/);
+});
+
+test('T50_InvalidHostClockUsesTheReceiveTime', () => {
+  const journal = new OverviewJournal(() => 10000);
+  journal.receiveDiagnostics({ sequence: 1, nowMs: 'bad-clock', entries: [{ sequence: 1, timeMs: 123, stage: 'failure', details: {} }] });
+  assert.equal(journal.entries[0].timeMs, 10000);
+  journal.receiveDiagnostics({ sequence: 2, nowMs: 1000, entries: [{ sequence: 2, timeMs: 1001, stage: 'failure', details: {} }] });
+  assert.equal(journal.entries[1].timeMs, 10000);
+  assert.equal(journal.entries[0].elapsedMs, -1);
+  assert.match(journal.text(), /\? ms/);
+  assert.doesNotMatch(journal.text(), /\| 0 ms/);
+});
+
+test('T51_OlderRepliesKeepTheirRealResultButDoNotClaimCurrentUiState', () => {
+  const model = readyModel();
+  const request = model.moveWindow('window-one', 'workspace-e');
+  const journal = new OverviewJournal(() => 10000);
+  const original = clone(model.state);
+  journal.recordReply(request, { ok: true, modelRevision: 1, state: state() }, 'workspace-n', 50, true);
+  journal.recordReply(request, { ok: false, modelRevision: 1, error: { code: 'stale-revision', message: 'Old rejection' } }, 'workspace-n', 51, true);
+  assert.equal(journal.entries[0].stage, 'OLDER REPLY');
+  assert.equal(journal.entries[0].details.result, 'accepted; state not confirmed');
+  assert.equal(journal.entries[0].details.stateResult, 'older state ignored by UI');
+  assert.equal(journal.entries[1].stage, 'OLDER REPLY');
+  assert.equal(journal.entries[1].details.result, 'rejected by host');
+  assert.equal(journal.entries[1].details.errorCode, 'stale-revision');
+  assert.deepEqual(model.state, original);
+});
+
+test('T52_UnknownHostDurationIsNotShownAsZero', () => {
+  const journal = new OverviewJournal(() => 10000);
+  journal.receiveDiagnostics({ sequence: 1, nowMs: -1, entries: [{ sequence: 1, timeMs: -1, elapsedMs: -1, stage: 'failure', details: {} }] });
+  assert.equal(journal.entries[0].elapsedMs, -1);
+  assert.match(journal.text(), /failure \| \? ms/);
+  journal.append('LOCAL', { action: 'confirm' });
+  assert.equal(journal.entries[1].elapsedMs, 0);
+  assert.match(journal.text(), /LOCAL.*\| 0 ms/);
+});
+
+async function copyChecks() {
+  try {
+    let copied = '';
+    assert.equal(await copyJournalText('sample journal', { clipboard: { async writeText(value) { copied = value; } } }, {}), true);
+    assert.equal(copied, 'sample journal');
+    const fixture = journalDom();
+    fixture.document.activeElement = fixture.elements.get('journal-copy');
+    await fixture.elements.get('journal-copy').click();
+    assert.match(fixture.copied(), /SENT/);
+    assert.equal(fixture.elements.get('journal-status').textContent, 'Copied');
+    passedChecks += 1;
+    process.stdout.write('PASS: SyntheticWorkspacesOverviewUiTests.T53_CopyUsesOnlyTheFakeClipboard\n');
+  } catch (error) {
+    process.exitCode = 1;
+    process.stdout.write('FAIL: SyntheticWorkspacesOverviewUiTests.T53_CopyUsesOnlyTheFakeClipboard\n' + error.stack + '\n');
+  }
+  try {
+    let selected = false;
+    let removed = false;
+    let focusRestored = false;
+    let copiedValue = '';
+    const field = { value: '', style: {}, select() { selected = true; }, remove() { removed = true; } };
+    const document = {
+      activeElement: { focus() { focusRestored = true; } }, createElement: () => field, body: { append() {} },
+      execCommand(command) { assert.equal(command, 'copy'); copiedValue = field.value; return true; }
+    };
+    assert.equal(await copyJournalText('fallback journal', { clipboard: { writeText() { throw new Error('Denied'); } } }, document), true);
+    assert.equal(copiedValue, 'fallback journal');
+    assert.equal(selected && removed && focusRestored, true);
+    passedChecks += 1;
+    process.stdout.write('PASS: SyntheticWorkspacesOverviewUiTests.T54_CopyFallbackRestoresFocusAndCleansItsField\n');
+  } catch (error) {
+    process.exitCode = 1;
+    process.stdout.write('FAIL: SyntheticWorkspacesOverviewUiTests.T54_CopyFallbackRestoresFocusAndCleansItsField\n' + error.stack + '\n');
+  }
+}
+
+copyChecks().then(() => process.stdout.write('Passed checks: ' + passedChecks + '\n'));

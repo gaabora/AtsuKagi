@@ -196,6 +196,22 @@ class SyntheticWorkspaceQueuedSwitchEventService extends WindowsSyntheticWorkspa
    RequestReconciliation() => true
 }
 
+class SyntheticWorkspaceThrowingDiagnostics {
+   Now() {
+      throw Error("test diagnostic clock failure")
+   }
+
+   Write(*) {
+      throw Error("test diagnostic sink failure")
+   }
+}
+
+class SyntheticWorkspaceFailingCompletionBackend extends SyntheticWorkspacePlacementBackendTestDouble {
+   CompleteTransaction(transactionId) {
+      throw Error("test completion cleanup failure")
+   }
+}
+
 class SyntheticWorkspacePlacementBackendTestDouble {
    __New() {
       this.StartCount := 0
@@ -1287,6 +1303,149 @@ class SyntheticWorkspacesSwitchTests {
       Yunit.assert(placement.WaitCount = 1 && placement.SampleCount = 1 && placement.ApplyCount = 1, "stopping during confirmation must prevent another sample or repair apply")
       Yunit.assert(!runtime.IsRunning() && !runtime.IsApplyingTransaction() && !model.GetRevision(), "a stopped transaction must clear its guard without committing")
    }
+
+   T60_MoveTraceReportsVerifiedAssignmentAndStageDurations() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(6001)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      clock := Map("nowMs", 100)
+      diagnostics := SyntheticWorkspaceDiagnostics(() => clock["nowMs"])
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement, 0, 0, diagnostics)
+      runtime.Start()
+      sourceId := model.GetActiveWorkspaceId()
+      destinationId := model.GetWorkspaceIdForSlot("e")
+      runtimeId := runtime.Cache.GetByHwnd(6001).RuntimeRecordId
+      context := Map("requestId", "move-trace", "command", "MoveWorkspaceWindow")
+      placement.OnApply := (plan, backend) => clock["nowMs"] += 20
+      placement.OnVerify := (plan, backend) => clock["nowMs"] += 30
+      runtime.MoveWindowToWorkspace(destinationId, 6001, true, runtimeId, context)
+      result := GetSyntheticWorkspaceTraceStages(diagnostics, "operation.end")[1]
+      Yunit.assert(result["details"]["success"] && result["details"]["committed"] && result["details"]["actualWorkspaceId"] = destinationId, "only the verified committed assignment may be logged as the move result")
+      Yunit.assert(result["details"]["sourceWorkspaceId"] = sourceId && result["details"]["destinationWorkspaceId"] = destinationId && result["details"]["activeWorkspaceId"] = sourceId, "the move destination must not be replaced by the active transaction workspace")
+      Yunit.assert(result["details"]["requestId"] = "move-trace" && result["details"]["command"] = "MoveWorkspaceWindow" && !context.Has("transactionId"), "request context must be explicit and detached from caller data")
+      Yunit.assert(GetSyntheticWorkspaceTraceStages(diagnostics, "apply.end")[1]["elapsedMs"] = 20 && GetSyntheticWorkspaceTraceStages(diagnostics, "verify.end")[1]["elapsedMs"] = 30 && result["elapsedMs"] = 50, "stage and operation durations must use the injected clock")
+      Yunit.assert(model.GetRevision() = 1 && snapshots.FullReadCount = 3 && snapshots.SingleReadCount = 1, "diagnostic writes must not publish model revisions or read additional native snapshots")
+      runtime.Stop()
+   }
+
+   T61_FailedMoveTraceReportsTheRestoredAssignmentAndReason() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(6101)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      diagnostics := SyntheticWorkspaceDiagnostics(() => 100)
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement, 0, 0, diagnostics)
+      runtime.Start()
+      record := runtime.Cache.GetByHwnd(6101)
+      sourceId := record.WorkspaceId
+      placement.VerifyResults := [false, false]
+      placement.VerifyErrors := ["property=stack C:\Private\state.json hwnd=123 ahk_id 456", "property=stack C:\Private\state.json hwnd=123 ahk_id 456"]
+      try runtime.MoveWindowToWorkspace(model.GetWorkspaceIdForSlot("e"), 6101, true, record.RuntimeRecordId, Map("requestId", "failed-move"))
+      result := GetSyntheticWorkspaceTraceStages(diagnostics, "operation.end")[1]
+      Yunit.assert(!result["details"]["committed"] && result["details"]["actualWorkspaceId"] = sourceId && !result["details"]["switchingEnabled"], "failed placement must report the assignment after rollback, not the optimistic destination")
+      Yunit.assert(GetSyntheticWorkspaceTraceStages(diagnostics, "rollback.end").Length = 1 && !GetSyntheticWorkspaceTraceStages(diagnostics, "commit").Length, "the failed move must have rollback evidence and no false commit")
+      retry := GetSyntheticWorkspaceTraceStages(diagnostics, "retry")[1]
+      Yunit.assert(retry["details"]["attempt"] = 2 && InStr(retry["details"]["reason"], "phase=verify"), "retry must retain the actual first-attempt failure")
+      Yunit.assert(InStr(result["details"]["reason"], "property=stack") && !InStr(result["details"]["reason"], "Private") && !InStr(result["details"]["reason"], "ahk_id"), "technical reasons must survive with private paths and native IDs removed")
+      runtime.Stop()
+   }
+
+   T62_ThrowingDiagnosticsCannotChangeCommitOrRollback() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(6201)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement, 0, 0, SyntheticWorkspaceThrowingDiagnostics())
+      runtime.Start()
+      Yunit.assert(runtime.SwitchWorkspace(model.GetActiveWorkspaceId()) && model.GetRevision() = 1, "a failed clock and journal must not prevent a verified commit")
+      placement.VerifyResults := [false, false]
+      try runtime.SwitchWorkspace(model.GetActiveWorkspaceId())
+      Yunit.assert(model.GetRevision() = 1 && placement.RollbackCount = 1 && InStr(runtime.LastSwitchError, "Synthetic workspace switch failed"), "a failed diagnostic sink must not replace the real transaction failure or skip rollback")
+      Yunit.assert(!runtime.IsApplyingTransaction() && !runtime.Cache.GetByHwnd(6201).State.Pending.Count, "diagnostic failures must not leave the transaction or pending state active")
+      runtime.Stop()
+   }
+
+   T63_RoutineRefreshAndReconcileDoNotFillTheActionJournal() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(6301)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      runtime.Refresh()
+      runtime.Reconcile()
+      Yunit.assert(!runtime.Diagnostics.GetSnapshot()["sequence"], "routine startup and background scans must not add action trace noise")
+      runtime.SwitchWorkspace(model.GetActiveWorkspaceId())
+      sequence := runtime.Diagnostics.GetSnapshot()["sequence"]
+      runtime.Refresh()
+      runtime.Reconcile()
+      Yunit.assert(sequence > 0 && runtime.Diagnostics.GetSnapshot()["sequence"] = sequence, "only the explicit switch and its refreshes must have trace entries")
+      runtime.Stop()
+   }
+
+   T64_QueueFailureTraceIncludesEmergencyAndFinalFailure() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(6401)])
+      events := SyntheticWorkspaceQueuedSwitchEventService()
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, events, placement)
+      runtime.Start()
+      events._eventDeliveryError := "test trace queue failure"
+      try runtime.SwitchWorkspace(model.GetActiveWorkspaceId(), Map("requestId", "queue-failure"))
+      Yunit.assert(GetSyntheticWorkspaceTraceStages(runtime.Diagnostics, "failure").Length = 1 && GetSyntheticWorkspaceTraceStages(runtime.Diagnostics, "emergency.end").Length = 1, "a queue fault must retain its original failure and emergency-cleanup evidence")
+      result := GetSyntheticWorkspaceTraceStages(runtime.Diagnostics, "operation.end")[1]
+      Yunit.assert(!result["details"]["committed"] && !result["details"]["switchingEnabled"] && !placement.ApplyCount, "the final queue-failure result must not claim placement or commit")
+      runtime.Stop()
+   }
+
+   T65_EarlyReusedWindowRejectionHasNoTransactionTrace() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(6501)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      runtimeId := runtime.Cache.GetByHwnd(6501).RuntimeRecordId
+      snapshots.SetSnapshot(CreateSyntheticWorkspaceSwitchSnapshot(6501, Map("pid", 27000)))
+      try runtime.MoveWindowToWorkspace(model.GetWorkspaceIdForSlot("e"), 6501, true, runtimeId, Map("requestId", "reused-move"))
+      result := GetSyntheticWorkspaceTraceStages(runtime.Diagnostics, "operation.end")[1]
+      Yunit.assert(!result["details"]["success"] && result["details"]["actualWorkspaceId"] = "" && InStr(result["details"]["reason"], "changed before the move"), "a vanished source identity must have a rejected result, not a restored assignment to a new window")
+      Yunit.assert(!GetSyntheticWorkspaceTraceStages(runtime.Diagnostics, "transaction.start").Length && !placement.ApplyCount, "fresh identity rejection must occur before any transaction or native apply")
+      runtime.Stop()
+   }
+
+   T66_UnavailableClockKeepsUnknownTimingWithoutLosingTheResult() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(6601)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      diagnostics := SyntheticWorkspaceDiagnostics(() => Integer("unavailable clock"))
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement, 0, 0, diagnostics)
+      runtime.Start()
+      runtime.SwitchWorkspace(model.GetActiveWorkspaceId())
+      result := GetSyntheticWorkspaceTraceStages(diagnostics, "operation.end")[1]
+      Yunit.assert(result["elapsedMs"] = -1 && result["timeMs"] = -1 && result["details"]["committed"], "unknown time must remain unknown while the real operation result stays available")
+      runtime.Stop()
+   }
+
+   T67_CleanupErrorAfterCommitDoesNotClaimTheMoveWasUndone() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(6701)])
+      placement := SyntheticWorkspaceFailingCompletionBackend()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      record := runtime.Cache.GetByHwnd(6701)
+      destinationId := model.GetWorkspaceIdForSlot("e")
+      try runtime.MoveWindowToWorkspace(destinationId, 6701, true, record.RuntimeRecordId)
+      result := GetSyntheticWorkspaceTraceStages(runtime.Diagnostics, "operation.end")[1]
+      Yunit.assert(!result["details"]["success"] && result["details"]["committed"] && result["details"]["actualWorkspaceId"] = destinationId, "a cleanup failure after commit must show the actual moved assignment, not a false rollback")
+      Yunit.assert(model.GetRevision() = 1 && !placement.RollbackCount && InStr(result["details"]["reason"], "completion cleanup failure"), "the journal must describe the existing commit and cleanup error without changing transaction behavior")
+      runtime.Stop()
+   }
+}
+
+GetSyntheticWorkspaceTraceStages(diagnostics, stage) {
+   entries := []
+   for entry in diagnostics.GetSnapshot()["entries"] {
+      if (entry["stage"] = stage)
+         entries.Push(entry)
+   }
+   return entries
 }
 
 SyntheticWorkspaceSwitchFailConfirmationQueue(events) {

@@ -16,6 +16,8 @@ class SyntheticOverviewRuntimeDouble {
     this.Model := SyntheticWorkspaceStateSchema.ToModel(SyntheticWorkspaceStateSchema.CreateDefault())
     this.Cache := SyntheticWorkspaceRuntimeWindowCache()
     this.OnChanged := 0
+    this.ClockState := Map("now", 1000)
+    this.Diagnostics := SyntheticWorkspaceDiagnostics(() => this.ClockState["now"])
     this.Monitors := [Map("key", "monitor-a", "workLeft", 0, "workTop", 0, "workRight", 1000, "workBottom", 800, "primary", true),
       Map("key", "monitor-b", "workLeft", 1000, "workTop", 0, "workRight", 1800, "workBottom", 600, "primary", false)]
     this.SwitchCount := 0
@@ -26,6 +28,8 @@ class SyntheticOverviewRuntimeDouble {
     this.Busy := false
     this.RestoreFails := false
     this.FocusFails := false
+    this.MoveFails := false
+    this.OnMove := 0
     this.RefreshCount := 0
     this.RemoveOnDrain := 0
     this.DrainCount := 0
@@ -85,7 +89,7 @@ class SyntheticOverviewRuntimeDouble {
     return true
   }
 
-  SwitchWorkspace(workspaceId) {
+  SwitchWorkspace(workspaceId, diagnosticContext:=0) {
     this.SwitchCount += 1
     this.Model.CommitActiveWorkspace(workspaceId)
     this.Model.PublishRevision()
@@ -93,7 +97,7 @@ class SyntheticOverviewRuntimeDouble {
     return true
   }
 
-  FocusWorkspaceWindow(runtimeId) {
+  FocusWorkspaceWindow(runtimeId, diagnosticContext:=0) {
     this.FocusCount += 1
     if (this.FocusFails)
       throw Error("Test destination focus failed")
@@ -105,10 +109,15 @@ class SyntheticOverviewRuntimeDouble {
     return true
   }
 
-  MoveWindowToWorkspace(workspaceId, windowHwnd, preserveForeground:=false, expectedRuntimeId:="") {
+  MoveWindowToWorkspace(workspaceId, windowHwnd, preserveForeground:=false, expectedRuntimeId:="", diagnosticContext:=0) {
     this.MoveCount += 1
     this.MovePreservesForeground := preserveForeground
     this.MoveExpectedRuntimeId := expectedRuntimeId
+    this.MoveDiagnosticContext := diagnosticContext
+    if (IsObject(this.OnMove))
+      this.OnMove.Call()
+    if (this.MoveFails)
+      throw Error("Test move verification failed C:\Private\window.ahk ahk_id 99999")
     this.Cache.GetByHwnd(windowHwnd).AssignWorkspace(workspaceId)
     this.Model.PublishRevision()
     this._notify()
@@ -132,6 +141,9 @@ class SyntheticOverviewHostDouble {
     this.HideFails := false
     this.Scheduled := 0
     this.ScheduleCount := 0
+    this.DiagnosticSnapshots := []
+    this.DiagnosticScheduleCount := 0
+    this.DiagnosticScheduled := 0
   }
 
   Open(callback, state, dimOtherMonitors:=true) {
@@ -145,6 +157,7 @@ class SyntheticOverviewHostDouble {
 
   Hide() {
     this.HideCount += 1
+    this.CancelDiagnostics()
     if (this.HideFails)
       throw Error("Test WebView hide failed")
   }
@@ -157,8 +170,28 @@ class SyntheticOverviewHostDouble {
     this.States.Push(state)
   }
 
-  SendInput(action) {
+  SendInput(action, keyId:="") {
     this.Inputs.Push(action)
+    this.LastInputKey := keyId
+  }
+
+  SendDiagnostics(snapshot) {
+    this.DiagnosticSnapshots.Push(snapshot)
+  }
+
+  ScheduleDiagnostics(callback, delayMs) {
+    this.DiagnosticScheduleCount += 1
+    this.DiagnosticScheduled := callback
+  }
+
+  CancelDiagnostics() {
+    this.DiagnosticScheduled := 0
+  }
+
+  FireDiagnostics() {
+    callback := this.DiagnosticScheduled
+    this.DiagnosticScheduled := 0
+    callback.Call()
   }
 
   Schedule(callback, delayMs) {
@@ -594,6 +627,111 @@ class SyntheticWorkspacesOverviewTests {
         Yunit.assert(!reply["ok"] && reply["error"]["code"] = "stale-revision" && !fixture.Runtime.MoveCount, "a real window " changeKind " must still invalidate the command")
       } finally fixture.Stop()
     }
+  }
+
+  T28_DiagnosticPushDoesNotChangeEitherRevisionOrRebuildTheGrid() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Overview.Show()
+      before := fixture.Overview.GetState()
+      stateCount := fixture.Host.States.Length
+      fixture.Runtime.Diagnostics.Write("host.delivery", Map("result", "failed", "operation", "input"))
+      fixture.Host.FireDiagnostics()
+      after := fixture.Overview.GetState()
+      Yunit.assert(before["modelRevision"] = after["modelRevision"] && before["commandRevision"] = after["commandRevision"], "diagnostics must not change either state revision")
+      Yunit.assert(fixture.Host.States.Length = stateCount && fixture.Host.DiagnosticSnapshots.Length = 2 && !fixture.Runtime.RefreshCount, "journal pushes must use their separate channel without a state push or scan")
+    } finally fixture.Stop()
+  }
+
+  T29_MoveJournalLinksTheRequestToItsConfirmedAssignmentAndTime() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Overview.Show()
+      record := fixture.Runtime.Cache.GetByHwnd(1001)
+      fixture.Runtime.OnMove := () => fixture.Runtime.ClockState["now"] := 1085
+      reply := fixture.Request("MoveWorkspaceWindow", Map("workspaceId", "workspace-3", "runtimeRecordId", record.RuntimeRecordId), "trace-move")
+      entries := fixture.Runtime.Diagnostics.GetSnapshot()["entries"]
+      entry := entries[entries.Length]
+      details := entry["details"]
+      Yunit.assert(reply["ok"] && entry["stage"] = "command.end" && entry["elapsedMs"] = 85, "the completed command must have its exact host duration")
+      Yunit.assert(details["requestId"] = "trace-move" && details["sourceWorkspaceId"] = "workspace-1" && details["actualWorkspaceId"] = "workspace-3" && details["result"] = "confirmed", "a move log must show the source and confirmed destination, not only the requested destination")
+      Yunit.assert(fixture.Runtime.MoveDiagnosticContext["requestId"] = "trace-move", "the request identity must reach the native transaction context")
+    } finally fixture.Stop()
+  }
+
+  T30_StaleCommandJournalIncludesBothRevisionsAndTheRejection() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Overview.Show()
+      before := fixture.Overview.GetState()
+      record := fixture.Runtime.Cache.GetByHwnd(1001)
+      record.AssignWorkspace("workspace-2")
+      reply := fixture.Overview.HandleCommand("MoveWorkspaceWindow", Map("requestId", "trace-stale", "basedOnRevision", before["commandRevision"], "runtimeRecordId", record.RuntimeRecordId, "workspaceId", "workspace-3"))
+      entries := fixture.Runtime.Diagnostics.GetSnapshot()["entries"]
+      details := entries[entries.Length]["details"]
+      Yunit.assert(!reply["ok"] && details["result"] = "rejected" && details["errorCode"] = "stale-revision", "a stale action must have a linked rejection, not a successful move record")
+      Yunit.assert(details["requestedRevision"] < details["currentRevision"] && details["actualWorkspaceId"] = "workspace-2", "the rejection must show the current revision and actual assignment")
+    } finally fixture.Stop()
+  }
+
+  T31_FailedMoveJournalNeverReportsItsRequestedDestinationAsActual() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Overview.Show()
+      fixture.Runtime.MoveFails := true
+      record := fixture.Runtime.Cache.GetByHwnd(1001)
+      reply := fixture.Request("MoveWorkspaceWindow", Map("workspaceId", "workspace-3", "runtimeRecordId", record.RuntimeRecordId), "trace-failed")
+      entries := fixture.Runtime.Diagnostics.GetSnapshot()["entries"]
+      details := entries[entries.Length]["details"]
+      Yunit.assert(!reply["ok"] && details["result"] = "rejected" && details["actualWorkspaceId"] = "workspace-1" && details["destinationWorkspaceId"] = "workspace-3", "a failed move must retain the actual source separately from the requested destination")
+      Yunit.assert(!InStr(details["reason"], "Private") && !InStr(details["reason"], "99999"), "diagnostic error text must be safe for the overview bridge")
+      Yunit.assert(!InStr(reply["error"]["message"], "Private") && !InStr(reply["error"]["message"], "99999"), "command replies must not add private paths to the frontend journal")
+    } finally fixture.Stop()
+  }
+
+  T32_ActionKeysAndDiagnosticsSurviveClosingAndReopening() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Overview.Show()
+      fixture.Overview.HandleInput("confirm", "e")
+      sequence := fixture.Runtime.Diagnostics.GetSnapshot()["sequence"]
+      fixture.Overview.Hide()
+      fixture.Runtime.Diagnostics.Write("failure", Map("reason", "background verification failed"), -1, "error")
+      fixture.Overview.Show()
+      fixture.Host.FireDiagnostics()
+      snapshot := fixture.Host.DiagnosticSnapshots[fixture.Host.DiagnosticSnapshots.Length]
+      Yunit.assert(fixture.Host.LastInputKey = "e" && snapshot["sequence"] > sequence, "only the action key must reach input diagnostics and history must survive reopen")
+      foundFailure := false
+      for entry in snapshot["entries"]
+        foundFailure := foundFailure || entry["stage"] = "failure"
+      Yunit.assert(foundFailure, "background failures captured while hidden must appear after reopen")
+    } finally fixture.Stop()
+  }
+
+  T33_FailedDiagnosticOutputDoesNotChangeTheCommandResult() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Overview.Show()
+      fixture.Overview.OnDiagnostics := (snapshot) => Integer("failed diagnostic output")
+      record := fixture.Runtime.Cache.GetByHwnd(1001)
+      reply := fixture.Request("MoveWorkspaceWindow", Map("workspaceId", "workspace-3", "runtimeRecordId", record.RuntimeRecordId), "trace-output-failed")
+      fixture.Host.FireDiagnostics()
+      Yunit.assert(reply["ok"] && record.WorkspaceId = "workspace-3" && fixture.Overview.LastError = "", "a failed journal output must not undo the command or change its UI error")
+    } finally fixture.Stop()
+  }
+
+  T34_ReplayedRequestsAreNotReportedAsAnotherMove() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Overview.Show()
+      record := fixture.Runtime.Cache.GetByHwnd(1001)
+      payload := Map("requestId", "trace-replay", "basedOnRevision", fixture.Overview.GetState()["commandRevision"], "workspaceId", "workspace-3", "runtimeRecordId", record.RuntimeRecordId)
+      fixture.Overview.HandleCommand("MoveWorkspaceWindow", payload)
+      fixture.Overview.HandleCommand("MoveWorkspaceWindow", payload)
+      entries := fixture.Runtime.Diagnostics.GetSnapshot()["entries"]
+      details := entries[entries.Length]["details"]
+      Yunit.assert(fixture.Runtime.MoveCount = 1 && details["replayed"] && InStr(details["result"], "no command repeated"), "cached replies must be distinct from another actual move")
+    } finally fixture.Stop()
   }
 }
 

@@ -1,11 +1,14 @@
 #Include WorkspaceGeometry.ahk
 #Include SettingsDescriptor.ahk
+#Include WorkspaceDiagnostics.ahk
 #Include ..\..\lib\jsongo.ahk
 
 class SyntheticWorkspaceOverviewRuntime {
   __New(workspaceRuntime, host) {
     this.Runtime := workspaceRuntime
     this.Host := host
+    this.Diagnostics := workspaceRuntime.HasProp("Diagnostics") && IsObject(workspaceRuntime.Diagnostics) ? workspaceRuntime.Diagnostics : SyntheticWorkspaceDiagnostics()
+    this.OnDiagnostics := 0
     this.DimOtherMonitors := true
     this.InputSettings := Map("confirmKeys", ["Enter", "E"], "backKeys", ["Escape", "Q"], "ownedCodes", [])
     this.OnOpenChanged := 0
@@ -27,6 +30,11 @@ class SyntheticWorkspaceOverviewRuntime {
     this._changeCallback := this.RequestUpdate.Bind(this)
     this._pushCallback := this._pushState.Bind(this)
     this._commandCallback := this.HandleCommand.Bind(this)
+    this._diagnosticsCallback := this.RequestDiagnosticsUpdate.Bind(this)
+    this._diagnosticsPushCallback := this._flushDiagnostics.Bind(this)
+    this._diagnosticsScheduled := false
+    this._lastDiagnosticsSequence := -1
+    this._previousDiagnosticsCallback := 0
   }
 
   Start() {
@@ -34,6 +42,8 @@ class SyntheticWorkspaceOverviewRuntime {
       return false
     this._previousChangeCallback := this.Runtime.HasProp("OnChanged") ? this.Runtime.OnChanged : 0
     this.Runtime.OnChanged := this._changeCallback
+    this._previousDiagnosticsCallback := this.Diagnostics.OnChanged
+    this.Diagnostics.OnChanged := this._diagnosticsCallback
     this._running := true
     return true
   }
@@ -45,6 +55,10 @@ class SyntheticWorkspaceOverviewRuntime {
     try this.Hide()
     catch Error as closeError
       stopError := closeError
+    this._flushDiagnostics()
+    try this.Host.CancelDiagnostics()
+    catch Any {
+    }
     try this.Host.Close()
     catch Error as hostError {
       if (!IsObject(stopError))
@@ -52,6 +66,9 @@ class SyntheticWorkspaceOverviewRuntime {
     }
     this.Runtime.OnChanged := this._previousChangeCallback
     this._previousChangeCallback := 0
+    this.Diagnostics.OnChanged := this._previousDiagnosticsCallback
+    this._previousDiagnosticsCallback := 0
+    this._diagnosticsScheduled := false
     this._running := false
     if (IsObject(stopError))
       throw stopError
@@ -71,7 +88,9 @@ class SyntheticWorkspaceOverviewRuntime {
     this._capturedFocusId := this.Runtime.CaptureOverviewFocus()
     this._overviewSessionId += 1
     this._open := true
+    this._trace("overview.open", Map("result", "requested"))
     try {
+      try this.Host.SendDiagnostics(this.Diagnostics.GetSnapshot())
       this.Host.Open(this._commandCallback, this.GetState(), this.DimOtherMonitors)
       this._notifyOpenChanged(true)
       return true
@@ -91,12 +110,13 @@ class SyntheticWorkspaceOverviewRuntime {
     return this._open ? this.Hide() : this.Show()
   }
 
-  HandleInput(action) {
+  HandleInput(action, keyId:="") {
     if (!this._open)
       return false
     for allowedAction in ["north", "south", "west", "east", "confirm", "back"] {
       if (action = allowedAction) {
-        this.Host.SendInput(action)
+        this._trace("overview.input", Map("action", action, "keyId", keyId, "result", "received"))
+        this.Host.SendInput(action, keyId)
         return true
       }
     }
@@ -151,6 +171,41 @@ class SyntheticWorkspaceOverviewRuntime {
   }
 
   HandleCommand(commandName, payload:=0) {
+    if (commandName = "GetWorkspaceOverviewState")
+      return this._handleCommand(commandName, payload)
+    startedAt := this._diagnosticNow()
+    details := this._commandDetails(commandName, payload)
+    replayed := details.Has("requestId") && Type(details["requestId"]) = "String" && this._requestReplies.Has(details["requestId"])
+    this._trace("command.start", details)
+    try {
+      reply := this._handleCommand(commandName, payload)
+      details["result"] := reply["ok"] ? "accepted" : "rejected"
+      details["currentRevision"] := this._commandRevision
+      if (reply.Has("error")) {
+        details["errorCode"] := reply["error"]["code"]
+        details["reason"] := reply["error"]["message"]
+      }
+      runtimeId := details.Get("runtimeRecordId", "")
+      record := Type(runtimeId) = "String" ? this.Runtime.Cache.GetByRuntimeId(runtimeId) : 0
+      if (IsObject(record))
+        details["actualWorkspaceId"] := record.WorkspaceId
+      details["activeWorkspaceId"] := this.Runtime.Model.GetActiveWorkspaceId()
+      if (reply["ok"] && commandName = "MoveWorkspaceWindow")
+        details["result"] := IsObject(record) && record.WorkspaceId = details.Get("destinationWorkspaceId", "") ? "confirmed" : "not-moved"
+      details["replayed"] := replayed && (!reply.Has("error") || reply["error"]["code"] != "request-id-reused")
+      if (details["replayed"])
+        details["result"] := "cached-reply; no command repeated"
+      this._trace("command.end", details, startedAt, reply["ok"] ? "debug" : "error")
+      return reply
+    } catch Error as diagnosticCommandError {
+      details["result"] := "failed"
+      details["reason"] := diagnosticCommandError.Message
+      this._trace("command.end", details, startedAt, "error")
+      throw diagnosticCommandError
+    }
+  }
+
+  _handleCommand(commandName, payload:=0) {
     requestId := payload is Map ? payload.Get("requestId", "") : ""
     requestFingerprint := ""
     try {
@@ -185,24 +240,24 @@ class SyntheticWorkspaceOverviewRuntime {
         case "SwitchWorkspace":
           this.Runtime.Model.GetWorkspace(payload["workspaceId"])
           this._close(false)
-          this.Runtime.SwitchWorkspace(payload["workspaceId"])
+          this.Runtime.SwitchWorkspace(payload["workspaceId"], Map("requestId", requestId, "command", commandName))
         case "FocusWorkspaceWindow":
           record := this._requireRecord(payload["runtimeRecordId"])
           if (record.Classification != "managed" && record.Classification != "owned-dialog")
             throw ValueError("This window cannot receive focus through the overview")
           this._close(false)
-          this.Runtime.FocusWorkspaceWindow(record.RuntimeRecordId)
+          this.Runtime.FocusWorkspaceWindow(record.RuntimeRecordId, Map("requestId", requestId, "command", commandName))
         case "MoveWorkspaceWindow":
           this.Runtime.Model.GetWorkspace(payload["workspaceId"])
           record := this._requireRecord(payload["runtimeRecordId"])
-          this.Runtime.MoveWindowToWorkspace(payload["workspaceId"], record.Hwnd, true, record.RuntimeRecordId)
+          this.Runtime.MoveWindowToWorkspace(payload["workspaceId"], record.Hwnd, true, record.RuntimeRecordId, Map("requestId", requestId, "command", commandName))
         case "CloseWorkspaceOverview":
           this.Hide()
       }
       this.LastError := ""
       return this._rememberReply(requestId, requestFingerprint, this._reply(true, requestId))
     } catch Error as commandError {
-      this.LastError := this.Runtime.IsSwitchingEnabled() ? commandError.Message : this._stoppedMessage()
+      this.LastError := this.Runtime.IsSwitchingEnabled() ? SyntheticWorkspaceDiagnostics.SafeText(commandError.Message) : this._stoppedMessage()
       reply := this._reply(false, Type(requestId) = "String" ? requestId : "", "command-rejected", this.LastError)
       if (requestFingerprint != "")
         return this._rememberReply(requestId, requestFingerprint, reply)
@@ -215,6 +270,7 @@ class SyntheticWorkspaceOverviewRuntime {
     this._capturedFocusId := ""
     this._open := false
     this._pushScheduled := false
+    this._diagnosticsScheduled := false
     closeError := 0
     try this.Host.CancelScheduled()
     catch Error as timerError
@@ -236,6 +292,8 @@ class SyntheticWorkspaceOverviewRuntime {
           closeError := focusError
       }
     }
+    this._trace("overview.close", Map("result", IsObject(closeError) ? "failed" : "closed", "operation", restoreFocus ? "restore-focus" : "selection"))
+    this.RequestDiagnosticsUpdate()
     if (IsObject(closeError))
       throw closeError
     return true
@@ -244,6 +302,73 @@ class SyntheticWorkspaceOverviewRuntime {
   _notifyOpenChanged(isOpen) {
     if (IsObject(this.OnOpenChanged))
       this.OnOpenChanged.Call(isOpen)
+  }
+
+  RequestDiagnosticsUpdate() {
+    if (!this._running || this._diagnosticsScheduled)
+      return false
+    this._diagnosticsScheduled := true
+    try {
+      this.Host.ScheduleDiagnostics(this._diagnosticsPushCallback, 50)
+      return true
+    } catch Any {
+      this._diagnosticsScheduled := false
+      return false
+    }
+    this._diagnosticsScheduled := false
+    return false
+  }
+
+  _flushDiagnostics() {
+    this._diagnosticsScheduled := false
+    try {
+      snapshot := this.Diagnostics.GetSnapshot()
+      if (snapshot["sequence"] = this._lastDiagnosticsSequence)
+        return
+      this._lastDiagnosticsSequence := snapshot["sequence"]
+      try this.Host.SendDiagnostics(snapshot)
+      if (IsObject(this.OnDiagnostics))
+        try this.OnDiagnostics.Call(snapshot)
+    } catch Any {
+    }
+  }
+
+  _diagnosticNow() {
+    try return this.Diagnostics.Now()
+    catch Any
+      return -1
+  }
+
+  _trace(stage, details:=0, startedAt:=-1, level:="debug") {
+    try this.Diagnostics.Write(stage, details, startedAt, level)
+    catch Any {
+    }
+  }
+
+  _commandDetails(commandName, payload) {
+    details := Map("command", commandName)
+    try {
+      if (!(payload is Map))
+        return details
+      for fieldName in ["requestId", "runtimeRecordId"] {
+        if (payload.Has(fieldName))
+          details[fieldName] := payload[fieldName]
+      }
+      details["requestedRevision"] := payload.Get("basedOnRevision", -1)
+      details["currentRevision"] := this._commandRevision
+      runtimeId := payload.Get("runtimeRecordId", "")
+      record := Type(runtimeId) = "String" ? this.Runtime.Cache.GetByRuntimeId(runtimeId) : 0
+      sourceId := IsObject(record) ? record.WorkspaceId : this.Runtime.Model.GetActiveWorkspaceId()
+      destinationId := payload.Get("workspaceId", sourceId)
+      details["sourceWorkspaceId"] := sourceId
+      details["destinationWorkspaceId"] := destinationId
+      details["sourceSlot"] := this.Runtime.Model.GetSlotForWorkspace(sourceId)
+      details["destinationSlot"] := this.Runtime.Model.GetSlotForWorkspace(destinationId)
+      if (IsObject(record))
+        details["appName"] := record.ExecutableName
+    } catch Any {
+    }
+    return details
   }
 
   _pushState() {

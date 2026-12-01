@@ -20,6 +20,7 @@
 - `InputBindings.ahk` resolves configured CapsLock actions and the exact bindings owned by the app router.
 - `OverviewInputBindings.ahk` validates extra confirm/back keys, retains Enter/Escape, and builds centrally dispatched overview navigation bindings and visible hints.
 - `OverviewRuntime.ahk` owns overview lifecycle, safe snapshots, monotonic bridge revisions, idempotent typed requests, focus capture, and 50 ms combined state pushes.
+- `WorkspaceDiagnostics.ahk` owns the bounded in-memory action journal, safe scalar fields, injected monotonic time, and detached diagnostic snapshots.
 - `WorkspaceRuntime.ahk` owns initial refresh, event-driven cache updates, focus history, light reconciliation repair, guarded switch transactions, owner-group assignment, conditional rollback state, suspend recovery, and stale HWND removal.
 - The top-level `plugins/SyntheticWorkspaces.ahk` file delegates the shared descriptor and owns public actions, app suspend/resume hooks, runtime status, and app-exit lifecycle.
 - `Windows/` owns Windows snapshots, classification, native event hooks, reconciliation timing, placement, desktop covers, focus, special-window state, the bounded offscreen helper, AppUserModelID reads, and cached app icons.
@@ -63,6 +64,10 @@
 - Opening overview uses the event-driven cache without a full refresh. Mutating overview commands require enabled switching and a settled bounded event drain before the revision check. Keep fresh Move/Focus checks and the transaction's initial/repair refresh, read-back, and barriers; do not skip them to reduce scans. Stopped overview still permits state reads and closing.
 - Overview `modelRevision` orders complete display snapshots. `commandRevision` guards commands with session, availability, slot mapping, and live preview-window identity and assignment. Titles, geometry previews, focus markers, colors, and messages do not invalidate a command. Keep the command revision captured at drag start.
 - An overview move passes its expected runtime ID into the fresh move check. Reject a reused native window or a changed source workspace before assignment or placement.
+- Keep the last 300 diagnostic records across overview hide and reopen. Only overview action input, command results, transaction phases, and delivery failures belong in this journal, not ordinary typing, pointer movement, unchanged snapshots, or routine scans. Do not write a separate log file or save diagnostics in workspace state.
+- Diagnostic delivery uses its own sequence and 50 ms timer, separate from both model revisions and state pushes. An append changes memory and schedules work only. Failed clocks, observers, or output must not change command results, guards, or focus. Missing time is unknown, not zero.
+- Correlate requests and transactions with explicit detached context. Record final window assignment after commit or rollback; a requested or optimistic move is not a confirmed move. Keep command IDs, phase times, attempts, and safe failure reasons, without titles, native IDs, or paths.
+- Overview action bindings pass their configured key ID through central dispatch only to label diagnostics. This is not a keyboard observer. The plugin also sends diagnostic batches to the existing app logger, with detailed phases at DEBUG and failures at ERROR.
 - Exclude overview and dim HWNDs from the cache, focus history, and inactive-window activation. Keep global CapsLock input available when the overview is not foreground, but pass ordinary typing through.
 - Host snapshots contain no HWND, PID, executable paths, or native icon handles. Bridge requests use current runtime IDs, strict fields, request IDs, and revisions; only data-image icons cross the bridge.
 - An overview session ID resets local selection to the active workspace after every reopen. Surface state-store errors with a safe user message, not private paths.
@@ -90,6 +95,7 @@
 - `tests/SyntheticWorkspacesStateStoreTests.ahk` checks failed load and save, debounce, restart, native atomic replacement, locked files, UTF-8, and timer cleanup.
 - `tests/SyntheticWorkspacesPersistenceTests.ahk` checks fresh-runtime restore, profile focus IDs, failed transactions, missing monitors, reused HWNDs, profile changes, and safe save lifecycle.
 - `tests/SyntheticWorkspacesOverviewTests.ahk` checks typed commands, revisions, duplicate requests, preview data, state errors, and lifecycle with fake windows and host.
+- `tests/SyntheticWorkspacesDiagnosticsTests.ahk` checks bounded journal memory, timing, detached snapshots, private-text masking, and callback failure isolation without native windows or real clocks.
 - `tests/SyntheticWorkspacesOverviewInputTests.ahk` checks extra keys, physical aliases, context seeding, and release cleanup without taking foreground focus.
 - `tests/SyntheticWorkspacesSettingsTests.ahk` checks inactive and live appearance saves, reset, complete-state preservation, blocked loads, pending saves, and failed writes with fake files and windows.
 - `tests/SyntheticWorkspacesOverviewSmoke.ahk --cli` checks the real hidden WebView and sample-only bridge operations. `--capture` writes a test PNG in the system temp folder; `--show` makes the sample visible without activation.

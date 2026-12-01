@@ -13,7 +13,7 @@
 - `OffscreenHelper.ahk` makes one bounded non-activating offscreen move attempt in a separate AutoHotkey process.
 - `InputBackend.ahk` owns conditional AHK key callbacks, layout-independent physical scan-code reads, the temporary pass-through observer, the input clock and physical repair timer, and session-lock notifications.
 - `StateFileBackend.ahk` owns UTF-8 file reads, same-folder temporary files, flush and close, atomic replacement, replacement-failure recovery, and the save timer.
-- `OverviewHost.ahk` owns a separate topmost borderless WebView, pointer-monitor bounds, non-activating dim layers, fixed JSON callbacks, app-icon PNG conversion, and combined state-push timing.
+- `OverviewHost.ahk` owns a separate topmost borderless WebView, pointer-monitor bounds, non-activating dim layers, fixed JSON callbacks, app-icon PNG conversion, state-push timing, and a separate diagnostic channel with nonblocking delivery checks.
 
 ## Local Contracts
 
@@ -48,6 +48,9 @@
 - Overview resources use the dedicated `workspace-overview.invalid` origin and three packaged assets with explicit MIME and CSP. Remove vendor `gui` and `global` proxies; reject external navigation, frames, popups, and downloads.
 - Keep every overview/dim HWND in the internal-window predicate. Hide removes dim layers; Close removes WebView handlers, callbacks, controller, timers, and owned icon-conversion resources.
 - The optional overview timing callback reports WebView creation and document-ready durations without handles, titles, or paths. Failed timing reports must not change host behavior. The plugin also logs total opening duration at debug level.
+- Overview diagnostics use a separate cached payload, receiver, and timer. Diagnostic updates must not change model revisions, rebuild the grid, or cancel a model push. Hide cancels scheduled sends but keeps the cached diagnostics and shared in-memory journal; Close clears host-owned delivery state and ignores late promise results.
+- State, input, and diagnostic delivery check a boolean JavaScript receiver acknowledgement through promise handlers without waiting. Failures write only fixed safe details to the shared journal and do not retry or change window state. Report diagnostic-channel failure only once per host lifetime to prevent a feedback loop. Diagnostic clock and journal failures must not break normal delivery.
+- `GetDiagnosticTimeMs()` reads the 64-bit Windows monotonic clock for the shared journal. `SendInput` keeps its immediate boolean result and can pass an optional physical key ID to JavaScript; this delivery acknowledgement is not proof that a workspace command committed.
 - Extra overview letter keys use fixed physical scan codes. Retain old configured aliases until backend cleanup so an in-flight key-up remains guarded. Notify the plugin when release guards drain so normal app bindings return.
 - Temporary input blocking and physical seeding must not erase an open overview's context definitions. Full disable and close still remove logical ownership.
 
@@ -71,6 +74,7 @@
 - `tests/SyntheticWorkspacesFastTapTests.ahk` checks down/up predicate ordering, callback handoff, blocked input, repeat, repair, stop, cleanup, and pending-key snapshots without starting native input or showing windows.
 - `tests/SyntheticWorkspacesStateStoreTests.ahk` checks native UTF-8 replacement, a locked destination, retry, timer cancellation, and close/reopen using test-owned files.
 - `tests/SyntheticWorkspacesOverviewHostTests.ahk` checks host bounds, security callbacks, cleanup, timers, and icon data without showing an overview.
+- The host suite also checks the independent diagnostic timer and payload, safe delivery failures, boolean acknowledgements, late-result cleanup, and nonblocking vendor promise rejection with fake WebViews.
 - `tests/SyntheticWorkspacesOverviewSmoke.ahk --cli` uses a real hidden WebView and sample data; no real workspace or application window is moved.
 
 ## Child DOX Index

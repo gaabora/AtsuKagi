@@ -180,10 +180,13 @@ Canonical behavior: [`OVERVIEW-2`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-2) 
 - ✅ Opening performs no full window scan. A drop settles captured events before revision validation and keeps the selected-window and transaction checks, with two full reads instead of three on the successful no-repair path.
 - ✅ Title, preview geometry, focus, appearance, and message updates change only the display revision. Clicks and drops use a separate command revision; disappearance, native-window reuse, source assignment, slot, session, and support changes still reject old commands.
 - ✅ A move checks its expected runtime identity and source again after the fresh window read, before changing assignments.
+- ✅ The overview journal separates action input, local selection, sent requests, confirmed assignment, rejection, and elapsed time. Host diagnostics use a separate bounded channel without changing model revisions or replacing grid nodes; Copy uses the displayed text, Clear view does not restore old records, and history survives reopen.
 
 Automated evidence: the complete AHK runner passed 347 checks in 35 suites, including 17 overview-controller checks, 13 host checks, 9 overview-input checks, and native E/Q plus requested-focus coverage. `SyntheticWorkspacesOverviewUiTests.js` passed 31 checks. `SyntheticWorkspacesOverviewSmoke.ahk --cli --capture` passed 18 checks in a real hidden WebView: grid and monitor previews, literal titles, input hints, safe host objects, typed sample move/focus, state pushes, and cleanup. Host monitor/dim tests use injected multi-monitor data; native foreground tests use only test-owned windows. The running user application was not reloaded, and the final full-application gate remains open.
 
 Focused revision evidence (2026-12-01): 27 overview-controller checks, 40 frontend checks, and the 23-check hidden WebView smoke passed. The smoke uses different display and command revision values, so a command sent with the display revision fails. The running user application was not restarted.
+
+Action-journal evidence (2026-12-01): 10 journal checks, 34 overview-controller checks, 27 host checks, 67 switch checks, and 54 frontend checks passed. The hidden overview smoke passed 32 checks, including visible journal delivery, preserved grid and focus, safe text, a fake clipboard, Clear view, and retained history. The separate hidden settings-action smoke also passed 22 checks. No user windows, real keyboard input, saved workspace state, or real clipboard were changed. The live-session failure is not considered fixed by these diagnostic checks.
 
 <a id="test-7"></a>
 ## TEST-7: Static and integration checks

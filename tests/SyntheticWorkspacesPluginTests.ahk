@@ -106,7 +106,7 @@ class SyntheticWorkspaceOverviewTestDouble {
       return "toggle"
    }
 
-   HandleInput(action) {
+   HandleInput(action, keyId:="") {
       this.LastAction := action
       return true
    }

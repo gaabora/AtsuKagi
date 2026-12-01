@@ -10,6 +10,7 @@ testFiles := [
    "SwapButtonsHandlerTests.ahk",
    "TextLocaleManagerTests.ahk",
    "SyntheticWorkspacesModelTests.ahk",
+   "SyntheticWorkspacesDiagnosticsTests.ahk",
    "SyntheticWorkspacesPluginTests.ahk",
    "SyntheticWorkspacesRuntimeTests.ahk",
    "SyntheticWorkspacesEventTests.ahk",

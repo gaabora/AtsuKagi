@@ -13,11 +13,15 @@ class WindowsSyntheticWorkspaceOverviewHost {
     this._webView := 0
     this._commandCallback := 0
     this._latestState := Map()
+    this._latestDiagnostics := 0
     this._internalHwnds := Map()
     this._dimLayers := []
     this._eventTokens := []
     this._callbackNames := []
     this._scheduledCallback := 0
+    this._scheduledDiagnosticsCallback := 0
+    this._deliveryGeneration := 0
+    this._diagnosticsDeliveryFailed := false
     this._iconsByHandle := Map()
     this._assetBytes := Map()
     this._gdiplusToken := 0
@@ -29,6 +33,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
     this._projectDirectory := A_IsCompiled ? A_ScriptDir : sourceDirectory "\..\..\.."
     this.LastError := ""
     this.OnTiming := 0
+    this.Diagnostics := 0
     this._openStartedAt := 0
   }
 
@@ -72,6 +77,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
 
   Hide() {
     this.CancelScheduled()
+    this.CancelDiagnostics()
     this._isOpen := false
     try {
       if (IsObject(this._webView))
@@ -82,6 +88,8 @@ class WindowsSyntheticWorkspaceOverviewHost {
 
   Close() {
     this.CancelScheduled()
+    this.CancelDiagnostics()
+    this._deliveryGeneration += 1
     this._isOpen := false
     this._removeDimLayers()
     if (IsObject(this._webView)) {
@@ -104,6 +112,8 @@ class WindowsSyntheticWorkspaceOverviewHost {
     this._internalHwnds := Map()
     this._documentReady := false
     this._commandCallback := 0
+    this._latestDiagnostics := 0
+    this._diagnosticsDeliveryFailed := false
     this._iconsByHandle := Map()
     this._assetBytes := Map()
     if (this._gdiplusToken) {
@@ -136,17 +146,76 @@ class WindowsSyntheticWorkspaceOverviewHost {
   SendState(state) {
     this._latestState := state
     if (IsObject(this._webView) && this._documentReady)
-      this._webView.ExecuteScriptAsync("window.WorkspaceOverview?.receiveState(" this._stringify(state) ");")
+      this._sendDelivery("state", "receiveState", this._stringify(state))
     return true
   }
 
-  SendInput(action) {
-    if (!this._isOpen || !this._documentReady)
+  SendInput(action, keyId:="") {
+    if (!this._isOpen || !this._documentReady) {
+      this._recordDeliveryFailure("input", this._isOpen ? "document-not-ready" : "overview-closed", -1, this._deliveryGeneration)
       return false
+    }
     if (action != "north" && action != "south" && action != "west" && action != "east" && action != "confirm" && action != "back")
       throw ValueError("Unknown overview input action")
-    this._webView.ExecuteScriptAsync("window.WorkspaceOverview?.input(" this._stringify(action) ");")
+    argumentsText := this._stringify(action) (keyId != "" ? "," this._stringify(keyId) : "")
+    this._sendDelivery("input", "input", argumentsText)
     return true
+  }
+
+  SendDiagnostics(snapshot) {
+    this._latestDiagnostics := snapshot
+    if (IsObject(this._webView) && this._documentReady) {
+      try this._sendDelivery("diagnostics", "receiveDiagnostics", this._stringify(snapshot))
+      catch Any
+        this._recordDeliveryFailure("diagnostics", "invalid-snapshot", -1, this._deliveryGeneration)
+    }
+    return true
+  }
+
+  GetDiagnosticTimeMs() {
+    return DllCall("Kernel32\GetTickCount64", "UInt64")
+  }
+
+  _sendDelivery(operation, methodName, argumentsText) {
+    startedAt := -1
+    try startedAt := this.GetDiagnosticTimeMs()
+    catch Any
+      startedAt := -1
+    generation := this._deliveryGeneration
+    statement := "(() => { const receiver = window.WorkspaceOverview; if (!receiver || typeof receiver." methodName " !== 'function') return false; return receiver." methodName "(" argumentsText ") !== false; })()"
+    try {
+      delivery := this._webView.ExecuteScriptAsync(statement)
+      if (IsObject(delivery) && HasMethod(delivery, "then"))
+        delivery.then(this._onDeliveryAck.Bind(this, operation, startedAt, generation), this._onDeliveryRejected.Bind(this, operation, startedAt, generation))
+      else
+        this._recordDeliveryFailure(operation, "missing-delivery-result", startedAt, generation)
+    } catch Any
+      this._recordDeliveryFailure(operation, "script-dispatch-failed", startedAt, generation)
+  }
+
+  _onDeliveryAck(operation, startedAt, generation, result) {
+    if (generation != this._deliveryGeneration)
+      return false
+    if ((Type(result) = "Integer" && result = 1) || (Type(result) = "String" && result == "true"))
+      return true
+    return this._recordDeliveryFailure(operation, "receiver-did-not-accept", startedAt, generation)
+  }
+
+  _onDeliveryRejected(operation, startedAt, generation, *) {
+    return this._recordDeliveryFailure(operation, "script-execution-failed", startedAt, generation)
+  }
+
+  _recordDeliveryFailure(operation, reason, startedAt, generation) {
+    if (generation != this._deliveryGeneration || (operation = "diagnostics" && this._diagnosticsDeliveryFailed))
+      return false
+    if (operation = "diagnostics")
+      this._diagnosticsDeliveryFailed := true
+    if (IsObject(this.Diagnostics) && HasMethod(this.Diagnostics, "Write")) {
+      try this.Diagnostics.Write("host.delivery", Map("operation", operation, "result", "failed", "reason", reason), startedAt, "error")
+      catch Any
+        return false
+    }
+    return false
   }
 
   Schedule(callback, delayMs) {
@@ -159,6 +228,18 @@ class WindowsSyntheticWorkspaceOverviewHost {
     if (IsObject(this._scheduledCallback))
       SetTimer(this._scheduledCallback, 0)
     this._scheduledCallback := 0
+  }
+
+  ScheduleDiagnostics(callback, delayMs) {
+    this.CancelDiagnostics()
+    this._scheduledDiagnosticsCallback := callback
+    SetTimer(callback, -delayMs)
+  }
+
+  CancelDiagnostics() {
+    if (IsObject(this._scheduledDiagnosticsCallback))
+      SetTimer(this._scheduledDiagnosticsCallback, 0)
+    this._scheduledDiagnosticsCallback := 0
   }
 
   ResolveIcon(record) {
@@ -268,6 +349,8 @@ class WindowsSyntheticWorkspaceOverviewHost {
       return
     this._documentReady := true
     this.SendState(this._latestState)
+    if (IsObject(this._latestDiagnostics))
+      this.SendDiagnostics(this._latestDiagnostics)
     this._reportTiming("document ready", A_TickCount - this._openStartedAt)
   }
 

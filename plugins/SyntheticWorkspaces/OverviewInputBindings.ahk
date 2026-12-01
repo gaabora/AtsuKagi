@@ -6,14 +6,14 @@ class SyntheticWorkspaceOverviewInputBindings {
     bindings := []
     keyIds := ["w", "a", "s", "d"]
     for keyId, action in Map("w", "north", "a", "west", "s", "south", "d", "east")
-      bindings.Push(Map("key", keyId, "action", "NavigateSyntheticWorkspaceOverview(" action ")"))
+      bindings.Push(Map("key", keyId, "action", "NavigateSyntheticWorkspaceOverview(" action "," keyId ")"))
     for action, keys in Map("confirm", confirmKeys, "back", backKeys) {
       for keyId in keys {
         if (usedKeys.Has(keyId))
           throw ValueError("Overview keys must not overlap navigation or another command", -1, keyId)
         usedKeys[keyId] := true
         keyIds.Push(keyId)
-        bindings.Push(Map("key", keyId, "action", "NavigateSyntheticWorkspaceOverview(" action ")"))
+        bindings.Push(Map("key", keyId, "action", "NavigateSyntheticWorkspaceOverview(" action "," keyId ")"))
       }
     }
     ownedCodes := []

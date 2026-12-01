@@ -345,3 +345,14 @@ Bridge rules:
 - A failed WebView command does not change persisted state.
 - Opening or closing the overview cannot change the active application unexpectedly.
 - Overview close always removes its router contexts.
+
+### Action journal
+
+- Show a visible, collapsible Journal panel below the grid, with Copy and Clear view controls and a scroll area. Keep at most 300 rows and preserve manual scroll position.
+- Record only action-related input: overview navigation, selection, buttons, and drag start, drop, or cancellation. Do not record ordinary typing, pointer movement, or unrelated controls.
+- Distinguish local selection, sent requests, confirmed results, rejection, retry, and rollback. Show the request and transaction IDs, safe window identity, source and destination workspace, actual final assignment, and phase and total durations. Show unknown time as unknown.
+- Retain the host journal and local view history across overview hide and reopen. Clear view hides earlier rows without clearing the main application log. No diagnostic data belongs in the saved workspace file.
+- Use a separate diagnostic sequence and delivery channel. Journal updates must not change either state revision, replace the workspace grid, or take focus.
+- Keep host records in bounded memory, with an injected monotonic clock. Forward batches to the existing application log. Errors in diagnostics must not change the result of a workspace command.
+- Include asynchronous state/input delivery failures. A receiver acknowledgement confirms only delivery, not a completed workspace action. Do not retry failed delivery from its own diagnostic record.
+- Do not include window titles, HWNDs, PIDs, file paths, full native snapshots, or arbitrary payloads in host records. Use runtime IDs and app names. Render all diagnostic text as text, not HTML.

@@ -96,6 +96,10 @@ class SyntheticOverviewHostWebViewDouble {
     this.HideCount := 0
     this.DestroyCount := 0
     this.FailShow := false
+    this.FailExecute := false
+    this.FailThen := false
+    this.PendingPromises := []
+    this.NextPromise := 0
   }
 
   RemoveHostObjectFromScript(objectName) {
@@ -134,6 +138,64 @@ class SyntheticOverviewHostWebViewDouble {
 
   ExecuteScriptAsync(statement) {
     this.Statements.Push(statement)
+    if (this.FailExecute)
+      throw Error("Private script failure C:\Private\overview.html")
+    promise := IsObject(this.NextPromise) ? this.NextPromise : SyntheticOverviewHostPromiseDouble(this.FailThen)
+    this.NextPromise := 0
+    this.PendingPromises.Push(promise)
+    return promise
+  }
+}
+
+class SyntheticOverviewHostPromiseDouble {
+  __New(failThen:=false) {
+    this.FailThen := failThen
+    this.ThenCount := 0
+    this.AwaitCount := 0
+  }
+
+  then(onSuccess, onFailure) {
+    this.ThenCount += 1
+    if (this.FailThen)
+      throw Error("Private promise failure C:\Private\promise.txt")
+    this.OnSuccess := onSuccess
+    this.OnFailure := onFailure
+    return this
+  }
+
+  await(*) {
+    this.AwaitCount += 1
+    throw Error("Host delivery must not wait for a promise")
+  }
+
+  Resolve(result) {
+    return this.OnSuccess.Call(result)
+  }
+
+  Reject(reason) {
+    return this.OnFailure.Call(reason)
+  }
+}
+
+class SyntheticOverviewHostDiagnosticsDouble {
+  __New() {
+    this.Entries := []
+    this.FailWrites := false
+    this.OnWrite := 0
+  }
+
+  Write(stage, details, startedAt, level) {
+    if (this.FailWrites)
+      throw Error("Private sink failure C:\Private\logs.txt")
+    this.Entries.Push(Map("stage", stage, "details", details, "startedAt", startedAt, "level", level))
+    if (IsObject(this.OnWrite))
+      this.OnWrite.Call()
+  }
+}
+
+class SyntheticOverviewHostAnyFailureDiagnostics {
+  Write(*) {
+    throw Map("private", "Private diagnostic failure")
   }
 }
 
@@ -153,11 +215,18 @@ class SyntheticOverviewHostTestAdapter extends WindowsSyntheticWorkspaceOverview
     this.View := view
     this.CreatedDims := []
     this.Commands := []
+    this.FailDiagnosticClock := false
     super.__New(SyntheticOverviewHostMonitorDouble(), this._makeView.Bind(this))
   }
 
   _makeView(settings) {
     return this.View
+  }
+
+  GetDiagnosticTimeMs() {
+    if (this.FailDiagnosticClock)
+      throw Error("Private clock failure C:\Private\clock.txt")
+    return 12345678900
   }
 
   _createDimLayer(monitor) {
@@ -177,6 +246,12 @@ class SyntheticOverviewHostTestAdapter extends WindowsSyntheticWorkspaceOverview
   HandleCommand(commandName, payload) {
     this.Commands.Push(Map("name", commandName, "payload", payload))
     return Map("ok", true, "requestId", payload.Get("requestId", ""), "modelRevision", 7)
+  }
+}
+
+class SyntheticOverviewHostAnyFailureClockAdapter extends SyntheticOverviewHostTestAdapter {
+  GetDiagnosticTimeMs() {
+    throw Map("private", "Private clock failure")
   }
 }
 
@@ -376,6 +451,207 @@ class SyntheticWorkspacesOverviewHostTests {
       Yunit.assert(host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7), false))
       view.Control.wv.Emit("DOMContentLoaded", {})
       Yunit.assert(host._isOpen && host._documentReady && view.Statements.Length > 0)
+    } finally host.Close()
+  }
+
+  T16_DiagnosticsWaitForDocumentWithoutChangingModelState() {
+    view := SyntheticOverviewHostWebViewDouble()
+    host := SyntheticOverviewHostTestAdapter(view)
+    state := Map("modelRevision", 7, "commandRevision", 3)
+    snapshot := Map("sequence", 4, "entries", [])
+    try {
+      Yunit.assert(host.SendDiagnostics(snapshot) && view.Statements.Length = 0)
+      host.Open(host.HandleCommand.Bind(host), state, false)
+      view.Control.wv.Emit("DOMContentLoaded", {})
+      Yunit.assert(view.Statements.Length = 2 && InStr(view.Statements[2], "receiver.receiveDiagnostics("))
+      Yunit.assert(!InStr(view.Statements[2], "modelRevision") && !InStr(view.Statements[2], "receiveState"))
+      Yunit.assert(host._latestState = state && state["modelRevision"] = 7 && state["commandRevision"] = 3)
+    } finally host.Close()
+  }
+
+  T17_DiagnosticsTimerDoesNotCancelTheModelTimer() {
+    host := SyntheticOverviewHostTestAdapter(SyntheticOverviewHostWebViewDouble())
+    calls := Map("state", 0, "diagnostics", 0)
+    try {
+      host.Schedule((*) => calls["state"] += 1, 25)
+      host.ScheduleDiagnostics((*) => calls["diagnostics"] += 1, 25)
+      Sleep(90)
+      Yunit.assert(calls["state"] = 1 && calls["diagnostics"] = 1)
+      host.Schedule((*) => calls["state"] += 1, 25)
+      host.ScheduleDiagnostics((*) => calls["diagnostics"] += 1, 25)
+      host.CancelDiagnostics()
+      Sleep(90)
+      Yunit.assert(calls["state"] = 2 && calls["diagnostics"] = 1, "cancelling diagnostics must keep the state timer")
+    } finally host.Close()
+  }
+
+  T18_DeliveryPromisesUseBooleanAcksWithoutWaiting() {
+    view := SyntheticOverviewHostWebViewDouble()
+    host := SyntheticOverviewHostTestAdapter(view)
+    journal := SyntheticOverviewHostDiagnosticsDouble()
+    host.Diagnostics := journal
+    try {
+      host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7), false)
+      view.Control.wv.Emit("DOMContentLoaded", {})
+      Yunit.assert(host.SendInput("north", "w") && host.SendDiagnostics(Map("sequence", 1)))
+      for idx, promise in view.PendingPromises {
+        Yunit.assert(promise.ThenCount = 1 && promise.AwaitCount = 0)
+        promise.Resolve(idx = 2 ? 1 : "true")
+      }
+      Yunit.assert(journal.Entries.Length = 0)
+      Yunit.assert(InStr(view.Statements[2], 'receiver.input("north","w")'))
+      Yunit.assert(InStr(view.Statements[1], "typeof receiver.receiveState") && InStr(view.Statements[1], "!== false"))
+    } finally host.Close()
+  }
+
+  T19_DeliveryFailuresKeepOnlySafeFixedDetails() {
+    view := SyntheticOverviewHostWebViewDouble()
+    host := SyntheticOverviewHostTestAdapter(view)
+    journal := SyntheticOverviewHostDiagnosticsDouble()
+    host.Diagnostics := journal
+    try {
+      host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7), false)
+      view.Control.wv.Emit("DOMContentLoaded", {})
+      view.PendingPromises[1].Reject(Error("Private title C:\Private\state.txt hwnd=123"))
+      Yunit.assert(host.SendInput("confirm"))
+      view.PendingPromises[2].Reject(Map("path", "C:\Private\input.txt", "pid", 900))
+      Yunit.assert(host.SendDiagnostics(Map("sequence", 1)))
+      view.PendingPromises[3].Resolve("false")
+      Yunit.assert(journal.Entries.Length = 3 && view.Statements.Length = 3)
+      for idx, operation in ["state", "input", "diagnostics"] {
+        entry := journal.Entries[idx]
+        Yunit.assert(entry["stage"] = "host.delivery" && entry["level"] = "error" && entry["startedAt"] = 12345678900)
+        Yunit.assert(entry["details"]["operation"] = operation && entry["details"]["result"] = "failed")
+      }
+      safeText := jsongo.Stringify(journal.Entries)
+      Yunit.assert(!InStr(safeText, "Private") && !InStr(safeText, "hwnd") && !InStr(safeText, "pid"))
+    } finally host.Close()
+  }
+
+  T20_DispatchAndPromiseAttachmentFailuresRemainNonfatal() {
+    view := SyntheticOverviewHostWebViewDouble()
+    host := SyntheticOverviewHostTestAdapter(view)
+    host.Diagnostics := SyntheticOverviewHostDiagnosticsDouble()
+    try {
+      host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7), false)
+      view.FailExecute := true
+      view.Control.wv.Emit("DOMContentLoaded", {})
+      Yunit.assert(host.SendInput("back") && host.Diagnostics.Entries.Length = 2)
+      view.FailExecute := false
+      view.FailThen := true
+      Yunit.assert(host.SendState(Map("modelRevision", 8)) && host.Diagnostics.Entries.Length = 3)
+      Yunit.assert(host._isOpen && host._documentReady)
+    } finally host.Close()
+  }
+
+  T21_ClockAndJournalFailuresDoNotChangeDelivery() {
+    view := SyntheticOverviewHostWebViewDouble()
+    host := SyntheticOverviewHostTestAdapter(view)
+    host.Diagnostics := SyntheticOverviewHostDiagnosticsDouble()
+    host.Diagnostics.FailWrites := true
+    host.FailDiagnosticClock := true
+    try {
+      host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7), false)
+      view.FailExecute := true
+      view.Control.wv.Emit("DOMContentLoaded", {})
+      Yunit.assert(host.SendInput("confirm") && host.SendDiagnostics(Map("sequence", 1)))
+      view.FailExecute := false
+      host.Diagnostics.FailWrites := false
+      Yunit.assert(host.SendInput("back"))
+      view.PendingPromises[1].Reject(Error("Private rejection"))
+      Yunit.assert(host.Diagnostics.Entries.Length = 1 && host.Diagnostics.Entries[1]["startedAt"] = -1)
+    } finally host.Close()
+  }
+
+  T22_CloseIgnoresLatePromisesAndKeepsTheSharedJournal() {
+    view := SyntheticOverviewHostWebViewDouble()
+    host := SyntheticOverviewHostTestAdapter(view)
+    journal := SyntheticOverviewHostDiagnosticsDouble()
+    host.Diagnostics := journal
+    host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7), false)
+    view.Control.wv.Emit("DOMContentLoaded", {})
+    host.SendDiagnostics(Map("sequence", 2))
+    host.Close()
+    view.PendingPromises[1].Reject(Error("Closed renderer"))
+    view.PendingPromises[2].Resolve("false")
+    Yunit.assert(journal.Entries.Length = 0 && host.Diagnostics = journal)
+    Yunit.assert(host._latestDiagnostics = 0 && host._scheduledDiagnosticsCallback = 0)
+  }
+
+  T23_DiagnosticsFailureCannotCreateADeliveryLoop() {
+    view := SyntheticOverviewHostWebViewDouble()
+    host := SyntheticOverviewHostTestAdapter(view)
+    journal := SyntheticOverviewHostDiagnosticsDouble()
+    snapshot := Map("sequence", 1)
+    host.Diagnostics := journal
+    journal.OnWrite := () => host.SendDiagnostics(snapshot)
+    try {
+      host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7), false)
+      view.Control.wv.Emit("DOMContentLoaded", {})
+      host.SendDiagnostics(snapshot)
+      view.PendingPromises[2].Resolve("false")
+      Yunit.assert(view.PendingPromises.Length = 3 && journal.Entries.Length = 1)
+      view.PendingPromises[3].Reject(Error("Private repeat"))
+      Yunit.assert(journal.Entries.Length = 1 && view.PendingPromises.Length = 3)
+      Yunit.assert(host._scheduledCallback = 0 && host._scheduledDiagnosticsCallback = 0)
+    } finally host.Close()
+  }
+
+  T24_HideCancelsBothTimersButKeepsCachedDiagnostics() {
+    view := SyntheticOverviewHostWebViewDouble()
+    host := SyntheticOverviewHostTestAdapter(view)
+    snapshot := Map("sequence", 5)
+    calls := Map("state", 0, "diagnostics", 0)
+    try {
+      host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7), false)
+      host.SendDiagnostics(snapshot)
+      host.Schedule((*) => calls["state"] += 1, 25)
+      host.ScheduleDiagnostics((*) => calls["diagnostics"] += 1, 25)
+      host.Hide()
+      Sleep(90)
+      Yunit.assert(calls["state"] = 0 && calls["diagnostics"] = 0)
+      Yunit.assert(host._latestDiagnostics = snapshot && host._scheduledDiagnosticsCallback = 0)
+    } finally host.Close()
+  }
+
+  T25_VendorPromiseRejectionIsHandledWithoutAwait() {
+    view := SyntheticOverviewHostWebViewDouble()
+    host := SyntheticOverviewHostTestAdapter(view)
+    host.Diagnostics := SyntheticOverviewHostDiagnosticsDouble()
+    try {
+      host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7), false)
+      view.NextPromise := Promise((resolve, reject) => reject(Error("Private vendor rejection C:\Private\promise.txt")))
+      view.Control.wv.Emit("DOMContentLoaded", {})
+      Sleep(50)
+      Yunit.assert(host.Diagnostics.Entries.Length = 1 && host.Diagnostics.Entries[1]["details"]["reason"] = "script-execution-failed")
+    } finally host.Close()
+  }
+
+  T26_InputUnavailableBeforeDocumentReadyKeepsItsFalseResult() {
+    view := SyntheticOverviewHostWebViewDouble()
+    host := SyntheticOverviewHostTestAdapter(view)
+    host.Diagnostics := SyntheticOverviewHostDiagnosticsDouble()
+    try {
+      Yunit.assert(!host.SendInput("north", "w"))
+      host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7), false)
+      Yunit.assert(!host.SendInput("north", "w") && view.Statements.Length = 0)
+      Yunit.assert(host.Diagnostics.Entries[1]["details"]["reason"] = "overview-closed")
+      Yunit.assert(host.Diagnostics.Entries[2]["details"]["reason"] = "document-not-ready")
+      Yunit.assert(!host.Diagnostics.Entries[2]["details"].Has("keyId"))
+    } finally host.Close()
+  }
+
+  T27_ArbitraryDiagnosticThrowsDoNotRejectTheVendorPromiseChain() {
+    view := SyntheticOverviewHostWebViewDouble()
+    host := SyntheticOverviewHostAnyFailureClockAdapter(view)
+    host.Diagnostics := SyntheticOverviewHostAnyFailureDiagnostics()
+    try {
+      host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7), false)
+      view.NextPromise := Promise((resolve, reject) => reject(Error("Test renderer rejection")))
+      view.Control.wv.Emit("DOMContentLoaded", {})
+      Sleep(50)
+      Yunit.assert(host._isOpen && host._documentReady && host.SendInput("confirm"))
+      Yunit.assert(view.PendingPromises[2].Resolve("false") = false)
     } finally host.Close()
   }
 }

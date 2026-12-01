@@ -98,6 +98,109 @@
     return { badge, name: workspace.label && workspace.label !== badge ? workspace.label : '', directionLabel: workspace.directionLabel || details.label };
   }
 
+  class OverviewJournal {
+    constructor(now = () => Date.now()) {
+      this.now = now;
+      this.entries = [];
+      this.hostSequence = 0;
+      this.dropped = 0;
+      this.nextOrder = 1;
+    }
+
+    append(stage, details = {}, elapsedMs = 0, origin = 'UI', timeMs = this.now(), level = 'info') {
+      const safeDetails = {};
+      for (const [field, value] of Object.entries(details || {}).slice(0, 24)) {
+        if (!/^[a-z][a-z\d]*$/i.test(field) || !['string', 'number', 'boolean'].includes(typeof value)) continue;
+        safeDetails[field] = String(value).replace(/\s+/g, ' ').slice(0, 300);
+      }
+      const duration = Number(elapsedMs);
+      const entry = { order: this.nextOrder++, timeMs, origin, stage: String(stage).replace(/\s+/g, ' ').slice(0, 80), details: safeDetails, elapsedMs: Number.isFinite(duration) && duration >= 0 ? Math.round(duration) : -1, level };
+      this.entries.push(entry);
+      this.entries.sort((first, second) => first.timeMs - second.timeMs || first.order - second.order);
+      if (this.entries.length > 300) this.entries.splice(0, this.entries.length - 300);
+      return entry;
+    }
+
+    receiveDiagnostics(snapshot) {
+      if (!snapshot || !Number.isInteger(snapshot.sequence) || snapshot.sequence < this.hostSequence || !Array.isArray(snapshot.entries)) return false;
+      const nowMs = this.now();
+      const clockValid = Number.isFinite(snapshot.nowMs) && snapshot.nowMs >= 0;
+      const previousSequence = this.hostSequence;
+      const receivedSequences = new Set();
+      let changed = false;
+      for (const entry of snapshot.entries) {
+        if (!entry || !Number.isInteger(entry.sequence) || entry.sequence <= previousSequence || entry.sequence > snapshot.sequence || receivedSequences.has(entry.sequence)) continue;
+        receivedSequences.add(entry.sequence);
+        const timeMs = clockValid && Number.isFinite(entry.timeMs) && entry.timeMs >= 0 && entry.timeMs <= snapshot.nowMs ? nowMs - snapshot.nowMs + entry.timeMs : nowMs;
+        this.append(entry.stage, entry.details, entry.elapsedMs ?? -1, 'HOST', timeMs, entry.level);
+        changed = true;
+      }
+      this.hostSequence = snapshot.sequence;
+      if (Number.isInteger(snapshot.dropped) && snapshot.dropped >= 0 && snapshot.dropped !== this.dropped) {
+        this.dropped = snapshot.dropped;
+        changed = true;
+      }
+      return changed;
+    }
+
+    recordReply(request, reply, sourceWorkspaceId, elapsedMs, stateIgnored = false) {
+      const actualWorkspace = reply.state?.workspaces?.find(workspace => workspace.windows.some(record => record.runtimeRecordId === request.payload.runtimeRecordId));
+      const sourceWorkspace = reply.state?.workspaces?.find(workspace => workspace.id === sourceWorkspaceId);
+      const destinationWorkspace = reply.state?.workspaces?.find(workspace => workspace.id === request.payload.workspaceId);
+      const details = { requestId: request.payload.requestId, command: request.command, runtimeRecordId: request.payload.runtimeRecordId || '', sourceWorkspaceId, sourceSlot: sourceWorkspace?.slot?.toUpperCase() || '', destinationWorkspaceId: request.payload.workspaceId || '', destinationSlot: destinationWorkspace?.slot?.toUpperCase() || '', actualWorkspaceId: actualWorkspace?.id || '', actualSlot: actualWorkspace?.slot?.toUpperCase() || '', currentRevision: reply.state?.commandRevision ?? '', displayRevision: reply.modelRevision, stateResult: stateIgnored ? 'older state ignored by UI' : 'current reply' };
+      if (!reply.ok) {
+        this.append(stateIgnored ? 'OLDER REPLY' : 'REJECT', { ...details, result: 'rejected by host', errorCode: reply.error?.code || 'bridge-error', reason: reply.error?.message || 'The command failed' }, elapsedMs);
+        return;
+      }
+      let confirmed = false;
+      if (request.command === 'MoveWorkspaceWindow') confirmed = actualWorkspace?.id === request.payload.workspaceId;
+      else if (request.command === 'SwitchWorkspace') confirmed = reply.state?.activeWorkspaceId === request.payload.workspaceId;
+      else if (request.command === 'FocusWorkspaceWindow') confirmed = reply.state?.activeWindowRuntimeId === request.payload.runtimeRecordId;
+      else if (request.command === 'CloseWorkspaceOverview') confirmed = !!reply.state && !reply.state.isOpen;
+      else confirmed = !!reply.state;
+      this.append(stateIgnored ? 'OLDER REPLY' : confirmed ? 'CONFIRMED' : 'REPLY', { ...details, result: confirmed ? 'confirmed by host state' : 'accepted; state not confirmed' }, elapsedMs);
+    }
+
+    clearView() {
+      this.entries = [];
+    }
+
+    text() {
+      return this.entries.map(entry => {
+        const date = new Date(entry.timeMs);
+        const time = [date.getHours(), date.getMinutes(), date.getSeconds()].map(value => String(value).padStart(2, '0')).join(':') + '.' + String(date.getMilliseconds()).padStart(3, '0');
+        const details = Object.entries(entry.details).filter(([, value]) => value !== '').map(([field, value]) => field + '=' + value).join(' | ');
+        const level = ['warn', 'warning', 'error'].includes(entry.level) ? ' ' + entry.level.toUpperCase() : '';
+        return time + ' ' + entry.origin + level + ' ' + entry.stage + (details ? ' | ' + details : '') + ' | ' + (entry.elapsedMs < 0 ? '? ms' : entry.elapsedMs + ' ms');
+      }).join('\n');
+    }
+  }
+
+  async function copyJournalText(text, navigator, document) {
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (error) { /* Use the local user-gesture fallback. */ }
+    const focused = document.activeElement;
+    const field = document.createElement('textarea');
+    field.value = text;
+    field.readOnly = true;
+    field.style.position = 'fixed';
+    field.style.opacity = '0';
+    document.body.append(field);
+    try {
+      field.select();
+      return !!document.execCommand('copy');
+    } catch (error) {
+      return false;
+    } finally {
+      field.remove();
+      focused?.focus({ preventScroll: true });
+    }
+  }
+
   class OverviewModel {
     constructor(requestPrefix = Date.now().toString(36) + Math.random().toString(36).slice(2)) {
       this.state = null;
@@ -250,15 +353,37 @@
     }
   }
 
-  const exported = { SLOT_GRID, SLOT_DETAILS, OverviewModel, nextSlot, nearestWindow, previewBounds, rectPercent, fitPreview, safeColor, textColor, safeIcon, workspaceHeading };
+  const exported = { SLOT_GRID, SLOT_DETAILS, OverviewModel, OverviewJournal, copyJournalText, nextSlot, nearestWindow, previewBounds, rectPercent, fitPreview, safeColor, textColor, safeIcon, workspaceHeading };
   if (typeof module !== 'undefined' && module.exports) module.exports = exported;
   if (!root.document) return;
 
   const document = root.document;
   const model = new OverviewModel();
+  const journal = new OverviewJournal();
+  const journalLines = document.getElementById('journal-lines');
   const grid = document.getElementById('workspace-grid');
   let drag = null;
   let ghost = null;
+
+  function renderJournal() {
+    const scrollTop = journalLines.scrollTop;
+    const followEnd = journalLines.scrollHeight - scrollTop - journalLines.clientHeight < 16;
+    journalLines.textContent = journal.text();
+    journalLines.scrollTop = followEnd ? journalLines.scrollHeight : scrollTop;
+    document.getElementById('journal-count').textContent = journal.entries.length + ' / 300' + (journal.dropped ? ' · ' + journal.dropped + ' host rows dropped' : '');
+  }
+
+  function trace(stage, details = {}, elapsedMs = 0) {
+    journal.append(stage, details, elapsedMs);
+    renderJournal();
+  }
+
+  function performAction(action, choose, details = {}) {
+    trace('ACTION', { action, ...details });
+    const request = choose();
+    if (!request) trace('LOCAL', { action, selectedSlot: model.selectedSlot.toUpperCase(), level: model.level, runtimeRecordId: model.selectedWindowId, result: 'view only; no command sent', reason: model.canChangeWindows() ? '' : 'Window actions are unavailable' });
+    send(request);
+  }
 
   function element(tag, className, text) {
     const created = document.createElement(tag);
@@ -398,6 +523,11 @@
 
   async function send(request) {
     if (!request) { render(); return; }
+    const startedAt = root.performance.now();
+    const sourceWorkspace = model.workspaceForWindow(request.payload.runtimeRecordId) || model.state?.workspaces.find(workspace => workspace.id === model.state.activeWorkspaceId);
+    const sourceWorkspaceId = sourceWorkspace?.id || '';
+    const destinationWorkspace = model.state?.workspaces.find(workspace => workspace.id === request.payload.workspaceId);
+    trace('SENT', { requestId: request.payload.requestId, command: request.command, runtimeRecordId: request.payload.runtimeRecordId || '', sourceWorkspaceId, sourceSlot: sourceWorkspace?.slot.toUpperCase() || '', destinationWorkspaceId: request.payload.workspaceId || '', destinationSlot: destinationWorkspace?.slot.toUpperCase() || '', requestedRevision: request.payload.basedOnRevision ?? '' });
     render();
     try {
       const hostObjects = root.chrome?.webview?.hostObjects;
@@ -406,16 +536,23 @@
       let response = await host[request.command](JSON.stringify(request.payload));
       if (typeof response === 'string') response = JSON.parse(response);
       if (!response || response.requestId !== request.payload.requestId || ![true, false, 0, 1].includes(response.ok) || !Number.isInteger(response.modelRevision)) throw new Error('The overview host returned an invalid response');
+      const stateIgnored = response.modelRevision < model.revision;
       model.applyReply(response);
+      journal.recordReply(request, response, sourceWorkspaceId, root.performance.now() - startedAt, stateIgnored);
+      renderJournal();
     } catch (error) {
-      model.applyReply({ ok: false, requestId: request.payload.requestId, modelRevision: model.revision, error: { message: error.message || 'The overview command failed' } });
+      const response = { ok: false, requestId: request.payload.requestId, modelRevision: model.revision, error: { message: error.message || 'The overview command failed' } };
+      model.applyReply(response);
+      journal.recordReply(request, response, sourceWorkspaceId, root.performance.now() - startedAt);
+      renderJournal();
     }
     render();
   }
 
-  function finishDrag() {
+  function finishDrag(reason = '') {
     const hadDrag = !!drag;
     if (drag) {
+      if (reason) trace('DRAG CANCEL', { runtimeRecordId: drag.runtimeRecordId, sourceWorkspaceId: drag.sourceWorkspaceId, destinationWorkspaceId: drag.targetWorkspaceId, reason });
       try { drag.element.releasePointerCapture(drag.pointerId); } catch (error) { /* The pointer can already be released. */ }
     }
     drag = null;
@@ -429,24 +566,25 @@
   grid.addEventListener('click', event => {
     if (event.target.closest('.window-rect') || drag) return;
     const cell = event.target.closest('[data-slot]');
-    if (cell) send(model.activateSlot(cell.dataset.slot));
+    if (cell) performAction('click-workspace', () => model.activateSlot(cell.dataset.slot), { target: cell.dataset.slot.toUpperCase() });
   });
   grid.addEventListener('pointerdown', event => {
     const rectangle = event.target.closest('.window-rect');
     if (!rectangle || event.button !== 0 || !event.isPrimary) return;
     if (!model.canChangeWindows()) {
-      model.activateWindow(rectangle.dataset.runtimeRecordId);
-      render();
+      performAction('click-window', () => model.activateWindow(rectangle.dataset.runtimeRecordId), { runtimeRecordId: rectangle.dataset.runtimeRecordId });
       return;
     }
     event.preventDefault();
-    drag = { pointerId: event.pointerId, element: rectangle, runtimeRecordId: rectangle.dataset.runtimeRecordId, startX: event.clientX, startY: event.clientY, moved: false, targetWorkspaceId: '', basedOnRevision: model.commandRevision };
+    drag = { pointerId: event.pointerId, element: rectangle, runtimeRecordId: rectangle.dataset.runtimeRecordId, sourceWorkspaceId: model.workspaceForWindow(rectangle.dataset.runtimeRecordId)?.id || '', startX: event.clientX, startY: event.clientY, moved: false, targetWorkspaceId: '', basedOnRevision: model.commandRevision };
+    trace('ACTION', { action: 'window-press', runtimeRecordId: drag.runtimeRecordId, sourceWorkspaceId: drag.sourceWorkspaceId });
     rectangle.setPointerCapture(event.pointerId);
   });
   grid.addEventListener('pointermove', event => {
     if (!drag || event.pointerId !== drag.pointerId) return;
-    if (!model.canChangeWindows()) { finishDrag(); return; }
+    if (!model.canChangeWindows()) { finishDrag('Window actions are unavailable'); return; }
     if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 6) return;
+    if (!drag.moved) trace('DRAG START', { runtimeRecordId: drag.runtimeRecordId, sourceWorkspaceId: drag.sourceWorkspaceId, requestedRevision: drag.basedOnRevision });
     drag.moved = true;
     if (!ghost) {
       const workspace = model.workspaceForWindow(drag.runtimeRecordId);
@@ -466,35 +604,62 @@
     const completed = drag;
     finishDrag();
     if (completed.moved) {
+      trace('DROP', { runtimeRecordId: completed.runtimeRecordId, sourceWorkspaceId: completed.sourceWorkspaceId, destinationWorkspaceId: completed.targetWorkspaceId });
       const request = model.moveWindow(completed.runtimeRecordId, completed.targetWorkspaceId);
       if (request) request.payload.basedOnRevision = completed.basedOnRevision;
+      else trace('DRAG CANCEL', { runtimeRecordId: completed.runtimeRecordId, reason: model.canChangeWindows() ? 'No valid different workspace target' : 'Window actions are unavailable' });
       send(request);
-    } else send(model.activateWindow(completed.runtimeRecordId));
+    } else performAction('click-window', () => model.activateWindow(completed.runtimeRecordId), { runtimeRecordId: completed.runtimeRecordId });
   });
-  grid.addEventListener('pointercancel', finishDrag);
-  root.addEventListener('blur', finishDrag);
+  grid.addEventListener('pointercancel', () => finishDrag('Pointer was cancelled'));
+  root.addEventListener('blur', () => finishDrag('Overview lost focus'));
   document.addEventListener('keydown', event => {
     if ((model.state?.input?.ownedCodes || []).includes(event.code)) event.preventDefault();
   }, true);
-  document.getElementById('back-button').addEventListener('click', () => send(model.input('back')));
-  document.getElementById('confirm-button').addEventListener('click', () => send(model.input('confirm')));
-  document.getElementById('switch-button').addEventListener('click', () => send(model.switchSelected()));
-  document.getElementById('close-button').addEventListener('click', () => send(model.createRequest('CloseWorkspaceOverview')));
+  document.getElementById('back-button').addEventListener('click', () => performAction('back', () => model.input('back'), { target: 'Back button' }));
+  document.getElementById('confirm-button').addEventListener('click', () => performAction('confirm', () => model.input('confirm'), { target: 'Choose button' }));
+  document.getElementById('switch-button').addEventListener('click', () => performAction('switch', () => model.switchSelected(), { target: 'Switch workspace button' }));
+  document.getElementById('close-button').addEventListener('click', () => performAction('close', () => model.createRequest('CloseWorkspaceOverview'), { target: 'Close button' }));
+  document.getElementById('journal-clear').addEventListener('click', () => {
+    journal.clearView();
+    document.getElementById('journal-status').textContent = 'View cleared';
+    renderJournal();
+  });
+  document.getElementById('journal-copy').addEventListener('click', async () => {
+    const copied = await copyJournalText(journal.text(), root.navigator, document);
+    document.getElementById('journal-status').textContent = copied ? 'Copied' : 'Copy failed. Select the text and copy it.';
+  });
+  document.getElementById('journal-panel').addEventListener('toggle', () => root.requestAnimationFrame(resizePreviews));
   new ResizeObserver(resizePreviews).observe(grid);
   root.WorkspaceOverview = {
     receiveState(state) {
+      const previousSession = model.state?.overviewSessionId;
+      const previousAvailability = model.canChangeWindows();
       if (!model.receiveState(state)) return;
+      if (previousSession !== model.state.overviewSessionId) trace('VIEW OPEN', { session: model.state.overviewSessionId, currentRevision: model.commandRevision });
+      if (previousAvailability !== model.canChangeWindows()) trace('AVAILABILITY', { result: model.canChangeWindows() ? 'Window actions are available' : 'Window actions are unavailable', reason: model.state.lastError || '' });
       if (drag && model.canChangeWindows() && model.workspaceForWindow(drag.runtimeRecordId)) return;
-      if (drag) finishDrag();
+      if (drag) finishDrag(model.canChangeWindows() ? 'The source window disappeared' : 'Window actions are unavailable');
       render();
     },
-    input(action) {
-      if (drag) finishDrag();
-      if (action === 'confirm' && document.activeElement?.matches('.overview-controls button')) {
+    receiveDiagnostics(snapshot) {
+      if (!snapshot || !Number.isInteger(snapshot.sequence) || snapshot.sequence < 0 || !Array.isArray(snapshot.entries)) return false;
+      const changed = journal.receiveDiagnostics(snapshot);
+      if (changed) renderJournal();
+      return true;
+    },
+    input(action, keyId = '') {
+      if (!['north', 'south', 'west', 'east', 'confirm', 'back'].includes(action)) return;
+      if (drag) finishDrag('Another overview action was selected');
+      if (action === 'confirm' && document.activeElement?.matches('.overview-shell button')) {
         document.activeElement.click();
         return;
       }
-      send(model.input(action));
+      if (action === 'confirm' && document.activeElement?.matches('#journal-panel > summary')) {
+        document.getElementById('journal-panel').open = !document.getElementById('journal-panel').open;
+        return;
+      }
+      performAction(action, () => model.input(action), { keyId });
       if (['north', 'south', 'west', 'east'].includes(action)) grid.querySelector('[data-slot="' + model.selectedSlot + '"]')?.focus({ preventScroll: true });
     }
   };

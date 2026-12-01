@@ -56,8 +56,8 @@ class WorkspaceInputAppDouble {
     this.Actions.Push(actionText)
     if (RegExMatch(actionText, "^SwitchSyntheticWorkspace\((\w+)\)$", &slotMatch))
       this.Plugin.SwitchSyntheticWorkspace(slotMatch[1])
-    if (RegExMatch(actionText, "^NavigateSyntheticWorkspaceOverview\((\w+)\)$", &navigationMatch))
-      this.Plugin._overviewRuntime.HandleInput(navigationMatch[1])
+    if (RegExMatch(actionText, "^NavigateSyntheticWorkspaceOverview\((\w+),(\w+)\)$", &navigationMatch))
+      this.Plugin._overviewRuntime.HandleInput(navigationMatch[1], navigationMatch[2])
     return true
   }
 
@@ -144,8 +144,9 @@ class WorkspaceOverviewInputDouble {
     this.DimOtherMonitors := true
   }
 
-  HandleInput(action) {
+  HandleInput(action, keyId:="") {
     this.Actions.Push(action)
+    this.LastKeyId := keyId
     return true
   }
 }
@@ -287,7 +288,7 @@ class SyntheticWorkspacesInputIntegrationTests {
       this.Router.HandleKey(keyId, false, 12, Map())
     }
     Yunit.Assert(overview.Actions.Length = 4 && overview.Actions[1] = "confirm" && overview.Actions[2] = "back", "default E/Q must confirm/back once and keep Enter/Escape")
-    Yunit.Assert(this.App.Actions.Length = 4 && this.App.Actions[1] = "NavigateSyntheticWorkspaceOverview(confirm)", "overview selection must use the same central dispatcher as other managed input")
+    Yunit.Assert(this.App.Actions.Length = 4 && this.App.Actions[1] = "NavigateSyntheticWorkspaceOverview(confirm,e)" && overview.LastKeyId = "escape", "overview selection must preserve its action key through the central dispatcher")
     this.Plugin._setOverviewInputOpen(false)
     Yunit.Assert(!this.Router.ShouldConsume("q", true) && this.Router.GetActiveContext() = "", "closing must remove local overview ownership")
     Yunit.Assert(!this.App.Owner.Call("e") && !this.App.Owner.Call("q"), "closed overview keys must return to the native app binder")

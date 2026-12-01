@@ -24,6 +24,9 @@
 - Ignore older model revisions. A rejected request may undo only its own local pending change.
 - `modelRevision` orders full display snapshots. Commands use `commandRevision` in `basedOnRevision`; this revision changes only for the open session, switching capability, slot mapping, or live window identity, source workspace, and support status. Titles, preview geometry, focus markers, and messages do not invalidate commands. A drag keeps its starting command revision.
 - Require both revision fields in host snapshots. Clear an old local command error when the user makes a new view selection; keep current host warnings visible.
+- Keep the visible Journal outside workspace model state. It holds at most 300 combined local and host rows and survives Hide/Show. Record only overview action inputs, local selections, sent commands, confirmed host results, and drag start/drop/cancel reasons. Never record passive keys or each pointer move.
+- `WorkspaceOverview.receiveDiagnostics(snapshot)` updates only the Journal. Merge host rows by sequence, map host time through `nowMs`, and keep the last seen host sequence after Clear view so old rows do not return. Journal changes must not change either revision or take focus.
+- Copy and Clear view are local user actions, not host commands. Copy uses the clipboard API or a user-gesture fallback and restores focus. Preserve Journal scroll while the user reads older rows. Confirm on a focused overview button activates that button, including Journal controls, rather than a workspace command.
 - Treat window titles and application metadata as text, not HTML.
 - Keep all frontend files in compiled-build resources.
 
@@ -34,7 +37,7 @@
 
 ## Verification
 
-- `tests/SyntheticWorkspacesOverviewUiTests.js` checks portable UI navigation, preview geometry, typed requests, and revision handling without starting the user's application.
+- `tests/SyntheticWorkspacesOverviewUiTests.js` checks portable UI navigation, preview geometry, typed requests, revision handling, and bounded Journal updates with fake DOM and clipboard objects, without starting the user's application.
 
 ## Child DOX Index
 

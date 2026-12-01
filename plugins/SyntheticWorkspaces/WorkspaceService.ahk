@@ -132,9 +132,9 @@ class SyntheticWorkspaceService {
     return this._callCapability(this._overviewRuntime, "Toggle", "toggling the workspace overview")
   }
 
-  NavigateOverview(action) {
+  NavigateOverview(action, keyId:="") {
     this._requireRunning()
-    return this._callCapability(this._overviewRuntime, "HandleInput", "overview navigation", action)
+    return this._callCapability(this._overviewRuntime, "HandleInput", "overview navigation", action, keyId)
   }
 
   DisableSyntheticWorkspaces() {

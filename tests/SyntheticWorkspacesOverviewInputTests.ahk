@@ -68,7 +68,7 @@ class SyntheticWorkspacesOverviewInputTests {
     router.ObservePassThrough("e", false)
     router.HandleKey("q", true, 10, Map())
     router.SetOverviewOpen(false)
-    Yunit.Assert(actions.Length = 1 && actions[1] = "NavigateSyntheticWorkspaceOverview(back)" && router.ShouldConsume("q", false), "a consumed extra key must keep its key-up after close")
+    Yunit.Assert(actions.Length = 1 && actions[1] = "NavigateSyntheticWorkspaceOverview(back,q)" && router.ShouldConsume("q", false), "a consumed extra key must keep its key-up after close")
     router.HandleKey("q", false, 20, Map())
     Yunit.Assert(!router.HasReleaseGuards() && !router.ShouldConsume("q", true), "closed overview input must leave normal applications unblocked")
   }
@@ -87,7 +87,7 @@ class SyntheticWorkspacesOverviewInputTests {
       backend._seedExistingPhysicalKeys(Map())
       router.HandleKey("e", true, 10, Map())
       router.HandleKey("e", false, 20, Map())
-      Yunit.Assert(actions.Length = 1 && actions[1] = "NavigateSyntheticWorkspaceOverview(confirm)", "Alt-Tab or session-lock return must restore normal overview navigation")
+      Yunit.Assert(actions.Length = 1 && actions[1] = "NavigateSyntheticWorkspaceOverview(confirm,e)", "Alt-Tab or session-lock return must restore normal overview navigation")
     } finally backend.Close()
   }
 

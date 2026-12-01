@@ -3,6 +3,7 @@
 #Warn All, StdOut
 #Warn LocalSameAsGlobal, Off
 #Include ..\plugins\SyntheticWorkspaces\Windows\OverviewHost.ahk
+#Include ..\plugins\SyntheticWorkspaces\WorkspaceDiagnostics.ahk
 
 if (!A_Args.Length || A_Args[1] != "--cli")
   ExitApp(2)
@@ -68,6 +69,9 @@ class SyntheticWorkspaceOverviewSmoke {
   Run() {
     showWindow := this._hasArgument("--show")
     this.Host := SyntheticOverviewSmokeHost(showWindow)
+    this.Journal := SyntheticWorkspaceDiagnostics(this.Host.GetDiagnosticTimeMs.Bind(this.Host))
+    this.Host.Diagnostics := this.Journal
+    this.Host.SendDiagnostics(this.Journal.GetSnapshot())
     priorForeground := DllCall("GetForegroundWindow", "Ptr")
     this.Host.Open(this.HandleCommand.Bind(this), this.State, false)
     this._assert(!priorForeground || DllCall("GetForegroundWindow", "Ptr") = priorForeground, "Non-activating host keeps the current foreground window")
@@ -85,6 +89,24 @@ class SyntheticWorkspaceOverviewSmoke {
     this._assert(this.GetCount >= 1, "The real JavaScript bridge reads overview state")
     proxyResult := this.Host.ReadDom("(()=>{let gui=false,global=false;try{void chrome.webview.hostObjects.sync.gui;gui=true}catch{}try{void chrome.webview.hostObjects.sync.global;global=true}catch{}return {gui,global}})()")
     this._assert(!proxyResult["gui"] && !proxyResult["global"], "Broad vendor GUI and global proxies are not exposed")
+    this._assert(this.Host.ReadDom("document.getElementById('journal-panel').open && document.getElementById('journal-panel').getBoundingClientRect().height >= 140"), "The action journal is visible below the workspace grid")
+    this.Host.ReadDom("(()=>{window.__journalGridNode=document.querySelector('#workspace-grid').firstElementChild;document.getElementById('journal-copy').focus();return true})()")
+    startedAt := this.Journal.Now()
+    this.Journal.Write("command.end", Map("requestId", "journal-sample", "runtimeRecordId", "runtime-1002", "sourceWorkspaceId", "workspace-1", "destinationWorkspaceId", "workspace-3", "result", "rejected", "reason", "sample-only <literal> failure"), startedAt, "error")
+    this.Host.SendDiagnostics(this.Journal.GetSnapshot())
+    this._waitFor("document.getElementById('journal-lines').textContent.includes('journal-sample')", "Native diagnostic records appear in the visible journal")
+    this._assert(this.Host.ReadDom("window.__journalGridNode === document.querySelector('#workspace-grid').firstElementChild && document.activeElement.id === 'journal-copy'"), "Journal delivery preserves the grid and the focused control")
+    this._assert(this.Host.ReadDom("document.getElementById('journal-lines').textContent.includes('<literal>') && !document.querySelector('#journal-lines literal')"), "Diagnostic messages render as text, not markup")
+    this.Host.ReadDom("(()=>{Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.__journalCopied=text}},configurable:true});document.getElementById('journal-copy').click();return true})()")
+    this._waitFor("window.__journalCopied?.includes('journal-sample') && document.getElementById('journal-status').textContent === 'Copied'", "Copy uses the displayed journal with a test-only clipboard")
+    this.Host.ReadDom("(()=>{document.getElementById('journal-clear').click();return true})()")
+    this.Host.SendDiagnostics(this.Journal.GetSnapshot())
+    Sleep(60)
+    this._assert(this.Host.ReadDom("document.getElementById('journal-lines').textContent === ''"), "Clearing the view does not restore old records on duplicate delivery")
+    this.Journal.Write("retry", Map("requestId", "journal-new", "attempt", 2))
+    this.Host.SendDiagnostics(this.Journal.GetSnapshot())
+    this._waitFor("document.getElementById('journal-lines').textContent.includes('journal-new') && !document.getElementById('journal-lines').textContent.includes('journal-sample')", "New records arrive after clearing without restoring old history")
+    this.Host.ReadDom("(()=>{document.querySelector('[data-slot=n]').focus();return true})()")
     if (this._hasArgument("--capture")) {
       screenshotPath := A_Temp "\Haribol-overview-smoke-" ProcessExist() ".png"
       this.Host.Capture(screenshotPath)
@@ -95,7 +117,7 @@ class SyntheticWorkspaceOverviewSmoke {
     this._assert(this.MoveCount = 1 && this.State["workspaces"][3]["windows"].Length = 2, "The sample assignment changes exactly once")
     this.Host.SendState(this.State)
     this._waitFor("document.querySelector('[data-slot=e] [data-runtime-record-id=runtime-1002]') !== null", "Pushed state displays the accepted sample move")
-    this.Host.SendInput("confirm")
+    this.Host.SendInput("confirm", "e")
     this._waitFor("document.querySelectorAll('.is-selected-window').length === 1", "Native action entry reaches the window-selection level")
     this.Host.SendInput("confirm")
     this._waitFor("window.WorkspaceOverview !== undefined", "Overview remains available for its command reply")
@@ -103,6 +125,7 @@ class SyntheticWorkspaceOverviewSmoke {
     while (!this.FocusCount && A_TickCount - waitStarted < 3000)
       Sleep(25)
     this._assert(this.FocusCount = 1 && this.LastFocusedId = "runtime-1001", "Confirm sends one typed focus command without changing a real application window")
+    this._waitFor("document.getElementById('journal-lines').textContent.includes('keyId=e') && document.getElementById('journal-lines').textContent.includes('FocusWorkspaceWindow')", "The journal records only the dispatched action key and its linked command")
     this.State["isOpen"] := true
     this.State["switchingEnabled"] := false
     this.State["lastError"] := "Workspace switching is stopped. Restore the windows or reload the app."
@@ -116,6 +139,7 @@ class SyntheticWorkspaceOverviewSmoke {
     this.Host.SendInput("confirm")
     this._waitFor("document.getElementById('confirm-button').disabled", "Stopped overview disables confirmation that would focus a window")
     this._assert(this.FocusCount = 1, "Stopped confirmation cannot send another focus command")
+    this._assert(this.Host.ReadDom("document.getElementById('journal-lines').textContent.includes('journal-new')"), "Closing and reopening the overview keeps the action journal")
     this.Close()
     this._assert(!this.Host.GetHostHwnd(), "Final cleanup destroys the real overview host")
     FileAppend("OVERVIEW SMOKE PASSED`n", "*")

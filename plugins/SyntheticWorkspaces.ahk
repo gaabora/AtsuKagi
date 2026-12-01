@@ -20,6 +20,8 @@ class SyntheticWorkspaces extends AKPlugin {
     super.__New(app)
     this._startupReporting := true
     this._lastReportedRuntimeError := ""
+    this._diagnostics := 0
+    this._lastDiagnosticsSequence := 0
     this._stateLoadWarning := false
     this._overviewRuntime := 0
     this._overviewHost := 0
@@ -44,18 +46,21 @@ class SyntheticWorkspaces extends AKPlugin {
       this._reportStartupStage("Preparing the overview host")
       this._overviewHost := WindowsSyntheticWorkspaceOverviewHost(monitorBackend)
       this._overviewHost.OnTiming := this._reportOverviewTiming.Bind(this)
+      this._diagnostics := SyntheticWorkspaceDiagnostics(this._overviewHost.GetDiagnosticTimeMs.Bind(this._overviewHost))
+      this._overviewHost.Diagnostics := this._diagnostics
       this._reportStartupStage("Preparing window discovery")
       windowBackend := WindowsSyntheticWorkspaceWindowBackend(this._isWorkspaceWindowBlocklisted.Bind(this), 0, 0, this._isInternalWorkspaceWindow.Bind(this), monitorBackend, this._reportStartupStage.Bind(this))
       this._reportStartupStage("Preparing window events")
       windowEventService := WindowsSyntheticWorkspaceWindowEventService()
       this._reportStartupStage("Preparing the workspace runtime")
-      workspaceRuntime := SyntheticWorkspaceRuntime(workspaceModel, windowBackend, 0, windowEventService, placementBackend, monitorBackend, persistence)
+      workspaceRuntime := SyntheticWorkspaceRuntime(workspaceModel, windowBackend, 0, windowEventService, placementBackend, monitorBackend, persistence, this._diagnostics)
       workspaceRuntime.StartupProgress := this._reportStartupStage.Bind(this)
       workspaceRuntime.OnFailure := this._reportRuntimeFailure.Bind(this)
       workspaceRuntime.InternalWindowCallback := this._overviewHost.IsInternalWindow.Bind(this._overviewHost)
       this._reportStartupStage("Preparing the overview runtime")
       this._overviewRuntime := SyntheticWorkspaceOverviewRuntime(workspaceRuntime, this._overviewHost)
       this._overviewRuntime.OnOpenChanged := this._setOverviewInputOpen.Bind(this)
+      this._overviewRuntime.OnDiagnostics := this._reportDiagnostics.Bind(this)
       this._reportStartupStage("Preparing the workspace service")
       this._service := SyntheticWorkspaceService(workspaceModel, workspaceRuntime, this._overviewRuntime)
       this._service.StartupProgress := this._reportStartupStage.Bind(this)
@@ -107,6 +112,16 @@ class SyntheticWorkspaces extends AKPlugin {
 
   _reportOverviewTiming(stage, elapsedMs) {
     try this.outputDebugLine(SyntheticWorkspaces.LOG_DEBUG, "Overview " stage " took " elapsedMs " ms", Map("source", "SyntheticWorkspaces"))
+  }
+
+  _reportDiagnostics(snapshot) {
+    for entry in snapshot["entries"] {
+      if (entry["sequence"] <= this._lastDiagnosticsSequence)
+        continue
+      this._lastDiagnosticsSequence := entry["sequence"]
+      level := entry["level"] = "error" ? SyntheticWorkspaces.LOG_ERROR : SyntheticWorkspaces.LOG_DEBUG
+      try this.outputDebugLine(level, "Workspace trace #" entry["sequence"] " " entry["stage"] " elapsedMs=" entry["elapsedMs"] " " jsongo.Stringify(entry["details"]), Map("source", "SyntheticWorkspaces"))
+    }
   }
 
   _processPluginConfig() {
@@ -351,10 +366,10 @@ class SyntheticWorkspaces extends AKPlugin {
       this._overviewContextToken := this._inputRouter.PushContext("overview-space", bindings["bindings"], this._isOverviewInputActive.Bind(this))
   }
 
-  NavigateSyntheticWorkspaceOverview(action) {
+  NavigateSyntheticWorkspaceOverview(action, keyId:="") {
     if (!this._isOverviewInputActive())
       return false
-    return this._service.NavigateOverview(action)
+    return this._service.NavigateOverview(action, keyId)
   }
 
   _isInternalWorkspaceWindow(windowHwnd) {
