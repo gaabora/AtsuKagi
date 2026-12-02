@@ -230,6 +230,20 @@ class SyntheticWorkspaceContractStackBackend extends WindowsSyntheticWorkspacePl
   }
 }
 
+class SyntheticWorkspaceContractNormalCoverBackend extends SyntheticWorkspaceContractStackBackend {
+  IgnoreRaiseHwnd := 0
+
+  _readTopmost(windowHwnd) => false
+
+  _verifyStack(plan) => WindowsSyntheticWorkspacePlacementBackend.Prototype._verifyStack.Call(this, plan)
+
+  _setStackPosition(windowHwnd, insertAfter) {
+    if (windowHwnd = this.IgnoreRaiseHwnd && insertAfter = WindowsSyntheticWorkspacePlacementBackend.HWND_TOP)
+      return true
+    return super._setStackPosition(windowHwnd, insertAfter)
+  }
+}
+
 class SyntheticWorkspacesWindowsContractTests {
   Begin() {
     this.Backend := SyntheticWorkspaceContractPlacementBackend()
@@ -528,15 +542,15 @@ class SyntheticWorkspacesWindowsContractTests {
   }
 
   T35_NormalBandsDoNotDependOnAnotherForeignRequestFinishingFirst() {
-    backend := SyntheticWorkspaceContractStackBackend()
+    backend := SyntheticWorkspaceContractNormalCoverBackend()
     backend.Live[501] := true
     backend.Live[502] := true
     backend.Live[203] := true
-    backend.Stack := [201, 202, 501, 502, 203]
+    backend.Stack := [201, 202, 203, 501, 502]
     backend._coversByMonitor := Map(1, Map("hwnd", 501), 2, Map("hwnd", 502))
     plan := Map("activeGroups", [[203]], "inactiveGroups", [[201], [202]])
     Yunit.Assert(backend._applyStack(plan), "normal placement must accept both desktop bands")
-    Yunit.Assert(!backend.LocalRaiseCount, "a contiguous local cover band must not move on a normal switch")
+    Yunit.Assert(!backend.LocalRaiseCount, "a contiguous cover band below all active windows must stay in place")
     idx := backend.Deferred.Length
     while (idx >= 1) {
       request := backend.Deferred[idx]
@@ -547,7 +561,7 @@ class SyntheticWorkspacesWindowsContractTests {
   }
 
   T36_SplitCoversAreRejoinedBeforeForeignPlacement() {
-    backend := SyntheticWorkspaceContractStackBackend()
+    backend := SyntheticWorkspaceContractNormalCoverBackend()
     backend.Live[501] := true
     backend.Live[502] := true
     backend.Stack := [502, 201, 501, 202]
@@ -555,6 +569,27 @@ class SyntheticWorkspacesWindowsContractTests {
     Yunit.Assert(backend._applyStack(Map("activeGroups", [[202]], "inactiveGroups", [[201]])), "the local band can be repaired before queuing foreign jobs")
     backend.DrainForeignQueue()
     Yunit.Assert(backend.Stack[1] = 202 && backend.Stack[2] = 501 && backend.Stack[3] = 502 && backend.Stack[4] = 201, "a split band must close without using a foreign window as its anchor")
+  }
+
+  T37_StartupLowersCoversEvenWhenWindowsDoesNotRaiseAnActiveWindow() {
+    for coverCount in [1, 2] {
+      backend := SyntheticWorkspaceContractNormalCoverBackend()
+      backend.IgnoreRaiseHwnd := 203
+      backend.Live[501] := true
+      backend.Live[203] := true
+      backend.Stack := coverCount = 1 ? [201, 202, 501, 203] : [201, 202, 501, 502, 203]
+      backend._coversByMonitor := Map(1, Map("hwnd", 501))
+      if (coverCount = 2) {
+        backend.Live[502] := true
+        backend._coversByMonitor[2] := Map("hwnd", 502)
+      }
+      plan := Map("windows", [], "activeGroups", [[201], [203]], "inactiveGroups", [[202]], "preserveForeground", true, "priorFocusHwnd", 999)
+      Yunit.Assert(backend.ApplyPlan(plan)["success"], "the startup placement requests must be accepted")
+      backend.DrainForeignQueue()
+      Yunit.Assert(backend.VerifyPlan(plan), "startup must verify even if Windows ignores the active window raise")
+      ranks := backend._readStackRanks()
+      Yunit.Assert(backend.LocalRaiseCount = coverCount && ranks[203] < ranks[501] && ranks[202] > ranks[500 + coverCount] && !backend.FocusCount, "only the local covers move below the lowest active window before placing inactive windows")
+    }
   }
 
 }

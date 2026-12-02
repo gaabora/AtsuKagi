@@ -124,6 +124,8 @@ Topmost race evidence (2026-12-01): the recorded live failure was a shell window
 
 Normal cover band and repair evidence (2026-12-01): the safe run passed 586 AHK checks and 64 frontend checks, including 36 Windows contract checks, 76 guarded switch checks, and five non-activating native samples. The new native sample delays one of two independent foreign processes. Both inactive roots finish below the covers and stay there after the delay; foreground does not change and both children exit. Fake checks also reverse queue completion and start with split covers. The runtime keeps foreground and records safe active-window state before and after repair. In one read-only logical sample with 570 windows, the simulated move went from 236 to 203 ms after the identity change. Native window placement was fake in that timing sample. The working app was not restarted, and the saved-state hash did not change. This does not close the live desktop gate.
 
+Startup cover regression evidence (2026-12-02): both the fake and native placement samples failed before the fix when an active window started below the covers and its raise request did not move it. After the fix, the fake placement check passed with one and two covers. The native sample passed with two small test-owned covers and a foreign window, no change of foreground, and checked cleanup. The safe run passed 588 AHK checks and the application load check. The working app was not restarted and its saved-state hash was unchanged. Live startup remains to be checked after reload.
+
 ### Geometry and monitors
 
 - ✅ Freeform geometry restores from normalized work-area coordinates.

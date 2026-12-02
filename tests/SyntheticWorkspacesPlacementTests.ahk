@@ -103,6 +103,16 @@ class SyntheticWorkspaceCountedPlacementBackend extends SyntheticWorkspaceScoped
   }
 }
 
+class SyntheticWorkspaceStartupCoverTestBackend extends SyntheticWorkspaceScopedPlacementBackend {
+  IgnoreRaiseHwnd := 0
+
+  _setStackPosition(windowHwnd, insertAfterHwnd) {
+    if (windowHwnd = this.IgnoreRaiseHwnd && insertAfterHwnd = WindowsSyntheticWorkspacePlacementBackend.HWND_TOP)
+      return true
+    return super._setStackPosition(windowHwnd, insertAfterHwnd)
+  }
+}
+
 class SyntheticWorkspaceScopedNativeSnapshotBackend extends WindowsSyntheticWorkspaceWindowBackend {
   __New(windowHwnds, shellHwnd) {
     super.__New()
@@ -561,5 +571,28 @@ class SyntheticWorkspacesForeignOwnerPlacementTests {
 
   T05_IndependentForeignNormalBands() {
     SyntheticWorkspacesPlacementTests.Prototype.T17_IndependentForeignQueuesKeepTheNormalCoverBands.Call(this)
+  }
+
+  T06_StartupCoversFallBelowAnActiveWindowThatDoesNotRise() {
+    fixture := SyntheticWorkspaceForeignOwnerFixture(false)
+    backend := SyntheticWorkspaceStartupCoverTestBackend()
+    try {
+      backend.Start()
+      Yunit.Assert(backend._ensureCovers(), "create the two small test-owned covers")
+      for monitorNumber, cover in backend._coversByMonitor
+        Yunit.Assert(backend._setStackPosition(cover["hwnd"], WindowsSyntheticWorkspacePlacementBackend.HWND_TOP), "start with both local covers above the test target")
+      target := CreateSyntheticWorkspaceNativeWindowPlan(backend, {Hwnd: fixture.RootHwnd})
+      inactive := CreateSyntheticWorkspaceNativeWindowPlan(backend, {Hwnd: fixture.AnchorHwnd}, "inactive")
+      plan := CreateSyntheticWorkspaceNativePlan([target, inactive], [[fixture.RootHwnd]], [[fixture.AnchorHwnd]])
+      plan["preserveForeground"] := true
+      plan["priorFocusHwnd"] := this.ForegroundBefore
+      Yunit.Assert(!backend.VerifyPlan(plan) && InStr(backend.LastVerificationError, "expected=above-covers-normal-band"), "reproduce the active window starting below the covers")
+      backend.IgnoreRaiseHwnd := fixture.RootHwnd
+      Yunit.Assert(backend.ApplyPlan(plan)["success"] && backend.WaitForPlan(plan, () => true), "one cold-start apply must lower the covers without relying on the foreign raise")
+      Yunit.Assert(backend.GetForegroundHwnd() = this.ForegroundBefore, "the native sample must not change foreground focus")
+    } finally {
+      try backend.Close()
+      finally fixture.Close()
+    }
   }
 }

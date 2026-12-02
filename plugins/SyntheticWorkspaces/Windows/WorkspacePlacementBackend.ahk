@@ -438,13 +438,13 @@ class WindowsSyntheticWorkspacePlacementBackend {
         this._recordApplied(shellHwnd, "topmost", priorTopmost, true)
       }
     }
-    coverAnchor := this._coversByMonitor.Count ? this._prepareCoverBand() : 0
-    if (this._coversByMonitor.Count && !coverAnchor)
-      return false
     activeHwnds := []
     inactiveHwnds := []
     this._appendGroups(activeHwnds, plan.Get("activeGroups", []))
     this._appendGroups(inactiveHwnds, plan.Get("inactiveGroups", []))
+    coverAnchor := this._coversByMonitor.Count ? this._prepareCoverBand(activeHwnds) : 0
+    if (this._coversByMonitor.Count && !coverAnchor)
+      return false
     ; Foreign queues can finish in any order. Never use another foreign window as the boundary.
     if (!this._placeBandBottomUp(activeHwnds, WindowsSyntheticWorkspacePlacementBackend.HWND_TOP) || (inactiveHwnds.Length && (!coverAnchor || !this._placeBandBottomUp(inactiveHwnds, coverAnchor))))
       return false
@@ -459,11 +459,11 @@ class WindowsSyntheticWorkspacePlacementBackend {
     return this._placeBandBottomUp(specialHwnds, specialAnchor)
   }
 
-  _prepareCoverBand() {
+  _prepareCoverBand(activeHwnds) {
     coverHwnds := []
     for monitorNumber, coverRecord in this._coversByMonitor
       coverHwnds.Push(coverRecord["hwnd"])
-    if (coverHwnds.Length = 1)
+    if (coverHwnds.Length = 1 && !activeHwnds.Length)
       return coverHwnds[1]
     ranksByHwnd := this._readStackRanks()
     highestRank := 0
@@ -480,10 +480,28 @@ class WindowsSyntheticWorkspacePlacementBackend {
         lowestHwnd := coverHwnd
       }
     }
-    if (lowestRank - highestRank + 1 = coverHwnds.Length)
+    lowestActiveRank := 0
+    lowestActiveHwnd := 0
+    for windowHwnd in activeHwnds {
+      rank := ranksByHwnd.Get(windowHwnd, 0)
+      if (rank > lowestActiveRank) {
+        lowestActiveRank := rank
+        lowestActiveHwnd := windowHwnd
+      }
+    }
+    if (lowestRank - highestRank + 1 = coverHwnds.Length && lowestActiveRank < highestRank)
       return lowestHwnd
-    ; Only local windows move here, before any foreign request uses the new anchor.
-    return this._placeBandBottomUp(coverHwnds, WindowsSyntheticWorkspacePlacementBackend.HWND_TOP) ? coverHwnds[coverHwnds.Length] : 0
+    anchorHwnd := WindowsSyntheticWorkspacePlacementBackend.HWND_TOP
+    if (lowestActiveHwnd) {
+      if (!this._isWindow(lowestActiveHwnd))
+        return 0
+      if (!this._readTopmost(lowestActiveHwnd))
+        anchorHwnd := lowestActiveHwnd
+      else if (lowestActiveRank >= highestRank)
+        return 0
+    }
+    ; Move the local covers first. A foreign raise may be accepted but never take effect.
+    return this._placeBandBottomUp(coverHwnds, anchorHwnd) ? coverHwnds[coverHwnds.Length] : 0
   }
 
   _placeBandBottomUp(windowHwnds, anchorHwnd) {
@@ -516,6 +534,8 @@ class WindowsSyntheticWorkspacePlacementBackend {
     for monitorNumber, coverRecord in this._coversByMonitor {
       if (!ranksByHwnd.Has(coverRecord["hwnd"]))
         return this._verificationFailed("property=stack monitor=" monitorNumber " expected=visible-cover actual=missing-cover")
+      if (this._readTopmost(coverRecord["hwnd"]))
+        return this._verificationFailed("property=stack monitor=" monitorNumber " expected=normal-cover actual=topmost-cover")
       coverRanks.Push(ranksByHwnd[coverRecord["hwnd"]])
     }
     if (!coverRanks.Length)
@@ -544,7 +564,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
     this._appendVisibleHwnds(shellHwnds, plan.Get("shellHwnds", []))
     for windowHwnd in activeHwnds {
       if (!ranksByHwnd.Has(windowHwnd) || ranksByHwnd[windowHwnd] >= highestCoverRank || this._readTopmost(windowHwnd))
-        return this._verificationFailed("property=stack runtime=" this._describePlanWindow(plan, windowHwnd) " expected=above-covers-normal-band actual=rank:" ranksByHwnd.Get(windowHwnd, "missing") ",topmost:" this._readTopmost(windowHwnd))
+        return this._verificationFailed("property=stack runtime=" this._describePlanWindow(plan, windowHwnd) " expected=above-covers-normal-band actual=rank:" ranksByHwnd.Get(windowHwnd, "missing") ",cover-rank:" highestCoverRank ",topmost:" this._readTopmost(windowHwnd))
     }
     for windowHwnd in inactiveHwnds {
       if (!ranksByHwnd.Has(windowHwnd) || ranksByHwnd[windowHwnd] <= lowestCoverRank || this._readTopmost(windowHwnd))
