@@ -250,6 +250,19 @@ class SyntheticOverviewHostTestAdapter extends WindowsSyntheticWorkspaceOverview
   }
 }
 
+class SyntheticOverviewMultiHostTestAdapter extends SyntheticOverviewHostTestAdapter {
+  __New(view) {
+    super.__New(view)
+    this.PeerView := SyntheticOverviewHostWebViewDouble()
+    this.PeerView.Hwnd := 20001
+    this.ForegroundHwnd := 0
+  }
+
+  _createPeerHost() => SyntheticOverviewHostTestAdapter(this.PeerView)
+
+  _foregroundHwnd() => this.ForegroundHwnd
+}
+
 class SyntheticOverviewHostAnyFailureClockAdapter extends SyntheticOverviewHostTestAdapter {
   GetDiagnosticTimeMs() {
     throw Map("private", "Private clock failure")
@@ -275,6 +288,51 @@ class SyntheticWorkspacesOverviewHostTests {
       host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7), false)
       Yunit.assert(host.CreatedDims.Length = 0, "disabled dim setting must not create a layer")
     } finally host.Close()
+  }
+
+  T30_AllMonitorViewsUseOwnBoundsAndSharedState() {
+    view := SyntheticOverviewHostWebViewDouble()
+    host := SyntheticOverviewMultiHostTestAdapter(view)
+    peerView := host.PeerView
+    state := Map("modelRevision", 7, "commandRevision", 3)
+    reply := Map("ok", true, "requestId", "sample-state", "state", state)
+    try {
+      host.Open((*) => reply, state, true, true)
+      Yunit.assert(view.ShowOptions = "x-1440 y0 w1440 h900" && peerView.ShowOptions = "NA x0 y0 w1800 h1040", "only the pointer monitor may activate")
+      Yunit.assert(host.CreatedDims.Length = 0 && host.IsInternalWindow(peerView.Hwnd))
+      view.Control.wv.Emit("DOMContentLoaded", {})
+      peerView.Control.wv.Emit("DOMContentLoaded", {})
+      Yunit.assert(InStr(view.Statements[1], '"previewMonitor"') && InStr(view.Statements[1], '"width":1440'))
+      Yunit.assert(InStr(peerView.Statements[1], '"previewMonitor"') && InStr(peerView.Statements[1], '"width":1800'))
+      primaryResponse := jsongo.Parse(view.Callbacks["GetWorkspaceOverviewState"].Call(view))
+      peerResponse := jsongo.Parse(peerView.Callbacks["GetWorkspaceOverviewState"].Call(peerView))
+      Yunit.assert(primaryResponse["state"]["previewMonitor"]["left"] = -1440 && peerResponse["state"]["previewMonitor"]["height"] = 1040)
+      Yunit.assert(peerResponse["state"]["commandRevision"] = 3 && !state.Has("previewMonitor"), "view context cannot change the shared state")
+      host.SendState(Map("modelRevision", 8, "commandRevision", 4))
+      host.SendActivity(Map("sequence", 1))
+      host.SendDiagnostics(Map("sequence", 2))
+      Yunit.assert(view.Statements.Length = 4 && peerView.Statements.Length = 4, "each view gets all shared update channels")
+      host.ForegroundHwnd := peerView.Hwnd
+      Yunit.assert(host.IsForeground() && host.SendInput("north", "w"))
+      Yunit.assert(view.Statements.Length = 4 && peerView.Statements.Length = 5 && InStr(peerView.Statements[5], 'receiver.input("north","w")'))
+      host.Hide()
+      Yunit.assert(view.HideCount = 1 && peerView.HideCount = 1 && !host.IsForeground())
+      host.Open((*) => reply, state, false)
+      Yunit.assert(peerView.DestroyCount = 1 && !host.IsInternalWindow(peerView.Hwnd), "return to pointer mode retires the peer")
+    } finally host.Close()
+    Yunit.assert(view.DestroyCount = 1 && peerView.DestroyCount = 1)
+  }
+
+  T31_AllMonitorOpenFailureReleasesThePartialViews() {
+    view := SyntheticOverviewHostWebViewDouble()
+    host := SyntheticOverviewMultiHostTestAdapter(view)
+    view.FailShow := true
+    caughtError := 0
+    try host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7), false, true)
+    catch Error as openError
+      caughtError := openError
+    Yunit.assert(IsObject(caughtError) && host.PeerView.DestroyCount = 1 && view.DestroyCount = 1)
+    Yunit.assert(host.GetHostHwnd() = 0 && !host.IsInternalWindow(host.PeerView.Hwnd))
   }
 
   T03_BridgeExposesOnlyTheFiveCommandsAndRemovesBroadObjects() {

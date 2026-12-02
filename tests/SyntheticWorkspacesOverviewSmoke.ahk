@@ -21,7 +21,8 @@ try {
 
 class SyntheticOverviewSmokeMonitor {
   ReadMonitors() {
-    return [Map("key", "smoke-screen", "left", 40, "top", 40, "right", 1000, "bottom", 720, "workLeft", 40, "workTop", 40, "workRight", 1000, "workBottom", 680, "primary", true)]
+    return [Map("key", "smoke-screen", "left", 40, "top", 40, "right", 1000, "bottom", 720, "workLeft", 40, "workTop", 40, "workRight", 1000, "workBottom", 680, "primary", true),
+      Map("key", "smoke-right", "left", 1300, "top", 50, "right", 2020, "bottom", 490, "workLeft", 1300, "workTop", 50, "workRight", 2020, "workBottom", 450, "primary", false)]
   }
 
   GetFallbackMonitorKey(monitors) {
@@ -30,18 +31,24 @@ class SyntheticOverviewSmokeMonitor {
 }
 
 class SyntheticOverviewSmokeHost extends WindowsSyntheticWorkspaceOverviewHost {
-  __New(showWindow) {
+  static NextProfileNumber := 1
+
+  __New(showWindow, isPeer:=false) {
     this.ShowWindow := showWindow
+    this.IsPeer := isPeer
     super.__New(SyntheticOverviewSmokeMonitor(), this._createSampleWebView.Bind(this))
   }
 
+  _createPeerHost() => SyntheticOverviewSmokeHost(false, true)
+
   _createSampleWebView(settings) {
-    settings.DataDir := A_Temp "\Haribol-overview-smoke-" ProcessExist() "-" A_TickCount
+    profileNumber := SyntheticOverviewSmokeHost.NextProfileNumber++
+    settings.DataDir := A_Temp "\Haribol-overview-smoke-" ProcessExist() "-" A_TickCount "-" profileNumber
     return WebViewGui("+AlwaysOnTop -Caption -DPIScale", "Haribol overview sample",, settings)
   }
 
   _showOptions(monitor) {
-    return (this.ShowWindow ? "NA " : "NA Hide ") super._showOptions(monitor)
+    return (this.IsPeer ? "" : "NA ") (this.ShowWindow ? "" : "Hide ") super._showOptions(monitor)
   }
 
   ReadDom(expression) {
@@ -68,29 +75,37 @@ class SyntheticWorkspaceOverviewSmoke {
 
   Run() {
     showWindow := this._hasArgument("--show")
+    allMonitors := this._hasArgument("--all-monitors")
+    if (showWindow && allMonitors)
+      throw Error("The multi-monitor smoke must stay hidden")
     this.Host := SyntheticOverviewSmokeHost(showWindow)
     this.Journal := SyntheticWorkspaceDiagnostics(this.Host.GetDiagnosticTimeMs.Bind(this.Host))
     this.Host.Diagnostics := this.Journal
     this.Host.SendDiagnostics(this.Journal.GetSnapshot())
     this.Host.SendActivity(Map("sequence", 0, "busy", false, "phase", "", "attempt", 0, "switchingEnabled", true))
     priorForeground := DllCall("GetForegroundWindow", "Ptr")
-    this.Host.Open(this.HandleCommand.Bind(this), this.State, false)
+    this.Host.Open(this.HandleCommand.Bind(this), this.State, false, allMonitors)
     this._assert(!priorForeground || DllCall("GetForegroundWindow", "Ptr") = priorForeground, "Non-activating host keeps the current foreground window")
     this._assert(showWindow || !DllCall("IsWindowVisible", "Ptr", this.Host.GetHostHwnd(), "Int"), "The CLI sample stays hidden")
     styleCall := A_PtrSize = 8 ? "GetWindowLongPtrW" : "GetWindowLongW"
     exStyle := DllCall(styleCall, "Ptr", this.Host.GetHostHwnd(), "Int", -20, "Ptr")
     this._assert((exStyle & 0x8) != 0, "Overview owns topmost so active topmost applications cannot cover it")
     this._waitFor("document.querySelectorAll('.workspace-cell').length === 9 && document.querySelectorAll('[data-workspace-id]').length === 8", "Nine overview cells load and receive the sample workspaces")
-    result := this.Host.ReadDom("({cells:document.querySelectorAll('.workspace-cell').length,workspaces:document.querySelectorAll('[data-workspace-id]').length,center:document.querySelector('[data-slot=center]')?.textContent||'',badges:[...document.querySelectorAll('.slot-badge')].map(node=>node.textContent),monitors:document.querySelectorAll('.monitor-boundary').length,windows:document.querySelectorAll('.window-rect').length,active:document.querySelectorAll('.is-active-window').length,last:document.querySelectorAll('.is-last-active').length,hints:document.querySelector('#key-hints')?.textContent||'',columns:getComputedStyle(document.querySelector('#workspace-grid')).gridTemplateColumns.split(' ').length,title:document.querySelector('[data-runtime-record-id=runtime-1001] .window-title')?.textContent||''})")
+    result := this.Host.ReadDom("({workspaces:document.querySelectorAll('[data-workspace-id]').length,center:document.querySelector('[data-slot=center]')?.textContent||'',distractions:document.querySelectorAll('.slot-badge,.monitor-boundary,.monitor-label').length,windows:document.querySelectorAll('.window-rect').length,active:document.querySelectorAll('.is-active-window').length,last:document.querySelectorAll('.is-last-active').length,hints:document.querySelector('#key-hints')?.textContent||'',columns:getComputedStyle(document.querySelector('#workspace-grid')).gridTemplateColumns.split(' ').length,title:document.querySelector('[data-runtime-record-id=runtime-1001] .window-title')?.textContent||''})")
     this._assert(result["workspaces"] = 8 && InStr(result["center"], "Control Center"), "Control Center is not a ninth workspace")
-    this._assert(result["badges"].Length = 8 && result["columns"] = 3, "Directional badges and three equal grid columns render")
+    this._assert(result["distractions"] = 0 && result["columns"] = 3, "The grid has no monitor boxes, monitor labels, or direction badges")
     this._assert(this.Host.ReadDom("(()=>{const grid=document.getElementById('workspace-grid');const bounds=grid.getBoundingClientRect();const cells=[...grid.querySelectorAll('[data-slot]')];const style=getComputedStyle(grid);const first=cells[0].getBoundingClientRect();const last=cells[8].getBoundingClientRect();return innerWidth>0&&innerHeight>0&&bounds.left===0&&bounds.top===0&&Math.abs(bounds.right-innerWidth)<2&&Math.abs(bounds.bottom-innerHeight)<2&&first.left===0&&first.top===0&&Math.abs(last.right-bounds.right)<2&&Math.abs(last.bottom-bounds.bottom)<2&&style.gridTemplateRows.split(' ').length===3&&cells.every(cell=>Math.abs(cell.getBoundingClientRect().width-bounds.width/3)<1&&Math.abs(cell.getBoundingClientRect().height-bounds.height/3)<1)})()"), "Three equal rows and columns fill the viewport with no outer gutter")
     this._assert(this.Host.ReadDom("document.querySelector('[data-slot=center] #close-button') instanceof HTMLButtonElement && document.querySelectorAll('button:not([data-slot=center] button)').length===0 && getComputedStyle(document.querySelector('[data-slot=n]')).backgroundColor==='rgb(73, 168, 74)'"), "Control Center owns all buttons and the north cell uses its workspace color")
-    this._assert(result["monitors"] = 16 && result["windows"] = 9, "Each workspace includes both monitor boundaries and its windows")
+    this._assert(result["windows"] = 9 && this.Host.ReadDom("!document.querySelector('[data-runtime-record-id=runtime-2001]')"), "Pointer-monitor cells only show windows on that monitor")
+    this._assert(this.Host.ReadDom("[...document.querySelectorAll('[data-workspace-id]')].every(cell=>{const bounds=cell.getBoundingClientRect();const map=cell.querySelector('.workspace-preview').getBoundingClientRect();return ['top','left','width','height'].every(field=>Math.abs(bounds[field]-map[field])<1)})"), "Each screen map fills its workspace cell")
+    this._assert(this.Host.ReadDom("(()=>{const card=document.querySelector('[data-runtime-record-id=runtime-1001]');return Math.abs(parseFloat(card.style.width)-560/960*100)<0.02&&Math.abs(parseFloat(card.style.height)-340/680*100)<0.02})()"), "Window geometry scales against the native monitor bounds")
+    this._assert(this.Host.ReadDom("['close-button','journal-copy','journal-clear'].every(id=>{const control=document.getElementById(id);return control instanceof HTMLButtonElement&&!!control.getAttribute('aria-label')&&!!control.title&&!!control.querySelector('svg')&&!control.textContent.trim()})"), "The close and journal buttons use icons with names and tooltips")
     this._assert(result["active"] = 1 && result["last"] >= 1, "Active and last-active window markers remain separate")
     this._assert(InStr(result["hints"], "E") && InStr(result["hints"], "Q"), "Configured extra confirmation and back keys are visible")
     this._assert(result["title"] = 'Editor <test> & "quotes"', "Application metadata stays literal text")
     this._assert(this.GetCount >= 1, "The real JavaScript bridge reads overview state")
+    if (allMonitors)
+      this._checkSecondMonitor(priorForeground)
     proxyResult := this.Host.ReadDom("(()=>{let gui=false,global=false;try{void chrome.webview.hostObjects.sync.gui;gui=true}catch{}try{void chrome.webview.hostObjects.sync.global;global=true}catch{}return {gui,global}})()")
     this._assert(!proxyResult["gui"] && !proxyResult["global"], "Broad vendor GUI and global proxies are not exposed")
     this._waitFor("!document.getElementById('workspace-grid').classList.contains('actions-unavailable')", "The overview waits for an explicit live activity status")
@@ -101,7 +116,7 @@ class SyntheticWorkspaceOverviewSmoke {
     this.Host.SendActivity(Map("sequence", 2, "busy", false, "phase", "", "attempt", 0, "switchingEnabled", true))
     this._waitFor("!document.getElementById('workspace-grid').classList.contains('actions-unavailable') && document.getElementById('activity-status').textContent === ''", "Verified idle activity restores window actions without changing the model")
     this.Host.ReadDom("(()=>{window.__renderBefore=window.WorkspaceOverview.getRenderStats();return true})()")
-    this.Host._webView.Control.ExecuteScriptAsync("(()=>{const state=" jsongo.Stringify(this.State) ";for(let idx=0;idx<100;idx++)window.WorkspaceOverview.receiveState(state);return true})()")
+    this.Host._webView.Control.ExecuteScriptAsync("(()=>{const state=" jsongo.Stringify(this.Host._scopeState(this.State)) ";for(let idx=0;idx<100;idx++)window.WorkspaceOverview.receiveState(state);return true})()")
     this._waitFor("window.WorkspaceOverview.getRenderStats().frames > window.__renderBefore.frames", "Repeated state pushes are combined into a scheduled frame")
     renderStats := this.Host.ReadDom("(()=>{const current=window.WorkspaceOverview.getRenderStats();return {frames:current.frames-window.__renderBefore.frames,gridBuilds:current.gridBuilds-window.__renderBefore.gridBuilds,lastRenderMs:current.lastRenderMs}})()")
     this._assert(renderStats["frames"] = 1 && renderStats["gridBuilds"] = 0, "One hundred unchanged pushes do not rebuild the real WebView grid")
@@ -135,10 +150,10 @@ class SyntheticWorkspaceOverviewSmoke {
     this.Host._webView.Control.ExecuteScriptAsync("(async()=>{try{window.__overviewSmokeMove=JSON.parse(await chrome.webview.hostObjects.MoveWorkspaceWindow(JSON.stringify({requestId:'smoke-drop',basedOnRevision:50,runtimeRecordId:'runtime-1002',workspaceId:'workspace-3'})))}catch(error){window.__overviewSmokeMove={ok:false,error:String(error)}}})()")
     this._waitFor("!!window.__overviewSmokeMove?.ok", "A typed real bridge request moves only the sample window")
     this._assert(this.MoveCount = 1 && this.State["workspaces"][3]["windows"].Length = 2, "The sample assignment changes exactly once")
-    this.Host.ReadDom("(()=>{window.__fixedCenter=document.querySelector('[data-slot=center]');window.__otherPreview=document.querySelector('[data-slot=sw] .preview-surface');return true})()")
+    this.Host.ReadDom("(()=>{window.__fixedCenter=document.querySelector('[data-slot=center]');window.__otherPreview=document.querySelector('[data-slot=sw] .workspace-preview');return true})()")
     this.Host.SendState(this.State)
     this._waitFor("document.querySelector('[data-slot=e] [data-runtime-record-id=runtime-1002]') !== null", "Pushed state displays the accepted sample move")
-    this._assert(this.Host.ReadDom("window.__fixedCenter===document.querySelector('[data-slot=center]') && window.__otherPreview===document.querySelector('[data-slot=sw] .preview-surface')"), "A workspace change keeps Control Center and unrelated previews intact")
+    this._assert(this.Host.ReadDom("window.__fixedCenter===document.querySelector('[data-slot=center]') && window.__otherPreview===document.querySelector('[data-slot=sw] .workspace-preview')"), "A workspace change keeps Control Center and unrelated previews intact")
     this.Host.SendInput("confirm", "e")
     this._waitFor("document.querySelectorAll('.is-selected-window').length === 1", "Native action entry reaches the window-selection level")
     this.Host.SendInput("confirm")
@@ -153,7 +168,7 @@ class SyntheticWorkspaceOverviewSmoke {
     this.State["lastError"] := "Workspace switching is stopped. Restore the windows or reload the app."
     this.State["modelRevision"] += 1
     this.State["commandRevision"] += 1
-    this.Host.Open(this.HandleCommand.Bind(this), this.State, false)
+    this.Host.Open(this.HandleCommand.Bind(this), this.State, false, allMonitors)
     this._waitFor("document.getElementById('workspace-grid').classList.contains('actions-unavailable') && document.getElementById('message').textContent.includes('Workspace switching is stopped')", "A stopped runtime shows its reason and disables switching")
     this._assert(this.Host.ReadDom("[...document.querySelectorAll('.window-rect')].every(node => node.getAttribute('aria-disabled') === 'true')"), "Stopped window previews do not offer mutation actions")
     this.Host.SendInput("confirm")
@@ -162,9 +177,32 @@ class SyntheticWorkspaceOverviewSmoke {
     this._waitFor("document.getElementById('workspace-grid').classList.contains('actions-unavailable')", "Stopped overview blocks confirmation that would focus a window")
     this._assert(this.FocusCount = 1, "Stopped confirmation cannot send another focus command")
     this._assert(this.Host.ReadDom("document.getElementById('journal-lines').textContent.includes('journal-new')"), "Closing and reopening the overview keeps the action journal")
+    if (allMonitors)
+      this._closeFromSecondMonitor()
     this.Close()
     this._assert(!this.Host.GetHostHwnd(), "Final cleanup destroys the real overview host")
     FileAppend("OVERVIEW SMOKE PASSED`n", "*")
+  }
+
+  _checkSecondMonitor(priorForeground) {
+    peer := this.Host._peerHosts["smoke-right"]
+    this._assert(peer.GetHostHwnd() && peer.GetHostHwnd() != this.Host.GetHostHwnd(), "All-monitor mode owns a separate WebView on the second monitor")
+    this._assert(!DllCall("IsWindowVisible", "Ptr", peer.GetHostHwnd(), "Int") && (!priorForeground || DllCall("GetForegroundWindow", "Ptr") = priorForeground), "The second view stays hidden without changing foreground focus")
+    this._waitFor("document.querySelectorAll('.workspace-cell').length===9 && !!document.querySelector('[data-slot=n] [data-runtime-record-id=runtime-2001]')", "The second view renders its own sample window", peer)
+    this._assert(peer.ReadDom("document.querySelectorAll('.window-rect').length===1 && !document.querySelector('[data-runtime-record-id=runtime-1001]')"), "The second map excludes all windows from the first monitor")
+    this._assert(peer.ReadDom("(()=>{const card=document.querySelector('[data-runtime-record-id=runtime-2001]');return Math.abs(parseFloat(card.style.width)-50)<0.01&&Math.abs(parseFloat(card.style.height)-50)<0.01})()"), "The second map uses its own dimensions for scaling")
+    peer._webView.Control.ExecuteScriptAsync("chrome.webview.hostObjects.GetWorkspaceOverviewState('{`"requestId`":`"peer-read`"}').then(value=>{window.__peerState=JSON.parse(value).state})")
+    this._waitFor("window.__peerState?.previewMonitor.key==='smoke-right' && window.__peerState.previewMonitor.width===720 && window.__peerState.commandRevision===50", "The second view gets its own bounds and the shared command revision in replies", peer)
+  }
+
+  _closeFromSecondMonitor() {
+    peer := this.Host._peerHosts["smoke-right"]
+    this._waitFor("document.getElementById('message').textContent.includes('Workspace switching is stopped')", "The second view stays synchronized when switching stops", peer)
+    peer._webView.Control.ExecuteScriptAsync("document.getElementById('close-button').click()")
+    startedAt := A_TickCount
+    while ((this.State["isOpen"] || this.Host._isOpen || peer._isOpen) && A_TickCount - startedAt < 3000)
+      Sleep(25)
+    this._assert(!this.State["isOpen"] && !this.Host._isOpen && !peer._isOpen, "Closing from the second view hides both views")
   }
 
   HandleCommand(commandName, payload) {
@@ -245,11 +283,12 @@ class SyntheticWorkspaceOverviewSmoke {
     return false
   }
 
-  _waitFor(expression, description) {
+  _waitFor(expression, description, viewHost:=0) {
+    viewHost := IsObject(viewHost) ? viewHost : this.Host
     startedAt := A_TickCount
     while (A_TickCount - startedAt < 10000) {
       try {
-        if (this.Host.ReadDom("({ready:!!(" expression ")})")["ready"]) {
+        if (viewHost.ReadDom("({ready:!!(" expression ")})")["ready"]) {
           this._assert(true, description)
           return
         }
@@ -283,6 +322,11 @@ class SyntheticWorkspaceOverviewSmoke {
         secondWindow["geometry"] := Map("left", 700, "top", 100, "width", 480, "height", 300)
         secondWindow["isActive"] := false
         windows.Push(secondWindow)
+        rightWindow := secondWindow.Clone()
+        rightWindow["runtimeRecordId"] := "runtime-2001"
+        rightWindow["title"] := "Second screen"
+        rightWindow["geometry"] := Map("left", 1400, "top", 100, "width", 360, "height", 220)
+        windows.Push(rightWindow)
       }
       if (idx = 2)
         windowRecord["runtimeRecordId"] := "runtime-1010"
@@ -290,7 +334,7 @@ class SyntheticWorkspaceOverviewSmoke {
         "windowCount", windows.Length, "isActive", idx = 1, "hasUnsupported", idx = 6, "windows", windows))
     }
     return Map("modelRevision", 1, "commandRevision", 50, "overviewSessionId", 1, "isOpen", true, "switchingEnabled", true, "activeWorkspaceId", "workspace-1", "activeWindowRuntimeId", "runtime-1001", "workspaces", workspaces,
-      "monitors", [Map("key", "preview-left", "left", 0, "top", 0, "width", 1200, "height", 800), Map("key", "preview-right", "left", 1300, "top", 0, "width", 1200, "height", 800)],
+      "monitors", [Map("key", "smoke-screen", "left", 40, "top", 40, "width", 960, "height", 640, "primary", true), Map("key", "smoke-right", "left", 1300, "top", 50, "width", 720, "height", 400)],
       "input", Map("confirmKeys", ["Enter", "E"], "backKeys", ["Escape", "Q"], "ownedCodes", ["KeyW", "KeyA", "KeyS", "KeyD", "Enter", "Escape", "KeyE", "KeyQ"]), "lastError", "")
   }
 }

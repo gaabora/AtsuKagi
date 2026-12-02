@@ -22,12 +22,8 @@ button:focus-visible, summary:focus-visible, [tabindex]:focus-visible { outline:
 .workspace-cell:focus-visible { z-index: 7; }
 .workspace-heading { position: absolute; bottom: 0; left: 0; z-index: 5; display: flex; align-items: center; gap: 5px; padding: 3px 6px; max-width: 100%; color: #fff; background: #10151bbf; }
 .workspace-heading h2 { font-size: 14px; font-weight: 600; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.slot-badge { font-size: 14px; flex: none; line-height: 1; }
 .cell-state { margin-left: auto; font-size: 11px; font-weight: 600; }
 .workspace-preview { position: absolute; inset: 0; }
-.preview-surface { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
-.monitor-boundary { position: absolute; background: #0c11182e; box-shadow: inset 0 0 0 1px #10151b38; pointer-events: none; }
-.monitor-label { position: absolute; bottom: 2px; right: 4px; color: #fff; font-size: 9px; white-space: nowrap; text-shadow: 0 1px 3px #10151b; }
 .window-rect { position: absolute; display: flex; flex-direction: column; min-width: 2px; min-height: 2px; border-radius: 3px; overflow: hidden; touch-action: none; cursor: grab; user-select: none; }
 .window-rect:not(.is-active-window):not(.is-last-active):not(.drag-ghost) { opacity: .9; }
 .window-rect:hover { opacity: 1; filter: brightness(1.08); }
@@ -42,9 +38,9 @@ button:focus-visible, summary:focus-visible, [tabindex]:focus-visible { outline:
 .window-title { font-size: 11px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .window-markers { display: flex; gap: 3px; margin-top: auto; padding: 2px 4px; font-size: 9px; white-space: nowrap; overflow: hidden; }
 .window-markers span { padding: 0 3px; background: #10151bbf; border-radius: 3px; color: #fff; }
-.empty-workspace { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-size: 12px; text-shadow: 0 1px 3px #10151b; pointer-events: none; }
 .control-center { display: flex; flex-direction: column; gap: 6px; padding: 8px; background: #10151b; color: #e8edf3; cursor: default; overflow: auto; }
 .control-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.control-icon { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .control-center h1 { font-size: 16px; margin: 0; }
 #key-hints, .control-status { margin: 0; font-size: 12px; }
 #key-hints { color: #b4c0ce; }

@@ -15,6 +15,8 @@ class WindowsSyntheticWorkspaceOverviewHost {
     this.OnCommandStarted := 0
     this.OnCommandFinished := 0
     this._latestState := Map()
+    this._previewMonitor := 0
+    this._peerHosts := Map()
     this._latestActivity := Map()
     this._scheduledActivityCallback := 0
     this._latestDiagnostics := 0
@@ -32,7 +34,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
     this._gdiplusModule := 0
     this._documentReady := false
     this._isOpen := false
-    this._nextCloseNumber := 1
+    this._openGroup := {Opening: false, NextCloseNumber: 1}
     SplitPath(A_LineFile,, &sourceDirectory)
     this._projectDirectory := A_IsCompiled ? A_ScriptDir : sourceDirectory "\..\..\.."
     this.LastError := ""
@@ -41,43 +43,87 @@ class WindowsSyntheticWorkspaceOverviewHost {
     this._openStartedAt := 0
   }
 
-  Open(commandCallback, state, dimOtherMonitors:=true) {
+  Open(commandCallback, state, dimOtherMonitors:=true, showOnAllMonitors:=false) {
     if (!IsObject(commandCallback) || !HasMethod(commandCallback, "Call"))
       throw TypeError("Overview host requires a command callback")
     if (!(state is Map))
       throw TypeError("Overview host requires a state Map")
-    this._commandCallback := commandCallback
-    this._latestState := state
-    this._openStartedAt := A_TickCount
     monitors := this._monitorBackend.ReadMonitors()
     selectedMonitor := this._selectMonitor(monitors)
+    this._openGroup.Opening := true
     try {
-      if (!IsObject(this._webView)) {
-        createStartedAt := A_TickCount
-        this._createWebView()
-        this._reportTiming("WebView creation", A_TickCount - createStartedAt)
-      }
-      this._removeDimLayers()
-      if (dimOtherMonitors) {
-        for monitor in monitors {
-          if (monitor["key"] = selectedMonitor["key"])
-            continue
-          dimLayer := this._createDimLayer(monitor)
-          this._dimLayers.Push(dimLayer)
-          this._internalHwnds[dimLayer.Hwnd] := true
-        }
-      }
-      this._webView.Show(this._showOptions(selectedMonitor))
-      this._isOpen := true
-      this.SendState(state)
-      this.SendActivity(this._latestActivity)
-      this.LastError := ""
+      this._openPeers(commandCallback, state, monitors, selectedMonitor["key"], showOnAllMonitors)
+      this._openView(commandCallback, state, selectedMonitor, dimOtherMonitors && !showOnAllMonitors ? monitors : [])
       return true
     } catch Error as openError {
       this.LastError := openError.Message
+      commandStarted := this.OnCommandStarted
+      commandFinished := this.OnCommandFinished
       this.Close()
+      this.OnCommandStarted := commandStarted
+      this.OnCommandFinished := commandFinished
       throw openError
+    } finally this._openGroup.Opening := false
+  }
+
+  _openPeers(commandCallback, state, monitors, selectedKey, showOnAllMonitors) {
+    otherMonitors := Map()
+    if (showOnAllMonitors) {
+      for monitor in monitors {
+        if (monitor["key"] != selectedKey)
+          otherMonitors[monitor["key"]] := monitor
+      }
     }
+    oldKeys := []
+    for monitorKey in this._peerHosts {
+      if (!otherMonitors.Has(monitorKey))
+        oldKeys.Push(monitorKey)
+    }
+    for monitorKey in oldKeys
+      this._peerHosts.Delete(monitorKey).Close()
+    for monitorKey, monitor in otherMonitors {
+      if (!this._peerHosts.Has(monitorKey))
+        this._peerHosts[monitorKey] := this._createPeerHost()
+      peer := this._peerHosts[monitorKey]
+      peer.OnCommandStarted := this.OnCommandStarted
+      peer.OnCommandFinished := this.OnCommandFinished
+      peer.Diagnostics := this.Diagnostics
+      peer._openGroup := this._openGroup
+      peer._latestDiagnostics := this._latestDiagnostics
+      peer._latestActivity := this._latestActivity
+      peer._openView(commandCallback, state, monitor, [], false)
+    }
+  }
+
+  _createPeerHost() {
+    return WindowsSyntheticWorkspaceOverviewHost(this._monitorBackend, this._webViewFactory)
+  }
+
+  _openView(commandCallback, state, monitor, dimMonitors, activate:=true) {
+    this._commandCallback := commandCallback
+    this._latestState := state
+    this._previewMonitor := this._monitorRectangle(monitor)
+    this._openStartedAt := A_TickCount
+    if (!IsObject(this._webView)) {
+      createStartedAt := A_TickCount
+      this._createWebView()
+      this._reportTiming("WebView creation", A_TickCount - createStartedAt)
+    }
+    this._removeDimLayers()
+    for otherMonitor in dimMonitors {
+      if (otherMonitor["key"] = monitor["key"])
+        continue
+      dimLayer := this._createDimLayer(otherMonitor)
+      this._dimLayers.Push(dimLayer)
+      this._internalHwnds[dimLayer.Hwnd] := true
+    }
+    this._webView.Show((activate ? "" : "NA ") this._showOptions(monitor))
+    this._isOpen := true
+    this._sendViewState(state)
+    this._sendViewActivity(this._latestActivity)
+    if (IsObject(this._latestDiagnostics))
+      this._sendViewDiagnostics(this._latestDiagnostics)
+    this.LastError := ""
   }
 
   Hide() {
@@ -85,10 +131,20 @@ class WindowsSyntheticWorkspaceOverviewHost {
     this.CancelDiagnostics()
     this.CancelActivity()
     this._isOpen := false
+    hideError := 0
+    for monitorKey, peer in this._peerHosts {
+      try peer.Hide()
+      catch Error as peerError {
+        if (!IsObject(hideError))
+          hideError := peerError
+      }
+    }
     try {
       if (IsObject(this._webView))
         this._webView.Hide()
     } finally this._removeDimLayers()
+    if (IsObject(hideError))
+      throw hideError
     return true
   }
 
@@ -98,6 +154,9 @@ class WindowsSyntheticWorkspaceOverviewHost {
     this.CancelActivity()
     this._deliveryGeneration += 1
     this._isOpen := false
+    for monitorKey, peer in this._peerHosts
+      try peer.Close()
+    this._peerHosts.Clear()
     this._removeDimLayers()
     if (IsObject(this._webView)) {
       view := this._webView
@@ -118,6 +177,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
     this._callbackNames := []
     this._internalHwnds := Map()
     this._documentReady := false
+    this._previewMonitor := 0
     this._commandCallback := 0
     this.OnCommandStarted := 0
     this.OnCommandFinished := 0
@@ -142,51 +202,107 @@ class WindowsSyntheticWorkspaceOverviewHost {
   }
 
   IsForeground() {
-    windowHwnd := this.GetHostHwnd()
-    return this._isOpen && windowHwnd && DllCall("GetForegroundWindow", "Ptr") = windowHwnd
+    return IsObject(this._foregroundHost())
+  }
+
+  _foregroundHwnd() {
+    return DllCall("GetForegroundWindow", "Ptr")
+  }
+
+  _foregroundHost() {
+    if (!this._isOpen)
+      return 0
+    frontHwnd := this._foregroundHwnd()
+    if (!frontHwnd)
+      return 0
+    if (frontHwnd = this.GetHostHwnd())
+      return this
+    for monitorKey, peer in this._peerHosts {
+      if (peer._isOpen && frontHwnd = peer.GetHostHwnd())
+        return peer
+    }
+    return 0
   }
 
   IsInternalWindow(windowHwnd) {
-    if (this._internalHwnds.Has(windowHwnd))
+    if (this._ownsHwnd(windowHwnd))
       return true
     rootHwnd := windowHwnd ? DllCall("GetAncestor", "Ptr", windowHwnd, "UInt", 3, "Ptr") : 0
-    return rootHwnd && this._internalHwnds.Has(rootHwnd)
+    return rootHwnd && this._ownsHwnd(rootHwnd)
+  }
+
+  _ownsHwnd(windowHwnd) {
+    if (this._internalHwnds.Has(windowHwnd))
+      return true
+    for monitorKey, peer in this._peerHosts {
+      if (peer._internalHwnds.Has(windowHwnd))
+        return true
+    }
+    return false
   }
 
   SendState(state) {
-    this._latestState := state
-    if (IsObject(this._webView) && this._documentReady)
-      this._sendDelivery("state", "receiveState", this._stringify(state))
+    this._sendViewState(state)
+    for monitorKey, peer in this._peerHosts
+      peer._sendViewState(state)
     return true
   }
 
+  _sendViewState(state) {
+    this._latestState := state
+    if (IsObject(this._webView) && this._documentReady)
+      this._sendDelivery("state", "receiveState", this._stringify(this._scopeState(state)))
+  }
+
+  _scopeState(state) {
+    if (!(this._previewMonitor is Map) || !(state is Map))
+      return state
+    scopedState := state.Clone()
+    scopedState["previewMonitor"] := this._previewMonitor
+    return scopedState
+  }
+
   SendInput(action, keyId:="") {
-    if (!this._isOpen || !this._documentReady) {
-      this._recordDeliveryFailure("input", this._isOpen ? "document-not-ready" : "overview-closed", -1, this._deliveryGeneration)
+    frontHost := this._foregroundHost()
+    target := IsObject(frontHost) ? frontHost : this
+    if (!target._isOpen || !target._documentReady) {
+      target._recordDeliveryFailure("input", target._isOpen ? "document-not-ready" : "overview-closed", -1, target._deliveryGeneration)
       return false
     }
     if (action != "north" && action != "south" && action != "west" && action != "east" && action != "confirm" && action != "back")
       throw ValueError("Unknown overview input action")
     argumentsText := this._stringify(action) (keyId != "" ? "," this._stringify(keyId) : "")
-    this._sendDelivery("input", "input", argumentsText)
+    target._sendDelivery("input", "input", argumentsText)
     return true
   }
 
   SendDiagnostics(snapshot) {
+    this._sendViewDiagnostics(snapshot)
+    for monitorKey, peer in this._peerHosts
+      peer._sendViewDiagnostics(snapshot)
+    return true
+  }
+
+  _sendViewDiagnostics(snapshot) {
     this._latestDiagnostics := snapshot
     if (IsObject(this._webView) && this._documentReady) {
       try this._sendDelivery("diagnostics", "receiveDiagnostics", this._stringify(snapshot))
       catch Any
         this._recordDeliveryFailure("diagnostics", "invalid-snapshot", -1, this._deliveryGeneration)
     }
-    return true
   }
 
   SendActivity(activity) {
+    this._sendViewActivity(activity)
+    for monitorKey, peer in this._peerHosts
+      peer._sendViewActivity(activity)
+    return true
+  }
+
+  _sendViewActivity(activity) {
     this._latestActivity := activity
     if (this._isOpen && this._documentReady && activity.Has("sequence"))
       this._sendDelivery("activity", "receiveActivity", this._stringify(activity))
-    return true
   }
 
   ScheduleActivity(callback, delayMs) {
@@ -377,10 +493,10 @@ class WindowsSyntheticWorkspaceOverviewHost {
     if (StrCompare(core.Source, WindowsSyntheticWorkspaceOverviewHost.PAGE_URL, false) != 0)
       return
     this._documentReady := true
-    this.SendActivity(this._latestActivity)
-    this.SendState(this._latestState)
+    this._sendViewActivity(this._latestActivity)
+    this._sendViewState(this._latestState)
     if (IsObject(this._latestDiagnostics))
-      this.SendDiagnostics(this._latestDiagnostics)
+      this._sendViewDiagnostics(this._latestDiagnostics)
     this._reportTiming("document ready", A_TickCount - this._openStartedAt)
   }
 
@@ -405,11 +521,17 @@ class WindowsSyntheticWorkspaceOverviewHost {
       if (!(request is Map))
         throw TypeError("Overview command must contain a JSON object")
       requestId := request.Get("requestId", "")
+      if (this._openGroup.Opening && commandName != "GetWorkspaceOverviewState")
+        throw Error("Wait for the overview to open")
       if (commandName != "GetWorkspaceOverviewState" && IsObject(this.OnCommandStarted)) {
         this.OnCommandStarted.Call()
         scopeStarted := true
       }
       response := this._commandCallback.Call(commandName, request)
+      if (response is Map && response.Get("state", 0) is Map) {
+        response := response.Clone()
+        response["state"] := this._scopeState(response["state"])
+      }
       startedAt := -1
       try startedAt := this.GetDiagnosticTimeMs()
       catch Any {
@@ -433,9 +555,11 @@ class WindowsSyntheticWorkspaceOverviewHost {
   }
 
   _onGuiClose(*) {
+    if (this._openGroup.Opening)
+      return true
     try {
-      request := Map("requestId", "host-close-" this._nextCloseNumber, "basedOnRevision", this._latestState.Get("commandRevision", 0))
-      this._nextCloseNumber += 1
+      request := Map("requestId", "host-close-" this._openGroup.NextCloseNumber, "basedOnRevision", this._latestState.Get("commandRevision", 0))
+      this._openGroup.NextCloseNumber += 1
       this._commandCallback.Call("CloseWorkspaceOverview", request)
     } catch Error as closeError {
       this.LastError := closeError.Message
@@ -456,7 +580,18 @@ class WindowsSyntheticWorkspaceOverviewHost {
   }
 
   _showOptions(monitor) {
-    return this._formatShowBounds(monitor.Get("left", monitor["workLeft"]), monitor.Get("top", monitor["workTop"]), monitor.Get("right", monitor["workRight"]), monitor.Get("bottom", monitor["workBottom"]))
+    bounds := this._monitorRectangle(monitor)
+    return "x" bounds["left"] " y" bounds["top"] " w" bounds["width"] " h" bounds["height"]
+  }
+
+  _monitorRectangle(monitor) {
+    left := monitor.Get("left", monitor["workLeft"])
+    top := monitor.Get("top", monitor["workTop"])
+    width := monitor.Get("right", monitor["workRight"]) - left
+    height := monitor.Get("bottom", monitor["workBottom"]) - top
+    if (width <= 0 || height <= 0)
+      throw ValueError("Overview monitor bounds must have a positive size")
+    return Map("key", monitor["key"], "left", left, "top", top, "width", width, "height", height)
   }
 
   _formatShowBounds(left, top, right, bottom) {

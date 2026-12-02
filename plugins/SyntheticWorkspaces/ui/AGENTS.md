@@ -8,14 +8,15 @@
 
 - `overview.html` owns the document, security policy, and Svelte mount point.
 - `OverviewShell.svelte` owns the nine fixed grid cells and the Control Center with shared KoMandir buttons.
-- `overview-shell.css` owns full-cell desktop color, monitor previews, window cards, outlines, and the drag image.
+- `overview-shell.css` owns full-cell screen maps, window cards, outlines, and the drag image.
 - `overview-controller.js` owns the slot previews, local selection, pointer drag state, typed host requests, and revision-safe replies.
 - `overview-entry.js` mounts the shell before starting the controller. See `OVERVIEW_BUILD.md` for the local build and dependency pins.
 - `overview.js` and `overview.css` are generated WebView assets. Change their sources, then rebuild these two files together.
 
 ## Local Contracts
 
-- Use the slot badges and colors from `SYNTHETIC_WORKSPACES_OVERVIEW.md`.
+- Use the slot colors and accessible direction names from `SYNTHETIC_WORKSPACES_OVERVIEW.md`. Do not draw direction badges. Use labeled KoMandir icon buttons for the obvious Control Center commands.
+- A native projection has `previewMonitor` with its full screen bounds. Map only windows that intersect that screen into the full cell. Clip windows at the cell edges. Pointer and keyboard selection use the same visible windows. Do not show miniature monitor boxes or labels.
 - Fill the viewport with exactly three equal rows and three equal columns. Do not place controls or spacing outside the grid. The focusable Control Center has Close, status, hints, and Journal controls. It is not a ninth workspace.
 - Native input owns keyboard actions. JavaScript receives actions from the host and must not dispatch the same key a second time.
 - Enter and Escape remain available. The host supplies additional confirm and back keys, with E and Q as defaults.

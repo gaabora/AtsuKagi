@@ -14,7 +14,7 @@
 - `InputBackend.ahk` owns conditional AHK key callbacks, layout-independent physical scan-code reads, the temporary pass-through observer, the input clock and physical repair timer, and session-lock notifications.
 - `StateFileBackend.ahk` owns UTF-8 file reads, same-folder temporary files, flush and close, atomic replacement, replacement-failure recovery, and the save timer.
 - `DiagnosticsFileBackend.ahk` owns per-run JSONL files, UTC timestamps, queued UTF-8 output, retry, and exit flushing.
-- `OverviewHost.ahk` owns a separate topmost borderless WebView, full pointer-monitor bounds, non-activating dim layers, fixed JSON callbacks, app-icon PNG conversion, state-push timing, and a separate diagnostic channel with nonblocking delivery checks.
+- `OverviewHost.ahk` owns topmost borderless overview WebViews, full monitor bounds, non-activating dim layers, fixed JSON callbacks, app-icon PNG conversion, state-push timing, and a separate diagnostic channel with nonblocking delivery checks.
 
 ## Local Contracts
 
@@ -56,7 +56,8 @@
 - Queue records without inline serialization or disk writes. Use one 100 ms timer and batches of at most 128 queued records. Bound the queue at 4096 records and report overflow with a `log.gap` count. Permit live readers; on a failed or partial write, retain unwritten bytes and retry after 1000 ms without a dialog or a changed workspace result. Close every native file handle.
 - Close drains queued output until completion or the first failure, then cancels the timer and exit callback. The fallback exit callback returns zero and must not cancel process exit. Do not promise saved output after a forced process termination or an unavailable disk.
 - Overview resources use the dedicated `workspace-overview.invalid` origin and three packaged assets with explicit MIME and CSP. Remove vendor `gui` and `global` proxies; reject external navigation, frames, popups, and downloads.
-- The overview fills the selected monitor's full bounds, including the taskbar area. Other-monitor dim layers fill only their work area and do not activate.
+- The overview fills each selected monitor's full bounds, including the taskbar area. In single-monitor mode, other-monitor dim layers fill only the work area and do not activate. In all-monitor mode, the pointer-monitor view opens with focus and other views show without activation. Do not dim any monitor in this mode.
+- Keep one overview session, command controller, and set of model revisions for all views. Give each view its own `previewMonitor` rectangle in display pushes and command replies. Do not change the shared snapshot or revision to add that rectangle. Dispatch overview keyboard actions only to the foreground view when one has focus. Hide and close every view together, including after a partial open failure.
 - Keep every overview/dim HWND in the internal-window predicate. Hide removes dim layers; Close removes WebView handlers, callbacks, controller, timers, and owned icon-conversion resources.
 - Mutation command scope includes callback execution and reply JSON, including error replies. Always end it in finally. State-only requests do not start a mutation scope. Close clears both scope callbacks. Reply serialization timing must not change command results.
 - The optional overview timing callback reports WebView creation and document-ready durations without handles, titles, or paths. Failed timing reports must not change host behavior. The plugin also logs total opening duration at debug level.
@@ -89,7 +90,7 @@
 - `tests/SyntheticWorkspacesFastTapTests.ahk` checks down/up predicate ordering, callback handoff, blocked input, repeat, repair, stop, cleanup, and pending-key snapshots without starting native input or showing windows.
 - `tests/SyntheticWorkspacesStateStoreTests.ahk` checks native UTF-8 replacement, a locked destination, retry, timer cancellation, and close/reopen using test-owned files.
 - `tests/SyntheticWorkspacesFileLogTests.ahk` checks the native writer and timer using only test-owned temporary files and one bounded child process for normal-exit flushing. It must not start input, window placement, or the working app.
-- `tests/SyntheticWorkspacesOverviewHostTests.ahk` checks full monitor bounds, security callbacks, cleanup, timers, and icon data without showing an overview.
+- `tests/SyntheticWorkspacesOverviewHostTests.ahk` checks full monitor bounds, per-view state and focus routing, security callbacks, cleanup, timers, and icon data without showing an overview.
 - The host suite also checks the independent diagnostic timer and payload, safe delivery failures, boolean acknowledgements, late-result cleanup, and nonblocking vendor promise rejection with fake WebViews.
 - `tests/SyntheticWorkspacesOverviewSmoke.ahk --cli` uses a real hidden WebView and sample data; no real workspace or application window is moved.
 - `tests/SyntheticWorkspacesCommandSmoke.ahk --cli` also connects the production queue, runtime, persistence, and reply JSON with fake native hooks, placement, and writes. Keep the 501-record sample hidden and the foreground and app-state hash unchanged.

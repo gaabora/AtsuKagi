@@ -165,14 +165,16 @@ class AKAppTests {
          for field in section["fields"]
             values[field["key"]] := field["value"]
       }
-      Yunit.assert(values.Count = 5)
+      Yunit.assert(values.Count = 6)
       Yunit.assert(values["WorkspaceInputEnabled"] = false)
       Yunit.assert(values["WorkspaceSwitchMode"] = "while-held")
       Yunit.assert(values["OverviewBackKeys"] = "r")
       Yunit.assert(values["DimOtherMonitorsInOverview"] = true)
+      Yunit.assert(values["OverviewOnAllMonitors"] = false)
       types := app._buildPluginTypeIndex()["SyntheticWorkspaces"]
       Yunit.assert(types["WorkspaceInputEnabled"] = "boolean")
       Yunit.assert(types["DimOtherMonitorsInOverview"] = "boolean")
+      Yunit.assert(types["OverviewOnAllMonitors"] = "boolean")
       Yunit.assert(app._addedLibs.Count = 0 && app.AvailableActions.Count = 0)
       Yunit.assert(app.ConfigSaves = 0 && app.SettingsReads = 0)
    }

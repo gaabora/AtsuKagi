@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const uiPath = path.join(__dirname, '..', 'plugins', 'SyntheticWorkspaces', 'ui');
 const controllerPath = path.join(uiPath, 'overview-controller.js');
-const { SLOT_GRID, SLOT_DETAILS, OverviewModel, OverviewJournal, copyJournalText, nextSlot, nearestWindow, previewBounds, rectPercent, fitPreview, safeColor, textColor, safeIcon, workspaceHeading, startOverview } = require(controllerPath);
+const { SLOT_GRID, SLOT_DETAILS, OverviewModel, OverviewJournal, copyJournalText, nextSlot, nearestWindow, projectScreen, rectPercent, safeColor, textColor, safeIcon, workspaceHeading, startOverview } = require(controllerPath);
 let passedChecks = 0;
 
 function test(name, callback) {
@@ -55,9 +55,9 @@ test('T02_DefaultBadgesAndColorsMatchTheSpecification', () => {
   assert.equal(SLOT_DETAILS.nw.color, '#3F97A2');
 });
 
-test('T03_DefaultLabelShowsTheArrowOnlyOnce', () => {
-  assert.deepEqual(workspaceHeading({ slot: 'n', badge: '⬆️', label: '⬆️' }), { badge: '⬆️', name: '', directionLabel: 'Top' });
-  assert.deepEqual(workspaceHeading({ slot: 'n', label: 'Work' }), { badge: '⬆️', name: 'Work', directionLabel: 'Top' });
+test('T03_DisplayKeepsCustomNamesWithoutABadge', () => {
+  assert.deepEqual(workspaceHeading({ slot: 'n', badge: '⬆️', label: '⬆️' }), { name: '', directionLabel: 'Top' });
+  assert.deepEqual(workspaceHeading({ slot: 'n', label: 'Work' }), { name: 'Work', directionLabel: 'Top' });
 });
 
 test('T04_GridNavigationIncludesCenterAndDoesNotWrap', () => {
@@ -69,10 +69,17 @@ test('T04_GridNavigationIncludesCenterAndDoesNotWrap', () => {
   assert.equal(nextSlot('n', 'invalid'), 'n');
 });
 
-test('T05_PreviewContainsEveryMonitorAndWindow', () => {
-  const bounds = previewBounds([rectangle(-800, 50, 800, 600), rectangle(0, 0, 1000, 800)], [windowRecord('outside', 1100, -100, { geometry: rectangle(1100, -100, 300, 200) })]);
-  assert.deepEqual(bounds, { left: -800, top: -100, width: 2200, height: 900 });
-  assert.deepEqual(previewBounds([], []), { left: 0, top: 0, width: 1, height: 1 });
+test('T05_PreviewOnlyIncludesWindowsIntersectingTheSelectedMonitor', () => {
+  const sample = state();
+  sample.previewMonitor = sample.monitors[1];
+  const workspace = sample.workspaces[0];
+  workspace.windows.push(windowRecord('spanning', -80, 90), windowRecord('other-monitor', -450, 200), windowRecord('touches-monitor-edge', 0, 200));
+  const projected = projectScreen(sample);
+  assert.equal(projected.previewMonitor.key, 'monitor-b');
+  assert.deepEqual(projected.workspaces[0].windows.map(record => record.runtimeRecordId), ['spanning', 'other-monitor']);
+  assert.equal(projected.workspaces[0].windowCount, 2);
+  assert.equal(workspace.windows.length, 5);
+  assert.deepEqual(rectPercent(projected.workspaces[0].windows[0].geometry, projected.previewMonitor), { left: 90, top: 40 / 600 * 100, width: 15, height: 80 / 600 * 100 });
 });
 
 test('T06_RectangleProjectionUsesOneSharedCoordinateSpace', () => {
@@ -80,9 +87,15 @@ test('T06_RectangleProjectionUsesOneSharedCoordinateSpace', () => {
   assert.equal(rectPercent(rectangle(0, 0, 0, 1), rectangle(0, 0)), null);
 });
 
-test('T07_PreviewFitKeepsMonitorAspectRatio', () => {
-  assert.deepEqual(fitPreview(rectangle(0, 0, 2000, 1000), 500, 200), { width: 400, height: 200, scale: 0.2 });
-  assert.deepEqual(fitPreview(rectangle(0, 0, 2000, 1000), 0, 200), { width: 0, height: 0, scale: 0 });
+test('T07_KeyboardSelectsOnlyWindowsOnTheCurrentMonitor', () => {
+  const model = readyModel();
+  const sample = { ...state(2), previewMonitor: state().monitors[1] };
+  sample.workspaces[0].windows.push(windowRecord('on-left', -450, 150));
+  assert.equal(model.receiveState(sample), true);
+  assert.equal(model.activateWindow('window-one'), null);
+  assert.equal(model.input('confirm'), null);
+  assert.equal(model.selectedWindowId, 'on-left');
+  assert.equal(model.input('confirm').payload.runtimeRecordId, 'on-left');
 });
 
 test('T08_WindowNavigationUsesNearestCenterInTheDirection', () => {
@@ -632,7 +645,6 @@ function journalDom() {
   const neverReply = command => payload => { commands.push({ command, payload: JSON.parse(payload) }); return new Promise(() => {}); };
   const window = {
     document, navigator: { clipboard: { async writeText(text) { copiedText = text; } } },
-    ResizeObserver: class { observe() {} },
     performance: { now: () => 10 },
     chrome: { webview: { hostObjects: Object.fromEntries(['GetWorkspaceOverviewState', 'MoveWorkspaceWindow', 'FocusWorkspaceWindow', 'SwitchWorkspace', 'CloseWorkspaceOverview'].map(command => [command, neverReply(command)])) } },
     addEventListener() {}, requestAnimationFrame(callback) { frames.push(callback); },

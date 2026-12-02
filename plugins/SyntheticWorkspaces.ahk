@@ -201,6 +201,10 @@ class SyntheticWorkspaces extends AKPlugin {
   }
 
   OnConfigChanged(key, value) {
+    if (key = "OverviewOnAllMonitors") {
+      this._configureOverviewOptions()
+      return
+    }
     if (key != "WorkspaceInputEnabled" && key != "WorkspaceSwitchMode" && key != "OverviewConfirmKeys" && key != "OverviewBackKeys" && key != "DimOtherMonitorsInOverview")
       return
     try this._configureWorkspaceInput()
@@ -403,6 +407,8 @@ class SyntheticWorkspaces extends AKPlugin {
       this._overviewRuntime.InputSettings := bindings["settings"]
       dimValue := this.Config.Has("DimOtherMonitorsInOverview") ? this.Config["DimOtherMonitorsInOverview"] : true
       this._overviewRuntime.DimOtherMonitors := dimValue = true || StrLower(Trim("" dimValue)) = "true"
+      allMonitors := this.Config.Has("OverviewOnAllMonitors") ? this.Config["OverviewOnAllMonitors"] : false
+      this._overviewRuntime.ShowOnAllMonitors := allMonitors = true || StrLower(Trim("" allMonitors)) = "true"
       if (HasMethod(this._overviewRuntime, "RequestUpdate"))
         this._overviewRuntime.RequestUpdate()
     }

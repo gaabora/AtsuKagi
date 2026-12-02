@@ -18,16 +18,16 @@ function startOverview(root) {
     return rectangle && ['left', 'top', 'width', 'height'].every(field => Number.isFinite(rectangle[field])) && rectangle.width > 0 && rectangle.height > 0;
   }
 
-  function previewBounds(monitors, windows) {
-    const rectangles = [...monitors, ...windows.map(windowRecord => windowRecord.geometry)].filter(validRect);
-    if (!rectangles.length) return { left: 0, top: 0, width: 1, height: 1 };
-    const left = Math.min(...rectangles.map(rectangle => rectangle.left));
-    const top = Math.min(...rectangles.map(rectangle => rectangle.top));
-    return {
-      left, top,
-      width: Math.max(...rectangles.map(rectangle => rectangle.left + rectangle.width)) - left,
-      height: Math.max(...rectangles.map(rectangle => rectangle.top + rectangle.height)) - top
-    };
+  function intersects(rectangle, monitor) {
+    return validRect(rectangle) && validRect(monitor) && rectangle.left < monitor.left + monitor.width && rectangle.left + rectangle.width > monitor.left && rectangle.top < monitor.top + monitor.height && rectangle.top + rectangle.height > monitor.top;
+  }
+
+  function projectScreen(state) {
+    const monitor = Object.hasOwn(state, 'previewMonitor') ? state.previewMonitor : state.monitors.find(candidate => candidate.primary && validRect(candidate)) || state.monitors.find(validRect);
+    return { ...state, previewMonitor: monitor || null, workspaces: state.workspaces.map(workspace => {
+      const windows = workspace.windows.filter(windowRecord => intersects(windowRecord.geometry, monitor));
+      return { ...workspace, windows, windowCount: windows.length };
+    }) };
   }
 
   function rectPercent(rectangle, bounds) {
@@ -38,11 +38,6 @@ function startOverview(root) {
       width: rectangle.width / bounds.width * 100,
       height: rectangle.height / bounds.height * 100
     };
-  }
-
-  function fitPreview(bounds, availableWidth, availableHeight) {
-    const scale = Math.max(0, Math.min(availableWidth / bounds.width, availableHeight / bounds.height));
-    return { width: bounds.width * scale, height: bounds.height * scale, scale };
   }
 
   function nextSlot(slot, direction) {
@@ -95,7 +90,7 @@ function startOverview(root) {
   function workspaceHeading(workspace) {
     const details = SLOT_DETAILS[workspace.slot];
     const badge = workspace.badge || details.badge;
-    return { badge, name: workspace.label && workspace.label !== badge ? workspace.label : '', directionLabel: workspace.directionLabel || details.label };
+    return { name: workspace.label && workspace.label !== badge ? workspace.label : '', directionLabel: workspace.directionLabel || details.label };
   }
 
   class OverviewJournal {
@@ -220,7 +215,7 @@ function startOverview(root) {
       const state = value?.state || value;
       if (!state || !Number.isInteger(state.modelRevision) || state.modelRevision < this.revision || !Number.isInteger(state.commandRevision) || state.commandRevision < 0 || !Array.isArray(state.workspaces) || !Array.isArray(state.monitors)) return false;
       const opening = this.state === null || (Object.hasOwn(state, 'overviewSessionId') && state.overviewSessionId !== this.state.overviewSessionId) || (Object.hasOwn(this.state, 'isOpen') && !this.state.isOpen && !!state.isOpen);
-      this.state = state;
+      this.state = projectScreen(state);
       this.revision = state.modelRevision;
       this.commandRevision = state.commandRevision;
       if (opening) {
@@ -347,7 +342,7 @@ function startOverview(root) {
 
   }
 
-  if (!root.document) return { SLOT_GRID, SLOT_DETAILS, OverviewModel, OverviewJournal, copyJournalText, nextSlot, nearestWindow, previewBounds, rectPercent, fitPreview, safeColor, textColor, safeIcon, workspaceHeading };
+  if (!root.document) return { SLOT_GRID, SLOT_DETAILS, OverviewModel, OverviewJournal, copyJournalText, nextSlot, nearestWindow, projectScreen, rectPercent, safeColor, textColor, safeIcon, workspaceHeading };
 
   const document = root.document;
   const model = new OverviewModel();
@@ -444,40 +439,19 @@ function startOverview(root) {
   function renderWorkspace(workspace, cell) {
     const details = SLOT_DETAILS[workspace.slot];
     cell.dataset.workspaceId = workspace.id;
-    cell.setAttribute('aria-label', (workspace.label === workspace.badge ? details.label : workspace.label) + ', ' + workspace.windows.length + ' windows');
+    const label = workspaceHeading(workspace);
+    cell.setAttribute('aria-label', [label.name || label.directionLabel, workspace.isActive ? 'Active' : '', workspace.windows.length + ' windows'].filter(Boolean).join(', '));
     cell.style.setProperty('--workspace-color', safeColor(workspace.color, details.color));
     cell.classList.toggle('is-active', !!workspace.isActive);
     cell.classList.toggle('is-selected', model.selectedSlot === workspace.slot);
-    const heading = element('header', 'workspace-heading');
-    const label = workspaceHeading(workspace);
-    heading.append(element('span', 'slot-badge', label.badge));
-    if (label.name) heading.append(element('h2', '', label.name));
-    heading.title = label.directionLabel;
-    if (workspace.isActive) heading.append(element('span', 'cell-state', 'ACTIVE'));
     const preview = element('div', 'workspace-preview');
-    const surface = element('div', 'preview-surface');
-    const bounds = previewBounds(model.state.monitors, workspace.windows);
-    surface.dataset.previewWidth = bounds.width;
-    surface.dataset.previewHeight = bounds.height;
-    model.state.monitors.forEach((monitor, idx) => {
-      const boundary = element('div', 'monitor-boundary');
-      if (applyRect(boundary, monitor, bounds)) {
-        boundary.append(element('span', 'monitor-label', 'Monitor ' + (idx + 1)));
-        surface.append(boundary);
-      }
-    });
-    for (const windowRecord of workspace.windows) surface.append(renderWindow(windowRecord, bounds));
-    preview.append(surface);
-    if (!workspace.windows.length) preview.append(element('span', 'empty-workspace', 'No windows'));
-    cell.replaceChildren(heading, preview);
-  }
-
-  function resizePreviews() {
-    for (const surface of grid.querySelectorAll('.preview-surface')) {
-      const bounds = { width: Number(surface.dataset.previewWidth), height: Number(surface.dataset.previewHeight) };
-      const dimensions = fitPreview(bounds, surface.parentElement.clientWidth, surface.parentElement.clientHeight);
-      surface.style.width = dimensions.width + 'px';
-      surface.style.height = dimensions.height + 'px';
+    for (const windowRecord of workspace.windows) preview.append(renderWindow(windowRecord, model.state.previewMonitor));
+    cell.replaceChildren(preview);
+    if (label.name || workspace.isActive) {
+      const heading = element('header', 'workspace-heading');
+      if (label.name) heading.append(element('h2', '', label.name));
+      if (workspace.isActive) heading.append(element('span', 'cell-state', 'Active'));
+      cell.append(heading);
     }
   }
 
@@ -508,7 +482,7 @@ function startOverview(root) {
     const startedAt = root.performance.now();
     if (encodedState !== model.state) {
       encodedState = model.state;
-      const monitorKey = JSON.stringify(model.state.monitors);
+      const monitorKey = JSON.stringify(model.state.previewMonitor);
       displayedWorkspaces = new Map(model.state.workspaces.map(workspace => [workspace.slot, { workspace, key: monitorKey + JSON.stringify(workspace) }]));
     }
     let rebuildGrid = false;
@@ -528,10 +502,7 @@ function startOverview(root) {
         }
       }
     }
-    if (rebuildGrid) {
-      renderStats.gridBuilds += 1;
-      resizePreviews();
-    }
+    if (rebuildGrid) renderStats.gridBuilds += 1;
     for (const cell of cells) {
       const selected = cell.dataset.slot === model.selectedSlot;
       cell.tabIndex = selected ? 0 : -1;
@@ -683,7 +654,6 @@ function startOverview(root) {
     const copied = await copyJournalText(journal.text(), root.navigator, document);
     document.getElementById('journal-status').textContent = copied ? 'Copied' : 'Copy failed. Select the text and copy it.';
   });
-  new root.ResizeObserver(resizePreviews).observe(grid);
   root.WorkspaceOverview = {
     receiveState(state) {
       const previousSession = model.state?.overviewSessionId;

@@ -10,6 +10,7 @@ class SyntheticWorkspaceOverviewRuntime {
     this.Diagnostics := workspaceRuntime.HasProp("Diagnostics") && IsObject(workspaceRuntime.Diagnostics) ? workspaceRuntime.Diagnostics : SyntheticWorkspaceDiagnostics()
     this.OnDiagnostics := 0
     this.DimOtherMonitors := true
+    this.ShowOnAllMonitors := false
     this.InputSettings := Map("confirmKeys", ["Enter", "E"], "backKeys", ["Escape", "Q"], "ownedCodes", [])
     this.OnOpenChanged := 0
     this.LastError := ""
@@ -120,7 +121,11 @@ class SyntheticWorkspaceOverviewRuntime {
     try {
       try this.Host.SendDiagnostics(this.Diagnostics.GetSnapshot())
       this.Host.SendActivity(this.Runtime.GetActivity())
-      this.Host.Open(this._commandCallback, this.GetState(true), this.DimOtherMonitors)
+      state := this.GetState(true)
+      if (this.ShowOnAllMonitors)
+        this.Host.Open(this._commandCallback, state, false, true)
+      else
+        this.Host.Open(this._commandCallback, state, this.DimOtherMonitors)
       this._notifyOpenChanged(true)
       return true
     } catch Error as openError {

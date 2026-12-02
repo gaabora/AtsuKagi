@@ -318,6 +318,18 @@ class SyntheticWorkspacesInputIntegrationTests {
     Yunit.Assert(!this.Router.ShouldConsume("f", true) && this.Router.ShouldConsume("enter", true), "empty extra settings must keep Enter/Escape only")
   }
 
+  T26_OverviewMonitorSettingDoesNotRebindInput() {
+    overview := WorkspaceOverviewInputDouble()
+    this.Plugin._overviewRuntime := overview
+    rebindCount := this.App.RebindCount
+    this.Plugin.Config["OverviewOnAllMonitors"] := "true"
+    this.Plugin.OnConfigChanged("OverviewOnAllMonitors", "true")
+    Yunit.Assert(overview.ShowOnAllMonitors && this.App.RebindCount = rebindCount)
+    this.Plugin.Config["OverviewOnAllMonitors"] := false
+    this.Plugin.OnConfigChanged("OverviewOnAllMonitors", false)
+    Yunit.Assert(!overview.ShowOnAllMonitors && this.App.RebindCount = rebindCount)
+  }
+
   T13_OverviewCloseKeepsConsumedExtraKeyUpGuard() {
     this.Plugin._overviewRuntime := WorkspaceOverviewInputDouble()
     this.Plugin._setOverviewInputOpen(true)

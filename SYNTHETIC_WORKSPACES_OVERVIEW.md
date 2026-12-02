@@ -22,7 +22,7 @@ This table is the only place that tracks overview decision status.
 
 | ID | Status | MVP blocker | Decision or recommended result |
 |---|---|---|---|
-| `UI-D01` | Chosen | Yes | Open the overview on the monitor containing the pointer instead of spanning the virtual screen. |
+| `UI-D01` | Chosen | Yes | By default open only on the pointer monitor. The all-monitor option opens a separate overview on each screen. Never show a combined map. |
 | `UI-D02` | Chosen | No | Use the [other-monitor display rule](#overview-2-other-monitors). |
 | `UI-D03` | Chosen | Yes | Use colored window rectangles for the first overview, not live thumbnails. |
 | `UI-D04` | Chosen | Yes | Use the fixed [slot-to-arrow mapping](#overview-2-direction). Each arrow is both the slot badge and its default name. |
@@ -36,7 +36,7 @@ This table is the only place that tracks overview decision status.
 <a id="overview-2-other-monitors"></a>
 ### Other monitors
 
-While the overview is open, all other monitors keep showing the active workspace. The `dimOtherMonitorsInOverview` setting controls whether they receive a simple dim layer. The setting is enabled by default.
+In pointer-monitor mode, other monitors keep showing the active workspace. `DimOtherMonitorsInOverview` controls their dim layer and is enabled by default. `OverviewOnAllMonitors` is off by default. If enabled, each monitor gets a separate grid with no dim layer. Views share one overview session and close together. Only the pointer view initially takes focus. Keys go to the focused view.
 
 <a id="overview-2-direction"></a>
 ### Direction badges, default names, and colors
@@ -56,8 +56,8 @@ This table is the only slot-to-arrow and default-color mapping:
 
 Display rules:
 
-- Without a custom name, show the arrow once. It acts as both the default name and the direction badge.
-- With a custom name, show the custom name together with the fixed arrow badge.
+- In settings, the arrow is the fixed direction badge and the default name. A custom name appears next to the badge.
+- In the overview grid, show custom names only. Do not draw the direction arrows or their backgrounds.
 - Use the direction label for the tooltip and accessible label.
 - The colors may be tuned later without changing the slot-to-arrow mapping.
 
@@ -67,11 +67,11 @@ Display rules:
 ### Host and grid
 
 - Use a separate borderless `WebViewGui`, not the settings WebView.
-- Open at the selected monitor's full bounds according to `UI-D01`.
+- Open each view at its own monitor's full bounds according to `UI-D01`.
 - Use a full-screen CSS Grid with three equal columns and three equal rows. Do not put margins, gaps, controls, or the Journal around it.
-- Put the Close action, status, key hints, and Journal in the middle Control Center cell.
+- Put the Close action, status, key hints, and Journal in the middle Control Center cell. Use icon buttons with accessible labels and tooltips for Close, Copy, and Clear view.
 - Give each workspace cell stable `data-slot` and `data-workspace-id` values.
-- Scale all current monitor work areas into each workspace preview and show clear monitor boundaries.
+- Each workspace cell is a full map of the view's monitor. Draw only windows that intersect this monitor. Clip a window at the cell edges if it spans two screens. Do not draw smaller monitor boxes or labels.
 - Use Pointer Events for mouse and touch interaction and support keyboard focus.
 - Add every frontend asset to compiled-build resources.
 
@@ -93,12 +93,12 @@ Display rules:
 
 Each workspace cell shows:
 
-- Resolved workspace label and fixed badge from the [slot mapping](#overview-2-direction).
+- A custom workspace name when set. Use the direction name in the accessible label when no custom name is set.
 - Resolved workspace color.
 - Window count in the accessible label.
 - Active-workspace state.
 - Urgent or unsupported-window marker when needed.
-- A miniature surface with monitor bounds and window rectangles.
+- Window rectangles at the scale of the full cell.
 
 The active workspace has an Active label. Use compact spacing and background fills, with no decorative borders. Keep a keyboard focus outline.
 
@@ -158,7 +158,7 @@ Visual states:
 - Automatic debug settings open after plugin startup and hotkey binding, not during workspace restoration.
 - A saved disable takes effect after reload. Hide its settings page at once, but keep central recovery and its tray command available while the engine is still running.
 - Show eight rows in fixed direction order. Each row edits the stable workspace ID's custom name and color and can reset these two fields. An empty value uses the current slot default.
-- Keep the existing CapsLock input, switch timing, extra confirm/back keys, and other-monitor dim settings on this page.
+- Keep the existing CapsLock input, switch timing, extra confirm/back keys, and other-monitor dim settings on this page. Add a switch for pointer-only or all-monitor overview, applied on the next open without rebinding hotkeys.
 - Open overview and Restore all windows run only after a button click and through central action dispatch. Disable unavailable actions and show the reason.
 - Defer these actions until the settings WebView callback returns, then send the actual result by request ID. A queue acknowledgement is not a successful action. Closing settings cancels work that has not started and prevents replies from updating a replacement settings window.
 - Save name and color with the complete current state. Preserve assignments, profiles, geometry, layouts, focus history, and slot mapping. Publish the appearance only after a successful write.
@@ -369,8 +369,8 @@ The Svelte grid replaces the minimal overview presentation. Capture, outline set
 
 ### Grid and shared UI
 
-- Fill the selected monitor's full bounds with three equal rows and three equal columns, including the area normally reserved for the taskbar. Do not place gaps, padding, a toolbar, buttons, or the Journal around the grid. Put the Close action, Journal, layout and appearance controls in the Control Center cell. Do not change the active workspace on other monitors.
-- Fill the eight workspace cells with their resolved workspace colors. Use each cell as its full preview surface. Keep monitor proportions and window positions and sizes relative to those monitors. A same-size monitor in one cell gives an approximate one-third scale per axis.
+- Use each monitor's full bounds, including the taskbar area, in the chosen [monitor mode](#overview-2-other-monitors). Opening a view does not change the active workspace. Follow the [grid and view rules](#overview-3).
+- Fill the eight workspace cells with their resolved workspace colors. A cell maps only its own monitor, with window positions and sizes at about one third per axis.
 - Use one copy of Svelte 5 and pin the shared `karatala-ts` checkout used by nearby apps. Use `@karatala/ui-komandir` controls and the KoMandir theme in the Control Center. Keep workspace geometry, placement, and request rules local to Haribol!. Ship `overview.html`, `overview.js`, and `overview.css` under the existing asset allowlist and content security policy. The production overview needs no network or developer server.
 - Keep keyboard focus, active-state labels for assistive tools, and safe stopped-state messages. Do not use color as the only signal. Keep the input router as the only owner of overview keyboard commands.
 

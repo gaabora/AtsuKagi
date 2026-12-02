@@ -156,10 +156,11 @@ class SyntheticOverviewHostDouble {
     this.ActivityScheduled := 0
   }
 
-  Open(callback, state, dimOtherMonitors:=true) {
+  Open(callback, state, dimOtherMonitors:=true, showOnAllMonitors:=false) {
     this.OpenCount += 1
     this.CommandCallback := callback
     this.DimOtherMonitors := dimOtherMonitors
+    this.ShowOnAllMonitors := showOnAllMonitors
     this.States.Push(state)
     if (this.OpenFails)
       throw Error("Test WebView open failed")
@@ -265,6 +266,16 @@ class SyntheticOverviewFixture {
 }
 
 class SyntheticWorkspacesOverviewTests {
+  T41_AllMonitorOptionPassesOneSessionToTheHost() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Overview.ShowOnAllMonitors := true
+      Yunit.assert(fixture.Overview.Show(), "open one overview session")
+      Yunit.assert(fixture.Host.OpenCount = 1 && fixture.Host.ShowOnAllMonitors && !fixture.Host.DimOtherMonitors)
+      Yunit.assert(fixture.Overview.Hide() && fixture.Host.HideCount = 1 && fixture.Runtime.RestoreCount = 1)
+    } finally fixture.Stop()
+  }
+
   T01_ShowDoesNotSwitchAndHideRestoresCapturedFocus() {
     fixture := SyntheticOverviewFixture()
     try {

@@ -162,13 +162,15 @@ Automated evidence: `SyntheticWorkspacesIdentityTests.ahk` (18), `SyntheticWorks
 Canonical behavior: [`OVERVIEW-2`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-2) through [`OVERVIEW-5`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-5), [`OVERVIEW-9`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-9), and [`OVERVIEW-10`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-10).
 
 - ✅ The overview opens at the bounds selected by decision `UI-D01`.
-- ✅ Other monitors keep showing the active workspace, and the dim setting controls only their dim layer.
-- ✅ Every directional slot uses the arrow and initial color from the canonical [slot mapping](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-2-direction).
-- ✅ A slot without a custom name shows its arrow once, while a custom name keeps the arrow as its fixed badge.
+- ✅ In pointer-only mode, other monitors keep showing the active workspace, and the dim setting controls only their dim layer.
+- ✅ In all-monitor mode, each sample monitor gets a separate view without dimming. Views close together. A fake foreground check routes keys only to the active view.
+- ✅ Directional cells use their workspace colors without arrow badges. The frontend keeps the custom name instead of a badge.
 - ✅ The grid always contains nine equal cells.
 - ✅ Eight slots and the center Control Center stay in the correct cells.
-- ✅ The Control Center is clearly a placeholder, not a ninth workspace.
-- ✅ All monitor work areas and windows remain visible in each workspace preview.
+- ✅ The Control Center is not a ninth workspace.
+- ✅ Each cell maps only its own monitor, with no monitor labels or boxes. Window size and position scale to the full cell, whose edges clip the window.
+- ✅ Close, Copy, and Clear view are icon buttons with accessible labels and tooltips.
+- [ ] Confirm the monitor modes and keyboard focus on a real multi-monitor desktop.
 - ✅ Active workspace, active window, and inactive last-active window use different non-color-only markers.
 - ✅ Ambiguous and unsupported windows have visible markers.
 - ✅ A click on a workspace opens it even if it has windows. A click on a window opens that window. Keyboard selection still sends the typed focus or switch command.
