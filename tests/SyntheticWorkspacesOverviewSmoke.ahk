@@ -71,6 +71,12 @@ class SyntheticWorkspaceOverviewSmoke {
     this.MoveCount := 0
     this.ResizeCount := 0
     this.LastResize := 0
+    this.UseOverviewV2 := false
+    this.DraftTargets := Map()
+    this.PendingFrames := Map()
+    this.AppliedFrames := Map()
+    this.ApplyCount := 0
+    this.RejectNextApply := false
     this.FocusCount := 0
     this.ThumbnailModeCount := 0
     this.LastFocusedId := ""
@@ -80,11 +86,13 @@ class SyntheticWorkspaceOverviewSmoke {
     showWindow := this._hasArgument("--show")
     allMonitors := this._hasArgument("--all-monitors")
     overviewV2 := this._hasArgument("--v2")
+    this.UseOverviewV2 := overviewV2
     if (showWindow && (allMonitors || overviewV2))
       throw Error("The multi-monitor and v2 smoke must stay hidden")
     this.Host := SyntheticOverviewSmokeHost(showWindow, false, overviewV2 ? "v2" : "legacy")
     if (overviewV2) {
       this.State["resizeGesture"] := "right"
+      this.State["draftCount"] := 0
       for workspace in this.State["workspaces"] {
         workspace["tiledMonitorKeys"] := []
         for windowRecord in workspace["windows"]
@@ -273,7 +281,7 @@ class SyntheticWorkspaceOverviewSmoke {
     this._assert(!this.ResizeCount, "Preview does not resize the real window on hover")
     this.Host.ReadDom("(()=>{const source=" card ";const bounds=source.getBoundingClientRect();source.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,cancelable:true,pointerId:6,isPrimary:true,pointerType:'mouse',button:2,buttons:0,clientX:bounds.right+27,clientY:bounds.top+bounds.height/2}));return true})()")
     this._waitFor("!document.querySelector('.drag-ghost')", "The overview hands off the resize preview after the reply")
-    this._assert(this.ResizeCount = 1 && this.LastResize["monitorKey"] = "smoke-screen" && this.LastResize["left"] = 80 && this.LastResize["width"] > 560 && this.LastResize["height"] = 340, "The real bridge sends one anchored resize with the trusted monitor")
+    this._assert(this.ResizeCount = 1 && this.LastResize["monitorKey"] = "smoke-screen" && this.LastResize["left"] = 80 && this.LastResize["width"] > 560 && this.LastResize["height"] = 340, "The real bridge stages one anchored resize with the trusted monitor")
     this._assert(!priorForeground || DllCall("GetForegroundWindow", "Ptr") = priorForeground, "V2 reopen and resize leave actual foreground focus unchanged")
     this.Host.SendThumbnail(2, "runtime-1001", 2, "")
     this._waitFor("!document.querySelector('.window-thumbnail')", "An invalidation removes the warmed preview")
@@ -281,8 +289,28 @@ class SyntheticWorkspaceOverviewSmoke {
     this._waitFor("!!document.querySelector('.drag-ghost')", "V2 keeps the full preview during a cross-cell move")
     this._assert(!this.MoveCount, "A cross-cell preview does not move the real window on hover")
     this.Host.ReadDom("(()=>{window.__v2FinishMove();return true})()")
-    this._waitFor("!!document.querySelector('[data-slot=e] [data-runtime-record-id=runtime-1002]') && !document.querySelector('.drag-ghost')", "V2 hands the ghost off to the confirmed destination card")
-    this._assert(this.MoveCount = 1, "The v2 bridge sends one left-button move")
+    this._waitFor("!!document.querySelector('[data-slot=e] [data-runtime-record-id=runtime-1002]') && !document.querySelector('.drag-ghost') && document.getElementById('workspace-grid').dataset.draftCount==='2'", "V2 displays both edits in the shared draft, with the preview at its destination")
+    this._assert(this.MoveCount = 1 && !this.ApplyCount && !this.AppliedFrames.Count, "The v2 bridge stages the left move without applying either frame")
+    if (allMonitors)
+      this._waitFor("document.getElementById('workspace-grid').dataset.draftCount==='2'", "The other monitor sees the same draft count", peer)
+    this.RejectNextApply := true
+    this.Host._webView.Control.ExecuteScriptAsync("document.getElementById('close-button').click()")
+    this._waitFor("document.body.textContent.includes('Sample apply refused') && document.getElementById('workspace-grid').dataset.draftCount==='2'", "A rejected close keeps both edits in the overview")
+    this._assert(this.Host._isOpen && !this.ApplyCount, "The refused apply leaves the host and its draft open")
+    this.Host._webView.Control.ExecuteScriptAsync("document.getElementById('close-button').click()")
+    this._waitFor("document.getElementById('workspace-grid').dataset.draftCount==='0'", "Close accepts the complete draft only after the apply reply")
+    this._assert(!this.Host._isOpen && this.ApplyCount = 1 && this.AppliedFrames.Has("runtime-1001") && !this.AppliedFrames.Has("runtime-1002") && this.PendingFrames.Has("runtime-1002"), "Close applies the current workspace first and keeps the inactive frame pending")
+    this.State["isOpen"] := true
+    this.State["overviewSessionId"] += 1
+    this.State["modelRevision"] += 1
+    this.State["commandRevision"] += 1
+    this.Host.Open(this.HandleCommand.Bind(this), this.State, false, allMonitors)
+    this._waitFor("document.getElementById('workspace-grid').dataset.session==='3'", "The next overview can select the pending workspace")
+    this.Host._webView.Control.ExecuteScriptAsync("document.querySelector('[data-slot=e] .workspace-target').click()")
+    startedAt := A_TickCount
+    while (this.Host._isOpen && A_TickCount - startedAt < 4000)
+      Sleep(25)
+    this._assert(!this.Host._isOpen && this.ApplyCount = 2 && this.AppliedFrames.Has("runtime-1002") && !this.PendingFrames.Count, "Selecting the deferred workspace applies its frame at entry")
     this.Close()
     FileAppend("OVERVIEW SMOKE PASSED`n", "*")
   }
@@ -305,6 +333,8 @@ class SyntheticWorkspaceOverviewSmoke {
       case "GetWorkspaceOverviewState":
         this.GetCount += 1
       case "MoveWorkspaceWindow":
+        if (this.UseOverviewV2 && payload.Get("overviewSessionId", 0) != this.State["overviewSessionId"])
+          throw Error("V2 move did not include its draft session")
         movedWindow := 0
         for workspace in this.State["workspaces"] {
           for idx, windowRecord in workspace["windows"] {
@@ -335,6 +365,8 @@ class SyntheticWorkspaceOverviewSmoke {
         this.MoveCount += 1
         this.State["modelRevision"] += 1
         this.State["commandRevision"] += 1
+        if (this.UseOverviewV2)
+          this._stageFixtureFrame(movedWindow)
       case "FocusWorkspaceWindow":
         this.FocusCount += 1
         this.LastFocusedId := payload["runtimeRecordId"]
@@ -356,11 +388,16 @@ class SyntheticWorkspaceOverviewSmoke {
         this.ResizeCount += 1
         sampleWindow["geometry"] := Map("left", resize["left"], "top", resize["top"], "width", resize["width"], "height", resize["height"])
         this.State["modelRevision"] += 1
+        this._stageFixtureFrame(sampleWindow)
       case "SwitchWorkspace":
+        if (this.UseOverviewV2)
+          return this._applyFixtureDraft(requestId, payload["workspaceId"])
         this.State["activeWorkspaceId"] := payload["workspaceId"]
         this.State["modelRevision"] += 1
         this.State["commandRevision"] += 1
       case "CloseWorkspaceOverview":
+        if (this.UseOverviewV2)
+          return this._applyFixtureDraft(requestId, this.State["activeWorkspaceId"])
         this.State["isOpen"] := false
         this.State["modelRevision"] += 1
         this.State["commandRevision"] += 1
@@ -378,6 +415,39 @@ class SyntheticWorkspaceOverviewSmoke {
       default:
         throw Error("Unknown sample command")
     }
+    return Map("ok", true, "requestId", requestId, "modelRevision", this.State["modelRevision"], "state", this.State)
+  }
+
+  _stageFixtureFrame(windowRecord) {
+    this.DraftTargets[windowRecord["runtimeRecordId"]] := Map("workspaceId", windowRecord["workspaceId"], "geometry", windowRecord["geometry"].Clone())
+    this.State["draftCount"] := this.DraftTargets.Count
+    this.Host.SendState(this.State)
+  }
+
+  _applyFixtureDraft(requestId, workspaceId) {
+    this.State["modelRevision"] += 1
+    if (this.RejectNextApply) {
+      this.RejectNextApply := false
+      return Map("ok", false, "requestId", requestId, "modelRevision", this.State["modelRevision"], "state", this.State, "error", Map("message", "Sample apply refused"))
+    }
+    for runtimeId, target in this.DraftTargets
+      this.PendingFrames[runtimeId] := target
+    this.DraftTargets.Clear()
+    completed := []
+    for runtimeId, target in this.PendingFrames {
+      if (target["workspaceId"] = workspaceId) {
+        completed.Push(runtimeId)
+        this.AppliedFrames[runtimeId] := target["geometry"]
+      }
+    }
+    for runtimeId in completed
+      this.PendingFrames.Delete(runtimeId)
+    this.ApplyCount += 1
+    this.State["draftCount"] := 0
+    this.State["activeWorkspaceId"] := workspaceId
+    this.State["commandRevision"] += 1
+    this.State["isOpen"] := false
+    this.Host.Hide()
     return Map("ok", true, "requestId", requestId, "modelRevision", this.State["modelRevision"], "state", this.State)
   }
 

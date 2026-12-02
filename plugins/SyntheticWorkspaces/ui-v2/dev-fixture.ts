@@ -7,6 +7,7 @@ type Card = {
   isLastActive: boolean; focusRank: number; canPlace: boolean; canResize: boolean; thumbnailMode: WindowMode; thumbnailAppId: string;
 };
 type Space = { id: string; slot: Slot; label: string; directionLabel: string; color: string; windows: Card[]; isActive: boolean; tiledMonitorKeys: string[] };
+type StagedFrame = { runtimeRecordId: string; workspaceId: string; frame: Rect };
 type Delivery = {
   receiveActivity(data: unknown): boolean;
   receiveDiagnostics(data: unknown): boolean;
@@ -37,8 +38,8 @@ export function fixtureOptions(url: URL): Options {
 export function makeFixture(options: Options, buildIcon = (_color: string, _letter: string) => '') {
   const previewMonitor = monitors[options.screen === 'right' ? 1 : 0];
   const workspaces: Space[] = descriptors.map(([slot, label, color]) => ({ id: 'preview-' + slot, slot, label, directionLabel: label, color, windows: [], isActive: slot === 'n', tiledMonitorKeys: [] }));
-  const state = {
-    isOpen: true, modelRevision: 1, commandRevision: 1, overviewSessionId: 1, switchingEnabled: true, previewMonitor, monitors, workspaces, resizeGesture: 'right',
+  const confirmed = {
+    isOpen: true, modelRevision: 1, commandRevision: 1, overviewSessionId: 1, switchingEnabled: true, previewMonitor, monitors, workspaces, resizeGesture: 'right', draftCount: 0,
     activeWorkspaceId: 'preview-n', activeWindowRuntimeId: options.shell ? '' : 'sample-editor', thumbnailCaptureAvailable: true,
     moveSnap: { enabled: options.snap, neighborEnabled: options.snap, distance: 18, neighborDistance: 24 },
     input: { confirmKeys: ['Enter', 'E'], backKeys: ['Escape', 'Q'], ownedCodes: ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Enter', 'Escape', 'KeyE', 'KeyQ'] }, lastError: ''
@@ -47,7 +48,7 @@ export function makeFixture(options: Options, buildIcon = (_color: string, _lett
     const workspace = workspaces.find(item => item.slot === slot)!;
     const windowId = 'sample-' + name;
     workspace.windows.push({ runtimeRecordId: windowId, workspaceId: workspace.id, title, appName: name, color, geometry: frame, icon: icon ? buildIcon(color, name[0].toUpperCase()) : '',
-      isActive: state.activeWindowRuntimeId === windowId, isLastActive: focusRank === 1 && workspace.id !== state.activeWorkspaceId, focusRank,
+      isActive: confirmed.activeWindowRuntimeId === windowId, isLastActive: focusRank === 1 && workspace.id !== confirmed.activeWorkspaceId, focusRank,
       canPlace: true, canResize: true, thumbnailMode: 'resize', thumbnailAppId: 'app-' + name });
   };
   add('n', 'editor', 'Editor - bright preview', rect(84, 105, 778, 475), '#2D83EF', 2);
@@ -62,61 +63,112 @@ export function makeFixture(options: Options, buildIcon = (_color: string, _lett
   add('se', 'archive', 'Archive on right screen', rect(1790, 160, 720, 435), '#B46A31', 1);
 
   const history: Command[] = [];
+  const drafts = new Map<string, StagedFrame>();
+  const appliedFrames = new Map(workspaces.flatMap(space => space.windows.map(card => [card.runtimeRecordId, card.geometry] as const)));
+  let commits = 0;
+  type State = typeof confirmed;
+  const owner = (state: State, runtimeRecordId: string) => state.workspaces.find(space => space.windows.some(card => card.runtimeRecordId === runtimeRecordId));
+  const find = (state: State, runtimeRecordId: string) => owner(state, runtimeRecordId)?.windows.find(card => card.runtimeRecordId === runtimeRecordId);
+  const revise = () => { confirmed.modelRevision += 1; confirmed.commandRevision += 1; };
+
+  function setFrame(state: State, edit: StagedFrame) {
+    const source = owner(state, edit.runtimeRecordId)!;
+    const card = find(state, edit.runtimeRecordId)!;
+    const target = state.workspaces.find(space => space.id === edit.workspaceId)!;
+    if (source !== target) {
+      source.windows = source.windows.filter(item => item !== card);
+      target.windows.push(card);
+      card.workspaceId = target.id;
+      card.isActive = false;
+      card.isLastActive = false;
+      card.focusRank = 0;
+      if (state.activeWindowRuntimeId === card.runtimeRecordId) state.activeWindowRuntimeId = '';
+    }
+    card.geometry = { ...edit.frame };
+  }
+
+  function projected() {
+    const state = structuredClone(confirmed);
+    for (const edit of drafts.values()) setFrame(state, edit);
+    state.draftCount = drafts.size;
+    return state;
+  }
+
+  function apply(workspaceId: string, runtimeRecordId: string) {
+    if (drafts.size) {
+      for (const edit of drafts.values()) setFrame(confirmed, edit);
+      drafts.clear();
+      commits += 1;
+    }
+    const target = confirmed.workspaces.find(space => space.id === workspaceId)!;
+    const card = find(confirmed, runtimeRecordId || confirmed.activeWindowRuntimeId);
+    const active = card?.workspaceId === workspaceId ? card : undefined;
+    confirmed.activeWorkspaceId = workspaceId;
+    confirmed.activeWindowRuntimeId = active?.runtimeRecordId || '';
+    for (const space of confirmed.workspaces) {
+      space.isActive = space === target;
+      for (const item of space.windows) {
+        item.isActive = item === active;
+        if (active && space === target && runtimeRecordId) item.focusRank = item === active ? 1 : item.focusRank ? item.focusRank + 1 : 0;
+        item.isLastActive = space !== target && item.focusRank === 1;
+      }
+    }
+    for (const item of target.windows) appliedFrames.set(item.runtimeRecordId, item.geometry);
+    confirmed.isOpen = false;
+    confirmed.lastError = 'Preview closed. Press F2 to reopen this test.';
+  }
+
   function model(command: Command) {
     const requestId = command.payload.requestId;
-    const reply = (ok: boolean, message = '') => ({ ok, requestId, modelRevision: state.modelRevision, state: structuredClone(state), error: message ? { message } : undefined });
+    const reply = (ok: boolean, message = '') => ({ ok, requestId, modelRevision: confirmed.modelRevision, state: projected(), error: message ? { message } : undefined });
     history.push(command);
     if (command.name === 'GetWorkspaceOverviewState') return reply(true);
-    if (!state.isOpen || command.payload.basedOnRevision !== state.commandRevision) return reply(false, 'The fixture request is stale.');
+    if (!confirmed.isOpen || command.payload.basedOnRevision !== confirmed.commandRevision) return reply(false, 'The fixture request is stale.');
+    const state = projected();
     const payload = command.payload;
     const runtimeRecordId = 'runtimeRecordId' in payload ? payload.runtimeRecordId : '';
-    const source = state.workspaces.find(space => space.windows.some(card => card.runtimeRecordId === runtimeRecordId));
-    const card = source?.windows.find(item => item.runtimeRecordId === runtimeRecordId);
+    const source = owner(state, runtimeRecordId);
+    const card = find(state, runtimeRecordId);
     const target = 'workspaceId' in payload ? state.workspaces.find(space => space.id === payload.workspaceId) : source;
     if (command.name === 'MoveWorkspaceWindow' || command.name === 'ResizeWorkspaceWindow') {
-      if (options.reject) return reply(false, 'Fixture rejected the drop. The real app was not called.');
       const frame = command.name === 'MoveWorkspaceWindow' ? command.payload.placement : command.payload.resize;
-      if (!source || !target || !card || frame.monitorKey !== previewMonitor.key || !inBounds(frame, previewMonitor)) return reply(false, 'The fixture frame is outside this monitor.');
+      if (command.payload.overviewSessionId !== confirmed.overviewSessionId) return reply(false, 'The fixture overview session changed.');
+      if (!source || !target || !card || !intersects(card.geometry, previewMonitor) || frame.monitorKey !== previewMonitor.key || !inBounds(frame, previewMonitor)) {
+        return reply(false, 'The fixture frame is outside this monitor.');
+      }
       if (command.name === 'MoveWorkspaceWindow') {
-        if (card.geometry.width !== frame.width || card.geometry.height !== frame.height) return reply(false, 'A move must keep the original size.');
-        if (source !== target) {
-          source.windows = source.windows.filter(item => item !== card);
-          target.windows.push(card);
-          card.workspaceId = target.id;
-          card.isActive = false;
-          card.isLastActive = false;
-          card.focusRank = 0;
-          if (state.activeWindowRuntimeId === card.runtimeRecordId) state.activeWindowRuntimeId = '';
-        }
-      } else if (source !== target || command.payload.overviewSessionId !== state.overviewSessionId || !equalRect(command.payload.resize.expected, card.geometry)) {
-        return reply(false, 'The fixture resize source changed.');
-      }
-      card.geometry = rect(frame.left, frame.top, frame.width, frame.height);
-    } else if (command.name === 'FocusWorkspaceWindow' || command.name === 'SwitchWorkspace') {
-      if (!target || (command.name === 'FocusWorkspaceWindow' && !card)) return reply(false, 'The fixture window or workspace is missing.');
-      state.activeWorkspaceId = target.id;
-      state.activeWindowRuntimeId = card?.runtimeRecordId || '';
-      for (const space of state.workspaces) {
-        space.isActive = space === target;
-        for (const item of space.windows) {
-          item.isActive = item === card;
-          if (card && space === target) item.focusRank = item === card ? 1 : item.focusRank ? item.focusRank + 1 : 0;
-          item.isLastActive = space !== target && item.focusRank === 1;
-        }
-      }
+        if (card.geometry.width !== frame.width || card.geometry.height !== frame.height) return reply(false, 'A move must keep the displayed size.');
+      } else if (source !== target || !equalRect(command.payload.resize.expected, card.geometry)) return reply(false, 'The fixture resize source changed.');
+      const next = rect(frame.left, frame.top, frame.width, frame.height);
+      const original = find(confirmed, runtimeRecordId)!;
+      if (original.workspaceId === target.id && equalRect(original.geometry, next)) drafts.delete(runtimeRecordId);
+      else drafts.set(runtimeRecordId, { runtimeRecordId, workspaceId: target.id, frame: next });
     } else if (command.name === 'SetWorkspaceThumbnailMode') {
-      if (!card || !isMode(command.payload.thumbnailMode)) return reply(false, 'The mock thumbnail option is invalid.');
-      card.thumbnailMode = command.payload.thumbnailMode;
-    } else if (command.name === 'CloseWorkspaceOverview') {
-      state.isOpen = false;
-      state.switchingEnabled = false;
-      state.lastError = 'Preview closed. Reload this tab to reopen the test.';
+      const original = find(confirmed, runtimeRecordId);
+      if (!original || !isMode(command.payload.thumbnailMode)) return reply(false, 'The mock thumbnail option is invalid.');
+      original.thumbnailMode = command.payload.thumbnailMode;
+    } else {
+      const destination = command.name === 'CloseWorkspaceOverview' ? confirmed.activeWorkspaceId : target?.id;
+      if (!destination || (command.name === 'FocusWorkspaceWindow' && !card)) return reply(false, 'The fixture window or workspace is missing.');
+      if (options.reject && drafts.size) return reply(false, 'Fixture refused to apply the draft. The real app was not called.');
+      apply(destination, command.name === 'FocusWorkspaceWindow' ? runtimeRecordId : '');
     }
-    state.modelRevision += 1;
-    state.commandRevision += 1;
+    revise();
     return reply(true);
   }
-  return { state, model, history };
+
+  function reopen() {
+    if (!confirmed.isOpen) {
+      confirmed.isOpen = true;
+      confirmed.overviewSessionId += 1;
+      confirmed.lastError = '';
+      revise();
+    }
+    return projected();
+  }
+
+  return { get state() { return projected(); }, model, history, reopen, confirmed: () => structuredClone(confirmed),
+    applied: () => ({ commits, frames: Object.fromEntries([...appliedFrames].map(([runtimeId, frame]) => [runtimeId, { ...frame }])) }) };
 }
 
 function install() {
@@ -166,12 +218,14 @@ function install() {
     if (!raw || !id(raw.requestId) || (name !== 'GetWorkspaceOverviewState' && !natural(raw.basedOnRevision))) throw new Error('Invalid fixture request');
     const request = { name, payload: raw } as Command;
     if (name === 'GetWorkspaceOverviewState') return fixture.model(request);
-    busy = true;
-    activity();
-    if (options.delay) await new Promise(resolve => setTimeout(resolve, options.delay));
+    const applying = fixture.state.draftCount > 0 && (name === 'CloseWorkspaceOverview' || name === 'SwitchWorkspace' || name === 'FocusWorkspaceWindow');
+    if (applying) {
+      busy = true;
+      activity();
+      if (options.delay) await new Promise(resolve => setTimeout(resolve, options.delay));
+    }
     const reply = fixture.model(request);
-    busy = false;
-    activity();
+    if (applying) { busy = false; activity(); }
     if (name === 'SetWorkspaceThumbnailMode') {
       const card = fixture.state.workspaces.flatMap(space => space.windows).find(item => item.runtimeRecordId === raw.runtimeRecordId);
       if (card && reply.ok) setTimeout(() => sendImage(card), 20);
@@ -183,8 +237,16 @@ function install() {
   if ('webview' in chrome) throw new Error('The preview refuses a real WebView bridge');
   if (!browser.chrome) Object.defineProperty(window, 'chrome', { value: chrome });
   Object.defineProperty(chrome, 'webview', { value: { hostObjects } });
+  const reopen = () => {
+    if (fixture.state.isOpen) return;
+    bridge()?.receiveState(fixture.reopen());
+    activity();
+    for (const card of fixture.state.workspaces.flatMap(space => space.windows)) {
+      if (intersects(card.geometry, fixture.state.previewMonitor) && card.runtimeRecordId !== 'sample-tool') sendImage(card);
+    }
+  };
   Object.defineProperty(window, 'WorkspaceOverviewFixture', { value: {
-    snapshot: () => structuredClone(fixture.state), commands: () => structuredClone(fixture.history)
+    snapshot: () => fixture.state, commands: () => structuredClone(fixture.history), confirmed: fixture.confirmed, applied: fixture.applied, reopen
   } });
   document.addEventListener('DOMContentLoaded', () => {
     bridge()?.receiveState(fixture.state);
@@ -197,7 +259,11 @@ function install() {
     }
     if (busy) setTimeout(() => { busy = false; activity(); }, options.busy);
     const bindings: Record<string, string> = { KeyW: 'north', KeyA: 'west', KeyS: 'south', KeyD: 'east', Enter: 'confirm', Escape: 'back', KeyE: 'confirm', KeyQ: 'back' };
-    document.addEventListener('keydown', event => { if (!event.repeat && bindings[event.code]) { event.preventDefault(); bridge()?.input(bindings[event.code], event.key); } });
+    document.addEventListener('keydown', event => {
+      if (event.repeat) return;
+      if (event.code === 'F2' && !fixture.state.isOpen) { event.preventDefault(); reopen(); }
+      else if (bindings[event.code]) { event.preventDefault(); bridge()?.input(bindings[event.code], event.key); }
+    });
   }, { once: true });
 }
 

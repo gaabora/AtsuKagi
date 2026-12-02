@@ -169,3 +169,11 @@ These items are outside the current design:
 - ✅ Save settings window bounds per app config. Check negative coordinates, missing monitors, and close/exit paths without changing the user settings.
 - [ ] After an ordinary app reload, measure input and switch time again in the user session and check settings bounds on real monitors.
 - [ ] Start Trellis-style tile zones and transitions on the browser preview without importing Trellis code or CSS.
+
+<a id="plan-13"></a>
+## PLAN-13: Edit in the overview, apply on exit
+
+- ✅ Keep one draft shared by the v2 monitor views. Tests check repeated edits, stale requests, and zero scans, placement, or saves on stage.
+- ✅ Apply on selection and on a normal close. Tests check one guarded target transaction, rejection while the view stays open, and no apply during recovery.
+- ✅ Apply the destination first; leave the other edited frames pending in memory for entry. The integrated hidden test checks the next entry. Keep the old JS paths and the WebView transport unchanged.
+- [ ] After a normal app reload, measure input and apply time with real windows. Start tile previews only after the staged freeform path is verified.

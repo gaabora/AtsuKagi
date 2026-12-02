@@ -160,6 +160,8 @@ export class Controller {
 
   private async send(request: Command) {
     const read = request.name === 'GetWorkspaceOverviewState';
+    const staging = request.name === 'MoveWorkspaceWindow' || request.name === 'ResizeWorkspaceWindow';
+    const applying = (this.state?.draftCount ?? 0) > 0 && (request.name === 'SwitchWorkspace' || request.name === 'FocusWorkspaceWindow' || request.name === 'CloseWorkspaceOverview');
     if (!read) {
       if (this.request) return;
       this.request = request;
@@ -182,7 +184,8 @@ export class Controller {
     if (currentState && (read || currentRequest) && response.state) this.applyState(response.state);
     if (this.drop?.requestId === response.requestId) this.drop.response = response;
     if (currentState && (read || currentRequest) && !response.ok) this.localError = response.error || 'The workspace command was rejected.';
-    this.log((response.ok ? 'ACCEPTED ' : 'REJECTED ') + request.name + ' | ' + response.requestId + ' | ' + Math.round(performance.now() - started) + ' ms' + (response.error ? ' | ' + response.error : ''));
+    const result = response.ok ? (staging ? 'STAGED ' : applying ? 'APPLIED ' : 'ACCEPTED ') : 'REJECTED ';
+    this.log(result + request.name + ' | ' + response.requestId + ' | ' + Math.round(performance.now() - started) + ' ms' + (response.error ? ' | ' + response.error : ''));
   }
 
   openSpace = (workspaceId: string) => {
@@ -196,7 +199,7 @@ export class Controller {
   };
 
   close = () => {
-    if (!this.state?.open || this.request) return;
+    if (!this.state?.open || this.request || this.drop) return;
     this.cancel();
     void this.send({ name: 'CloseWorkspaceOverview', payload: this.envelope() });
   };
@@ -212,7 +215,10 @@ export class Controller {
     const action = value as Input;
     const active = document.activeElement;
     if (action !== 'back' && active?.matches('select')) return true;
-    if (this.gesture) this.cancel();
+    if (this.gesture) {
+      this.cancel();
+      if (action === 'back') return true;
+    }
     this.localError = '';
     this.log('ACTION ' + action + (text(key, 24) ? ' | ' + text(key, 24) : ''));
     if (action === 'back') {
@@ -225,6 +231,7 @@ export class Controller {
         const space = this.space(this.selected);
         if (space?.cards.length) this.selectedWindow = space.focusedWindow || space.cards[0].id;
         else if (space) this.openSpace(space.id);
+        else if (this.selected === 'center' && this.state.draftCount) this.close();
       }
     } else if (this.selectedWindow) {
       const cards = this.space(this.selected)?.cards || [];
@@ -341,9 +348,9 @@ export class Controller {
     if (!target) { this.cancel('Drop the window in a reachable freeform workspace position.'); return; }
     if (target.space.id === gesture.source.id && equalRect(target.candidate.frame, gesture.card.frame)) { this.cancel(); return; }
     const frame = { monitorKey: this.state.monitor.key, ...target.candidate.frame };
-    const scope = { ...this.envelope(), runtimeRecordId: gesture.card.id, workspaceId: target.space.id };
+    const scope = { ...this.envelope(), overviewSessionId: gesture.session, runtimeRecordId: gesture.card.id, workspaceId: target.space.id };
     const request: Command = gesture.kind === 'resize'
-      ? { name: 'ResizeWorkspaceWindow', payload: { ...scope, overviewSessionId: gesture.session, resize: { ...frame, expected: gesture.card.frame } } }
+      ? { name: 'ResizeWorkspaceWindow', payload: { ...scope, resize: { ...frame, expected: gesture.card.frame } } }
       : { name: 'MoveWorkspaceWindow', payload: { ...scope, placement: frame } };
     this.ghost = { kind: gesture.kind, card: gesture.card, workspaceId: target.space.id, candidate: target.candidate, pending: true };
     this.drop = { requestId: scope.requestId, session: gesture.session };

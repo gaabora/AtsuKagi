@@ -73,8 +73,8 @@ export function resizeCandidate(source: Rect, monitor: Monitor, cell: Rect, delt
   if (source.left < monitor.workLeft || source.top < monitor.workTop || right > areaRight || bottom > areaBottom) return null;
   const changeX = Math.round(delta.x * monitor.width / cell.width);
   const changeY = Math.round(delta.y * monitor.height / cell.height);
-  const minWidth = Math.min(48, source.width);
-  const minHeight = Math.min(32, source.height);
+  const minWidth = Math.min(160, source.width);
+  const minHeight = Math.min(64, source.height);
   const left = edges.horizontal === 'left' ? limit(source.left + changeX, monitor.workLeft, right - minWidth) : source.left;
   const top = edges.vertical === 'top' ? limit(source.top + changeY, monitor.workTop, bottom - minHeight) : source.top;
   const nextRight = edges.horizontal === 'right' ? limit(right + changeX, source.left + minWidth, areaRight) : right;

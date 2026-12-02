@@ -177,17 +177,18 @@ Canonical behavior: [`OVERVIEW-2`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-2) 
 - ✅ Direction navigation chooses the expected cell or nearest window.
 - ✅ Choosing a window switches and focuses through one state transaction.
 - ✅ Closing without a choice restores the prior valid foreground window.
-- ✅ A valid cross-workspace window drop changes assignment.
+- ✅ A valid legacy cross-workspace drop changes assignment. In v2, the drop changes only the draft; leaving the overview applies the assignment.
 - ✅ An ambiguous drop remains session-only instead of saving guessed identity.
 - ✅ A pending drop leaves the confirmed model unchanged and keeps one card at the drop point. A rejected drop returns the card to its confirmed position and shows the reason.
-- ✅ A normal window can move within one workspace or to another one with the exact freeform rectangle. The fake native backend checks focus, inactive cover order, and rollback when placement is not confirmed. The hidden WebView checks that the real bridge hands off the card without a gap.
-- [ ] Check freeform drops and WinDrag guides on the real desktop. Check that the selected rectangle matches the real window frame and that an inactive workspace stays covered.
+- ✅ In the legacy overview, a normal window can move within one workspace or to another one with the exact freeform rectangle. The fake native backend checks focus, inactive cover order, and rollback when placement is not confirmed. The hidden WebView checks that the bridge hands off the card without a gap.
+- ✅ The hidden v2 WebView and the fake native command smoke check stage-only move and resize, close or select to apply, and delayed placement until entry to another workspace. A rejected apply keeps the draft open.
+- [ ] Check freeform drops and snap guides on the real desktop. Check that the chosen workspace opens with the requested frames and that an inactive workspace stays covered.
 - ✅ The visible model matches the newest host revision.
 - ✅ Stale replies cannot undo a newer accepted action.
 - ✅ Closing the overview removes every overview input context.
 - ✅ Configurable extra confirm/back keys default to E/Q, keep Enter/Escape, reject conflicts, and pass through outside overview ownership.
 - ✅ Stopped or missing switching capability blocks drag, focus, and switching before host commands, while view-only selection and closing stay available. A stopped-state reason is not hidden by an older command error.
-- ✅ Opening performs no full window scan. A drop settles captured events before revision validation. One guarded full scan validates the selection and builds the plan before separate read-back. Repair still takes a new scan.
+- ✅ Opening performs no full window scan. A legacy drop settles captured events before revision validation. One guarded full scan validates the selection and builds the plan before separate read-back. Repair still takes a new scan.
 - ✅ Title, preview geometry, focus, appearance, and message updates change only the display revision. Clicks and drops use a separate command revision; disappearance, native-window reuse, source assignment, slot, session, and support changes still reject old commands.
 - ✅ A move checks its expected runtime identity and source again after the fresh window read, before changing assignments.
 - ✅ The overview journal separates action input, local selection, sent requests, confirmed assignment, rejection, and elapsed time. Host diagnostics use a separate bounded channel without changing model revisions or replacing grid nodes; Copy uses the displayed text, Clear view does not restore old records, and history survives reopen.

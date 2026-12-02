@@ -39,6 +39,6 @@ if (import.meta.main) {
   const server = Bun.serve({ hostname: '127.0.0.1', port, fetch: handler });
   console.log('Overview v2 fixture: ' + server.url.href);
   console.log('Two monitor examples: ?screen=right or ?focus=shell');
-  console.log('Drag checks: ?snap=on&delay=800 or ?delay=800&result=reject. Busy: ?busy=1200');
+  console.log('Stage and apply: ?snap=on&delay=800 or ?delay=800&result=reject. Busy: ?busy=1200');
   console.log('Only test windows in browser memory. No connection to Haribol.');
 }

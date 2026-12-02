@@ -257,7 +257,8 @@ Keep ignored records in the complete cache, but exclude them from placement and 
 
 - The MVP requires `freeform` saved normalized rectangles.
 - Save geometry relative to the monitor work area.
-- In a freeform overview drop, verify the live normal window, the sending view's work area, and the original frame size before moving it. Apply the requested position without resizing, switching desktops, or taking focus. Keep a target on an inactive workspace below its cover. Commit assignment and placement together only after read-back. If the window does not fit, reject the drop instead of resizing it.
+- In a legacy freeform overview drop, verify the live normal window, the sending view's work area, and the original frame size before moving it. Apply the requested position without resizing, switching desktops, or taking focus. Keep a target on an inactive workspace below its cover. Commit assignment and placement together only after read-back. If the window does not fit, reject the drop instead of resizing it.
+- In overview v2, stage the proposed freeform frame without moving a native window. When the user leaves the overview, apply the selected workspace first. Keep other frame changes in memory until the user enters their workspace. Save geometry only after native verification. See [`OVERVIEW-13`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-13).
 - Use a backend-provided stable monitor key, not only a numeric monitor index.
 - Prefer a Windows display device path or stable device identity. Fall back to device name plus geometry signature.
 - Keep every restored titlebar reachable and clamp unsafe geometry.

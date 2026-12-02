@@ -25,6 +25,11 @@ class SyntheticOverviewRuntimeDouble {
     this.MoveCount := 0
     this.ResizeCount := 0
     this.LastResize := 0
+    this.DraftApplyCount := 0
+    this.DraftRefuses := false
+    this.LastDraft := 0
+    this.Deferred := Map()
+    this.CaptureFocusCount := 0
     this.RestoreCount := 0
     this.RestoredId := ""
     this.Busy := false
@@ -88,7 +93,22 @@ class SyntheticOverviewRuntimeDouble {
   }
 
   CaptureOverviewFocus() {
+    this.CaptureFocusCount += 1
     return this.ForegroundId
+  }
+
+  GetDeferredOverviewPlacement(runtimeRecordId) => this.Deferred.Get(runtimeRecordId, 0)
+
+  ApplyOverviewDraft(workspaceId, edits, focusRuntimeId, preserveForeground, context) {
+    this.DraftApplyCount += 1
+    this.LastDraft := Map("workspaceId", workspaceId, "edits", edits, "focusRuntimeId", focusRuntimeId, "preserveForeground", preserveForeground)
+    if (this.DraftRefuses)
+      return false
+    for runtimeId, edit in edits
+      this.Cache.GetByRuntimeId(runtimeId).AssignWorkspace(edit["workspaceId"])
+    this.Model.CommitActiveWorkspace(workspaceId)
+    this.Model.PublishRevision()
+    return true
   }
 
   ResizeWindowInWorkspace(workspaceId, windowHwnd, expectedRuntimeId, diagnosticContext, resize) {
@@ -946,11 +966,14 @@ class SyntheticWorkspacesOverviewTests {
       state := fixture.Overview.GetState()
       Yunit.assert(state["resizeGesture"] = "alt-right" && state["workspaces"][1]["windows"][1]["canResize"])
       payload["basedOnRevision"] := state["commandRevision"]
-      Yunit.assert(fixture.Overview.HandleCommand("ResizeWorkspaceWindow", payload, sender)["ok"])
-      pinned := fixture.Runtime.LastResize["resize"]
-      Yunit.assert(fixture.Runtime.ResizeCount = 1 && pinned["workRight"] = 1000 && pinned["expected"]["width"] = 400 && !resize.Has("workRight"))
+      focusReads := fixture.Runtime.CaptureFocusCount
+      drains := fixture.Runtime.DrainCount
+      staged := fixture.Overview.HandleCommand("ResizeWorkspaceWindow", payload, sender)
+      Yunit.assert(staged["ok"] && staged["state"]["draftCount"] = 1 && staged["state"]["workspaces"][1]["windows"][1]["geometry"]["width"] = 500)
+      Yunit.assert(!fixture.Runtime.ResizeCount && !fixture.Runtime.DraftApplyCount && fixture.Runtime.CaptureFocusCount = focusReads && fixture.Runtime.DrainCount = drains)
       Yunit.assert(fixture.Runtime.ForegroundId = foreground && fixture.Overview.IsOpen())
-      Yunit.assert(fixture.Overview.HandleCommand("ResizeWorkspaceWindow", payload, sender)["ok"] && fixture.Runtime.ResizeCount = 1, "duplicate resize must not start another transaction")
+      Yunit.assert(fixture.Overview.HandleCommand("ResizeWorkspaceWindow", payload, sender)["ok"] && !fixture.Runtime.DraftApplyCount, "a duplicate resize does not apply or restage the draft")
+      payload["basedOnRevision"] := staged["state"]["commandRevision"]
       payload["requestId"] := "resize-wrong-monitor"
       sender["key"] := "monitor-b"
       Yunit.assert(!fixture.Overview.HandleCommand("ResizeWorkspaceWindow", payload, sender)["ok"])
@@ -962,7 +985,10 @@ class SyntheticWorkspacesOverviewTests {
       payload["requestId"] := "resize-with-quasi-rectangle"
       initialRect["width"] := 400.5
       Yunit.assert(!fixture.Overview.HandleCommand("ResizeWorkspaceWindow", payload, sender)["ok"])
-      Yunit.assert(fixture.Runtime.ResizeCount = 1 && fixture.Runtime.SwitchingEnabled)
+      Yunit.assert(!fixture.Runtime.ResizeCount && fixture.Runtime.SwitchingEnabled)
+      Yunit.assert(fixture.Overview.ApplyAndHide())
+      pinned := fixture.Runtime.LastDraft["edits"][record.RuntimeRecordId]
+      Yunit.assert(fixture.Runtime.DraftApplyCount = 1 && pinned["workRight"] = 1000 && pinned["expected"]["width"] = 400 && !resize.Has("workRight"))
     } finally fixture.Stop()
   }
 
@@ -1005,6 +1031,68 @@ class SyntheticWorkspacesOverviewTests {
       fixture.Overview.OverviewSnapThreshold := 0
       overview := fixture.Overview.GetState()["moveSnap"]
       Yunit.assert(!overview["enabled"] && !overview["neighborEnabled"])
+    } finally fixture.Stop()
+  }
+
+  T44_V2MoveAndResizeComposeAndApplyOnceWhenSelectingTheStagedWindow() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Overview.UseOverviewV2 := true
+      record := fixture.Runtime.Cache.GetByHwnd(1001)
+      record.State.Observed["resizable"] := true
+      fixture.Overview.Show()
+      initial := fixture.Overview.GetState()
+      sender := Map("key", "monitor-a", "workLeft", 0, "workTop", 0, "workWidth", 1000, "workHeight", 800)
+      placement := Map("monitorKey", "monitor-a", "left", 200, "top", 120, "width", 400, "height", 300)
+      payload := Map("requestId", "draft-move", "basedOnRevision", initial["commandRevision"], "overviewSessionId", initial["overviewSessionId"],
+        "runtimeRecordId", record.RuntimeRecordId, "workspaceId", "workspace-2", "placement", placement)
+      focusReads := fixture.Runtime.CaptureFocusCount
+      drains := fixture.Runtime.DrainCount
+      moved := fixture.Overview.HandleCommand("MoveWorkspaceWindow", payload, sender)
+      Yunit.assert(moved["ok"] && moved["state"]["workspaces"][1]["windows"].Length = 0 && moved["state"]["workspaces"][2]["windowCount"] = 1)
+      stagedFrame := moved["state"]["workspaces"][2]["windows"][1]["geometry"]
+      Yunit.assert(stagedFrame["left"] = 200 && record.WorkspaceId = "workspace-1" && !fixture.Runtime.MoveCount)
+      Yunit.assert(fixture.Host.States[fixture.Host.States.Length]["draftCount"] = 1, "all views receive the same staged state")
+      payload := Map("requestId", "draft-resize", "basedOnRevision", moved["state"]["commandRevision"], "overviewSessionId", initial["overviewSessionId"],
+        "runtimeRecordId", record.RuntimeRecordId, "workspaceId", "workspace-2", "resize", Map("monitorKey", "monitor-a", "left", 200, "top", 120, "width", 500, "height", 320, "expected", stagedFrame))
+      resized := fixture.Overview.HandleCommand("ResizeWorkspaceWindow", payload, sender)
+      Yunit.assert(resized["ok"] && resized["state"]["draftCount"] = 1 && resized["state"]["workspaces"][2]["windows"][1]["geometry"]["width"] = 500)
+      Yunit.assert(fixture.Runtime.CaptureFocusCount = focusReads && fixture.Runtime.DrainCount = drains && !fixture.Runtime.DraftApplyCount)
+      fixture.Runtime.DraftRefuses := true
+      failed := fixture.Request("FocusWorkspaceWindow", Map("runtimeRecordId", record.RuntimeRecordId), "refuse-draft")
+      Yunit.assert(!failed["ok"] && failed["state"]["draftCount"] = 1 && fixture.Overview.IsOpen() && !fixture.Host.HideCount)
+      fixture.Runtime.DraftRefuses := false
+      committed := fixture.Request("FocusWorkspaceWindow", Map("runtimeRecordId", record.RuntimeRecordId), "commit-draft")
+      Yunit.assert(committed["ok"] && !fixture.Overview.IsOpen() && committed["state"]["draftCount"] = 0)
+      applied := fixture.Runtime.LastDraft["edits"][record.RuntimeRecordId]
+      Yunit.assert(applied["sourceWorkspaceId"] = "workspace-1" && applied["workspaceId"] = "workspace-2" && applied["expected"]["left"] = 100 && applied["expected"]["width"] = 400)
+      Yunit.assert(applied["left"] = 200 && applied["width"] = 500 && fixture.Runtime.LastDraft["focusRuntimeId"] = record.RuntimeRecordId && fixture.Runtime.LastDraft["workspaceId"] = "workspace-2")
+      Yunit.assert(fixture.Runtime.DraftApplyCount = 2 && !fixture.Runtime.RestoreCount && !fixture.Runtime.FocusCount)
+    } finally fixture.Stop()
+  }
+
+  T45_V2DraftUsesDeferredGeometryAndInternalHideDiscardsWithoutApply() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Overview.UseOverviewV2 := true
+      record := fixture.Runtime.Cache.GetByHwnd(1001)
+      record.State.Observed["resizable"] := true
+      fixture.Runtime.Deferred[record.RuntimeRecordId] := Map("left", 200, "top", 120, "width", 450, "height", 350)
+      fixture.Overview.Show()
+      state := fixture.Overview.GetState()
+      card := state["workspaces"][1]["windows"][1]
+      Yunit.assert(card["canResize"] && card["geometry"]["width"] = 450)
+      placement := Map("monitorKey", "monitor-a", "left", 250, "top", 130, "width", 450, "height", 350)
+      sender := Map("key", "monitor-a", "workLeft", 0, "workTop", 0, "workWidth", 1000, "workHeight", 800)
+      payload := Map("requestId", "deferred-move", "basedOnRevision", state["commandRevision"], "runtimeRecordId", record.RuntimeRecordId, "workspaceId", "workspace-1", "placement", placement)
+      Yunit.assert(!fixture.Overview.HandleCommand("MoveWorkspaceWindow", payload, sender)["ok"], "every v2 edit must name its open session")
+      payload["overviewSessionId"] := state["overviewSessionId"]
+      Yunit.assert(fixture.Overview.HandleCommand("MoveWorkspaceWindow", payload, sender)["ok"])
+      fixture.Overview.Hide()
+      fixture.Overview.Show()
+      state := fixture.Overview.GetState()
+      Yunit.assert(!fixture.Runtime.DraftApplyCount && state["draftCount"] = 0 && state["workspaces"][1]["windows"][1]["geometry"]["left"] = 200)
+      Yunit.assert(!fixture.Overview.HandleCommand("MoveWorkspaceWindow", payload, sender)["ok"], "a previous session cannot replay an edit")
     } finally fixture.Stop()
   }
 }

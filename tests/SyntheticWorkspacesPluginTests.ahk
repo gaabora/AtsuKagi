@@ -119,6 +119,25 @@ class SyntheticWorkspaceFailingOverviewTestDouble extends SyntheticWorkspaceOver
    }
 }
 
+class SyntheticWorkspaceDraftOverviewTestDouble extends SyntheticWorkspaceOverviewTestDouble {
+   UseOverviewV2 := true
+   Open := true
+
+   IsOpen() => this.Open
+
+   ApplyAndHide() {
+      this.LastAction := "apply-current"
+      this.Open := false
+      return true
+   }
+
+   ApplyAndSwitch(workspaceId) {
+      this.LastAction := "apply-" workspaceId
+      this.Open := false
+      return true
+   }
+}
+
 class SyntheticWorkspaceCancellingRuntimeTestDouble extends SyntheticWorkspaceRuntimeTestDouble {
    __New() {
       super.__New()
@@ -505,6 +524,21 @@ class SyntheticWorkspacesPluginTests {
          runtime.BackgroundWorkPaused := false
          Yunit.assert(!plugin.GetSettingsRuntimeStatus()["overviewBusy"])
       } finally plugin._shutdown()
+   }
+
+   T24_UserExitAppliesTheDraftAndRecoveryDoesNot() {
+      runtime := SyntheticWorkspaceRuntimeTestDouble()
+      overview := SyntheticWorkspaceDraftOverviewTestDouble()
+      service := SyntheticWorkspaceService(0, runtime, overview)
+      service.Start()
+      try {
+         Yunit.assert(service.HideSyntheticWorkspaceOverview() && overview.LastAction = "apply-current" && runtime.LastAction = "")
+         overview.Open := true
+         Yunit.assert(service.SwitchSyntheticWorkspace("e") && overview.LastAction = "apply-workspace-3" && runtime.LastAction = "")
+         Yunit.assert(service.SwitchSyntheticWorkspace("n") = "workspace-1" && runtime.LastAction = "switch")
+         overview.Open := true
+         Yunit.assert(service.RestoreAllSyntheticWorkspaceWindows() && overview.LastAction = "hide" && runtime.LastAction = "restore")
+      } finally service.Stop()
    }
 }
 

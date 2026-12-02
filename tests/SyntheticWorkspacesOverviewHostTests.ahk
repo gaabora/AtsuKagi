@@ -625,6 +625,26 @@ class SyntheticWorkspacesOverviewHostTests {
     } finally host.Close()
   }
 
+  T41_V2DraftEditsDoNotStartTheNativeHostScopeAndRefusedNativeCloseStaysOpen() {
+    view := SyntheticOverviewHostWebViewDouble()
+    host := SyntheticOverviewHostTestAdapter(view, "v2")
+    counters := Map("started", 0, "finished", 0)
+    host.OnCommandStarted := (*) => counters["started"] += 1
+    host.OnCommandFinished := (*) => counters["finished"] += 1
+    state := Map("modelRevision", 7, "commandRevision", 3, "draftCount", 2)
+    handler := (commandName, payload, *) => Map("ok", commandName != "CloseWorkspaceOverview", "state", state, "modelRevision", 7, "requestId", payload.Get("requestId", ""))
+    try {
+      host.Open(handler, state, false)
+      view.Control.wv.Emit("DOMContentLoaded", {})
+      for commandName in ["MoveWorkspaceWindow", "ResizeWorkspaceWindow"]
+        Yunit.assert(jsongo.Parse(view.Callbacks[commandName].Call(view, '{"requestId":"draft-edit"}'))["ok"])
+      Yunit.assert(!counters["started"] && !counters["finished"])
+      Yunit.assert(!jsongo.Parse(view.Callbacks["CloseWorkspaceOverview"].Call(view, '{"requestId":"apply"}'))["ok"])
+      Yunit.assert(counters["started"] = 1 && counters["finished"] = 1)
+      Yunit.assert(view.Events["Close"].Call() && host._isOpen && InStr(view.Statements[view.Statements.Length], '"draftCount":2'))
+    } finally host.Close()
+  }
+
   T10_FailedOpenUsesTheSameCleanupPath() {
     view := SyntheticOverviewHostWebViewDouble()
     view.FailShow := true

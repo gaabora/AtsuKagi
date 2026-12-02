@@ -673,6 +673,29 @@ class SyntheticWorkspacesWindowsContractTests {
     windowPlan.Delete("resizePid")
     Yunit.Assert(backend.VerifyPlan(plan), "ordinary placement keeps its original read-back tolerance")
   }
+
+  T41_DraftResizeRollbackUsesOnlyAnExactKnownNativeResult() {
+    for mode in ["applied", "partial", "unconfirmed", "replacement"] {
+      backend := SyntheticWorkspaceContractResizeBackend()
+      prior := backend.Geometry.Clone()
+      expected := Map("left", 40, "top", 30, "width", 240, "height", 160)
+      windowPlan := Map("hwnd", 888, "prior", Map("geometry", prior), "target", Map("geometry", expected))
+      plan := Map("windows", [windowPlan], "draftSizeQueued", true, "transactionId", "draft-test")
+      backend._currentTransactionId := plan["transactionId"]
+      backend._recordApplied(888, "geometry", prior, expected, windowPlan)
+      backend.MoveCount := 1
+      if (mode != "unconfirmed")
+        backend.Geometry := expected.Clone()
+      if (mode = "partial")
+        backend.Geometry["width"] += 1
+      if (mode = "replacement")
+        backend.CurrentWindow := false
+      Yunit.Assert(backend.RollbackPlan(plan) = (mode = "applied"), "only an exact applied frame on the same live target can restore")
+      Yunit.Assert(backend.MoveCount = (mode = "applied" ? 2 : 1), "refuse partial, unconfirmed, or reused-window geometry")
+      if (mode = "applied")
+        Yunit.Assert(backend._rectsMatch(backend.Geometry, prior, 0), "wait for an exact restoration read-back")
+    }
+  }
 }
 
 SlowSyntheticWorkspaceRetryGuard(state) {

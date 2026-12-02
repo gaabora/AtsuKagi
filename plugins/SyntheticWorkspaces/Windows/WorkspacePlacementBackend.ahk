@@ -53,7 +53,10 @@ class WindowsSyntheticWorkspacePlacementBackend {
     if (!this._ensureCovers() || !this._verifyCoverGeometry())
       return Map("success", false, "unsafeStack", true, "reason", "desktop covers could not be created or verified")
     for windowPlan in plan["windows"] {
-      if (!this._applyWindowPlan(windowPlan))
+      applied := this._applyWindowPlan(windowPlan)
+      if (windowPlan.Get("draftSizeQueued", false))
+        plan["draftSizeQueued"] := true
+      if (!applied)
         return Map("success", false, "unsafeStack", true, "reason", "a window state operation failed")
     }
     for windowPlan in plan["windows"] {
@@ -235,20 +238,28 @@ class WindowsSyntheticWorkspacePlacementBackend {
 
   RollbackPlan(plan) {
     this._requirePlan(plan)
-    rollbackSucceeded := true
+    restoreFocusFirst := plan.Get("draftSizeQueued", false)
+    rollbackSucceeded := !restoreFocusFirst || this._rollbackPlanFocus(plan)
     transactionId := plan.Get("transactionId", "")
     appliedWindows := this._appliedByTransaction.Get(transactionId, Map())
+    startedAt := A_TickCount
     for windowHwnd, appliedState in appliedWindows {
-      if (!this._rollbackAppliedWindow(windowHwnd, appliedState))
+      if (!this._rollbackAppliedWindow(windowHwnd, appliedState, startedAt))
         rollbackSucceeded := false
     }
-    expectedFocusHwnd := plan.Get("focusHwnd", 0)
-    priorFocusHwnd := plan.Get("priorFocusHwnd", 0)
-    if (expectedFocusHwnd && this.GetForegroundHwnd() = expectedFocusHwnd && priorFocusHwnd && this._isWindow(priorFocusHwnd))
-      rollbackSucceeded := this._requestFocus(priorFocusHwnd) && this.GetForegroundHwnd() = priorFocusHwnd && rollbackSucceeded
+    if (!restoreFocusFirst)
+      rollbackSucceeded := this._rollbackPlanFocus(plan) && rollbackSucceeded
     this.RemoveAllCovers()
     this.CompleteTransaction(transactionId)
     return rollbackSucceeded
+  }
+
+  _rollbackPlanFocus(plan) {
+    expectedFocusHwnd := plan.Get("focusHwnd", 0)
+    priorFocusHwnd := plan.Get("priorFocusHwnd", 0)
+    if (expectedFocusHwnd && this.GetForegroundHwnd() = expectedFocusHwnd && priorFocusHwnd && this._isWindow(priorFocusHwnd))
+      return this._requestFocus(priorFocusHwnd) && this.GetForegroundHwnd() = priorFocusHwnd
+    return true
   }
 
   EmergencyRestore(records) {
@@ -418,9 +429,14 @@ class WindowsSyntheticWorkspacePlacementBackend {
       return false
     targetState := windowPlan["target"]
     if (windowPlan.Get("applyGeometry", false)) {
+      draftResize := windowPlan.Get("draftResize", false)
+      if (draftResize && (!this._resizeWindowIsCurrent(windowPlan) || !this._rectsMatch(this._readVisibleFrame(windowHwnd), windowPlan["current"]["geometry"], 0)))
+        return false
       if (!this._moveWindow(windowHwnd, targetState["geometry"]))
         return false
-      this._recordApplied(windowHwnd, "geometry", windowPlan["prior"]["geometry"], targetState["geometry"])
+      if (draftResize)
+        windowPlan["draftSizeQueued"] := true
+      this._recordApplied(windowHwnd, "geometry", windowPlan["prior"]["geometry"], targetState["geometry"], draftResize ? windowPlan : 0)
     }
     if (windowPlan.Get("applyTopmost", false)) {
       if (!this._temporaryTopmostByHwnd.Has(windowHwnd))
@@ -456,14 +472,14 @@ class WindowsSyntheticWorkspacePlacementBackend {
       verifyGeometry := windowPlan.Get("applyGeometry", false) || (windowPlan.Get("role", "") = "active" && !targetState["minimized"])
       if (verifyGeometry) {
         actualGeometry := this._readVisibleFrame(windowHwnd)
-        if (!this._rectsMatch(actualGeometry, targetState["geometry"], windowPlan.Has("resizePid") ? 0 : 2))
+        if (!this._rectsMatch(actualGeometry, targetState["geometry"], windowPlan.Has("resizePid") || windowPlan.Get("draftFrame", false) ? 0 : 2))
           return this._verificationFailed("property=geometry runtime=" windowPlan.Get("runtimeRecordId", "unknown-window") " expected=" this._describeVerificationRect(targetState["geometry"]) " actual=" this._describeVerificationRect(actualGeometry))
       }
     }
     return true
   }
 
-  _recordApplied(windowHwnd, propertyName, priorValue, expectedValue) {
+  _recordApplied(windowHwnd, propertyName, priorValue, expectedValue, draftResize:=0) {
     transactionId := this._currentTransactionId
     if (!this._appliedByTransaction.Has(transactionId))
       this._appliedByTransaction[transactionId] := Map()
@@ -474,19 +490,26 @@ class WindowsSyntheticWorkspacePlacementBackend {
     if (!appliedState["prior"].Has(propertyName))
       appliedState["prior"][propertyName] := priorValue
     appliedState["expected"][propertyName] := expectedValue
+    if (IsObject(draftResize))
+      appliedState["draftResize"] := draftResize
   }
 
-  _rollbackAppliedWindow(windowHwnd, appliedState) {
+  _rollbackAppliedWindow(windowHwnd, appliedState, startedAt:=0) {
     if (!this._isWindow(windowHwnd))
       return true
-    if (DllCall("IsHungAppWindow", "Ptr", windowHwnd))
-      return false
     priorState := appliedState["prior"]
     expectedState := appliedState["expected"]
+    resizeWindow := appliedState.Get("draftResize", 0)
+    if (IsObject(resizeWindow) ? !this._resizeWindowIsCurrent(resizeWindow) : DllCall("IsHungAppWindow", "Ptr", windowHwnd))
+      return false
     restored := true
     if (expectedState.Has("minimized") && this._isMinimized(windowHwnd) = expectedState["minimized"])
       restored := this._setMinimized(windowHwnd, priorState["minimized"], priorState.Get("geometry", Map())) && restored
-    if (expectedState.Has("geometry") && this._rectsMatch(this._readVisibleFrame(windowHwnd), expectedState["geometry"]))
+    if (IsObject(resizeWindow)) {
+      resizePlan := Map("resizeWindow", resizeWindow, "resizeQueued", true)
+      expectedGeometry := expectedState["geometry"]
+      restored := this.UndoResize(resizePlan, (frame) => this._rectsMatch(frame, expectedGeometry, 0), () => A_TickCount - startedAt < 250) && restored
+    } else if (expectedState.Has("geometry") && this._rectsMatch(this._readVisibleFrame(windowHwnd), expectedState["geometry"]))
       restored := this._moveWindow(windowHwnd, priorState["geometry"]) && restored
     if (expectedState.Has("topmost") && this._readTopmost(windowHwnd) = expectedState["topmost"])
       restored := this._setTopmost(windowHwnd, priorState["topmost"]) && restored

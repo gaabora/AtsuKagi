@@ -148,6 +148,8 @@ class SyntheticGeometryRuntimePlacementDouble {
             targetValue := CloneSyntheticGeometryRuntimeValue(windowPlan["target"][propertyName])
             snapshot[propertyName] := IsObject(resizeWindow) && propertyName = "geometry" && IsObject(this.ResizeFrame) ? this.ResizeFrame.Clone() : targetValue
             this._appliedByHwnd[windowHwnd]["expected"][propertyName] := CloneSyntheticGeometryRuntimeValue(targetValue)
+            if (propertyName = "geometry" && windowPlan.Get("draftResize", false))
+               plan["draftSizeQueued"] := true
             if (propertyName = "minimized")
                snapshot["fullscreen"] := targetValue ? false : !!windowPlan["candidateDesired"].Get("fullscreen", false)
          }
@@ -187,7 +189,7 @@ class SyntheticGeometryRuntimePlacementDouble {
       return true
    }
 
-   CommitPlan(plan) {
+   CompleteTransaction(transactionId) {
       this._appliedByHwnd := Map()
    }
 
@@ -607,6 +609,94 @@ class SyntheticWorkspacesGeometryRuntimeTests {
          Yunit.assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1001]["geometry"], unrelated), "a different frame is not our write to undo")
       } finally fixture.Stop()
    }
+
+   T20_OverviewDraftAppliesOnlySelectedWorkspaceFramesAndKeepsTheRestForFocusEntry() {
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         first := fixture.Runtime.Cache.GetByHwnd(1001)
+         second := fixture.DestinationRecord
+         deferredId := fixture.Model.GetWorkspaceIdForSlot("s")
+         firstTarget := Map("left", 2170, "top", 160, "width", 460, "height", 320)
+         secondTarget := Map("left", 2340, "top", 230, "width", 400, "height", 300)
+         priorSecond := fixture.Snapshots.SnapshotsByHwnd[1002]["geometry"].Clone()
+         edits := Map(first.RuntimeRecordId, CreateSyntheticOverviewDraftEdit(fixture, first, fixture.DestinationWorkspaceId, firstTarget, fixture.Monitors.Secondary),
+            second.RuntimeRecordId, CreateSyntheticOverviewDraftEdit(fixture, second, deferredId, secondTarget, fixture.Monitors.Secondary))
+         Yunit.assert(fixture.Runtime.ApplyOverviewDraft(fixture.DestinationWorkspaceId, edits, first.RuntimeRecordId))
+         Yunit.assert(fixture.Model.GetActiveWorkspaceId() = fixture.DestinationWorkspaceId && fixture.Placement.ForegroundHwnd = 1001, "focus must use the final assignment")
+         Yunit.assert(first.WorkspaceId = fixture.DestinationWorkspaceId && second.WorkspaceId = deferredId && fixture.Model.GetRevision() = 1)
+         Yunit.assert(fixture.Placement.Plans[1].Get("draftSizeQueued", false) && SyntheticGeometryRuntimeValuesEqual(first.State.Observed["geometry"], firstTarget), "a final moved and resized frame can apply exactly")
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(second.State.Observed["geometry"], priorSecond) && SyntheticGeometryRuntimeValuesEqual(second.State.Desired["geometry"], priorSecond), "do not write or save inactive draft geometry")
+         deferred := fixture.Runtime.GetDeferredOverviewPlacement(second.RuntimeRecordId)
+         Yunit.assert(deferred["left"] = 2340 && deferred["monitorKey"] = "monitor-b")
+         deferred["left"] := -100
+         fixture.Runtime.RestoreOverviewFocus(first.RuntimeRecordId)
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1002]["geometry"], priorSecond), "focus recovery must not consume future frames")
+         fixture.Runtime.FocusWorkspaceWindow(second.RuntimeRecordId)
+         Yunit.assert(fixture.Model.GetActiveWorkspaceId() = deferredId && fixture.Placement.ForegroundHwnd = 1002)
+         Yunit.assert(!fixture.Runtime.GetDeferredOverviewPlacement(second.RuntimeRecordId) && SyntheticGeometryRuntimeValuesEqual(second.State.Observed["geometry"], secondTarget), "entry applies the latest detached frame once")
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(second.State.Desired["placement"], SyntheticWorkspaceGeometry.Capture(secondTarget, fixture.Monitors.Secondary)))
+      } finally fixture.Stop()
+   }
+
+   T21_StaleDraftRejectsEveryEditBeforeChangingMembershipOrFrames() {
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         first := fixture.Runtime.Cache.GetByHwnd(1001)
+         second := fixture.DestinationRecord
+         firstTarget := Map("left", 2140, "top", 150, "width", 400, "height", 300)
+         secondTarget := Map("left", 2330, "top", 120, "width", 400, "height", 300)
+         edits := Map(first.RuntimeRecordId, CreateSyntheticOverviewDraftEdit(fixture, first, fixture.DestinationWorkspaceId, firstTarget, fixture.Monitors.Secondary),
+            second.RuntimeRecordId, CreateSyntheticOverviewDraftEdit(fixture, second, fixture.DestinationWorkspaceId, secondTarget, fixture.Monitors.Secondary))
+         fixture.Snapshots.SnapshotsByHwnd[1002]["geometry"]["left"] += 1
+         Yunit.assert(SyntheticOverviewDraftRejected(fixture, fixture.DestinationWorkspaceId, edits))
+         Yunit.assert(first.WorkspaceId = fixture.SourceWorkspaceId && second.WorkspaceId = fixture.DestinationWorkspaceId && fixture.Placement.ApplyCount = 0)
+         Yunit.assert(fixture.Runtime.IsSwitchingEnabled() && fixture.Model.GetRevision() = 0 && !fixture.Runtime.GetDeferredOverviewPlacement(first.RuntimeRecordId))
+      } finally fixture.Stop()
+   }
+
+   T22_OverviewDraftFailureRollsBackAssignmentAndExactNativeWrites() {
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         root := fixture.Runtime.Cache.GetByHwnd(1001)
+         prior := root.State.Observed["geometry"].Clone()
+         target := Map("left", 2260, "top", 120, "width", 420, "height", 320)
+         edits := Map(root.RuntimeRecordId, CreateSyntheticOverviewDraftEdit(fixture, root, fixture.DestinationWorkspaceId, target, fixture.Monitors.Secondary))
+         fixture.Placement.VerifyResults := [false]
+         Yunit.assert(SyntheticOverviewDraftRejected(fixture, fixture.DestinationWorkspaceId, edits))
+         Yunit.assert(fixture.Placement.ApplyCount = 1 && fixture.Placement.RollbackCount = 1, "do not resend an already queued draft resize")
+         Yunit.assert(root.WorkspaceId = fixture.SourceWorkspaceId && fixture.Model.GetActiveWorkspaceId() = fixture.SourceWorkspaceId && fixture.Model.GetRevision() = 0)
+         Yunit.assert(!fixture.Runtime.GetDeferredOverviewPlacement(root.RuntimeRecordId) && SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1001]["geometry"], prior))
+      } finally fixture.Stop()
+   }
+
+   T23_StaleDeferredGeometryDoesNotBlockNormalWorkspaceEntry() {
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         record := fixture.DestinationRecord
+         target := Map("left", 2470, "top", 120, "width", 400, "height", 300)
+         edits := Map(record.RuntimeRecordId, CreateSyntheticOverviewDraftEdit(fixture, record, fixture.DestinationWorkspaceId, target, fixture.Monitors.Secondary))
+         Yunit.assert(fixture.Runtime.ApplyOverviewDraft(fixture.SourceWorkspaceId, edits, "", true))
+         Yunit.assert(fixture.Runtime.GetDeferredOverviewPlacement(record.RuntimeRecordId)["left"] = 2470)
+         fixture.Snapshots.SnapshotsByHwnd[1002]["geometry"]["left"] += 10
+         Yunit.assert(fixture.Runtime.SwitchWorkspace(fixture.DestinationWorkspaceId))
+         Yunit.assert(fixture.Runtime.IsSwitchingEnabled() && !fixture.Runtime.GetDeferredOverviewPlacement(record.RuntimeRecordId))
+         Yunit.assert(fixture.Snapshots.SnapshotsByHwnd[1002]["geometry"]["left"] != 2470, "do not apply a deferred request against a changed frame")
+      } finally fixture.Stop()
+   }
+}
+
+CreateSyntheticOverviewDraftEdit(fixture, record, workspaceId, target, monitor) {
+   edit := CreateSyntheticGeometryResize(fixture, record, target, monitor)
+   edit["workspaceId"] := workspaceId
+   edit["sourceWorkspaceId"] := record.WorkspaceId
+   return edit
+}
+
+SyntheticOverviewDraftRejected(fixture, workspaceId, edits) {
+   try fixture.Runtime.ApplyOverviewDraft(workspaceId, edits, "", true)
+   catch Error
+      return true
+   return false
 }
 
 CreateSyntheticGeometryResize(fixture, record, target, monitor) {

@@ -14,7 +14,7 @@ export type Space = { id: string; slot: Slot; name: string; direction: string; c
 export type Snapshot = {
   modelRevision: number; commandRevision: number; session: number; open: boolean; switching: boolean; activeSpace: string; activeWindow: string;
   monitor: Monitor | null; spaces: Space[]; snap: Snap; resizeGesture: Gesture; confirmKeys: string[]; backKeys: string[]; ownedCodes: string[]; error: string;
-  thumbnailAvailable: boolean;
+  thumbnailAvailable: boolean; draftCount: number;
 };
 export type Activity = { sequence: number; busy: boolean; switching: boolean };
 export type Envelope = { requestId: string; basedOnRevision: number };
@@ -23,7 +23,7 @@ export type Command =
   | { name: 'GetWorkspaceOverviewState'; payload: { requestId: string } }
   | { name: 'SwitchWorkspace'; payload: Envelope & { workspaceId: string } }
   | { name: 'FocusWorkspaceWindow'; payload: Envelope & { runtimeRecordId: string } }
-  | { name: 'MoveWorkspaceWindow'; payload: Envelope & { runtimeRecordId: string; workspaceId: string; placement: FrameRequest } }
+  | { name: 'MoveWorkspaceWindow'; payload: Envelope & { overviewSessionId: number; runtimeRecordId: string; workspaceId: string; placement: FrameRequest } }
   | { name: 'ResizeWorkspaceWindow'; payload: Envelope & { overviewSessionId: number; runtimeRecordId: string; workspaceId: string; resize: FrameRequest & { expected: Rect } } }
   | { name: 'CloseWorkspaceOverview'; payload: Envelope }
   | { name: 'SetWorkspaceThumbnailMode'; payload: Envelope & { runtimeRecordId: string; thumbnailMode: WindowMode } };
@@ -113,7 +113,7 @@ export function parseSnapshot(value: unknown): Snapshot | null {
   const gesture = raw.resizeGesture;
   const input = packet(raw.input);
   return { modelRevision: raw.modelRevision, commandRevision: raw.commandRevision, session: raw.overviewSessionId, open: boolean(raw.isOpen), switching: boolean(raw.switchingEnabled),
-    activeSpace: id(raw.activeWorkspaceId), activeWindow: id(raw.activeWindowRuntimeId), monitor: scopedMonitor, spaces,
+    activeSpace: id(raw.activeWorkspaceId), activeWindow: id(raw.activeWindowRuntimeId), monitor: scopedMonitor, spaces, draftCount: natural(raw.draftCount) ? raw.draftCount : 0,
     snap: { enabled: boolean(rawSnap?.enabled), distance: natural(rawSnap?.distance) ? Math.min(100, rawSnap.distance) : 10,
       neighborEnabled: boolean(rawSnap?.neighborEnabled), neighborDistance: natural(rawSnap?.neighborDistance) ? Math.min(100, rawSnap.neighborDistance) : 20 },
     resizeGesture: gesture === 'right' || gesture === 'alt-right' || gesture === 'ctrl-right' || gesture === 'shift-right' ? gesture : 'off',

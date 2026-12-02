@@ -24,7 +24,8 @@ try {
 }
 
 class CommandSmokeBackend {
-  __New() {
+  __New(useDraft:=false) {
+    this.UseDraft := useDraft
     this.Snapshots := Map()
     this.FullReads := 0
     this.Writes := 0
@@ -32,9 +33,9 @@ class CommandSmokeBackend {
     this.Callback := 0
     loop 501 {
       windowHwnd := 1000 + A_Index
-      this.Snapshots[windowHwnd] := Map("hwnd", windowHwnd, "pid", 10000 + A_Index, "classification", A_Index = 1 ? "managed" : "ignored",
+      this.Snapshots[windowHwnd] := Map("hwnd", windowHwnd, "pid", 10000 + A_Index, "classification", A_Index = 1 || (useDraft && A_Index = 2) ? "managed" : "ignored",
         "classificationReason", "Sample only", "executableName", "Sample.exe", "windowClass", "SampleWindow", "ownerHwnd", 0, "rootOwnerHwnd", windowHwnd,
-        "title", "Sample window", "visible", true, "geometry", Map("left", 100, "top", 100, "width", 400, "height", 300))
+        "title", "Sample window", "visible", true, "resizable", useDraft, "geometry", Map("left", 100, "top", 100, "width", 400, "height", 300))
     }
   }
   ReadText() => 0
@@ -65,6 +66,12 @@ class CommandSmokeBackend {
   IsInternalWindow(windowHwnd) => false
   ApplyPlan(plan) {
     this.ApplyCount += 1
+    if (this.UseDraft) {
+      for windowPlan in plan["windows"] {
+        if (windowPlan["applyGeometry"])
+          this.Snapshots[windowPlan["hwnd"]]["geometry"] := windowPlan["target"]["geometry"].Clone()
+      }
+    }
     return Map("success", true)
   }
   VerifyPlan(plan) => true
@@ -100,8 +107,8 @@ class CommandSmokeEvents extends WindowsSyntheticWorkspaceWindowEventService {
 
 class CommandSmokeHost extends WindowsSyntheticWorkspaceOverviewHost {
   OnReply := 0
-  __New(monitors) {
-    super.__New(monitors, this._createView.Bind(this))
+  __New(monitors, useDraft:=false) {
+    super.__New(monitors, this._createView.Bind(this), useDraft ? "v2" : "legacy")
   }
   _showOptions(monitor) => "NA Hide " super._showOptions(monitor)
   _createView(settings) {
@@ -121,19 +128,26 @@ class SyntheticWorkspaceCommandSmoke {
   Host := 0
   Run() {
     priorForeground := DllCall("GetForegroundWindow", "Ptr")
-    backend := CommandSmokeBackend()
+    useDraft := A_Args.Length > 1 && A_Args[2] = "--draft"
+    backend := CommandSmokeBackend(useDraft)
     events := CommandSmokeEvents()
     store := SyntheticWorkspaceStateStore(backend)
     this.Assert(store.Load(), "Sample state loads in memory only")
     model := SyntheticWorkspaceStateSchema.ToModel(store.Current)
     persistence := CommandSmokePersistence(store)
-    this.Host := CommandSmokeHost(backend)
+    this.Host := CommandSmokeHost(backend, useDraft)
     journal := SyntheticWorkspaceDiagnostics(this.Host.GetDiagnosticTimeMs.Bind(this.Host))
     runtime := SyntheticWorkspaceRuntime(model, backend, 0, events, backend, backend, persistence, journal)
     overview := SyntheticWorkspaceOverviewRuntime(runtime, this.Host)
+    overview.UseOverviewV2 := useDraft
     this.Host.Diagnostics := journal
     this.Service := SyntheticWorkspaceService(model, runtime, overview)
     this.Service.Start()
+    if (useDraft) {
+      this.Assert(store.Flush() && !store.HasPendingSave, "The startup save settles before measuring draft commands")
+      this.RunDraft(runtime, overview, backend, persistence, priorForeground)
+      return
+    }
     resolvesBefore := persistence.Resolves
     capturesBefore := persistence.Captures
     startedAt := A_TickCount
@@ -167,6 +181,50 @@ class SyntheticWorkspaceCommandSmoke {
     this.Assert(!priorForeground || DllCall("GetForegroundWindow", "Ptr") = priorForeground, "The integrated command keeps the real foreground window unchanged")
     this.Close()
     this.Assert(!this.Host.GetHostHwnd() && !IsObject(backend.Callback) && !events.IsRunning(), "Cleanup stops the hidden host, save timer, and event queue")
+  }
+
+  RunDraft(runtime, overview, backend, persistence, priorForeground) {
+    original := Map("left", 100, "top", 100, "width", 400, "height", 300)
+    resize := Map("monitorKey", "sample-screen", "left", 100, "top", 100, "width", 450, "height", 320, "expected", original.Clone())
+    moved := Map("monitorKey", "sample-screen", "left", 280, "top", 190, "width", 450, "height", 320)
+    overview.Show()
+    this.WaitDom("document.querySelectorAll('.workspace-cell').length===9 && Number(document.querySelector('#workspace-grid').dataset.session)===1")
+    this.Assert(!DllCall("IsWindowVisible", "Ptr", this.Host.GetHostHwnd()), "The integrated draft WebView stays hidden")
+    state := overview.GetState()
+    editorId := runtime.Cache.GetByHwnd(1001).RuntimeRecordId
+    terminalId := runtime.Cache.GetByHwnd(1002).RuntimeRecordId
+    baseline := [backend.FullReads, backend.ApplyCount, backend.Writes, persistence.Captures]
+    startedAt := A_TickCount
+    first := this.InvokeDraft("ResizeWorkspaceWindow", state, "stage-editor-size", Map("workspaceId", "workspace-1", "runtimeRecordId", editorId, "resize", resize))
+    this.Assert(first["ok"] && first["state"]["draftCount"] = 1, "A real typed resize stages one frame")
+    second := this.InvokeDraft("MoveWorkspaceWindow", first["state"], "stage-editor-move", Map("workspaceId", "workspace-3", "runtimeRecordId", editorId, "placement", moved))
+    this.Assert(second["ok"] && second["state"]["draftCount"] = 1, "A move uses the staged frame and coalesces with its resize")
+    third := this.InvokeDraft("ResizeWorkspaceWindow", second["state"], "stage-terminal-size", Map("workspaceId", "workspace-1", "runtimeRecordId", terminalId, "resize", resize))
+    this.Assert(third["ok"] && third["state"]["draftCount"] = 2, "The shared draft holds two edited windows")
+    elapsedMs := A_TickCount - startedAt
+    this.Assert(backend.FullReads = baseline[1] && backend.ApplyCount = baseline[2] && backend.Writes = baseline[3] && persistence.Captures = baseline[4], "Staging three edits makes no native scan, placement, or save")
+    this.Assert(runtime.Cache.GetByHwnd(1001).WorkspaceId = "workspace-1" && backend.Snapshots[1001]["geometry"]["width"] = 400, "Neither native assignment nor original frame changes during staging")
+    closed := this.InvokeDraft("CloseWorkspaceOverview", third["state"], "apply-current", Map(), false)
+    this.Assert(closed["ok"] && !overview.IsOpen() && backend.ApplyCount = baseline[2] + 1, "Close applies one guarded native plan and then hides")
+    this.Assert(backend.Snapshots[1002]["geometry"]["width"] = 450 && backend.Snapshots[1001]["geometry"]["width"] = 400, "Close changes only frames on the chosen current workspace")
+    this.Assert(runtime.Cache.GetByHwnd(1001).WorkspaceId = "workspace-3" && runtime.GetDeferredOverviewPlacement(editorId)["left"] = 280, "An inactive assigned card keeps its new frame pending")
+    this.Assert(this.Service.SwitchSyntheticWorkspace("e"), "An ordinary workspace entry consumes the pending frame")
+    this.Assert(backend.ApplyCount = baseline[2] + 2 && backend.Snapshots[1001]["geometry"]["left"] = 280 && backend.Snapshots[1001]["geometry"]["width"] = 450 && !runtime.GetDeferredOverviewPlacement(editorId), "The newly shown workspace applies the combined move and resize only once")
+    this.Assert(!priorForeground || DllCall("GetForegroundWindow", "Ptr") = priorForeground, "The fixture does not change real foreground focus")
+    FileAppend("PERF: stagedEdits=3 elapsedMs=" elapsedMs " cacheWindows=" runtime.Cache.Count() " stageScans=0 stageApplies=0 stageSaves=0`n", "*")
+    this.Close()
+    FileAppend("DRAFT COMMAND SMOKE PASSED`n", "*")
+  }
+
+  InvokeDraft(commandName, state, requestId, payload, addSession:=true) {
+    payload["requestId"] := requestId
+    payload["basedOnRevision"] := state["commandRevision"]
+    if (addSession)
+      payload["overviewSessionId"] := state["overviewSessionId"]
+    script := "window.__draftReply=null;chrome.webview.hostObjects." commandName "(" jsongo.Stringify(jsongo.Stringify(payload)) ").then(text=>{window.__draftReply=JSON.parse(text)})"
+    this.Host._webView.Control.ExecuteScriptAsync(script)
+    this.WaitDom("window.__draftReply?.requestId===" jsongo.Stringify(requestId))
+    return this.Host.ReadDom("window.__draftReply")
   }
   ProbeReply(runtime, backend, events, result) {
     readsBefore := backend.FullReads

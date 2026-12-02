@@ -26,6 +26,10 @@ class SyntheticWorkspaceOverviewRuntime {
     this._running := false
     this._open := false
     this._overviewSessionId := 0
+    this._draft := Map()
+    this._draftRevision := 0
+    this._draftBaseState := 0
+    this._draftBasePins := Map()
     this._capturedFocusId := ""
     this._revision := 0
     this._lastFingerprint := ""
@@ -162,7 +166,25 @@ class SyntheticWorkspaceOverviewRuntime {
   }
 
   Toggle() {
-    return this._open ? this.Hide() : this.Show()
+    return this._open ? this.ApplyAndHide() : this.Show()
+  }
+
+  ApplyAndHide() => this.UseOverviewV2 ? this._applyNativeOverviewExit() : this.Hide()
+
+  ApplyAndSwitch(workspaceId) => this._applyNativeOverviewExit(workspaceId)
+
+  _applyNativeOverviewExit(workspaceId:="") {
+    if (!this._open)
+      return false
+    if (this._commandScopeDepth || this._runtimeIsBusy())
+      throw Error("Wait for the current workspace action to finish")
+    this._beginCommandScope()
+    try return this._exitV2(workspaceId, "", Map("command", workspaceId = "" ? "CloseWorkspaceOverview" : "SwitchWorkspace"))
+    catch Error as exitError {
+      this.LastError := this.Runtime.IsSwitchingEnabled() ? SyntheticWorkspaceDiagnostics.SafeText(exitError.Message) : this._stoppedMessage()
+      throw Error(this.LastError)
+    }
+    finally this._endCommandScope()
   }
 
   HandleInput(action, keyId:="") {
@@ -212,8 +234,16 @@ class SyntheticWorkspaceOverviewRuntime {
   _buildState(profile) {
     startedAt := profile ? this._diagnosticNow() : -1
     state := this._projectState()
+    if (this.UseOverviewV2) {
+      this._draftBaseState := state
+      state := this._projectDraft(state)
+    }
     if (profile)
       this._trace("overview.project", Map("count", this.Runtime.Cache.Count()), startedAt)
+    return this._publishSnapshot(state, profile)
+  }
+
+  _publishSnapshot(state, profile) {
     startedAt := profile ? this._diagnosticNow() : -1
     commandFingerprint := this._commandFingerprint(state)
     if (commandFingerprint != this._lastCommandFingerprint) {
@@ -250,21 +280,27 @@ class SyntheticWorkspaceOverviewRuntime {
     }
     commandState := Map("isOpen", state["isOpen"], "overviewSessionId", state["overviewSessionId"], "switchingEnabled", state["switchingEnabled"], "workspaces", workspaces)
     if (this.UseOverviewV2)
-      commandState["resizeGesture"] := state["resizeGesture"]
+      commandState["resizeGesture"] := state["resizeGesture"], commandState["draftRevision"] := this._draftRevision
     return this._json(commandState)
   }
 
   HandleCommand(commandName, payload:=0, viewMonitor:=0) {
     if (commandName = "GetWorkspaceOverviewState")
       return this._handleCommand(commandName, payload)
+    stage := this._isDraftStage(commandName)
     if (this._handlingCommand || this._buildingState)
-      return this._reply(false, payload is Map ? payload.Get("requestId", "") : "", "workspace-busy", "Wait for the overview command to finish")
+      return this._reply(false, payload is Map ? payload.Get("requestId", "") : "", "workspace-busy", "Wait for the overview command to finish", stage ? this._draftReplyState() : 0)
     this._handlingCommand := true
-    this._beginCommandScope()
+    if (stage)
+      this._commandScopeDepth += 1
+    else this._beginCommandScope()
     try return this._runCommand(commandName, payload, viewMonitor)
     finally {
       this._handlingCommand := false
-      this._endCommandScope()
+      if (stage) {
+        this._commandScopeDepth -= 1
+        this.RequestDiagnosticsUpdate()
+      } else this._endCommandScope()
     }
   }
 
@@ -287,7 +323,9 @@ class SyntheticWorkspaceOverviewRuntime {
         details["actualWorkspaceId"] := record.WorkspaceId
       details["activeWorkspaceId"] := this.Runtime.Model.GetActiveWorkspaceId()
       if (reply["ok"] && commandName = "MoveWorkspaceWindow")
-        details["result"] := IsObject(record) && record.WorkspaceId = details.Get("destinationWorkspaceId", "") ? "confirmed" : "not-moved"
+        details["result"] := this.UseOverviewV2 ? "staged" : IsObject(record) && record.WorkspaceId = details.Get("destinationWorkspaceId", "") ? "confirmed" : "not-moved"
+      if (reply["ok"] && this._isDraftStage(commandName) && commandName = "ResizeWorkspaceWindow")
+        details["result"] := "staged"
       details["replayed"] := replayed && (!reply.Has("error") || reply["error"]["code"] != "request-id-reused")
       if (details["replayed"])
         details["result"] := "cached-reply; no command repeated"
@@ -302,6 +340,8 @@ class SyntheticWorkspaceOverviewRuntime {
   }
 
   _handleCommand(commandName, payload:=0, viewMonitor:=0) {
+    if (this._isDraftStage(commandName))
+      return this._stageDraftCommand(commandName, payload, viewMonitor)
     requestId := payload is Map ? payload.Get("requestId", "") : ""
     requestFingerprint := ""
     try {
@@ -310,7 +350,6 @@ class SyntheticWorkspaceOverviewRuntime {
         throw ValueError("The overview command must contain a JSON object")
       this._validateCommand(commandName, payload)
       placement := payload.Has("placement") ? this._placementForView(payload["placement"], viewMonitor) : 0
-      resize := commandName = "ResizeWorkspaceWindow" ? this._resizeForView(payload, viewMonitor) : 0
       if (commandName = "GetWorkspaceOverviewState")
         return this._reply(true, requestId)
       requestFingerprint := commandName "|" this._json(payload)
@@ -334,36 +373,42 @@ class SyntheticWorkspaceOverviewRuntime {
         if (payload["basedOnRevision"] != state["commandRevision"])
           return this._rememberReply(requestId, requestFingerprint, this._reply(false, requestId, "stale-revision", "The workspace state changed. Select the item again"))
       }
+      if (this.UseOverviewV2 && commandName = "CloseWorkspaceOverview" && this.Runtime.IsSwitchingEnabled() && payload["basedOnRevision"] != this.GetState()["commandRevision"])
+        return this._reply(false, requestId, "stale-revision", "The workspace state changed. Try again")
+      context := Map("requestId", requestId, "command", commandName)
       switch commandName {
         case "SwitchWorkspace":
-          this.Runtime.Model.GetWorkspace(payload["workspaceId"])
-          this._close(false)
-          this.Runtime.SwitchWorkspace(payload["workspaceId"], Map("requestId", requestId, "command", commandName))
+          if (this.UseOverviewV2)
+            this._exitV2(payload["workspaceId"], "", context)
+          else {
+            this.Runtime.Model.GetWorkspace(payload["workspaceId"])
+            this._close(false)
+            this.Runtime.SwitchWorkspace(payload["workspaceId"], context)
+          }
         case "FocusWorkspaceWindow":
           record := this._requireRecord(payload["runtimeRecordId"])
           if (record.Classification != "managed" && record.Classification != "owned-dialog")
             throw ValueError("This window cannot receive focus through the overview")
-          this._close(false)
-          this.Runtime.FocusWorkspaceWindow(record.RuntimeRecordId, Map("requestId", requestId, "command", commandName))
+          if (this.UseOverviewV2) {
+            edit := this._draft.Get(record.RuntimeRecordId, 0)
+            this._exitV2(IsObject(edit) ? edit["workspaceId"] : record.WorkspaceId, record.RuntimeRecordId, context)
+          } else {
+            this._close(false)
+            this.Runtime.FocusWorkspaceWindow(record.RuntimeRecordId, context)
+          }
         case "MoveWorkspaceWindow":
           this.Runtime.Model.GetWorkspace(payload["workspaceId"])
           record := this._requireRecord(payload["runtimeRecordId"])
-          context := Map("requestId", requestId, "command", commandName)
           if (IsObject(placement))
             this.Runtime.MoveWindowToWorkspace(payload["workspaceId"], record.Hwnd, true, record.RuntimeRecordId, context, placement)
           else
             this.Runtime.MoveWindowToWorkspace(payload["workspaceId"], record.Hwnd, true, record.RuntimeRecordId, context)
-        case "ResizeWorkspaceWindow":
-          record := this._requireRecord(payload["runtimeRecordId"])
-          if (record.WorkspaceId != payload["workspaceId"] || !this._isPreviewRoot(record) || !this._canPlace(record) || !record.State.Observed.Get("resizable", false))
-            throw ValueError("The selected window cannot be resized in this workspace")
-          context := Map("requestId", requestId, "command", commandName)
-          if (!this.Runtime.ResizeWindowInWorkspace(record.WorkspaceId, record.Hwnd, record.RuntimeRecordId, context, resize))
-            throw ValueError("The application did not accept the requested size")
         case "SetWorkspaceThumbnailMode":
           this._setThumbnailMode(payload["runtimeRecordId"], payload["thumbnailMode"])
         case "CloseWorkspaceOverview":
-          this.Hide()
+          if (this.UseOverviewV2)
+            this._exitV2("", "", context)
+          else this.Hide()
       }
       this.LastError := ""
       return this._rememberReply(requestId, requestFingerprint, this._reply(true, requestId))
@@ -380,6 +425,9 @@ class SyntheticWorkspaceOverviewRuntime {
     capturedFocusId := this._capturedFocusId
     this._capturedFocusId := ""
     this._open := false
+    this._draft.Clear()
+    this._draftBasePins.Clear()
+    this._draftBaseState := 0
     this._thumbnailAppIds.Clear()
     this._thumbnailViewIds.Clear()
     if (IsObject(this.ThumbnailCoordinator))
@@ -414,6 +462,183 @@ class SyntheticWorkspaceOverviewRuntime {
     if (IsObject(closeError))
       throw closeError
     return true
+  }
+
+  _exitV2(workspaceId, focusRuntimeId, context) {
+    closing := workspaceId = ""
+    if (closing && (!this._draft.Count || !this.Runtime.IsSwitchingEnabled()))
+      return this._close(true)
+    if (closing) {
+      workspaceId := this.Runtime.Model.GetActiveWorkspaceId()
+      focusRecord := this.Runtime.Cache.GetByRuntimeId(this._capturedFocusId)
+      if (IsObject(focusRecord) && focusRecord.WorkspaceId = workspaceId) {
+        focusEdit := this._draft.Get(focusRecord.RuntimeRecordId, 0)
+        if (!IsObject(focusEdit) || focusEdit["workspaceId"] = workspaceId)
+          focusRuntimeId := focusRecord.RuntimeRecordId
+      }
+    }
+    this.Runtime.Model.GetWorkspace(workspaceId)
+    if (this._draft.Count)
+      committed := this.Runtime.ApplyOverviewDraft(workspaceId, this._clone(this._draft), focusRuntimeId, false, context)
+    else if (focusRuntimeId != "")
+      committed := this.Runtime.FocusWorkspaceWindow(focusRuntimeId, context)
+    else committed := this.Runtime.SwitchWorkspace(workspaceId, context)
+    if (!committed)
+      throw Error("Window changes could not be applied. The overview is still open")
+    return this._close(false)
+  }
+
+  _isDraftStage(commandName) {
+    return this.UseOverviewV2 && (commandName = "MoveWorkspaceWindow" || commandName = "ResizeWorkspaceWindow")
+  }
+
+  _draftReplyState() {
+    return this._lastState is Map ? this._lastState : Map("isOpen", false, "modelRevision", this._revision)
+  }
+
+  _stageDraftCommand(commandName, payload, viewMonitor) {
+    requestId := payload is Map ? payload.Get("requestId", "") : ""
+    fingerprint := ""
+    try {
+      this._requireRunning()
+      if (!(payload is Map))
+        throw ValueError("The overview command must contain a JSON object")
+      this._validateCommand(commandName, payload)
+      this._requireOverviewSession(payload)
+      state := this._draftReplyState()
+      if (!this._open || !(this._draftBaseState is Map))
+        return this._reply(false, requestId, "overview-closed", "The workspace overview is closed", state)
+      isResize := commandName = "ResizeWorkspaceWindow"
+      target := isResize ? this._resizeForView(payload, viewMonitor) : this._placementForView(payload["placement"], viewMonitor)
+      fingerprint := commandName "|" this._json(payload)
+      if (this._requestReplies.Has(requestId)) {
+        if (this._requestFingerprints[requestId] != fingerprint)
+          return this._reply(false, requestId, "request-id-reused", "This request ID was already used for another command", state)
+        return this._clone(this._requestReplies[requestId])
+      }
+      if (this._runtimeIsBusy())
+        return this._reply(false, requestId, "workspace-busy", "Wait for the workspace switch to finish", state)
+      if (!this.Runtime.IsSwitchingEnabled() || !state["switchingEnabled"])
+        return this._reply(false, requestId, "workspace-stopped", this._stoppedMessage(), state)
+      if (payload["basedOnRevision"] != state["commandRevision"])
+        return this._reply(false, requestId, "stale-revision", "The workspace state changed. Select the item again", state)
+      this._stageDraftFrame(payload["runtimeRecordId"], payload["workspaceId"], target, state, viewMonitor, isResize)
+      this.LastError := ""
+      state := this._projectDraft(this._draftBaseState)
+      state["lastError"] := ""
+      state := this._publishSnapshot(state, false)
+      reply := this._rememberReply(requestId, fingerprint, this._reply(true, requestId, "", "", state))
+      try {
+        this.Host.SendState(state)
+        this._lastSentRevision := state["modelRevision"]
+      }
+      return reply
+    } catch Error as stageError {
+      safeRequestId := Type(requestId) = "String" ? requestId : ""
+      return this._reply(false, safeRequestId, "command-rejected", SyntheticWorkspaceDiagnostics.SafeText(stageError.Message), this._draftReplyState())
+    }
+  }
+
+  _stageDraftFrame(runtimeId, workspaceId, target, state, viewMonitor, isResize) {
+    pin := this._draftBasePins.Get(runtimeId, 0)
+    if (!(pin is Map))
+      throw ValueError("The selected window is no longer available")
+    card := 0
+    source := 0
+    destination := 0
+    for workspace in state["workspaces"] {
+      if (workspace["id"] = workspaceId)
+        destination := workspace
+      for window in workspace["windows"] {
+        if (window["runtimeRecordId"] = runtimeId) {
+          card := window
+          source := workspace
+          break
+        }
+      }
+    }
+    if (!IsObject(card) || !IsObject(destination) || !card["canPlace"])
+      throw ValueError("The selected window cannot be placed in this workspace")
+    for workspace in [source, destination] {
+      for monitorKey in workspace["tiledMonitorKeys"] {
+        if (monitorKey = target["monitorKey"])
+          throw ValueError("This workspace has tiling enabled on the selected monitor")
+      }
+    }
+    prior := card["geometry"]
+    left := viewMonitor.Get("left", target["workLeft"])
+    top := viewMonitor.Get("top", target["workTop"])
+    right := viewMonitor.Has("width") ? left + viewMonitor["width"] : target["workRight"]
+    bottom := viewMonitor.Has("height") ? top + viewMonitor["height"] : target["workBottom"]
+    if (prior["left"] >= right || prior["left"] + prior["width"] <= left || prior["top"] >= bottom || prior["top"] + prior["height"] <= top)
+      throw ValueError("The source window is not on the selected monitor")
+    if (target["left"] < target["workLeft"] || target["top"] < target["workTop"] || target["left"] + target["width"] > target["workRight"] || target["top"] + target["height"] > target["workBottom"])
+      throw ValueError("The window must fit in the selected monitor work area")
+    if (isResize) {
+      if (source != destination || !card["canResize"] || !this._sameFrame(prior, target["expected"]) || !this._isDraftResizeAnchored(prior, target))
+        throw ValueError("The resize does not match the current window frame")
+      original := this._draft.Get(runtimeId, pin)["expected"]
+      if (target["width"] < Min(160, original["width"]) || target["height"] < Min(64, original["height"]))
+        throw ValueError("The draft window frame is too small")
+      if (prior["left"] < target["workLeft"] || prior["top"] < target["workTop"] || prior["left"] + prior["width"] > target["workRight"] || prior["top"] + prior["height"] > target["workBottom"])
+        throw ValueError("The original window must fit in the selected monitor work area")
+    } else if (prior["width"] != target["width"] || prior["height"] != target["height"])
+      throw ValueError("Moving through the overview must keep the window size")
+    if (source = destination && this._sameFrame(prior, target))
+      return
+    previous := this._draft.Get(runtimeId, pin)
+    target["sourceWorkspaceId"] := previous["sourceWorkspaceId"]
+    target["workspaceId"] := workspaceId
+    target["expected"] := previous["expected"]
+    if (workspaceId = pin["sourceWorkspaceId"] && this._sameFrame(pin["preview"], target)) {
+      if (this._draft.Has(runtimeId))
+        this._draft.Delete(runtimeId)
+    } else this._draft[runtimeId] := target
+    this._draftRevision += 1
+  }
+
+  _isDraftResizeAnchored(prior, target) {
+    return (target["left"] = prior["left"] || target["left"] + target["width"] = prior["left"] + prior["width"])
+      && (target["top"] = prior["top"] || target["top"] + target["height"] = prior["top"] + prior["height"])
+  }
+
+  _projectDraft(base) {
+    state := base.Clone()
+    state["draftCount"] := this._draft.Count
+    if (!this._draft.Count)
+      return state
+    workspaces := Map()
+    state["workspaces"] := []
+    for workspace in base["workspaces"] {
+      copy := workspace.Clone()
+      copy["windows"] := []
+      workspaces[copy["id"]] := copy
+      state["workspaces"].Push(copy)
+    }
+    for workspace in base["workspaces"] {
+      for window in workspace["windows"] {
+        runtimeId := window["runtimeRecordId"]
+        edit := this._draft.Get(runtimeId, 0)
+        workspaceId := workspace["id"]
+        if (IsObject(edit) && workspaces.Has(edit["workspaceId"])) {
+          workspaceId := edit["workspaceId"]
+          window := window.Clone()
+          window["workspaceId"] := workspaceId
+          window["geometry"] := this._frameFields(edit)
+          if (workspaceId != workspace["id"]) {
+            window["isActive"] := false
+            if (state["activeWindowRuntimeId"] = runtimeId)
+              state["activeWindowRuntimeId"] := ""
+            if (window["focusRank"] > 0)
+              window["focusRank"] += 100000
+          }
+        }
+        workspaces[workspaceId]["windows"].Push(window)
+      }
+    }
+    for workspace in state["workspaces"]
+      workspace["windowCount"] := workspace["windows"].Length
+    return state
   }
 
   _notifyOpenChanged(isOpen) {
@@ -568,6 +793,8 @@ class SyntheticWorkspaceOverviewRuntime {
 
   _projectState() {
     runtime := this.Runtime
+    if (this.UseOverviewV2)
+      this._draftBasePins := Map()
     monitors := []
     rawMonitors := runtime.GetMonitors()
     for monitor in rawMonitors {
@@ -618,7 +845,10 @@ class SyntheticWorkspaceOverviewRuntime {
             thumbnailMode := runtime.Persistence.GetThumbnailMode(record)
           }
         }
-        geometry := this._previewGeometry(record, rawMonitors)
+        deferred := 0
+        if (this.UseOverviewV2 && HasMethod(runtime, "GetDeferredOverviewPlacement"))
+          deferred := runtime.GetDeferredOverviewPlacement(record.RuntimeRecordId)
+        geometry := deferred is Map ? this._frameFields(deferred) : this._previewGeometry(record, rawMonitors)
         canPlace := this._canPlace(record)
         window := Map("runtimeRecordId", record.RuntimeRecordId, "workspaceId", workspaceId, "title", record.DisplayTitle, "appName", appName,
           "color", this._color(record.BaseColor, workspaceColor), "icon", icon, "geometry", geometry, "canPlace", canPlace,
@@ -627,8 +857,13 @@ class SyntheticWorkspaceOverviewRuntime {
           "unsupported", unsupported, "needsIdentityRule", !!record.NeedsIdentityRule, "identityReason", record.IdentityReason,
           "sessionLabel", record.IdentitySessionLabel, "saveStatus", record.IdentitySaveStatus)
         if (this.UseOverviewV2) {
-          window["canResize"] := canPlace && record.State.Observed.Get("resizable", false) && this._sameFrame(geometry, record.State.Observed.Get("geometry", 0))
           observed := record.State.Observed
+          nativeFrame := observed.Get("geometry", 0)
+          hasNativeFrame := this._validFrame(nativeFrame)
+          window["canPlace"] := canPlace && hasNativeFrame
+          window["canResize"] := window["canPlace"] && observed.Get("resizable", false) && (deferred is Map || this._sameFrame(geometry, nativeFrame))
+          if (window["canPlace"])
+            this._draftBasePins[record.RuntimeRecordId] := Map("sourceWorkspaceId", workspaceId, "expected", this._frameFields(nativeFrame), "preview", geometry)
           canFocus := record.Classification = "managed" && observed["visible"] && !observed["cloaked"] && !record.State.Desired.Get("minimized", observed["minimized"])
           window["focusRank"] := canFocus ? focusRanks.Get(record.RuntimeRecordId, workspace.FocusHistory.Length + Max(0, observed["stackIndex"]) + 1) : 0
         }
@@ -668,6 +903,19 @@ class SyntheticWorkspaceOverviewRuntime {
       return false
     for field in ["left", "top", "width", "height"] {
       if (first[field] != second.Get(field, ""))
+        return false
+    }
+    return true
+  }
+
+  _frameFields(frame) => Map("left", frame["left"], "top", frame["top"], "width", frame["width"], "height", frame["height"])
+
+  _validFrame(frame) {
+    if (!(frame is Map))
+      return false
+    for field in ["left", "top", "width", "height"] {
+      value := frame.Get(field, "")
+      if (Type(value) != "Integer" || Abs(value) > 1000000 || ((field = "width" || field = "height") && value <= 0))
         return false
     }
     return true
@@ -810,7 +1058,11 @@ class SyntheticWorkspaceOverviewRuntime {
         requiredKeys.Push("runtimeRecordId")
       case "MoveWorkspaceWindow":
         requiredKeys.Push("workspaceId", "runtimeRecordId")
+        if (this.UseOverviewV2)
+          requiredKeys.Push("overviewSessionId", "placement")
       case "ResizeWorkspaceWindow":
+        if (!this.UseOverviewV2)
+          throw ValueError("Resizing in the overview is off")
         requiredKeys.Push("workspaceId", "runtimeRecordId", "overviewSessionId", "resize")
       case "SetWorkspaceThumbnailMode":
         requiredKeys.Push("runtimeRecordId", "thumbnailMode")
@@ -868,19 +1120,12 @@ class SyntheticWorkspaceOverviewRuntime {
   _resizeForView(payload, viewMonitor) {
     if (!this.UseOverviewV2 || this.ResizeGesture = "off")
       throw ValueError("Resizing in the overview is off")
-    if (Type(payload["overviewSessionId"]) != "Integer" || payload["overviewSessionId"] != this._overviewSessionId)
-      throw ValueError("The overview session changed. Try again")
     resize := payload["resize"]
     if (!(resize is Map) || resize.Count != 6 || !resize.Has("expected"))
       throw ValueError("The resize frame is invalid")
     expected := resize["expected"]
-    if (!(expected is Map) || expected.Count != 4)
+    if (!this._validFrame(expected) || expected.Count != 4)
       throw ValueError("The original window frame is invalid")
-    for field in ["left", "top", "width", "height"] {
-      value := expected.Get(field, "")
-      if (Type(value) != "Integer" || Abs(value) > 1000000 || ((field = "width" || field = "height") && value <= 0))
-        throw ValueError("The original window frame is invalid")
-    }
     target := resize.Clone()
     target.Delete("expected")
     pinned := this._placementForView(target, viewMonitor)
@@ -888,8 +1133,14 @@ class SyntheticWorkspaceOverviewRuntime {
     return pinned
   }
 
-  _reply(ok, requestId, errorCode:="", errorMessage:="") {
-    state := this.GetState(this._handlingCommand)
+  _requireOverviewSession(payload) {
+    if (Type(payload["overviewSessionId"]) != "Integer" || payload["overviewSessionId"] != this._overviewSessionId)
+      throw ValueError("The overview session changed. Try again")
+  }
+
+  _reply(ok, requestId, errorCode:="", errorMessage:="", state:=0) {
+    if (!IsObject(state))
+      state := this.GetState(this._handlingCommand)
     reply := Map("ok", !!ok, "requestId", requestId, "modelRevision", state["modelRevision"], "state", state)
     if (!ok)
       reply["error"] := Map("code", errorCode, "message", errorMessage)

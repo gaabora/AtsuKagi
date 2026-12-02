@@ -10,6 +10,8 @@
   const view = { subscribe: (listener: Parameters<Controller['subscribe']>[0]) => controller.subscribe(listener) };
   const unitRect = { left: 0, top: 0, width: 100, height: 100 };
   const state = $derived($view.state);
+  const draftCount = $derived(state?.draftCount ?? 0);
+  const closeLabel = $derived(draftCount ? 'Apply changes and close' : 'Close overview');
   const thumbnails = $derived($view.thumbnails);
   const apps = $derived([...new Map(state?.spaces.flatMap(space => space.cards.filter(card => card.thumbnailAppId).map(card => [card.thumbnailAppId, card] as const))).values()]);
   const app = $derived(apps.find(card => card.thumbnailAppId === choice) || apps[0]);
@@ -47,17 +49,19 @@
 
 <svelte:window onblur={() => controller.cancel()} onkeydown={controller.keyDown} />
 
-<div id="workspace-grid" class="workspace-grid" data-session={state?.session} role="grid" tabindex="0" aria-label="Eight workspaces and Control Center" onpointermove={controller.pointerMove} onpointerup={controller.pointerUp}
+<div id="workspace-grid" class="workspace-grid" data-session={state?.session} data-draft-count={draftCount} role="grid" tabindex="0" aria-label="Eight workspaces and Control Center"
+  onpointermove={controller.pointerMove} onpointerup={controller.pointerUp}
   onpointercancel={controller.pointerCancel} onlostpointercapture={controller.pointerCancel} oncontextmenu={event => event.preventDefault()} ondragstart={event => event.preventDefault()}>
   {#each slots as slot (slot)}
     {#if slot === 'center'}
       <div class="workspace-cell controls" data-slot={slot} role="gridcell" tabindex="-1" aria-selected={$view.selected === slot}>
         <header class="control-header">
           <h1>Control Center</h1>
-          <IconButton id="close-button" label="Close overview" title="Close overview" ghost onclick={controller.close}>
+          <IconButton id="close-button" label={closeLabel} title={closeLabel} ghost onclick={controller.close}>
             <svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12"/></svg>
           </IconButton>
         </header>
+        {#if draftCount}<p id="draft-status" class="status" role="status">{draftCount} {draftCount === 1 ? 'change' : 'changes'} pending. Choose a workspace or window, or close to apply.</p>{/if}
         <p id="key-hints" class="hints">Click to open · Drag to move · WASD: select · {hints($view.state?.confirmKeys, 'Enter')}: confirm · {hints($view.state?.backKeys, 'Escape')}: back</p>
         {#if $view.state?.resizeGesture && $view.state.resizeGesture !== 'off'}
           <p class="hints">{ $view.state.resizeGesture === 'right' ? 'Right drag' : $view.state.resizeGesture === 'alt-right' ? 'Alt + right drag' : $view.state.resizeGesture === 'ctrl-right' ? 'Ctrl + right drag' : 'Shift + right drag' }: resize</p>

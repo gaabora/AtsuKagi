@@ -102,6 +102,9 @@ class SyntheticWorkspaceService {
   SwitchSyntheticWorkspace(slotId) {
     this._requireRunning()
     workspaceId := this.Model.GetWorkspaceIdForSlot(slotId)
+    overview := this._overviewRuntime
+    if (IsObject(overview) && HasProp(overview, "UseOverviewV2") && overview.UseOverviewV2 && overview.IsOpen())
+      return this._callCapability(overview, "ApplyAndSwitch", "applying the overview draft and switching workspace", workspaceId)
     return this._callCapability(this._workspaceRuntime, "SwitchWorkspace", "workspace switching", workspaceId)
   }
 
@@ -124,7 +127,8 @@ class SyntheticWorkspaceService {
 
   HideSyntheticWorkspaceOverview() {
     this._requireRunning()
-    return this._callCapability(this._overviewRuntime, "Hide", "hiding the workspace overview")
+    methodName := IsObject(this._overviewRuntime) && HasMethod(this._overviewRuntime, "ApplyAndHide") ? "ApplyAndHide" : "Hide"
+    return this._callCapability(this._overviewRuntime, methodName, "closing the workspace overview")
   }
 
   ToggleSyntheticWorkspaceOverview() {

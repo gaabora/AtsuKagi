@@ -845,7 +845,8 @@ class WindowsSyntheticWorkspaceOverviewHost {
       requestId := request.Get("requestId", "")
       if (this._openGroup.Opening && commandName != "GetWorkspaceOverviewState")
         throw Error("Wait for the overview to open")
-      if (commandName != "GetWorkspaceOverviewState" && IsObject(this.OnCommandStarted)) {
+      isDraftEdit := this._renderer = "v2" && (commandName = "MoveWorkspaceWindow" || commandName = "ResizeWorkspaceWindow")
+      if (commandName != "GetWorkspaceOverviewState" && !isDraftEdit && IsObject(this.OnCommandStarted)) {
         this.OnCommandStarted.Call()
         scopeStarted := true
       }
@@ -883,10 +884,13 @@ class WindowsSyntheticWorkspaceOverviewHost {
     try {
       request := Map("requestId", "host-close-" this._openGroup.NextCloseNumber, "basedOnRevision", this._latestState.Get("commandRevision", 0))
       this._openGroup.NextCloseNumber += 1
-      this._commandCallback.Call("CloseWorkspaceOverview", request)
+      response := this._commandCallback.Call("CloseWorkspaceOverview", request)
+      if (this._renderer = "v2" && response is Map && !response.Get("ok", false) && response.Get("state", 0) is Map)
+        this._sendViewState(response["state"])
     } catch Error as closeError {
       this.LastError := closeError.Message
-      this.Hide()
+      if (this._renderer != "v2")
+        this.Hide()
     }
     return true
   }

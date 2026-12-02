@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { Controller } from './controller';
 import { matchesResizeGesture, moveCandidate, nearestEdges, project, resizeCandidate, type Monitor, type Rect } from './geometry';
 import { parseActivity, parseReply, parseSnapshot, type Command } from './protocol';
 import { Thumbnails } from './thumbnails';
@@ -56,7 +57,7 @@ test('corner resize anchors the opposite edges and clamps to the work area', () 
   const stretched = check(resizeCandidate(source, monitor, cell, { x: -110, y: -110 }, { horizontal: 'left', vertical: 'top' }));
   expect(stretched.frame).toEqual(rect(-1190, 130, 440, 300));
   const narrowed = check(resizeCandidate(source, monitor, cell, { x: -110, y: -110 }, { horizontal: 'right', vertical: 'bottom' }));
-  expect(narrowed.frame).toEqual(rect(-1050, 250, 48, 32));
+  expect(narrowed.frame).toEqual(rect(-1050, 250, 160, 64));
   expect(resizeCandidate({ ...source, left: -1200 }, monitor, cell, { x: 1, y: 1 }, { horizontal: 'right', vertical: 'bottom' })).toBeNull();
 });
 
@@ -107,6 +108,43 @@ test('missing capability is fail-closed and stale command identifiers are reject
     workspaceId: 'space-a', resize: { monitorKey: 'main', ...rect(-1050, 250, 390, 180), expected: rect(-1050, 250, 300, 180) } } };
   expect(parseReply({ requestId: 'test-2', modelRevision: 2, ok: 1, state: raw }, request)).toBeNull();
   expect(parseReply({ requestId: 'test-1', modelRevision: 13, ok: true, state: raw }, request)?.state?.session).toBe(1);
+});
+
+test('overview input keeps the window-level Back local and applies only on exit or a chosen window', async () => {
+  const globals = { document: { activeElement: null }, HTMLButtonElement: class MockButton {}, requestAnimationFrame: () => 1 };
+  const previous = Object.entries(globals).map(([field]) => [field, Object.getOwnPropertyDescriptor(globalThis, field)] as const);
+  for (const [field, value] of Object.entries(globals)) Object.defineProperty(globalThis, field, { value, configurable: true, writable: true });
+  try {
+    const raw = { ...state(), draftCount: 1 };
+    const sent: Command[] = [];
+    const controller = new Controller(async command => {
+      sent.push(command);
+      return { requestId: command.payload.requestId, modelRevision: raw.modelRevision, ok: false, state: raw, error: { message: 'Apply refused.' } };
+    });
+    controller.receiveState(raw);
+    controller.receiveActivity({ sequence: 1, busy: 0, switchingEnabled: 1 });
+    expect(controller.input('confirm', 'E')).toBe(true);
+    expect(controller.input('back', 'Q')).toBe(true);
+    expect(sent).toHaveLength(0);
+    expect(controller.input('back', 'Q')).toBe(true);
+    expect(sent.map(command => command.name)).toEqual(['CloseWorkspaceOverview']);
+    await wait();
+    const unsubscribe = controller.subscribe(view => {
+      expect(view.state?.open).toBe(true);
+      expect(view.state?.draftCount).toBe(1);
+      expect(view.message).toBe('Apply refused.');
+    });
+    unsubscribe();
+    expect(controller.input('confirm', 'Enter')).toBe(true);
+    expect(controller.input('confirm', 'E')).toBe(true);
+    expect(sent.map(command => command.name)).toEqual(['CloseWorkspaceOverview', 'FocusWorkspaceWindow']);
+    await wait();
+  } finally {
+    for (const [field, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, field, descriptor);
+      else Reflect.deleteProperty(globalThis, field);
+    }
+  }
 });
 
 test('a warm exact-session reuse token attaches the same decoded image with no second decode', async () => {

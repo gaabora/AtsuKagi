@@ -398,7 +398,10 @@ class SyntheticWorkspaces extends AKPlugin {
 
   HideSyntheticWorkspaceOverview() {
     try return this._service.HideSyntheticWorkspaceOverview()
-    finally this._setOverviewInputOpen(false)
+    finally {
+      if (!IsObject(this._overviewRuntime) || !this._overviewRuntime.IsOpen())
+        this._setOverviewInputOpen(false)
+    }
   }
 
   ToggleSyntheticWorkspaceOverview() {
