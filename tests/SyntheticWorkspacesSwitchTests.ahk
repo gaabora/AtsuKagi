@@ -1667,6 +1667,92 @@ class SyntheticWorkspacesSwitchTests {
          Yunit.assert(before["reason"] = "event-geometry" && before["transactionId"] = after["transactionId"] && before["runtimeRecordId"] = after["runtimeRecordId"] && InStr(after["actual"], "cover=above"), "repair evidence must link one live window, trigger, and transaction to the result")
       } finally runtime.Stop()
    }
+
+   T77_HiddenHaribolShellDisappearingDuringReadBackDoesNotRetryRepair() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceBatchSnapshotBackend([CreateSyntheticWorkspaceSwitchSnapshot(7701)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      try {
+         runtime.SwitchWorkspace(model.GetActiveWorkspaceId())
+         snapshots.SetSnapshot(CreateSyntheticWorkspaceSwitchSnapshot(7702, Map("pid", 900, "isHaribolShell", true, "visible", false)))
+         snapshots.OnBatch := () => snapshots.SnapshotsByHwnd.Has(7702) && snapshots.SnapshotsByHwnd.Delete(7702)
+         runtime._requestStackRepair(true, "event-show")
+         runtime._repairWorkspaceStack()
+         Yunit.assert(!snapshots.SnapshotsByHwnd.Has(7702), "the hidden Haribol window must disappear during read-back")
+         Yunit.assert(placement.LastPlan["windows"].Length = 1 && !placement.LastPlan["shellHwnds"].Length, "do not plan placement for a hidden Haribol window")
+         Yunit.assert(runtime.IsSwitchingEnabled() && placement.ApplyCount = 2 && snapshots.BatchCount = 2, "background repair must finish without retrying")
+         Yunit.assert(model.GetRevision() = 2 && !runtime.LastSwitchError)
+      } finally runtime.Stop()
+   }
+
+   T78_VisibleHaribolShellDisappearingDuringReadBackStillRequiresRepair() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      shell := CreateSyntheticWorkspaceSwitchSnapshot(7802, Map("pid", 900, "isHaribolShell", true))
+      snapshots := SyntheticWorkspaceBatchSnapshotBackend([CreateSyntheticWorkspaceSwitchSnapshot(7801), shell])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      try {
+         snapshots.OnBatch := () => snapshots.SnapshotsByHwnd.Has(7802) && snapshots.SnapshotsByHwnd.Delete(7802)
+         runtime.SwitchWorkspace(model.GetActiveWorkspaceId())
+         Yunit.assert(!runtime.Cache.HasHwnd(7802), "read-back must remove the closed Haribol window")
+         Yunit.assert(runtime.IsSwitchingEnabled() && model.GetRevision() = 1 && placement.ApplyCount = 2 && snapshots.BatchCount = 2, "retry if a planned visible shell closed before confirmation")
+      } finally runtime.Stop()
+   }
+
+   T79_VisibleForeignWindowReusingHaribolShellHandleStillBlocksCommit() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      shell := CreateSyntheticWorkspaceSwitchSnapshot(7902, Map("pid", 900, "isHaribolShell", true))
+      snapshots := SyntheticWorkspaceBatchSnapshotBackend([CreateSyntheticWorkspaceSwitchSnapshot(7901), shell])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      try {
+         snapshots.OnBatch := ReuseSyntheticWorkspaceSwitchWindow.Bind(snapshots, 7902)
+         try runtime.SwitchWorkspace(model.GetActiveWorkspaceId())
+         retries := GetSyntheticWorkspaceTraceStages(runtime.Diagnostics, "retry")
+         retryReason := retries.Length = 1 ? retries[1]["details"]["reason"] : ""
+         Yunit.assert(InStr(retryReason, "class=shell") && InStr(retryReason, "property=identity"), "a visible window replacing the shell must invalidate the first plan")
+         Yunit.assert(snapshots.BatchCount = 2 && !model.GetRevision() && InStr(runtime.LastSwitchError, "property=identity"), "another visible replacement must block the retry too")
+      } finally runtime.Stop()
+   }
+
+   T80_HiddenHaribolShellEventsDoNotQueueRepairButShowDoes() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceBatchSnapshotBackend([CreateSyntheticWorkspaceSwitchSnapshot(8001)])
+      events := SyntheticWorkspaceQueuedSwitchEventService()
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, events, placement)
+      runtime.Start()
+      try {
+         runtime.SwitchWorkspace(model.GetActiveWorkspaceId())
+         shell := CreateSyntheticWorkspaceSwitchSnapshot(8002, Map("pid", 900, "isHaribolShell", true, "visible", false))
+         snapshots.SetSnapshot(shell)
+         events._onWinEvent(0, WindowsSyntheticWorkspaceWindowEventService.EVENT_OBJECT_CREATE, 8002, 0, 0, 0, 1)
+         runtime.Reconcile()
+         Yunit.assert(runtime.Cache.HasHwnd(8002) && placement.ApplyCount = 1, "keep a hidden shell in the cache without a repair on create")
+         snapshots.SnapshotsByHwnd.Delete(8002)
+         events._onWinEvent(0, WindowsSyntheticWorkspaceWindowEventService.EVENT_OBJECT_DESTROY, 8002, 0, 0, 0, 2)
+         runtime.Reconcile()
+         Yunit.assert(!runtime.Cache.HasHwnd(8002) && placement.ApplyCount = 1, "a hidden shell may close without a repair")
+         snapshots.SetSnapshot(shell)
+         runtime.Reconcile()
+         Yunit.assert(runtime.Cache.HasHwnd(8002) && placement.ApplyCount = 1, "finding a hidden shell on the next scan does not require repair either")
+         shell["visible"] := true
+         events._onWinEvent(0, WindowsSyntheticWorkspaceWindowEventService.EVENT_OBJECT_SHOW, 8002, 0, 0, 0, 3)
+         runtime.Reconcile()
+         Yunit.assert(placement.ApplyCount = 2 && placement.LastPlan["shellHwnds"].Length = 1 && placement.LastPlan["shellHwnds"][1] = 8002, "showing the shell must restore its band")
+      } finally runtime.Stop()
+   }
+}
+
+ReuseSyntheticWorkspaceSwitchWindow(snapshots, windowHwnd) {
+   replacement := snapshots.SnapshotsByHwnd[windowHwnd].Clone()
+   replacement["pid"] += 1
+   replacement["isHaribolShell"] := false
+   snapshots.SetSnapshot(replacement)
 }
 
 DelaySyntheticWorkspaceGeometryForRepair(runtime, snapshots, record, isExpected, plan, placement) {

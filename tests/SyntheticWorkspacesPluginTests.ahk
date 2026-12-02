@@ -163,10 +163,16 @@ class SyntheticWorkspaceStartupAppTestDouble {
 class SyntheticWorkspaceDiagnosticRuntimeTestDouble extends SyntheticWorkspaceRuntimeTestDouble {
    LastSwitchError := ""
    SwitchingEnabled := true
+   Busy := false
+   BackgroundWorkPaused := false
 
    IsSwitchingEnabled() {
       return this.SwitchingEnabled
    }
+
+   IsBusy() => this.Busy
+
+   IsBackgroundWorkPaused() => this.BackgroundWorkPaused
 }
 
 class SyntheticWorkspaceFailingLogPlugin extends SyntheticWorkspaces {
@@ -481,6 +487,24 @@ class SyntheticWorkspacesPluginTests {
       Yunit.assert(failed && files.Length = 1, "a construction failure must flush its own run log")
       content := FileRead(files[1], "UTF-8")
       Yunit.assert(InStr(content, "startup.failure") && InStr(content, "session.start") && !InStr(content, "Private"), "the failed-start log must retain the safe error and session boundary")
+   }
+
+   T23_SettingsStatusReportsAWorkspaceTransactionOrOverviewScopeAsBusy() {
+      runtime := SyntheticWorkspaceDiagnosticRuntimeTestDouble()
+      service := SyntheticWorkspaceService(0, runtime)
+      plugin := SyntheticWorkspaces(Map(), service)
+      try {
+         plugin._init()
+         Yunit.assert(!plugin.GetSettingsRuntimeStatus()["overviewBusy"])
+         runtime.Busy := true
+         status := plugin.GetSettingsRuntimeStatus()
+         Yunit.assert(status["overviewBusy"] && status["switchingEnabled"])
+         runtime.Busy := false
+         runtime.BackgroundWorkPaused := true
+         Yunit.assert(plugin.GetSettingsRuntimeStatus()["overviewBusy"])
+         runtime.BackgroundWorkPaused := false
+         Yunit.assert(!plugin.GetSettingsRuntimeStatus()["overviewBusy"])
+      } finally plugin._shutdown()
    }
 }
 

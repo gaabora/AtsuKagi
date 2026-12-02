@@ -78,6 +78,8 @@ Default section order:
 
 When the user requests a durable behavior change, record it here or in the relevant child AGENTS.md
 
+- For a reported bug with a clear, local fix, state the scope and continue without a separate approval. This exception to the edit approval rule does not allow changes to the working desktop or work outside the request.
+
 ## Child DOX Index
 
 - [`.deleted/AGENTS.md`](.deleted/AGENTS.md): files kept outside active source and test paths instead of being deleted.

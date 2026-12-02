@@ -91,6 +91,7 @@
 - Workspace settings callbacks accept only a typed appearance request, a reset workspace ID, or the `overview`/`restore` command allowlist. Return safe status data without native handles or private paths; run window actions through central dispatch.
 - Workspace window actions leave the settings WebView callback before execution. `AKGui` accepts one request ID, runs the command from a one-shot timer, rechecks availability through the app method, and posts the real result through a typed WebView message. A queue reply is not action success. Closing settings cancels a queued request; an already-running request stays busy until completion and cannot reply to a replacement view.
 - Workspace action availability follows the current runtime, not only the saved plugin-enable switch. A pending disable must not remove recovery before reload.
+- A busy workspace engine or overview command gives Open overview a fixed retry message. Busy alone does not disable Open overview or Restore all windows. If the action fails, use the new availability and safe status before the generic error. Keep raw error details in Logs.
 - `AKBase.ShowInfo` supports `info`, `success`, `warning`, and `error` notification styles through its fourth parameter.
 - `AKBase.ShowInfo` uses live `[GENERAL]` notification appearance settings; a timeout of `-1` uses `NotificationDurationMs`.
 - The General settings page owns global notification position, typography, padding, width, corner radius, and border controls.

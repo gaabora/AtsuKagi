@@ -1631,6 +1631,7 @@ class AKApp extends AKBase {
     snapshot["loaded"] := loaded
     snapshot["running"] := running
     snapshot["switchingEnabled"] := switchingEnabled
+    snapshot["overviewBusy"] := !!runtimeStatus.Get("overviewBusy", false)
     snapshot["status"] := status
     snapshot["message"] := message
     snapshot["startupStage"] := startupStage
@@ -1671,8 +1672,8 @@ class AKApp extends AKBase {
     return this._syntheticWorkspaceSettingsResult(result)
   }
 
-  _syntheticWorkspaceSettingsResult(result) {
-    result["settings"] := this.GetSyntheticWorkspaceSettingsSnapshot()
+  _syntheticWorkspaceSettingsResult(result, snapshot?) {
+    result["settings"] := IsSet(snapshot) ? snapshot : this.GetSyntheticWorkspaceSettingsSnapshot()
     return jsongo.Stringify(result)
   }
 
@@ -1681,13 +1682,23 @@ class AKApp extends AKBase {
     if (Type(command) != "String" || !actions.Has(command))
       return this._jsonAtomicResult(false, "Unknown workspace settings action.")
     snapshot := this.GetSyntheticWorkspaceSettingsSnapshot()
-    if (!snapshot[command = "overview" ? "canOpenOverview" : "canRestoreWindows"])
-      return this._syntheticWorkspaceSettingsResult(Map("ok", false, "error", snapshot["actionReason"]))
+    reason := this._syntheticWorkspaceSettingsActionError(command, snapshot)
+    if (reason != "")
+      return this._syntheticWorkspaceSettingsResult(Map("ok", false, "error", reason), snapshot)
     result := this.RunActionWithResult(actions[command])
+    snapshot := this.GetSyntheticWorkspaceSettingsSnapshot()
     safeResult := Map("ok", !!result["ok"])
-    if (!result["ok"])
-      safeResult["error"] := "The workspace action failed. Open Logs for details."
-    return this._syntheticWorkspaceSettingsResult(safeResult)
+    if (!result["ok"]) {
+      reason := this._syntheticWorkspaceSettingsActionError(command, snapshot)
+      safeResult["error"] := reason != "" ? reason : "The workspace action failed. Open Logs for details."
+    }
+    return this._syntheticWorkspaceSettingsResult(safeResult, snapshot)
+  }
+
+  _syntheticWorkspaceSettingsActionError(command, snapshot) {
+    if (!snapshot[command = "overview" ? "canOpenOverview" : "canRestoreWindows"])
+      return snapshot["actionReason"]
+    return command = "overview" && snapshot["overviewBusy"] ? "Wait for the current workspace action to finish, then try again." : ""
   }
 
   SaveAutomationsFromSettings(payload) {

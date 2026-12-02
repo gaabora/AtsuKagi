@@ -402,8 +402,10 @@ class SyntheticWorkspaceRuntime {
       seenHwnds[windowHwnd] := true
       existingRecord := this.Cache.GetByHwnd(windowHwnd)
       if (!IsObject(existingRecord) || this._reconciliationSnapshotChanged(existingRecord, summary)) {
+        wasShell := IsObject(existingRecord) && this._getWindowRole(existingRecord, false) = "shell"
         refreshedRecord := this._refreshWindow(windowHwnd)
-        if (!IsObject(existingRecord) && IsObject(refreshedRecord) && refreshedRecord.Classification != "ignored")
+        currentRole := IsObject(refreshedRecord) ? this._getWindowRole(refreshedRecord, false) : "ignored"
+        if ((!IsObject(existingRecord) && currentRole != "ignored") || wasShell != (currentRole = "shell"))
           this._stackRepairRequested := true
       } else
         existingRecord.UpdateObservedStackIndex(summary.Get("stackIndex", existingRecord.State.Observed.Get("stackIndex", 0)))
@@ -1423,8 +1425,10 @@ class SyntheticWorkspaceRuntime {
   }
 
   _getWindowRole(record, isActive) {
-    if (record.Classification = "shell")
-      return record.IsHaribolShell ? "shell" : "ignored"
+    if (record.Classification = "shell") {
+      state := record.State.Observed
+      return record.IsHaribolShell && record.Responsive && state["visible"] && !state["minimized"] && !state["cloaked"] ? "shell" : "ignored"
+    }
     if (record.Classification = "unsupported")
       return "unsupported"
     if (this._isManageableRecord(record))
@@ -1571,7 +1575,7 @@ class SyntheticWorkspaceRuntime {
       return this._handleTransactionWindowEvent(eventType, windowHwnd)
     if (eventType = "destroy") {
       destroyedRecord := this.Cache.GetByHwnd(windowHwnd)
-      affectsStack := IsObject(destroyedRecord) && destroyedRecord.Classification != "ignored"
+      affectsStack := IsObject(destroyedRecord) && this._getWindowRole(destroyedRecord, false) != "ignored"
       removed := this.Cache.RemoveByHwnd(windowHwnd)
       if (affectsStack)
         this._requestStackRepair(true)
@@ -1582,7 +1586,7 @@ class SyntheticWorkspaceRuntime {
     if (eventType != "create" && eventType != "show" && eventType != "activate" && eventType != "title" && eventType != "state" && eventType != "geometry" && eventType != "stack")
       return false
     priorRecord := this.Cache.GetByHwnd(windowHwnd)
-    priorClass := IsObject(priorRecord) ? priorRecord.Classification : "ignored"
+    priorRole := IsObject(priorRecord) ? this._getWindowRole(priorRecord, false) : "ignored"
     record := this._refreshWindow(windowHwnd)
     if (!IsObject(record))
       return false
@@ -1600,9 +1604,11 @@ class SyntheticWorkspaceRuntime {
         }
       }
     }
-    if (record.Classification != "ignored" && eventType != "title" && eventType != "activate")
-      this._requestStackRepair(eventType = "create" || eventType = "show", "event-" eventType)
-    if (record.Classification != "ignored" || priorClass != "ignored")
+    currentRole := this._getWindowRole(record, false)
+    shellChanged := (priorRole = "shell") != (currentRole = "shell")
+    if (shellChanged || (currentRole != "ignored" && eventType != "title" && eventType != "activate"))
+      this._requestStackRepair(shellChanged || eventType = "create" || eventType = "show", "event-" eventType)
+    if (currentRole != "ignored" || priorRole != "ignored")
       this._queueWindowEventUpdate()
     return true
   }

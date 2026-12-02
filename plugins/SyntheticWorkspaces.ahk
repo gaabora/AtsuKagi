@@ -133,12 +133,14 @@ class SyntheticWorkspaces extends AKPlugin {
     running := HasMethod(this._service, "IsRunning") && this._service.IsRunning()
     runtime := HasProp(this._service, "_workspaceRuntime") ? this._service._workspaceRuntime : 0
     switchingEnabled := running && IsObject(runtime) && HasMethod(runtime, "IsSwitchingEnabled") && runtime.IsSwitchingEnabled()
+    overviewBusy := running && IsObject(runtime) && ((HasMethod(runtime, "IsBusy") && runtime.IsBusy())
+      || (HasMethod(runtime, "IsBackgroundWorkPaused") && runtime.IsBackgroundWorkPaused()))
     failed := IsObject(runtime) && HasProp(runtime, "LastSwitchError") && runtime.LastSwitchError != ""
     if (failed)
       this._reportRuntimeFailure(runtime.LastSwitchError)
     else
       this._lastReportedRuntimeError := ""
-    return Map("running", !!running, "switchingEnabled", !!switchingEnabled, "failed", !!failed)
+    return Map("running", !!running, "switchingEnabled", !!switchingEnabled, "failed", !!failed, "overviewBusy", !!overviewBusy)
   }
 
   _reportRuntimeFailure(message) {

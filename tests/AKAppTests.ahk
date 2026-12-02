@@ -712,6 +712,47 @@ class AKAppTests {
       app.RefreshInputOwnedHotkeys()
       Yunit.assert(app.Bound.Length = 1 && app.Disabled.Length = 1, "unchanged ownership must not perform native work")
    }
+
+   T46_BusyOverviewCanRetryAndDoesNotBlockRestore() {
+      app := AKAppWorkspaceSettingsAppFake()
+      Yunit.assert(app.AddPlugin("SyntheticWorkspaces"))
+      gui := AKAppWorkspaceActionGuiFake(app)
+      app.OverviewBusy := true
+      Yunit.assert(jsongo.Parse(gui._queueSyntheticWorkspaceSettingsAction(gui._settingsGui, "overview", "during-action"))["ok"])
+      gui._runPendingWorkspaceSettingsAction()
+      result := jsongo.Parse(gui.Replies[1]["result"])
+      Yunit.assert(!result["ok"] && result["error"] = "Wait for the current workspace action to finish, then try again.")
+      Yunit.assert(result["settings"]["overviewBusy"] && result["settings"]["canOpenOverview"] && result["settings"]["canRestoreWindows"])
+      Yunit.assert(app.ActionCalls.Length = 0 && !IsObject(gui._workspaceActionRequest))
+
+      app.OverviewBusy := false
+      Yunit.assert(jsongo.Parse(gui._queueSyntheticWorkspaceSettingsAction(gui._settingsGui, "overview", "after-action"))["ok"])
+      gui._runPendingWorkspaceSettingsAction()
+      Yunit.assert(jsongo.Parse(gui.Replies[2]["result"])["ok"] && app.ActionCalls[1] = "overview")
+
+      app.OverviewBusy := true
+      Yunit.assert(jsongo.Parse(app.RunSyntheticWorkspaceSettingsAction("restore"))["ok"] && app.ActionCalls[2] = "restore")
+   }
+
+   T47_OverviewDispatchFailureUsesSafeRefreshedStatus() {
+      for failure in ["busy", "stopped", "unknown"] {
+         app := AKAppWorkspaceSettingsAppFake()
+         Yunit.assert(app.AddPlugin("SyntheticWorkspaces"))
+         app.OverviewFailure := failure
+         resultJson := app.RunSyntheticWorkspaceSettingsAction("overview")
+         result := jsongo.Parse(resultJson)
+         Yunit.assert(!result["ok"] && app.ActionCalls.Length = 1)
+         Yunit.assert(!InStr(resultJson, "private") && !InStr(resultJson, "Stack:"), "settings must not contain exception details")
+         Yunit.assert(InStr(app.Logs[app.Logs.Length].text, "private"), "the real error must be in Logs")
+         Yunit.assert(result["settings"]["canRestoreWindows"])
+         if (failure = "busy")
+            Yunit.assert(result["settings"]["canOpenOverview"] && result["error"] = "Wait for the current workspace action to finish, then try again.")
+         else if (failure = "stopped")
+            Yunit.assert(!result["settings"]["canOpenOverview"] && result["error"] = "Workspace switching stopped after an error. Restore the windows or reload the app.")
+         else
+            Yunit.assert(result["settings"]["canOpenOverview"] && result["error"] = "The workspace action failed. Open Logs for details.")
+      }
+   }
 }
 
 class AKAppOwnershipRefreshFake extends AKApp {
@@ -866,6 +907,8 @@ class AKAppWorkspaceSettingsAppFake extends AKAppStartupAppFake {
       this.RuntimeRunning := true
       this.RuntimeSwitchingEnabled := true
       this.RuntimeFailed := false
+      this.OverviewBusy := false
+      this.OverviewFailure := ""
       this._pluginsReadyNotified := true
       this.ToggleSucceeds := true
    }
@@ -1030,11 +1073,19 @@ class SyntheticWorkspaces extends AKAppStartupFailingPluginFake {
    }
 
    GetSettingsRuntimeStatus() {
-      return Map("running", this.App.RuntimeRunning, "switchingEnabled", this.App.RuntimeSwitchingEnabled, "failed", this.App.RuntimeFailed)
+      return Map("running", this.App.RuntimeRunning, "switchingEnabled", this.App.RuntimeSwitchingEnabled, "failed", this.App.RuntimeFailed, "overviewBusy", this.App.OverviewBusy)
    }
 
    ShowSyntheticWorkspaceOverview() {
       this.App.ActionCalls.Push("overview")
+      if (this.App.OverviewFailure = "busy")
+         this.App.OverviewBusy := true
+      else if (this.App.OverviewFailure = "stopped") {
+         this.App.RuntimeSwitchingEnabled := false
+         this.App.RuntimeFailed := true
+      }
+      if (this.App.OverviewFailure != "")
+         throw Error("Test error with C:\private\state.json")
    }
 
    RestoreAllSyntheticWorkspaceWindows() {
