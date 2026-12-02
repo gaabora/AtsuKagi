@@ -6,18 +6,21 @@
 
 ## Ownership
 
-- `overview.html` owns the nine-cell page shell and visible controls.
-- `overview.css` owns equal grid cells, monitor previews, window rectangles, and non-color state markers.
-- `overview.js` owns local selection, pointer drag state, typed host requests, and revision-safe replies.
+- `overview.html` owns the document, security policy, and Svelte mount point.
+- `OverviewShell.svelte` owns the nine fixed grid cells and the Control Center with shared KoMandir buttons.
+- `overview-shell.css` owns full-cell desktop color, monitor previews, window cards, outlines, and the drag image.
+- `overview-controller.js` owns the slot previews, local selection, pointer drag state, typed host requests, and revision-safe replies.
+- `overview-entry.js` mounts the shell before starting the controller. See `OVERVIEW_BUILD.md` for the local build and dependency pins.
+- `overview.js` and `overview.css` are generated WebView assets. Change their sources, then rebuild these two files together.
 
 ## Local Contracts
 
 - Use the slot badges and colors from `SYNTHETIC_WORKSPACES_OVERVIEW.md`.
-- Keep the center as a focusable Control Center placeholder, not a ninth workspace.
+- Fill the viewport with exactly three equal rows and three equal columns. Do not place controls or spacing outside the grid. The focusable Control Center has Close, status, hints, and Journal controls. It is not a ninth workspace.
 - Native input owns keyboard actions. JavaScript receives actions from the host and must not dispatch the same key a second time.
 - Enter and Escape remain available. The host supplies additional confirm and back keys, with E and Q as defaults.
 - Enter on a nonempty workspace enters window selection. Enter on a window switches and focuses it; an empty workspace switches directly.
-- A click on a workspace opens it, empty or not. A click on a window opens that window. Close is the only main toolbar action. Keep compact spacing and use background fills and text instead of decorative borders. Keep the keyboard focus outline.
+- A click on a workspace opens it, empty or not. A click on a window opens that window. Keep the keyboard focus outline separate from the last-active window outline. Put the window title above its center icon.
 - Keep drag state local until one valid cross-workspace drop. Use the actual release point. Prevent browser image drag. Only display assignments from the host; do not move a preview before confirmation.
 - Window mutations require an explicit `switchingEnabled` value of `true` or `1`. A missing, false, or zero value blocks drag, focus, and workspace-switch requests, including commands already being selected when a stopped-state push arrives. Keep view-only selection, Back, and Close available. Show the stopped-state reason before an older command error.
 - `WorkspaceOverview.receiveActivity({sequence, busy, phase, attempt, switchingEnabled})` carries live engine status outside workspace state and both revisions. Require known activity, both switching capabilities, and idle status before window actions. Allow one local action request at a time and show a short wait reason. Keep an existing drag during temporary busy updates. If the engine is still busy at release, show the reason and do not queue the drop. Accept valid older activity as a no-op; an idle update must not override a stopped workspace snapshot.
@@ -29,13 +32,14 @@
 - Keep the Journal collapsed by default and outside workspace model state. It holds at most 300 combined local and host rows and survives Hide/Show. Record only overview action inputs, local selections, sent commands, confirmed host results, and drag start/drop/cancel reasons. Never record passive keys or each pointer move.
 - `WorkspaceOverview.receiveDiagnostics(snapshot)` updates only the Journal. Merge host rows by sequence, map host time through `nowMs`, and keep the last seen host sequence after Clear view so old rows do not return. Journal changes must not change either revision or take focus.
 - Copy and Clear view are local user actions, not host commands. Copy uses the clipboard API or a user-gesture fallback and restores focus. Preserve Journal scroll while the user reads older rows. Confirm on a focused overview button activates that button, including Journal controls, rather than a workspace command.
-- Combine view updates into one animation frame. Rebuild grid nodes only after monitor or workspace display changes, and never during an active pointer gesture. Update local selection in place. Combine Journal text updates with one 50 ms timer. Neither timer delays command dispatch. `getRenderStats()` returns detached render counts and times; slow frames can add a local timing row without scheduling another grid render.
+- Combine view updates into one animation frame. Keep the Svelte slot nodes and Control Center controls mounted. Rebuild a preview only when its display data changes and never during an active pointer gesture. Update local selection in place. Combine Journal text updates with one 50 ms timer. Neither timer delays command dispatch. `getRenderStats()` returns detached render counts and times; slow frames can add a local timing row without scheduling another grid render.
 - Treat window titles and application metadata as text, not HTML.
-- Keep all frontend files in compiled-build resources.
+- Ship only `overview.html`, `overview.css`, and `overview.js` as compiled app resources. Do not include source files or build tools in the WebView asset allowlist.
 
 ## Work Guidance
 
-- Use local assets only. Do not add frontend packages for this small page.
+- Use Svelte and the pinned local karatala-ts packages for shared controls. The shipped overview uses no network, remote assets, or developer server.
+- Run `bun run build` from this folder to regenerate the two overview assets with the local toolchain. See `OVERVIEW_BUILD.md` for setup.
 - Keep labels short and readable, including warnings and keyboard hints.
 
 ## Verification

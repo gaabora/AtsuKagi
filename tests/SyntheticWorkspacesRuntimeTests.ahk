@@ -320,6 +320,36 @@ class SyntheticWorkspacesRuntimeTests {
       Yunit.assert(secondRecord.RuntimeRecordId = "runtime-2" && thirdRecord.RuntimeRecordId = "runtime-3", "runtime IDs should not be reused during the session")
    }
 
+   T19_WorkspaceIndexFollowsAssignmentAndRecordLifetime() {
+      cache := SyntheticWorkspaceRuntimeWindowCache()
+      mainRecord := cache.Upsert(CreateSyntheticWorkspaceRuntimeSnapshot(201), "workspace-1")
+      otherRecord := cache.Upsert(CreateSyntheticWorkspaceRuntimeSnapshot(202))
+      Yunit.assert(cache.Count() = 2 && cache.GetByWorkspaceId("").Length = 0)
+      initialGroup := cache.GetByWorkspaceId("workspace-1")
+      Yunit.assert(initialGroup.Length = 1 && initialGroup[1] == mainRecord)
+      initialGroup.Pop()
+      Yunit.assert(cache.GetByWorkspaceId("workspace-1").Length = 1, "the group array must not expose the index")
+      mainRecord.AssignWorkspace("WORKSPACE-1")
+      Yunit.assert(cache.GetByWorkspaceId("workspace-1").Length = 0 && cache.GetByWorkspaceId("WORKSPACE-1")[1] == mainRecord, "workspace IDs are case-sensitive")
+      mainRecord.AssignWorkspace("workspace-2")
+      mainRecord.AssignWorkspace("workspace-2")
+      Yunit.assert(cache.GetByWorkspaceId("workspace-1").Length = 0 && cache.GetByWorkspaceId("workspace-2").Length = 1)
+      mainRecord.AssignWorkspace("workspace-1")
+      Yunit.assert(cache.GetByWorkspaceId("workspace-2").Length = 0 && cache.GetByWorkspaceId("workspace-1")[1] == mainRecord, "rollback restores membership through the same assignment method")
+      cache.Upsert(CreateSyntheticWorkspaceRuntimeSnapshot(201), "workspace-2")
+      Yunit.assert(cache.GetByWorkspaceId("workspace-1").Length = 0 && cache.GetByWorkspaceId("workspace-2")[1] == mainRecord)
+      replacement := cache.Upsert(CreateSyntheticWorkspaceRuntimeSnapshot(201, Map("pid", 3001)), "workspace-3")
+      mainRecord.AssignWorkspace("workspace-3")
+      Yunit.assert(cache.GetByWorkspaceId("workspace-2").Length = 0 && cache.GetByWorkspaceId("workspace-3").Length = 1 && cache.GetByWorkspaceId("workspace-3")[1] == replacement)
+      cache.RemoveByHwnd(201)
+      replacement.AssignWorkspace("workspace-1")
+      Yunit.assert(cache.GetByWorkspaceId("workspace-3").Length = 0 && cache.GetByWorkspaceId("workspace-1").Length = 0)
+      otherRecord.AssignWorkspace("workspace-1")
+      cache.Clear()
+      otherRecord.AssignWorkspace("workspace-2")
+      Yunit.assert(cache.Count() = 0 && cache.GetByWorkspaceId("workspace-1").Length = 0 && cache.GetByWorkspaceId("workspace-2").Length = 0)
+   }
+
    T03_BackendClassifiesEveryCanonicalClassWithReason() {
       global Yunit
       backend := WindowsSyntheticWorkspaceWindowBackend(0, 0, 900)

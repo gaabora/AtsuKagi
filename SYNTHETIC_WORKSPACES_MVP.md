@@ -68,7 +68,7 @@ Verification: 84 checks in the identity, schema, state-store, and persistence su
 - ✅ Implement the workspace and window display in [`OVERVIEW-4`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-4).
 - ✅ Implement MVP selection, keyboard navigation, and basic window movement in [`OVERVIEW-5`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-5).
 - ✅ Implement the MVP bridge commands and revision rules in [`OVERVIEW-9`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-9).
-- ✅ Keep the center Control Center cell as the placeholder defined in [`OVERVIEW-7`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-7).
+- ✅ Keep a separate middle cell for the Control Center defined in [`OVERVIEW-7`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-7).
 
 Stage result: users can see all eight workspaces, select a workspace or window, and move a window between workspaces.
 

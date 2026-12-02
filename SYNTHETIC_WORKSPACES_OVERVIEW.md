@@ -67,9 +67,9 @@ Display rules:
 ### Host and grid
 
 - Use a separate borderless `WebViewGui`, not the settings WebView.
-- Open at the selected monitor's work-area bounds according to `UI-D01`.
-- Use CSS Grid with three equal columns and three equal rows.
-- Reserve the middle cell for the Control Center.
+- Open at the selected monitor's full bounds according to `UI-D01`.
+- Use a full-screen CSS Grid with three equal columns and three equal rows. Do not put margins, gaps, controls, or the Journal around it.
+- Put the Close action, status, key hints, and Journal in the middle Control Center cell.
 - Give each workspace cell stable `data-slot` and `data-workspace-id` values.
 - Scale all current monitor work areas into each workspace preview and show clear monitor boundaries.
 - Use Pointer Events for mouse and touch interaction and support keyboard focus.
@@ -133,7 +133,7 @@ Visual states:
 - `Escape` goes back one level and then closes the overview.
 - Keep `Enter` and `Escape` available. `OverviewConfirmKeys` and `OverviewBackKeys` add comma-separated single keys, with physical `E` and `Q` as defaults. Empty values remove only the extra keys. Reject overlaps between confirm, back, and WASD navigation.
 - Extra keys act only while the overview has foreground focus. The global CapsLock overview toggle remains available when focus is elsewhere.
-- Clicking a workspace opens that workspace, empty or not. Clicking a window opens its workspace and focuses that window. The only main toolbar action is Close. Keyboard navigation keeps both selection levels.
+- Clicking a workspace opens that workspace, empty or not. Clicking a window opens its workspace and focuses that window. Close is in the Control Center. Keyboard navigation keeps both selection levels.
 - Search and configuration keys are not active in the MVP.
 
 ### Basic window movement
@@ -219,9 +219,9 @@ Window quick settings include:
 <a id="overview-7"></a>
 ## OVERVIEW-7: Control Center
 
-### MVP placeholder
+### Base controls
 
-For the MVP, the middle cell is present, focusable, and clearly named Control Center. It does not need search, launch, pin, or widget behavior.
+The middle cell is focusable and clearly named Control Center. It shows the Close action, status, key hints, and Journal. It does not yet have search, launch, pin, or widget behavior.
 
 ### Later full Control Center
 
@@ -351,7 +351,7 @@ Bridge rules:
 
 ### Action journal
 
-- Show a Journal below the grid, collapsed by default, with Copy and Clear view controls and a scroll area. Keep at most 300 rows and preserve manual scroll position.
+- Show a Journal in the Control Center, collapsed by default, with Copy and Clear view controls and a scroll area. Keep at most 300 rows and preserve manual scroll position.
 - Record only action-related input: overview navigation, selection, buttons, and drag start, drop, or cancellation. Do not record ordinary typing, pointer movement, or unrelated controls.
 - Distinguish local selection, sent requests, confirmed results, rejection, retry, and rollback. Show the request and transaction IDs, safe window identity, source and destination workspace, actual final assignment, and phase and total durations. Show unknown time as unknown.
 - Split explicit action timings into native refresh, cache update, identity, plan, read-back, saving, overview projection, WebView setup, and input configuration. Keep frontend render counts and elapsed render time separate from total command time.
@@ -361,3 +361,31 @@ Bridge rules:
 - Also write safe host records to a new `logs/synthetic-workspaces-<UTC date-time>-<session>.jsonl` file beside the active config for each run with the plugin enabled. Keep earlier files. File output works without settings or overview, is separate from the memory limit and app debug level, and includes startup, shutdown, UTC milliseconds, sequence, and elapsed time. Queue output for timer batches; retry a busy file without a dialog. Normal exit makes a final write attempt; forced termination or an unavailable disk can lose pending records.
 - Include asynchronous state/input delivery failures. A receiver acknowledgement confirms only delivery, not a completed workspace action. Do not retry failed delivery from its own diagnostic record.
 - Do not include window titles, HWNDs, PIDs, file paths, full native snapshots, or arbitrary payloads in host records. Use runtime IDs and app names. Render all diagnostic text as text, not HTML.
+
+<a id="overview-11"></a>
+## OVERVIEW-11: Full-screen overview refresh
+
+The Svelte grid replaces the minimal overview presentation. Capture, outline settings, and placement modes below are the next work. Keep the host lifecycle, keyboard ownership, typed requests, and failure rules above. See [`PLAN-10`](SYNTHETIC_WORKSPACES_PLAN.md#plan-10) for progress.
+
+### Grid and shared UI
+
+- Fill the selected monitor's full bounds with three equal rows and three equal columns, including the area normally reserved for the taskbar. Do not place gaps, padding, a toolbar, buttons, or the Journal around the grid. Put the Close action, Journal, layout and appearance controls in the Control Center cell. Do not change the active workspace on other monitors.
+- Fill the eight workspace cells with their resolved workspace colors. Use each cell as its full preview surface. Keep monitor proportions and window positions and sizes relative to those monitors. A same-size monitor in one cell gives an approximate one-third scale per axis.
+- Use one copy of Svelte 5 and pin the shared `karatala-ts` checkout used by nearby apps. Use `@karatala/ui-komandir` controls and the KoMandir theme in the Control Center. Keep workspace geometry, placement, and request rules local to Haribol!. Ship `overview.html`, `overview.js`, and `overview.css` under the existing asset allowlist and content security policy. The production overview needs no network or developer server.
+- Keep keyboard focus, active-state labels for assistive tools, and safe stopped-state messages. Do not use color as the only signal. Keep the input router as the only owner of overview keyboard commands.
+
+### Windows and image delivery
+
+- Fill the whole window rectangle with the captured window image. Show its title over the image and center the app icon in the rectangle. Use the same title and icon on a solid fallback when the image is not available.
+- Downscale captures to the preview scale, at most about one third of the original width and height, and keep only compressed images in a bounded memory cache. Do not write images to disk, log them, or send them over the network. Test capture on sample windows first; do not capture protected content or wait on a non-responsive window. A closed or replaced window cannot inherit an old image.
+- Set the refresh policy per app, not per window title. The default is `On resize only`: take one initial image when available, then one new image after a size change has settled. Compare width and height, not screen position. Moving a window, changing focus, and opening the overview do not refresh an existing image. Any enabled periodic refresh uses a slow rate and runs only while its preview is visible. An app setting applies to all of its windows, but each window has its own image.
+- Do not capture or encode images in a workspace switch or pointer event. Send updates on a separate local channel with runtime IDs and a generation check. Patch only the affected window image; do not rebuild the grid or change command revisions. Bound both queued work and total image bytes.
+- Outline the last-active window on each workspace, including the current one. Use the per-window override first, then an available explicit window border color, then a color from its app icon. If none are available, use a readable fallback. Set or reset the override in the Control Center. Persist it only for a unique window profile; otherwise keep it for this session.
+
+### Drag, tiling, and motion
+
+- Use Trellis as a reference for behavior only. Implement drag, tiling, and animation locally, with no Trellis code or dependency.
+- Keep the full window rectangle, image, title, and centered icon under the pointer while dragging. Use a rounded 3 px colored outline on this drag image. Show the candidate placement in the destination before release.
+- Allow same-workspace and cross-workspace drops. With tiling off, show and commit the freeform rectangle relative to the target monitor. With tiling on for the destination workspace, show the tile target and affected order. A drop uses the destination's layout mode. Keep the previous freeform positions when tiling is turned off again. The initial template choice remains in [`STATE-7`](SYNTHETIC_WORKSPACES_STATE.md#state-7).
+- Send one guarded command on drop. Validate the session, source window, destination workspace and monitor, layout, and rectangle before moving any window. Persist only the verified result; a rejected drop returns to confirmed positions. Do not move a window on hover.
+- Animate visual positions without delaying commands or stealing pointer capture. Keep card identity through state and image updates. Use short transform animations with a reduced-motion mode and no animation for repeated unchanged state.

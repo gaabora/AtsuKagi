@@ -592,6 +592,16 @@ class SyntheticWorkspacesWindowsContractTests {
     }
   }
 
+  T38_CoverColorChangesAllExistingCoversInPlace() {
+    backend := WindowsSyntheticWorkspacePlacementBackend()
+    firstCover := {BackColor: "101820"}
+    secondCover := {BackColor: "101820"}
+    backend._coversByMonitor := Map(1, Map("gui", firstCover, "hwnd", 501), 2, Map("gui", secondCover, "hwnd", 502))
+    backend.SetCoverColor("2468AC")
+    Yunit.Assert(backend._coverColor = "2468AC" && firstCover.BackColor = "2468AC" && secondCover.BackColor = "2468AC", "use one color for existing and future covers")
+    Yunit.Assert(backend._coversByMonitor[1]["hwnd"] = 501 && backend._coversByMonitor[2]["hwnd"] = 502, "a color change must keep the cover handles")
+    backend._coversByMonitor.Clear()
+  }
 }
 
 SlowSyntheticWorkspaceRetryGuard(state) {

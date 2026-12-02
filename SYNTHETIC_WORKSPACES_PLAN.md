@@ -78,6 +78,8 @@ Portable workspace code must not call `WinGet*`, `WinMove`, `DllCall`, `GetKeySt
 
 Build the MVP as useful vertical stages. Do not leave the input layer, model, or backend disconnected for several phases.
 
+See [`PLAN-10`](#plan-10) for the approved overview and performance work on top of the existing overview.
+
 <a id="plan-6"></a>
 ## PLAN-6: Work outside the MVP
 
@@ -129,3 +131,14 @@ These items are outside the current design:
 - When the full synthetic workspaces plan is complete, start this document header with `# ✅ COMPLETED:`.
 - Update `README.md`, `ACTION_CATALOG.md`, plugin descriptors, settings, and `ROADMAP.md` only when related implementation exists.
 - Update every affected `AGENTS.md` and Child DOX Index during the final DOX pass.
+
+<a id="plan-10"></a>
+## PLAN-10: Overview and performance work
+
+- ✅ Keep live records grouped by workspace for overview projection and active-workspace capture. Automated checks cover assignment, rollback, record removal, and HWND reuse in [`STATE-5`](SYNTHETIC_WORKSPACES_STATE.md#state-5).
+- ✅ Use the active workspace color for native desktop covers. Automated checks use fake windows to check default colors, active and inactive edits, and failed switch attempts in [`STATE-6`](SYNTHETIC_WORKSPACES_STATE.md#state-6).
+- ✅ Port the overview to Svelte and shared `karatala-ts` UI. The hidden WebView checks the edge-to-edge 3 by 3 grid, Control Center, stable keyboard and pointer input, and local assets in [`OVERVIEW-11`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-11).
+- [ ] Add cached window images, per-app refresh settings, and last-active outline colors as defined in [`OVERVIEW-11`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-11). Test one initial capture, one capture after resize, no default periodic work, memory bounds, fallback, and stable grid nodes.
+- [ ] Add freeform and tiled drops with local previews and short animations, as defined in [`OVERVIEW-11`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-11). Check same- and cross-workspace moves, rejection, rollback, and saved positions.
+- [ ] Measure command and render time separately. Use the existing per-run journal and a large sample of ignored and managed windows. Find where full native reads are still needed before reducing them. Keep fresh identity, verification, and rollback checks in [`STATE-6`](SYNTHETIC_WORKSPACES_STATE.md#state-6).
+- [ ] With an approved desktop test, check actual cover colors and the overview on real monitors without changing the saved assignments.

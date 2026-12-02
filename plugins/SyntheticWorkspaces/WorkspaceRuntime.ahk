@@ -1,6 +1,7 @@
 #Include RuntimeWindowCache.ahk
 #Include WorkspaceGeometry.ahk
 #Include WorkspaceDiagnostics.ahk
+#Include SettingsDescriptor.ahk
 
 class SyntheticWorkspaceRuntime {
   __New(workspaceModel, windowBackend, runtimeWindowCache:=0, windowEventService:=0, placementBackend:=0, monitorBackend:=0, persistence:=0, diagnostics:=0) {
@@ -694,6 +695,7 @@ class SyntheticWorkspaceRuntime {
           this._lastCommittedPlan := plan
           this._stackRepairRequested := false
           committed := true
+          this._syncCoverColor()
           if (traceDestination)
             this._traceDestinationWindows(plan, traceDetails, true)
           return true
@@ -1119,8 +1121,8 @@ class SyntheticWorkspaceRuntime {
 
   _saveActiveObservedAsDesired() {
     activeWorkspaceId := this.Model.GetActiveWorkspaceId()
-    for record in this.Cache.GetAll() {
-      if (record.WorkspaceId != activeWorkspaceId || !this._isManageableRecord(record) || record.RestoredPlacementPending)
+    for record in this.Cache.GetByWorkspaceId(activeWorkspaceId) {
+      if (!this._isManageableRecord(record) || record.RestoredPlacementPending)
         continue
       this._captureDesiredPlacement(record.State.Desired, record.State.Observed)
     }
@@ -1694,8 +1696,22 @@ class SyntheticWorkspaceRuntime {
   }
 
   _notifyStateChanged() {
-    if (!this._transactionGuard && IsObject(this.OnChanged))
+    if (this._transactionGuard)
+      return
+    this._syncCoverColor()
+    if (IsObject(this.OnChanged))
       try this.OnChanged.Call()
+  }
+
+  _syncCoverColor() {
+    if (!IsObject(this.PlacementBackend) || !HasMethod(this.PlacementBackend, "SetCoverColor"))
+      return
+    static slotInfo := SyntheticWorkspaceSettingsDescriptor.GetSlotInfo()
+    workspaceId := this.Model.GetActiveWorkspaceId()
+    color := this.Model.GetWorkspace(workspaceId).CustomColor
+    if (color = "")
+      color := SubStr(slotInfo[this.Model.GetSlotForWorkspace(workspaceId)]["color"], 2)
+    try this.PlacementBackend.SetCoverColor(color)
   }
 
   _diagnosticNow() {

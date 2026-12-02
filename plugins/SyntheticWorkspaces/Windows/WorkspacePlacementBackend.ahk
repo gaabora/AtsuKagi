@@ -18,6 +18,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
   __New() {
     this.LastVerificationError := ""
     this._coversByMonitor := Map()
+    this._coverColor := "101820"
     this._temporaryTopmostByHwnd := Map()
     this._temporaryMinimizedByHwnd := Map()
     this._offscreenByHwnd := Map()
@@ -264,6 +265,14 @@ class WindowsSyntheticWorkspacePlacementBackend {
     return DllCall("GetForegroundWindow", "Ptr")
   }
 
+  SetCoverColor(color) {
+    if (this._coverColor = color)
+      return
+    this._coverColor := color
+    for monitorNumber, coverRecord in this._coversByMonitor
+      try coverRecord["gui"].BackColor := color
+  }
+
   RemoveAllCovers() {
     for monitorNumber, coverRecord in this._coversByMonitor {
       try coverRecord["gui"].Destroy()
@@ -299,7 +308,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
         workRight := workLeft + coverArea["width"]
         workBottom := workTop + coverArea["height"]
         coverGui := Gui("+ToolWindow -Caption +E0x08000000", "Haribol synthetic workspace cover")
-        coverGui.BackColor := "101820"
+        coverGui.BackColor := this._coverColor
         coverGui.Show("NA x" workLeft " y" workTop " w" (workRight - workLeft) " h" (workBottom - workTop))
         this._coversByMonitor[monitorNumber] := Map("gui", coverGui, "hwnd", coverGui.Hwnd, "left", workLeft, "top", workTop, "width", workRight - workLeft, "height", workBottom - workTop)
       }

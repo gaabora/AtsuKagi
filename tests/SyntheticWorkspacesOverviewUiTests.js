@@ -3,9 +3,9 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
 const uiPath = path.join(__dirname, '..', 'plugins', 'SyntheticWorkspaces', 'ui');
-const { SLOT_GRID, SLOT_DETAILS, OverviewModel, OverviewJournal, copyJournalText, nextSlot, nearestWindow, previewBounds, rectPercent, fitPreview, safeColor, textColor, safeIcon, workspaceHeading } = require(path.join(uiPath, 'overview.js'));
+const controllerPath = path.join(uiPath, 'overview-controller.js');
+const { SLOT_GRID, SLOT_DETAILS, OverviewModel, OverviewJournal, copyJournalText, nextSlot, nearestWindow, previewBounds, rectPercent, fitPreview, safeColor, textColor, safeIcon, workspaceHeading, startOverview } = require(controllerPath);
 let passedChecks = 0;
 
 function test(name, callback) {
@@ -250,7 +250,7 @@ test('T24_ColorsAndIconsCannotInjectExternalContent', () => {
 });
 
 test('T25_FrontendDoesNotDispatchKeyboardActionsTwice', () => {
-  const source = fs.readFileSync(path.join(uiPath, 'overview.js'), 'utf8');
+  const source = fs.readFileSync(controllerPath, 'utf8');
   const listener = source.slice(source.indexOf("document.addEventListener('keydown'"), source.indexOf("document.getElementById('close-button').addEventListener"));
   assert.match(listener, /ownedCodes/);
   assert.match(listener, /preventDefault/);
@@ -259,9 +259,9 @@ test('T25_FrontendDoesNotDispatchKeyboardActionsTwice', () => {
 });
 
 test('T26_FrontendUsesSafeTextAndFixedAssets', () => {
-  const source = fs.readFileSync(path.join(uiPath, 'overview.js'), 'utf8');
+  const source = fs.readFileSync(controllerPath, 'utf8');
   const html = fs.readFileSync(path.join(uiPath, 'overview.html'), 'utf8');
-  const css = fs.readFileSync(path.join(uiPath, 'overview.css'), 'utf8');
+  const css = fs.readFileSync(path.join(uiPath, 'overview-shell.css'), 'utf8');
   assert.doesNotMatch(source, /innerHTML|outerHTML|document\.write/);
   assert.match(source, /dataset\.slot/);
   assert.match(source, /dataset\.workspaceId/);
@@ -380,7 +380,7 @@ test('T34_NumericAvailabilityCanReenableVerifiedWindowRequests', () => {
 });
 
 test('T35_DOMDragChecksAvailabilityAtPressAndRelease', () => {
-  const source = fs.readFileSync(path.join(uiPath, 'overview.js'), 'utf8');
+  const source = fs.readFileSync(controllerPath, 'utf8');
   const pointerDown = source.slice(source.indexOf("grid.addEventListener('pointerdown'"), source.indexOf("grid.addEventListener('pointermove'"));
   assert.ok(pointerDown.indexOf('if (!model.canChangeWindows())') < pointerDown.indexOf('drag = {'));
   assert.match(pointerDown, /if \(!model\.canChangeWindows\(\)\)[\s\S]*return;/);
@@ -569,7 +569,10 @@ function journalDom() {
       id, tag, listeners: {}, children: [], attributes: {}, className: '', scrollTop: 0, scrollHeight: 0, clientHeight: 50, clientWidth: 100, dataset: {}, style: { setProperty(field, value) { this[field] = value; } }, disabled: false,
       addEventListener(name, callback) { this.listeners[name] = callback; },
       matches(selector) {
+        if (selector.includes(',')) return selector.split(',').some(item => this.matches(item.trim()));
         if (selector === '.overview-shell button') return this.id.endsWith('-button') || ['journal-copy', 'journal-clear'].includes(this.id);
+        if (selector.startsWith('#')) return this.id === selector.slice(1);
+        if (selector === this.tag) return true;
         if (selector.startsWith('.')) return this.className.split(' ').includes(selector.slice(1));
         if (selector === '[data-slot]') return this.dataset.slot !== undefined;
         if (selector === '[data-workspace-id]') return this.dataset.workspaceId !== undefined;
@@ -596,7 +599,20 @@ function journalDom() {
       },
       replaceChildren(...children) { if (this.id === 'workspace-grid') gridRenders += 1; this.children = []; this.append(...children); },
       setAttribute(field, value) { this.attributes[field] = String(value); },
-      setPointerCapture() {}, releasePointerCapture() {}, remove() {},
+      removeAttribute(field) { delete this.attributes[field]; if (field === 'data-runtime-record-id') delete this.dataset.runtimeRecordId; },
+      getBoundingClientRect() { return { left: 10, top: 20, width: 120, height: 80 }; },
+      cloneNode(deep) {
+        const copy = makeElement(this.id, this.tag);
+        copy.className = this.className;
+        Object.assign(copy.style, this.style);
+        Object.assign(copy.attributes, this.attributes);
+        Object.assign(copy.dataset, this.dataset);
+        copy.textContent = this.textContent;
+        if (deep) copy.append(...this.children.map(child => child.cloneNode(true)));
+        return copy;
+      },
+      setPointerCapture() {}, releasePointerCapture() {},
+      remove() { if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(child => child !== this); },
       set textContent(value) { if (this.id === 'journal-lines') journalRenders += 1; this.content = String(value); this.scrollHeight = this.content.split('\n').length * 18; },
       get textContent() { return this.content || ''; }
     };
@@ -616,13 +632,22 @@ function journalDom() {
   const neverReply = command => payload => { commands.push({ command, payload: JSON.parse(payload) }); return new Promise(() => {}); };
   const window = {
     document, navigator: { clipboard: { async writeText(text) { copiedText = text; } } },
+    ResizeObserver: class { observe() {} },
     performance: { now: () => 10 },
     chrome: { webview: { hostObjects: Object.fromEntries(['GetWorkspaceOverviewState', 'MoveWorkspaceWindow', 'FocusWorkspaceWindow', 'SwitchWorkspace', 'CloseWorkspaceOverview'].map(command => [command, neverReply(command)])) } },
     addEventListener() {}, requestAnimationFrame(callback) { frames.push(callback); },
     setTimeout(callback) { const timerId = nextTimer++; timers.set(timerId, callback); return timerId; },
     clearTimeout(timerId) { timers.delete(timerId); }
   };
-  vm.runInNewContext(fs.readFileSync(path.join(uiPath, 'overview.js'), 'utf8'), { window, ResizeObserver: class { observe() {} } });
+  const grid = document.getElementById('workspace-grid');
+  for (const slot of SLOT_GRID) {
+    const cell = makeElement('', 'article');
+    cell.className = 'workspace-cell';
+    cell.dataset.slot = slot;
+    if (slot === 'center') cell.append(document.getElementById('journal-panel'), document.getElementById('close-button'));
+    grid.append(cell);
+  }
+  startOverview(window);
   const fixture = {
     window, document, elements, commands, counts: () => ({ gridRenders, focusCalls }), copied: () => copiedText,
     journalRenders: () => journalRenders, pendingFrames: () => frames.length, pendingTimers: () => timers.size,
@@ -666,7 +691,7 @@ test('T48_ConfirmOnClearViewDoesNotSendAWorkspaceCommand', () => {
 });
 
 test('T49_ActionLoggingDoesNotObservePassiveKeysOrFloodPointerMoves', () => {
-  const source = fs.readFileSync(path.join(uiPath, 'overview.js'), 'utf8');
+  const source = fs.readFileSync(controllerPath, 'utf8');
   const keyListener = source.slice(source.indexOf("document.addEventListener('keydown'"), source.indexOf("document.getElementById('close-button').addEventListener"));
   assert.doesNotMatch(keyListener, /trace\(|journal\./);
   assert.match(source, /if \(!drag\.moved\) trace\('DRAG START'/);
@@ -732,9 +757,9 @@ test('T55_UnknownActivityIsFailClosedWithoutChangingWorkspaceState', () => {
   assert.deepEqual(model.state, before);
   assert.equal(model.commandRevision, 1);
   assert.equal(model.revision, 1);
-  const html = fs.readFileSync(path.join(uiPath, 'overview.html'), 'utf8');
-  assert.doesNotMatch(html, /id="(?:confirm|switch|back)-button"/);
-  assert.match(html, /id="close-button"/);
+  const shell = fs.readFileSync(path.join(uiPath, 'OverviewShell.svelte'), 'utf8');
+  assert.doesNotMatch(shell, /id="(?:confirm|switch|back)-button"/);
+  assert.match(shell, /id="close-button"/);
 });
 
 test('T56_BusyBlocksAllWindowActionsButKeepsViewBackAndClose', () => {
@@ -930,6 +955,27 @@ test('T64_PointerClickSendsOneDirectCommandForTheClickedTarget', () => {
   windowGrid.listeners.pointerup(pointer);
   windowGrid.listeners.click({ target: rectangle });
   assert.deepEqual(windowView.commands.slice(1).map(requestFields), [{ command: 'FocusWorkspaceWindow', workspaceId: undefined, runtimeRecordId: 'window-one' }]);
+});
+
+test('T65_DragKeepsFullCardAtThePointerAndClearsItOnCancel', () => {
+  const fixture = journalDom();
+  fixture.ready();
+  const grid = fixture.elements.get('workspace-grid');
+  const card = grid.querySelector('.window-rect');
+  const pointer = { target: card, button: 0, isPrimary: true, pointerId: 12, clientX: 18, clientY: 28, preventDefault() {} };
+  fixture.document.elementFromPoint = () => grid.querySelector('[data-slot="e"]');
+  grid.listeners.pointerdown(pointer);
+  grid.listeners.pointermove({ ...pointer, clientX: 40, clientY: 50 });
+  const ghost = fixture.document.body.querySelector('.drag-ghost');
+  assert.equal(ghost.querySelector('.window-title').textContent, card.querySelector('.window-title').textContent);
+  assert.ok(ghost.querySelector('.window-icon-fallback'));
+  assert.equal(ghost.style.width, '120px');
+  assert.equal(ghost.style.height, '80px');
+  assert.equal(ghost.style.transform, 'translate(32px, 42px)');
+  assert.equal(ghost.getAttribute?.('data-runtime-record-id') ?? ghost.dataset.runtimeRecordId, undefined);
+  grid.listeners.pointercancel(pointer);
+  assert.equal(fixture.document.body.querySelector('.drag-ghost'), null);
+  assert.equal(fixture.commands.filter(request => request.command === 'MoveWorkspaceWindow').length, 0);
 });
 
 async function copyChecks() {

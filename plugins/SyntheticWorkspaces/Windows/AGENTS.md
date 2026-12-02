@@ -14,7 +14,7 @@
 - `InputBackend.ahk` owns conditional AHK key callbacks, layout-independent physical scan-code reads, the temporary pass-through observer, the input clock and physical repair timer, and session-lock notifications.
 - `StateFileBackend.ahk` owns UTF-8 file reads, same-folder temporary files, flush and close, atomic replacement, replacement-failure recovery, and the save timer.
 - `DiagnosticsFileBackend.ahk` owns per-run JSONL files, UTC timestamps, queued UTF-8 output, retry, and exit flushing.
-- `OverviewHost.ahk` owns a separate topmost borderless WebView, pointer-monitor bounds, non-activating dim layers, fixed JSON callbacks, app-icon PNG conversion, state-push timing, and a separate diagnostic channel with nonblocking delivery checks.
+- `OverviewHost.ahk` owns a separate topmost borderless WebView, full pointer-monitor bounds, non-activating dim layers, fixed JSON callbacks, app-icon PNG conversion, state-push timing, and a separate diagnostic channel with nonblocking delivery checks.
 
 ## Local Contracts
 
@@ -32,6 +32,7 @@
 - Stop every timer, unhook every WinEvent hook, and free every native callback during cleanup.
 - Keep reconciliation at 1500 ms and allow later switch transactions to pause it.
 - Keep one non-activating process-owned cover per monitor and remove every cover when band verification is unsafe.
+- Paint existing and new desktop covers with the committed workspace color. Repaint in place without moving, raising, or activating a cover. Do not change the system wallpaper.
 - Preserve original topmost and minimized state for suspend, disable, reload, exit, rollback, and emergency cleanup.
 - Keep a contiguous normal cover band in place only when it is below all visible active normal windows. If it is split or covers an active window, move the local covers together below the lowest visible active normal window before sending foreign placement. Do not depend on Windows raising that window to expose it. Send inactive normal windows below the lowest local cover. Submit each band bottom-up and never anchor one foreign window to another that can still move. Verify that every cover stays normal and keep all band, geometry, and focus checks.
 - Place the shell band first. Queue special topmost windows below its lowest shell window so a late foreign request cannot rise above the shell. When the explicit focus target reaches the foreground, raise only the local shell band again without activation; do not repeat foreign placement requests. Keep `SWP_ASYNCWINDOWPOS` and the full read-back checks; an already-set topmost bit is not proof that a queued request finished. Reject a closed or non-topmost shell anchor.
@@ -55,6 +56,7 @@
 - Queue records without inline serialization or disk writes. Use one 100 ms timer and batches of at most 128 queued records. Bound the queue at 4096 records and report overflow with a `log.gap` count. Permit live readers; on a failed or partial write, retain unwritten bytes and retry after 1000 ms without a dialog or a changed workspace result. Close every native file handle.
 - Close drains queued output until completion or the first failure, then cancels the timer and exit callback. The fallback exit callback returns zero and must not cancel process exit. Do not promise saved output after a forced process termination or an unavailable disk.
 - Overview resources use the dedicated `workspace-overview.invalid` origin and three packaged assets with explicit MIME and CSP. Remove vendor `gui` and `global` proxies; reject external navigation, frames, popups, and downloads.
+- The overview fills the selected monitor's full bounds, including the taskbar area. Other-monitor dim layers fill only their work area and do not activate.
 - Keep every overview/dim HWND in the internal-window predicate. Hide removes dim layers; Close removes WebView handlers, callbacks, controller, timers, and owned icon-conversion resources.
 - Mutation command scope includes callback execution and reply JSON, including error replies. Always end it in finally. State-only requests do not start a mutation scope. Close clears both scope callbacks. Reply serialization timing must not change command results.
 - The optional overview timing callback reports WebView creation and document-ready durations without handles, titles, or paths. Failed timing reports must not change host behavior. The plugin also logs total opening duration at debug level.
@@ -87,7 +89,7 @@
 - `tests/SyntheticWorkspacesFastTapTests.ahk` checks down/up predicate ordering, callback handoff, blocked input, repeat, repair, stop, cleanup, and pending-key snapshots without starting native input or showing windows.
 - `tests/SyntheticWorkspacesStateStoreTests.ahk` checks native UTF-8 replacement, a locked destination, retry, timer cancellation, and close/reopen using test-owned files.
 - `tests/SyntheticWorkspacesFileLogTests.ahk` checks the native writer and timer using only test-owned temporary files and one bounded child process for normal-exit flushing. It must not start input, window placement, or the working app.
-- `tests/SyntheticWorkspacesOverviewHostTests.ahk` checks host bounds, security callbacks, cleanup, timers, and icon data without showing an overview.
+- `tests/SyntheticWorkspacesOverviewHostTests.ahk` checks full monitor bounds, security callbacks, cleanup, timers, and icon data without showing an overview.
 - The host suite also checks the independent diagnostic timer and payload, safe delivery failures, boolean acknowledgements, late-result cleanup, and nonblocking vendor promise rejection with fake WebViews.
 - `tests/SyntheticWorkspacesOverviewSmoke.ahk --cli` uses a real hidden WebView and sample data; no real workspace or application window is moved.
 - `tests/SyntheticWorkspacesCommandSmoke.ahk --cli` also connects the production queue, runtime, persistence, and reply JSON with fake native hooks, placement, and writes. Keep the 501-record sample hidden and the foreground and app-state hash unchanged.

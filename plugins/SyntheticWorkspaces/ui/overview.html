@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-karatala-theme="komandir">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,30 +9,6 @@
   <script defer src="overview.js"></script>
 </head>
 <body>
-  <main class="overview-shell">
-    <header class="overview-header">
-      <div>
-        <h1>Workspace overview</h1>
-        <p id="key-hints">W A S D: select · Enter: confirm · Escape: back</p>
-      </div>
-      <button id="close-button" type="button" aria-label="Close overview">Close</button>
-    </header>
-    <section id="workspace-grid" class="workspace-grid" role="grid" aria-label="Eight workspaces and Control Center"></section>
-    <footer class="overview-footer">
-      <span id="activity-status" role="status">Loading workspaces…</span>
-      <span id="message" role="status"></span>
-    </footer>
-    <details id="journal-panel" class="overview-journal">
-      <summary>Journal <span id="journal-count">0 / 300</span></summary>
-      <div class="journal-body">
-        <div class="journal-toolbar">
-          <button id="journal-copy" type="button">Copy</button>
-          <button id="journal-clear" type="button">Clear view</button>
-          <span id="journal-status" role="status"></span>
-        </div>
-        <pre id="journal-lines" tabindex="0" aria-label="Action journal"></pre>
-      </div>
-    </details>
-  </main>
+  <div id="overview-app"></div>
 </body>
 </html>

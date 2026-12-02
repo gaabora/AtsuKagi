@@ -9,7 +9,7 @@
 
 - `WorkspaceModel.ahk` owns stable workspace identity, directional slot mapping, active workspace state, published model revision, and separated runtime window state containers.
 - `WorkspaceService.ahk` owns the default in-memory model, direction-to-workspace action resolution, service and suspend lifecycle delegation, and explicit missing-capability errors.
-- `RuntimeWindowCache.ahk` owns complete live window records, stable session runtime IDs, and HWND indexes.
+- `RuntimeWindowCache.ahk` owns complete live window records, stable session runtime IDs, and indexes by HWND, runtime ID, and workspace.
 - `WorkspaceGeometry.ahk` owns normalized freeform rectangles, reachable placement, monitor selection, and temporary missing-monitor projection without platform calls.
 - `WindowIdentityMatcher.ahk` owns profile priority, live-window uniqueness, match confidence, automatic stable rules, and session labels without platform calls.
 - `WorkspaceStateSchema.ahk` owns schema version 1, the complete default state, detached validation, reference namespaces, and model creation. Action pins require the host action-ID map during validation.
@@ -24,7 +24,7 @@
 - `WorkspaceRuntime.ahk` owns initial refresh, event-driven cache updates, focus history, light reconciliation repair, guarded switch transactions, owner-group assignment, conditional rollback state, suspend recovery, and stale HWND removal.
 - The top-level `plugins/SyntheticWorkspaces.ahk` file delegates the shared descriptor and owns public actions, app suspend/resume hooks, runtime status, and app-exit lifecycle.
 - `Windows/` owns Windows snapshots, classification, native event hooks, reconciliation timing, placement, desktop covers, focus, special-window state, the bounded offscreen helper, AppUserModelID reads, and cached app icons.
-- `ui/` owns the separate overview HTML, CSS, and JavaScript page, not the settings frontend.
+- `ui/` owns the separate overview Svelte page, its local bundle, and its JavaScript command controller, not the settings frontend.
 
 ## Local Contracts
 
@@ -37,6 +37,7 @@
 - Startup reports safe stage names through the optional host callback. Native discovery progress reports counts and operation names, not window handles, process IDs, titles, or paths. Missing or failed diagnostics callbacks must not change startup behavior.
 - Portable files must not call `WinGet*`, `WinMove`, `DllCall`, or other platform APIs.
 - A switch commits the active workspace and one model revision only after apply and read-back verification; it permits one refresh and repair pass.
+- Pass the committed active workspace color to the placement backend after a verified switch or state change. Use the current slot default when there is no override. A color change alone does not run placement or change focus.
 - Runtime busy state covers selected-window preparation, the transaction, cleanup, and saving. Publish its sequence, phase, attempt, and switching capability outside model revisions. Reject nested window actions; defer inactive-window activation through reconciliation while busy. Send a queued complete state before the final idle activity update.
 - Overview opening, commands, reply JSON, and state projection pause background reconciliation. The command can still run its own guarded transaction. Keep live busy activity through reply construction; defer model and journal output until the command ends. State projection is non-reentrant. Do not pause native event capture or remove transaction barriers.
 - Keep ignored windows in the full live cache, but omit them from placement and rollback plans. Read planned windows through the optional batch snapshot boundary without losing fresh identity, classification, or read-back checks.
@@ -54,6 +55,7 @@
 - Use a profile only for one live root and one highest-priority match. Weak, fragile, and ambiguous assignments remain session-only and keep identity diagnostics for the overview.
 - Reuse the root list from the current match pass when checking each automatic profile for uniqueness. Keep ignored and owned windows in the cache and keep their identity results. Build the owner lookup only when a current rule needs it.
 - Reused HWNDs with a different known PID receive a new runtime record. A changed stable profile must not inherit the previous profile's placement or session assignment guard.
+- Change workspace membership through `AssignWorkspace` so live records and the workspace index stay in sync during moves, persistence restore, and rollback. Workspace queries return detached arrays. Overview projection uses those groups; keep the complete cache for discovery and recovery.
 - Restore saved window state through the guarded switch path. Save immediately only after a committed switch, assignment, or slot swap; debounce geometry and focus updates.
 - Native event batches update each observed record and focus immediately, then combine profile resolution, deferred-save scheduling, and publication once per batch. Ignored-only changes do not rebuild profiles or save data. A settled explicit drain flushes pending identity work before command validation; native batch failures keep the existing commit failure path.
 - Ordinary save requests queue a capture callback, not a fully built candidate. Build and validate the latest committed data once at the save deadline; retry capture while a transaction or overview command is busy. Immediate committed saves cancel old captures. Failed appearance writes retain the prior capture; stop and store close cancel every remaining timer. When switching is disabled, use the prior committed state, not post-failure observed geometry.

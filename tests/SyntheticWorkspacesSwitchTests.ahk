@@ -233,6 +233,7 @@ class SyntheticWorkspacePlacementBackendTestDouble {
       this.RollbackCount := 0
       this.EmergencyCount := 0
       this.CloseCount := 0
+      this.CoverColor := ""
       this.ForegroundHwnd := 0
       this.PendingSeen := false
       this.VerifyResults := []
@@ -254,6 +255,10 @@ class SyntheticWorkspacePlacementBackendTestDouble {
    Start() {
       this.StartCount += 1
       return true
+   }
+
+   SetCoverColor(color) {
+      this.CoverColor := color
    }
 
    ApplyPlan(plan) {
@@ -394,12 +399,21 @@ class SyntheticWorkspacesSwitchTests {
       placementBackend.ForegroundHwnd := 101
       runtime := SyntheticWorkspaceRuntime(model, snapshotBackend, 0, 0, placementBackend)
       runtime.Start()
+      Yunit.assert(placementBackend.CoverColor = "49A84A", "startup should use the current slot color")
+      model.GetWorkspace(destinationWorkspaceId).CustomColor := "2468AC"
+      runtime._notifyStateChanged()
+      Yunit.assert(placementBackend.CoverColor = "49A84A", "editing an inactive workspace must not change the cover")
       runtime.Cache.GetByHwnd(102).AssignWorkspace(destinationWorkspaceId)
+      placementBackend.OnVerify := (plan, backend) => Yunit.assert(backend.CoverColor = "49A84A", "the cover must not show the destination before verification")
       runtime.SwitchWorkspace(destinationWorkspaceId)
+      Yunit.assert(placementBackend.CoverColor = "2468AC", "a verified switch should use the committed custom color")
       Yunit.assert(model.GetActiveWorkspaceId() = destinationWorkspaceId && model.GetRevision() = 1, "verified switch should commit the destination and one revision")
       Yunit.assert(placementBackend.ApplyCount = 1 && placementBackend.VerifyCount = 1 && placementBackend.PendingSeen, "switch should apply and verify once with pending state visible during apply")
       Yunit.assert(runtime.Cache.GetByHwnd(101).State.Pending.Count = 0 && runtime.Cache.GetByHwnd(102).State.Pending.Count = 0, "successful switch should clear pending state")
       Yunit.assert(sourceWorkspaceId != destinationWorkspaceId && placementBackend.LastPlan["focusHwnd"] = 102, "destination fallback should receive focus")
+      model.GetWorkspace(destinationWorkspaceId).CustomColor := ""
+      runtime._notifyStateChanged()
+      Yunit.assert(placementBackend.CoverColor = "D48A33", "a committed reset should restore the active slot color")
       runtime.Stop()
    }
 
@@ -420,6 +434,7 @@ class SyntheticWorkspacesSwitchTests {
       catch Error as caughtError
          switchError := caughtError
       Yunit.assert(IsObject(switchError) && model.GetActiveWorkspaceId() = sourceWorkspaceId && model.GetRevision() = 0, "failed verification must keep the prior committed workspace")
+      Yunit.assert(placementBackend.CoverColor = "49A84A", "a failed switch must keep the committed cover color")
       Yunit.assert(placementBackend.ApplyCount = 2 && placementBackend.RollbackCount = 1, "failed switch should use one repair pass and one rollback")
       runtime.Stop()
    }

@@ -1,12 +1,13 @@
 #Include WorkspaceModel.ahk
 
 class SyntheticWorkspaceRuntimeWindowRecord {
-  __New(runtimeRecordId, snapshot, workspaceId:="") {
+  __New(runtimeRecordId, snapshot, workspaceId:="", workspaceIndex:=0) {
     if (Type(runtimeRecordId) != "String" || Trim(runtimeRecordId) = "")
       throw ValueError("Runtime record ID must be a non-empty string", -1, runtimeRecordId)
     this._runtimeRecordId := runtimeRecordId
     this.State := SyntheticWorkspaceRuntimeWindowState()
-    this.WorkspaceId := ""
+    this._workspaceId := ""
+    this._workspaceIndex := workspaceIndex
     this.LastFocusTime := 0
     this.MatchedProfileId := ""
     this.IdentityConfidence := "none"
@@ -24,6 +25,10 @@ class SyntheticWorkspaceRuntimeWindowRecord {
 
   RuntimeRecordId {
     get => this._runtimeRecordId
+  }
+
+  WorkspaceId {
+    get => this._workspaceId
   }
 
   UpdateSnapshot(snapshot) {
@@ -77,8 +82,30 @@ class SyntheticWorkspaceRuntimeWindowRecord {
   AssignWorkspace(workspaceId) {
     if (Type(workspaceId) != "String")
       throw TypeError("Runtime workspace ID must be a string")
-    this.WorkspaceId := workspaceId
+    if (this._workspaceId !== workspaceId) {
+      this._removeWorkspaceIndexEntry()
+      this._workspaceId := workspaceId
+      if (IsObject(this._workspaceIndex) && workspaceId != "") {
+        if (!this._workspaceIndex.Has(workspaceId))
+          this._workspaceIndex[workspaceId] := Map()
+        this._workspaceIndex[workspaceId][this.RuntimeRecordId] := true
+      }
+    }
     this.State.Desired["workspaceId"] := workspaceId
+  }
+
+  DetachWorkspaceIndex() {
+    this._removeWorkspaceIndexEntry()
+    this._workspaceIndex := 0
+  }
+
+  _removeWorkspaceIndexEntry() {
+    if (!IsObject(this._workspaceIndex) || this._workspaceId = "")
+      return
+    members := this._workspaceIndex[this._workspaceId]
+    members.Delete(this.RuntimeRecordId)
+    if (!members.Count)
+      this._workspaceIndex.Delete(this._workspaceId)
   }
 
   SetClassification(classification, reason) {
@@ -117,6 +144,7 @@ class SyntheticWorkspaceRuntimeWindowCache {
   __New() {
     this._recordsByHwnd := Map()
     this._recordsByRuntimeId := Map()
+    this._runtimeIdsByWorkspace := Map()
     this._nextRuntimeNumber := 1
   }
 
@@ -138,7 +166,7 @@ class SyntheticWorkspaceRuntimeWindowCache {
     }
     runtimeRecordId := "runtime-" this._nextRuntimeNumber
     this._nextRuntimeNumber += 1
-    record := SyntheticWorkspaceRuntimeWindowRecord(runtimeRecordId, snapshot, workspaceId)
+    record := SyntheticWorkspaceRuntimeWindowRecord(runtimeRecordId, snapshot, workspaceId, this._runtimeIdsByWorkspace)
     this._recordsByHwnd[windowHwnd] := record
     this._recordsByRuntimeId[runtimeRecordId] := record
     return record
@@ -148,6 +176,7 @@ class SyntheticWorkspaceRuntimeWindowCache {
     if (!this._recordsByHwnd.Has(windowHwnd))
       return false
     record := this._recordsByHwnd[windowHwnd]
+    record.DetachWorkspaceIndex()
     this._recordsByHwnd.Delete(windowHwnd)
     this._recordsByRuntimeId.Delete(record.RuntimeRecordId)
     return true
@@ -172,6 +201,18 @@ class SyntheticWorkspaceRuntimeWindowCache {
     return records
   }
 
+  GetByWorkspaceId(workspaceId) {
+    records := []
+    if (this._runtimeIdsByWorkspace.Has(workspaceId)) {
+      for runtimeRecordId, member in this._runtimeIdsByWorkspace[workspaceId] {
+        record := this._recordsByRuntimeId.Get(runtimeRecordId, 0)
+        if (IsObject(record) && record.WorkspaceId == workspaceId)
+          records.Push(record)
+      }
+    }
+    return records
+  }
+
   GetByClassification(classification) {
     records := []
     for runtimeRecordId, record in this._recordsByRuntimeId {
@@ -193,6 +234,8 @@ class SyntheticWorkspaceRuntimeWindowCache {
   }
 
   Clear() {
+    for runtimeRecordId, record in this._recordsByRuntimeId
+      record.DetachWorkspaceIndex()
     this._recordsByHwnd := Map()
     this._recordsByRuntimeId := Map()
   }

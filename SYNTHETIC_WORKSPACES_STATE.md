@@ -166,6 +166,7 @@ Drag eligibility and workspace eligibility are different. Do not reuse a private
 ## STATE-5: Window cache and events
 
 - Native create, destroy, activate, title, state, and geometry events update the cached model.
+- Keep a workspace index of assigned runtime IDs beside the full HWND and runtime-ID indexes. Assignment, rollback, HWND reuse, and removal must keep the index current. Overview projection reads one group per workspace without scanning the full cache. Keep unassigned and ignored records available to recovery and discovery.
 - Native callbacks queue events and do not read full window metadata inline. A bounded worker preserves create/destroy order and combines repeated property events only within one window lifetime. A switch must check captured pending events before apply and commit; a queue failure cannot count as successful verification.
 - Update observed window state per event, but combine full identity resolution, save scheduling, and publication once per delivered batch. Ignored-only events need no full profile or save rebuild. A settled command drain must flush pending identity work before revision validation.
 - Record original background switch failures in the application log, including failures caught during stack repair or activation. Repeated handling of one failure must not create duplicate reports or change recovery behavior. Public UI payloads show a safe stopped reason instead of raw technical details.
@@ -221,6 +222,7 @@ Keep ignored records in the complete cache, but exclude them from placement and 
 
 - Create one non-activating cover per monitor.
 - Covers belong to Haribol! and never enter workspace enumeration or focus history.
+- Fill covers with the committed active workspace color. Use the current slot color when there is no override. A verified switch or a saved active-workspace color edit repaints covers without restacking or changing focus. Do not recolor for an inactive edit or an unverified destination.
 - Treat a root owner and its owned dialogs as one stacking group.
 - Keep every monitor cover in one contiguous band between inactive and active groups.
 - Keep a contiguous cover band in place only when it is below all visible active normal windows. If the covers are split or above an active window, set their band below the lowest visible active normal window before sending foreign placement. Do not rely on raising that window to expose it. Place inactive normal windows below the lowest cover. Post each band bottom-up. Independent foreign queues must not use a moving foreign window as the boundary; order across independent queues is not guaranteed. Verify that covers are not topmost. Keep the selected foreground check and the full band checks.

@@ -1,0 +1,11 @@
+{
+  "name": "haribol-workspace-overview",
+  "private": true,
+  "scripts": {
+    "build": "node build-overview.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "svelte": "5.57.1"
+  }
+}

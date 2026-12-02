@@ -11,7 +11,8 @@ else
 
 class SyntheticOverviewHostMonitorDouble {
   ReadMonitors() {
-    return [Map("key", "left", "workLeft", -1400, "workTop", 40, "workRight", 0, "workBottom", 900), Map("key", "right", "workLeft", 0, "workTop", 0, "workRight", 1800, "workBottom", 1000)]
+    return [Map("key", "left", "left", -1440, "top", 0, "right", 0, "bottom", 900, "workLeft", -1400, "workTop", 40, "workRight", 0, "workBottom", 900),
+      Map("key", "right", "left", 0, "top", 0, "right", 1800, "bottom", 1040, "workLeft", 0, "workTop", 0, "workRight", 1800, "workBottom", 1000)]
   }
 
   GetFallbackMonitorKey(monitors) {
@@ -261,7 +262,7 @@ class SyntheticWorkspacesOverviewHostTests {
     host := SyntheticOverviewHostTestAdapter(view)
     try {
       host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7))
-      Yunit.assert(view.ShowOptions = "x-1400 y40 w1400 h860", "overview must use the pointer monitor work area, including negative origins")
+      Yunit.assert(view.ShowOptions = "x-1440 y0 w1440 h900", "overview must use the full pointer monitor bounds, including the taskbar area and negative origins")
       Yunit.assert(host.CreatedDims.Length = 1, "only other monitors receive dim layers")
       Yunit.assert(host.IsInternalWindow(view.Hwnd) && host.IsInternalWindow(host.CreatedDims[1].Hwnd), "overview and dim windows must be internal")
       Yunit.assert(host.GetHostHwnd() = view.Hwnd, "input ownership must be able to check the overview HWND")

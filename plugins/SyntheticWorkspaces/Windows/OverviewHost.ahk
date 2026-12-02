@@ -456,11 +456,15 @@ class WindowsSyntheticWorkspaceOverviewHost {
   }
 
   _showOptions(monitor) {
-    width := monitor["workRight"] - monitor["workLeft"]
-    height := monitor["workBottom"] - monitor["workTop"]
+    return this._formatShowBounds(monitor.Get("left", monitor["workLeft"]), monitor.Get("top", monitor["workTop"]), monitor.Get("right", monitor["workRight"]), monitor.Get("bottom", monitor["workBottom"]))
+  }
+
+  _formatShowBounds(left, top, right, bottom) {
+    width := right - left
+    height := bottom - top
     if (width <= 0 || height <= 0)
-      throw ValueError("Overview monitor work area must have a positive size")
-    return "x" monitor["workLeft"] " y" monitor["workTop"] " w" width " h" height
+      throw ValueError("Overview monitor bounds must have a positive size")
+    return "x" left " y" top " w" width " h" height
   }
 
   _createDimLayer(monitor) {
@@ -468,7 +472,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
     try {
       layer.BackColor := "000000"
       WinSetTransparent(110, "ahk_id " layer.Hwnd)
-      layer.Show("NA " this._showOptions(monitor))
+      layer.Show("NA " this._formatShowBounds(monitor["workLeft"], monitor["workTop"], monitor["workRight"], monitor["workBottom"]))
       return layer
     } catch Error as dimError {
       layer.Destroy()

@@ -531,8 +531,8 @@ class SyntheticWorkspaceOverviewRuntime {
       windows := []
       hasUnsupported := false
       lastActiveId := this._lastActiveRuntimeId(workspace)
-      for record in runtime.Cache.GetAll() {
-        if (record.WorkspaceId != workspaceId || !this._isPreviewRoot(record))
+      for record in runtime.Cache.GetByWorkspaceId(workspaceId) {
+        if (!this._isPreviewRoot(record))
           continue
         unsupported := record.Classification = "unsupported"
         hasUnsupported := hasUnsupported || unsupported

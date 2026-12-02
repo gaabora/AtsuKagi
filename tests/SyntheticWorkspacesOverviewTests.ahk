@@ -310,6 +310,19 @@ class SyntheticWorkspacesOverviewTests {
     } finally fixture.Stop()
   }
 
+  T40_ProjectionUsesWorkspaceGroupsAndShowsConfirmedMembership() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Runtime.Cache.DefineProp("GetAll", {Call: (*) => Integer("Overview must not read the full cache")})
+      record := fixture.Runtime.Cache.GetByHwnd(1002)
+      state := fixture.Overview.GetState()
+      Yunit.assert(state["workspaces"][3]["windows"][1]["runtimeRecordId"] = record.RuntimeRecordId)
+      record.AssignWorkspace("workspace-2")
+      state := fixture.Overview.GetState()
+      Yunit.assert(state["workspaces"][3]["windowCount"] = 0 && state["workspaces"][2]["windows"][1]["runtimeRecordId"] = record.RuntimeRecordId)
+    } finally fixture.Stop()
+  }
+
   T04_OffscreenUnsupportedWindowUsesIntendedPreviewGeometry() {
     fixture := SyntheticOverviewFixture()
     try {
