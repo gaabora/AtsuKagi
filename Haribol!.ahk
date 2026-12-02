@@ -58,6 +58,9 @@ if (APP.Config.GENERAL.WelcomeMessage) {
 ;@Ahk2Exe-AddResource plugins\SyntheticWorkspaces\ui\overview.html, plugins\SyntheticWorkspaces\ui\overview.html
 ;@Ahk2Exe-AddResource plugins\SyntheticWorkspaces\ui\overview.css, plugins\SyntheticWorkspaces\ui\overview.css
 ;@Ahk2Exe-AddResource plugins\SyntheticWorkspaces\ui\overview.js, plugins\SyntheticWorkspaces\ui\overview.js
+;@Ahk2Exe-AddResource plugins\SyntheticWorkspaces\ui-v2\overview.html, plugins\SyntheticWorkspaces\ui-v2\overview.html
+;@Ahk2Exe-AddResource plugins\SyntheticWorkspaces\ui-v2\overview.css, plugins\SyntheticWorkspaces\ui-v2\overview.css
+;@Ahk2Exe-AddResource plugins\SyntheticWorkspaces\ui-v2\overview.js, plugins\SyntheticWorkspaces\ui-v2\overview.js
 ;@Ahk2Exe-AddResource lib\WebViewToo-main\Lib\32bit\WebView2Loader.dll, 32bit\WebView2Loader.dll
 ;@Ahk2Exe-AddResource lib\WebViewToo-main\Lib\64bit\WebView2Loader.dll, 64bit\WebView2Loader.dll
 ;@Ahk2Exe-AddResource includes\ui\classes\AhkHostBridge.js, includes\ui\classes\AhkHostBridge.js

@@ -291,6 +291,8 @@ Canonical behavior: the later part of [`STATE-7`](SYNTHETIC_WORKSPACES_STATE.md#
 - [ ] Direction badges and untouched defaults follow slots after a swap.
 - [ ] Custom names and colors move with workspace identities.
 - [ ] In-cell move and resize previews match committed geometry.
+- [ ] With test-owned Windows apps, try to shrink a window already at its minimum size. A confirmed refusal or safe partial resize restores the original frame and keeps switching enabled. An unchanged frame after a queued resize does not prove that the request has finished: keep the safety stop until a bounded native acknowledgement can be proved. Do not mark this live case complete from fake tests.
+- ✅ The hidden v2 smoke passes with one and two monitors. It checks a new session on the same WebView, reuse of an authorized image without another transfer or decode, invalidation, and a typed move and resize with fake windows. The old overview also passes with one and two monitors. The working app was not restarted.
 - [ ] Profiled drops survive restart.
 - [ ] Session-only drops do not save runtime identity.
 - [ ] Host rejection rolls back only the matching optimistic change.

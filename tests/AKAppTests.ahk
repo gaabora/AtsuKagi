@@ -165,16 +165,18 @@ class AKAppTests {
          for field in section["fields"]
             values[field["key"]] := field["value"]
       }
-      Yunit.assert(values.Count = 6)
+      Yunit.assert(values.Count = 8)
       Yunit.assert(values["WorkspaceInputEnabled"] = false)
       Yunit.assert(values["WorkspaceSwitchMode"] = "while-held")
       Yunit.assert(values["OverviewBackKeys"] = "r")
       Yunit.assert(values["DimOtherMonitorsInOverview"] = true)
       Yunit.assert(values["OverviewOnAllMonitors"] = false)
+      Yunit.assert(values["UseOverviewV2"] = false && values["OverviewResizeGesture"] = "right")
       types := app._buildPluginTypeIndex()["SyntheticWorkspaces"]
       Yunit.assert(types["WorkspaceInputEnabled"] = "boolean")
       Yunit.assert(types["DimOtherMonitorsInOverview"] = "boolean")
       Yunit.assert(types["OverviewOnAllMonitors"] = "boolean")
+      Yunit.assert(types["UseOverviewV2"] = "boolean" && types["OverviewResizeGesture"] = "string")
       Yunit.assert(app._addedLibs.Count = 0 && app.AvailableActions.Count = 0)
       Yunit.assert(app.ConfigSaves = 0 && app.SettingsReads = 0)
    }
@@ -752,6 +754,26 @@ class AKAppTests {
          else
             Yunit.assert(result["settings"]["canOpenOverview"] && result["error"] = "The workspace action failed. Open Logs for details.")
       }
+   }
+
+   T48_OverviewPointerConditionOnlyAppliesToRightButtonBindings() {
+      app := AKAppStartupAppFake()
+      pointerCondition := (*) => false
+      Yunit.assert(!app._overviewRightButtonHotIf("RButton"))
+      provider := Object()
+      provider.DefineProp("GetOverviewRightButtonContext", {Call: (*) => pointerCondition})
+      app._addedLibs["SyntheticWorkspaces"] := provider
+      for binding in ["RButton", "~!RButton", "#RButton up", "MButton & RButton"]
+         Yunit.assert(app._overviewRightButtonHotIf(binding) = pointerCondition)
+      for binding in ["LButton", "F24", "WheelUp", "MyRButton"]
+         Yunit.assert(!app._overviewRightButtonHotIf(binding))
+      keyName := "F24"
+      HotIf(pointerCondition)
+      Hotkey(keyName, (*) => 0, "Off")
+      HotIf()
+      app._assignedHotkeys[keyName] := Map("original", keyName, "hotIf", pointerCondition)
+      app._turnOffHotkey(keyName)
+      Yunit.assert(!app._assignedHotkeys.Has(keyName), "the disabled variant is found by its own context")
    }
 }
 

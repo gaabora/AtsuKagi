@@ -10,6 +10,9 @@ class WindowsSyntheticWorkspacePlacementBackend {
   static SWP_NOSENDCHANGING := 0x0400
   static SWP_ASYNCWINDOWPOS := 0x4000
   static WS_EX_TOPMOST := 0x00000008
+  static WS_THICKFRAME := 0x00040000
+  static GUI_INMOVESIZE := 0x00000002
+  static GA_ROOTOWNER := 3
   static DWMWA_EXTENDED_FRAME_BOUNDS := 9
   static WM_MOUSEACTIVATE := 0x0021
   static MA_NOACTIVATEANDEAT := 4
@@ -45,6 +48,8 @@ class WindowsSyntheticWorkspacePlacementBackend {
     if (!this._isStarted)
       throw Error("Synthetic workspace placement backend is not started")
     this._currentTransactionId := plan.Get("transactionId", "")
+    if (IsObject(plan.Get("resizeWindow", 0)))
+      return this._applyResize(plan)
     if (!this._ensureCovers() || !this._verifyCoverGeometry())
       return Map("success", false, "unsafeStack", true, "reason", "desktop covers could not be created or verified")
     for windowPlan in plan["windows"] {
@@ -74,6 +79,60 @@ class WindowsSyntheticWorkspacePlacementBackend {
         return Map("success", false, "unsafeStack", true, "reason", "shell band placement after focus failed")
     }
     return Map("success", true, "unsafeStack", false, "reason", "")
+  }
+
+  _applyResize(plan) {
+    windowPlan := plan["resizeWindow"]
+    if (!this._verifyCoverGeometry())
+      return Map("success", false, "unsafeStack", true, "reason", "desktop cover geometry changed before the resize")
+    if (!this._resizeWindowIsCurrent(windowPlan) || !this._rectsMatch(this._readVisibleFrame(windowPlan["hwnd"]), windowPlan["prior"]["geometry"], 0))
+      return Map("success", false, "unsafeStack", false, "reason", "the window changed before applying the resize")
+    ; Resize has its own identity-checked recovery. Do not retry its write through generic rollback.
+    plan["resizeQueued"] := this._moveWindow(windowPlan["hwnd"], windowPlan["target"]["geometry"])
+    return Map("success", plan["resizeQueued"], "unsafeStack", false, "reason", plan["resizeQueued"] ? "" : "the window refused the resize request")
+  }
+
+  UndoResize(plan, isExpectedFrame, continueCallback) {
+    windowPlan := plan["resizeWindow"]
+    if (!continueCallback.Call() || !this._resizeWindowIsCurrent(windowPlan))
+      return false
+    windowHwnd := windowPlan["hwnd"]
+    prior := windowPlan["prior"]["geometry"]
+    actual := this._readVisibleFrame(windowHwnd)
+    if (!plan.Get("resizeQueued", false))
+      return this._rectsMatch(actual, prior, 0)
+    ; A queued move may still arrive later if the frame has not changed.
+    if (this._rectsMatch(actual, prior, 0) || !isExpectedFrame.Call(actual) || this.GetForegroundHwnd() = windowHwnd)
+      return false
+    if (!this._moveWindow(windowHwnd, prior))
+      return false
+    startedAt := A_TickCount
+    loop {
+      if (!continueCallback.Call() || A_TickCount - startedAt >= 250 || !this._resizeWindowIsCurrent(windowPlan))
+        return false
+      frame := this._readVisibleFrame(windowHwnd)
+      if (this._rectsMatch(frame, prior, 0))
+        return true
+      if (!this._rectsMatch(frame, actual, 0))
+        return false
+      Sleep(10)
+    }
+  }
+
+  _resizeWindowIsCurrent(windowPlan) {
+    windowHwnd := windowPlan["hwnd"]
+    actualPid := 0
+    threadId := DllCall("GetWindowThreadProcessId", "Ptr", windowHwnd, "UInt*", &actualPid, "UInt")
+    if (!threadId || !actualPid || actualPid != windowPlan["resizePid"])
+      return false
+    if (DllCall("GetAncestor", "Ptr", windowHwnd, "UInt", WindowsSyntheticWorkspacePlacementBackend.GA_ROOTOWNER, "Ptr") != windowHwnd || !DllCall("IsWindowVisible", "Ptr", windowHwnd) || DllCall("IsZoomed", "Ptr", windowHwnd))
+      return false
+    threadInfo := Buffer(8 + 6 * A_PtrSize + 16, 0)
+    NumPut("UInt", threadInfo.Size, threadInfo)
+    if (!DllCall("GetGUIThreadInfo", "UInt", threadId, "Ptr", threadInfo) || (NumGet(threadInfo, 4, "UInt") & WindowsSyntheticWorkspacePlacementBackend.GUI_INMOVESIZE))
+      return false
+    style := DllCall("GetWindowLongW", "Ptr", windowHwnd, "Int", -16, "UInt")
+    return !this._isMinimized(windowHwnd) && !DllCall("IsHungAppWindow", "Ptr", windowHwnd) && (style & WindowsSyntheticWorkspacePlacementBackend.WS_THICKFRAME) != 0
   }
 
   CompleteTransaction(transactionId) {
@@ -397,7 +456,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
       verifyGeometry := windowPlan.Get("applyGeometry", false) || (windowPlan.Get("role", "") = "active" && !targetState["minimized"])
       if (verifyGeometry) {
         actualGeometry := this._readVisibleFrame(windowHwnd)
-        if (!this._rectsMatch(actualGeometry, targetState["geometry"]))
+        if (!this._rectsMatch(actualGeometry, targetState["geometry"], windowPlan.Has("resizePid") ? 0 : 2))
           return this._verificationFailed("property=geometry runtime=" windowPlan.Get("runtimeRecordId", "unknown-window") " expected=" this._describeVerificationRect(targetState["geometry"]) " actual=" this._describeVerificationRect(actualGeometry))
       }
     }
@@ -796,10 +855,10 @@ class WindowsSyntheticWorkspacePlacementBackend {
     return windowHwnd && !!DllCall("IsWindow", "Ptr", windowHwnd)
   }
 
-  _rectsMatch(firstRect, secondRect) {
+  _rectsMatch(firstRect, secondRect, tolerance:=2) {
     if (!(firstRect is Map) || !(secondRect is Map) || !firstRect.Count || !secondRect.Count)
       return false
-    return Abs(firstRect["left"] - secondRect["left"]) <= 2 && Abs(firstRect["top"] - secondRect["top"]) <= 2 && Abs(firstRect["width"] - secondRect["width"]) <= 2 && Abs(firstRect["height"] - secondRect["height"]) <= 2
+    return Abs(firstRect["left"] - secondRect["left"]) <= tolerance && Abs(firstRect["top"] - secondRect["top"]) <= tolerance && Abs(firstRect["width"] - secondRect["width"]) <= tolerance && Abs(firstRect["height"] - secondRect["height"]) <= tolerance
   }
 
   _isRectOutsideVirtualDesktop(windowRect) {

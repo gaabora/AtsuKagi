@@ -456,7 +456,18 @@ class SyntheticWorkspaceRuntime {
   }
 
   MoveWindowToWorkspace(workspaceId, windowHwnd:=0, preserveForeground:=false, expectedRuntimeId:="", diagnosticContext:=0, placement:=0) {
-    details := this._operationDetails(diagnosticContext, "MoveWindowToWorkspace", expectedRuntimeId, "", workspaceId)
+    return this._changeWindowPlacement("move", workspaceId, windowHwnd, preserveForeground, expectedRuntimeId, diagnosticContext, placement)
+  }
+
+  ResizeWindowInWorkspace(workspaceId, windowHwnd, expectedRuntimeId, diagnosticContext, resize) {
+    if (expectedRuntimeId = "" || !(resize is Map))
+      throw ValueError("The resize selection is invalid")
+    return this._changeWindowPlacement("resize", workspaceId, windowHwnd, true, expectedRuntimeId, diagnosticContext, resize)
+  }
+
+  _changeWindowPlacement(kind, workspaceId, windowHwnd, preserveForeground, expectedRuntimeId, diagnosticContext, placement) {
+    operation := kind = "resize" ? "ResizeWindowInWorkspace" : "MoveWindowToWorkspace"
+    details := this._operationDetails(diagnosticContext, operation, expectedRuntimeId, "", workspaceId)
     startedAt := this._diagnosticNow()
     succeeded := false
     reason := ""
@@ -474,7 +485,7 @@ class SyntheticWorkspaceRuntime {
       expectedSourceId := IsObject(expectedRecord) ? expectedRecord.WorkspaceId : ""
       if (expectedSourceId != "")
         details["sourceWorkspaceId"] := expectedSourceId
-      selection := Map("kind", "move", "hwnd", windowHwnd, "runtimeRecordId", expectedRuntimeId, "sourceWorkspaceId", expectedSourceId, "workspaceId", workspaceId, "placement", placement)
+      selection := Map("kind", kind, "hwnd", windowHwnd, "runtimeRecordId", expectedRuntimeId, "sourceWorkspaceId", expectedSourceId, "workspaceId", workspaceId, "placement", placement)
       succeeded := this._runSwitchTransaction(this.Model.GetActiveWorkspaceId(), Map(), preserveForeground, selection, details)
       return succeeded
     } catch Error as operationError {
@@ -582,7 +593,8 @@ class SyntheticWorkspaceRuntime {
       prepareStartedAt := this._diagnosticNow()
       if (selection is Map) {
         checkingSelection := true
-        if (selection["kind"] = "move") {
+        if (selection["kind"] = "move" || selection["kind"] = "resize") {
+          isResize := selection["kind"] = "resize"
           windowHwnd := selection["hwnd"]
           expectedRuntimeId := selection["runtimeRecordId"]
           if (expectedRuntimeId != "") {
@@ -590,14 +602,21 @@ class SyntheticWorkspaceRuntime {
             if (!IsObject(record) || record.RuntimeRecordId != expectedRuntimeId || record.WorkspaceId != selection["sourceWorkspaceId"])
               throw ValueError("The selected workspace window changed before the move")
           }
-          record := this._resolveActionRecord(windowHwnd)
+          if (!isResize)
+            record := this._resolveActionRecord(windowHwnd)
           traceDetails["runtimeRecordId"] := record.RuntimeRecordId
           traceDetails["sourceWorkspaceId"] := record.WorkspaceId
           positionRequest := selection.Get("placement", 0)
-          if (IsObject(positionRequest) || positionRequest != 0)
+          if (isResize) {
+            if (record.WorkspaceId != selection["workspaceId"])
+              throw ValueError("The selected window changed workspace before the resize")
+            drop := this._preparePositionedDrop(record, selection["workspaceId"], positionRequest, true)
+          } else if (IsObject(positionRequest) || positionRequest != 0)
             drop := this._preparePositionedDrop(record, selection["workspaceId"], positionRequest)
-          assignmentRollback := this._assignOwnerGroupToWorkspace(record, selection["workspaceId"])
-          this._transactionAssignments := assignmentRollback
+          if (!isResize) {
+            assignmentRollback := this._assignOwnerGroupToWorkspace(record, selection["workspaceId"])
+            this._transactionAssignments := assignmentRollback
+          }
         } else {
           runtimeRecordId := selection["runtimeRecordId"]
           record := this.Cache.GetByRuntimeId(runtimeRecordId)
@@ -727,18 +746,24 @@ class SyntheticWorkspaceRuntime {
           this._lastCommittedPlan := plan
           this._stackRepairRequested := false
           committed := true
-          this._syncCoverColor()
+          if (!IsObject(plan["resizeWindow"]))
+            this._syncCoverColor()
           if (traceDestination)
             this._traceDestinationWindows(plan, traceDetails, true)
           return true
         }
         lastFailureReason := "attempt=" attemptNumber " " lastFailureReason
+        if (IsObject(plan["resizeWindow"]) && applyAttempted) {
+          if (!unsafeStack && this._tryUndoResize(plan, traceDetails))
+            throw ValueError("The window could not use that size. Its previous size was restored.", -1, "resize-rejected")
+          break
+        }
         this._clearPlanPending(plan, attemptNumber = 1 && applyAttempted && !unsafeStack)
         attemptNumber += 1
       }
       throw Error("Synthetic workspace switch failed: " lastFailureReason)
     } catch Error as transactionError {
-      if (checkingSelection && !this._windowEventDeliveryFailed)
+      if ((checkingSelection || (IsObject(plan) && plan.Get("resizeRestored", false))) && !this._windowEventDeliveryFailed)
         throw transactionError
       this._switchingEnabled := false
       this._reportFailure(transactionError.Message, traceDetails)
@@ -808,6 +833,28 @@ class SyntheticWorkspaceRuntime {
     return this._drainCapturedWindowEvents() && this._transactionGuard && this._activePlan = plan && !this._transactionStale && this.IsSwitchingEnabled()
   }
 
+  _tryUndoResize(plan, traceDetails) {
+    if (!HasMethod(this.PlacementBackend, "UndoResize") || !this._continuePlanVerification(plan))
+      return false
+    startedAt := this._diagnosticNow()
+    restored := false
+    this._setTransactionPhase("resize-rollback")
+    this._trace("rollback.start", traceDetails)
+    try {
+      resizeWindow := plan["resizeWindow"]
+      if (!this.PlacementBackend.UndoResize(plan, this._isExpectedResizeFrame.Bind(this, resizeWindow), this._continuePlanVerification.Bind(this, plan)))
+        return false
+      resizeWindow["target"]["geometry"] := this._cloneValue(resizeWindow["prior"]["geometry"])
+      if (!this.PlacementBackend.VerifyPlan(plan) || !this._continuePlanVerification(plan))
+        return false
+      this._readBackPlan(plan, traceDetails)
+      record := this.Cache.GetByRuntimeId(resizeWindow["runtimeRecordId"])
+      restored := IsObject(record) && this._valuesEqual(record.State.Observed["geometry"], resizeWindow["prior"]["geometry"]) && this._continuePlanVerification(plan)
+      plan["resizeRestored"] := restored
+      return restored
+    } finally this._trace("rollback.end", traceDetails, startedAt, restored ? "warning" : "error", Map("success", restored))
+  }
+
   _buildSwitchPlan(transactionId, sourceWorkspaceId, destinationWorkspaceId, rollbackSnapshot, candidateFocusHistories, priorFocusHwnd, drop:=0) {
     if (this._requestedFocusRuntimeId != "") {
       focusRecord := this.Cache.GetByRuntimeId(this._requestedFocusRuntimeId)
@@ -817,10 +864,26 @@ class SyntheticWorkspaceRuntime {
       this._moveRuntimeIdToHistoryFront(candidateFocusHistories[destinationWorkspaceId], IsObject(rootRecord) ? rootRecord.RuntimeRecordId : focusRecord.RuntimeRecordId)
     }
     windowPlans := []
+    resizeWindow := 0
+    isResize := IsObject(drop) && drop.Resize
     for record in this.Cache.GetAll() {
       if (this._getWindowRole(record, false) = "ignored" || this._isInternalWindow(record.Hwnd))
         continue
-      windowPlans.Push(this._buildWindowPlan(record, sourceWorkspaceId, destinationWorkspaceId, rollbackSnapshot, drop))
+      windowPlan := this._buildWindowPlan(record, sourceWorkspaceId, destinationWorkspaceId, rollbackSnapshot, drop)
+      if (isResize) {
+        windowPlan["target"] := this._cloneValue(windowPlan["current"])
+        selected := record.RuntimeRecordId = drop.Root
+        windowPlan["applyGeometry"] := selected
+        windowPlan["applyTopmost"] := false
+        windowPlan["applyMinimized"] := false
+        windowPlan["moveOffscreen"] := false
+        if (selected) {
+          windowPlan["target"]["geometry"] := this._cloneValue(drop.Positions[drop.Root].Target)
+          windowPlan["resizePid"] := record.Pid
+          resizeWindow := windowPlan
+        }
+      }
+      windowPlans.Push(windowPlan)
     }
     bandPlan := this._buildBandPlan(windowPlans)
     focusHwnd := this._preserveForeground ? 0 : this._selectDestinationFocus(destinationWorkspaceId, candidateFocusHistories[destinationWorkspaceId], windowPlans)
@@ -833,6 +896,7 @@ class SyntheticWorkspaceRuntime {
       "focusHwnd", focusHwnd,
       "focusHistories", candidateFocusHistories,
       "windows", windowPlans,
+      "resizeWindow", resizeWindow,
       "activeGroups", bandPlan["activeGroups"],
       "inactiveGroups", bandPlan["inactiveGroups"],
       "specialTopmostGroups", bandPlan["specialTopmostGroups"],
@@ -972,6 +1036,11 @@ class SyntheticWorkspaceRuntime {
   }
 
   _preparePendingEntries(plan) {
+    if (IsObject(plan["resizeWindow"])) {
+      windowPlan := plan["resizeWindow"]
+      this._addPendingEntry(plan, windowPlan, "geometry", windowPlan["prior"]["geometry"], windowPlan["target"]["geometry"])
+      return
+    }
     for windowPlan in plan["windows"] {
       if (windowPlan["applyGeometry"])
         this._addPendingEntry(plan, windowPlan, "geometry", windowPlan["prior"].Get("geometry", Map()), windowPlan["target"]["geometry"])
@@ -1014,6 +1083,14 @@ class SyntheticWorkspaceRuntime {
   }
 
   _commitSwitchPlan(plan) {
+    if (IsObject(plan["resizeWindow"])) {
+      resizeWindow := plan["resizeWindow"]
+      record := this.Cache.GetByRuntimeId(resizeWindow["runtimeRecordId"])
+      record.State.Desired := this._cloneValue(resizeWindow["candidateDesired"])
+      record.RestoredPlacementPending := false
+      this.Model.PublishRevision()
+      return
+    }
     for windowPlan in plan["windows"] {
       record := this.Cache.GetByRuntimeId(windowPlan["runtimeRecordId"])
       if (IsObject(record)) {
@@ -1135,9 +1212,9 @@ class SyntheticWorkspaceRuntime {
     focusHistory.InsertAt(1, runtimeRecordId)
   }
 
-  _preparePositionedDrop(record, workspaceId, placement) {
+  _preparePositionedDrop(record, workspaceId, placement, isResize:=false) {
     workAreaFields := ["workLeft", "workTop", "workRight", "workBottom"]
-    if (!(placement is Map) || (placement.Count != 5 && placement.Count != 9) || !placement.Has("monitorKey") || Type(placement["monitorKey"]) != "String" || placement["monitorKey"] = "")
+    if (!(placement is Map) || (isResize ? placement.Count != 10 : placement.Count != 5 && placement.Count != 9) || Type(placement.Get("monitorKey", 0)) != "String" || placement["monitorKey"] = "")
       throw ValueError("The drop position is invalid")
     if (!this._canPositionDropWindow(record) || record.Classification != "managed" || record.OwnerHwnd || (record.RootOwnerHwnd && record.RootOwnerHwnd != record.Hwnd))
       throw ValueError("Only a normal visible application window can be placed here")
@@ -1145,18 +1222,26 @@ class SyntheticWorkspaceRuntime {
     if (!(monitor is Map))
       throw ValueError("The drop monitor is no longer available")
     this._requireFreeformDrop(workspaceId, monitor["key"])
-    if (placement.Count = 9) {
+    if (isResize || placement.Count = 9) {
       for fieldName in workAreaFields {
         if (!placement.Has(fieldName) || Type(placement[fieldName]) != "Integer" || placement[fieldName] != monitor[fieldName])
           throw ValueError("The drop monitor work area changed. Try again")
       }
     }
     priorGeometry := record.State.Observed["geometry"]
-    targetGeometry := Map()
-    for fieldName in ["left", "top", "width", "height"] {
-      if (!placement.Has(fieldName) || Type(placement[fieldName]) != "Integer" || Abs(placement[fieldName]) > 1000000)
-        throw ValueError("The drop position is invalid")
-      targetGeometry[fieldName] := placement[fieldName]
+    targetGeometry := this._readRequestedFrame(placement)
+    if (isResize) {
+      expected := placement.Get("expected", 0)
+      if (!(expected is Map) || expected.Count != 4 || !this._valuesEqual(priorGeometry, this._readRequestedFrame(expected)))
+        throw ValueError("The selected window changed size or position before the resize")
+      if (!record.State.Observed.Get("resizable", false) || !record.Pid)
+        throw ValueError("This window cannot be resized from the overview")
+      if (SyntheticWorkspaceGeometry.FindMonitorForRect(priorGeometry, this._monitors)["key"] != monitor["key"])
+        throw ValueError("The selected window is no longer on the resize monitor")
+      if (!this._isAnchoredResize(priorGeometry, targetGeometry) || !this._frameFitsWorkArea(targetGeometry, monitor))
+        throw ValueError("The requested size must keep the opposite edges fixed and fit the work area")
+      positions := Map(record.RuntimeRecordId, {Prior: priorGeometry.Clone(), Target: targetGeometry})
+      return {Root: record.RuntimeRecordId, RootHwnd: record.Hwnd, WorkspaceId: workspaceId, Monitor: monitor.Clone(), Positions: positions, Resize: true}
     }
     if (targetGeometry["width"] != priorGeometry["width"] || targetGeometry["height"] != priorGeometry["height"])
       throw ValueError("The selected window size changed before the drop")
@@ -1176,11 +1261,51 @@ class SyntheticWorkspaceRuntime {
       dialogTarget := dialogPrior.Clone()
       dialogTarget["left"] += offsetLeft
       dialogTarget["top"] += offsetTop
-      if (dialogTarget["left"] < monitor["workLeft"] || dialogTarget["top"] < monitor["workTop"] || dialogTarget["left"] + dialogTarget["width"] > monitor["workRight"] || dialogTarget["top"] + dialogTarget["height"] > monitor["workBottom"])
+      if (!this._frameFitsWorkArea(dialogTarget, monitor))
         continue
       positions[dialog.RuntimeRecordId] := {Prior: dialogPrior.Clone(), Target: dialogTarget}
     }
-    return {Root: record.RuntimeRecordId, RootHwnd: record.Hwnd, WorkspaceId: workspaceId, Monitor: monitor.Clone(), Positions: positions}
+    return {Root: record.RuntimeRecordId, RootHwnd: record.Hwnd, WorkspaceId: workspaceId, Monitor: monitor.Clone(), Positions: positions, Resize: false}
+  }
+
+  _readRequestedFrame(request) {
+    frame := Map()
+    for fieldName in ["left", "top", "width", "height"] {
+      if (!request.Has(fieldName) || Type(request[fieldName]) != "Integer" || Abs(request[fieldName]) > 1000000)
+        throw ValueError("The window frame is invalid")
+      frame[fieldName] := request[fieldName]
+    }
+    if (frame["width"] <= 0 || frame["height"] <= 0)
+      throw ValueError("The window frame is invalid")
+    return frame
+  }
+
+  _frameFitsWorkArea(frame, monitor) {
+    return frame["left"] >= monitor["workLeft"] && frame["top"] >= monitor["workTop"] && frame["left"] + frame["width"] <= monitor["workRight"] && frame["top"] + frame["height"] <= monitor["workBottom"]
+  }
+
+  _isAnchoredResize(prior, target) {
+    if (this._valuesEqual(prior, target) || target["width"] < Min(160, prior["width"]) || target["height"] < Min(64, prior["height"]))
+      return false
+    return (target["left"] = prior["left"] || target["left"] + target["width"] = prior["left"] + prior["width"])
+      && (target["top"] = prior["top"] || target["top"] + target["height"] = prior["top"] + prior["height"])
+  }
+
+  _isExpectedResizeFrame(resizeWindow, frame) {
+    if (!(frame is Map) || !frame.Get("width", 0) || !frame.Get("height", 0) || !frame.Has("left") || !frame.Has("top"))
+      return false
+    prior := resizeWindow["prior"]["geometry"]
+    target := resizeWindow["target"]["geometry"]
+    for axis in [["left", "width"], ["top", "height"]] {
+      for edgeOffset in [0, 1] {
+        priorEdge := prior[axis[1]] + edgeOffset * prior[axis[2]]
+        targetEdge := target[axis[1]] + edgeOffset * target[axis[2]]
+        actualEdge := frame[axis[1]] + edgeOffset * frame[axis[2]]
+        if (actualEdge < Min(priorEdge, targetEdge) || actualEdge > Max(priorEdge, targetEdge))
+          return false
+      }
+    }
+    return true
   }
 
   _requireFreeformDrop(workspaceId, monitorKey) {
@@ -1222,13 +1347,15 @@ class SyntheticWorkspaceRuntime {
   _checkPositionedDropReadBack(drop) {
     for runtimeRecordId, position in drop.Positions {
       record := this.Cache.GetByRuntimeId(runtimeRecordId)
-      if (!this._positionedDropMemberStillCurrent(record, drop, runtimeRecordId) || !this._rectanglesEqual(record.State.Observed["geometry"], position.Target))
-        this._markTransactionStale("read-back", record, "drop-position")
+      current := IsObject(record) ? record.State.Observed["geometry"] : 0
+      matched := drop.Resize ? this._valuesEqual(current, position.Target) : this._rectanglesEqual(current, position.Target)
+      if (!this._positionedDropMemberStillCurrent(record, drop, runtimeRecordId) || !matched)
+        this._markTransactionStale("read-back", record, drop.Resize ? "resize-frame" : "drop-position")
     }
   }
 
   _positionedDropMemberStillCurrent(record, drop, runtimeRecordId) {
-    if (!this._canPositionDropWindow(record) || record.WorkspaceId != drop.WorkspaceId)
+    if (!this._canPositionDropWindow(record) || record.WorkspaceId != drop.WorkspaceId || (drop.Resize && !record.State.Observed.Get("resizable", false)))
       return false
     if (runtimeRecordId == drop.Root)
       return record.Hwnd = drop.RootHwnd && record.Classification = "managed" && !record.OwnerHwnd && (!record.RootOwnerHwnd || record.RootOwnerHwnd = record.Hwnd)
@@ -1711,6 +1838,9 @@ class SyntheticWorkspaceRuntime {
       return (pendingState.Has("focus") && this._getForegroundHwnd() = record.Hwnd) || this._expectedFallbackFocus(record)
     if (eventType = "geometry") {
       if (pendingState.Has("geometry") && this._rectanglesEqual(observedState.Get("geometry", Map()), pendingState["geometry"]["expected"]))
+        return true
+      resizeWindow := IsObject(this._activePlan) ? this._activePlan.Get("resizeWindow", 0) : 0
+      if (IsObject(resizeWindow) && record.RuntimeRecordId = resizeWindow["runtimeRecordId"] && this._isExpectedResizeFrame(resizeWindow, observedState.Get("geometry", 0)))
         return true
       return pendingState.Has("offscreen") || pendingState.Has("minimized") || this._rectanglesEqual(observedState.Get("geometry", Map()), priorState.Get("geometry", Map()))
     }

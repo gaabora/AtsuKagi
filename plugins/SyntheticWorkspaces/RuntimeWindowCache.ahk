@@ -63,6 +63,7 @@ class SyntheticWorkspaceRuntimeWindowRecord {
     observedState := Map(
       "geometry", this._cloneMap(snapshot.Get("geometry", 0)),
       "monitor", this._cloneMap(snapshot.Get("monitor", 0)),
+      "resizable", !!snapshot.Get("resizable", false),
       "visible", !!snapshot.Get("visible", false),
       "minimized", !!snapshot.Get("minimized", false),
       "maximized", !!snapshot.Get("maximized", false),

@@ -1,0 +1,12 @@
+{
+  "name": "haribol-workspace-overview-v2",
+  "private": true,
+  "scripts": {
+    "build": "bun build.mjs",
+    "test": "bun test"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "svelte": "5.57.1"
+  }
+}

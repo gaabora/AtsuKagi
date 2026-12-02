@@ -75,6 +75,7 @@ class SyntheticGeometryRuntimeSnapshotDouble {
          "classification", "managed",
          "classificationReason", "controllable test window",
          "geometry", CloneSyntheticGeometryRuntimeValue(geometry),
+         "resizable", true,
          "visible", true,
          "minimized", false,
          "maximized", false,
@@ -120,6 +121,9 @@ class SyntheticGeometryRuntimePlacementDouble {
       this.RollbackCount := 0
       this.EmergencyCount := 0
       this.Plans := []
+      this.ResizeOutcome := "exact"
+      this.ResizeFrame := 0
+      this.UndoResizeCount := 0
       this._appliedByHwnd := Map()
    }
 
@@ -130,6 +134,9 @@ class SyntheticGeometryRuntimePlacementDouble {
    ApplyPlan(plan) {
       this.ApplyCount += 1
       this.Plans.Push(plan)
+      resizeWindow := plan["resizeWindow"]
+      if (IsObject(resizeWindow) && this.ResizeOutcome = "refused")
+         return Map("success", false, "unsafeStack", false, "reason", "resize refused")
       for windowPlan in plan["windows"] {
          windowHwnd := windowPlan["hwnd"]
          snapshot := this.SnapshotBackend.SnapshotsByHwnd[windowHwnd]
@@ -139,7 +146,7 @@ class SyntheticGeometryRuntimePlacementDouble {
             if (!windowPlan.Get("apply" StrTitle(propertyName), false))
                continue
             targetValue := CloneSyntheticGeometryRuntimeValue(windowPlan["target"][propertyName])
-            snapshot[propertyName] := targetValue
+            snapshot[propertyName] := IsObject(resizeWindow) && propertyName = "geometry" && IsObject(this.ResizeFrame) ? this.ResizeFrame.Clone() : targetValue
             this._appliedByHwnd[windowHwnd]["expected"][propertyName] := CloneSyntheticGeometryRuntimeValue(targetValue)
             if (propertyName = "minimized")
                snapshot["fullscreen"] := targetValue ? false : !!windowPlan["candidateDesired"].Get("fullscreen", false)
@@ -151,7 +158,20 @@ class SyntheticGeometryRuntimePlacementDouble {
    }
 
    VerifyPlan(plan) {
-      return this.VerifyResults.Length ? this.VerifyResults.RemoveAt(1) : true
+      if (this.VerifyResults.Length)
+         return this.VerifyResults.RemoveAt(1)
+      resizeWindow := plan["resizeWindow"]
+      return !IsObject(resizeWindow) || SyntheticGeometryRuntimeValuesEqual(this.SnapshotBackend.SnapshotsByHwnd[resizeWindow["hwnd"]]["geometry"], resizeWindow["target"]["geometry"])
+   }
+
+   UndoResize(plan, isExpectedFrame, continueCallback) {
+      this.UndoResizeCount += 1
+      resizeWindow := plan["resizeWindow"]
+      snapshot := this.SnapshotBackend.SnapshotsByHwnd[resizeWindow["hwnd"]]
+      if (!continueCallback.Call() || !isExpectedFrame.Call(snapshot["geometry"]))
+         return false
+      snapshot["geometry"] := resizeWindow["prior"]["geometry"].Clone()
+      return true
    }
 
    RollbackPlan(plan) {
@@ -513,6 +533,96 @@ class SyntheticWorkspacesGeometryRuntimeTests {
          Yunit.assert(!SyntheticGeometryRuntimeDropRejected(fixture, root, position) && fixture.Placement.ApplyCount = 1)
       } finally fixture.Stop()
    }
+
+   T16_ResizeOnlyChangesTheSelectedInactiveRootAndKeepsFocus() {
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         root := fixture.DestinationRecord
+         fixture.Snapshots.AddWindow(1010, Map("left", 2150, "top", 120, "width", 200, "height", 100))
+         dialog := fixture.Snapshots.SnapshotsByHwnd[1010]
+         dialog["classification"] := "owned-dialog"
+         dialog["ownerHwnd"] := root.Hwnd
+         dialog["rootOwnerHwnd"] := root.Hwnd
+         fixture.Placement.ForegroundHwnd := 8001
+         fixture.Snapshots.SetGeometry(1001, Map("left", 100, "top", 80, "width", 120, "height", 48))
+         target := Map("left", 2030, "top", 100, "width", 470, "height", 350)
+         resize := CreateSyntheticGeometryResize(fixture, root, target, fixture.Monitors.Secondary)
+         fixture.Runtime.ResizeWindowInWorkspace(root.WorkspaceId, root.Hwnd, root.RuntimeRecordId, 0, resize)
+         Yunit.assert(fixture.Model.GetActiveWorkspaceId() = fixture.SourceWorkspaceId && root.WorkspaceId = fixture.DestinationWorkspaceId && fixture.Placement.ForegroundHwnd = 8001)
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1002]["geometry"], target))
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(root.State.Desired["placement"], SyntheticWorkspaceGeometry.Capture(target, fixture.Monitors.Secondary)))
+         Yunit.assert(dialog["geometry"]["left"] = 2150 && dialog["geometry"]["width"] = 200 && fixture.Runtime.Cache.GetByHwnd(1010).WorkspaceId = fixture.DestinationWorkspaceId)
+         Yunit.assert(fixture.Snapshots.SnapshotsByHwnd[1001]["geometry"]["width"] = 120, "do not correct unrelated active windows while resizing")
+         Yunit.assert(fixture.Model.GetRevision() = 1 && fixture.Placement.ApplyCount = 1)
+      } finally fixture.Stop()
+   }
+
+   T17_ResizeRejectsStaleOrUnsupportedGeometryWithoutApplying() {
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         root := fixture.Runtime.Cache.GetByHwnd(1001)
+         target := Map("left", 100, "top", 80, "width", 440, "height", 340)
+         resize := CreateSyntheticGeometryResize(fixture, root, target, fixture.Monitors.Primary)
+         for fieldName, wrongValue in Map("left", 120, "width", 1001, "workTop", 1, "monitorKey", "missing-monitor") {
+            rejected := resize.Clone()
+            rejected[fieldName] := wrongValue
+            Yunit.assert(SyntheticGeometryResizeRejected(fixture, root, rejected))
+         }
+         Yunit.assert(SyntheticGeometryResizeRejected(fixture, root, resize, fixture.DestinationWorkspaceId), "do not move a window to another workspace to resize it")
+         resize["expected"]["top"] += 1
+         Yunit.assert(SyntheticGeometryResizeRejected(fixture, root, resize), "the entire prior physical frame must still match")
+         resize["expected"]["top"] -= 1
+         fixture.Snapshots.SnapshotsByHwnd[1001]["resizable"] := false
+         Yunit.assert(SyntheticGeometryResizeRejected(fixture, root, resize), "a normal fixed-size frame must not be resized")
+         Yunit.assert(fixture.Placement.ApplyCount = 0 && fixture.Runtime.IsSwitchingEnabled() && fixture.Model.GetRevision() = 0)
+      } finally fixture.Stop()
+   }
+
+   T18_RefusedOrClampedResizeRestoresPriorFrameWithoutStoppingSwitching() {
+      for outcome in ["refused", "clamped"] {
+         fixture := SyntheticGeometryRuntimeFixture()
+         try {
+            root := fixture.Runtime.Cache.GetByHwnd(1001)
+            prior := fixture.Snapshots.SnapshotsByHwnd[1001]["geometry"].Clone()
+            resize := CreateSyntheticGeometryResize(fixture, root, Map("left", 100, "top", 80, "width", 200, "height", 300), fixture.Monitors.Primary)
+            fixture.Placement.ResizeOutcome := outcome
+            fixture.Placement.ResizeFrame := Map("left", 100, "top", 80, "width", 320, "height", 300)
+            Yunit.assert(SyntheticGeometryResizeRejected(fixture, root, resize))
+            Yunit.assert(fixture.Placement.UndoResizeCount = 1 && fixture.Placement.RollbackCount = 0 && fixture.Placement.ApplyCount = 1)
+            Yunit.assert(fixture.Runtime.IsSwitchingEnabled() && fixture.Model.GetRevision() = 0 && !fixture.Runtime.LastSwitchError)
+            Yunit.assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1001]["geometry"], prior))
+         } finally fixture.Stop()
+      }
+   }
+
+   T19_ResizeDoesNotUndoUnrelatedFramesAndStillFailsClosed() {
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         root := fixture.Runtime.Cache.GetByHwnd(1001)
+         resize := CreateSyntheticGeometryResize(fixture, root, Map("left", 100, "top", 80, "width", 200, "height", 300), fixture.Monitors.Primary)
+         unrelated := Map("left", 110, "top", 80, "width", 320, "height", 300)
+         fixture.Placement.ResizeFrame := unrelated
+         Yunit.assert(SyntheticGeometryResizeRejected(fixture, root, resize))
+         Yunit.assert(!fixture.Runtime.IsSwitchingEnabled() && fixture.Model.GetRevision() = 0 && fixture.Placement.RollbackCount = 1)
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1001]["geometry"], unrelated), "a different frame is not our write to undo")
+      } finally fixture.Stop()
+   }
+}
+
+CreateSyntheticGeometryResize(fixture, record, target, monitor) {
+   resize := target.Clone()
+   resize["monitorKey"] := monitor["key"]
+   resize["expected"] := fixture.Snapshots.SnapshotsByHwnd[record.Hwnd]["geometry"].Clone()
+   for fieldName in ["workLeft", "workTop", "workRight", "workBottom"]
+      resize[fieldName] := monitor[fieldName]
+   return resize
+}
+
+SyntheticGeometryResizeRejected(fixture, record, resize, workspaceId:="") {
+   try fixture.Runtime.ResizeWindowInWorkspace(workspaceId = "" ? record.WorkspaceId : workspaceId, record.Hwnd, record.RuntimeRecordId, 0, resize)
+   catch Error
+      return true
+   return false
 }
 
 SyntheticGeometryRuntimeDropRejected(fixture, record, position) {

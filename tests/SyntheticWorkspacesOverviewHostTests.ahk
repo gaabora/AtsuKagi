@@ -3,6 +3,7 @@
 #Include Yunit\Window.ahk
 #Include Yunit\Stdout.ahk
 #Include ..\plugins\SyntheticWorkspaces\Windows\OverviewHost.ahk
+#Include ..\plugins\SyntheticWorkspaces\Windows\WindowBackend.ahk
 
 if (A_Args.Length && A_Args[1] = "--cli")
   Yunit.Use(YunitStdOut).Test(SyntheticWorkspacesOverviewHostTests)
@@ -10,13 +11,15 @@ else
   Yunit.Use(YunitWindow).Test(SyntheticWorkspacesOverviewHostTests)
 
 class SyntheticOverviewHostMonitorDouble {
+  SelectedKey := "left"
+
   ReadMonitors() {
     return [Map("key", "left", "left", -1440, "top", 0, "right", 0, "bottom", 900, "workLeft", -1400, "workTop", 40, "workRight", 0, "workBottom", 900),
       Map("key", "right", "left", 0, "top", 0, "right", 1800, "bottom", 1040, "workLeft", 0, "workTop", 0, "workRight", 1800, "workBottom", 1000)]
   }
 
   GetFallbackMonitorKey(monitors) {
-    return "left"
+    return this.SelectedKey
   }
 }
 
@@ -212,12 +215,12 @@ class SyntheticOverviewHostDimDouble {
 }
 
 class SyntheticOverviewHostTestAdapter extends WindowsSyntheticWorkspaceOverviewHost {
-  __New(view) {
+  __New(view, renderer:="legacy") {
     this.View := view
     this.CreatedDims := []
     this.Commands := []
     this.FailDiagnosticClock := false
-    super.__New(SyntheticOverviewHostMonitorDouble(), this._makeView.Bind(this))
+    super.__New(SyntheticOverviewHostMonitorDouble(), this._makeView.Bind(this), renderer)
   }
 
   _makeView(settings) {
@@ -244,21 +247,21 @@ class SyntheticOverviewHostTestAdapter extends WindowsSyntheticWorkspaceOverview
     return Map("mimeType", mimeType, "statusCode", statusCode)
   }
 
-  HandleCommand(commandName, payload) {
-    this.Commands.Push(Map("name", commandName, "payload", payload))
+  HandleCommand(commandName, payload, viewMonitor:=0) {
+    this.Commands.Push(Map("name", commandName, "payload", payload, "viewMonitor", viewMonitor))
     return Map("ok", true, "requestId", payload.Get("requestId", ""), "modelRevision", 7)
   }
 }
 
 class SyntheticOverviewMultiHostTestAdapter extends SyntheticOverviewHostTestAdapter {
-  __New(view) {
-    super.__New(view)
+  __New(view, renderer:="legacy") {
+    super.__New(view, renderer)
     this.PeerView := SyntheticOverviewHostWebViewDouble()
     this.PeerView.Hwnd := 20001
     this.ForegroundHwnd := 0
   }
 
-  _createPeerHost() => SyntheticOverviewHostTestAdapter(this.PeerView)
+  _createPeerHost() => SyntheticOverviewHostTestAdapter(this.PeerView, this._renderer)
 
   _foregroundHwnd() => this.ForegroundHwnd
 }
@@ -382,6 +385,133 @@ class SyntheticWorkspacesOverviewHostTests {
     } finally host.Close()
   }
 
+  T34_V2UsesOnlyFixedAssetsAndPassesTrustedMonitorForResize() {
+    view := SyntheticOverviewHostWebViewDouble()
+    host := SyntheticOverviewMultiHostTestAdapter(view, "v2")
+    legacy := WindowsSyntheticWorkspaceOverviewHost(0, 0, "..\ui-v2")
+    peer := host.PeerView
+    try {
+      host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7), false, true)
+      Yunit.assert(view.Callbacks.Count = 7 && peer.Callbacks.Count = 7 && view.Callbacks.Has("ResizeWorkspaceWindow"))
+      Yunit.assert(host._assetResourcePath("overview.js") == "plugins\SyntheticWorkspaces\ui-v2\overview.js")
+      Yunit.assert(legacy._assetResourcePath("overview.js") == "plugins\SyntheticWorkspaces\ui\overview.js")
+      Yunit.assert(view.Control.Routes.Count = 3 && peer.Control.Routes.Count = 3, "v2 must not expose extra URLs")
+      rejected := {Request: {Uri: WindowsSyntheticWorkspaceOverviewHost.ORIGIN "/ui-v2/overview.js"}, Response: 0}
+      peer.Control.wv.Emit("WebResourceRequested", rejected)
+      Yunit.assert(rejected.Response["statusCode"] = 403)
+      payload := '{"requestId":"resize-peer","previewMonitor":{"key":"left"}}'
+      reply := jsongo.Parse(peer.Callbacks["ResizeWorkspaceWindow"].Call(peer, payload))
+      command := host.Commands[1]
+      Yunit.assert(reply["ok"] && command["name"] = "ResizeWorkspaceWindow" && command["viewMonitor"]["key"] = "right")
+      Yunit.assert(command["viewMonitor"]["workHeight"] = 1000 && command["payload"]["previewMonitor"]["key"] = "left", "browser fields cannot replace the sender's work area")
+      Yunit.assert(host.IsOpenViewWindow(view.Hwnd) && host.IsOpenViewWindow(peer.Hwnd) && !host.IsOpenViewWindow(0))
+      host.Hide()
+      Yunit.assert(!host.IsOpenViewWindow(view.Hwnd) && !host.IsOpenViewWindow(peer.Hwnd))
+    } finally host.Close()
+  }
+
+  T35_V2ReusesBothMonitorViewsWhenPointerChangesMonitor() {
+    view := SyntheticOverviewHostWebViewDouble()
+    host := SyntheticOverviewMultiHostTestAdapter(view, "v2")
+    peer := host.PeerView
+    try {
+      host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7, "overviewSessionId", 1), false, true)
+      host.Hide()
+      host._monitorBackend.SelectedKey := "right"
+      host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 8, "overviewSessionId", 2), false, true)
+      Yunit.assert(view.ShowOptions = "NA x-1440 y0 w1440 h900" && peer.ShowOptions = "x0 y0 w1800 h1040")
+      Yunit.assert(host._peerHosts.Has("right") && !view.DestroyCount && !peer.DestroyCount, "pointer focus must not move existing views between monitors")
+      host.ForegroundHwnd := peer.Hwnd
+      peer.Control.wv.Emit("DOMContentLoaded", {})
+      Yunit.assert(host.SendInput("north"))
+      Yunit.assert(InStr(peer.Statements[peer.Statements.Length], 'receiver.input("north")'))
+    } finally host.Close()
+  }
+
+  T36_V2WarmThumbnailsKeepFifoAndRetryOnlyForTheCurrentSession() {
+    view := SyntheticOverviewHostWebViewDouble()
+    host := SyntheticOverviewHostTestAdapter(view, "v2")
+    cards := []
+    Loop 17
+      cards.Push(Map("runtimeRecordId", "runtime-" A_Index, "thumbnailMode", "resize", "geometry", Map("left", -720, "top", 20, "width", 80, "height", 80)))
+    state := Map("modelRevision", 7, "overviewSessionId", 4, "workspaces", [Map("windows", cards)])
+    jpeg := "data:image/jpeg;base64,/9j/AAAA"
+    try {
+      host.Open(host.HandleCommand.Bind(host), state, false)
+      view.Control.wv.Emit("DOMContentLoaded", {})
+      Loop 16
+        Yunit.assert(host.SendThumbnail(4, "runtime-" A_Index, A_Index, jpeg))
+      Yunit.assert(host._warmThumbnailIds.Count = 16 && InStr(view.Statements[view.Statements.Length], '"dataUri":'))
+      host.Hide()
+      Yunit.assert(InStr(view.Statements[view.Statements.Length], "receiver.clearThumbnails(4)") && host._warmThumbnailIds.Count = 16)
+      state["overviewSessionId"] := 5
+      host.Open(host.HandleCommand.Bind(host), state, false)
+      host.SendThumbnail(5, "runtime-1", 1, jpeg)
+      warmRef := view.Statements[view.Statements.Length]
+      warmAck := view.PendingPromises[view.PendingPromises.Length]
+      Yunit.assert(InStr(warmRef, '"reuse":true') && !InStr(warmRef, '"dataUri"'), "warm replay should send only a reference")
+      host.SendThumbnail(5, "runtime-17", 17, jpeg)
+      Yunit.assert(host._warmThumbnailIds.Count = 16 && !host._warmThumbnailIds.Has("runtime-1"), "successful warm use must not promote the oldest entry")
+      host.Hide()
+      state["overviewSessionId"] := 6
+      host.Open(host.HandleCommand.Bind(host), state, false)
+      beforeStaleAck := view.Statements.Length
+      Yunit.assert(!warmAck.Resolve("false") && view.Statements.Length = beforeStaleAck, "a late miss must not send data to a new session")
+      host.SendThumbnail(6, "runtime-17", 17, jpeg)
+      Yunit.assert(InStr(view.Statements[view.Statements.Length], '"reuse":true'))
+      ack := view.PendingPromises[view.PendingPromises.Length]
+      beforeMiss := view.Statements.Length
+      Yunit.assert(ack.Resolve("false") && view.Statements.Length = beforeMiss + 1)
+      Yunit.assert(InStr(view.Statements[view.Statements.Length], '"dataUri":') && !InStr(view.Statements[view.Statements.Length], '"reuse"'))
+      host.SendThumbnail(6, "runtime-17", 17, "")
+      Yunit.assert(!host._warmThumbnailIds.Has("runtime-17") && InStr(view.Statements[view.Statements.Length], '"dataUri":""'))
+    } finally host.Close()
+    Yunit.assert(host._warmThumbnailIds.Count = 0)
+  }
+
+  T37_V2ForgetsRevokedImagesOnAllHiddenViews() {
+    view := SyntheticOverviewHostWebViewDouble()
+    host := SyntheticOverviewMultiHostTestAdapter(view, "v2")
+    peer := host.PeerView
+    card := Map("runtimeRecordId", "runtime-7", "thumbnailMode", "resize", "geometry", Map("left", -20, "top", 20, "width", 80, "height", 80))
+    state := Map("modelRevision", 7, "overviewSessionId", 4, "workspaces", [Map("windows", [card])])
+    try {
+      host.Open(host.HandleCommand.Bind(host), state, false, true)
+      view.Control.wv.Emit("DOMContentLoaded", {})
+      peer.Control.wv.Emit("DOMContentLoaded", {})
+      host.SendThumbnail(4, "runtime-7", 6, "data:image/jpeg;base64,/9j/AAAA")
+      host.Hide()
+      Yunit.assert(host._warmThumbnailIds.Has("runtime-7") && host._peerHosts["right"]._warmThumbnailIds.Has("runtime-7"))
+      Yunit.assert(!host.ForgetThumbnail("invalid id", 6) && host.ForgetThumbnail("runtime-7", 6))
+      Yunit.assert(!host._warmThumbnailIds.Has("runtime-7") && !host._peerHosts["right"]._warmThumbnailIds.Has("runtime-7"))
+      Yunit.assert(InStr(view.Statements[view.Statements.Length], "receiver.forgetThumbnail(") && InStr(peer.Statements[peer.Statements.Length], "receiver.forgetThumbnail("))
+    } finally host.Close()
+  }
+
+  T39_V2TransportEvictionDoesNotRevokeAValidGeneration() {
+    view := SyntheticOverviewHostWebViewDouble()
+    host := SyntheticOverviewHostTestAdapter(view, "v2")
+    card := Map("runtimeRecordId", "runtime-7", "thumbnailMode", "resize", "geometry", Map("left", -720, "top", 20, "width", 80, "height", 80))
+    state := Map("modelRevision", 7, "overviewSessionId", 4, "workspaces", [Map("windows", [card])])
+    jpeg := "data:image/jpeg;base64,/9j/AAAA"
+    try {
+      host.Open(host.HandleCommand.Bind(host), state, false)
+      view.Control.wv.Emit("DOMContentLoaded", {})
+      host.SendThumbnail(4, "runtime-7", 6, jpeg)
+      Loop WindowsSyntheticWorkspaceOverviewHost.THUMBNAIL_CACHE_COUNT
+        host.SendThumbnail(4, "offscreen-" A_Index, 6 + A_Index, "")
+      Yunit.assert(!host._openGroup.Thumbnails.Has("runtime-7"), "the session transport cache must still be bounded")
+      Yunit.assert(host._warmThumbnailIds.Has("runtime-7"), "transport eviction must not revoke a valid decoded generation")
+      host.Hide()
+      state["overviewSessionId"] := 5
+      host.Open(host.HandleCommand.Bind(host), state, false)
+      host.SendThumbnail(5, "runtime-7", 6, jpeg)
+      Yunit.assert(InStr(view.Statements[view.Statements.Length], '"reuse":true'), "verified replay may reuse a frame that left the transport cache")
+      host.SendThumbnail(5, "runtime-7", 7, "")
+      Yunit.assert(!host._warmThumbnailIds.Has("runtime-7") && InStr(view.Statements[view.Statements.Length], '"dataUri":""'), "an explicit clear still revokes a frame")
+    } finally host.Close()
+  }
+
   T04_ExternalNavigationFramesNewWindowsAndDownloadsAreBlocked() {
     view := SyntheticOverviewHostWebViewDouble()
     host := SyntheticOverviewHostTestAdapter(view)
@@ -501,6 +631,26 @@ class SyntheticWorkspacesOverviewHostTests {
       if (copiedIcon)
         DllCall("DestroyIcon", "Ptr", copiedIcon)
     } finally host.Close()
+  }
+
+  T38_V2ExtractsAndEncodesANative48PixelIcon() {
+    backend := WindowsSyntheticWorkspaceWindowBackend(0, 0, 0, 0, 0, 0, 48)
+    host := SyntheticOverviewHostTestAdapter(SyntheticOverviewHostWebViewDouble(), "v2")
+    try {
+      iconHandle := backend._readCachedIcon(A_AhkPath)
+      Yunit.assert(iconHandle && iconHandle = backend._readCachedIcon(A_AhkPath), "v2 must own and cache one app icon handle")
+      iconData := host.ResolveIcon(Map("icon", iconHandle))
+      Yunit.assert(InStr(iconData, "data:image/png;base64,iVBORw0KGgo") = 1)
+      pngBase64 := SubStr(iconData, InStr(iconData, ",") + 1)
+      byteCount := 0
+      Yunit.assert(DllCall("Crypt32\CryptStringToBinaryW", "WStr", pngBase64, "UInt", 0, "UInt", 1, "Ptr", 0, "UInt*", &byteCount, "Ptr", 0, "Ptr", 0))
+      bytes := Buffer(byteCount, 0)
+      Yunit.assert(DllCall("Crypt32\CryptStringToBinaryW", "WStr", pngBase64, "UInt", 0, "UInt", 1, "Ptr", bytes, "UInt*", &byteCount, "Ptr", 0, "Ptr", 0))
+      Yunit.assert(byteCount >= 24 && NumGet(bytes, 16, "UInt") = 0x30000000 && NumGet(bytes, 20, "UInt") = 0x30000000, "the PNG must contain a real 48 by 48 raster")
+    } finally {
+      host.Close()
+      backend.Close()
+    }
   }
 
   T13_AssetsUseExactRoutesAndExplicitContentTypes() {

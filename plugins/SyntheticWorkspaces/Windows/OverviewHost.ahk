@@ -9,16 +9,19 @@ class WindowsSyntheticWorkspaceOverviewHost {
   static THUMBNAIL_URI_LIMIT := 349551
   static THUMBNAIL_CACHE_BYTES := 8388608
   static THUMBNAIL_CACHE_COUNT := 256
+  static WARM_THUMBNAIL_COUNT := 16
 
-  __New(monitorBackend:=0, webViewFactory:=0) {
+  __New(monitorBackend:=0, webViewFactory:=0, renderer:="legacy") {
     this._monitorBackend := IsObject(monitorBackend) ? monitorBackend : WindowsSyntheticWorkspaceMonitorBackend()
     this._webViewFactory := webViewFactory
+    this._renderer := renderer == "v2" ? "v2" : "legacy"
     this._webView := 0
     this._commandCallback := 0
     this.OnCommandStarted := 0
     this.OnCommandFinished := 0
     this._latestState := Map()
     this._previewMonitor := 0
+    this._viewMonitorKey := ""
     this._peerHosts := Map()
     this._latestActivity := Map()
     this._scheduledActivityCallback := 0
@@ -41,6 +44,8 @@ class WindowsSyntheticWorkspaceOverviewHost {
     this._ownsThumbnailCache := true
     this._visibleThumbnailIds := Map()
     this._sentThumbnailIds := Map()
+    this._warmThumbnailIds := Map()
+    this._nextWarmThumbnailOrder := 0
     this._thumbnailScopeCurrent := false
     SplitPath(A_LineFile,, &sourceDirectory)
     this._projectDirectory := A_IsCompiled ? A_ScriptDir : sourceDirectory "\..\..\.."
@@ -64,8 +69,21 @@ class WindowsSyntheticWorkspaceOverviewHost {
         this._clearThumbnailCache()
         this._openGroup.ThumbnailSession := sessionId
       }
-      this._openPeers(commandCallback, state, monitors, selectedMonitor["key"], showOnAllMonitors)
-      this._openView(commandCallback, state, selectedMonitor, dimOtherMonitors && !showOnAllMonitors ? monitors : [])
+      rootMonitor := selectedMonitor
+      if (this._renderer = "v2" && showOnAllMonitors) {
+        for monitor in monitors {
+          if (monitor["key"] == this._viewMonitorKey) {
+            rootMonitor := monitor
+            break
+          }
+        }
+      }
+      rootActive := rootMonitor["key"] == selectedMonitor["key"]
+      if (!rootActive)
+        this._openView(commandCallback, state, rootMonitor, [], false)
+      this._openPeers(commandCallback, state, monitors, rootMonitor["key"], showOnAllMonitors, selectedMonitor["key"])
+      if (rootActive)
+        this._openView(commandCallback, state, rootMonitor, dimOtherMonitors && !showOnAllMonitors ? monitors : [])
       return true
     } catch Error as openError {
       this.LastError := openError.Message
@@ -78,11 +96,11 @@ class WindowsSyntheticWorkspaceOverviewHost {
     } finally this._openGroup.Opening := false
   }
 
-  _openPeers(commandCallback, state, monitors, selectedKey, showOnAllMonitors) {
+  _openPeers(commandCallback, state, monitors, rootKey, showOnAllMonitors, activeKey) {
     otherMonitors := Map()
     if (showOnAllMonitors) {
       for monitor in monitors {
-        if (monitor["key"] != selectedKey)
+        if (monitor["key"] != rootKey)
           otherMonitors[monitor["key"]] := monitor
       }
     }
@@ -93,29 +111,42 @@ class WindowsSyntheticWorkspaceOverviewHost {
     }
     for monitorKey in oldKeys
       this._peerHosts.Delete(monitorKey).Close()
-    for monitorKey, monitor in otherMonitors {
-      if (!this._peerHosts.Has(monitorKey))
-        this._peerHosts[monitorKey] := this._createPeerHost()
-      peer := this._peerHosts[monitorKey]
-      peer.OnCommandStarted := this.OnCommandStarted
-      peer.OnCommandFinished := this.OnCommandFinished
-      peer.Diagnostics := this.Diagnostics
-      peer._openGroup := this._openGroup
-      peer._ownsThumbnailCache := false
-      peer._latestDiagnostics := this._latestDiagnostics
-      peer._latestActivity := this._latestActivity
-      peer._openView(commandCallback, state, monitor, [], false)
-    }
+    activePeer := otherMonitors.Get(activeKey, 0)
+    if (IsObject(activePeer))
+      otherMonitors.Delete(activeKey)
+    for monitorKey, monitor in otherMonitors
+      this._openPeer(commandCallback, state, monitor, false)
+    if (IsObject(activePeer))
+      this._openPeer(commandCallback, state, activePeer, true)
+  }
+
+  _openPeer(commandCallback, state, monitor, activate) {
+    monitorKey := monitor["key"]
+    if (!this._peerHosts.Has(monitorKey))
+      this._peerHosts[monitorKey] := this._createPeerHost()
+    peer := this._peerHosts[monitorKey]
+    peer.OnCommandStarted := this.OnCommandStarted
+    peer.OnCommandFinished := this.OnCommandFinished
+    peer.Diagnostics := this.Diagnostics
+    peer._openGroup := this._openGroup
+    peer._ownsThumbnailCache := false
+    peer._latestDiagnostics := this._latestDiagnostics
+    peer._latestActivity := this._latestActivity
+    peer._openView(commandCallback, state, monitor, [], activate)
   }
 
   _createPeerHost() {
-    return WindowsSyntheticWorkspaceOverviewHost(this._monitorBackend, this._webViewFactory)
+    return WindowsSyntheticWorkspaceOverviewHost(this._monitorBackend, this._webViewFactory, this._renderer)
   }
 
   _openView(commandCallback, state, monitor, dimMonitors, activate:=true) {
     this._commandCallback := commandCallback
     this._latestState := state
     this._previewMonitor := this._monitorRectangle(monitor)
+    if (this._viewMonitorKey != monitor["key"]) {
+      this._viewMonitorKey := monitor["key"]
+      this._thumbnailScopeCurrent := false
+    }
     this._sentThumbnailIds.Clear()
     this._openStartedAt := A_TickCount
     if (!IsObject(this._webView)) {
@@ -177,6 +208,8 @@ class WindowsSyntheticWorkspaceOverviewHost {
     this._peerHosts.Clear()
     this._visibleThumbnailIds.Clear()
     this._sentThumbnailIds.Clear()
+    this._warmThumbnailIds.Clear()
+    this._nextWarmThumbnailOrder := 0
     this._clearThumbnailCache()
     this._removeDimLayers()
     if (IsObject(this._webView)) {
@@ -199,6 +232,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
     this._internalHwnds := Map()
     this._documentReady := false
     this._previewMonitor := 0
+    this._viewMonitorKey := ""
     this._commandCallback := 0
     this.OnCommandStarted := 0
     this.OnCommandFinished := 0
@@ -220,6 +254,18 @@ class WindowsSyntheticWorkspaceOverviewHost {
 
   GetHostHwnd() {
     return IsObject(this._webView) ? this._webView.Hwnd : 0
+  }
+
+  IsOpenViewWindow(windowHwnd) {
+    if (!windowHwnd)
+      return false
+    if (this._isOpen && this.GetHostHwnd() = windowHwnd)
+      return true
+    for monitorKey, peer in this._peerHosts {
+      if (peer._isOpen && peer.GetHostHwnd() = windowHwnd)
+        return true
+    }
+    return false
   }
 
   IsForeground() {
@@ -292,22 +338,46 @@ class WindowsSyntheticWorkspaceOverviewHost {
   }
 
   SendThumbnail(sessionId, runtimeRecordId, generation, dataUri) {
-    if (!this._isOpen || Type(sessionId) != "Integer" || sessionId <= 0 || sessionId != this._openGroup.ThumbnailSession || Type(generation) != "Integer" || generation <= 0)
+    if (!this._isOpen || Type(sessionId) != "Integer" || sessionId <= 0 || sessionId != this._openGroup.ThumbnailSession)
       return false
-    if (Type(runtimeRecordId) != "String" || StrLen(runtimeRecordId) > 128 || !RegExMatch(runtimeRecordId, "^[A-Za-z0-9:-]+\z") || Type(dataUri) != "String")
+    if (!this._isThumbnailIdentity(runtimeRecordId, generation) || Type(dataUri) != "String")
       return false
     if (dataUri != "" && (StrLen(dataUri) > WindowsSyntheticWorkspaceOverviewHost.THUMBNAIL_URI_LIMIT || !RegExMatch(dataUri, "^data:image/jpeg;base64,/9j/[A-Za-z0-9+/]*={0,2}\z")))
       return false
     frames := this._openGroup.Thumbnails
     previous := frames.Get(runtimeRecordId, 0)
-    if (IsObject(previous) && generation <= previous["generation"])
-      return true
+    if (IsObject(previous)) {
+      sameGenerationClear := this._renderer = "v2" && dataUri = "" && previous["dataUri"] != ""
+      if (generation < previous["generation"] || (generation = previous["generation"] && !sameGenerationClear))
+        return true
+    }
     this._openGroup.ThumbnailBytes += 2 * (StrLen(dataUri) - (IsObject(previous) ? StrLen(previous["dataUri"]) : 0))
     frame := Map("sessionId", sessionId, "runtimeRecordId", runtimeRecordId, "generation", generation, "dataUri", dataUri)
     frames[runtimeRecordId] := frame
     this._publishThumbnail(frame)
     this._trimThumbnails()
     return true
+  }
+
+  ForgetThumbnail(runtimeRecordId, generation) {
+    if (this._renderer != "v2" || !this._isThumbnailIdentity(runtimeRecordId, generation))
+      return false
+    this._forgetViewThumbnail(runtimeRecordId, generation)
+    for monitorKey, peer in this._peerHosts
+      peer._forgetViewThumbnail(runtimeRecordId, generation)
+    return true
+  }
+
+  _isThumbnailIdentity(runtimeRecordId, generation) {
+    return Type(generation) = "Integer" && generation > 0 && Type(runtimeRecordId) = "String" && StrLen(runtimeRecordId) <= 128 && RegExMatch(runtimeRecordId, "^[A-Za-z0-9:-]+\z")
+  }
+
+  _forgetViewThumbnail(runtimeRecordId, generation, notify:=true) {
+    cached := this._warmThumbnailIds.Get(runtimeRecordId, 0)
+    if (IsObject(cached) && cached.Generation <= generation)
+      this._warmThumbnailIds.Delete(runtimeRecordId)
+    if (notify && this._documentReady)
+      this._sendDelivery("thumbnail", "forgetThumbnail", this._stringify(Map("runtimeRecordId", runtimeRecordId, "generation", generation)))
   }
 
   _publishThumbnail(frame) {
@@ -320,17 +390,62 @@ class WindowsSyntheticWorkspaceOverviewHost {
     runtimeRecordId := frame["runtimeRecordId"]
     if (!this._isOpen || !this._documentReady)
       return false
+    isV2 := this._renderer = "v2"
+    clear := frame["dataUri"] = ""
     this._refreshThumbnailVisibility()
-    if (!this._visibleThumbnailIds.Has(runtimeRecordId) || (frame["dataUri"] != "" && !this._visibleThumbnailIds[runtimeRecordId]))
+    if (!this._visibleThumbnailIds.Has(runtimeRecordId) || (!clear && !this._visibleThumbnailIds[runtimeRecordId])) {
+      if (isV2 && clear)
+        this._forgetViewThumbnail(runtimeRecordId, frame["generation"])
       return false
+    }
     sent := this._sentThumbnailIds.Get(runtimeRecordId, 0)
-    if (!IsObject(sent) && frame["dataUri"] = "")
+    if (!isV2 && !IsObject(sent) && clear)
       return true
-    if (IsObject(sent) && sent.Generation = frame["generation"] && sent.Clear = (frame["dataUri"] = ""))
+    if (IsObject(sent) && sent.Generation = frame["generation"] && sent.Clear = clear)
       return true
-    this._sentThumbnailIds[runtimeRecordId] := {Generation: frame["generation"], Clear: frame["dataUri"] = ""}
+    this._sentThumbnailIds[runtimeRecordId] := {Generation: frame["generation"], Clear: clear}
+    if (isV2) {
+      if (clear)
+        this._forgetViewThumbnail(runtimeRecordId, frame["generation"], false)
+      else {
+        cached := this._warmThumbnailIds.Get(runtimeRecordId, 0)
+        if (IsObject(cached) && cached.Generation = frame["generation"]) {
+          reference := this._stringify(Map("sessionId", frame["sessionId"], "runtimeRecordId", runtimeRecordId, "generation", frame["generation"]))
+          this._sendDelivery("thumbnail", "receiveThumbnail", SubStr(reference, 1, -1) ',"reuse":true}', this._retryWarmThumbnail.Bind(this, frame["sessionId"], runtimeRecordId, frame["generation"]))
+          return true
+        }
+        this._rememberWarmThumbnail(runtimeRecordId, frame["generation"])
+      }
+    }
     this._sendDelivery("thumbnail", "receiveThumbnail", this._stringify(frame))
     return true
+  }
+
+  _rememberWarmThumbnail(runtimeRecordId, generation) {
+    this._warmThumbnailIds[runtimeRecordId] := {Generation: generation, Order: ++this._nextWarmThumbnailOrder}
+    if (this._warmThumbnailIds.Count <= WindowsSyntheticWorkspaceOverviewHost.WARM_THUMBNAIL_COUNT)
+      return
+    oldestOrder := this._nextWarmThumbnailOrder
+    oldestId := ""
+    for candidateId, candidate in this._warmThumbnailIds {
+      if (candidate.Order < oldestOrder) {
+        oldestOrder := candidate.Order
+        oldestId := candidateId
+      }
+    }
+    this._warmThumbnailIds.Delete(oldestId)
+  }
+
+  _retryWarmThumbnail(sessionId, runtimeRecordId, generation) {
+    if (!this._isOpen || sessionId != this._openGroup.ThumbnailSession)
+      return false
+    sent := this._sentThumbnailIds.Get(runtimeRecordId, 0)
+    frame := this._openGroup.Thumbnails.Get(runtimeRecordId, 0)
+    if (!IsObject(sent) || !IsObject(frame) || sent.Clear || sent.Generation != generation || frame["generation"] != generation || frame["dataUri"] = "")
+      return false
+    this._sentThumbnailIds.Delete(runtimeRecordId)
+    this._forgetViewThumbnail(runtimeRecordId, generation, false)
+    return this._sendViewThumbnail(frame)
   }
 
   _trimThumbnails() {
@@ -343,7 +458,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
       }
       frames.Delete(oldest["runtimeRecordId"])
       this._openGroup.ThumbnailBytes -= 2 * StrLen(oldest["dataUri"])
-      if (oldest["dataUri"] != "") {
+      if (this._renderer != "v2" && oldest["dataUri"] != "") {
         oldest["dataUri"] := ""
         this._publishThumbnail(oldest)
       }
@@ -382,7 +497,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
   }
 
   _clearViewThumbnails() {
-    if (this._isOpen && this._documentReady && this._sentThumbnailIds.Count)
+    if (this._isOpen && this._documentReady && (this._sentThumbnailIds.Count || this._renderer = "v2"))
       this._sendDelivery("thumbnail", "clearThumbnails", this._openGroup.ThumbnailSession)
     this._visibleThumbnailIds.Clear()
     this._sentThumbnailIds.Clear()
@@ -464,7 +579,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
     return DllCall("Kernel32\GetTickCount64", "UInt64")
   }
 
-  _sendDelivery(operation, methodName, argumentsText) {
+  _sendDelivery(operation, methodName, argumentsText, onDeclined:=0) {
     startedAt := -1
     try startedAt := this.GetDiagnosticTimeMs()
     catch Any
@@ -474,18 +589,20 @@ class WindowsSyntheticWorkspaceOverviewHost {
     try {
       delivery := this._webView.ExecuteScriptAsync(statement)
       if (IsObject(delivery) && HasMethod(delivery, "then"))
-        delivery.then(this._onDeliveryAck.Bind(this, operation, startedAt, generation), this._onDeliveryRejected.Bind(this, operation, startedAt, generation))
+        delivery.then(this._onDeliveryAck.Bind(this, operation, startedAt, generation, onDeclined), this._onDeliveryRejected.Bind(this, operation, startedAt, generation))
       else
         this._recordDeliveryFailure(operation, "missing-delivery-result", startedAt, generation)
     } catch Any
       this._recordDeliveryFailure(operation, "script-dispatch-failed", startedAt, generation)
   }
 
-  _onDeliveryAck(operation, startedAt, generation, result) {
+  _onDeliveryAck(operation, startedAt, generation, onDeclined, result) {
     if (generation != this._deliveryGeneration)
       return false
     if ((Type(result) = "Integer" && result = 1) || (Type(result) = "String" && result == "true"))
       return true
+    if (IsObject(onDeclined))
+      return onDeclined.Call()
     return this._recordDeliveryFailure(operation, "receiver-did-not-accept", startedAt, generation)
   }
 
@@ -571,6 +688,11 @@ class WindowsSyntheticWorkspaceOverviewHost {
       view.AddCallbackToScript(commandName, this._dispatchCommand.Bind(this, commandName))
       this._callbackNames.Push(commandName)
     }
+    if (this._renderer = "v2") {
+      commandName := "ResizeWorkspaceWindow"
+      view.AddCallbackToScript(commandName, this._dispatchCommand.Bind(this, commandName))
+      this._callbackNames.Push(commandName)
+    }
     for assetName in ["overview.html", "overview.css", "overview.js"]
       view.Control.AddRoute("/" assetName, this._readAsset.Bind(this, assetName), "workspace-overview.invalid")
     view.OnEvent("Close", this._onGuiClose.Bind(this))
@@ -585,10 +707,16 @@ class WindowsSyntheticWorkspaceOverviewHost {
 
   _readAsset(assetName, *) {
     if (!this._assetBytes.Has(assetName)) {
-      resourcePath := "plugins\SyntheticWorkspaces\ui\" assetName
+      resourcePath := this._assetResourcePath(assetName)
       this._assetBytes[assetName] := A_IsCompiled ? WebViewCtrl.ExeRead(resourcePath) : FileRead(this._projectDirectory "\" resourcePath, "RAW")
     }
     return this._assetBytes[assetName]
+  }
+
+  _assetResourcePath(assetName) {
+    if (!RegExMatch(assetName, "^overview\.(html|css|js)\z"))
+      throw ValueError("Unknown overview asset")
+    return "plugins\SyntheticWorkspaces\" (this._renderer = "v2" ? "ui-v2" : "ui") "\" assetName
   }
 
   _onAssetRequest(core, args) {
@@ -637,6 +765,12 @@ class WindowsSyntheticWorkspaceOverviewHost {
       return
     this._documentReady := true
     this._sentThumbnailIds.Clear()
+    if (this._renderer = "v2") {
+      this._warmThumbnailIds.Clear()
+      this._nextWarmThumbnailOrder := 0
+      if (!this._isOpen)
+        return
+    }
     this._sendViewActivity(this._latestActivity)
     this._sendViewState(this._latestState)
     if (IsObject(this._latestDiagnostics))
@@ -671,7 +805,8 @@ class WindowsSyntheticWorkspaceOverviewHost {
         this.OnCommandStarted.Call()
         scopeStarted := true
       }
-      response := commandName = "MoveWorkspaceWindow" && request.Has("placement") ? this._commandCallback.Call(commandName, request, this._previewMonitor) : this._commandCallback.Call(commandName, request)
+      usesMonitor := (commandName = "MoveWorkspaceWindow" && request.Has("placement")) || (this._renderer = "v2" && commandName = "ResizeWorkspaceWindow")
+      response := usesMonitor ? this._commandCallback.Call(commandName, request, this._previewMonitor) : this._commandCallback.Call(commandName, request)
       if (response is Map && response.Get("state", 0) is Map) {
         response := response.Clone()
         response["state"] := this._scopeState(response["state"])

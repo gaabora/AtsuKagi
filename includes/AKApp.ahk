@@ -648,6 +648,8 @@ class AKApp extends AKBase {
   BindAllHotkeys() {
     this._notifyPluginsReady()
     this._refreshRoutedInputBindings()
+    if (IsObject(this._overviewRightButtonHotIf("RButton")))
+      this._bindControlHotkeys(true)
     runHotkeyActionFn := this._runHotkeyAction.bind(this)
     configProblems := this._validateHotkeysConfig()
     AKBase._hasBindingProblems := (configProblems.Length > 0)
@@ -885,8 +887,18 @@ class AKApp extends AKBase {
       return errorText
     } 
 
-    try
-      Hotkey(hkDef['universal'], HandlerFn, Options)
+    overviewContext := this._overviewRightButtonHotIf(KeyCombination)
+    try {
+      if (IsObject(overviewContext)) {
+        HotIf(overviewContext)
+        hkDef['hotIf'] := overviewContext
+      }
+      try Hotkey(hkDef['universal'], HandlerFn, Options)
+      finally {
+        if (IsObject(overviewContext))
+          HotIf()
+      }
+    }
     catch Error as err {
       hotkeyError := Format("{1}: {2}.`n`nFile:`t{3}`nLine:`t{4}`nWhat:`t{5}`nStack:`n{6}"
         , type(err), err.Message, err.File, err.Line, err.What, err.Stack)
@@ -898,6 +910,13 @@ class AKApp extends AKBase {
     this._assignedHotkeys[hkDef['universal']] := hkDef
     this.outputDebugLine(AKApp.LOG_DEBUG, debugText " OK")
     return 0
+  }
+
+  _overviewRightButtonHotIf(hotkeyText) {
+    if (!RegExMatch(hotkeyText, "i)(?:^|[\s~*$<>!^+#&])RButton(?=\s|$)") || !this._addedLibs.Has("SyntheticWorkspaces"))
+      return 0
+    plugin := this._addedLibs["SyntheticWorkspaces"]
+    return HasMethod(plugin, "GetOverviewRightButtonContext") ? plugin.GetOverviewRightButtonContext() : 0
   }
 
   RegisterInputRouter(router, bindingOwner, refreshCallback) {
@@ -1177,19 +1196,26 @@ class AKApp extends AKBase {
     this._bindControlHotkeys()
   }
 
-  _bindControlHotkeys() {
-    actionName := 'ReloadApp'
-    if (!this.AvailableActions.Has(actionName))
-      this._registerAction(this, actionName, '', actionName)
-    if (this.Config.GENERAL.ReloadAppHotkey) {
-      this.BindHotkey(this.Config.GENERAL.ReloadAppHotkey, this.%actionName%.bind(this), actionName)
-    }
-
-    actionName := 'ToggleAppSuspend'
-    if (!this.AvailableActions.Has(actionName))
-      this._registerAction(this, actionName, '', actionName)
-    if (this.Config.GENERAL.SuspendAppHotkey) {
-      this.BindHotkey(this.Config.GENERAL.SuspendAppHotkey, this.%actionName%.bind(this), actionName, 'On S') ; FIXME: On S - what is 'S'?
+  _bindControlHotkeys(overviewPointerOnly:=false) {
+    for settingName, actionName in Map("ReloadAppHotkey", "ReloadApp", "SuspendAppHotkey", "ToggleAppSuspend") {
+      if (!this.AvailableActions.Has(actionName))
+        this._registerAction(this, actionName, "", actionName)
+      hotkeyText := this.Config.GENERAL.%settingName%
+      if (hotkeyText = "")
+        continue
+      if (overviewPointerOnly) {
+        if (!IsObject(this._overviewRightButtonHotIf(hotkeyText)))
+          continue
+        assignedName := convertToUniversalVkHotkey(hotkeyText)
+        if (this._assignedHotkeys.Has(assignedName)) {
+          if (this._assignedHotkeys[assignedName].Has("hotIf"))
+            continue
+          this._turnOffHotkey(assignedName)
+          if (this._assignedHotkeys.Has(assignedName))
+            continue
+        }
+      }
+      this.BindHotkey(hotkeyText, this.%actionName%.Bind(this), actionName, actionName = "ToggleAppSuspend" ? "On S" : "On") ; FIXME: On S - what is 'S'?
     }
   }
 
@@ -1874,8 +1900,15 @@ class AKApp extends AKBase {
     hotkeyText := Trim("" hotkeyName)
     if (!hotkeyText)
       return
+    overviewContext := this._assignedHotkeys.Has(hotkeyText) ? this._assignedHotkeys[hotkeyText].Get("hotIf", 0) : 0
     try {
-      Hotkey(hotkeyText, "Off")
+      if (IsObject(overviewContext))
+        HotIf(overviewContext)
+      try Hotkey(hotkeyText, "Off")
+      finally {
+        if (IsObject(overviewContext))
+          HotIf()
+      }
       if (this._assignedHotkeys.Has(hotkeyText))
         this._assignedHotkeys.Delete(hotkeyText)
     }

@@ -4,6 +4,7 @@ class WindowsSyntheticWorkspaceWindowBackend {
   static WS_EX_TOPMOST := 0x00000008
   static WS_EX_TOOLWINDOW := 0x00000080
   static WS_CHILD := 0x40000000
+  static WS_THICKFRAME := 0x00040000
   static GW_OWNER := 4
   static GA_ROOTOWNER := 3
   static MONITOR_DEFAULTTONEAREST := 2
@@ -15,12 +16,13 @@ class WindowsSyntheticWorkspaceWindowBackend {
   static VT_LPWSTR := 31
   static SHELL_CLASSES := Map("Shell_TrayWnd", true, "Shell_SecondaryTrayWnd", true, "Progman", true, "WorkerW", true)
 
-  __New(blocklistCallback:=0, globalWindowCallback:=0, shellProcessId:=0, internalWindowCallback:=0, monitorBackend:=0, startupProgress:=0) {
+  __New(blocklistCallback:=0, globalWindowCallback:=0, shellProcessId:=0, internalWindowCallback:=0, monitorBackend:=0, startupProgress:=0, iconSize:=0) {
     this._blocklistCallback := blocklistCallback
     this._globalWindowCallback := globalWindowCallback
     this._shellProcessId := shellProcessId ? shellProcessId : DllCall("GetCurrentProcessId", "UInt")
     this._internalWindowCallback := internalWindowCallback
     this._iconHandlesByPath := Map()
+    this._iconSize := iconSize = 48 ? 48 : 0
     this._monitorBackend := IsObject(monitorBackend) ? monitorBackend : WindowsSyntheticWorkspaceMonitorBackend()
     this._monitors := []
     this.StartupProgress := startupProgress
@@ -207,7 +209,8 @@ class WindowsSyntheticWorkspaceWindowBackend {
   }
 
   _readWindowSnapshot(windowHwnd, stackIndex) {
-    if (this._readWindowStyle(windowHwnd) & WindowsSyntheticWorkspaceWindowBackend.WS_CHILD) {
+    style := this._readWindowStyle(windowHwnd)
+    if (style & WindowsSyntheticWorkspaceWindowBackend.WS_CHILD) {
       snapshot := this._createFailedSnapshot(windowHwnd, stackIndex)
       snapshot["child"] := true
       snapshot["snapshotFailed"] := false
@@ -236,6 +239,7 @@ class WindowsSyntheticWorkspaceWindowBackend {
       "visible", !!DllCall("IsWindowVisible", "Ptr", windowHwnd),
       "minimized", !!DllCall("IsIconic", "Ptr", windowHwnd),
       "maximized", !!DllCall("IsZoomed", "Ptr", windowHwnd),
+      "resizable", !!(style & WindowsSyntheticWorkspaceWindowBackend.WS_THICKFRAME),
       "responsive", !DllCall("IsHungAppWindow", "Ptr", windowHwnd),
       "stackIndex", stackIndex,
       "snapshotFailed", false,
@@ -331,6 +335,7 @@ class WindowsSyntheticWorkspaceWindowBackend {
       "visible", false,
       "minimized", false,
       "maximized", false,
+      "resizable", false,
       "fullscreen", false,
       "topmost", false,
       "cloaked", false,
@@ -553,6 +558,17 @@ class WindowsSyntheticWorkspaceWindowBackend {
     cacheKey := StrLower(executablePath)
     if (this._iconHandlesByPath.Has(cacheKey))
       return this._iconHandlesByPath[cacheKey]
+    if (this._iconSize) {
+      iconHandle := 0
+      result := -1
+      try result := DllCall("Shell32\SHDefExtractIconW", "WStr", executablePath, "Int", 0, "UInt", 0, "Ptr*", &iconHandle, "Ptr", 0, "UInt", this._iconSize, "Int")
+      if (result = 0 && iconHandle) {
+        this._iconHandlesByPath[cacheKey] := iconHandle
+        return iconHandle
+      }
+      if (iconHandle)
+        DllCall("DestroyIcon", "Ptr", iconHandle)
+    }
     largeIconHandle := 0
     smallIconHandle := 0
     try DllCall("Shell32\ExtractIconExW", "WStr", executablePath, "Int", 0, "Ptr*", &largeIconHandle, "Ptr*", &smallIconHandle, "UInt", 1, "UInt")

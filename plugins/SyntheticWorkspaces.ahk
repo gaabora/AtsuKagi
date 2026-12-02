@@ -29,6 +29,8 @@ class SyntheticWorkspaces extends AKPlugin {
     this._stateLoadWarning := false
     this._overviewRuntime := 0
     this._overviewHost := 0
+    this._useOverviewV2 := false
+    this._overviewRightButtonContext := this._allowDesktopRightButton.Bind(this)
     this._placementBackend := 0
     this._winDragSnapProvider := 0
     if (IsObject(service))
@@ -78,11 +80,13 @@ class SyntheticWorkspaces extends AKPlugin {
     this._reportStartupStage("Preparing monitor discovery")
     monitorBackend := WindowsSyntheticWorkspaceMonitorBackend()
     this._reportStartupStage("Preparing the overview host")
-    this._overviewHost := WindowsSyntheticWorkspaceOverviewHost(monitorBackend)
+    rendererValue := this.Config.Has("UseOverviewV2") ? this.Config["UseOverviewV2"] : false
+    this._useOverviewV2 := rendererValue = true || StrLower(Trim("" rendererValue)) = "true"
+    this._overviewHost := WindowsSyntheticWorkspaceOverviewHost(monitorBackend, 0, this._useOverviewV2 ? "v2" : "legacy")
     this._overviewHost.OnTiming := this._reportOverviewTiming.Bind(this)
     this._overviewHost.Diagnostics := this._diagnostics
     this._reportStartupStage("Preparing window discovery")
-    windowBackend := WindowsSyntheticWorkspaceWindowBackend(this._isWorkspaceWindowBlocklisted.Bind(this), 0, 0, this._isInternalWorkspaceWindow.Bind(this), monitorBackend, this._reportStartupStage.Bind(this))
+    windowBackend := WindowsSyntheticWorkspaceWindowBackend(this._isWorkspaceWindowBlocklisted.Bind(this), 0, 0, this._isInternalWorkspaceWindow.Bind(this), monitorBackend, this._reportStartupStage.Bind(this), this._useOverviewV2 ? 48 : 0)
     this._reportStartupStage("Preparing window events")
     windowEventService := WindowsSyntheticWorkspaceWindowEventService()
     this._reportStartupStage("Preparing the workspace runtime")
@@ -92,6 +96,7 @@ class SyntheticWorkspaces extends AKPlugin {
     workspaceRuntime.InternalWindowCallback := this._isInternalWorkspaceWindow.Bind(this)
     this._reportStartupStage("Preparing the overview runtime")
     this._overviewRuntime := SyntheticWorkspaceOverviewRuntime(workspaceRuntime, this._overviewHost)
+    this._overviewRuntime.UseOverviewV2 := this._useOverviewV2
     thumbnailWorker := WindowsSyntheticWorkspaceThumbnailCaptureWorker()
     thumbnails := SyntheticWorkspaceThumbnailCoordinator(workspaceRuntime, thumbnailWorker, persistence.GetThumbnailMode.Bind(persistence), this._overviewRuntime.PublishThumbnail.Bind(this._overviewRuntime))
     workspaceRuntime.ThumbnailCoordinator := thumbnails
@@ -213,7 +218,7 @@ class SyntheticWorkspaces extends AKPlugin {
   }
 
   OnConfigChanged(key, value) {
-    if (key = "OverviewOnAllMonitors") {
+    if (key = "OverviewOnAllMonitors" || key = "OverviewResizeGesture") {
       this._configureOverviewOptions()
       return
     }
@@ -326,6 +331,18 @@ class SyntheticWorkspaces extends AKPlugin {
     return this._overviewInputOpen && (!IsObject(this._overviewHost) || this._overviewHost.IsForeground())
   }
 
+  GetOverviewRightButtonContext() => this._useOverviewV2 ? this._overviewRightButtonContext : 0
+
+  _allowDesktopRightButton(*) {
+    if (!this._overviewInputOpen || this.App.IsInputRoutingBlocked())
+      return true
+    gesture := this._overviewRuntime.ResizeGesture
+    if (gesture = "off" || GetKeyState("LWin", "P") || GetKeyState("RWin", "P") || GetKeyState("Alt", "P") != (gesture = "alt-right") || GetKeyState("Ctrl", "P") != (gesture = "ctrl-right") || GetKeyState("Shift", "P") != (gesture = "shift-right"))
+      return true
+    MouseGetPos(,, &windowHwnd)
+    return !this._overviewHost.IsOpenViewWindow(windowHwnd)
+  }
+
   _stopWorkspaceInput() {
     if (IsObject(this._inputRouter))
       this._inputRouter.SetEnabled(false)
@@ -421,6 +438,8 @@ class SyntheticWorkspaces extends AKPlugin {
       this._overviewRuntime.DimOtherMonitors := dimValue = true || StrLower(Trim("" dimValue)) = "true"
       allMonitors := this.Config.Has("OverviewOnAllMonitors") ? this.Config["OverviewOnAllMonitors"] : false
       this._overviewRuntime.ShowOnAllMonitors := allMonitors = true || StrLower(Trim("" allMonitors)) = "true"
+      resizeGesture := this.Config.Has("OverviewResizeGesture") ? this.Config["OverviewResizeGesture"] : "right"
+      this._overviewRuntime.ResizeGesture := RegExMatch(resizeGesture, "^(right|alt-right|ctrl-right|shift-right|off)$") ? resizeGesture : "right"
       if (HasMethod(this._overviewRuntime, "RequestUpdate"))
         this._overviewRuntime.RequestUpdate()
     }

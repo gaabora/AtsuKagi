@@ -390,3 +390,13 @@ The Svelte grid replaces the minimal overview presentation. Window thumbnails us
 - Allow same-workspace and cross-workspace drops. With tiling off, show and commit the freeform rectangle relative to the target monitor. With tiling on for the destination workspace, show the tile target and affected order. A drop uses the destination's layout mode. Keep the previous freeform positions when tiling is turned off again. The initial template choice remains in [`STATE-7`](SYNTHETIC_WORKSPACES_STATE.md#state-7).
 - Send one guarded command on drop. Validate the session, source window, destination workspace and monitor, layout, and rectangle before moving any window. Persist only the verified result; a rejected drop returns to confirmed positions. Do not move a window on hover.
 - Animate visual positions without delaying commands or stealing pointer capture. Release the pointer on drop but keep the pending visual until the confirmed card can take its place in the same frame. Use short transform animations with a reduced-motion mode. Do not animate repeated unchanged data.
+
+<a id="overview-12"></a>
+## OVERVIEW-12: Optional TypeScript overview
+
+- `UseOverviewV2` selects the new local page at app load. The old overview and the settings WebView keep their own JavaScript. The new page uses Bun for build and tests, with no server during use.
+- Request a 48 px native icon for the new overview. Use the best available fallback when an app has no large icon. Keep the icon centered and inside the card.
+- Keep an open WebView and a small set of decoded previews in memory after hide. A new overview session still needs current state. Do not show a parked image until the host checks the live window, capture policy, protection, and exact generation. A clear packet revokes the image. Never store these images on disk.
+- `OverviewResizeGesture` selects the right mouse button alone, with Alt, Ctrl, or Shift, or Off. It does not change desktop shortcuts outside the new view.
+- A resize starts on a normal resizable window in a freeform cell. Drag the selected edge or corner while the other edges stay fixed. Keep preview motion inside the monitor work area. Send one `ResizeWorkspaceWindow` command on release with the source workspace, live window and session IDs, the old frame, and the target. The sending view supplies the trusted monitor work area. Do not resize on hover, move to another workspace, or take focus.
+- Use short transform motion and a clear destination or resize outline. Do not import Trellis code or CSS. Respect reduced motion and leave confirmed placement unchanged until read-back succeeds.

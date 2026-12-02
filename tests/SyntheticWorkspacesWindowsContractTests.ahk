@@ -121,6 +121,39 @@ class SyntheticWorkspaceContractPlanWaiter extends SyntheticWorkspaceContractPla
   }
 }
 
+class SyntheticWorkspaceContractResizeBackend extends SyntheticWorkspaceContractPlacementBackend {
+  __New() {
+    super.__New()
+    this._isStarted := true
+    this.Outcome := "partial"
+    this.MoveCount := 0
+    this.CurrentWindow := true
+  }
+
+  _resizeWindowIsCurrent(windowPlan) => this.CurrentWindow
+
+  _moveWindow(windowHwnd, frame) {
+    this.MoveCount += 1
+    if (this.MoveCount = 1) {
+      if (this.Outcome = "refusal")
+        return false
+      if (this.Outcome = "pending")
+        return true
+      this.Geometry := Map("left", 10, "top", 20, "width", 260, "height", 200)
+    } else
+      this.Geometry := frame.Clone()
+    return true
+  }
+
+  _applyStack(plan) {
+    throw Error("A resize must not change the stack")
+  }
+
+  _applyFocus(plan) {
+    throw Error("A resize must not change focus")
+  }
+}
+
 class SyntheticWorkspaceContractStackBackend extends WindowsSyntheticWorkspacePlacementBackend {
   __New() {
     super.__New()
@@ -601,6 +634,44 @@ class SyntheticWorkspacesWindowsContractTests {
     Yunit.Assert(backend._coverColor = "2468AC" && firstCover.BackColor = "2468AC" && secondCover.BackColor = "2468AC", "use one color for existing and future covers")
     Yunit.Assert(backend._coversByMonitor[1]["hwnd"] = 501 && backend._coversByMonitor[2]["hwnd"] = 502, "a color change must keep the cover handles")
     backend._coversByMonitor.Clear()
+  }
+
+  T39_ResizeUndoRestoresOnlyAConfirmedNativeWrite() {
+    for mode in ["refusal", "partial", "pending", "external", "reused", "foreground"] {
+      backend := SyntheticWorkspaceContractResizeBackend()
+      backend.Outcome := mode
+      original := backend.Geometry.Clone()
+      target := Map("left", 10, "top", 20, "width", 200, "height", 200)
+      windowPlan := Map("hwnd", 888, "prior", Map("geometry", original), "target", Map("geometry", target))
+      plan := Map("windows", [windowPlan], "resizeWindow", windowPlan, "transactionId", "resize-test")
+      result := backend.ApplyPlan(plan)
+      Yunit.Assert(backend.MoveCount = 1 && result["success"] = (mode != "refusal"), "send just one request for the selected frame")
+      if (mode = "external")
+        backend.Geometry["left"] := 20
+      if (mode = "reused")
+        backend.CurrentWindow := false
+      if (mode = "foreground")
+        backend.ForegroundHwnd := 888
+      undone := backend.UndoResize(plan, (frame) => frame["left"] = original["left"], () => true)
+      Yunit.Assert(undone = (mode = "refusal" || mode = "partial"), "undo only a request that refused without a write or an acknowledged safe write")
+      Yunit.Assert(backend.MoveCount = (mode = "partial" ? 2 : 1), "do not overwrite another lifetime, foreground edit, or unknown result")
+      if (undone)
+        Yunit.Assert(backend._rectsMatch(backend.Geometry, original), "the prior frame must be observable after recovery")
+      Yunit.Assert(!backend._appliedByTransaction.Has(plan["transactionId"]), "generic rollback must not write through the scoped resize target")
+      backend.CompleteTransaction(plan["transactionId"])
+    }
+  }
+
+  T40_ResizeVerificationRequiresTheExactVisibleFrame() {
+    backend := SyntheticWorkspaceContractResizeBackend()
+    expected := backend.Geometry.Clone()
+    expected["width"] -= 1
+    windowPlan := Map("hwnd", 888, "classification", "managed", "role", "inactive", "resizePid", 123, "applyGeometry", true,
+      "target", Map("geometry", expected, "topmost", false, "minimized", false))
+    plan := Map("windows", [windowPlan], "preserveForeground", true, "priorFocusHwnd", backend.ForegroundHwnd)
+    Yunit.Assert(!backend.VerifyPlan(plan) && InStr(backend.LastVerificationError, "property=geometry"), "an app can refuse the exact size by one pixel")
+    windowPlan.Delete("resizePid")
+    Yunit.Assert(backend.VerifyPlan(plan), "ordinary placement keeps its original read-back tolerance")
   }
 }
 

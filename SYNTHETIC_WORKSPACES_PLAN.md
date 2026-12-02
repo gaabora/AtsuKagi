@@ -149,3 +149,12 @@ These items are outside the current design:
 - [ ] Add tiled drops and their tile preview in [`OVERVIEW-11`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-11).
 - [ ] Measure command and render time separately. Use the existing per-run journal and a large sample of ignored and managed windows. Find where full native reads are still needed before reducing them. Keep fresh identity, verification, and rollback checks in [`STATE-6`](SYNTHETIC_WORKSPACES_STATE.md#state-6).
 - [ ] With an approved desktop test, check actual cover colors and the overview on real monitors without changing the saved assignments.
+
+<a id="plan-11"></a>
+## PLAN-11: Optional overview v2 MVP
+
+- ✅ Add a separate overview in `plugins/SyntheticWorkspaces/ui-v2`. Use Bun, TypeScript, Svelte, and pinned `karatala-ts` controls. Keep the existing overview and settings sources unchanged.
+- ✅ Read real 48 px app icons when available and keep a small memory-only preview cache across normal reopens. Tests confirm that the same authorized frame needs no second image transfer or decode.
+- ✅ Support guarded freeform move and resize with a drop preview and short transitions. Tests cover the right-button gesture, original frame, exact read-back, safe refusal, and rollback without taking focus.
+- ✅ Measure cold and warm opens in a hidden WebView. The sample grid with new session state took 1235-1484 ms cold and 47-63 ms warm. The first warm image took 93-110 ms from open. These are sample times, not live desktop times.
+- [ ] After a reload, check physical mouse input, real app size limits, and cold and warm timings in the user session. Keep template tiling and a settings UI rewrite outside this step.

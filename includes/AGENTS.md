@@ -65,6 +65,7 @@
 - Logical context cleanup must retain consumed key-up guards until the corresponding physical keys are up.
 - A normal consumed key release must not rebuild native app bindings when router ownership is unchanged. Restore a deferred configured binding only after its old ownership and release guards end.
 - Remove assigned-hotkey bookkeeping only after native hotkey disabling succeeds. A failed disable keeps its entry and diagnostic log.
+- The optional workspace overview v2 supplies a native condition for its configured right-button gesture. Leave other gestures and windows alone. Use that same condition when disabling a binding. Only matching app control bindings need a condition update after plugin startup.
 - Router contexts may have an injected foreground predicate. Physical seeding and temporary input loss cancel gestures without removing those context definitions; explicit close and disable still remove ownership.
 - Stopping hotkey recording refreshes routed bindings, including the currently open overview context.
 - Plugin debug overrides are stored in `[PLUGIN_DEBUG]`; missing plugin entries inherit `[GENERAL].DebugLevel`, and loaded plugins apply level changes without reload.

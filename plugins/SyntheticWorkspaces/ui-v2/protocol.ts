@@ -1,0 +1,124 @@
+import { intersects, rectFields, type Gesture, type Monitor, type Rect, type Snap } from './geometry';
+
+export const slots = ['nw', 'n', 'ne', 'w', 'center', 'e', 'sw', 's', 'se'] as const;
+export type Slot = typeof slots[number];
+export type WindowMode = 'off' | 'resize' | 'slow';
+export const directions = ['north', 'south', 'west', 'east'] as const;
+export type Direction = typeof directions[number];
+export type Input = Direction | 'confirm' | 'back';
+export type WindowCard = {
+  id: string; title: string; appName: string; color: string; icon: string; frame: Rect; active: boolean; lastActive: boolean;
+  canPlace: boolean; canResize: boolean; unsupported: boolean; thumbnailAppId: string; thumbnailMode: WindowMode;
+};
+export type Space = { id: string; slot: Slot; name: string; direction: string; color: string; active: boolean; tiledMonitorKeys: string[]; cards: WindowCard[] };
+export type Snapshot = {
+  modelRevision: number; commandRevision: number; session: number; open: boolean; switching: boolean; activeSpace: string; activeWindow: string;
+  monitor: Monitor | null; spaces: Space[]; snap: Snap; resizeGesture: Gesture; confirmKeys: string[]; backKeys: string[]; ownedCodes: string[]; error: string;
+  thumbnailAvailable: boolean;
+};
+export type Activity = { sequence: number; busy: boolean; switching: boolean };
+export type Envelope = { requestId: string; basedOnRevision: number };
+type FrameRequest = { monitorKey: string } & Rect;
+export type Command =
+  | { name: 'GetWorkspaceOverviewState'; payload: { requestId: string } }
+  | { name: 'SwitchWorkspace'; payload: Envelope & { workspaceId: string } }
+  | { name: 'FocusWorkspaceWindow'; payload: Envelope & { runtimeRecordId: string } }
+  | { name: 'MoveWorkspaceWindow'; payload: Envelope & { runtimeRecordId: string; workspaceId: string; placement: FrameRequest } }
+  | { name: 'ResizeWorkspaceWindow'; payload: Envelope & { overviewSessionId: number; runtimeRecordId: string; workspaceId: string; resize: FrameRequest & { expected: Rect } } }
+  | { name: 'CloseWorkspaceOverview'; payload: Envelope }
+  | { name: 'SetWorkspaceThumbnailMode'; payload: Envelope & { runtimeRecordId: string; thumbnailMode: WindowMode } };
+export type Reply = { requestId: string; modelRevision: number; ok: boolean; state: Snapshot | null; error: string };
+export type Packet = Record<string, unknown>;
+
+const slotColors = { nw: '#3F97A2', n: '#49A84A', ne: '#8DA63E', w: '#3D70C4', center: '#10151B', e: '#D48A33', sw: '#8556B4', s: '#C84C61', se: '#D25B42' };
+const slotNames = { nw: 'Top Left', n: 'Top', ne: 'Top Right', w: 'Left', center: 'Control Center', e: 'Right', sw: 'Bottom Left', s: 'Bottom', se: 'Bottom Right' };
+export const packet = (value: unknown): Packet | null => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Packet : null;
+export const whole = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value);
+export const natural = (value: unknown): value is number => whole(value) && value >= 0;
+const boolean = (value: unknown) => value === true || value === 1;
+const isBoolean = (value: unknown) => value === true || value === false || value === 1 || value === 0;
+export const text = (value: unknown, length = 300): string => typeof value === 'string' ? value.slice(0, length) : '';
+export const id = (value: unknown): string => typeof value === 'string' && /^[A-Za-z0-9_:-]{1,128}$/.test(value) ? value : '';
+function color(value: unknown, fallback: string) { return typeof value === 'string' && /^#[A-Fa-f0-9]{6}$/.test(value) ? value : fallback; }
+function icon(value: unknown) { return typeof value === 'string' && value.length < 524288 && /^data:image\/(png|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=\r\n]+$/.test(value) ? value : ''; }
+function isSlot(value: unknown): value is Slot { return slots.some(slot => slot === value); }
+export function isMode(value: unknown): value is WindowMode { return value === 'off' || value === 'resize' || value === 'slow'; }
+function keys(value: unknown) { return Array.isArray(value) ? value.slice(0, 40).map(item => text(item, 24)).filter(Boolean) : []; }
+
+function rectangle(value: unknown): Rect | null {
+  const raw = packet(value);
+  if (!raw || !rectFields.every(field => whole(raw[field]) && Math.abs(raw[field] as number) <= 1000000) || Number(raw.width) <= 0 || Number(raw.height) <= 0) return null;
+  return { left: Number(raw.left), top: Number(raw.top), width: Number(raw.width), height: Number(raw.height) };
+}
+
+function monitor(value: unknown): Monitor | null {
+  const raw = packet(value);
+  const frame = rectangle(raw);
+  if (!raw || !frame || typeof raw.key !== 'string' || !raw.key || raw.key.length > 1024) return null;
+  const work = rectangle({ left: raw.workLeft, top: raw.workTop, width: raw.workWidth, height: raw.workHeight }) || frame;
+  return { ...frame, key: raw.key, workLeft: work.left, workTop: work.top, workWidth: work.width, workHeight: work.height };
+}
+
+function windowCard(value: unknown, fallback: string): WindowCard | null {
+  const raw = packet(value);
+  const runtimeId = id(raw?.runtimeRecordId);
+  const frame = rectangle(raw?.geometry);
+  if (!raw || !runtimeId || !frame) return null;
+  return { id: runtimeId, title: text(raw.title) || 'Untitled window', appName: text(raw.appName), color: color(raw.color, fallback), icon: icon(raw.icon), frame,
+    active: boolean(raw.isActive), lastActive: boolean(raw.isLastActive), canPlace: boolean(raw.canPlace), canResize: boolean(raw.canResize),
+    unsupported: boolean(raw.unsupported), thumbnailAppId: id(raw.thumbnailAppId), thumbnailMode: isMode(raw.thumbnailMode) ? raw.thumbnailMode : 'resize' };
+}
+
+export function parseSnapshot(value: unknown): Snapshot | null {
+  const source = packet(value);
+  const raw = packet(source?.state) || source;
+  if (!raw || !natural(raw.modelRevision) || !natural(raw.commandRevision) || !natural(raw.overviewSessionId) || !isBoolean(raw.isOpen) || !Array.isArray(raw.workspaces)) return null;
+  const scopedMonitor = Object.hasOwn(raw, 'previewMonitor') ? monitor(raw.previewMonitor) : Array.isArray(raw.monitors) ? monitor(raw.monitors[0]) : null;
+  const usedSlots = new Set<Slot>();
+  const usedIds = new Set<string>();
+  const usedCards = new Set<string>();
+  const spaces: Space[] = [];
+  for (const item of raw.workspaces.slice(0, 16)) {
+    const space = packet(item);
+    if (!space || !isSlot(space.slot) || space.slot === 'center' || usedSlots.has(space.slot) || !Array.isArray(space.windows)) continue;
+    const workspaceId = id(space.id);
+    if (!workspaceId || usedIds.has(workspaceId)) continue;
+    usedSlots.add(space.slot);
+    usedIds.add(workspaceId);
+    const fallback = slotColors[space.slot];
+    const cards: WindowCard[] = [];
+    for (const rawCard of space.windows.slice(0, 4096)) {
+      const card = windowCard(rawCard, fallback);
+      if (!card || usedCards.has(card.id) || !scopedMonitor || !intersects(card.frame, scopedMonitor)) continue;
+      usedCards.add(card.id);
+      cards.push(card);
+    }
+    const name = text(space.label);
+    const tiledMonitorKeys = Array.isArray(space.tiledMonitorKeys) ? space.tiledMonitorKeys.filter((item): item is string => typeof item === 'string' && item.length <= 1024).slice(0, 32) : [];
+    spaces.push({ id: workspaceId, slot: space.slot, name: name === text(space.badge) ? '' : name, direction: text(space.directionLabel) || slotNames[space.slot],
+      color: color(space.color, fallback), active: boolean(space.isActive), tiledMonitorKeys, cards });
+  }
+  const rawSnap = packet(raw.moveSnap);
+  const gesture = raw.resizeGesture;
+  const input = packet(raw.input);
+  return { modelRevision: raw.modelRevision, commandRevision: raw.commandRevision, session: raw.overviewSessionId, open: boolean(raw.isOpen), switching: boolean(raw.switchingEnabled),
+    activeSpace: id(raw.activeWorkspaceId), activeWindow: id(raw.activeWindowRuntimeId), monitor: scopedMonitor, spaces,
+    snap: { enabled: rawSnap?.enabled === undefined || boolean(rawSnap.enabled), distance: natural(rawSnap?.distance) ? Math.min(100, rawSnap.distance) : 10,
+      neighborEnabled: rawSnap?.neighborEnabled === undefined || boolean(rawSnap.neighborEnabled), neighborDistance: natural(rawSnap?.neighborDistance) ? Math.min(100, rawSnap.neighborDistance) : 20 },
+    resizeGesture: gesture === 'right' || gesture === 'alt-right' || gesture === 'ctrl-right' || gesture === 'shift-right' ? gesture : 'off',
+    confirmKeys: keys(input?.confirmKeys), backKeys: keys(input?.backKeys), ownedCodes: keys(input?.ownedCodes), error: text(raw.lastError), thumbnailAvailable: raw.thumbnailCaptureAvailable !== false && raw.thumbnailCaptureAvailable !== 0 };
+}
+
+export function parseActivity(value: unknown): Activity | null {
+  const raw = packet(value);
+  return raw && natural(raw.sequence) && isBoolean(raw.busy) && isBoolean(raw.switchingEnabled) ? { sequence: raw.sequence, busy: boolean(raw.busy), switching: boolean(raw.switchingEnabled) } : null;
+}
+
+export function parseReply(value: unknown, request: Command): Reply | null {
+  if (typeof value === 'string') {
+    try { value = JSON.parse(value); } catch { return null; }
+  }
+  const raw = packet(value);
+  if (!raw || raw.requestId !== request.payload.requestId || !natural(raw.modelRevision) || !isBoolean(raw.ok)) return null;
+  return { requestId: request.payload.requestId, modelRevision: raw.modelRevision, ok: boolean(raw.ok), state: parseSnapshot(raw.state), error: text(packet(raw.error)?.message) };
+}

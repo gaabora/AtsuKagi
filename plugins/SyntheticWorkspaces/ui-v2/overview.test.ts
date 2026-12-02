@@ -1,0 +1,180 @@
+import { expect, test } from 'bun:test';
+import { matchesResizeGesture, moveCandidate, nearestEdges, project, resizeCandidate, type Monitor, type Rect } from './geometry';
+import { parseActivity, parseReply, parseSnapshot, type Command } from './protocol';
+import { Thumbnails } from './thumbnails';
+
+const rect = (left: number, top: number, width: number, height: number): Rect => ({ left, top, width, height });
+const monitor: Monitor = { key: 'main', ...rect(-1200, 100, 1200, 900), workLeft: -1190, workTop: 130, workWidth: 1190, workHeight: 850 };
+const cell = rect(300, 150, 400, 300);
+const noSnap = { enabled: false, distance: 10, neighborEnabled: false, neighborDistance: 20 };
+const uri = 'data:image/jpeg;base64,/9j/AAAA';
+const image = (naturalWidth = 2, naturalHeight = 2) => ({ naturalWidth, naturalHeight } as HTMLImageElement);
+const check = <Value,>(value: Value | null) => { expect(value).not.toBeNull(); return value!; };
+const wait = () => Promise.resolve();
+
+function state(session = 1, cards = ['window-one'], mode = 'resize') {
+  return {
+    modelRevision: session + 12, commandRevision: 4, overviewSessionId: session, isOpen: true, switchingEnabled: 1, activeWorkspaceId: 'space-a', resizeGesture: 'alt-right',
+    previewMonitor: monitor, workspaces: [{ slot: 'n', id: 'space-a', label: 'Work', color: '#AABBCC', tiledMonitorKeys: ['other'], windows: cards.map(runtimeRecordId =>
+      ({ runtimeRecordId, geometry: rect(-1050, 250, 300, 180), canPlace: 1, canResize: true, thumbnailMode: mode, title: '<title>', icon: 'https://unsafe.example/icon.png' })) }]
+  };
+}
+const fresh = (session = 1, cards = ['window-one'], mode = 'resize') => check(parseSnapshot(state(session, cards, mode)));
+const full = (sessionId: number, runtimeRecordId = 'window-one', generation = 1, dataUri = uri) => ({ sessionId, runtimeRecordId, generation, dataUri });
+const reuse = (sessionId: number, runtimeRecordId = 'window-one', generation = 1) => ({ sessionId, runtimeRecordId, generation, reuse: true });
+
+test('screen cells project physical frames at negative monitor origins', () => {
+  expect(project(rect(-900, 400, 300, 150), monitor, cell)).toEqual(rect(400, 250, 100, 50));
+  const moved = check(moveCandidate(rect(-1000, 150, 300, 120), monitor, cell, { x: 290, y: 460 }, { x: 15, y: 12 }, [], noSnap));
+  expect(moved.frame).toEqual(rect(-1190, 860, 300, 120));
+  expect(moveCandidate(rect(-1000, 150, 1200, 120), monitor, cell, { x: 305, y: 250 }, { x: 0, y: 0 }, [], noSnap)).toBeNull();
+});
+
+test('move guides pick independently and keep the original frame size', () => {
+  const display = { key: 'screen', ...rect(0, 0, 1000, 800), workLeft: 0, workTop: 30, workWidth: 1000, workHeight: 740 };
+  const start = rect(30, 50, 120, 80);
+  const snap = { ...noSnap, enabled: true, neighborEnabled: true };
+  const moved = check(moveCandidate(start, display, display, { x: 6, y: 36 }, { x: 0, y: 0 }, [rect(8, 42, 500, 300)], snap));
+  expect(moved.frame).toEqual(rect(8, 30, 120, 80));
+  expect([moved.guideX, moved.guideY]).toEqual([.8, 3.75]);
+});
+
+test('right resize matches the exact modifier', () => {
+  const right = { button: 2, altKey: false, ctrlKey: false, shiftKey: false, metaKey: false };
+  expect(matchesResizeGesture('right', right)).toBe(true);
+  expect(matchesResizeGesture('alt-right', { ...right, altKey: true })).toBe(true);
+  expect(matchesResizeGesture('ctrl-right', { ...right, ctrlKey: true, shiftKey: true })).toBe(false);
+  expect(matchesResizeGesture('shift-right', { ...right, button: 0, shiftKey: true })).toBe(false);
+  expect(matchesResizeGesture('off', right)).toBe(false);
+  expect(matchesResizeGesture('right', { ...right, metaKey: true })).toBe(false);
+});
+
+test('corner resize anchors the opposite edges and clamps to the work area', () => {
+  const source = rect(-1050, 250, 300, 180);
+  expect(nearestEdges(rect(400, 250, 100, 60), { x: 402, y: 252 })).toEqual({ horizontal: 'left', vertical: 'top' });
+  expect(nearestEdges(rect(400, 250, 100, 60), { x: 498, y: 280 })).toEqual({ horizontal: 'right', vertical: null });
+  const stretched = check(resizeCandidate(source, monitor, cell, { x: -110, y: -110 }, { horizontal: 'left', vertical: 'top' }));
+  expect(stretched.frame).toEqual(rect(-1190, 130, 440, 300));
+  const narrowed = check(resizeCandidate(source, monitor, cell, { x: -110, y: -110 }, { horizontal: 'right', vertical: 'bottom' }));
+  expect(narrowed.frame).toEqual(rect(-1050, 250, 48, 32));
+  expect(resizeCandidate({ ...source, left: -1200 }, monitor, cell, { x: 1, y: 1 }, { horizontal: 'right', vertical: 'bottom' })).toBeNull();
+});
+
+test('typed snapshots scope to the preview monitor and strip unsafe icon sources', () => {
+  const raw = state();
+  raw.workspaces[0].windows.push({ ...raw.workspaces[0].windows[0], runtimeRecordId: 'other', geometry: rect(1, 200, 300, 400) });
+  const snapshot = check(parseSnapshot(raw));
+  expect(snapshot.spaces[0].cards.map(item => item.id)).toEqual(['window-one']);
+  expect(snapshot.spaces[0].cards[0].icon).toBe('');
+  expect(snapshot.spaces[0].cards[0].title).toBe('<title>');
+  expect(snapshot.spaces[0].tiledMonitorKeys).toEqual(['other']);
+  expect(snapshot.resizeGesture).toBe('alt-right');
+  expect(snapshot.monitor?.workTop).toBe(130);
+});
+
+test('missing capability is fail-closed and stale command identifiers are rejected', () => {
+  const raw = state();
+  expect(check(parseSnapshot({ ...raw, switchingEnabled: 'true', resizeGesture: 'anything' })).switching).toBe(false);
+  expect(check(parseSnapshot({ ...raw, switchingEnabled: 'true', resizeGesture: 'anything' })).resizeGesture).toBe('off');
+  expect(parseSnapshot({ ...raw, commandRevision: -1 })).toBeNull();
+  expect(parseActivity({ sequence: 3, busy: 1, switchingEnabled: 1 })?.busy).toBe(true);
+  expect(parseActivity({ sequence: 3, busy: '1', switchingEnabled: 1 })).toBeNull();
+  const request: Command = { name: 'ResizeWorkspaceWindow', payload: { requestId: 'test-1', basedOnRevision: 4, overviewSessionId: 1, runtimeRecordId: 'window-one',
+    workspaceId: 'space-a', resize: { monitorKey: 'main', ...rect(-1050, 250, 390, 180), expected: rect(-1050, 250, 300, 180) } } };
+  expect(parseReply({ requestId: 'test-2', modelRevision: 2, ok: 1, state: raw }, request)).toBeNull();
+  expect(parseReply({ requestId: 'test-1', modelRevision: 13, ok: true, state: raw }, request)?.state?.session).toBe(1);
+});
+
+test('a warm exact-session reuse token attaches the same decoded image with no second decode', async () => {
+  const sample = image();
+  const cache = new Thumbnails(async () => sample, () => {});
+  cache.update(fresh());
+  expect(cache.receive(full(1))).toBe(true);
+  await wait();
+  expect(cache.displayed().get('window-one')).toBe(sample);
+  cache.clear(1);
+  expect(cache.displayed().size).toBe(0);
+  cache.update(fresh(2));
+  expect(cache.receive(reuse(1))).toBe(true);
+  expect(cache.displayed().size).toBe(0);
+  expect(cache.receive(reuse(2))).toBe(true);
+  expect(cache.displayed().get('window-one')).toBe(sample);
+  expect(cache.stats()).toEqual({ decoded: 1, reused: 1, cached: 1, visible: 1 });
+});
+
+test('full frames and reuse do not revive a revoked generation or cross an Off policy', async () => {
+  const cache = new Thumbnails(async () => image(), () => {});
+  cache.update(fresh());
+  cache.receive(full(1));
+  await wait();
+  cache.receive(full(1, 'window-one', 1, ''));
+  expect(cache.receive(reuse(1))).toBe(false);
+  cache.receive(full(1));
+  await wait();
+  expect(cache.displayed().size).toBe(0);
+  cache.receive(full(1, 'window-one', 2));
+  await wait();
+  expect(cache.displayed().size).toBe(1);
+  cache.update(fresh(1, ['window-one'], 'off'));
+  cache.update(fresh(2));
+  expect(cache.receive(reuse(2, 'window-one', 2))).toBe(false);
+});
+
+test('record removal and independent forget clear the parked bytes', async () => {
+  const cache = new Thumbnails(async () => image(), () => {});
+  cache.update(fresh());
+  cache.receive(full(1));
+  await wait();
+  cache.clear(1);
+  expect(cache.forget({ runtimeRecordId: 'window-one', generation: 1 })).toBe(true);
+  cache.update(fresh(2));
+  expect(cache.receive(reuse(2))).toBe(false);
+  cache.receive(full(2, 'window-one', 2));
+  await wait();
+  cache.update(fresh(2, ['replacement']));
+  expect(cache.stats().cached).toBe(0);
+  expect(cache.displayed().size).toBe(0);
+});
+
+test('late decode does not become a visible or warm frame after close', async () => {
+  let finish: (value: HTMLImageElement) => void = () => {};
+  const cache = new Thumbnails(() => new Promise(resolve => { finish = resolve; }), () => {});
+  cache.update(fresh());
+  cache.receive(full(1));
+  cache.clear(1);
+  cache.update(fresh(2));
+  finish(image());
+  await wait();
+  expect(cache.receive(reuse(2))).toBe(false);
+  expect(cache.stats().decoded).toBe(0);
+});
+
+test('the warm FIFO does not hide active previews or promote on reuse', async () => {
+  const cards = ['window-one', 'window-two', 'window-three'];
+  const cache = new Thumbnails(async () => image(), () => {}, 2);
+  cache.update(fresh(1, cards));
+  cache.receive(full(1, cards[0]));
+  cache.receive(full(1, cards[1]));
+  await wait();
+  cache.receive(reuse(1, cards[0]));
+  cache.receive(full(1, cards[2]));
+  await wait();
+  expect(cache.stats().cached).toBe(2);
+  expect(cache.stats().visible).toBe(3);
+  cache.clear(1);
+  cache.update(fresh(2, cards));
+  expect(cache.receive(reuse(2, cards[0]))).toBe(false);
+  expect(cache.receive(reuse(2, cards[1]))).toBe(true);
+  expect(cache.receive(reuse(2, cards[2]))).toBe(true);
+});
+
+test('the image channel rejects external URLs, unexpected fields and oversized decoded images', async () => {
+  const cache = new Thumbnails(async () => image(1840, 740), () => {});
+  cache.update(fresh());
+  expect(cache.receive(full(1, 'window-one', 1, 'https://unsafe.example/image.jpg'))).toBe(false);
+  expect(cache.receive({ ...full(1), reuse: true })).toBe(false);
+  expect(cache.receive(full(1))).toBe(true);
+  await wait();
+  expect(cache.stats().cached).toBe(0);
+  expect(cache.displayed().size).toBe(0);
+});

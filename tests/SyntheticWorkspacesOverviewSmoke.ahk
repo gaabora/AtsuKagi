@@ -33,13 +33,13 @@ class SyntheticOverviewSmokeMonitor {
 class SyntheticOverviewSmokeHost extends WindowsSyntheticWorkspaceOverviewHost {
   static NextProfileNumber := 1
 
-  __New(showWindow, isPeer:=false) {
+  __New(showWindow, isPeer:=false, renderer:="legacy") {
     this.ShowWindow := showWindow
     this.IsPeer := isPeer
-    super.__New(SyntheticOverviewSmokeMonitor(), this._createSampleWebView.Bind(this))
+    super.__New(SyntheticOverviewSmokeMonitor(), this._createSampleWebView.Bind(this), renderer)
   }
 
-  _createPeerHost() => SyntheticOverviewSmokeHost(false, true)
+  _createPeerHost() => SyntheticOverviewSmokeHost(false, true, this._renderer)
 
   _createSampleWebView(settings) {
     profileNumber := SyntheticOverviewSmokeHost.NextProfileNumber++
@@ -69,6 +69,8 @@ class SyntheticWorkspaceOverviewSmoke {
     this.State := this._createState()
     this.GetCount := 0
     this.MoveCount := 0
+    this.ResizeCount := 0
+    this.LastResize := 0
     this.FocusCount := 0
     this.ThumbnailModeCount := 0
     this.LastFocusedId := ""
@@ -77,20 +79,34 @@ class SyntheticWorkspaceOverviewSmoke {
   Run() {
     showWindow := this._hasArgument("--show")
     allMonitors := this._hasArgument("--all-monitors")
-    if (showWindow && allMonitors)
-      throw Error("The multi-monitor smoke must stay hidden")
-    this.Host := SyntheticOverviewSmokeHost(showWindow)
+    overviewV2 := this._hasArgument("--v2")
+    if (showWindow && (allMonitors || overviewV2))
+      throw Error("The multi-monitor and v2 smoke must stay hidden")
+    this.Host := SyntheticOverviewSmokeHost(showWindow, false, overviewV2 ? "v2" : "legacy")
+    if (overviewV2) {
+      this.State["resizeGesture"] := "right"
+      for workspace in this.State["workspaces"] {
+        workspace["tiledMonitorKeys"] := []
+        for windowRecord in workspace["windows"]
+          windowRecord["canResize"] := windowRecord["runtimeRecordId"] = "runtime-1001"
+      }
+    }
     this.Journal := SyntheticWorkspaceDiagnostics(this.Host.GetDiagnosticTimeMs.Bind(this.Host))
     this.Host.Diagnostics := this.Journal
     this.Host.SendDiagnostics(this.Journal.GetSnapshot())
     this.Host.SendActivity(Map("sequence", 0, "busy", false, "phase", "", "attempt", 0, "switchingEnabled", true))
     priorForeground := DllCall("GetForegroundWindow", "Ptr")
+    openStartedAt := A_TickCount
     this.Host.Open(this.HandleCommand.Bind(this), this.State, false, allMonitors)
     this._assert(!priorForeground || DllCall("GetForegroundWindow", "Ptr") = priorForeground, "Non-activating host keeps the current foreground window")
     this._assert(showWindow || !DllCall("IsWindowVisible", "Ptr", this.Host.GetHostHwnd(), "Int"), "The CLI sample stays hidden")
     styleCall := A_PtrSize = 8 ? "GetWindowLongPtrW" : "GetWindowLongW"
     exStyle := DllCall(styleCall, "Ptr", this.Host.GetHostHwnd(), "Int", -20, "Ptr")
     this._assert((exStyle & 0x8) != 0, "Overview owns topmost so active topmost applications cannot cover it")
+    if (overviewV2) {
+      this._runV2(allMonitors, priorForeground, openStartedAt)
+      return
+    }
     this._waitFor("document.querySelectorAll('.workspace-cell').length === 9 && document.querySelectorAll('[data-workspace-id]').length === 8", "Nine overview cells load and receive the sample workspaces")
     result := this.Host.ReadDom("({workspaces:document.querySelectorAll('[data-workspace-id]').length,center:document.querySelector('[data-slot=center]')?.textContent||'',distractions:document.querySelectorAll('.slot-badge,.monitor-boundary,.monitor-label').length,windows:document.querySelectorAll('.window-rect').length,active:document.querySelectorAll('.is-active-window').length,last:document.querySelectorAll('.is-last-active').length,hints:document.querySelector('#key-hints')?.textContent||'',columns:getComputedStyle(document.querySelector('#workspace-grid')).gridTemplateColumns.split(' ').length,title:document.querySelector('[data-runtime-record-id=runtime-1001] .window-title')?.textContent||''})")
     this._assert(result["workspaces"] = 8 && InStr(result["center"], "Control Center"), "Control Center is not a ninth workspace")
@@ -198,8 +214,13 @@ class SyntheticWorkspaceOverviewSmoke {
     this._waitFor("window.__peerState?.previewMonitor.key==='smoke-right' && window.__peerState.previewMonitor.width===720 && window.__peerState.commandRevision===50", "The second view gets its own bounds and the shared command revision in replies", peer)
   }
 
-  _checkThumbnail() {
+  _sampleJpeg() {
     jpeg := "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAACAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD5/JJOSck9TRRRWlX+JL1Etj//2Q=="
+    return jpeg
+  }
+
+  _checkThumbnail() {
+    jpeg := this._sampleJpeg()
     this.Host.ReadDom("(()=>{window.__thumbCard=document.querySelector('[data-runtime-record-id=runtime-1001]');window.__thumbGridBuilds=window.WorkspaceOverview.getRenderStats().gridBuilds;return true})()")
     this._assert(this.Host.SendThumbnail(1, "runtime-1001", 1, jpeg), "The host accepts an in-memory sample JPEG")
     this._waitFor("(()=>{const image=window.__thumbCard.querySelector('.window-thumbnail');return image?.complete&&image.naturalWidth===2&&image.naturalHeight===2})()", "The real WebView decodes the separate thumbnail")
@@ -208,6 +229,62 @@ class SyntheticWorkspaceOverviewSmoke {
     this.Host._webView.Control.ExecuteScriptAsync("(()=>{const mode=document.getElementById('thumbnail-mode');mode.value='off';mode.dispatchEvent(new Event('change'));return true})()")
     this._waitFor("(()=>{const mode=document.getElementById('thumbnail-mode');return mode.value==='off'&&!mode.disabled&&!document.querySelector('.window-thumbnail')&&document.getElementById('journal-lines').textContent.includes('confirmed by host state')})()", "The accepted Off policy removes the sample thumbnail")
     this._assert(this.ThumbnailModeCount = 1 && this.State["commandRevision"] = 50, "The typed app setting uses the unchanged command revision")
+  }
+
+  _runV2(allMonitors, priorForeground, openStartedAt) {
+    card := "document.querySelector('[data-runtime-record-id=runtime-1001]')"
+    isReady := "document.querySelectorAll('#workspace-grid [data-slot]').length===9 && !!" card
+    this._waitFor(isReady " && document.getElementById('workspace-grid').dataset.session==='1'", "The isolated Svelte v2 loads a complete local overview")
+    coldMs := A_TickCount - openStartedAt
+    nativeView := this.Host.GetHostHwnd()
+    if (allMonitors) {
+      peer := this.Host._peerHosts["smoke-right"]
+      peerView := peer.GetHostHwnd()
+      this._waitFor("!!document.querySelector('[data-runtime-record-id=runtime-2001]') && !" card, "The v2 peer uses its own monitor map", peer)
+    }
+    proxyResult := this.Host.ReadDom("(()=>{let gui=false,global=false;try{void chrome.webview.hostObjects.sync.gui;gui=true}catch{}try{void chrome.webview.hostObjects.sync.global;global=true}catch{}return {gui,global}})()")
+    this._assert(!proxyResult["gui"] && !proxyResult["global"], "V2 exposes no generic GUI or global proxies")
+    jpeg := this._sampleJpeg()
+    this.Host.ReadDom("(()=>{window.__v2Card=" card ";const bridge=window.WorkspaceOverview;const receive=bridge.receiveThumbnail.bind(bridge);window.__v2Transfer={full:0,reuse:0};bridge.receiveThumbnail=(frame)=>{if(frame.reuse)window.__v2Transfer.reuse++;else if(frame.dataUri)window.__v2Transfer.full++;return receive(frame)};return true})()")
+    this._assert(this.Host.SendThumbnail(1, "runtime-1001", 1, jpeg), "V2 accepts the first image as bytes")
+    visibleThumb := "(()=>{const img=" card "?.querySelector('.window-thumbnail');return img?.complete&&img.naturalWidth===2})()"
+    this._waitFor(visibleThumb, "V2 decodes the first image")
+    this.Host.ReadDom("(()=>{window.__v2Before=window.WorkspaceOverview.getThumbnailStats();return true})()")
+    this.State["isOpen"] := false
+    this.Host.Hide()
+    this._waitFor("!document.querySelector('.window-thumbnail')", "V2 hides the parked image on close")
+    this.State["isOpen"] := true
+    this.State["overviewSessionId"] += 1
+    this.State["modelRevision"] += 1
+    this.State["commandRevision"] += 1
+    warmStartedAt := A_TickCount
+    this.Host.Open(this.HandleCommand.Bind(this), this.State, false, allMonitors)
+    this._waitFor(isReady " && document.getElementById('workspace-grid').dataset.session==='2' && !document.querySelector('.window-thumbnail')", "Reopen renders the new session without displaying a frame before authorization")
+    warmMs := A_TickCount - warmStartedAt
+    this._assert(this.Host.GetHostHwnd() = nativeView && (!allMonitors || this.Host._peerHosts["smoke-right"].GetHostHwnd() = peerView), "V2 reuses the same WebView controllers")
+    this._assert(this.Host.SendThumbnail(2, "runtime-1001", 1, jpeg), "The current host session can authorize the same generation")
+    this._waitFor(visibleThumb, "The warm image is available in the reopened overview")
+    imageMs := A_TickCount - warmStartedAt
+    this._assert(this.Host.ReadDom("window.__v2Transfer.full===1 && window.__v2Transfer.reuse===1 && window.WorkspaceOverview.getThumbnailStats().decoded===window.__v2Before.decoded"), "No second byte transfer or decode for an unchanged frame")
+    this._assert(this.Host.ReadDom("window.__v2Card===" card), "Unchanged cards keep their Svelte nodes across normal hide and open")
+    FileAppend("PERF: overview v2 coldGridMs=" coldMs " warmGridMs=" warmMs " warmImageMs=" imageMs "`n", "*")
+    this.Host.ReadDom("(()=>{const source=" card ";const bounds=source.getBoundingClientRect();const x=bounds.right-3,y=bounds.top+bounds.height/2;source.setPointerCapture=()=>{};source.releasePointerCapture=()=>{};const fire=(kind,button,buttons,clientX)=>source.dispatchEvent(new PointerEvent(kind,{bubbles:true,cancelable:true,pointerId:6,isPrimary:true,pointerType:'mouse',button,buttons,clientX,clientY:y}));fire('pointerdown',2,2,x);fire('pointermove',-1,2,x+30);return true})()")
+    this._waitFor("!!document.querySelector('.drag-ghost')", "Right-button drag displays a resize preview")
+    this._assert(!this.ResizeCount, "Preview does not resize the real window on hover")
+    this.Host.ReadDom("(()=>{const source=" card ";const bounds=source.getBoundingClientRect();source.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,cancelable:true,pointerId:6,isPrimary:true,pointerType:'mouse',button:2,buttons:0,clientX:bounds.right+27,clientY:bounds.top+bounds.height/2}));return true})()")
+    this._waitFor("!document.querySelector('.drag-ghost')", "The overview hands off the resize preview after the reply")
+    this._assert(this.ResizeCount = 1 && this.LastResize["monitorKey"] = "smoke-screen" && this.LastResize["left"] = 80 && this.LastResize["width"] > 560 && this.LastResize["height"] = 340, "The real bridge sends one anchored resize with the trusted monitor")
+    this._assert(!priorForeground || DllCall("GetForegroundWindow", "Ptr") = priorForeground, "V2 reopen and resize leave actual foreground focus unchanged")
+    this.Host.SendThumbnail(2, "runtime-1001", 2, "")
+    this._waitFor("!document.querySelector('.window-thumbnail')", "An invalidation removes the warmed preview")
+    this.Host.ReadDom("(()=>{const source=document.querySelector('[data-runtime-record-id=runtime-1002]');const initial=source.getBoundingClientRect();const cell=document.querySelector('[data-slot=e]').getBoundingClientRect();source.setPointerCapture=()=>{};source.releasePointerCapture=()=>{};const fire=(kind,button,buttons,clientX,clientY)=>source.dispatchEvent(new PointerEvent(kind,{bubbles:true,cancelable:true,pointerId:7,isPrimary:true,pointerType:'mouse',button,buttons,clientX,clientY}));const x=cell.left+380*cell.width/960+8,y=cell.top+290*cell.height/680+8;fire('pointerdown',0,1,initial.left+8,initial.top+8);fire('pointermove',-1,1,x,y);window.__v2FinishMove=()=>fire('pointerup',0,0,x,y);return true})()")
+    this._waitFor("!!document.querySelector('.drag-ghost')", "V2 keeps the full preview during a cross-cell move")
+    this._assert(!this.MoveCount, "A cross-cell preview does not move the real window on hover")
+    this.Host.ReadDom("(()=>{window.__v2FinishMove();return true})()")
+    this._waitFor("!!document.querySelector('[data-slot=e] [data-runtime-record-id=runtime-1002]') && !document.querySelector('.drag-ghost')", "V2 hands the ghost off to the confirmed destination card")
+    this._assert(this.MoveCount = 1, "The v2 bridge sends one left-button move")
+    this.Close()
+    FileAppend("OVERVIEW SMOKE PASSED`n", "*")
   }
 
   _closeFromSecondMonitor() {
@@ -265,6 +342,20 @@ class SyntheticWorkspaceOverviewSmoke {
         this.State["modelRevision"] += 1
         this.State["commandRevision"] += 1
         this.Host.Hide()
+      case "ResizeWorkspaceWindow":
+        resize := payload["resize"]
+        sampleWindow := this.State["workspaces"][1]["windows"][1]
+        if (!(viewMonitor is Map) || viewMonitor["key"] != resize["monitorKey"] || payload["overviewSessionId"] != this.State["overviewSessionId"] || payload["runtimeRecordId"] != sampleWindow["runtimeRecordId"] || payload["workspaceId"] != "workspace-1")
+          throw Error("Sample resize crossed its workspace, monitor, or session")
+        expected := resize["expected"]
+        for field in ["left", "top", "width", "height"] {
+          if (sampleWindow["geometry"][field] != expected[field])
+            throw Error("The sample resize started from a stale frame")
+        }
+        this.LastResize := resize
+        this.ResizeCount += 1
+        sampleWindow["geometry"] := Map("left", resize["left"], "top", resize["top"], "width", resize["width"], "height", resize["height"])
+        this.State["modelRevision"] += 1
       case "SwitchWorkspace":
         this.State["activeWorkspaceId"] := payload["workspaceId"]
         this.State["modelRevision"] += 1

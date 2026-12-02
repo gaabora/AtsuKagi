@@ -27,6 +27,7 @@
 - The top-level `plugins/SyntheticWorkspaces.ahk` file delegates the shared descriptor and owns public actions, app suspend/resume hooks, runtime status, and app-exit lifecycle.
 - `Windows/` owns Windows snapshots, classification, native event hooks, reconciliation timing, placement, desktop covers, focus, special-window state, the bounded offscreen helper, AppUserModelID reads, and cached app icons.
 - `ui/` owns the separate overview Svelte page, its local bundle, and its JavaScript command controller, not the settings frontend.
+- `ui-v2/` owns the optional TypeScript and Svelte overview. It does not replace `ui/` or the settings frontend.
 
 ## Local Contracts
 
@@ -79,12 +80,14 @@
 - Overview `modelRevision` orders complete display snapshots. `commandRevision` guards commands with session, availability, slot mapping, and live preview-window identity and assignment. Titles, geometry previews, focus markers, colors, and messages do not invalidate a command. At drop, the frontend checks its pinned session and source and the visible destination before using the latest revision.
 - An overview move passes its expected runtime ID into the fresh move check. Reject a reused native window or a changed source workspace before assignment or placement.
 - A positional overview move also carries a normal visible-frame rectangle and a trusted work-area pin from the sending WebView. Validate both in the first guarded scan and after a repair refresh. A valid drop moves the requested group without resizing or activating it. Keep geometry and assignment in candidate state until read-back succeeds.
+- Only overview v2 can send a resize. It includes the original frame and session ID in addition to the requested frame. A resize keeps its workspace, monitor, anchored edges, and foreground. The old move path must still preserve size.
 - `IsWinDragSnapCandidate` is a read-only optional plugin check. It excludes internal surfaces, unsupported and ignored windows, and managed windows on inactive workspaces. Do not use it to start or refresh the workspace runtime. Exclude native guide HWNDs from workspace discovery and event input.
 - Keep the last 300 diagnostic records across overview hide and reopen. Record action input, command results, transaction phases, delivery failures, and safe session/startup stages, not ordinary typing, pointer movement, unchanged snapshots, or routine scans. Never save diagnostics in workspace state.
 - The plugin connects the direct per-record callback to the Windows file backend before service construction. Each run with the plugin enabled gets a new JSONL file in `logs/` beside the active config. Keep earlier files. File output must not depend on settings, overview, the 300-row memory limit, or the app debug level. Record startup failure and normal shutdown; close the writer after service cleanup, before its fallback exit callback.
 - Diagnostic delivery uses its own sequence and 50 ms timer, separate from both model revisions and state pushes. An append changes memory and schedules work only. Failed clocks, observers, or output must not change command results, guards, or focus. Missing time is unknown, not zero.
 - Correlate requests and transactions with explicit detached context. Record final window assignment after commit or rollback; a requested or optimistic move is not a confirmed move. Keep command IDs, phase times, attempts, and safe failure reasons, without titles, native IDs, or paths.
 - Explicit action timing separates native refresh, cache update, identity matching, plan preparation, read-back, saving, overview projection, and input configuration. Routine scans remain quiet. Stack repair records its trigger without private window data.
+- Time v2 host open, thumbnail scheduling, and input setup separately. Host timing does not measure the first rendered card or image.
 - Explicit workspace switches and background stack repairs log a destination count and safe window identities before apply and after confirmed read-back. Link `repair.before` and `repair.after` to the same transaction, attempt, and trigger. Record the visible, minimized, and cloaked flags, monitor intersection, and the sampled relation to the covers when known. Use the existing snapshots and verification scans. These fields do not measure screen pixels or overlap from other windows.
 - Overview action bindings pass their configured key ID through central dispatch only to label diagnostics. This is not a keyboard observer. The plugin also sends diagnostic batches to the existing app logger, with detailed phases at DEBUG and failures at ERROR.
 - Exclude overview and dim HWNDs from the cache, focus history, and inactive-window activation. Keep global CapsLock input available when the overview is not foreground, but pass ordinary typing through.
@@ -127,3 +130,4 @@
 
 - [`Windows/AGENTS.md`](Windows/AGENTS.md): Windows-only snapshots, native events, placement, covers, focus, and recovery.
 - [`ui/AGENTS.md`](ui/AGENTS.md): overview rendering, local selection and drag, and revision-safe frontend requests.
+- [`ui-v2/AGENTS.md`](ui-v2/AGENTS.md): optional Bun, TypeScript, and Svelte overview, gestures, and memory-only image reuse.

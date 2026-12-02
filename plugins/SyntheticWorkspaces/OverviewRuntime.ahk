@@ -12,6 +12,8 @@ class SyntheticWorkspaceOverviewRuntime {
     this.OnDiagnostics := 0
     this.DimOtherMonitors := true
     this.ShowOnAllMonitors := false
+    this.UseOverviewV2 := false
+    this.ResizeGesture := "right"
     this.InputSettings := Map("confirmKeys", ["Enter", "E"], "backKeys", ["Escape", "Q"], "ownedCodes", [])
     this.OnOpenChanged := 0
     this.ReadMoveSnap := 0
@@ -128,13 +130,22 @@ class SyntheticWorkspaceOverviewRuntime {
       try this.Host.SendDiagnostics(this.Diagnostics.GetSnapshot())
       this.Host.SendActivity(this.Runtime.GetActivity())
       state := this.GetState(true)
+      startedAt := this.UseOverviewV2 ? this._diagnosticNow() : -1
       if (this.ShowOnAllMonitors)
         this.Host.Open(this._commandCallback, state, false, true)
       else
         this.Host.Open(this._commandCallback, state, this.DimOtherMonitors)
+      if (this.UseOverviewV2)
+        this._trace("overview.open.host", Map(), startedAt)
       this._lastSentRevision := state["modelRevision"]
+      startedAt := this.UseOverviewV2 ? this._diagnosticNow() : -1
       this._syncThumbnailView(state)
+      if (this.UseOverviewV2)
+        this._trace("overview.open.thumbnail-arm", Map(), startedAt)
+      startedAt := this.UseOverviewV2 ? this._diagnosticNow() : -1
       this._notifyOpenChanged(true)
+      if (this.UseOverviewV2)
+        this._trace("overview.open.input", Map(), startedAt)
       return true
     } catch Error as openError {
       try this._close(true)
@@ -224,11 +235,21 @@ class SyntheticWorkspaceOverviewRuntime {
     workspaces := []
     for workspace in state["workspaces"] {
       windows := []
-      for record in workspace["windows"]
-        windows.Push(Map("runtimeRecordId", record["runtimeRecordId"], "unsupported", record["unsupported"], "thumbnailAppId", record["thumbnailAppId"]))
-      workspaces.Push(Map("id", workspace["id"], "slot", workspace["slot"], "windows", windows))
+      for record in workspace["windows"] {
+        window := Map("runtimeRecordId", record["runtimeRecordId"], "unsupported", record["unsupported"], "thumbnailAppId", record["thumbnailAppId"])
+        if (this.UseOverviewV2)
+          window["canResize"] := record["canResize"]
+        windows.Push(window)
+      }
+      workspaceCommand := Map("id", workspace["id"], "slot", workspace["slot"], "windows", windows)
+      if (this.UseOverviewV2)
+        workspaceCommand["tiledMonitorKeys"] := workspace["tiledMonitorKeys"]
+      workspaces.Push(workspaceCommand)
     }
-    return this._json(Map("isOpen", state["isOpen"], "overviewSessionId", state["overviewSessionId"], "switchingEnabled", state["switchingEnabled"], "workspaces", workspaces))
+    commandState := Map("isOpen", state["isOpen"], "overviewSessionId", state["overviewSessionId"], "switchingEnabled", state["switchingEnabled"], "workspaces", workspaces)
+    if (this.UseOverviewV2)
+      commandState["resizeGesture"] := state["resizeGesture"]
+    return this._json(commandState)
   }
 
   HandleCommand(commandName, payload:=0, viewMonitor:=0) {
@@ -287,6 +308,7 @@ class SyntheticWorkspaceOverviewRuntime {
         throw ValueError("The overview command must contain a JSON object")
       this._validateCommand(commandName, payload)
       placement := payload.Has("placement") ? this._placementForView(payload["placement"], viewMonitor) : 0
+      resize := commandName = "ResizeWorkspaceWindow" ? this._resizeForView(payload, viewMonitor) : 0
       if (commandName = "GetWorkspaceOverviewState")
         return this._reply(true, requestId)
       requestFingerprint := commandName "|" this._json(payload)
@@ -329,6 +351,13 @@ class SyntheticWorkspaceOverviewRuntime {
             this.Runtime.MoveWindowToWorkspace(payload["workspaceId"], record.Hwnd, true, record.RuntimeRecordId, context, placement)
           else
             this.Runtime.MoveWindowToWorkspace(payload["workspaceId"], record.Hwnd, true, record.RuntimeRecordId, context)
+        case "ResizeWorkspaceWindow":
+          record := this._requireRecord(payload["runtimeRecordId"])
+          if (record.WorkspaceId != payload["workspaceId"] || !this._isPreviewRoot(record) || !this._canPlace(record) || !record.State.Observed.Get("resizable", false))
+            throw ValueError("The selected window cannot be resized in this workspace")
+          context := Map("requestId", requestId, "command", commandName)
+          if (!this.Runtime.ResizeWindowInWorkspace(record.WorkspaceId, record.Hwnd, record.RuntimeRecordId, context, resize))
+            throw ValueError("The application did not accept the requested size")
         case "SetWorkspaceThumbnailMode":
           this._setThumbnailMode(payload["runtimeRecordId"], payload["thumbnailMode"])
         case "CloseWorkspaceOverview":
@@ -582,29 +611,55 @@ class SyntheticWorkspaceOverviewRuntime {
             thumbnailMode := runtime.Persistence.GetThumbnailMode(record)
           }
         }
-        windows.Push(Map("runtimeRecordId", record.RuntimeRecordId, "workspaceId", workspaceId, "title", record.DisplayTitle, "appName", appName,
-          "color", this._color(record.BaseColor, workspaceColor), "icon", icon, "geometry", this._previewGeometry(record, rawMonitors),
-          "canPlace", this._canPlace(record),
+        geometry := this._previewGeometry(record, rawMonitors)
+        canPlace := this._canPlace(record)
+        window := Map("runtimeRecordId", record.RuntimeRecordId, "workspaceId", workspaceId, "title", record.DisplayTitle, "appName", appName,
+          "color", this._color(record.BaseColor, workspaceColor), "icon", icon, "geometry", geometry, "canPlace", canPlace,
           "thumbnailAppId", thumbnailAppId, "thumbnailMode", thumbnailMode,
           "isActive", record.RuntimeRecordId = activeWindowId, "isLastActive", workspaceId != activeWorkspaceId && record.RuntimeRecordId = lastActiveId,
           "unsupported", unsupported, "needsIdentityRule", !!record.NeedsIdentityRule, "identityReason", record.IdentityReason,
-          "sessionLabel", record.IdentitySessionLabel, "saveStatus", record.IdentitySaveStatus))
+          "sessionLabel", record.IdentitySessionLabel, "saveStatus", record.IdentitySaveStatus)
+        if (this.UseOverviewV2)
+          window["canResize"] := canPlace && record.State.Observed.Get("resizable", false) && this._sameFrame(geometry, record.State.Observed.Get("geometry", 0))
+        windows.Push(window)
       }
       layoutName := "freeform"
       for monitorKey, layout in workspace.LayoutsByMonitor {
         layoutName := layout.Get("templateId", "freeform")
         break
       }
-      workspaces.Push(Map("id", workspaceId, "slot", slotId, "badge", slotDefaults["badge"], "directionLabel", slotDefaults["label"],
+      workspaceView := Map("id", workspaceId, "slot", slotId, "badge", slotDefaults["badge"], "directionLabel", slotDefaults["label"],
         "label", workspace.CustomName != "" ? workspace.CustomName : slotDefaults["badge"], "color", workspaceColor, "layoutName", layoutName,
-        "windowCount", windows.Length, "isActive", workspaceId = activeWorkspaceId, "hasUnsupported", hasUnsupported, "windows", windows))
+        "windowCount", windows.Length, "isActive", workspaceId = activeWorkspaceId, "hasUnsupported", hasUnsupported, "windows", windows)
+      if (this.UseOverviewV2) {
+        tiledMonitorKeys := []
+        for monitorKey, layout in workspace.LayoutsByMonitor {
+          if (layout.Get("templateId", "freeform") != "freeform")
+            tiledMonitorKeys.Push(monitorKey)
+        }
+        workspaceView["tiledMonitorKeys"] := tiledMonitorKeys
+      }
+      workspaces.Push(workspaceView)
     }
     switchingEnabled := !!runtime.IsSwitchingEnabled()
     lastError := switchingEnabled ? this.LastError : this._stoppedMessage()
     if (lastError = "" && runtime.HasProp("Persistence") && IsObject(runtime.Persistence) && runtime.Persistence.LastError != "")
       lastError := "Changes are not saved. Check the workspace state file."
-    return Map("activeWorkspaceId", activeWorkspaceId, "activeWindowRuntimeId", activeWindowId, "isOpen", this._open, "overviewSessionId", this._overviewSessionId, "switchingEnabled", switchingEnabled, "moveSnap", this._moveSnap(),
+    state := Map("activeWorkspaceId", activeWorkspaceId, "activeWindowRuntimeId", activeWindowId, "isOpen", this._open, "overviewSessionId", this._overviewSessionId, "switchingEnabled", switchingEnabled, "moveSnap", this._moveSnap(),
       "monitors", monitors, "workspaces", workspaces, "input", this._clone(this.InputSettings), "lastError", lastError, "thumbnailCaptureAvailable", thumbnailAvailable)
+    if (this.UseOverviewV2)
+      state["resizeGesture"] := this.ResizeGesture
+    return state
+  }
+
+  _sameFrame(first, second) {
+    if (!(second is Map))
+      return false
+    for field in ["left", "top", "width", "height"] {
+      if (first[field] != second.Get(field, ""))
+        return false
+    }
+    return true
   }
 
   _canPlace(record) {
@@ -625,7 +680,12 @@ class SyntheticWorkspaceOverviewRuntime {
   }
 
   PublishThumbnail(runtimeRecordId, generation, dataUri) {
-    if (!this._open || !HasMethod(this.Host, "SendThumbnail"))
+    if (!this._open) {
+      if (this.UseOverviewV2 && dataUri = "" && HasMethod(this.Host, "ForgetThumbnail"))
+        try return this.Host.ForgetThumbnail(runtimeRecordId, generation)
+      return false
+    }
+    if (!HasMethod(this.Host, "SendThumbnail"))
       return false
     try return this.Host.SendThumbnail(this._overviewSessionId, runtimeRecordId, generation, dataUri)
     return false
@@ -734,6 +794,8 @@ class SyntheticWorkspaceOverviewRuntime {
         requiredKeys.Push("runtimeRecordId")
       case "MoveWorkspaceWindow":
         requiredKeys.Push("workspaceId", "runtimeRecordId")
+      case "ResizeWorkspaceWindow":
+        requiredKeys.Push("workspaceId", "runtimeRecordId", "overviewSessionId", "resize")
       case "SetWorkspaceThumbnailMode":
         requiredKeys.Push("runtimeRecordId", "thumbnailMode")
       case "CloseWorkspaceOverview":
@@ -785,6 +847,29 @@ class SyntheticWorkspaceOverviewRuntime {
     pinnedPlacement["workRight"] := viewMonitor["workLeft"] + viewMonitor["workWidth"]
     pinnedPlacement["workBottom"] := viewMonitor["workTop"] + viewMonitor["workHeight"]
     return pinnedPlacement
+  }
+
+  _resizeForView(payload, viewMonitor) {
+    if (!this.UseOverviewV2 || this.ResizeGesture = "off")
+      throw ValueError("Resizing in the overview is off")
+    if (Type(payload["overviewSessionId"]) != "Integer" || payload["overviewSessionId"] != this._overviewSessionId)
+      throw ValueError("The overview session changed. Try again")
+    resize := payload["resize"]
+    if (!(resize is Map) || resize.Count != 6 || !resize.Has("expected"))
+      throw ValueError("The resize frame is invalid")
+    expected := resize["expected"]
+    if (!(expected is Map) || expected.Count != 4)
+      throw ValueError("The original window frame is invalid")
+    for field in ["left", "top", "width", "height"] {
+      value := expected.Get(field, "")
+      if (Type(value) != "Integer" || Abs(value) > 1000000 || ((field = "width" || field = "height") && value <= 0))
+        throw ValueError("The original window frame is invalid")
+    }
+    target := resize.Clone()
+    target.Delete("expected")
+    pinned := this._placementForView(target, viewMonitor)
+    pinned["expected"] := expected.Clone()
+    return pinned
   }
 
   _reply(ok, requestId, errorCode:="", errorMessage:="") {

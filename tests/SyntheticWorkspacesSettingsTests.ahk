@@ -215,7 +215,7 @@ class SyntheticWorkspacesSettingsTests {
 
   T02_DescriptorKeepsTheSixSettingsAndNineActions() {
     descriptor := SyntheticWorkspaceSettingsDescriptor.Describe()
-    Yunit.Assert(descriptor["plugin"]["id"] = "SyntheticWorkspaces" && descriptor["config"].Length = 6 && descriptor["actions"].Length = 9, "descriptor extraction must keep the public feature")
+    Yunit.Assert(descriptor["plugin"]["id"] = "SyntheticWorkspaces" && descriptor["config"].Length = 8 && descriptor["actions"].Length = 9, "descriptor extraction must keep the public feature")
     defaults := Map()
     for setting in descriptor["config"]
       defaults[setting["key"]] := setting["default"]

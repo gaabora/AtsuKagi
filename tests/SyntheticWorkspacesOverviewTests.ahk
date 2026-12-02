@@ -23,6 +23,8 @@ class SyntheticOverviewRuntimeDouble {
     this.SwitchCount := 0
     this.FocusCount := 0
     this.MoveCount := 0
+    this.ResizeCount := 0
+    this.LastResize := 0
     this.RestoreCount := 0
     this.RestoredId := ""
     this.Busy := false
@@ -87,6 +89,12 @@ class SyntheticOverviewRuntimeDouble {
 
   CaptureOverviewFocus() {
     return this.ForegroundId
+  }
+
+  ResizeWindowInWorkspace(workspaceId, windowHwnd, expectedRuntimeId, diagnosticContext, resize) {
+    this.ResizeCount += 1
+    this.LastResize := Map("workspaceId", workspaceId, "windowHwnd", windowHwnd, "expectedRuntimeId", expectedRuntimeId, "resize", resize)
+    return true
   }
 
   RestoreOverviewFocus(runtimeId) {
@@ -917,6 +925,44 @@ class SyntheticWorkspacesOverviewTests {
       reply := fixture.Request("MoveWorkspaceWindow", Map("workspaceId", "workspace-3", "runtimeRecordId", record.RuntimeRecordId), "scoped-move")
       Yunit.assert(reply["ok"] && counts["unchanged"], "state and journal timers must not do full output work inside a command")
       Yunit.assert(!fixture.Overview._commandScopeDepth && IsObject(fixture.Host.Scheduled) && IsObject(fixture.Host.DiagnosticScheduled), "the final reply must release and schedule the combined output")
+    } finally fixture.Stop()
+  }
+
+  T41_ResizeIsV2OnlyAndPinsTheSendingViewAndOriginalFrame() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Overview.Show()
+      record := fixture.Runtime.Cache.GetByHwnd(1001)
+      record.State.Observed["resizable"] := true
+      foreground := fixture.Runtime.ForegroundId
+      state := fixture.Overview.GetState()
+      initialRect := Map("left", 100, "top", 80, "width", 400, "height", 300)
+      resize := Map("monitorKey", "monitor-a", "left", 100, "top", 80, "width", 500, "height", 320, "expected", initialRect)
+      payload := Map("requestId", "resize-v2", "basedOnRevision", state["commandRevision"], "overviewSessionId", state["overviewSessionId"], "runtimeRecordId", record.RuntimeRecordId, "workspaceId", record.WorkspaceId, "resize", resize)
+      sender := Map("key", "monitor-a", "workLeft", 0, "workTop", 0, "workWidth", 1000, "workHeight", 800)
+      Yunit.assert(!fixture.Overview.HandleCommand("ResizeWorkspaceWindow", payload, sender)["ok"] && !fixture.Runtime.ResizeCount)
+      fixture.Overview.UseOverviewV2 := true
+      fixture.Overview.ResizeGesture := "alt-right"
+      state := fixture.Overview.GetState()
+      Yunit.assert(state["resizeGesture"] = "alt-right" && state["workspaces"][1]["windows"][1]["canResize"])
+      payload["basedOnRevision"] := state["commandRevision"]
+      Yunit.assert(fixture.Overview.HandleCommand("ResizeWorkspaceWindow", payload, sender)["ok"])
+      pinned := fixture.Runtime.LastResize["resize"]
+      Yunit.assert(fixture.Runtime.ResizeCount = 1 && pinned["workRight"] = 1000 && pinned["expected"]["width"] = 400 && !resize.Has("workRight"))
+      Yunit.assert(fixture.Runtime.ForegroundId = foreground && fixture.Overview.IsOpen())
+      Yunit.assert(fixture.Overview.HandleCommand("ResizeWorkspaceWindow", payload, sender)["ok"] && fixture.Runtime.ResizeCount = 1, "duplicate resize must not start another transaction")
+      payload["requestId"] := "resize-wrong-monitor"
+      sender["key"] := "monitor-b"
+      Yunit.assert(!fixture.Overview.HandleCommand("ResizeWorkspaceWindow", payload, sender)["ok"])
+      sender["key"] := "monitor-a"
+      payload["requestId"] := "resize-wrong-session"
+      payload["overviewSessionId"] += 1
+      Yunit.assert(!fixture.Overview.HandleCommand("ResizeWorkspaceWindow", payload, sender)["ok"])
+      payload["overviewSessionId"] := state["overviewSessionId"]
+      payload["requestId"] := "resize-with-quasi-rectangle"
+      initialRect["width"] := 400.5
+      Yunit.assert(!fixture.Overview.HandleCommand("ResizeWorkspaceWindow", payload, sender)["ok"])
+      Yunit.assert(fixture.Runtime.ResizeCount = 1 && fixture.Runtime.SwitchingEnabled)
     } finally fixture.Stop()
   }
 }
