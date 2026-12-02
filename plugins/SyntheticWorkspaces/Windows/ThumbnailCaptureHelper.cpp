@@ -1,0 +1,216 @@
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <d3d11.h>
+#include <dwmapi.h>
+#include <objidl.h>
+#include <wincodec.h>
+#include <windows.graphics.capture.interop.h>
+#include <windows.graphics.directx.direct3d11.interop.h>
+#include <winrt/Windows.Foundation.Metadata.h>
+#include <winrt/Windows.Graphics.Capture.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <limits>
+#include <memory>
+
+namespace haribol::thumbnail {
+
+using winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool;
+using winrt::Windows::Graphics::Capture::GraphicsCaptureItem;
+using winrt::Windows::Graphics::Capture::GraphicsCaptureSession;
+using winrt::Windows::Graphics::DirectX::DirectXPixelFormat;
+using winrt::Windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
+
+constexpr DWORD frameWaitMs = 600;
+constexpr std::uint64_t maxSourcePixels = 16'777'216;
+constexpr std::uint32_t maxImageBytes = 256 * 1024;
+
+struct ThumbnailHeader {
+  char magic[4] = {'T', 'H', 'M', '1'};
+  std::uint16_t width = 0;
+  std::uint16_t height = 0;
+  std::uint32_t byteCount = 0;
+};
+static_assert(sizeof(ThumbnailHeader) == 12);
+
+struct ComApartment {
+  ComApartment() { winrt::init_apartment(); }
+  ~ComApartment() { winrt::uninit_apartment(); }
+};
+
+struct MappedPixels {
+  ID3D11DeviceContext* context;
+  ID3D11Texture2D* staging;
+  ~MappedPixels() { this->context->Unmap(this->staging, 0); }
+};
+
+template <typename UInt>
+bool ParseDecimal(const wchar_t* text, UInt& value) {
+  value = 0;
+  for (; *text; ++text) {
+    if (*text < L'0' || *text > L'9') return false;
+    auto digit = static_cast<UInt>(*text - L'0');
+    if (value > (std::numeric_limits<UInt>::max() - digit) / 10) return false;
+    value = value * 10 + digit;
+  }
+  return value != 0;
+}
+
+bool IsTargetAvailable(HWND window, DWORD expectedPid) {
+  DWORD livePid = 0;
+  if (!GetWindowThreadProcessId(window, &livePid) || livePid != expectedPid || GetAncestor(window, GA_ROOT) != window) return false;
+  if (!IsWindowVisible(window) || IsIconic(window) || IsHungAppWindow(window)) return false;
+  DWORD cloaked = 0;
+  if (FAILED(DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) || cloaked) return false;
+  DWORD affinity = WDA_NONE;
+  return !GetWindowDisplayAffinity(window, &affinity) || affinity == WDA_NONE;
+}
+
+bool IsSourceSizeSafe(int width, int height) {
+  return width >= 3 && height >= 3 && static_cast<std::uint64_t>(width) * height <= maxSourcePixels;
+}
+
+bool ContainsVisibleColor(const D3D11_MAPPED_SUBRESOURCE& pixels, UINT width, UINT height) {
+  auto row = static_cast<const BYTE*>(pixels.pData);
+  for (UINT rowIndex = 0; rowIndex < height; ++rowIndex, row += pixels.RowPitch) {
+    for (UINT columnIndex = 0; columnIndex < width; ++columnIndex) {
+      auto pixel = row + columnIndex * 4;
+      if (pixel[3] && (pixel[0] || pixel[1] || pixel[2])) return true;
+    }
+  }
+  return false;
+}
+
+winrt::com_ptr<IStream> EncodeJpeg(const D3D11_MAPPED_SUBRESOURCE& pixels, UINT width, UINT height, ThumbnailHeader& header) {
+  auto scale = std::min({1.0 / 3.0, 1280.0 / width, 720.0 / height});
+  header.width = static_cast<std::uint16_t>(width * scale);
+  header.height = static_cast<std::uint16_t>(height * scale);
+  if (!header.width || !header.height || !ContainsVisibleColor(pixels, width, height)) return {};
+
+  auto factory = winrt::create_instance<IWICImagingFactory>(CLSID_WICImagingFactory, CLSCTX_INPROC_SERVER);
+  winrt::com_ptr<IWICBitmap> bitmap;
+  winrt::check_hresult(factory->CreateBitmapFromMemory(width, height, GUID_WICPixelFormat32bppPBGRA, pixels.RowPitch, pixels.RowPitch * height, static_cast<BYTE*>(pixels.pData), bitmap.put()));
+  winrt::com_ptr<IWICBitmapScaler> scaled;
+  winrt::check_hresult(factory->CreateBitmapScaler(scaled.put()));
+  winrt::check_hresult(scaled->Initialize(bitmap.get(), header.width, header.height, WICBitmapInterpolationModeFant));
+
+  winrt::com_ptr<IWICFormatConverter> converter;
+  winrt::check_hresult(factory->CreateFormatConverter(converter.put()));
+  winrt::check_hresult(converter->Initialize(scaled.get(), GUID_WICPixelFormat24bppBGR, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom));
+  winrt::com_ptr<IStream> stream;
+  winrt::check_hresult(CreateStreamOnHGlobal(nullptr, TRUE, stream.put()));
+  winrt::com_ptr<IWICBitmapEncoder> encoder;
+  winrt::check_hresult(factory->CreateEncoder(GUID_ContainerFormatJpeg, nullptr, encoder.put()));
+  winrt::check_hresult(encoder->Initialize(stream.get(), WICBitmapEncoderNoCache));
+  winrt::com_ptr<IWICBitmapFrameEncode> frame;
+  winrt::check_hresult(encoder->CreateNewFrame(frame.put(), nullptr));
+  winrt::check_hresult(frame->Initialize(nullptr));
+  winrt::check_hresult(frame->SetSize(header.width, header.height));
+  WICPixelFormatGUID pixelFormat = GUID_WICPixelFormat24bppBGR;
+  winrt::check_hresult(frame->SetPixelFormat(&pixelFormat));
+  if (pixelFormat != GUID_WICPixelFormat24bppBGR) return {};
+  winrt::check_hresult(frame->WriteSource(converter.get(), nullptr));
+  winrt::check_hresult(frame->Commit());
+  winrt::check_hresult(encoder->Commit());
+
+  STATSTG stat{};
+  winrt::check_hresult(stream->Stat(&stat, STATFLAG_NONAME));
+  if (!stat.cbSize.QuadPart || stat.cbSize.QuadPart > maxImageBytes) return {};
+  header.byteCount = static_cast<std::uint32_t>(stat.cbSize.QuadPart);
+  return stream;
+}
+
+winrt::com_ptr<IStream> CaptureWindow(HWND window, DWORD expectedPid, ThumbnailHeader& header) {
+  using winrt::Windows::Foundation::Metadata::ApiInformation;
+  using Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess;
+  if (!GraphicsCaptureSession::IsSupported() || !ApiInformation::IsPropertyPresent(L"Windows.Graphics.Capture.GraphicsCaptureSession", L"IsCursorCaptureEnabled")) return {};
+  auto factory = winrt::get_activation_factory<GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
+  GraphicsCaptureItem item{nullptr};
+  winrt::check_hresult(factory->CreateForWindow(window, winrt::guid_of<GraphicsCaptureItem>(), winrt::put_abi(item)));
+  auto size = item.Size();
+  if (!IsSourceSizeSafe(size.Width, size.Height)) return {};
+
+  winrt::com_ptr<ID3D11Device> device;
+  winrt::com_ptr<ID3D11DeviceContext> context;
+  winrt::check_hresult(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, device.put(), nullptr, context.put()));
+  winrt::com_ptr<IInspectable> inspectable;
+  winrt::check_hresult(CreateDirect3D11DeviceFromDXGIDevice(device.as<IDXGIDevice>().get(), inspectable.put()));
+  auto pool = Direct3D11CaptureFramePool::CreateFreeThreaded(inspectable.as<IDirect3DDevice>(), DirectXPixelFormat::B8G8R8A8UIntNormalized, 1, size);
+  auto session = pool.CreateCaptureSession(item);
+  session.IsCursorCaptureEnabled(false);
+  if (ApiInformation::IsPropertyPresent(L"Windows.Graphics.Capture.GraphicsCaptureSession", L"IncludeSecondaryWindows")) session.IncludeSecondaryWindows(false);
+
+  auto ready = std::make_shared<winrt::handle>(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+  if (!*ready || !IsTargetAvailable(window, expectedPid)) return {};
+  auto connection = pool.FrameArrived(winrt::auto_revoke, [ready](auto const&, auto const&) noexcept { SetEvent(ready->get()); });
+  session.StartCapture();
+  auto waitResult = WaitForSingleObject(ready->get(), frameWaitMs);
+  connection.revoke();
+  auto frame = waitResult == WAIT_OBJECT_0 ? pool.TryGetNextFrame() : nullptr;
+  session.Close();
+  if (!frame) return {};
+
+  auto content = frame.ContentSize();
+  if (content.Width != size.Width || content.Height != size.Height) return {};
+  winrt::com_ptr<ID3D11Texture2D> texture;
+  winrt::check_hresult(frame.Surface().as<IDirect3DDxgiInterfaceAccess>()->GetInterface(__uuidof(ID3D11Texture2D), texture.put_void()));
+  D3D11_TEXTURE2D_DESC desc{};
+  texture->GetDesc(&desc);
+  if (desc.Width != static_cast<UINT>(size.Width) || desc.Height != static_cast<UINT>(size.Height) || desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM) return {};
+  desc.Usage = D3D11_USAGE_STAGING;
+  desc.BindFlags = 0;
+  desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+  desc.MiscFlags = 0;
+  winrt::com_ptr<ID3D11Texture2D> staging;
+  winrt::check_hresult(device->CreateTexture2D(&desc, nullptr, staging.put()));
+  context->CopyResource(staging.get(), texture.get());
+  D3D11_MAPPED_SUBRESOURCE pixels{};
+  winrt::check_hresult(context->Map(staging.get(), 0, D3D11_MAP_READ, 0, &pixels));
+  MappedPixels mapped{context.get(), staging.get()};
+  frame.Close();
+  pool.Close();
+  return EncodeJpeg(pixels, desc.Width, desc.Height, header);
+}
+
+bool WriteBytes(HANDLE pipe, const void* data, DWORD size) {
+  auto cursor = static_cast<const BYTE*>(data);
+  while (size) {
+    DWORD written = 0;
+    if (!WriteFile(pipe, cursor, size, &written, nullptr) || !written) return false;
+    size -= written;
+    cursor += written;
+  }
+  return true;
+}
+
+int Run(int argc, wchar_t** argv) {
+  auto output = GetStdHandle(STD_OUTPUT_HANDLE);
+  std::uintptr_t handleValue = 0;
+  DWORD expectedPid = 0;
+  if (argc != 3 || GetFileType(output) != FILE_TYPE_PIPE || !ParseDecimal(argv[1], handleValue) || !ParseDecimal(argv[2], expectedPid)) return 2;
+
+  auto window = reinterpret_cast<HWND>(handleValue);
+  winrt::handle process{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, expectedPid)};
+  if (!process || WaitForSingleObject(process.get(), 0) != WAIT_TIMEOUT || !IsTargetAvailable(window, expectedPid)) return 1;
+
+  ComApartment apartment;
+  ThumbnailHeader header;
+  auto image = CaptureWindow(window, expectedPid, header);
+  if (!image || WaitForSingleObject(process.get(), 0) != WAIT_TIMEOUT || !IsTargetAvailable(window, expectedPid)) return 1;
+  HGLOBAL memory = nullptr;
+  winrt::check_hresult(GetHGlobalFromStream(image.get(), &memory));
+  auto data = GlobalLock(memory);
+  if (!data) return 1;
+  auto written = WriteBytes(output, &header, sizeof(header)) && WriteBytes(output, data, header.byteCount);
+  GlobalUnlock(memory);
+  return written ? 0 : 1;
+}
+
+} // namespace haribol::thumbnail
+
+int wmain(int argc, wchar_t** argv) {
+  try { return haribol::thumbnail::Run(argc, argv); }
+  catch (...) { return 1; }
+}

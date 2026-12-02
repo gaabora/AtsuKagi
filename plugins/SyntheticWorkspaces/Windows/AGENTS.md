@@ -15,6 +15,7 @@
 - `StateFileBackend.ahk` owns UTF-8 file reads, same-folder temporary files, flush and close, atomic replacement, replacement-failure recovery, and the save timer.
 - `DiagnosticsFileBackend.ahk` owns per-run JSONL files, UTC timestamps, queued UTF-8 output, retry, and exit flushing.
 - `OverviewHost.ahk` owns topmost borderless overview WebViews, full monitor bounds, non-activating dim layers, fixed JSON callbacks, app-icon PNG conversion, state-push timing, and a separate diagnostic channel with nonblocking delivery checks.
+- `ThumbnailCaptureHelper.cpp` is a standalone window-capture prototype. Haribol does not launch it. `THUMBNAIL_CAPTURE_HELPER.md` owns its pipe format, limits, and fixture checks.
 
 ## Local Contracts
 
@@ -28,6 +29,7 @@
 - Cache one extracted icon per executable path and destroy owned icon handles on close.
 - Every snapshot reads current window identity and state. A known ignored structural result can skip app path/name, process-token, AppUserModelID, icon, and app-rule reads only after the current PID, class, title, owner, visibility, styles, and geometry are read. Keep internal-check failure and shell priority; visible managed and unsupported windows still read fresh app metadata. Do not retain AppUserModelID or process-access results across snapshots. Batched `ReadWindowSnapshots` reads one stack inventory and one monitor inventory, but returns a fresh classified snapshot or zero for each requested HWND.
 - Do not read process command lines until an advanced identity rule enables that data.
+- Test the thumbnail helper only on test-owned windows. It uses one Windows Graphics Capture frame for the given HWND and PID, leaves Windows capture indicators on, and writes compressed pixels to an in-memory pipe only. Do not use screen capture or a window-paint fallback.
 - Keep `WindowBackend.ahk` and `WindowEventService.ahk` read-only; only `WorkspacePlacementBackend.ahk` and `OffscreenHelper.ahk` may mutate windows.
 - Stop every timer, unhook every WinEvent hook, and free every native callback during cleanup.
 - Keep reconciliation at 1500 ms and allow later switch transactions to pause it.

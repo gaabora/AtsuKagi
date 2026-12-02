@@ -20,6 +20,7 @@
 - `InputBindings.ahk` resolves configured CapsLock actions and the exact bindings owned by the app router.
 - `OverviewInputBindings.ahk` validates extra confirm/back keys, retains Enter/Escape, and builds centrally dispatched overview navigation bindings and visible hints.
 - `OverviewRuntime.ahk` owns overview lifecycle, safe snapshots, monotonic bridge revisions, idempotent typed requests, focus capture, 50 ms combined state pushes, and separate 10 ms live activity updates.
+- `ThumbnailCache.ahk` owns portable image refresh timing, capture job generations, and the bounded in-memory image cache.
 - `WorkspaceDiagnostics.ahk` owns the bounded in-memory action journal, safe scalar fields, injected monotonic time, detached diagnostic snapshots, and a separate per-record output callback.
 - `WorkspaceRuntime.ahk` owns initial refresh, event-driven cache updates, focus history, light reconciliation repair, guarded switch transactions, owner-group assignment, conditional rollback state, suspend recovery, and stale HWND removal.
 - The top-level `plugins/SyntheticWorkspaces.ahk` file delegates the shared descriptor and owns public actions, app suspend/resume hooks, runtime status, and app-exit lifecycle.
@@ -69,6 +70,7 @@
 - Binding ownership includes native key-down acceptance that has not reached the logical router yet. Use backend guard and pending-key snapshots when disabling input or closing overview before that callback runs.
 - Overview navigation runs through `NavigateSyntheticWorkspaceOverview` and central action dispatch. Keep JavaScript keyboard handling passive to avoid double actions.
 - `OverviewConfirmKeys` and `OverviewBackKeys` add E/Q by default without removing Enter/Escape. Empty settings remove extras; conflicting command and WASD keys fail clearly. `DimOtherMonitorsInOverview` is enabled by default.
+- `OverviewOnAllMonitors` is off by default. When on, the host opens one view per monitor with no dim layers and one shared overview session. A setting change applies on the next open and does not rebind hotkeys.
 - Keep one guarded transaction for a selected workspace window, including restoration from minimized state. A drop preserves overview foreground focus; close without a choice uses the captured live window or safe fallback.
 - Opening overview uses the event-driven cache without a full refresh. Mutating overview commands require enabled switching and a settled bounded event drain before the revision check. Use the same first guarded scan to validate Move, Focus, or captured focus restoration and build the plan. Reject a stale selection before placement without disabling switching. Keep repair refresh, read-back, and event barriers. Stopped overview still permits state reads and closing.
 - Overview `modelRevision` orders complete display snapshots. `commandRevision` guards commands with session, availability, slot mapping, and live preview-window identity and assignment. Titles, geometry previews, focus markers, colors, and messages do not invalidate a command. At drop, the frontend checks its pinned session and source and the visible destination before using the latest revision.
@@ -82,6 +84,7 @@
 - Overview action bindings pass their configured key ID through central dispatch only to label diagnostics. This is not a keyboard observer. The plugin also sends diagnostic batches to the existing app logger, with detailed phases at DEBUG and failures at ERROR.
 - Exclude overview and dim HWNDs from the cache, focus history, and inactive-window activation. Keep global CapsLock input available when the overview is not foreground, but pass ordinary typing through.
 - Host snapshots contain no HWND, PID, executable paths, or native icon handles. Bridge requests use current runtime IDs, strict fields, request IDs, and revisions; only data-image icons cross the bridge.
+- Image work uses one detached capture job at a time. The default has one initial job and one job after size changes finish, with no polling. The optional slow mode only refreshes visible previews. Failed jobs do not loop at the same size in the default mode. Forget closed and protected records. An ineligible but otherwise safe record can keep its last image. Stop the native worker before clearing the cache.
 - An overview session ID resets local selection to the active workspace after every reopen. Surface state-store errors with a safe user message, not private paths.
 - Appearance edits save a complete validated candidate before changing the live model and publishing its revision. Keep all other state and queued committed geometry after a failed appearance save. Reject edits during a switch, and do not capture post-failure observed geometry.
 - The state store blocks nested saves while an atomic write is active. Appearance writes can preserve a previous pending save on failure; normal timer-write failure keeps its existing cancel-and-report behavior.
@@ -107,6 +110,7 @@
 - `tests/SyntheticWorkspacesStateStoreTests.ahk` checks failed load and save, debounce, restart, native atomic replacement, locked files, UTF-8, and timer cleanup.
 - `tests/SyntheticWorkspacesPersistenceTests.ahk` checks fresh-runtime restore, profile focus IDs, failed transactions, missing monitors, reused HWNDs, profile changes, and safe save lifecycle.
 - `tests/SyntheticWorkspacesOverviewTests.ahk` checks typed commands, revisions, duplicate requests, preview data, state errors, and lifecycle with fake windows and host.
+- `tests/SyntheticWorkspacesThumbnailTests.ahk` checks image scheduling, cache limits, and stale-job rejection with fake time and image data.
 - `tests/SyntheticWorkspacesDiagnosticsTests.ahk` checks bounded journal memory, timing, detached snapshots, private-text masking, and callback failure isolation without native windows or real clocks.
 - `tests/SyntheticWorkspacesFileLogTests.ahk` checks per-run files, independent output, blocked/shared readers, UTF-8, partial writes, bounded queue loss, timer cleanup, and process-exit flushing on temporary files. Plugin tests also check normal and failed-startup log cleanup without starting the real engine.
 - `tests/SyntheticWorkspacesOverviewInputTests.ahk` checks extra keys, physical aliases, context seeding, and release cleanup without taking foreground focus.
