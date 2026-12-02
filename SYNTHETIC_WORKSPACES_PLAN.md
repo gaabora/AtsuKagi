@@ -144,6 +144,8 @@ These items are outside the current design:
 - ✅ Connect cached window images and per-app refresh settings in [`OVERVIEW-11`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-11). The queue, pipe, settings, and hidden WebView checks cover bounded background work, updates after resize, Off, and stable grid nodes.
 - [ ] Check the full thumbnail path after an approved restart of the real app. Verify that cached images do not slow workspace switches.
 - [ ] Add configurable last-active outline colors in [`OVERVIEW-11`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-11).
-- [ ] Add freeform and tiled drops with local previews and short animations, as defined in [`OVERVIEW-11`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-11). Check same- and cross-workspace moves, rejection, rollback, and saved positions.
+- ✅ Add freeform drops and alignment guides in [`OVERVIEW-11`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-11). Automated checks cover same- and cross-workspace moves, delayed confirmation, rollback, exact positions, and the shared nearest-edge rule. Native WinDrag guides ignore inactive workspace windows.
+- [ ] Check freeform drops and WinDrag guides on live windows after a reload. Check the inactive workspace cover and watch for a jump when the overview hands off the pending card.
+- [ ] Add tiled drops and their tile preview in [`OVERVIEW-11`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-11).
 - [ ] Measure command and render time separately. Use the existing per-run journal and a large sample of ignored and managed windows. Find where full native reads are still needed before reducing them. Keep fresh identity, verification, and rollback checks in [`STATE-6`](SYNTHETIC_WORKSPACES_STATE.md#state-6).
 - [ ] With an approved desktop test, check actual cover colors and the overview on real monitors without changing the saved assignments.

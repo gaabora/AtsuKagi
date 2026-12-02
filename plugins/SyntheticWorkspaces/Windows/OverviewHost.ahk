@@ -671,7 +671,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
         this.OnCommandStarted.Call()
         scopeStarted := true
       }
-      response := this._commandCallback.Call(commandName, request)
+      response := commandName = "MoveWorkspaceWindow" && request.Has("placement") ? this._commandCallback.Call(commandName, request, this._previewMonitor) : this._commandCallback.Call(commandName, request)
       if (response is Map && response.Get("state", 0) is Map) {
         response := response.Clone()
         response["state"] := this._scopeState(response["state"])
@@ -735,7 +735,8 @@ class WindowsSyntheticWorkspaceOverviewHost {
     height := monitor.Get("bottom", monitor["workBottom"]) - top
     if (width <= 0 || height <= 0)
       throw ValueError("Overview monitor bounds must have a positive size")
-    return Map("key", monitor["key"], "left", left, "top", top, "width", width, "height", height)
+    return Map("key", monitor["key"], "left", left, "top", top, "width", width, "height", height, "workLeft", monitor["workLeft"], "workTop", monitor["workTop"],
+      "workWidth", monitor["workRight"] - monitor["workLeft"], "workHeight", monitor["workBottom"] - monitor["workTop"])
   }
 
   _formatShowBounds(left, top, right, bottom) {

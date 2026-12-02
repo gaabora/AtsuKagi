@@ -138,15 +138,15 @@ Visual states:
 
 ### Basic window movement
 
-- A window rectangle may be dragged to a different workspace cell.
+- A normal window can be dragged within its workspace cell or to another cell in the same overview view.
 - The UI keeps drag state local until a valid drop.
-- Use the release point to select the destination. A valid drop sends one host command that changes the workspace assignment.
+- Use the release point, original grab offset, and snap guides to pick the destination rectangle. A valid drop sends one host command with the workspace, monitor, and physical frame rectangle.
 - The host persists the move only under the identity rules in [`STATE-9`](SYNTHETIC_WORKSPACES_STATE.md#state-9).
 - An ambiguous or session-only window may move for the current session without guessed persistent identity.
-- Keep the window in its confirmed workspace until the host confirms the move. A rejected drop shows the reason without moving the card first.
+- Keep the confirmed model unchanged until the host confirms the move. Keep one pending card at the drop point while it waits. A rejected drop returns the visual to the last confirmed position and shows the reason.
 - A stopped engine leaves the overview available for viewing and closing, but disables drag, focus, and workspace switching. The host enforces the same rule before expensive reads. Send an explicit switching capability in every overview snapshot.
 - Opening uses the event-driven window cache. Before a mutating command, settle captured window events and then compare its command revision. Use the first guarded scan for both selection validation and planning. A move must still refer to the same runtime window and source workspace after this scan. Keep the separate read-back and bounded repair.
-- Moving or resizing inside one workspace preview is outside the MVP and belongs to [`OVERVIEW-6`](#overview-6).
+- Positional drops move windows without resizing them. Tiled drops are separate work in [`OVERVIEW-6`](#overview-6).
 
 ### Main application settings
 
@@ -386,6 +386,7 @@ The Svelte grid replaces the minimal overview presentation. Window thumbnails us
 
 - Use Trellis as a reference for behavior only. Implement drag, tiling, and animation locally, with no Trellis code or dependency.
 - Keep the full window rectangle, image, title, and centered icon under the pointer while dragging. Use a rounded 3 px colored outline on this drag image. Show the candidate placement in the destination before release.
+- Align the visible frame to the nearest work-area edge or the extended edge of another movable window in the destination workspace and on the same monitor. Draw the chosen guides while dragging. Use the same physical snap distances as WinDrag if it is available. Preserve window size and keep the rectangle inside the destination work area.
 - Allow same-workspace and cross-workspace drops. With tiling off, show and commit the freeform rectangle relative to the target monitor. With tiling on for the destination workspace, show the tile target and affected order. A drop uses the destination's layout mode. Keep the previous freeform positions when tiling is turned off again. The initial template choice remains in [`STATE-7`](SYNTHETIC_WORKSPACES_STATE.md#state-7).
 - Send one guarded command on drop. Validate the session, source window, destination workspace and monitor, layout, and rectangle before moving any window. Persist only the verified result; a rejected drop returns to confirmed positions. Do not move a window on hover.
-- Animate visual positions without delaying commands or stealing pointer capture. Keep card identity through state and image updates. Use short transform animations with a reduced-motion mode and no animation for repeated unchanged state.
+- Animate visual positions without delaying commands or stealing pointer capture. Release the pointer on drop but keep the pending visual until the confirmed card can take its place in the same frame. Use short transform animations with a reduced-motion mode. Do not animate repeated unchanged data.

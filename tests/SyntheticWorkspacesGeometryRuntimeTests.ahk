@@ -119,6 +119,7 @@ class SyntheticGeometryRuntimePlacementDouble {
       this.ApplyCount := 0
       this.RollbackCount := 0
       this.EmergencyCount := 0
+      this.Plans := []
       this._appliedByHwnd := Map()
    }
 
@@ -128,6 +129,7 @@ class SyntheticGeometryRuntimePlacementDouble {
 
    ApplyPlan(plan) {
       this.ApplyCount += 1
+      this.Plans.Push(plan)
       for windowPlan in plan["windows"] {
          windowHwnd := windowPlan["hwnd"]
          snapshot := this.SnapshotBackend.SnapshotsByHwnd[windowHwnd]
@@ -143,7 +145,8 @@ class SyntheticGeometryRuntimePlacementDouble {
                snapshot["fullscreen"] := targetValue ? false : !!windowPlan["candidateDesired"].Get("fullscreen", false)
          }
       }
-      this.ForegroundHwnd := plan.Get("focusHwnd", 0)
+      if (!plan.Get("preserveForeground", false))
+         this.ForegroundHwnd := plan.Get("focusHwnd", 0)
       return Map("success", true, "unsafeStack", false, "reason", "")
    }
 
@@ -404,4 +407,117 @@ class SyntheticWorkspacesGeometryRuntimeTests {
          Yunit.assert(!fixture.DestinationRecord.State.Desired.Has("temporaryFallback"), "successful reconnection should clear the temporary fallback marker")
       } finally fixture.Stop()
    }
+
+   T11_PositionedDropPhysicallyMovesInactiveOwnerGroupAndKeepsFocus() {
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         root := fixture.Runtime.Cache.GetByHwnd(1001)
+         fixture.Snapshots.AddWindow(1010, Map("left", 150, "top", 120, "width", 200, "height", 100))
+         dialogSnapshot := fixture.Snapshots.SnapshotsByHwnd[1010]
+         dialogSnapshot["classification"] := "owned-dialog"
+         dialogSnapshot["ownerHwnd"] := 1001
+         dialogSnapshot["rootOwnerHwnd"] := 1001
+         fixture.Placement.ForegroundHwnd := 8001
+         unrelatedGeometry := CloneSyntheticGeometryRuntimeValue(fixture.Snapshots.SnapshotsByHwnd[1002]["geometry"])
+         position := Map("monitorKey", "monitor-b", "left", 2430, "top", 260, "width", 400, "height", 300)
+         fixture.Runtime.MoveWindowToWorkspace(fixture.DestinationWorkspaceId, 1001, true, root.RuntimeRecordId, 0, position)
+         Yunit.assert(fixture.Model.GetActiveWorkspaceId() = fixture.SourceWorkspaceId && fixture.Placement.ForegroundHwnd = 8001, "drop preserves the active workspace and overview foreground")
+         Yunit.assert(root.WorkspaceId = fixture.DestinationWorkspaceId && fixture.Runtime.Cache.GetByHwnd(1010).WorkspaceId = fixture.DestinationWorkspaceId, "the group must move together")
+         expectedGeometry := Map("left", 2430, "top", 260, "width", 400, "height", 300)
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1001]["geometry"], expectedGeometry), "the inactive native window must reach the drop position immediately")
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(dialogSnapshot["geometry"], Map("left", 2480, "top", 300, "width", 200, "height", 100)), "a reachable dialog must keep its offset from its owner")
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1002]["geometry"], unrelatedGeometry), "do not move unrelated inactive windows")
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(root.State.Desired["placement"], SyntheticWorkspaceGeometry.Capture(expectedGeometry, fixture.Monitors.Secondary)))
+         fixture.Runtime.SwitchWorkspace(fixture.DestinationWorkspaceId)
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1001]["geometry"], expectedGeometry), "switching to the destination must use the committed drop")
+      } finally fixture.Stop()
+   }
+
+   T12_SameWorkspaceDropClampsPositionButDoesNotResize() {
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         root := fixture.Runtime.Cache.GetByHwnd(1001)
+         fixture.Snapshots.SetGeometry(1001, Map("left", 100, "top", 80, "width", 120, "height", 48))
+         position := Map("monitorKey", "monitor-a", "left", -60, "top", 850, "width", 120, "height", 48)
+         fixture.Runtime.MoveWindowToWorkspace(fixture.SourceWorkspaceId, 1001, true, root.RuntimeRecordId, 0, position)
+         expectedGeometry := Map("left", 0, "top", 752, "width", 120, "height", 48)
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1001]["geometry"], expectedGeometry))
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(root.State.Desired["geometry"], expectedGeometry))
+         Yunit.assert(root.WorkspaceId = fixture.SourceWorkspaceId && fixture.Model.GetActiveWorkspaceId() = fixture.SourceWorkspaceId)
+      } finally fixture.Stop()
+   }
+
+   T13_StaleGeometryWorkAreaAndSpecialWindowsRejectBeforeApply() {
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         root := fixture.Runtime.Cache.GetByHwnd(1001)
+         position := Map("monitorKey", "monitor-a", "left", 200, "top", 160, "width", 400, "height", 300, "workLeft", 0, "workTop", 0, "workRight", 1000, "workBottom", 800)
+         applyCount := fixture.Placement.ApplyCount
+         fixture.Monitors.Primary["workTop"] := 40
+         Yunit.assert(SyntheticGeometryRuntimeDropRejected(fixture, root, position), "the monitor's fresh work area no longer matches the preview")
+         fixture.Monitors.Primary["workTop"] := 0
+         position["width"] := 401
+         Yunit.assert(SyntheticGeometryRuntimeDropRejected(fixture, root, position), "drop must not resize a changed window")
+         position["width"] := 400
+         snapshot := fixture.Snapshots.SnapshotsByHwnd[1001]
+         for flag in ["maximized", "minimized", "fullscreen"] {
+            snapshot[flag] := true
+            Yunit.assert(SyntheticGeometryRuntimeDropRejected(fixture, root, position), "a special state cannot take a normal position")
+            snapshot[flag] := false
+         }
+         position["monitorKey"] := "missing-monitor"
+         Yunit.assert(SyntheticGeometryRuntimeDropRejected(fixture, root, position), "do not relocate a stale drop to the fallback monitor")
+         Yunit.assert(fixture.Placement.ApplyCount = applyCount && fixture.Runtime.IsSwitchingEnabled() && root.WorkspaceId = fixture.SourceWorkspaceId)
+      } finally fixture.Stop()
+   }
+
+   T14_PositionedDropKeepsItsTargetThroughRepairAndRollsBackOnFailure() {
+      for verifySecond in [true, false] {
+         fixture := SyntheticGeometryRuntimeFixture()
+         try {
+            root := fixture.Runtime.Cache.GetByHwnd(1001)
+            prior := CloneSyntheticGeometryRuntimeValue(fixture.Snapshots.SnapshotsByHwnd[1001]["geometry"])
+            target := Map("left", 300, "top", 250, "width", 400, "height", 300)
+            position := target.Clone()
+            position["monitorKey"] := "monitor-a"
+            fixture.Placement.VerifyResults := [false, verifySecond]
+            rejected := SyntheticGeometryRuntimeDropRejected(fixture, root, position)
+            Yunit.assert(rejected = !verifySecond && fixture.Placement.Plans.Length = 2)
+            for plan in fixture.Placement.Plans {
+               matchingPlan := false
+               for windowPlan in plan["windows"] {
+                  if (windowPlan["runtimeRecordId"] = root.RuntimeRecordId) {
+                     matchingPlan := SyntheticGeometryRuntimeValuesEqual(windowPlan["target"]["geometry"], target)
+                     break
+                  }
+               }
+               Yunit.assert(matchingPlan, "each attempt keeps the requested frame for the selected window")
+            }
+            expected := verifySecond ? target : prior
+            Yunit.assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1001]["geometry"], expected), "rollback restores the old geometry after both verification attempts fail")
+            Yunit.assert(root.WorkspaceId = (verifySecond ? fixture.DestinationWorkspaceId : fixture.SourceWorkspaceId))
+         } finally fixture.Stop()
+      }
+   }
+
+   T15_PositionedDropRejectsTilingOnTheSelectedMonitorOnly() {
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         root := fixture.Runtime.Cache.GetByHwnd(1001)
+         layouts := fixture.Model.GetWorkspace(fixture.DestinationWorkspaceId).LayoutsByMonitor
+         layouts["monitor-a"] := Map("templateId", "two-columns")
+         position := Map("monitorKey", "monitor-a", "left", 200, "top", 160, "width", 400, "height", 300)
+         Yunit.assert(SyntheticGeometryRuntimeDropRejected(fixture, root, position) && fixture.Placement.ApplyCount = 0)
+         position["monitorKey"] := "monitor-b"
+         position["left"] := 2400
+         Yunit.assert(!SyntheticGeometryRuntimeDropRejected(fixture, root, position) && fixture.Placement.ApplyCount = 1)
+      } finally fixture.Stop()
+   }
+}
+
+SyntheticGeometryRuntimeDropRejected(fixture, record, position) {
+   try fixture.Runtime.MoveWindowToWorkspace(fixture.DestinationWorkspaceId, record.Hwnd, true, record.RuntimeRecordId, 0, position)
+   catch Error
+      return true
+   return false
 }

@@ -24,7 +24,11 @@ button:focus-visible, select:focus-visible, summary:focus-visible, [tabindex]:fo
 .workspace-heading h2 { font-size: 14px; font-weight: 600; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cell-state { margin-left: auto; font-size: 11px; font-weight: 600; }
 .workspace-preview { position: absolute; inset: 0; }
+.move-guide { position: absolute; z-index: 5; pointer-events: none; background: #e4f4ff; box-shadow: 0 0 3px #10151b; }
+.move-guide-x { top: 0; bottom: 0; width: 2px; transform: translateX(-1px); }
+.move-guide-y { left: 0; right: 0; height: 2px; transform: translateY(-1px); }
 .window-rect { position: absolute; display: flex; flex-direction: column; min-width: 2px; min-height: 2px; border-radius: 3px; overflow: hidden; isolation: isolate; touch-action: none; cursor: grab; user-select: none; }
+.window-rect.is-drag-shadowed { visibility: hidden; }
 .window-thumbnail { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; z-index: 0; }
 .window-rect:not(.is-active-window):not(.is-last-active):not(.drag-ghost) { opacity: .9; }
 .window-rect:hover { opacity: 1; filter: brightness(1.08); }
@@ -61,7 +65,8 @@ button:focus-visible, select:focus-visible, summary:focus-visible, [tabindex]:fo
 .journal-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 0 8px 4px; font-size: 11px; color: #a7b7c9; }
 #journal-status { margin-left: auto; color: #b8d5ff; }
 #journal-lines { flex: 1; min-height: 0; margin: 0; padding: 4px 8px; overflow: auto; white-space: pre; font: 11px/1.5 Consolas, monospace; color: #c3d0df; user-select: text; }
-.drag-ghost.window-rect { position: fixed; top: 0; left: 0; z-index: 100; border-radius: 6px; outline: 3px solid var(--drag-color, #b8d5ff); outline-offset: -3px; pointer-events: none; opacity: 1; filter: none; }
+.drag-ghost.window-rect { position: fixed; top: 0; left: 0; z-index: 100; border-radius: 6px; outline: 3px solid var(--drag-color, #b8d5ff); outline-offset: -3px; pointer-events: none; opacity: 1; filter: none; transform-origin: top left; }
+.drag-ghost.is-pending-drop { outline-width: 2px; }
 .drag-ghost.window-rect::after { display: none; }
 body.is-dragging, body.is-dragging * { cursor: grabbing !important; }
 @media (prefers-reduced-motion: no-preference) {

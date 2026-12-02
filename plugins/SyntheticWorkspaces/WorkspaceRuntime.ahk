@@ -453,7 +453,7 @@ class SyntheticWorkspaceRuntime {
     } finally this._finishDiagnosticOperation(details, startedAt, succeeded, reason)
   }
 
-  MoveWindowToWorkspace(workspaceId, windowHwnd:=0, preserveForeground:=false, expectedRuntimeId:="", diagnosticContext:=0) {
+  MoveWindowToWorkspace(workspaceId, windowHwnd:=0, preserveForeground:=false, expectedRuntimeId:="", diagnosticContext:=0, placement:=0) {
     details := this._operationDetails(diagnosticContext, "MoveWindowToWorkspace", expectedRuntimeId, "", workspaceId)
     startedAt := this._diagnosticNow()
     succeeded := false
@@ -472,7 +472,7 @@ class SyntheticWorkspaceRuntime {
       expectedSourceId := IsObject(expectedRecord) ? expectedRecord.WorkspaceId : ""
       if (expectedSourceId != "")
         details["sourceWorkspaceId"] := expectedSourceId
-      selection := Map("kind", "move", "hwnd", windowHwnd, "runtimeRecordId", expectedRuntimeId, "sourceWorkspaceId", expectedSourceId, "workspaceId", workspaceId)
+      selection := Map("kind", "move", "hwnd", windowHwnd, "runtimeRecordId", expectedRuntimeId, "sourceWorkspaceId", expectedSourceId, "workspaceId", workspaceId, "placement", placement)
       succeeded := this._runSwitchTransaction(this.Model.GetActiveWorkspaceId(), Map(), preserveForeground, selection, details)
       return succeeded
     } catch Error as operationError {
@@ -566,6 +566,7 @@ class SyntheticWorkspaceRuntime {
     transactionStartedAt := this._diagnosticNow()
     this._trace("transaction.start", traceDetails)
     plan := 0
+    drop := 0
     rollbackSnapshot := 0
     candidateFocusHistories := 0
     committed := false
@@ -590,6 +591,9 @@ class SyntheticWorkspaceRuntime {
           record := this._resolveActionRecord(windowHwnd)
           traceDetails["runtimeRecordId"] := record.RuntimeRecordId
           traceDetails["sourceWorkspaceId"] := record.WorkspaceId
+          positionRequest := selection.Get("placement", 0)
+          if (IsObject(positionRequest) || positionRequest != 0)
+            drop := this._preparePositionedDrop(record, selection["workspaceId"], positionRequest)
           assignmentRollback := this._assignOwnerGroupToWorkspace(record, selection["workspaceId"])
           this._transactionAssignments := assignmentRollback
         } else {
@@ -613,7 +617,7 @@ class SyntheticWorkspaceRuntime {
       transactionId := "switch-" this._nextTransactionNumber
       this._nextTransactionNumber += 1
       traceDetails["transactionId"] := transactionId
-      plan := this._buildSwitchPlan(transactionId, sourceWorkspaceId, destinationWorkspaceId, rollbackSnapshot, candidateFocusHistories, priorFocusHwnd)
+      plan := this._buildSwitchPlan(transactionId, sourceWorkspaceId, destinationWorkspaceId, rollbackSnapshot, candidateFocusHistories, priorFocusHwnd, drop)
       this._trace("plan.prepare", traceDetails, prepareStartedAt, "debug", Map("count", plan["windows"].Length))
       attemptNumber := 1
       while (attemptNumber <= 2) {
@@ -629,8 +633,10 @@ class SyntheticWorkspaceRuntime {
           this._transactionFailureReason := ""
           this._setTransactionPhase("refresh", attemptNumber)
           this.Refresh(traceDetails)
+          if (IsObject(drop))
+            this._checkPositionedDropForRetry(drop)
           prepareStartedAt := this._diagnosticNow()
-          plan := this._buildSwitchPlan(transactionId, sourceWorkspaceId, destinationWorkspaceId, rollbackSnapshot, candidateFocusHistories, priorFocusHwnd)
+          plan := this._buildSwitchPlan(transactionId, sourceWorkspaceId, destinationWorkspaceId, rollbackSnapshot, candidateFocusHistories, priorFocusHwnd, drop)
           this._clearPlanPending(previousPlan)
           this._trace("plan.prepare", traceDetails, prepareStartedAt, "debug", Map("count", plan["windows"].Length))
         }
@@ -702,6 +708,8 @@ class SyntheticWorkspaceRuntime {
           this._trace("read-back.start", traceDetails)
           try {
             this._readBackPlan(plan, traceDetails)
+            if (IsObject(drop))
+              this._checkPositionedDropReadBack(drop)
             readBackSucceeded := !this._transactionStale
           } finally this._trace("read-back.end", traceDetails, readBackStartedAt, readBackSucceeded ? "debug" : "error", Map("success", readBackSucceeded, "reason", this._transactionFailureReason))
         }
@@ -798,7 +806,7 @@ class SyntheticWorkspaceRuntime {
     return this._drainCapturedWindowEvents() && this._transactionGuard && this._activePlan = plan && !this._transactionStale && this.IsSwitchingEnabled()
   }
 
-  _buildSwitchPlan(transactionId, sourceWorkspaceId, destinationWorkspaceId, rollbackSnapshot, candidateFocusHistories, priorFocusHwnd) {
+  _buildSwitchPlan(transactionId, sourceWorkspaceId, destinationWorkspaceId, rollbackSnapshot, candidateFocusHistories, priorFocusHwnd, drop:=0) {
     if (this._requestedFocusRuntimeId != "") {
       focusRecord := this.Cache.GetByRuntimeId(this._requestedFocusRuntimeId)
       if (!IsObject(focusRecord) || !this._isManageableRecord(focusRecord) || focusRecord.WorkspaceId != destinationWorkspaceId)
@@ -810,7 +818,7 @@ class SyntheticWorkspaceRuntime {
     for record in this.Cache.GetAll() {
       if (this._getWindowRole(record, false) = "ignored" || this._isInternalWindow(record.Hwnd))
         continue
-      windowPlans.Push(this._buildWindowPlan(record, sourceWorkspaceId, destinationWorkspaceId, rollbackSnapshot))
+      windowPlans.Push(this._buildWindowPlan(record, sourceWorkspaceId, destinationWorkspaceId, rollbackSnapshot, drop))
     }
     bandPlan := this._buildBandPlan(windowPlans)
     focusHwnd := this._preserveForeground ? 0 : this._selectDestinationFocus(destinationWorkspaceId, candidateFocusHistories[destinationWorkspaceId], windowPlans)
@@ -834,7 +842,7 @@ class SyntheticWorkspaceRuntime {
     return plan
   }
 
-  _buildWindowPlan(record, sourceWorkspaceId, destinationWorkspaceId, rollbackSnapshot) {
+  _buildWindowPlan(record, sourceWorkspaceId, destinationWorkspaceId, rollbackSnapshot, drop:=0) {
     currentState := this._cloneValue(record.State.Observed)
     if (rollbackSnapshot.Has(record.RuntimeRecordId))
       priorState := this._cloneValue(rollbackSnapshot[record.RuntimeRecordId]["observed"])
@@ -866,6 +874,13 @@ class SyntheticWorkspaceRuntime {
       if (this._monitors.Length && !candidateDesired["fullscreen"] && !candidateDesired["minimized"])
         candidateDesired["placement"] := SyntheticWorkspaceGeometry.Capture(externalGeometry, SyntheticWorkspaceGeometry.FindMonitorForRect(externalGeometry, this._monitors))
     }
+    dropGeometry := IsObject(drop) ? drop.Positions.Get(record.RuntimeRecordId, 0) : 0
+    if (IsObject(dropGeometry)) {
+      candidateDesired["geometry"] := this._cloneValue(dropGeometry.Target)
+      candidateDesired["placement"] := SyntheticWorkspaceGeometry.Capture(dropGeometry.Target, drop.Monitor)
+      if (candidateDesired.Has("temporaryFallback"))
+        candidateDesired.Delete("temporaryFallback")
+    }
     if (!isRepairPass)
       this._transactionCandidates[record.RuntimeRecordId] := this._cloneValue(candidateDesired)
     rootRecord := this.Cache.GetByHwnd(record.RootOwnerHwnd)
@@ -879,10 +894,10 @@ class SyntheticWorkspaceRuntime {
       targetState["minimized"] := isActive ? !!candidateDesired["minimized"] : true
     if (isRequestedGroup && isActive)
       targetState["minimized"] := false
-    if (isActive && this._isManageableRecord(record))
+    if (isActive && this._isManageableRecord(record) && !IsObject(dropGeometry))
       this._resolveDesiredPlacement(candidateDesired, targetState)
     role := this._getWindowRole(record, isActive)
-    applyGeometry := this._isManageableRecord(record) && isActive && !targetState["minimized"] && !this._valuesEqual(currentState.Get("geometry", Map()), targetState["geometry"])
+    applyGeometry := this._isManageableRecord(record) && (isActive || IsObject(dropGeometry)) && !targetState["minimized"] && !this._valuesEqual(currentState.Get("geometry", Map()), targetState["geometry"])
     applyTopmost := this._isManageableRecord(record) && !!currentState.Get("topmost", false) != targetState["topmost"]
     applyMinimized := this._isManageableRecord(record) && (candidateDesired["fullscreen"] || isRequestedGroup) && !!currentState.Get("minimized", false) != targetState["minimized"]
     moveOffscreen := record.Classification = "unsupported" && record.WorkspaceId != "" && record.WorkspaceId != destinationWorkspaceId && !!currentState.Get("visible", false)
@@ -1116,6 +1131,106 @@ class SyntheticWorkspaceRuntime {
       }
     }
     focusHistory.InsertAt(1, runtimeRecordId)
+  }
+
+  _preparePositionedDrop(record, workspaceId, placement) {
+    workAreaFields := ["workLeft", "workTop", "workRight", "workBottom"]
+    if (!(placement is Map) || (placement.Count != 5 && placement.Count != 9) || !placement.Has("monitorKey") || Type(placement["monitorKey"]) != "String" || placement["monitorKey"] = "")
+      throw ValueError("The drop position is invalid")
+    if (!this._canPositionDropWindow(record) || record.Classification != "managed" || record.OwnerHwnd || (record.RootOwnerHwnd && record.RootOwnerHwnd != record.Hwnd))
+      throw ValueError("Only a normal visible application window can be placed here")
+    monitor := this._findMonitorByKey(placement["monitorKey"])
+    if (!(monitor is Map))
+      throw ValueError("The drop monitor is no longer available")
+    this._requireFreeformDrop(workspaceId, monitor["key"])
+    if (placement.Count = 9) {
+      for fieldName in workAreaFields {
+        if (!placement.Has(fieldName) || Type(placement[fieldName]) != "Integer" || placement[fieldName] != monitor[fieldName])
+          throw ValueError("The drop monitor work area changed. Try again")
+      }
+    }
+    priorGeometry := record.State.Observed["geometry"]
+    targetGeometry := Map()
+    for fieldName in ["left", "top", "width", "height"] {
+      if (!placement.Has(fieldName) || Type(placement[fieldName]) != "Integer" || Abs(placement[fieldName]) > 1000000)
+        throw ValueError("The drop position is invalid")
+      targetGeometry[fieldName] := placement[fieldName]
+    }
+    if (targetGeometry["width"] != priorGeometry["width"] || targetGeometry["height"] != priorGeometry["height"])
+      throw ValueError("The selected window size changed before the drop")
+    workWidth := monitor["workRight"] - monitor["workLeft"]
+    workHeight := monitor["workBottom"] - monitor["workTop"]
+    if (targetGeometry["width"] > workWidth || targetGeometry["height"] > workHeight)
+      throw ValueError("The selected window does not fit on the drop monitor")
+    targetGeometry["left"] := Max(monitor["workLeft"], Min(targetGeometry["left"], monitor["workRight"] - targetGeometry["width"]))
+    targetGeometry["top"] := Max(monitor["workTop"], Min(targetGeometry["top"], monitor["workBottom"] - targetGeometry["height"]))
+    positions := Map(record.RuntimeRecordId, {Prior: priorGeometry.Clone(), Target: targetGeometry})
+    offsetLeft := targetGeometry["left"] - priorGeometry["left"]
+    offsetTop := targetGeometry["top"] - priorGeometry["top"]
+    for dialog in this.Cache.GetByWorkspaceId(record.WorkspaceId) {
+      if (dialog.Classification != "owned-dialog" || dialog.RootOwnerHwnd != record.Hwnd || !this._canPositionDropWindow(dialog))
+        continue
+      dialogPrior := dialog.State.Observed["geometry"]
+      dialogTarget := dialogPrior.Clone()
+      dialogTarget["left"] += offsetLeft
+      dialogTarget["top"] += offsetTop
+      if (dialogTarget["left"] < monitor["workLeft"] || dialogTarget["top"] < monitor["workTop"] || dialogTarget["left"] + dialogTarget["width"] > monitor["workRight"] || dialogTarget["top"] + dialogTarget["height"] > monitor["workBottom"])
+        continue
+      positions[dialog.RuntimeRecordId] := {Prior: dialogPrior.Clone(), Target: dialogTarget}
+    }
+    return {Root: record.RuntimeRecordId, RootHwnd: record.Hwnd, WorkspaceId: workspaceId, Monitor: monitor.Clone(), Positions: positions}
+  }
+
+  _requireFreeformDrop(workspaceId, monitorKey) {
+    layout := this.Model.GetWorkspace(workspaceId).LayoutsByMonitor.Get(monitorKey, 0)
+    if (layout is Map && layout.Get("templateId", "freeform") != "freeform")
+      throw ValueError("The selected workspace uses tiling on this monitor")
+  }
+
+  _canPositionDropWindow(record) {
+    if (!IsObject(record) || !record.Responsive || !record.MetadataReadable || record.SnapshotFailed)
+      return false
+    observed := record.State.Observed
+    desired := record.State.Desired
+    if (!observed.Get("visible", false) || observed.Get("cloaked", false))
+      return false
+    for flag in ["minimized", "maximized", "fullscreen"] {
+      if (observed.Get(flag, false) || desired.Get(flag, false))
+        return false
+    }
+    geometry := observed.Get("geometry", 0)
+    return geometry is Map && geometry.Has("left") && geometry.Has("top") && geometry.Get("width", 0) > 0 && geometry.Get("height", 0) > 0
+  }
+
+  _checkPositionedDropForRetry(drop) {
+    monitor := this._findMonitorByKey(drop.Monitor["key"])
+    if (!(monitor is Map) || !this._valuesEqual(monitor, drop.Monitor))
+      throw Error("The drop monitor changed before confirmation")
+    this._requireFreeformDrop(drop.WorkspaceId, monitor["key"])
+    for runtimeRecordId, position in drop.Positions {
+      record := this.Cache.GetByRuntimeId(runtimeRecordId)
+      if (!this._positionedDropMemberStillCurrent(record, drop, runtimeRecordId))
+        throw Error("The window changed before drop confirmation")
+      currentGeometry := record.State.Observed["geometry"]
+      if (this._externalGeometryByRuntimeId.Has(runtimeRecordId) || (!this._rectanglesEqual(currentGeometry, position.Prior) && !this._rectanglesEqual(currentGeometry, position.Target)))
+        throw Error("The window moved outside the drop transaction")
+    }
+  }
+
+  _checkPositionedDropReadBack(drop) {
+    for runtimeRecordId, position in drop.Positions {
+      record := this.Cache.GetByRuntimeId(runtimeRecordId)
+      if (!this._positionedDropMemberStillCurrent(record, drop, runtimeRecordId) || !this._rectanglesEqual(record.State.Observed["geometry"], position.Target))
+        this._markTransactionStale("read-back", record, "drop-position")
+    }
+  }
+
+  _positionedDropMemberStillCurrent(record, drop, runtimeRecordId) {
+    if (!this._canPositionDropWindow(record) || record.WorkspaceId != drop.WorkspaceId)
+      return false
+    if (runtimeRecordId == drop.Root)
+      return record.Hwnd = drop.RootHwnd && record.Classification = "managed" && !record.OwnerHwnd && (!record.RootOwnerHwnd || record.RootOwnerHwnd = record.Hwnd)
+    return record.Classification = "owned-dialog" && record.RootOwnerHwnd = drop.RootHwnd
   }
 
   _assignOwnerGroupToWorkspace(record, workspaceId) {
@@ -1612,8 +1727,12 @@ class SyntheticWorkspaceRuntime {
   _markTransactionStale(eventType, record, propertyName) {
     this._transactionStale := true
     if (this._transactionFailureReason = "") {
-      this._transactionFailureReason := "phase=" this._transactionPhase " event=" eventType " runtime=" record.RuntimeRecordId " class=" record.Classification " property=" propertyName
-      this._transactionFailureReason .= " app=" record.ExecutableName " windowClass=" record.WindowClass
+      this._transactionFailureReason := "phase=" this._transactionPhase " event=" eventType
+      if (IsObject(record))
+        this._transactionFailureReason .= " runtime=" record.RuntimeRecordId " class=" record.Classification
+      this._transactionFailureReason .= " property=" propertyName
+      if (IsObject(record))
+        this._transactionFailureReason .= " app=" record.ExecutableName " windowClass=" record.WindowClass
     }
   }
 

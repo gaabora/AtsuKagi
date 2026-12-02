@@ -1,6 +1,9 @@
+#Include ..\lib\WindowEdgeSnap.ahk
+
 class WinDrag extends AKPlugin {
   _overlayGui := ""
   _snapPreviewGui := ""
+  _moveGuides := Map()
   _infoTipGui := ""
   _infoTipTextCtrl := ""
   _lastInfoTipText := ""
@@ -276,6 +279,11 @@ class WinDrag extends AKPlugin {
     if (!this._initDragSession(&ctx, A_ThisFunc))
       return
 
+    try this._moveWindow(ctx)
+    finally this._destroyMoveGuides()
+  }
+
+  _moveWindow(ctx) {
     if (!this.Config.ShowWindowContentOnMove)
       this._createOverlay()
 
@@ -311,9 +319,13 @@ class WinDrag extends AKPlugin {
     wWinDst := ctx.wWinSrc
     hWinDst := ctx.hWinSrc
     pendingSnapZone := ""
-    snappingDistance := Number(this.Config.SnappingDistance)
-    windowSnappingDistance := Number(this.Config.SnapToWindowsDistance)
-    neighborEdges := this.Config.SnapToWindows ? this._getNeighborEdges(ctx.hwnd) : Map("x", [], "y", [])
+    snapSettings := this.GetMoveSnapSettings()
+    screenDistance := snapSettings["enabled"] ? snapSettings["distance"] : 0
+    neighborDistance := snapSettings["neighborEnabled"] ? snapSettings["neighborDistance"] : 0
+    monitorFrames := screenDistance || neighborDistance ? this._readMoveSnapMonitors() : []
+    neighborFrames := neighborDistance ? this._getNeighborFrames(ctx.hwnd) : []
+    lastMonitor := 0
+    neighborEdges := Map("x", [], "y", [])
     insets := { left: ctx.leftInset, top: ctx.topInset, right: ctx.rightInset, bottom: ctx.bottomInset }
     wasQuickPositioning := false
 
@@ -329,6 +341,7 @@ class WinDrag extends AKPlugin {
       ctx.isQuickPositioning := false
       pendingSnapZone := ""
       if (ctx.quickPositionHotkey_wasUp && IsHotkeyStatePressed(ctx.quickPositionHotkey)) {
+        this._hideMoveGuides()
         ctx.isQuickPositioning := true
         wasQuickPositioning := true
         this.quickPositionWindowOnEdge(ctx.hwnd, &xWinDst, &yWinDst, &wWinDst, &hWinDst)
@@ -351,16 +364,23 @@ class WinDrag extends AKPlugin {
         xWinDst := ctx.xWinSrc + ctx.xMouDif
         yWinDst := ctx.yWinSrc + ctx.yMouDif
 
-        GetCurrentScreenBorders(&CurScrLeft, &CurScrRight, &CurScrTop, &CurScrBottom)
-        screenRect := { left: CurScrLeft, right: CurScrRight, top: CurScrTop, bottom: CurScrBottom }
-
-        if (this.Config.EnableSnapping) {
-          this._snapToScreenEdges(&xWinDst, &yWinDst, &wWinDst, &hWinDst, insets, snappingDistance, screenRect, "move")
-        }
-
-        if (this.Config.SnapToWindows) {
-          this._snapToNeighborEdges(&xWinDst, &yWinDst, &wWinDst, &hWinDst, insets, windowSnappingDistance, neighborEdges, "move")
-        }
+        monitor := this._moveSnapMonitorAt(monitorFrames, ctx.xMouLst, ctx.yMouLst)
+        if (IsObject(monitor)) {
+          if (lastMonitor != monitor) {
+            lastMonitor := monitor
+            neighborEdges := this._neighborAxes(neighborFrames, monitor.workArea)
+          }
+          visible := this._getVisibleRect(xWinDst, yWinDst, wWinDst, hWinDst, insets.left, insets.top, insets.right, insets.bottom)
+          workArea := monitor.workArea
+          horizontal := WindowEdgeSnap.FindAxis(visible.left, visible.right, workArea.left, workArea.right, screenDistance, neighborEdges["x"], neighborDistance)
+          vertical := WindowEdgeSnap.FindAxis(visible.top, visible.bottom, workArea.top, workArea.bottom, screenDistance, neighborEdges["y"], neighborDistance)
+          if (IsObject(horizontal))
+            xWinDst += horizontal.offset
+          if (IsObject(vertical))
+            yWinDst += vertical.offset
+          this._showMoveGuide("x", horizontal, workArea)
+          this._showMoveGuide("y", vertical, workArea)
+        } else this._hideMoveGuides()
       }
 
       this._handleSnapPreview(ctx.xMouLst, ctx.yMouLst, ctx.isQuickPositioning, &pendingSnapZone)
@@ -369,6 +389,7 @@ class WinDrag extends AKPlugin {
       this._updateInfoTip(this.formatWindowGeometryInfo(xWinDst, yWinDst, wWinDst, hWinDst), xWinDst + wWinDst/2, yWinDst + hWinDst/2)
     }
 
+    this._hideMoveGuides()
     this._hideSnapPreview()
     this._destroySnapPreview()
 
@@ -381,6 +402,95 @@ class WinDrag extends AKPlugin {
     this._destroyInfoTip()
     this.disableEscapeHook()
     return
+  }
+
+  GetMoveSnapSettings() {
+    screenDistance := this.Config.SnappingDistance
+    neighborDistance := this.Config.SnapToWindowsDistance
+    return Map("enabled", !!this.Config.EnableSnapping, "distance", IsNumber(screenDistance) ? Min(100, Max(0, Round(screenDistance))) : 10,
+      "neighborEnabled", !!this.Config.SnapToWindows, "neighborDistance", IsNumber(neighborDistance) ? Min(100, Max(0, Round(neighborDistance))) : 20)
+  }
+
+  IsSnapGuideWindow(windowHwnd) {
+    for axis, guide in this._moveGuides {
+      if (guide.hwnd = windowHwnd)
+        return true
+    }
+    return false
+  }
+
+  _readMoveSnapMonitors() {
+    monitors := []
+    Loop MonitorGetCount() {
+      MonitorGet(A_Index, &screenLeft, &screenTop, &screenRight, &screenBottom)
+      MonitorGetWorkArea(A_Index, &workLeft, &workTop, &workRight, &workBottom)
+      monitors.Push({left: screenLeft, top: screenTop, right: screenRight, bottom: screenBottom, workArea: {left: workLeft, top: workTop, right: workRight, bottom: workBottom}})
+    }
+    return monitors
+  }
+
+  _moveSnapMonitorAt(monitors, pointerX, pointerY) {
+    for monitor in monitors {
+      if (pointerX >= monitor.left && pointerX < monitor.right && pointerY >= monitor.top && pointerY < monitor.bottom)
+        return monitor
+    }
+    return 0
+  }
+
+  _showMoveGuide(axis, snap, area) {
+    if (!IsObject(snap)) {
+      this._hideMoveGuide(axis)
+      return
+    }
+    guide := this._moveGuides.Has(axis) ? this._moveGuides[axis] : 0
+    try {
+      if (!IsObject(guide)) {
+        ; The layered transparent tool window cannot take focus or mouse input.
+        guideGui := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x08080020 -DPIScale")
+        guide := {gui: guideGui, hwnd: guideGui.Hwnd, bounds: ""}
+        this._moveGuides[axis] := guide
+        guideGui.BackColor := this.Config.OverlayColor
+        if (!DllCall("SetLayeredWindowAttributes", "Ptr", guide.hwnd, "UInt", 0, "UChar", 220, "UInt", 2))
+          throw OSError()
+        this._setCornerRounding(guide.hwnd, WindowFlags.DWMWCP_DONOTROUND)
+      }
+      lineWidth := axis = "x" ? 2 : area.right - area.left
+      lineHeight := axis = "y" ? 2 : area.bottom - area.top
+      lineLeft := axis = "x" ? Min(area.right - lineWidth, Max(area.left, Round(snap.guide))) : area.left
+      lineTop := axis = "y" ? Min(area.bottom - lineHeight, Max(area.top, Round(snap.guide))) : area.top
+      bounds := "x" lineLeft " y" lineTop " w" lineWidth " h" lineHeight
+      if (guide.bounds != bounds) {
+        guide.gui.Show(bounds " NoActivate")
+        guide.bounds := bounds
+      }
+    } catch {
+      if (IsObject(guide)) {
+        try guide.gui.Destroy()
+        if (this._moveGuides.Has(axis))
+          this._moveGuides.Delete(axis)
+      }
+    }
+  }
+
+  _hideMoveGuide(axis) {
+    if (!this._moveGuides.Has(axis))
+      return
+    guide := this._moveGuides[axis]
+    if (guide.bounds != "") {
+      try guide.gui.Hide()
+      guide.bounds := ""
+    }
+  }
+
+  _hideMoveGuides() {
+    this._hideMoveGuide("x")
+    this._hideMoveGuide("y")
+  }
+
+  _destroyMoveGuides() {
+    for axis, guide in this._moveGuides
+      try guide.gui.Destroy()
+    this._moveGuides.Clear()
   }
 
   EnterWindowResizingMode() { ;;;
@@ -505,10 +615,10 @@ class WinDrag extends AKPlugin {
           GetCurrentScreenBorders(&CurScrLeft, &CurScrRight, &CurScrTop, &CurScrBottom)
           screenRect := { left: CurScrLeft, right: CurScrRight, top: CurScrTop, bottom: CurScrBottom }
 
-          this._snapToScreenEdges(&xWinDst, &yWinDst, &wWinDst, &hWinDst, insets, snappingDistance, screenRect, "resize", xMul, yMul)
+          this._snapToScreenEdges(&xWinDst, &yWinDst, &wWinDst, &hWinDst, insets, snappingDistance, screenRect, xMul, yMul)
 
           if (this.Config.SnapToWindows) {
-            this._snapToNeighborEdges(&xWinDst, &yWinDst, &wWinDst, &hWinDst, insets, windowSnappingDistance, neighborEdges, "resize", xMul, yMul)
+            this._snapToNeighborEdges(&xWinDst, &yWinDst, &wWinDst, &hWinDst, insets, windowSnappingDistance, neighborEdges, xMul, yMul)
           }
         } else {
           xWinDst := ctx.xWinSrc + (xMul = 1 ? 1 : 0) * xMouDif
@@ -1017,119 +1127,104 @@ class WinDrag extends AKPlugin {
     }
   }
 
-  _snapToScreenEdges(&x, &y, &w, &h, insets, snapDist, screenRect, mode, xMul := 0, yMul := 0) {
+  _snapToScreenEdges(&x, &y, &w, &h, insets, snapDist, screenRect, xMul, yMul) {
     vis := this._getVisibleRect(x, y, w, h, insets.left, insets.top, insets.right, insets.bottom)
 
-    if (mode = "move") {
-      if (vis.left < screenRect.left + snapDist) && (vis.left > screenRect.left - snapDist)
-        x := screenRect.left - insets.left
-
-      if (vis.top < screenRect.top + snapDist) && (vis.top > screenRect.top - snapDist)
-        y := screenRect.top - insets.top
-
-      if (vis.right > screenRect.right - snapDist) && (vis.right < screenRect.right + snapDist)
-        x := screenRect.right - (w - insets.right)
-
-      if (vis.bottom > screenRect.bottom - snapDist) && (vis.bottom < screenRect.bottom + snapDist)
-        y := screenRect.bottom - (h - insets.bottom)
-    } else if (mode = "resize") {
-      if (vis.left < screenRect.left + snapDist) && (vis.left > screenRect.left - snapDist) && (xMul > 0) {
-        oldX := x
-        x := screenRect.left - insets.left
-        w := w + (oldX - x)
-      }
-      if (vis.top < screenRect.top + snapDist) && (vis.top > screenRect.top - snapDist) && (yMul > 0) {
-        oldY := y
-        y := screenRect.top - insets.top
-        h := h + (oldY - y)
-      }
-      if (vis.right > screenRect.right - snapDist) && (vis.right < screenRect.right + snapDist) && (xMul < 0) {
-        w := screenRect.right - x + insets.right
-      }
-      if (vis.bottom > screenRect.bottom - snapDist) && (vis.bottom < screenRect.bottom + snapDist) && (yMul < 0) {
-        h := screenRect.bottom - y + insets.bottom
-      }
+    if (vis.left < screenRect.left + snapDist) && (vis.left > screenRect.left - snapDist) && (xMul > 0) {
+      oldX := x
+      x := screenRect.left - insets.left
+      w := w + (oldX - x)
+    }
+    if (vis.top < screenRect.top + snapDist) && (vis.top > screenRect.top - snapDist) && (yMul > 0) {
+      oldY := y
+      y := screenRect.top - insets.top
+      h := h + (oldY - y)
+    }
+    if (vis.right > screenRect.right - snapDist) && (vis.right < screenRect.right + snapDist) && (xMul < 0) {
+      w := screenRect.right - x + insets.right
+    }
+    if (vis.bottom > screenRect.bottom - snapDist) && (vis.bottom < screenRect.bottom + snapDist) && (yMul < 0) {
+      h := screenRect.bottom - y + insets.bottom
     }
   }
 
-  _snapToNeighborEdges(&x, &y, &w, &h, insets, snapDist, neighborEdges, mode, xMul := 0, yMul := 0) {
+  _snapToNeighborEdges(&x, &y, &w, &h, insets, snapDist, neighborEdges, xMul, yMul) {
     vis := this._getVisibleRect(x, y, w, h, insets.left, insets.top, insets.right, insets.bottom)
 
     for edge in neighborEdges["x"] {
-      if (mode = "move") {
-        if (Abs(vis.left - edge) <= snapDist) {
-          x := edge - insets.left
-          break
-        }
-        if (Abs(vis.right - edge) <= snapDist) {
-          x := edge - (w - insets.right)
-          break
-        }
-      } else if (mode = "resize") {
-        if (xMul > 0 && Abs(vis.left - edge) <= snapDist) {
-          oldX := x
-          x := edge - insets.left
-          w := w + (oldX - x)
-          break
-        }
-        if (xMul < 0 && Abs(vis.right - edge) <= snapDist) {
-          w := edge - x + insets.right
-          break
-        }
+      if (xMul > 0 && Abs(vis.left - edge) <= snapDist) {
+        oldX := x
+        x := edge - insets.left
+        w := w + (oldX - x)
+        break
+      }
+      if (xMul < 0 && Abs(vis.right - edge) <= snapDist) {
+        w := edge - x + insets.right
+        break
       }
     }
 
     for edge in neighborEdges["y"] {
-      if (mode = "move") {
-        if (Abs(vis.top - edge) <= snapDist) {
-          y := edge - insets.top
-          break
-        }
-        if (Abs(vis.bottom - edge) <= snapDist) {
-          y := edge - (h - insets.bottom)
-          break
-        }
-      } else if (mode = "resize") {
-        if (yMul > 0 && Abs(vis.top - edge) <= snapDist) {
-          oldY := y
-          y := edge - insets.top
-          h := h + (oldY - y)
-          break
-        }
-        if (yMul < 0 && Abs(vis.bottom - edge) <= snapDist) {
-          h := edge - y + insets.bottom
-          break
-        }
+      if (yMul > 0 && Abs(vis.top - edge) <= snapDist) {
+        oldY := y
+        y := edge - insets.top
+        h := h + (oldY - y)
+        break
+      }
+      if (yMul < 0 && Abs(vis.bottom - edge) <= snapDist) {
+        h := edge - y + insets.bottom
+        break
       }
     }
   }
 
   _getNeighborEdges(excludeHwnd) {
+    return this._neighborAxes(this._getNeighborFrames(excludeHwnd))
+  }
+
+  _neighborAxes(frames, area:=0) {
     xEdges := []
     yEdges := []
+    for frame in frames {
+      if (IsObject(area) && (frame.left >= area.right || frame.right <= area.left || frame.top >= area.bottom || frame.bottom <= area.top))
+        continue
+      for edge in [frame.left, frame.right] {
+        if (!IsObject(area) || (edge >= area.left && edge <= area.right))
+          xEdges.Push(edge)
+      }
+      for edge in [frame.top, frame.bottom] {
+        if (!IsObject(area) || (edge >= area.top && edge <= area.bottom))
+          yEdges.Push(edge)
+      }
+    }
+    return Map("x", xEdges, "y", yEdges)
+  }
 
-    windows := WinGetList()
-    for hwnd in windows {
+  _getNeighborFrames(excludeHwnd) {
+    frames := []
+    workspacePlugin := 0
+    if (HasMethod(this.App, "_findPluginInstanceById"))
+      try workspacePlugin := this.App._findPluginInstanceById("SyntheticWorkspaces")
+    checkWorkspace := IsObject(workspacePlugin) && HasMethod(workspacePlugin, "IsWinDragSnapCandidate")
+
+    for hwnd in WinGetList() {
       if (hwnd = excludeHwnd)
         continue
       try {
-        if (WinGetMinMax("ahk_id " hwnd) = -1)
+        if (WinGetMinMax("ahk_id " hwnd) = -1 || this._isSystemWindow(hwnd))
           continue
+        if (checkWorkspace && !workspacePlugin.IsWinDragSnapCandidate(hwnd))
+          continue
+        rect := Buffer(16, 0)
+        if (DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", hwnd, "UInt", WindowFlags.DWMWA_EXTENDED_FRAME_BOUNDS, "Ptr", rect.Ptr, "UInt", rect.Size) != 0)
+          continue
+        frame := {left: NumGet(rect, 0, "Int"), right: NumGet(rect, 8, "Int"), top: NumGet(rect, 4, "Int"), bottom: NumGet(rect, 12, "Int")}
+        if (frame.right > frame.left && frame.bottom > frame.top)
+          frames.Push(frame)
       } catch
         continue
-      if (this._isSystemWindow(hwnd))
-        continue
-
-      rect := Buffer(16, 0)
-      if (DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", hwnd, "UInt", WindowFlags.DWMWA_EXTENDED_FRAME_BOUNDS, "Ptr", rect.Ptr, "UInt", rect.Size) = 0) {
-        xEdges.Push(NumGet(rect, 0, "Int"))
-        xEdges.Push(NumGet(rect, 8, "Int"))
-        yEdges.Push(NumGet(rect, 4, "Int"))
-        yEdges.Push(NumGet(rect, 12, "Int"))
-      }
     }
-
-    return Map("x", xEdges, "y", yEdges)
+    return frames
   }
 
   _getStickyNeighbors(hwnd, insets, xMul, yMul) {

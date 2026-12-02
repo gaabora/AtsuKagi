@@ -179,7 +179,9 @@ Canonical behavior: [`OVERVIEW-2`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-2) 
 - ✅ Closing without a choice restores the prior valid foreground window.
 - ✅ A valid cross-workspace window drop changes assignment.
 - ✅ An ambiguous drop remains session-only instead of saving guessed identity.
-- ✅ A pending or rejected drop leaves the window in its confirmed workspace. A rejected drop shows the reason.
+- ✅ A pending drop leaves the confirmed model unchanged and keeps one card at the drop point. A rejected drop returns the card to its confirmed position and shows the reason.
+- ✅ A normal window can move within one workspace or to another one with the exact freeform rectangle. The fake native backend checks focus, inactive cover order, and rollback when placement is not confirmed. The hidden WebView checks that the real bridge hands off the card without a gap.
+- [ ] Check freeform drops and WinDrag guides on the real desktop. Check that the selected rectangle matches the real window frame and that an inactive workspace stays covered.
 - ✅ The visible model matches the newest host revision.
 - ✅ Stale replies cannot undo a newer accepted action.
 - ✅ Closing the overview removes every overview input context.

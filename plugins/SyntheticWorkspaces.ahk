@@ -30,6 +30,7 @@ class SyntheticWorkspaces extends AKPlugin {
     this._overviewRuntime := 0
     this._overviewHost := 0
     this._placementBackend := 0
+    this._winDragSnapProvider := 0
     if (IsObject(service))
       this._service := service
     else if (service = 0) {
@@ -88,7 +89,7 @@ class SyntheticWorkspaces extends AKPlugin {
     workspaceRuntime := SyntheticWorkspaceRuntime(workspaceModel, windowBackend, 0, windowEventService, placementBackend, monitorBackend, persistence, this._diagnostics)
     workspaceRuntime.StartupProgress := this._reportStartupStage.Bind(this)
     workspaceRuntime.OnFailure := this._reportRuntimeFailure.Bind(this)
-    workspaceRuntime.InternalWindowCallback := this._overviewHost.IsInternalWindow.Bind(this._overviewHost)
+    workspaceRuntime.InternalWindowCallback := this._isInternalWorkspaceWindow.Bind(this)
     this._reportStartupStage("Preparing the overview runtime")
     this._overviewRuntime := SyntheticWorkspaceOverviewRuntime(workspaceRuntime, this._overviewHost)
     thumbnailWorker := WindowsSyntheticWorkspaceThumbnailCaptureWorker()
@@ -96,6 +97,7 @@ class SyntheticWorkspaces extends AKPlugin {
     workspaceRuntime.ThumbnailCoordinator := thumbnails
     this._overviewRuntime.ThumbnailCoordinator := thumbnails
     this._overviewRuntime.OnOpenChanged := this._setOverviewInputOpen.Bind(this)
+    this._overviewRuntime.ReadMoveSnap := this._readOverviewMoveSnap.Bind(this)
     this._overviewRuntime.OnDiagnostics := this._reportDiagnostics.Bind(this)
     this._reportStartupStage("Preparing the workspace service")
     this._service := SyntheticWorkspaceService(workspaceModel, workspaceRuntime, this._overviewRuntime)
@@ -202,6 +204,8 @@ class SyntheticWorkspaces extends AKPlugin {
   }
 
   OnPluginsReady() {
+    if (HasMethod(this.App, "_findPluginInstanceById"))
+      this._winDragSnapProvider := this.App._findPluginInstanceById("WinDrag")
     this._inputReady := true
     return this._configureWorkspaceInput()
   }
@@ -437,6 +441,23 @@ class SyntheticWorkspaces extends AKPlugin {
 
   _isInternalWorkspaceWindow(windowHwnd) {
     return (IsObject(this._placementBackend) && this._placementBackend.IsInternalWindow(windowHwnd)) || (IsObject(this._overviewHost) && this._overviewHost.IsInternalWindow(windowHwnd))
+      || (IsObject(this._winDragSnapProvider) && HasMethod(this._winDragSnapProvider, "IsSnapGuideWindow") && this._winDragSnapProvider.IsSnapGuideWindow(windowHwnd))
+  }
+
+  _readOverviewMoveSnap() {
+    if (IsObject(this._winDragSnapProvider) && HasMethod(this._winDragSnapProvider, "GetMoveSnapSettings"))
+      return this._winDragSnapProvider.GetMoveSnapSettings()
+    return 0
+  }
+
+  IsWinDragSnapCandidate(windowHwnd) {
+    if (this._isInternalWorkspaceWindow(windowHwnd))
+      return false
+    runtime := HasProp(this._service, "_workspaceRuntime") ? this._service._workspaceRuntime : 0
+    if (!IsObject(runtime) || !runtime.IsSwitchingEnabled())
+      return true
+    record := runtime.Cache.GetByHwnd(windowHwnd)
+    return !IsObject(record) || (record.Classification != "ignored" && record.Classification != "unsupported" && (record.WorkspaceId = "" || record.WorkspaceId == runtime.Model.GetActiveWorkspaceId()))
   }
 
   DisableSyntheticWorkspaces() {

@@ -117,11 +117,12 @@ class SyntheticOverviewRuntimeDouble {
     return true
   }
 
-  MoveWindowToWorkspace(workspaceId, windowHwnd, preserveForeground:=false, expectedRuntimeId:="", diagnosticContext:=0) {
+  MoveWindowToWorkspace(workspaceId, windowHwnd, preserveForeground:=false, expectedRuntimeId:="", diagnosticContext:=0, placement:=0) {
     this.MoveCount += 1
     this.MovePreservesForeground := preserveForeground
     this.MoveExpectedRuntimeId := expectedRuntimeId
     this.MoveDiagnosticContext := diagnosticContext
+    this.MovePlacement := placement
     if (IsObject(this.OnMove))
       this.OnMove.Call()
     if (this.MoveFails)
@@ -452,6 +453,31 @@ class SyntheticWorkspacesOverviewTests {
       payload["workspaceId"] := "workspace-4"
       conflict := fixture.Overview.HandleCommand("MoveWorkspaceWindow", payload)
       Yunit.assert(!conflict["ok"] && conflict["error"]["code"] = "request-id-reused" && fixture.Runtime.MoveCount = 1, "a request ID cannot be reused for another payload")
+    } finally fixture.Stop()
+  }
+
+  PositionedDropUsesOnlyTheSendingViewWorkArea() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Overview.Show()
+      state := fixture.Overview.GetState()
+      record := fixture.Runtime.Cache.GetByHwnd(1001)
+      preview := state["workspaces"][1]["windows"][1]
+      Yunit.Assert(preview["canPlace"] && state["moveSnap"]["neighborDistance"] = 20)
+      monitor := Map("key", "monitor-a", "workLeft", -1200, "workTop", 30, "workWidth", 1200, "workHeight", 800)
+      placement := Map("monitorKey", "monitor-a", "left", -820, "top", 120, "width", 400, "height", 300)
+      payload := Map("requestId", "drop-position", "basedOnRevision", state["commandRevision"], "workspaceId", "workspace-1", "runtimeRecordId", record.RuntimeRecordId, "placement", placement)
+      reply := fixture.Overview.HandleCommand("MoveWorkspaceWindow", payload, monitor)
+      pinned := fixture.Runtime.MovePlacement
+      Yunit.Assert(reply["ok"] && fixture.Runtime.MoveCount = 1 && fixture.Runtime.MovePreservesForeground && fixture.Overview.IsOpen())
+      Yunit.Assert(pinned["left"] = -820 && pinned["workLeft"] = -1200 && pinned["workRight"] = 0 && pinned["workBottom"] = 830 && placement.Count = 5)
+      payload["requestId"] := "drop-other-view"
+      monitor["key"] := "monitor-b"
+      Yunit.Assert(!fixture.Overview.HandleCommand("MoveWorkspaceWindow", payload, monitor)["ok"] && fixture.Runtime.MoveCount = 1)
+      payload["requestId"] := "drop-invalid"
+      monitor["key"] := "monitor-a"
+      placement["workLeft"] := -100000
+      Yunit.Assert(!fixture.Overview.HandleCommand("MoveWorkspaceWindow", payload, monitor)["ok"] && fixture.Runtime.MoveCount = 1, "the WebView cannot choose the native work area")
     } finally fixture.Stop()
   }
 

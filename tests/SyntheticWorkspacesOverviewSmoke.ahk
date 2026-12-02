@@ -149,12 +149,13 @@ class SyntheticWorkspaceOverviewSmoke {
       this.Host.Capture(screenshotPath)
       FileAppend("SCREENSHOT: " screenshotPath "`n", "*")
     }
-    this.Host._webView.Control.ExecuteScriptAsync("(async()=>{try{window.__overviewSmokeMove=JSON.parse(await chrome.webview.hostObjects.MoveWorkspaceWindow(JSON.stringify({requestId:'smoke-drop',basedOnRevision:50,runtimeRecordId:'runtime-1002',workspaceId:'workspace-3'})))}catch(error){window.__overviewSmokeMove={ok:false,error:String(error)}}})()")
-    this._waitFor("!!window.__overviewSmokeMove?.ok", "A typed real bridge request moves only the sample window")
-    this._assert(this.MoveCount = 1 && this.State["workspaces"][3]["windows"].Length = 2, "The sample assignment changes exactly once")
     this.Host.ReadDom("(()=>{window.__fixedCenter=document.querySelector('[data-slot=center]');window.__otherPreview=document.querySelector('[data-slot=sw] .workspace-preview');return true})()")
-    this.Host.SendState(this.State)
-    this._waitFor("document.querySelector('[data-slot=e] [data-runtime-record-id=runtime-1002]') !== null", "Pushed state displays the accepted sample move")
+    pending := this.Host.ReadDom("(()=>{const card=document.querySelector('[data-runtime-record-id=runtime-1002]');const preview=document.querySelector('[data-slot=e] .workspace-preview').getBoundingClientRect();const origin=card.getBoundingClientRect();const offset=8;card.setPointerCapture=()=>{};card.releasePointerCapture=()=>{};const fire=(type,clientX,clientY)=>card.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,isPrimary:true,pointerType:'mouse',pointerId:72,button:0,clientX,clientY}));const left=preview.left+380*preview.width/960+offset;const top=preview.top+290*preview.height/680+offset;fire('pointerdown',origin.left+offset,origin.top+offset);fire('pointermove',left,top);const image=document.querySelector('.drag-ghost');fire('pointerup',left,top);return !!image&&image===document.querySelector('.drag-ghost.is-pending-drop')&&card.classList.contains('is-drag-shadowed')})()")
+    this._assert(pending, "The drag image stays at release and the old card does not duplicate it")
+    this._waitFor("document.querySelector('[data-slot=e] [data-runtime-record-id=runtime-1002]') !== null && !document.querySelector('.drag-ghost')", "The real bridge hands the drag image to the confirmed destination card")
+    this._assert(this.MoveCount = 1 && this.State["workspaces"][3]["windows"].Length = 2, "The sample assignment changes exactly once")
+    resultGeometry := this.State["workspaces"][3]["windows"][2]["geometry"]
+    this._assert(Abs(resultGeometry["left"] - 420) <= 1 && Abs(resultGeometry["top"] - 330) <= 1 && resultGeometry["width"] = 480 && resultGeometry["height"] = 300, "The drop carries its real position and trusted monitor context")
     this._assert(this.Host.ReadDom("window.__fixedCenter===document.querySelector('[data-slot=center]') && window.__otherPreview===document.querySelector('[data-slot=sw] .workspace-preview')"), "A workspace change keeps Control Center and unrelated previews intact")
     this.Host.SendInput("confirm", "e")
     this._waitFor("document.querySelectorAll('.is-selected-window').length === 1", "Native action entry reaches the window-selection level")
@@ -219,7 +220,7 @@ class SyntheticWorkspaceOverviewSmoke {
     this._assert(!this.State["isOpen"] && !this.Host._isOpen && !peer._isOpen, "Closing from the second view hides both views")
   }
 
-  HandleCommand(commandName, payload) {
+  HandleCommand(commandName, payload, viewMonitor:=0) {
     requestId := payload.Get("requestId", "")
     if (commandName != "GetWorkspaceOverviewState" && commandName != "CloseWorkspaceOverview" && payload.Get("basedOnRevision", -1) != this.State["commandRevision"])
       throw Error("The sample command used the display revision instead of the command revision")
@@ -241,6 +242,12 @@ class SyntheticWorkspaceOverviewSmoke {
         }
         if (!IsObject(movedWindow))
           throw Error("Sample window is missing")
+        if (payload.Has("placement")) {
+          placement := payload["placement"]
+          if (!(viewMonitor is Map) || placement["monitorKey"] != viewMonitor["key"] || !viewMonitor.Has("workWidth"))
+            throw Error("Sample drop monitor is missing")
+          movedWindow["geometry"] := Map("left", placement["left"], "top", placement["top"], "width", placement["width"], "height", placement["height"])
+        }
         for workspace in this.State["workspaces"] {
           if (workspace["id"] = payload["workspaceId"]) {
             movedWindow["workspaceId"] := workspace["id"]
@@ -336,7 +343,7 @@ class SyntheticWorkspaceOverviewSmoke {
     for idx, slot in slots {
       windowRecord := Map("runtimeRecordId", "runtime-" (1000 + idx), "workspaceId", "workspace-" idx, "title", idx = 1 ? 'Editor <test> & "quotes"' : "Sample window " idx,
         "appName", "Sample App", "thumbnailMode", "resize", "thumbnailAppId", "sample-app", "color", colors[idx], "icon", "", "geometry", Map("left", 80, "top", 80, "width", 560, "height", 340),
-        "isActive", idx = 1, "isLastActive", idx != 1, "unsupported", idx = 6, "needsIdentityRule", idx = 3,
+        "isActive", idx = 1, "isLastActive", idx != 1, "unsupported", idx = 6, "canPlace", idx != 6, "needsIdentityRule", idx = 3,
         "identityReason", idx = 3 ? "Several sample windows match" : "Stable sample identity", "sessionLabel", idx = 3 ? "1 of 2" : "", "saveStatus", idx = 3 ? "Not saved - define identity" : "Stable identity")
       windows := [windowRecord]
       if (idx = 1) {
@@ -358,6 +365,7 @@ class SyntheticWorkspaceOverviewSmoke {
         "windowCount", windows.Length, "isActive", idx = 1, "hasUnsupported", idx = 6, "windows", windows))
     }
     return Map("modelRevision", 1, "commandRevision", 50, "overviewSessionId", 1, "isOpen", true, "switchingEnabled", true, "thumbnailCaptureAvailable", true, "activeWorkspaceId", "workspace-1", "activeWindowRuntimeId", "runtime-1001", "workspaces", workspaces,
+      "moveSnap", Map("enabled", false, "distance", 10, "neighborEnabled", false, "neighborDistance", 20),
       "monitors", [Map("key", "smoke-screen", "left", 40, "top", 40, "width", 960, "height", 640, "primary", true), Map("key", "smoke-right", "left", 1300, "top", 50, "width", 720, "height", 400)],
       "input", Map("confirmKeys", ["Enter", "E"], "backKeys", ["Escape", "Q"], "ownedCodes", ["KeyW", "KeyA", "KeyS", "KeyD", "Enter", "Escape", "KeyE", "KeyQ"]), "lastError", "")
   }

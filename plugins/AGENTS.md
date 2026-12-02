@@ -30,6 +30,7 @@
 - Any plugin that applies a temporary border through `SetWindowBorderColor` must reset it through the same action so the Windows 10 fallback is cleaned up.
 - `WindowManager.ToggleWindowOnTop` must refuse enabling top-most state for maximized or fullscreen windows, while still allowing an existing top-most state to be disabled.
 - Mouse-driven plugins must extract the base key from `A_ThisHotkey` before calling key-state APIs.
+- WinDrag moves use the nearest screen or neighbor guide on each axis in visible-frame pixels. Only take neighbor edges on the pointer's monitor; use the optional Synthetic Workspaces eligibility check to omit other workspaces. While a guide is selected, draw a click-through, non-activating line and remove it when the drag ends. Keep resize gestures and existing snap zone actions separate.
 - `VirtualDesktopManager` selects its versioned accessor DLL through shared `GetWindowsRelease()` detection.
 - `VirtualDesktopManager.LoopFirstAndLast` is a descriptor-backed setting that controls whether previous/next navigation wraps at the desktop boundaries.
 - `VirtualDesktopManager` shows `Desktop N` after desktop-change events on Windows 10, where native desktop-name feedback is absent.

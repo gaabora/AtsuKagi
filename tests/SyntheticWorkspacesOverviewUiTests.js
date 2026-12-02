@@ -5,23 +5,29 @@ const fs = require('node:fs');
 const path = require('node:path');
 const uiPath = path.join(__dirname, '..', 'plugins', 'SyntheticWorkspaces', 'ui');
 const controllerPath = path.join(uiPath, 'overview-controller.js');
-const { SLOT_GRID, SLOT_DETAILS, OverviewModel, OverviewJournal, copyJournalText, nextSlot, nearestWindow, projectScreen, rectPercent, safeColor, textColor, safeIcon, workspaceHeading, startOverview } = require(controllerPath);
+const { SLOT_GRID, SLOT_DETAILS, OverviewModel, OverviewJournal, copyJournalText, nextSlot, nearestWindow, projectScreen, rectPercent, planFreeformDrop, safeColor, textColor, safeIcon, workspaceHeading, startOverview } = require(controllerPath);
 let passedChecks = 0;
+const asyncChecks = [];
 
 function test(name, callback) {
-  try {
-    callback();
+  function pass() {
     passedChecks += 1;
     process.stdout.write('PASS: SyntheticWorkspacesOverviewUiTests.' + name + '\n');
-  } catch (error) {
+  }
+  function fail(error) {
     process.exitCode = 1;
     process.stdout.write('FAIL: SyntheticWorkspacesOverviewUiTests.' + name + '\n' + error.stack + '\n');
   }
+  try {
+    const result = callback();
+    if (result?.then) asyncChecks.push(result.then(pass, fail));
+    else pass();
+  } catch (error) { fail(error); }
 }
 
 function rectangle(left, top, width = 120, height = 80) { return { left, top, width, height }; }
 function clone(value) { return JSON.parse(JSON.stringify(value)); }
-function windowRecord(runtimeRecordId, left, top, fields = {}) { return { runtimeRecordId, title: runtimeRecordId, appName: 'Editor', geometry: rectangle(left, top), ...fields }; }
+function windowRecord(runtimeRecordId, left, top, fields = {}) { return { runtimeRecordId, title: runtimeRecordId, appName: 'Editor', canPlace: true, geometry: rectangle(left, top), ...fields }; }
 function state(revision = 1) {
   return {
     modelRevision: revision, commandRevision: revision, overviewSessionId: 1, activeWorkspaceId: 'workspace-n', activeWindowRuntimeId: 'window-one', isOpen: true, switchingEnabled: true,
@@ -568,10 +574,12 @@ test('T46_JournalSurvivesViewSessionsWithoutChangingModelRevisions', () => {
   assert.equal(journal.entries.length, 2);
 });
 
-function journalDom() {
+function journalDom({ animate = false, reducedMotion = false } = {}) {
   const elements = new Map();
   const frames = [];
   const timers = new Map();
+  const replies = new Map();
+  const animations = [];
   let nextTimer = 1;
   let gridRenders = 0;
   let journalRenders = 0;
@@ -607,13 +615,24 @@ function journalDom() {
       append(...children) {
         for (const child of children) {
           if (child.tag === 'fragment') this.append(...child.children);
-          else { child.parentElement = this; this.children.push(child); }
+          else { child.remove(); child.parentElement = this; this.children.push(child); }
         }
       },
-      replaceChildren(...children) { if (this.id === 'workspace-grid') gridRenders += 1; this.children = []; this.append(...children); },
+      replaceChildren(...children) {
+        if (this.id === 'workspace-grid') gridRenders += 1;
+        for (const child of [...this.children]) child.remove();
+        this.append(...children);
+      },
       setAttribute(field, value) { this.attributes[field] = String(value); },
       removeAttribute(field) { delete this.attributes[field]; if (field === 'data-runtime-record-id') delete this.dataset.runtimeRecordId; },
-      getBoundingClientRect() { return { left: 10, top: 20, width: 120, height: 80 }; },
+      getBoundingClientRect() {
+        if (this.matches('.workspace-preview')) return this.parentElement.layoutRect || rectangle(10, 20, 1000, 800);
+        if (this.matches('.window-rect') && this.parentElement?.matches('.workspace-preview')) {
+          const preview = this.parentElement.getBoundingClientRect();
+          return rectangle(preview.left + parseFloat(this.style.left) / 100 * preview.width, preview.top + parseFloat(this.style.top) / 100 * preview.height, parseFloat(this.style.width) / 100 * preview.width, parseFloat(this.style.height) / 100 * preview.height);
+        }
+        return rectangle(10, 20);
+      },
       cloneNode(deep) {
         const copy = makeElement(this.id, this.tag);
         copy.className = this.className;
@@ -626,13 +645,24 @@ function journalDom() {
         return copy;
       },
       setPointerCapture() {}, releasePointerCapture() {},
-      remove() { if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(child => child !== this); },
+      remove() {
+        if (!this.parentElement) return;
+        this.parentElement.children = this.parentElement.children.filter(child => child !== this);
+        this.parentElement = null;
+      },
       set textContent(value) { if (this.id === 'journal-lines') journalRenders += 1; this.content = String(value); this.scrollHeight = this.content.split('\n').length * 18; },
       get textContent() { return this.content || ''; }
     };
     node.classList = {
       toggle(name, enabled) { const classes = new Set(node.className.split(' ').filter(Boolean)); if (enabled) classes.add(name); else classes.delete(name); node.className = [...classes].join(' '); },
       add(name) { this.toggle(name, true); }, remove(name) { this.toggle(name, false); }
+    };
+    if (animate) node.animate = (keyFrames, options) => {
+      let finish;
+      const finished = new Promise(resolve => { finish = resolve; });
+      const animation = { keyFrames, options, finished, finish, cancel() {} };
+      animations.push(animation);
+      return animation;
     };
     return node;
   }
@@ -643,11 +673,16 @@ function journalDom() {
     addEventListener() {}, body: makeElement('body')
   };
   const commands = [];
-  const neverReply = command => payload => { commands.push({ command, payload: JSON.parse(payload) }); return new Promise(() => {}); };
+  const holdReply = command => input => {
+    const payload = JSON.parse(input);
+    commands.push({ command, payload });
+    return new Promise(resolve => replies.set(payload.requestId, resolve));
+  };
   const window = {
     document, navigator: { clipboard: { async writeText(text) { copiedText = text; } } },
     performance: { now: () => 10 },
-    chrome: { webview: { hostObjects: Object.fromEntries(['GetWorkspaceOverviewState', 'MoveWorkspaceWindow', 'FocusWorkspaceWindow', 'SwitchWorkspace', 'CloseWorkspaceOverview', 'SetWorkspaceThumbnailMode'].map(command => [command, neverReply(command)])) } },
+    chrome: { webview: { hostObjects: Object.fromEntries(['GetWorkspaceOverviewState', 'MoveWorkspaceWindow', 'FocusWorkspaceWindow', 'SwitchWorkspace', 'CloseWorkspaceOverview', 'SetWorkspaceThumbnailMode'].map(command => [command, holdReply(command)])) } },
+    matchMedia: () => ({ matches: reducedMotion }),
     addEventListener() {}, requestAnimationFrame(callback) { frames.push(callback); },
     setTimeout(callback) { const timerId = nextTimer++; timers.set(timerId, callback); return timerId; },
     clearTimeout(timerId) { timers.delete(timerId); }
@@ -662,10 +697,11 @@ function journalDom() {
   }
   startOverview(window);
   const fixture = {
-    window, document, elements, commands, counts: () => ({ gridRenders, focusCalls }), copied: () => copiedText,
+    window, document, elements, commands, animations, counts: () => ({ gridRenders, focusCalls }), copied: () => copiedText,
     journalRenders: () => journalRenders, pendingFrames: () => frames.length, pendingTimers: () => timers.size,
     flushFrames() { for (const callback of frames.splice(0)) callback(); },
     flushTimers() { const callbacks = [...timers.values()]; timers.clear(); for (const callback of callbacks) callback(); },
+    respond(request, reply) { replies.get(request.payload.requestId)({ requestId: request.payload.requestId, ...reply }); },
     ready() { window.WorkspaceOverview.receiveActivity(activity()); window.WorkspaceOverview.receiveState(state()); this.flushFrames(); this.flushTimers(); }
   };
   return fixture;
@@ -975,16 +1011,16 @@ test('T65_DragKeepsFullCardAtThePointerAndClearsItOnCancel', () => {
   fixture.ready();
   const grid = fixture.elements.get('workspace-grid');
   const card = grid.querySelector('.window-rect');
-  const pointer = { target: card, button: 0, isPrimary: true, pointerId: 12, clientX: 18, clientY: 28, preventDefault() {} };
+  const pointer = { target: card, button: 0, isPrimary: true, pointerId: 12, clientX: 38, clientY: 58, preventDefault() {} };
   fixture.document.elementFromPoint = () => grid.querySelector('[data-slot="e"]');
   grid.listeners.pointerdown(pointer);
-  grid.listeners.pointermove({ ...pointer, clientX: 40, clientY: 50 });
+  grid.listeners.pointermove({ ...pointer, clientX: 60, clientY: 80 });
   const ghost = fixture.document.body.querySelector('.drag-ghost');
   assert.equal(ghost.querySelector('.window-title').textContent, card.querySelector('.window-title').textContent);
   assert.ok(ghost.querySelector('.window-icon-fallback'));
   assert.equal(ghost.style.width, '120px');
   assert.equal(ghost.style.height, '80px');
-  assert.equal(ghost.style.transform, 'translate(32px, 42px)');
+  assert.equal(ghost.style.transform, 'translate(52px, 72px)');
   assert.equal(ghost.getAttribute?.('data-runtime-record-id') ?? ghost.dataset.runtimeRecordId, undefined);
   grid.listeners.pointercancel(pointer);
   assert.equal(fixture.document.body.querySelector('.drag-ghost'), null);
@@ -1065,16 +1101,195 @@ test('T68_DragClonesTheImageButPolicyOffClearsTheOriginalAndGhost', () => {
   receiver.receiveThumbnail(frame);
   const grid = fixture.elements.get('workspace-grid');
   const card = grid.querySelector('.window-rect');
-  const pointer = { target: card, button: 0, isPrimary: true, pointerId: 13, clientX: 18, clientY: 28, preventDefault() {} };
+  const pointer = { target: card, button: 0, isPrimary: true, pointerId: 13, clientX: 38, clientY: 58, preventDefault() {} };
   fixture.document.elementFromPoint = () => grid.querySelector('[data-slot="e"]');
   grid.listeners.pointerdown(pointer);
-  grid.listeners.pointermove({ ...pointer, clientX: 40, clientY: 50 });
+  grid.listeners.pointermove({ ...pointer, clientX: 60, clientY: 80 });
   const ghost = fixture.document.body.querySelector('.drag-ghost');
   assert.equal(ghost.querySelector('.window-thumbnail').src, frame.dataUri);
   receiver.receiveState({ ...thumbnailState(3, 'off'), commandRevision: 2 });
   assert.equal(ghost.querySelector('.window-thumbnail'), null);
   assert.equal(card.querySelector('.window-thumbnail'), null);
   grid.listeners.pointercancel(pointer);
+});
+
+test('T69_FreeformDropUsesFullMonitorCoordinatesAndClampsOnlyPosition', () => {
+  const cell = rectangle(300, 200, 320, 210);
+  const monitor = { key: 'left', ...rectangle(-1280, 80, 1280, 840), workLeft: -1240, workTop: 80, workWidth: 1240, workHeight: 800 };
+  const grab = { offsetX: 20, offsetY: 10 };
+  const window = rectangle(-1200, 100, 460, 340);
+  const noSnap = { enabled: 0, neighborEnabled: false };
+  const inside = planFreeformDrop({ clientX: 420, clientY: 260 }, grab, window, cell, monitor, [], noSnap);
+  assert.deepEqual(inside, { placement: { monitorKey: 'left', ...rectangle(-880, 280, 460, 340) }, visual: rectangle(400, 250, 115, 85), guideX: null, guideY: null });
+  const edge = planFreeformDrop({ clientX: 310, clientY: 406 }, grab, window, cell, monitor, [], noSnap);
+  assert.deepEqual(edge.placement, { monitorKey: 'left', ...rectangle(-1240, 540, 460, 340) });
+  assert.equal(planFreeformDrop({ clientX: 420, clientY: 260 }, grab, { ...window, width: 1241 }, cell, monitor), null);
+});
+
+test('T70_SnapChoosesTheNearestAllowedEdgeAndUsesStableTies', () => {
+  const cell = rectangle(0, 0, 1000, 800);
+  const monitor = { key: 'monitor-a', ...cell, workLeft: 0, workTop: 30, workWidth: 1000, workHeight: 740 };
+  const grab = { offsetX: 0, offsetY: 0 };
+  const window = rectangle(0, 0);
+  const neighbors = [rectangle(8, 42, 500, 300), rectangle(8, 760, 500, 100)];
+  const move = planFreeformDrop({ clientX: 6, clientY: 36 }, grab, window, cell, monitor, neighbors);
+  assert.deepEqual(move.placement, { monitorKey: 'monitor-a', ...rectangle(8, 30) });
+  assert.equal(move.guideX, 0.8);
+  assert.equal(move.guideY, 3.75);
+  const atEdge = planFreeformDrop({ clientX: 890, clientY: 690 }, grab, window, cell, monitor, neighbors);
+  assert.deepEqual(atEdge.placement, { monitorKey: 'monitor-a', ...rectangle(880, 690) });
+  const ties = [rectangle(204, 500, 30, 30), rectangle(316, 700, 20, 20)];
+  for (const order of [ties, [...ties].reverse()]) {
+    const tie = planFreeformDrop({ clientX: 200, clientY: 360 }, grab, window, cell, monitor, order);
+    assert.equal(tie.placement.left, 204);
+    assert.equal(tie.guideX, 20.4);
+  }
+});
+
+test('T71_APlacementCommandIsTypedAndAllowsAChangeWithinOneWorkspace', () => {
+  const model = readyModel();
+  const placement = { monitorKey: 'monitor-a', ...rectangle(170, 140), title: 'Ignored' };
+  assert.equal(model.moveWindow('window-one', 'workspace-n'), null);
+  assert.equal(model.moveWindow('window-one', 'workspace-n', { ...placement, left: 10.1 }), null);
+  assert.deepEqual(model.moveWindow('window-one', 'workspace-n', placement).payload.placement, { monitorKey: 'monitor-a', ...rectangle(170, 140) });
+  const unsupported = readyModel();
+  const snapshot = state(2);
+  snapshot.workspaces[0].windows[0].canPlace = false;
+  unsupported.receiveState(snapshot);
+  assert.equal(unsupported.moveWindow('window-one', 'workspace-e', placement), null);
+  assert.equal(unsupported.activateWindow('window-one').command, 'FocusWorkspaceWindow');
+});
+
+function moveCardToRight(fixture) {
+  const grid = fixture.elements.get('workspace-grid');
+  const card = grid.querySelector('.window-rect');
+  const destination = grid.querySelector('[data-slot="e"]');
+  destination.layoutRect = rectangle(330, 120, 1000, 800);
+  fixture.document.elementFromPoint = () => destination;
+  const pointer = { target: card, button: 0, isPrimary: true, pointerId: 14, clientX: 38, clientY: 58, preventDefault() {} };
+  grid.listeners.pointerdown(pointer);
+  const release = { ...pointer, clientX: 366, clientY: 165 };
+  grid.listeners.pointermove(release);
+  grid.listeners.pointerup(release);
+  fixture.flushFrames();
+  return { grid, card, destination, ghost: fixture.document.body.querySelector('.drag-ghost'), request: fixture.commands.at(-1) };
+}
+
+test('T72_DropHoldsOneGhostUntilTheDestinationCardIsRendered', async () => {
+  const fixture = journalDom({ animate: true });
+  fixture.ready();
+  const { card, destination, ghost, request } = moveCardToRight(fixture);
+  assert.equal(request.command, 'MoveWorkspaceWindow');
+  assert.deepEqual(request.payload.placement, { monitorKey: 'monitor-a', ...rectangle(28, 37) });
+  assert.equal(ghost.style.transform, 'translate(358px, 157px)');
+  assert.ok(ghost.matches('.is-pending-drop') && card.matches('.is-drag-shadowed'));
+  const accepted = state(2);
+  const moved = accepted.workspaces[0].windows.shift();
+  moved.geometry = request.payload.placement;
+  accepted.workspaces.find(workspace => workspace.slot === 'e').windows.push(moved);
+  fixture.window.WorkspaceOverview.receiveState(accepted);
+  fixture.flushFrames();
+  assert.equal(fixture.document.body.querySelector('.drag-ghost'), ghost);
+  assert.ok(destination.querySelector('.window-rect').matches('.is-drag-shadowed'));
+  fixture.respond(request, { ok: true, modelRevision: 2, state: accepted });
+  await Promise.resolve();
+  fixture.flushFrames();
+  assert.equal(fixture.document.body.querySelector('.drag-ghost'), null);
+  assert.ok(!destination.querySelector('.window-rect').matches('.is-drag-shadowed'));
+  assert.equal(fixture.animations.length, 0, 'matching screen positions need no motion');
+});
+
+test('T73_RejectedDropRollsBackAndReducedMotionUsesAnImmediateHandoff', async () => {
+  for (const reducedMotion of [false, true]) {
+    const fixture = journalDom({ animate: true, reducedMotion });
+    fixture.ready();
+    const { card, ghost, request } = moveCardToRight(fixture);
+    fixture.respond(request, { ok: false, modelRevision: 1, error: { code: 'stale-revision', message: 'Window changed' } });
+    await Promise.resolve();
+    fixture.flushFrames();
+    if (!reducedMotion) {
+      assert.equal(fixture.animations.length, 1);
+      assert.deepEqual(fixture.animations[0].keyFrames, [{ transform: 'translate(358px, 157px)' }, { transform: 'translate(30px, 50px) scale(1, 1)' }]);
+      assert.equal(fixture.document.body.querySelector('.drag-ghost'), ghost);
+      assert.ok(card.matches('.is-drag-shadowed'));
+      fixture.animations[0].finish();
+      await Promise.resolve();
+    } else assert.equal(fixture.animations.length, 0);
+    assert.equal(fixture.document.body.querySelector('.drag-ghost'), null);
+    assert.ok(!card.matches('.is-drag-shadowed'));
+    assert.equal(fixture.elements.get('message').textContent, 'Window changed');
+  }
+});
+
+test('T74_ClosingTheSessionDuringADropClearsTheGhostAndIgnoresOldFrames', async () => {
+  const fixture = journalDom({ animate: true });
+  fixture.ready();
+  const receiver = fixture.window.WorkspaceOverview;
+  receiver.receiveState(thumbnailState(2));
+  fixture.flushFrames();
+  const frame = { sessionId: 1, runtimeRecordId: 'window-one', generation: 1, dataUri: 'data:image/jpeg;base64,/9j/AAAA' };
+  receiver.receiveThumbnail(frame);
+  const { request, ghost } = moveCardToRight(fixture);
+  assert.ok(ghost.querySelector('.window-thumbnail'));
+  receiver.receiveThumbnail({ ...frame, generation: 2, dataUri: '' });
+  assert.equal(ghost.querySelector('.window-thumbnail'), null);
+  receiver.receiveState({ ...thumbnailState(4), overviewSessionId: 2 });
+  fixture.flushFrames();
+  assert.equal(fixture.document.body.querySelector('.drag-ghost'), null);
+  fixture.respond(request, { ok: false, modelRevision: 2, error: { message: 'Old rejection' } });
+  await Promise.resolve();
+  fixture.flushFrames();
+  assert.equal(fixture.document.body.querySelector('.drag-ghost'), null);
+  assert.equal(fixture.elements.get('message').textContent, '');
+});
+
+test('T75_DragGuidesFollowTheResolvedPlacementAndIgnoreProtectedWindows', () => {
+  const fixture = journalDom();
+  fixture.ready();
+  const updated = state(2);
+  updated.workspaces.find(workspace => workspace.slot === 'e').windows.push(windowRecord('neighbor', 130, 125), windowRecord('protected', 128, 128, { canPlace: false }));
+  fixture.window.WorkspaceOverview.receiveState(updated);
+  fixture.flushFrames();
+  const grid = fixture.elements.get('workspace-grid');
+  const card = grid.querySelector('.window-rect');
+  const destination = grid.querySelector('[data-slot="e"]');
+  destination.layoutRect = rectangle(330, 120, 1000, 800);
+  fixture.document.elementFromPoint = () => destination;
+  const pointer = { target: card, button: 0, isPrimary: true, pointerId: 15, clientX: 38, clientY: 58, preventDefault() {} };
+  const release = { ...pointer, clientX: 345, clientY: 257 };
+  grid.listeners.pointerdown(pointer);
+  grid.listeners.pointermove(release);
+  assert.equal(destination.querySelector('.move-guide-x').style.left, '13%');
+  assert.equal(destination.querySelector('.move-guide-y').style.top, '15.625%');
+  fixture.document.elementFromPoint = () => null;
+  grid.listeners.pointermove(release);
+  assert.equal(grid.querySelector('.move-guide'), null);
+  fixture.document.elementFromPoint = () => destination;
+  grid.listeners.pointermove(release);
+  assert.equal(grid.querySelectorAll('.move-guide').length, 2);
+  grid.listeners.pointerup(release);
+  assert.equal(grid.querySelector('.move-guide'), null);
+  assert.deepEqual(fixture.commands.at(-1).payload.placement, { monitorKey: 'monitor-a', ...rectangle(10, 125) });
+});
+
+test('T76_AnAcknowledgementWithoutStateDoesNotReturnTheGhostToTheOldWorkspace', async () => {
+  const fixture = journalDom({ animate: true });
+  fixture.ready();
+  const { card, destination, ghost, request } = moveCardToRight(fixture);
+  fixture.respond(request, { ok: true, modelRevision: 2 });
+  await Promise.resolve();
+  fixture.flushFrames();
+  assert.equal(fixture.document.body.querySelector('.drag-ghost'), ghost);
+  assert.ok(card.matches('.is-drag-shadowed'));
+  assert.equal(fixture.animations.length, 0);
+  const accepted = state(2);
+  const moved = accepted.workspaces[0].windows.shift();
+  moved.geometry = request.payload.placement;
+  accepted.workspaces.find(workspace => workspace.slot === 'e').windows.push(moved);
+  fixture.window.WorkspaceOverview.receiveState(accepted);
+  fixture.flushFrames();
+  assert.equal(fixture.document.body.querySelector('.drag-ghost'), null);
+  assert.ok(!destination.querySelector('.window-rect').matches('.is-drag-shadowed'));
 });
 
 async function copyChecks() {
@@ -1114,4 +1329,4 @@ async function copyChecks() {
   }
 }
 
-copyChecks().then(() => process.stdout.write('Passed checks: ' + passedChecks + '\n'));
+Promise.all([...asyncChecks, copyChecks()]).then(() => process.stdout.write('Passed checks: ' + passedChecks + '\n'));

@@ -15,6 +15,7 @@
 - Shared helpers must remain compatible with all callers and AutoHotkey v2.
 - Avoid adding application state to general-purpose library modules.
 - `GetWindowsRelease()` centralizes the Windows release distinction used by version-specific runtime assets.
+- `WindowEdgeSnap.ahk` chooses the nearest guide on one axis in visible-frame coordinates, without OS calls. Break ties with the screen guide first, then the lower guide position, then the leading window edge.
 - `Notify.Show` supports configurable content padding, maximum width, rounded radius, and rounded-card borders; rounded regions target HWNDs directly, and borderless cards must not apply the DWM frame shadow.
 
 ## Work Guidance

@@ -42,6 +42,73 @@ function startOverview(root) {
     };
   }
 
+  function canPlace(record) {
+    return record?.canPlace === true || record?.canPlace === 1;
+  }
+
+  function validPlacement(placement) {
+    return validRect(placement) && typeof placement.monitorKey === 'string' && placement.monitorKey.length > 0 && placement.monitorKey.length <= 1024 && ['left', 'top', 'width', 'height'].every(field => Number.isSafeInteger(placement[field]) && Math.abs(placement[field]) <= 1000000);
+  }
+
+  function closestMoveGuide(leading, size, areaStart, areaEnd, screenDistance, neighborGuides, neighborDistance) {
+    let best = null;
+    function consider(guide, movingEdge, distance, screen, trailing) {
+      const offset = guide - movingEdge;
+      const magnitude = Math.abs(offset);
+      if (distance <= 0 || magnitude > distance || leading + offset < areaStart || leading + size + offset > areaEnd) return;
+      if (!best || magnitude < best.magnitude || (magnitude === best.magnitude && (screen !== best.screen ? screen : guide !== best.guide ? guide < best.guide : !trailing && best.trailing))) {
+        best = { guide, offset, magnitude, screen, trailing };
+      }
+    }
+    consider(areaStart, leading, screenDistance, true, false);
+    consider(areaEnd, leading + size, screenDistance, true, true);
+    for (const guide of neighborGuides) {
+      consider(guide, leading, neighborDistance, false, false);
+      consider(guide, leading + size, neighborDistance, false, true);
+    }
+    return best;
+  }
+
+  function planFreeformDrop(point, grab, windowRect, cellRect, monitor, neighbors = [], snap = {}) {
+    if (!validRect(windowRect) || !validRect(cellRect) || !validRect(monitor)) return null;
+    const workArea = { left: monitor.workLeft, top: monitor.workTop, width: monitor.workWidth, height: monitor.workHeight };
+    const area = validRect(workArea) ? workArea : monitor;
+    const width = Math.round(windowRect.width);
+    const height = Math.round(windowRect.height);
+    if (width > area.width || height > area.height) return null;
+    const scaleX = cellRect.width / monitor.width;
+    const scaleY = cellRect.height / monitor.height;
+    const areaRight = area.left + area.width;
+    const areaBottom = area.top + area.height;
+    let left = Math.max(area.left, Math.min(areaRight - width, Math.round(monitor.left + (point.clientX - cellRect.left - grab.offsetX) / scaleX)));
+    let top = Math.max(area.top, Math.min(areaBottom - height, Math.round(monitor.top + (point.clientY - cellRect.top - grab.offsetY) / scaleY)));
+    const screenDistance = snap.enabled === false || snap.enabled === 0 ? 0 : Number.isFinite(snap.distance) ? snap.distance : 10;
+    const neighborDistance = snap.neighborEnabled === false || snap.neighborEnabled === 0 ? 0 : Number.isFinite(snap.neighborDistance) ? snap.neighborDistance : 20;
+    const xGuides = [];
+    const yGuides = [];
+    if (neighborDistance > 0) {
+      for (const neighbor of neighbors) {
+        if (!intersects(neighbor, monitor)) continue;
+        const neighborLeft = Math.round(neighbor.left);
+        const neighborTop = Math.round(neighbor.top);
+        xGuides.push(neighborLeft, neighborLeft + Math.round(neighbor.width));
+        yGuides.push(neighborTop, neighborTop + Math.round(neighbor.height));
+      }
+    }
+    const xSnap = closestMoveGuide(left, width, area.left, areaRight, screenDistance, xGuides, neighborDistance);
+    const ySnap = closestMoveGuide(top, height, area.top, areaBottom, screenDistance, yGuides, neighborDistance);
+    left += xSnap?.offset || 0;
+    top += ySnap?.offset || 0;
+    const placement = { monitorKey: monitor.key, left, top, width, height };
+    if (!validPlacement(placement)) return null;
+    return {
+      placement,
+      visual: { left: cellRect.left + (left - monitor.left) * scaleX, top: cellRect.top + (top - monitor.top) * scaleY, width: width * scaleX, height: height * scaleY },
+      guideX: xSnap ? (xSnap.guide - monitor.left) / monitor.width * 100 : null,
+      guideY: ySnap ? (ySnap.guide - monitor.top) / monitor.height * 100 : null
+    };
+  }
+
   function nextSlot(slot, direction) {
     const position = Math.max(0, SLOT_GRID.indexOf(slot));
     const column = position % 3;
@@ -316,11 +383,12 @@ function startOverview(root) {
       return workspace ? this.createRequest('SwitchWorkspace', { workspaceId: workspace.id }) : null;
     }
 
-    moveWindow(runtimeRecordId, workspaceId) {
+    moveWindow(runtimeRecordId, workspaceId, placement) {
       const source = this.workspaceForWindow(runtimeRecordId);
       const destination = this.state?.workspaces.find(workspace => workspace.id === workspaceId);
-      if (!source || !destination || source.id === destination.id) return null;
-      return this.createRequest('MoveWorkspaceWindow', { workspaceId, runtimeRecordId });
+      if (!source || !destination || (source.id === destination.id && placement === undefined)) return null;
+      if (placement !== undefined && (!validPlacement(placement) || !canPlace(source.windows.find(record => record.runtimeRecordId === runtimeRecordId)))) return null;
+      return this.createRequest('MoveWorkspaceWindow', { workspaceId, runtimeRecordId, placement });
     }
 
     createRequest(command, fields = {}) {
@@ -333,6 +401,11 @@ function startOverview(root) {
       if (command !== 'GetWorkspaceOverviewState') payload.basedOnRevision = Math.max(0, this.commandRevision);
       for (const field of ['workspaceId', 'runtimeRecordId']) {
         if (Object.hasOwn(fields, field)) payload[field] = fields[field];
+      }
+      if (command === 'MoveWorkspaceWindow' && fields.placement !== undefined) {
+        if (!validPlacement(fields.placement)) return null;
+        const { monitorKey, left, top, width, height } = fields.placement;
+        payload.placement = { monitorKey, left, top, width, height };
       }
       if (command === 'SetWorkspaceThumbnailMode') payload.thumbnailMode = fields.thumbnailMode;
       const request = { command, payload };
@@ -351,7 +424,7 @@ function startOverview(root) {
 
   }
 
-  if (!root.document) return { SLOT_GRID, SLOT_DETAILS, OverviewModel, OverviewJournal, copyJournalText, nextSlot, nearestWindow, projectScreen, rectPercent, safeColor, textColor, safeIcon, workspaceHeading };
+  if (!root.document) return { SLOT_GRID, SLOT_DETAILS, OverviewModel, OverviewJournal, copyJournalText, nextSlot, nearestWindow, projectScreen, rectPercent, planFreeformDrop, safeColor, textColor, safeIcon, workspaceHeading };
 
   const document = root.document;
   const model = new OverviewModel();
@@ -365,7 +438,10 @@ function startOverview(root) {
   const cells = [...grid.querySelectorAll('[data-slot]')];
   const workspaceCells = cells.filter(cell => cell.dataset.slot !== 'center');
   let drag = null;
+  let pendingDrop = null;
   let ghost = null;
+  let guideX = null;
+  let guideY = null;
   let renderScheduled = false;
   let journalTimer = null;
   let encodedState = null;
@@ -462,7 +538,7 @@ function startOverview(root) {
       for (const card of grid.querySelectorAll('.window-rect')) {
         if (hidesThumbnail(windowById.get(card.dataset.runtimeRecordId))) attachThumbnail(card, '');
       }
-      if (ghost && hidesThumbnail(windowById.get(drag?.runtimeRecordId))) attachThumbnail(ghost, '');
+      if (ghost && hidesThumbnail(windowById.get(drag?.runtimeRecordId || pendingDrop?.runtimeRecordId))) attachThumbnail(ghost, '');
     }
     thumbnailApps = new Map();
     if (sessionId) {
@@ -505,6 +581,7 @@ function startOverview(root) {
     rectangle.classList.toggle('is-active-window', !!windowRecord.isActive);
     rectangle.classList.toggle('is-last-active', !!windowRecord.isLastActive && !windowRecord.isActive);
     rectangle.classList.toggle('is-selected-window', model.level === 'window' && model.selectedWindowId === windowRecord.runtimeRecordId);
+    rectangle.classList.toggle('is-drag-shadowed', pendingDrop?.runtimeRecordId === windowRecord.runtimeRecordId);
     rectangle.style.backgroundColor = safeColor(windowRecord.color);
     rectangle.style.color = textColor(windowRecord.color);
     applyRect(rectangle, windowRecord.geometry, bounds);
@@ -607,6 +684,7 @@ function startOverview(root) {
       cell.classList.toggle('is-selected', selected);
     }
     for (const rectangle of grid.querySelectorAll('.window-rect')) rectangle.classList.toggle('is-selected-window', model.level === 'window' && rectangle.dataset.runtimeRecordId === model.selectedWindowId);
+    settlePendingDrop();
     updateAvailability();
     renderStats.frames += 1;
     renderStats.lastRenderMs = Math.max(0, root.performance.now() - startedAt);
@@ -630,30 +708,76 @@ function startOverview(root) {
       if (typeof response === 'string') response = JSON.parse(response);
       if (!response || response.requestId !== request.payload.requestId || ![true, false, 0, 1].includes(response.ok) || !Number.isInteger(response.modelRevision)) throw new Error('The overview host returned an invalid response');
       const stateIgnored = response.modelRevision < model.revision;
+      const previousState = model.state;
       model.applyReply(response);
+      if (pendingDrop?.requestId === request.payload.requestId) pendingDrop.reply = { ok: !!response.ok, revision: response.modelRevision, hasState: model.state !== previousState };
       journal.recordReply(request, response, sourceWorkspaceId, root.performance.now() - startedAt, stateIgnored);
       scheduleJournal();
     } catch (error) {
       const response = { ok: false, requestId: request.payload.requestId, modelRevision: model.revision, error: { message: error.message || 'The overview command failed' } };
       model.applyReply(response);
+      if (pendingDrop?.requestId === request.payload.requestId) pendingDrop.reply = { ok: false };
       journal.recordReply(request, response, sourceWorkspaceId, root.performance.now() - startedAt);
       scheduleJournal();
     }
     render();
   }
 
-  function finishDrag(reason = '') {
+  function releaseDrag() {
     const previous = drag;
     drag = null;
     if (previous) {
-      if (reason) trace('DRAG CANCEL', { runtimeRecordId: previous.runtimeRecordId, sourceWorkspaceId: previous.sourceWorkspaceId, destinationWorkspaceId: previous.targetWorkspaceId, reason });
       try { previous.element.releasePointerCapture(previous.pointerId); } catch (error) { /* The pointer can already be released. */ }
     }
+    document.body.classList.remove('is-dragging');
+    guideX?.remove();
+    guideY?.remove();
+    for (const target of grid.querySelectorAll('.is-drop-target')) target.classList.remove('is-drop-target');
+    return previous;
+  }
+
+  function removeDropVisual(expectedDrop = pendingDrop) {
+    if (expectedDrop !== pendingDrop) return;
+    pendingDrop = null;
+    expectedDrop?.animation?.cancel();
     ghost?.remove();
     ghost = null;
-    document.body.classList.remove('is-dragging');
-    for (const target of grid.querySelectorAll('.is-drop-target')) target.classList.remove('is-drop-target');
+    for (const card of grid.querySelectorAll('.is-drag-shadowed')) card.classList.remove('is-drag-shadowed');
+  }
+
+  function finishDrag(reason = '') {
+    const previous = releaseDrag();
+    if (previous && reason) trace('DRAG CANCEL', { runtimeRecordId: previous.runtimeRecordId, sourceWorkspaceId: previous.sourceWorkspaceId, destinationWorkspaceId: previous.targetWorkspaceId, reason });
+    if (!pendingDrop) removeDropVisual();
     if (previous) render();
+  }
+
+  function positionGhost(visual) {
+    ghost.style.width = visual.width + 'px';
+    ghost.style.height = visual.height + 'px';
+    ghost.style.transform = 'translate(' + visual.left + 'px, ' + visual.top + 'px)';
+  }
+
+  function settlePendingDrop() {
+    const drop = pendingDrop;
+    if (!drop) return;
+    const currentWorkspace = model.workspaceForWindow(drop.runtimeRecordId);
+    if (!model.state.isOpen || drop.sessionId !== model.state.overviewSessionId || !currentWorkspace) { removeDropVisual(drop); return; }
+    if (!drop.reply || drop.animation) return;
+    if (drop.reply.ok && model.revision <= drop.reply.revision) {
+      if (currentWorkspace.id !== drop.workspaceId) return;
+      const geometry = currentWorkspace.windows.find(record => record.runtimeRecordId === drop.runtimeRecordId)?.geometry;
+      const matchesPosition = geometry && ['left', 'top', 'width', 'height'].every(field => geometry[field] === drop.placement[field]);
+      if (!matchesPosition && !drop.reply.hasState) return;
+    }
+    const card = [...grid.querySelectorAll('.window-rect')].find(node => node.dataset.runtimeRecordId === drop.runtimeRecordId);
+    const result = card?.getBoundingClientRect();
+    const origin = drop.visual;
+    const sameRect = result && ['left', 'top', 'width', 'height'].every(field => Math.abs(result[field] - origin[field]) < 0.75);
+    if (!validRect(result) || sameRect || !ghost?.animate || root.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) { removeDropVisual(drop); return; }
+    const transform = 'translate(' + result.left + 'px, ' + result.top + 'px) scale(' + result.width / origin.width + ', ' + result.height / origin.height + ')';
+    drop.animation = ghost.animate([{ transform: ghost.style.transform }, { transform }], { duration: 140, easing: 'ease-out', fill: 'forwards' });
+    drop.animation.finished.then(() => removeDropVisual(drop), () => {});
   }
 
   function dragSourceIsCurrent(gesture) {
@@ -661,20 +785,63 @@ function startOverview(root) {
     return model.state.isOpen !== false && model.state.isOpen !== 0 && gesture.sessionId === model.state.overviewSessionId && source?.id === gesture.sourceWorkspaceId && source.slot === gesture.sourceSlot;
   }
 
-  function dropCellAt(event, gesture) {
+  function dropCellAt(event) {
     const cell = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-workspace-id]');
-    if (!cell || cell.dataset.workspaceId === gesture.sourceWorkspaceId) return null;
+    if (!cell) return null;
     return model.workspaceForSlot(cell.dataset.slot)?.id === cell.dataset.workspaceId ? cell : null;
   }
 
+  function candidateAt(event, gesture, cell) {
+    const current = model.workspaceForWindow(gesture.runtimeRecordId)?.windows.find(record => record.runtimeRecordId === gesture.runtimeRecordId);
+    if (!cell || !canPlace(current) || !gesture.geometry || current.geometry?.width !== gesture.geometry.width || current.geometry?.height !== gesture.geometry.height) return null;
+    const target = model.workspaceForSlot(cell.dataset.slot);
+    const preview = cell.querySelector('.workspace-preview');
+    if (!target || !preview) return null;
+    const neighbors = target.windows.filter(record => record.runtimeRecordId !== gesture.runtimeRecordId && canPlace(record)).map(record => record.geometry);
+    return planFreeformDrop(event, gesture, gesture.geometry, preview.getBoundingClientRect(), model.state.previewMonitor, neighbors, model.state.moveSnap || {});
+  }
+
+  function showMoveGuide(node, value, preview, side) {
+    if (value === null || !preview) { node.remove(); return; }
+    node.style[side] = value + '%';
+    if (node.parentElement !== preview) preview.append(node);
+  }
+
+  function showDragVisual(event, gesture, destination, candidate) {
+    if (!ghost) {
+      const workspace = model.workspaceForWindow(gesture.runtimeRecordId);
+      ghost = gesture.element.cloneNode(true);
+      ghost.className = 'window-rect drag-ghost';
+      ghost.removeAttribute('data-runtime-record-id');
+      ghost.setAttribute('aria-hidden', 'true');
+      ghost.style.left = '0px';
+      ghost.style.top = '0px';
+      ghost.style.setProperty('--drag-color', safeColor(workspace?.color));
+      document.body.append(ghost);
+      document.body.classList.add('is-dragging');
+      gesture.element.classList.add('is-drag-shadowed');
+      if (!guideX) guideX = element('div', 'move-guide move-guide-x');
+      if (!guideY) guideY = element('div', 'move-guide move-guide-y');
+    }
+    positionGhost(candidate?.visual || { left: event.clientX - gesture.offsetX, top: event.clientY - gesture.offsetY, width: gesture.bounds.width, height: gesture.bounds.height });
+    const preview = candidate ? destination.querySelector('.workspace-preview') : null;
+    showMoveGuide(guideX, candidate?.guideX ?? null, preview, 'left');
+    showMoveGuide(guideY, candidate?.guideY ?? null, preview, 'top');
+    const nextTarget = candidate ? destination.dataset.workspaceId : '';
+    if (gesture.targetWorkspaceId === nextTarget) return;
+    for (const target of grid.querySelectorAll('.is-drop-target')) target.classList.remove('is-drop-target');
+    gesture.targetWorkspaceId = nextTarget;
+    if (nextTarget) destination.classList.add('is-drop-target');
+  }
+
   grid.addEventListener('click', event => {
-    if (event.target.closest('.window-rect, button, summary, #journal-panel, #thumbnail-panel') || drag) return;
+    if (event.target.closest('.window-rect, button, summary, #journal-panel, #thumbnail-panel') || drag || pendingDrop) return;
     const cell = event.target.closest('[data-slot]');
     if (cell) performAction('click-workspace', () => model.activateSlot(cell.dataset.slot), { target: cell.dataset.slot.toUpperCase() });
   });
   grid.addEventListener('pointerdown', event => {
     const rectangle = event.target.closest('.window-rect');
-    if (!rectangle || drag || event.button !== 0 || !event.isPrimary) return;
+    if (!rectangle || drag || pendingDrop || event.button !== 0 || !event.isPrimary) return;
     if (!model.canChangeWindows()) {
       performAction('click-window', () => model.activateWindow(rectangle.dataset.runtimeRecordId), { runtimeRecordId: rectangle.dataset.runtimeRecordId });
       return;
@@ -682,57 +849,47 @@ function startOverview(root) {
     event.preventDefault();
     const source = model.workspaceForWindow(rectangle.dataset.runtimeRecordId);
     if (!source) return;
-    drag = { pointerId: event.pointerId, element: rectangle, runtimeRecordId: rectangle.dataset.runtimeRecordId, sourceWorkspaceId: source.id, sourceSlot: source.slot, sessionId: model.state.overviewSessionId, startX: event.clientX, startY: event.clientY, moved: false, targetWorkspaceId: '', basedOnRevision: model.commandRevision };
+    const record = source.windows.find(item => item.runtimeRecordId === rectangle.dataset.runtimeRecordId);
+    const bounds = rectangle.getBoundingClientRect();
+    drag = { pointerId: event.pointerId, element: rectangle, runtimeRecordId: rectangle.dataset.runtimeRecordId, sourceWorkspaceId: source.id, sourceSlot: source.slot, sessionId: model.state.overviewSessionId, startX: event.clientX, startY: event.clientY, moved: false, targetWorkspaceId: '', basedOnRevision: model.commandRevision, geometry: canPlace(record) ? record.geometry : null, bounds, offsetX: event.clientX - bounds.left, offsetY: event.clientY - bounds.top };
     trace('ACTION', { action: 'window-press', runtimeRecordId: drag.runtimeRecordId, sourceWorkspaceId: drag.sourceWorkspaceId });
-    rectangle.setPointerCapture(event.pointerId);
+    try { rectangle.setPointerCapture(event.pointerId); } catch (error) { /* The pointer can already be released. */ }
   });
   grid.addEventListener('pointermove', event => {
-    if (!drag || event.pointerId !== drag.pointerId) return;
+    if (!drag?.geometry || event.pointerId !== drag.pointerId) return;
     if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 6) return;
     if (!drag.moved) trace('DRAG START', { runtimeRecordId: drag.runtimeRecordId, sourceWorkspaceId: drag.sourceWorkspaceId, requestedRevision: drag.basedOnRevision });
     drag.moved = true;
-    if (!ghost) {
-      const workspace = model.workspaceForWindow(drag.runtimeRecordId);
-      const bounds = drag.element.getBoundingClientRect();
-      drag.offsetX = drag.startX - bounds.left;
-      drag.offsetY = drag.startY - bounds.top;
-      ghost = drag.element.cloneNode(true);
-      ghost.className = 'window-rect drag-ghost';
-      ghost.removeAttribute('data-runtime-record-id');
-      ghost.setAttribute('aria-hidden', 'true');
-      ghost.style.left = '0px';
-      ghost.style.top = '0px';
-      ghost.style.width = bounds.width + 'px';
-      ghost.style.height = bounds.height + 'px';
-      ghost.style.setProperty('--drag-color', safeColor(workspace?.color));
-      document.body.append(ghost);
-      document.body.classList.add('is-dragging');
-    }
-    ghost.style.transform = 'translate(' + (event.clientX - drag.offsetX) + 'px, ' + (event.clientY - drag.offsetY) + 'px)';
-    const destination = dropCellAt(event, drag);
-    if (drag.targetWorkspaceId === (destination?.dataset.workspaceId || '')) return;
-    for (const target of grid.querySelectorAll('.is-drop-target')) target.classList.remove('is-drop-target');
-    drag.targetWorkspaceId = destination?.dataset.workspaceId || '';
-    if (drag.targetWorkspaceId) destination.classList.add('is-drop-target');
+    const destination = dropCellAt(event);
+    showDragVisual(event, drag, destination, candidateAt(event, drag, destination));
   });
   grid.addEventListener('pointerup', event => {
     if (!drag || event.pointerId !== drag.pointerId) return;
     const completed = drag;
     const moved = completed.moved || Math.hypot(event.clientX - completed.startX, event.clientY - completed.startY) >= 6;
-    const destination = moved ? dropCellAt(event, completed) : null;
+    const destination = moved ? dropCellAt(event) : null;
+    const candidate = destination ? candidateAt(event, completed, destination) : null;
     const reason = !dragSourceIsCurrent(completed) ? 'The source window changed. Try again.' : !model.canChangeWindows() ? model.windowActionReason() + ' Try again.' : '';
-    if (reason || (moved && !destination)) {
-      finishDrag(reason || 'Drop outside a different workspace');
-      if (reason) model.lastError = reason;
+    if (reason || (moved && !candidate)) {
+      const dropError = reason || (destination && !candidate ? (completed.geometry ? 'This window does not fit in the selected workspace position.' : 'This window cannot be placed from the overview.') : '');
+      finishDrag(dropError || 'Drop outside a reachable workspace position');
+      if (dropError) model.lastError = dropError;
       return;
     }
-    finishDrag();
     if (moved) {
       trace('DROP', { runtimeRecordId: completed.runtimeRecordId, sourceWorkspaceId: completed.sourceWorkspaceId, destinationWorkspaceId: destination.dataset.workspaceId });
-      const request = model.moveWindow(completed.runtimeRecordId, destination.dataset.workspaceId);
-      if (request) model.lastError = '';
+      const request = model.moveWindow(completed.runtimeRecordId, destination.dataset.workspaceId, candidate.placement);
+      if (!request) { finishDrag('The drop is no longer available'); return; }
+      showDragVisual(event, completed, destination, candidate);
+      pendingDrop = { requestId: request.payload.requestId, runtimeRecordId: completed.runtimeRecordId, sessionId: completed.sessionId, workspaceId: destination.dataset.workspaceId, visual: candidate.visual, placement: candidate.placement };
+      ghost.classList.add('is-pending-drop');
+      releaseDrag();
+      model.lastError = '';
       send(request);
-    } else performAction('click-window', () => model.activateWindow(completed.runtimeRecordId), { runtimeRecordId: completed.runtimeRecordId });
+    } else {
+      finishDrag();
+      performAction('click-window', () => model.activateWindow(completed.runtimeRecordId), { runtimeRecordId: completed.runtimeRecordId });
+    }
   });
   grid.addEventListener('pointercancel', event => { if (drag?.pointerId === event.pointerId) finishDrag('Pointer was cancelled'); });
   grid.addEventListener('lostpointercapture', event => { if (drag?.pointerId === event.pointerId) finishDrag('Pointer capture was lost'); });
@@ -791,7 +948,7 @@ function startOverview(root) {
       for (const card of grid.querySelectorAll('.window-rect')) {
         if (card.dataset.runtimeRecordId === runtimeRecordId) attachThumbnail(card, dataUri);
       }
-      if (ghost && drag.runtimeRecordId === runtimeRecordId && !dataUri) attachThumbnail(ghost, '');
+      if (ghost && (drag?.runtimeRecordId || pendingDrop?.runtimeRecordId) === runtimeRecordId && !dataUri) attachThumbnail(ghost, '');
       return true;
     },
     clearThumbnails(sessionId) {

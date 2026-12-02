@@ -176,6 +176,28 @@ class SyntheticWorkspaceFailingLogPlugin extends SyntheticWorkspaces {
 }
 
 class SyntheticWorkspacesPluginTests {
+   WinDragIgnoresInactiveAndInternalWindowsWithoutRefreshing() {
+      runtime := SyntheticWorkspaceDiagnosticRuntimeTestDouble()
+      service := SyntheticWorkspaceService(0, runtime)
+      runtime.Model := service.Model
+      runtime.Cache := SyntheticWorkspaceRuntimeWindowCache()
+      plugin := SyntheticWorkspaces({}, service)
+      provider := Object()
+      provider.DefineProp("IsSnapGuideWindow", {Call: (target, windowHwnd) => windowHwnd = 104})
+      provider.DefineProp("GetMoveSnapSettings", {Call: (*) => Map("enabled", false, "distance", 10, "neighborEnabled", true, "neighborDistance", 25)})
+      plugin._winDragSnapProvider := provider
+      activeId := runtime.Model.GetActiveWorkspaceId()
+      inactiveId := runtime.Model.GetWorkspaceIdForSlot("e")
+      runtime.Cache.Upsert(Map("hwnd", 101, "classification", "managed", "classificationReason", "sample"), activeId)
+      runtime.Cache.Upsert(Map("hwnd", 102, "classification", "managed", "classificationReason", "sample"), inactiveId)
+      runtime.Cache.Upsert(Map("hwnd", 103, "classification", "ignored", "classificationReason", "sample"))
+      Yunit.Assert(plugin.IsWinDragSnapCandidate(101) && plugin.IsWinDragSnapCandidate(105))
+      Yunit.Assert(!plugin.IsWinDragSnapCandidate(102) && !plugin.IsWinDragSnapCandidate(103) && !plugin.IsWinDragSnapCandidate(104))
+      Yunit.Assert(!plugin._readOverviewMoveSnap()["enabled"] && plugin._readOverviewMoveSnap()["neighborDistance"] = 25)
+      runtime.SwitchingEnabled := false
+      Yunit.Assert(plugin.IsWinDragSnapCandidate(102) && !plugin.IsWinDragSnapCandidate(104))
+   }
+
    T01_PluginDescriptorContract() {
       AssertPluginSourceContract("SyntheticWorkspaces", [
          "SwitchSyntheticWorkspace",
