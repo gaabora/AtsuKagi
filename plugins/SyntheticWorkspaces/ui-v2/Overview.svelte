@@ -99,7 +99,7 @@
           {#each space.cards as card (card.id)}
             {@const at = project(card.frame, state.monitor, unitRect)}
             {@const ghosted = $view.ghost?.card.id === card.id}
-            <button type="button" class="window-rect" class:active-window={card.active || card.lastActive} class:selected-window={$view.selectedWindow === card.id} class:drag-shadow={ghosted}
+            <button type="button" class="window-rect" class:active-window={space.focusedWindow === card.id} class:selected-window={$view.selectedWindow === card.id} class:drag-shadow={ghosted}
               data-runtime-record-id={card.id} tabindex="-1" aria-label={card.title} aria-disabled={!$view.available} title={card.title}
               style:left={at.left + '%'} style:top={at.top + '%'} style:width={at.width + '%'} style:height={at.height + '%'}
               style:--window-color={card.color} onpointerdown={event => controller.pointerDown(event, card.id)}

@@ -22,15 +22,17 @@ button:focus-visible, select:focus-visible, summary:focus-visible, [tabindex]:fo
 .workspace-title { position: absolute; bottom: 0; left: 0; max-width: 100%; z-index: 5; padding: 3px 6px; background: #10151bbc; color: white; pointer-events: none; }
 .window-rect { appearance: none; position: absolute; min-width: 2px; min-height: 2px; display: block; padding: 0; border: 0; border-radius: 4px; background: var(--window-color, #526d8b); color: white; overflow: hidden; isolation: isolate; cursor: grab; touch-action: none; user-select: none; }
 .window-rect.drag-shadow { visibility: hidden; }
-.window-rect.active-window { z-index: 3; outline: 2px solid color-mix(in srgb, var(--window-color) 45%, white); outline-offset: -2px; }
-.window-rect.selected-window { z-index: 4; outline: 2px solid white; }
+.window-rect.active-window { z-index: 3; }
+.window-rect.active-window::after { content: ''; position: absolute; inset: 0; z-index: 3; border: 3px solid color-mix(in srgb, var(--window-color) 80%, white); box-shadow: inset 0 0 0 1px #10151b; border-radius: inherit; pointer-events: none; }
+.window-rect.selected-window { z-index: 4; }
+.window-rect.selected-window::before { content: ''; position: absolute; inset: min(4px, 12%); z-index: 4; border: 1px dashed white; box-shadow: 0 0 0 1px #10151b; border-radius: 2px; pointer-events: none; }
 .window-rect:hover { filter: brightness(1.09); }
 .image-anchor, .window-thumbnail { display: block; position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .window-thumbnail { object-fit: cover; }
 .window-title { position: absolute; z-index: 1; top: 0; left: 0; right: 0; text-align: left; padding: 2px 5px; background: #10151bc9; font-size: 11px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .window-icon, .window-fallback { position: absolute; z-index: 1; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; }
-.window-icon { width: auto; height: auto; max-width: min(48px, 100%); max-height: min(48px, 100%); object-fit: contain; }
-.window-fallback { display: grid; place-items: center; width: clamp(14px, 2.5vmin, 32px); height: clamp(14px, 2.5vmin, 32px); border-radius: 4px; background: #10151bbf; font-size: 12px; }
+.window-icon { width: auto; height: auto; max-width: min(24px, 45%); max-height: min(24px, 45%); object-fit: contain; }
+.window-fallback { display: grid; place-items: center; width: min(22px, 45%); height: min(22px, 45%); overflow: hidden; border-radius: 4px; background: #10151bbf; font-size: 11px; }
 .window-rect.drag-ghost { position: fixed; z-index: 100; pointer-events: none; outline: 3px solid color-mix(in srgb, var(--window-color) 75%, white); outline-offset: -3px; border-radius: 7px; transform-origin: top left; }
 .snap-guide { position: absolute; z-index: 6; pointer-events: none; background: #e4f4ff; box-shadow: 0 0 3px #10151b; }
 .snap-guide.vertical { top: 0; bottom: 0; width: 2px; transform: translateX(-1px); }

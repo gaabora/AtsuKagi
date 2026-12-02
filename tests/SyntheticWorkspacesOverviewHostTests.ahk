@@ -512,6 +512,36 @@ class SyntheticWorkspacesOverviewHostTests {
     } finally host.Close()
   }
 
+  T40_V2ReplaysAtMostTwoCachedFramesSeparatelyFromStateAndNeverWhileBusy() {
+    view := SyntheticOverviewHostWebViewDouble()
+    host := SyntheticOverviewHostTestAdapter(view, "v2")
+    cards := []
+    Loop 3
+      cards.Push(Map("runtimeRecordId", "runtime-" A_Index, "thumbnailMode", "resize", "geometry", Map("left", -720, "top", 20, "width", 80, "height", 80)))
+    state := Map("modelRevision", 7, "overviewSessionId", 4, "workspaces", [Map("windows", cards)])
+    jpeg := "data:image/jpeg;base64,/9j/AAAA"
+    try {
+      host.Open(host.HandleCommand.Bind(host), state, false)
+      for generation, card in cards
+        Yunit.assert(host.SendThumbnail(4, card["runtimeRecordId"], generation, jpeg))
+      view.Control.wv.Emit("DOMContentLoaded", {})
+      Yunit.assert(!host._sentThumbnailIds.Count && host._thumbnailSyncPending, "state transfer must not replay image bytes inline")
+      host.SendActivity(Map("sequence", 1, "busy", true))
+      host._flushThumbnailSync()
+      Yunit.assert(!host._sentThumbnailIds.Count && !host._thumbnailSyncPending, "a pending replay must wait without polling a busy engine")
+      host.SendActivity(Map("sequence", 2, "busy", false))
+      Yunit.assert(host._thumbnailSyncPending)
+      host._flushThumbnailSync()
+      Yunit.assert(host._sentThumbnailIds.Count = 2 && host._thumbnailSyncPending)
+      host._flushThumbnailSync()
+      Yunit.assert(host._sentThumbnailIds.Count = 3 && !host._thumbnailSyncPending)
+      host.SendState(state)
+      host.Hide()
+      host._flushThumbnailSync()
+      Yunit.assert(!host._thumbnailSyncPending && !host._sentThumbnailIds.Count, "a closed view must not deliver the queued image replay")
+    } finally host.Close()
+  }
+
   T04_ExternalNavigationFramesNewWindowsAndDownloadsAreBlocked() {
     view := SyntheticOverviewHostWebViewDouble()
     host := SyntheticOverviewHostTestAdapter(view)

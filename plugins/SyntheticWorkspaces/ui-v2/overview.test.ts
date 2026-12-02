@@ -72,6 +72,30 @@ test('typed snapshots scope to the preview monitor and strip unsafe icon sources
   expect(snapshot.monitor?.workTop).toBe(130);
 });
 
+test('focus priority uses only visible live and ranked cards, then legacy history', () => {
+  const raw = state();
+  const card = raw.workspaces[0].windows[0];
+  raw.workspaces[0].windows = [
+    { ...card, runtimeRecordId: 'legacy', isLastActive: true },
+    { ...card, runtimeRecordId: 'old', focusRank: 4 },
+    { ...card, runtimeRecordId: 'recent', focusRank: 2 },
+    { ...card, runtimeRecordId: 'another-monitor', focusRank: 1, isActive: true, geometry: rect(10, 200, 300, 180) }
+  ] as typeof raw.workspaces[0]['windows'];
+  expect(check(parseSnapshot(raw)).spaces[0].focusedWindow).toBe('recent');
+  Object.assign(raw.workspaces[0].windows[1], { isActive: true });
+  expect(check(parseSnapshot(raw)).spaces[0].focusedWindow).toBe('old');
+  raw.workspaces[0].windows.splice(1, 2);
+  expect(check(parseSnapshot(raw)).spaces[0].focusedWindow).toBe('legacy');
+  Object.assign(raw.workspaces[0].windows[0], { isLastActive: false, focusRank: -1 });
+  expect(check(parseSnapshot(raw)).spaces[0].focusedWindow).toBe('');
+});
+
+test('snap is off without explicit independent host flags', () => {
+  expect(check(parseSnapshot(state())).snap).toEqual({ enabled: false, neighborEnabled: false, distance: 10, neighborDistance: 20 });
+  expect(check(parseSnapshot({ ...state(), moveSnap: { enabled: 1, distance: 25 } })).snap).toEqual({ enabled: true, neighborEnabled: false, distance: 25, neighborDistance: 20 });
+  expect(check(parseSnapshot({ ...state(), moveSnap: { neighborEnabled: true, neighborDistance: 30 } })).snap.neighborEnabled).toBe(true);
+});
+
 test('missing capability is fail-closed and stale command identifiers are rejected', () => {
   const raw = state();
   expect(check(parseSnapshot({ ...raw, switchingEnabled: 'true', resizeGesture: 'anything' })).switching).toBe(false);

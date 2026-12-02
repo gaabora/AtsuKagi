@@ -59,6 +59,7 @@ class SyntheticWorkspaceRuntime {
     this._finishingTransaction := false
     this._overviewCommandDepth := 0
     this._eventUpdatesPending := false
+    this._eventIdentityUpdatesPending := false
     this._flushingEventUpdates := false
     this.InternalWindowCallback := 0
     this.StartupProgress := 0
@@ -153,6 +154,7 @@ class SyntheticWorkspaceRuntime {
     this._finishingTransaction := false
     this._overviewCommandDepth := 0
     this._eventUpdatesPending := false
+    this._eventIdentityUpdatesPending := false
     this._publishActivity()
     if (IsObject(stopError))
       throw stopError
@@ -205,8 +207,12 @@ class SyntheticWorkspaceRuntime {
       return
     this._overviewCommandDepth -= 1
     this._publishActivity()
-    if (!this._overviewCommandDepth && (this._eventUpdatesPending || this._stackRepairRequested))
-      this._requestStackRepair()
+    if (!this._overviewCommandDepth) {
+      if (this._eventIdentityUpdatesPending || this._stackRepairRequested)
+        this._requestStackRepair()
+      else if (this._eventUpdatesPending)
+        this._flushWindowEventBatch()
+    }
   }
 
   _publishActivity() {
@@ -354,6 +360,7 @@ class SyntheticWorkspaceRuntime {
       this._reportStartupStage("Resolving saved window profiles: " this.Cache.Count() " windows")
       phaseStartedAt := diagnosticContext is Map ? this._diagnosticNow() : -1
       this._eventUpdatesPending := false
+      this._eventIdentityUpdatesPending := false
       this._resolvePersistedWindows()
       if (diagnosticContext is Map)
         this._trace("refresh.identity", diagnosticContext, phaseStartedAt)
@@ -416,6 +423,7 @@ class SyntheticWorkspaceRuntime {
     }
     this._repairRecoveredUnsupported()
     this._eventUpdatesPending := false
+    this._eventIdentityUpdatesPending := false
     this._resolvePersistedWindows()
     foregroundRecord := this.Cache.GetByHwnd(this._getForegroundHwnd())
     if (IsObject(foregroundRecord) && this._isManageableRecord(foregroundRecord)) {
@@ -1713,6 +1721,8 @@ class SyntheticWorkspaceRuntime {
     if (eventType != "create" && eventType != "show" && eventType != "activate" && eventType != "title" && eventType != "state" && eventType != "geometry" && eventType != "stack")
       return false
     priorRecord := this.Cache.GetByHwnd(windowHwnd)
+    if (eventType = "geometry" && this._tryUpdateActiveGeometry(windowHwnd, priorRecord))
+      return true
     priorRole := IsObject(priorRecord) ? this._getWindowRole(priorRecord, false) : "ignored"
     record := this._refreshWindow(windowHwnd)
     if (!IsObject(record))
@@ -1740,8 +1750,45 @@ class SyntheticWorkspaceRuntime {
     return true
   }
 
-  _queueWindowEventUpdate() {
+  _tryUpdateActiveGeometry(windowHwnd, record) {
+    if (this.IsBusy() || !this.IsSwitchingEnabled() || !IsObject(record) || record.Classification != "managed" || record.WorkspaceId != this.Model.GetActiveWorkspaceId() || record.RestoredPlacementPending)
+      return false
+    if (!record.Pid || record.OwnerHwnd || record.RootOwnerHwnd != windowHwnd || !record.MetadataReadable || !record.Responsive || record.SnapshotFailed || !HasMethod(this.WindowBackend, "ReadGeometryEventSnapshot"))
+      return false
+    state := record.State.Observed
+    if (!state["visible"] || state["minimized"] || state["maximized"] || state["fullscreen"] || state["cloaked"] || state["topmost"] || !state["monitor"].Count)
+      return false
+    snapshot := this.WindowBackend.ReadGeometryEventSnapshot(windowHwnd, state["stackIndex"])
+    if (this.IsBusy() || !this.IsSwitchingEnabled() || this.Cache.GetByHwnd(windowHwnd) != record || record.State.Observed != state || record.WorkspaceId != this.Model.GetActiveWorkspaceId())
+      return false
+    if (!(snapshot is Map) || snapshot.Get("hwnd", 0) != windowHwnd || snapshot.Get("pid", 0) != record.Pid || snapshot.Get("classification", "") != record.Classification)
+      return false
+    if (snapshot.Get("ownerHwnd", 0) != record.OwnerHwnd || snapshot.Get("rootOwnerHwnd", 0) != record.RootOwnerHwnd || snapshot.Get("popupHwnd", 0) != record.PopupHwnd || !snapshot.Get("metadataReadable", true) || !snapshot.Get("responsive", true) || snapshot.Get("snapshotFailed", false))
+      return false
+    if (snapshot.Get("title", "") !== record.Title || snapshot.Get("normalizedTitle", record.NormalizedTitle) !== record.NormalizedTitle || snapshot.Get("executablePath", "") !== record.ExecutablePath || snapshot.Get("executableName", "") !== record.ExecutableName || snapshot.Get("windowClass", "") !== record.WindowClass)
+      return false
+    if (snapshot.Get("appUserModelId", "") !== record.AppUserModelId || !!snapshot.Get("appUserModelIdAvailable", false) != record.AppUserModelIdAvailable || !!snapshot.Get("captureProtected", false) != record.CaptureProtected || snapshot.Get("icon", 0) != record.Icon)
+      return false
+    for propertyName in ["visible", "minimized", "maximized", "fullscreen", "topmost", "cloaked", "resizable"] {
+      if (!!snapshot.Get(propertyName, false) != state[propertyName])
+        return false
+    }
+    if (snapshot.Get("stackIndex", 0) != state["stackIndex"] || !this._mapsEqual(state["monitor"], snapshot.Get("monitor", 0)))
+      return false
+    geometry := snapshot.Get("geometry", 0)
+    if (!(geometry is Map) || !geometry.Has("left") || !geometry.Has("top") || geometry.Get("width", 0) <= 0 || geometry.Get("height", 0) <= 0 || !state["geometry"].Count)
+      return false
+    if (!this._mapsEqual(state["geometry"], geometry)) {
+      this.Cache.UpdateObservedGeometry(record, geometry)
+      this._captureDesiredPlacement(record.State.Desired, state)
+      this._queueWindowEventUpdate(false)
+    }
+    return true
+  }
+
+  _queueWindowEventUpdate(needsIdentity:=true) {
     this._eventUpdatesPending := true
+    this._eventIdentityUpdatesPending := this._eventIdentityUpdatesPending || needsIdentity
     if (!IsObject(this.WindowEventService) || !HasProp(this.WindowEventService, "OnBatchCompleted"))
       this._flushWindowEventBatch()
   }
@@ -1750,13 +1797,17 @@ class SyntheticWorkspaceRuntime {
     if (!this._isRunning || !this._eventUpdatesPending || this._transactionGuard || this._flushingEventUpdates || (!force && this.IsBackgroundWorkPaused()))
       return
     this._eventUpdatesPending := false
+    needsIdentity := this._eventIdentityUpdatesPending
+    this._eventIdentityUpdatesPending := false
     this._flushingEventUpdates := true
     try {
-      repairWasRequested := this._stackRepairRequested
-      this._resolvePersistedWindows()
-      if (!repairWasRequested && this._stackRepairRequested)
-        this._requestStackRepair(false, this._stackRepairTrigger != "" ? this._stackRepairTrigger : "profile-restore")
-      this._savePersistedState(false)
+      if (needsIdentity) {
+        repairWasRequested := this._stackRepairRequested
+        this._resolvePersistedWindows()
+        if (!repairWasRequested && this._stackRepairRequested)
+          this._requestStackRepair(false, this._stackRepairTrigger != "" ? this._stackRepairTrigger : "profile-restore")
+      }
+      this._savePersistedState(false, needsIdentity)
       this._notifyStateChanged()
     } finally this._flushingEventUpdates := false
   }
@@ -2106,11 +2157,12 @@ class SyntheticWorkspaceRuntime {
     return false
   }
 
-  _savePersistedState(immediate) {
+  _savePersistedState(immediate, captureActive:=true) {
     if (!IsObject(this.Persistence) || this._transactionGuard || !this.IsSwitchingEnabled())
       return false
     try {
-      this._saveActiveObservedAsDesired()
+      if (captureActive)
+        this._saveActiveObservedAsDesired()
       return this.Persistence.Save(immediate)
     } catch Error as saveError {
       this.Persistence.LastError := saveError.Message

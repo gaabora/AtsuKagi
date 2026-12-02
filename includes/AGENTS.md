@@ -10,6 +10,7 @@
 - `AKPlugin.ahk` owns plugin metadata and the plugin-to-app bridge.
 - `InputRouter.ahk` owns portable input contexts, held state, consumed key cycles, release guards, and action dispatch through an injected callback.
 - `AKGui.ahk` owns the AHK side of the settings WebView.
+- `SettingsWindowBounds.ahk` owns the settings window bounds file and fits saved bounds into a current monitor work area.
 - `defaultConfig.ahk` owns shipped configuration defaults.
 - `DeviceInputWindow.ahk` owns the grouped device screen, separate diagnostics and K20 USB return windows, and one input backend per host. Selection does not stop other running devices. It defers device action calls to a timer.
 - `DeviceInputSessions.ahk` owns independent input sessions, profile lifetime, per-source arming, source loss, and control routing.
@@ -80,6 +81,7 @@
 - `AKApp.RegisterTrayMenuExtension` owns plugin tray submenus. Providers return menu item data and callbacks, and `AKApp` builds and refreshes the native menus when a submenu opens.
 - Settings automation callbacks delegate through `AKApp` to the loaded `Automations` plugin and return JSON strings to the WebView.
 - `AKGui.ShowSettings` accepts an optional page ID and one-time page request so a tray command can open a specific editor without keeping forced navigation state.
+- Remember the settings window's last normal outer screen bounds on close, normal reload, and exit. Never save a minimized or maximized frame. Store one validated value in `<config path>.settings-window.ini`, not in the settings form or main config. Restore on the saved monitor when it still intersects the window; otherwise use the pointer monitor or primary monitor. Fit the window into the work area, including negative monitor coordinates and a smaller screen.
 - `AKApp` calls `OnPluginsReady()` once after all dynamic plugins and their actions are registered, before hotkeys are bound.
 - Plugin creation, configuration, and `_init()` failures stay inside `AKApp.AddPlugin`: report the error without a modal dialog, do not publish the failed instance, and continue loading other plugins and binding hotkeys.
 - Disabled plugins have no related settings page, navigation item, or search result. The common Plugins page remains available. Apply this rule immediately after a saved disable, even when runtime shutdown still needs reload.
@@ -112,6 +114,7 @@
 - `tests/DeviceInputProfileTests.ahk`, `tests/DeviceInputRoutingTests.ahk`, and `tests/DeviceInputBackendTests.ahk` check prepared events, fake sessions, and packet buffers without device access. They do not replace the manual hardware checks.
 - `tests/InputRouterTests.ahk` checks context priority, binding order, stable and release commits, pass-through, physical repair, and cleanup with fake input.
 - `tests/SyntheticWorkspacesInputIntegrationTests.ahk` checks configured action ownership, plugin/router/service dispatch, recording hooks, and failure cleanup.
+- `tests/AKAppTests.ahk` checks settings bounds with fake monitor areas and window states and a test-owned settings bounds file.
 - Load-check the complete app with `/Validate /ErrorStdOut=UTF-8 /include tests/CliWarnings.ahk Haribol!.ahk` without starting its UI or services. Reject any warning output.
 
 ## Child DOX Index

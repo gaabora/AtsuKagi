@@ -14,6 +14,8 @@ class SyntheticWorkspaceOverviewRuntime {
     this.ShowOnAllMonitors := false
     this.UseOverviewV2 := false
     this.ResizeGesture := "right"
+    this.OverviewSnapEnabled := false
+    this.OverviewSnapThreshold := 8
     this.InputSettings := Map("confirmKeys", ["Enter", "E"], "backKeys", ["Escape", "Q"], "ownedCodes", [])
     this.OnOpenChanged := 0
     this.ReadMoveSnap := 0
@@ -586,7 +588,12 @@ class SyntheticWorkspaceOverviewRuntime {
       workspaceColor := this._color(workspace.CustomColor, slotDefaults["color"])
       windows := []
       hasUnsupported := false
-      lastActiveId := this._lastActiveRuntimeId(workspace)
+      lastActiveId := this.UseOverviewV2 ? "" : this._lastActiveRuntimeId(workspace)
+      focusRanks := Map()
+      if (this.UseOverviewV2) {
+        for rank, runtimeId in workspace.FocusHistory
+          focusRanks[runtimeId] := rank
+      }
       for record in runtime.Cache.GetByWorkspaceId(workspaceId) {
         if (!this._isPreviewRoot(record))
           continue
@@ -619,8 +626,12 @@ class SyntheticWorkspaceOverviewRuntime {
           "isActive", record.RuntimeRecordId = activeWindowId, "isLastActive", workspaceId != activeWorkspaceId && record.RuntimeRecordId = lastActiveId,
           "unsupported", unsupported, "needsIdentityRule", !!record.NeedsIdentityRule, "identityReason", record.IdentityReason,
           "sessionLabel", record.IdentitySessionLabel, "saveStatus", record.IdentitySaveStatus)
-        if (this.UseOverviewV2)
+        if (this.UseOverviewV2) {
           window["canResize"] := canPlace && record.State.Observed.Get("resizable", false) && this._sameFrame(geometry, record.State.Observed.Get("geometry", 0))
+          observed := record.State.Observed
+          canFocus := record.Classification = "managed" && observed["visible"] && !observed["cloaked"] && !record.State.Desired.Get("minimized", observed["minimized"])
+          window["focusRank"] := canFocus ? focusRanks.Get(record.RuntimeRecordId, workspace.FocusHistory.Length + Max(0, observed["stackIndex"]) + 1) : 0
+        }
         windows.Push(window)
       }
       layoutName := "freeform"
@@ -669,6 +680,11 @@ class SyntheticWorkspaceOverviewRuntime {
   }
 
   _moveSnap() {
+    if (this.UseOverviewV2) {
+      distance := this.OverviewSnapThreshold
+      enabled := this.OverviewSnapEnabled && distance > 0
+      return Map("enabled", enabled, "distance", distance, "neighborEnabled", enabled, "neighborDistance", distance)
+    }
     if (IsObject(this.ReadMoveSnap)) {
       try {
         options := this.ReadMoveSnap.Call()

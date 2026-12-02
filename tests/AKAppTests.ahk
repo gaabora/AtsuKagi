@@ -165,18 +165,20 @@ class AKAppTests {
          for field in section["fields"]
             values[field["key"]] := field["value"]
       }
-      Yunit.assert(values.Count = 8)
+      Yunit.assert(values.Count = 10)
       Yunit.assert(values["WorkspaceInputEnabled"] = false)
       Yunit.assert(values["WorkspaceSwitchMode"] = "while-held")
       Yunit.assert(values["OverviewBackKeys"] = "r")
       Yunit.assert(values["DimOtherMonitorsInOverview"] = true)
       Yunit.assert(values["OverviewOnAllMonitors"] = false)
       Yunit.assert(values["UseOverviewV2"] = false && values["OverviewResizeGesture"] = "right")
+      Yunit.assert(values["OverviewSnapEnabled"] = false && values["OverviewSnapThreshold"] = 8)
       types := app._buildPluginTypeIndex()["SyntheticWorkspaces"]
       Yunit.assert(types["WorkspaceInputEnabled"] = "boolean")
       Yunit.assert(types["DimOtherMonitorsInOverview"] = "boolean")
       Yunit.assert(types["OverviewOnAllMonitors"] = "boolean")
       Yunit.assert(types["UseOverviewV2"] = "boolean" && types["OverviewResizeGesture"] = "string")
+      Yunit.assert(types["OverviewSnapEnabled"] = "boolean" && types["OverviewSnapThreshold"] = "integer")
       Yunit.assert(app._addedLibs.Count = 0 && app.AvailableActions.Count = 0)
       Yunit.assert(app.ConfigSaves = 0 && app.SettingsReads = 0)
    }
@@ -634,14 +636,15 @@ class AKAppTests {
       gui := AKAppWorkspaceActionGuiFake(app)
       previousView := gui._settingsGui
       gui._queueSyntheticWorkspaceSettingsAction(previousView, "overview", "cancelled")
-      gui._cancelPendingWorkspaceSettingsAction()
+      gui._hotkeyRecorder := {StopRecording: (*) => 0}
+      gui._closeSettings(previousView)
       gui._settingsGui := AKAppWorkspaceWebViewFake()
       gui._runPendingWorkspaceSettingsAction()
       Yunit.assert(app.ActionCalls.Length = 0 && gui.Replies.Length = 0 && !IsObject(gui._workspaceActionRequest))
       Yunit.assert(!jsongo.Parse(gui._queueSyntheticWorkspaceSettingsAction(previousView, "overview", "stale-view"))["ok"])
       source := ReadRepoFile("includes\AKGui.ahk")
-      AssertSourceMatches(source, "s)_closeSettings\(\)\s*\{\s*this\._cancelPendingWorkspaceSettingsAction\(\)", "settings close must stop pending action timers")
-      AssertSourceMatches(source, "s)_onSettingsClosed\(\)\s*\{\s*this\._cancelPendingWorkspaceSettingsAction\(\)", "native settings close must stop pending action timers")
+      AssertSourceContains(source, 'nw.AddCallbackToScript("CloseSettings", (wv, *) => this._closeSettings(nw))', "the WebView close must use the shared cleanup")
+      AssertSourceContains(source, 'nw.OnEvent("Close", (*) => this._closeSettings(nw))', "native close must use the same cleanup")
    }
 
    T40_DeferredWorkspaceActionRechecksAvailability() {
@@ -774,6 +777,83 @@ class AKAppTests {
       app._assignedHotkeys[keyName] := Map("original", keyName, "hotIf", pointerCondition)
       app._turnOffHotkey(keyName)
       Yunit.assert(!app._assignedHotkeys.Has(keyName), "the disabled variant is found by its own context")
+   }
+
+   T49_SettingsBoundsKeepNegativeCoordinatesAndPreferLargestOverlap() {
+      secondary := {left: -1600, top: -120, right: 0, bottom: 840}
+      primary := {left: 0, top: 30, right: 1920, bottom: 1040}
+      saved := AKSettingsWindowBounds.Parse("-1250,-80,900,640")
+      bounds := AKSettingsWindowBounds.Fit(saved, [secondary, primary], primary)
+      Yunit.assert(bounds.left = -1250 && bounds.top = -80 && bounds.width = 900 && bounds.height = 640)
+      straddling := AKSettingsWindowBounds.Parse("-550,40,900,640")
+      bounds := AKSettingsWindowBounds.Fit(straddling, [primary, secondary], primary)
+      Yunit.assert(bounds.left = -900 && bounds.top = 40, "the window must fit inside the monitor with most of its saved area")
+   }
+
+   T50_SettingsBoundsRecoverFromMissingMonitorAndClampToWorkArea() {
+      area := {left: 0, top: 40, right: 720, bottom: 500}
+      saved := AKSettingsWindowBounds.Parse("-1500,0,1000,880")
+      bounds := AKSettingsWindowBounds.Fit(saved, [area], area)
+      Yunit.assert(bounds.left = 0 && bounds.top = 40 && bounds.width = 720 && bounds.height = 460)
+      tiny := AKSettingsWindowBounds.Fit(AKSettingsWindowBounds.Parse("170,60,100,100"), [area], area)
+      Yunit.assert(tiny.left = 80 && tiny.top = 60 && tiny.width = 640 && tiny.height = 420, "too-small and unreachable bounds must be corrected together")
+      other := {left: 720, top: 0, right: 2320, bottom: 900}
+      fallback := AKSettingsWindowBounds.Fit(0, [area, other], other)
+      Yunit.assert(fallback.left = 1110 && fallback.top = 170 && fallback.width = 820 && fallback.height = 560, "a missing saved value should center on the fallback monitor")
+      for invalid in ["1,2,-3,4", "1,2,0,4", "1,2,3e2,400", "10000000,2,3,400"]
+         Yunit.assert(!AKSettingsWindowBounds.Parse(invalid))
+   }
+
+   T51_SettingsBoundsCloseAndExitKeepTheLastNormalFrame() {
+      configPath := A_Temp "\Haribol-settings-bounds-test-" DllCall("GetCurrentProcessId", "UInt") "-" A_TickCount ".ini"
+      sidecarPath := configPath ".settings-window.ini"
+      store := AKSettingsWindowBounds(configPath)
+      gui := AKAppSettingsBoundsGuiFake(store)
+      view := gui._settingsGui
+      try {
+         Yunit.assert(!store.Load())
+         gui.LiveBounds := {left: -810, top: 60, width: 800, height: 600}
+         gui._onSettingsPositionChanged(0, 0, AKGui.WM_WINDOWPOSCHANGED, view.Hwnd + 1)
+         Yunit.assert(!gui._settingsNormalBounds, "another window's notification cannot update the settings frame")
+         gui._onSettingsPositionChanged(0, 0, AKGui.WM_WINDOWPOSCHANGED, view.Hwnd)
+         gui.LiveBounds := 0
+         Yunit.assert(!gui._onSettingsExit(), "saving on exit must not cancel reload")
+         restored := AKSettingsWindowBounds(configPath).Load()
+         Yunit.assert(restored.left = -810 && restored.width = 800 && !FileExist(configPath))
+         gui.LiveBounds := {left: -1000, top: 80, width: 910, height: 630}
+         gui._onSettingsPositionChanged(0, 0, AKGui.WM_WINDOWPOSCHANGED, view.Hwnd)
+         gui.LiveBounds := 0
+         Yunit.assert(gui._closeSettings(AKAppSettingsBoundsViewFake()) && !view.DestroyCalls, "an old native close event must not close the current window")
+         gui._closeSettings(view)
+         restored := AKSettingsWindowBounds(configPath).Load()
+         Yunit.assert(restored.left = -1000 && restored.width = 910 && view.DestroyCalls = 1 && !gui._settingsGui)
+         Yunit.assert(!AKSettingsWindowBounds(configPath "-another").Load(), "separate config profiles must not share bounds")
+      } finally {
+         if (FileExist(sidecarPath))
+            FileDelete(sidecarPath)
+      }
+   }
+}
+
+class AKAppSettingsBoundsGuiFake extends AKGui {
+   __New(store) {
+      this._settingsBoundsStore := store
+      this._settingsGui := AKAppSettingsBoundsViewFake()
+      this._hotkeyRecorder := {StopRecording: (*) => 0}
+      this.LiveBounds := 0
+   }
+
+   _readSettingsWindowBounds(windowHwnd) => this.LiveBounds
+   _resumeHotkeysAfterRecording() => 0
+   outputDebugLine(*) => 0
+}
+
+class AKAppSettingsBoundsViewFake {
+   Hwnd := 1234
+   DestroyCalls := 0
+
+   Destroy() {
+      this.DestroyCalls += 1
    }
 }
 

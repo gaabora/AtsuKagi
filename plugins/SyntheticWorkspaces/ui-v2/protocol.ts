@@ -7,10 +7,10 @@ export const directions = ['north', 'south', 'west', 'east'] as const;
 export type Direction = typeof directions[number];
 export type Input = Direction | 'confirm' | 'back';
 export type WindowCard = {
-  id: string; title: string; appName: string; color: string; icon: string; frame: Rect; active: boolean; lastActive: boolean;
+  id: string; title: string; appName: string; color: string; icon: string; frame: Rect; active: boolean; lastActive: boolean; focusRank: number;
   canPlace: boolean; canResize: boolean; unsupported: boolean; thumbnailAppId: string; thumbnailMode: WindowMode;
 };
-export type Space = { id: string; slot: Slot; name: string; direction: string; color: string; active: boolean; tiledMonitorKeys: string[]; cards: WindowCard[] };
+export type Space = { id: string; slot: Slot; name: string; direction: string; color: string; active: boolean; tiledMonitorKeys: string[]; cards: WindowCard[]; focusedWindow: string };
 export type Snapshot = {
   modelRevision: number; commandRevision: number; session: number; open: boolean; switching: boolean; activeSpace: string; activeWindow: string;
   monitor: Monitor | null; spaces: Space[]; snap: Snap; resizeGesture: Gesture; confirmKeys: string[]; backKeys: string[]; ownedCodes: string[]; error: string;
@@ -65,8 +65,19 @@ function windowCard(value: unknown, fallback: string): WindowCard | null {
   const frame = rectangle(raw?.geometry);
   if (!raw || !runtimeId || !frame) return null;
   return { id: runtimeId, title: text(raw.title) || 'Untitled window', appName: text(raw.appName), color: color(raw.color, fallback), icon: icon(raw.icon), frame,
-    active: boolean(raw.isActive), lastActive: boolean(raw.isLastActive), canPlace: boolean(raw.canPlace), canResize: boolean(raw.canResize),
+    active: boolean(raw.isActive), lastActive: boolean(raw.isLastActive), focusRank: natural(raw.focusRank) ? raw.focusRank : 0, canPlace: boolean(raw.canPlace), canResize: boolean(raw.canResize),
     unsupported: boolean(raw.unsupported), thumbnailAppId: id(raw.thumbnailAppId), thumbnailMode: isMode(raw.thumbnailMode) ? raw.thumbnailMode : 'resize' };
+}
+
+function focusedWindow(cards: WindowCard[]) {
+  let ranked: WindowCard | undefined;
+  let legacy: WindowCard | undefined;
+  for (const card of cards) {
+    if (card.active) return card.id;
+    if (card.focusRank > 0 && (!ranked || card.focusRank < ranked.focusRank)) ranked = card;
+    if (card.lastActive && !legacy) legacy = card;
+  }
+  return ranked?.id || legacy?.id || '';
 }
 
 export function parseSnapshot(value: unknown): Snapshot | null {
@@ -96,15 +107,15 @@ export function parseSnapshot(value: unknown): Snapshot | null {
     const name = text(space.label);
     const tiledMonitorKeys = Array.isArray(space.tiledMonitorKeys) ? space.tiledMonitorKeys.filter((item): item is string => typeof item === 'string' && item.length <= 1024).slice(0, 32) : [];
     spaces.push({ id: workspaceId, slot: space.slot, name: name === text(space.badge) ? '' : name, direction: text(space.directionLabel) || slotNames[space.slot],
-      color: color(space.color, fallback), active: boolean(space.isActive), tiledMonitorKeys, cards });
+      color: color(space.color, fallback), active: boolean(space.isActive), tiledMonitorKeys, cards, focusedWindow: focusedWindow(cards) });
   }
   const rawSnap = packet(raw.moveSnap);
   const gesture = raw.resizeGesture;
   const input = packet(raw.input);
   return { modelRevision: raw.modelRevision, commandRevision: raw.commandRevision, session: raw.overviewSessionId, open: boolean(raw.isOpen), switching: boolean(raw.switchingEnabled),
     activeSpace: id(raw.activeWorkspaceId), activeWindow: id(raw.activeWindowRuntimeId), monitor: scopedMonitor, spaces,
-    snap: { enabled: rawSnap?.enabled === undefined || boolean(rawSnap.enabled), distance: natural(rawSnap?.distance) ? Math.min(100, rawSnap.distance) : 10,
-      neighborEnabled: rawSnap?.neighborEnabled === undefined || boolean(rawSnap.neighborEnabled), neighborDistance: natural(rawSnap?.neighborDistance) ? Math.min(100, rawSnap.neighborDistance) : 20 },
+    snap: { enabled: boolean(rawSnap?.enabled), distance: natural(rawSnap?.distance) ? Math.min(100, rawSnap.distance) : 10,
+      neighborEnabled: boolean(rawSnap?.neighborEnabled), neighborDistance: natural(rawSnap?.neighborDistance) ? Math.min(100, rawSnap.neighborDistance) : 20 },
     resizeGesture: gesture === 'right' || gesture === 'alt-right' || gesture === 'ctrl-right' || gesture === 'shift-right' ? gesture : 'off',
     confirmKeys: keys(input?.confirmKeys), backKeys: keys(input?.backKeys), ownedCodes: keys(input?.ownedCodes), error: text(raw.lastError), thumbnailAvailable: raw.thumbnailCaptureAvailable !== false && raw.thumbnailCaptureAvailable !== 0 };
 }

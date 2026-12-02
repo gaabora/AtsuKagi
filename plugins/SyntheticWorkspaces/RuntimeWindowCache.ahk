@@ -188,6 +188,13 @@ class SyntheticWorkspaceRuntimeWindowCache {
     return true
   }
 
+  UpdateObservedGeometry(record, geometry) {
+    prior := record.State.Observed["geometry"]
+    record.State.Observed["geometry"] := geometry.Clone()
+    if (prior.Get("width", 0) != geometry["width"] || prior.Get("height", 0) != geometry["height"])
+      this._notifyThumbnailRecordChanged(record.RuntimeRecordId)
+  }
+
   HasHwnd(windowHwnd) {
     return this._recordsByHwnd.Has(windowHwnd)
   }

@@ -223,7 +223,7 @@ export class Controller {
       else if (this.selectedWindow) this.focusWindow(this.selectedWindow);
       else {
         const space = this.space(this.selected);
-        if (space?.cards.length) this.selectedWindow = (space.cards.find(card => card.active || card.lastActive) || space.cards[0]).id;
+        if (space?.cards.length) this.selectedWindow = space.focusedWindow || space.cards[0].id;
         else if (space) this.openSpace(space.id);
       }
     } else if (this.selectedWindow) {

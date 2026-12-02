@@ -47,6 +47,8 @@ class WindowsSyntheticWorkspaceOverviewHost {
     this._warmThumbnailIds := Map()
     this._nextWarmThumbnailOrder := 0
     this._thumbnailScopeCurrent := false
+    this._thumbnailSyncPending := false
+    this._thumbnailSyncCallback := this._flushThumbnailSync.Bind(this)
     SplitPath(A_LineFile,, &sourceDirectory)
     this._projectDirectory := A_IsCompiled ? A_ScriptDir : sourceDirectory "\..\..\.."
     this.LastError := ""
@@ -175,6 +177,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
     this.CancelScheduled()
     this.CancelDiagnostics()
     this.CancelActivity()
+    this._cancelThumbnailSync()
     this._clearViewThumbnails()
     this._isOpen := false
     hideError := 0
@@ -201,6 +204,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
     this.CancelScheduled()
     this.CancelDiagnostics()
     this.CancelActivity()
+    this._cancelThumbnailSync()
     this._deliveryGeneration += 1
     this._isOpen := false
     for monitorKey, peer in this._peerHosts
@@ -320,7 +324,10 @@ class WindowsSyntheticWorkspaceOverviewHost {
     this._thumbnailScopeCurrent := false
     if (IsObject(this._webView) && this._documentReady) {
       this._sendDelivery("state", "receiveState", this._stringify(this._scopeState(state)))
-      this._syncViewThumbnails()
+      if (this._renderer = "v2")
+        this._scheduleThumbnailSync()
+      else
+        this._syncViewThumbnails()
     }
   }
 
@@ -470,6 +477,40 @@ class WindowsSyntheticWorkspaceOverviewHost {
       this._sendViewThumbnail(frame)
   }
 
+  _scheduleThumbnailSync() {
+    if (this._thumbnailSyncPending || !this._isOpen || !this._documentReady || this._latestActivity.Get("busy", false) || !this._openGroup.Thumbnails.Count)
+      return
+    this._thumbnailSyncPending := true
+    SetTimer(this._thumbnailSyncCallback, -20)
+  }
+
+  _cancelThumbnailSync() {
+    if (this._thumbnailSyncPending)
+      SetTimer(this._thumbnailSyncCallback, 0)
+    this._thumbnailSyncPending := false
+  }
+
+  _flushThumbnailSync() {
+    this._cancelThumbnailSync()
+    if (!this._isOpen || !this._documentReady || this._latestActivity.Get("busy", false))
+      return
+    this._refreshThumbnailVisibility()
+    sentCount := 0
+    for runtimeRecordId, frame in this._openGroup.Thumbnails {
+      if (!this._visibleThumbnailIds.Get(runtimeRecordId, false) || frame["dataUri"] = "")
+        continue
+      sent := this._sentThumbnailIds.Get(runtimeRecordId, 0)
+      if (IsObject(sent) && sent.Generation = frame["generation"] && !sent.Clear)
+        continue
+      if (sentCount >= 2) {
+        this._scheduleThumbnailSync()
+        return
+      }
+      if (this._sendViewThumbnail(frame))
+        sentCount += 1
+    }
+  }
+
   _refreshThumbnailVisibility() {
     if (this._thumbnailScopeCurrent)
       return
@@ -558,9 +599,12 @@ class WindowsSyntheticWorkspaceOverviewHost {
   }
 
   _sendViewActivity(activity) {
+    wasBusy := this._latestActivity.Get("busy", false)
     this._latestActivity := activity
     if (this._isOpen && this._documentReady && activity.Has("sequence"))
       this._sendDelivery("activity", "receiveActivity", this._stringify(activity))
+    if (this._renderer = "v2" && wasBusy && !activity.Get("busy", false))
+      this._scheduleThumbnailSync()
   }
 
   ScheduleActivity(callback, delayMs) {

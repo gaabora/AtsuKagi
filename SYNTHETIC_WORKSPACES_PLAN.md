@@ -158,3 +158,14 @@ These items are outside the current design:
 - ✅ Support guarded freeform move and resize with a drop preview and short transitions. Tests cover the right-button gesture, original frame, exact read-back, safe refusal, and rollback without taking focus.
 - ✅ Measure cold and warm opens in a hidden WebView. The sample grid with new session state took 1235-1484 ms cold and 47-63 ms warm. The first warm image took 93-110 ms from open. These are sample times, not live desktop times.
 - [ ] After a reload, check physical mouse input, real app size limits, and cold and warm timings in the user session. Keep template tiling and a settings UI rewrite outside this step.
+
+<a id="plan-12"></a>
+## PLAN-12: Browser preview and v2 polish
+
+- ✅ Run the production v2 view on a local Bun test bridge. Verify monitor-specific focus rings, compact icons, a move, and a delayed refusal in the browser without live windows.
+- ✅ Give v2 its own snap switch and threshold. Keep it off by default. Keep the old overview and WinDrag settings unchanged.
+- ✅ Stop capture when the overview is hidden. On visible resize wait 350 ms before capture; keep the prior frame. Deliver cached v2 frames separately from state.
+- ✅ Update plain same-monitor geometry events without a desktop pass. Tests keep full handling for changed monitor, identity, and window state. Keep guarded placement checks.
+- ✅ Save settings window bounds per app config. Check negative coordinates, missing monitors, and close/exit paths without changing the user settings.
+- [ ] After an ordinary app reload, measure input and switch time again in the user session and check settings bounds on real monitors.
+- [ ] Start Trellis-style tile zones and transitions on the browser preview without importing Trellis code or CSS.

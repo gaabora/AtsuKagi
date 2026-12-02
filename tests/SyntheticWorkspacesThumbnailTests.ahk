@@ -18,13 +18,15 @@ class SyntheticWorkspacesThumbnailTests {
   T01_DefaultGetsOneInitialImageAndDoesNotPoll() {
     clock := {now: 100}
     cache := SyntheticWorkspaceThumbnailCache(() => clock.now)
-    Yunit.Assert(!cache.Observe("runtime-1", 900, 600, false) && cache.NextDelayMs() = -1)
-    Yunit.Assert(cache.Observe("runtime-1", 900, 600, true) && cache.NextDelayMs() = 0)
+    Yunit.Assert(!cache.Observe("runtime-1", 900, 600, false, "resize", true) && cache.NextDelayMs() = -1)
+    Yunit.Assert(!cache.Observe("runtime-1", 900, 600, true) && cache.NextDelayMs() = -1)
+    Yunit.Assert(cache.Observe("runtime-1", 900, 600, true, "resize", true) && cache.NextDelayMs() = 0)
     job := cache.TakeReady()
     Yunit.Assert(job["maxWidth"] = 300 && job["maxHeight"] = 200)
     Yunit.Assert(cache.Complete(job, SyntheticWorkspacesThumbnailTests.Image))
     clock.now += 300000
-    Yunit.Assert(!cache.Observe("runtime-1", 900, 600, true), "unchanged bounds must not request another image")
+    Yunit.Assert(!cache.Observe("runtime-1", 900, 600, true, "resize", true), "unchanged bounds must not request another image")
+    cache.Hide("runtime-1")
     cache.Observe("runtime-1", 900, 600, true, "resize", true)
     Yunit.Assert(!cache.TakeReady() && cache.NextDelayMs() = -1, "opening the preview does not refresh a cached image")
     Yunit.Assert(cache.GetImage("runtime-1") = SyntheticWorkspacesThumbnailTests.Image)
@@ -33,12 +35,12 @@ class SyntheticWorkspacesThumbnailTests {
   T02_ResizeBurstProducesOneJobForTheFinalSize() {
     clock := {now: 100}
     cache := SyntheticWorkspaceThumbnailCache(() => clock.now)
-    cache.Observe("runtime-1", 900, 600, true)
+    cache.Observe("runtime-1", 900, 600, true, "resize", true)
     Yunit.Assert(cache.Complete(cache.TakeReady(), SyntheticWorkspacesThumbnailTests.Image))
     clock.now += 30
-    cache.Observe("runtime-1", 940, 620, true)
+    cache.Observe("runtime-1", 940, 620, true, "resize", true)
     clock.now += 50
-    cache.Observe("runtime-1", 970, 670, true)
+    cache.Observe("runtime-1", 970, 670, true, "resize", true)
     clock.now += SyntheticWorkspaceThumbnailCache.ResizeSettleMs - 1
     Yunit.Assert(cache.NextDelayMs() = 1 && !cache.TakeReady())
     Yunit.Assert(cache.GetImage("runtime-1") = SyntheticWorkspacesThumbnailTests.Image, "use the old frame while the resize settles")
@@ -51,16 +53,16 @@ class SyntheticWorkspacesThumbnailTests {
   T03_ResizeAndRemovalRejectAnOldRunningJob() {
     clock := {now: 100}
     cache := SyntheticWorkspaceThumbnailCache(() => clock.now)
-    cache.Observe("runtime-1", 900, 600, true)
+    cache.Observe("runtime-1", 900, 600, true, "resize", true)
     job := cache.TakeReady()
-    cache.Observe("runtime-1", 1000, 700, true)
-    cache.Observe("runtime-2", 900, 600, true)
+    cache.Observe("runtime-1", 1000, 700, true, "resize", true)
+    cache.Observe("runtime-2", 900, 600, true, "resize", true)
     Yunit.Assert(cache.NextDelayMs() = -1 && !cache.TakeReady(), "a second job cannot run while the old job is in flight")
     Yunit.Assert(!cache.Complete(job, SyntheticWorkspacesThumbnailTests.Image))
     secondJob := cache.TakeReady()
     Yunit.Assert(secondJob["id"] = "runtime-2")
     cache.Forget("runtime-2")
-    cache.Observe("runtime-2", 900, 600, true)
+    cache.Observe("runtime-2", 900, 600, true, "resize", true)
     Yunit.Assert(!cache.Complete(secondJob, SyntheticWorkspacesThumbnailTests.Image))
     replacement := cache.TakeReady()
     Yunit.Assert(replacement["generation"] != secondJob["generation"])
@@ -74,11 +76,11 @@ class SyntheticWorkspacesThumbnailTests {
   T04_BlockedAndFailedRequestsDoNotCreateRetryLoops() {
     clock := {now: 100}
     cache := SyntheticWorkspaceThumbnailCache(() => clock.now)
-    cache.Observe("runtime-1", 900, 600, true)
+    cache.Observe("runtime-1", 900, 600, true, "resize", true)
     firstJob := cache.TakeReady()
-    cache.Observe("runtime-1", 900, 600, false)
+    cache.Observe("runtime-1", 900, 600, false, "resize", true)
     Yunit.Assert(!cache.Complete(firstJob, SyntheticWorkspacesThumbnailTests.Image) && cache.NextDelayMs() = -1)
-    cache.Observe("runtime-1", 900, 600, true)
+    cache.Observe("runtime-1", 900, 600, true, "resize", true)
     secondJob := cache.TakeReady()
     Yunit.Assert(IsObject(secondJob) && secondJob["generation"] != firstJob["generation"])
     Yunit.Assert(!cache.Complete(secondJob, "data:image/svg+xml;base64,AAAA"))
@@ -91,8 +93,9 @@ class SyntheticWorkspacesThumbnailTests {
   T05_OptionalSlowModeRequiresAVisiblePreviewAndWaitsTheInterval() {
     clock := {now: 100}
     cache := SyntheticWorkspaceThumbnailCache(() => clock.now)
-    cache.Observe("runtime-1", 900, 600, true, "slow")
+    cache.Observe("runtime-1", 900, 600, true, "slow", true)
     Yunit.Assert(cache.Complete(cache.TakeReady(), SyntheticWorkspacesThumbnailTests.Image))
+    cache.Hide("runtime-1")
     clock.now += SyntheticWorkspaceThumbnailCache.SlowRefreshMs * 5
     Yunit.Assert(cache.NextDelayMs() = -1)
     cache.Observe("runtime-1", 900, 600, true, "slow", true)
@@ -107,27 +110,27 @@ class SyntheticWorkspacesThumbnailTests {
 
   T06_ImageAndWindowLimitsBoundMemoryWithoutRecapture() {
     cache := SyntheticWorkspaceThumbnailCache(() => 100, 2 * StrLen(SyntheticWorkspacesThumbnailTests.Image), 2)
-    cache.Observe("runtime-1", 900, 600, true)
-    cache.Observe("runtime-2", 900, 600, true)
-    Yunit.Assert(!cache.Observe("runtime-3", 900, 600, true))
+    cache.Observe("runtime-1", 900, 600, true, "resize", true)
+    cache.Observe("runtime-2", 900, 600, true, "resize", true)
+    Yunit.Assert(!cache.Observe("runtime-3", 900, 600, true, "resize", true))
     Yunit.Assert(cache.Complete(cache.TakeReady(), SyntheticWorkspacesThumbnailTests.Image))
     Yunit.Assert(cache.Complete(cache.TakeReady(), "data:image/png;base64,BBBB"))
     Yunit.Assert(cache.GetImage("runtime-1") = "" && cache.GetImage("runtime-2") = "data:image/png;base64,BBBB")
     Yunit.Assert(cache.NextDelayMs() = -1, "an evicted image must not make an automatic recapture loop")
     cache.Forget("runtime-1")
-    Yunit.Assert(cache.Observe("runtime-3", 900, 600, true))
+    Yunit.Assert(cache.Observe("runtime-3", 900, 600, true, "resize", true))
     Yunit.Assert(!cache.Complete(cache.TakeReady(), "data:image/png;base64,AAAAFFFF") && cache.GetImage("runtime-3") = "")
   }
 
   T07_ClearDropsImagesAndInvalidatesDetachedJobs() {
     cache := SyntheticWorkspaceThumbnailCache(() => 100)
-    cache.Observe("runtime-1", 900, 600, true)
+    cache.Observe("runtime-1", 900, 600, true, "resize", true)
     oldJob := cache.TakeReady()
     mutatedJob := oldJob.Clone()
     mutatedJob["id"] := "runtime-fake"
     Yunit.Assert(!cache.Complete(mutatedJob, SyntheticWorkspacesThumbnailTests.Image))
     cache.Clear()
-    cache.Observe("runtime-1", 900, 600, true)
+    cache.Observe("runtime-1", 900, 600, true, "resize", true)
     newJob := cache.TakeReady()
     Yunit.Assert(!cache.Complete(oldJob, SyntheticWorkspacesThumbnailTests.Image))
     Yunit.Assert(cache.Complete(newJob, SyntheticWorkspacesThumbnailTests.Image))
@@ -157,7 +160,7 @@ class SyntheticWorkspacesThumbnailTests {
     Yunit.Assert(fixture.Updates.Length = 2 && fixture.Updates[2].generation = fixture.Updates[1].generation, "reopen delivers the same cached image through the timer")
   }
 
-  T09_CoordinatorRefreshesOnlyOnceAfterHiddenResizeSettles() {
+  T09_HiddenResizeRefreshesOnlyAfterReopenAndOneVisibleQuietPeriod() {
     fixture := WorkspaceThumbnailCoordinatorFixture()
     record := fixture.AddRecord()
     fixture.Show(record)
@@ -165,11 +168,16 @@ class SyntheticWorkspacesThumbnailTests {
     fixture.Complete(1)
     fixture.Coordinator.SetPreviewVisible(Map())
     fixture.AddRecord(100, 1000, 930, 600)
-    fixture.Advance(1)
-    fixture.Advance(80)
+    fixture.Advance(500)
     fixture.AddRecord(100, 1000, 970, 660)
+    fixture.Advance(500)
+    Yunit.Assert(fixture.Worker.Jobs.Length = 1 && !fixture.Timer, "a desktop resize must not start thumbnail work while the overview is hidden")
+    Yunit.Assert(fixture.Coordinator.GetImage(record.RuntimeRecordId) is Map, "keep the verified frame while closed")
+    fixture.Show(record)
     fixture.Advance(1)
-    fixture.Advance(199)
+    fixture.AddRecord(100, 1000, 990, 680)
+    fixture.Advance(1)
+    fixture.Advance(SyntheticWorkspaceThumbnailCache.ResizeSettleMs - 1)
     Yunit.Assert(fixture.Worker.Jobs.Length = 1 && fixture.Coordinator.GetImage(record.RuntimeRecordId) is Map)
     fixture.Advance(1)
     Yunit.Assert(fixture.Worker.Jobs.Length = 2 && fixture.Worker.Jobs[2].hwnd = 100)
@@ -208,8 +216,8 @@ class SyntheticWorkspacesThumbnailTests {
     fixture.Show(oldRecord)
     fixture.Advance(1)
     newRecord := fixture.AddRecord(100, 2000)
-    fixture.Show(newRecord)
     fixture.Worker.DelayRetirement := true
+    fixture.Show(newRecord)
     fixture.Advance(1)
     Yunit.Assert(fixture.Worker.Canceled = 1 && fixture.Worker.Jobs.Length = 1)
     fixture.Complete(1)
@@ -259,7 +267,7 @@ class SyntheticWorkspacesThumbnailTests {
     fixture.Complete(1)
     fixture.AddRecord(100, 1000, 960)
     fixture.Advance(1)
-    fixture.Advance(200)
+    fixture.Advance(SyntheticWorkspaceThumbnailCache.ResizeSettleMs)
     fixture.LivePid := 2000
     Yunit.Assert(!fixture.Coordinator.GetImage(record.RuntimeRecordId), "do not replay while the native window no longer has the tracked PID")
     fixture.Complete(2)
@@ -275,11 +283,90 @@ class SyntheticWorkspacesThumbnailTests {
     fixture.Complete(1)
     fixture.AddRecord(100, 1000, 960)
     fixture.Advance(1)
-    fixture.Advance(200)
+    fixture.Advance(SyntheticWorkspaceThumbnailCache.ResizeSettleMs)
     fixture.Complete(2, "")
     Yunit.Assert(fixture.Updates.Length = 2 && fixture.Updates[2].uri = "" && fixture.Updates[2].generation > fixture.Updates[1].generation)
     fixture.Advance(300000)
     Yunit.Assert(fixture.Worker.Jobs.Length = 2 && !fixture.Coordinator.GetImage(record.RuntimeRecordId) && !fixture.Timer)
+  }
+
+  T16_HideCancelsRequiredCaptureAndRejectsLateFrameEvenWhileBusy() {
+    fixture := WorkspaceThumbnailCoordinatorFixture()
+    record := fixture.AddRecord()
+    fixture.Show(record)
+    fixture.Advance(1)
+    fixture.Ready := false
+    fixture.Coordinator.SetPreviewVisible(Map())
+    fixture.Complete(1)
+    Yunit.Assert(fixture.Worker.Canceled = 1 && !fixture.Updates.Length && !fixture.Timer, "hide cancels an initial job without starting another timer")
+    fixture.Ready := true
+    fixture.Show(record)
+    fixture.Advance(1)
+    Yunit.Assert(fixture.Worker.Jobs.Length = 2)
+    fixture.Complete(1, "data:image/jpeg;base64,BBBB")
+    Yunit.Assert(!fixture.Updates.Length, "the former view's callback must not publish after reopen")
+    fixture.Complete(2)
+    Yunit.Assert(fixture.Updates.Length = 1 && fixture.Worker.Canceled = 1)
+  }
+
+  T17_HiddenPrivacyChangesStillClearParkedImages() {
+    for reason in ["protection", "policy", "identity", "live process"] {
+      fixture := WorkspaceThumbnailCoordinatorFixture()
+      record := fixture.AddRecord()
+      fixture.Show(record)
+      fixture.Advance(1)
+      fixture.Complete(1)
+      fixture.Coordinator.SetPreviewVisible(Map())
+      if (reason = "protection") {
+        fixture.Protected := true
+        fixture.Coordinator.RefreshProtection()
+      } else if (reason = "policy") {
+        fixture.Mode := "off"
+        fixture.Coordinator.RefreshPolicies()
+      } else if (reason = "identity")
+        fixture.AddRecord(100, 2000)
+      else {
+        fixture.LivePid := 2000
+        fixture.Coordinator.RefreshProtection()
+      }
+      fixture.Advance(1)
+      Yunit.Assert(fixture.Updates.Length = 2 && fixture.Updates[2].uri = "" && fixture.Updates[2].generation > fixture.Updates[1].generation, "clear the old image on hidden " reason)
+      Yunit.Assert(fixture.Worker.Jobs.Length = 1 && !fixture.Coordinator.GetImage(record.RuntimeRecordId) && !fixture.Timer)
+    }
+  }
+
+  T18_HiddenResizeBackToCachedSizeReusesOldImage() {
+    fixture := WorkspaceThumbnailCoordinatorFixture()
+    record := fixture.AddRecord()
+    fixture.Show(record)
+    fixture.Advance(1)
+    fixture.Complete(1)
+    fixture.Coordinator.SetPreviewVisible(Map())
+    fixture.AddRecord(100, 1000, 960, 620)
+    fixture.Advance(500)
+    fixture.AddRecord()
+    fixture.Advance(500)
+    fixture.Show(record)
+    fixture.Advance(1)
+    fixture.Advance(500)
+    Yunit.Assert(fixture.Worker.Jobs.Length = 1 && fixture.Updates.Length = 2 && !fixture.Timer, "do not start a helper if the visible size still matches the frame")
+    Yunit.Assert(fixture.Updates[2].generation = fixture.Updates[1].generation)
+  }
+
+  T19_HideBeforeFinishedCaptureIsPublishedKeepsTheOldImage() {
+    fixture := WorkspaceThumbnailCoordinatorFixture()
+    record := fixture.AddRecord()
+    fixture.Show(record)
+    fixture.Advance(1)
+    fixture.Complete(1)
+    fixture.AddRecord(100, 1000, 960, 620)
+    fixture.Advance(1)
+    fixture.Advance(SyntheticWorkspaceThumbnailCache.ResizeSettleMs)
+    fixture.Worker.Jobs[2].callback.Call("data:image/jpeg;base64,BBBB")
+    fixture.Coordinator.SetPreviewVisible(Map())
+    fixture.Advance(500)
+    Yunit.Assert(fixture.Worker.Jobs.Length = 2 && fixture.Worker.Canceled = 0 && !fixture.Timer, "a finished former-view job needs no worker cancellation or timer")
+    Yunit.Assert(fixture.Updates.Length = 1 && fixture.Coordinator.GetImage(record.RuntimeRecordId)["generation"] = fixture.Updates[1].generation, "do not publish or clear the retained image after hide")
   }
 }
 

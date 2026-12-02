@@ -1,5 +1,5 @@
 class SyntheticWorkspaceThumbnailCache {
-  static ResizeSettleMs := 200
+  static ResizeSettleMs := 350
   static SlowRefreshMs := 30000
 
   __New(clock, byteLimit:=8388608, windowLimit:=256) {
@@ -15,6 +15,8 @@ class SyntheticWorkspaceThumbnailCache {
   Observe(runtimeRecordId, width, height, eligible, mode:="resize", previewVisible:=false) {
     if (mode = "off")
       return this.Forget(runtimeRecordId)
+    if (!previewVisible)
+      return this.Hide(runtimeRecordId)
     if (runtimeRecordId = "" || width < 1 || height < 1)
       return false
     row := this._rows.Get(runtimeRecordId, 0)
@@ -36,7 +38,7 @@ class SyntheticWorkspaceThumbnailCache {
       row.width := width
       row.height := height
     } else if (IsObject(this._running) && row.generation = this._running["generation"]) {
-      if (!eligible || (!this._running["required"] && (mode != "slow" || !previewVisible))) {
+      if (!eligible || (!this._running["required"] && mode != "slow")) {
         row.generation := 0
         if (this._running["required"])
           row.requiredAt := now
@@ -47,6 +49,19 @@ class SyntheticWorkspaceThumbnailCache {
     row.eligible := !!eligible
     row.mode := mode
     row.previewVisible := !!previewVisible
+    return true
+  }
+
+  Hide(runtimeRecordId) {
+    row := this._rows.Get(runtimeRecordId, 0)
+    if (!IsObject(row) || !row.previewVisible)
+      return false
+    row.previewVisible := false
+    if (IsObject(this._running) && row.generation = this._running["generation"]) {
+      row.generation := 0
+      if (this._running["required"])
+        row.requiredAt := this._clock.Call()
+    }
     return true
   }
 
@@ -78,7 +93,7 @@ class SyntheticWorkspaceThumbnailCache {
     finished := this._running
     this._running := 0
     row := this._rows.Get(finished["id"], 0)
-    if (!IsObject(row) || row.generation != finished["generation"])
+    if (!IsObject(row) || !row.previewVisible || row.generation != finished["generation"])
       return false
     if (Type(dataUri) != "String" || 2 * StrLen(dataUri) > this._byteLimit || !RegExMatch(dataUri, "^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}\z"))
       return false
@@ -134,10 +149,10 @@ class SyntheticWorkspaceThumbnailCache {
       return 0
     candidate := 0
     for runtimeRecordId, row in this._rows {
-      if (!row.eligible)
+      if (!row.eligible || !row.previewVisible)
         continue
       due := row.requiredAt
-      if (due < 0 && row.mode = "slow" && row.previewVisible)
+      if (due < 0 && row.mode = "slow")
         due := row.slowAt
       if (due >= 0 && (!IsObject(candidate) || due < candidate.due))
         candidate := {id: runtimeRecordId, due: due}

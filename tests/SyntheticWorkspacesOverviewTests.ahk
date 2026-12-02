@@ -965,6 +965,48 @@ class SyntheticWorkspacesOverviewTests {
       Yunit.assert(fixture.Runtime.ResizeCount = 1 && fixture.Runtime.SwitchingEnabled)
     } finally fixture.Stop()
   }
+
+  T42_V2FocusHistorySurvivesShellFocusAndDoesNotChangeTheCommandRevision() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Overview.UseOverviewV2 := true
+      fixture.Runtime.ForegroundId := ""
+      north := fixture.Runtime.Model.GetWorkspace("workspace-1")
+      recent := fixture.Runtime.Cache.GetByHwnd(1001)
+      neighbor := fixture.Runtime.AddWindow(1003, "workspace-1", "Another editor")
+      north.FocusHistory := [neighbor.RuntimeRecordId, recent.RuntimeRecordId]
+      fixture.Overview.Show()
+      before := fixture.Overview.GetState()
+      byRank := Map()
+      for record in before["workspaces"][1]["windows"]
+        byRank[record["runtimeRecordId"]] := record["focusRank"]
+      Yunit.assert(before["activeWindowRuntimeId"] = "" && byRank[neighbor.RuntimeRecordId] = 1 && byRank[recent.RuntimeRecordId] = 2)
+      Yunit.assert(before["workspaces"][3]["windows"][1]["focusRank"] = 1, "inactive workspaces keep their own history")
+      north.FocusHistory := [recent.RuntimeRecordId, neighbor.RuntimeRecordId]
+      after := fixture.Overview.GetState()
+      Yunit.assert(after["modelRevision"] > before["modelRevision"] && after["commandRevision"] = before["commandRevision"])
+    } finally fixture.Stop()
+  }
+
+  T43_V2SnapIsOffByDefaultAndIndependentOfWinDrag() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Overview.ReadMoveSnap := () => Map("enabled", true, "distance", 18, "neighborEnabled", true, "neighborDistance", 30)
+      fixture.Overview.Show()
+      legacy := fixture.Overview.GetState()["moveSnap"]
+      Yunit.assert(legacy["enabled"] && legacy["distance"] = 18 && legacy["neighborDistance"] = 30)
+      fixture.Overview.UseOverviewV2 := true
+      overview := fixture.Overview.GetState()["moveSnap"]
+      Yunit.assert(!overview["enabled"] && !overview["neighborEnabled"] && overview["distance"] = 8)
+      fixture.Overview.OverviewSnapEnabled := true
+      fixture.Overview.OverviewSnapThreshold := 6
+      overview := fixture.Overview.GetState()["moveSnap"]
+      Yunit.assert(overview["enabled"] && overview["neighborEnabled"] && overview["distance"] = 6 && overview["neighborDistance"] = 6)
+      fixture.Overview.OverviewSnapThreshold := 0
+      overview := fixture.Overview.GetState()["moveSnap"]
+      Yunit.assert(!overview["enabled"] && !overview["neighborEnabled"])
+    } finally fixture.Stop()
+  }
 }
 
 TrySyntheticOverviewMidCommandPush(fixture, counts) {

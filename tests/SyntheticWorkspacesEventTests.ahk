@@ -4,6 +4,7 @@
 #Include Yunit\Stdout.ahk
 #Include DescriptorTestHelpers.ahk
 #Include ..\plugins\SyntheticWorkspaces\WorkspaceRuntime.ahk
+#Include ..\plugins\SyntheticWorkspaces\Windows\WindowBackend.ahk
 #Include ..\plugins\SyntheticWorkspaces\Windows\WindowEventService.ahk
 
 if (A_Args.Length && A_Args[1] = "--cli")
@@ -181,6 +182,35 @@ class SyntheticWorkspaceEventServiceTestDouble {
    }
 }
 
+class SyntheticWorkspaceGeometryEventBackendDouble extends SyntheticWorkspaceEventBackendTestDouble {
+   GeometryReads := []
+
+   ReadGeometryEventSnapshot(windowHwnd, cachedStackIndex) {
+      this.GeometryReads.Push([windowHwnd, cachedStackIndex])
+      if (!this.SnapshotsByHwnd.Has(windowHwnd))
+         return 0
+      snapshot := this.SnapshotsByHwnd[windowHwnd].Clone()
+      snapshot["stackIndex"] := cachedStackIndex
+      return snapshot
+   }
+}
+
+class SyntheticWorkspaceNativeGeometryReaderDouble extends WindowsSyntheticWorkspaceWindowBackend {
+   __New() {
+      super.__New(0, 0, 1)
+      this.StackReads := 0
+   }
+
+   _isWindow(windowHwnd) => windowHwnd = 1301
+
+   _readStackIndex(windowHwnd) {
+      this.StackReads += 1
+      return 3
+   }
+
+   _readWindowSnapshot(windowHwnd, stackIndex) => CreateSyntheticWorkspaceEventSnapshot(windowHwnd, Map("stackIndex", stackIndex))
+}
+
 class SyntheticWorkspacesEventTests {
    T01_CreateEventReadsOnlyTheNewWindow() {
       global Yunit
@@ -338,15 +368,101 @@ class SyntheticWorkspacesEventTests {
       Yunit.assert(persistence.Resolves = 1 && runtime.Cache.GetByHwnd(1001).State.Observed["geometry"]["left"] = 100, "an empty batch must do no work and keep the latest observed state")
       runtime.Stop()
    }
+
+   T11_ActiveGeometryBatchUpdatesOnlyTheChangedWindow() {
+      active := CreateSyntheticWorkspaceEventSnapshot(1101, Map("stackIndex", 7))
+      bystander := CreateSyntheticWorkspaceEventSnapshot(1102)
+      backend := SyntheticWorkspaceGeometryEventBackendDouble([active, bystander])
+      events := SyntheticWorkspaceBatchEventDouble()
+      persistence := SyntheticWorkspaceEventPersistenceDouble()
+      runtime := SyntheticWorkspaceRuntime(CreateSyntheticWorkspaceEventModel(), backend, 0, events, 0, 0, persistence)
+      runtime.Start()
+      try {
+         persistence.Resolves := 0
+         persistence.Saves := 0
+         changes := []
+         thumbnails := []
+         runtime.OnChanged := changes.Push.Bind(changes, true)
+         runtime.Cache.OnThumbnailRecordChanged := thumbnails.Push.Bind(thumbnails)
+         activeRecord := runtime.Cache.GetByHwnd(1101)
+         bystanderRecord := runtime.Cache.GetByHwnd(1102)
+         bystanderRecord.State.Desired["geometry"] := Map("left", 35, "top", 20, "width", 800, "height", 600)
+         Loop 20 {
+            active["geometry"]["left"] := 20 + A_Index
+            events.Emit("geometry", 1101)
+         }
+         Yunit.assert(!thumbnails.Length, "moving without a size change must not wake thumbnail capture")
+         active["geometry"]["height"] := 620
+         events.Emit("geometry", 1101)
+         Yunit.assert(thumbnails.Length = 1 && thumbnails[1] = activeRecord.RuntimeRecordId)
+         Yunit.assert(backend.GeometryReads.Length = 21 && backend.GeometryReads[21][1] = 1101 && backend.GeometryReads[21][2] = 7, "read one exact window with its cached rank per event")
+         Yunit.assert(backend.SingleReadCount = 0 && backend.ReconciliationReadCount = 0 && events.ReconciliationRequests = 0, "ordinary movement must not request a full read or stack repair")
+         Yunit.assert(!persistence.Resolves && !persistence.Saves && !changes.Length, "leave publication and saving until the end of the batch")
+         events.OnBatchCompleted.Call()
+         Yunit.assert(!persistence.Resolves && persistence.Saves = 1 && !persistence.LastSaveImmediate && changes.Length = 1, "save once without synchronously resolving identity")
+         Yunit.assert(activeRecord.State.Observed["geometry"]["left"] = 40 && activeRecord.State.Desired["geometry"]["height"] = 620, "the latest frame must be ready for the deferred save")
+         Yunit.assert(bystanderRecord.State.Observed["geometry"]["left"] = 10 && bystanderRecord.State.Desired["geometry"]["left"] = 35, "do not refresh or capture unchanged windows")
+         events.Emit("geometry", 1101)
+         events.OnBatchCompleted.Call()
+         Yunit.assert(persistence.Saves = 1 && changes.Length = 1 && thumbnails.Length = 1, "an unchanged frame must not save or publish again")
+      } finally runtime.Stop()
+   }
+
+   T12_ChangedMonitorProcessOrStateKeepsFullGeometryChecks() {
+      for overrideFields in [Map("monitor", Map("handle", 2)), Map("pid", 7301), Map("maximized", true)] {
+         backend := SyntheticWorkspaceGeometryEventBackendDouble([CreateSyntheticWorkspaceEventSnapshot(1201)])
+         events := SyntheticWorkspaceBatchEventDouble()
+         persistence := SyntheticWorkspaceEventPersistenceDouble()
+         runtime := SyntheticWorkspaceRuntime(CreateSyntheticWorkspaceEventModel(), backend, 0, events, 0, 0, persistence)
+         runtime.Start()
+         try {
+            persistence.Resolves := 0
+            persistence.Saves := 0
+            priorId := runtime.Cache.GetByHwnd(1201).RuntimeRecordId
+            backend.SetSnapshot(CreateSyntheticWorkspaceEventSnapshot(1201, overrideFields))
+            events.Emit("geometry", 1201)
+            Yunit.assert(backend.GeometryReads.Length = 1 && backend.SingleReadCount = 1 && events.ReconciliationRequests = 1, "fall back to the full snapshot and schedule reconciliation")
+            record := runtime.Cache.GetByHwnd(1201)
+            if (overrideFields.Has("pid"))
+               Yunit.assert(record.Pid = 7301 && record.RuntimeRecordId != priorId, "do not reuse a replaced process lifetime")
+            if (overrideFields.Has("monitor"))
+               Yunit.assert(record.State.Observed["monitor"]["handle"] = 2)
+            if (overrideFields.Has("maximized"))
+               Yunit.assert(record.State.Observed["maximized"])
+            events.OnBatchCompleted.Call()
+            Yunit.assert(persistence.Resolves = 1 && persistence.Saves = 1, "the ordinary batch must still resolve identity")
+         } finally runtime.Stop()
+      }
+   }
+
+   T13_NativeGeometryReadUsesCachedRankWithoutStackRead() {
+      backend := SyntheticWorkspaceNativeGeometryReaderDouble()
+      hiddenMode := A_DetectHiddenWindows
+      try {
+         quick := backend.ReadGeometryEventSnapshot(1301, 8)
+         Yunit.assert(quick["classification"] = "managed" && quick["stackIndex"] = 8 && backend.StackReads = 0)
+         Yunit.assert(!backend.ReadGeometryEventSnapshot(1302, 8), "an absent window must not keep its cached snapshot")
+         full := backend.ReadWindowSnapshot(1301)
+         Yunit.assert(full["classification"] = "managed" && full["stackIndex"] = 3 && backend.StackReads = 1)
+         Yunit.assert(A_DetectHiddenWindows = hiddenMode, "a bounded read must restore the script's prior hidden-window option")
+      } finally backend.Close()
+   }
 }
 
 class SyntheticWorkspaceBatchEventDouble extends SyntheticWorkspaceEventServiceTestDouble {
    OnBatchCompleted := 0
+   ReconciliationRequests := 0
+
+   RequestReconciliation() {
+      this.ReconciliationRequests += 1
+      return true
+   }
 }
 
 class SyntheticWorkspaceEventPersistenceDouble {
    Resolves := 0
    Saves := 0
+   LastSaveImmediate := false
    Attach(runtime) => true
    Open() => true
    Close() => true
@@ -356,6 +472,7 @@ class SyntheticWorkspaceEventPersistenceDouble {
    }
    Save(immediate:=false) {
       this.Saves += 1
+      this.LastSaveImmediate := immediate
       return true
    }
 }

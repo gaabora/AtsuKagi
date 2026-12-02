@@ -72,12 +72,20 @@ class WindowsSyntheticWorkspaceWindowBackend {
   }
 
   ReadWindowSnapshot(windowHwnd) {
+    return this._readSingleWindowSnapshot(windowHwnd)
+  }
+
+  ReadGeometryEventSnapshot(windowHwnd, cachedStackIndex) {
+    return this._readSingleWindowSnapshot(windowHwnd, cachedStackIndex)
+  }
+
+  _readSingleWindowSnapshot(windowHwnd, cachedStackIndex?) {
     if (!windowHwnd || !this._isWindow(windowHwnd))
       return 0
     previousDetectHiddenWindows := A_DetectHiddenWindows
     DetectHiddenWindows(true)
     try {
-      stackIndex := this._readStackIndex(windowHwnd)
+      stackIndex := IsSet(cachedStackIndex) ? cachedStackIndex : this._readStackIndex(windowHwnd)
       try snapshot := this._readWindowSnapshot(windowHwnd, stackIndex)
       catch Error as snapshotError {
         if (!this._isWindow(windowHwnd))

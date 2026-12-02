@@ -1,6 +1,10 @@
+#Include SettingsWindowBounds.ahk
+
 class AKGui extends AKBase {
   static PREFERRED_APP_MODE := { Default: 0, AllowDark: 1, ForceDark: 2, ForceLight: 3, Max: 4 }
   static QUOTE_CHAR := Chr(34)
+  static WM_WINDOWPOSCHANGED := 0x0047
+  static SW_SHOW := 5
   _settingsGui := 0
   _isLogPageActive := false
   _hotkeyRecorder := unset
@@ -10,6 +14,10 @@ class AKGui extends AKBase {
   _settingsRequestSequence := 0
   _workspaceActionRequest := 0
   _workspaceActionTimer := 0
+  _settingsBoundsStore := 0
+  _settingsNormalBounds := 0
+  _settingsPositionCallback := 0
+  _settingsExitCallback := 0
 
   __New(App) {
     this.App := App
@@ -58,6 +66,8 @@ class AKGui extends AKBase {
         this._activateSettingsWindow()
         return
       } catch {
+        try this._saveSettingsWindowBounds()
+        this._stopSettingsBoundsTracking()
         this._settingsGui := 0
       }
     }
@@ -102,7 +112,7 @@ class AKGui extends AKBase {
     nw.AddCallbackToScript("SetLogPageActive", (wv, active:=0) => this._setLogPageActive(active))
     nw.AddCallbackToScript("GetLogsSince", (wv, lastId:=0) => jsongo.Stringify(AKBase.GetUiLogsSince(Integer(lastId))))
     nw.AddCallbackToScript("ClearLogs", (wv, *) => AKBase.ClearLogs())
-    nw.AddCallbackToScript("CloseSettings", (wv, *) => this._closeSettings())
+    nw.AddCallbackToScript("CloseSettings", (wv, *) => this._closeSettings(nw))
     nw.AddCallbackToScript("BrowseForFile", (wv, currentPath:="") => this._browseForFile(currentPath))
     nw.AddCallbackToScript("OpenDevTools", (wv, *) => this._openDevTools())
     this._traceSettingsStartup("Callback registration end")
@@ -110,12 +120,13 @@ class AKGui extends AKBase {
     ; Populate form after page finishes loading
     nw.DOMContentLoaded((ICoreWebView2, Args) => this._onSettingsDocumentReady(nw))
 
-    nw.OnEvent("Close", (*) => this._onSettingsClosed())
+    nw.OnEvent("Close", (*) => this._closeSettings(nw))
     this._traceSettingsStartup("Navigate begin")
     nw.Navigate("includes/ui/settings.html")
     this._traceSettingsStartup("Navigate end")
     this._traceSettingsStartup("Show begin")
-    nw.Show("w820 h560") ; TODO: save size/position of conf window, before restoring (probably using some global restore function and inside it check if window restores to visible area, not off-screen and to active monitor) -need to think about this kind of behavior globally for any app and possible problems
+    this._showSettingsAtSavedBounds(nw)
+    this._startSettingsBoundsTracking()
     this._traceSettingsStartup("Show end")
     ; if (this.App.Config.GENERAL.DebugLevel >= 4)
     ;   this._openDevTools()
@@ -211,8 +222,107 @@ class AKGui extends AKBase {
     WinActivate("ahk_id " this._settingsGui.hWnd)
   }
 
+  _showSettingsAtSavedBounds(view) {
+    if (!IsObject(this._settingsBoundsStore))
+      this._settingsBoundsStore := AKSettingsWindowBounds(this.App.GetConfigFilePath())
+    bounds := 0
+    try bounds := this._fitSettingsWindowBounds(this._settingsBoundsStore.Load())
+    if (IsObject(bounds)) {
+      ; Show Hide lets WebViewGui initialize without activating. Use outer screen pixels for the final bounds.
+      view.Show("Hide")
+      if (DllCall("SetWindowPos", "Ptr", view.Hwnd, "Ptr", 0, "Int", bounds.left, "Int", bounds.top, "Int", bounds.width, "Int", bounds.height, "UInt", WindowFlags.SWP_NOZORDER | WindowFlags.SWP_NOACTIVATE)) {
+        DllCall("ShowWindow", "Ptr", view.Hwnd, "Int", AKGui.SW_SHOW)
+        return
+      }
+    }
+    view.Show("w" AKSettingsWindowBounds.DefaultWidth " h" AKSettingsWindowBounds.DefaultHeight)
+  }
+
+  _fitSettingsWindowBounds(saved) {
+    cursor := Buffer(8, 0)
+    hasCursor := DllCall("GetCursorPos", "Ptr", cursor)
+    cursorX := NumGet(cursor, 0, "Int")
+    cursorY := NumGet(cursor, 4, "Int")
+    primaryIndex := MonitorGetPrimary()
+    workAreas := []
+    fallback := 0
+    primary := 0
+    Loop MonitorGetCount() {
+      idx := A_Index
+      MonitorGetWorkArea(idx, &left, &top, &right, &bottom)
+      if (right <= left || bottom <= top)
+        continue
+      area := {left: left, top: top, right: right, bottom: bottom}
+      workAreas.Push(area)
+      if (idx = primaryIndex)
+        primary := area
+      if (hasCursor && !IsObject(fallback)) {
+        MonitorGet(idx, &screenLeft, &screenTop, &screenRight, &screenBottom)
+        if (cursorX >= screenLeft && cursorX < screenRight && cursorY >= screenTop && cursorY < screenBottom)
+          fallback := area
+      }
+    }
+    if (!IsObject(fallback))
+      fallback := IsObject(primary) ? primary : workAreas.Length ? workAreas[1] : 0
+    return AKSettingsWindowBounds.Fit(saved, workAreas, fallback, A_ScreenDPI / 96)
+  }
+
+  _startSettingsBoundsTracking() {
+    this._settingsNormalBounds := this._readSettingsWindowBounds(this._settingsGui.Hwnd)
+    this._settingsPositionCallback := this._onSettingsPositionChanged.Bind(this)
+    this._settingsExitCallback := this._onSettingsExit.Bind(this)
+    OnMessage(AKGui.WM_WINDOWPOSCHANGED, this._settingsPositionCallback)
+    OnExit(this._settingsExitCallback)
+  }
+
+  _stopSettingsBoundsTracking() {
+    if (IsObject(this._settingsPositionCallback))
+      OnMessage(AKGui.WM_WINDOWPOSCHANGED, this._settingsPositionCallback, 0)
+    if (IsObject(this._settingsExitCallback))
+      OnExit(this._settingsExitCallback, 0)
+    this._settingsPositionCallback := 0
+    this._settingsExitCallback := 0
+    this._settingsNormalBounds := 0
+  }
+
+  _onSettingsPositionChanged(wParam, lParam, message, windowHwnd) {
+    try {
+      if (IsObject(this._settingsGui) && windowHwnd = this._settingsGui.Hwnd)
+        this._rememberSettingsWindowBounds(windowHwnd)
+    }
+  }
+
+  _readSettingsWindowBounds(windowHwnd) {
+    try {
+      if (WinGetMinMax(windowHwnd) != 0)
+        return 0
+      WinGetPos(&left, &top, &width, &height, windowHwnd)
+      if (width > 0 && height > 0)
+        return {left: left, top: top, width: width, height: height}
+    }
+    return 0
+  }
+
+  _rememberSettingsWindowBounds(windowHwnd) {
+    bounds := this._readSettingsWindowBounds(windowHwnd)
+    if (IsObject(bounds))
+      this._settingsNormalBounds := bounds
+  }
+
+  _saveSettingsWindowBounds() {
+    if (!IsObject(this._settingsGui) || !IsObject(this._settingsBoundsStore))
+      return false
+    this._rememberSettingsWindowBounds(this._settingsGui.Hwnd)
+    return this._settingsBoundsStore.Save(this._settingsNormalBounds)
+  }
+
+  _onSettingsExit(*) {
+    try this._saveSettingsWindowBounds()
+    return 0
+  }
+
   _getWebViewSettings() {
-    settings := {DefaultWidth: 820, DefaultHeight: 560} ;FIXME: refactor to use configurable default size and save size position on close, but on restore also check is it visible on monitor where mouse pointer is and if not move there
+    settings := {DefaultWidth: AKSettingsWindowBounds.DefaultWidth, DefaultHeight: AKSettingsWindowBounds.DefaultHeight}
     bits := A_PtrSize * 8
     dllRelPath :=  bits "bit\\WebView2Loader.dll"
 
@@ -468,31 +578,23 @@ class AKGui extends AKBase {
     return selectedPath
   }
 
-  _closeSettings() {
-    this._cancelPendingWorkspaceSettingsAction()
-    if (this._settingsGui != 0) {
-      nw := this._settingsGui
-      this._isLogPageActive := false
-      AKBase.SetLogPushHandler(0)
-      this._hotkeyRecorder.StopRecording()
-      this._resumeHotkeysAfterRecording()
-      this._settingsGui := 0
-      this._settingsOpenPage := ""
-      this._settingsPageRequest := 0
-      try nw.Destroy()
-    }
-  }
-
-  _onSettingsClosed() {
+  _closeSettings(view:=0) {
+    if (!IsObject(this._settingsGui) || (IsObject(view) && this._settingsGui != view))
+      return true
+    view := this._settingsGui
+    try this._saveSettingsWindowBounds()
+    this._stopSettingsBoundsTracking()
     this._cancelPendingWorkspaceSettingsAction()
     this._isLogPageActive := false
     AKBase.SetLogPushHandler(0)
     this._hotkeyRecorder.StopRecording()
     this._resumeHotkeysAfterRecording()
-    this.outputDebugLine(AKApp.LOG_DEBUG, "Settings window closed", Map("source", "core"))
     this._settingsGui := 0
     this._settingsOpenPage := ""
     this._settingsPageRequest := 0
+    try view.Destroy()
+    this.outputDebugLine(AKApp.LOG_DEBUG, "Settings window closed", Map("source", "core"))
+    return true
   }
 
   _suspendHotkeysForRecording() {

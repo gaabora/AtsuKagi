@@ -1,6 +1,8 @@
 #Include ThumbnailCache.ahk
 
 class SyntheticWorkspaceThumbnailCoordinator {
+  static ObserveBatchSize := 8
+
   __New(runtime, worker, modeForRecord, onImage, clock:=0, schedule:=0, cancelTimer:=0) {
     this._runtime := runtime
     this._worker := worker
@@ -64,11 +66,13 @@ class SyntheticWorkspaceThumbnailCoordinator {
     this._visible := runtimeRecordIds.Clone()
     for runtimeRecordId in previous {
       if (!this._visible.Has(runtimeRecordId)) {
-        this._dirty[runtimeRecordId] := true
+        this._images.Hide(runtimeRecordId)
         if (this._replayPending.Has(runtimeRecordId))
           this._replayPending.Delete(runtimeRecordId)
       }
     }
+    if (IsObject(this._flight) && !this._visible.Has(this._flight.job["id"]))
+      this._cancelFlight()
     for runtimeRecordId in this._visible {
       if (!previous.Has(runtimeRecordId)) {
         this._dirty[runtimeRecordId] := true
@@ -78,6 +82,8 @@ class SyntheticWorkspaceThumbnailCoordinator {
     }
     if (this._dirty.Count)
       this._requestTick(1)
+    else if (!this._visible.Count && this._scheduledAt >= 0)
+      this._cancelScheduledTick()
     return true
   }
 
@@ -111,7 +117,7 @@ class SyntheticWorkspaceThumbnailCoordinator {
     if (!this._isManagedRoot(record) || this._identity(record) !== this._observed.Get(runtimeRecordId, "") || this._mode(record) = "off")
       return 0
     if (!this._isCurrent(record) || this._isProtected(record)) {
-      this._onRecordChanged(runtimeRecordId)
+      this._queueObservation(runtimeRecordId)
       return 0
     }
     return this._images.GetImageEntry(runtimeRecordId)
@@ -120,6 +126,15 @@ class SyntheticWorkspaceThumbnailCoordinator {
   _onRecordChanged(runtimeRecordId) {
     if (!this._started || (!this._visible.Has(runtimeRecordId) && !this._observed.Has(runtimeRecordId)))
       return
+    if (!this._visible.Has(runtimeRecordId)) {
+      record := this._runtime.Cache.GetByRuntimeId(runtimeRecordId)
+      if (this._isManagedRoot(record) && !record.CaptureProtected && this._identity(record) == this._observed[runtimeRecordId])
+        return
+    }
+    this._queueObservation(runtimeRecordId)
+  }
+
+  _queueObservation(runtimeRecordId) {
     this._dirty[runtimeRecordId] := true
     this._requestTick(1)
   }
@@ -150,8 +165,12 @@ class SyntheticWorkspaceThumbnailCoordinator {
     try {
       changed := this._dirty
       this._dirty := Map()
-      for runtimeRecordId in changed
-        this._observe(runtimeRecordId)
+      for runtimeRecordId in changed {
+        if (A_Index <= SyntheticWorkspaceThumbnailCoordinator.ObserveBatchSize)
+          this._observe(runtimeRecordId)
+        else
+          this._dirty[runtimeRecordId] := true
+      }
       this._replayVisibleImages()
       if (IsObject(this._flight) && this._flight.finished)
         this._finishFlight()
@@ -195,7 +214,7 @@ class SyntheticWorkspaceThumbnailCoordinator {
     if (this._observed.Has(runtimeRecordId) && this._observed[runtimeRecordId] !== identity)
       this._forget(runtimeRecordId)
     visible := this._visible.Has(runtimeRecordId)
-    if (!visible && !this._images.Has(runtimeRecordId))
+    if (!visible)
       return
     geometry := record.State.Observed.Get("geometry", Map())
     width := geometry.Get("width", 0)
@@ -205,12 +224,12 @@ class SyntheticWorkspaceThumbnailCoordinator {
       return
     }
     eligible := this._isEligible(record)
-    this._images.Observe(runtimeRecordId, width, height, eligible, mode, visible)
+    this._images.Observe(runtimeRecordId, width, height, eligible, mode, true)
     if (this._images.Has(runtimeRecordId))
       this._observed[runtimeRecordId] := identity
     if (IsObject(this._flight) && this._flight.job["id"] = runtimeRecordId) {
       job := this._flight.job
-      if (!eligible || width != job["width"] || height != job["height"] || (!job["required"] && (mode != "slow" || !visible)))
+      if (!eligible || width != job["width"] || height != job["height"] || (!job["required"] && mode != "slow"))
         this._cancelFlight()
     }
   }
@@ -226,15 +245,22 @@ class SyntheticWorkspaceThumbnailCoordinator {
       this._images.Complete(job)
       return
     }
-    this._flight := {job: job, finished: false, dataUri: ""}
+    flight := {job: job, finished: false, dataUri: ""}
+    this._flight := flight
     accepted := false
-    try accepted := this._worker.Start(record.Hwnd, record.Pid, this._workerFinished.Bind(this, job["generation"]))
+    if (this._visible.Has(runtimeRecordId) && this._flight = flight)
+      try accepted := this._worker.Start(record.Hwnd, record.Pid, this._workerFinished.Bind(this, job["generation"]))
+    if (this._flight != flight) {
+      if (accepted)
+        try this._worker.Cancel()
+      return
+    }
     if (!accepted)
       this._workerFinished(job["generation"], "")
   }
 
   _workerFinished(generation, dataUri) {
-    if (!this._started || !IsObject(this._flight) || this._flight.job["generation"] != generation || this._flight.finished)
+    if (!this._started || !IsObject(this._flight) || this._flight.job["generation"] != generation || this._flight.finished || !this._visible.Has(this._flight.job["id"]))
       return
     this._flight.finished := true
     this._flight.dataUri := dataUri
@@ -246,7 +272,10 @@ class SyntheticWorkspaceThumbnailCoordinator {
     job := flight.job
     runtimeRecordId := job["id"]
     record := this._runtime.Cache.GetByRuntimeId(runtimeRecordId)
-    if (!this._matchesJob(record, job)) {
+    matched := this._matchesJob(record, job)
+    if (this._flight != flight)
+      return
+    if (!matched) {
       this._observe(runtimeRecordId)
       this._flight := 0
       this._images.Complete(job)
@@ -257,16 +286,17 @@ class SyntheticWorkspaceThumbnailCoordinator {
     if (this._images.Complete(job, flight.dataUri, evicted)) {
       for evictedId in evicted
         this._notifyImage(evictedId, this._images.NextClearGeneration(), "")
-      this._notifyImage(runtimeRecordId, job["generation"], flight.dataUri)
-    } else if (this._images.ClearImage(runtimeRecordId))
+      if (this._visible.Has(runtimeRecordId))
+        this._notifyImage(runtimeRecordId, job["generation"], flight.dataUri)
+    } else if (this._visible.Has(runtimeRecordId) && this._images.ClearImage(runtimeRecordId))
       this._notifyImage(runtimeRecordId, this._images.NextClearGeneration(), "")
   }
 
   _matchesJob(record, job) {
-    if (!this._isManagedRoot(record) || !this._isEligible(record) || this._identity(record) !== this._observed.Get(job["id"], "") || !this._isCurrent(record) || this._isProtected(record))
+    if (!this._visible.Has(job["id"]) || !this._isManagedRoot(record) || !this._isEligible(record) || this._identity(record) !== this._observed.Get(job["id"], "") || !this._isCurrent(record) || this._isProtected(record))
       return false
     mode := this._mode(record)
-    if (mode = "off" || (!job["required"] && (mode != "slow" || !this._visible.Has(job["id"]))))
+    if (mode = "off" || (!job["required"] && mode != "slow"))
       return false
     geometry := record.State.Observed.Get("geometry", Map())
     return geometry.Get("width", 0) = job["width"] && geometry.Get("height", 0) = job["height"]

@@ -218,7 +218,7 @@ class SyntheticWorkspaces extends AKPlugin {
   }
 
   OnConfigChanged(key, value) {
-    if (key = "OverviewOnAllMonitors" || key = "OverviewResizeGesture") {
+    if (key = "OverviewOnAllMonitors" || key = "OverviewResizeGesture" || key = "OverviewSnapEnabled" || key = "OverviewSnapThreshold") {
       this._configureOverviewOptions()
       return
     }
@@ -440,6 +440,10 @@ class SyntheticWorkspaces extends AKPlugin {
       this._overviewRuntime.ShowOnAllMonitors := allMonitors = true || StrLower(Trim("" allMonitors)) = "true"
       resizeGesture := this.Config.Has("OverviewResizeGesture") ? this.Config["OverviewResizeGesture"] : "right"
       this._overviewRuntime.ResizeGesture := RegExMatch(resizeGesture, "^(right|alt-right|ctrl-right|shift-right|off)$") ? resizeGesture : "right"
+      snapValue := this.Config.Has("OverviewSnapEnabled") ? this.Config["OverviewSnapEnabled"] : false
+      this._overviewRuntime.OverviewSnapEnabled := snapValue = true || StrLower(Trim("" snapValue)) = "true"
+      snapDistance := this.Config.Has("OverviewSnapThreshold") ? this.Config["OverviewSnapThreshold"] : 8
+      this._overviewRuntime.OverviewSnapThreshold := IsInteger(snapDistance) ? Min(60, Max(0, Integer(snapDistance))) : 8
       if (HasMethod(this._overviewRuntime, "RequestUpdate"))
         this._overviewRuntime.RequestUpdate()
     }
