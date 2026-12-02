@@ -89,6 +89,17 @@ class WindowsSyntheticWorkspaceWindowBackend {
     }
   }
 
+  IsCaptureProtected(windowHwnd) {
+    affinity := 0
+    ; A failed read is not permission. Windows Graphics Capture still decides whether it can return a frame.
+    return !!DllCall("GetWindowDisplayAffinity", "Ptr", windowHwnd, "UInt*", &affinity) && affinity != 0
+  }
+
+  IsThumbnailTargetCurrent(windowHwnd, expectedPid) {
+    actualPid := 0
+    return !!DllCall("GetWindowThreadProcessId", "Ptr", windowHwnd, "UInt*", &actualPid, "UInt") && actualPid = expectedPid
+  }
+
   ReadWindowSnapshots(windowHwnds) {
     if (!(windowHwnds is Array))
       throw TypeError("Window snapshot batch requires an Array")

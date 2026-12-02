@@ -617,6 +617,7 @@ function journalDom() {
       cloneNode(deep) {
         const copy = makeElement(this.id, this.tag);
         copy.className = this.className;
+        copy.src = this.src;
         Object.assign(copy.style, this.style);
         Object.assign(copy.attributes, this.attributes);
         Object.assign(copy.dataset, this.dataset);
@@ -646,7 +647,7 @@ function journalDom() {
   const window = {
     document, navigator: { clipboard: { async writeText(text) { copiedText = text; } } },
     performance: { now: () => 10 },
-    chrome: { webview: { hostObjects: Object.fromEntries(['GetWorkspaceOverviewState', 'MoveWorkspaceWindow', 'FocusWorkspaceWindow', 'SwitchWorkspace', 'CloseWorkspaceOverview'].map(command => [command, neverReply(command)])) } },
+    chrome: { webview: { hostObjects: Object.fromEntries(['GetWorkspaceOverviewState', 'MoveWorkspaceWindow', 'FocusWorkspaceWindow', 'SwitchWorkspace', 'CloseWorkspaceOverview', 'SetWorkspaceThumbnailMode'].map(command => [command, neverReply(command)])) } },
     addEventListener() {}, requestAnimationFrame(callback) { frames.push(callback); },
     setTimeout(callback) { const timerId = nextTimer++; timers.set(timerId, callback); return timerId; },
     clearTimeout(timerId) { timers.delete(timerId); }
@@ -988,6 +989,92 @@ test('T65_DragKeepsFullCardAtThePointerAndClearsItOnCancel', () => {
   grid.listeners.pointercancel(pointer);
   assert.equal(fixture.document.body.querySelector('.drag-ghost'), null);
   assert.equal(fixture.commands.filter(request => request.command === 'MoveWorkspaceWindow').length, 0);
+});
+
+function thumbnailState(revision = 1, mode = 'resize') {
+  const snapshot = state(revision);
+  snapshot.thumbnailCaptureAvailable = true;
+  for (const window of snapshot.workspaces[0].windows) Object.assign(window, { thumbnailAppId: 'app-editor', thumbnailMode: mode });
+  return snapshot;
+}
+
+test('T66_ThumbnailPatchesTheExistingCardAndRejectsLateOrUnsafeFrames', () => {
+  const fixture = journalDom();
+  fixture.ready();
+  const receiver = fixture.window.WorkspaceOverview;
+  receiver.receiveState(thumbnailState(2));
+  fixture.flushFrames();
+  const grid = fixture.elements.get('workspace-grid');
+  const card = grid.querySelector('.window-rect');
+  const frame = { sessionId: 1, runtimeRecordId: 'window-one', generation: 3, dataUri: 'data:image/jpeg;base64,/9j/AAAA' };
+  const before = receiver.getRenderStats();
+  assert.equal(receiver.receiveThumbnail({ ...frame, dataUri: 'https://bad.invalid/image.jpeg' }), false);
+  assert.equal(receiver.receiveThumbnail({ ...frame, dataUri: 'data:image/jpeg;base64,/9j/' + 'A'.repeat(349552) }), false);
+  assert.equal(receiver.receiveThumbnail(frame), true);
+  assert.equal(card.querySelector('.window-thumbnail').src, frame.dataUri);
+  assert.equal(card.querySelector('.window-thumbnail').draggable, false);
+  assert.equal(card.querySelector('.window-thumbnail').alt, '');
+  assert.equal(grid.querySelector('.window-rect'), card);
+  assert.deepEqual(receiver.getRenderStats(), before);
+  assert.equal(fixture.pendingFrames(), 0);
+  receiver.receiveThumbnail({ ...frame, generation: 2, dataUri: '' });
+  assert.equal(card.querySelector('.window-thumbnail').src, frame.dataUri);
+  receiver.receiveThumbnail({ ...frame, generation: 4, dataUri: '' });
+  receiver.receiveThumbnail(frame);
+  assert.equal(card.querySelector('.window-thumbnail'), null);
+  receiver.receiveThumbnail({ ...frame, generation: 5 });
+  assert.equal(receiver.clearThumbnails(1), true);
+  receiver.receiveThumbnail({ ...frame, generation: 6 });
+  assert.equal(card.querySelector('.window-thumbnail'), null, 'a late frame must not restore a hidden image');
+  receiver.receiveState({ ...thumbnailState(3), overviewSessionId: 2 });
+  receiver.receiveThumbnail({ ...frame, sessionId: 1, generation: 7 });
+  assert.equal(card.querySelector('.window-thumbnail'), null);
+  receiver.receiveThumbnail({ ...frame, sessionId: 2, generation: 7 });
+  assert.equal(card.querySelector('.window-thumbnail').src, frame.dataUri);
+});
+
+test('T67_PolicyOptionsAreDeduplicatedAndSendOnlyTypedFields', () => {
+  const fixture = journalDom();
+  fixture.ready();
+  fixture.window.WorkspaceOverview.receiveState(thumbnailState(2));
+  fixture.flushFrames();
+  const app = fixture.elements.get('thumbnail-app');
+  const mode = fixture.elements.get('thumbnail-mode');
+  assert.equal(app.children.length, 1, 'two windows of one app share one setting');
+  assert.equal(app.value, 'app-editor');
+  assert.equal(mode.value, 'resize');
+  fixture.document.activeElement = mode;
+  fixture.window.WorkspaceOverview.input('confirm', 'Enter');
+  assert.equal(fixture.commands.length, 1, 'a focused select must not confirm a workspace action');
+  mode.value = 'off';
+  mode.listeners.change();
+  const last = fixture.commands.at(-1);
+  assert.equal(last.command, 'SetWorkspaceThumbnailMode');
+  assert.deepEqual(Object.keys(last.payload).sort(), ['basedOnRevision', 'requestId', 'runtimeRecordId', 'thumbnailMode']);
+  assert.equal(last.payload.runtimeRecordId, 'window-one');
+  assert.equal(last.payload.thumbnailMode, 'off');
+});
+
+test('T68_DragClonesTheImageButPolicyOffClearsTheOriginalAndGhost', () => {
+  const fixture = journalDom();
+  fixture.ready();
+  const receiver = fixture.window.WorkspaceOverview;
+  receiver.receiveState(thumbnailState(2));
+  fixture.flushFrames();
+  const frame = { sessionId: 1, runtimeRecordId: 'window-one', generation: 5, dataUri: 'data:image/jpeg;base64,/9j/AAAA' };
+  receiver.receiveThumbnail(frame);
+  const grid = fixture.elements.get('workspace-grid');
+  const card = grid.querySelector('.window-rect');
+  const pointer = { target: card, button: 0, isPrimary: true, pointerId: 13, clientX: 18, clientY: 28, preventDefault() {} };
+  fixture.document.elementFromPoint = () => grid.querySelector('[data-slot="e"]');
+  grid.listeners.pointerdown(pointer);
+  grid.listeners.pointermove({ ...pointer, clientX: 40, clientY: 50 });
+  const ghost = fixture.document.body.querySelector('.drag-ghost');
+  assert.equal(ghost.querySelector('.window-thumbnail').src, frame.dataUri);
+  receiver.receiveState({ ...thumbnailState(3, 'off'), commandRevision: 2 });
+  assert.equal(ghost.querySelector('.window-thumbnail'), null);
+  assert.equal(card.querySelector('.window-thumbnail'), null);
+  grid.listeners.pointercancel(pointer);
 });
 
 async function copyChecks() {

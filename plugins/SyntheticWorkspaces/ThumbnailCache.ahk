@@ -72,7 +72,7 @@ class SyntheticWorkspaceThumbnailCache {
     return this._running.Clone()
   }
 
-  Complete(job, dataUri:="") {
+  Complete(job, dataUri:="", evicted:=0) {
     if (!IsObject(this._running) || !(job is Map) || job.Get("id", "") != this._running["id"] || job.Get("generation", 0) != this._running["generation"])
       return false
     finished := this._running
@@ -85,13 +85,34 @@ class SyntheticWorkspaceThumbnailCache {
     this._cachedBytes += 2 * (StrLen(dataUri) - StrLen(row.image))
     row.image := dataUri
     row.imageGeneration := finished["generation"]
-    this._trimImages()
+    this._trimImages(evicted)
     return true
   }
 
   GetImage(runtimeRecordId) {
     row := this._rows.Get(runtimeRecordId, 0)
     return IsObject(row) ? row.image : ""
+  }
+
+  GetImageEntry(runtimeRecordId) {
+    row := this._rows.Get(runtimeRecordId, 0)
+    return IsObject(row) && row.image != "" ? Map("generation", row.imageGeneration, "dataUri", row.image) : 0
+  }
+
+  Has(runtimeRecordId) => this._rows.Has(runtimeRecordId)
+
+  HasImage(runtimeRecordId) => this._rows.Has(runtimeRecordId) && this._rows[runtimeRecordId].imageGeneration > 0
+
+  NextClearGeneration() => ++this._lastGeneration
+
+  ClearImage(runtimeRecordId) {
+    if (!this.HasImage(runtimeRecordId))
+      return false
+    row := this._rows[runtimeRecordId]
+    this._cachedBytes -= 2 * StrLen(row.image)
+    row.image := ""
+    row.imageGeneration := 0
+    return true
   }
 
   Forget(runtimeRecordId) {
@@ -124,16 +145,19 @@ class SyntheticWorkspaceThumbnailCache {
     return candidate
   }
 
-  _trimImages() {
+  _trimImages(evicted) {
     while (this._cachedBytes > this._byteLimit) {
       oldest := 0
+      oldestId := ""
       for runtimeRecordId, row in this._rows {
-        if (row.image != "" && (!IsObject(oldest) || row.imageGeneration < oldest.imageGeneration))
+        if (row.image != "" && (!IsObject(oldest) || row.imageGeneration < oldest.imageGeneration)) {
           oldest := row
+          oldestId := runtimeRecordId
+        }
       }
-      this._cachedBytes -= 2 * StrLen(oldest.image)
-      oldest.image := ""
-      oldest.imageGeneration := 0
+      this.ClearImage(oldestId)
+      if (evicted is Array)
+        evicted.Push(oldestId)
     }
   }
 }

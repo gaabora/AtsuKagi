@@ -1,6 +1,7 @@
 #Include WorkspaceGeometry.ahk
 #Include SettingsDescriptor.ahk
 #Include WorkspaceDiagnostics.ahk
+#Include WorkspaceStateSchema.ahk
 #Include ..\..\lib\jsongo.ahk
 
 class SyntheticWorkspaceOverviewRuntime {
@@ -13,6 +14,9 @@ class SyntheticWorkspaceOverviewRuntime {
     this.ShowOnAllMonitors := false
     this.InputSettings := Map("confirmKeys", ["Enter", "E"], "backKeys", ["Escape", "Q"], "ownedCodes", [])
     this.OnOpenChanged := 0
+    this.ThumbnailCoordinator := 0
+    this._thumbnailAppIds := Map()
+    this._thumbnailViewIds := Map()
     this.LastError := ""
     this._running := false
     this._open := false
@@ -23,6 +27,7 @@ class SyntheticWorkspaceOverviewRuntime {
     this._commandRevision := 0
     this._lastCommandFingerprint := ""
     this._lastState := 0
+    this._lastSentRevision := -1
     this._pushScheduled := false
     this._requestReplies := Map()
     this._requestFingerprints := Map()
@@ -126,6 +131,8 @@ class SyntheticWorkspaceOverviewRuntime {
         this.Host.Open(this._commandCallback, state, false, true)
       else
         this.Host.Open(this._commandCallback, state, this.DimOtherMonitors)
+      this._lastSentRevision := state["modelRevision"]
+      this._syncThumbnailView(state)
       this._notifyOpenChanged(true)
       return true
     } catch Error as openError {
@@ -217,7 +224,7 @@ class SyntheticWorkspaceOverviewRuntime {
     for workspace in state["workspaces"] {
       windows := []
       for record in workspace["windows"]
-        windows.Push(Map("runtimeRecordId", record["runtimeRecordId"], "unsupported", record["unsupported"]))
+        windows.Push(Map("runtimeRecordId", record["runtimeRecordId"], "unsupported", record["unsupported"], "thumbnailAppId", record["thumbnailAppId"]))
       workspaces.Push(Map("id", workspace["id"], "slot", workspace["slot"], "windows", windows))
     }
     return this._json(Map("isOpen", state["isOpen"], "overviewSessionId", state["overviewSessionId"], "switchingEnabled", state["switchingEnabled"], "workspaces", workspaces))
@@ -316,6 +323,8 @@ class SyntheticWorkspaceOverviewRuntime {
           this.Runtime.Model.GetWorkspace(payload["workspaceId"])
           record := this._requireRecord(payload["runtimeRecordId"])
           this.Runtime.MoveWindowToWorkspace(payload["workspaceId"], record.Hwnd, true, record.RuntimeRecordId, Map("requestId", requestId, "command", commandName))
+        case "SetWorkspaceThumbnailMode":
+          this._setThumbnailMode(payload["runtimeRecordId"], payload["thumbnailMode"])
         case "CloseWorkspaceOverview":
           this.Hide()
       }
@@ -334,6 +343,10 @@ class SyntheticWorkspaceOverviewRuntime {
     capturedFocusId := this._capturedFocusId
     this._capturedFocusId := ""
     this._open := false
+    this._thumbnailAppIds.Clear()
+    this._thumbnailViewIds.Clear()
+    if (IsObject(this.ThumbnailCoordinator))
+      try this.ThumbnailCoordinator.SetPreviewVisible(Map())
     this._pushScheduled := false
     this._diagnosticsScheduled := false
     this._activityScheduled := false
@@ -506,10 +519,12 @@ class SyntheticWorkspaceOverviewRuntime {
       return
     }
     try {
-      previousRevision := this._revision
       state := this.GetState()
-      if (previousRevision != state["modelRevision"])
+      if (this._lastSentRevision != state["modelRevision"]) {
         this.Host.SendState(state)
+        this._lastSentRevision := state["modelRevision"]
+        this._syncThumbnailView(state)
+      }
     } catch Error as pushError
       this.LastError := pushError.Message
   }
@@ -528,6 +543,7 @@ class SyntheticWorkspaceOverviewRuntime {
     activeWorkspaceId := runtime.Model.GetActiveWorkspaceId()
     workspaces := []
     defaults := this._slotDefaults()
+    thumbnailAvailable := this._thumbnailAvailable()
     for slotId in SyntheticWorkspaceModel.GetSlotIds() {
       workspaceId := runtime.Model.GetWorkspaceIdForSlot(slotId)
       workspace := runtime.Model.GetWorkspace(workspaceId)
@@ -549,8 +565,20 @@ class SyntheticWorkspaceOverviewRuntime {
         appName := RegExReplace(record.ExecutableName, "i)\.exe$", "")
         if (appName = "")
           appName := record.WindowClass
+        thumbnailAppId := ""
+        thumbnailMode := ""
+        if (thumbnailAvailable && !unsupported) {
+          appKey := runtime.Persistence.GetThumbnailAppKey(record)
+          if (appKey != "") {
+            if (!this._thumbnailAppIds.Has(appKey))
+              this._thumbnailAppIds[appKey] := "app-" (this._thumbnailAppIds.Count + 1)
+            thumbnailAppId := this._thumbnailAppIds[appKey]
+            thumbnailMode := runtime.Persistence.GetThumbnailMode(record)
+          }
+        }
         windows.Push(Map("runtimeRecordId", record.RuntimeRecordId, "workspaceId", workspaceId, "title", record.DisplayTitle, "appName", appName,
           "color", this._color(record.BaseColor, workspaceColor), "icon", icon, "geometry", this._previewGeometry(record, rawMonitors),
+          "thumbnailAppId", thumbnailAppId, "thumbnailMode", thumbnailMode,
           "isActive", record.RuntimeRecordId = activeWindowId, "isLastActive", workspaceId != activeWorkspaceId && record.RuntimeRecordId = lastActiveId,
           "unsupported", unsupported, "needsIdentityRule", !!record.NeedsIdentityRule, "identityReason", record.IdentityReason,
           "sessionLabel", record.IdentitySessionLabel, "saveStatus", record.IdentitySaveStatus))
@@ -569,7 +597,54 @@ class SyntheticWorkspaceOverviewRuntime {
     if (lastError = "" && runtime.HasProp("Persistence") && IsObject(runtime.Persistence) && runtime.Persistence.LastError != "")
       lastError := "Changes are not saved. Check the workspace state file."
     return Map("activeWorkspaceId", activeWorkspaceId, "activeWindowRuntimeId", activeWindowId, "isOpen", this._open, "overviewSessionId", this._overviewSessionId, "switchingEnabled", switchingEnabled,
-      "monitors", monitors, "workspaces", workspaces, "input", this._clone(this.InputSettings), "lastError", lastError)
+      "monitors", monitors, "workspaces", workspaces, "input", this._clone(this.InputSettings), "lastError", lastError, "thumbnailCaptureAvailable", thumbnailAvailable)
+  }
+
+  PublishThumbnail(runtimeRecordId, generation, dataUri) {
+    if (!this._open || !HasMethod(this.Host, "SendThumbnail"))
+      return false
+    try return this.Host.SendThumbnail(this._overviewSessionId, runtimeRecordId, generation, dataUri)
+    return false
+  }
+
+  _thumbnailAvailable() {
+    return IsObject(this.ThumbnailCoordinator) && this.ThumbnailCoordinator.Available() && this.Runtime.HasProp("Persistence") && IsObject(this.Runtime.Persistence)
+  }
+
+  _syncThumbnailView(state) {
+    if (!this._thumbnailAvailable() || !HasMethod(this.Host, "GetVisiblePreviewMonitors"))
+      return
+    try {
+      visibleIds := Map()
+      monitors := this.Host.GetVisiblePreviewMonitors()
+      for workspace in state["workspaces"] {
+        for preview in workspace["windows"] {
+          if (preview["thumbnailAppId"] = "")
+            continue
+          rect := preview["geometry"]
+          for monitor in monitors {
+            if (rect["left"] < monitor["left"] + monitor["width"] && rect["left"] + rect["width"] > monitor["left"] && rect["top"] < monitor["top"] + monitor["height"] && rect["top"] + rect["height"] > monitor["top"]) {
+              visibleIds[preview["runtimeRecordId"]] := true
+              break
+            }
+          }
+        }
+      }
+      this.ThumbnailCoordinator.SetPreviewVisible(visibleIds)
+      this._thumbnailViewIds := visibleIds
+    }
+  }
+
+  _setThumbnailMode(runtimeRecordId, mode) {
+    if (!this._thumbnailAvailable())
+      throw Error("Window thumbnails are unavailable on this installation.")
+    record := this._requireRecord(runtimeRecordId)
+    if (record.Classification != "managed" || !this._isPreviewRoot(record) || !this._thumbnailViewIds.Has(runtimeRecordId))
+      throw ValueError("Select a visible application from the overview.")
+    if (this.Runtime.Persistence.SaveThumbnailMode(record, mode)) {
+      try this.ThumbnailCoordinator.RefreshPolicies()
+      this.RequestUpdate()
+    }
   }
 
   _stoppedMessage() {
@@ -635,6 +710,8 @@ class SyntheticWorkspaceOverviewRuntime {
         requiredKeys.Push("runtimeRecordId")
       case "MoveWorkspaceWindow":
         requiredKeys.Push("workspaceId", "runtimeRecordId")
+      case "SetWorkspaceThumbnailMode":
+        requiredKeys.Push("runtimeRecordId", "thumbnailMode")
       case "CloseWorkspaceOverview":
       default:
         throw ValueError("Unknown overview command")
@@ -662,6 +739,8 @@ class SyntheticWorkspaceOverviewRuntime {
       if (payload.Has(referenceName) && (Type(payload[referenceName]) != "String" || StrLen(payload[referenceName]) > 128 || payload[referenceName] = ""))
         throw ValueError("The overview " referenceName " is invalid")
     }
+    if (payload.Has("thumbnailMode") && !SyntheticWorkspaceStateSchema.IsThumbnailMode(payload["thumbnailMode"]))
+      throw ValueError("The thumbnail mode is invalid")
   }
 
   _reply(ok, requestId, errorCode:="", errorMessage:="") {

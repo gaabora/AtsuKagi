@@ -20,6 +20,18 @@
             <span id="activity-status" role="status">Loading workspaces…</span>
             <span id="message" role="status"></span>
           </div>
+          <details id="thumbnail-panel" class="overview-options" hidden>
+            <summary>App thumbnails</summary>
+            <div class="thumbnail-options">
+              <label>App <select id="thumbnail-app"></select></label>
+              <label>Refresh <select id="thumbnail-mode">
+                <option value="resize">On resize (default)</option>
+                <option value="off">Off</option>
+                <option value="slow">Every 30 s when visible</option>
+              </select></label>
+              <p id="thumbnail-helper-status" hidden>Capture is not installed. These settings apply when it is available.</p>
+            </div>
+          </details>
           <details id="journal-panel" class="overview-journal">
             <summary>Journal <span id="journal-count">0 / 300</span></summary>
             <div class="journal-body">

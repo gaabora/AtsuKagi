@@ -12,7 +12,9 @@ function startOverview(root) {
     w: { badge: '⬅️', color: '#3D70C4', label: 'Left' },
     nw: { badge: '↖️', color: '#3F97A2', label: 'Top Left' }
   };
-  const COMMANDS = new Set(['GetWorkspaceOverviewState', 'SwitchWorkspace', 'FocusWorkspaceWindow', 'MoveWorkspaceWindow', 'CloseWorkspaceOverview']);
+  const COMMANDS = new Set(['GetWorkspaceOverviewState', 'SwitchWorkspace', 'FocusWorkspaceWindow', 'MoveWorkspaceWindow', 'CloseWorkspaceOverview', 'SetWorkspaceThumbnailMode']);
+  const WINDOW_COMMANDS = new Set(['SwitchWorkspace', 'FocusWorkspaceWindow', 'MoveWorkspaceWindow', 'SetWorkspaceThumbnailMode']);
+  const THUMBNAIL_MODES = new Set(['resize', 'off', 'slow']);
 
   function validRect(rectangle) {
     return rectangle && ['left', 'top', 'width', 'height'].every(field => Number.isFinite(rectangle[field])) && rectangle.width > 0 && rectangle.height > 0;
@@ -87,6 +89,10 @@ function startOverview(root) {
     return typeof icon === 'string' && /^data:image\/(?:png|x-icon|vnd\.microsoft\.icon);base64,[a-z\d+/=\r\n]+$/i.test(icon) ? icon : '';
   }
 
+  function safeThumbnail(uri) {
+    return typeof uri === 'string' && uri.length <= 349551 && /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]*={0,2}(?![\s\S])/.test(uri);
+  }
+
   function workspaceHeading(workspace) {
     const details = SLOT_DETAILS[workspace.slot];
     const badge = workspace.badge || details.badge;
@@ -152,6 +158,7 @@ function startOverview(root) {
       else if (request.command === 'SwitchWorkspace') confirmed = reply.state?.activeWorkspaceId === request.payload.workspaceId;
       else if (request.command === 'FocusWorkspaceWindow') confirmed = reply.state?.activeWindowRuntimeId === request.payload.runtimeRecordId;
       else if (request.command === 'CloseWorkspaceOverview') confirmed = !!reply.state && !reply.state.isOpen;
+      else if (request.command === 'SetWorkspaceThumbnailMode') confirmed = actualWorkspace?.windows.some(record => record.runtimeRecordId === request.payload.runtimeRecordId && record.thumbnailMode === request.payload.thumbnailMode);
       else confirmed = !!reply.state;
       this.append(stateIgnored ? 'OLDER REPLY' : confirmed ? 'CONFIRMED' : 'REPLY', { ...details, result: confirmed ? 'confirmed by host state' : 'accepted; state not confirmed' }, elapsedMs);
     }
@@ -250,7 +257,7 @@ function startOverview(root) {
       if (this.activity.sequence < 0) return 'Waiting for engine status';
       if (!this.activity.switchingEnabled) return 'Window actions are unavailable';
       const pending = this.pendingAction();
-      if (pending) return ({ MoveWorkspaceWindow: 'Moving window…', FocusWorkspaceWindow: 'Opening window…', SwitchWorkspace: 'Switching workspace…', CloseWorkspaceOverview: 'Closing overview…' })[pending.command];
+      if (pending) return ({ MoveWorkspaceWindow: 'Moving window…', FocusWorkspaceWindow: 'Opening window…', SwitchWorkspace: 'Switching workspace…', CloseWorkspaceOverview: 'Closing overview…', SetWorkspaceThumbnailMode: 'Saving thumbnail setting…' })[pending.command];
       return this.activity.busy ? 'Updating workspaces…' : '';
     }
     errorMessage() { return (this.hasWindowCapability() ? this.lastError || this.state?.lastError : this.state?.lastError || this.lastError) || ''; }
@@ -318,7 +325,8 @@ function startOverview(root) {
 
     createRequest(command, fields = {}) {
       if (!COMMANDS.has(command)) throw new Error('Unknown overview command');
-      if (['SwitchWorkspace', 'FocusWorkspaceWindow', 'MoveWorkspaceWindow'].includes(command) && !this.canChangeWindows()) return null;
+      if (WINDOW_COMMANDS.has(command) && !this.canChangeWindows()) return null;
+      if (command === 'SetWorkspaceThumbnailMode' && !THUMBNAIL_MODES.has(fields.thumbnailMode)) return null;
       if (command === 'CloseWorkspaceOverview' && this.pendingAction()) return null;
       const order = this.nextRequest++;
       const payload = { requestId: this.requestPrefix + '-' + order };
@@ -326,6 +334,7 @@ function startOverview(root) {
       for (const field of ['workspaceId', 'runtimeRecordId']) {
         if (Object.hasOwn(fields, field)) payload[field] = fields[field];
       }
+      if (command === 'SetWorkspaceThumbnailMode') payload.thumbnailMode = fields.thumbnailMode;
       const request = { command, payload };
       this.pending.set(payload.requestId, request);
       return request;
@@ -349,6 +358,10 @@ function startOverview(root) {
   const journal = new OverviewJournal();
   const journalLines = document.getElementById('journal-lines');
   const grid = document.getElementById('workspace-grid');
+  const thumbnailPanel = document.getElementById('thumbnail-panel');
+  const thumbnailApp = document.getElementById('thumbnail-app');
+  const thumbnailMode = document.getElementById('thumbnail-mode');
+  const thumbnailHelperStatus = document.getElementById('thumbnail-helper-status');
   const cells = [...grid.querySelectorAll('[data-slot]')];
   const workspaceCells = cells.filter(cell => cell.dataset.slot !== 'center');
   let drag = null;
@@ -357,6 +370,13 @@ function startOverview(root) {
   let journalTimer = null;
   let encodedState = null;
   let displayedWorkspaces = new Map();
+  let thumbnailProjection = null;
+  let thumbnailSession = 0;
+  let closedThumbnailSession = 0;
+  let windowById = new Map();
+  let thumbnailApps = new Map();
+  let thumbnailOptionsKey = '';
+  const thumbnails = new Map();
   const renderedKeys = new Map();
   const renderStats = { frames: 0, gridBuilds: 0, lastRenderMs: 0, totalRenderMs: 0 };
 
@@ -402,6 +422,80 @@ function startOverview(root) {
     return true;
   }
 
+  function attachThumbnail(card, uri) {
+    const existing = card.querySelector('.window-thumbnail');
+    if (!uri) { existing?.remove(); return; }
+    if (existing?.src === uri) return;
+    if (existing) { existing.src = uri; return; }
+    const image = element('img', 'window-thumbnail');
+    image.alt = '';
+    image.draggable = false;
+    image.addEventListener('error', () => image.remove());
+    image.src = uri;
+    card.append(image);
+  }
+
+  function clearThumbnailImages() {
+    thumbnails.clear();
+    for (const card of grid.querySelectorAll('.window-rect')) attachThumbnail(card, '');
+    if (ghost) attachThumbnail(ghost, '');
+  }
+
+  function refreshThumbnailProjection() {
+    if (thumbnailProjection === model.state) return;
+    thumbnailProjection = model.state;
+    const sessionId = model.state?.isOpen ? model.state.overviewSessionId : 0;
+    if (sessionId !== thumbnailSession) {
+      thumbnailSession = sessionId;
+      clearThumbnailImages();
+    }
+    windowById = new Map((model.state?.workspaces || []).flatMap(workspace => workspace.windows.map(record => [record.runtimeRecordId, record])));
+    function hidesThumbnail(record) { return !record || !['resize', 'slow'].includes(record.thumbnailMode); }
+    if (thumbnails.size) {
+      for (const [runtimeRecordId, frame] of thumbnails) {
+        if (hidesThumbnail(windowById.get(runtimeRecordId))) {
+          // Keep the generation for a visible card so an older delivery cannot restore a cleared frame.
+          if (windowById.has(runtimeRecordId)) frame.dataUri = '';
+          else thumbnails.delete(runtimeRecordId);
+        }
+      }
+      for (const card of grid.querySelectorAll('.window-rect')) {
+        if (hidesThumbnail(windowById.get(card.dataset.runtimeRecordId))) attachThumbnail(card, '');
+      }
+      if (ghost && hidesThumbnail(windowById.get(drag?.runtimeRecordId))) attachThumbnail(ghost, '');
+    }
+    thumbnailApps = new Map();
+    if (sessionId) {
+      for (const record of windowById.values()) {
+        if (!THUMBNAIL_MODES.has(record.thumbnailMode) || !((typeof record.thumbnailAppId === 'string' && record.thumbnailAppId.length <= 128) || Number.isSafeInteger(record.thumbnailAppId))) continue;
+        const appId = String(record.thumbnailAppId);
+        if (appId && !thumbnailApps.has(appId)) thumbnailApps.set(appId, record);
+      }
+    }
+    const choices = [...thumbnailApps].map(([appId, record]) => [appId, record.appName || 'Unnamed app']);
+    const optionsKey = JSON.stringify(choices);
+    if (optionsKey !== thumbnailOptionsKey) {
+      thumbnailOptionsKey = optionsKey;
+      const current = thumbnailApp.value;
+      const options = choices.map(([appId, appName]) => {
+        const option = element('option', '', appName);
+        option.value = appId;
+        return option;
+      });
+      thumbnailApp.replaceChildren(...options);
+      thumbnailApp.value = thumbnailApps.has(current) ? current : choices[0]?.[0] || '';
+    }
+  }
+
+  function refreshThumbnailControls() {
+    refreshThumbnailProjection();
+    const record = thumbnailApps.get(thumbnailApp.value);
+    thumbnailPanel.hidden = !record;
+    thumbnailMode.disabled = !record || !model.canChangeWindows() || !!drag;
+    thumbnailMode.value = record?.thumbnailMode || 'resize';
+    thumbnailHelperStatus.hidden = !record || ![false, 0].includes(model.state?.thumbnailCaptureAvailable);
+  }
+
   function renderWindow(windowRecord, bounds) {
     const rectangle = element('div', 'window-rect');
     rectangle.dataset.runtimeRecordId = windowRecord.runtimeRecordId;
@@ -433,6 +527,7 @@ function startOverview(root) {
     if (windowRecord.unsupported) markers.append(element('span', '', '! Unsupported'));
     if (windowRecord.needsIdentityRule) markers.append(element('span', '', '! Identity'));
     rectangle.append(markers);
+    attachThumbnail(rectangle, thumbnails.get(windowRecord.runtimeRecordId)?.dataUri);
     return rectangle;
   }
 
@@ -474,11 +569,13 @@ function startOverview(root) {
     const input = model.state?.input || {};
     const keyLabels = values => (values || []).map(value => String(value).length === 1 ? String(value).toUpperCase() : String(value)).join(' / ');
     document.getElementById('key-hints').textContent = 'Click a workspace or window · Drag to move · WASD: select · ' + (keyLabels(input.confirmKeys) || 'Enter') + ': confirm · ' + (keyLabels(input.backKeys) || 'Escape') + ': back';
+    refreshThumbnailControls();
   }
 
   function flushRender() {
     renderScheduled = false;
     if (!model.state) return;
+    refreshThumbnailProjection();
     const startedAt = root.performance.now();
     if (encodedState !== model.state) {
       encodedState = model.state;
@@ -571,7 +668,7 @@ function startOverview(root) {
   }
 
   grid.addEventListener('click', event => {
-    if (event.target.closest('.window-rect, button, summary, #journal-panel') || drag) return;
+    if (event.target.closest('.window-rect, button, summary, #journal-panel, #thumbnail-panel') || drag) return;
     const cell = event.target.closest('[data-slot]');
     if (cell) performAction('click-workspace', () => model.activateSlot(cell.dataset.slot), { target: cell.dataset.slot.toUpperCase() });
   });
@@ -654,11 +751,19 @@ function startOverview(root) {
     const copied = await copyJournalText(journal.text(), root.navigator, document);
     document.getElementById('journal-status').textContent = copied ? 'Copied' : 'Copy failed. Select the text and copy it.';
   });
+  thumbnailApp.addEventListener('change', refreshThumbnailControls);
+  thumbnailMode.addEventListener('change', () => {
+    const record = thumbnailApps.get(thumbnailApp.value);
+    const mode = thumbnailMode.value;
+    if (drag || !record || !THUMBNAIL_MODES.has(mode) || mode === record.thumbnailMode) { refreshThumbnailControls(); return; }
+    performAction('app-thumbnail-mode', () => model.createRequest('SetWorkspaceThumbnailMode', { runtimeRecordId: record.runtimeRecordId, thumbnailMode: mode }));
+  });
   root.WorkspaceOverview = {
     receiveState(state) {
       const previousSession = model.state?.overviewSessionId;
       const previousAvailability = model.canChangeWindows();
       if (!model.receiveState(state)) return;
+      if (thumbnails.size || ghost) refreshThumbnailProjection();
       if (previousSession !== model.state.overviewSessionId) trace('VIEW OPEN', { session: model.state.overviewSessionId, currentRevision: model.commandRevision });
       if (previousAvailability !== model.canChangeWindows()) trace('AVAILABILITY', { result: model.canChangeWindows() ? 'Window actions are available' : 'Window actions are unavailable', reason: model.state.lastError || '' });
       if (drag && (!model.hasWindowCapability() || !dragSourceIsCurrent(drag))) {
@@ -673,6 +778,31 @@ function startOverview(root) {
       if (changed) scheduleJournal();
       return true;
     },
+    receiveThumbnail(frame) {
+      if (!frame || !Number.isSafeInteger(frame.sessionId) || !Number.isSafeInteger(frame.generation) || frame.generation <= 0 || typeof frame.runtimeRecordId !== 'string' || frame.runtimeRecordId.length > 128 || !/^[A-Za-z0-9:-]+$/.test(frame.runtimeRecordId) || (frame.dataUri !== '' && !safeThumbnail(frame.dataUri))) return false;
+      refreshThumbnailProjection();
+      if (frame.sessionId <= 0 || frame.sessionId !== thumbnailSession || frame.sessionId === closedThumbnailSession) return true;
+      const { runtimeRecordId, generation, dataUri } = frame;
+      const record = windowById.get(runtimeRecordId);
+      if (!record || (dataUri && !['resize', 'slow'].includes(record.thumbnailMode))) return true;
+      const previous = thumbnails.get(runtimeRecordId);
+      if (previous && (previous.generation > generation || (previous.generation === generation && dataUri))) return true;
+      thumbnails.set(runtimeRecordId, { generation, dataUri });
+      for (const card of grid.querySelectorAll('.window-rect')) {
+        if (card.dataset.runtimeRecordId === runtimeRecordId) attachThumbnail(card, dataUri);
+      }
+      if (ghost && drag.runtimeRecordId === runtimeRecordId && !dataUri) attachThumbnail(ghost, '');
+      return true;
+    },
+    clearThumbnails(sessionId) {
+      if (!Number.isSafeInteger(sessionId) || sessionId <= 0) return false;
+      refreshThumbnailProjection();
+      if (sessionId === thumbnailSession) {
+        closedThumbnailSession = sessionId;
+        clearThumbnailImages();
+      }
+      return true;
+    },
     receiveActivity(activity) {
       const previousSequence = model.activity.sequence;
       if (!model.receiveActivity(activity)) return false;
@@ -683,13 +813,15 @@ function startOverview(root) {
     getRenderStats() { return { ...renderStats }; },
     input(action, keyId = '') {
       if (!['north', 'south', 'west', 'east', 'confirm', 'back'].includes(action)) return;
+      if (action !== 'back' && (document.activeElement === thumbnailApp || document.activeElement === thumbnailMode)) return;
       if (drag) finishDrag('Another overview action was selected');
       if (action === 'confirm' && document.activeElement?.matches('.overview-shell button')) {
         document.activeElement.click();
         return;
       }
-      if (action === 'confirm' && document.activeElement?.matches('#journal-panel > summary')) {
-        document.getElementById('journal-panel').open = !document.getElementById('journal-panel').open;
+      if (action === 'confirm' && document.activeElement?.matches('#journal-panel > summary, #thumbnail-panel > summary')) {
+        const panel = document.activeElement.parentElement;
+        panel.open = !panel.open;
         return;
       }
       performAction(action, () => model.input(action), { keyId });

@@ -13,6 +13,8 @@
 #Include SyntheticWorkspaces\OverviewInputBindings.ahk
 #Include SyntheticWorkspaces\OverviewRuntime.ahk
 #Include SyntheticWorkspaces\Windows\OverviewHost.ahk
+#Include SyntheticWorkspaces\ThumbnailCoordinator.ahk
+#Include SyntheticWorkspaces\Windows\ThumbnailCaptureWorker.ahk
 #Include SyntheticWorkspaces\Windows\DiagnosticsFileBackend.ahk
 #Include ..\includes\InputRouter.ahk
 
@@ -89,6 +91,10 @@ class SyntheticWorkspaces extends AKPlugin {
     workspaceRuntime.InternalWindowCallback := this._overviewHost.IsInternalWindow.Bind(this._overviewHost)
     this._reportStartupStage("Preparing the overview runtime")
     this._overviewRuntime := SyntheticWorkspaceOverviewRuntime(workspaceRuntime, this._overviewHost)
+    thumbnailWorker := WindowsSyntheticWorkspaceThumbnailCaptureWorker()
+    thumbnails := SyntheticWorkspaceThumbnailCoordinator(workspaceRuntime, thumbnailWorker, persistence.GetThumbnailMode.Bind(persistence), this._overviewRuntime.PublishThumbnail.Bind(this._overviewRuntime))
+    workspaceRuntime.ThumbnailCoordinator := thumbnails
+    this._overviewRuntime.ThumbnailCoordinator := thumbnails
     this._overviewRuntime.OnOpenChanged := this._setOverviewInputOpen.Bind(this)
     this._overviewRuntime.OnDiagnostics := this._reportDiagnostics.Bind(this)
     this._reportStartupStage("Preparing the workspace service")

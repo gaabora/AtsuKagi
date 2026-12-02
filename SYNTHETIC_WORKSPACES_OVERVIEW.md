@@ -365,7 +365,7 @@ Bridge rules:
 <a id="overview-11"></a>
 ## OVERVIEW-11: Full-screen overview refresh
 
-The Svelte grid replaces the minimal overview presentation. Capture, outline settings, and placement modes below are the next work. Keep the host lifecycle, keyboard ownership, typed requests, and failure rules above. See [`PLAN-10`](SYNTHETIC_WORKSPACES_PLAN.md#plan-10) for progress.
+The Svelte grid replaces the minimal overview presentation. Window thumbnails use the optional local capture helper. Outline settings and placement modes are later work. Keep the host lifecycle, keyboard ownership, typed requests, and failure rules above. See [`PLAN-10`](SYNTHETIC_WORKSPACES_PLAN.md#plan-10) for progress.
 
 ### Grid and shared UI
 
@@ -378,8 +378,8 @@ The Svelte grid replaces the minimal overview presentation. Capture, outline set
 
 - Fill the whole window rectangle with the captured window image. Show its title over the image and center the app icon in the rectangle. Use the same title and icon on a solid fallback when the image is not available.
 - Downscale captures to the preview scale, at most about one third of the original width and height, and keep only compressed images in a bounded memory cache. Do not write images to disk, log them, or send them over the network. Test capture on sample windows first; do not capture protected content or wait on a non-responsive window. A closed or replaced window cannot inherit an old image.
-- Set the refresh policy per app, not per window title. The default is `On resize only`: take one initial image when available, then one new image after a size change has settled. Compare width and height, not screen position. Moving a window, changing focus, and opening the overview do not refresh an existing image. Any enabled periodic refresh uses a slow rate and runs only while its preview is visible. An app setting applies to all of its windows, but each window has its own image.
-- Do not capture or encode images in a workspace switch or pointer event. Send updates on a separate local channel with runtime IDs and a generation check. Patch only the affected window image; do not rebuild the grid or change command revisions. Bound both queued work and total image bytes.
+- Set the refresh policy for an app in the Control Center, not by window title. The default is `On resize only`: take one initial image when its preview first needs it, then one new image after a size change has settled. Compare width and height, not screen position. Moving a window, changing focus, and opening the overview do not refresh an existing image. `Slow` adds one refresh every 30 seconds only while the preview is visible. `Off` stops capture and clears images for that app. A setting applies to all of its windows, but each window has its own image.
+- Do not capture, encode, or replay images during overview opening, workspace switches, or pointer events. Replay cached images in small timer batches after the grid opens. Send updates on a separate local channel with runtime IDs and a generation check. Patch only the affected window image; do not rebuild the grid or change command revisions. Bound both queued work and total image bytes.
 - Outline the last-active window on each workspace, including the current one. Use the per-window override first, then an available explicit window border color, then a color from its app icon. If none are available, use a readable fallback. Set or reset the override in the Control Center. Persist it only for a unique window profile; otherwise keep it for this session.
 
 ### Drag, tiling, and motion

@@ -15,7 +15,7 @@
 - `StateFileBackend.ahk` owns UTF-8 file reads, same-folder temporary files, flush and close, atomic replacement, replacement-failure recovery, and the save timer.
 - `DiagnosticsFileBackend.ahk` owns per-run JSONL files, UTC timestamps, queued UTF-8 output, retry, and exit flushing.
 - `OverviewHost.ahk` owns topmost borderless overview WebViews, full monitor bounds, non-activating dim layers, fixed JSON callbacks, app-icon PNG conversion, state-push timing, and a separate diagnostic channel with nonblocking delivery checks.
-- `ThumbnailCaptureHelper.cpp` is a standalone window-capture prototype. Haribol does not launch it. `THUMBNAIL_CAPTURE_HELPER.md` owns its pipe format, limits, and fixture checks.
+- `ThumbnailCaptureHelper.cpp` captures one window frame in a separate process. `ThumbnailCaptureWorker.ahk` owns its asynchronous local pipe, packet validation, deadline, and cleanup. `THUMBNAIL_CAPTURE_HELPER.md` owns the build, limits, and fixture checks.
 
 ## Local Contracts
 
@@ -30,6 +30,7 @@
 - Every snapshot reads current window identity and state. A known ignored structural result can skip app path/name, process-token, AppUserModelID, icon, and app-rule reads only after the current PID, class, title, owner, visibility, styles, and geometry are read. Keep internal-check failure and shell priority; visible managed and unsupported windows still read fresh app metadata. Do not retain AppUserModelID or process-access results across snapshots. Batched `ReadWindowSnapshots` reads one stack inventory and one monitor inventory, but returns a fresh classified snapshot or zero for each requested HWND.
 - Do not read process command lines until an advanced identity rule enables that data.
 - Test the thumbnail helper only on test-owned windows. It uses one Windows Graphics Capture frame for the given HWND and PID, leaves Windows capture indicators on, and writes compressed pixels to an in-memory pipe only. Do not use screen capture or a window-paint fallback.
+- Launch only the fixed local helper if present. Never wait for capture output in Haribol. Recheck the live PID and detectable display protection only for tracked thumbnail windows; unknown affinity is not proof of permission. Drop late, invalid, or disallowed frames.
 - Keep `WindowBackend.ahk` and `WindowEventService.ahk` read-only; only `WorkspacePlacementBackend.ahk` and `OffscreenHelper.ahk` may mutate windows.
 - Stop every timer, unhook every WinEvent hook, and free every native callback during cleanup.
 - Keep reconciliation at 1500 ms and allow later switch transactions to pause it.
@@ -65,6 +66,7 @@
 - The optional overview timing callback reports WebView creation and document-ready durations without handles, titles, or paths. Failed timing reports must not change host behavior. The plugin also logs total opening duration at debug level.
 - Overview diagnostics use a separate cached payload, receiver, and timer. Diagnostic updates must not change model revisions, rebuild the grid, or cancel a model push. Hide cancels scheduled sends but keeps the cached diagnostics and shared in-memory journal; Close clears host-owned delivery state and ignores late promise results.
 - Live activity has its own cached payload and 10 ms timer, separate from state and diagnostics. Deliver it through the same nonblocking acknowledgement check. Hide cancels its pending send; Close also clears its cache. Activity must not cancel a state or diagnostic push.
+- A separate thumbnail channel sends only capped JPEG data or clear messages for the open session. Send to views that show the relevant runtime card, replay in-memory images after the card or document becomes ready, and clear the session cache on Hide or Close. Do not include image bytes in normal state, replies, or diagnostics.
 - State, input, and diagnostic delivery check a boolean JavaScript receiver acknowledgement through promise handlers without waiting. Failures write only fixed safe details to the shared journal and do not retry or change window state. Report diagnostic-channel failure only once per host lifetime to prevent a feedback loop. Diagnostic clock and journal failures must not break normal delivery.
 - `GetDiagnosticTimeMs()` reads the 64-bit Windows monotonic clock for the shared journal. `SendInput` keeps its immediate boolean result and can pass an optional physical key ID to JavaScript; this delivery acknowledgement is not proof that a workspace command committed.
 - Extra overview letter keys use fixed physical scan codes. Retain old configured aliases until backend cleanup so an in-flight key-up remains guarded. Notify the plugin when release guards drain so normal app bindings return.
@@ -96,6 +98,7 @@
 - The host suite also checks the independent diagnostic timer and payload, safe delivery failures, boolean acknowledgements, late-result cleanup, and nonblocking vendor promise rejection with fake WebViews.
 - `tests/SyntheticWorkspacesOverviewSmoke.ahk --cli` uses a real hidden WebView and sample data; no real workspace or application window is moved.
 - `tests/SyntheticWorkspacesThumbnailCaptureSmoke.cpp` checks the standalone helper on small non-activating test windows. Follow `THUMBNAIL_CAPTURE_HELPER.md`. The check decodes JPEGs in memory and needs separate approval to show the windows.
+- `tests/SyntheticWorkspacesThumbnailWorkerTests.ahk` uses test-owned hidden writers to check local pipe validation, deadlines, and cancellation without capturing a desktop window.
 - `tests/SyntheticWorkspacesCommandSmoke.ahk --cli` also connects the production queue, runtime, persistence, and reply JSON with fake native hooks, placement, and writes. Keep the 501-record sample hidden and the foreground and app-state hash unchanged.
 
 ## Child DOX Index

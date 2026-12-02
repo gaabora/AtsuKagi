@@ -9,7 +9,9 @@ class SyntheticWorkspacePersistence {
     this._matcher := SyntheticWorkspaceWindowIdentityMatcher()
     this._runtime := 0
     this._localError := ""
-    this._savingAppearance := false
+    this._savingSettings := false
+    this._thumbnailModes := Map()
+    this._readThumbnailModes()
     this._captureCallback := this._captureDeferredState.Bind(this)
   }
 
@@ -91,7 +93,7 @@ class SyntheticWorkspacePersistence {
   }
 
   Save(immediate:=false) {
-    if (this._savingAppearance || !IsObject(this._runtime) || this._runtime.IsApplyingTransaction())
+    if (this._savingSettings || !IsObject(this._runtime) || this._runtime.IsApplyingTransaction())
       return false
     try {
       if (immediate) {
@@ -140,9 +142,9 @@ class SyntheticWorkspacePersistence {
   }
 
   SaveAppearance(request) {
-    if (this._savingAppearance)
+    if (this._savingSettings)
       return Map("ok", false, "error", "Workspace settings are being saved. Try again.")
-    this._savingAppearance := true
+    this._savingSettings := true
     try {
       if (IsObject(this._runtime) && this._runtime.IsApplyingTransaction())
         throw Error("A workspace change is in progress. Try again.")
@@ -167,7 +169,73 @@ class SyntheticWorkspacePersistence {
     } catch Error as appearanceError {
       this._localError := appearanceError.Message
       return Map("ok", false, "error", appearanceError.Message)
-    } finally this._savingAppearance := false
+    } finally this._savingSettings := false
+  }
+
+  GetThumbnailAppKey(record) {
+    return SyntheticWorkspaceStateSchema.ThumbnailAppKey(this._thumbnailMatch(record))
+  }
+
+  GetThumbnailMode(record) {
+    appKey := this.GetThumbnailAppKey(record)
+    if (appKey = "")
+      return "off"
+    if (this._thumbnailModes.Has(appKey))
+      return this._thumbnailModes[appKey]
+    return this._thumbnailModes.Get("path:" StrLower(record.ExecutablePath), "resize")
+  }
+
+  SaveThumbnailMode(record, mode) {
+    if (this._savingSettings || !IsObject(this._runtime) || this._runtime.IsApplyingTransaction())
+      throw Error("A workspace change is in progress. Try again.")
+    if (!this.Store.HasLoaded || this.Store.WriteBlocked)
+      throw Error("Workspace settings could not be loaded. The saved file was not changed.")
+    match := this._thumbnailMatch(record)
+    appKey := SyntheticWorkspaceStateSchema.ThumbnailAppKey(match)
+    if (appKey = "" || !SyntheticWorkspaceStateSchema.IsThumbnailMode(mode))
+      throw ValueError("Select an application and a valid thumbnail mode.")
+    if (this.GetThumbnailMode(record) == mode)
+      return false
+    this._savingSettings := true
+    try {
+      candidate := this._runtime.IsSwitchingEnabled() ? this._buildCandidate() : SyntheticWorkspaceStateSchema.Validate(this._state)
+      matchRule := 0
+      usedIds := Map()
+      for rule in candidate["appVisualRules"] {
+        usedIds[rule["id"]] := true
+        if (SyntheticWorkspaceStateSchema.ThumbnailAppKey(rule["match"]) == appKey && (!IsObject(matchRule) || rule.Has("thumbnailMode")))
+          matchRule := rule
+      }
+      if (!IsObject(matchRule)) {
+        ruleNumber := 1
+        while (usedIds.Has("thumbnail-app-" ruleNumber))
+          ruleNumber += 1
+        matchRule := Map("id", "thumbnail-app-" ruleNumber, "priority", 0, "match", match, "visuals", Map())
+        candidate["appVisualRules"].Push(matchRule)
+      }
+      matchRule["thumbnailMode"] := mode
+      if (!this.Store.Reopen() || !this.Store.SaveNow(candidate, true))
+        throw Error("Thumbnail settings could not be saved. The previous mode is still active.")
+      this._state := candidate
+      this._thumbnailModes[appKey] := mode
+      this._localError := ""
+      return true
+    } finally this._savingSettings := false
+  }
+
+  _thumbnailMatch(record) {
+    if (Trim(record.AppUserModelId) != "")
+      return Map("appUserModelId", record.AppUserModelId)
+    if (Trim(record.ExecutablePath) != "")
+      return Map("executablePath", StrLower(record.ExecutablePath))
+    return Map()
+  }
+
+  _readThumbnailModes() {
+    for rule in this._state["appVisualRules"] {
+      if (rule.Has("thumbnailMode"))
+        this._thumbnailModes[SyntheticWorkspaceStateSchema.ThumbnailAppKey(rule["match"])] := rule["thumbnailMode"]
+    }
   }
 
   _saveSlotMap() {

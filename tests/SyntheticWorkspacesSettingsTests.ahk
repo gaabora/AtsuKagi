@@ -169,6 +169,39 @@ ReenterSyntheticSettingsAfterSave(fixture) {
 }
 
 class SyntheticWorkspacesSettingsTests {
+  ThumbnailModeAppliesToTheAppAndPreservesSavedVisuals() {
+    fixture := SyntheticSettingsFixture(true)
+    fixture.Record.ExecutablePath := "C:\Apps\Editor.exe"
+    sibling := {ExecutablePath: "c:\apps\editor.exe", AppUserModelId: "", Title: "Another file"}
+    packaged := {ExecutablePath: sibling.ExecutablePath, AppUserModelId: "Editor.App"}
+    otherApp := {ExecutablePath: "C:\Other\Editor.exe", AppUserModelId: ""}
+    Yunit.Assert(fixture.Persistence.GetThumbnailMode(sibling) == "resize")
+    Yunit.Assert(fixture.Persistence.SaveThumbnailMode(fixture.Record, "off"))
+    Yunit.Assert(fixture.Persistence.GetThumbnailMode(sibling) == "off" && fixture.Persistence.GetThumbnailMode(packaged) == "off")
+    Yunit.Assert(fixture.Persistence.GetThumbnailMode(otherApp) == "resize")
+    Yunit.Assert(!fixture.Persistence.SaveThumbnailMode(sibling, "off") && fixture.Backend.Writes.Length = 1)
+    Yunit.Assert(fixture.Persistence.SaveThumbnailMode(packaged, "slow"))
+    restored := SyntheticWorkspacePersistence(fixture.Store)
+    Yunit.Assert(restored.GetThumbnailMode(packaged) == "slow" && restored.GetThumbnailMode(sibling) == "off")
+    savedState := fixture.Store.Current
+    Yunit.Assert(savedState["appVisualRules"][1]["visuals"]["baseColor"] == "112233" && savedState["windowProfiles"][1]["visuals"]["customTitle"] == "Project")
+    Yunit.Assert(savedState["quickLaunchEntries"].Length = 1 && savedState["controlCenter"]["pins"].Length = 1)
+  }
+
+  FailedThumbnailModeSaveKeepsTheOldModeAndPendingGeometry() {
+    fixture := SyntheticSettingsFixture(true)
+    fixture.Record.AppUserModelId := "Editor.App"
+    fixture.Persistence.SaveThumbnailMode(fixture.Record, "off")
+    Yunit.Assert(fixture.Persistence.Save(false) && fixture.Store.HasPendingSave)
+    fixture.Backend.WriteFails := true
+    caught := false
+    try fixture.Persistence.SaveThumbnailMode(fixture.Record, "slow")
+    catch Error as saveError
+      caught := InStr(saveError.Message, "previous mode") && !InStr(saveError.Message, "C:\Private")
+    Yunit.Assert(caught && fixture.Store.HasPendingSave && fixture.Persistence.GetThumbnailMode(fixture.Record) == "off")
+    Yunit.Assert(fixture.Store.Current["appVisualRules"][2]["thumbnailMode"] == "off")
+  }
+
   T01_OfflineSnapshotHasEightSafeRowsAndDoesNotWrite() {
     fixture := SyntheticSettingsFixture()
     snapshot := fixture.Service.GetSnapshot()
@@ -180,11 +213,14 @@ class SyntheticWorkspacesSettingsTests {
     fixture.Store.Close()
   }
 
-  T02_DescriptorKeepsTheFiveSettingsAndNineActions() {
+  T02_DescriptorKeepsTheSixSettingsAndNineActions() {
     descriptor := SyntheticWorkspaceSettingsDescriptor.Describe()
-    Yunit.Assert(descriptor["plugin"]["id"] = "SyntheticWorkspaces" && descriptor["config"].Length = 5 && descriptor["actions"].Length = 9, "descriptor extraction must keep the public feature")
-    Yunit.Assert(descriptor["config"][1]["key"] = "WorkspaceInputEnabled" && descriptor["config"][1]["default"] && descriptor["config"][2]["default"] = "while-held", "input settings must keep their defaults")
-    Yunit.Assert(descriptor["config"][3]["default"] = "e" && descriptor["config"][4]["default"] = "q" && descriptor["config"][5]["default"], "overview settings must keep their defaults")
+    Yunit.Assert(descriptor["plugin"]["id"] = "SyntheticWorkspaces" && descriptor["config"].Length = 6 && descriptor["actions"].Length = 9, "descriptor extraction must keep the public feature")
+    defaults := Map()
+    for setting in descriptor["config"]
+      defaults[setting["key"]] := setting["default"]
+    Yunit.Assert(defaults["WorkspaceInputEnabled"] && defaults["WorkspaceSwitchMode"] = "while-held", "input settings must keep their defaults")
+    Yunit.Assert(defaults["OverviewConfirmKeys"] = "e" && defaults["OverviewBackKeys"] = "q" && defaults["DimOtherMonitorsInOverview"] && !defaults["OverviewOnAllMonitors"], "overview settings must keep their defaults")
     descriptor["config"][1]["default"] := false
     Yunit.Assert(SyntheticWorkspaceSettingsDescriptor.Describe()["config"][1]["default"], "descriptor callers must receive separate maps")
   }
@@ -345,7 +381,7 @@ class SyntheticWorkspacesSettingsTests {
     fixture.Store.AfterSave := () => ReenterSyntheticSettingsAfterSave(fixture)
     Yunit.Assert(fixture.Service.SaveAppearance(SyntheticSettingsRequest())["ok"], "appearance publication must complete after the store returns")
     Yunit.Assert(!fixture.NestedSave && !fixture.NestedAppearance["ok"] && !fixture.AfterNestedSave, "nested saves must stay blocked until the outer appearance is published")
-    Yunit.Assert(!fixture.Store.HasPendingSave && fixture.Backend.Writes.Length = 1 && !fixture.Persistence._savingAppearance, "recursive rejection must not clear the outer guard or leave it set after completion")
+    Yunit.Assert(!fixture.Store.HasPendingSave && fixture.Backend.Writes.Length = 1 && !fixture.Persistence._savingSettings, "recursive rejection must not clear the outer guard or leave it set after completion")
     Yunit.Assert(fixture.Runtime.Model.GetWorkspace("workspace-1").CustomName = "Work" && fixture.Runtime.Model.GetRevision() = 1, "only the outer appearance may update the model")
     Yunit.Assert(fixture.Persistence.Save(false) && fixture.Store.Flush(), "normal saving must resume after appearance publication")
     Yunit.Assert(fixture.Store.Current["workspaces"][1]["customName"] = "Work" && fixture.Store.Current["windowProfiles"][1]["placementsByMonitor"]["monitor-a"]["left"] = 0.85, "later geometry must retain the published appearance")

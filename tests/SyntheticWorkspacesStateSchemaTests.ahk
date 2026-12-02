@@ -284,6 +284,22 @@ class SyntheticWorkspacesStateSchemaTests {
     AssertSyntheticWorkspaceSchemaRejected(state, "sparse arrays must fail", "empty array entries")
   }
 
+  ThumbnailRulesRequireOneExactAppAndKnownMode() {
+    state := SyntheticWorkspaceStateSchema.CreateDefault()
+    rule := Map("id", "app-editor", "priority", 0, "match", Map("executablePath", "C:\Apps\Editor.exe"), "visuals", Map(), "thumbnailMode", "off")
+    state["appVisualRules"] := [rule]
+    Yunit.Assert(SyntheticWorkspaceStateSchema.Validate(state)["appVisualRules"][1]["thumbnailMode"] == "off")
+    rule["thumbnailMode"] := "OFF"
+    AssertSyntheticWorkspaceSchemaRejected(state, "thumbnail modes are exact", "thumbnail mode")
+    rule["thumbnailMode"] := "slow"
+    duplicateRule := Map("id", "editor-duplicate", "priority", 10, "match", Map("executablePath", "c:\apps\editor.exe"), "visuals", Map(), "thumbnailMode", "off")
+    state["appVisualRules"].Push(duplicateRule)
+    AssertSyntheticWorkspaceSchemaRejected(state, "case variants must not create two app settings", "duplicate")
+    state["appVisualRules"].Pop()
+    rule["match"] := Map("executableName", "Editor.exe")
+    AssertSyntheticWorkspaceSchemaRejected(state, "a filename alone cannot identify the app", "exact app identity")
+  }
+
   T24_QuickLaunchArgumentsStaySeparateAndDetached() {
     state := SyntheticWorkspaceStateSchema.CreateDefault()
     arguments := ["", "space value", 'a"b', "trailing\"]

@@ -154,6 +154,7 @@ class SyntheticOverviewHostDouble {
     this.DiagnosticScheduled := 0
     this.Activities := []
     this.ActivityScheduled := 0
+    this.ThumbnailFrames := []
   }
 
   Open(callback, state, dimOtherMonitors:=true, showOnAllMonitors:=false) {
@@ -180,6 +181,15 @@ class SyntheticOverviewHostDouble {
 
   SendState(state) {
     this.States.Push(state)
+  }
+
+  GetVisiblePreviewMonitors() {
+    return [Map("left", 0, "top", 0, "width", 1000, "height", 800)]
+  }
+
+  SendThumbnail(sessionId, runtimeRecordId, generation, dataUri) {
+    this.ThumbnailFrames.Push([sessionId, runtimeRecordId, generation, dataUri])
+    return true
   }
 
   SendInput(action, keyId:="") {
@@ -265,7 +275,64 @@ class SyntheticOverviewFixture {
   }
 }
 
+class SyntheticOverviewThumbnailDouble {
+  __New() {
+    this.Mode := "resize"
+    this.Visible := Map()
+    this.RefreshCount := 0
+    this.LastError := ""
+  }
+
+  Available() => true
+  GetThumbnailAppKey(record) => record.ExecutablePath
+  GetThumbnailMode(record) => this.Mode
+  SaveThumbnailMode(record, mode) {
+    this.Mode := mode
+    return true
+  }
+
+  SetPreviewVisible(ids) {
+    this.Visible := ids
+  }
+
+  RefreshPolicies() {
+    this.RefreshCount += 1
+  }
+}
+
 class SyntheticWorkspacesOverviewTests {
+  ThumbnailModesHaveAnOpaqueAppTokenAndFramesUseASeparateChannel() {
+    fixture := SyntheticOverviewFixture()
+    thumbs := SyntheticOverviewThumbnailDouble()
+    fixture.Runtime.Persistence := thumbs
+    fixture.Overview.ThumbnailCoordinator := thumbs
+    record := fixture.Runtime.Cache.GetByHwnd(1001)
+    record.ExecutablePath := "C:\Private\Editor.exe"
+    try {
+      fixture.Overview.Show()
+      state := fixture.Overview.GetState()
+      frame := "data:image/jpeg;base64,/9j/2Q=="
+      Yunit.Assert(thumbs.Visible.Has(record.RuntimeRecordId) && thumbs.Visible.Count = 1)
+      Yunit.Assert(state["workspaces"][1]["windows"][1]["thumbnailMode"] == "resize")
+      Yunit.Assert(state["workspaces"][1]["windows"][1]["thumbnailAppId"] == "app-1" && !InStr(jsongo.Stringify(state), "Private"))
+      Yunit.Assert(fixture.Overview.PublishThumbnail(record.RuntimeRecordId, 42, frame))
+      Yunit.Assert(fixture.Host.ThumbnailFrames.Length = 1 && fixture.Host.ThumbnailFrames[1][1] = state["overviewSessionId"])
+      Yunit.Assert(fixture.Overview.GetState()["modelRevision"] = state["modelRevision"] && !InStr(jsongo.Stringify(fixture.Overview.GetState()), "data:image/jpeg"))
+      reply := fixture.Request("SetWorkspaceThumbnailMode", Map("runtimeRecordId", record.RuntimeRecordId, "thumbnailMode", "off"))
+      Yunit.Assert(reply["ok"] && thumbs.Mode == "off" && thumbs.RefreshCount = 1 && fixture.Overview.IsOpen())
+      Yunit.Assert(reply["state"]["commandRevision"] = state["commandRevision"])
+      fixture.Host.Fire()
+      latest := fixture.Host.States[fixture.Host.States.Length]
+      Yunit.Assert(latest["workspaces"][1]["windows"][1]["thumbnailMode"] == "off", "other views need the saved settings even when a command reply already has them")
+      invalid := fixture.Request("SetWorkspaceThumbnailMode", Map("runtimeRecordId", record.RuntimeRecordId, "thumbnailMode", "invalid"), "bad-mode")
+      Yunit.Assert(!invalid["ok"] && thumbs.RefreshCount = 1)
+      record.ExecutablePath := "C:\Other\Editor.exe"
+      stale := fixture.Overview.HandleCommand("SetWorkspaceThumbnailMode", Map("requestId", "stale-app", "basedOnRevision", state["commandRevision"], "runtimeRecordId", record.RuntimeRecordId, "thumbnailMode", "slow"))
+      Yunit.Assert(!stale["ok"] && stale["error"]["code"] == "stale-revision" && thumbs.RefreshCount = 1)
+      fixture.Overview.Hide()
+      Yunit.Assert(!thumbs.Visible.Count && !fixture.Overview.PublishThumbnail(record.RuntimeRecordId, 43, frame))
+    } finally fixture.Stop()
+  }
   T41_AllMonitorOptionPassesOneSessionToTheHost() {
     fixture := SyntheticOverviewFixture()
     try {

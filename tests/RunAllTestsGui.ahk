@@ -12,6 +12,7 @@ testFiles := [
    "SyntheticWorkspacesModelTests.ahk",
    "SyntheticWorkspacesDiagnosticsTests.ahk",
    "SyntheticWorkspacesThumbnailTests.ahk",
+   "SyntheticWorkspacesThumbnailWorkerTests.ahk",
    "SyntheticWorkspacesFileLogTests.ahk",
    "SyntheticWorkspacesPluginTests.ahk",
    "SyntheticWorkspacesRuntimeTests.ahk",

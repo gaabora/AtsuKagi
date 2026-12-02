@@ -22,6 +22,7 @@ class SyntheticWorkspaceRuntime {
     this.Model := workspaceModel
     this.WindowBackend := windowBackend
     this.Cache := runtimeWindowCache
+    this.ThumbnailCoordinator := 0
     this.WindowEventService := windowEventService
     this.PlacementBackend := placementBackend
     this.MonitorBackend := monitorBackend
@@ -100,6 +101,7 @@ class SyntheticWorkspaceRuntime {
           this._savePersistedState(false)
       }
       this._reportStartupStage("The workspace runtime is ready")
+      this._startThumbnails()
       return true
     } catch Error as startError {
       this._isRunning := false
@@ -117,6 +119,7 @@ class SyntheticWorkspaceRuntime {
   Stop() {
     if (!this._isRunning)
       return false
+    this._stopThumbnails()
     if (!this._transactionGuard && this.IsSwitchingEnabled())
       this._saveActiveObservedAsDesired()
     if (!this._transactionGuard)
@@ -176,6 +179,21 @@ class SyntheticWorkspaceRuntime {
   }
 
   IsBackgroundWorkPaused() => this._overviewCommandDepth > 0
+
+  CanStartThumbnailWork() {
+    delivering := IsObject(this.WindowEventService) && HasMethod(this.WindowEventService, "IsDeliveringEvent") && this.WindowEventService.IsDeliveringEvent()
+    return this.IsSwitchingEnabled() && !this._starting && !this.IsBusy() && !this.IsBackgroundWorkPaused() && !this._flushingEventUpdates && !delivering
+  }
+
+  _startThumbnails() {
+    if (IsObject(this.ThumbnailCoordinator))
+      try this.ThumbnailCoordinator.Start()
+  }
+
+  _stopThumbnails() {
+    if (IsObject(this.ThumbnailCoordinator))
+      try this.ThumbnailCoordinator.Stop()
+  }
 
   BeginOverviewCommand() {
     this._overviewCommandDepth += 1
@@ -359,6 +377,8 @@ class SyntheticWorkspaceRuntime {
       return this.Cache.Count()
     if (!this._drainCapturedWindowEvents())
       return this.Cache.Count()
+    if (IsObject(this.ThumbnailCoordinator))
+      try this.ThumbnailCoordinator.RefreshProtection()
     this._refreshMonitors()
     if (!HasMethod(this.WindowBackend, "ReadReconciliationWindowSnapshots")) {
       this.Refresh()
@@ -481,6 +501,7 @@ class SyntheticWorkspaceRuntime {
     saveCurrentPlacement := !this._transactionGuard && this.IsSwitchingEnabled()
     this._transactionStale := true
     this._switchingEnabled := false
+    this._stopThumbnails()
     this._publishActivity()
     this._lastCommittedPlan := 0
     if (!this._transactionGuard)
@@ -513,6 +534,7 @@ class SyntheticWorkspaceRuntime {
       this.Refresh()
       this._switchingEnabled := true
       this._suspended := false
+      this._startThumbnails()
       this._publishActivity()
       return true
     } catch Error as resumeError {
@@ -1793,6 +1815,7 @@ class SyntheticWorkspaceRuntime {
   }
 
   _emergencyRestore(diagnosticContext:=0) {
+    this._stopThumbnails()
     startedAt := this._diagnosticNow()
     succeeded := false
     this._trace("emergency.start", diagnosticContext, -1, "warning", Map("count", this.Cache.Count()))
@@ -1803,6 +1826,8 @@ class SyntheticWorkspaceRuntime {
   }
 
   _reportFailure(message, diagnosticContext:=0) {
+    if (!this.IsSwitchingEnabled())
+      this._stopThumbnails()
     changed := this.LastSwitchError != message
     this.LastSwitchError := message
     if (changed) {

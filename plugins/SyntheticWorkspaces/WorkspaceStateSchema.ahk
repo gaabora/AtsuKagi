@@ -195,10 +195,11 @@ class SyntheticWorkspaceStateSchema {
   static _appRules(rules) {
     result := []
     ruleIds := Map()
+    thumbnailApps := Map()
     for idx, rule in this._array(rules, "appVisualRules") {
       path := "appVisualRules[" idx "]"
       keys := ["id", "priority", "match", "visuals"]
-      this._keys(rule, keys, keys, path)
+      this._keys(rule, ["id", "priority", "match", "visuals", "thumbnailMode"], keys, path)
       ruleId := this._id(rule["id"], path ".id")
       this._unique(ruleIds, ruleId, path ".id")
       matchRule := rule["match"]
@@ -208,9 +209,31 @@ class SyntheticWorkspaceStateSchema {
       normalizedMatch := Map()
       for fieldName, fieldValue in matchRule
         normalizedMatch[fieldName] := this._text(fieldValue, path ".match." fieldName)
-      result.Push(Map("id", ruleId, "priority", this._priority(rule["priority"], path), "match", normalizedMatch, "visuals", this._visuals(rule["visuals"], path ".visuals", true)))
+      normalizedRule := Map("id", ruleId, "priority", this._priority(rule["priority"], path), "match", normalizedMatch, "visuals", this._visuals(rule["visuals"], path ".visuals", true))
+      if (rule.Has("thumbnailMode")) {
+        appKey := this.ThumbnailAppKey(normalizedMatch)
+        if (appKey = "" || !this.IsThumbnailMode(rule["thumbnailMode"]))
+          throw ValueError(path " requires an exact app identity and a valid thumbnail mode")
+        this._unique(thumbnailApps, appKey, path ".thumbnailMode")
+        normalizedRule["thumbnailMode"] := rule["thumbnailMode"]
+      }
+      result.Push(normalizedRule)
     }
     return result
+  }
+
+  static IsThumbnailMode(mode) {
+    return Type(mode) = "String" && (mode == "resize" || mode == "slow" || mode == "off")
+  }
+
+  static ThumbnailAppKey(match) {
+    if (match.Count != 1)
+      return ""
+    if (match.Has("appUserModelId"))
+      return "app:" match["appUserModelId"]
+    if (match.Has("executablePath"))
+      return "path:" StrLower(match["executablePath"])
+    return ""
   }
 
   static _quickLaunchEntries(entries) {

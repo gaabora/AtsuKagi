@@ -70,6 +70,7 @@ class SyntheticWorkspaceOverviewSmoke {
     this.GetCount := 0
     this.MoveCount := 0
     this.FocusCount := 0
+    this.ThumbnailModeCount := 0
     this.LastFocusedId := ""
   }
 
@@ -121,6 +122,7 @@ class SyntheticWorkspaceOverviewSmoke {
     renderStats := this.Host.ReadDom("(()=>{const current=window.WorkspaceOverview.getRenderStats();return {frames:current.frames-window.__renderBefore.frames,gridBuilds:current.gridBuilds-window.__renderBefore.gridBuilds,lastRenderMs:current.lastRenderMs}})()")
     this._assert(renderStats["frames"] = 1 && renderStats["gridBuilds"] = 0, "One hundred unchanged pushes do not rebuild the real WebView grid")
     FileAppend("PERF: overview unchangedPushes=100 frames=" renderStats["frames"] " gridBuilds=" renderStats["gridBuilds"] " renderMs=" Round(renderStats["lastRenderMs"], 2) "`n", "*")
+    this._checkThumbnail()
     this._assert(this.Host.ReadDom("!document.getElementById('journal-panel').open && !!document.querySelector('[data-slot=center] #journal-panel') && document.getElementById('journal-panel').getBoundingClientRect().height > 0"), "The action journal starts collapsed inside Control Center")
     this.Host.ReadDom("document.getElementById('journal-panel').open = true")
     this.Host.ReadDom("(()=>{window.__journalGridNode=document.querySelector('#workspace-grid').firstElementChild;document.getElementById('journal-copy').focus();return true})()")
@@ -195,6 +197,18 @@ class SyntheticWorkspaceOverviewSmoke {
     this._waitFor("window.__peerState?.previewMonitor.key==='smoke-right' && window.__peerState.previewMonitor.width===720 && window.__peerState.commandRevision===50", "The second view gets its own bounds and the shared command revision in replies", peer)
   }
 
+  _checkThumbnail() {
+    jpeg := "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAACAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD5/JJOSck9TRRRWlX+JL1Etj//2Q=="
+    this.Host.ReadDom("(()=>{window.__thumbCard=document.querySelector('[data-runtime-record-id=runtime-1001]');window.__thumbGridBuilds=window.WorkspaceOverview.getRenderStats().gridBuilds;return true})()")
+    this._assert(this.Host.SendThumbnail(1, "runtime-1001", 1, jpeg), "The host accepts an in-memory sample JPEG")
+    this._waitFor("(()=>{const image=window.__thumbCard.querySelector('.window-thumbnail');return image?.complete&&image.naturalWidth===2&&image.naturalHeight===2})()", "The real WebView decodes the separate thumbnail")
+    this._assert(this.Host.ReadDom("window.__thumbCard===document.querySelector('[data-runtime-record-id=runtime-1001]')&&window.__thumbGridBuilds===window.WorkspaceOverview.getRenderStats().gridBuilds"), "Image delivery neither replaces the card nor rebuilds the grid")
+    this._assert(this.Host.ReadDom("!document.getElementById('thumbnail-panel').hidden&&document.getElementById('thumbnail-app').options.length===1&&document.getElementById('thumbnail-mode').value==='resize'"), "Control Center shows one thumbnail setting for the sample app")
+    this.Host._webView.Control.ExecuteScriptAsync("(()=>{const mode=document.getElementById('thumbnail-mode');mode.value='off';mode.dispatchEvent(new Event('change'));return true})()")
+    this._waitFor("(()=>{const mode=document.getElementById('thumbnail-mode');return mode.value==='off'&&!mode.disabled&&!document.querySelector('.window-thumbnail')&&document.getElementById('journal-lines').textContent.includes('confirmed by host state')})()", "The accepted Off policy removes the sample thumbnail")
+    this._assert(this.ThumbnailModeCount = 1 && this.State["commandRevision"] = 50, "The typed app setting uses the unchanged command revision")
+  }
+
   _closeFromSecondMonitor() {
     peer := this.Host._peerHosts["smoke-right"]
     this._waitFor("document.getElementById('message').textContent.includes('Workspace switching is stopped')", "The second view stays synchronized when switching stops", peer)
@@ -253,6 +267,16 @@ class SyntheticWorkspaceOverviewSmoke {
         this.State["modelRevision"] += 1
         this.State["commandRevision"] += 1
         this.Host.Hide()
+      case "SetWorkspaceThumbnailMode":
+        if (payload.Get("runtimeRecordId", "") != "runtime-1001" || payload.Get("thumbnailMode", "") != "off")
+          throw Error("The sample app setting request is invalid")
+        for workspace in this.State["workspaces"] {
+          for card in workspace["windows"]
+            card["thumbnailMode"] := "off"
+        }
+        this.ThumbnailModeCount += 1
+        this.State["modelRevision"] += 1
+        this.Host.SendThumbnail(1, "runtime-1001", 2, "")
       default:
         throw Error("Unknown sample command")
     }
@@ -311,7 +335,7 @@ class SyntheticWorkspaceOverviewSmoke {
     workspaces := []
     for idx, slot in slots {
       windowRecord := Map("runtimeRecordId", "runtime-" (1000 + idx), "workspaceId", "workspace-" idx, "title", idx = 1 ? 'Editor <test> & "quotes"' : "Sample window " idx,
-        "appName", "Sample App", "color", colors[idx], "icon", "", "geometry", Map("left", 80, "top", 80, "width", 560, "height", 340),
+        "appName", "Sample App", "thumbnailMode", "resize", "thumbnailAppId", "sample-app", "color", colors[idx], "icon", "", "geometry", Map("left", 80, "top", 80, "width", 560, "height", 340),
         "isActive", idx = 1, "isLastActive", idx != 1, "unsupported", idx = 6, "needsIdentityRule", idx = 3,
         "identityReason", idx = 3 ? "Several sample windows match" : "Stable sample identity", "sessionLabel", idx = 3 ? "1 of 2" : "", "saveStatus", idx = 3 ? "Not saved - define identity" : "Stable identity")
       windows := [windowRecord]
@@ -333,7 +357,7 @@ class SyntheticWorkspaceOverviewSmoke {
       workspaces.Push(Map("id", "workspace-" idx, "slot", slot, "badge", badges[idx], "directionLabel", "Sample " slot, "label", badges[idx], "color", colors[idx], "layoutName", "freeform",
         "windowCount", windows.Length, "isActive", idx = 1, "hasUnsupported", idx = 6, "windows", windows))
     }
-    return Map("modelRevision", 1, "commandRevision", 50, "overviewSessionId", 1, "isOpen", true, "switchingEnabled", true, "activeWorkspaceId", "workspace-1", "activeWindowRuntimeId", "runtime-1001", "workspaces", workspaces,
+    return Map("modelRevision", 1, "commandRevision", 50, "overviewSessionId", 1, "isOpen", true, "switchingEnabled", true, "thumbnailCaptureAvailable", true, "activeWorkspaceId", "workspace-1", "activeWindowRuntimeId", "runtime-1001", "workspaces", workspaces,
       "monitors", [Map("key", "smoke-screen", "left", 40, "top", 40, "width", 960, "height", 640, "primary", true), Map("key", "smoke-right", "left", 1300, "top", 50, "width", 720, "height", 400)],
       "input", Map("confirmKeys", ["Enter", "E"], "backKeys", ["Escape", "Q"], "ownedCodes", ["KeyW", "KeyA", "KeyS", "KeyD", "Enter", "Escape", "KeyE", "KeyQ"]), "lastError", "")
   }

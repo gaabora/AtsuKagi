@@ -364,11 +364,13 @@ Top-level schema version 1 contains:
 | `slotMap` | The eight slot-to-workspace mappings |
 | `workspaces` | Eight workspace records with custom values, layouts, and focus profile IDs |
 | `windowProfiles` | Unique window match rules, assignment, placement, and unique visual overrides |
-| `appVisualRules` | Broad app presentation defaults only |
+| `appVisualRules` | Broad app presentation defaults and per-app thumbnail mode |
 | `quickLaunchEntries` | Later validated Control Center launch records |
 | `controlCenter` | Later enabled provider IDs and typed pins |
 
 A workspace record contains a stable ID, nullable custom name and color, layouts by monitor, and filtered focus-history profile IDs. A layout record contains a template ID, gaps, and one `profileOrder`. A window profile contains its match rule, one workspace ID, placements by monitor, and unique visuals. Quick-launch fields are defined in [`OVERVIEW-7`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-7).
+
+An optional `thumbnailMode` on an app rule accepts `resize`, `slow`, or `off`. A thumbnail rule uses exactly one AppUserModelID or full executable path. An exact AppUserModelID rule takes priority over a path rule. Keep one mode per exact app identity. The saved file contains the mode, never the captured image.
 
 `placementsByMonitor` maps stable monitor keys to normalized rectangles. Optional `preferredMonitorKey` identifies the last intended monitor and must refer to a saved placement. Keep this key during temporary missing-monitor projection.
 

@@ -335,17 +335,50 @@ class SyntheticWorkspacesOverviewHostTests {
     Yunit.assert(host.GetHostHwnd() = 0 && !host.IsInternalWindow(host.PeerView.Hwnd))
   }
 
-  T03_BridgeExposesOnlyTheFiveCommandsAndRemovesBroadObjects() {
+  T03_BridgeExposesOnlyTypedCommandsAndRemovesBroadObjects() {
     view := SyntheticOverviewHostWebViewDouble()
     host := SyntheticOverviewHostTestAdapter(view)
     try {
       host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7), false)
-      Yunit.assert(view.Callbacks.Count = 5, "bridge must expose only the five MVP command callbacks")
+      Yunit.assert(view.Callbacks.Count = 6, "bridge must expose only the six typed command callbacks")
       for commandName in WindowsSyntheticWorkspaceOverviewHost.COMMANDS
         Yunit.assert(view.Callbacks.Has(commandName), "every canonical callback must be available")
       Yunit.assert(view.Control.wv.RemovedObjects.Has("gui") && view.Control.wv.RemovedObjects.Has("global"), "vendor GUI and global proxies must not remain exposed")
       Yunit.assert(view.Control.wv.ClearedHosts[1] = "ahk.localhost", "the broad project folder mapping must be removed")
       Yunit.assert(view.Control.Routes.Count = 3 && view.Control.Routes["/overview.html"]["host"] = "workspace-overview.invalid", "only overview assets use the dedicated origin")
+    } finally host.Close()
+  }
+
+  T33_ThumbnailDeliveryIsScopedSeparateAndClearedOnHide() {
+    view := SyntheticOverviewHostWebViewDouble()
+    host := SyntheticOverviewMultiHostTestAdapter(view)
+    peer := host.PeerView
+    card := Map("runtimeRecordId", "runtime-7", "thumbnailMode", "resize", "geometry", Map("left", -720, "top", 20, "width", 80, "height", 80))
+    state := Map("overviewSessionId", 4, "modelRevision", 7, "commandRevision", 3, "workspaces", [Map("windows", [card])])
+    jpeg := "data:image/jpeg;base64,/9j/AAAA"
+    try {
+      host.Open(host.HandleCommand.Bind(host), state, false, true)
+      monitors := host.GetVisiblePreviewMonitors()
+      Yunit.assert(monitors.Length = 2 && monitors[1]["left"] = -1440 && monitors[2]["left"] = 0)
+      monitors[1]["left"] := -1
+      Yunit.assert(host.GetVisiblePreviewMonitors()[1]["left"] = -1440, "visible geometry is detached")
+      Yunit.assert(!host.SendThumbnail(3, "runtime-7", 6, jpeg) && !host.SendThumbnail(4, "runtime-7", 6, "https://bad.invalid/image.jpeg"))
+      Yunit.assert(host.SendThumbnail(4, "runtime-7", 6, jpeg))
+      view.Control.wv.Emit("DOMContentLoaded", {})
+      peer.Control.wv.Emit("DOMContentLoaded", {})
+      Yunit.assert(view.Statements.Length = 2 && InStr(view.Statements[1], "receiver.receiveState(") && !InStr(view.Statements[1], "base64") && InStr(view.Statements[2], "receiver.receiveThumbnail("))
+      Yunit.assert(peer.Statements.Length = 1, "the right monitor must not receive the left card's image")
+      host.SendThumbnail(4, "runtime-7", 5, jpeg)
+      host.SendThumbnail(4, "runtime-7", 6, jpeg)
+      Yunit.assert(view.Statements.Length = 2, "older and duplicate frames do not send again")
+      card["geometry"]["left"] := 20
+      host.SendState(state)
+      Yunit.assert(view.Statements.Length = 3 && peer.Statements.Length = 3 && InStr(peer.Statements[3], "receiver.receiveThumbnail("), "a card arriving on a peer gets its in-memory frame")
+      host.SendThumbnail(4, "runtime-7", 7, "")
+      Yunit.assert(peer.Statements.Length = 4 && InStr(peer.Statements[4], '"dataUri":""'), "clear is separate from view state")
+      host.Hide()
+      Yunit.assert(InStr(peer.Statements[5], "receiver.clearThumbnails(4)") && host.GetVisiblePreviewMonitors().Length = 0)
+      Yunit.assert(!host.SendThumbnail(4, "runtime-7", 8, jpeg), "a hidden session does not allow image delivery")
     } finally host.Close()
   }
 

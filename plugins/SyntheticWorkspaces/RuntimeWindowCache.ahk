@@ -57,6 +57,7 @@ class SyntheticWorkspaceRuntimeWindowRecord {
     this.ClassificationReason := snapshot.Get("classificationReason", "")
     this._validateClassification(this.Classification, this.ClassificationReason)
     this.Responsive := !!snapshot.Get("responsive", true)
+    this.CaptureProtected := !!snapshot.Get("captureProtected", false)
     this.MetadataReadable := !!snapshot.Get("metadataReadable", true)
     this.SnapshotFailed := !!snapshot.Get("snapshotFailed", false)
     observedState := Map(
@@ -146,6 +147,7 @@ class SyntheticWorkspaceRuntimeWindowCache {
     this._recordsByRuntimeId := Map()
     this._runtimeIdsByWorkspace := Map()
     this._nextRuntimeNumber := 1
+    this.OnThumbnailRecordChanged := 0
   }
 
   Upsert(snapshot, workspaceId:="") {
@@ -160,6 +162,7 @@ class SyntheticWorkspaceRuntimeWindowCache {
       if (!record.Pid || !snapshotPid || record.Pid = snapshotPid) {
         record.UpdateSnapshot(snapshot)
         record.AssignWorkspace(workspaceId)
+        this._notifyThumbnailRecordChanged(record.RuntimeRecordId)
         return record
       }
       this.RemoveByHwnd(windowHwnd)
@@ -169,6 +172,7 @@ class SyntheticWorkspaceRuntimeWindowCache {
     record := SyntheticWorkspaceRuntimeWindowRecord(runtimeRecordId, snapshot, workspaceId, this._runtimeIdsByWorkspace)
     this._recordsByHwnd[windowHwnd] := record
     this._recordsByRuntimeId[runtimeRecordId] := record
+    this._notifyThumbnailRecordChanged(runtimeRecordId)
     return record
   }
 
@@ -179,6 +183,7 @@ class SyntheticWorkspaceRuntimeWindowCache {
     record.DetachWorkspaceIndex()
     this._recordsByHwnd.Delete(windowHwnd)
     this._recordsByRuntimeId.Delete(record.RuntimeRecordId)
+    this._notifyThumbnailRecordChanged(record.RuntimeRecordId)
     return true
   }
 
@@ -231,6 +236,11 @@ class SyntheticWorkspaceRuntimeWindowCache {
 
   Count() {
     return this._recordsByHwnd.Count
+  }
+
+  _notifyThumbnailRecordChanged(runtimeRecordId) {
+    if (IsObject(this.OnThumbnailRecordChanged))
+      try this.OnThumbnailRecordChanged.Call(runtimeRecordId)
   }
 
   Clear() {
