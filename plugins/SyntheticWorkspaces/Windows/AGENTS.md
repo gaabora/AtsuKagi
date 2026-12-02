@@ -95,6 +95,7 @@
 - `tests/SyntheticWorkspacesOverviewHostTests.ahk` checks full monitor bounds, per-view state and focus routing, security callbacks, cleanup, timers, and icon data without showing an overview.
 - The host suite also checks the independent diagnostic timer and payload, safe delivery failures, boolean acknowledgements, late-result cleanup, and nonblocking vendor promise rejection with fake WebViews.
 - `tests/SyntheticWorkspacesOverviewSmoke.ahk --cli` uses a real hidden WebView and sample data; no real workspace or application window is moved.
+- `tests/SyntheticWorkspacesThumbnailCaptureSmoke.cpp` checks the standalone helper on small non-activating test windows. Follow `THUMBNAIL_CAPTURE_HELPER.md`. The check decodes JPEGs in memory and needs separate approval to show the windows.
 - `tests/SyntheticWorkspacesCommandSmoke.ahk --cli` also connects the production queue, runtime, persistence, and reply JSON with fake native hooks, placement, and writes. Keep the 501-record sample hidden and the foreground and app-state hash unchanged.
 
 ## Child DOX Index
