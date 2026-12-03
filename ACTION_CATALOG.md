@@ -75,6 +75,22 @@ Switch between virtual desktops, move windows to desktops, create/remove desktop
 - **GoWithHoveredWindowToPrevDesktop()** - Move hovered window and switch to previous desktop.
 - **GoWithHoveredWindowToNextDesktop()** - Move hovered window and switch to next desktop.
 
+## SyntheticWorkspaces
+
+These actions use the eight workspace slots: `n`, `ne`, `e`, `se`, `s`, `sw`, `w`, `nw`. A slot is a direction, not a Windows desktop number. With `hwnd` omitted or zero, a move targets the active window.
+
+- **SwitchSyntheticWorkspace(slot)** - Enter that workspace. If the new overview is open, apply its draft to that destination.
+- **MoveWindowToSyntheticWorkspace(slot, hwnd=0)** - Move the window to the slot without following it.
+- **MoveWindowAndSwitchSyntheticWorkspace(slot, hwnd=0)** - Move the window and switch to its workspace.
+- **ShowSyntheticWorkspaceOverview()** - Open the map. The settings button `Open overview` also opens it.
+- **HideSyntheticWorkspaceOverview()** - Close the map. In the new overview, a normal close applies the draft to the current workspace. A refused apply leaves the map open.
+- **ToggleSyntheticWorkspaceOverview()** - Open the map if closed, or use the same close behavior if open.
+- **NavigateSyntheticWorkspaceOverview(action, keyId="")** - While the overview has focus, use `north`, `west`, `south`, `east`, `confirm`, or `back`. The optional key ID labels the action in the journal.
+- **DisableSyntheticWorkspaces()** - Stop the running workspace service and restore window access. To keep the plugin off after reload, turn it off in `Settings > Plugins`.
+- **RestoreAllSyntheticWorkspaceWindows()** - Close the overview without applying its draft, restore window access, and stop switching. This recovery action is also in the tray; it does not depend on CapsLock.
+
+**Default bindings:** With workspace input enabled, CapsLock followed by a physical WASD direction switches workspaces; CapsLock+Space toggles the overview. A tap runs the configured CapsLock action on release if no other key cancelled it. The default hotkey configuration uses CapsLock for `SwitchKeyboardLayout()`, Alt+CapsLock for `SwitchSelectedTextCase()`, and Ctrl+CapsLock for `SwitchSelectedTextLayout()`. Enter/E and Escape/Q work only as overview controls while the map has focus. No move-window, disable, or recovery hotkey is added by default. See the [setup guide](README.md#synthetic-workspaces).
+
 ## KDEMoverSizer
 Enhanced window moving/resizing with drag from titlebar/borders. Visual frame guide overlay. Supports axis-locking and snap-to-grid.
 

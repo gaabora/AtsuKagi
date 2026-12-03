@@ -41,6 +41,7 @@ Notes:
 | `WindowResizeDialog` | Numeric and keyboard-driven window resizing and positioning | Stable |
 | `KDEMoverSizer` | Drag-based moving/resizing with snapping and axis lock | Stable |
 | `VirtualDesktopManager` | Switch desktops, move windows between desktops, rename desktops | Stable |
+| `SyntheticWorkspaces` | Group windows into eight workspaces on the same Windows desktop | Optional; live MVP checks remain |
 | `TouchGesturesSimulator` | Mouse-driven touch gesture simulation | Stable |
 | `TextLocaleManager` | Keyboard layout switching and text layout conversion | Stable |
 | `Automations` | Scheduled and conditional actions, battery monitoring, OSD tools, and safe window tasks | Available |
@@ -68,6 +69,18 @@ These examples come from the current default config.
 | `XButton2` | `EnterGestureMode(4, 4, ToggleTaskView)` | Four-finger gesture mode with Task View fallback |
 
 See the full list in [includes/defaultConfig.ahk](includes\defaultConfig.ahk).
+
+## Synthetic Workspaces
+
+Open `Settings > Plugins` and check that `Synthetic Workspaces` is enabled. Its settings page is hidden when the plugin is off. Start from `Settings > Synthetic Workspaces > Open overview`. These workspaces group real windows; they do not replace Windows virtual desktops.
+
+- With `CapsLock workspace input` on (the default), press CapsLock first, then hold a physical WASD direction for 100 ms. For example, W selects the top workspace and W+D selects the top right. Release all direction keys before the next choice. CapsLock+Space opens or closes the overview. A CapsLock tap still runs its configured action on release; the default is to switch keyboard layout.
+- In the overview, WASD changes the selection. Enter or E confirms; Escape or Q goes back. E and Q can be changed or removed. To use only the settings button or your own workspace hotkeys, turn off `CapsLock workspace input`.
+- For the **new overview**, enable `Use the new workspace overview` and reload when ready. It is off by default. Each cell shows one workspace on the monitor under the pointer. To see a separate map per monitor, turn on `Show overview on all monitors`.
+- In the new overview, drag a card to move it. Right-drag resizes a supported window; the gesture is configurable. These edits are a draft. Choosing a workspace or window, or closing the overview, applies the draft to the destination first. Other workspaces get their new positions when you enter them. Snapping and tiling are off by default. To use tiles, enable `Enable window tiling in the new overview`, reload, then turn tiling on for a workspace in Control Center.
+- To change the ring around the last active window, open `Control Center > Window outline`, choose the window, then pick its color. `Reset to automatic color` uses the window border color if available, then an icon color, then a fallback. A custom color stays with a unique window profile. If Haribol cannot identify the window, the choice lasts only for this session. This does not change the real window border.
+
+If switching stops or you lose access to a window, use `Restore all windows` in the plugin settings or `Restore synthetic workspace windows` in the tray. This stops workspace switching so you can reach your windows. See the [workspace actions](ACTION_CATALOG.md#syntheticworkspaces) and the [remaining MVP checks](SYNTHETIC_WORKSPACES_MVP.md#mvp-8).
 
 ## Automations
 

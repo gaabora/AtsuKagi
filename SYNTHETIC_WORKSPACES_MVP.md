@@ -79,10 +79,10 @@ Verification: the complete AHK runner passed 347 checks in 35 suites. The fronte
 
 - [ ] Complete the MVP checks in [`TEST-2`](SYNTHETIC_WORKSPACES_TESTS.md#test-2).
 - [ ] Package the bounded offscreen helper for compiled builds; script-mode engine checks use the separate AHK helper.
-- [ ] Finalize plugin descriptor settings and public action descriptions.
-- [ ] Review and document the safe default bindings.
+- ✅ Finalize the 11 descriptor settings and descriptions for all nine public actions. The plugin and settings suites check these without starting Haribol.
+- ✅ Review and document the safe default bindings in the [user guide](README.md#synthetic-workspaces) and [action catalog](ACTION_CATALOG.md#syntheticworkspaces).
 - ✅ Add the main settings page for implemented global options and workspace names/colors, as defined in [`OVERVIEW-5`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-5).
-- [ ] Update `README.md` and `ACTION_CATALOG.md`.
+- ✅ Update `README.md` and `ACTION_CATALOG.md` for the implemented plugin, including how to restore windows and how the optional v2 draft works.
 - [ ] Update `ROADMAP.md` only after the MVP works.
 - [ ] Remove only code made obsolete by this implementation.
 - [ ] Keep unrelated TODO and FIXME comments.

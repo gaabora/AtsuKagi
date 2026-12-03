@@ -213,14 +213,16 @@ class SyntheticWorkspacesSettingsTests {
     fixture.Store.Close()
   }
 
-  T02_DescriptorKeepsTheSixSettingsAndNineActions() {
+  T02_DescriptorKeepsDocumentedDefaultsAndNineActions() {
     descriptor := SyntheticWorkspaceSettingsDescriptor.Describe()
-    Yunit.Assert(descriptor["plugin"]["id"] = "SyntheticWorkspaces" && descriptor["config"].Length = 10 && descriptor["actions"].Length = 9, "descriptor extraction must keep the public feature")
+    Yunit.Assert(descriptor["plugin"]["id"] = "SyntheticWorkspaces" && descriptor["config"].Length = 11 && descriptor["actions"].Length = 9, "descriptor must keep the documented settings and public actions")
     defaults := Map()
     for setting in descriptor["config"]
       defaults[setting["key"]] := setting["default"]
     Yunit.Assert(defaults["WorkspaceInputEnabled"] && defaults["WorkspaceSwitchMode"] = "while-held", "input settings must keep their defaults")
     Yunit.Assert(defaults["OverviewConfirmKeys"] = "e" && defaults["OverviewBackKeys"] = "q" && defaults["DimOtherMonitorsInOverview"] && !defaults["OverviewOnAllMonitors"], "overview settings must keep their defaults")
+    Yunit.Assert(!defaults["UseOverviewV2"] && !defaults["OverviewTilingEnabled"] && !defaults["OverviewSnapEnabled"], "new overview, tiling and snapping must stay opt-in")
+    Yunit.Assert(defaults["OverviewSnapThreshold"] = 8 && defaults["OverviewResizeGesture"] = "right", "use eight desktop pixels for enabled snapping and right-drag to resize")
     descriptor["config"][1]["default"] := false
     Yunit.Assert(SyntheticWorkspaceSettingsDescriptor.Describe()["config"][1]["default"], "descriptor callers must receive separate maps")
   }
