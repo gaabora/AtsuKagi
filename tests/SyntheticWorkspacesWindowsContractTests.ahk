@@ -122,6 +122,21 @@ class SyntheticWorkspaceContractPlacementBackend extends WindowsSyntheticWorkspa
   }
 }
 
+class SyntheticWorkspaceContractFocusSnapshot extends WindowsSyntheticWorkspaceWindowBackend {
+  _readSingleWindowSnapshot(windowHwnd, cachedStackIndex?) => [windowHwnd, cachedStackIndex ?? -1]
+}
+
+class SyntheticWorkspaceContractOverviewFocus extends SyntheticWorkspaceContractPlacementBackend {
+  TargetPid := 42
+  FocusRequests := 0
+  AcceptsFocus := false
+  _getOverviewFocusPid(windowHwnd) => this.TargetPid
+  _setForegroundWindow(windowHwnd) {
+    this.FocusRequests += 1
+    return this.AcceptsFocus
+  }
+}
+
 class SyntheticWorkspaceContractPlanWaiter extends SyntheticWorkspaceContractPlacementBackend {
   __New(results) {
     super.__New()
@@ -688,6 +703,41 @@ class SyntheticWorkspacesWindowsContractTests {
     Yunit.Assert(!backend.VerifyPlan(plan) && InStr(backend.LastVerificationError, "property=geometry"), "an app can refuse the exact size by one pixel")
     windowPlan.Delete("resizePid")
     Yunit.Assert(backend.VerifyPlan(plan), "ordinary placement keeps its original read-back tolerance")
+  }
+
+  T44_OverviewFocusUsesOneRankAndDoesNotDrainTheQueue() {
+    snapshot := SyntheticWorkspaceContractFocusSnapshot(0, 0, 900).ReadFocusSnapshot(101, 3)
+    Yunit.Assert(snapshot[1] = 101 && snapshot[2] = 3, "use the known rank in the single-window reader")
+    events := SyntheticWorkspaceContractEventService()
+    Yunit.Assert(events.IsQueueSettled())
+    events._queueWindowEvent(Map("type", "create", "hwnd", 101, "nativeEvent", 0, "eventTime", 1))
+    Yunit.Assert(!events.IsQueueSettled() && !events.Events.Length && events._pendingEvents.Length = 1, "checking must not deliver or discard events")
+    observed := []
+    events._eventCallback := (eventData) => observed.Push(events.IsQueueSettled())
+    events.DrainPending()
+    Yunit.Assert(observed.Length = 1 && !observed[1] && events.IsQueueSettled(), "a callback in progress is not settled")
+    events._eventDeliveryError := "failed"
+    Yunit.Assert(!events.IsQueueSettled(), "a failed empty queue is not settled")
+    events.Stop()
+  }
+
+  T43_OverviewFocusChecksIdentityAndForegroundWithoutRetryOrPrivilegeChange() {
+    backend := SyntheticWorkspaceContractOverviewFocus()
+    backend._isStarted := true
+    backend.ForegroundHwnd := 202
+    Yunit.Assert(!backend.TryRestoreOverviewFocus(101, 42, 303) && !backend.FocusRequests, "keep a foreground change during close")
+    Yunit.Assert(!backend.TryRestoreOverviewFocus(101, 99, 202) && !backend.FocusRequests, "skip a reused handle")
+    backend.TargetPid := 0
+    Yunit.Assert(!backend.TryRestoreOverviewFocus(101, 42, 202) && !backend.FocusRequests, "do not request an unavailable window")
+    backend.TargetPid := 42
+    backend.ForegroundHwnd := 101
+    Yunit.Assert(backend.TryRestoreOverviewFocus(101, 42, 202) && !backend.FocusRequests, "already focused needs no native request")
+    backend.ForegroundHwnd := 202
+    Yunit.Assert(!backend.TryRestoreOverviewFocus(101, 42, 202) && backend.FocusRequests = 1, "report a refused request without retry")
+    backend.AcceptsFocus := true
+    Yunit.Assert(backend.TryRestoreOverviewFocus(101, 42, 202) && backend.FocusRequests = 2 && backend.ForegroundHwnd = 202, "an accepted request does not need a synchronous focus change")
+    backend._isStarted := false
+    Yunit.Assert(!backend.TryRestoreOverviewFocus(101, 42, 202) && backend.FocusRequests = 2, "stopped backends cannot request focus")
   }
 
   T42_OutlineUsesOnlyExplicitColorFromTheCurrentWindow() {

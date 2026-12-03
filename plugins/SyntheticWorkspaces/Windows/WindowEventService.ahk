@@ -83,6 +83,8 @@ class WindowsSyntheticWorkspaceWindowEventService {
     return this._drainingEvents
   }
 
+  IsQueueSettled() => !this._drainingEvents && !this._pendingEvents.Length && this._eventDeliveryError = ""
+
   DrainPending(maxEvents:=64, maxDurationMs:=8) {
     if (this._eventDeliveryError != "")
       return this._eventDrainResult("failed")

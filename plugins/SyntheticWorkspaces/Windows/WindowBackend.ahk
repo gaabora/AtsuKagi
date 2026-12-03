@@ -80,6 +80,8 @@ class WindowsSyntheticWorkspaceWindowBackend {
     return this._readSingleWindowSnapshot(windowHwnd, cachedStackIndex)
   }
 
+  ReadFocusSnapshot(windowHwnd, cachedStackIndex) => this._readSingleWindowSnapshot(windowHwnd, cachedStackIndex)
+
   _readSingleWindowSnapshot(windowHwnd, cachedStackIndex?) {
     if (!windowHwnd || !this._isWindow(windowHwnd))
       return 0

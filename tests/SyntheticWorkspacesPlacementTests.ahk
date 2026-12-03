@@ -399,7 +399,7 @@ class SyntheticWorkspacesPlacementTests {
       capturedId := runtime.CaptureOverviewFocus()
       runtime.FocusWorkspaceWindow(runtime.Cache.GetByHwnd(windowAGui.Hwnd).RuntimeRecordId)
       runtime.RestoreOverviewFocus(capturedId)
-      Yunit.Assert(this.Backend.GetForegroundHwnd() = topmostAGui.Hwnd, "overview close must restore its captured real focus through the same guarded path")
+      Yunit.Assert(this.Backend.GetForegroundHwnd() = windowAGui.Hwnd, "clean close must not take focus from a different foreground window")
       Yunit.Assert(runtime.Cache.GetByHwnd(topmostAGui.Hwnd).State.Observed["topmost"], "verified native state must be read back before later cleanup saves current intent")
       service.PrepareForSuspend()
       Suspend(true)

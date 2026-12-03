@@ -81,8 +81,8 @@ Display rules:
 - Exclude overview, cover, and other Haribol! shell windows from workspace focus history and inactive-window activation policy.
 - Opening the overview does not change `activeWorkspaceId`.
 - Choosing a window closes the overview and makes workspace switch plus focus one state transaction.
-- Closing without a choice restores the captured window when it is still valid in the active workspace.
-- If the captured window is not valid, use the normal safe focus fallback from [`STATE-6`](SYNTHETIC_WORKSPACES_STATE.md#state-6).
+- Closing without a choice or pending draft is not a workspace switch. Try to return focus to the captured window if it is still eligible on the active workspace. Otherwise use the safe focus order from [`STATE-6`](SYNTHETIC_WORKSPACES_STATE.md#state-6).
+- Keep another application's foreground. If focus cannot be safely returned or Windows refuses the request, close the overview and keep switching enabled. Do not scan the desktop, reorder windows, or save a layout just to return focus. A workspace choice or pending draft still uses the guarded apply path.
 - Remove every overview input context even when close or focus restore fails.
 - Opening keys cannot navigate the overview until the transition guard in [`INPUT-5`](SYNTHETIC_WORKSPACES_INPUT.md#input-5) clears.
 

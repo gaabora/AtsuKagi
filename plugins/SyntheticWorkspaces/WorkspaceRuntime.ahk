@@ -262,29 +262,85 @@ class SyntheticWorkspaceRuntime {
   }
 
   RestoreOverviewFocus(runtimeRecordId, diagnosticContext:=0) {
-    details := this._operationDetails(diagnosticContext, "RestoreOverviewFocus", runtimeRecordId, this.Model.GetActiveWorkspaceId(), this.Model.GetActiveWorkspaceId())
+    workspaceId := this.Model.GetActiveWorkspaceId()
+    details := this._operationDetails(diagnosticContext, "RestoreOverviewFocus", runtimeRecordId, workspaceId, workspaceId)
     startedAt := this._diagnosticNow()
-    succeeded := false
-    reason := ""
-    preparationStarted := false
-    this._trace("operation.start", details)
+    result := "unavailable"
     try {
-      if (!this.IsSwitchingEnabled() || this.IsBusy())
+      if (!this.IsSwitchingEnabled() || this.IsBusy() || !HasMethod(this.PlacementBackend, "GetForegroundHwnd")
+        || !HasMethod(this.PlacementBackend, "TryRestoreOverviewFocus") || !HasMethod(this.WindowBackend, "ReadFocusSnapshot"))
         return false
-      this._preparingOperation := true
-      preparationStarted := true
-      this._publishActivity()
-      selection := Map("kind", "restore-focus", "runtimeRecordId", runtimeRecordId)
-      succeeded := this._runSwitchTransaction(this.Model.GetActiveWorkspaceId(), Map(), false, selection, details)
-      return succeeded
-    } catch Error as operationError {
-      reason := operationError.Message
-      throw operationError
-    } finally {
-      if (preparationStarted)
-        this._endPreparation()
-      this._finishDiagnosticOperation(details, startedAt, succeeded, reason)
-    }
+      foreground := this._getForegroundHwnd()
+      if (foreground && !this._isInternalWindow(foreground)) {
+        result := "foreground-preserved"
+        return true
+      }
+      history := this.Model.GetWorkspace(workspaceId).FocusHistory.Clone()
+      if (runtimeRecordId != "")
+        this._moveRuntimeIdToHistoryFront(history, runtimeRecordId)
+      candidates := []
+      for record in this.Cache.GetByWorkspaceId(workspaceId) {
+        observed := record.State.Observed
+        if ((record.Classification != "managed" && record.Classification != "owned-dialog") || !record.Pid || !record.Responsive || !observed["visible"] || observed["cloaked"] || observed["minimized"])
+          continue
+        candidates.Push(Map("hwnd", record.Hwnd, "record", record, "runtimeRecordId", record.RuntimeRecordId, "workspaceId", workspaceId, "classification", record.Classification,
+          "rootOwnerHwnd", record.RootOwnerHwnd ? record.RootOwnerHwnd : record.Hwnd, "role", "active", "current", observed, "target", observed))
+      }
+      ; Try the selected window and one safe fallback. Stale cache entries must not delay Close.
+      loop 2 {
+        targetHwnd := this._selectDestinationFocus(workspaceId, history, candidates)
+        if (!targetHwnd)
+          break
+        if (!this._closeFocusStillSafe(workspaceId)) {
+          result := "state-changed"
+          return false
+        }
+        for idx, candidate in candidates {
+          if (candidate["hwnd"] != targetHwnd)
+            continue
+          record := candidate["record"]
+          candidates.RemoveAt(idx)
+          break
+        }
+        if (!this._matchesCloseFocusTarget(record, workspaceId))
+          continue
+        if (!this._closeFocusStillSafe(workspaceId) || record.WorkspaceId != workspaceId || this.Cache.GetByHwnd(targetHwnd) != record) {
+          result := "state-changed"
+          return false
+        }
+        details["runtimeRecordId"] := record.RuntimeRecordId
+        accepted := this.PlacementBackend.TryRestoreOverviewFocus(targetHwnd, record.Pid, foreground)
+        result := accepted ? "request-accepted" : "request-declined"
+        return accepted
+      }
+      result := "no-valid-target"
+      return false
+    } catch Error {
+      result := "focus-unavailable"
+      return false
+    } finally this._trace("overview.focus", details, startedAt, "debug", Map("result", result))
+  }
+
+  _closeFocusStillSafe(workspaceId) {
+    return this.IsSwitchingEnabled() && !this.IsBusy() && this.Model.GetActiveWorkspaceId() = workspaceId
+      && (!IsObject(this.WindowEventService) || (HasMethod(this.WindowEventService, "IsQueueSettled") && this.WindowEventService.IsQueueSettled()))
+  }
+
+  _matchesCloseFocusTarget(record, workspaceId) {
+    if (!IsObject(record) || record.WorkspaceId != workspaceId || this.Cache.GetByHwnd(record.Hwnd) != record || this._isInternalWindow(record.Hwnd))
+      return false
+    snapshot := this.WindowBackend.ReadFocusSnapshot(record.Hwnd, record.State.Observed["stackIndex"])
+    if (!(snapshot is Map) || snapshot.Get("hwnd", 0) != record.Hwnd || snapshot.Get("pid", 0) != record.Pid || snapshot.Get("windowClass", "") !== record.WindowClass
+      || snapshot.Get("classification", "") != record.Classification || snapshot.Get("ownerHwnd", 0) != record.OwnerHwnd || snapshot.Get("rootOwnerHwnd", 0) != record.RootOwnerHwnd)
+      return false
+    if (!snapshot.Get("visible", false) || snapshot.Get("cloaked", false) || snapshot.Get("minimized", false) || !snapshot.Get("responsive", false) || !snapshot.Get("metadataReadable", false) || snapshot.Get("snapshotFailed", false))
+      return false
+    if (record.Classification = "managed")
+      return true
+    if (record.Classification != "owned-dialog")
+      return false
+    root := this.Cache.GetByHwnd(record.RootOwnerHwnd)
+    return IsObject(root) && root.Classification = "managed" && this._matchesCloseFocusTarget(root, workspaceId)
   }
 
   FocusWorkspaceWindow(runtimeRecordId, diagnosticContext:=0) {
@@ -681,14 +737,11 @@ class SyntheticWorkspaceRuntime {
           runtimeRecordId := selection["runtimeRecordId"]
           record := this.Cache.GetByRuntimeId(runtimeRecordId)
           available := IsObject(record) && this._isWorkspaceAssignableRecord(record) && this._isManageableRecord(record) && record.WorkspaceId != "" && record.State.Observed.Get("visible", false)
-          if (selection["kind"] = "focus") {
-            if (!available)
-              throw ValueError("The selected workspace window is no longer available")
-            destinationWorkspaceId := record.WorkspaceId
-            traceDetails["destinationWorkspaceId"] := destinationWorkspaceId
-          }
-          if (available && record.WorkspaceId = destinationWorkspaceId)
-            this._requestedFocusRuntimeId := runtimeRecordId
+          if (!available)
+            throw ValueError("The selected workspace window is no longer available")
+          destinationWorkspaceId := record.WorkspaceId
+          traceDetails["destinationWorkspaceId"] := destinationWorkspaceId
+          this._requestedFocusRuntimeId := runtimeRecordId
         }
       }
       if (applyDeferred && !IsObject(overviewBatch) && (this._deferredOverviewPlacements.Count || this.TilingEnabled))

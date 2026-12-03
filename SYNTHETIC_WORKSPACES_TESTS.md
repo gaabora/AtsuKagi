@@ -176,7 +176,7 @@ Canonical behavior: [`OVERVIEW-2`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-2) 
 - ✅ A click on a workspace opens it even if it has windows. A click on a window opens that window. Keyboard selection still sends the typed focus or switch command.
 - ✅ Direction navigation chooses the expected cell or nearest window.
 - ✅ Choosing a window switches and focuses through one state transaction.
-- ✅ Closing without a choice restores the prior valid foreground window.
+- ✅ Test clean close with an eligible captured window, a missing window, a different foreground app, and a refused focus request. The hidden WebView check uses 501 sample records: the refusal leaves the overview closed and switching enabled, with no full scan, placement, or save. It then switches to another workspace.
 - ✅ A valid legacy cross-workspace drop changes assignment. In v2, the drop changes only the draft; leaving the overview applies the assignment.
 - ✅ An ambiguous drop remains session-only instead of saving guessed identity.
 - ✅ A pending drop leaves the confirmed model unchanged and keeps one card at the drop point. A rejected drop returns the card to its confirmed position and shows the reason.

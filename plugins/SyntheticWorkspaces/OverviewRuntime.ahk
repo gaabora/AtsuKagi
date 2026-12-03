@@ -429,7 +429,7 @@ class SyntheticWorkspaceOverviewRuntime {
         case "CloseWorkspaceOverview":
           if (this.UseOverviewV2)
             this._exitV2("", "", context)
-          else this.Hide()
+          else this._close(true, requestId)
       }
       this.LastError := ""
       return this._rememberReply(requestId, requestFingerprint, this._reply(true, requestId))
@@ -442,7 +442,7 @@ class SyntheticWorkspaceOverviewRuntime {
     }
   }
 
-  _close(restoreFocus) {
+  _close(restoreFocus, requestId:="") {
     capturedFocusId := this._capturedFocusId
     this._capturedFocusId := ""
     this._open := false
@@ -472,14 +472,17 @@ class SyntheticWorkspaceOverviewRuntime {
       if (!IsObject(closeError))
         closeError := inputError
     }
+    details := Map("result", IsObject(closeError) ? "failed" : "closed", "operation", restoreFocus ? "restore-focus" : "selection")
+    if (requestId != "")
+      details["requestId"] := requestId
     if (restoreFocus) {
-      try this.Runtime.RestoreOverviewFocus(capturedFocusId)
-      catch Error as focusError {
-        if (!IsObject(closeError))
-          closeError := focusError
-      }
+      try {
+        if (!this.Runtime.RestoreOverviewFocus(capturedFocusId, Map("requestId", requestId)))
+          details["reason"] := "Focus was not requested or not accepted"
+      } catch Error as focusError
+        details["reason"] := SyntheticWorkspaceDiagnostics.SafeText(focusError.Message)
     }
-    this._trace("overview.close", Map("result", IsObject(closeError) ? "failed" : "closed", "operation", restoreFocus ? "restore-focus" : "selection"))
+    this._trace("overview.close", details)
     this.RequestDiagnosticsUpdate()
     this.RequestActivityUpdate()
     if (IsObject(closeError))
@@ -490,7 +493,7 @@ class SyntheticWorkspaceOverviewRuntime {
   _exitV2(workspaceId, focusRuntimeId, context) {
     closing := workspaceId = ""
     if (closing && ((!this._draft.Count && !this._layoutDraft.Count) || !this.Runtime.IsSwitchingEnabled()))
-      return this._close(true)
+      return this._close(true, context.Get("requestId", ""))
     if (closing) {
       workspaceId := this.Runtime.Model.GetActiveWorkspaceId()
       focusRecord := this.Runtime.Cache.GetByRuntimeId(this._capturedFocusId)

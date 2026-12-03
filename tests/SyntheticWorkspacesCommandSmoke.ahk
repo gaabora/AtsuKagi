@@ -31,13 +31,14 @@ class CommandSmokeBackend {
     this.TargetReads := 0
     this.Writes := 0
     this.ApplyCount := 0
+    this.FocusAttempts := 0
     this.Callback := 0
     this.ManagedCount := usePerformance ? 96 : useTiles ? 4 : useDraft ? 2 : 1
     loop 501 {
       windowHwnd := 1000 + A_Index
       this.Snapshots[windowHwnd] := Map("hwnd", windowHwnd, "pid", 10000 + A_Index, "classification", A_Index <= this.ManagedCount ? "managed" : "ignored",
         "classificationReason", "Sample only", "executableName", "Sample.exe", "windowClass", "SampleWindow", "ownerHwnd", 0, "rootOwnerHwnd", windowHwnd,
-        "title", "Sample window", "visible", true, "resizable", useDraft, "geometry", Map("left", 100, "top", 100, "width", 400, "height", 300))
+        "title", "Sample window", "visible", true, "responsive", true, "metadataReadable", true, "resizable", useDraft, "geometry", Map("left", 100, "top", 100, "width", 400, "height", 300))
     }
   }
   ReadText() => 0
@@ -65,9 +66,14 @@ class CommandSmokeBackend {
     this.TargetReads += 1
     return this.Snapshots.Get(windowHwnd, 0)
   }
+  ReadFocusSnapshot(windowHwnd, cachedStackIndex) => this.ReadWindowSnapshot(windowHwnd)
   ReadMonitors() => [Map("key", "sample-screen", "workLeft", 0, "workTop", 0, "workRight", 960, "workBottom", 640, "primary", true)]
   GetFallbackMonitorKey(monitors) => "sample-screen"
   GetForegroundHwnd() => 0
+  TryRestoreOverviewFocus(windowHwnd, expectedPid, expectedForegroundHwnd) {
+    this.FocusAttempts += 1
+    return false
+  }
   IsInternalWindow(windowHwnd) => false
   ApplyPlan(plan) {
     this.ApplyCount += 1
@@ -250,6 +256,17 @@ class SyntheticWorkspaceCommandSmoke {
     this.Assert(runtime.Cache.GetByHwnd(1001).WorkspaceId = "workspace-3" && runtime.GetDeferredOverviewPlacement(editorId)["left"] = 280, "An inactive assigned card keeps its new frame pending")
     this.Assert(this.Service.SwitchSyntheticWorkspace("e"), "An ordinary workspace entry consumes the pending frame")
     this.Assert(backend.ApplyCount = baseline[2] + 2 && backend.Snapshots[1001]["geometry"]["left"] = 280 && backend.Snapshots[1001]["geometry"]["width"] = 450 && !runtime.GetDeferredOverviewPlacement(editorId), "The newly shown workspace applies the combined move and resize only once")
+    overview.Show()
+    this.WaitDom("Number(document.querySelector('#workspace-grid')?.dataset.session)===2")
+    clean := overview.GetState()
+    beforeClose := [backend.FullReads, backend.ApplyCount, backend.Writes, runtime.Model.GetRevision()]
+    startedClose := A_TickCount
+    closed := this.InvokeDraft("CloseWorkspaceOverview", clean, "clean-close", Map(), false)
+    elapsedClose := A_TickCount - startedClose
+    this.Assert(closed["ok"] && !overview.IsOpen() && runtime.IsSwitchingEnabled() && backend.FocusAttempts = 1, "A clean close accepts one refused focus request and keeps switching enabled")
+    this.Assert(backend.FullReads = beforeClose[1] && backend.ApplyCount = beforeClose[2] && backend.Writes = beforeClose[3] && runtime.Model.GetRevision() = beforeClose[4], "Clean close does not rescan, apply, save, or commit a desktop revision")
+    this.Assert(this.Service.SwitchSyntheticWorkspace("n"), "The next workspace switch still runs after Windows refuses focus")
+    FileAppend("PERF: cleanCloseMs=" elapsedClose " cacheWindows=" runtime.Cache.Count() " focusRefusals=1 fullReads=0 applies=0 saves=0`n", "*")
     this.Assert(!priorForeground || DllCall("GetForegroundWindow", "Ptr") = priorForeground, "The fixture does not change real foreground focus")
     FileAppend("PERF: stagedEdits=3 elapsedMs=" elapsedMs " cacheWindows=" runtime.Cache.Count() " stageScans=0 stageApplies=0 stageSaves=0`n", "*")
     this.Close()

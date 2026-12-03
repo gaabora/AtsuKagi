@@ -137,6 +137,8 @@ class SyntheticWorkspaceSwitchSnapshotBackendTestDouble {
       return this.SnapshotsByHwnd.Has(windowHwnd) ? this.SnapshotsByHwnd[windowHwnd] : 0
    }
 
+   ReadFocusSnapshot(windowHwnd, cachedStackIndex) => this.ReadWindowSnapshot(windowHwnd)
+
    Close() {
       this.CloseCount += 1
    }
@@ -235,6 +237,8 @@ class SyntheticWorkspacePlacementBackendTestDouble {
       this.CloseCount := 0
       this.CoverColor := ""
       this.ForegroundHwnd := 0
+      this.OverviewFocusRequests := []
+      this.AcceptOverviewFocus := true
       this.PendingSeen := false
       this.VerifyResults := []
       this.VerifyErrors := []
@@ -337,6 +341,14 @@ class SyntheticWorkspacePlacementBackendTestDouble {
 
    GetForegroundHwnd() {
       return this.ForegroundHwnd
+   }
+
+   TryRestoreOverviewFocus(windowHwnd, expectedPid, expectedForegroundHwnd) {
+      this.OverviewFocusRequests.Push(windowHwnd)
+      if (!this.AcceptOverviewFocus || expectedForegroundHwnd != this.ForegroundHwnd)
+         return false
+      this.ForegroundHwnd := windowHwnd
+      return true
    }
 
    Close() {
@@ -766,13 +778,69 @@ class SyntheticWorkspacesSwitchTests {
       runtime.Start()
       placement.ForegroundHwnd := 2201
       capturedId := runtime.CaptureOverviewFocus()
+      revision := model.GetRevision(), applies := placement.ApplyCount, scans := snapshots.FullReadCount
       placement.ForegroundHwnd := 2203
       Yunit.assert(capturedId != "" && runtime.CaptureOverviewFocus() = "" && !runtime.Cache.HasHwnd(2203), "internal overview windows must never enter focus capture or the runtime cache")
-      runtime.RestoreOverviewFocus(capturedId)
-      Yunit.assert(placement.LastPlan["focusHwnd"] = 2201, "closing the overview must restore the captured valid window")
+      Yunit.assert(runtime.RestoreOverviewFocus(capturedId) && placement.OverviewFocusRequests[-1] = 2201, "closing requests the captured valid window")
+      placement.ForegroundHwnd := 2203
       snapshots.SnapshotsByHwnd.Delete(2201)
-      runtime.RestoreOverviewFocus(capturedId)
-      Yunit.assert(placement.LastPlan["focusHwnd"] = 2202, "closing after the captured window disappears must use the safe destination fallback")
+      Yunit.assert(runtime.RestoreOverviewFocus(capturedId) && placement.OverviewFocusRequests[-1] = 2202, "a missing captured window uses the safe active workspace fallback")
+      Yunit.assert(model.GetRevision() = revision && placement.ApplyCount = applies && snapshots.FullReadCount = scans, "clean close does not commit, place, or scan the desktop")
+      runtime.Stop()
+   }
+
+   T22b_OverviewClosePreservesExternalFocusAndARefusalLeavesSwitchingAvailable() {
+      global Yunit
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(2204), CreateSyntheticWorkspaceSwitchSnapshot(2205)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      model := CreateSyntheticWorkspaceSwitchModel()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      captured := runtime.Cache.GetByHwnd(2204).RuntimeRecordId
+      scans := snapshots.FullReadCount, applies := placement.ApplyCount, reads := snapshots.SingleReadCount, revision := model.GetRevision()
+      placement.ForegroundHwnd := 2205
+      Yunit.assert(runtime.RestoreOverviewFocus(captured) && placement.ForegroundHwnd = 2205 && !placement.OverviewFocusRequests.Length && snapshots.SingleReadCount = reads)
+      placement.ForegroundHwnd := 0
+      placement.AcceptOverviewFocus := false
+      Yunit.assert(!runtime.RestoreOverviewFocus(captured) && placement.OverviewFocusRequests.Length = 1 && runtime.IsSwitchingEnabled(), "one declined request cannot disable workspace switching")
+      Yunit.assert(snapshots.FullReadCount = scans && placement.ApplyCount = applies && model.GetRevision() = revision && !placement.RollbackCount)
+      Yunit.assert(runtime.SwitchWorkspace(model.GetWorkspaceIdForSlot("s")), "the next actual workspace switch can commit")
+      runtime.Stop()
+   }
+
+   T22c_OverviewCloseRejectsReusedAndMinimizedTargetsAndUnsettledEvents() {
+      global Yunit
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(2206), CreateSyntheticWorkspaceSwitchSnapshot(2207)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(CreateSyntheticWorkspaceSwitchModel(), snapshots, 0, 0, placement)
+      runtime.Start()
+      captured := runtime.Cache.GetByHwnd(2206).RuntimeRecordId
+      snapshots.SnapshotsByHwnd[2206]["pid"] += 1
+      snapshots.SnapshotsByHwnd[2207]["minimized"] := true
+      placement.ForegroundHwnd := 0
+      Yunit.assert(!runtime.RestoreOverviewFocus(captured) && !placement.OverviewFocusRequests.Length && runtime.IsSwitchingEnabled(), "neither stale target may receive focus")
+      snapshots.SnapshotsByHwnd[2206]["pid"] -= 1
+      reads := snapshots.SingleReadCount
+      runtime.WindowEventService := {IsQueueSettled: (*) => false}
+      Yunit.assert(!runtime.RestoreOverviewFocus(captured) && !placement.OverviewFocusRequests.Length && snapshots.SingleReadCount = reads, "an unsettled native queue skips optional focus without draining or reading")
+      runtime.WindowEventService := 0
+      runtime.Stop()
+   }
+
+   T22d_OverviewCloseKeepsOwnerGroupFocusAndChecksTheOwnerBeforeADialog() {
+      global Yunit
+      root := CreateSyntheticWorkspaceSwitchSnapshot(2208, Map("popupHwnd", 2209))
+      dialog := CreateSyntheticWorkspaceSwitchSnapshot(2209, Map("classification", "owned-dialog", "ownerHwnd", 2208, "rootOwnerHwnd", 2208))
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([root, dialog])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(CreateSyntheticWorkspaceSwitchModel(), snapshots, 0, 0, placement)
+      runtime.Start()
+      placement.ForegroundHwnd := 0
+      captured := runtime.Cache.GetByHwnd(2208).RuntimeRecordId
+      Yunit.assert(runtime.RestoreOverviewFocus(captured) && placement.OverviewFocusRequests[-1] = 2209, "a live owned popup stays the focus target of its group")
+      root["classification"] := "unsupported"
+      placement.ForegroundHwnd := 0
+      Yunit.assert(!runtime.RestoreOverviewFocus(captured) && placement.OverviewFocusRequests.Length = 1, "an owned popup cannot bypass a changed root identity or policy")
       runtime.Stop()
    }
 

@@ -14,6 +14,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
   static GUI_INMOVESIZE := 0x00000002
   static GA_ROOTOWNER := 3
   static DWMWA_EXTENDED_FRAME_BOUNDS := 9
+  static DWMWA_CLOAKED := 14
   static WM_MOUSEACTIVATE := 0x0021
   static MA_NOACTIVATEANDEAT := 4
   static OFFSCREEN_HELPER_TIMEOUT_MS := 500
@@ -333,6 +334,28 @@ class WindowsSyntheticWorkspacePlacementBackend {
 
   GetForegroundHwnd() {
     return DllCall("GetForegroundWindow", "Ptr")
+  }
+
+  TryRestoreOverviewFocus(windowHwnd, expectedPid, expectedForegroundHwnd) {
+    if (!this._isStarted || !windowHwnd || !expectedPid || this._getOverviewFocusPid(windowHwnd) != expectedPid)
+      return false
+    foregroundHwnd := this.GetForegroundHwnd()
+    if (foregroundHwnd = windowHwnd)
+      return true
+    return foregroundHwnd = expectedForegroundHwnd && this._setForegroundWindow(windowHwnd)
+  }
+
+  _getOverviewFocusPid(windowHwnd) {
+    if (!this._isWindow(windowHwnd) || !DllCall("IsWindowVisible", "Ptr", windowHwnd) || this._isMinimized(windowHwnd) || DllCall("IsHungAppWindow", "Ptr", windowHwnd))
+      return 0
+    cloaked := 0
+    try {
+      if (DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", windowHwnd, "UInt", WindowsSyntheticWorkspacePlacementBackend.DWMWA_CLOAKED, "UInt*", &cloaked, "UInt", 4, "Int") != 0 || cloaked)
+        return 0
+      actualPid := 0
+      return DllCall("GetWindowThreadProcessId", "Ptr", windowHwnd, "UInt*", &actualPid, "UInt") ? actualPid : 0
+    }
+    return 0
   }
 
   SetCoverColor(color) {
@@ -718,6 +741,10 @@ class WindowsSyntheticWorkspacePlacementBackend {
     if (this.GetForegroundHwnd() = windowHwnd)
       return true
     try DllCall("AllowSetForegroundWindow", "Int", -1)
+    return this._setForegroundWindow(windowHwnd)
+  }
+
+  _setForegroundWindow(windowHwnd) {
     return !!DllCall("SetForegroundWindow", "Ptr", windowHwnd, "Int")
   }
 

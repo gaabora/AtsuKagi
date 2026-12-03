@@ -124,7 +124,7 @@ class SyntheticOverviewRuntimeDouble {
     return true
   }
 
-  RestoreOverviewFocus(runtimeId) {
+  RestoreOverviewFocus(runtimeId, context:=0) {
     this.RestoreCount += 1
     this.RestoredId := runtimeId
     if (this.RestoreFails)
@@ -618,6 +618,24 @@ class SyntheticWorkspacesOverviewTests {
       reply := fixture.Request("CloseWorkspaceOverview")
       Yunit.assert(!reply["ok"] && !fixture.Overview.IsOpen() && !fixture.OpenStates[2], "failed host close or focus restore must still remove input contexts")
       Yunit.assert(fixture.Runtime.RestoreCount = 1 && !IsObject(fixture.Host.Scheduled), "focus restore and timer cleanup must both be attempted")
+    } finally fixture.Stop()
+  }
+
+  CleanCloseDoesNotRejectWhenOnlyFocusFails() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Overview.UseOverviewV2 := true
+      fixture.Overview.Show()
+      fixture.Runtime.RestoreFails := true
+      reply := fixture.Request("CloseWorkspaceOverview", 0, "escape-close")
+      Yunit.Assert(reply["ok"] && !reply["state"]["isOpen"] && !fixture.OpenStates[2] && fixture.Runtime.SwitchingEnabled)
+      Yunit.Assert(fixture.Runtime.RestoreCount = 1 && !fixture.Runtime.DraftApplyCount && !fixture.Runtime.SwitchCount)
+      traced := false
+      for entry in fixture.Runtime.Diagnostics.GetSnapshot()["entries"] {
+        if (entry["stage"] = "overview.close" && entry["details"].Get("requestId", "") = "escape-close")
+          traced := entry["details"]["result"] = "closed" && entry["details"].Has("reason")
+      }
+      Yunit.Assert(traced, "the journal distinguishes a closed view from a refused focus request")
     } finally fixture.Stop()
   }
 
