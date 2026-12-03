@@ -23,6 +23,7 @@
 - The hotkey remove control keeps the compact pill and its short divider. Its separate button must not change the badge appearance.
 - Escape closes the hotkey recorder even when focus is outside its modal. A confirmation above it handles Escape first. During recording, a plain Escape cancels unless risky hotkeys are explicitly allowed.
 - `HotkeyRecorderController` owns its dialog open and close state and keyboard focus. Recording calls go through `AhkHostBridge`; the browser bridge supports Manual Setup and explains why native recording is unavailable.
+- When a plugin action has `firstArgChoices`, the recorder must ask for that command before saving. Keep any later arguments when editing an existing shortcut.
 - Search matches words and text parts in any order and accepts readable or raw AHK hotkeys. Exact titles and key combinations rank first. Arrow keys select, Enter opens, Escape closes, and Ctrl+K focuses search. Results use escaped text and make no host changes.
 - Plugin pages without fields have no Reset All button; pages without fields or actions show an empty-state message.
 - Plugin page rendering and search omit disabled plugins. Remove stale page and navigation nodes when a later payload disables a plugin. Workspace loading status shows the current safe startup step and leaves window actions unavailable until ready.

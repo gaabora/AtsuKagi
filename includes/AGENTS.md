@@ -72,6 +72,7 @@
 - Plugin debug overrides are stored in `[PLUGIN_DEBUG]`; missing plugin entries inherit `[GENERAL].DebugLevel`, and loaded plugins apply level changes without reload.
 - `AKBase.outputDebugLine` applies the instance debug threshold before writing to either `OutputDebug` or the settings log buffer.
 - Central action dispatch logs each action start at debug level with its hotkey plus active and hovered window context.
+- Check required method arguments and any descriptor `firstArgChoices` before saving hotkeys or calling actions. Invalid saved actions must report the problem without calling the handler.
 - Central action dispatch catches runtime failures, logs full technical details, and shows a user-readable styled notification instead of allowing an AutoHotkey error window.
 - `AKApp.RunActionWithResult` uses the same central dispatch and returns structured success or failure data while allowing a caller to suppress the visible failure notification.
 - `AKApp.RunActionWithResult` preserves a returned action result map when it contains its own `ok` field.

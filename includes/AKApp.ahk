@@ -95,6 +95,8 @@ class AKApp extends AKBase {
 
       if (this._getActionHandler(actionInfo.fnName) = -1)
         problems.Push("[HOTKEYS] '" hotkey "' references unknown action '" actionInfo.fnName "'")
+      else if (argumentProblem := this._actionArgumentProblem(actionInfo.fnName, actionInfo.params))
+        problems.Push("[HOTKEYS] '" hotkey "': " argumentProblem)
 
       if (this.IsHotkeyOwnedByInputRouter(hotkey))
         continue
@@ -538,6 +540,7 @@ class AKApp extends AKBase {
         "label", actionDesc.Has("label") ? actionDesc["label"] : "",
         "description", actionDesc.Has("description") ? actionDesc["description"] : "",
         "category", actionDesc.Has("category") ? actionDesc["category"] : "",
+        "firstArgChoices", actionDesc.Get("firstArgChoices", []),
         "hotkeys", assignedHotkeys
       )
       
@@ -1497,10 +1500,11 @@ class AKApp extends AKBase {
     cfg := this.Config
     oldDisabledPlugins := cfg.GENERAL.DisabledPlugins
 
+    if (!this._applyEncodedHotkeysConfig("" hotkeysEncoded))
+      return false
     this._applyEncodedGeneralConfig("" generalEncoded)
     cfg.GENERAL.DisabledPlugins := "" disabledPlugins
     this._applyEncodedPluginConfig("" pluginConfigEncoded)
-    this._applyEncodedHotkeysConfig("" hotkeysEncoded)
 
     cfg.Save()
     this.ApplySettings(oldDisabledPlugins)
@@ -1527,6 +1531,9 @@ class AKApp extends AKBase {
     cfg := this.Config
     oldDisabledPlugins := cfg.GENERAL.DisabledPlugins
 
+    if (payload.Has("hotkeys") && payload["hotkeys"] is Array && !this._applyHotkeysObject(payload["hotkeys"]))
+      return false
+
     if (payload.Has("general") && IsObject(payload["general"]) && payload["general"] is Map)
       this._applyGeneralConfigObject(payload["general"])
 
@@ -1543,11 +1550,9 @@ class AKApp extends AKBase {
     if (payload.Has("pluginConfigs") && IsObject(payload["pluginConfigs"]) && payload["pluginConfigs"] is Map)
       this._applyPluginConfigObject(payload["pluginConfigs"])
 
-    if (payload.Has("hotkeys") && payload["hotkeys"] is Array)
-      this._applyHotkeysObject(payload["hotkeys"])
-
     cfg.Save()
     this.ApplySettings(oldDisabledPlugins)
+    return true
   }
 
   _jsonAtomicResult(ok := true, error := "", extra := 0) {
@@ -2013,7 +2018,8 @@ class AKApp extends AKBase {
         problems.Push("Action cannot be empty")
       } else if (!this._actionExists(actionInfo.fnName)) {
         problems.Push("Unknown action: " actionInfo.fnName)
-      }
+      } else if (argumentProblem := this._actionArgumentProblem(actionInfo.fnName, actionInfo.params))
+        problems.Push(argumentProblem)
     }
 
     if (hk) {
@@ -2242,7 +2248,20 @@ class AKApp extends AKBase {
         continue
       parsed[hk] := actionText
     }
+    return this._replaceHotkeysConfig(parsed)
+  }
+
+  _replaceHotkeysConfig(parsed) {
+    for hotkey, actionText in parsed {
+      actionInfo := this._parseActionInfo(actionText)
+      if (argumentProblem := this._actionArgumentProblem(actionInfo.fnName, actionInfo.params)) {
+        this.outputDebugLine(AKApp.LOG_WARNING, "Hotkeys not saved: " argumentProblem, Map("source", "hotkeys", "settingRef", Map("page", "hotkeys", "hotKey", hotkey)))
+        try this.ShowInfo(argumentProblem, "Settings not saved", 6000, "warning")
+        return false
+      }
+    }
     this.Config.HOTKEYS := parsed
+    return true
   }
 
   _buildGeneralTypeIndex() {
@@ -2332,10 +2351,7 @@ class AKApp extends AKBase {
 
   _applyEncodedHotkeysConfig(encoded) {
     if (Trim(encoded) = "")
-      return
-
-    if (!this.Config.Has("HOTKEYS"))
-      this.Config.HOTKEYS := Map()
+      return true
 
     parsed := Map()
     for line in StrSplit(encoded, "`n", "`r") {
@@ -2364,7 +2380,7 @@ class AKApp extends AKBase {
 
       parsed[hk] := actionText
     }
-    this.Config.HOTKEYS := parsed
+    return this._replaceHotkeysConfig(parsed)
   }
 
   _applyEncodedGeneralConfig(encoded) {
@@ -2546,6 +2562,8 @@ class AKApp extends AKBase {
     }
     this.AvailableActions[actionString] := Map()
     this.AvailableActions[actionString]["handlerFn"] := ObjBindMethod(libObj, actionString) ; SAME AS libObj.%actionString%.bind(libObj)
+    if (HasMethod(libObj, actionString))
+      this.AvailableActions[actionString]["minArgs"] := Max(0, GetMethod(libObj, actionString).MinParams - 1)
     this.AvailableActions[actionString]["className"] := className
     this.AvailableActions[actionString]["description"] := description
     return true
@@ -2635,6 +2653,12 @@ class AKApp extends AKBase {
     source := "core"
     if (this.AvailableActions.Has(actionInfo.fnName))
       source := this.AvailableActions[actionInfo.fnName]["className"]
+    if (problem := this._actionArgumentProblem(actionInfo.fnName, paramsArr)) {
+      this.outputDebugLine(AKApp.LOG_WARNING, problem, Map("source", source, "settingRef", Map("page", "hotkeys")))
+      if (notifyOnError)
+        try this.ShowInfo(problem, "Check action settings", 6000, "warning")
+      return Map("ok", false, "error", problem, "errorType", "ValueError")
+    }
     this.outputDebugLine(AKApp.LOG_DEBUG, "Action started: hotkey=" (hotkeyLabel != "" ? hotkeyLabel : "none") " action=" actionText " " this._getActionWindowContext(), Map("source", source))
 
     try {
@@ -2652,6 +2676,18 @@ class AKApp extends AKBase {
       this._handleActionError(err, actionText, source, notifyOnError)
       return Map("ok", false, "error", err.Message, "errorType", Type(err))
     }
+  }
+
+  _actionArgumentProblem(actionName, params) {
+    registered := this.AvailableActions.Get(actionName, 0)
+    if (!(registered is Map))
+      return ""
+    definition := this._actionRegistry.Get(actionName, 0)
+    choices := definition is Map ? definition.Get("firstArgChoices", 0) : 0
+    if (choices is Array && choices.Length && (!params.Has(1) || Type(params[1]) != "String" || !ArrayContains(choices, StrLower(params[1]))))
+      return actionName ": choose a command: " Join(choices, ", ") ". " definition.Get("description", "")
+    minimum := registered.Get("minArgs", 0)
+    return params.Length < minimum ? actionName " needs " minimum " argument(s); got " params.Length "." : ""
   }
 
   _handleActionError(err, actionText, source, notifyOnError:=true) {

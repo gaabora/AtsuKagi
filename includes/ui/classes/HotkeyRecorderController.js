@@ -143,6 +143,7 @@ class HotkeyRecorderController {
       this.pendingRaw = this.actionTarget.replaceHotkeyRaw;
       this._defaultRaw = this.actionTarget.defaultHotkeyRaw;
       const actionLabel = btn.closest('.plugin-action-item')?.querySelector('.plugin-action-name')?.textContent;
+      this._setupActionChoice(btn.closest('.plugin-action-item'));
       this._setDialogTitle(`Assign ${actionLabel || this._humanizeLabel(this.actionTarget.fullActionHandler)}`);
       this._initializeRecorderUI();
       return;
@@ -154,6 +155,7 @@ class HotkeyRecorderController {
     if (!input) return;
 
     this.actionTarget = null;
+    this._setupActionChoice(null);
     this.targetId = targetId;
     this.targetElement = input;
     this.targetDisplayElement = this._resolveDisplayElement(input);
@@ -161,6 +163,22 @@ class HotkeyRecorderController {
     this._defaultRaw = this._str(btn.getAttribute('data-hotkey-default'));
     this._setDialogTitle(`Assign ${this._resolveTargetTitle(btn, input, targetId)}`);
     this._initializeRecorderUI();
+  }
+
+  _setupActionChoice(actionRow) {
+    const row = this._el('hotkeyActionChoiceRow');
+    const select = this._el('hotkeyActionChoice');
+    if (!row || !select) return;
+    const choices = (actionRow?.getAttribute('data-first-arg-choices') || '').split(',').filter(Boolean);
+    const target = this.actionTarget;
+    const match = target?.fullActionHandler?.match(/^(\w+)(?:\(([^,)]*)(,.*)?\))?$/);
+    const editable = !!(choices.length && match && match[1] === target.actionName);
+    row.classList.toggle('hiden', !editable);
+    if (!editable) return;
+    target.choiceSuffix = match[3] || '';
+    select.replaceChildren(new Option('Choose a command', ''), ...choices.map(value => new Option(value, value)));
+    select.value = choices.includes((match[2] || '').trim().toLowerCase()) ? match[2].trim().toLowerCase() : '';
+    this._el('hotkeyActionChoiceHelp').textContent = actionRow.querySelector('.plugin-action-description')?.textContent || '';
   }
 
   _setDialogTitle(text) {
@@ -721,7 +739,16 @@ class HotkeyRecorderController {
     }
 
     const { actionName, replaceHotkeyRaw, fullActionHandler } = this.actionTarget;
-    const result = this.onActionHotkeyApplied(actionName, finalHotkey, replaceHotkeyRaw || '', allowRisky, fullActionHandler || actionName)
+    let handler = fullActionHandler || actionName;
+    if (this.actionTarget.choiceSuffix !== undefined) {
+      const choice = this._el('hotkeyActionChoice')?.value;
+      if (!choice) {
+        this._setError('Choose an action command before saving the hotkey.');
+        return false;
+      }
+      handler = `${actionName}(${choice}${this.actionTarget.choiceSuffix})`;
+    }
+    const result = this.onActionHotkeyApplied(actionName, finalHotkey, replaceHotkeyRaw || '', allowRisky, handler)
       || { ok: false, error: 'Failed to save hotkey' };
 
     if (!result?.ok) {

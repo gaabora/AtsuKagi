@@ -6,6 +6,46 @@ const vm = require('node:vm');
 
 const source = readFileSync(join(__dirname, 'browser.js'), 'utf8');
 
+test('action recorder repairs a bare navigation shortcut without changing other actions', () => {
+  const recorderSource = readFileSync(join(__dirname, '../classes/HotkeyRecorderController.js'), 'utf8');
+  const Recorder = vm.runInNewContext(recorderSource + '\nHotkeyRecorderController', { Option: class { constructor(text, value) { this.value = value; } } });
+  const recorder = Object.create(Recorder.prototype);
+  const select = { value: '', replaceChildren(...options) { this.options = options; } };
+  const row = { classList: { toggle(name, hidden) { row.hidden = hidden; } } };
+  const fields = { hotkeyActionChoice: select, hotkeyActionChoiceRow: row, hotkeyActionChoiceHelp: {} };
+  const calls = [];
+  recorder._el = id => fields[id];
+  recorder._stopAhkRecording = () => {};
+  recorder._setError = message => { recorder.error = message; };
+  recorder.onActionHotkeyApplied = (...args) => { calls.push(args); return { ok: true }; };
+
+  const actionName = 'NavigateSyntheticWorkspaceOverview';
+  const actionRow = { getAttribute: () => 'north,south,west,east,confirm,back', querySelector: () => ({ textContent: 'Use Toggle to open or close the overview.' }) };
+  recorder.actionTarget = { actionName, fullActionHandler: actionName, replaceHotkeyRaw: '^CapsLock' };
+  recorder._setupActionChoice(actionRow);
+  assert.equal(row.hidden, false);
+  assert.deepEqual(select.options.map(item => item.value), ['', 'north', 'south', 'west', 'east', 'confirm', 'back']);
+  assert.equal(recorder._applyToAction('^CapsLock', false), false);
+  assert.match(recorder.error, /choose/i);
+  assert.equal(calls.length, 0);
+  select.value = 'confirm';
+  assert.equal(recorder._applyToAction('^CapsLock', false), true);
+  assert.deepEqual(calls.pop(), [actionName, '^CapsLock', '^CapsLock', false, actionName + '(confirm)']);
+  recorder.actionTarget = { actionName, fullActionHandler: actionName + '(back,q)' };
+  recorder._setupActionChoice(actionRow);
+  assert.equal(select.value, 'back');
+  select.value = 'north';
+  recorder._applyToAction('F24', false);
+  assert.equal(calls.pop()[4], actionName + '(north,q)');
+
+  const toggle = 'ToggleSyntheticWorkspaceOverview';
+  recorder.actionTarget = { actionName: toggle, fullActionHandler: toggle };
+  recorder._setupActionChoice(null);
+  assert.equal(row.hidden, true);
+  recorder._applyToAction('^CapsLock', false);
+  assert.equal(calls.pop()[4], toggle);
+});
+
 function exampleData() {
   return {
     state: {

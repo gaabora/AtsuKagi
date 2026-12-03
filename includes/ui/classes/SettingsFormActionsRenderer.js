@@ -21,7 +21,7 @@ class SettingsFormActionsRenderer {
           ? hotkeys.map((hk) => this.renderActionHotkeyBadge(pluginId, actionName, hk)).join('')
           : this.renderActionHotkeyBadge(pluginId, actionName, '');
         html += `
-          <div class="plugin-action-item" data-plugin-id="${this.form._escapeHtml(pluginId || '')}" data-action-name="${this.form._escapeHtml(actionName)}">
+          <div class="plugin-action-item" data-plugin-id="${this.form._escapeHtml(pluginId || '')}" data-action-name="${this.form._escapeHtml(actionName)}" data-first-arg-choices="${this.form._escapeHtml((item.firstArgChoices || []).join(','))}">
             <div class="plugin-action-head">
               <div class="plugin-action-name">${this.form._escapeHtml(item.label || item.action || '')}</div>
               <div class="plugin-action-description">${this.form._escapeHtml(item.description || '')}</div>

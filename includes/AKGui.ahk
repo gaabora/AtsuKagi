@@ -429,10 +429,12 @@ class AKGui extends AKBase {
   }
 
   _saveSettingsJson(payload) {
-    this.App.ApplySettingsPayload(payload)
+    if (!this.App.ApplySettingsPayload(payload))
+      return false
     if (this._settingsGui != 0) {
       this._populateSettingsPage(this._settingsGui)
     }
+    return true
   }
 
   _saveGeneralSetting(key, value) {

@@ -15,13 +15,67 @@
 
 
 if (A_Args.Length && A_Args[1] = "--cli") {
-   Yunit.Use(YunitStdOut).Test(AKAppTests)
+   Yunit.Use(YunitStdOut).Test(A_Args.Length > 1 && A_Args[2] = "--hotkey-arguments" ? AKAppTests.HotkeyArguments : AKAppTests)
    ExitApp()
 } else
    Yunit.Use(YunitWindow).Test(AKAppTests)
 
 
 class AKAppTests {
+   class HotkeyArguments {
+      Begin() {
+         this.app := AKAppHotkeyArgumentsFake()
+         for definition in SyntheticWorkspaceSettingsDescriptor.Describe()["actions"] {
+            name := definition["action"]
+            if (!HasMethod(this.app, name))
+               continue
+            this.app._actionRegistry[name] := definition
+            this.app._registerAction(this.app, name, "SyntheticWorkspaces", "")
+         }
+         this.app._registerAction(this.app, "VariadicSample", "test", "")
+         this.app._registerAction(this.app, "RequiredSample", "test", "")
+      }
+
+      InvalidSaveDoesNotReplaceAnyHotkey() {
+         name := "NavigateSyntheticWorkspaceOverview"
+         for actionText in [name, name "()", name "(,e)", name "(invalid)"] {
+            saved := jsongo.Parse(this.app.SaveHotkey("F24", "^CapsLock", actionText))
+            added := jsongo.Parse(this.app.AddHotkey("^CapsLock", actionText))
+            Yunit.Assert(!saved["ok"] && !added["ok"] && InStr(saved["problems"][1], "Toggle synthetic workspace overview"))
+            Yunit.Assert(this.app.Config.HOTKEYS.Count = 1 && this.app.Config.HOTKEYS.Has("F24") && !this.app.Hotkeys.Length)
+         }
+         this.app.Config.GENERAL.DisabledPlugins := ""
+         changes := Map("hotkeys", [Map("hotKey", "^CapsLock", "action", name)], "disabledPlugins", ["KeepEnabled"])
+         Yunit.Assert(!this.app.ApplySettingsPayload(jsongo.Stringify(changes)))
+         Yunit.Assert(!this.app.ApplyEncodedSettings("", "KeepEnabled", "", "^CapsLock`t" name))
+         Yunit.Assert(this.app.Config.GENERAL.DisabledPlugins = "" && this.app.Notifications[1].title = "Settings not saved")
+         Yunit.Assert(this.app.Config.HOTKEYS.Count = 1 && this.app.Config.HOTKEYS.Has("F24"))
+         this.app.Config.HOTKEYS["F24"] := name
+         problems := AKApp.Prototype._validateHotkeysConfig.Call(this.app)
+         Yunit.Assert(problems.Length = 1 && InStr(problems[1], "choose a command"))
+         this.app.Config.DefineProp("Save", {Call: (*) => 0})
+         repaired := jsongo.Parse(this.app.SaveHotkey("F24", "F24", name "(north)"))
+         Yunit.Assert(repaired["ok"] && this.app.Config.HOTKEYS["F24"] = name "(north)")
+         toggled := jsongo.Parse(this.app.AddHotkey("^CapsLock", "ToggleSyntheticWorkspaceOverview"))
+         Yunit.Assert(toggled["ok"] && this.app.Config.HOTKEYS["^CapsLock"] = "ToggleSyntheticWorkspaceOverview")
+      }
+
+      RoutedAndStructuredCallsGetTheSameArgumentCheck() {
+         name := "NavigateSyntheticWorkspaceOverview"
+         Yunit.Assert(!this.app.RunAction(name) && !this.app.Calls.Length)
+         Yunit.Assert(InStr(this.app.Notifications[1].text, "choose a command"))
+         Yunit.Assert(!this.app.RunActionWithResult(name, false, ["invalid"])["ok"] && this.app.Notifications.Length = 1)
+         for text in [name "(back)", name "(confirm,e)", "ToggleSyntheticWorkspaceOverview()", "VariadicSample"] {
+            Yunit.Assert(!this.app._validateHotkeyEntry("^CapsLock", text, []).Length)
+            this.app.RunAction(text)
+         }
+         Yunit.Assert(this.app.Calls.Length = 4 && this.app.Calls[2][1] == "confirm" && this.app.Calls[2][2] == "e")
+         Yunit.Assert(this.app.RunActionWithResult(name, false, ["back", "q"])["ok"])
+         Yunit.Assert(this.app._validateHotkeyEntry("F24", "RequiredSample", []).Length = 1)
+         Yunit.Assert(this.app.RunActionWithResult("RequiredSample", false, [""])["ok"], "an explicit empty string is still a supplied parameter")
+      }
+   }
+
    T01_GeneralSettingsDescriptorContract() {
       source := ReadRepoFile("includes\AKApp.ahk")
       AssertSourceMatches(source, "m)^class\s+AKApp\s+extends\s+AKBase\b", "AKApp class must extend AKBase")
@@ -912,6 +966,21 @@ class AKAppStartupAppFake extends AKApp {
    BindHotkey(key, handler, action, options := "On") {
       this.Hotkeys.Push({key: key, action: action})
    }
+}
+
+class AKAppHotkeyArgumentsFake extends AKAppStartupAppFake {
+   Calls := []
+   BindHotkey(key, handler, action, options := "On") {
+      super.BindHotkey(key, handler, action, options)
+      return 0
+   }
+   _turnOffHotkey(*) => 0
+   _getCurrentHotkeyLabel() => "Test hotkey"
+   _getActionWindowContext() => "test context"
+   NavigateSyntheticWorkspaceOverview(action, keyId:="") => this.Calls.Push([action, keyId])
+   ToggleSyntheticWorkspaceOverview() => this.Calls.Push([])
+   VariadicSample(values*) => this.Calls.Push(values)
+   RequiredSample(value, optional*) => this.Calls.Push([value, optional])
 }
 
 class AKAppStartupFailingPluginFake extends AKPlugin {
