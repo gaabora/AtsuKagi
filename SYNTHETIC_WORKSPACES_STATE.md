@@ -265,7 +265,13 @@ Keep ignored records in the complete cache, but exclude them from placement and 
 - If a saved monitor is absent, keep its saved placement unchanged and temporarily project the window onto the pointer or primary monitor.
 - Replace an absent-monitor record only after the user moves the window or confirms the fallback.
 
-### Later templates
+### Opt-in split layout
+
+- A split layout stores a tree for one workspace and monitor. Each split stores an axis and the first child's share in thousandths. Each leaf in saved state refers to a stable window profile. Do not persist a runtime window ID. Use the tree as the only order for split layouts; leave `profileOrder` empty there.
+- A card outside the tree stays freeform and may overlap a tile. Keep the last freeform frame separate from the tile frame. If tiling is disabled for this cell, restore the previous freeform frame when it is still available.
+- Keep session-only leaves in memory. Resolve saved leaves against current live profiles and work area on entry. Combine the geometry from one tree in the same guarded switch plan. Do not use a partial layout after a failed apply.
+
+### Other templates
 
 The exact shipped list is an open later decision. Current candidates are:
 

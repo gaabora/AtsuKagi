@@ -268,8 +268,16 @@ class SyntheticWorkspacePersistence {
       savedWorkspace["customName"] := workspace.CustomName
       savedWorkspace["customColor"] := workspace.CustomColor
       savedWorkspace["layoutsByMonitor"] := this._clone(workspace.LayoutsByMonitor)
-      for monitorKey, layout in savedWorkspace["layoutsByMonitor"]
-        layout["profileOrder"] := this._filterProfileIds(layout["profileOrder"], workspace.Id, profilesById)
+      for monitorKey, layout in savedWorkspace["layoutsByMonitor"] {
+        if (layout["templateId"] = "split") {
+          treeIds := Map()
+          SyntheticWorkspaceTiles.Validate(layout["tileTree"], treeIds)
+          keepIds := Map()
+          for profileId in this._filterProfileIds(treeIds, workspace.Id, profilesById)
+            keepIds[profileId] := profileId
+          layout["tileTree"] := SyntheticWorkspaceTiles.MapIds(layout["tileTree"], keepIds)
+        } else layout["profileOrder"] := this._filterProfileIds(layout["profileOrder"], workspace.Id, profilesById)
+      }
       focusIds := []
       for runtimeRecordId in workspace.FocusHistory {
         record := runtime.Cache.GetByRuntimeId(runtimeRecordId)

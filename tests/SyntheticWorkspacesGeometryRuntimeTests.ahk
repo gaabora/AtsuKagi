@@ -683,6 +683,102 @@ class SyntheticWorkspacesGeometryRuntimeTests {
          Yunit.assert(fixture.Snapshots.SnapshotsByHwnd[1002]["geometry"]["left"] != 2470, "do not apply a deferred request against a changed frame")
       } finally fixture.Stop()
    }
+
+   T24_NestedTilesApplyTogetherOnlyOnEntryAndKeepFreeformPlacement() {
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         fixture.Runtime.TilingEnabled := true
+         workspaceId := fixture.DestinationWorkspaceId
+         monitor := fixture.Monitors.Secondary
+         standalone := Map("left", 2100, "top", 100, "width", 400, "height", 300)
+         for windowHwnd in [1003, 1004, 1005]
+            fixture.Snapshots.AddWindow(windowHwnd, standalone)
+         fixture.Runtime.Refresh()
+         roots := []
+         for windowHwnd in [1002, 1003, 1004, 1005] {
+            record := fixture.Runtime.Cache.GetByHwnd(windowHwnd)
+            record.AssignWorkspace(workspaceId)
+            roots.Push(Map("windowId", record.RuntimeRecordId))
+         }
+         split := Map("axis", "x", "share", 551, "first", roots[1], "second", Map("axis", "y", "share", 500, "first", roots[2], "second", roots[3]))
+         layouts := Map(workspaceId, Map("monitor-b", Map("enabled", true, "root", split)))
+         frames := SyntheticWorkspaceTiles.GetFrames(split, monitor)
+         edits := Map()
+         for runtimeId, frame in frames {
+            record := fixture.Runtime.Cache.GetByRuntimeId(runtimeId)
+            edit := CreateSyntheticOverviewDraftEdit(fixture, record, workspaceId, frame, monitor)
+            edit["layoutKind"] := "tile"
+            edits[runtimeId] := edit
+         }
+         Yunit.assert(fixture.Runtime.ApplyOverviewDraft(fixture.SourceWorkspaceId, edits, "", true, 0, layouts))
+         Yunit.assert(fixture.Runtime.GetOverviewTileRoot(workspaceId, "monitor-b")["share"] = 551)
+         Yunit.assert(fixture.Model.GetWorkspace(workspaceId).LayoutsByMonitor["monitor-b"]["tileTree"] == "", "session-only tiles do not enter the saved tree")
+         for windowHwnd in [1002, 1003, 1004]
+            Yunit.assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[windowHwnd]["geometry"], standalone), "inactive tiles cannot move before entry")
+         Yunit.assert(fixture.Runtime.SwitchWorkspace(workspaceId))
+         plan := fixture.Placement.Plans[fixture.Placement.Plans.Length]
+         Yunit.assert(plan["activeGroups"][1][1] = 1005, "floating windows enter the normal band above tiled windows")
+         for runtimeId, frame in frames {
+            record := fixture.Runtime.Cache.GetByRuntimeId(runtimeId)
+            Yunit.assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[record.Hwnd]["geometry"], frame))
+            Yunit.assert(SyntheticGeometryRuntimeValuesEqual(fixture.Runtime.GetOverviewFloatingFrame(runtimeId, "monitor-b"), standalone), "the tile frame must not replace the standalone frame")
+         }
+         Yunit.assert(frames[roots[3]["windowId"]]["height"] = 400 && frames[roots[3]["windowId"]]["width"] = 449)
+      } finally fixture.Stop()
+   }
+
+   T25_SplitDraftRejectsAFrameThatDoesNotMatchTheTree() {
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         record := fixture.DestinationRecord
+         workspaceId := fixture.DestinationWorkspaceId
+         layouts := Map(workspaceId, Map("monitor-b", Map("enabled", true, "root", Map("windowId", record.RuntimeRecordId))))
+         target := Map("left", 2000, "top", 0, "width", 999, "height", 800)
+         edit := CreateSyntheticOverviewDraftEdit(fixture, record, workspaceId, target, fixture.Monitors.Secondary)
+         edit["layoutKind"] := "tile"
+         edits := Map(record.RuntimeRecordId, edit)
+         Yunit.assert(SyntheticOverviewDraftRejected(fixture, workspaceId, edits, layouts), "layout commands are off by default")
+         fixture.Runtime.TilingEnabled := true
+         Yunit.assert(SyntheticOverviewDraftRejected(fixture, workspaceId, edits, layouts), "native must calculate the final tile frame")
+         Yunit.assert(fixture.Placement.ApplyCount = 0 && fixture.Runtime.IsSwitchingEnabled() && fixture.Model.GetRevision() = 0)
+      } finally fixture.Stop()
+   }
+
+   T26_FloatingRestoresTheStandaloneFrameAndLeavesTheTileTree() {
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         fixture.Runtime.TilingEnabled := true
+         record := fixture.DestinationRecord
+         workspaceId := fixture.DestinationWorkspaceId
+         monitor := fixture.Monitors.Secondary
+         layouts := Map(workspaceId, Map("monitor-b", Map("enabled", true, "root", Map("windowId", record.RuntimeRecordId))))
+         Yunit.assert(fixture.Runtime.ApplyOverviewDraft(workspaceId, Map(), "", true, 0, layouts))
+         Yunit.assert(record.State.Desired.Get("tilePlacement", false))
+         standalone := fixture.Runtime.GetOverviewFloatingFrame(record.RuntimeRecordId, "monitor-b")
+         edit := CreateSyntheticOverviewDraftEdit(fixture, record, workspaceId, standalone, monitor)
+         edit["layoutKind"] := "float"
+         layouts[workspaceId]["monitor-b"]["root"] := ""
+         Yunit.assert(fixture.Runtime.ApplyOverviewDraft(workspaceId, Map(record.RuntimeRecordId, edit), "", true, 0, layouts))
+         Yunit.assert(fixture.Runtime.GetOverviewTileRoot(workspaceId, "monitor-b") == "" && !record.State.Desired.Has("tilePlacement"))
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[record.Hwnd]["geometry"], standalone))
+      } finally fixture.Stop()
+   }
+
+   T27_FailedTilePlacementDoesNotCommitTheLayout() {
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         fixture.Runtime.TilingEnabled := true
+         record := fixture.DestinationRecord
+         workspaceId := fixture.DestinationWorkspaceId
+         monitor := fixture.Monitors.Secondary
+         layouts := Map(workspaceId, Map("monitor-b", Map("enabled", true, "root", Map("windowId", record.RuntimeRecordId))))
+         prior := record.State.Observed["geometry"].Clone()
+         fixture.Placement.VerifyResults := [false]
+         Yunit.assert(SyntheticOverviewDraftRejected(fixture, workspaceId, Map(), layouts))
+         Yunit.assert(!fixture.Model.GetWorkspace(workspaceId).LayoutsByMonitor.Count && fixture.Model.GetRevision() = 0)
+         Yunit.assert(fixture.Placement.ApplyCount = 1 && fixture.Placement.RollbackCount = 1 && SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[record.Hwnd]["geometry"], prior))
+      } finally fixture.Stop()
+   }
 }
 
 CreateSyntheticOverviewDraftEdit(fixture, record, workspaceId, target, monitor) {
@@ -692,8 +788,8 @@ CreateSyntheticOverviewDraftEdit(fixture, record, workspaceId, target, monitor) 
    return edit
 }
 
-SyntheticOverviewDraftRejected(fixture, workspaceId, edits) {
-   try fixture.Runtime.ApplyOverviewDraft(workspaceId, edits, "", true)
+SyntheticOverviewDraftRejected(fixture, workspaceId, edits, layouts:=0) {
+   try fixture.Runtime.ApplyOverviewDraft(workspaceId, edits, "", true, 0, layouts)
    catch Error
       return true
    return false

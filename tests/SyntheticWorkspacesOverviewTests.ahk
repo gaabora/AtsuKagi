@@ -28,6 +28,9 @@ class SyntheticOverviewRuntimeDouble {
     this.DraftApplyCount := 0
     this.DraftRefuses := false
     this.LastDraft := 0
+    this.TilingEnabled := false
+    this.TileRoots := Map()
+    this.FloatingFrames := Map()
     this.Deferred := Map()
     this.CaptureFocusCount := 0
     this.RestoreCount := 0
@@ -99,9 +102,13 @@ class SyntheticOverviewRuntimeDouble {
 
   GetDeferredOverviewPlacement(runtimeRecordId) => this.Deferred.Get(runtimeRecordId, 0)
 
-  ApplyOverviewDraft(workspaceId, edits, focusRuntimeId, preserveForeground, context) {
+  GetOverviewTileRoot(workspaceId, monitorKey) => this.TileRoots.Get(workspaceId "|" monitorKey, 0)
+
+  GetOverviewFloatingFrame(runtimeRecordId, monitorKey) => this.FloatingFrames.Get(runtimeRecordId, 0)
+
+  ApplyOverviewDraft(workspaceId, edits, focusRuntimeId, preserveForeground, context, layouts:=0) {
     this.DraftApplyCount += 1
-    this.LastDraft := Map("workspaceId", workspaceId, "edits", edits, "focusRuntimeId", focusRuntimeId, "preserveForeground", preserveForeground)
+    this.LastDraft := Map("workspaceId", workspaceId, "edits", edits, "focusRuntimeId", focusRuntimeId, "preserveForeground", preserveForeground, "layouts", layouts)
     if (this.DraftRefuses)
       return false
     for runtimeId, edit in edits
@@ -1093,6 +1100,85 @@ class SyntheticWorkspacesOverviewTests {
       state := fixture.Overview.GetState()
       Yunit.assert(!fixture.Runtime.DraftApplyCount && state["draftCount"] = 0 && state["workspaces"][1]["windows"][1]["geometry"]["left"] = 200)
       Yunit.assert(!fixture.Overview.HandleCommand("MoveWorkspaceWindow", payload, sender)["ok"], "a previous session cannot replay an edit")
+    } finally fixture.Stop()
+  }
+
+  T46_V2StagesNestedTilesAndFloatingFramesWithoutNativeChanges() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      runtime := fixture.Runtime
+      fixture.Overview.UseOverviewV2 := true
+      first := runtime.Cache.GetByHwnd(1001)
+      second := runtime.AddWindow(1003, "workspace-1", "Terminal")
+      third := runtime.Cache.GetByHwnd(1002)
+      for record in [first, second, third]
+        record.State.Observed["resizable"] := true
+      fixture.Overview.Show()
+      initial := fixture.Overview.GetState()
+      sender := Map("key", "monitor-a", "left", 0, "top", 0, "width", 1000, "height", 800, "workLeft", 0, "workTop", 0, "workWidth", 1000, "workHeight", 800)
+      firstLeaf := Map("windowId", first.RuntimeRecordId)
+      secondLeaf := Map("windowId", second.RuntimeRecordId)
+      thirdLeaf := Map("windowId", third.RuntimeRecordId)
+      nested := Map("axis", "y", "share", 500, "first", secondLeaf, "second", thirdLeaf)
+      root := Map("axis", "x", "share", 600, "first", firstLeaf, "second", nested)
+      update := Map("workspaceId", "workspace-1", "enabled", true, "root", root)
+      move := Map("workspaceId", "workspace-1", "runtimeRecordId", third.RuntimeRecordId)
+      payload := Map("requestId", "nested", "basedOnRevision", initial["commandRevision"], "overviewSessionId", initial["overviewSessionId"], "monitorKey", "monitor-a", "updates", [update], "move", move)
+      Yunit.assert(!initial["tileEditingEnabled"] && !fixture.Overview.HandleCommand("StageWorkspaceLayout", payload, sender)["ok"], "native tiling is off by default")
+
+      runtime.TilingEnabled := true
+      initial := fixture.Overview.GetState()
+      payload["basedOnRevision"] := initial["commandRevision"]
+      focusReads := runtime.CaptureFocusCount
+      staged := fixture.Overview.HandleCommand("StageWorkspaceLayout", payload, sender)
+      Yunit.assert(staged["ok"] && initial["tileEditingEnabled"] && staged["state"]["draftCount"] = 3, "three frames stage as one tile layout")
+      Yunit.assert(third.WorkspaceId = "workspace-3" && runtime.CaptureFocusCount = focusReads && !runtime.DrainCount && !runtime.DraftApplyCount)
+      state := staged["state"]
+      Yunit.assert(state["workspaces"][1]["tileLayouts"][1]["root"]["second"]["second"]["windowId"] = third.RuntimeRecordId)
+      wrongSender := sender.Clone()
+      wrongSender["key"] := "monitor-b"
+      Yunit.assert(!fixture.Overview.HandleCommand("StageWorkspaceLayout", payload, wrongSender)["ok"], "a cached request must still match the sending monitor")
+
+      replacement := Map("axis", "x", "share", 550, "first", firstLeaf, "second", secondLeaf)
+      newMove := move.Clone()
+      newMove["placement"] := Map("monitorKey", "monitor-a", "left", 120, "top", 140, "width", 360, "height", 220)
+      payload := Map("requestId", "float", "basedOnRevision", state["commandRevision"], "overviewSessionId", state["overviewSessionId"], "monitorKey", "monitor-a",
+        "updates", [Map("workspaceId", "workspace-1", "enabled", true, "root", replacement)], "move", newMove)
+      floated := fixture.Overview.HandleCommand("StageWorkspaceLayout", payload, sender)
+      Yunit.assert(floated["ok"] && !runtime.DraftApplyCount, "floating and its collapsed tree stage together")
+      Yunit.assert(fixture.Overview.ApplyAndHide(), "normal close commits the complete draft")
+      applied := runtime.LastDraft
+      Yunit.assert(runtime.DraftApplyCount = 1 && applied["layouts"]["workspace-1"]["monitor-a"]["root"]["share"] = 550)
+      Yunit.assert(applied["edits"][first.RuntimeRecordId]["width"] = 550 && applied["edits"][second.RuntimeRecordId]["left"] = 550)
+      floatedFrame := applied["edits"][third.RuntimeRecordId]
+      Yunit.assert(floatedFrame["width"] = 360 && floatedFrame["layoutKind"] = "float" && floatedFrame["sourceWorkspaceId"] = "workspace-3")
+    } finally fixture.Stop()
+  }
+
+  T47_V2RejectsForeignTreeLeavesAndRestoresFreeformWhenDisabled() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      runtime := fixture.Runtime
+      fixture.Overview.UseOverviewV2 := true
+      runtime.TilingEnabled := true
+      current := runtime.Cache.GetByHwnd(1001)
+      current.State.Observed["resizable"] := true
+      outsider := runtime.Cache.GetByHwnd(1002)
+      runtime.TileRoots["workspace-1|monitor-a"] := Map("windowId", current.RuntimeRecordId)
+      runtime.FloatingFrames[current.RuntimeRecordId] := Map("left", 140, "top", 120, "width", 440, "height", 320)
+      fixture.Overview.Show()
+      state := fixture.Overview.GetState()
+      sender := Map("key", "monitor-a", "workLeft", 0, "workTop", 0, "workWidth", 1000, "workHeight", 800)
+      payload := Map("requestId", "foreign-tile", "basedOnRevision", state["commandRevision"], "overviewSessionId", state["overviewSessionId"], "monitorKey", "monitor-a",
+        "updates", [Map("workspaceId", "workspace-1", "enabled", true, "root", Map("windowId", outsider.RuntimeRecordId))])
+      rejected := fixture.Overview.HandleCommand("StageWorkspaceLayout", payload, sender)
+      Yunit.assert(!rejected["ok"] && !rejected["state"]["draftCount"] && !runtime.DraftApplyCount)
+      payload["requestId"] := "untile"
+      payload["updates"] := [Map("workspaceId", "workspace-1", "enabled", false, "root", "")]
+      staged := fixture.Overview.HandleCommand("StageWorkspaceLayout", payload, sender)
+      Yunit.assert(staged["ok"] && !staged["state"]["workspaces"][1]["tileLayouts"].Length)
+      Yunit.assert(staged["state"]["workspaces"][1]["windows"][1]["geometry"]["left"] = 140 && !runtime.DraftApplyCount)
+      Yunit.assert(fixture.Overview.ApplyAndHide() && runtime.LastDraft["edits"][current.RuntimeRecordId]["layoutKind"] = "float")
     } finally fixture.Stop()
   }
 }

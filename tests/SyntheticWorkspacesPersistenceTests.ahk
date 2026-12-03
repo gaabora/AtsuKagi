@@ -162,7 +162,7 @@ class SyntheticPersistenceSnapshotDouble {
       "appUserModelId", "Example." appName, "appUserModelIdAvailable", true, "title", appName " document",
       "classification", "managed", "classificationReason", "Test root window", "metadataReadable", true,
       "geometry", Map("left", left, "top", 80, "width", 400, "height", 300), "monitor", this.Monitors.Primary,
-      "visible", true, "minimized", false, "maximized", false, "fullscreen", false, "topmost", false,
+      "visible", true, "minimized", false, "maximized", false, "fullscreen", false, "topmost", false, "resizable", true,
       "cloaked", false, "responsive", true, "stackIndex", windowHwnd
     )
   }
@@ -286,7 +286,7 @@ class SyntheticPersistencePlacementDouble {
 }
 
 class SyntheticPersistenceFixture {
-  __New(state:=0, hwndBase:=1000, reverseOrder:=false, sameApp:=false) {
+  __New(state:=0, hwndBase:=1000, reverseOrder:=false, sameApp:=false, enableTiles:=false) {
     if (!(state is Map))
       state := SyntheticWorkspaceStateSchema.CreateDefault()
     this.Store := SyntheticPersistenceStoreDouble(state)
@@ -297,6 +297,7 @@ class SyntheticPersistenceFixture {
     this.Events := SyntheticPersistenceEventDouble()
     this.Placement := SyntheticPersistencePlacementDouble(this.Snapshots)
     this.Runtime := SyntheticWorkspaceRuntime(this.Model, this.Snapshots, 0, this.Events, this.Placement, this.Monitors, this.Persistence)
+    this.Runtime.TilingEnabled := enableTiles
     this.EditorHwnd := hwndBase + 1
     this.BrowserHwnd := hwndBase + 2
     this.SourceWorkspaceId := state["slotMap"]["n"]
@@ -592,5 +593,39 @@ class SyntheticWorkspacesPersistenceTests {
       Yunit.assert(editor.MatchedProfileId = "" && editor.NeedsIdentityRule, "a second same-app root must make the old profile ambiguous")
       Yunit.assert(editor.DisplayTitle = editor.Title && editor.BaseColor = "", "new ambiguity must clear stale unique-profile title and color on the old record without a new snapshot")
     } finally fixture.Stop()
+  }
+
+  T14_SplitAndStandaloneFramesSurviveFreshHandlesWithFeatureOptIn() {
+    fixture := SyntheticPersistenceFixture(0, 1000, false, false, true)
+    fresh := 0
+    disabled := 0
+    try {
+      editor := fixture.Runtime.Cache.GetByHwnd(fixture.EditorHwnd)
+      browser := fixture.Runtime.Cache.GetByHwnd(fixture.BrowserHwnd)
+      workspaceId := fixture.SourceWorkspaceId
+      standalone := editor.State.Observed["geometry"].Clone()
+      root := Map("axis", "x", "share", 625, "first", Map("windowId", editor.RuntimeRecordId), "second", Map("windowId", browser.RuntimeRecordId))
+      layouts := Map(workspaceId, Map("monitor-a", Map("enabled", true, "root", root)))
+      Yunit.assert(fixture.Runtime.ApplyOverviewDraft(workspaceId, Map(), "", true, 0, layouts))
+      saved := fixture.Store.Current
+      AssertSyntheticPersistenceHasNoRuntimeIdentity(saved)
+      tree := saved["workspaces"][1]["layoutsByMonitor"]["monitor-a"]["tileTree"]
+      Yunit.assert(tree["first"]["windowId"] = editor.MatchedProfileId && tree["share"] = 625)
+      fresh := SyntheticPersistenceFixture(saved, 2000, true, false, true)
+      freshEditor := fresh.Runtime.Cache.GetByHwnd(fresh.EditorHwnd)
+      freshTree := fresh.Runtime.GetOverviewTileRoot(workspaceId, "monitor-a")
+      Yunit.assert(freshEditor.RuntimeRecordId != editor.RuntimeRecordId && freshTree["first"]["windowId"] = freshEditor.RuntimeRecordId)
+      Yunit.assert(freshEditor.State.Observed["geometry"]["width"] = 625 && freshEditor.State.Observed["geometry"]["height"] = 800)
+      Yunit.assert(SyntheticPersistenceTestValuesEqual(standalone, fresh.Runtime.GetOverviewFloatingFrame(freshEditor.RuntimeRecordId, "monitor-a")))
+      disabled := SyntheticPersistenceFixture(saved, 3000, true)
+      disabledEditor := disabled.Runtime.Cache.GetByHwnd(disabled.EditorHwnd)
+      Yunit.assert(disabled.Runtime.GetOverviewTileRoot(workspaceId, "monitor-a") = 0 && SyntheticPersistenceTestValuesEqual(standalone, disabledEditor.State.Observed["geometry"]))
+    } finally {
+      if (IsObject(disabled))
+        disabled.Stop()
+      if (IsObject(fresh))
+        fresh.Stop()
+      fixture.Stop()
+    }
   }
 }

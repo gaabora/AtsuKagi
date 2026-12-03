@@ -24,7 +24,7 @@ try {
 }
 
 class CommandSmokeBackend {
-  __New(useDraft:=false) {
+  __New(useDraft:=false, useTiles:=false) {
     this.UseDraft := useDraft
     this.Snapshots := Map()
     this.FullReads := 0
@@ -33,7 +33,7 @@ class CommandSmokeBackend {
     this.Callback := 0
     loop 501 {
       windowHwnd := 1000 + A_Index
-      this.Snapshots[windowHwnd] := Map("hwnd", windowHwnd, "pid", 10000 + A_Index, "classification", A_Index = 1 || (useDraft && A_Index = 2) ? "managed" : "ignored",
+      this.Snapshots[windowHwnd] := Map("hwnd", windowHwnd, "pid", 10000 + A_Index, "classification", A_Index <= (useTiles ? 4 : useDraft ? 2 : 1) ? "managed" : "ignored",
         "classificationReason", "Sample only", "executableName", "Sample.exe", "windowClass", "SampleWindow", "ownerHwnd", 0, "rootOwnerHwnd", windowHwnd,
         "title", "Sample window", "visible", true, "resizable", useDraft, "geometry", Map("left", 100, "top", 100, "width", 400, "height", 300))
     }
@@ -128,8 +128,9 @@ class SyntheticWorkspaceCommandSmoke {
   Host := 0
   Run() {
     priorForeground := DllCall("GetForegroundWindow", "Ptr")
-    useDraft := A_Args.Length > 1 && A_Args[2] = "--draft"
-    backend := CommandSmokeBackend(useDraft)
+    useTiles := A_Args.Length > 1 && A_Args[2] = "--tiles"
+    useDraft := useTiles || (A_Args.Length > 1 && A_Args[2] = "--draft")
+    backend := CommandSmokeBackend(useDraft, useTiles)
     events := CommandSmokeEvents()
     store := SyntheticWorkspaceStateStore(backend)
     this.Assert(store.Load(), "Sample state loads in memory only")
@@ -138,6 +139,7 @@ class SyntheticWorkspaceCommandSmoke {
     this.Host := CommandSmokeHost(backend, useDraft)
     journal := SyntheticWorkspaceDiagnostics(this.Host.GetDiagnosticTimeMs.Bind(this.Host))
     runtime := SyntheticWorkspaceRuntime(model, backend, 0, events, backend, backend, persistence, journal)
+    runtime.TilingEnabled := useTiles
     overview := SyntheticWorkspaceOverviewRuntime(runtime, this.Host)
     overview.UseOverviewV2 := useDraft
     this.Host.Diagnostics := journal
@@ -145,7 +147,9 @@ class SyntheticWorkspaceCommandSmoke {
     this.Service.Start()
     if (useDraft) {
       this.Assert(store.Flush() && !store.HasPendingSave, "The startup save settles before measuring draft commands")
-      this.RunDraft(runtime, overview, backend, persistence, priorForeground)
+      if (useTiles)
+        this.RunTiles(runtime, overview, backend, persistence, priorForeground)
+      else this.RunDraft(runtime, overview, backend, persistence, priorForeground)
       return
     }
     resolvesBefore := persistence.Resolves
@@ -214,6 +218,55 @@ class SyntheticWorkspaceCommandSmoke {
     FileAppend("PERF: stagedEdits=3 elapsedMs=" elapsedMs " cacheWindows=" runtime.Cache.Count() " stageScans=0 stageApplies=0 stageSaves=0`n", "*")
     this.Close()
     FileAppend("DRAFT COMMAND SMOKE PASSED`n", "*")
+  }
+
+  RunTiles(runtime, overview, backend, persistence, priorForeground) {
+    overview.Show()
+    this.WaitDom("!!document.querySelector('#layout-space') && Number(document.querySelector('#workspace-grid').dataset.session)===1")
+    this.Assert(!DllCall("IsWindowVisible", "Ptr", this.Host.GetHostHwnd()), "The native tiling overview stays hidden")
+    state := overview.GetState()
+    scope := Map("monitorKey", "sample-screen")
+    workspaceId := "workspace-3"
+    first := runtime.Cache.GetByHwnd(1001).RuntimeRecordId
+    second := runtime.Cache.GetByHwnd(1002).RuntimeRecordId
+    third := runtime.Cache.GetByHwnd(1003).RuntimeRecordId
+    floating := runtime.Cache.GetByHwnd(1004).RuntimeRecordId
+    leaves := [Map("windowId", first), Map("windowId", second), Map("windowId", third)]
+    two := Map("axis", "x", "share", 500, "first", leaves[1], "second", leaves[2])
+    nested := Map("axis", "x", "share", 500, "first", leaves[1], "second", Map("axis", "y", "share", 500, "first", leaves[3], "second", leaves[2]))
+    baseline := [backend.FullReads, backend.ApplyCount, backend.Writes, persistence.Captures]
+    for idx, root in [leaves[1], two, nested] {
+      scope["updates"] := [Map("workspaceId", workspaceId, "enabled", true, "root", root)]
+      scope["move"] := Map("workspaceId", workspaceId, "runtimeRecordId", [first, second, third][idx])
+      result := this.InvokeDraft("StageWorkspaceLayout", state, "dock-" idx, scope.Clone())
+      this.Assert(result["ok"], "The real bridge stages tile " idx (result["ok"] ? "" : ": " result["error"]["message"]))
+      state := result["state"]
+    }
+    nested["second"]["share"] := 625
+    scope["updates"] := [Map("workspaceId", workspaceId, "enabled", true, "root", nested)]
+    scope["move"] := Map("workspaceId", workspaceId, "runtimeRecordId", floating,
+      "placement", Map("monitorKey", "sample-screen", "left", 200, "top", 120, "width", 460, "height", 310))
+    layout := this.InvokeDraft("StageWorkspaceLayout", state, "ratio-and-float", scope.Clone())
+    this.Assert(layout["ok"], "The bridge stages a divider change and floating window together" (layout["ok"] ? "" : ": " layout["error"]["message"]))
+    this.Assert(backend.FullReads = baseline[1] && backend.ApplyCount = baseline[2] && backend.Writes = baseline[3] && persistence.Captures = baseline[4], "Tile staging does not read, place or save")
+    this.Assert(backend.Snapshots[1003]["geometry"]["height"] = 300 && runtime.Cache.GetByHwnd(1003).WorkspaceId = "workspace-1", "Staging has not changed real assignment or geometry")
+    closed := this.InvokeDraft("CloseWorkspaceOverview", layout["state"], "close-tiles", Map(), false)
+    this.Assert(closed["ok"] && !overview.IsOpen(), "Close accepts the nested draft" (closed["ok"] ? "" : ": " closed["error"]["message"]))
+    this.Assert(backend.ApplyCount = baseline[2] + 1 && backend.Snapshots[1003]["geometry"]["height"] = 300 && backend.Snapshots[1004]["geometry"]["left"] = 100,
+      "Close on the current desk leaves other tile and floating frames alone")
+    this.Assert(this.Service.SwitchSyntheticWorkspace("e"), "An ordinary entry applies the complete tile layout")
+    this.Assert(backend.ApplyCount = baseline[2] + 2 && backend.Snapshots[1001]["geometry"]["width"] = 480 && backend.Snapshots[1003]["geometry"]["height"] = 400
+      && backend.Snapshots[1002]["geometry"]["top"] = 400 && backend.Snapshots[1004]["geometry"]["left"] = 200, "Three tiles and one floating window have their guarded frames")
+    overview.Show()
+    this.WaitDom("Number(document.querySelector('#workspace-grid')?.dataset.session)===2")
+    off := this.InvokeDraft("StageWorkspaceLayout", overview.GetState(), "disable-tiles", Map("monitorKey", "sample-screen", "updates", [Map("workspaceId", workspaceId, "enabled", false, "root", "")]))
+    this.Assert(off["ok"] && backend.Snapshots[1003]["geometry"]["height"] = 400, "Turning off tiles also waits for exit")
+    restored := this.InvokeDraft("CloseWorkspaceOverview", off["state"], "apply-freeform", Map(), false)
+    this.Assert(restored["ok"] && backend.Snapshots[1003]["geometry"]["height"] = 300 && backend.Snapshots[1004]["geometry"]["left"] = 200,
+      "Turning off tiles restores the earlier freeform frame but keeps the floating card")
+    this.Assert(!priorForeground || DllCall("GetForegroundWindow", "Ptr") = priorForeground, "Tiling smoke leaves the real foreground unchanged")
+    this.Close()
+    FileAppend("TILE COMMAND SMOKE PASSED`n", "*")
   }
 
   InvokeDraft(commandName, state, requestId, payload, addSession:=true) {

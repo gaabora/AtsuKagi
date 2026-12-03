@@ -2,14 +2,18 @@
   import IconButton from '@karatala/ui-komandir/IconButton.svelte';
   import type { Controller } from './controller';
   import { slots } from './protocol';
-  import { project } from './geometry';
+  import { project, type Rect } from './geometry';
+  import { hasTile, tileArea, tileDividers, type TileDivider } from './tile-layout';
 
   const { controller }: { controller: Controller } = $props();
   let choice = $state('');
+  let layoutChoice = $state('');
   let copyStatus = $state('');
   const view = { subscribe: (listener: Parameters<Controller['subscribe']>[0]) => controller.subscribe(listener) };
   const unitRect = { left: 0, top: 0, width: 100, height: 100 };
   const state = $derived($view.state);
+  const layoutSpaces = $derived(state?.spaces.filter(space => space.tilePreview || !space.tiledMonitorKeys.includes(state?.monitor?.key ?? '')) ?? []);
+  const layoutSpace = $derived(layoutSpaces.find(space => space.id === layoutChoice) || layoutSpaces.find(space => space.slot === $view.selected) || layoutSpaces[0]);
   const draftCount = $derived(state?.draftCount ?? 0);
   const closeLabel = $derived(draftCount ? 'Apply changes and close' : 'Close overview');
   const thumbnails = $derived($view.thumbnails);
@@ -17,6 +21,21 @@
   const app = $derived(apps.find(card => card.thumbnailAppId === choice) || apps[0]);
   const hints = (values: string[] | undefined, fallback: string) => values?.length ? values.map(value => value.length === 1 ? value.toUpperCase() : value).join(' / ') : fallback;
   const label = (name: string) => name ? name.slice(0, 1).toUpperCase() : '?';
+
+  function frameTransform(from: Rect, to: Rect) {
+    return `translate(${100 * (to.left - from.left) / from.width}%, ${100 * (to.top - from.top) / from.height}%) scale(${to.width / from.width}, ${to.height / from.height})`;
+  }
+
+  function offsetFromLanding(visual: Rect, landing: Rect) {
+    return Math.abs(visual.left - landing.left) > .75 || Math.abs(visual.top - landing.top) > .75 ||
+      Math.abs(visual.width - landing.width) > .75 || Math.abs(visual.height - landing.height) > .75;
+  }
+
+  function dividerFrame(divider: TileDivider): Rect {
+    const { bounds, axis, share } = divider;
+    return axis === 'x' ? { ...bounds, left: bounds.left + Math.floor(bounds.width * share / 1000), width: 0 }
+      : { ...bounds, top: bounds.top + Math.floor(bounds.height * share / 1000), height: 0 };
+  }
 
   function showImage(node: HTMLElement, image?: HTMLImageElement) {
     function update(next?: HTMLImageElement) {
@@ -66,7 +85,17 @@
         {#if $view.state?.resizeGesture && $view.state.resizeGesture !== 'off'}
           <p class="hints">{ $view.state.resizeGesture === 'right' ? 'Right drag' : $view.state.resizeGesture === 'alt-right' ? 'Alt + right drag' : $view.state.resizeGesture === 'ctrl-right' ? 'Ctrl + right drag' : 'Shift + right drag' }: resize</p>
         {/if}
-        <p id="activity-status" class="status" role="status">{$view.message}</p>
+        {#if state?.tileEditingEnabled && layoutSpace}
+          <div class="layout-controls">
+            <label for="layout-space">Workspace <select id="layout-space" value={layoutSpace.id} onchange={event => { layoutChoice = event.currentTarget.value; }}>
+              {#each layoutSpaces as item (item.id)}<option value={item.id}>{item.name || item.direction}</option>{/each}
+            </select></label>
+            <button type="button" class="layout-toggle" disabled={!$view.available} aria-pressed={!!layoutSpace.tilePreview}
+              onclick={() => controller.setTiling(layoutSpace.id, !layoutSpace.tilePreview)}>Tiling {layoutSpace.tilePreview ? 'on' : 'off'}</button>
+          </div>
+          <p class="hints">Drop on a tile edge to split · Alt + drag to float · Drag a divider to resize</p>
+        {/if}
+        <p id="activity-status" class="status" role="status">{$view.ghost?.tile?.problem || $view.message}</p>
         {#if app}
           <details id="thumbnail-panel">
             <summary>App thumbnails</summary>
@@ -96,14 +125,24 @@
       </div>
     {:else}
       {@const space = state?.spaces.find(item => item.slot === slot)}
-      <div class="workspace-cell" class:selected={$view.selected === slot} class:drop-target={$view.ghost?.workspaceId === space?.id && !!space && !$view.ghost?.pending} data-slot={slot} data-cell={space?.id} data-workspace-id={space?.id}
+      <div class="workspace-cell" class:selected={$view.selected === slot} data-slot={slot} data-cell={space?.id} data-workspace-id={space?.id}
         style:--space-color={space?.color} role="gridcell" aria-label={space?.name || space?.direction || slot} aria-selected={$view.selected === slot} tabindex="-1">
         {#if space && state?.monitor}
+          {@const overCell = $view.ghost?.workspaceId === space.id ? $view.ghost : undefined}
+          {@const tile = overCell?.tile}
+          {@const splitter = $view.divider?.workspaceId === space.id ? $view.divider : undefined}
+          {@const tileRoot = space.tilePreview?.root ?? ''}
+          {@const workArea = tileArea(state.monitor)}
+          {@const tileMotion = !!space.tilePreview && $view.ghost?.kind === 'move'}
           <button type="button" class="workspace-target" tabindex="-1" aria-label={'Open ' + (space.name || space.direction)} aria-disabled={!$view.available} onclick={() => controller.openSpace(space.id)}></button>
           {#each space.cards as card (card.id)}
-            {@const at = project(card.frame, state.monitor, unitRect)}
+            {@const shifted = splitter?.shifts.get(card.id) ?? $view.ghost?.shifts?.get(card.id)}
+            {@const at = project(shifted?.from ?? card.frame, state.monitor, unitRect)}
+            {@const to = shifted ? project(shifted.to, state.monitor, unitRect) : null}
             {@const ghosted = $view.ghost?.card.id === card.id}
             <button type="button" class="window-rect" class:active-window={space.focusedWindow === card.id} class:selected-window={$view.selectedWindow === card.id} class:drag-shadow={ghosted}
+              class:tile-motion={tileMotion} class:divider-motion={!!splitter} class:floating-window={!!space.tilePreview && !hasTile(tileRoot, card.id)}
+              style:--tile-shift={to ? frameTransform(at, to) : undefined}
               data-runtime-record-id={card.id} tabindex="-1" aria-label={card.title} aria-disabled={!$view.available} title={card.title}
               style:left={at.left + '%'} style:top={at.top + '%'} style:width={at.width + '%'} style:height={at.height + '%'}
               style:--window-color={card.color} onpointerdown={event => controller.pointerDown(event, card.id)}
@@ -113,11 +152,31 @@
               {#if card.icon}<img class="window-icon" src={card.icon} alt="" draggable="false" />{:else}<span class="window-fallback">{label(card.appName)}</span>{/if}
             </button>
           {/each}
-          {#if space.name || space.active}<span class="workspace-title">{space.name}{space.active ? (space.name ? ' · Active' : 'Active') : ''}</span>{/if}
-          {#if $view.ghost?.workspaceId === space.id && !$view.ghost.pending}
-            {#if $view.ghost.candidate.guideX !== null}<span class="snap-guide vertical" style:left={$view.ghost.candidate.guideX + '%'}></span>{/if}
-            {#if $view.ghost.candidate.guideY !== null}<span class="snap-guide horizontal" style:top={$view.ghost.candidate.guideY + '%'}></span>{/if}
+          {#each tileDividers(splitter?.root ?? tileRoot, workArea) as divider (divider.path)}
+            {@const at = project(dividerFrame(divider), state.monitor, unitRect)}
+            <button type="button" class="tile-divider" class:columns={divider.axis === 'x'} class:rows={divider.axis === 'y'} class:is-adjusting={!!splitter}
+              data-divider-path={divider.path} tabindex="-1" aria-label={divider.axis === 'x' ? 'Resize tile columns' : 'Resize tile rows'}
+              aria-disabled={!$view.available || !!$view.ghost} style:left={at.left + '%'} style:top={at.top + '%'}
+              style:--rail-size={(divider.axis === 'x' ? at.height : at.width) + '%'} onpointerdown={event => controller.dividerDown(event, space.id, divider)}></button>
+          {/each}
+          {#if overCell && !overCell.pending}
+            {#if tile}
+              {@const area = project(workArea, state.monitor, unitRect)}
+              {@const target = project(overCell.candidate.frame, state.monitor, unitRect)}
+              <span class="drop-cue tile-target" class:tile-blocked={!!tile.problem} data-tile-edge={tile.hit.edge}
+                style:left={area.left + '%'} style:top={area.top + '%'} style:width={area.width + '%'} style:height={area.height + '%'}
+                style:--drop-color={overCell.card.color} style:--tile-shift={frameTransform(area, target)} aria-hidden="true">
+                {#if tile.problem}<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9"/><path d="m6 18 12-12"/></svg>{/if}
+              </span>
+            {:else if overCell.landing && offsetFromLanding(overCell.candidate.visual, overCell.landing)}
+              {@const at = project(overCell.candidate.frame, state.monitor, unitRect)}
+              <span class="drop-cue freeform-target" style:left={at.left + '%'} style:top={at.top + '%'} style:width={at.width + '%'} style:height={at.height + '%'}
+                style:--drop-color={overCell.card.color} aria-hidden="true"></span>
+            {/if}
+            {#if overCell.candidate.guideX !== null}<span class="snap-guide vertical" style:left={overCell.candidate.guideX + '%'}></span>{/if}
+            {#if overCell.candidate.guideY !== null}<span class="snap-guide horizontal" style:top={overCell.candidate.guideY + '%'}></span>{/if}
           {/if}
+          {#if space.name || space.active}<span class="workspace-title">{space.name}{space.active ? (space.name ? ' · Active' : 'Active') : ''}</span>{/if}
         {/if}
       </div>
     {/if}

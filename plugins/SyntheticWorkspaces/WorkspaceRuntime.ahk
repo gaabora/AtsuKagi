@@ -1,5 +1,6 @@
 #Include RuntimeWindowCache.ahk
 #Include WorkspaceGeometry.ahk
+#Include WorkspaceTiles.ahk
 #Include WorkspaceDiagnostics.ahk
 #Include SettingsDescriptor.ahk
 
@@ -23,6 +24,7 @@ class SyntheticWorkspaceRuntime {
     this.WindowBackend := windowBackend
     this.Cache := runtimeWindowCache
     this.ThumbnailCoordinator := 0
+    this.TilingEnabled := false
     this.WindowEventService := windowEventService
     this.PlacementBackend := placementBackend
     this.MonitorBackend := monitorBackend
@@ -33,6 +35,7 @@ class SyntheticWorkspaceRuntime {
     this._monitorTopologyChanged := false
     this._transactionCandidates := Map()
     this._deferredOverviewPlacements := Map()
+    this._sessionTileLayouts := Map()
     this._externalGeometryByRuntimeId := Map()
     this._transactionAssignments := Map()
     this._lastCommittedPlan := 0
@@ -98,7 +101,7 @@ class SyntheticWorkspaceRuntime {
       if (IsObject(this.Persistence)) {
         this._reportStartupStage("Restoring committed workspace state")
         if (IsObject(this.PlacementBackend) && this._hasRestoredWindowState())
-          this._runSwitchTransaction(this.Model.GetActiveWorkspaceId(), Map())
+          this._runSwitchTransaction(this.Model.GetActiveWorkspaceId(), Map(), false, 0, 0, 0, this.TilingEnabled)
         else
           this._savePersistedState(false)
       }
@@ -145,6 +148,7 @@ class SyntheticWorkspaceRuntime {
     }
     this.Cache.Clear()
     this._deferredOverviewPlacements.Clear()
+    this._sessionTileLayouts.Clear()
     if (IsObject(this.Persistence))
       this.Persistence.Close()
     this._switchingEnabled := false
@@ -475,13 +479,32 @@ class SyntheticWorkspaceRuntime {
     return this._changeWindowPlacement("resize", workspaceId, windowHwnd, true, expectedRuntimeId, diagnosticContext, resize)
   }
 
-  ApplyOverviewDraft(destinationId, edits, focusRuntimeId:="", preserveForeground:=false, diagnosticContext:=0) {
+  ApplyOverviewDraft(destinationId, edits, focusRuntimeId:="", preserveForeground:=false, diagnosticContext:=0, layouts:=0) {
     this._requireSwitchingAvailable()
     this.Model.GetWorkspace(destinationId)
-    if (!(edits is Map) || Type(focusRuntimeId) != "String")
+    if (!(edits is Map) || Type(focusRuntimeId) != "String" || (layouts != 0 && (!(layouts is Map) || !this.TilingEnabled)))
       throw ValueError("The overview draft is invalid")
-    selection := Map("kind", "overview-draft", "edits", this._cloneValue(edits), "runtimeRecordId", focusRuntimeId)
+    selection := Map("kind", "overview-draft", "edits", this._cloneValue(edits), "runtimeRecordId", focusRuntimeId, "layouts", this._cloneValue(layouts))
     return this._runSwitchTransaction(destinationId, Map(), preserveForeground && focusRuntimeId = "", selection, diagnosticContext, 0, true)
+  }
+
+  GetOverviewTileRoot(workspaceId, monitorKey) {
+    if (!this.TilingEnabled || !this._findMonitorByKey(monitorKey))
+      return 0
+    return this._readTileRoot(workspaceId, monitorKey, this._sessionTileLayouts, true)
+  }
+
+  GetOverviewFloatingFrame(runtimeRecordId, monitorKey) {
+    if (!this.TilingEnabled)
+      return 0
+    monitor := this._findMonitorByKey(monitorKey)
+    record := this.Cache.GetByRuntimeId(runtimeRecordId)
+    if (!(monitor is Map) || !IsObject(record))
+      return 0
+    placement := record.State.Desired.Get("placement", 0)
+    if (!(placement is Map))
+      return 0
+    return SyntheticWorkspaceGeometry.Resolve(placement, [monitor], monitorKey)["geometry"]
   }
 
   GetDeferredOverviewPlacement(runtimeRecordId) {
@@ -647,7 +670,7 @@ class SyntheticWorkspaceRuntime {
             this._transactionAssignments := assignmentRollback
           }
         } else if (selection["kind"] = "overview-draft") {
-          overviewBatch := this._prepareOverviewBatch(destinationWorkspaceId, selection["edits"], selection["runtimeRecordId"])
+          overviewBatch := this._prepareOverviewBatch(destinationWorkspaceId, selection["edits"], selection["runtimeRecordId"], selection["layouts"])
           for editedRuntimeId, prepared in overviewBatch.Edits {
             if (prepared.Record.WorkspaceId = prepared.Drop.WorkspaceId)
               continue
@@ -667,10 +690,12 @@ class SyntheticWorkspaceRuntime {
           if (available && record.WorkspaceId = destinationWorkspaceId)
             this._requestedFocusRuntimeId := runtimeRecordId
         }
-        checkingSelection := false
       }
-      if (applyDeferred && !IsObject(overviewBatch) && this._deferredOverviewPlacements.Count)
+      if (applyDeferred && !IsObject(overviewBatch) && (this._deferredOverviewPlacements.Count || this.TilingEnabled))
         overviewBatch := this._prepareOverviewBatch(destinationWorkspaceId)
+      if (applyDeferred && this.TilingEnabled)
+        this._prepareActiveTileDrops(destinationWorkspaceId, overviewBatch)
+      checkingSelection := false
       priorFocusHwnd := this._getForegroundHwnd()
       rollbackSnapshot := this._captureRuntimeSnapshot()
       candidateFocusHistories := this._buildCandidateFocusHistories(sourceWorkspaceId, priorFocusHwnd)
@@ -789,8 +814,14 @@ class SyntheticWorkspaceRuntime {
           lastFailureReason := this._transactionFailureReason != "" ? this._transactionFailureReason : "phase=" this._transactionPhase " window state changed during workspace switch"
         if (applySucceeded && verified && !this._transactionStale && this.IsSwitchingEnabled()) {
           this._commitSwitchPlan(plan)
-          if (IsObject(overviewBatch))
+          if (IsObject(overviewBatch)) {
             this._deferredOverviewPlacements := overviewBatch.Deferred
+            if (overviewBatch.Layouts.Count) {
+              this._sessionTileLayouts := overviewBatch.SessionLayouts
+              for workspaceId, nativeLayouts in overviewBatch.Layouts
+                this.Model.GetWorkspace(workspaceId).LayoutsByMonitor := nativeLayouts
+            }
+          }
           this._trace("commit", traceDetails, -1, "debug", Map("committed", true, "activeWorkspaceId", this.Model.GetActiveWorkspaceId()))
           this._lastCommittedPlan := plan
           this._stackRepairRequested := false
@@ -995,14 +1026,30 @@ class SyntheticWorkspaceRuntime {
       candidateDesired["minimized"] := false
     if (isRepairPass && this._externalGeometryByRuntimeId.Has(record.RuntimeRecordId)) {
       externalGeometry := this._externalGeometryByRuntimeId[record.RuntimeRecordId]
-      candidateDesired["geometry"] := this._cloneValue(externalGeometry)
-      if (this._monitors.Length && !candidateDesired["fullscreen"] && !candidateDesired["minimized"])
-        candidateDesired["placement"] := SyntheticWorkspaceGeometry.Capture(externalGeometry, SyntheticWorkspaceGeometry.FindMonitorForRect(externalGeometry, this._monitors))
+      if (!candidateDesired.Get("tilePlacement", false)) {
+        candidateDesired["geometry"] := this._cloneValue(externalGeometry)
+        if (this._monitors.Length && !candidateDesired["fullscreen"] && !candidateDesired["minimized"])
+          candidateDesired["placement"] := SyntheticWorkspaceGeometry.Capture(externalGeometry, SyntheticWorkspaceGeometry.FindMonitorForRect(externalGeometry, this._monitors))
+      }
     }
     dropGeometry := IsObject(drop) ? drop.Positions.Get(record.RuntimeRecordId, 0) : 0
+    if (!IsObject(dropGeometry) && candidateDesired.Has("tilePlacement")) {
+      tileMonitorKey := candidateDesired["tilePlacement"]
+      tileLayout := record.WorkspaceId = "" ? 0 : this.Model.GetWorkspace(record.WorkspaceId).LayoutsByMonitor.Get(tileMonitorKey, 0)
+      if (!this.TilingEnabled || priorWorkspaceId != record.WorkspaceId || !(tileLayout is Map) || tileLayout.Get("templateId", "") != "split")
+        candidateDesired.Delete("tilePlacement")
+    }
     if (IsObject(dropGeometry)) {
-      candidateDesired["geometry"] := this._cloneValue(dropGeometry.Target)
-      candidateDesired["placement"] := SyntheticWorkspaceGeometry.Capture(dropGeometry.Target, drop.Monitor)
+      if (drop.LayoutKind = "tile") {
+        if (!candidateDesired.Has("placement"))
+          this._captureDesiredPlacement(candidateDesired, currentState)
+        candidateDesired["tilePlacement"] := drop.Monitor["key"]
+      } else {
+        if (candidateDesired.Has("tilePlacement"))
+          candidateDesired.Delete("tilePlacement")
+        candidateDesired["geometry"] := this._cloneValue(dropGeometry.Target)
+        candidateDesired["placement"] := SyntheticWorkspaceGeometry.Capture(dropGeometry.Target, drop.Monitor)
+      }
       if (candidateDesired.Has("temporaryFallback"))
         candidateDesired.Delete("temporaryFallback")
     }
@@ -1012,14 +1059,15 @@ class SyntheticWorkspaceRuntime {
     isGlobal := record.Classification = "global" || (record.Classification = "owned-dialog" && IsObject(rootRecord) && rootRecord.Classification = "global")
     isActive := isGlobal || (record.WorkspaceId != "" && record.WorkspaceId = destinationWorkspaceId)
     targetState := this._cloneValue(currentState)
-    targetState["geometry"] := this._cloneValue(candidateDesired["geometry"])
+    targetState["geometry"] := this._cloneValue(IsObject(dropGeometry) ? dropGeometry.Target
+      : candidateDesired.Get("tilePlacement", false) ? currentState["geometry"] : candidateDesired["geometry"])
     targetState["topmost"] := this._isManageableRecord(record) ? !!candidateDesired["topmost"] && isActive : !!currentState.Get("topmost", false)
     targetState["minimized"] := !!currentState.Get("minimized", false)
     if (this._isManageableRecord(record) && !!candidateDesired["fullscreen"])
       targetState["minimized"] := isActive ? !!candidateDesired["minimized"] : true
     if (isRequestedGroup && isActive)
       targetState["minimized"] := false
-    if (isActive && this._isManageableRecord(record) && !IsObject(dropGeometry))
+    if (isActive && this._isManageableRecord(record) && !IsObject(dropGeometry) && !candidateDesired.Get("tilePlacement", false))
       this._resolveDesiredPlacement(candidateDesired, targetState)
     role := this._getWindowRole(record, isActive)
     applyGeometry := this._isManageableRecord(record) && (isActive || IsObject(dropGeometry)) && !targetState["minimized"] && !this._valuesEqual(currentState.Get("geometry", Map()), targetState["geometry"])
@@ -1066,14 +1114,17 @@ class SyntheticWorkspaceRuntime {
       this._insertWindowPlanByStack(groupsByRoot[rootOwnerHwnd], windowPlan)
     }
     activeGroups := []
+    tiledGroups := []
     inactiveGroups := []
     specialTopmostGroups := []
     for rootOwnerHwnd, groupPlans in groupsByRoot {
       groupHwnds := []
       groupIsTopmost := false
+      groupIsTiled := false
       for windowPlan in groupPlans {
         groupHwnds.Push(windowPlan["hwnd"])
         groupIsTopmost := groupIsTopmost || !!windowPlan["target"]["topmost"]
+        groupIsTiled := groupIsTiled || windowPlan["candidateDesired"].Get("tilePlacement", false)
       }
       if (groupIsTopmost) {
         for windowPlan in groupPlans {
@@ -1084,13 +1135,15 @@ class SyntheticWorkspaceRuntime {
       if (groupIsTopmost)
         this._insertGroupByStack(specialTopmostGroups, groupHwnds, groupPlans[1]["current"].Get("stackIndex", 0))
       else if (groupPlans[1]["role"] = "active")
-        this._insertGroupByStack(activeGroups, groupHwnds, groupPlans[1]["current"].Get("stackIndex", 0))
+        this._insertGroupByStack(groupIsTiled ? tiledGroups : activeGroups, groupHwnds, groupPlans[1]["current"].Get("stackIndex", 0))
       else
         this._insertGroupByStack(inactiveGroups, groupHwnds, groupPlans[1]["current"].Get("stackIndex", 0))
     }
     shellHwnds := []
     for shellPlan in shellPlans
       shellHwnds.Push(shellPlan["hwnd"])
+    for group in tiledGroups
+      activeGroups.Push(group)
     return Map("activeGroups", this._unwrapGroups(activeGroups), "inactiveGroups", this._unwrapGroups(inactiveGroups), "specialTopmostGroups", this._unwrapGroups(specialTopmostGroups), "shellHwnds", shellHwnds, "inactiveHwnds", inactiveHwnds)
   }
 
@@ -1271,12 +1324,21 @@ class SyntheticWorkspaceRuntime {
     focusHistory.InsertAt(1, runtimeRecordId)
   }
 
-  _prepareOverviewBatch(destinationWorkspaceId, edits:=0, focusRuntimeId:="") {
-    batch := {Edits: Map(), ActiveDrops: [], Frames: Map(), Deferred: this._deferredOverviewPlacements.Clone()}
+  _prepareOverviewBatch(destinationWorkspaceId, edits:=0, focusRuntimeId:="", layouts:=0) {
+    batch := {Edits: Map(), ActiveDrops: [], Frames: Map(), Deferred: this._deferredOverviewPlacements.Clone(), Layouts: Map(), SessionLayouts: this._sessionTileLayouts, Requests: layouts}
+    framesById := this._prepareLayoutChanges(batch, edits)
     if (edits is Map) {
       for runtimeRecordId, edit in edits {
         record := this.Cache.GetByRuntimeId(runtimeRecordId)
         drop := this._prepareOverviewEdit(record, edit)
+        layoutKind := edit.Get("layoutKind", "")
+        frame := framesById.Get(runtimeRecordId, 0)
+        if (layoutKind = "tile" && (!IsObject(frame) || frame.WorkspaceId != drop.WorkspaceId || frame.MonitorKey != drop.Monitor["key"] || !this._valuesEqual(frame.Geometry, drop.Positions[runtimeRecordId].Target)))
+          throw ValueError("The staged frame no longer matches the tile tree")
+        if (layoutKind = "tile" && record.WorkspaceId != drop.WorkspaceId && this._keepsPriorTile(record, drop.Monitor["key"], batch.Requests))
+          throw ValueError("The original tile must be updated before moving this window")
+        if (layoutKind = "float" && (IsObject(frame) || this._keepsPriorTile(record, drop.Monitor["key"], batch.Requests)))
+          throw ValueError("The window must leave its tile before it can float")
         batch.Edits[runtimeRecordId] := {Record: record, Drop: drop}
       }
     }
@@ -1292,7 +1354,7 @@ class SyntheticWorkspaceRuntime {
       this._requestedFocusRuntimeId := focusRuntimeId
     }
     for runtimeRecordId, edit in this._deferredOverviewPlacements {
-      if (batch.Edits.Has(runtimeRecordId) || !this._overviewPlacementCurrent(this.Cache.GetByRuntimeId(runtimeRecordId), edit)) {
+      if (batch.Edits.Has(runtimeRecordId) || framesById.Has(runtimeRecordId) || (edit.Get("layoutKind", "") != "" && !this.TilingEnabled) || !this._overviewPlacementCurrent(this.Cache.GetByRuntimeId(runtimeRecordId), edit)) {
         batch.Deferred.Delete(runtimeRecordId)
         continue
       }
@@ -1307,7 +1369,7 @@ class SyntheticWorkspaceRuntime {
     for runtimeRecordId, prepared in batch.Edits {
       if (prepared.Drop.WorkspaceId = destinationWorkspaceId)
         this._addOverviewDrop(batch, prepared.Drop)
-      else {
+      else if (edits[runtimeRecordId].Get("layoutKind", "") != "tile") {
         deferred := edits[runtimeRecordId].Clone()
         deferred["sourceWorkspaceId"] := deferred["workspaceId"]
         batch.Deferred[runtimeRecordId] := deferred
@@ -1316,9 +1378,136 @@ class SyntheticWorkspaceRuntime {
     return batch
   }
 
+  _prepareLayoutChanges(batch, edits) {
+    framesById := Map()
+    if (!(batch.Requests is Map) || !batch.Requests.Count)
+      return framesById
+    batch.SessionLayouts := this._sessionTileLayouts.Clone()
+    for workspaceId, requestsByMonitor in batch.Requests {
+      workspace := this.Model.GetWorkspace(workspaceId)
+      if (!(requestsByMonitor is Map) || !requestsByMonitor.Count || requestsByMonitor.Count > this._monitors.Length)
+        throw ValueError("The layout change requires an available monitor")
+      sessionLayouts := batch.SessionLayouts.Get(workspaceId, Map()).Clone()
+      nativeLayouts := workspace.LayoutsByMonitor.Clone()
+      for monitorKey, update in requestsByMonitor {
+        monitor := this._findMonitorByKey(monitorKey)
+        if (!(monitor is Map) || !(update is Map) || update.Count != 2 || !update.Has("root") || Type(update.Get("enabled", "")) != "Integer" || (update["enabled"] != 0 && update["enabled"] != 1))
+          throw ValueError("The layout change has an invalid mode or monitor")
+        root := SyntheticWorkspaceTiles.Validate(update["root"])
+        if (!update["enabled"]) {
+          if (root is Map)
+            throw ValueError("A freeform workspace cannot contain tiles")
+          sessionLayouts[monitorKey] := 0
+          if (nativeLayouts.Has(monitorKey))
+            nativeLayouts.Delete(monitorKey)
+          continue
+        }
+        profiles := Map()
+        for runtimeRecordId, frame in SyntheticWorkspaceTiles.GetFrames(root, monitor) {
+          record := this.Cache.GetByRuntimeId(runtimeRecordId)
+          if (!this._canTileRecord(record, monitor) || framesById.Has(runtimeRecordId))
+            throw ValueError("A window cannot use this tile on the selected monitor")
+          frameEdit := edits.Get(runtimeRecordId, 0)
+          finalWorkspace := frameEdit is Map ? frameEdit.Get("workspaceId", record.WorkspaceId) : record.WorkspaceId
+          if (finalWorkspace != workspaceId)
+            throw ValueError("A tile contains a window from another workspace")
+          original := record.State.Observed["geometry"]
+          if (frame["width"] < Min(160, original["width"]) || frame["height"] < Min(64, original["height"]))
+            throw ValueError("A window does not fit its tile")
+          framesById[runtimeRecordId] := {WorkspaceId: workspaceId, MonitorKey: monitorKey, Geometry: frame}
+          if (record.IdentitySaveEligible && record.MatchedProfileId != "")
+            profiles[runtimeRecordId] := record.MatchedProfileId
+        }
+        sessionLayouts[monitorKey] := root
+        nativeLayouts[monitorKey] := Map("templateId", "split", "gaps", Map("outer", 0, "inner", 0), "profileOrder", [], "tileTree", SyntheticWorkspaceTiles.MapIds(root, profiles))
+      }
+      batch.SessionLayouts[workspaceId] := sessionLayouts
+      batch.Layouts[workspaceId] := nativeLayouts
+    }
+    return framesById
+  }
+
+  _keepsPriorTile(record, monitorKey, requests) {
+    root := this._readTileRoot(record.WorkspaceId, monitorKey, this._sessionTileLayouts, false)
+    if (!(root is Map))
+      return false
+    ids := Map()
+    SyntheticWorkspaceTiles.Validate(root, ids)
+    if (!ids.Has(record.RuntimeRecordId))
+      return false
+    return !(requests is Map) || !requests.Get(record.WorkspaceId, Map()).Has(monitorKey)
+  }
+
+  _readTileRoot(workspaceId, monitorKey, sessionLayouts, availableOnly) {
+    sessions := sessionLayouts.Get(workspaceId, Map())
+    stored := this.Model.GetWorkspace(workspaceId).LayoutsByMonitor.Get(monitorKey, 0)
+    if (sessions.Has(monitorKey)) {
+      root := sessions[monitorKey]
+      usesProfiles := false
+    } else if (stored is Map && stored["templateId"] = "split") {
+      root := stored["tileTree"]
+      usesProfiles := true
+    } else return 0
+    if (!(root is Map))
+      return root
+    monitor := this._findMonitorByKey(monitorKey)
+    ids := Map()
+    for record in this.Cache.GetByWorkspaceId(workspaceId) {
+      if (availableOnly && !this._canTileRecord(record, monitor))
+        continue
+      if (!usesProfiles)
+        ids[record.RuntimeRecordId] := record.RuntimeRecordId
+      else if (record.IdentitySaveEligible && record.MatchedProfileId != "")
+        ids[record.MatchedProfileId] := record.RuntimeRecordId
+    }
+    return SyntheticWorkspaceTiles.MapIds(root, ids)
+  }
+
+  _canTileRecord(record, monitor) {
+    return monitor is Map && this._canPositionDropWindow(record) && record.Classification = "managed" && !record.OwnerHwnd && (!record.RootOwnerHwnd || record.RootOwnerHwnd = record.Hwnd)
+      && record.Pid && record.State.Observed.Get("resizable", false) && SyntheticWorkspaceGeometry.FindMonitorForRect(record.State.Observed["geometry"], this._monitors)["key"] = monitor["key"]
+  }
+
+  _prepareActiveTileDrops(workspaceId, batch) {
+    for monitor in this._monitors {
+      monitorKey := monitor["key"]
+      root := this._readTileRoot(workspaceId, monitorKey, batch.SessionLayouts, false)
+      if (!(root is Map))
+        continue
+      drops := []
+      try {
+        for runtimeRecordId, frame in SyntheticWorkspaceTiles.GetFrames(root, monitor) {
+          record := this.Cache.GetByRuntimeId(runtimeRecordId)
+          if (!this._canTileRecord(record, monitor))
+            throw ValueError("A window in the tile group is not available")
+          if (batch.Frames.Has(runtimeRecordId))
+            continue
+          original := record.State.Observed["geometry"]
+          placement := frame.Clone()
+          placement["monitorKey"] := monitorKey
+          for field in ["workLeft", "workTop", "workRight", "workBottom"]
+            placement[field] := monitor[field]
+          isResize := frame["width"] != original["width"] || frame["height"] != original["height"]
+          if (isResize)
+            placement["expected"] := original.Clone()
+          drops.Push(this._preparePositionedDrop(record, workspaceId, placement, isResize, true, "tile"))
+        }
+      } catch ValueError as tileError {
+        if (batch.Requests is Map && batch.Requests.Get(workspaceId, Map()).Has(monitorKey))
+          throw tileError
+        continue
+      }
+      for drop in drops
+        this._addOverviewDrop(batch, drop)
+    }
+  }
+
   _prepareOverviewEdit(record, edit) {
-    if (!(edit is Map) || edit.Count != 12 || Type(edit.Get("workspaceId", 0)) != "String" || edit["workspaceId"] = "" || !this._overviewPlacementCurrent(record, edit))
+    if (!(edit is Map) || edit.Count != (edit.Has("layoutKind") ? 13 : 12) || Type(edit.Get("workspaceId", 0)) != "String" || edit["workspaceId"] = "" || !this._overviewPlacementCurrent(record, edit))
       throw ValueError("A draft window, monitor, or original frame changed. Update the draft and try again")
+    layoutKind := edit.Get("layoutKind", "")
+    if (edit.Has("layoutKind") && (!this.TilingEnabled || (layoutKind !== "tile" && layoutKind !== "float")))
+      throw ValueError("The draft window layout mode is invalid")
     target := this._readRequestedFrame(edit)
     expected := edit["expected"]
     if (!(expected is Map) || expected.Count != 4)
@@ -1328,9 +1517,11 @@ class SyntheticWorkspaceRuntime {
     placement := edit.Clone()
     placement.Delete("sourceWorkspaceId")
     placement.Delete("workspaceId")
+    if (placement.Has("layoutKind"))
+      placement.Delete("layoutKind")
     if (!isResize)
       placement.Delete("expected")
-    return this._preparePositionedDrop(record, edit["workspaceId"], placement, isResize, true)
+    return this._preparePositionedDrop(record, edit["workspaceId"], placement, isResize, true, layoutKind)
   }
 
   _overviewPlacementCurrent(record, edit) {
@@ -1354,7 +1545,7 @@ class SyntheticWorkspaceRuntime {
       batch.Frames[runtimeRecordId] := drop
   }
 
-  _preparePositionedDrop(record, workspaceId, placement, isResize:=false, isDraft:=false) {
+  _preparePositionedDrop(record, workspaceId, placement, isResize:=false, isDraft:=false, layoutKind:="") {
     workAreaFields := ["workLeft", "workTop", "workRight", "workBottom"]
     if (!(placement is Map) || (isResize ? placement.Count != 10 : placement.Count != 5 && placement.Count != 9) || Type(placement.Get("monitorKey", 0)) != "String" || placement["monitorKey"] = "")
       throw ValueError("The drop position is invalid")
@@ -1363,7 +1554,8 @@ class SyntheticWorkspaceRuntime {
     monitor := this._findMonitorByKey(placement["monitorKey"])
     if (!(monitor is Map))
       throw ValueError("The drop monitor is no longer available")
-    this._requireFreeformDrop(workspaceId, monitor["key"])
+    if (layoutKind = "")
+      this._requireFreeformDrop(workspaceId, monitor["key"])
     if (isResize || placement.Count = 9) {
       for fieldName in workAreaFields {
         if (!placement.Has(fieldName) || Type(placement[fieldName]) != "Integer" || placement[fieldName] != monitor[fieldName])
@@ -1390,7 +1582,7 @@ class SyntheticWorkspaceRuntime {
           throw ValueError("The requested size must keep the opposite edges fixed and fit the work area")
       }
       positions := Map(record.RuntimeRecordId, {Prior: priorGeometry.Clone(), Target: targetGeometry})
-      return {Root: record.RuntimeRecordId, RootHwnd: record.Hwnd, WorkspaceId: workspaceId, Monitor: monitor.Clone(), Positions: positions, Resize: true, Exact: true}
+      return {Root: record.RuntimeRecordId, RootHwnd: record.Hwnd, WorkspaceId: workspaceId, Monitor: monitor.Clone(), Positions: positions, Resize: true, Exact: true, LayoutKind: layoutKind}
     }
     if (targetGeometry["width"] != priorGeometry["width"] || targetGeometry["height"] != priorGeometry["height"])
       throw ValueError("The selected window size changed before the drop")
@@ -1414,7 +1606,7 @@ class SyntheticWorkspaceRuntime {
         continue
       positions[dialog.RuntimeRecordId] := {Prior: dialogPrior.Clone(), Target: dialogTarget}
     }
-    return {Root: record.RuntimeRecordId, RootHwnd: record.Hwnd, WorkspaceId: workspaceId, Monitor: monitor.Clone(), Positions: positions, Resize: false, Exact: isDraft}
+    return {Root: record.RuntimeRecordId, RootHwnd: record.Hwnd, WorkspaceId: workspaceId, Monitor: monitor.Clone(), Positions: positions, Resize: false, Exact: isDraft, LayoutKind: layoutKind}
   }
 
   _readRequestedFrame(request) {
@@ -1459,7 +1651,8 @@ class SyntheticWorkspaceRuntime {
 
   _requireFreeformDrop(workspaceId, monitorKey) {
     layout := this.Model.GetWorkspace(workspaceId).LayoutsByMonitor.Get(monitorKey, 0)
-    if (layout is Map && layout.Get("templateId", "freeform") != "freeform")
+    templateId := layout is Map ? layout.Get("templateId", "freeform") : "freeform"
+    if (templateId != "freeform" && (templateId != "split" || this.TilingEnabled))
       throw ValueError("The selected workspace uses tiling on this monitor")
   }
 
@@ -1482,7 +1675,8 @@ class SyntheticWorkspaceRuntime {
     monitor := this._findMonitorByKey(drop.Monitor["key"])
     if (!(monitor is Map) || !this._valuesEqual(monitor, drop.Monitor))
       throw Error("The drop monitor changed before confirmation")
-    this._requireFreeformDrop(drop.WorkspaceId, monitor["key"])
+    if (drop.LayoutKind = "")
+      this._requireFreeformDrop(drop.WorkspaceId, monitor["key"])
     for runtimeRecordId, position in drop.Positions {
       record := this.Cache.GetByRuntimeId(runtimeRecordId)
       if (!this._positionedDropMemberStillCurrent(record, drop, runtimeRecordId))
@@ -1562,7 +1756,7 @@ class SyntheticWorkspaceRuntime {
     desiredState["fullscreen"] := !!observedState.Get("fullscreen", false)
     desiredState["minimized"] := !!observedState.Get("minimized", false)
     desiredState["maximized"] := !!observedState.Get("maximized", false)
-    if (desiredState["minimized"])
+    if (desiredState["minimized"] || desiredState.Get("tilePlacement", false))
       return
     geometry := observedState.Get("geometry", Map())
     if (!geometry.Has("width") || !geometry.Has("height") || geometry["width"] <= 0 || geometry["height"] <= 0)
@@ -2291,6 +2485,12 @@ class SyntheticWorkspaceRuntime {
   }
 
   _hasRestoredWindowState() {
+    if (this.TilingEnabled) {
+      for monitorKey, layout in this.Model.GetWorkspace(this.Model.GetActiveWorkspaceId()).LayoutsByMonitor {
+        if (layout.Get("templateId", "") = "split")
+          return true
+      }
+    }
     for record in this.Cache.GetAll() {
       if (record.RestoredPlacementPending || (record.MatchedProfileId != "" && record.WorkspaceId != this.Model.GetActiveWorkspaceId()))
         return true

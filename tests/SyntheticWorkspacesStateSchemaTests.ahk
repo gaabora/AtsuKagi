@@ -35,6 +35,22 @@ AssertSyntheticWorkspaceSchemaRejected(state, message, expectedText:="", actionI
 }
 
 class SyntheticWorkspacesStateSchemaTests {
+  SplitTreeStoresOnlyStableProfilesAndHasNoSecondOrder() {
+    state := CreateSyntheticWorkspaceSchemaFixture()
+    layout := Map("templateId", "split", "gaps", Map("outer", 0, "inner", 0), "profileOrder", [], "tileTree", Map("windowId", "profile-editor"))
+    state["workspaces"][1]["layoutsByMonitor"]["display-A"] := layout
+    stored := SyntheticWorkspaceStateSchema.Validate(state)
+    layout["tileTree"]["windowId"] := "runtime-15"
+    Yunit.Assert(stored["workspaces"][1]["layoutsByMonitor"]["display-A"]["tileTree"]["windowId"] = "profile-editor")
+    AssertSyntheticWorkspaceSchemaRejected(state, "tile leaves must use saved profile IDs", "runtime ID")
+    layout["tileTree"]["windowId"] := "profile-editor"
+    layout["profileOrder"].Push("profile-editor")
+    AssertSyntheticWorkspaceSchemaRejected(state, "a split does not repeat its own order", "no separate order")
+    layout["profileOrder"].Pop()
+    layout["tileTree"] := Map("axis", "x", "share", 500, "first", Map("windowId", "profile-editor"), "second", Map("windowId", "profile-editor"))
+    AssertSyntheticWorkspaceSchemaRejected(state, "a tile leaf must be unique", "repeated window")
+  }
+
   T01_DefaultContainsEightMappedWorkspaces() {
     state := SyntheticWorkspaceStateSchema.Validate(SyntheticWorkspaceStateSchema.CreateDefault())
     model := SyntheticWorkspaceStateSchema.ToModel(state)

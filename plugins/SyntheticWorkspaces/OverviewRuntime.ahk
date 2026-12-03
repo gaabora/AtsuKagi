@@ -1,4 +1,5 @@
 #Include WorkspaceGeometry.ahk
+#Include WorkspaceTiles.ahk
 #Include SettingsDescriptor.ahk
 #Include WorkspaceDiagnostics.ahk
 #Include WorkspaceStateSchema.ahk
@@ -27,6 +28,7 @@ class SyntheticWorkspaceOverviewRuntime {
     this._open := false
     this._overviewSessionId := 0
     this._draft := Map()
+    this._layoutDraft := Map()
     this._draftRevision := 0
     this._draftBaseState := 0
     this._draftBasePins := Map()
@@ -274,13 +276,18 @@ class SyntheticWorkspaceOverviewRuntime {
         windows.Push(window)
       }
       workspaceCommand := Map("id", workspace["id"], "slot", workspace["slot"], "windows", windows)
-      if (this.UseOverviewV2)
+      if (this.UseOverviewV2) {
         workspaceCommand["tiledMonitorKeys"] := workspace["tiledMonitorKeys"]
+        if (state.Get("tileEditingEnabled", false))
+          workspaceCommand["tileLayouts"] := workspace.Get("tileLayouts", [])
+      }
       workspaces.Push(workspaceCommand)
     }
     commandState := Map("isOpen", state["isOpen"], "overviewSessionId", state["overviewSessionId"], "switchingEnabled", state["switchingEnabled"], "workspaces", workspaces)
-    if (this.UseOverviewV2)
+    if (this.UseOverviewV2) {
       commandState["resizeGesture"] := state["resizeGesture"], commandState["draftRevision"] := this._draftRevision
+      commandState["tileEditingEnabled"] := state.Get("tileEditingEnabled", false)
+    }
     return this._json(commandState)
   }
 
@@ -324,7 +331,7 @@ class SyntheticWorkspaceOverviewRuntime {
       details["activeWorkspaceId"] := this.Runtime.Model.GetActiveWorkspaceId()
       if (reply["ok"] && commandName = "MoveWorkspaceWindow")
         details["result"] := this.UseOverviewV2 ? "staged" : IsObject(record) && record.WorkspaceId = details.Get("destinationWorkspaceId", "") ? "confirmed" : "not-moved"
-      if (reply["ok"] && this._isDraftStage(commandName) && commandName = "ResizeWorkspaceWindow")
+      if (reply["ok"] && (commandName = "ResizeWorkspaceWindow" || commandName = "StageWorkspaceLayout"))
         details["result"] := "staged"
       details["replayed"] := replayed && (!reply.Has("error") || reply["error"]["code"] != "request-id-reused")
       if (details["replayed"])
@@ -426,6 +433,7 @@ class SyntheticWorkspaceOverviewRuntime {
     this._capturedFocusId := ""
     this._open := false
     this._draft.Clear()
+    this._layoutDraft.Clear()
     this._draftBasePins.Clear()
     this._draftBaseState := 0
     this._thumbnailAppIds.Clear()
@@ -466,7 +474,7 @@ class SyntheticWorkspaceOverviewRuntime {
 
   _exitV2(workspaceId, focusRuntimeId, context) {
     closing := workspaceId = ""
-    if (closing && (!this._draft.Count || !this.Runtime.IsSwitchingEnabled()))
+    if (closing && ((!this._draft.Count && !this._layoutDraft.Count) || !this.Runtime.IsSwitchingEnabled()))
       return this._close(true)
     if (closing) {
       workspaceId := this.Runtime.Model.GetActiveWorkspaceId()
@@ -478,7 +486,9 @@ class SyntheticWorkspaceOverviewRuntime {
       }
     }
     this.Runtime.Model.GetWorkspace(workspaceId)
-    if (this._draft.Count)
+    if (this._layoutDraft.Count)
+      committed := this.Runtime.ApplyOverviewDraft(workspaceId, this._clone(this._draft), focusRuntimeId, false, context, this._clone(this._layoutDraft))
+    else if (this._draft.Count)
       committed := this.Runtime.ApplyOverviewDraft(workspaceId, this._clone(this._draft), focusRuntimeId, false, context)
     else if (focusRuntimeId != "")
       committed := this.Runtime.FocusWorkspaceWindow(focusRuntimeId, context)
@@ -489,7 +499,7 @@ class SyntheticWorkspaceOverviewRuntime {
   }
 
   _isDraftStage(commandName) {
-    return this.UseOverviewV2 && (commandName = "MoveWorkspaceWindow" || commandName = "ResizeWorkspaceWindow")
+    return this.UseOverviewV2 && (commandName = "MoveWorkspaceWindow" || commandName = "ResizeWorkspaceWindow" || commandName = "StageWorkspaceLayout")
   }
 
   _draftReplyState() {
@@ -508,8 +518,9 @@ class SyntheticWorkspaceOverviewRuntime {
       state := this._draftReplyState()
       if (!this._open || !(this._draftBaseState is Map))
         return this._reply(false, requestId, "overview-closed", "The workspace overview is closed", state)
+      layoutCommand := commandName = "StageWorkspaceLayout"
       isResize := commandName = "ResizeWorkspaceWindow"
-      target := isResize ? this._resizeForView(payload, viewMonitor) : this._placementForView(payload["placement"], viewMonitor)
+      target := layoutCommand ? this._tileMonitor(payload, viewMonitor) : isResize ? this._resizeForView(payload, viewMonitor) : this._placementForView(payload["placement"], viewMonitor)
       fingerprint := commandName "|" this._json(payload)
       if (this._requestReplies.Has(requestId)) {
         if (this._requestFingerprints[requestId] != fingerprint)
@@ -522,7 +533,10 @@ class SyntheticWorkspaceOverviewRuntime {
         return this._reply(false, requestId, "workspace-stopped", this._stoppedMessage(), state)
       if (payload["basedOnRevision"] != state["commandRevision"])
         return this._reply(false, requestId, "stale-revision", "The workspace state changed. Select the item again", state)
-      this._stageDraftFrame(payload["runtimeRecordId"], payload["workspaceId"], target, state, viewMonitor, isResize)
+      if (layoutCommand)
+        this._stageLayoutDraft(payload, state, target, viewMonitor)
+      else
+        this._stageDraftFrame(payload["runtimeRecordId"], payload["workspaceId"], target, state, viewMonitor, isResize)
       this.LastError := ""
       state := this._projectDraft(this._draftBaseState)
       state["lastError"] := ""
@@ -537,6 +551,198 @@ class SyntheticWorkspaceOverviewRuntime {
       safeRequestId := Type(requestId) = "String" ? requestId : ""
       return this._reply(false, safeRequestId, "command-rejected", SyntheticWorkspaceDiagnostics.SafeText(stageError.Message), this._draftReplyState())
     }
+  }
+
+  _tileEditingEnabled() => this.UseOverviewV2 && this.Runtime.HasProp("TilingEnabled") && !!this.Runtime.TilingEnabled && HasMethod(this.Runtime, "GetOverviewTileRoot")
+
+  _tileMonitor(payload, viewMonitor) {
+    monitorKey := payload["monitorKey"]
+    if (!(viewMonitor is Map) || Type(monitorKey) != "String" || monitorKey = "" || StrLen(monitorKey) > 1024 || monitorKey !== viewMonitor.Get("key", ""))
+      throw ValueError("The tile monitor changed. Open the overview again")
+    return Map("key", monitorKey, "workLeft", viewMonitor["workLeft"], "workTop", viewMonitor["workTop"],
+      "workRight", viewMonitor["workLeft"] + viewMonitor["workWidth"], "workBottom", viewMonitor["workTop"] + viewMonitor["workHeight"])
+  }
+
+  _viewTileRoot(workspace, monitorKey) {
+    for layout in workspace.Get("tileLayouts", []) {
+      if (layout["monitorKey"] == monitorKey)
+        return layout["root"]
+    }
+    return 0
+  }
+
+  _stageLayoutDraft(payload, state, monitor, viewMonitor) {
+    monitorKey := monitor["key"]
+    if (!(payload["updates"] is Array) || !payload["updates"].Length || payload["updates"].Length > 2)
+      throw ValueError("Select one or two workspaces on this monitor")
+    workspaces := Map()
+    cards := Map()
+    otherMonitorTiles := Map()
+    for workspace in state["workspaces"] {
+      workspaceId := workspace["id"]
+      workspaces[workspaceId] := workspace
+      for card in workspace["windows"]
+        cards[card["runtimeRecordId"]] := {WorkspaceId: workspaceId, Card: card}
+      for layout in workspace.Get("tileLayouts", []) {
+        if (layout["monitorKey"] == monitorKey)
+          continue
+        layoutTiles := Map()
+        SyntheticWorkspaceTiles.Validate(layout["root"], layoutTiles)
+        for runtimeId in layoutTiles
+          otherMonitorTiles[runtimeId] := true
+      }
+    }
+
+    movedId := ""
+    movedTo := ""
+    placement := 0
+    if (payload.Has("move")) {
+      request := payload["move"]
+      if (!(request is Map) || !request.Has("runtimeRecordId") || !request.Has("workspaceId") || request.Count != (request.Has("placement") ? 3 : 2))
+        throw ValueError("The moved window is invalid")
+      movedId := request["runtimeRecordId"]
+      movedTo := request["workspaceId"]
+      if (Type(movedId) != "String" || Type(movedTo) != "String" || !cards.Has(movedId) || !workspaces.Has(movedTo))
+        throw ValueError("The moved window or workspace is no longer available")
+      if (otherMonitorTiles.Has(movedId))
+        throw ValueError("Move this layout window on its main monitor")
+      if (request.Has("placement"))
+        placement := this._placementForView(request["placement"], viewMonitor)
+    }
+
+    changes := Map()
+    claimed := Map()
+    monitors := this.Runtime.GetMonitors()
+    for update in payload["updates"] {
+      if (!(update is Map) || update.Count != 3 || !update.Has("workspaceId") || !update.Has("root") || Type(update.Get("enabled", "")) != "Integer"
+        || (update["enabled"] != 0 && update["enabled"] != 1) || Type(update["workspaceId"]) != "String")
+        throw ValueError("The tile layout update is invalid")
+      workspaceId := update["workspaceId"]
+      if (!workspaces.Has(workspaceId) || changes.Has(workspaceId))
+        throw ValueError("The tile workspace is invalid")
+      if (!update["enabled"] && !(Type(update["root"]) = "String" && update["root"] = ""))
+        throw ValueError("A disabled tile layout must be empty")
+      workspace := workspaces[workspaceId]
+      oldRoot := this._viewTileRoot(workspace, monitorKey)
+      if (Type(oldRoot) = "Integer") {
+        for tiledKey in workspace["tiledMonitorKeys"] {
+          if (tiledKey == monitorKey)
+            throw ValueError("This workspace uses another layout on this monitor")
+        }
+      }
+      oldFrames := Type(oldRoot) = "Integer" ? Map() : SyntheticWorkspaceTiles.GetFrames(oldRoot, monitor)
+      root := SyntheticWorkspaceTiles.Validate(update["root"])
+      frames := SyntheticWorkspaceTiles.GetFrames(root, monitor)
+      for runtimeId, frame in frames {
+        if (!cards.Has(runtimeId) || claimed.Has(runtimeId) || otherMonitorTiles.Has(runtimeId) || (runtimeId = movedId ? movedTo != workspaceId : cards[runtimeId].WorkspaceId != workspaceId))
+          throw ValueError("A tile refers to the wrong workspace or window")
+        claimed[runtimeId] := true
+      }
+      changes[workspaceId] := {Enabled: update["enabled"], Root: root, OldFrames: oldFrames, Frames: frames}
+    }
+    if (movedId != "") {
+      sourceId := cards[movedId].WorkspaceId
+      destinationRoot := this._viewTileRoot(workspaces[movedTo], monitorKey)
+      sourceRoot := this._viewTileRoot(workspaces[sourceId], monitorKey)
+      if (!changes.Has(sourceId) && Type(sourceRoot) != "Integer" && SyntheticWorkspaceTiles.GetFrames(sourceRoot, monitor).Has(movedId))
+        throw ValueError("The original tile must be updated before moving this window")
+      if (IsObject(placement) = claimed.Has(movedId))
+        throw ValueError("A window can use a tile or a floating position, not both")
+      if (!changes.Has(movedTo) && Type(destinationRoot) = "Integer") {
+        for tiledKey in workspaces[movedTo]["tiledMonitorKeys"] {
+          if (tiledKey == monitorKey)
+            throw ValueError("This workspace uses another layout on this monitor")
+        }
+      }
+    }
+
+    nextDraft := this._draft.Clone()
+    nextLayouts := this._clone(this._layoutDraft)
+    for workspaceId, change in changes {
+      enabled := change.Enabled
+      for runtimeId, frame in change.Frames
+        this._stageLayoutFrame(nextDraft, cards[runtimeId], runtimeId, workspaceId, frame, monitor, viewMonitor, monitors, "tile")
+      for runtimeId, frame in change.OldFrames {
+        if (change.Frames.Has(runtimeId) || runtimeId = movedId)
+          continue
+        if (enabled)
+          throw ValueError("Move a window out of its tile before removing it")
+        info := cards.Get(runtimeId, 0)
+        if (!IsObject(info) || !info.Card["canPlace"])
+          continue
+        saved := HasMethod(this.Runtime, "GetOverviewFloatingFrame") ? this.Runtime.GetOverviewFloatingFrame(runtimeId, monitorKey) : 0
+        pin := this._draftBasePins.Get(runtimeId, 0)
+        if (!(saved is Map) && pin is Map)
+          saved := SyntheticWorkspaceGeometry.Clamp(pin["expected"], monitor)
+        if (saved is Map)
+          this._stageLayoutFrame(nextDraft, info, runtimeId, workspaceId, saved, monitor, viewMonitor, monitors, "float", true)
+      }
+      layouts := nextLayouts.Get(workspaceId, 0)
+      if (!(layouts is Map))
+        layouts := nextLayouts[workspaceId] := Map()
+      layouts[monitorKey] := Map("enabled", enabled, "root", change.Root)
+    }
+    if (IsObject(placement))
+      this._stageLayoutFrame(nextDraft, cards[movedId], movedId, movedTo, placement, monitor, viewMonitor, monitors, "float", true)
+    this._draft := nextDraft
+    this._layoutDraft := nextLayouts
+    this._draftRevision += 1
+  }
+
+  _stageLayoutFrame(draft, info, runtimeId, workspaceId, frame, monitor, viewMonitor, monitors, layoutKind, force:=false) {
+    pin := this._draftBasePins.Get(runtimeId, 0)
+    card := info.Card
+    if (!(pin is Map) || !card["canPlace"] || !this._validFrame(frame))
+      throw ValueError("A layout window is no longer available")
+    prior := card["geometry"]
+    left := viewMonitor.Get("left", monitor["workLeft"])
+    top := viewMonitor.Get("top", monitor["workTop"])
+    right := viewMonitor.Has("width") ? left + viewMonitor["width"] : monitor["workRight"]
+    bottom := viewMonitor.Has("height") ? top + viewMonitor["height"] : monitor["workBottom"]
+    if (prior["left"] >= right || prior["left"] + prior["width"] <= left || prior["top"] >= bottom || prior["top"] + prior["height"] <= top)
+      throw ValueError("The layout window is not on the selected monitor")
+    if (frame["left"] < monitor["workLeft"] || frame["top"] < monitor["workTop"]
+      || frame["left"] + frame["width"] > monitor["workRight"] || frame["top"] + frame["height"] > monitor["workBottom"])
+      throw ValueError("A layout window does not fit the work area")
+    original := pin["expected"]
+    if (SyntheticWorkspaceGeometry.FindMonitorForRect(original, monitors)["key"] !== monitor["key"])
+      throw ValueError("Move this layout window on its main monitor")
+    changesSize := frame["width"] != original["width"] || frame["height"] != original["height"]
+    if (((layoutKind = "tile" || changesSize) && !card["canResize"])
+      || (changesSize && (frame["width"] < Min(160, original["width"]) || frame["height"] < Min(64, original["height"]))))
+      throw ValueError("A layout window does not fit at this size")
+    if (!force && workspaceId = pin["sourceWorkspaceId"] && this._sameFrame(original, frame) && this._sameFrame(prior, frame)) {
+      if (draft.Has(runtimeId))
+        draft.Delete(runtimeId)
+      return
+    }
+    edit := this._frameFields(frame)
+    edit["monitorKey"] := monitor["key"], edit["layoutKind"] := layoutKind
+    edit["sourceWorkspaceId"] := pin["sourceWorkspaceId"], edit["workspaceId"] := workspaceId, edit["expected"] := original
+    for field in ["workLeft", "workTop", "workRight", "workBottom"]
+      edit[field] := monitor[field]
+    draft[runtimeId] := edit
+  }
+
+  _projectDraftTileLayout(workspace, changes) {
+    keys := []
+    layouts := []
+    for monitorKey in workspace["tiledMonitorKeys"] {
+      if (!changes.Has(monitorKey))
+        keys.Push(monitorKey)
+    }
+    for layout in workspace.Get("tileLayouts", []) {
+      if (!changes.Has(layout["monitorKey"]))
+        layouts.Push(layout)
+    }
+    for monitorKey, update in changes {
+      if (update["enabled"]) {
+        keys.Push(monitorKey)
+        layouts.Push(Map("monitorKey", monitorKey, "root", update["root"]))
+      }
+    }
+    workspace["tiledMonitorKeys"] := keys
+    workspace["tileLayouts"] := layouts
   }
 
   _stageDraftFrame(runtimeId, workspaceId, target, state, viewMonitor, isResize) {
@@ -604,14 +810,16 @@ class SyntheticWorkspaceOverviewRuntime {
 
   _projectDraft(base) {
     state := base.Clone()
-    state["draftCount"] := this._draft.Count
-    if (!this._draft.Count)
+    state["draftCount"] := Max(this._draft.Count, this._layoutDraft.Count)
+    if (!state["draftCount"])
       return state
     workspaces := Map()
     state["workspaces"] := []
     for workspace in base["workspaces"] {
       copy := workspace.Clone()
       copy["windows"] := []
+      if (this._layoutDraft.Has(copy["id"]))
+        this._projectDraftTileLayout(copy, this._layoutDraft[copy["id"]])
       workspaces[copy["id"]] := copy
       state["workspaces"].Push(copy)
     }
@@ -793,6 +1001,7 @@ class SyntheticWorkspaceOverviewRuntime {
 
   _projectState() {
     runtime := this.Runtime
+    tileEditingEnabled := this._tileEditingEnabled()
     if (this.UseOverviewV2)
       this._draftBasePins := Map()
     monitors := []
@@ -872,6 +1081,8 @@ class SyntheticWorkspaceOverviewRuntime {
       layoutName := "freeform"
       for monitorKey, layout in workspace.LayoutsByMonitor {
         layoutName := layout.Get("templateId", "freeform")
+        if (layoutName = "split" && !tileEditingEnabled)
+          layoutName := "freeform"
         break
       }
       workspaceView := Map("id", workspaceId, "slot", slotId, "badge", slotDefaults["badge"], "directionLabel", slotDefaults["label"],
@@ -880,10 +1091,12 @@ class SyntheticWorkspaceOverviewRuntime {
       if (this.UseOverviewV2) {
         tiledMonitorKeys := []
         for monitorKey, layout in workspace.LayoutsByMonitor {
-          if (layout.Get("templateId", "freeform") != "freeform")
+          if (layout.Get("templateId", "freeform") != "freeform" && layout.Get("templateId", "freeform") != "split")
             tiledMonitorKeys.Push(monitorKey)
         }
         workspaceView["tiledMonitorKeys"] := tiledMonitorKeys
+        if (tileEditingEnabled)
+          this._projectLiveTileLayouts(workspaceView, rawMonitors)
       }
       workspaces.Push(workspaceView)
     }
@@ -893,9 +1106,33 @@ class SyntheticWorkspaceOverviewRuntime {
       lastError := "Changes are not saved. Check the workspace state file."
     state := Map("activeWorkspaceId", activeWorkspaceId, "activeWindowRuntimeId", activeWindowId, "isOpen", this._open, "overviewSessionId", this._overviewSessionId, "switchingEnabled", switchingEnabled, "moveSnap", this._moveSnap(),
       "monitors", monitors, "workspaces", workspaces, "input", this._clone(this.InputSettings), "lastError", lastError, "thumbnailCaptureAvailable", thumbnailAvailable)
-    if (this.UseOverviewV2)
+    if (this.UseOverviewV2) {
       state["resizeGesture"] := this.ResizeGesture
+      state["tileEditingEnabled"] := tileEditingEnabled
+    }
     return state
+  }
+
+  _projectLiveTileLayouts(workspace, monitors) {
+    workspace["tileLayouts"] := []
+    for monitor in monitors {
+      monitorKey := monitor["key"]
+      root := this.Runtime.GetOverviewTileRoot(workspace["id"], monitorKey)
+      if (Type(root) = "Integer")
+        continue
+      try frames := SyntheticWorkspaceTiles.GetFrames(root, monitor)
+      catch ValueError {
+        root := ""
+        frames := Map()
+      }
+      workspace["tiledMonitorKeys"].Push(monitorKey)
+      workspace["tileLayouts"].Push(Map("monitorKey", monitorKey, "root", root))
+      for card in workspace["windows"] {
+        runtimeId := card["runtimeRecordId"]
+        if (frames.Has(runtimeId))
+          card["geometry"] := frames[runtimeId]
+      }
+    }
   }
 
   _sameFrame(first, second) {
@@ -1064,6 +1301,10 @@ class SyntheticWorkspaceOverviewRuntime {
         if (!this.UseOverviewV2)
           throw ValueError("Resizing in the overview is off")
         requiredKeys.Push("workspaceId", "runtimeRecordId", "overviewSessionId", "resize")
+      case "StageWorkspaceLayout":
+        if (!this._tileEditingEnabled())
+          throw ValueError("Window tiling in the overview is off")
+        requiredKeys.Push("overviewSessionId", "monitorKey", "updates")
       case "SetWorkspaceThumbnailMode":
         requiredKeys.Push("runtimeRecordId", "thumbnailMode")
       case "CloseWorkspaceOverview":
@@ -1074,6 +1315,8 @@ class SyntheticWorkspaceOverviewRuntime {
       if (commandName = "GetWorkspaceOverviewState" && keyName = "requestId")
         continue
       if (commandName = "MoveWorkspaceWindow" && keyName == "placement")
+        continue
+      if (commandName = "StageWorkspaceLayout" && keyName == "move")
         continue
       allowed := false
       for requiredKey in requiredKeys {

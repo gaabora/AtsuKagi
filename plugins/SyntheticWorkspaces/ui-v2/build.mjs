@@ -53,4 +53,7 @@ const output = await build({
 });
 if (output.outputFiles.map(file => path.basename(file.path)).sort().join(',') !== 'overview.css,overview.js') throw new Error('Unexpected overview assets');
 const licenses = ['svelte/LICENSE.md', 'clsx/license', 'esm-env/LICENSE'].map(file => readFileSync(path.join(toolDir, 'node_modules', file), 'utf8').trim());
-for (const file of output.outputFiles) writeFileSync(file.path, file.path.endsWith('.js') ? '/*!\n' + licenses.join('\n\n') + '\n*/\n' + file.text : file.text);
+export const overviewAssets = new Map(output.outputFiles.map(file => [path.basename(file.path), file.path.endsWith('.js') ? '/*!\n' + licenses.join('\n\n') + '\n*/\n' + file.text : file.text]));
+if (import.meta.main) {
+  for (const [filename, contents] of overviewAssets) writeFileSync(path.join(uiDir, filename), contents);
+}

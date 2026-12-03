@@ -411,4 +411,13 @@ The Svelte grid replaces the minimal overview presentation. Window thumbnails us
 - Selecting a workspace or window applies the draft and opens the selection. Closing with the button, the top-level Back key, or the overview toggle applies it to the current workspace without switching. Back still leaves the window-selection level first. The Control Center shows how many windows have draft edits.
 - Keep the view and draft on a rejected apply while switching is still available. Hide after a successful apply. A forced close during suspend, stop, or recovery does not apply the draft. A stopped engine still lets the user close the view.
 - Apply the chosen workspace's layout before revealing it. Assignments needed for safe cover placement are part of that transaction. Other physical positions and sizes wait until their workspace opens in the current app run. Confirm current identity and monitor before applying a delayed rectangle. Save its geometry only after verification. Do not move inactive windows in a background timer just to catch them up.
-- The old overview and the settings page keep their earlier behavior. Keep the existing WebView bridge. Trellis-style tile zones can build on this draft separately; the native draft currently uses freeform frames.
+- The old overview and settings frontend keep their earlier behavior. Keep the existing WebView bridge.
+
+<a id="overview-14"></a>
+## OVERVIEW-14: Split tiles and floating cards
+
+- `OverviewTilingEnabled` is a separate opt-in setting for v2. It is off by default and needs a reload. In Control Center, enable or disable tiles for the selected workspace on this monitor. Enabling does not dock existing windows on its own.
+- An edge drop splits that tile, even if the workspace already has tiles on both sides. A center drop swaps two tiles in the same workspace. A card outside the tree can float at the center. Alt+drag leaves the card floating over the current layout. Use the existing right-drag gesture to resize a floating card.
+- Drag a divider to change the ratio of its two branches. Keep other splits and windows in place. Show a temporary placement cue and use transforms for affected cards. No thumbnail capture, native placement, or save starts during a move or divider drag. Send one `StageWorkspaceLayout` request on release.
+- Keep roots and frames in the shared draft. The host checks the session, revision, monitored work area, known windows, and minimum size, then calculates the tile rectangles. On exit, apply the selected workspace first. Other workspaces use the layout when the user enters them. Turning tiling off restores the prior freeform frames when available. See [`STATE-7`](SYNTHETIC_WORKSPACES_STATE.md#state-7).
+- Start the Bun preview with `?tiles=on` to try a sample with two initial tiles. It uses no real windows. Tabs and zoom are not part of this layout.

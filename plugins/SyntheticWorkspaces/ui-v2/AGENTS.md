@@ -8,8 +8,8 @@
 
 - `Overview.svelte` and `overview-shell.css` own nine fixed cells, viewport geometry, keyed cards, controls, and preview visuals.
 - `protocol.ts` defines and checks typed host packets. `entry.ts` registers the existing `window.WorkspaceOverview` receiver methods and mounts the view.
-- `controller.ts` owns the current state, commands, local selection, drag preview, and journal. `geometry.ts` uses portable screen and cell coordinates.
-- `dev.ts` serves the built page on localhost. `dev-fixture.ts` provides fake windows, monitor data, images, and command replies in the browser. Neither file ships with the WebView.
+- `controller.ts` owns the current state, commands, local selection, drag preview, and journal. `geometry.ts` uses portable screen and cell coordinates. `tile-layout.ts` owns split trees, tile and divider frames, and edge targets.
+- `dev.ts` serves the built page or compiles a source preview in memory on localhost. `dev-fixture.ts` provides fake windows, monitor data, images, and command replies in the browser. Neither file ships with the WebView.
 - `thumbnails.ts` parks at most 16 decoded images in FIFO order and shows up to 48 active images under a separate 48 MiB limit. Only an exact current-session frame or reuse token permits display. Closing parks the cache; a clear frame, Off, record removal, or forget command revokes image data.
 - `overview.html`, `overview.js`, and `overview.css` are the only shipped WebView assets. `build.mjs` generates the last two from local sources and tools.
 
@@ -20,13 +20,17 @@
 - For each workspace on this monitor, mark the active window or the first visible window in focus history. Do not mark an arbitrary card with no focus history. The color ring and keyboard selection are separate. Scale icons to at most 24 CSS pixels and 45% of the card without enlarging the source.
 - Move snap stays off when the host does not enable it. Screen and neighbor snap have separate flags.
 - Keep keyboard input under the native router. Back leaves window selection first. Closing a clean overview and view-only selection still work when window changes are disabled.
-- Move or resize only supported windows on freeform monitor cells. Send one session-pinned stage command on release. Right resize requires the exact configured modifier, stays in one workspace/monitor, and holds the opposite edges in place. The response and shared pushes show the draft, not native placement.
+- Move or resize only supported cards. Right resize requires the configured modifier, stays in one workspace and monitor, and holds the opposite edges in place. In a tiled cell this gesture only resizes a floating card. A divider changes the split ratio instead.
+- A scoped snapshot with `tileEditingEnabled` permits `StageWorkspaceLayout`. Send one request on release or toggle, with the session, monitor, changed split trees, and an optional moved card. Send exact frames only for a floating card. The host checks and computes tile frames. A layout enabled with an empty tree starts with all existing cards floating.
+- Dock to an edge to split a tile; use its center to swap tiles in the same cell. A card from outside the tile tree can float at the center. Alt+drag floats anywhere in the tiled work area. A divider shows only a local preview until release. Do not send a command on hover or change the shared draft during a cancelled gesture.
+- Keep the full dragged card attached to the pointer. Draw the placement cue separately so snapping and tile changes do not pull the card away. Keep the last tile near the divider to avoid flicker. Move affected cards with transforms; do not capture another image. Settle the dragged card into the staged position or back to its original card on refusal. Use no motion when reduced motion is enabled.
 - Show the shared draft count in Control Center. Choosing a workspace or window applies the draft to the selected destination, and closing applies it to the current workspace. The host keeps a refused draft and leaves the overview open. Keep one transient preview until the staged card is ready, do not show a duplicate card, and honor reduced motion.
 
 ## Work Guidance
 
 - From this folder, run `bun run build` with local esbuild 0.28.2, Svelte 5.57.1 and clean karatala-ts at `da0fd4b9f8882d29e1feb078665dfaaf910d7407`. Use `HARIBOL_KARATALA_DIR` and `HARIBOL_OVERVIEW_TOOLCHAIN_DIR` to point to a compatible local checkout and toolchain. The build does not contact the network.
 - Run `bun run dev` and open `http://127.0.0.1:3002/` in a browser. Use `?screen=right` for the other monitor, `?focus=shell` to use only focus history, `?snap=on` for guides, `?delay=800&result=reject` for a delayed refusal to apply, or `?busy=1200` for an initial busy state. Stage replies have no artificial delay. F2 reopens a closed sample; reloading the tab resets it. The browser has no connection to real windows, settings, or captures.
+- Use `bun run dev --source` with the same local tool paths to see source edits without changing shipped assets. Add `?tiles=on` to start Projects with two tiles. Drop a third sample card on an edge, drag the divider, or Alt+drag a card into a floating position. Use `HARIBOL_OVERVIEW_DEV_PORT` to keep an existing preview open.
 
 ## Verification
 

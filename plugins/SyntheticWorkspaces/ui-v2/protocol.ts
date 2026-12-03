@@ -1,4 +1,5 @@
 import { intersects, rectFields, type Gesture, type Monitor, type Rect, type Snap } from './geometry';
+import { parseTileRoot, type TileRoot } from './tile-layout';
 
 export const slots = ['nw', 'n', 'ne', 'w', 'center', 'e', 'sw', 's', 'se'] as const;
 export type Slot = typeof slots[number];
@@ -10,21 +11,24 @@ export type WindowCard = {
   id: string; title: string; appName: string; color: string; icon: string; frame: Rect; active: boolean; lastActive: boolean; focusRank: number;
   canPlace: boolean; canResize: boolean; unsupported: boolean; thumbnailAppId: string; thumbnailMode: WindowMode;
 };
-export type Space = { id: string; slot: Slot; name: string; direction: string; color: string; active: boolean; tiledMonitorKeys: string[]; cards: WindowCard[]; focusedWindow: string };
+export type Space = { id: string; slot: Slot; name: string; direction: string; color: string; active: boolean; tiledMonitorKeys: string[]; cards: WindowCard[]; focusedWindow: string; tilePreview?: { root: TileRoot } };
 export type Snapshot = {
   modelRevision: number; commandRevision: number; session: number; open: boolean; switching: boolean; activeSpace: string; activeWindow: string;
   monitor: Monitor | null; spaces: Space[]; snap: Snap; resizeGesture: Gesture; confirmKeys: string[]; backKeys: string[]; ownedCodes: string[]; error: string;
-  thumbnailAvailable: boolean; draftCount: number;
+  thumbnailAvailable: boolean; draftCount: number; tileEditingEnabled: boolean;
 };
 export type Activity = { sequence: number; busy: boolean; switching: boolean };
 export type Envelope = { requestId: string; basedOnRevision: number };
 type FrameRequest = { monitorKey: string } & Rect;
+export type TileUpdate = { workspaceId: string; enabled: boolean; root: TileRoot };
+export type TileMove = { runtimeRecordId: string; workspaceId: string; placement?: FrameRequest };
 export type Command =
   | { name: 'GetWorkspaceOverviewState'; payload: { requestId: string } }
   | { name: 'SwitchWorkspace'; payload: Envelope & { workspaceId: string } }
   | { name: 'FocusWorkspaceWindow'; payload: Envelope & { runtimeRecordId: string } }
   | { name: 'MoveWorkspaceWindow'; payload: Envelope & { overviewSessionId: number; runtimeRecordId: string; workspaceId: string; placement: FrameRequest } }
   | { name: 'ResizeWorkspaceWindow'; payload: Envelope & { overviewSessionId: number; runtimeRecordId: string; workspaceId: string; resize: FrameRequest & { expected: Rect } } }
+  | { name: 'StageWorkspaceLayout'; payload: Envelope & { overviewSessionId: number; monitorKey: string; updates: TileUpdate[]; move?: TileMove } }
   | { name: 'CloseWorkspaceOverview'; payload: Envelope }
   | { name: 'SetWorkspaceThumbnailMode'; payload: Envelope & { runtimeRecordId: string; thumbnailMode: WindowMode } };
 export type Reply = { requestId: string; modelRevision: number; ok: boolean; state: Snapshot | null; error: string };
@@ -80,11 +84,21 @@ function focusedWindow(cards: WindowCard[]) {
   return ranked?.id || legacy?.id || '';
 }
 
+function parseTilePreview(space: Packet, scopedMonitor: Monitor, cards: WindowCard[]): { root: TileRoot } | undefined {
+  const layouts = Array.isArray(space.tileLayouts) ? space.tileLayouts.slice(0, 32) : [space.tilePreview];
+  const raw = layouts.map(packet).find(layout => layout?.monitorKey === scopedMonitor.key);
+  if (!raw) return;
+  const cardIds = new Set(cards.map(card => card.id));
+  const root = parseTileRoot(raw.root, value => cardIds.has(id(value)) ? id(value) : '');
+  return root === null ? undefined : { root };
+}
+
 export function parseSnapshot(value: unknown): Snapshot | null {
   const source = packet(value);
   const raw = packet(source?.state) || source;
   if (!raw || !natural(raw.modelRevision) || !natural(raw.commandRevision) || !natural(raw.overviewSessionId) || !isBoolean(raw.isOpen) || !Array.isArray(raw.workspaces)) return null;
   const scopedMonitor = Object.hasOwn(raw, 'previewMonitor') ? monitor(raw.previewMonitor) : Array.isArray(raw.monitors) ? monitor(raw.monitors[0]) : null;
+  const tileEditingEnabled = boolean(raw.tileEditingEnabled);
   const usedSlots = new Set<Slot>();
   const usedIds = new Set<string>();
   const usedCards = new Set<string>();
@@ -106,14 +120,15 @@ export function parseSnapshot(value: unknown): Snapshot | null {
     }
     const name = text(space.label);
     const tiledMonitorKeys = Array.isArray(space.tiledMonitorKeys) ? space.tiledMonitorKeys.filter((item): item is string => typeof item === 'string' && item.length <= 1024).slice(0, 32) : [];
+    const tilePreview = tileEditingEnabled && scopedMonitor ? parseTilePreview(space, scopedMonitor, cards) : undefined;
     spaces.push({ id: workspaceId, slot: space.slot, name: name === text(space.badge) ? '' : name, direction: text(space.directionLabel) || slotNames[space.slot],
-      color: color(space.color, fallback), active: boolean(space.isActive), tiledMonitorKeys, cards, focusedWindow: focusedWindow(cards) });
+      color: color(space.color, fallback), active: boolean(space.isActive), tiledMonitorKeys, cards, focusedWindow: focusedWindow(cards), ...(tilePreview ? { tilePreview } : {}) });
   }
   const rawSnap = packet(raw.moveSnap);
   const gesture = raw.resizeGesture;
   const input = packet(raw.input);
   return { modelRevision: raw.modelRevision, commandRevision: raw.commandRevision, session: raw.overviewSessionId, open: boolean(raw.isOpen), switching: boolean(raw.switchingEnabled),
-    activeSpace: id(raw.activeWorkspaceId), activeWindow: id(raw.activeWindowRuntimeId), monitor: scopedMonitor, spaces, draftCount: natural(raw.draftCount) ? raw.draftCount : 0,
+    activeSpace: id(raw.activeWorkspaceId), activeWindow: id(raw.activeWindowRuntimeId), monitor: scopedMonitor, spaces, tileEditingEnabled, draftCount: natural(raw.draftCount) ? raw.draftCount : 0,
     snap: { enabled: boolean(rawSnap?.enabled), distance: natural(rawSnap?.distance) ? Math.min(100, rawSnap.distance) : 10,
       neighborEnabled: boolean(rawSnap?.neighborEnabled), neighborDistance: natural(rawSnap?.neighborDistance) ? Math.min(100, rawSnap.neighborDistance) : 20 },
     resizeGesture: gesture === 'right' || gesture === 'alt-right' || gesture === 'ctrl-right' || gesture === 'shift-right' ? gesture : 'off',

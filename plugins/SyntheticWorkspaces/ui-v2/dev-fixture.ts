@@ -1,13 +1,15 @@
 import { equalRect, intersects, type Monitor, type Rect } from './geometry';
-import { id, isMode, natural, packet, type Command, type Slot, type WindowMode } from './protocol';
+import { id, isMode, natural, packet, type Command, type Slot, type TileUpdate, type WindowMode } from './protocol';
+import { hasTile, parseTileRoot, tileArea, tileFrames, type TileRoot } from './tile-layout';
 
-type Options = { screen: 'left' | 'right'; shell: boolean; snap: boolean; delay: number; reject: boolean; busy: number };
+type Options = { screen: 'left' | 'right'; shell: boolean; snap: boolean; delay: number; reject: boolean; busy: number; tiles?: true };
 type Card = {
   runtimeRecordId: string; workspaceId: string; title: string; appName: string; color: string; icon: string; geometry: Rect; isActive: boolean;
   isLastActive: boolean; focusRank: number; canPlace: boolean; canResize: boolean; thumbnailMode: WindowMode; thumbnailAppId: string;
 };
-type Space = { id: string; slot: Slot; label: string; directionLabel: string; color: string; windows: Card[]; isActive: boolean; tiledMonitorKeys: string[] };
-type StagedFrame = { runtimeRecordId: string; workspaceId: string; frame: Rect };
+type Space = { id: string; slot: Slot; label: string; directionLabel: string; color: string; windows: Card[]; isActive: boolean; tiledMonitorKeys: string[];
+  tilePreview?: { monitorKey: string; root: TileRoot } };
+type StagedFrame = { runtimeRecordId: string; workspaceId: string; frame: Rect; tile?: boolean };
 type Delivery = {
   receiveActivity(data: unknown): boolean;
   receiveDiagnostics(data: unknown): boolean;
@@ -32,14 +34,14 @@ export function fixtureOptions(url: URL): Options {
   const query = url.searchParams;
   const milliseconds = (key: string) => Math.min(5000, Math.max(0, Math.round(Number(query.get(key)) || 0)));
   return { screen: query.get('screen') === 'right' ? 'right' : 'left', shell: query.get('focus') === 'shell', snap: query.get('snap') === 'on',
-    delay: milliseconds('delay'), reject: query.get('result') === 'reject', busy: milliseconds('busy') };
+    delay: milliseconds('delay'), reject: query.get('result') === 'reject', busy: milliseconds('busy'), ...(query.get('tiles') === 'on' ? { tiles: true } : {}) };
 }
 
 export function makeFixture(options: Options, buildIcon = (_color: string, _letter: string) => '') {
   const previewMonitor = monitors[options.screen === 'right' ? 1 : 0];
   const workspaces: Space[] = descriptors.map(([slot, label, color]) => ({ id: 'preview-' + slot, slot, label, directionLabel: label, color, windows: [], isActive: slot === 'n', tiledMonitorKeys: [] }));
   const confirmed = {
-    isOpen: true, modelRevision: 1, commandRevision: 1, overviewSessionId: 1, switchingEnabled: true, previewMonitor, monitors, workspaces, resizeGesture: 'right', draftCount: 0,
+    isOpen: true, modelRevision: 1, commandRevision: 1, overviewSessionId: 1, switchingEnabled: true, previewMonitor, monitors, workspaces, resizeGesture: 'right', draftCount: 0, tileEditingEnabled: !!options.tiles,
     activeWorkspaceId: 'preview-n', activeWindowRuntimeId: options.shell ? '' : 'sample-editor', thumbnailCaptureAvailable: true,
     moveSnap: { enabled: options.snap, neighborEnabled: options.snap, distance: 18, neighborDistance: 24 },
     input: { confirmKeys: ['Enter', 'E'], backKeys: ['Escape', 'Q'], ownedCodes: ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Enter', 'Escape', 'KeyE', 'KeyQ'] }, lastError: ''
@@ -58,18 +60,32 @@ export function makeFixture(options: Options, buildIcon = (_color: string, _lett
   add('nw', 'calendar', 'Calendar on right screen', rect(1640, 155, 710, 510), '#A863EC', 1);
   add('ne', 'tool', 'Small card', rect(190, 245, 180, 130), '#16B1AB', 1, false);
   add('w', 'reader', 'Reader', rect(228, 90, 730, 540), '#DC625F', 1);
-  add('e', 'project', 'Project - snap neighbor', rect(700, 268, 540, 401), '#834FCE', 1);
+  add('e', 'project', options.tiles ? 'Project' : 'Project - snap neighbor', options.tiles ? rect(previewMonitor.workLeft + 100, previewMonitor.workTop + 100, 540, 401) : rect(700, 268, 540, 401), '#834FCE', 1);
   add('s', 'media', 'Media - no history yet', rect(146, 210, 880, 480), '#9D57CE');
   add('se', 'archive', 'Archive on right screen', rect(1790, 160, 720, 435), '#B46A31', 1);
 
+  if (options.tiles) add('e', 'project-log', 'Project log', rect(previewMonitor.workLeft + 480, previewMonitor.workTop + 190, 450, 320), '#257DAD');
   const history: Command[] = [];
   const drafts = new Map<string, StagedFrame>();
-  const appliedFrames = new Map(workspaces.flatMap(space => space.windows.map(card => [card.runtimeRecordId, card.geometry] as const)));
+  const layouts = new Map<string, TileUpdate>();
+  const freeformFrames = new Map(workspaces.flatMap(space => space.windows.map(card => [card.runtimeRecordId, card.geometry] as const)));
   let commits = 0;
   type State = typeof confirmed;
   const owner = (state: State, runtimeRecordId: string) => state.workspaces.find(space => space.windows.some(card => card.runtimeRecordId === runtimeRecordId));
   const find = (state: State, runtimeRecordId: string) => owner(state, runtimeRecordId)?.windows.find(card => card.runtimeRecordId === runtimeRecordId);
   const revise = () => { confirmed.modelRevision += 1; confirmed.commandRevision += 1; };
+  if (options.tiles) {
+    const root: TileRoot = { axis: 'x', share: 500, first: { windowId: 'sample-project-log' }, second: { windowId: 'sample-project' } };
+    setLayout(confirmed, { workspaceId: 'preview-e', enabled: true, root });
+    for (const [runtimeRecordId, frame] of tileFrames(root, tileArea(previewMonitor))) setFrame(confirmed, { runtimeRecordId, workspaceId: 'preview-e', frame, tile: true });
+  }
+  const appliedFrames = new Map(workspaces.flatMap(space => space.windows.map(card => [card.runtimeRecordId, card.geometry] as const)));
+
+  function setLayout(state: State, update: TileUpdate) {
+    const space = state.workspaces.find(item => item.id === update.workspaceId)!;
+    space.tiledMonitorKeys = update.enabled ? [previewMonitor.key] : [];
+    space.tilePreview = update.enabled ? { monitorKey: previewMonitor.key, root: update.root } : undefined;
+  }
 
   function setFrame(state: State, edit: StagedFrame) {
     const source = owner(state, edit.runtimeRecordId)!;
@@ -90,14 +106,26 @@ export function makeFixture(options: Options, buildIcon = (_color: string, _lett
   function projected() {
     const state = structuredClone(confirmed);
     for (const edit of drafts.values()) setFrame(state, edit);
-    state.draftCount = drafts.size;
+    for (const update of layouts.values()) setLayout(state, update);
+    state.draftCount = drafts.size + layouts.size;
     return state;
   }
 
+  function stageFrame(edit: StagedFrame) {
+    const original = find(confirmed, edit.runtimeRecordId)!;
+    if (original.workspaceId === edit.workspaceId && equalRect(original.geometry, edit.frame)) drafts.delete(edit.runtimeRecordId);
+    else drafts.set(edit.runtimeRecordId, edit);
+  }
+
   function apply(workspaceId: string, runtimeRecordId: string) {
-    if (drafts.size) {
-      for (const edit of drafts.values()) setFrame(confirmed, edit);
+    if (drafts.size || layouts.size) {
+      for (const edit of drafts.values()) {
+        setFrame(confirmed, edit);
+        if (!edit.tile) freeformFrames.set(edit.runtimeRecordId, edit.frame);
+      }
+      for (const update of layouts.values()) setLayout(confirmed, update);
       drafts.clear();
+      layouts.clear();
       commits += 1;
     }
     const target = confirmed.workspaces.find(space => space.id === workspaceId)!;
@@ -118,6 +146,60 @@ export function makeFixture(options: Options, buildIcon = (_color: string, _lett
     confirmed.lastError = 'Preview closed. Press F2 to reopen this test.';
   }
 
+  function stageLayout(payload: Extract<Command, { name: 'StageWorkspaceLayout' }>['payload'], state: State) {
+    if (!options.tiles || payload.overviewSessionId !== confirmed.overviewSessionId || payload.monitorKey !== previewMonitor.key ||
+      !Array.isArray(payload.updates) || !payload.updates.length || payload.updates.length > 2) return 'The layout request does not match this view.';
+    const moved = payload.move;
+    const source = moved && owner(state, moved.runtimeRecordId);
+    const moving = moved && find(state, moved.runtimeRecordId);
+    const destination = moved && state.workspaces.find(space => space.id === moved.workspaceId);
+    if (moved && (!source || !moving?.canPlace || !destination || !intersects(moving.geometry, previewMonitor))) return 'The moved card is no longer available.';
+    const updates = new Map<string, TileUpdate>();
+    const edits = new Map<string, StagedFrame>();
+    const area = tileArea(previewMonitor);
+    const fits = (card: Card, frame: Rect) => {
+      const before = freeformFrames.get(card.runtimeRecordId) ?? card.geometry;
+      return card.canPlace && card.canResize && intersects(card.geometry, previewMonitor) && inBounds(frame, previewMonitor) &&
+        frame.width >= Math.min(160, before.width) && frame.height >= Math.min(64, before.height);
+    };
+    for (const update of payload.updates) {
+      const space = state.workspaces.find(item => item.id === update?.workspaceId);
+      const root = parseTileRoot(update?.root, id);
+      if (!space || updates.has(space.id) || typeof update.enabled !== 'boolean' || root === null || (!update.enabled && root)) return 'The layout tree is invalid.';
+      for (const [runtimeRecordId, frame] of tileFrames(root, area)) {
+        const card = find(state, runtimeRecordId);
+        const intended = runtimeRecordId === moved?.runtimeRecordId ? destination : owner(state, runtimeRecordId);
+        if (edits.has(runtimeRecordId) || !card || intended !== space || !fits(card, frame)) return 'A card does not fit the requested tile.';
+        edits.set(runtimeRecordId, { runtimeRecordId, workspaceId: space.id, frame, tile: true });
+      }
+      if (!update.enabled && space.tilePreview) {
+        for (const [runtimeRecordId] of tileFrames(space.tilePreview.root, area)) {
+          const frame = freeformFrames.get(runtimeRecordId);
+          if (frame && runtimeRecordId !== moved?.runtimeRecordId) edits.set(runtimeRecordId, { runtimeRecordId, workspaceId: space.id, frame });
+        }
+      }
+      updates.set(space.id, { workspaceId: space.id, root, enabled: update.enabled });
+    }
+    if (moved && moving && source && destination) {
+      const from = updates.get(source.id)?.root ?? source.tilePreview?.root ?? '';
+      if (source !== destination && hasTile(from, moved.runtimeRecordId)) return 'Remove the card from its old tile first.';
+      if (moved.placement) {
+        const destRoot = updates.get(destination.id)?.root ?? destination.tilePreview?.root ?? '';
+        const frame = moved.placement;
+        if (frame.monitorKey !== previewMonitor.key || hasTile(destRoot, moved.runtimeRecordId) || !fits(moving, frame) ||
+          ![frame.left, frame.top, frame.width, frame.height].every(Number.isInteger)) return 'The floating card does not fit this monitor.';
+        edits.set(moved.runtimeRecordId, { runtimeRecordId: moved.runtimeRecordId, workspaceId: destination.id, frame: rect(frame.left, frame.top, frame.width, frame.height) });
+      } else if (edits.get(moved.runtimeRecordId)?.workspaceId !== destination.id) return 'The moved card has no target tile.';
+    }
+    for (const edit of edits.values()) stageFrame(edit);
+    for (const update of updates.values()) {
+      const before = confirmed.workspaces.find(space => space.id === update.workspaceId)?.tilePreview;
+      if (!!before === update.enabled && JSON.stringify(before?.root ?? '') === JSON.stringify(update.root)) layouts.delete(update.workspaceId);
+      else layouts.set(update.workspaceId, update);
+    }
+    return '';
+  }
+
   function model(command: Command) {
     const requestId = command.payload.requestId;
     const reply = (ok: boolean, message = '') => ({ ok, requestId, modelRevision: confirmed.modelRevision, state: projected(), error: message ? { message } : undefined });
@@ -130,19 +212,20 @@ export function makeFixture(options: Options, buildIcon = (_color: string, _lett
     const source = owner(state, runtimeRecordId);
     const card = find(state, runtimeRecordId);
     const target = 'workspaceId' in payload ? state.workspaces.find(space => space.id === payload.workspaceId) : source;
-    if (command.name === 'MoveWorkspaceWindow' || command.name === 'ResizeWorkspaceWindow') {
+    if (command.name === 'StageWorkspaceLayout') {
+      const problem = stageLayout(command.payload, state);
+      if (problem) return reply(false, problem);
+    } else if (command.name === 'MoveWorkspaceWindow' || command.name === 'ResizeWorkspaceWindow') {
       const frame = command.name === 'MoveWorkspaceWindow' ? command.payload.placement : command.payload.resize;
       if (command.payload.overviewSessionId !== confirmed.overviewSessionId) return reply(false, 'The fixture overview session changed.');
       if (!source || !target || !card || !intersects(card.geometry, previewMonitor) || frame.monitorKey !== previewMonitor.key || !inBounds(frame, previewMonitor)) {
         return reply(false, 'The fixture frame is outside this monitor.');
       }
+      if (hasTile(source.tilePreview?.root ?? '', runtimeRecordId) || (source !== target && target.tilePreview)) return reply(false, 'Use a layout edit to place this card.');
       if (command.name === 'MoveWorkspaceWindow') {
         if (card.geometry.width !== frame.width || card.geometry.height !== frame.height) return reply(false, 'A move must keep the displayed size.');
       } else if (source !== target || !equalRect(command.payload.resize.expected, card.geometry)) return reply(false, 'The fixture resize source changed.');
-      const next = rect(frame.left, frame.top, frame.width, frame.height);
-      const original = find(confirmed, runtimeRecordId)!;
-      if (original.workspaceId === target.id && equalRect(original.geometry, next)) drafts.delete(runtimeRecordId);
-      else drafts.set(runtimeRecordId, { runtimeRecordId, workspaceId: target.id, frame: next });
+      stageFrame({ runtimeRecordId, workspaceId: target.id, frame: rect(frame.left, frame.top, frame.width, frame.height) });
     } else if (command.name === 'SetWorkspaceThumbnailMode') {
       const original = find(confirmed, runtimeRecordId);
       if (!original || !isMode(command.payload.thumbnailMode)) return reply(false, 'The mock thumbnail option is invalid.');
@@ -150,7 +233,7 @@ export function makeFixture(options: Options, buildIcon = (_color: string, _lett
     } else {
       const destination = command.name === 'CloseWorkspaceOverview' ? confirmed.activeWorkspaceId : target?.id;
       if (!destination || (command.name === 'FocusWorkspaceWindow' && !card)) return reply(false, 'The fixture window or workspace is missing.');
-      if (options.reject && drafts.size) return reply(false, 'Fixture refused to apply the draft. The real app was not called.');
+      if (options.reject && state.draftCount) return reply(false, 'Fixture refused to apply the draft. The real app was not called.');
       apply(destination, command.name === 'FocusWorkspaceWindow' ? runtimeRecordId : '');
     }
     revise();
@@ -191,6 +274,7 @@ function install() {
     return canvas.toDataURL('image/png');
   });
   const names: Command['name'][] = ['GetWorkspaceOverviewState', 'SwitchWorkspace', 'FocusWorkspaceWindow', 'MoveWorkspaceWindow', 'ResizeWorkspaceWindow', 'CloseWorkspaceOverview', 'SetWorkspaceThumbnailMode'];
+  if (options.tiles) names.push('StageWorkspaceLayout');
   const bridge = () => (window as unknown as { WorkspaceOverview?: Delivery }).WorkspaceOverview;
   let sequence = 0;
   let busy = options.busy > 0;
@@ -198,13 +282,36 @@ function install() {
   const frameKeys = new Map<string, number>();
   const sendImage = (record: Card) => {
     const { canvas, brush } = draw(240, 150);
-    brush.fillStyle = record.runtimeRecordId === 'sample-terminal' ? '#1A2030' : '#F6F5EE';
+    const app = record.appName;
+    const dark = ['editor', 'terminal', 'project', 'archive'].includes(app);
+    brush.fillStyle = dark ? '#151B25' : '#F3F4F7';
     brush.fillRect(0, 0, 240, 150);
     brush.fillStyle = record.color;
-    brush.fillRect(0, 0, 240, 24);
-    for (let idx = 0; idx < 6; idx += 1) {
-      brush.fillStyle = idx % 2 ? '#8294AE' : '#4F6082';
-      brush.fillRect(22 + idx % 3 * 10, 40 + idx * 14, 70 + idx % 4 * 28, 4);
+    brush.fillRect(0, 0, 240, 3);
+    brush.fillStyle = dark ? '#263040' : '#E5E9F0';
+    brush.fillRect(0, 3, 240, 24);
+    if (app === 'project') {
+      for (let column = 0; column < 3; column += 1) {
+        const left = 10 + column * 76;
+        brush.fillStyle = '#222B3A';
+        brush.fillRect(left, 36, 68, 104);
+        brush.fillStyle = record.color;
+        brush.fillRect(left + 8, 43, 26, 3);
+        for (let idx = 0; idx < 3 - column; idx += 1) {
+          brush.fillStyle = '#39465B';
+          brush.fillRect(left + 7, 54 + idx * 25, 54, 18);
+        }
+      }
+    } else {
+      const sidebar = app === 'editor' || app === 'archive' || app === 'browser';
+      if (sidebar) {
+        brush.fillStyle = dark ? '#202A38' : '#E5E9F0';
+        brush.fillRect(0, 27, 55, 123);
+      }
+      for (let idx = 0; idx < 7; idx += 1) {
+        brush.fillStyle = idx % 3 === 0 ? record.color : dark ? '#677B9A' : '#9AA8BC';
+        brush.fillRect((sidebar ? 68 : 16) + idx % 3 * 8, 39 + idx * 13, 46 + idx % 4 * 23, 3);
+      }
     }
     const generation = (frameKeys.get(record.runtimeRecordId) || 0) + 1;
     frameKeys.set(record.runtimeRecordId, generation);
@@ -253,7 +360,7 @@ function install() {
     activity();
     const now = Math.round(performance.now());
     bridge()?.receiveDiagnostics({ sequence: 1, nowMs: now, entries: [{ sequence: 1, timeMs: now, elapsedMs: 0, stage: 'fixture.ready',
-      details: { monitor: options.screen, focus: options.shell ? 'history' : 'live', snap: options.snap, delay: options.delay, reject: options.reject } }] });
+      details: { monitor: options.screen, focus: options.shell ? 'history' : 'live', snap: options.snap, tiles: !!options.tiles, delay: options.delay, reject: options.reject } }] });
     for (const card of fixture.state.workspaces.flatMap(space => space.windows)) {
       if (intersects(card.geometry, fixture.state.previewMonitor) && card.runtimeRecordId !== 'sample-tool') sendImage(card);
     }

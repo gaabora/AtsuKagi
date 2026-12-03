@@ -146,7 +146,7 @@ These items are outside the current design:
 - [ ] Add configurable last-active outline colors in [`OVERVIEW-11`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-11).
 - ✅ Add freeform drops and alignment guides in [`OVERVIEW-11`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-11). Automated checks cover same- and cross-workspace moves, delayed confirmation, rollback, exact positions, and the shared nearest-edge rule. Native WinDrag guides ignore inactive workspace windows.
 - [ ] Check freeform drops and WinDrag guides on live windows after a reload. Check the inactive workspace cover and watch for a jump when the overview hands off the pending card.
-- [ ] Add tiled drops and their tile preview in [`OVERVIEW-11`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-11).
+- ✅ Add opt-in tiled drops, split ratios, and floating placement in [`OVERVIEW-14`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-14). Automated checks cover staged changes, delayed entry, and freeform restoration.
 - [ ] Measure command and render time separately. Use the existing per-run journal and a large sample of ignored and managed windows. Find where full native reads are still needed before reducing them. Keep fresh identity, verification, and rollback checks in [`STATE-6`](SYNTHETIC_WORKSPACES_STATE.md#state-6).
 - [ ] With an approved desktop test, check actual cover colors and the overview on real monitors without changing the saved assignments.
 
@@ -168,7 +168,8 @@ These items are outside the current design:
 - ✅ Update plain same-monitor geometry events without a desktop pass. Tests keep full handling for changed monitor, identity, and window state. Keep guarded placement checks.
 - ✅ Save settings window bounds per app config. Check negative coordinates, missing monitors, and close/exit paths without changing the user settings.
 - [ ] After an ordinary app reload, measure input and switch time again in the user session and check settings bounds on real monitors.
-- [ ] Start Trellis-style tile zones and transitions on the browser preview without importing Trellis code or CSS.
+- ✅ Add and check nested tile insertion, divider motion, and floating cards in [the v2 browser preview](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-14). The preview uses sample windows and no Trellis code or CSS.
+- [ ] Check reduced motion and a refused tile drop in the browser preview.
 
 <a id="plan-13"></a>
 ## PLAN-13: Edit in the overview, apply on exit
@@ -176,4 +177,4 @@ These items are outside the current design:
 - ✅ Keep one draft shared by the v2 monitor views. Tests check repeated edits, stale requests, and zero scans, placement, or saves on stage.
 - ✅ Apply on selection and on a normal close. Tests check one guarded target transaction, rejection while the view stays open, and no apply during recovery.
 - ✅ Apply the destination first; leave the other edited frames pending in memory for entry. The integrated hidden test checks the next entry. Keep the old JS paths and the WebView transport unchanged.
-- [ ] After a normal app reload, measure input and apply time with real windows. Start tile previews only after the staged freeform path is verified.
+- [ ] After a normal app reload, measure freeform input and apply time with real windows. Leave the separate tiling setting off by default. Check the opt-in with real windows, including delayed placement on entry, an app that refuses its tile size, and freeform restoration after turning the layout off.

@@ -733,9 +733,10 @@ class WindowsSyntheticWorkspaceOverviewHost {
       this._callbackNames.Push(commandName)
     }
     if (this._renderer = "v2") {
-      commandName := "ResizeWorkspaceWindow"
-      view.AddCallbackToScript(commandName, this._dispatchCommand.Bind(this, commandName))
-      this._callbackNames.Push(commandName)
+      for commandName in ["ResizeWorkspaceWindow", "StageWorkspaceLayout"] {
+        view.AddCallbackToScript(commandName, this._dispatchCommand.Bind(this, commandName))
+        this._callbackNames.Push(commandName)
+      }
     }
     for assetName in ["overview.html", "overview.css", "overview.js"]
       view.Control.AddRoute("/" assetName, this._readAsset.Bind(this, assetName), "workspace-overview.invalid")
@@ -845,12 +846,12 @@ class WindowsSyntheticWorkspaceOverviewHost {
       requestId := request.Get("requestId", "")
       if (this._openGroup.Opening && commandName != "GetWorkspaceOverviewState")
         throw Error("Wait for the overview to open")
-      isDraftEdit := this._renderer = "v2" && (commandName = "MoveWorkspaceWindow" || commandName = "ResizeWorkspaceWindow")
+      isDraftEdit := this._renderer = "v2" && (commandName = "MoveWorkspaceWindow" || commandName = "ResizeWorkspaceWindow" || commandName = "StageWorkspaceLayout")
       if (commandName != "GetWorkspaceOverviewState" && !isDraftEdit && IsObject(this.OnCommandStarted)) {
         this.OnCommandStarted.Call()
         scopeStarted := true
       }
-      usesMonitor := (commandName = "MoveWorkspaceWindow" && request.Has("placement")) || (this._renderer = "v2" && commandName = "ResizeWorkspaceWindow")
+      usesMonitor := (commandName = "MoveWorkspaceWindow" && request.Has("placement")) || (this._renderer = "v2" && (commandName = "ResizeWorkspaceWindow" || commandName = "StageWorkspaceLayout"))
       response := usesMonitor ? this._commandCallback.Call(commandName, request, this._previewMonitor) : this._commandCallback.Call(commandName, request)
       if (response is Map && response.Get("state", 0) is Map) {
         response := response.Clone()

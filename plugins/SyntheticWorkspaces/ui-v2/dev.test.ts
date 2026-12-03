@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { makeFixturePage } from './dev';
 import { fixtureOptions, makeFixture } from './dev-fixture';
 import { parseSnapshot, type Command } from './protocol';
+import { changeTileShare, dockTile, hasTile, removeTile, tileArea, tileFrames, type TileRoot } from './tile-layout';
 
 const local = 'http://127.0.0.1:3002';
 const fixture = (query = '') => makeFixture(fixtureOptions(new URL('/' + query, local)));
@@ -116,4 +117,56 @@ test('fixture rejects stale revision, session and resize geometry before apply-o
   expect(focused.state.activeWindowRuntimeId).toBe(editor.runtimeRecordId);
   expect(sample.applied().commits).toBe(1);
   expect(sample.applied().frames[editor.runtimeRecordId].left).toBe(300);
+});
+
+test('fixture docks a third card, adjusts a divider, and floats without changing desktop frames on stage', () => {
+  const sample = fixture('?tiles=on');
+  const workspaceId = 'preview-e';
+  const runtimeRecordId = 'sample-notes';
+  const original = sample.applied().frames[runtimeRecordId];
+  const projects = () => parseSnapshot(sample.state)!.spaces.find(space => space.id === workspaceId)!;
+  const monitor = sample.state.previewMonitor;
+  const request = (requestId: string, root: TileRoot, move?: { runtimeRecordId: string; workspaceId: string; placement?: typeof original & { monitorKey: string } }) => sample.model({
+    name: 'StageWorkspaceLayout', payload: { requestId, overviewSessionId: sample.state.overviewSessionId, basedOnRevision: sample.state.commandRevision,
+      monitorKey: monitor.key, updates: [{ workspaceId, enabled: true, root }], ...(move ? { move } : {}) }
+  });
+  const docked = dockTile(projects().tilePreview!.root, runtimeRecordId, 'sample-project', 'top')!;
+  expect(request('dock', docked, { runtimeRecordId, workspaceId }).ok).toBe(true);
+  expect(projects().cards).toHaveLength(3);
+  expect(tileFrames(docked, tileArea(monitor)).get(runtimeRecordId)).toEqual({ left: 720, top: 0, width: 720, height: 430 });
+  const resized = changeTileShare(docked, '1', 600)!;
+  expect(request('divider', resized).ok).toBe(true);
+  expect(projects().cards.find(card => card.id === runtimeRecordId)?.frame.height).toBe(516);
+  expect(request('small', changeTileShare(resized, '1', 10)!).ok).toBe(false);
+  expect(projects().tilePreview?.root).toEqual(resized);
+  expect(sample.applied().frames[runtimeRecordId]).toEqual(original);
+  const floatId = 'sample-terminal';
+  const placement = { monitorKey: monitor.key, left: 300, top: 200, width: 400, height: 300 };
+  expect(request('float', resized, { runtimeRecordId: floatId, workspaceId, placement }).ok).toBe(true);
+  expect(projects().cards).toHaveLength(4);
+  expect(hasTile(projects().tilePreview!.root, floatId)).toBe(false);
+  expect(sample.model({ name: 'CloseWorkspaceOverview', payload: { requestId: 'close', basedOnRevision: sample.state.commandRevision } }).ok).toBe(true);
+  expect(sample.applied().frames[runtimeRecordId]).toEqual(original);
+  const opened = sample.reopen();
+  expect(sample.model({ name: 'SwitchWorkspace', payload: { requestId: 'enter', basedOnRevision: opened.commandRevision, workspaceId } }).ok).toBe(true);
+  expect(sample.applied().frames[runtimeRecordId].height).toBe(516);
+  expect(sample.applied().frames[floatId]).toEqual({ left: 300, top: 200, width: 400, height: 300 });
+  const again = sample.reopen();
+  expect(sample.model({ name: 'StageWorkspaceLayout', payload: { requestId: 'off', overviewSessionId: again.overviewSessionId, basedOnRevision: again.commandRevision,
+    monitorKey: monitor.key, updates: [{ workspaceId, enabled: false, root: '' }] } }).ok).toBe(true);
+  expect(projects().tilePreview).toBeUndefined();
+  expect(projects().cards.find(card => card.id === runtimeRecordId)?.frame).toEqual(original);
+});
+
+test('fixture stages no partial changes for a wrong owner or monitor and keeps docking off by default', () => {
+  const sample = fixture('?tiles=on');
+  const root = sample.state.workspaces.find(space => space.slot === 'e')!.tilePreview!.root;
+  const proposed = dockTile(root, 'sample-reader', 'sample-project', 'left')!;
+  const command: Extract<Command, { name: 'StageWorkspaceLayout' }> = { name: 'StageWorkspaceLayout', payload: { requestId: 'layout', overviewSessionId: 1,
+    basedOnRevision: 1, monitorKey: sample.state.previewMonitor.key, updates: [{ workspaceId: 'preview-e', enabled: true, root: proposed }] } };
+  expect(sample.model(command).ok).toBe(false);
+  expect(sample.model({ ...command, payload: { ...command.payload, monitorKey: 'preview-right' } }).ok).toBe(false);
+  expect(fixture().model(command).ok).toBe(false);
+  expect(sample.state.draftCount).toBe(0);
+  expect(removeTile(proposed, 'sample-reader')).toEqual(root);
 });

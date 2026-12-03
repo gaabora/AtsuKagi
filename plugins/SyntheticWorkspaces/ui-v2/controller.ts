@@ -1,6 +1,7 @@
-import { equalRect, matchesResizeGesture, moveCandidate, nearestEdges, resizeCandidate, type Candidate, type Edges, type Point, type Rect } from './geometry';
+import { equalRect, matchesResizeGesture, moveCandidate, nearestEdges, resizeCandidate, type Candidate, type Edges, type Monitor, type Point, type Rect } from './geometry';
 import { directions, id, natural, packet, parseActivity, parseReply, parseSnapshot, slots, text, isMode, type Activity, type Command, type Input, type Reply, type Slot, type Snapshot, type Space, type WindowCard } from './protocol';
 import { decodeImage, Thumbnails } from './thumbnails';
+import { changeTileShare, dockTile, hasTile, parseTileRoot, removeTile, tileArea, tileFrames, tileHit, type TileDivider, type TileEdge, type TileRoot } from './tile-layout';
 
 type Transport = (command: Command) => Promise<unknown>;
 type JournalRow = { at: number; line: string };
@@ -8,14 +9,21 @@ type Gesture = {
   kind: 'move' | 'resize'; pointerId: number; card: WindowCard; source: Space; session: number; element: HTMLElement;
   start: Point; grab: Point; bounds: Rect; edges: Edges; moved: boolean;
 };
-type Ghost = { kind: 'move' | 'resize'; card: WindowCard; workspaceId: string; candidate: Candidate; pending: boolean };
-type Drop = { requestId: string; session: number; response?: Reply; animation?: Animation };
+type SplitEdit = Pick<Extract<Command, { name: 'StageWorkspaceLayout' }>['payload'], 'updates' | 'move'>;
+type FrameShift = Map<string, { from: Rect; to: Rect }>;
+type TileHover = { hit: { targetId: string; edge: TileEdge }; problem: string };
+type Target = { space: Space; candidate: Candidate; tile?: TileHover; layout?: SplitEdit; shifts?: FrameShift };
+type Ghost = { kind: 'move' | 'resize'; card: WindowCard; workspaceId: string; candidate: Candidate; pending: boolean; tile?: TileHover; landing?: Rect; shifts?: FrameShift };
+type DividerGesture = { pointerId: number; session: number; monitorKey: string; workspaceId: string; root: TileRoot; rootKey: string; divider: TileDivider; element: HTMLElement; cell: HTMLElement; grabOffset: number };
+type DividerPreview = { workspaceId: string; root: TileRoot; share: number; shifts: FrameShift; requestId?: string };
+type Drop = { session: number; requestId?: string; response?: Reply; animation?: Animation };
 type View = {
   state: Snapshot | null; selected: Slot; selectedWindow: string; available: boolean; message: string; ghost: Ghost | null;
-  thumbnails: Map<string, HTMLImageElement>; journal: JournalRow[];
+  divider: DividerPreview | null; thumbnails: Map<string, HTMLImageElement>; journal: JournalRow[];
 };
 const threshold = 5;
 const point = (event: PointerEvent): Point => ({ x: event.clientX, y: event.clientY });
+const dragVisual = (cursor: Point, gesture: Gesture): Rect => ({ left: cursor.x - gesture.grab.x, top: cursor.y - gesture.grab.y, width: gesture.bounds.width, height: gesture.bounds.height });
 const displayTime = (at: number) => new Date(at).toLocaleTimeString();
 
 export class Controller {
@@ -28,12 +36,15 @@ export class Controller {
   private readonly prefix = 'v2-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   private request: Command | null = null;
   private gesture: Gesture | null = null;
+  private dividerGesture: DividerGesture | null = null;
+  private dividerPreview: DividerPreview | null = null;
   private ghost: Ghost | null = null;
   private drop: Drop | null = null;
   private journal: JournalRow[] = [];
   private diagnosticSequence = 0;
   private scheduled = false;
   private settling = false;
+  private finishedMotion: Animation | null = null;
   private listeners = new Set<(value: View) => void>();
   private thumbs = new Thumbnails(decodeImage, () => this.render());
 
@@ -48,7 +59,7 @@ export class Controller {
   private view(): View {
     return { state: this.state, selected: this.selected, selectedWindow: this.selectedWindow, available: this.available(),
       message: !this.state?.switching || !this.activity?.switching ? this.state?.error || this.blockReason() : this.localError || this.state.error || this.blockReason(),
-      ghost: this.ghost, thumbnails: this.thumbs.displayed(), journal: this.journal };
+      ghost: this.ghost, divider: this.dividerPreview, thumbnails: this.thumbs.displayed(), journal: this.journal };
   }
 
   private render() {
@@ -58,7 +69,10 @@ export class Controller {
       this.scheduled = false;
       const view = this.view();
       for (const listener of this.listeners) listener(view);
-      if (this.drop?.response && !this.drop.animation && !this.settling) {
+      const motion = this.finishedMotion;
+      this.finishedMotion = null;
+      if (motion) queueMicrotask(() => motion.cancel());
+      if (this.drop && (!this.drop.requestId || this.drop.response) && !this.drop.animation && !this.settling) {
         this.settling = true;
         // Svelte flushes keyed nodes before measuring the authoritative card.
         queueMicrotask(() => { this.settling = false; this.settleDrop(); });
@@ -69,11 +83,11 @@ export class Controller {
   private blockReason() {
     if (!this.state?.open) return 'Loading workspaces…';
     if (!this.state.switching || this.activity?.switching === false) return 'Workspace switching is stopped. Restore the windows or reload the app.';
-    if (!this.activity || this.activity.busy || this.request || this.drop) return 'Wait for the current workspace action to finish.';
+    if (!this.activity || this.activity.busy || this.request || this.dropIsPending()) return 'Wait for the current workspace action to finish.';
     return '';
   }
 
-  private available() { return !!this.state?.open && this.state.switching && !!this.activity?.switching && !this.activity.busy && !this.request && !this.drop; }
+  private available() { return !!this.state?.open && this.state.switching && !!this.activity?.switching && !this.activity.busy && !this.request && !this.dropIsPending(); }
 
   receiveState = (value: unknown) => {
     const state = parseSnapshot(value);
@@ -90,6 +104,7 @@ export class Controller {
     this.thumbs.update(state);
     if (newSession || !state.open) {
       this.cancel();
+      this.dividerPreview = null;
       this.clearDrop();
       this.request = null;
       this.selected = state.spaces.find(space => space.id === state.activeSpace)?.slot || 'n';
@@ -97,6 +112,7 @@ export class Controller {
       this.localError = '';
     } else {
       if (this.gesture && !this.sourceIsCurrent(this.gesture)) this.cancel('The source window changed. Try again.');
+      if (this.dividerGesture && !this.dividerIsCurrent(this.dividerGesture)) this.cancel('The tile layout changed. Try again.');
       if (this.drop && this.ghost && !this.findCard(this.ghost.card.id)) this.clearDrop();
       if (this.selectedWindow && !this.space(this.selected)?.cards.some(card => card.id === this.selectedWindow)) this.selectedWindow = '';
     }
@@ -160,10 +176,11 @@ export class Controller {
 
   private async send(request: Command) {
     const read = request.name === 'GetWorkspaceOverviewState';
-    const staging = request.name === 'MoveWorkspaceWindow' || request.name === 'ResizeWorkspaceWindow';
+    const staging = request.name === 'MoveWorkspaceWindow' || request.name === 'ResizeWorkspaceWindow' || request.name === 'StageWorkspaceLayout';
     const applying = (this.state?.draftCount ?? 0) > 0 && (request.name === 'SwitchWorkspace' || request.name === 'FocusWorkspaceWindow' || request.name === 'CloseWorkspaceOverview');
     if (!read) {
       if (this.request) return;
+      if (this.drop && !this.dropIsPending()) this.clearDrop();
       this.request = request;
       this.localError = '';
     }
@@ -182,7 +199,11 @@ export class Controller {
     if (currentRequest) this.request = null;
     const currentState = response.modelRevision >= (this.state?.modelRevision ?? 0);
     if (currentState && (read || currentRequest) && response.state) this.applyState(response.state);
-    if (this.drop?.requestId === response.requestId) this.drop.response = response;
+    if (this.drop?.requestId === response.requestId) {
+      this.drop.response = response;
+      if (!response.ok && this.ghost) this.ghost = { ...this.ghost, tile: undefined, shifts: undefined };
+    }
+    if (this.dividerPreview?.requestId === response.requestId) this.dividerPreview = null;
     if (currentState && (read || currentRequest) && !response.ok) this.localError = response.error || 'The workspace command was rejected.';
     const result = response.ok ? (staging ? 'STAGED ' : applying ? 'APPLIED ' : 'ACCEPTED ') : 'REJECTED ';
     this.log(result + request.name + ' | ' + response.requestId + ' | ' + Math.round(performance.now() - started) + ' ms' + (response.error ? ' | ' + response.error : ''));
@@ -199,7 +220,7 @@ export class Controller {
   };
 
   close = () => {
-    if (!this.state?.open || this.request || this.drop) return;
+    if (!this.state?.open || this.request || this.dropIsPending()) return;
     this.cancel();
     void this.send({ name: 'CloseWorkspaceOverview', payload: this.envelope() });
   };
@@ -209,6 +230,14 @@ export class Controller {
     void this.send({ name: 'SetWorkspaceThumbnailMode', payload: { ...this.envelope(), runtimeRecordId, thumbnailMode } });
   };
 
+  setTiling = (workspaceId: string, enabled: boolean) => {
+    const state = this.state;
+    const space = state?.spaces.find(item => item.id === workspaceId);
+    if (!state?.tileEditingEnabled || !state.monitor || !space || !this.canMoveFrom(space) || !this.available() || this.gesture || this.dividerGesture || !!space.tilePreview === enabled) return;
+    void this.send({ name: 'StageWorkspaceLayout', payload: { ...this.envelope(), overviewSessionId: state.session, monitorKey: state.monitor.key,
+      updates: [{ workspaceId, enabled, root: '' }] } });
+  };
+
   keyDown = (event: KeyboardEvent) => { if (this.state?.ownedCodes.includes(event.code)) event.preventDefault(); };
   input = (value: unknown, key: unknown = '') => {
     if (!this.state?.open || ![...directions, 'confirm', 'back'].some(action => action === value)) return false;
@@ -216,6 +245,10 @@ export class Controller {
     const active = document.activeElement;
     if (action !== 'back' && active?.matches('select')) return true;
     if (this.gesture) {
+      if (action === 'back') { this.returnGhost(this.gesture); return true; }
+      this.cancel();
+    }
+    if (this.dividerGesture) {
       this.cancel();
       if (action === 'back') return true;
     }
@@ -264,14 +297,19 @@ export class Controller {
   }
 
   private freeform(space: Space) { return !!this.state?.monitor && !space.tiledMonitorKeys.includes(this.state.monitor.key); }
+  private canMoveFrom(space: Space) { return this.freeform(space) || !!(this.state?.tileEditingEnabled && space.tilePreview); }
+  private canResizeIn(space: Space, runtimeId: string) {
+    return this.freeform(space) || !!(this.state?.tileEditingEnabled && space.tilePreview && !hasTile(space.tilePreview.root, runtimeId));
+  }
 
   pointerDown = (event: PointerEvent, runtimeId: string) => {
-    if (!event.isPrimary || this.gesture || !this.available() || !this.state?.monitor || !(event.currentTarget instanceof HTMLElement)) return;
+    if (!event.isPrimary || this.gesture || this.dividerGesture || !this.available() || !this.state?.monitor || !(event.currentTarget instanceof HTMLElement)) return;
     const current = this.findCard(runtimeId);
     if (!current) return;
     const { card, space } = current;
     const resize = matchesResizeGesture(this.state.resizeGesture, event);
-    if (event.button !== 0 && (!resize || !card.canResize || !this.freeform(space))) return;
+    if (event.button !== 0 && (!resize || !card.canResize || !this.canResizeIn(space, card.id))) return;
+    if (this.drop) { this.clearDrop(); this.render(); }
     event.preventDefault();
     const element = event.currentTarget;
     const bounds = element.getBoundingClientRect();
@@ -281,28 +319,171 @@ export class Controller {
     try { element.setPointerCapture(event.pointerId); } catch { /* The pointer can already be released. */ }
   };
 
-  private candidate(event: PointerEvent, gesture: Gesture): { space: Space; candidate: Candidate } | null {
+  private candidate(event: PointerEvent, gesture: Gesture): Target | null {
     const monitor = this.state?.monitor;
     const current = this.findCard(gesture.card.id);
-    if (!monitor || !current || !this.sourceIsCurrent(gesture) || !this.freeform(current.space)) return null;
+    if (!monitor || !current || !this.sourceIsCurrent(gesture) || !this.canMoveFrom(current.space)) return null;
     const cursor = point(event);
     const cell = document.elementFromPoint(cursor.x, cursor.y)?.closest<HTMLElement>('[data-cell]');
     const space = this.state!.spaces.find(space => space.id === cell?.dataset.cell);
-    if (!cell || !space || !this.freeform(space)) return null;
+    if (!cell || !space || !this.canMoveFrom(space)) return null;
     const cellRect = cell.getBoundingClientRect();
-    let candidate: Candidate | null;
     if (gesture.kind === 'resize') {
-      if (!current.card.canResize || space.id !== current.space.id || !equalRect(current.card.frame, gesture.card.frame)) return null;
-      candidate = resizeCandidate(gesture.card.frame, monitor, cellRect, { x: cursor.x - gesture.start.x, y: cursor.y - gesture.start.y }, gesture.edges);
-    } else {
-      if (!current.card.canPlace || current.card.frame.width !== gesture.card.frame.width || current.card.frame.height !== gesture.card.frame.height) return null;
-      const neighbors = space.cards.filter(card => card.id !== gesture.card.id && card.canPlace).map(card => card.frame);
-      candidate = moveCandidate(gesture.card.frame, monitor, cellRect, cursor, gesture.grab, neighbors, this.state!.snap);
+      if (!current.card.canResize || space.id !== current.space.id || !this.canResizeIn(space, current.card.id) || !equalRect(current.card.frame, gesture.card.frame)) return null;
+      const candidate = resizeCandidate(gesture.card.frame, monitor, cellRect, { x: cursor.x - gesture.start.x, y: cursor.y - gesture.start.y }, gesture.edges);
+      if (!candidate) return null;
+      const move = { runtimeRecordId: current.card.id, workspaceId: space.id, placement: { monitorKey: monitor.key, ...candidate.frame } };
+      return { space, candidate, layout: space.tilePreview ? { updates: [this.tileUpdate(space, space.tilePreview.root)], move } : undefined };
     }
-    return candidate ? { space, candidate } : null;
+    if (!current.card.canPlace || current.card.frame.width !== gesture.card.frame.width || current.card.frame.height !== gesture.card.frame.height) return null;
+    const from = current.space;
+    const sourceTree = from.tilePreview?.root ?? '';
+    const sourceTiled = hasTile(sourceTree, current.card.id);
+    const targetTree = space.tilePreview?.root ?? '';
+    const previous = this.ghost?.workspaceId === space.id ? this.ghost.tile?.hit : undefined;
+    const hit = space.tilePreview && !event.altKey ? tileHit(targetTree, monitor, cellRect, cursor, current.card.id, previous) : null;
+    if (hit && (hit.edge !== 'center' || !hit.targetId || from === space && sourceTiled)) {
+      const proposal = dockTile(targetTree, current.card.id, hit.targetId, hit.edge);
+      const root = parseTileRoot(proposal, id);
+      const next = root !== null ? this.layoutMove(current.card, from, space, root, monitor) : null;
+      const frame = next?.shifts.get(current.card.id)?.to ?? (root !== null ? tileFrames(root, tileArea(monitor)).get(current.card.id) : undefined);
+      const cue = frame ?? tileFrames(targetTree, tileArea(monitor)).get(hit.targetId) ?? tileArea(monitor);
+      return { space, candidate: { frame: cue, visual: dragVisual(cursor, gesture), guideX: null, guideY: null },
+        tile: { hit, problem: next && frame ? '' : root === null ? 'This tile cannot be split again.' : 'A window does not fit in the tile.' }, layout: next?.layout, shifts: next?.shifts };
+    }
+    const frame = sourceTiled ? this.floatFrame(gesture.card.frame, monitor) : gesture.card.frame;
+    const grab = { x: gesture.grab.x * frame.width / gesture.card.frame.width, y: gesture.grab.y * frame.height / gesture.card.frame.height };
+    const neighbors = space.cards.filter(card => card.id !== gesture.card.id && card.canPlace).map(card => card.frame);
+    const candidate = moveCandidate(frame, monitor, cellRect, cursor, grab, neighbors, this.state!.snap);
+    if (!candidate) return null;
+    if (!from.tilePreview && !space.tilePreview) return { space, candidate };
+    const root = from === space ? removeTile(targetTree, current.card.id) : targetTree;
+    const next = this.layoutMove(current.card, from, space, root, monitor, candidate.frame);
+    return next ? { space, candidate, layout: next.layout, shifts: next.shifts } : null;
+  }
+
+  private floatFrame(frame: Rect, monitor: Monitor): Rect {
+    return { ...frame, width: Math.min(frame.width, Math.max(160, Math.floor(monitor.workWidth * .64))),
+      height: Math.min(frame.height, Math.max(64, Math.floor(monitor.workHeight * .72))) };
+  }
+
+  private tileUpdate(space: Space, root: TileRoot) { return { workspaceId: space.id, enabled: true, root }; }
+
+  private tileShifts(space: Space, root: TileRoot, monitor: Monitor, incoming?: WindowCard): FrameShift | null {
+    const cards = new Map(space.cards.map(card => [card.id, card]));
+    if (incoming) cards.set(incoming.id, incoming);
+    const shifts: FrameShift = new Map();
+    for (const [runtimeId, frame] of tileFrames(root, tileArea(monitor))) {
+      const card = cards.get(runtimeId);
+      if (!card?.canPlace || !card.canResize || frame.width < Math.min(160, card.frame.width) || frame.height < Math.min(64, card.frame.height)) return null;
+      if (!equalRect(card.frame, frame)) shifts.set(runtimeId, { from: card.frame, to: frame });
+    }
+    return shifts;
+  }
+
+  private layoutMove(card: WindowCard, from: Space, target: Space, root: TileRoot, monitor: Monitor, floating?: Rect) {
+    const updates: SplitEdit['updates'] = [];
+    const shifts: FrameShift = new Map();
+    if (from !== target && from.tilePreview) {
+      const source = removeTile(from.tilePreview.root, card.id);
+      const sourceShifts = this.tileShifts(from, source, monitor);
+      if (!sourceShifts) return null;
+      updates.push(this.tileUpdate(from, source));
+      for (const [runtimeId, shift] of sourceShifts) shifts.set(runtimeId, shift);
+    }
+    if (target.tilePreview) {
+      const targetShifts = this.tileShifts(target, root, monitor, card);
+      if (!targetShifts) return null;
+      updates.push(this.tileUpdate(target, root));
+      for (const [runtimeId, shift] of targetShifts) shifts.set(runtimeId, shift);
+    }
+    const move = { runtimeRecordId: card.id, workspaceId: target.id, ...(floating ? { placement: { monitorKey: monitor.key, ...floating } } : {}) };
+    const layout: SplitEdit = { updates, ...(floating || from !== target ? { move } : {}) };
+    return { layout, shifts };
+  }
+
+  private dragGhost(gesture: Gesture, cursor: Point, target: Target | null, pending: boolean): Ghost {
+    const candidate = target?.candidate || { frame: gesture.card.frame, visual: gesture.bounds, guideX: null, guideY: null };
+    const visual = gesture.kind === 'move' ? dragVisual(cursor, gesture) : candidate.visual;
+    const landing = target && !target.tile && gesture.kind === 'move' ? candidate.visual : undefined;
+    return { kind: gesture.kind, card: gesture.card, workspaceId: target?.space.id || '', candidate: { ...candidate, visual }, pending, tile: target?.tile, landing, shifts: target?.shifts };
+  }
+
+  private dividerIsCurrent(gesture: DividerGesture) {
+    const state = this.state;
+    const space = state?.spaces.find(item => item.id === gesture.workspaceId);
+    return !!(state?.open && state.tileEditingEnabled && state.switching && state.session === gesture.session && state.monitor?.key === gesture.monitorKey &&
+      space?.tilePreview && JSON.stringify(space.tilePreview.root) === gesture.rootKey);
+  }
+
+  dividerDown = (event: PointerEvent, workspaceId: string, divider: TileDivider) => {
+    const state = this.state;
+    const space = state?.spaces.find(item => item.id === workspaceId);
+    const element = event.currentTarget;
+    if (!event.isPrimary || event.button !== 0 || !state?.tileEditingEnabled || !state.monitor || !space?.tilePreview || !this.available() ||
+      this.gesture || this.dividerGesture || !(element instanceof HTMLElement)) return;
+    const cell = element.closest<HTMLElement>('[data-cell]');
+    if (!cell) return;
+    event.preventDefault();
+    if (this.drop) this.clearDrop();
+    const bounds = element.getBoundingClientRect();
+    const grabOffset = divider.axis === 'x' ? event.clientX - bounds.left - bounds.width / 2 : event.clientY - bounds.top - bounds.height / 2;
+    const root = space.tilePreview.root;
+    this.dividerGesture = { pointerId: event.pointerId, session: state.session, monitorKey: state.monitor.key, workspaceId, root, rootKey: JSON.stringify(root), divider, element, cell, grabOffset };
+    this.dividerPreview = { workspaceId, root, share: divider.share, shifts: new Map() };
+    try { element.setPointerCapture(event.pointerId); } catch { /* The pointer can already be released. */ }
+    this.render();
+  };
+
+  private moveDivider(event: PointerEvent, gesture: DividerGesture) {
+    const monitor = this.state?.monitor;
+    const space = this.state?.spaces.find(item => item.id === gesture.workspaceId);
+    if (!monitor || !space || !this.dividerIsCurrent(gesture)) return false;
+    const cell = gesture.cell.getBoundingClientRect();
+    if (!cell.width || !cell.height) return false;
+    const { axis, bounds, path } = gesture.divider;
+    const screenPoint = axis === 'x' ? monitor.left + (event.clientX - gesture.grabOffset - cell.left) * monitor.width / cell.width
+      : monitor.top + (event.clientY - gesture.grabOffset - cell.top) * monitor.height / cell.height;
+    const offset = axis === 'x' ? screenPoint - bounds.left : screenPoint - bounds.top;
+    const extent = axis === 'x' ? bounds.width : bounds.height;
+    const priorPixel = Math.floor(extent * gesture.divider.share / 1000);
+    const boundedPixel = Math.round(offset);
+    const requested = boundedPixel === priorPixel ? gesture.divider.share : Math.max(1, Math.min(999, Math.ceil(1000 * boundedPixel / extent)));
+    const preview = (share: number): DividerPreview | null => {
+      const root = changeTileShare(gesture.root, path, share);
+      const shifts = root !== null ? this.tileShifts(space, root, monitor) : null;
+      return root !== null && shifts ? { workspaceId: space.id, root, share, shifts } : null;
+    };
+    let best = preview(requested);
+    if (!best) {
+      // Move up to the nearest valid size when the pointer goes past it.
+      let good = this.dividerPreview?.share ?? gesture.divider.share;
+      let bad = requested;
+      while (Math.abs(good - bad) > 1) {
+        const next = preview(Math.round((good + bad) / 2));
+        if (next) { best = next; good = next.share; }
+        else bad = Math.round((good + bad) / 2);
+      }
+    }
+    if (best) this.dividerPreview = best;
+    this.render();
+    return true;
+  }
+
+  private releaseDivider() {
+    const gesture = this.dividerGesture;
+    this.dividerGesture = null;
+    if (gesture) {
+      try { gesture.element.releasePointerCapture(gesture.pointerId); } catch { /* The pointer can already be released. */ }
+    }
   }
 
   pointerMove = (event: PointerEvent) => {
+    const divider = this.dividerGesture;
+    if (divider?.pointerId === event.pointerId) {
+      if (!(event.buttons & 1) || !this.moveDivider(event, divider)) this.cancel();
+      return;
+    }
     const gesture = this.gesture;
     if (!gesture || event.pointerId !== gesture.pointerId) return;
     if (!(event.buttons & (gesture.kind === 'resize' ? 2 : 1))) { this.cancel(); return; }
@@ -310,11 +491,7 @@ export class Controller {
     if (!gesture.moved) this.log('START ' + gesture.kind + ' | ' + gesture.card.id + ' | ' + gesture.source.id);
     gesture.moved = true;
     const target = this.candidate(event, gesture);
-    if (target) this.ghost = { kind: gesture.kind, card: gesture.card, workspaceId: target.space.id, candidate: target.candidate, pending: false };
-    else if (gesture.kind === 'move' && gesture.card.canPlace && this.freeform(gesture.source)) {
-      const visual = { left: event.clientX - gesture.grab.x, top: event.clientY - gesture.grab.y, width: gesture.bounds.width, height: gesture.bounds.height };
-      this.ghost = { kind: gesture.kind, card: gesture.card, workspaceId: '', candidate: { frame: gesture.card.frame, visual, guideX: null, guideY: null }, pending: false };
-    }
+    if (target || (gesture.kind === 'move' && gesture.card.canPlace && this.canMoveFrom(gesture.source))) this.ghost = this.dragGhost(gesture, point(event), target, false);
     this.render();
   };
 
@@ -327,52 +504,100 @@ export class Controller {
   }
 
   cancel = (reason = '') => {
+    if (this.dividerGesture) {
+      this.releaseDivider();
+      this.dividerPreview = null;
+      if (reason) { this.localError = reason; this.log('CANCEL divider | ' + reason); }
+      this.render();
+      return;
+    }
     const gesture = this.gesture;
-    if (!gesture) return;
+    if (!gesture) {
+      if (this.drop && !this.dropIsPending()) { this.clearDrop(); this.render(); }
+      return;
+    }
     this.release();
     if (!this.drop) this.ghost = null;
     if (reason) { this.localError = reason; this.log('CANCEL ' + gesture.kind + ' | ' + reason); }
     this.render();
   };
 
-  pointerCancel = (event: PointerEvent) => { if (this.gesture?.pointerId === event.pointerId) this.cancel(); };
+  private returnGhost(gesture: Gesture, reason = '', cursor?: Point) {
+    const ghost = this.ghost;
+    if (!ghost || !this.sourceIsCurrent(gesture) || matchMedia('(prefers-reduced-motion: reduce)').matches) { this.cancel(reason); return; }
+    const visual = cursor && gesture.kind === 'move' ? dragVisual(cursor, gesture) : ghost.candidate.visual;
+    this.ghost = { ...ghost, workspaceId: '', candidate: { ...ghost.candidate, visual }, pending: true, tile: undefined, landing: undefined, shifts: undefined };
+    this.drop = { session: gesture.session };
+    this.release();
+    if (reason) { this.localError = reason; this.log('CANCEL ' + gesture.kind + ' | ' + reason); }
+    this.render();
+  }
+
+  pointerCancel = (event: PointerEvent) => { if (this.gesture?.pointerId === event.pointerId || this.dividerGesture?.pointerId === event.pointerId) this.cancel(); };
 
   pointerUp = (event: PointerEvent) => {
+    const divider = this.dividerGesture;
+    if (divider?.pointerId === event.pointerId) {
+      if (!this.available() || !this.moveDivider(event, divider)) { this.cancel(); return; }
+      const preview = this.dividerPreview;
+      if (!preview || preview.share === divider.divider.share) { this.cancel(); return; }
+      this.releaseDivider();
+      const envelope = this.envelope();
+      this.dividerPreview = { ...preview, requestId: envelope.requestId };
+      this.log('DIVIDE ' + divider.workspaceId + ' | ' + preview.share + '/1000');
+      void this.send({ name: 'StageWorkspaceLayout', payload: { ...envelope, overviewSessionId: divider.session, monitorKey: divider.monitorKey,
+        updates: [{ workspaceId: divider.workspaceId, enabled: true, root: preview.root }] } });
+      return;
+    }
     const gesture = this.gesture;
     if (!gesture || event.pointerId !== gesture.pointerId) return;
     const moved = gesture.moved || Math.hypot(event.clientX - gesture.start.x, event.clientY - gesture.start.y) >= threshold;
     if (!moved) { this.cancel(); if (gesture.kind === 'move') this.focusWindow(gesture.card.id); return; }
-    if (!this.available() || !this.state?.monitor) { this.cancel(this.blockReason() || 'The window action is unavailable.'); return; }
-    if (gesture.kind === 'resize' && !matchesResizeGesture(this.state.resizeGesture, event)) { this.cancel(); return; }
+    const cursor = point(event);
+    if (!this.available() || !this.state?.monitor) { this.returnGhost(gesture, this.blockReason() || 'The window action is unavailable.', cursor); return; }
+    if (gesture.kind === 'resize' && !matchesResizeGesture(this.state.resizeGesture, event)) { this.returnGhost(gesture); return; }
     const target = this.candidate(event, gesture);
-    if (!target) { this.cancel('Drop the window in a reachable freeform workspace position.'); return; }
-    if (target.space.id === gesture.source.id && equalRect(target.candidate.frame, gesture.card.frame)) { this.cancel(); return; }
+    if (!target) {
+      this.returnGhost(gesture, this.state.spaces.some(space => space.tilePreview) ? 'Drop the window in a tile or a reachable freeform position.' : 'Drop the window in a reachable freeform workspace position.', cursor);
+      return;
+    }
+    if (target.tile?.problem) { this.returnGhost(gesture, target.tile.problem, cursor); return; }
+    if (target.space.id === gesture.source.id && equalRect(target.candidate.frame, gesture.card.frame) && !target.shifts?.size &&
+      (!target.layout || target.layout.updates.every(update => JSON.stringify(update.root) === JSON.stringify(gesture.source.tilePreview?.root ?? '')))) {
+      this.returnGhost(gesture, '', cursor); return;
+    }
     const frame = { monitorKey: this.state.monitor.key, ...target.candidate.frame };
     const scope = { ...this.envelope(), overviewSessionId: gesture.session, runtimeRecordId: gesture.card.id, workspaceId: target.space.id };
-    const request: Command = gesture.kind === 'resize'
+    const request: Command = target.layout
+      ? { name: 'StageWorkspaceLayout', payload: { requestId: scope.requestId, basedOnRevision: scope.basedOnRevision, overviewSessionId: scope.overviewSessionId,
+        monitorKey: frame.monitorKey, ...target.layout } }
+      : gesture.kind === 'resize'
       ? { name: 'ResizeWorkspaceWindow', payload: { ...scope, resize: { ...frame, expected: gesture.card.frame } } }
       : { name: 'MoveWorkspaceWindow', payload: { ...scope, placement: frame } };
-    this.ghost = { kind: gesture.kind, card: gesture.card, workspaceId: target.space.id, candidate: target.candidate, pending: true };
+    this.ghost = this.dragGhost(gesture, cursor, target, true);
     this.drop = { requestId: scope.requestId, session: gesture.session };
     this.release();
-    this.log('DROP ' + gesture.kind + ' | ' + gesture.card.id + ' | ' + target.space.id + ' | ' + [frame.left, frame.top, frame.width, frame.height].join(','));
+    this.log('DROP ' + (target.tile ? 'tile ' + target.tile.hit.edge : target.layout ? 'float' : gesture.kind) + ' | ' + gesture.card.id + ' | ' + target.space.id + ' | ' + [frame.left, frame.top, frame.width, frame.height].join(','));
     void this.send(request);
   };
+
+  private dropIsPending() { return !!this.drop?.requestId && !this.drop.animation; }
 
   private clearDrop() {
     const drop = this.drop;
     this.drop = null;
     this.ghost = null;
-    drop?.animation?.cancel();
+    // Keep the last frame until Svelte reveals the authoritative card.
+    if (drop?.animation) this.finishedMotion = drop.animation;
   }
 
   private settleDrop() {
     const drop = this.drop;
     const ghost = this.ghost;
-    if (!drop?.response || !ghost || !this.state?.open || drop.session !== this.state.session) return;
+    if (!drop || (drop.requestId && !drop.response) || !ghost || !this.state?.open || drop.session !== this.state.session) return;
     const current = this.findCard(ghost.card.id);
     if (!current) { this.clearDrop(); this.render(); return; }
-    if (drop.response.ok && this.state.modelRevision <= drop.response.modelRevision &&
+    if (drop.response?.ok && this.state.modelRevision <= drop.response.modelRevision &&
       (current.space.id !== ghost.workspaceId || !drop.response.state && !equalRect(current.card.frame, ghost.candidate.frame))) return;
     const card = document.querySelector<HTMLElement>('[data-runtime-record-id="' + id(ghost.card.id) + '"]');
     const image = document.querySelector<HTMLElement>('[data-ghost]');
@@ -382,8 +607,10 @@ export class Controller {
       ['left', 'top', 'width', 'height'].every(field => Math.abs(bounds[field as keyof Rect] - start[field as keyof Rect]) < .75)) {
       this.clearDrop(); this.render(); return;
     }
-    const offset = 'translate(' + (bounds.left - start.left) + 'px, ' + (bounds.top - start.top) + 'px)';
-    drop.animation = image.animate([{ transform: 'none' }, { transform: offset + ' scale(' + bounds.width / start.width + ', ' + bounds.height / start.height + ')' }], { duration: 150, easing: 'ease-out', fill: 'forwards' });
-    void drop.animation.finished.then(() => { if (this.drop === drop) { this.clearDrop(); this.render(); } }, () => {});
+    const motion = `translate3d(${bounds.left - start.left}px, ${bounds.top - start.top}px, 0) scale(${bounds.width / start.width}, ${bounds.height / start.height})`;
+    drop.animation = image.animate([{ transform: 'none' }, { transform: motion }], { duration: drop.response?.ok ? 190 : 165, easing: 'cubic-bezier(.16, .86, .28, 1)', fill: 'forwards' });
+    const finish = () => { if (this.drop === drop) { this.clearDrop(); this.render(); } };
+    void drop.animation.finished.then(finish, finish);
+    this.render();
   }
 }

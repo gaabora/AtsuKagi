@@ -392,7 +392,7 @@ class SyntheticWorkspacesOverviewHostTests {
     peer := host.PeerView
     try {
       host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7), false, true)
-      Yunit.assert(view.Callbacks.Count = 7 && peer.Callbacks.Count = 7 && view.Callbacks.Has("ResizeWorkspaceWindow"))
+      Yunit.assert(view.Callbacks.Count = 8 && peer.Callbacks.Count = 8 && view.Callbacks.Has("ResizeWorkspaceWindow") && view.Callbacks.Has("StageWorkspaceLayout"))
       Yunit.assert(host._assetResourcePath("overview.js") == "plugins\SyntheticWorkspaces\ui-v2\overview.js")
       Yunit.assert(legacy._assetResourcePath("overview.js") == "plugins\SyntheticWorkspaces\ui\overview.js")
       Yunit.assert(view.Control.Routes.Count = 3 && peer.Control.Routes.Count = 3, "v2 must not expose extra URLs")
@@ -404,6 +404,10 @@ class SyntheticWorkspacesOverviewHostTests {
       command := host.Commands[1]
       Yunit.assert(reply["ok"] && command["name"] = "ResizeWorkspaceWindow" && command["viewMonitor"]["key"] = "right")
       Yunit.assert(command["viewMonitor"]["workHeight"] = 1000 && command["payload"]["previewMonitor"]["key"] = "left", "browser fields cannot replace the sender's work area")
+      payload := '{"requestId":"layout-peer","monitorKey":"left"}'
+      Yunit.assert(jsongo.Parse(peer.Callbacks["StageWorkspaceLayout"].Call(peer, payload))["ok"])
+      command := host.Commands[2]
+      Yunit.assert(command["name"] = "StageWorkspaceLayout" && command["viewMonitor"]["key"] = "right" && command["payload"]["monitorKey"] = "left")
       Yunit.assert(host.IsOpenViewWindow(view.Hwnd) && host.IsOpenViewWindow(peer.Hwnd) && !host.IsOpenViewWindow(0))
       host.Hide()
       Yunit.assert(!host.IsOpenViewWindow(view.Hwnd) && !host.IsOpenViewWindow(peer.Hwnd))
@@ -636,7 +640,7 @@ class SyntheticWorkspacesOverviewHostTests {
     try {
       host.Open(handler, state, false)
       view.Control.wv.Emit("DOMContentLoaded", {})
-      for commandName in ["MoveWorkspaceWindow", "ResizeWorkspaceWindow"]
+      for commandName in ["MoveWorkspaceWindow", "ResizeWorkspaceWindow", "StageWorkspaceLayout"]
         Yunit.assert(jsongo.Parse(view.Callbacks[commandName].Call(view, '{"requestId":"draft-edit"}'))["ok"])
       Yunit.assert(!counters["started"] && !counters["finished"])
       Yunit.assert(!jsongo.Parse(view.Callbacks["CloseWorkspaceOverview"].Call(view, '{"requestId":"apply"}'))["ok"])
