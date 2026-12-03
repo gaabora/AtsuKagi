@@ -9,6 +9,7 @@ export type Direction = typeof directions[number];
 export type Input = Direction | 'confirm' | 'back';
 export type WindowCard = {
   id: string; title: string; appName: string; color: string; icon: string; frame: Rect; active: boolean; lastActive: boolean; focusRank: number;
+  outlineOverride: string; borderColor: string; outlineSaveEligible: boolean; outlineSessionOnly: boolean;
   canPlace: boolean; canResize: boolean; unsupported: boolean; thumbnailAppId: string; thumbnailMode: WindowMode;
 };
 export type Space = { id: string; slot: Slot; name: string; direction: string; color: string; active: boolean; tiledMonitorKeys: string[]; cards: WindowCard[]; focusedWindow: string; tilePreview?: { root: TileRoot } };
@@ -30,6 +31,7 @@ export type Command =
   | { name: 'ResizeWorkspaceWindow'; payload: Envelope & { overviewSessionId: number; runtimeRecordId: string; workspaceId: string; resize: FrameRequest & { expected: Rect } } }
   | { name: 'StageWorkspaceLayout'; payload: Envelope & { overviewSessionId: number; monitorKey: string; updates: TileUpdate[]; move?: TileMove } }
   | { name: 'CloseWorkspaceOverview'; payload: Envelope }
+  | { name: 'SetWindowOutlineColor'; payload: Envelope & { overviewSessionId: number; runtimeRecordId: string; color: string } }
   | { name: 'SetWorkspaceThumbnailMode'; payload: Envelope & { runtimeRecordId: string; thumbnailMode: WindowMode } };
 export type Reply = { requestId: string; modelRevision: number; ok: boolean; state: Snapshot | null; error: string };
 export type Packet = Record<string, unknown>;
@@ -43,7 +45,8 @@ const boolean = (value: unknown) => value === true || value === 1;
 const isBoolean = (value: unknown) => value === true || value === false || value === 1 || value === 0;
 export const text = (value: unknown, length = 300): string => typeof value === 'string' ? value.slice(0, length) : '';
 export const id = (value: unknown): string => typeof value === 'string' && /^[A-Za-z0-9_:-]{1,128}$/.test(value) ? value : '';
-function color(value: unknown, fallback: string) { return typeof value === 'string' && /^#[A-Fa-f0-9]{6}$/.test(value) ? value : fallback; }
+export function isColor(value: unknown): value is string { return typeof value === 'string' && /^#[A-Fa-f0-9]{6}$/.test(value); }
+function color(value: unknown, fallback: string) { return isColor(value) ? value : fallback; }
 function icon(value: unknown) { return typeof value === 'string' && value.length < 524288 && /^data:image\/(png|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=\r\n]+$/.test(value) ? value : ''; }
 function isSlot(value: unknown): value is Slot { return slots.some(slot => slot === value); }
 export function isMode(value: unknown): value is WindowMode { return value === 'off' || value === 'resize' || value === 'slow'; }
@@ -69,6 +72,7 @@ function windowCard(value: unknown, fallback: string): WindowCard | null {
   const frame = rectangle(raw?.geometry);
   if (!raw || !runtimeId || !frame) return null;
   return { id: runtimeId, title: text(raw.title) || 'Untitled window', appName: text(raw.appName), color: color(raw.color, fallback), icon: icon(raw.icon), frame,
+    outlineOverride: color(raw.outlineOverride, ''), borderColor: color(raw.borderColor, ''), outlineSaveEligible: boolean(raw.outlineSaveEligible), outlineSessionOnly: boolean(raw.outlineSessionOnly),
     active: boolean(raw.isActive), lastActive: boolean(raw.isLastActive), focusRank: natural(raw.focusRank) ? raw.focusRank : 0, canPlace: boolean(raw.canPlace), canResize: boolean(raw.canResize),
     unsupported: boolean(raw.unsupported), thumbnailAppId: id(raw.thumbnailAppId), thumbnailMode: isMode(raw.thumbnailMode) ? raw.thumbnailMode : 'resize' };
 }
@@ -77,6 +81,7 @@ function focusedWindow(cards: WindowCard[]) {
   let ranked: WindowCard | undefined;
   let legacy: WindowCard | undefined;
   for (const card of cards) {
+    if (card.unsupported) continue;
     if (card.active) return card.id;
     if (card.focusRank > 0 && (!ranked || card.focusRank < ranked.focusRank)) ranked = card;
     if (card.lastActive && !legacy) legacy = card;

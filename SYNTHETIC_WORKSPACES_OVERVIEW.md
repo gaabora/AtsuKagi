@@ -365,7 +365,7 @@ Bridge rules:
 <a id="overview-11"></a>
 ## OVERVIEW-11: Full-screen overview refresh
 
-The Svelte grid replaces the minimal overview presentation. Window thumbnails use the optional local capture helper. Outline settings and placement modes are later work. Keep the host lifecycle, keyboard ownership, typed requests, and failure rules above. See [`PLAN-10`](SYNTHETIC_WORKSPACES_PLAN.md#plan-10) for progress.
+The optional v2 grid includes outline settings, freeform placement, and optional tile layouts. Window thumbnails use the local capture helper when available. Keep the host lifecycle, keyboard ownership, typed requests, and failure rules above. See [`PLAN-10`](SYNTHETIC_WORKSPACES_PLAN.md#plan-10) for progress.
 
 ### Grid and shared UI
 
@@ -381,6 +381,7 @@ The Svelte grid replaces the minimal overview presentation. Window thumbnails us
 - Set the refresh policy for an app in the Control Center, not by window title. The default is `On resize only`: take one initial image for a visible card, then one new image after its latest size has been stable for 350 ms. Keep the existing image while waiting. Compare width and height, not screen position. Closing the overview cancels capture, and reopening an unchanged card reuses its image. A size change made while closed is checked at the next visible preview. `Slow` adds one refresh every 30 seconds only while the preview is visible. `Off` stops capture and clears images for that app. A setting applies to all of its windows, but each window has its own image.
 - Do not capture, encode, or replay images during overview opening, workspace switches, or pointer events. Replay cached images in small timer batches after the grid opens. Send updates on a separate local channel with runtime IDs and a generation check. Patch only the affected window image; do not rebuild the grid or change command revisions. Bound both queued work and total image bytes.
 - Outline the last-active window on each workspace, including the current one. Use the per-window override first, then an available explicit window border color, then a color from its app icon. If none are available, use a readable fallback. Set or reset the override in the Control Center. Persist it only for a unique window profile; otherwise keep it for this session.
+- In v2, open **Control Center > Window outline** and choose a window from this monitor. Selection in this list does not focus or move a window. An accepted color edit updates open views without closing or applying the layout draft. Reset returns to the automatic color. Only the overview ring changes, not the native border.
 
 ### Drag, tiling, and motion
 

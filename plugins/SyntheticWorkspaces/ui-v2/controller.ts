@@ -1,5 +1,5 @@
 import { equalRect, matchesResizeGesture, moveCandidate, nearestEdges, resizeCandidate, type Candidate, type Edges, type Monitor, type Point, type Rect } from './geometry';
-import { directions, id, natural, packet, parseActivity, parseReply, parseSnapshot, slots, text, isMode, type Activity, type Command, type Input, type Reply, type Slot, type Snapshot, type Space, type WindowCard } from './protocol';
+import { directions, id, natural, packet, parseActivity, parseReply, parseSnapshot, slots, text, isColor, isMode, type Activity, type Command, type Input, type Reply, type Slot, type Snapshot, type Space, type WindowCard } from './protocol';
 import { decodeImage, Thumbnails } from './thumbnails';
 import { changeTileShare, dockTile, hasTile, parseTileRoot, removeTile, tileArea, tileFrames, tileHit, type TileDivider, type TileEdge, type TileRoot } from './tile-layout';
 
@@ -230,6 +230,14 @@ export class Controller {
     void this.send({ name: 'SetWorkspaceThumbnailMode', payload: { ...this.envelope(), runtimeRecordId, thumbnailMode } });
   };
 
+  setOutlineColor = (runtimeRecordId: string, color: string, saveToProfile = false) => {
+    const card = this.findCard(runtimeRecordId)?.card;
+    if (!this.state || !this.available() || !card || card.unsupported || (color !== '' && !isColor(color))) return;
+    const same = card.outlineOverride.toUpperCase() === color.toUpperCase();
+    if (saveToProfile ? !(same && card.outlineSessionOnly && card.outlineSaveEligible) : same) return;
+    void this.send({ name: 'SetWindowOutlineColor', payload: { ...this.envelope(), overviewSessionId: this.state.session, runtimeRecordId, color } });
+  };
+
   setTiling = (workspaceId: string, enabled: boolean) => {
     const state = this.state;
     const space = state?.spaces.find(item => item.id === workspaceId);
@@ -238,11 +246,16 @@ export class Controller {
       updates: [{ workspaceId, enabled, root: '' }] } });
   };
 
-  keyDown = (event: KeyboardEvent) => { if (this.state?.ownedCodes.includes(event.code)) event.preventDefault(); };
+  keyDown = (event: KeyboardEvent) => { if (this.state?.ownedCodes.includes(event.code) && !(event.target instanceof HTMLInputElement && event.target.type === 'color')) event.preventDefault(); };
   input = (value: unknown, key: unknown = '') => {
     if (!this.state?.open || ![...directions, 'confirm', 'back'].some(action => action === value)) return false;
     const action = value as Input;
     const active = document.activeElement;
+    if (active?.matches('input[type=color]')) {
+      if (action === 'back') (active as HTMLElement).blur();
+      else if (action === 'confirm') (active as HTMLElement).click();
+      return true;
+    }
     if (action !== 'back' && active?.matches('select')) return true;
     if (this.gesture) {
       if (action === 'back') { this.returnGhost(this.gesture); return true; }

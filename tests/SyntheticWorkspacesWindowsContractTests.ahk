@@ -61,6 +61,22 @@ class SyntheticWorkspaceChildSnapshotTestBackend extends WindowsSyntheticWorkspa
   }
 }
 
+class SyntheticWorkspaceOutlineTestBackend extends WindowsSyntheticWorkspaceWindowBackend {
+  ColorRef := 0x563412
+  BorderReads := 0
+
+  _hasWindowPid(windowHwnd, expectedPid) {
+    return windowHwnd = 101 && expectedPid = 1001
+  }
+
+  _readBorderColorRef(windowHwnd) {
+    this.BorderReads += 1
+    if (this.ColorRef = "unavailable")
+      throw Error("No border attribute")
+    return this.ColorRef
+  }
+}
+
 class SyntheticWorkspaceContractPlacementBackend extends WindowsSyntheticWorkspacePlacementBackend {
   __New() {
     super.__New()
@@ -672,6 +688,18 @@ class SyntheticWorkspacesWindowsContractTests {
     Yunit.Assert(!backend.VerifyPlan(plan) && InStr(backend.LastVerificationError, "property=geometry"), "an app can refuse the exact size by one pixel")
     windowPlan.Delete("resizePid")
     Yunit.Assert(backend.VerifyPlan(plan), "ordinary placement keeps its original read-back tolerance")
+  }
+
+  T42_OutlineUsesOnlyExplicitColorFromTheCurrentWindow() {
+    backend := SyntheticWorkspaceOutlineTestBackend(0, 0, 900)
+    Yunit.Assert(backend.ReadOutlineBorderColor(101, 1002) == "" && backend.ReadOutlineBorderColor(0, 1001) == "" && !backend.BorderReads, "do not query a missing or reused window")
+    Yunit.Assert(backend.ReadOutlineBorderColor(101, 1001) == "#123456", "map Windows BGR bytes to CSS RGB")
+    backend.ColorRef := 0
+    Yunit.Assert(backend.ReadOutlineBorderColor(101, 1001) == "#000000", "black is an explicit color")
+    for unavailable in [0xFFFFFFFF, 0xFFFFFFFE, -1, "unavailable"] {
+      backend.ColorRef := unavailable
+      Yunit.Assert(backend.ReadOutlineBorderColor(101, 1001) == "", "default, disabled, failed, and unsupported reads must not invent a color")
+    }
   }
 
   T41_DraftResizeRollbackUsesOnlyAnExactKnownNativeResult() {

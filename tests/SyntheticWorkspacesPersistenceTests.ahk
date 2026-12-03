@@ -76,15 +76,19 @@ class SyntheticPersistenceStoreDouble {
     this.ReopenCount := 0
     this.Closed := false
     this.FailSave := false
+    this.HasLoaded := true
+    this.WriteBlocked := false
   }
 
-  SaveNow(candidate) {
+  SaveNow(candidate, preservePendingOnFailure:=false) {
     this.SaveCount += 1
-    this.Pending := 0
     if (this.FailSave || this.Closed) {
+      if (!preservePendingOnFailure)
+        this.Pending := 0
       this.LastError := this.Closed ? "Test store is closed" : "Test disk write failed"
       return false
     }
+    this.Pending := 0
     this.Current := SyntheticWorkspaceStateSchema.Validate(candidate)
     this.LastError := ""
     return true
@@ -627,5 +631,102 @@ class SyntheticWorkspacesPersistenceTests {
         fresh.Stop()
       fixture.Stop()
     }
+  }
+
+  T15_OutlineColorSurvivesFreshHandlesAndResetsWithoutChangingPlacement() {
+    fixture := SyntheticPersistenceFixture()
+    fresh := 0
+    try {
+      editor := fixture.Runtime.Cache.GetByHwnd(fixture.EditorHwnd)
+      lastPlan := fixture.Placement.LastPlan
+      Yunit.assert(fixture.Persistence.SaveOutlineColor(editor, "#12abEf"))
+      Yunit.assert(editor.OutlineColorOverride == "#12ABEF" && !editor.HasSessionOutlineColor)
+      Yunit.assert(!fixture.Persistence.SaveOutlineColor(editor, "#12abef"), "choosing a saved color twice is a no-op")
+      saved := fixture.Store.Current
+      profile := FindSyntheticPersistenceTestProfile(saved, editor.MatchedProfileId)
+      Yunit.assert(profile["visuals"]["outlineColor"] == "12ABEF" && fixture.Placement.LastPlan = lastPlan)
+      fresh := SyntheticPersistenceFixture(saved, 2000, true)
+      freshEditor := fresh.Runtime.Cache.GetByHwnd(fresh.EditorHwnd)
+      Yunit.assert(freshEditor.OutlineColorOverride == "#12ABEF" && freshEditor.RuntimeRecordId != editor.RuntimeRecordId)
+      Yunit.assert(fresh.Persistence.SaveOutlineColor(freshEditor, "") && freshEditor.OutlineColorOverride = "")
+      Yunit.assert(!FindSyntheticPersistenceTestProfile(fresh.Store.Current, freshEditor.MatchedProfileId)["visuals"].Has("outlineColor"))
+      fresh.Persistence.ResolveWindows()
+      Yunit.assert(freshEditor.OutlineColorOverride = "" && freshEditor.BaseColor = "")
+    } finally {
+      if (IsObject(fresh))
+        fresh.Stop()
+      fixture.Stop()
+    }
+  }
+
+  T16_AmbiguousOutlineIsPrivateToTheRecordAndNeverSavesImplicitly() {
+    fixture := SyntheticPersistenceFixture(0, 1000, false, true)
+    try {
+      editor := fixture.Runtime.Cache.GetByHwnd(fixture.EditorHwnd)
+      other := fixture.Runtime.Cache.GetByHwnd(fixture.BrowserHwnd)
+      writes := fixture.Store.SaveCount
+      Yunit.assert(fixture.Persistence.SaveOutlineColor(editor, "#00ABCD"))
+      Yunit.assert(fixture.Store.SaveCount = writes && other.OutlineColorOverride = "" && editor.HasSessionOutlineColor)
+      fixture.Persistence.ResolveWindows()
+      Yunit.assert(editor.OutlineColorOverride == "#00ABCD")
+      fixture.Snapshots.SnapshotsByHwnd.Delete(fixture.BrowserHwnd)
+      fixture.Events.Emit("destroy", fixture.BrowserHwnd)
+      Yunit.assert(editor.IdentitySaveEligible && editor.OutlineColorOverride == "#00ABCD")
+      Yunit.assert(fixture.Persistence.Save(true))
+      profile := FindSyntheticPersistenceTestProfile(fixture.Store.Current, editor.MatchedProfileId)
+      Yunit.assert(!profile["visuals"].Has("outlineColor"), "a session color must not be copied to disk by a normal save")
+      Yunit.assert(fixture.Persistence.SaveOutlineColor(editor, "#00ABCD") && !editor.HasSessionOutlineColor, "only an explicit new choice saves the now unique window")
+      Yunit.assert(FindSyntheticPersistenceTestProfile(fixture.Store.Current, editor.MatchedProfileId)["visuals"]["outlineColor"] == "00ABCD")
+    } finally fixture.Stop()
+  }
+
+  T17_FailedAndInvalidOutlineEditsKeepTheOldColorAndPendingSave() {
+    fixture := SyntheticPersistenceFixture()
+    try {
+      editor := fixture.Runtime.Cache.GetByHwnd(fixture.EditorHwnd)
+      fixture.Persistence.SaveOutlineColor(editor, "#123456")
+      Yunit.assert(fixture.Persistence.Save() && IsObject(fixture.Store.Pending))
+      fixture.Store.FailSave := true
+      for invalidColor in ["#ABCDEF", 123456, "red", "#12345678", "#123456" Chr(10)] {
+        rejected := false
+        try fixture.Persistence.SaveOutlineColor(editor, invalidColor)
+        catch Error
+          rejected := true
+        Yunit.assert(rejected && editor.OutlineColorOverride == "#123456" && IsObject(fixture.Store.Pending))
+      }
+      Yunit.assert(FindSyntheticPersistenceTestProfile(fixture.Store.Current, editor.MatchedProfileId)["visuals"]["outlineColor"] == "123456")
+      fixture.Store.FailSave := false
+      fixture.Store.WriteBlocked := true
+      rejected := false
+      try fixture.Persistence.SaveOutlineColor(editor, "")
+      catch Error
+        rejected := true
+      Yunit.assert(rejected && editor.OutlineColorOverride == "#123456" && IsObject(fixture.Store.Pending))
+    } finally fixture.Stop()
+  }
+
+  T18_OutlineRechecksLiveUniquenessAndRejectsRemovedRecord() {
+    fixture := SyntheticPersistenceFixture()
+    try {
+      cache := fixture.Runtime.Cache
+      editor := cache.GetByHwnd(fixture.EditorHwnd)
+      fixture.Persistence.SaveOutlineColor(editor, "#111111")
+      writes := fixture.Store.SaveCount
+      fixture.Snapshots.AddWindow(1003, "Editor", 600)
+      duplicate := cache.Upsert(fixture.Snapshots.ReadWindowSnapshot(1003), editor.WorkspaceId)
+      Yunit.assert(editor.IdentitySaveEligible, "the older match still says unique before the next identity pass")
+      Yunit.assert(fixture.Persistence.SaveOutlineColor(editor, "#222222") && editor.HasSessionOutlineColor)
+      Yunit.assert(fixture.Store.SaveCount = writes && FindSyntheticPersistenceTestProfile(fixture.Store.Current, editor.MatchedProfileId)["visuals"]["outlineColor"] == "111111")
+      fixture.Persistence.ResolveWindows()
+      Yunit.assert(editor.OutlineColorOverride == "#222222" && duplicate.OutlineColorOverride = "")
+      nextSnapshot := fixture.Snapshots.ReadWindowSnapshot(fixture.EditorHwnd)
+      nextSnapshot["pid"] += 123
+      replacement := cache.Upsert(nextSnapshot, fixture.SourceWorkspaceId)
+      rejected := false
+      try fixture.Persistence.SaveOutlineColor(editor, "#333333")
+      catch Error
+        rejected := true
+      Yunit.assert(rejected && replacement.RuntimeRecordId != editor.RuntimeRecordId && replacement.OutlineColorOverride = "" && fixture.Store.SaveCount = writes)
+    } finally fixture.Stop()
   }
 }

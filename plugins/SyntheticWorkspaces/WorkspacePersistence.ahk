@@ -64,10 +64,13 @@ class SyntheticWorkspacePersistence {
       record.IdentitySaveStatus := result["saveEligible"] ? "Stable identity" : "Not saved - define identity"
       record.DisplayTitle := record.DefaultDisplayTitle
       record.BaseColor := record.DefaultBaseColor
+      if (!record.HasSessionOutlineColor)
+        record.OutlineColorOverride := ""
       if (record.MatchedProfileId = "")
         continue
       profile := profilesById[record.MatchedProfileId]
       if (record.LastStableProfileId != "" && record.LastStableProfileId != record.MatchedProfileId) {
+        record.HasSessionOutlineColor := false
         record.IdentitySessionChanged := false
         record.RestoredPlacementPending := false
         record.State.Desired := Map("workspaceId", record.WorkspaceId)
@@ -176,6 +179,48 @@ class SyntheticWorkspacePersistence {
     return SyntheticWorkspaceStateSchema.ThumbnailAppKey(this._thumbnailMatch(record))
   }
 
+  SaveOutlineColor(record, color) {
+    if (this._savingSettings || !IsObject(this._runtime) || this._runtime.IsApplyingTransaction())
+      throw Error("A workspace change is in progress. Try again.")
+    if (this._runtime.Cache.GetByRuntimeId(record.RuntimeRecordId) != record)
+      throw Error("This window is no longer available.")
+    if (Type(color) != "String" || (color != "" && !RegExMatch(color, "\A#[0-9A-Fa-f]{6}\z")))
+      throw ValueError("Select a six-digit RGB color or reset to automatic.")
+    color := StrUpper(color)
+    currentMatches := record.IdentitySaveEligible ? this._matcher.Evaluate(this._state["windowProfiles"], this._runtime.Cache.GetAll()) : 0
+    if (!(currentMatches is Map) || !this._canSaveRecord(record, currentMatches)) {
+      if (record.OutlineColorOverride == color && (color = "" || record.HasSessionOutlineColor))
+        return false
+      record.OutlineColorOverride := color
+      record.HasSessionOutlineColor := true
+      return true
+    }
+    if (record.OutlineColorOverride == color && !record.HasSessionOutlineColor)
+      return false
+    if (!this.Store.HasLoaded || this.Store.WriteBlocked)
+      throw Error("Workspace settings could not be loaded. The saved file was not changed.")
+    this._savingSettings := true
+    try {
+      candidate := this._runtime.IsSwitchingEnabled() ? this._buildCandidate(currentMatches) : SyntheticWorkspaceStateSchema.Validate(this._state)
+      for profile in candidate["windowProfiles"] {
+        if (profile["id"] != record.MatchedProfileId)
+          continue
+        if (color != "")
+          profile["visuals"]["outlineColor"] := SubStr(color, 2)
+        else if (profile["visuals"].Has("outlineColor"))
+          profile["visuals"].Delete("outlineColor")
+        break
+      }
+      if (!this.Store.Reopen() || !this.Store.SaveNow(candidate, true))
+        throw Error("The outline color could not be saved. The previous color is still active.")
+      this._state := candidate
+      this._localError := ""
+      record.OutlineColorOverride := color
+      record.HasSessionOutlineColor := false
+      return true
+    } finally this._savingSettings := false
+  }
+
   GetThumbnailMode(record) {
     appKey := this.GetThumbnailAppKey(record)
     if (appKey = "")
@@ -242,7 +287,7 @@ class SyntheticWorkspacePersistence {
     return this.Save(true)
   }
 
-  _buildCandidate() {
+  _buildCandidate(currentMatches:=0) {
     candidate := SyntheticWorkspaceStateSchema.Validate(this._state)
     runtime := this._runtime
     candidate["activeWorkspaceId"] := runtime.Model.GetActiveWorkspaceId()
@@ -250,7 +295,8 @@ class SyntheticWorkspacePersistence {
     profilesById := Map()
     for profile in candidate["windowProfiles"]
       profilesById[profile["id"]] := profile
-    currentMatches := this._matcher.Evaluate(candidate["windowProfiles"], runtime.Cache.GetAll())
+    if (!(currentMatches is Map))
+      currentMatches := this._matcher.Evaluate(candidate["windowProfiles"], runtime.Cache.GetAll())
     for record in runtime.Cache.GetAll() {
       if (!this._canSaveRecord(record, currentMatches) || !profilesById.Has(record.MatchedProfileId))
         continue
@@ -333,6 +379,10 @@ class SyntheticWorkspacePersistence {
   }
 
   _applyVisuals(record, visuals) {
+    if (!record.HasSessionOutlineColor) {
+      outlineColor := visuals.Get("outlineColor", "")
+      record.OutlineColorOverride := outlineColor = "" ? "" : "#" outlineColor
+    }
     if (visuals.Has("customTitle") && visuals["customTitle"] != "")
       record.DisplayTitle := visuals["customTitle"]
     if (visuals.Has("color") && visuals["color"] != "")

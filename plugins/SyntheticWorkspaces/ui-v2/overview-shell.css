@@ -23,7 +23,7 @@ button:focus-visible, select:focus-visible, summary:focus-visible, [tabindex]:fo
 .window-rect { appearance: none; position: absolute; min-width: 2px; min-height: 2px; display: block; padding: 0; border: 0; border-radius: 4px; background: var(--window-color, #526d8b); color: white; overflow: hidden; isolation: isolate; cursor: grab; touch-action: none; user-select: none; }
 .window-rect.drag-shadow { visibility: hidden; }
 .window-rect.active-window { z-index: 3; }
-.window-rect.active-window::after { content: ''; position: absolute; inset: 0; z-index: 3; border: 3px solid color-mix(in srgb, var(--window-color) 80%, white); box-shadow: inset 0 0 0 1px #10151b; border-radius: inherit; pointer-events: none; }
+.window-rect.active-window::after { content: ''; position: absolute; inset: 0; z-index: 3; border: 3px solid var(--window-outline, #ddebff); box-shadow: inset 0 0 0 1px #10151b, inset 0 0 0 2px #ffffff78; border-radius: inherit; pointer-events: none; }
 .window-rect.selected-window { z-index: 4; }
 .window-rect.selected-window::before { content: ''; position: absolute; inset: min(4px, 12%); z-index: 4; border: 1px dashed white; box-shadow: 0 0 0 1px #10151b; border-radius: 2px; pointer-events: none; }
 .window-rect.floating-window { z-index: 6; box-shadow: 0 4px 14px #0e15276b; }
@@ -68,6 +68,10 @@ button:focus-visible, select:focus-visible, summary:focus-visible, [tabindex]:fo
 .controls summary { cursor: pointer; padding: 6px 8px; }
 .controls label { display: grid; grid-template-columns: 3.5em minmax(0, 1fr); align-items: center; gap: 4px; margin: 0 8px 6px; }
 .controls select { min-width: 0; background: #25313e; color: #e8edf3; border: 1px solid #47586c; }
+.outline-tools { display: flex; align-items: center; gap: 6px; margin: 0 8px; }
+.outline-tools label { margin: 0; }
+.outline-tools input { width: 32px; height: 24px; padding: 1px; border: 0; border-radius: 4px; background: #25313e; cursor: pointer; }
+.outline-help { margin: 4px 8px 7px; }
 .layout-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; }
 .layout-controls label { display: flex; align-items: center; gap: 5px; margin: 0; font-size: 12px; color: #b4c0ce; }
 .layout-toggle { padding: 3px 7px; border: 0; border-radius: 4px; background: #25313e; color: #e8edf3; font-size: 11px; cursor: pointer; }

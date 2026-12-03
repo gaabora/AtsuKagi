@@ -17,6 +17,8 @@ class SyntheticWorkspaceRuntimeWindowRecord {
     this.IdentitySessionLabel := ""
     this.IdentitySaveStatus := "Not saved - define identity"
     this.IdentitySessionChanged := false
+    this.OutlineColorOverride := ""
+    this.HasSessionOutlineColor := false
     this.LastStableProfileId := ""
     this.RestoredPlacementPending := false
     this.UpdateSnapshot(snapshot)

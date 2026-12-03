@@ -733,7 +733,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
       this._callbackNames.Push(commandName)
     }
     if (this._renderer = "v2") {
-      for commandName in ["ResizeWorkspaceWindow", "StageWorkspaceLayout"] {
+      for commandName in ["ResizeWorkspaceWindow", "StageWorkspaceLayout", "SetWindowOutlineColor"] {
         view.AddCallbackToScript(commandName, this._dispatchCommand.Bind(this, commandName))
         this._callbackNames.Push(commandName)
       }
@@ -851,7 +851,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
         this.OnCommandStarted.Call()
         scopeStarted := true
       }
-      usesMonitor := (commandName = "MoveWorkspaceWindow" && request.Has("placement")) || (this._renderer = "v2" && (commandName = "ResizeWorkspaceWindow" || commandName = "StageWorkspaceLayout"))
+      usesMonitor := (commandName = "MoveWorkspaceWindow" && request.Has("placement")) || (this._renderer = "v2" && (commandName = "ResizeWorkspaceWindow" || commandName = "StageWorkspaceLayout" || commandName = "SetWindowOutlineColor"))
       response := usesMonitor ? this._commandCallback.Call(commandName, request, this._previewMonitor) : this._commandCallback.Call(commandName, request)
       if (response is Map && response.Get("state", 0) is Map) {
         response := response.Clone()

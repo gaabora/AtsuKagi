@@ -1,11 +1,13 @@
 import { equalRect, intersects, type Monitor, type Rect } from './geometry';
-import { id, isMode, natural, packet, type Command, type Slot, type TileUpdate, type WindowMode } from './protocol';
+import { id, isColor, isMode, natural, packet, type Command, type Slot, type TileUpdate, type WindowMode } from './protocol';
 import { hasTile, parseTileRoot, tileArea, tileFrames, type TileRoot } from './tile-layout';
 
-type Options = { screen: 'left' | 'right'; shell: boolean; snap: boolean; delay: number; reject: boolean; busy: number; tiles?: true };
+type Options = { screen: 'left' | 'right'; shell: boolean; snap: boolean; delay: number; reject: boolean; busy: number; tiles?: true; pendingProfile?: true };
 type Card = {
   runtimeRecordId: string; workspaceId: string; title: string; appName: string; color: string; icon: string; geometry: Rect; isActive: boolean;
   isLastActive: boolean; focusRank: number; canPlace: boolean; canResize: boolean; thumbnailMode: WindowMode; thumbnailAppId: string;
+  outlineOverride: string; borderColor: string; outlineSaveEligible: boolean; outlineSessionOnly: boolean;
+  unsupported?: true;
 };
 type Space = { id: string; slot: Slot; label: string; directionLabel: string; color: string; windows: Card[]; isActive: boolean; tiledMonitorKeys: string[];
   tilePreview?: { monitorKey: string; root: TileRoot } };
@@ -34,7 +36,8 @@ export function fixtureOptions(url: URL): Options {
   const query = url.searchParams;
   const milliseconds = (key: string) => Math.min(5000, Math.max(0, Math.round(Number(query.get(key)) || 0)));
   return { screen: query.get('screen') === 'right' ? 'right' : 'left', shell: query.get('focus') === 'shell', snap: query.get('snap') === 'on',
-    delay: milliseconds('delay'), reject: query.get('result') === 'reject', busy: milliseconds('busy'), ...(query.get('tiles') === 'on' ? { tiles: true } : {}) };
+    delay: milliseconds('delay'), reject: query.get('result') === 'reject', busy: milliseconds('busy'), ...(query.get('tiles') === 'on' ? { tiles: true } : {}),
+    ...(query.get('outline') === 'profile' ? { pendingProfile: true } : {}) };
 }
 
 export function makeFixture(options: Options, buildIcon = (_color: string, _letter: string) => '') {
@@ -50,6 +53,8 @@ export function makeFixture(options: Options, buildIcon = (_color: string, _lett
     const workspace = workspaces.find(item => item.slot === slot)!;
     const windowId = 'sample-' + name;
     workspace.windows.push({ runtimeRecordId: windowId, workspaceId: workspace.id, title, appName: name, color, geometry: frame, icon: icon ? buildIcon(color, name[0].toUpperCase()) : '',
+      outlineOverride: options.pendingProfile && name === 'terminal' ? '#D585F2' : '', borderColor: name === 'editor' ? '#85BBF2' : '', outlineSaveEligible: name !== 'tool',
+      outlineSessionOnly: !!options.pendingProfile && (name === 'terminal' || name === 'reader'),
       isActive: confirmed.activeWindowRuntimeId === windowId, isLastActive: focusRank === 1 && workspace.id !== confirmed.activeWorkspaceId, focusRank,
       canPlace: true, canResize: true, thumbnailMode: 'resize', thumbnailAppId: 'app-' + name });
   };
@@ -64,6 +69,13 @@ export function makeFixture(options: Options, buildIcon = (_color: string, _lett
   add('s', 'media', 'Media - no history yet', rect(146, 210, 880, 480), '#9D57CE');
   add('se', 'archive', 'Archive on right screen', rect(1790, 160, 720, 435), '#B46A31', 1);
 
+  if (options.pendingProfile) {
+    add('sw', 'offline', 'Unavailable window', rect(180, 110, 640, 430), '#788391', 0, false);
+    const offline = workspaces.find(space => space.slot === 'sw')!.windows[0];
+    offline.unsupported = true;
+    offline.canPlace = offline.canResize = offline.outlineSaveEligible = false;
+    offline.thumbnailAppId = '';
+  }
   if (options.tiles) add('e', 'project-log', 'Project log', rect(previewMonitor.workLeft + 480, previewMonitor.workTop + 190, 450, 320), '#257DAD');
   const history: Command[] = [];
   const drafts = new Map<string, StagedFrame>();
@@ -226,6 +238,16 @@ export function makeFixture(options: Options, buildIcon = (_color: string, _lett
         if (card.geometry.width !== frame.width || card.geometry.height !== frame.height) return reply(false, 'A move must keep the displayed size.');
       } else if (source !== target || !equalRect(command.payload.resize.expected, card.geometry)) return reply(false, 'The fixture resize source changed.');
       stageFrame({ runtimeRecordId, workspaceId: target.id, frame: rect(frame.left, frame.top, frame.width, frame.height) });
+    } else if (command.name === 'SetWindowOutlineColor') {
+      const { color, overviewSessionId } = command.payload;
+      const original = find(confirmed, runtimeRecordId);
+      if (!original || !card || card.unsupported || !intersects(card.geometry, previewMonitor) || overviewSessionId !== confirmed.overviewSessionId ||
+        (color !== '' && !isColor(color))) return reply(false, 'The fixture window or color is not available.');
+      if (original.outlineOverride === color.toUpperCase() && (original.outlineSaveEligible ? !original.outlineSessionOnly : !color || original.outlineSessionOnly)) return reply(true);
+      original.outlineOverride = color.toUpperCase();
+      original.outlineSessionOnly = !original.outlineSaveEligible;
+      confirmed.modelRevision++;
+      return reply(true);
     } else if (command.name === 'SetWorkspaceThumbnailMode') {
       const original = find(confirmed, runtimeRecordId);
       if (!original || !isMode(command.payload.thumbnailMode)) return reply(false, 'The mock thumbnail option is invalid.');
@@ -273,7 +295,7 @@ function install() {
     brush.fillText(letter, 24, 25);
     return canvas.toDataURL('image/png');
   });
-  const names: Command['name'][] = ['GetWorkspaceOverviewState', 'SwitchWorkspace', 'FocusWorkspaceWindow', 'MoveWorkspaceWindow', 'ResizeWorkspaceWindow', 'CloseWorkspaceOverview', 'SetWorkspaceThumbnailMode'];
+  const names: Command['name'][] = ['GetWorkspaceOverviewState', 'SwitchWorkspace', 'FocusWorkspaceWindow', 'MoveWorkspaceWindow', 'ResizeWorkspaceWindow', 'CloseWorkspaceOverview', 'SetWorkspaceThumbnailMode', 'SetWindowOutlineColor'];
   if (options.tiles) names.push('StageWorkspaceLayout');
   const bridge = () => (window as unknown as { WorkspaceOverview?: Delivery }).WorkspaceOverview;
   let sequence = 0;
@@ -369,7 +391,7 @@ function install() {
     document.addEventListener('keydown', event => {
       if (event.repeat) return;
       if (event.code === 'F2' && !fixture.state.isOpen) { event.preventDefault(); reopen(); }
-      else if (bindings[event.code]) { event.preventDefault(); bridge()?.input(bindings[event.code], event.key); }
+      else if (bindings[event.code] && !(event.target instanceof HTMLInputElement && event.target.type === 'color')) { event.preventDefault(); bridge()?.input(bindings[event.code], event.key); }
     });
   }, { once: true });
 }

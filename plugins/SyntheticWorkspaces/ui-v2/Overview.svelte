@@ -1,17 +1,25 @@
 <script lang="ts">
   import IconButton from '@karatala/ui-komandir/IconButton.svelte';
+  import { SvelteMap } from 'svelte/reactivity';
   import type { Controller } from './controller';
-  import { slots } from './protocol';
+  import { slots, type WindowCard } from './protocol';
+  import { loadedIconAccent, outlineSpaces, windowOutline } from './outline';
   import { project, type Rect } from './geometry';
   import { hasTile, tileArea, tileDividers, type TileDivider } from './tile-layout';
 
   const { controller }: { controller: Controller } = $props();
   let choice = $state('');
   let layoutChoice = $state('');
+  let outlineChoice = $state('');
+  const iconSwatches = new SvelteMap<string, string>();
   let copyStatus = $state('');
   const view = { subscribe: (listener: Parameters<Controller['subscribe']>[0]) => controller.subscribe(listener) };
   const unitRect = { left: 0, top: 0, width: 100, height: 100 };
   const state = $derived($view.state);
+  const outlineGroups = $derived(outlineSpaces(state?.spaces ?? []));
+  const preferredWindow = $derived(outlineChoice || $view.selectedWindow || outlineGroups.find(space => space.active)?.focusedWindow || '');
+  const outlineCard = $derived(outlineGroups.flatMap(space => space.cards).find(card => card.id === preferredWindow));
+  const selectedOutline = $derived(outlineCard ? windowOutline(outlineCard, iconSwatches.get(outlineCard.id) ?? '') : null);
   const layoutSpaces = $derived(state?.spaces.filter(space => space.tilePreview || !space.tiledMonitorKeys.includes(state?.monitor?.key ?? '')) ?? []);
   const layoutSpace = $derived(layoutSpaces.find(space => space.id === layoutChoice) || layoutSpaces.find(space => space.slot === $view.selected) || layoutSpaces[0]);
   const draftCount = $derived(state?.draftCount ?? 0);
@@ -48,6 +56,26 @@
     }
     update(image);
     return { update };
+  }
+
+  function readSwatch(node: HTMLImageElement, initial: { card: WindowCard; needed: boolean }) {
+    let target = initial;
+    function sample() {
+      if (target.needed && node.getAttribute('src') === target.card.icon && node.complete && node.naturalWidth) {
+        iconSwatches.set(target.card.id, loadedIconAccent(node));
+      }
+    }
+    node.addEventListener('load', sample);
+    sample();
+    return {
+      update(next: typeof initial) {
+        if (next.card.id === target.card.id && next.card.icon === target.card.icon && next.needed === target.needed) return;
+        iconSwatches.delete(target.card.id);
+        target = next;
+        sample();
+      },
+      destroy() { node.removeEventListener('load', sample); iconSwatches.delete(target.card.id); }
+    };
   }
 
   async function copyJournal() {
@@ -96,6 +124,43 @@
           <p class="hints">Drop on a tile edge to split · Alt + drag to float · Drag a divider to resize</p>
         {/if}
         <p id="activity-status" class="status" role="status">{$view.ghost?.tile?.problem || $view.message}</p>
+        {#if outlineGroups.length}
+          <details id="outline-panel">
+            <summary>Window outline</summary>
+            <label>Window <select id="outline-window" value={outlineCard?.id || ''} onchange={event => { outlineChoice = event.currentTarget.value; }}>
+              <option value="" disabled>Choose a window</option>
+              {#each outlineGroups as space (space.id)}
+                <optgroup label={space.name || space.direction}>
+                  {#each space.cards as card (card.id)}<option value={card.id}>{card.title}</option>{/each}
+                </optgroup>
+              {/each}
+            </select></label>
+            {#if outlineCard && selectedOutline}
+              {#key state?.session + ':' + outlineCard.id}
+                <div class="outline-tools">
+                  <label>Color <input type="color" id="outline-color" value={selectedOutline.color} disabled={!$view.available} onchange={event => {
+                    if (!outlineCard || !selectedOutline || !event.currentTarget.isConnected) return;
+                    const input = event.currentTarget;
+                    const color = input.value;
+                    input.value = selectedOutline.color;
+                    controller.setOutlineColor(outlineCard.id, color);
+                  }} /></label>
+                  <span>{selectedOutline.source}</span>
+                  <IconButton id="outline-reset" label="Reset to automatic color" title="Reset to automatic color" ghost disabled={!$view.available || !outlineCard.outlineOverride}
+                    onclick={() => { if (outlineCard) controller.setOutlineColor(outlineCard.id, ''); }}>
+                    <svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.6-6.4L3 8m0-5v5h5"/></svg>
+                  </IconButton>
+                  {#if outlineCard.outlineSessionOnly && outlineCard.outlineSaveEligible}
+                    <button id="outline-save-profile" class="layout-toggle" type="button" disabled={!$view.available}
+                      onclick={() => { if (outlineCard) controller.setOutlineColor(outlineCard.id, outlineCard.outlineOverride, true); }}>Save to profile</button>
+                  {/if}
+                </div>
+                <p class="outline-help hints">Marks this window when it was last active.
+                  {outlineCard.outlineSaveEligible ? (outlineCard.outlineSessionOnly ? 'This choice is temporary. You can now save it.' : 'Custom colors stay with its window profile.') : 'For this session only.'}</p>
+              {/key}
+            {/if}
+          </details>
+        {/if}
         {#if app}
           <details id="thumbnail-panel">
             <summary>App thumbnails</summary>
@@ -145,11 +210,13 @@
               style:--tile-shift={to ? frameTransform(at, to) : undefined}
               data-runtime-record-id={card.id} tabindex="-1" aria-label={card.title} aria-disabled={!$view.available} title={card.title}
               style:left={at.left + '%'} style:top={at.top + '%'} style:width={at.width + '%'} style:height={at.height + '%'}
-              style:--window-color={card.color} onpointerdown={event => controller.pointerDown(event, card.id)}
+              style:--window-color={card.color} style:--window-outline={space.focusedWindow === card.id ? windowOutline(card, iconSwatches.get(card.id) ?? '').color : undefined}
+              onpointerdown={event => controller.pointerDown(event, card.id)}
               onclick={event => { if (!event.detail) controller.focusWindow(card.id); }}>
               <span class="image-anchor" use:showImage={ghosted ? undefined : thumbnails.get(card.id)}></span>
               <span class="window-title">{card.title}</span>
-              {#if card.icon}<img class="window-icon" src={card.icon} alt="" draggable="false" />{:else}<span class="window-fallback">{label(card.appName)}</span>{/if}
+              {#if card.icon}<img class="window-icon" src={card.icon} alt="" draggable="false"
+                use:readSwatch={{ card, needed: !card.outlineOverride && !card.borderColor && (space.focusedWindow === card.id || outlineCard?.id === card.id) }} />{:else}<span class="window-fallback">{label(card.appName)}</span>{/if}
             </button>
           {/each}
           {#each tileDividers(splitter?.root ?? tileRoot, workArea) as divider (divider.path)}

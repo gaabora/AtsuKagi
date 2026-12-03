@@ -392,7 +392,7 @@ class SyntheticWorkspacesOverviewHostTests {
     peer := host.PeerView
     try {
       host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7), false, true)
-      Yunit.assert(view.Callbacks.Count = 8 && peer.Callbacks.Count = 8 && view.Callbacks.Has("ResizeWorkspaceWindow") && view.Callbacks.Has("StageWorkspaceLayout"))
+      Yunit.assert(view.Callbacks.Count = 9 && peer.Callbacks.Count = 9 && view.Callbacks.Has("ResizeWorkspaceWindow") && view.Callbacks.Has("StageWorkspaceLayout") && peer.Callbacks.Has("SetWindowOutlineColor"))
       Yunit.assert(host._assetResourcePath("overview.js") == "plugins\SyntheticWorkspaces\ui-v2\overview.js")
       Yunit.assert(legacy._assetResourcePath("overview.js") == "plugins\SyntheticWorkspaces\ui\overview.js")
       Yunit.assert(view.Control.Routes.Count = 3 && peer.Control.Routes.Count = 3, "v2 must not expose extra URLs")

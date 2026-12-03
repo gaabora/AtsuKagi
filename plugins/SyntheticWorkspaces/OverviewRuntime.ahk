@@ -23,6 +23,7 @@ class SyntheticWorkspaceOverviewRuntime {
     this.ThumbnailCoordinator := 0
     this._thumbnailAppIds := Map()
     this._thumbnailViewIds := Map()
+    this._borderColors := Map()
     this.LastError := ""
     this._running := false
     this._open := false
@@ -356,10 +357,17 @@ class SyntheticWorkspaceOverviewRuntime {
       if (!(payload is Map))
         throw ValueError("The overview command must contain a JSON object")
       this._validateCommand(commandName, payload)
+      if (commandName = "SetWindowOutlineColor")
+        this._requireOverviewSession(payload)
       placement := payload.Has("placement") ? this._placementForView(payload["placement"], viewMonitor) : 0
       if (commandName = "GetWorkspaceOverviewState")
         return this._reply(true, requestId)
       requestFingerprint := commandName "|" this._json(payload)
+      if (commandName = "SetWindowOutlineColor") {
+        if (!(viewMonitor is Map))
+          throw ValueError("Select a window in this monitor view")
+        requestFingerprint .= "|view:" viewMonitor["key"]
+      }
       if (this._requestReplies.Has(requestId)) {
         if (this._requestFingerprints[requestId] != requestFingerprint)
           return this._reply(false, requestId, "request-id-reused", "This request ID was already used for another command")
@@ -412,6 +420,12 @@ class SyntheticWorkspaceOverviewRuntime {
             this.Runtime.MoveWindowToWorkspace(payload["workspaceId"], record.Hwnd, true, record.RuntimeRecordId, context)
         case "SetWorkspaceThumbnailMode":
           this._setThumbnailMode(payload["runtimeRecordId"], payload["thumbnailMode"])
+        case "SetWindowOutlineColor":
+          record := this._requireRecord(payload["runtimeRecordId"])
+          if (record.Classification != "managed" || !this._isPreviewRoot(record) || !this._outlineCardOnMonitor(record, state, viewMonitor))
+            throw ValueError("Select a managed window in this monitor view")
+          if (this.Runtime.Persistence.SaveOutlineColor(record, payload["color"]))
+            this.RequestUpdate()
         case "CloseWorkspaceOverview":
           if (this.UseOverviewV2)
             this._exitV2("", "", context)
@@ -433,6 +447,7 @@ class SyntheticWorkspaceOverviewRuntime {
     this._capturedFocusId := ""
     this._open := false
     this._draft.Clear()
+    this._borderColors.Clear()
     this._layoutDraft.Clear()
     this._draftBasePins.Clear()
     this._draftBaseState := 0
@@ -1067,6 +1082,10 @@ class SyntheticWorkspaceOverviewRuntime {
           "sessionLabel", record.IdentitySessionLabel, "saveStatus", record.IdentitySaveStatus)
         if (this.UseOverviewV2) {
           observed := record.State.Observed
+          window["outlineOverride"] := record.OutlineColorOverride
+          window["outlineSaveEligible"] := !!record.IdentitySaveEligible
+          window["outlineSessionOnly"] := !!record.HasSessionOutlineColor
+          window["borderColor"] := record.OutlineColorOverride = "" ? this._outlineBorderColor(record) : ""
           nativeFrame := observed.Get("geometry", 0)
           hasNativeFrame := this._validFrame(nativeFrame)
           window["canPlace"] := canPlace && hasNativeFrame
@@ -1232,6 +1251,35 @@ class SyntheticWorkspaceOverviewRuntime {
     }
   }
 
+  _outlineCardOnMonitor(record, state, monitor) {
+    edit := this._draft.Get(record.RuntimeRecordId, 0)
+    workspaceId := edit is Map ? edit["workspaceId"] : record.WorkspaceId
+    for workspace in state["workspaces"] {
+      if (workspace["id"] != workspaceId)
+        continue
+      for card in workspace["windows"] {
+        if (card["runtimeRecordId"] != record.RuntimeRecordId)
+          continue
+        frame := card["geometry"]
+        return frame["left"] < monitor["left"] + monitor["width"] && frame["left"] + frame["width"] > monitor["left"]
+          && frame["top"] < monitor["top"] + monitor["height"] && frame["top"] + frame["height"] > monitor["top"]
+      }
+    }
+    return false
+  }
+
+  _outlineBorderColor(record) {
+    if (!this._open || record.Classification != "managed" || !this.Runtime.HasProp("WindowBackend") || !HasMethod(this.Runtime.WindowBackend, "ReadOutlineBorderColor"))
+      return ""
+    runtimeId := record.RuntimeRecordId
+    if (!this._borderColors.Has(runtimeId)) {
+      color := ""
+      try color := this.Runtime.WindowBackend.ReadOutlineBorderColor(record.Hwnd, record.Pid)
+      this._borderColors[runtimeId] := this._color(color, "")
+    }
+    return this._borderColors[runtimeId]
+  }
+
   _stoppedMessage() {
     return "Workspace switching is stopped. Restore the windows or reload the app."
   }
@@ -1307,6 +1355,10 @@ class SyntheticWorkspaceOverviewRuntime {
         requiredKeys.Push("overviewSessionId", "monitorKey", "updates")
       case "SetWorkspaceThumbnailMode":
         requiredKeys.Push("runtimeRecordId", "thumbnailMode")
+      case "SetWindowOutlineColor":
+        if (!this.UseOverviewV2)
+          throw ValueError("Outline editing needs overview v2")
+        requiredKeys.Push("runtimeRecordId", "overviewSessionId", "color")
       case "CloseWorkspaceOverview":
       default:
         throw ValueError("Unknown overview command")
@@ -1340,6 +1392,8 @@ class SyntheticWorkspaceOverviewRuntime {
     }
     if (payload.Has("thumbnailMode") && !SyntheticWorkspaceStateSchema.IsThumbnailMode(payload["thumbnailMode"]))
       throw ValueError("The thumbnail mode is invalid")
+    if (payload.Has("color") && (Type(payload["color"]) != "String" || (payload["color"] != "" && !RegExMatch(payload["color"], "i)^#[0-9a-f]{6}\z"))))
+      throw ValueError("Select a six-digit outline color or reset it")
   }
 
   _placementForView(placement, viewMonitor) {

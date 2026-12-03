@@ -10,6 +10,7 @@ class WindowsSyntheticWorkspaceWindowBackend {
   static MONITOR_DEFAULTTONEAREST := 2
   static DWMWA_EXTENDED_FRAME_BOUNDS := 9
   static DWMWA_CLOAKED := 14
+  static DWMWA_BORDER_COLOR := 34
   static PROCESS_QUERY_LIMITED_INFORMATION := 0x1000
   static TOKEN_QUERY := 0x0008
   static TOKEN_ELEVATION := 20
@@ -106,8 +107,29 @@ class WindowsSyntheticWorkspaceWindowBackend {
   }
 
   IsThumbnailTargetCurrent(windowHwnd, expectedPid) {
+    return this._hasWindowPid(windowHwnd, expectedPid)
+  }
+
+  _hasWindowPid(windowHwnd, expectedPid) {
     actualPid := 0
     return !!DllCall("GetWindowThreadProcessId", "Ptr", windowHwnd, "UInt*", &actualPid, "UInt") && actualPid = expectedPid
+  }
+
+  ReadOutlineBorderColor(windowHwnd, expectedPid) {
+    if (!windowHwnd || !expectedPid || !this._hasWindowPid(windowHwnd, expectedPid))
+      return ""
+    try colorRef := this._readBorderColorRef(windowHwnd)
+    catch
+      return ""
+    if (colorRef < 0 || colorRef > 0xFFFFFF)
+      return ""
+    return Format("#{:02X}{:02X}{:02X}", colorRef & 255, (colorRef >> 8) & 255, (colorRef >> 16) & 255)
+  }
+
+  _readBorderColorRef(windowHwnd) {
+    colorRef := 0xFFFFFFFF
+    result := DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", windowHwnd, "UInt", WindowsSyntheticWorkspaceWindowBackend.DWMWA_BORDER_COLOR, "UInt*", &colorRef, "UInt", 4, "Int")
+    return result = 0 ? colorRef : -1
   }
 
   ReadWindowSnapshots(windowHwnds) {

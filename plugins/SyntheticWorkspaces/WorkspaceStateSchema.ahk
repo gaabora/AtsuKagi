@@ -188,12 +188,12 @@ class SyntheticWorkspaceStateSchema {
   }
 
   static _visuals(visuals, path, broad) {
-    keys := broad ? ["icon", "baseColor", "sameAppColorPreset"] : ["customTitle", "titleFormat", "icon", "color"]
+    keys := broad ? ["icon", "baseColor", "sameAppColorPreset"] : ["customTitle", "titleFormat", "icon", "color", "outlineColor"]
     this._keys(visuals, keys, [], path)
     result := Map()
     for fieldName, fieldValue in visuals {
       fieldPath := path "." fieldName
-      if (fieldName = "color" || fieldName = "baseColor")
+      if (fieldName = "color" || fieldName = "baseColor" || fieldName = "outlineColor")
         result[fieldName] := this._color(fieldValue, fieldPath)
       else if (fieldName = "titleFormat") {
         format := this._text(fieldValue, fieldPath, true)

@@ -143,11 +143,11 @@ These items are outside the current design:
 - ✅ Prove the [Windows capture prototype](plugins/SyntheticWorkspaces/Windows/THUMBNAIL_CAPTURE_HELPER.md) with test-owned windows. Eight native checks passed, including frame content and size, resize, a covered window, protected and unavailable targets, and unchanged focus. Haribol does not launch the helper yet.
 - ✅ Connect cached window images and per-app refresh settings in [`OVERVIEW-11`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-11). The queue, pipe, settings, and hidden WebView checks cover bounded background work, updates after resize, Off, and stable grid nodes.
 - [ ] Check the full thumbnail path after an approved restart of the real app. Verify that cached images do not slow workspace switches.
-- [ ] Add configurable last-active outline colors in [`OVERVIEW-11`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-11).
+- ✅ Add configurable last-active outline colors in [`OVERVIEW-11`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-11). A hidden WebView checks the picker and reset while a tile draft is open. Fake windows check unique profile saves, session-only choices, and stale records.
 - ✅ Add freeform drops and alignment guides in [`OVERVIEW-11`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-11). Automated checks cover same- and cross-workspace moves, delayed confirmation, rollback, exact positions, and the shared nearest-edge rule. Native WinDrag guides ignore inactive workspace windows.
 - [ ] Check freeform drops and WinDrag guides on live windows after a reload. Check the inactive workspace cover and watch for a jump when the overview hands off the pending card.
 - ✅ Add opt-in tiled drops, split ratios, and floating placement in [`OVERVIEW-14`](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-14). Automated checks cover staged changes, delayed entry, and freeform restoration.
-- [ ] Measure command and render time separately. Use the existing per-run journal and a large sample of ignored and managed windows. Find where full native reads are still needed before reducing them. Keep fresh identity, verification, and rollback checks in [`STATE-6`](SYNTHETIC_WORKSPACES_STATE.md#state-6).
+- ✅ Measure the draft command and view update separately in the hidden v2 sample: 96 managed windows and 405 ignored. In two runs the host took 95-97 ms, including 22-23 ms for state JSON and 23-24 ms for reply JSON. From receipt, the view took 5-33 ms to update the DOM and 18-59 ms to reach the next frame callback. No full or single-window reads, placement, or saves occurred on stage. These are sample times, not physical paint or live desktop times. Keep the fresh identity, verification, and rollback checks on apply in [`STATE-6`](SYNTHETIC_WORKSPACES_STATE.md#state-6).
 - [ ] With an approved desktop test, check actual cover colors and the overview on real monitors without changing the saved assignments.
 
 <a id="plan-11"></a>
@@ -169,7 +169,7 @@ These items are outside the current design:
 - ✅ Save settings window bounds per app config. Check negative coordinates, missing monitors, and close/exit paths without changing the user settings.
 - [ ] After an ordinary app reload, measure input and switch time again in the user session and check settings bounds on real monitors.
 - ✅ Add and check nested tile insertion, divider motion, and floating cards in [the v2 browser preview](SYNTHETIC_WORKSPACES_OVERVIEW.md#overview-14). The preview uses sample windows and no Trellis code or CSS.
-- [ ] Check reduced motion and a refused tile drop in the browser preview.
+- ✅ Check a refused tile drop in headless Edge. A narrow tile refuses the split, keeps the prior draft and frame, and sends no command. The card returns with one animation in normal mode and none with reduced motion.
 
 <a id="plan-13"></a>
 ## PLAN-13: Edit in the overview, apply on exit

@@ -334,6 +334,7 @@ A unique window profile may contain:
 - One workspace assignment for the MVP.
 - Monitor-specific normalized freeform geometry.
 - Custom display title, title format, icon, and per-window color override.
+- The v2 overview ring has its own optional `visuals.outlineColor` in a unique window profile. Store six RGB hex digits without `#`; omit the field for automatic color. A session choice stays with its runtime record and is not saved by later placement or matching.
 - Later optional inactive-window handling override: `inherit`, `cover`, `minimize`, or `offscreen`.
 
 Do not apply placement or workspace assignment from a profile that currently matches several windows.

@@ -300,6 +300,20 @@ class SyntheticWorkspacesStateSchemaTests {
     AssertSyntheticWorkspaceSchemaRejected(state, "sparse arrays must fail", "empty array entries")
   }
 
+  ProfileOutlineColorIsSeparateFromCardAndAppColors() {
+    state := CreateSyntheticWorkspaceSchemaFixture()
+    visuals := state["windowProfiles"][1]["visuals"]
+    visuals["color"] := "123456"
+    visuals["outlineColor"] := "abcdef"
+    normalized := SyntheticWorkspaceStateSchema.Validate(state)["windowProfiles"][1]["visuals"]
+    Yunit.Assert(normalized["outlineColor"] == "ABCDEF" && normalized["color"] == "123456")
+    visuals["outlineColor"] := "#abcdef"
+    AssertSyntheticWorkspaceSchemaRejected(state, "saved outline must use six digits without #", "six-digit")
+    visuals.Delete("outlineColor")
+    state["appVisualRules"] := [Map("id", "app-editor", "priority", 0, "match", Map("executableName", "editor.exe"), "visuals", Map("outlineColor", "123456"))]
+    AssertSyntheticWorkspaceSchemaRejected(state, "an app rule cannot override one window's outline", "unknown")
+  }
+
   ThumbnailRulesRequireOneExactAppAndKnownMode() {
     state := SyntheticWorkspaceStateSchema.CreateDefault()
     rule := Map("id", "app-editor", "priority", 0, "match", Map("executablePath", "C:\Apps\Editor.exe"), "visuals", Map(), "thumbnailMode", "off")

@@ -336,7 +336,63 @@ class SyntheticOverviewThumbnailDouble {
   }
 }
 
+class SyntheticOverviewOutlineDouble {
+  LastError := ""
+  Reads := 0
+  Saves := 0
+  ReadOutlineBorderColor(windowHwnd, expectedPid) {
+    this.Reads += 1
+    return windowHwnd = 1001 ? "#123456" : ""
+  }
+  SaveOutlineColor(record, color) {
+    this.Saves += 1
+    record.OutlineColorOverride := color
+    record.HasSessionOutlineColor := !record.IdentitySaveEligible && color != ""
+    return true
+  }
+}
+
 class SyntheticWorkspacesOverviewTests {
+  OutlineCommandKeepsTheDraftAndRejectsAnOldSession() {
+    fixture := SyntheticOverviewFixture()
+    overview := fixture.Overview
+    runtime := fixture.Runtime
+    colors := SyntheticOverviewOutlineDouble()
+    runtime.WindowBackend := colors
+    runtime.Persistence := colors
+    record := runtime.Cache.GetByHwnd(1001)
+    overview.UseOverviewV2 := true
+    try {
+      overview.GetState()
+      Yunit.Assert(!colors.Reads, "a closed overview does not inspect window borders")
+      overview.Show()
+      state := overview.GetState()
+      beforeReads := colors.Reads
+      card := state["workspaces"][1]["windows"][1]
+      Yunit.Assert(beforeReads = 2 && card["borderColor"] == "#123456" && card["outlineOverride"] = "")
+      payload := Map("requestId", "outline-picker", "basedOnRevision", state["commandRevision"], "overviewSessionId", state["overviewSessionId"], "runtimeRecordId", record.RuntimeRecordId, "color", "#352211")
+      monitor := Map("key", "left", "left", 0, "top", 0, "width", 1000, "height", 800)
+      other := Map("key", "right", "left", 1000, "top", 0, "width", 800, "height", 600)
+      reply := overview.HandleCommand("SetWindowOutlineColor", payload, monitor)
+      card := reply["state"]["workspaces"][1]["windows"][1]
+      Yunit.Assert(reply["ok"] && card["outlineOverride"] == "#352211" && card["outlineSessionOnly"] && !card["outlineSaveEligible"])
+      Yunit.Assert(reply["state"]["commandRevision"] = state["commandRevision"] && !reply["state"]["draftCount"] && overview.IsOpen())
+      Yunit.Assert(overview.HandleCommand("SetWindowOutlineColor", payload, monitor)["ok"] && colors.Saves = 1, "same request cannot save twice")
+      Yunit.Assert(!overview.HandleCommand("SetWindowOutlineColor", payload, other)["ok"], "a different view cannot replay the accepted request")
+      payload["requestId"] := "wrong-monitor"
+      Yunit.Assert(!overview.HandleCommand("SetWindowOutlineColor", payload, other)["ok"] && colors.Saves = 1)
+      fixture.Host.Fire()
+      Yunit.Assert(fixture.Host.States[-1]["workspaces"][1]["windows"][1]["outlineOverride"] == "#352211", "other views receive the accepted color")
+      payload["requestId"] := "bad-outline", payload["color"] := "#112233x"
+      Yunit.Assert(!overview.HandleCommand("SetWindowOutlineColor", payload, monitor)["ok"] && colors.Saves = 1)
+      payload["requestId"] := "reset-outline", payload["color"] := ""
+      reset := overview.HandleCommand("SetWindowOutlineColor", payload, monitor)
+      Yunit.Assert(reset["ok"] && reset["state"]["workspaces"][1]["windows"][1]["borderColor"] == "#123456")
+      Yunit.Assert(colors.Reads = beforeReads && !runtime.RefreshCount && !runtime.MoveCount && !runtime.FocusCount && !runtime.DraftApplyCount)
+      overview.Hide(), overview.Show()
+      Yunit.Assert(colors.Reads = beforeReads + 2 && !overview.HandleCommand("SetWindowOutlineColor", payload, monitor)["ok"] && colors.Saves = 2, "cached replies and native border colors are scoped to one open overview")
+    } finally fixture.Stop()
+  }
   ThumbnailModesHaveAnOpaqueAppTokenAndFramesUseASeparateChannel() {
     fixture := SyntheticOverviewFixture()
     thumbs := SyntheticOverviewThumbnailDouble()
