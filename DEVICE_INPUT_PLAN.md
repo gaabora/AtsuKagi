@@ -34,6 +34,7 @@ This document owns device identity, device input, report mapping, capture modes,
 - ✅ Add `includes/DeviceInputProfile.ahk` for control state and `includes/WindowsHidReportParser.ahk` for read-only Windows HID parsing. Use capability data and data indices, with no guessed vendor fields. These new paths still need device checks.
 - ✅ Store assignments per input path in version 2 of the binding file. Read existing K20 records and convert them only after a successful save. Report version 7 includes active sessions, input identity, profiles, and raw packet history.
 - ✅ Add a separate HID profile editor with explicit bit fields, optional packet selectors and direction codes, four report samples, and draft-only bit suggestions. Add absolute-axis steps and threshold buttons with dead zone and hysteresis. The new editor still needs hardware checks.
+- ✅ Add Send a key to the assignment editor and a draft button from four samples for HID inputs with no standard fields. These features use the Windows input APIs and do not install a driver.
 - ✅ Group input collections by Windows Container ID. Keep unknown groups separate. Add independent active sessions and HID readers. Selecting another device keeps running sessions active; Start adds a group and Stop device stops only that group. These paths still need hardware checks.
 - ✅ Add a local main-keyboard proof with a separate physical group, observed F6/F7/F8 press and release, a 30-second limit, and invalidation after loss or identity change. This is preparation only; ordinary key suppression is not implemented.
 - ✅ Fix device-list refresh races after sleep or reconnect. Publish complete inventory rows, render from one snapshot, and prevent nested home updates. Selection and profile opening skip missing paths. Sleep and Bluetooth reconnect still need a manual check after this fix.
@@ -207,7 +208,7 @@ Example: a dial step can switch a workspace directly. It does not first need to 
 
 Open Profiles for the selected device. Select its HID input and click Read for preview. Add a HID field with a name, report ID, bit offset, bit width, and type. Bit offsets include the report ID byte, so the next byte starts at bit 8. Signed fields use two's complement. A packet selector can match one byte, such as byte 1 equal to 224. Leave selector byte at -1 when it is not needed. Relative direction codes are optional and explicit.
 
-The four sample buttons capture released, pressed, released again, and pressed again reports. Only stable changed bits become candidates. Counters can still match; a candidate is never saved or treated as a key without a user rule. Profiles support up to 128 fields, 64 axis rules, 32 bits per field, and 256 report bytes. K20's checked built-in fields cannot be replaced in this editor.
+The four sample buttons capture released, pressed, released again, and pressed again reports from the same live session. If exactly one stable bit matches and the input has no standard fields, Add learned button creates a draft with the sampled report ID and pressed value. Review it and click Save profile. If several bits match, use Add HID field to review them. Counters can still match. Profiles support up to 128 fields, 64 axis rules, 32 bits per field, and 256 report bytes. K20's checked built-in fields cannot be replaced in this editor.
 
 For an absolute axis, move it once and open Add axis rule, or select a custom absolute field. Steps need Units per step; the first value only sets the baseline. Wrap range is optional. Threshold buttons need Center, Dead zone, and Release margin. Example: center 0, dead zone 100, margin 20 presses above 100 and releases at 80 or below. Positive and negative buttons are separate controls. An axis burst over 64 steps stops its source and reports the rule.
 
@@ -238,6 +239,8 @@ For K20, check USB and Bluetooth separately, with the Huion software active and 
 - A count of keyboard entries, a virtual keyboard, or an RDP input source does not prove that a local recovery keyboard works.
 
 ## Capture modes and admin helper
+
+For supported inputs, click Add assignment, use the device button, choose Send a key, and select a key such as Enter or F13. Haribol sends one press to the active app through its existing `RemapKeyTo` action. Windows may block this output to apps running with higher rights. Windows still receives any normal key sent by the hardware. K20 raw mode changes the hardware output in its firmware. Other devices can use this approach only if their own firmware offers a similar mode and an input path remains open.
 
 Ordinary key suppression is not implemented. Key protection currently checks only a separate main keyboard in the local session. Press and release F6, F7, then F8 on that keyboard. The proof expires after 30 seconds and clears on disconnect or identity change. The same physical group and unverified or virtual input cannot qualify. No UAC helper, trial, heartbeat, or kernel fail-open path is claimed by this check.
 

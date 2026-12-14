@@ -15,7 +15,7 @@
 - `DeviceInputWindow.ahk` owns the grouped device screen, separate diagnostics and K20 USB return windows, and one input backend per host. Selection does not stop other running devices. It defers device action calls to a timer.
 - `DeviceInputSessions.ahk` owns independent input sessions, profile lifetime, per-source arming, source loss, and control routing.
 - `DeviceInputBindings.ahk` owns checked-device binding rules, target matching, enable state, and the pending action queue without OS calls.
-- `DeviceInputBindingsWindow.ahk` owns press-to-learn assignments for the selected input, named action choices, action value fields, and Save and use. It keeps the opened or learned source path when another screen changes the current selection.
+- `DeviceInputBindingsWindow.ahk` owns press-to-learn assignments for the selected input, named action choices, action value fields, and Save and use. It keeps the opened or learned source path when another screen changes the current selection. Send a key uses the existing `RemapKeyTo` action and offers single keys in a list.
 - `WindowsDeviceInputBindingStore.ahk` owns JSON reads and complete-file replacement for `device-input-bindings.json` beside the active app config.
 - `WindowsRawInputBackend.ahk` owns Raw Input observation, Windows device names, session data, merged input inventory, and error history for the device window.
 - `WindowsHidInputBackend.ahk` owns present HID enumeration, read-only metadata, and separate asynchronous readers with separate buffers and cancellation state.
@@ -24,7 +24,7 @@
 - `DeviceInputProfile.ahk` owns keyboard, mouse button, wheel, and parsed HID control state without OS calls. It filters repeated presses, keeps held buttons per source, and marks reset releases.
 - `WindowsHidReportParser.ahk` owns read-only HID capability reads and native report decoding. It keeps HID.dll loaded and frees each saved preparsed-data block after input stops.
 - `HidUserProfile.ahk` owns profile validation, explicit bit fields, packet selectors, direction codes, absolute-axis steps, threshold buttons, and reset state without OS calls.
-- `HidProfileWindow.ahk` owns profile drafts, report samples, bit candidates, and axis rule forms. Preview never sends HID output or changes K20 mode.
+- `HidProfileWindow.ahk` owns profile drafts, report samples, bit candidates, and axis rule forms. Add learned button uses one stable bit from four reports in the same live session. It adds a draft only for an input with no standard fields. The draft keeps the sampled report ID and pressed value. Preview never sends HID output or changes K20 mode.
 - `DeviceInputProtection.ahk` owns the in-memory main-keyboard proof. It does not block input or certify a driver.
 - `DeviceInputProtectionWindow.ahk` owns the local main-keyboard check UI and the explicit unavailable state for ordinary key blocking.
 - `ui/` owns the settings frontend.

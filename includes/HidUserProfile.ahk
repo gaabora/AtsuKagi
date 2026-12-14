@@ -3,6 +3,29 @@ class HidUserProfile {
     return Map("fields", [], "axes", [])
   }
 
+  static FindButtonCandidates(samples) {
+    if (samples.Length != 4 || !(samples[1] is Buffer) || samples[1].Size < 2 || samples[1].Size > 256)
+      throw Error("Capture four complete HID reports")
+    reportId := NumGet(samples[1], 0, "UChar")
+    for sample in samples {
+      if (!(sample is Buffer) || sample.Size != samples[1].Size || NumGet(sample, 0, "UChar") != reportId)
+        throw Error("Samples use different report formats. Capture the same button again.")
+    }
+    candidates := []
+    loop samples[1].Size - 1 {
+      byteOffset := A_Index
+      released := NumGet(samples[1], byteOffset, "UChar")
+      pressed := NumGet(samples[2], byteOffset, "UChar")
+      changed := (released ^ pressed) & ~(released ^ NumGet(samples[3], byteOffset, "UChar")) & ~(pressed ^ NumGet(samples[4], byteOffset, "UChar"))
+      loop 8 {
+        bit := A_Index - 1
+        if (changed & (1 << bit))
+          candidates.Push({reportId: reportId, offset: byteOffset * 8 + bit, pressed: (pressed >> bit) & 1})
+      }
+    }
+    return candidates
+  }
+
   static Validate(definition) {
     if (!(definition is Map) || !(definition.Get("fields", 0) is Array) || !(definition.Get("axes", 0) is Array))
       throw Error("Invalid HID profile")

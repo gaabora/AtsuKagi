@@ -48,8 +48,12 @@ class DeviceInputBindingsWindow {
     this.window.Add("Button", "xm w150", "Use another button").OnEvent("Click", this._learn.Bind(this))
     this.window.Add("Text", "xm y+18 w480", "2. Choose an action")
     labels := []
-    for definition in this.definitions
-      labels.Push(definition.Get("label", "") != "" ? definition["label"] : RegExReplace(definition["action"], "([a-z])([A-Z])", "$1 $2"))
+    for definition in this.definitions {
+      label := definition.Get("label", "")
+      if (definition["action"] = "RemapKeyTo")
+        label := "Send a key"
+      labels.Push(label != "" ? label : RegExReplace(definition["action"], "([a-z])([A-Z])", "$1 $2"))
+    }
     this.actionChoice := this.window.Add("DropDownList", "xm w480 r14", labels)
     this.actionChoice.OnEvent("Change", this._changeAction.Bind(this))
     this.parameterInputs := []
@@ -57,7 +61,9 @@ class DeviceInputBindingsWindow {
     if (selectedAction) {
       this.actionChoice.Choose(selectedAction)
       definition := this.definitions[selectedAction]
-      this.window.Add("Text", "xm w480 r3", definition.Get("description", ""))
+      sendsKey := definition["action"] = "RemapKeyTo"
+      description := sendsKey ? "Send one key press to the active app. If the device sends its own keyboard input, Windows still receives it." : definition.Get("description", "")
+      this.window.Add("Text", "xm w480 r3", description)
       for idx, parameter in definition.Get("params", []) {
         name := parameter is Map ? parameter["name"] : parameter
         defaultValue := parameter is Map ? parameter.Get("default", "") : ""
@@ -66,8 +72,15 @@ class DeviceInputBindingsWindow {
         hasOptions := hasOptions || optional
         input := 0
         if (!optional || this.showOptions) {
-          this.window.Add("Text", "xm w480", RegExReplace(name, "([a-z])([A-Z])", "$1 $2"))
-          input := this.window.Add("Edit", "xm w480", value)
+          if (sendsKey && name = "Hotkey") {
+            this.window.Add("Text", "xm w480", "Key to send")
+            input := this.window.Add("DropDownList", "xm w480 r12", this._keyChoices(value))
+            if (value != "")
+              input.Text := String(value)
+          } else {
+            this.window.Add("Text", "xm w480", RegExReplace(name, "([a-z])([A-Z])", "$1 $2"))
+            input := this.window.Add("Edit", "xm w480", value)
+          }
         }
         this.parameterInputs.Push({input: input, optional: optional, defaultValue: defaultValue, savedValue: value})
       }
@@ -83,6 +96,25 @@ class DeviceInputBindingsWindow {
     this.window.Show("AutoSize")
   }
 
+  _keyChoices(savedValue) {
+    keys := ["Enter", "Space", "Tab", "Escape", "Backspace", "Delete", "Insert", "Home", "End", "PgUp", "PgDn", "Up", "Down", "Left", "Right"]
+    loop 24
+      keys.Push("F" A_Index)
+    loop 26
+      keys.Push(Chr(64 + A_Index))
+    loop 10
+      keys.Push(String(A_Index - 1))
+    keys.Push("Media_Play_Pause", "Media_Next", "Media_Prev", "Media_Stop", "Volume_Mute", "Volume_Down", "Volume_Up")
+    if (savedValue != "") {
+      for key in keys {
+        if (key = savedValue)
+          return keys
+      }
+      keys.Push(String(savedValue))
+    }
+    return keys
+  }
+
   _changeAction(*) {
     this.showOptions := false
     this._draw(this.actionChoice.Value)
@@ -91,7 +123,7 @@ class DeviceInputBindingsWindow {
   _toggleOptions(*) {
     values := []
     for parameter in this.parameterInputs
-      values.Push(parameter.input ? parameter.input.Value : parameter.savedValue)
+      values.Push(parameter.input ? parameter.input.Text : parameter.savedValue)
     this.showOptions := !this.showOptions
     this._draw(this.actionChoice.Value, values)
   }
@@ -150,7 +182,7 @@ class DeviceInputBindingsWindow {
         throw Error("Device input stopped. Close this window and click Start again.")
       values := []
       for parameter in this.parameterInputs {
-        value := parameter.input ? parameter.input.Value : parameter.savedValue
+        value := parameter.input ? parameter.input.Text : parameter.savedValue
         if (value = "" && !parameter.optional)
           throw Error("Fill in all action values.")
         values.Push(value = "" && parameter.optional ? parameter.defaultValue : value)

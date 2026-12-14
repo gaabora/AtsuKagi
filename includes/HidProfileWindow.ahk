@@ -7,7 +7,8 @@ class HidProfileWindow {
     this.paths := []
     this.definition := HidUserProfile.Empty()
     this.samples := []
-    this.candidateBit := -1
+    this.sampleSession := 0
+    this.buttonCandidate := 0
   }
 
   Show(group) {
@@ -48,6 +49,8 @@ class HidProfileWindow {
     this.window.Add("Button", "x+6 w130", "Add axis rule").OnEvent("Click", (*) => this._edit("axes"))
     this.window.Add("Button", "x+6 w100", "Change").OnEvent("Click", this._change.Bind(this))
     this.window.Add("Button", "x+6 w100", "Remove").OnEvent("Click", this._remove.Bind(this))
+    this.learnedButton := this.window.Add("Button", "x+6 w160", "Add learned button")
+    this.learnedButton.OnEvent("Click", this._addLearnedButton.Bind(this))
     this.window.Add("Button", "xm y+14 w140", "Save profile").OnEvent("Click", this._save.Bind(this))
     this.window.Add("Button", "x+6 w100", "Cancel").OnEvent("Click", this.Hide.Bind(this))
     this.status := this.window.Add("Text", "xm w680 r3", "No report is written to the device. Actions stay stopped while you edit.")
@@ -75,7 +78,9 @@ class HidProfileWindow {
     this.owner.SelectInputPath(this._path())
     this.definition := jsongo.Parse(jsongo.Stringify(this.owner.bindings.GetProfile(this._path())))
     this.samples := [0, 0, 0, 0]
-    this.candidateBit := -1
+    this.sampleSession := 0
+    this.buttonCandidate := 0
+    this.learnedButton.Enabled := false
     this._render()
   }
 
@@ -106,38 +111,71 @@ class HidProfileWindow {
   }
 
   _sample(idx, *) {
-    if (!this.owner.sessions.active.Has(this._path()) || !this.owner.sessions.active[this._path()].lastReport) {
+    this.buttonCandidate := 0
+    this.learnedButton.Enabled := false
+    session := this.owner.sessions.active.Get(this._path(), 0)
+    if (!session || !session.lastReport) {
       this.status.Text := "Click Read for preview, then press and release the device button once."
       return
     }
-    this.samples[idx] := this.owner.sessions.active[this._path()].lastReport
+    if (session != this.sampleSession) {
+      this.sampleSession := session
+      this.samples := [0, 0, 0, 0]
+    }
+    this.samples[idx] := session.lastReport
     for sample in this.samples {
       if (!sample) {
         this.status.Text := "Captured sample " idx ". Complete all four samples."
         return
       }
-      if (sample.Size != this.samples[1].Size || NumGet(sample, 0, "UChar") != NumGet(this.samples[1], 0, "UChar")) {
-        this.status.Text := "Samples use different report formats. Capture the same button again."
+    }
+    try candidates := HidUserProfile.FindButtonCandidates(this.samples)
+    catch Error as err {
+      this.status.Text := err.Message
+      return
+    }
+    this.buttonCandidate := candidates.Length = 1 ? candidates[1] : 0
+    this.learnedButton.Enabled := this.buttonCandidate && session.parser && !session.parser.buttonFields.Count && !session.parser.valueFields.Count
+    text := ""
+    for candidateIndex, candidate in candidates {
+      if (candidateIndex > 16)
+        break
+      text .= (text = "" ? "" : ", ") candidate.offset
+    }
+    if (this.learnedButton.Enabled)
+      this.status.Text := "One bit matched. Click Add learned button to create a draft field."
+    else
+      this.status.Text := candidates.Length ? "Candidate bits: " text ". Review them in Add HID field." : "No stable button bit found. Set a field by hand or capture again."
+  }
+
+  _addLearnedButton(*) {
+    session := this.owner.sessions.active.Get(this._path(), 0)
+    if (!session || session != this.sampleSession || !this.buttonCandidate) {
+      this.status.Text := "Capture fresh samples from the connected input."
+      return
+    }
+    candidate := this.buttonCandidate
+    for field in this.definition["fields"] {
+      if (field["reportId"] = candidate.reportId && candidate.offset >= field["offset"] && candidate.offset < field["offset"] + field["bits"]) {
+        this.status.Text := "A field already uses this bit. Select it to make changes."
         return
       }
     }
-    candidates := []
-    loop (this.samples[1].Size - 1) * 8 {
-      bitOffset := A_Index + 7
-      states := []
-      for sample in this.samples
-        states.Push((NumGet(sample, bitOffset // 8, "UChar") >> Mod(bitOffset, 8)) & 1)
-      if (states[1] = states[3] && states[2] = states[4] && states[1] != states[2])
-        candidates.Push(bitOffset)
+    field := Map("id", "LearnedR" candidate.reportId "B" candidate.offset, "label", "Button " (this.definition["fields"].Length + 1), "kind", "button", "reportId", candidate.reportId, "offset", candidate.offset, "bits", 1, "signed", 0, "pressed", candidate.pressed, "guardByte", -1, "guardValue", 0)
+    fields := this.definition["fields"].Clone()
+    fields.Push(field)
+    draft := this.definition.Clone()
+    draft["fields"] := fields
+    try HidUserProfile.Validate(draft)
+    catch Error as err {
+      this.status.Text := err.Message
+      return
     }
-    this.candidateBit := candidates.Length = 1 ? candidates[1] : -1
-    text := ""
-    for idx, bitOffset in candidates {
-      if (idx > 16)
-        break
-      text .= (text = "" ? "" : ", ") bitOffset
-    }
-    this.status.Text := candidates.Length ? "Candidate bits: " text ". Use Add HID field and check the bit. Counters can also change; this does not save a rule." : "No stable button bit found. Set a field by hand or capture again."
+    this.definition := draft
+    this._render()
+    this.rows.Modify(fields.Length, "Select Focus Vis")
+    this.learnedButton.Enabled := false
+    this.status.Text := "Draft button added. Review it or click Save profile."
   }
 
   _render() {
@@ -189,12 +227,13 @@ class HidProfileWindow {
       this.formTop := controlTop + controlHeight + 10
       this.formIndex := 0
       this.compact := true
-      reportId := session.lastReport ? NumGet(session.lastReport, 0, "UChar") : 0
+      candidate := session = this.sampleSession ? this.buttonCandidate : 0
+      reportId := candidate ? candidate.reportId : session.lastReport ? NumGet(session.lastReport, 0, "UChar") : 0
       this._input("reportId", "Report ID (decimal)", rule.Get("reportId", reportId))
-      this._input("offset", "Bit offset (includes ID byte)", rule.Get("offset", this.candidateBit >= 0 ? this.candidateBit : 8))
+      this._input("offset", "Bit offset (includes ID byte)", rule.Get("offset", candidate ? candidate.offset : 8))
       this._input("bits", "Field size in bits (1 to 32)", rule.Get("bits", 1))
       this._input("signed", "Signed value (0 or 1)", rule.Get("signed", 0))
-      this._input("pressed", "Pressed value for a button", rule.Get("pressed", 1))
+      this._input("pressed", "Pressed value for a button", rule.Get("pressed", candidate ? candidate.pressed : 1))
       this._input("guardByte", "Selector byte (-1 = none)", rule.Get("guardByte", -1))
       this._input("guardValue", "Packet selector value (decimal)", rule.Get("guardValue", 0))
       this._input("positiveCode", "Positive direction code (optional)", rule.Get("positiveCode", ""))

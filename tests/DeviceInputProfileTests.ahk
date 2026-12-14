@@ -257,4 +257,36 @@ class DeviceInputProfileTests {
       rejected := true
     Yunit.Assert(rejected && !protection.confirmedAt, "a virtual keyboard must not qualify")
   }
+
+  T19_ButtonSamplesKeepTheReportIdAndPressedValue() {
+    samples := []
+    for payload in [0x04, 0, 0x44, 0x80] {
+      report := Buffer(2)
+      NumPut("UChar", 7, "UChar", payload, report)
+      samples.Push(report)
+    }
+    candidates := HidUserProfile.FindButtonCandidates(samples)
+    Yunit.Assert(candidates.Length = 1, "changing packet counters must not match the repeated button pattern")
+    candidate := candidates[1]
+    Yunit.Assert(candidate.reportId = 7 && candidate.offset = 10 && candidate.pressed = 0, "an active-low button must keep its actual pressed value and captured report ID")
+    field := CreateDeviceProfileField(Map("reportId", candidate.reportId, "offset", candidate.offset, "pressed", candidate.pressed))
+    profile := HidUserProfile(Map("fields", [field], "axes", []))
+    Yunit.Assert(profile.Decode(samples[2]).groups[1].buttons.Has("Custom.Button") && !profile.Decode(samples[1]).groups[1].buttons.Count, "the learned field must decode both press and release")
+  }
+
+  T20_ButtonSamplesDistinguishAmbiguousAndMixedReports() {
+    samples := []
+    for payload in [0, 0x03, 0, 0x03] {
+      report := Buffer(2)
+      NumPut("UChar", 1, "UChar", payload, report)
+      samples.Push(report)
+    }
+    Yunit.Assert(HidUserProfile.FindButtonCandidates(samples).Length = 2, "two matching bits must stay ambiguous")
+    NumPut("UChar", 2, samples[4])
+    rejected := false
+    try HidUserProfile.FindButtonCandidates(samples)
+    catch Error
+      rejected := true
+    Yunit.Assert(rejected, "samples with mixed report IDs cannot suggest a button")
+  }
 }
