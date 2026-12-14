@@ -44,7 +44,7 @@ class SyntheticWorkspaceBackendRouterDouble {
     return true
   }
 
-  ObservePassThrough(keyId, isDown, nowMs) {
+  ObservePassThrough(keyId, isDown, nowMs, physicalSnapshot:=0) {
     this.Observed.Push(Map("keyId", keyId, "isDown", isDown))
   }
 

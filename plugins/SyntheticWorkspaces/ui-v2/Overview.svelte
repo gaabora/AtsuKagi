@@ -2,16 +2,19 @@
   import IconButton from '@karatala/ui-komandir/IconButton.svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import type { Controller } from './controller';
-  import { slots, type WindowCard } from './protocol';
+  import { slots, type Space, type WindowCard } from './protocol';
   import { loadedIconAccent, outlineSpaces, windowOutline } from './outline';
   import { project, type Rect } from './geometry';
   import { hasTile, tileArea, tileDividers, type TileDivider } from './tile-layout';
 
   const { controller }: { controller: Controller } = $props();
   let choice = $state('');
-  let layoutChoice = $state('');
+  let optionsId = $state('');
+  let customName = $state('');
+  let customColor = $state('');
   let outlineChoice = $state('');
   const iconSwatches = new SvelteMap<string, string>();
+  const shownImages = new WeakSet<HTMLImageElement>();
   let copyStatus = $state('');
   const view = { subscribe: (listener: Parameters<Controller['subscribe']>[0]) => controller.subscribe(listener) };
   const unitRect = { left: 0, top: 0, width: 100, height: 100 };
@@ -20,8 +23,6 @@
   const preferredWindow = $derived(outlineChoice || $view.selectedWindow || outlineGroups.find(space => space.active)?.focusedWindow || '');
   const outlineCard = $derived(outlineGroups.flatMap(space => space.cards).find(card => card.id === preferredWindow));
   const selectedOutline = $derived(outlineCard ? windowOutline(outlineCard, iconSwatches.get(outlineCard.id) ?? '') : null);
-  const layoutSpaces = $derived(state?.spaces.filter(space => space.tilePreview || !space.tiledMonitorKeys.includes(state?.monitor?.key ?? '')) ?? []);
-  const layoutSpace = $derived(layoutSpaces.find(space => space.id === layoutChoice) || layoutSpaces.find(space => space.slot === $view.selected) || layoutSpaces[0]);
   const draftCount = $derived(state?.draftCount ?? 0);
   const closeLabel = $derived(draftCount ? 'Apply changes and close' : 'Close overview');
   const thumbnails = $derived($view.thumbnails);
@@ -29,6 +30,26 @@
   const app = $derived(apps.find(card => card.thumbnailAppId === choice) || apps[0]);
   const hints = (values: string[] | undefined, fallback: string) => values?.length ? values.map(value => value.length === 1 ? value.toUpperCase() : value).join(' / ') : fallback;
   const label = (name: string) => name ? name.slice(0, 1).toUpperCase() : '?';
+
+  $effect(() => { if (!state?.open) closeOptions(); });
+
+  function closeOptions(restoreFocus = false) {
+    if (!optionsId) return;
+    const gear = document.getElementById('workspace-gear-' + optionsId);
+    controller.setEditorFocus(false);
+    controller.setSettingsPopup();
+    optionsId = '';
+    if (restoreFocus) gear?.focus();
+  }
+
+  function toggleOptions(space: Space) {
+    if (optionsId === space.id) { closeOptions(); return; }
+    closeOptions();
+    customName = space.appearance?.name || '';
+    customColor = space.appearance?.color || '';
+    optionsId = space.id;
+    controller.setSettingsPopup(() => closeOptions(true));
+  }
 
   function frameTransform(from: Rect, to: Rect) {
     return `translate(${100 * (to.left - from.left) / from.width}%, ${100 * (to.top - from.top) / from.height}%) scale(${to.width / from.width}, ${to.height / from.height})`;
@@ -49,10 +70,13 @@
     function update(next?: HTMLImageElement) {
       if (!next) { node.replaceChildren(); return; }
       if (node.firstChild === next) return;
+      const fadeIn = !node.firstChild && !shownImages.has(next) && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+      shownImages.add(next);
       next.alt = '';
       next.className = 'window-thumbnail';
       next.draggable = false;
       node.replaceChildren(next);
+      if (fadeIn) next.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150, easing: 'ease-out' });
     }
     update(image);
     return { update };
@@ -94,7 +118,12 @@
   }
 </script>
 
-<svelte:window onblur={() => controller.cancel()} onkeydown={controller.keyDown} />
+<svelte:window onblur={() => { controller.cancel(); controller.setEditorFocus(false); }}
+  onfocus={() => { if (optionsId && document.activeElement?.matches('.workspace-options input[type=text]')) controller.setEditorFocus(true); }}
+  onkeydown={event => {
+    if (optionsId && event.key === 'Escape') { event.preventDefault(); closeOptions(true); }
+    else controller.keyDown(event);
+  }} />
 
 <div id="workspace-grid" class="workspace-grid" data-session={state?.session} data-draft-count={draftCount} role="grid" tabindex="0" aria-label="Eight workspaces and Control Center"
   onpointermove={controller.pointerMove} onpointerup={controller.pointerUp}
@@ -113,17 +142,10 @@
         {#if $view.state?.resizeGesture && $view.state.resizeGesture !== 'off'}
           <p class="hints">{ $view.state.resizeGesture === 'right' ? 'Right drag' : $view.state.resizeGesture === 'alt-right' ? 'Alt + right drag' : $view.state.resizeGesture === 'ctrl-right' ? 'Ctrl + right drag' : 'Shift + right drag' }: resize</p>
         {/if}
-        {#if state?.tileEditingEnabled && layoutSpace}
-          <div class="layout-controls">
-            <label for="layout-space">Workspace <select id="layout-space" value={layoutSpace.id} onchange={event => { layoutChoice = event.currentTarget.value; }}>
-              {#each layoutSpaces as item (item.id)}<option value={item.id}>{item.name || item.direction}</option>{/each}
-            </select></label>
-            <button type="button" class="layout-toggle" disabled={!$view.available} aria-pressed={!!layoutSpace.tilePreview}
-              onclick={() => controller.setTiling(layoutSpace.id, !layoutSpace.tilePreview)}>Tiling {layoutSpace.tilePreview ? 'on' : 'off'}</button>
-          </div>
+        {#if state?.tileEditingEnabled}
           <p class="hints">Drop on a tile edge to split · Alt + drag to float · Drag a divider to resize</p>
         {/if}
-        <p id="activity-status" class="status" role="status">{$view.ghost?.tile?.problem || $view.message}</p>
+        <p id="activity-status" class="status" role="status">{optionsId ? '' : $view.ghost?.tile?.problem || $view.message}</p>
         {#if outlineGroups.length}
           <details id="outline-panel">
             <summary>Window outline</summary>
@@ -135,6 +157,11 @@
                 </optgroup>
               {/each}
             </select></label>
+            {#if outlineCard?.maximized && outlineCard.canResize && outlineCard.normalFrame}
+              <IconButton label="Restore window size" title="Restore window size" ghost disabled={!$view.available} onclick={() => { if (outlineCard) controller.restoreWindow(outlineCard.id); }}>
+                <svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="8" width="12" height="12" rx="2"/><path d="M8 8V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2"/></svg>
+              </IconButton>
+            {/if}
             {#if outlineCard && selectedOutline}
               {#key state?.session + ':' + outlineCard.id}
                 <div class="outline-tools">
@@ -199,7 +226,8 @@
           {@const tileRoot = space.tilePreview?.root ?? ''}
           {@const workArea = tileArea(state.monitor)}
           {@const tileMotion = !!space.tilePreview && $view.ghost?.kind === 'move'}
-          <button type="button" class="workspace-target" tabindex="-1" aria-label={'Open ' + (space.name || space.direction)} aria-disabled={!$view.available} onclick={() => controller.openSpace(space.id)}></button>
+          <button type="button" class="workspace-target" tabindex="-1" aria-label={'Open ' + (space.name || space.direction)} aria-disabled={!$view.available}
+            onclick={() => { if (optionsId) closeOptions(); else controller.openSpace(space.id); }}></button>
           {#each space.cards as card (card.id)}
             {@const shifted = splitter?.shifts.get(card.id) ?? $view.ghost?.shifts?.get(card.id)}
             {@const at = project(shifted?.from ?? card.frame, state.monitor, unitRect)}
@@ -211,14 +239,54 @@
               data-runtime-record-id={card.id} tabindex="-1" aria-label={card.title} aria-disabled={!$view.available} title={card.title}
               style:left={at.left + '%'} style:top={at.top + '%'} style:width={at.width + '%'} style:height={at.height + '%'}
               style:--window-color={card.color} style:--window-outline={space.focusedWindow === card.id ? windowOutline(card, iconSwatches.get(card.id) ?? '').color : undefined}
-              onpointerdown={event => controller.pointerDown(event, card.id)}
-              onclick={event => { if (!event.detail) controller.focusWindow(card.id); }}>
-              <span class="image-anchor" use:showImage={ghosted ? undefined : thumbnails.get(card.id)}></span>
-              <span class="window-title">{card.title}</span>
-              {#if card.icon}<img class="window-icon" src={card.icon} alt="" draggable="false"
-                use:readSwatch={{ card, needed: !card.outlineOverride && !card.borderColor && (space.focusedWindow === card.id || outlineCard?.id === card.id) }} />{:else}<span class="window-fallback">{label(card.appName)}</span>{/if}
+              onpointerdown={event => { if (optionsId) closeOptions(); else controller.pointerDown(event, card.id); }}
+              onclick={event => { if (!event.detail && !optionsId) controller.focusWindow(card.id); }}>
+              <span class="window-content">
+                <span class="image-anchor" class:preview-surface={card.thumbnailAppId && card.thumbnailMode !== 'off'} use:showImage={ghosted ? undefined : thumbnails.get(card.id)}></span>
+                <span class="window-title">{card.title}</span>
+                {#if card.icon}<img class="window-icon" src={card.icon} alt="" draggable="false"
+                  use:readSwatch={{ card, needed: !card.outlineOverride && !card.borderColor && (space.focusedWindow === card.id || outlineCard?.id === card.id) }} />{:else}<span class="window-fallback">{label(card.appName)}</span>{/if}
+              </span>
             </button>
           {/each}
+          {#if space.appearance || state.tileEditingEnabled}
+            <span class="workspace-gear" class:opened={optionsId === space.id}>
+              <button id={'workspace-gear-' + space.id} type="button" aria-expanded={optionsId === space.id} aria-label={'Settings for ' + (space.name || space.direction)}
+                title="Workspace settings" onclick={() => toggleOptions(space)}>
+                <svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.38a2 2 0 0 0-.73-2.73l-.15-.09a2 2 0 0 1-1-1.74v-.51a2 2 0 0 1 1-1.73l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
+            </span>
+          {/if}
+          {#if optionsId === space.id}
+            <section class="workspace-options" aria-label={'Settings for ' + (space.name || space.direction)}>
+              <header><strong>{space.name || space.direction}</strong><IconButton label="Close workspace settings" ghost onclick={() => closeOptions(true)}>
+                <svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12"/></svg>
+              </IconButton></header>
+              {#if space.appearance}
+                <form onsubmit={event => { event.preventDefault(); event.currentTarget.querySelector('input[type=text]')?.blur(); controller.setAppearance(space.id, customName, customColor); }}>
+                  <label>Name <input type="text" maxlength="4096" bind:value={customName} placeholder={space.direction}
+                    onfocus={() => controller.setEditorFocus(true)} onblur={() => controller.setEditorFocus(false)} /></label>
+                  <div class="workspace-option-row">
+                    <label>Color <input type="color" value={customColor || space.appearance.defaultColor} oninput={event => { customColor = event.currentTarget.value; }} /></label>
+                    <button class="layout-toggle" type="submit" disabled={!$view.available}>Save</button>
+                    <IconButton label="Reset name and color" ghost disabled={!$view.available} onclick={() => { customName = ''; customColor = ''; controller.setAppearance(space.id, '', ''); }}>
+                      <svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.6-6.4L3 8m0-5v5h5"/></svg>
+                    </IconButton>
+                  </div>
+                </form>
+              {/if}
+              {#if state.tileEditingEnabled && (space.tilePreview || !space.tiledMonitorKeys.includes(state.monitor.key))}
+                <div class="workspace-option-row">
+                  <span>Layout</span>
+                  <button type="button" class="layout-toggle" disabled={!$view.available || !space.tilePreview} onclick={() => controller.setTiling(space.id, false)}>Freeform</button>
+                  <button id={'workspace-tiling-' + slot} type="button" class="layout-toggle" disabled={!$view.available || !!space.tilePreview} onclick={() => controller.setTiling(space.id, true)}>Tiles</button>
+                </div>
+              {:else if !state.tileEditingEnabled}
+                <small>Enable tiling in plugin settings to change the layout here.</small>
+              {/if}
+              {#if $view.message}<p class="status" role="status">{$view.message}</p>{/if}
+            </section>
+          {/if}
           {#each tileDividers(splitter?.root ?? tileRoot, workArea) as divider (divider.path)}
             {@const at = project(dividerFrame(divider), state.monitor, unitRect)}
             <button type="button" class="tile-divider" class:columns={divider.axis === 'x'} class:rows={divider.axis === 'y'} class:is-adjusting={!!splitter}
@@ -255,7 +323,7 @@
   {@const at = ghost.candidate.visual}
   <div class="window-rect drag-ghost" class:is-pending-drop={ghost.pending} data-ghost="" style:--window-color={ghost.card.color}
     style:left={at.left + 'px'} style:top={at.top + 'px'} style:width={at.width + 'px'} style:height={at.height + 'px'} aria-hidden="true">
-    <span class="image-anchor" use:showImage={thumbnails.get(ghost.card.id)}></span>
+    <span class="image-anchor" class:preview-surface={ghost.card.thumbnailAppId && ghost.card.thumbnailMode !== 'off'} use:showImage={thumbnails.get(ghost.card.id)}></span>
     <span class="window-title">{ghost.card.title}</span>
     {#if ghost.card.icon}<img class="window-icon" src={ghost.card.icon} alt="" draggable="false" />{:else}<span class="window-fallback">{label(ghost.card.appName)}</span>{/if}
   </div>

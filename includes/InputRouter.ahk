@@ -1,4 +1,5 @@
 class AKInputRouter {
+  static MODIFIER_KEYS := ["alt", "ctrl", "shift", "win", "lalt", "ralt", "lctrl", "rctrl", "lshift", "rshift", "lwin", "rwin"]
   __New(dispatchCallback, capsSession:=0) {
     if (!IsObject(dispatchCallback) || !HasMethod(dispatchCallback, "Call"))
       throw TypeError("Input router requires an action dispatcher")
@@ -114,7 +115,7 @@ class AKInputRouter {
     if (IsObject(this._capsSession)) {
       if (keyId = "capslock" && !this.IsSessionActive())
         return this._capsSession.CanStart(heldSnapshot)
-      if (this.IsSessionActive() && this._capsSession.CanConsume(keyId, true, heldSnapshot))
+      if ((this.IsSessionActive() || !this._overviewOpen) && this._capsSession.CanConsume(keyId, true, heldSnapshot))
         return true
     }
     binding := this._selectBinding(keyId, heldSnapshot, true)
@@ -147,7 +148,8 @@ class AKInputRouter {
     if (this._isBlocked())
       return consumed
     systemBinding := this._selectBinding(keyId, this._heldKeys, true, true)
-    useCapsSession := IsObject(this._capsSession) && !IsObject(systemBinding) && ((keyId = "capslock" && consumed) || priorGuard = "caps" || (this.IsSessionActive() && consumed))
+    useCapsSession := IsObject(this._capsSession) && !IsObject(systemBinding) && ((keyId = "capslock" && consumed) || priorGuard = "caps"
+      || (consumed && (this.IsSessionActive() || !this._overviewOpen) && this._capsSession.CanConsume(keyId, !!isDown, this._getEventSnapshot(physicalSnapshot, keyId, !!isDown))))
     if (isDown && consumed)
       this._releaseGuards[keyId] := useCapsSession ? "caps" : "context"
     try {
@@ -168,7 +170,7 @@ class AKInputRouter {
     return consumed
   }
 
-  ObservePassThrough(keyId, isDown, nowMs:=0) {
+  ObservePassThrough(keyId, isDown, nowMs:=0, physicalSnapshot:=0) {
     keyId := AKInputRouter.NormalizeKeyId(keyId)
     if (this._releaseGuards.Has(keyId))
       return false
@@ -177,7 +179,11 @@ class AKInputRouter {
     if (IsObject(this._capsSession))
       this._capsSession.ObservePassThrough(keyId, !!isDown)
     if (!this._isBlocked() && !repeated) {
-      try this._handleGeneric(keyId, !!isDown, nowMs)
+      try {
+        if (!isDown && IsObject(this._capsSession) && HasMethod(this._capsSession, "ObserveModifierRelease"))
+          this._dispatchActions(this._capsSession.ObserveModifierRelease(this.GetHeldSnapshot()))
+        this._handleGeneric(keyId, !!isDown, nowMs, false, physicalSnapshot is Map ? this._getEventSnapshot(physicalSnapshot, keyId, !!isDown) : 0)
+      }
       catch Error as dispatchError {
         this.Cancel("dispatch-error")
         throw dispatchError
@@ -191,8 +197,11 @@ class AKInputRouter {
     if (!(physicalSnapshot is Map))
       throw TypeError("Physical input state must be a Map")
     normalizedSnapshot := this._normalizeSnapshot(physicalSnapshot)
-    if (this.IsSessionActive() && !normalizedSnapshot.Has("capslock"))
-      this.Cancel("missed-prefix-up")
+    if (this.IsSessionActive()) {
+      prefixHeld := HasMethod(this._capsSession, "IsPrefixHeld") ? this._capsSession.IsPrefixHeld(normalizedSnapshot) : normalizedSnapshot.Has("capslock")
+      if (!prefixHeld)
+        this._capsSession.Cancel("missed-prefix-up")
+    }
     releasedKeys := []
     for keyId in this._heldKeys {
       if (!normalizedSnapshot.Has(keyId))
@@ -299,6 +308,10 @@ class AKInputRouter {
     return IsObject(this._capsSession) && this._capsSession.IsActive()
   }
 
+  HasAlternateWorkspaceModifier() {
+    return IsObject(this._capsSession) && this._capsSession.HasProp("Modifier") && this._capsSession.Modifier != "capslock"
+  }
+
   GetHeldSnapshot() {
     return this._heldKeys.Clone()
   }
@@ -344,7 +357,7 @@ class AKInputRouter {
     return Map("activeContext", this.GetActiveContext(), "contexts", this._cloneValue(this._contexts), "held", this.GetHeldSnapshot(), "heldMask", this.GetHeldMask(), "releaseGuards", this._releaseGuards.Clone(), "overviewOpen", this._overviewOpen, "openingKeys", this._openingKeys.Clone(), "session", sessionState)
   }
 
-  _handleGeneric(keyId, isDown, nowMs, repeated:=false) {
+  _handleGeneric(keyId, isDown, nowMs, repeated:=false, heldSnapshot:=0) {
     if (!isDown) {
       for runtimeId, binding in this._releaseBindings.Clone() {
         releaseKey := binding["prefixKey"] != "" ? binding["prefixKey"] : keyId
@@ -358,7 +371,7 @@ class AKInputRouter {
       if (!this._bindingMatches(binding, this._heldKeys))
         this._committedBindings.Delete(runtimeId)
     }
-    binding := this._selectBinding(keyId, this._heldKeys, false)
+    binding := this._selectBinding(keyId, heldSnapshot is Map ? heldSnapshot : this._heldKeys, false)
     if (!IsObject(binding)) {
       this._pendingBinding := 0
       return
@@ -411,6 +424,12 @@ class AKInputRouter {
   }
 
   _bindingMatches(binding, heldSnapshot, allowPartial:=false, eventKey:="") {
+    if (binding.Get("withoutModifiers", false)) {
+      for modifierKey in AKInputRouter.MODIFIER_KEYS {
+        if (heldSnapshot.Get(modifierKey, false))
+          return false
+      }
+    }
     prefixKey := binding["prefixKey"]
     if (prefixKey != "" && !this._isHeld(prefixKey, heldSnapshot))
       return false

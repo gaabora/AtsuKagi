@@ -5,6 +5,7 @@ class WindowsSyntheticWorkspaceInputBackend {
   static NOTIFY_FOR_THIS_SESSION := 0
   static KEY_NAMES := Map("capslock", "sc03A", "w", "sc011", "a", "sc01E", "s", "sc01F", "d", "sc020", "space", "sc039", "lalt", "LAlt", "ralt", "RAlt", "lctrl", "LCtrl", "rctrl", "RCtrl", "lshift", "LShift", "rshift", "RShift", "lwin", "LWin", "rwin", "RWin")
   static SUPPRESSED_KEYS := ["capslock", "w", "a", "s", "d", "space", "lalt", "ralt", "lctrl", "rctrl"]
+  static ALTERNATE_OBSERVED_KEYS := Map("w", true, "a", true, "s", true, "d", true, "lalt", true, "ralt", true, "lctrl", true, "rctrl", true, "lshift", true, "rshift", true, "lwin", true, "rwin", true)
   static KEY_IDS_BY_SCAN := Map(0x03A, "capslock", 0x011, "w", 0x01E, "a", 0x01F, "s", 0x020, "d", 0x039, "space", 0x038, "lalt", 0x138, "ralt", 0x01D, "lctrl", 0x11D, "rctrl", 0x02A, "lshift", 0x036, "rshift", 0x15B, "lwin", 0x15C, "rwin")
 
   __New(router, blockedCallback:=0) {
@@ -49,6 +50,7 @@ class WindowsSyntheticWorkspaceInputBackend {
     this.LastCallbackError := ""
     if (this._isStarted) {
       this._seedExistingPhysicalKeys(this.GetPhysicalSnapshot())
+      this._syncObserver()
       return true
     }
     try {
@@ -60,6 +62,7 @@ class WindowsSyntheticWorkspaceInputBackend {
       this._sessionNotificationRegistered := true
       this._seedExistingPhysicalKeys(this.GetPhysicalSnapshot())
       this._isStarted := true
+      this._syncObserver()
       SetTimer(this._timerCallback, 25)
       return true
     } catch Error as startError {
@@ -291,18 +294,39 @@ class WindowsSyntheticWorkspaceInputBackend {
   }
 
   _syncObserver() {
-    if (!this._acceptingInput || this._isBlocked() || !this._needsObserver()) {
+    canObserve := this._acceptingInput && !this._isBlocked()
+    fullObserver := canObserve && this._needsObserver(false)
+    if (!canObserve || (!fullObserver && !this._hasAlternateModifier())) {
       this._stopObserver()
       return
     }
-    if (IsObject(this._inputObserver))
+    if (IsObject(this._inputObserver)) {
+      if (this._observerFull != fullObserver)
+        this._configureObserverNotifications(this._inputObserver, fullObserver)
       return
+    }
     observer := InputHook("V L0 I1")
-    observer.KeyOpt("{All}", "N")
+    this._configureObserverNotifications(observer, fullObserver)
     observer.OnKeyDown := this._observerDownCallback
     observer.OnKeyUp := this._observerUpCallback
     observer.Start()
     this._inputObserver := observer
+  }
+
+  _configureObserverNotifications(observer, fullObserver) {
+    observer.KeyOpt("{All}", fullObserver ? "N" : "-N")
+    if (!fullObserver) {
+      keys := WindowsSyntheticWorkspaceInputBackend.ALTERNATE_OBSERVED_KEYS
+      names := ""
+      for keyId in keys
+        names .= "{" this._keyNames[keyId] "}"
+      observer.KeyOpt(names, "N")
+      for keyId in this._observedKeys.Clone() {
+        if (!keys.Has(keyId))
+          this._observedKeys.Delete(keyId)
+      }
+    }
+    this._observerFull := fullObserver
   }
 
   _stopObserver() {
@@ -318,12 +342,13 @@ class WindowsSyntheticWorkspaceInputBackend {
       if (!this._acceptingInput || !this._needsObserver() || this._isBlocked())
         return
       keyId := this._getObservedKeyId(virtualKey, scanCode)
-      if (this._keyIdsByScan.Has(scanCode) && this.Router.ShouldConsume(keyId, true, this.GetPhysicalSnapshot()))
+      physicalSnapshot := this._keyIdsByScan.Has(scanCode) ? this.GetPhysicalSnapshot() : 0
+      if (physicalSnapshot is Map && this.Router.ShouldConsume(keyId, true, physicalSnapshot))
         return
       if (this._observedKeys.Has(keyId))
         return
       this._observedKeys[keyId] := true
-      this.Router.ObservePassThrough(keyId, true, A_TickCount)
+      this.Router.ObservePassThrough(keyId, true, A_TickCount, physicalSnapshot)
     }
     catch Error as callbackError
       this._failCallback(callbackError)
@@ -356,8 +381,12 @@ class WindowsSyntheticWorkspaceInputBackend {
     return keyName != "" ? StrLower(keyName) : Format("vk{:02x}", virtualKey)
   }
 
-  _needsObserver() {
+  _hasAlternateModifier() => HasMethod(this.Router, "HasAlternateWorkspaceModifier") && this.Router.HasAlternateWorkspaceModifier()
+
+  _needsObserver(includeAlternate:=true) {
     if (this.Router.IsSessionActive())
+      return true
+    if (includeAlternate && this._hasAlternateModifier())
       return true
     if (!HasMethod(this.Router, "GetActiveContext"))
       return false

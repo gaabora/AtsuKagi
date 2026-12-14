@@ -3,6 +3,7 @@
 class WindowsSyntheticWorkspaceWindowBackend {
   static WS_EX_TOPMOST := 0x00000008
   static WS_EX_TOOLWINDOW := 0x00000080
+  static WS_EX_LAYERED := 0x00080000
   static WS_CHILD := 0x40000000
   static WS_THICKFRAME := 0x00040000
   static GW_OWNER := 4
@@ -24,6 +25,8 @@ class WindowsSyntheticWorkspaceWindowBackend {
     this._internalWindowCallback := internalWindowCallback
     this._iconHandlesByPath := Map()
     this._iconSize := iconSize = 48 ? 48 : 0
+    this._hostElevated := !!A_IsAdmin
+    this.BlocklistRules := []
     this._monitorBackend := IsObject(monitorBackend) ? monitorBackend : WindowsSyntheticWorkspaceMonitorBackend()
     this._monitors := []
     this.StartupProgress := startupProgress
@@ -32,7 +35,9 @@ class WindowsSyntheticWorkspaceWindowBackend {
     this._discoveryTotal := 0
   }
 
-  ReadTopLevelWindowSnapshots() {
+  ReadGuardedWindowSnapshots(lookup) => this.ReadTopLevelWindowSnapshots(lookup)
+
+  ReadTopLevelWindowSnapshots(lookup:=0) {
     this._discoveryActive := true
     this._discoveryIndex := 0
     this._discoveryTotal := 0
@@ -50,6 +55,16 @@ class WindowsSyntheticWorkspaceWindowBackend {
         for windowHwnd in windowHwnds {
           this._discoveryIndex := stackIndex
           this._reportDiscoveryStage("Reading window metadata")
+          if (IsObject(lookup)) {
+            try pin := this._retainIgnored(windowHwnd, stackIndex, lookup.Call(windowHwnd))
+            catch Any
+              pin := 0
+            if (IsObject(pin)) {
+              snapshots.Push(pin)
+              stackIndex += 1
+              continue
+            }
+          }
           try snapshot := this._readWindowSnapshot(windowHwnd, stackIndex)
           catch Error as snapshotError
             snapshot := this._createFailedSnapshot(windowHwnd, stackIndex)
@@ -67,6 +82,40 @@ class WindowsSyntheticWorkspaceWindowBackend {
     }
   }
 
+  _retainIgnored(windowHwnd, stackIndex, record) {
+    if (!IsObject(record) || record.Classification != "ignored" || record.WorkspaceId != "" || !record.Pid || record.IsHaribolShell
+      || record.Pid = this._shellProcessId || WindowsSyntheticWorkspaceWindowBackend.SHELL_CLASSES.Has(record.WindowClass))
+      return 0
+    expected := record.ClassificationReason
+    if (expected != "window is hidden" && expected != "window is DWM cloaked" && expected != "window uses the tool-window style" && expected != "window has no usable frame")
+      return 0
+    if (!DllCall("GetWindowThreadProcessId", "Ptr", windowHwnd, "UInt*", &pid := 0, "UInt") || pid != record.Pid)
+      return 0
+    if (WinGetClass("ahk_id " windowHwnd) !== record.WindowClass || this._readWindowStyle(windowHwnd) & WindowsSyntheticWorkspaceWindowBackend.WS_CHILD)
+      return 0
+    internal := this._readRule(this._internalWindowCallback, windowHwnd)
+    if (internal["matched"] || internal["failed"] || DllCall("GetWindow", "Ptr", windowHwnd, "UInt", 4, "Ptr") != record.OwnerHwnd
+      || DllCall("GetAncestor", "Ptr", windowHwnd, "UInt", 3, "Ptr") != record.RootOwnerHwnd)
+      return 0
+    visible := !!DllCall("IsWindowVisible", "Ptr", windowHwnd)
+    if (expected = "window is hidden") {
+      if (visible)
+        return 0
+    } else {
+      if (!visible || DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", windowHwnd, "UInt", 14, "UInt*", &cloaked := 0, "UInt", 4, "Int") != 0)
+        return 0
+      if (expected = "window is DWM cloaked") {
+        if (!cloaked)
+          return 0
+      } else {
+        toolWindow := !!(WinGetExStyle("ahk_id " windowHwnd) & WindowsSyntheticWorkspaceWindowBackend.WS_EX_TOOLWINDOW)
+        if (cloaked || (expected = "window uses the tool-window style" ? !toolWindow : toolWindow || this._hasUsableFrame(this._readWorkspaceFrame(windowHwnd, !!DllCall("IsIconic", "Ptr", windowHwnd)))))
+          return 0
+      }
+    }
+    return Map("hwnd", windowHwnd, "pid", pid, "classification", "ignored", "classificationReason", expected, "stackIndex", stackIndex, "retainedIgnored", record.RuntimeRecordId)
+  }
+
   _reportDiscoveryStage(stage) {
     if (this._discoveryActive && IsObject(this.StartupProgress))
       try this.StartupProgress.Call(stage (this._discoveryTotal ? ": " this._discoveryIndex " of " this._discoveryTotal : ""))
@@ -81,6 +130,8 @@ class WindowsSyntheticWorkspaceWindowBackend {
   }
 
   ReadFocusSnapshot(windowHwnd, cachedStackIndex) => this._readSingleWindowSnapshot(windowHwnd, cachedStackIndex)
+
+  ReadEventSnapshot(windowHwnd, cachedStackIndex) => this._readSingleWindowSnapshot(windowHwnd, cachedStackIndex)
 
   _readSingleWindowSnapshot(windowHwnd, cachedStackIndex?) {
     if (!windowHwnd || !this._isWindow(windowHwnd))
@@ -210,29 +261,32 @@ class WindowsSyntheticWorkspaceWindowBackend {
       return Map("class", "unsupported", "reason", "internal-window check failed")
     if (snapshot.Get("snapshotFailed", false))
       return Map("class", "unsupported", "reason", "window snapshot could not be read")
-    if (snapshot.Get("pid", 0) = this._shellProcessId)
+    hasFrame := !snapshot.Has("geometry") || this._hasUsableFrame(snapshot["geometry"])
+    if (hasFrame && snapshot.Get("pid", 0) = this._shellProcessId)
       return Map("class", "shell", "reason", "window belongs to the Haribol process")
     windowClass := snapshot.Get("windowClass", "")
-    if (WindowsSyntheticWorkspaceWindowBackend.SHELL_CLASSES.Has(windowClass))
+    if (hasFrame && WindowsSyntheticWorkspaceWindowBackend.SHELL_CLASSES.Has(windowClass))
       return Map("class", "shell", "reason", "window is part of the Windows shell")
     if (!snapshot.Get("visible", false))
       return Map("class", "ignored", "reason", "window is hidden")
     if (snapshot.Get("cloaked", false))
       return Map("class", "ignored", "reason", "window is DWM cloaked")
-    if (snapshot.Get("toolWindow", false))
+    if (snapshot.Get("toolWindow", false) && !snapshot.Get("ownerDecoration", false))
       return Map("class", "ignored", "reason", "window uses the tool-window style")
+    if (!hasFrame)
+      return Map("class", "ignored", "reason", "window has no usable frame")
     if (snapshot.Get("blocklistCheckFailed", false))
       return Map("class", "unsupported", "reason", "workspace blocklist check failed")
     if (snapshot.Get("globalRuleCheckFailed", false))
       return Map("class", "unsupported", "reason", "global-window rule check failed")
+    if (snapshot.Get("blocklisted", false))
+      return Map("class", "ignored", "reason", "window matches the workspace blocklist")
     if (snapshot.Get("protected", false) || !snapshot.Get("metadataReadable", true))
       return Map("class", "unsupported", "reason", "window process is protected or unreadable")
-    if (snapshot.Get("elevated", false))
-      return Map("class", "unsupported", "reason", "window process is elevated")
+    if (snapshot.Get("elevated", false) && !this._hostElevated)
+      return Map("class", "unsupported", "reason", "window needs an elevated Haribol process")
     if (!snapshot.Get("responsive", true))
       return Map("class", "unsupported", "reason", "window is not responding")
-    if (snapshot.Get("blocklisted", false))
-      return Map("class", "unsupported", "reason", "window matches the workspace blocklist")
     if (snapshot.Get("ownerHwnd", 0) || snapshot.Get("rootOwnerHwnd", snapshot.Get("hwnd", 0)) != snapshot.Get("hwnd", 0))
       return Map("class", "owned-dialog", "reason", "window follows its root owner")
     if (snapshot.Get("globalWindow", false))
@@ -303,17 +357,21 @@ class WindowsSyntheticWorkspaceWindowBackend {
       snapshot["metadataReadable"] := false
     snapshot["topmost"] := (extendedStyle & WindowsSyntheticWorkspaceWindowBackend.WS_EX_TOPMOST) != 0
     snapshot["toolWindow"] := (extendedStyle & WindowsSyntheticWorkspaceWindowBackend.WS_EX_TOOLWINDOW) != 0
+    snapshot["ownerDecoration"] := this._isOwnerDecoration(snapshot, extendedStyle)
     snapshot["cloaked"] := this._isWindowCloaked(windowHwnd)
-    snapshot["geometry"] := this._readVisibleFrame(windowHwnd)
+    snapshot["geometry"] := this._readWorkspaceFrame(windowHwnd, snapshot["minimized"])
     snapshot["monitor"] := this._readMonitor(windowHwnd)
-    snapshot["fullscreen"] := this._isFullscreen(snapshot["geometry"], snapshot["monitor"], snapshot["visible"], snapshot["minimized"])
+    if (snapshot["maximized"])
+      snapshot["normalGeometry"] := this._readNormalFrame(windowHwnd, snapshot["monitor"], snapshot["toolWindow"])
+    snapshot["fullscreen"] := !snapshot["maximized"] && this._isFullscreen(snapshot["geometry"], snapshot["monitor"], snapshot["visible"], snapshot["minimized"])
     return this._completeWindowSnapshot(snapshot, windowHwnd)
   }
 
   _completeWindowSnapshot(snapshot, windowHwnd) {
     snapshot["internalWindowResult"] := this._readRule(this._internalWindowCallback, windowHwnd)
-    if (this.ClassifySnapshot(snapshot)["class"] = "ignored")
-      snapshot["appUserModelIdReason"] := "AppUserModelID is not read for an ignored window"
+    classification := this.ClassifySnapshot(snapshot)["class"]
+    if (classification = "ignored" || classification = "unsupported")
+      snapshot["appUserModelIdReason"] := "AppUserModelID is not read for an excluded window"
     else
       this._readWindowAppMetadata(snapshot, windowHwnd)
     snapshot["displayTitle"] := snapshot["title"]
@@ -322,18 +380,30 @@ class WindowsSyntheticWorkspaceWindowBackend {
 
   _readWindowAppMetadata(snapshot, windowHwnd) {
     selector := "ahk_id " windowHwnd
-    try snapshot["executablePath"] := WinGetProcessPath(selector)
-    catch
-      snapshot["metadataReadable"] := false
     try snapshot["executableName"] := WinGetProcessName(selector)
     catch
       snapshot["metadataReadable"] := false
-    processAccess := this._readProcessAccess(snapshot["pid"])
-    snapshot["elevated"] := processAccess["elevated"]
-    snapshot["protected"] := processAccess["protected"]
+    if (this.MatchesBlocklist(snapshot["executableName"], snapshot["windowClass"])) {
+      snapshot["blocklisted"] := true
+      return
+    }
     blocklistResult := this._readRule(this._blocklistCallback, windowHwnd)
     snapshot["blocklisted"] := blocklistResult["matched"]
     snapshot["blocklistCheckFailed"] := blocklistResult["failed"]
+    if (snapshot["blocklisted"] || snapshot["blocklistCheckFailed"])
+      return
+    processAccess := this._readProcessAccess(snapshot["pid"])
+    snapshot["elevated"] := processAccess["elevated"]
+    snapshot["protected"] := processAccess["protected"]
+    try snapshot["executablePath"] := WinGetProcessPath(selector)
+    catch {
+      snapshot["metadataReadable"] := false
+      return
+    }
+    if ((snapshot["elevated"] && !this._hostElevated) || snapshot["protected"] || !snapshot["metadataReadable"]) {
+      snapshot["icon"] := this._readCachedIcon(snapshot["executablePath"])
+      return
+    }
     globalRuleResult := this._readRule(this._globalWindowCallback, windowHwnd)
     snapshot["globalWindow"] := globalRuleResult["matched"]
     snapshot["globalRuleCheckFailed"] := globalRuleResult["failed"]
@@ -405,11 +475,72 @@ class WindowsSyntheticWorkspaceWindowBackend {
     return this._rectBufferToMap(rectBuffer)
   }
 
-  _rectBufferToMap(rectBuffer) {
-    left := NumGet(rectBuffer, 0, "Int")
-    top := NumGet(rectBuffer, 4, "Int")
-    right := NumGet(rectBuffer, 8, "Int")
-    bottom := NumGet(rectBuffer, 12, "Int")
+  _hasUsableFrame(frame) => frame.Get("width", 0) > 0 && frame.Get("height", 0) > 0
+
+  _isOwnerDecoration(snapshot, extendedStyle) {
+    if (!snapshot["visible"] || !snapshot["pid"] || snapshot["windowClass"] != "WindowShadow" || !snapshot["ownerHwnd"] || snapshot["ownerHwnd"] != snapshot["rootOwnerHwnd"]
+      || !snapshot["toolWindow"] || !(extendedStyle & WindowsSyntheticWorkspaceWindowBackend.WS_EX_LAYERED))
+      return false
+    ownerPid := 0
+    return !!DllCall("GetWindowThreadProcessId", "Ptr", snapshot["ownerHwnd"], "UInt*", &ownerPid, "UInt") && ownerPid = snapshot["pid"]
+  }
+
+  _readNormalFrame(windowHwnd, monitor, toolWindow) {
+    placement := Buffer(44, 0)
+    NumPut("UInt", placement.Size, placement)
+    if (!DllCall("GetWindowPlacement", "Ptr", windowHwnd, "Ptr", placement))
+      return Map()
+    frame := this._rectBufferToMap(placement, 28)
+    if (!toolWindow && monitor is Map) {
+      frame["left"] += monitor.Get("workLeft", 0) - monitor.Get("left", 0)
+      frame["top"] += monitor.Get("workTop", 0) - monitor.Get("top", 0)
+    }
+    return frame
+  }
+
+  _readWorkspaceFrame(windowHwnd, minimized) {
+    frame := this._readVisibleFrame(windowHwnd)
+    if (!minimized || this._hasUsableFrame(frame))
+      return frame
+    placement := Buffer(44, 0)
+    NumPut("UInt", placement.Size, placement)
+    if (!DllCall("GetWindowPlacement", "Ptr", windowHwnd, "Ptr", placement.Ptr))
+      return frame
+    return this._rectBufferToMap(placement, 28)
+  }
+
+  static ParseBlocklist(text) {
+    rules := []
+    for ruleText in StrSplit(text, ",") {
+      rule := Map()
+      for term in StrSplit(Trim(ruleText), "+") {
+        if (!RegExMatch(Trim(term), "i)^(exe|class):\s*([^:/\\]+)$", &match) || Trim(match[2]) = "" || rule.Has(StrLower(match[1]))) {
+          rule.Clear()
+          break
+        }
+        rule[StrLower(match[1])] := StrLower(Trim(match[2]))
+      }
+      if (rule.Count)
+        rules.Push(rule)
+    }
+    return rules
+  }
+
+  MatchesBlocklist(executableName, windowClass) {
+    executableName := StrLower(executableName)
+    windowClass := StrLower(windowClass)
+    for rule in this.BlocklistRules {
+      if ((!rule.Has("exe") || rule["exe"] = executableName) && (!rule.Has("class") || rule["class"] = windowClass))
+        return true
+    }
+    return false
+  }
+
+  _rectBufferToMap(rectBuffer, offset:=0) {
+    left := NumGet(rectBuffer, offset, "Int")
+    top := NumGet(rectBuffer, offset + 4, "Int")
+    right := NumGet(rectBuffer, offset + 8, "Int")
+    bottom := NumGet(rectBuffer, offset + 12, "Int")
     return Map("left", left, "top", top, "width", right - left, "height", bottom - top)
   }
 
@@ -516,14 +647,15 @@ class WindowsSyntheticWorkspaceWindowBackend {
     extendedStyle := 0
     try title := WinGetTitle(selector)
     try extendedStyle := WinGetExStyle(selector)
+    minimized := !!DllCall("IsIconic", "Ptr", windowHwnd)
     return Map(
       "hwnd", windowHwnd,
       "title", title,
       "ownerHwnd", DllCall("GetWindow", "Ptr", windowHwnd, "UInt", WindowsSyntheticWorkspaceWindowBackend.GW_OWNER, "Ptr"),
       "rootOwnerHwnd", DllCall("GetAncestor", "Ptr", windowHwnd, "UInt", WindowsSyntheticWorkspaceWindowBackend.GA_ROOTOWNER, "Ptr"),
-      "geometry", this._readVisibleFrame(windowHwnd),
+      "geometry", this._readWorkspaceFrame(windowHwnd, minimized),
       "visible", !!DllCall("IsWindowVisible", "Ptr", windowHwnd),
-      "minimized", !!DllCall("IsIconic", "Ptr", windowHwnd),
+      "minimized", minimized,
       "maximized", !!DllCall("IsZoomed", "Ptr", windowHwnd),
       "topmost", (extendedStyle & WindowsSyntheticWorkspaceWindowBackend.WS_EX_TOPMOST) != 0,
       "cloaked", this._isWindowCloaked(windowHwnd),
@@ -604,9 +736,9 @@ class WindowsSyntheticWorkspaceWindowBackend {
     largeIconHandle := 0
     smallIconHandle := 0
     try DllCall("Shell32\ExtractIconExW", "WStr", executablePath, "Int", 0, "Ptr*", &largeIconHandle, "Ptr*", &smallIconHandle, "UInt", 1, "UInt")
-    iconHandle := smallIconHandle ? smallIconHandle : largeIconHandle
-    if (smallIconHandle && largeIconHandle)
-      DllCall("DestroyIcon", "Ptr", largeIconHandle)
+    iconHandle := this._iconSize && largeIconHandle ? largeIconHandle : smallIconHandle ? smallIconHandle : largeIconHandle
+    if (smallIconHandle && largeIconHandle && smallIconHandle != largeIconHandle)
+      DllCall("DestroyIcon", "Ptr", iconHandle = smallIconHandle ? largeIconHandle : smallIconHandle)
     this._iconHandlesByPath[cacheKey] := iconHandle
     return iconHandle
   }

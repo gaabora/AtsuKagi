@@ -26,6 +26,14 @@ try {
       const page = await context.newPage();
       const pageErrors = [];
       page.on('pageerror', error => pageErrors.push(error.message));
+      await page.addInitScript(() => {
+        const animate = Element.prototype.animate;
+        window.sampleThumbnailMotions = [];
+        Element.prototype.animate = function (frames, options) {
+          if (this.classList.contains('window-thumbnail')) window.sampleThumbnailMotions.push({ frames, duration: options.duration });
+          return animate.call(this, frames, options);
+        };
+      });
       await page.goto('http://127.0.0.1:3002/?tiles=on');
       const target = page.locator('[data-cell="preview-e"]');
       const column = target.locator('[data-runtime-record-id="sample-project"]');
@@ -72,8 +80,82 @@ try {
       assert.deepEqual(await source.boundingBox(), original, 'The card must return to the same visible frame');
       assert.equal(after.motions.length, preference === 'reduce' ? 0 : 1, 'Only normal motion can animate the return');
       if (after.motions.length) assert.ok(after.motions[0] > 0);
+      await page.locator('.window-thumbnail').first().waitFor();
+      const arrivals = await page.evaluate(() => window.sampleThumbnailMotions);
+      if (preference === 'reduce') assert.deepEqual(arrivals, []);
+      else {
+        assert.ok(arrivals.length > 0);
+        assert.deepEqual(arrivals[0], { frames: [{ opacity: 0 }, { opacity: 1 }], duration: 150 });
+      }
+      const dispatched = await page.evaluate(() => {
+        let started = false;
+        chrome.webview.hostObjects.SwitchWorkspace = input => new Promise(resolve => {
+          started = true;
+          window.refuseSwitch = () => resolve({
+            requestId: JSON.parse(input).requestId, ok: false,
+            modelRevision: window.WorkspaceOverviewFixture.snapshot().modelRevision,
+            error: { message: 'Test switch refused' }
+          });
+        });
+        document.querySelector('[data-cell="preview-e"] .workspace-target').click();
+        return started;
+      });
+      assert.equal(dispatched, true, 'The fade must not defer transport to another frame or timer');
+      assert.equal(await page.locator('.exit-shade').count(), 0, 'The installed page must not draw a second transition layer');
+      await page.evaluate(() => window.refuseSwitch());
+      await page.getByText('Test switch refused', { exact: true }).waitFor();
+      assert.deepEqual(await page.evaluate(() => window.WorkspaceOverviewFixture.snapshot()), after.state, 'A refused switch must keep the overview and draft');
+      await page.evaluate(() => {
+        window.sampleWarmImage = document.querySelector('[data-runtime-record-id="sample-editor"] .window-thumbnail');
+        window.sampleWarmBefore = window.WorkspaceOverview.getThumbnailStats().decoded;
+        document.querySelector('#close-button').click();
+      });
+      await page.waitForFunction(() => !window.WorkspaceOverviewFixture.snapshot().isOpen);
+      await page.waitForFunction(() => !document.querySelector('.window-thumbnail'));
+      const motionCount = await page.evaluate(() => {
+        window.WorkspaceOverviewFixture.reopen();
+        return window.sampleThumbnailMotions.length;
+      });
+      await page.waitForFunction(() => {
+        const current = document.querySelector('[data-runtime-record-id="sample-editor"] .window-thumbnail');
+        return current && current === window.sampleWarmImage;
+      });
+      assert.equal(await page.evaluate(() => window.WorkspaceOverview.getThumbnailStats().decoded), await page.evaluate(() => window.sampleWarmBefore));
+      assert.equal(await page.evaluate(() => window.sampleThumbnailMotions.length), motionCount);
+      const notes = page.locator('[data-cell="preview-nw"]');
+      await notes.hover();
+      await notes.getByRole('button', { name: 'Settings for Notes' }).click();
+      const options = notes.locator('.workspace-options');
+      await options.getByRole('textbox', { name: 'Name' }).fill('Browser notes');
+      await options.getByLabel('Color', { exact: true }).fill('#325c8b');
+      await options.getByRole('button', { name: 'Save' }).click();
+      await page.waitForFunction(() => window.WorkspaceOverviewFixture.snapshot().workspaces.find(space => space.id === 'preview-nw').color === '#325C8B');
+      await options.getByRole('button', { name: 'Tiles', exact: true }).click();
+      await page.waitForFunction(() => window.WorkspaceOverviewFixture.snapshot().draftCount > 0);
+      await page.keyboard.press('Escape');
+      await options.waitFor({ state: 'detached' });
+      assert.equal(await page.evaluate(() => window.WorkspaceOverviewFixture.snapshot().isOpen), true);
+      const style = await page.locator('.window-rect.active-window').first().evaluate(card => ({
+        outer: getComputedStyle(card, '::after').top,
+        width: getComputedStyle(card, '::after').borderTopWidth,
+        clip: getComputedStyle(card.querySelector('.window-content')).overflow
+      }));
+      assert.deepEqual(style, { outer: '-2px', width: '3px', clip: 'hidden' });
+      const zoom = await page.evaluate(() => {
+        const receiver = window.WorkspaceOverview;
+        const state = window.WorkspaceOverviewFixture.snapshot();
+        const frame = receiver.prepareExitMotion('preview-n', 150, []);
+        const element = document.getElementById('workspace-grid');
+        const moving = element.getAnimations().length;
+        const transformed = element.style.transform.includes('scale(3)');
+        receiver.resetZoom();
+        return { frame: /^\d+x\d+:[A-Za-z0-9+/]+=*$/.test(frame), transformed, moving, reset: !element.style.transform };
+      });
+      assert.deepEqual(zoom, { frame: true, transformed: true, moving: preference === 'reduce' ? 0 : 1, reset: true });
       assert.deepEqual(pageErrors, []);
       console.log('PASS: refused tile, unchanged draft and frame; motion=' + preference + ', return animations=' + after.motions.length);
+      console.log('PASS: cold and warm previews, outer focus ring, zoom map, immediate switch dispatch, refused switch; motion=' + preference);
+      console.log('PASS: per-workspace menu saves appearance, stages tiling and closes without switching; motion=' + preference);
     } finally { await context.close(); }
   }
 } finally { await browser.close(); }

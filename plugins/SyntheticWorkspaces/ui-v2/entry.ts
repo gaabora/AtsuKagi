@@ -2,11 +2,13 @@ import { flushSync, mount } from 'svelte';
 import Overview from './Overview.svelte';
 import { Controller } from './controller';
 import type { Command } from './protocol';
+import { playZoomIn, resetZoom } from './zoom';
 import '@karatala/ui-theme/komandir.css';
 import './overview-shell.css';
 
 type Callback = (input: string) => unknown | Promise<unknown>;
-type HostObjects = Partial<Record<Command['name'], Callback>> & { sync?: Partial<Record<Command['name'], Callback>> };
+type HostCallbacks = Partial<Record<Command['name'] | 'SetWorkspaceEditorFocus', Callback>>;
+type HostObjects = HostCallbacks & { sync?: HostCallbacks };
 
 declare global {
   interface Window {
@@ -20,8 +22,18 @@ const controller = new Controller(async command => {
   const host = hostObjects[command.name] ? hostObjects : hostObjects.sync;
   if (!host?.[command.name]) throw new Error('Overview command is not available');
   return host[command.name](JSON.stringify(command.payload));
+}, (overviewSessionId, focused) => {
+  const hostObjects = window.chrome?.webview?.hostObjects;
+  const host = hostObjects?.SetWorkspaceEditorFocus ? hostObjects : hostObjects?.sync;
+  try { void Promise.resolve(host?.SetWorkspaceEditorFocus?.(JSON.stringify({ overviewSessionId, focused: Number(focused) }))).catch(() => {}); }
+  catch { /* The view may already be closing. */ }
 });
 Object.assign(window, { WorkspaceOverview: {
+  prepareOpen: (state: unknown, warm: unknown, milliseconds: unknown) => {
+    if (!flushSync(() => controller.prepareOpen(state, warm))) return false;
+    return controller.prepareOpenMotion(milliseconds);
+  },
+  playZoomIn, resetZoom: () => { resetZoom(); return true; }, prepareExitMotion: controller.prepareExitMotion,
   receiveState: controller.receiveState, receiveActivity: controller.receiveActivity, receiveDiagnostics: controller.receiveDiagnostics,
   receiveThumbnail: controller.receiveThumbnail, clearThumbnails: controller.clearThumbnails, forgetThumbnail: controller.forgetThumbnail,
   getThumbnailStats: controller.getThumbnailStats, input: controller.input, handleInput: controller.input

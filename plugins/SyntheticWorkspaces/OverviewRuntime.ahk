@@ -21,6 +21,7 @@ class SyntheticWorkspaceOverviewRuntime {
     this.OnOpenChanged := 0
     this.ReadMoveSnap := 0
     this.ThumbnailCoordinator := 0
+    this.SettingsService := 0
     this._thumbnailAppIds := Map()
     this._thumbnailViewIds := Map()
     this._borderColors := Map()
@@ -139,6 +140,8 @@ class SyntheticWorkspaceOverviewRuntime {
       try this.Host.SendDiagnostics(this.Diagnostics.GetSnapshot())
       this.Host.SendActivity(this.Runtime.GetActivity())
       state := this.GetState(true)
+      if (this.UseOverviewV2 && this._thumbnailAvailable() && HasMethod(this.Host, "SetWarmThumbnailReader"))
+        this.Host.SetWarmThumbnailReader(this._readWarmThumbnailGeneration.Bind(this))
       startedAt := this.UseOverviewV2 ? this._diagnosticNow() : -1
       if (this.ShowOnAllMonitors)
         this.Host.Open(this._commandCallback, state, false, true)
@@ -181,13 +184,21 @@ class SyntheticWorkspaceOverviewRuntime {
       return false
     if (this._commandScopeDepth || this._runtimeIsBusy())
       throw Error("Wait for the current workspace action to finish")
+    context := Map("command", workspaceId = "" ? "CloseWorkspaceOverview" : "SwitchWorkspace")
+    transition := 0
     this._beginCommandScope()
-    try return this._exitV2(workspaceId, "", Map("command", workspaceId = "" ? "CloseWorkspaceOverview" : "SwitchWorkspace"))
+    try {
+      transition := this._beginDesktopTransition(context, workspaceId)
+      return this._exitV2(workspaceId, "", context, transition)
+    }
     catch Error as exitError {
       this.LastError := this.Runtime.IsSwitchingEnabled() ? SyntheticWorkspaceDiagnostics.SafeText(exitError.Message) : this._stoppedMessage()
       throw Error(this.LastError)
     }
-    finally this._endCommandScope()
+    finally {
+      this._finishDesktopTransition(transition, false)
+      this._endCommandScope()
+    }
   }
 
   HandleInput(action, keyId:="") {
@@ -352,12 +363,13 @@ class SyntheticWorkspaceOverviewRuntime {
       return this._stageDraftCommand(commandName, payload, viewMonitor)
     requestId := payload is Map ? payload.Get("requestId", "") : ""
     requestFingerprint := ""
+    transition := 0
     try {
       this._requireRunning()
       if (!(payload is Map))
         throw ValueError("The overview command must contain a JSON object")
       this._validateCommand(commandName, payload)
-      if (commandName = "SetWindowOutlineColor")
+      if (commandName = "SetWindowOutlineColor" || commandName = "SetWorkspaceAppearance")
         this._requireOverviewSession(payload)
       placement := payload.Has("placement") ? this._placementForView(payload["placement"], viewMonitor) : 0
       if (commandName = "GetWorkspaceOverviewState")
@@ -377,24 +389,27 @@ class SyntheticWorkspaceOverviewRuntime {
         return this._rememberReply(requestId, requestFingerprint, this._reply(false, requestId, "overview-closed", "The workspace overview is closed"))
       if (this._runtimeIsBusy())
         return this._reply(false, requestId, "workspace-busy", "Wait for the workspace switch to finish")
+      context := Map("requestId", requestId, "command", commandName)
+      if (this.UseOverviewV2 && (commandName = "CloseWorkspaceOverview" || this.Runtime.IsSwitchingEnabled())
+        && (commandName = "SwitchWorkspace" || commandName = "FocusWorkspaceWindow" || commandName = "CloseWorkspaceOverview"))
+        transition := this._beginDesktopTransition(context, this._transitionDestination(commandName, payload))
       if (commandName != "CloseWorkspaceOverview") {
-        if (!this.Runtime.IsSwitchingEnabled())
+        if (!this.Runtime.IsSwitchingEnabled() && commandName != "SetWorkspaceAppearance")
           return this._rememberReply(requestId, requestFingerprint, this._reply(false, requestId, "workspace-stopped", this._stoppedMessage()))
-        if (!this.Runtime.DrainPendingWindowEvents())
+        if (commandName != "SetWorkspaceAppearance" && !this.Runtime.DrainPendingWindowEvents())
           return this._reply(false, requestId, "workspace-busy", "Wait for the workspace window updates to finish")
-        if (!this.Runtime.IsSwitchingEnabled())
+        if (!this.Runtime.IsSwitchingEnabled() && commandName != "SetWorkspaceAppearance")
           return this._rememberReply(requestId, requestFingerprint, this._reply(false, requestId, "workspace-stopped", this._stoppedMessage()))
-        state := this.GetState(true)
+        state := this.GetState(commandName != "SetWorkspaceAppearance")
         if (payload["basedOnRevision"] != state["commandRevision"])
           return this._rememberReply(requestId, requestFingerprint, this._reply(false, requestId, "stale-revision", "The workspace state changed. Select the item again"))
       }
       if (this.UseOverviewV2 && commandName = "CloseWorkspaceOverview" && this.Runtime.IsSwitchingEnabled() && payload["basedOnRevision"] != this.GetState()["commandRevision"])
         return this._reply(false, requestId, "stale-revision", "The workspace state changed. Try again")
-      context := Map("requestId", requestId, "command", commandName)
       switch commandName {
         case "SwitchWorkspace":
           if (this.UseOverviewV2)
-            this._exitV2(payload["workspaceId"], "", context)
+            this._exitV2(payload["workspaceId"], "", context, transition)
           else {
             this.Runtime.Model.GetWorkspace(payload["workspaceId"])
             this._close(false)
@@ -406,7 +421,7 @@ class SyntheticWorkspaceOverviewRuntime {
             throw ValueError("This window cannot receive focus through the overview")
           if (this.UseOverviewV2) {
             edit := this._draft.Get(record.RuntimeRecordId, 0)
-            this._exitV2(IsObject(edit) ? edit["workspaceId"] : record.WorkspaceId, record.RuntimeRecordId, context)
+            this._exitV2(IsObject(edit) ? edit["workspaceId"] : record.WorkspaceId, record.RuntimeRecordId, context, transition)
           } else {
             this._close(false)
             this.Runtime.FocusWorkspaceWindow(record.RuntimeRecordId, context)
@@ -426,9 +441,15 @@ class SyntheticWorkspaceOverviewRuntime {
             throw ValueError("Select a managed window in this monitor view")
           if (this.Runtime.Persistence.SaveOutlineColor(record, payload["color"]))
             this.RequestUpdate()
+        case "SetWorkspaceAppearance":
+          request := Map("workspaceId", payload["workspaceId"], "customName", payload["customName"], "customColor", payload["customColor"])
+          result := this.SettingsService.SaveAppearance(request)
+          if (!result["ok"])
+            throw ValueError(result["error"])
+          this.RequestUpdate()
         case "CloseWorkspaceOverview":
           if (this.UseOverviewV2)
-            this._exitV2("", "", context)
+            this._exitV2("", "", context, transition)
           else this._close(true, requestId)
       }
       this.LastError := ""
@@ -439,10 +460,10 @@ class SyntheticWorkspaceOverviewRuntime {
       if (requestFingerprint != "")
         return this._rememberReply(requestId, requestFingerprint, reply)
       return reply
-    }
+    } finally this._finishDesktopTransition(transition, false)
   }
 
-  _close(restoreFocus, requestId:="") {
+  _close(restoreFocus, requestId:="", keepTransition:=false) {
     capturedFocusId := this._capturedFocusId
     this._capturedFocusId := ""
     this._open := false
@@ -462,7 +483,7 @@ class SyntheticWorkspaceOverviewRuntime {
     try this.Host.CancelScheduled()
     catch Error as timerError
       closeError := timerError
-    try this.Host.Hide()
+    try this.Host.Hide(keepTransition)
     catch Error as hostError {
       if (!IsObject(closeError))
         closeError := hostError
@@ -490,10 +511,71 @@ class SyntheticWorkspaceOverviewRuntime {
     return true
   }
 
-  _exitV2(workspaceId, focusRuntimeId, context) {
+  _transitionDestination(commandName, payload) {
+    if (commandName = "SwitchWorkspace")
+      return payload["workspaceId"]
+    if (commandName = "FocusWorkspaceWindow") {
+      runtimeRecordId := payload["runtimeRecordId"]
+      edit := this._draft.Get(runtimeRecordId, 0)
+      record := this.Runtime.Cache.GetByRuntimeId(runtimeRecordId)
+      return IsObject(edit) ? edit["workspaceId"] : (IsObject(record) ? record.WorkspaceId : "")
+    }
+    return ""
+  }
+
+  _beginDesktopTransition(context, workspaceId:="") {
+    if (!this.UseOverviewV2 || !HasMethod(this.Host, "BeginDesktopTransition") || !HasMethod(this.Host, "FinishDesktopTransition"))
+      return 0
+    sessionId := this._overviewSessionId
+    startedAt := this._diagnosticNow()
+    ready := false
+    canGuard := HasMethod(this.Runtime, "SetOverviewTransitionPending")
+    if (canGuard)
+      this.Runtime.SetOverviewTransitionPending(true)
+    try {
+      try ready := this.Host.BeginDesktopTransition(workspaceId, this._thumbnailAvailable() ? this._readWarmThumbnailGeneration.Bind(this) : 0)
+    } finally {
+      if (canGuard)
+        this.Runtime.SetOverviewTransitionPending(false)
+    }
+    details := context.Clone()
+    details["result"] := ready ? "ready" : "unavailable"
+    if (!ready && this.Host.HasProp("LastError"))
+      details["reason"] := SyntheticWorkspaceDiagnostics.SafeText(this.Host.LastError)
+    zoom := this.Host.HasProp("DesktopTransitionMode") && this.Host.DesktopTransitionMode = "zoom"
+    this._trace(zoom ? "overview.transition.cover" : "overview.transition.black", details, startedAt, ready ? "debug" : "error")
+    if (!ready || !this._open || !this._running || sessionId != this._overviewSessionId) {
+      if (ready)
+        try this.Host.FinishDesktopTransition(false)
+      if (this._open && this._running && sessionId = this._overviewSessionId && context["command"] = "CloseWorkspaceOverview"
+        && ((!this._draft.Count && !this._layoutDraft.Count) || !this.Runtime.IsSwitchingEnabled()))
+        return 0
+      throw Error("The desktop transition could not start. The workspace was not changed.")
+    }
+    return {Context: context, BlackAt: this._diagnosticNow(), Finished: false}
+  }
+
+  _finishDesktopTransition(transition, success) {
+    if (!IsObject(transition) || transition.Finished)
+      return
+    transition.Finished := true
+    revealed := false
+    try revealed := this.Host.FinishDesktopTransition(success)
+    details := transition.Context.Clone()
+    details["result"] := success ? "desktop" : "overview"
+    details["success"] := !!revealed
+    if (!revealed && this.Host.HasProp("LastError"))
+      details["reason"] := SyntheticWorkspaceDiagnostics.SafeText(this.Host.LastError)
+    this._trace("overview.transition.hold", details, transition.BlackAt, revealed ? "debug" : "error")
+  }
+
+  _exitV2(workspaceId, focusRuntimeId, context, transition:=0) {
     closing := workspaceId = ""
-    if (closing && ((!this._draft.Count && !this._layoutDraft.Count) || !this.Runtime.IsSwitchingEnabled()))
-      return this._close(true, context.Get("requestId", ""))
+    if (closing && ((!this._draft.Count && !this._layoutDraft.Count) || !this.Runtime.IsSwitchingEnabled())) {
+      restoreFocus := IsObject(transition) || !HasMethod(this.Host, "BeginDesktopTransition")
+      try return this._close(restoreFocus, context.Get("requestId", ""), IsObject(transition))
+      finally this._finishDesktopTransition(transition, true)
+    }
     if (closing) {
       workspaceId := this.Runtime.Model.GetActiveWorkspaceId()
       focusRecord := this.Runtime.Cache.GetByRuntimeId(this._capturedFocusId)
@@ -504,16 +586,18 @@ class SyntheticWorkspaceOverviewRuntime {
       }
     }
     this.Runtime.Model.GetWorkspace(workspaceId)
+    present := IsObject(transition) ? this._finishDesktopTransition.Bind(this, transition, true) : 0
     if (this._layoutDraft.Count)
-      committed := this.Runtime.ApplyOverviewDraft(workspaceId, this._clone(this._draft), focusRuntimeId, false, context, this._clone(this._layoutDraft))
+      committed := this.Runtime.ApplyOverviewDraft(workspaceId, this._clone(this._draft), focusRuntimeId, false, context, this._clone(this._layoutDraft), present)
     else if (this._draft.Count)
-      committed := this.Runtime.ApplyOverviewDraft(workspaceId, this._clone(this._draft), focusRuntimeId, false, context)
+      committed := this.Runtime.ApplyOverviewDraft(workspaceId, this._clone(this._draft), focusRuntimeId, false, context, 0, present)
     else if (focusRuntimeId != "")
-      committed := this.Runtime.FocusWorkspaceWindow(focusRuntimeId, context)
-    else committed := this.Runtime.SwitchWorkspace(workspaceId, context)
+      committed := this.Runtime.FocusWorkspaceWindow(focusRuntimeId, context, present)
+    else committed := this.Runtime.SwitchWorkspace(workspaceId, context, present)
     if (!committed)
       throw Error("Window changes could not be applied. The overview is still open")
-    return this._close(false)
+    try return this._close(false, context.Get("requestId", ""), IsObject(transition))
+    finally this._finishDesktopTransition(transition, true)
   }
 
   _isDraftStage(commandName) {
@@ -622,6 +706,7 @@ class SyntheticWorkspaceOverviewRuntime {
       movedTo := request["workspaceId"]
       if (Type(movedId) != "String" || Type(movedTo) != "String" || !cards.Has(movedId) || !workspaces.Has(movedTo))
         throw ValueError("The moved window or workspace is no longer available")
+      this._checkFullscreenDrop(cards[movedId].Card, cards[movedId].WorkspaceId, workspaces[movedTo], monitorKey)
       if (otherMonitorTiles.Has(movedId))
         throw ValueError("Move this layout window on its main monitor")
       if (request.Has("placement"))
@@ -710,7 +795,7 @@ class SyntheticWorkspaceOverviewRuntime {
   _stageLayoutFrame(draft, info, runtimeId, workspaceId, frame, monitor, viewMonitor, monitors, layoutKind, force:=false) {
     pin := this._draftBasePins.Get(runtimeId, 0)
     card := info.Card
-    if (!(pin is Map) || !card["canPlace"] || !this._validFrame(frame))
+    if (!(pin is Map) || !card["canPlace"] || card.Get("maximized", false) || !this._validFrame(frame))
       throw ValueError("A layout window is no longer available")
     prior := card["geometry"]
     left := viewMonitor.Get("left", monitor["workLeft"])
@@ -794,27 +879,31 @@ class SyntheticWorkspaceOverviewRuntime {
     top := viewMonitor.Get("top", target["workTop"])
     right := viewMonitor.Has("width") ? left + viewMonitor["width"] : target["workRight"]
     bottom := viewMonitor.Has("height") ? top + viewMonitor["height"] : target["workBottom"]
+    this._checkFullscreenDrop(card, source["id"], destination, target["monitorKey"])
     if (prior["left"] >= right || prior["left"] + prior["width"] <= left || prior["top"] >= bottom || prior["top"] + prior["height"] <= top)
       throw ValueError("The source window is not on the selected monitor")
-    if (target["left"] < target["workLeft"] || target["top"] < target["workTop"] || target["left"] + target["width"] > target["workRight"] || target["top"] + target["height"] > target["workBottom"])
+    keepsMaximized := card.Get("maximized", false) && !isResize && this._sameFrame(prior, target)
+    if (!keepsMaximized && (target["left"] < target["workLeft"] || target["top"] < target["workTop"] || target["left"] + target["width"] > target["workRight"] || target["top"] + target["height"] > target["workBottom"]))
       throw ValueError("The window must fit in the selected monitor work area")
     if (isResize) {
-      if (source != destination || !card["canResize"] || !this._sameFrame(prior, target["expected"]) || !this._isDraftResizeAnchored(prior, target))
+      if (source != destination || !card["canResize"] || !this._sameFrame(prior, target["expected"]) || (!card.Get("maximized", false) && !this._isDraftResizeAnchored(prior, target)))
         throw ValueError("The resize does not match the current window frame")
       original := this._draft.Get(runtimeId, pin)["expected"]
       if (target["width"] < Min(160, original["width"]) || target["height"] < Min(64, original["height"]))
         throw ValueError("The draft window frame is too small")
-      if (prior["left"] < target["workLeft"] || prior["top"] < target["workTop"] || prior["left"] + prior["width"] > target["workRight"] || prior["top"] + prior["height"] > target["workBottom"])
+      if (!card.Get("maximized", false) && (prior["left"] < target["workLeft"] || prior["top"] < target["workTop"] || prior["left"] + prior["width"] > target["workRight"] || prior["top"] + prior["height"] > target["workBottom"]))
         throw ValueError("The original window must fit in the selected monitor work area")
     } else if (prior["width"] != target["width"] || prior["height"] != target["height"])
       throw ValueError("Moving through the overview must keep the window size")
     if (source = destination && this._sameFrame(prior, target))
       return
     previous := this._draft.Get(runtimeId, pin)
+    if (previous.Get("restoreMaximized", false) || (card.Get("maximized", false) && isResize))
+      target["restoreMaximized"] := true
     target["sourceWorkspaceId"] := previous["sourceWorkspaceId"]
     target["workspaceId"] := workspaceId
     target["expected"] := previous["expected"]
-    if (workspaceId = pin["sourceWorkspaceId"] && this._sameFrame(pin["preview"], target)) {
+    if (!target.Get("restoreMaximized", false) && workspaceId = pin["sourceWorkspaceId"] && this._sameFrame(pin["preview"], target)) {
       if (this._draft.Has(runtimeId))
         this._draft.Delete(runtimeId)
     } else this._draft[runtimeId] := target
@@ -824,6 +913,15 @@ class SyntheticWorkspaceOverviewRuntime {
   _isDraftResizeAnchored(prior, target) {
     return (target["left"] = prior["left"] || target["left"] + target["width"] = prior["left"] + prior["width"])
       && (target["top"] = prior["top"] || target["top"] + target["height"] = prior["top"] + prior["height"])
+  }
+
+  _checkFullscreenDrop(card, sourceId, destination, monitorKey) {
+    if (sourceId = destination["id"] || card.Get("topmost", false))
+      return
+    for occupant in destination["windows"] {
+      if (occupant.Get("fullscreenMonitorKey", "") = monitorKey)
+        throw ValueError("A fullscreen window uses this workspace on this monitor")
+    }
   }
 
   _projectDraft(base) {
@@ -851,6 +949,8 @@ class SyntheticWorkspaceOverviewRuntime {
           window := window.Clone()
           window["workspaceId"] := workspaceId
           window["geometry"] := this._frameFields(edit)
+          if (edit.Get("restoreMaximized", false))
+            window["maximized"] := false
           if (workspaceId != workspace["id"]) {
             window["isActive"] := false
             if (state["activeWindowRuntimeId"] = runtimeId)
@@ -1093,6 +1193,11 @@ class SyntheticWorkspaceOverviewRuntime {
           hasNativeFrame := this._validFrame(nativeFrame)
           window["canPlace"] := canPlace && hasNativeFrame
           window["canResize"] := window["canPlace"] && observed.Get("resizable", false) && (deferred is Map || this._sameFrame(geometry, nativeFrame))
+          window["maximized"] := observed.Get("maximized", false) && !(deferred is Map && deferred.Get("restoreMaximized", false))
+          fullscreen := !unsupported && (observed.Get("fullscreen", false) || observed.Get("minimized", false) && record.State.Desired.Get("fullscreen", false))
+          window["fullscreenMonitorKey"] := fullscreen && rawMonitors.Length ? SyntheticWorkspaceGeometry.FindMonitorForRect(geometry, rawMonitors)["key"] : ""
+          window["topmost"] := observed.Get("topmost", false) || (workspaceId != activeWorkspaceId && record.State.Desired.Get("topmost", false))
+          window["normalGeometry"] := observed.Get("normalGeometry", Map())
           if (window["canPlace"])
             this._draftBasePins[record.RuntimeRecordId] := Map("sourceWorkspaceId", workspaceId, "expected", this._frameFields(nativeFrame), "preview", geometry)
           canFocus := record.Classification = "managed" && observed["visible"] && !observed["cloaked"] && !record.State.Desired.Get("minimized", observed["minimized"])
@@ -1117,6 +1222,11 @@ class SyntheticWorkspaceOverviewRuntime {
             tiledMonitorKeys.Push(monitorKey)
         }
         workspaceView["tiledMonitorKeys"] := tiledMonitorKeys
+        if (IsObject(this.SettingsService)) {
+          workspaceView["customName"] := workspace.CustomName
+          workspaceView["customColor"] := workspace.CustomColor
+          workspaceView["defaultColor"] := slotDefaults["color"]
+        }
         if (tileEditingEnabled)
           this._projectLiveTileLayouts(workspaceView, rawMonitors)
       }
@@ -1183,7 +1293,7 @@ class SyntheticWorkspaceOverviewRuntime {
   _canPlace(record) {
     state := record.State.Observed
     return record.Classification = "managed" && record.Responsive && record.MetadataReadable && !record.SnapshotFailed && state.Get("visible", false) && !state.Get("minimized", false)
-      && !state.Get("maximized", false) && !state.Get("fullscreen", false) && !state.Get("cloaked", false)
+      && (this.UseOverviewV2 || !state.Get("maximized", false)) && !state.Get("fullscreen", false) && !state.Get("cloaked", false)
   }
 
   _moveSnap() {
@@ -1216,6 +1326,11 @@ class SyntheticWorkspaceOverviewRuntime {
 
   _thumbnailAvailable() {
     return IsObject(this.ThumbnailCoordinator) && this.ThumbnailCoordinator.Available() && this.Runtime.HasProp("Persistence") && IsObject(this.Runtime.Persistence)
+  }
+
+  _readWarmThumbnailGeneration(runtimeRecordId) {
+    image := this.ThumbnailCoordinator.GetImage(runtimeRecordId)
+    return image is Map ? image["generation"] : 0
   }
 
   _syncThumbnailView(state) {
@@ -1362,6 +1477,10 @@ class SyntheticWorkspaceOverviewRuntime {
         if (!this.UseOverviewV2)
           throw ValueError("Outline editing needs overview v2")
         requiredKeys.Push("runtimeRecordId", "overviewSessionId", "color")
+      case "SetWorkspaceAppearance":
+        if (!this.UseOverviewV2 || !IsObject(this.SettingsService))
+          throw ValueError("Workspace appearance editing is not available")
+        requiredKeys.Push("workspaceId", "overviewSessionId", "customName", "customColor")
       case "CloseWorkspaceOverview":
       default:
         throw ValueError("Unknown overview command")

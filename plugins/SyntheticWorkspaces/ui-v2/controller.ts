@@ -1,6 +1,7 @@
-import { equalRect, matchesResizeGesture, moveCandidate, nearestEdges, resizeCandidate, type Candidate, type Edges, type Monitor, type Point, type Rect } from './geometry';
+import { equalRect, matchesResizeGesture, moveCandidate, nearestEdges, project, resizeCandidate, type Candidate, type Edges, type Monitor, type Point, type Rect } from './geometry';
 import { directions, id, natural, packet, parseActivity, parseReply, parseSnapshot, slots, text, isColor, isMode, type Activity, type Command, type Input, type Reply, type Slot, type Snapshot, type Space, type WindowCard } from './protocol';
 import { decodeImage, Thumbnails } from './thumbnails';
+import { prepareZoomIn, zoomOut } from './zoom';
 import { changeTileShare, dockTile, hasTile, parseTileRoot, removeTile, tileArea, tileFrames, tileHit, type TileDivider, type TileEdge, type TileRoot } from './tile-layout';
 
 type Transport = (command: Command) => Promise<unknown>;
@@ -21,6 +22,7 @@ type View = {
   state: Snapshot | null; selected: Slot; selectedWindow: string; available: boolean; message: string; ghost: Ghost | null;
   divider: DividerPreview | null; thumbnails: Map<string, HTMLImageElement>; journal: JournalRow[];
 };
+const exitsOverview = (name: Command['name']) => name === 'SwitchWorkspace' || name === 'FocusWorkspaceWindow' || name === 'CloseWorkspaceOverview';
 const threshold = 5;
 const point = (event: PointerEvent): Point => ({ x: event.clientX, y: event.clientY });
 const dragVisual = (cursor: Point, gesture: Gesture): Rect => ({ left: cursor.x - gesture.grab.x, top: cursor.y - gesture.grab.y, width: gesture.bounds.width, height: gesture.bounds.height });
@@ -45,10 +47,11 @@ export class Controller {
   private scheduled = false;
   private settling = false;
   private finishedMotion: Animation | null = null;
+  private closeSettingsPopup?: () => void;
   private listeners = new Set<(value: View) => void>();
   private thumbs = new Thumbnails(decodeImage, () => this.render());
 
-  constructor(private readonly transport: Transport) {}
+  constructor(private readonly transport: Transport, private readonly editorFocus?: (session: number, focused: boolean) => void) {}
 
   subscribe = (listener: (value: View) => void) => {
     this.listeners.add(listener);
@@ -89,19 +92,32 @@ export class Controller {
 
   private available() { return !!this.state?.open && this.state.switching && !!this.activity?.switching && !this.activity.busy && !this.request && !this.dropIsPending(); }
 
-  receiveState = (value: unknown) => {
+  receiveState = (value: unknown, warm: unknown = undefined) => {
     const state = parseSnapshot(value);
     if (!state) return false;
-    this.applyState(state);
+    this.applyState(state, warm);
     return true;
   };
 
-  private applyState(state: Snapshot) {
+  prepareOpen = (value: unknown, warm: unknown) => {
+    const state = parseSnapshot(value);
+    if (!state?.open || state.modelRevision < (this.state?.modelRevision ?? 0)) return false;
+    this.applyState(state, warm);
+    const view = this.view();
+    for (const listener of this.listeners) listener(view);
+    return true;
+  };
+
+  prepareOpenMotion = (milliseconds: unknown) => { prepareZoomIn(this.state, milliseconds); return true; };
+  prepareExitMotion = (workspaceId: unknown, milliseconds: unknown, allowed: unknown) =>
+    zoomOut(this.state, this.thumbs.verifiedForZoom(allowed), workspaceId, milliseconds);
+
+  private applyState(state: Snapshot, warm?: unknown) {
     const previous = this.state;
     if (previous && state.modelRevision < previous.modelRevision) return;
     const newSession = previous?.session !== state.session;
     this.state = state;
-    this.thumbs.update(state);
+    this.thumbs.update(state, warm);
     if (newSession || !state.open) {
       this.cancel();
       this.dividerPreview = null;
@@ -177,7 +193,7 @@ export class Controller {
   private async send(request: Command) {
     const read = request.name === 'GetWorkspaceOverviewState';
     const staging = request.name === 'MoveWorkspaceWindow' || request.name === 'ResizeWorkspaceWindow' || request.name === 'StageWorkspaceLayout';
-    const applying = (this.state?.draftCount ?? 0) > 0 && (request.name === 'SwitchWorkspace' || request.name === 'FocusWorkspaceWindow' || request.name === 'CloseWorkspaceOverview');
+    const applying = (this.state?.draftCount ?? 0) > 0 && exitsOverview(request.name);
     if (!read) {
       if (this.request) return;
       if (this.drop && !this.dropIsPending()) this.clearDrop();
@@ -246,11 +262,29 @@ export class Controller {
       updates: [{ workspaceId, enabled, root: '' }] } });
   };
 
-  keyDown = (event: KeyboardEvent) => { if (this.state?.ownedCodes.includes(event.code) && !(event.target instanceof HTMLInputElement && event.target.type === 'color')) event.preventDefault(); };
+  setAppearance = (workspaceId: string, customName: string, color: string) => {
+    const state = this.state;
+    if (!state?.spaces.some(space => space.id === workspaceId && space.appearance) || !this.available() || (color && !isColor(color))) return;
+    void this.send({ name: 'SetWorkspaceAppearance', payload: { ...this.envelope(), overviewSessionId: state.session, workspaceId, customName: customName.trim(), customColor: color.slice(1) } });
+  };
+
+  setEditorFocus = (focused: boolean) => { if (this.state?.open) this.editorFocus?.(this.state.session, focused); };
+
+  setSettingsPopup = (close?: () => void) => { this.closeSettingsPopup = close; };
+
+  keyDown = (event: KeyboardEvent) => { if (this.state?.ownedCodes.includes(event.code) && !(event.target instanceof HTMLInputElement && ['text', 'color'].includes(event.target.type))) event.preventDefault(); };
   input = (value: unknown, key: unknown = '') => {
     if (!this.state?.open || ![...directions, 'confirm', 'back'].some(action => action === value)) return false;
     const action = value as Input;
     const active = document.activeElement;
+    if (active instanceof HTMLButtonElement && active.closest('.workspace-options, .workspace-gear') && action === 'confirm') {
+      active.click();
+      return true;
+    }
+    if (this.closeSettingsPopup) {
+      if (action === 'back') this.closeSettingsPopup();
+      return true;
+    }
     if (active?.matches('input[type=color]')) {
       if (action === 'back') (active as HTMLElement).blur();
       else if (action === 'confirm') (active as HTMLElement).click();
@@ -340,15 +374,21 @@ export class Controller {
     const cell = document.elementFromPoint(cursor.x, cursor.y)?.closest<HTMLElement>('[data-cell]');
     const space = this.state!.spaces.find(space => space.id === cell?.dataset.cell);
     if (!cell || !space || !this.canMoveFrom(space)) return null;
+    if (space !== current.space && !current.card.topmost && space.cards.some(card => card.fullscreenMonitorKey === monitor.key)) return null;
     const cellRect = cell.getBoundingClientRect();
     if (gesture.kind === 'resize') {
       if (!current.card.canResize || space.id !== current.space.id || !this.canResizeIn(space, current.card.id) || !equalRect(current.card.frame, gesture.card.frame)) return null;
-      const candidate = resizeCandidate(gesture.card.frame, monitor, cellRect, { x: cursor.x - gesture.start.x, y: cursor.y - gesture.start.y }, gesture.edges);
+      const candidate = resizeCandidate(current.card.maximized ? tileArea(monitor) : gesture.card.frame, monitor, cellRect, { x: cursor.x - gesture.start.x, y: cursor.y - gesture.start.y }, gesture.edges);
       if (!candidate) return null;
       const move = { runtimeRecordId: current.card.id, workspaceId: space.id, placement: { monitorKey: monitor.key, ...candidate.frame } };
-      return { space, candidate, layout: space.tilePreview ? { updates: [this.tileUpdate(space, space.tilePreview.root)], move } : undefined };
+      return { space, candidate, layout: space.tilePreview && !current.card.maximized ? { updates: [this.tileUpdate(space, space.tilePreview.root)], move } : undefined };
     }
     if (!current.card.canPlace || current.card.frame.width !== gesture.card.frame.width || current.card.frame.height !== gesture.card.frame.height) return null;
+    if (current.card.maximized) {
+      if (space === current.space) return null;
+      const frame = current.card.frame;
+      return { space, candidate: { frame, visual: project(frame, monitor, cellRect), guideX: null, guideY: null } };
+    }
     const from = current.space;
     const sourceTree = from.tilePreview?.root ?? '';
     const sourceTiled = hasTile(sourceTree, current.card.id);
@@ -388,7 +428,7 @@ export class Controller {
     const shifts: FrameShift = new Map();
     for (const [runtimeId, frame] of tileFrames(root, tileArea(monitor))) {
       const card = cards.get(runtimeId);
-      if (!card?.canPlace || !card.canResize || frame.width < Math.min(160, card.frame.width) || frame.height < Math.min(64, card.frame.height)) return null;
+      if (!card?.canPlace || !card.canResize || card.maximized || frame.width < Math.min(160, card.frame.width) || frame.height < Math.min(64, card.frame.height)) return null;
       if (!equalRect(card.frame, frame)) shifts.set(runtimeId, { from: card.frame, to: frame });
     }
     return shifts;
@@ -547,6 +587,20 @@ export class Controller {
   }
 
   pointerCancel = (event: PointerEvent) => { if (this.gesture?.pointerId === event.pointerId || this.dividerGesture?.pointerId === event.pointerId) this.cancel(); };
+
+  restoreWindow(runtimeId: string) {
+    const current = this.findCard(runtimeId);
+    const monitor = this.state?.monitor;
+    if (!this.available() || !this.state || !monitor || !current?.card.maximized || !current.card.canResize || !current.card.normalFrame || !this.canResizeIn(current.space, runtimeId)) return;
+    const area = tileArea(monitor);
+    const normal = current.card.normalFrame;
+    const width = Math.min(normal.width, area.width);
+    const height = Math.min(normal.height, area.height);
+    const left = Math.max(area.left, Math.min(normal.left, area.left + area.width - width));
+    const top = Math.max(area.top, Math.min(normal.top, area.top + area.height - height));
+    void this.send({ name: 'ResizeWorkspaceWindow', payload: { ...this.envelope(), overviewSessionId: this.state.session, runtimeRecordId: runtimeId, workspaceId: current.space.id,
+      resize: { monitorKey: monitor.key, left, top, width, height, expected: current.card.frame } } });
+  }
 
   pointerUp = (event: PointerEvent) => {
     const divider = this.dividerGesture;

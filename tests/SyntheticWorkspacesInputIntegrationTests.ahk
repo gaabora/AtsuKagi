@@ -287,7 +287,7 @@ class SyntheticWorkspacesInputIntegrationTests {
     this.Plugin._overviewRuntime := overview
     Yunit.Assert(!this.Router.ShouldConsume("e", true), "E must pass through outside the overview")
     this.Plugin._setOverviewInputOpen(true)
-    Yunit.Assert(this.App.Owner.Call("e") && this.App.Owner.Call("^q") && this.App.Owner.Call("*W"), "overview keys must be claimed from the native app binder while open")
+    Yunit.Assert(this.App.Owner.Call("e") && !this.App.Owner.Call("^q") && this.App.Owner.Call("*W"), "overview must claim bare keys, not app shortcuts with modifiers")
     for keyId in ["e", "q", "enter", "escape"] {
       this.Router.HandleKey(keyId, true, 10, Map())
       this.Router.HandleKey(keyId, true, 11, Map(keyId, true))
@@ -328,6 +328,27 @@ class SyntheticWorkspacesInputIntegrationTests {
     this.Plugin.Config["OverviewOnAllMonitors"] := false
     this.Plugin.OnConfigChanged("OverviewOnAllMonitors", false)
     Yunit.Assert(!overview.ShowOnAllMonitors && this.App.RebindCount = rebindCount)
+  }
+
+  T27_V2TransitionSettingsApplyWithoutInputChanges() {
+    host := {}
+    this.Plugin._overviewHost := host
+    this.Plugin._useOverviewV2 := true
+    rebindCount := this.App.RebindCount
+    this.Plugin._configureOverviewTransition()
+    Yunit.Assert(host.FadeToBlackMs = 150 && host.RevealDesktopMs = 150)
+    for sample in [["160", 160], ["154.5", 150], ["155", 160], ["-7", 0], ["503", 500], ["invalid", 150]] {
+      this.Plugin.Config["OverviewFadeToBlackMs"] := sample[1]
+      this.Plugin.OnConfigChanged("OverviewFadeToBlackMs", sample[1])
+      Yunit.Assert(host.FadeToBlackMs = sample[2] && host.RevealDesktopMs = 150)
+    }
+    this.Plugin.Config["OverviewRevealDesktopMs"] := 0
+    this.Plugin.OnConfigChanged("OverviewRevealDesktopMs", 0)
+    Yunit.Assert(host.FadeToBlackMs = 150 && host.RevealDesktopMs = 0)
+    this.Plugin._useOverviewV2 := false
+    this.Plugin.Config["OverviewRevealDesktopMs"] := 70
+    this.Plugin.OnConfigChanged("OverviewRevealDesktopMs", 70)
+    Yunit.Assert(host.RevealDesktopMs = 0 && this.App.RebindCount = rebindCount)
   }
 
   T13_OverviewCloseKeepsConsumedExtraKeyUpGuard() {
@@ -511,6 +532,30 @@ class SyntheticWorkspacesInputIntegrationTests {
     Yunit.Assert(this.App.FullRebindCount = fullRebindCount, "overview transitions must not rebind all app hotkeys or refresh settings")
     Yunit.Assert(this.App.Backend.StartCount = startCount, "overview transitions must not restart the configured CapsLock backend")
     Yunit.Assert(this.Router.ShouldConsume("capslock", true) && !this.App.Owner.Call("e"), "CapsLock must stay configured while ordinary overview keys return")
+  }
+
+  OverviewLeavesModifiedAppShortcutsAndKeepsGuardedKeyUps() {
+    overview := WorkspaceOverviewInputDouble()
+    this.Plugin._overviewRuntime := overview
+    this.Plugin._setOverviewInputOpen(true)
+    for hotkeyText in ["^#!Esc", "#Enter", "#Esc", ">!Enter", "^q", "+w", "F20 & Enter"]
+      Yunit.Assert(!this.App.Owner.Call(hotkeyText), "overview must not unregister " hotkeyText)
+    for modifierKey in ["lwin", "ralt", "lctrl", "rshift"]
+      Yunit.Assert(!this.Router.ShouldConsume("enter", true, Map(modifierKey, true)), "modified Enter must pass through the native predicate")
+    this.Router.ObservePassThrough("enter", true, 10, Map("lwin", true, "enter", true))
+    this.Router.ObservePassThrough("enter", false, 11)
+    Yunit.Assert(!overview.Actions.Length, "an observed native shortcut must not also confirm the overview")
+    Yunit.Assert(this.Router.HandleKey("enter", true, 20, Map()) && this.Router.ShouldConsume("enter", false, Map("lwin", true)))
+    Yunit.Assert(!this.App.Owner.Call("#Enter") && this.Router.HandleKey("enter", false, 21, Map("lwin", true)))
+    Yunit.Assert(overview.Actions.Length = 1 && !this.Router.HasReleaseGuards())
+  }
+
+  WorkspaceModifierSettingUsesOnlyTargetedRefresh() {
+    fullRebindCount := this.App.FullRebindCount
+    refreshCount := this.App.RebindCount
+    this.Plugin.Config["WorkspaceSwitchModifier"] := "alt-shift"
+    this.Plugin.OnConfigChanged("WorkspaceSwitchModifier", "alt-shift")
+    Yunit.Assert(this.App.FullRebindCount = fullRebindCount && this.App.RebindCount = refreshCount + 1)
   }
 }
 

@@ -134,6 +134,15 @@ class SyntheticWorkspaceEventBackendTestDouble {
    }
 }
 
+class SyntheticWorkspaceRankedEventBackendDouble extends SyntheticWorkspaceEventBackendTestDouble {
+   EventRanks := []
+
+   ReadEventSnapshot(windowHwnd, cachedStackIndex) {
+      this.EventRanks.Push(cachedStackIndex)
+      return this.SnapshotsByHwnd.Get(windowHwnd, 0)
+   }
+}
+
 class SyntheticWorkspaceEventServiceTestDouble {
    __New(failStart:=false) {
       this.FailStart := failStart
@@ -446,6 +455,28 @@ class SyntheticWorkspacesEventTests {
          Yunit.assert(full["classification"] = "managed" && full["stackIndex"] = 3 && backend.StackReads = 1)
          Yunit.assert(A_DetectHiddenWindows = hiddenMode, "a bounded read must restore the script's prior hidden-window option")
       } finally backend.Close()
+   }
+
+   PropertyEventsReuseRankButStillReadIdentityAndState() {
+      backend := SyntheticWorkspaceRankedEventBackendDouble([CreateSyntheticWorkspaceEventSnapshot(1351, Map("stackIndex", 7))])
+      events := SyntheticWorkspaceEventServiceTestDouble()
+      runtime := SyntheticWorkspaceRuntime(CreateSyntheticWorkspaceEventModel(), backend, 0, events)
+      runtime.Start()
+      try {
+         priorId := runtime.Cache.GetByHwnd(1351).RuntimeRecordId
+         backend.SnapshotsByHwnd[1351]["pid"] := 9001
+         backend.SnapshotsByHwnd[1351]["title"] := "Fresh title"
+         backend.SnapshotsByHwnd[1351]["topmost"] := true
+         events.Emit("state", 1351)
+         record := runtime.Cache.GetByHwnd(1351)
+         Yunit.assert(record.RuntimeRecordId != priorId && record.Pid = 9001 && record.Title = "Fresh title" && record.State.Observed["topmost"])
+         Yunit.assert(backend.EventRanks.Length = 1 && backend.EventRanks[1] = 7 && !backend.SingleReadCount, "state events avoid a full z-order scan but not identity checks")
+         events.Emit("stack", 1351)
+         Yunit.assert(backend.SingleReadCount = 1 && backend.EventRanks.Length = 1, "stack events still require fresh order")
+         backend.SetSnapshot(CreateSyntheticWorkspaceEventSnapshot(1352))
+         events.Emit("create", 1352)
+         Yunit.assert(backend.SingleReadCount = 2 && runtime.Cache.HasHwnd(1352), "new windows take the normal discovery path")
+      } finally runtime.Stop()
    }
 }
 

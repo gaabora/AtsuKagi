@@ -208,7 +208,7 @@ class AKAppTests {
    T10_DisabledWorkspacePageIsHiddenWithoutLosingSavedValues() {
       app := AKAppWorkspaceSettingsAppFake()
       app.Config.GENERAL.DisabledPlugins := "SyntheticWorkspaces"
-      app.Config["SyntheticWorkspaces"] := Map("WorkspaceInputEnabled", false, "OverviewBackKeys", "r")
+      app.Config["SyntheticWorkspaces"] := Map("WorkspaceInputEnabled", false, "OverviewBackKeys", "r", "WorkspaceSwitchModifier", "alt-shift", "WorkspaceWindowBlocklist", "class:Preview")
       Yunit.assert(app.GetPluginSettingsPages().Length = 0)
       app.Config.GENERAL.DisabledPlugins := ""
       pages := app.GetPluginSettingsPages()
@@ -219,9 +219,10 @@ class AKAppTests {
          for field in section["fields"]
             values[field["key"]] := field["value"]
       }
-      Yunit.assert(values.Count = 10)
+      Yunit.assert(values.Count = 16)
       Yunit.assert(values["WorkspaceInputEnabled"] = false)
       Yunit.assert(values["WorkspaceSwitchMode"] = "while-held")
+      Yunit.assert(values["WorkspaceSwitchModifier"] = "alt-shift" && values["WorkspaceWindowBlocklist"] = "class:Preview")
       Yunit.assert(values["OverviewBackKeys"] = "r")
       Yunit.assert(values["DimOtherMonitorsInOverview"] = true)
       Yunit.assert(values["OverviewOnAllMonitors"] = false)
@@ -627,16 +628,17 @@ class AKAppTests {
       app := AKAppStartupAppFake()
       keyName := "F24"
       neverActive := (*) => false
+      HotIf()
+      Hotkey(keyName, (*) => 0, "Off")
       HotIf(neverActive)
       try {
-         Hotkey(keyName, (*) => 0, "Off")
          app._assignedHotkeys[keyName] := Map("original", keyName)
          app._turnOffHotkey(keyName)
          Yunit.assert(!app._assignedHotkeys.Has(keyName))
-         Yunit.assert(app.Logs.Length = 0, "Native disable must not call a local string")
+         Yunit.assert(app.Logs.Length = 0, "native disable must use the recorded global context, not the current HotIf")
       } finally {
-         Hotkey(keyName, "Off")
          HotIf()
+         Hotkey(keyName, "Off")
       }
    }
 

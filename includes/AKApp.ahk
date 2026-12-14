@@ -895,12 +895,9 @@ class AKApp extends AKBase {
       if (IsObject(overviewContext)) {
         HotIf(overviewContext)
         hkDef['hotIf'] := overviewContext
-      }
+      } else HotIf()
       try Hotkey(hkDef['universal'], HandlerFn, Options)
-      finally {
-        if (IsObject(overviewContext))
-          HotIf()
-      }
+      finally HotIf()
     }
     catch Error as err {
       hotkeyError := Format("{1}: {2}.`n`nFile:`t{3}`nLine:`t{4}`nWhat:`t{5}`nStack:`n{6}"
@@ -1663,6 +1660,7 @@ class AKApp extends AKBase {
     snapshot["running"] := running
     snapshot["switchingEnabled"] := switchingEnabled
     snapshot["overviewBusy"] := !!runtimeStatus.Get("overviewBusy", false)
+    snapshot["windowExclusions"] := runtimeStatus.Get("windowExclusions", Map())
     snapshot["status"] := status
     snapshot["message"] := message
     snapshot["startupStage"] := startupStage
@@ -1909,11 +1907,9 @@ class AKApp extends AKBase {
     try {
       if (IsObject(overviewContext))
         HotIf(overviewContext)
+      else HotIf()
       try Hotkey(hotkeyText, "Off")
-      finally {
-        if (IsObject(overviewContext))
-          HotIf()
-      }
+      finally HotIf()
       if (this._assignedHotkeys.Has(hotkeyText))
         this._assignedHotkeys.Delete(hotkeyText)
     }

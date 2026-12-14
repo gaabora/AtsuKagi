@@ -44,6 +44,8 @@ Valid diagonal values are North East `3`, South East `6`, South West `12`, and N
 
 CapsLock must start the workspace session before an eligible suffix. Direction suffixes pressed after CapsLock may arrive in either order. A direction already held before CapsLock remains normal application input and is ignored by that session.
 
+The `WorkspaceSwitchModifier` setting can use Alt+Shift or Ctrl+Left Alt instead of CapsLock for WASD. Hold both keys before the first direction. The modifier keys pass through, and CapsLock tap, Space and legacy actions stay the same. In release mode, release either part of the modifier to switch once. A missing release cancels the gesture without creating an action.
+
 <a id="input-3"></a>
 ## INPUT-3: Input decisions
 

@@ -142,7 +142,7 @@ class SyntheticGeometryRuntimePlacementDouble {
          snapshot := this.SnapshotBackend.SnapshotsByHwnd[windowHwnd]
          if (!this._appliedByHwnd.Has(windowHwnd))
             this._appliedByHwnd[windowHwnd] := Map("prior", CloneSyntheticGeometryRuntimeValue(snapshot), "expected", Map())
-         for propertyName in ["geometry", "topmost", "minimized"] {
+         for propertyName in ["geometry", "topmost", "minimized", "maximized"] {
             if (!windowPlan.Get("apply" StrTitle(propertyName), false))
                continue
             targetValue := CloneSyntheticGeometryRuntimeValue(windowPlan["target"][propertyName])
@@ -252,6 +252,79 @@ class SyntheticGeometryRuntimeFixture {
 }
 
 class SyntheticWorkspacesGeometryRuntimeTests {
+   T28_MaximizedWindowMovesThenRestoresThroughTheDraft() {
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         record := fixture.Runtime.Cache.GetByHwnd(1001)
+         fullFrame := Map("left", 0, "top", 0, "width", 1000, "height", 800)
+         normalFrame := Map("left", 100, "top", 80, "width", 400, "height", 300)
+         snapshot := fixture.Snapshots.SnapshotsByHwnd[1001]
+         snapshot["geometry"] := fullFrame.Clone()
+         snapshot["normalGeometry"] := normalFrame.Clone()
+         snapshot["maximized"] := true
+         fixture.Runtime.Refresh()
+         edit := CreateSyntheticOverviewDraftEdit(fixture, record, fixture.DestinationWorkspaceId, fullFrame, fixture.Monitors.Primary)
+         Yunit.assert(fixture.Runtime.ApplyOverviewDraft(fixture.DestinationWorkspaceId, Map(record.RuntimeRecordId, edit), record.RuntimeRecordId))
+         Yunit.assert(record.WorkspaceId = fixture.DestinationWorkspaceId && snapshot["maximized"])
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(record.State.Desired["placement"], SyntheticWorkspaceGeometry.Capture(normalFrame, fixture.Monitors.Primary)))
+         edit := CreateSyntheticOverviewDraftEdit(fixture, record, fixture.DestinationWorkspaceId, normalFrame, fixture.Monitors.Primary)
+         edit["restoreMaximized"] := true
+         Yunit.assert(fixture.Runtime.ApplyOverviewDraft(fixture.DestinationWorkspaceId, Map(record.RuntimeRecordId, edit), record.RuntimeRecordId))
+         Yunit.assert(!snapshot["maximized"] && SyntheticGeometryRuntimeValuesEqual(snapshot["geometry"], normalFrame))
+      } finally fixture.Stop()
+   }
+
+   T29_FullscreenEntryChecksOnlyTheDestinationMonitor() {
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         source := fixture.Runtime.Cache.GetByHwnd(1001)
+         blocker := fixture.DestinationRecord
+         blocker.State.Observed["fullscreen"] := true
+         Yunit.assert(fixture.Runtime.CanEnterWorkspace(source, blocker.WorkspaceId, "monitor-a"))
+         Yunit.assert(!fixture.Runtime.CanEnterWorkspace(source, blocker.WorkspaceId, "monitor-b"))
+         source.State.Observed["topmost"] := true
+         Yunit.assert(fixture.Runtime.CanEnterWorkspace(source, blocker.WorkspaceId, "monitor-b"))
+         source.State.Observed["topmost"] := false
+         blocker.State.Observed["minimized"] := true
+         blocker.State.Observed["fullscreen"] := false
+         blocker.State.Desired["fullscreen"] := true
+         blocker.State.Desired["specialMonitorKey"] := "monitor-b"
+         Yunit.assert(!fixture.Runtime.CanEnterWorkspace(source, blocker.WorkspaceId, "monitor-b"), "a fullscreen window still holds its own inactive workspace")
+      } finally fixture.Stop()
+   }
+
+   T30_ExitReadsCurrentVisibleFramesOnInactiveWorkspaces() {
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         record := fixture.DestinationRecord
+         latest := Map("left", 2220, "top", 130, "width", 540, "height", 420)
+         fixture.Snapshots.SetGeometry(record.Hwnd, latest)
+         fixture.Runtime._captureVisibleFramesForExit()
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(record.State.Desired["geometry"], latest) && !fixture.Placement.ApplyCount)
+         fixture.Snapshots.SnapshotsByHwnd[record.Hwnd]["visible"] := false
+         fixture.Snapshots.SetGeometry(record.Hwnd, Map("left", 2000, "top", 0, "width", 300, "height", 200))
+         fixture.Runtime._captureVisibleFramesForExit()
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(record.State.Desired["geometry"], latest), "do not save a hidden window frame")
+      } finally fixture.Stop()
+   }
+
+   T31_NewWindowUsesTheLastFreeWorkspaceOnItsMonitor() {
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         visited := fixture.Model.GetWorkspaceIdForSlot("s")
+         fixture.Runtime.SwitchWorkspace(visited)
+         fixture.Runtime.SwitchWorkspace(fixture.SourceWorkspaceId)
+         root := fixture.Runtime.Cache.GetByHwnd(1001)
+         root.State.Observed["fullscreen"] := true
+         fixture.Snapshots.AddWindow(1003, Map("left", 160, "top", 120, "width", 400, "height", 300))
+         record := fixture.Runtime._acceptWindowSnapshot(1003, fixture.Snapshots.ReadWindowSnapshot(1003))
+         Yunit.assert(record.WorkspaceId = visited && fixture.Model.GetActiveWorkspaceId() = fixture.SourceWorkspaceId)
+         fixture.Snapshots.AddWindow(1004, Map("left", 2110, "top", 130, "width", 400, "height", 300))
+         record := fixture.Runtime._acceptWindowSnapshot(1004, fixture.Snapshots.ReadWindowSnapshot(1004))
+         Yunit.assert(record.WorkspaceId = fixture.SourceWorkspaceId, "fullscreen on the first monitor does not take this spot")
+      } finally fixture.Stop()
+   }
+
    T01_SwitchCapturesRefreshedSourceAsNormalizedGeometry() {
       global Yunit
       fixture := SyntheticGeometryRuntimeFixture()

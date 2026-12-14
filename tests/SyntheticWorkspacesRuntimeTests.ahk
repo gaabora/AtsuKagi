@@ -127,6 +127,11 @@ class SyntheticWindowBatchBackendDouble extends SyntheticWindowMetadataBackendDo
       return this.Ranks.Clone()
    }
 
+   _readStackIndex(windowHwnd) {
+      this.RankReadCount += 1
+      return this.Ranks.Get(windowHwnd, 0)
+   }
+
    _isWindow(windowHwnd) {
       return this.Rows.Has(windowHwnd)
    }
@@ -158,7 +163,7 @@ class SyntheticWorkspacesRuntimeTests {
    }
 
    T12_ExcludedMetadataFastPathKeepsShellAndFailurePriority() {
-      for overrides in [Map("visible", false, "pid", 900), Map("visible", false, "windowClass", "WorkerW"), Map("visible", false, "snapshotFailed", true)] {
+      for overrides in [Map("visible", false, "pid", 900), Map("visible", false, "windowClass", "WorkerW")] {
          backend := SyntheticWindowMetadataBackendDouble()
          snapshot := CreateSyntheticWorkspaceRuntimeSnapshot(1001, overrides)
          backend._completeWindowSnapshot(snapshot, 1001)
@@ -169,12 +174,27 @@ class SyntheticWorkspacesRuntimeTests {
       snapshot := CreateSyntheticWorkspaceRuntimeSnapshot(1001, Map("visible", false))
       backend._completeWindowSnapshot(snapshot, 1001)
       backend._applyClassification(snapshot)
-      Yunit.assert(backend.MetadataReadCount = 1 && snapshot["classification"] = "unsupported" && snapshot["classificationReason"] = "internal-window check failed")
+      Yunit.assert(!backend.MetadataReadCount && snapshot["classification"] = "unsupported" && snapshot["classificationReason"] = "internal-window check failed")
       backend := SyntheticWindowMetadataBackendDouble((*) => true)
       snapshot := CreateSyntheticWorkspaceRuntimeSnapshot(1001, Map("pid", 900))
       backend._completeWindowSnapshot(snapshot, 1001)
       backend._applyClassification(snapshot)
       Yunit.assert(!backend.MetadataReadCount && snapshot["classification"] = "ignored", "an internal surface keeps priority over a shell process")
+   }
+
+   ExcludesZeroAreaAndUnavailableWithoutReadingAppMetadata() {
+      backend := SyntheticWindowMetadataBackendDouble()
+      for overrides in [Map("geometry", Map("width", 0, "height", 700)), Map("responsive", false), Map("snapshotFailed", true)] {
+         snapshot := CreateSyntheticWorkspaceRuntimeSnapshot(1001, overrides)
+         backend._completeWindowSnapshot(snapshot, 1001)
+         backend._applyClassification(snapshot)
+         Yunit.assert(snapshot["classification"] != "managed" && !backend.MetadataReadCount)
+      }
+      minimized := CreateSyntheticWorkspaceRuntimeSnapshot(1001, Map("minimized", true))
+      Yunit.assert(backend.ClassifySnapshot(minimized)["class"] = "managed", "minimized windows with a usable frame stay eligible")
+      backend.BlocklistRules := WindowsSyntheticWorkspaceWindowBackend.ParseBlocklist("exe:Reader.exe + class:Preview, class:Stub, exe:C:\Apps\Reader.exe, class:")
+      Yunit.assert(backend.BlocklistRules.Length = 2 && backend.MatchesBlocklist("reader.EXE", "PREVIEW") && backend.MatchesBlocklist("", "Stub"))
+      Yunit.assert(!backend.MatchesBlocklist("Reader.exe", "Main") && !backend.MatchesBlocklist("other-reader.exe", "Preview"))
    }
 
    T13_ShownWindowsAndAppIdentityAreAlwaysFresh() {
@@ -223,6 +243,18 @@ class SyntheticWorkspacesRuntimeTests {
       Yunit.assert(first[1101]["pid"] != second[1101]["pid"] && second[1101]["pid"] = 9001)
       Yunit.assert(second[1101]["title"] = "Changed title" && second[1101]["topmost"] && second[1101]["stackIndex"] = 8)
       Yunit.assert(second[1101]["classification"] = "owned-dialog" && backend.MetadataReadCount = 2 && backend.RankReadCount = 2)
+   }
+
+   KnownWindowEventReadsFreshStateWithoutAStackInventory() {
+      backend := SyntheticWindowBatchBackendDouble()
+      first := backend.ReadEventSnapshot(1101, 3)
+      backend.Rows[1101]["pid"] := 9001
+      backend.Rows[1101]["title"] := "Current event title"
+      backend.Rows[1101]["geometry"] := Map("left", 40, "top", 30, "width", 640, "height", 500)
+      second := backend.ReadEventSnapshot(1101, 3)
+      Yunit.assert(!backend.RankReadCount && first["pid"] != second["pid"] && second["geometry"]["width"] = 640 && second["title"] = "Current event title")
+      backend.ReadWindowSnapshot(1101)
+      Yunit.assert(backend.RankReadCount = 1, "an ordinary or stack read must still get a fresh rank")
    }
 
    T17_WindowBatchKeepsOtherRowsWhenAWindowDisappears() {
@@ -353,6 +385,7 @@ class SyntheticWorkspacesRuntimeTests {
    T03_BackendClassifiesEveryCanonicalClassWithReason() {
       global Yunit
       backend := WindowsSyntheticWorkspaceWindowBackend(0, 0, 900)
+      backend._hostElevated := false
       classificationCases := [
          Map("snapshot", CreateSyntheticWorkspaceRuntimeSnapshot(301, Map("pid", 900)), "expected", "shell"),
          Map("snapshot", CreateSyntheticWorkspaceRuntimeSnapshot(302, Map("windowClass", "Shell_TrayWnd")), "expected", "shell"),
@@ -362,7 +395,7 @@ class SyntheticWorkspacesRuntimeTests {
          Map("snapshot", CreateSyntheticWorkspaceRuntimeSnapshot(306, Map("elevated", true)), "expected", "unsupported"),
          Map("snapshot", CreateSyntheticWorkspaceRuntimeSnapshot(307, Map("protected", true)), "expected", "unsupported"),
          Map("snapshot", CreateSyntheticWorkspaceRuntimeSnapshot(308, Map("responsive", false)), "expected", "unsupported"),
-         Map("snapshot", CreateSyntheticWorkspaceRuntimeSnapshot(309, Map("blocklisted", true)), "expected", "unsupported"),
+         Map("snapshot", CreateSyntheticWorkspaceRuntimeSnapshot(309, Map("blocklisted", true)), "expected", "ignored"),
          Map("snapshot", CreateSyntheticWorkspaceRuntimeSnapshot(310, Map("ownerHwnd", 300, "rootOwnerHwnd", 300)), "expected", "owned-dialog"),
          Map("snapshot", CreateSyntheticWorkspaceRuntimeSnapshot(311, Map("globalWindow", true)), "expected", "global"),
          Map("snapshot", CreateSyntheticWorkspaceRuntimeSnapshot(312), "expected", "managed")
@@ -372,6 +405,11 @@ class SyntheticWorkspacesRuntimeTests {
          Yunit.assert(result["class"] = classificationCase["expected"], "snapshot should receive expected classification " classificationCase["expected"])
          Yunit.assert(Trim(result["reason"]) != "", "every classification should include a diagnostic reason")
       }
+      backend._hostElevated := true
+      Yunit.assert(backend.ClassifySnapshot(CreateSyntheticWorkspaceRuntimeSnapshot(313, Map("elevated", true)))["class"] = "managed")
+      Yunit.assert(backend.ClassifySnapshot(CreateSyntheticWorkspaceRuntimeSnapshot(314, Map("elevated", true, "protected", true)))["class"] = "unsupported")
+      shadow := CreateSyntheticWorkspaceRuntimeSnapshot(315, Map("toolWindow", true, "ownerDecoration", true, "ownerHwnd", 300, "rootOwnerHwnd", 300))
+      Yunit.assert(backend.ClassifySnapshot(shadow)["class"] = "owned-dialog")
    }
 
    T04_RuntimeAssignsNormalUnsupportedAndOwnedWindows() {

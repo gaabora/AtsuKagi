@@ -62,10 +62,11 @@
 - App suspend calls optional `BeforeAppSuspend()` plugin hooks before hotkeys suspend and optional `AfterAppResume()` hooks after hotkeys resume; hook failures are logged and shown without an AutoHotkey error window.
 - `AKApp.RegisterInputRouter` registers one app-owned router and its binding owner. The native binder skips owned bindings, and saved hotkey changes refresh routed action strings.
 - `AKApp.RefreshInputOwnedHotkeys` changes only native bindings whose router ownership changed, including the two app control keys. It must not reconfigure the router, rebind unchanged keys, rebuild settings, or run startup validation. Full settings changes can still use the full rebind path.
+- Workspace input lets an alternate prefix own only eligible WASD cycles. Normal modifier events still pass through. The native backend tracks missed releases separately from observed releases.
 - `AKApp.SetAppHotkeysSuspended` is the common suspend/resume path for manual suspend and hotkey recording. Recording also calls `SetInputRecording` to block new workspace ownership.
 - Logical context cleanup must retain consumed key-up guards until the corresponding physical keys are up.
 - A normal consumed key release must not rebuild native app bindings when router ownership is unchanged. Restore a deferred configured binding only after its old ownership and release guards end.
-- Remove assigned-hotkey bookkeeping only after native hotkey disabling succeeds. A failed disable keeps its entry and diagnostic log.
+- Register and disable hotkeys in the recorded `HotIf` context, or explicitly in the global context. Do not inherit the caller's condition. Remove assigned-hotkey bookkeeping only after native disabling succeeds. A failed disable keeps its entry and diagnostic log.
 - The optional workspace overview v2 supplies a native condition for its configured right-button gesture. Leave other gestures and windows alone. Use that same condition when disabling a binding. Only matching app control bindings need a condition update after plugin startup.
 - Router contexts may have an injected foreground predicate. Physical seeding and temporary input loss cancel gestures without removing those context definitions; explicit close and disable still remove ownership.
 - Stopping hotkey recording refreshes routed bindings, including the currently open overview context.
@@ -93,6 +94,7 @@
 - Hotkey binding and rebinding must not clear startup logs. Keep technical startup errors until the user clears the log.
 - The optional `--startup-trace` argument writes startup stages, full startup errors, and a completion marker to stdout for a diagnostic launch. No flag means no extra stdout output; trace output failures must not stop startup.
 - Workspace settings callbacks accept only a typed appearance request, a reset workspace ID, or the `overview`/`restore` command allowlist. Return safe status data without native handles or private paths; run window actions through central dispatch.
+- The workspace settings snapshot includes cached exclusion counts by reason while the plugin runs. This does not start window discovery from settings.
 - Workspace window actions leave the settings WebView callback before execution. `AKGui` accepts one request ID, runs the command from a one-shot timer, rechecks availability through the app method, and posts the real result through a typed WebView message. A queue reply is not action success. Closing settings cancels a queued request; an already-running request stays busy until completion and cannot reply to a replacement view.
 - Workspace action availability follows the current runtime, not only the saved plugin-enable switch. A pending disable must not remove recovery before reload.
 - A busy workspace engine or overview command gives Open overview a fixed retry message. Busy alone does not disable Open overview or Restore all windows. If the action fails, use the new availability and safe status before the generic error. Keep raw error details in Logs.

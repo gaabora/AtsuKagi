@@ -12,6 +12,33 @@ if (!A_Args.Length || A_Args[1] != "--cli")
   ExitApp(2)
 if (A_Args.Length > 1 && A_Args[2] = "--logical")
   RunSyntheticWorkspaceLogicalProbe()
+if (A_Args.Length > 1 && A_Args[2] = "--guarded")
+  RunGuardedReadComparison()
+
+RunGuardedReadComparison() {
+  backend := SyntheticWorkspaceTimedReadBackend()
+  cache := SyntheticWorkspaceRuntimeWindowCache()
+  try {
+    for snapshot in backend.ReadTopLevelWindowSnapshots()
+      cache.Upsert(snapshot)
+    loop 3 {
+      startedAt := backend.Now()
+      full := backend.ReadTopLevelWindowSnapshots()
+      fullMs := backend.Milliseconds(backend.Now() - startedAt)
+      startedAt := backend.Now()
+      guarded := backend.ReadGuardedWindowSnapshots(cache.GetByHwnd.Bind(cache))
+      guardedMs := backend.Milliseconds(backend.Now() - startedAt)
+      reused := 0
+      for snapshot in guarded {
+        if (snapshot.Has("retainedIgnored"))
+          reused += 1
+      }
+      FileAppend("SCAN: fullMs=" fullMs " guardedMs=" guardedMs " fullWindows=" full.Length " guardedWindows=" guarded.Length " retained=" reused "`n", "*", "UTF-8")
+    }
+    FileAppend("PASS: Guarded read comparison; no placement, hooks, focus or saves`n", "*", "UTF-8")
+  } finally backend.Close()
+  ExitApp()
+}
 
 class SyntheticWorkspaceTimedReadBackend extends WindowsSyntheticWorkspaceWindowBackend {
   __New() {

@@ -516,10 +516,27 @@ class SyntheticWorkspacesWindowsContractTests {
     Yunit.Assert(InStr(backend.LastVerificationError, "actual=pending"), "an expired retry must preserve its last native verification failure")
   }
 
-  T25_PlanWaiterDoesNotAcceptALateGuardedSuccess() {
+  T25_PlanWaiterAcceptsACompletedReadAfterASlowGuard() {
     backend := SyntheticWorkspaceContractPlanWaiter([true])
-    Yunit.Assert(!backend.WaitForPlan(this.Plan, () => (Sleep(260), true)) && backend.VerifyCount = 1, "a slow guard must not turn a late confirmation into a successful commit")
-    Yunit.Assert(InStr(backend.LastVerificationError, "property=settle") && InStr(backend.LastVerificationError, "deadline-expired"), "a late verified state must have a clear confirmation-deadline reason")
+    Yunit.Assert(backend.WaitForPlan(this.Plan, () => (Sleep(260), true)) && backend.VerifyCount = 1, "the retry budget must not reject a confirmed state")
+    Yunit.Assert(backend.LastVerificationError = "", "do not record a timeout when verification and the guard succeed")
+    backend := SyntheticWorkspaceContractPlanWaiter([true])
+    Yunit.Assert(!backend.WaitForPlan(this.Plan, () => (Sleep(260), false)) && backend.VerifyCount = 1, "a late guard refusal must still stop the transaction")
+  }
+
+  PlanWaiterDrainsBusyEventsBeforeAnotherNativeVerification() {
+    backend := SyntheticWorkspaceContractPlanWaiter([true, true])
+    callbacks := []
+    guard := () => (callbacks.Push(true), this.Plan["pendingWindowEvents"] := callbacks.Length < 3, true)
+    Yunit.Assert(backend.WaitForPlan(this.Plan, guard) && callbacks.Length = 4 && backend.VerifyCount = 2,
+      "a busy event batch must not accept an old verification or repeat native reads before the queue settles")
+    Yunit.Assert(!this.Plan["pendingWindowEvents"] && backend.LastVerificationError = "")
+  }
+
+  PlanWaiterDoesNotCommitWhileEventsRemainBusy() {
+    backend := SyntheticWorkspaceContractPlanWaiter([true])
+    Yunit.Assert(!backend.WaitForPlan(this.Plan, () => (this.Plan["pendingWindowEvents"] := true, true)))
+    Yunit.Assert(backend.VerifyCount = 1 && InStr(backend.LastVerificationError, "property=queue"), "bounded queue waiting must not hide a commit barrier")
   }
 
   T26_DelayedForeignTopmostStaysBelowTheLowestShell() {
@@ -540,6 +557,35 @@ class SyntheticWorkspacesWindowsContractTests {
       Yunit.Assert(request[2] = WindowsSyntheticWorkspacePlacementBackend.HWND_TOPMOST, "a missing shell band must retain the native topmost fallback")
     backend.DrainForeignQueue()
     Yunit.Assert(backend.Stack[1] = 201 && backend.Stack[2] = 202, "the no-shell fallback must retain special-group order")
+  }
+
+  T45_TransitionCoverAnchorsBothShellAndSpecialWindows() {
+    backend := SyntheticWorkspaceContractStackBackend()
+    transitionHwnd := 517
+    backend.Live[transitionHwnd] := true
+    backend.Stack.InsertAt(1, transitionHwnd)
+    backend.ReadTransitionAnchor := () => transitionHwnd
+    Yunit.Assert(backend._applyStack(Map("shellHwnds", [401, 402], "specialTopmostGroups", [[201, 202]])))
+    backend.DrainForeignQueue()
+    Yunit.Assert(backend.Stack[1] = transitionHwnd && backend.Stack[2] = 401 && backend.Stack[3] = 402 && backend.Stack[4] = 201)
+    backend.Deferred := []
+    Yunit.Assert(backend._applyStack(Map("specialTopmostGroups", [[201, 202]])))
+    for request in backend.Deferred
+      Yunit.Assert(request[2] = transitionHwnd, "without a shell the black cover still bounds foreign topmost")
+    backend.Live.Delete(transitionHwnd)
+    Yunit.Assert(!backend.ApplyPlan(Map("windows", []))["success"] && !backend.FocusCount, "a missing layer must block new placement")
+  }
+
+  T46_TransitionCoverRepairRequiresTheExactForegroundAndProcess() {
+    backend := SyntheticWorkspaceContractOverviewFocus()
+    repaired := []
+    backend.ReadTransitionAnchor := () => -1
+    backend.RepairTransitionAfterFocus := repaired.Push.Bind(repaired)
+    backend._repairTransitionForFocus(102, 42)
+    backend._repairTransitionForFocus(101, 43)
+    Yunit.Assert(!repaired.Length)
+    backend._repairTransitionForFocus(101, 42)
+    Yunit.Assert(repaired.Length = 1 && repaired[1] = 101)
   }
 
   T28_ClosedShellAnchorRejectsForeignPlacement() {

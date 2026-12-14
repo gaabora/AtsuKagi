@@ -10,6 +10,9 @@ class SyntheticWorkspaceCapsLockSession {
     if (!(options is Map))
       throw TypeError("CapsLock session options must be a Map")
     this.SwitchMode := options.Get("switchMode", "while-held")
+    modifier := options.Get("modifier", "capslock")
+    this.Modifier := modifier = "alt-shift" || modifier = "ctrl-alt" ? modifier : "capslock"
+    this.OnDiagnostic := options.Get("onDiagnostic", 0)
     if (this.SwitchMode != "while-held" && this.SwitchMode != "on-release")
       throw ValueError("Unknown workspace switch mode", -1, this.SwitchMode)
     this._actions := Map("tap", options.Get("tapAction", "SwitchKeyboardLayout()"), "alt", options.Get("altAction", "SwitchSelectedTextCase()"), "ctrl", options.Get("ctrlAction", "SwitchSelectedTextLayout()"), "overview", options.Get("overviewAction", "ToggleSyntheticWorkspaceOverview()"))
@@ -46,8 +49,9 @@ class SyntheticWorkspaceCapsLockSession {
     keyId := StrLower(keyId)
     if (keyId = "capslock")
       return this._active || (isDown && this.CanStart(heldSnapshot))
-    if (!this._active)
-      return false
+    if (this._alternateActive || !this._active)
+      return isDown && SyntheticWorkspaceCapsLockSession.DIRECTION_BITS.Has(keyId) && this._workspaceActions.Count && this._alternateHeld(heldSnapshot)
+        && !this._ignoredPreheldSuffixes.Has(keyId)
     if (!isDown)
       return this._pressedKeys.Has(keyId)
     if (this._pressedKeys.Has(keyId))
@@ -55,7 +59,7 @@ class SyntheticWorkspaceCapsLockSession {
     if (this._ignoredPreheldSuffixes.Has(keyId))
       return false
     if (SyntheticWorkspaceCapsLockSession.DIRECTION_BITS.Has(keyId))
-      return this._workspaceActions.Count > 0
+      return this.Modifier = "capslock" && this._workspaceActions.Count > 0
     if (keyId = "space")
       return this._actions["overview"] != "" || this._sessionMode = "direction"
     if (SyntheticWorkspaceCapsLockSession.LEGACY_FAMILIES.Has(keyId))
@@ -68,8 +72,20 @@ class SyntheticWorkspaceCapsLockSession {
     keyId := StrLower(keyId)
     if (keyId = "capslock") {
       if (isDown)
-        return this._active || !this.CanStart(heldSnapshot) ? [] : this._start(heldSnapshot)
+        return this._alternateActive || this._active || !this.CanStart(heldSnapshot) ? [] : this._start(heldSnapshot)
+      if (this._alternateActive)
+        return []
       return this._releaseCaps()
+    }
+    if (!this._active && isDown && this.CanConsume(keyId, true, heldSnapshot)) {
+      this.Cancel()
+      this.LastFeedback := ""
+      this._active := true
+      this._alternateActive := true
+      for directionKey in SyntheticWorkspaceCapsLockSession.DIRECTION_BITS {
+        if (directionKey != keyId && heldSnapshot.Get(directionKey, false))
+          this._ignoredPreheldSuffixes[directionKey] := true
+      }
     }
     if (!this._active)
       return []
@@ -93,8 +109,10 @@ class SyntheticWorkspaceCapsLockSession {
     if (this._isActionLocked)
       return []
     if (SyntheticWorkspaceCapsLockSession.DIRECTION_BITS.Has(keyId)) {
-      if (this._sessionMode = "")
+      if (this._sessionMode = "") {
         this._sessionMode := "direction"
+        this._traceGesture("start")
+      }
       if (this._sessionMode = "direction") {
         this._tapCancelled := true
         this._heldDirectionMask |= SyntheticWorkspaceCapsLockSession.DIRECTION_BITS[keyId]
@@ -119,7 +137,7 @@ class SyntheticWorkspaceCapsLockSession {
     this._requireSnapshot(heldSnapshot)
     if (!this._active || this._sessionMode != "direction" || this.SwitchMode != "while-held" || !this._pendingDirectionMask || nowMs < this._pendingDeadline)
       return []
-    if (!heldSnapshot.Get("capslock", false) || this._physicalDirectionMask(heldSnapshot) != this._pendingDirectionMask) {
+    if (!this.IsPrefixHeld(heldSnapshot) || this._physicalDirectionMask(heldSnapshot) != this._pendingDirectionMask) {
       this._clearPending()
       return []
     }
@@ -145,7 +163,10 @@ class SyntheticWorkspaceCapsLockSession {
   }
 
   Cancel(reason:="") {
+    if (reason != "" && this.HasOwnProp("_sessionMode") && this._sessionMode = "direction")
+      this._traceGesture("cancel", "", reason)
     this._active := false
+    this._alternateActive := false
     this._sessionMode := ""
     this._tapCancelled := false
     this._isActionLocked := false
@@ -162,6 +183,21 @@ class SyntheticWorkspaceCapsLockSession {
 
   IsActive() {
     return this._active
+  }
+
+  IsPrefixHeld(heldSnapshot) => this._alternateActive ? this._alternateHeld(heldSnapshot) : heldSnapshot.Get("capslock", false)
+
+  ObserveModifierRelease(heldSnapshot) => this._alternateActive && !this._alternateHeld(heldSnapshot) ? this._releaseCaps() : []
+
+  _alternateHeld(heldSnapshot) {
+    if (this.Modifier = "capslock" || heldSnapshot.Get("capslock", false) || heldSnapshot.Get("lwin", false) || heldSnapshot.Get("rwin", false))
+      return false
+    shiftDown := heldSnapshot.Get("lshift", false) || heldSnapshot.Get("rshift", false)
+    ctrlDown := this._familyIsDown("ctrl", heldSnapshot)
+    if (this.Modifier = "alt-shift")
+      return this._familyIsDown("alt", heldSnapshot) && shiftDown && !ctrlDown
+    ; Right Alt may be AltGr plus a synthetic Ctrl. Do not steal its text input.
+    return heldSnapshot.Get("lalt", false) && ctrlDown && !shiftDown
   }
 
   GetStateSnapshot() {
@@ -274,7 +310,13 @@ class SyntheticWorkspaceCapsLockSession {
 
   _workspaceAction(directionMask) {
     slotId := SyntheticWorkspaceCapsLockSession.DIRECTION_SLOTS.Get(directionMask, "")
+    this._traceGesture("matched", slotId)
     return this._oneAction(this._workspaceActions.Get(slotId, ""))
+  }
+
+  _traceGesture(result, slotId:="", reason:="") {
+    if (IsObject(this.OnDiagnostic))
+      try this.OnDiagnostic.Call(Map("operation", this.Modifier, "result", result, "slotId", slotId, "reason", reason))
   }
 
   _oneAction(actionString) {

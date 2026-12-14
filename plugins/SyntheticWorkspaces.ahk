@@ -85,8 +85,15 @@ class SyntheticWorkspaces extends AKPlugin {
     this._overviewHost := WindowsSyntheticWorkspaceOverviewHost(monitorBackend, 0, this._useOverviewV2 ? "v2" : "legacy")
     this._overviewHost.OnTiming := this._reportOverviewTiming.Bind(this)
     this._overviewHost.Diagnostics := this._diagnostics
+    if (this._useOverviewV2) {
+      placementBackend.ReadTransitionAnchor := this._overviewHost.GetTransitionAnchor.Bind(this._overviewHost)
+      placementBackend.RepairTransitionAfterFocus := this._overviewHost.RepairTransitionAfterFocus.Bind(this._overviewHost)
+      this._configureOverviewTransition()
+    }
     this._reportStartupStage("Preparing window discovery")
     windowBackend := WindowsSyntheticWorkspaceWindowBackend(this._isWorkspaceWindowBlocklisted.Bind(this), 0, 0, this._isInternalWorkspaceWindow.Bind(this), monitorBackend, this._reportStartupStage.Bind(this), this._useOverviewV2 ? 48 : 0)
+    if (this.Config.Has("WorkspaceWindowBlocklist"))
+      windowBackend.BlocklistRules := WindowsSyntheticWorkspaceWindowBackend.ParseBlocklist(this.Config["WorkspaceWindowBlocklist"])
     this._reportStartupStage("Preparing window events")
     windowEventService := WindowsSyntheticWorkspaceWindowEventService()
     this._reportStartupStage("Preparing the workspace runtime")
@@ -99,6 +106,7 @@ class SyntheticWorkspaces extends AKPlugin {
     this._reportStartupStage("Preparing the overview runtime")
     this._overviewRuntime := SyntheticWorkspaceOverviewRuntime(workspaceRuntime, this._overviewHost)
     this._overviewRuntime.UseOverviewV2 := this._useOverviewV2
+    this._overviewRuntime.SettingsService := settingsService
     thumbnailWorker := WindowsSyntheticWorkspaceThumbnailCaptureWorker()
     thumbnails := SyntheticWorkspaceThumbnailCoordinator(workspaceRuntime, thumbnailWorker, persistence.GetThumbnailMode.Bind(persistence), this._overviewRuntime.PublishThumbnail.Bind(this._overviewRuntime))
     workspaceRuntime.ThumbnailCoordinator := thumbnails
@@ -147,7 +155,8 @@ class SyntheticWorkspaces extends AKPlugin {
       this._reportRuntimeFailure(runtime.LastSwitchError)
     else
       this._lastReportedRuntimeError := ""
-    return Map("running", !!running, "switchingEnabled", !!switchingEnabled, "failed", !!failed, "overviewBusy", !!overviewBusy)
+    exclusions := running && IsObject(runtime) && HasMethod(runtime, "GetWindowExclusionCounts") ? runtime.GetWindowExclusionCounts() : Map()
+    return Map("running", !!running, "switchingEnabled", !!switchingEnabled, "failed", !!failed, "overviewBusy", !!overviewBusy, "windowExclusions", exclusions)
   }
 
   _reportRuntimeFailure(message) {
@@ -220,14 +229,18 @@ class SyntheticWorkspaces extends AKPlugin {
   }
 
   OnConfigChanged(key, value) {
-    if (key = "OverviewOnAllMonitors" || key = "OverviewResizeGesture" || key = "OverviewSnapEnabled" || key = "OverviewSnapThreshold") {
+    if (key = "OverviewFadeToBlackMs" || key = "OverviewRevealDesktopMs" || key = "OverviewTransitionMode") {
+      this._configureOverviewTransition()
+      return
+    }
+    if (key = "OverviewOnAllMonitors" || key = "OverviewResizeGesture" || key = "OverviewSnapEnabled" || key = "OverviewSnapThreshold" || key = "DimOtherMonitorsInOverview") {
       this._configureOverviewOptions()
       return
     }
-    if (key != "WorkspaceInputEnabled" && key != "WorkspaceSwitchMode" && key != "OverviewConfirmKeys" && key != "OverviewBackKeys" && key != "DimOtherMonitorsInOverview")
+    if (key != "WorkspaceInputEnabled" && key != "WorkspaceSwitchMode" && key != "WorkspaceSwitchModifier" && key != "OverviewConfirmKeys" && key != "OverviewBackKeys")
       return
     try this._configureWorkspaceInput()
-    finally this.App.RebindAllHotkeys()
+    finally this.App.RefreshInputOwnedHotkeys()
   }
 
   _configureWorkspaceInput() {
@@ -245,7 +258,10 @@ class SyntheticWorkspaces extends AKPlugin {
     }
     switchMode := this.Config.Has("WorkspaceSwitchMode") ? this.Config["WorkspaceSwitchMode"] : "while-held"
     hotkeys := this.App.Config.Has("HOTKEYS") ? this.App.Config["HOTKEYS"] : Map()
-    session := inputEnabled ? SyntheticWorkspaceCapsLockSession(SyntheticWorkspaceInputBindings.Build(hotkeys, switchMode)) : 0
+    options := SyntheticWorkspaceInputBindings.Build(hotkeys, switchMode)
+    options["modifier"] := this.Config.Has("WorkspaceSwitchModifier") ? this.Config["WorkspaceSwitchModifier"] : "capslock"
+    options["onDiagnostic"] := this._writeWorkspaceGesture.Bind(this)
+    session := inputEnabled ? SyntheticWorkspaceCapsLockSession(options) : 0
     if (!IsObject(this._inputRouter))
       this._inputRouter := AKInputRouter(this.App.RunAction.Bind(this.App), session)
     else
@@ -291,16 +307,14 @@ class SyntheticWorkspaces extends AKPlugin {
           ownedKeys[keyId] := true
       }
     }
-    for keyText in StrSplit(StrLower(Trim(hotkeyText)), "&") {
-      keyText := RegExReplace(Trim(keyText), "i)\s+up$", "")
-      keyText := RegExReplace(keyText, "^[~*$<>!^+#]+", "")
-      keyId := AKInputRouter.NormalizeKeyId(keyText)
-      if (IsObject(this._inputBackend) && HasMethod(this._inputBackend, "GetBindingKeyId"))
-        keyId := this._inputBackend.GetBindingKeyId(keyId)
-      if (ownedKeys.Has(keyId))
-        return true
-    }
-    return false
+    keyText := RegExReplace(Trim(hotkeyText), "i)\s+up$", "")
+    keyText := RegExReplace(keyText, "^[~*$]+", "")
+    if (RegExMatch(keyText, "[<>!^+#&]"))
+      return false
+    keyId := AKInputRouter.NormalizeKeyId(keyText)
+    if (IsObject(this._inputBackend) && HasMethod(this._inputBackend, "GetBindingKeyId"))
+      keyId := this._inputBackend.GetBindingKeyId(keyId)
+    return ownedKeys.Has(keyId)
   }
 
   _deferGuardedBindingRestore() {
@@ -326,8 +340,10 @@ class SyntheticWorkspaces extends AKPlugin {
   }
 
   _isInputBlocked() {
-    return this._inputRuntimeDisabled || this.App.IsInputRoutingBlocked()
+    return this._inputRuntimeDisabled || this.App.IsInputRoutingBlocked() || (this._useOverviewV2 && IsObject(this._overviewHost) && HasMethod(this._overviewHost, "IsWorkspaceEditorFocused") && this._overviewHost.IsWorkspaceEditorFocused())
   }
+
+  _writeWorkspaceGesture(details) => this._diagnostics.Write("input.gesture", details)
 
   _isOverviewInputActive() {
     return this._overviewInputOpen && (!IsObject(this._overviewHost) || this._overviewHost.IsForeground())
@@ -431,6 +447,20 @@ class SyntheticWorkspaces extends AKPlugin {
       }
       this.App.RefreshInputOwnedHotkeys()
     }
+  }
+
+  _configureOverviewTransition() {
+    if (!this._useOverviewV2 || !IsObject(this._overviewHost))
+      return
+    this._overviewHost.FadeToBlackMs := this._readTransitionMs("OverviewFadeToBlackMs")
+    this._overviewHost.RevealDesktopMs := this._readTransitionMs("OverviewRevealDesktopMs")
+    mode := this.Config.Has("OverviewTransitionMode") ? StrLower(Trim("" this.Config["OverviewTransitionMode"])) : "fade"
+    this._overviewHost.DesktopTransitionMode := mode = "zoom" ? "zoom" : "fade"
+  }
+
+  _readTransitionMs(key) {
+    value := this.Config.Has(key) ? this.Config[key] : 150
+    return IsNumber(value) ? Round(Min(500, Max(0, value)) / 10) * 10 : 150
   }
 
   _configureOverviewOptions() {

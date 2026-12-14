@@ -238,6 +238,51 @@ class SyntheticWorkspacesFastTapTests {
     Yunit.Assert(!this.Backend._isStarted && stopped.count = 1)
     Yunit.Assert(!this.Actions.Length && !this.Backend.HasReleaseGuards())
   }
+
+  AlternateModifierWaitsForWASDAndRepairsMissedRelease() {
+    journal := []
+    this.Router.SetCapsSession(SyntheticWorkspaceCapsLockSession(Map("modifier", "alt-shift", "tapAction", "tap", "onDiagnostic", (row) => journal.Push(row))))
+    held := Map("lalt", true, "lshift", true, "w", true)
+    Yunit.Assert(!this.Router.ShouldConsume("lalt", true, held) && !this.Router.ShouldConsume("lshift", true, held))
+    this.Router.ObservePassThrough("w", true, 10)
+    Yunit.Assert(!this.Router.ShouldConsume("w", true, held), "a pre-held direction must not start on repeat")
+    this.Router.ObservePassThrough("w", false, 20)
+    Yunit.Assert(this.Router.HandleKey("w", true, 30, held))
+    this.Router.Tick(129, held)
+    Yunit.Assert(!this.Actions.Length)
+    this.Router.Tick(130, held)
+    this.Router.Tick(230, held)
+    Yunit.Assert(this.Actions.Length = 1 && this.Actions[1] = "SwitchSyntheticWorkspace(n)")
+    Yunit.Assert(journal.Length = 2 && journal[1]["result"] = "start" && journal[2]["slotId"] = "n")
+    this.Router.RepairPhysicalState(Map(), 240)
+    Yunit.Assert(!this.Router.HasReleaseGuards() && !this.Router.IsSessionActive())
+    this.Router.HandleKey("capslock", true, 250, Map("capslock", true))
+    this.Router.HandleKey("capslock", false, 260, Map())
+    Yunit.Assert(this.Actions.Length = 2 && this.Actions[2] = "tap", "CapsLock keeps its old tap action")
+  }
+
+  CtrlAltReleasesOnceAndDoesNotOwnAltGr() {
+    this.Router.SetCapsSession(SyntheticWorkspaceCapsLockSession(Map("modifier", "ctrl-alt", "switchMode", "on-release")))
+    Yunit.Assert(!this.Router.ShouldConsume("w", true, Map("lctrl", true, "ralt", true, "w", true)))
+    held := Map("lctrl", true, "lalt", true, "d", true)
+    Yunit.Assert(this.Router.HandleKey("d", true, 10, held))
+    this.Router.Tick(200, held)
+    Yunit.Assert(!this.Actions.Length)
+    this.Router.ObservePassThrough("lalt", false, 220)
+    this.Router.ObservePassThrough("lctrl", false, 230)
+    Yunit.Assert(this.Actions.Length = 1 && this.Actions[1] = "SwitchSyntheticWorkspace(e)")
+    Yunit.Assert(this.Router.HandleKey("d", false, 240, Map()) && !this.Router.HasReleaseGuards())
+  }
+
+  AlternateObserverAcceptsItsScanCodeListWithoutStartingInput() {
+    observer := InputHook("V L0 I1")
+    this.Backend._observedKeys := Map("q", true, "lalt", true)
+    this.Backend._configureObserverNotifications(observer, false)
+    Yunit.Assert(!observer.InProgress && !this.Backend._observerFull)
+    Yunit.Assert(!this.Backend._observedKeys.Has("q") && this.Backend._observedKeys.Has("lalt"), "narrow mode drops key state it can no longer observe")
+    this.Backend._configureObserverNotifications(observer, true)
+    Yunit.Assert(!observer.InProgress && this.Backend._observerFull)
+  }
 }
 
 class SyntheticWorkspaceFastTapBackendDouble extends WindowsSyntheticWorkspaceInputBackend {

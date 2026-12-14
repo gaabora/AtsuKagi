@@ -164,6 +164,26 @@ test('a warm exact-session reuse token attaches the same decoded image with no s
   expect(cache.stats()).toEqual({ decoded: 1, reused: 1, cached: 1, visible: 1 });
 });
 
+test('opening state authorizes only exact warm frames before the first view render', async () => {
+  const sample = image();
+  const cache = new Thumbnails(async () => sample, () => {});
+  const cards = ['window-one', 'window-other', 'window-revoked'];
+  cache.update(fresh(1, cards));
+  for (const runtimeId of cards) cache.receive(full(1, runtimeId));
+  await wait();
+  cache.clear(1);
+  cache.forget({ runtimeRecordId: 'window-revoked', generation: 1 });
+  cache.update(fresh(2, cards), [
+    { runtimeRecordId: 'window-one', generation: 1 },
+    { runtimeRecordId: 'window-other', generation: 2 },
+    { runtimeRecordId: 'window-revoked', generation: 1 }
+  ]);
+  expect([...cache.displayed()]).toEqual([['window-one', sample]]);
+  expect(cache.stats()).toEqual({ decoded: 3, reused: 1, cached: 2, visible: 1 });
+  cache.update(fresh(3, cards, 'off'), [{ runtimeRecordId: 'window-one', generation: 1 }]);
+  expect(cache.displayed().size).toBe(0);
+});
+
 test('full frames and reuse do not revive a revoked generation or cross an Off policy', async () => {
   const cache = new Thumbnails(async () => image(), () => {});
   cache.update(fresh());

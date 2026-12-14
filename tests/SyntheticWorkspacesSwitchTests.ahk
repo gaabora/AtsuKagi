@@ -4,8 +4,10 @@
 #Include Yunit\Stdout.ahk
 #Include DescriptorTestHelpers.ahk
 #Include ..\plugins\SyntheticWorkspaces\WorkspaceRuntime.ahk
+#Include ..\plugins\SyntheticWorkspaces\WorkspaceService.ahk
 #Include ..\plugins\SyntheticWorkspaces\Windows\WindowBackend.ahk
 #Include ..\plugins\SyntheticWorkspaces\Windows\WindowEventService.ahk
+#Include ..\plugins\SyntheticWorkspaces\Windows\WorkspacePlacementBackend.ahk
 
 if (A_Args.Length && A_Args[1] = "--cli")
    Yunit.Use(YunitStdOut).Test(SyntheticWorkspacesSwitchTests)
@@ -382,6 +384,15 @@ class SyntheticWorkspaceDelayedPlacementBackendTestDouble extends SyntheticWorks
    }
 }
 
+class SyntheticWorkspaceNativeWaitBackendDouble extends SyntheticWorkspacePlacementBackendTestDouble {
+   WaitForPlan(plan, continueCallback) => WindowsSyntheticWorkspacePlacementBackend.Prototype.WaitForPlan.Call(this, plan, continueCallback)
+
+   _verificationFailed(reason) {
+      this.LastVerificationError := reason
+      return false
+   }
+}
+
 class SyntheticWorkspaceBatchSnapshotBackend extends SyntheticWorkspaceClassifiedSwitchSnapshotBackend {
    __New(snapshots) {
       super.__New(snapshots)
@@ -426,6 +437,38 @@ class SyntheticWorkspacesSwitchTests {
       model.GetWorkspace(destinationWorkspaceId).CustomColor := ""
       runtime._notifyStateChanged()
       Yunit.assert(placementBackend.CoverColor = "D48A33", "a committed reset should restore the active slot color")
+      runtime.Stop()
+   }
+
+   T01b_PresentCommittedDesktopAfterCleanupBeforeSave() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      destination := model.GetWorkspaceIdForSlot("e")
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(103)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      record := runtime.Cache.GetByHwnd(103)
+      record.AssignWorkspace(destination)
+      events := []
+      placement.OnVerify := (*) => events.Push("verify")
+      placement.DefineProp("CompleteTransaction", {Call: (*) => events.Push("cleanup:" model.GetRevision())})
+      runtime.Persistence := {ResolveWindows: (*) => false, Save: (store, immediate) => events.Push("save:" immediate ":" runtime.IsBusy()), Close: (*) => true}
+      present() {
+         events.Push("present:" runtime.Model.GetActiveWorkspaceId() ":" runtime.IsBusy() ":" record.State.Pending.Count)
+         throw Error("test presentation failure")
+      }
+      Yunit.Assert(runtime.FocusWorkspaceWindow(record.RuntimeRecordId, 0, present), "a visual callback error must not fail the verified selection")
+      Yunit.Assert(events.Length = 4 && events[1] = "verify" && events[2] = "cleanup:1" && events[3] = "present:" destination ":1:0" && events[4] = "save:1:1",
+         "verify and commit, clear pending state, then present and save while still busy")
+      Yunit.Assert(!runtime.IsBusy() && runtime.IsSwitchingEnabled() && snapshots.SingleReadCount > 0)
+      events.Length := 0
+      placement.VerifyResults := [false, false]
+      failed := false
+      try runtime.SwitchWorkspace(model.GetWorkspaceIdForSlot("n"), 0, present)
+      catch Error
+         failed := true
+      Yunit.Assert(failed && model.GetActiveWorkspaceId() = destination && model.GetRevision() = 1)
+      Yunit.Assert(events.Length = 3 && events[1] = "verify" && events[2] = "verify" && events[3] = "cleanup:1", "a refused switch must not present or save")
       runtime.Stop()
    }
 
@@ -668,6 +711,45 @@ class SyntheticWorkspacesSwitchTests {
       runtime.Reconcile()
       Yunit.assert(placementBackend.ApplyCount = 2, "a broken stack should receive one guarded repair")
       runtime.Stop()
+   }
+
+   LatestUserSwitchRunsAfterBackgroundRepair() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(1502)])
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      service := SyntheticWorkspaceService(model, runtime)
+      service.Start()
+      try {
+         currentWorkspace := model.GetActiveWorkspaceId()
+         runtime.SwitchWorkspace(currentWorkspace)
+         placement.StackValid := false
+         accepted := []
+         placement.OnApply := (plan, backend) => backend.ApplyCount = 2 && (accepted.Push(service.SwitchSyntheticWorkspace("e")), accepted.Push(service.SwitchSyntheticWorkspace("w")))
+         runtime._repairWorkspaceStack()
+         Yunit.assert(accepted.Length = 2 && accepted[1] && accepted[2])
+         Yunit.assert(placement.ApplyCount = 3 && model.GetActiveWorkspaceId() = model.GetWorkspaceIdForSlot("w"), "repair must finish first and apply only the latest user request")
+         history := GetSyntheticWorkspaceTraceStages(runtime.Diagnostics, "switch.queued")
+         Yunit.assert(history.Length = 2 && history[1]["details"]["result"] = "queued" && history[2]["details"]["result"] = "replaced")
+      } finally service.Stop()
+   }
+
+   FailedBackgroundRepairDiscardsTheQueuedSwitch() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(1503)])
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      try {
+         currentWorkspace := model.GetActiveWorkspaceId()
+         runtime.SwitchWorkspace(currentWorkspace)
+         placement.StackValid := false
+         placement.VerifyResults := [false, false]
+         placement.OnApply := (plan, backend) => runtime.RequestWorkspaceSwitch(model.GetWorkspaceIdForSlot("e"))
+         runtime._repairWorkspaceStack()
+         Yunit.assert(placement.ApplyCount = 3 && !runtime.IsSwitchingEnabled() && runtime._queuedRepairSwitch = "")
+         Yunit.assert(model.GetActiveWorkspaceId() = currentWorkspace, "repair failure must not start a later move")
+      } finally runtime.Stop()
    }
 
    T16_DialogFocusUsesRootHistoryAndUnsupportedFocusIsIgnored() {
@@ -1105,6 +1187,36 @@ class SyntheticWorkspacesSwitchTests {
       runtime.Stop()
    }
 
+   ExpectedEventBurstSettlesWithoutReapplyingOrDisabling() {
+      for hasExternalChange in [false, true] {
+         model := CreateSyntheticWorkspaceSwitchModel()
+         rows := [CreateSyntheticWorkspaceSwitchSnapshot(3951)]
+         loop 140
+            rows.Push(CreateSyntheticWorkspaceSwitchSnapshot(4000 + A_Index, Map("classification", "ignored", "classificationReason", "window is hidden", "visible", false)))
+         snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble(rows)
+         events := SyntheticWorkspaceQueuedSwitchEventService()
+         placement := SyntheticWorkspaceNativeWaitBackendDouble()
+         runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, events, placement)
+         runtime.Start()
+         placement.OnApply := QueueSyntheticWorkspaceHarmlessBurst.Bind(snapshots, events, hasExternalChange)
+         caught := false
+         failureText := ""
+         try runtime.SwitchWorkspace(model.GetWorkspaceIdForSlot("e"))
+         catch Error as switchError {
+            caught := true
+            failureText := switchError.Message
+         }
+         if (!hasExternalChange) {
+            Yunit.assert(!caught && placement.ApplyCount = 1 && model.GetRevision() = 1 && runtime.IsSwitchingEnabled(), "a normal burst must finish without retrying native writes; applies=" placement.ApplyCount " error=" failureText)
+            Yunit.assert(!events._pendingEvents.Length && !runtime.Cache.GetByHwnd(3951).State.Pending.Count)
+         } else {
+            Yunit.assert(caught && !model.GetRevision() && !runtime.IsSwitchingEnabled(), "a real geometry change at the tail must still block commit")
+            Yunit.assert(InStr(runtime.LastSwitchError, "event=geometry") && !InStr(runtime.LastSwitchError, "pending-window-events"), "report the real change, not the unfinished earlier slice")
+         }
+         runtime.Stop()
+      }
+   }
+
    T40_PreApplyDrainSkipsTheStalePlanBeforeNativeChanges() {
       model := CreateSyntheticWorkspaceSwitchModel()
       snapshots := SyntheticWorkspaceClassifiedSwitchSnapshotBackend([CreateSyntheticWorkspaceSwitchSnapshot(4001)])
@@ -1117,6 +1229,24 @@ class SyntheticWorkspacesSwitchTests {
       Yunit.assert(snapshots.FullReadCount = 3 && placement.ApplyCount = 1 && model.GetRevision() = 1, "a queued creation must rebuild the plan before the first apply")
       Yunit.assert(placement.LastPlan["windows"].Length = 2, "the one repair must include the newly created managed window")
       runtime.Stop()
+   }
+
+   PreApplyBarrierDrainsMoreThanOneOrdinaryWorkerBatch() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      rows := [CreateSyntheticWorkspaceSwitchSnapshot(3951)]
+      loop 140
+         rows.Push(CreateSyntheticWorkspaceSwitchSnapshot(4000 + A_Index, Map("classification", "ignored", "classificationReason", "window is hidden", "visible", false)))
+      snapshots := SyntheticWorkspaceClassifiedSwitchSnapshotBackend(rows)
+      events := SyntheticWorkspaceQueuedSwitchEventService()
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, events, placement)
+      runtime.Start()
+      try {
+         snapshots.OnFullRead := QueueSyntheticWorkspaceHarmlessBurst.Bind(snapshots, events, false, Map(), 0)
+         runtime.SwitchWorkspace(model.GetWorkspaceIdForSlot("e"))
+         Yunit.assert(snapshots.FullReadCount = 2 && placement.ApplyCount = 1 && model.GetRevision() = 1)
+         Yunit.assert(!events._pendingEvents.Length && runtime.IsSwitchingEnabled(), "the pre-apply barrier must not replan only because one ordinary worker slice ended")
+      } finally runtime.Stop()
    }
 
    T41_EventOverflowCannotCommitAndRestoresSafeWindowAccess() {
@@ -1736,6 +1866,32 @@ class SyntheticWorkspacesSwitchTests {
       } finally runtime.Stop()
    }
 
+   ExcludedWindowsAreNeverPlannedAndCanRecover() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      original := CreateSyntheticWorkspaceSwitchSnapshot(7691)
+      hidden := CreateSyntheticWorkspaceSwitchSnapshot(7692, Map("classification", "unsupported", "classificationReason", "window is not responding", "responsive", false))
+      snapshots := SyntheticWorkspaceBatchSnapshotBackend([original, hidden])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      try {
+         initialWorkspace := model.GetActiveWorkspaceId()
+         destination := model.GetWorkspaceIdForSlot("e")
+         empty := original.Clone()
+         empty["classification"] := "ignored"
+         empty["classificationReason"] := "window has no usable frame"
+         empty["geometry"] := Map("left", 0, "top", 0, "width", 0, "height", 0)
+         snapshots.SetSnapshot(empty)
+         runtime.SwitchWorkspace(destination)
+         Yunit.assert(!placement.LastPlan["windows"].Length, "zero-area and unavailable windows have no native work")
+         Yunit.assert(runtime.GetWindowExclusionCounts()["window has no usable frame"] = 1)
+         snapshots.SetSnapshot(original)
+         runtime.SwitchWorkspace(initialWorkspace)
+         Yunit.assert(placement.LastPlan["windows"].Length = 1 && placement.LastPlan["windows"][1]["hwnd"] = 7691)
+         Yunit.assert(runtime.Cache.GetByHwnd(7691).WorkspaceId = initialWorkspace, "a usable frame restores eligibility without losing workspace")
+      } finally runtime.Stop()
+   }
+
    T77_HiddenHaribolShellDisappearingDuringReadBackDoesNotRetryRepair() {
       model := CreateSyntheticWorkspaceSwitchModel()
       snapshots := SyntheticWorkspaceBatchSnapshotBackend([CreateSyntheticWorkspaceSwitchSnapshot(7701)])
@@ -1747,6 +1903,9 @@ class SyntheticWorkspacesSwitchTests {
          snapshots.SetSnapshot(CreateSyntheticWorkspaceSwitchSnapshot(7702, Map("pid", 900, "isHaribolShell", true, "visible", false)))
          snapshots.OnBatch := () => snapshots.SnapshotsByHwnd.Has(7702) && snapshots.SnapshotsByHwnd.Delete(7702)
          runtime._requestStackRepair(true, "event-show")
+         runtime._repairWorkspaceStack()
+         Yunit.assert(snapshots.SnapshotsByHwnd.Has(7702) && placement.ApplyCount = 1 && snapshots.BatchCount = 1, "an unchanged valid plan skips a redundant inventory repair")
+         placement.StackValid := false
          runtime._repairWorkspaceStack()
          Yunit.assert(!snapshots.SnapshotsByHwnd.Has(7702), "the hidden Haribol window must disappear during read-back")
          Yunit.assert(placement.LastPlan["windows"].Length = 1 && !placement.LastPlan["shellHwnds"].Length, "do not plan placement for a hidden Haribol window")
@@ -1821,6 +1980,14 @@ ReuseSyntheticWorkspaceSwitchWindow(snapshots, windowHwnd) {
    replacement["pid"] += 1
    replacement["isHaribolShell"] := false
    snapshots.SetSnapshot(replacement)
+}
+
+QueueSyntheticWorkspaceHarmlessBurst(snapshots, events, hasExternalChange, plan, backend) {
+   plan["draftSizeQueued"] := true
+   loop 140
+      events._queueWindowEvent(Map("type", "state", "hwnd", 4000 + A_Index, "nativeEvent", 0, "eventTime", 1))
+   if (hasExternalChange)
+      QueueSyntheticWorkspaceExternalGeometry(snapshots, events, 3951)
 }
 
 DelaySyntheticWorkspaceGeometryForRepair(runtime, snapshots, record, isExpected, plan, placement) {

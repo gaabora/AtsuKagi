@@ -11,8 +11,10 @@ export type WindowCard = {
   id: string; title: string; appName: string; color: string; icon: string; frame: Rect; active: boolean; lastActive: boolean; focusRank: number;
   outlineOverride: string; borderColor: string; outlineSaveEligible: boolean; outlineSessionOnly: boolean;
   canPlace: boolean; canResize: boolean; unsupported: boolean; thumbnailAppId: string; thumbnailMode: WindowMode;
+  maximized?: boolean; fullscreenMonitorKey?: string; topmost?: boolean; normalFrame?: Rect;
 };
-export type Space = { id: string; slot: Slot; name: string; direction: string; color: string; active: boolean; tiledMonitorKeys: string[]; cards: WindowCard[]; focusedWindow: string; tilePreview?: { root: TileRoot } };
+export type Space = { id: string; slot: Slot; name: string; direction: string; color: string; active: boolean; tiledMonitorKeys: string[]; cards: WindowCard[]; focusedWindow: string; tilePreview?: { root: TileRoot };
+  appearance?: { name: string; color: string; defaultColor: string } };
 export type Snapshot = {
   modelRevision: number; commandRevision: number; session: number; open: boolean; switching: boolean; activeSpace: string; activeWindow: string;
   monitor: Monitor | null; spaces: Space[]; snap: Snap; resizeGesture: Gesture; confirmKeys: string[]; backKeys: string[]; ownedCodes: string[]; error: string;
@@ -32,6 +34,7 @@ export type Command =
   | { name: 'StageWorkspaceLayout'; payload: Envelope & { overviewSessionId: number; monitorKey: string; updates: TileUpdate[]; move?: TileMove } }
   | { name: 'CloseWorkspaceOverview'; payload: Envelope }
   | { name: 'SetWindowOutlineColor'; payload: Envelope & { overviewSessionId: number; runtimeRecordId: string; color: string } }
+  | { name: 'SetWorkspaceAppearance'; payload: Envelope & { overviewSessionId: number; workspaceId: string; customName: string; customColor: string } }
   | { name: 'SetWorkspaceThumbnailMode'; payload: Envelope & { runtimeRecordId: string; thumbnailMode: WindowMode } };
 export type Reply = { requestId: string; modelRevision: number; ok: boolean; state: Snapshot | null; error: string };
 export type Packet = Record<string, unknown>;
@@ -74,6 +77,7 @@ function windowCard(value: unknown, fallback: string): WindowCard | null {
   return { id: runtimeId, title: text(raw.title) || 'Untitled window', appName: text(raw.appName), color: color(raw.color, fallback), icon: icon(raw.icon), frame,
     outlineOverride: color(raw.outlineOverride, ''), borderColor: color(raw.borderColor, ''), outlineSaveEligible: boolean(raw.outlineSaveEligible), outlineSessionOnly: boolean(raw.outlineSessionOnly),
     active: boolean(raw.isActive), lastActive: boolean(raw.isLastActive), focusRank: natural(raw.focusRank) ? raw.focusRank : 0, canPlace: boolean(raw.canPlace), canResize: boolean(raw.canResize),
+    maximized: boolean(raw.maximized), fullscreenMonitorKey: text(raw.fullscreenMonitorKey, 1024), topmost: boolean(raw.topmost), normalFrame: rectangle(raw.normalGeometry) ?? undefined,
     unsupported: boolean(raw.unsupported), thumbnailAppId: id(raw.thumbnailAppId), thumbnailMode: isMode(raw.thumbnailMode) ? raw.thumbnailMode : 'resize' };
 }
 
@@ -126,8 +130,10 @@ export function parseSnapshot(value: unknown): Snapshot | null {
     const name = text(space.label);
     const tiledMonitorKeys = Array.isArray(space.tiledMonitorKeys) ? space.tiledMonitorKeys.filter((item): item is string => typeof item === 'string' && item.length <= 1024).slice(0, 32) : [];
     const tilePreview = tileEditingEnabled && scopedMonitor ? parseTilePreview(space, scopedMonitor, cards) : undefined;
+    const appearance = isColor(space.defaultColor) && typeof space.customName === 'string' && typeof space.customColor === 'string'
+      ? { name: text(space.customName, 4096), color: color('#' + space.customColor, ''), defaultColor: space.defaultColor } : undefined;
     spaces.push({ id: workspaceId, slot: space.slot, name: name === text(space.badge) ? '' : name, direction: text(space.directionLabel) || slotNames[space.slot],
-      color: color(space.color, fallback), active: boolean(space.isActive), tiledMonitorKeys, cards, focusedWindow: focusedWindow(cards), ...(tilePreview ? { tilePreview } : {}) });
+      color: color(space.color, fallback), active: boolean(space.isActive), tiledMonitorKeys, cards, focusedWindow: focusedWindow(cards), ...(tilePreview ? { tilePreview } : {}), ...(appearance ? { appearance } : {}) });
   }
   const rawSnap = packet(raw.moveSnap);
   const gesture = raw.resizeGesture;

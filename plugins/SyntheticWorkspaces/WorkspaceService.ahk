@@ -105,6 +105,8 @@ class SyntheticWorkspaceService {
     overview := this._overviewRuntime
     if (IsObject(overview) && HasProp(overview, "UseOverviewV2") && overview.UseOverviewV2 && overview.IsOpen())
       return this._callCapability(overview, "ApplyAndSwitch", "applying the overview draft and switching workspace", workspaceId)
+    if (IsObject(this._workspaceRuntime) && HasMethod(this._workspaceRuntime, "RequestWorkspaceSwitch"))
+      return this._workspaceRuntime.RequestWorkspaceSwitch(workspaceId)
     return this._callCapability(this._workspaceRuntime, "SwitchWorkspace", "workspace switching", workspaceId)
   }
 

@@ -3,6 +3,8 @@ import { id, natural, packet, type Snapshot } from './protocol';
 type Frame = { generation: number; image: HTMLImageElement; bytes: number };
 type Decode = (uri: string) => Promise<HTMLImageElement>;
 const jpeg = /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]*={0,2}(?![\s\S])/;
+const limit = 48;
+const byteLimit = 48 * 1024 * 1024;
 
 export async function decodeImage(uri: string) {
   const image = new Image();
@@ -24,9 +26,9 @@ export class Thumbnails {
   private decoded = 0;
   private reused = 0;
 
-  constructor(private readonly decode: Decode, private readonly changed: () => void, private readonly capacity = 16) {}
+  constructor(private readonly decode: Decode, private readonly changed: () => void, private readonly capacity = limit) {}
 
-  update(snapshot: Snapshot) {
+  update(snapshot: Snapshot, warm?: unknown) {
     if (this.session !== snapshot.session) {
       this.session = snapshot.session;
       this.active.clear();
@@ -39,9 +41,28 @@ export class Thumbnails {
     for (const runtimeId of new Set([...this.cache.keys(), ...this.inFlight.keys(), ...this.active.keys()])) {
       if (!this.eligible.has(runtimeId)) this.revoke(runtimeId, Infinity);
     }
+    // Apply host-verified references before publishing the new view. Missing images still use the normal frame channel.
+    if (Array.isArray(warm) && warm.length <= limit) {
+      for (const reference of warm) {
+        const row = packet(reference);
+        if (row && Object.keys(row).length === 2)
+          this.receive({ runtimeRecordId: row.runtimeRecordId, generation: row.generation, sessionId: snapshot.session, reuse: true });
+      }
+    }
   }
 
   displayed() { return this.images; }
+  verifiedForZoom(value: unknown) {
+    const result = new Map<string, HTMLImageElement>();
+    if (!Array.isArray(value) || value.length > limit || this.blocked) return result;
+    for (const reference of value) {
+      const row = packet(reference);
+      const key = id(row?.runtimeRecordId);
+      const frame = this.active.get(key);
+      if (frame && frame.generation === row?.generation) result.set(key, frame.image);
+    }
+    return result;
+  }
   stats() { return { decoded: this.decoded, reused: this.reused, cached: this.cache.size, visible: this.active.size }; }
 
   clear(session: unknown) {
@@ -90,7 +111,7 @@ export class Thumbnails {
   private activate(runtimeId: string, frame: Frame) {
     this.active.set(runtimeId, frame);
     let bytes = [...this.active.values()].reduce((total, item) => total + item.bytes, 0);
-    while (this.active.size > 48 || bytes > 48 * 1024 * 1024) {
+    while (this.active.size > limit || bytes > byteLimit) {
       const first = this.active.keys().next().value!;
       bytes -= this.active.get(first)!.bytes;
       this.active.delete(first);
@@ -125,7 +146,7 @@ export class Thumbnails {
     if (Math.max(previous?.generation ?? 0, pending?.generation ?? 0) > generation) return true;
     const marker = { generation };
     this.inFlight.set(runtimeId, marker);
-    while (this.inFlight.size > 48) this.inFlight.delete(this.inFlight.keys().next().value!);
+    while (this.inFlight.size > limit) this.inFlight.delete(this.inFlight.keys().next().value!);
     this.order.delete(runtimeId);
     this.order.add(runtimeId);
     while (this.order.size > this.capacity) {
@@ -139,7 +160,18 @@ export class Thumbnails {
       this.inFlight.delete(runtimeId);
       if (image.naturalWidth <= 0 || image.naturalWidth > 1280 || image.naturalHeight <= 0 || image.naturalHeight > 720) return;
       const frame = { generation, image, bytes: image.naturalWidth * image.naturalHeight * 4 };
-      if (this.order.has(runtimeId)) this.cache.set(runtimeId, frame);
+      if (this.order.has(runtimeId)) {
+        this.cache.set(runtimeId, frame);
+        let bytes = [...this.cache.values()].reduce((total, item) => total + item.bytes, 0);
+        for (const key of this.order) {
+          if (bytes <= byteLimit) break;
+          const parked = this.cache.get(key);
+          if (!parked) continue;
+          bytes -= parked.bytes;
+          this.cache.delete(key);
+          this.order.delete(key);
+        }
+      }
       this.decoded += 1;
       this.activate(runtimeId, frame);
     }, () => {

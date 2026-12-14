@@ -214,7 +214,58 @@ class SyntheticOverviewHostDimDouble {
   }
 }
 
+class SyntheticOverviewTransitionDouble {
+  __New(host, bounds) {
+    this.Host := host, this.Bounds := bounds, this.Ids := [], this.Frames := []
+    for idx, rect in bounds
+      this.Ids.Push(190000 + idx)
+    this.Anchor := this.Ids[this.Ids.Length], this.Polls := 0, this.Closed := 0, this.FailFence := false
+  }
+  GetHwnds() => this.Ids
+  GetAnchor() => this.Anchor
+  RepairAfterFocus(focusHwnd) => this.RepairedFocus := focusHwnd
+  Close() => this.Closed += 1
+  Show() {
+    this.WasInternalBeforeShow := true
+    for windowHwnd in this.Ids
+      this.WasInternalBeforeShow := this.WasInternalBeforeShow && this.Host.IsInternalWindow(windowHwnd)
+    return true
+  }
+  Animate(fromAlpha, toAlpha, durationMs) {
+    this.Frames.Push(fromAlpha ":" toAlpha ":" durationMs)
+    return true
+  }
+  GetCoverageReady() {
+    if (this.FailFence)
+      throw Error("Test projection failed")
+    this.Polls += 1
+    return this.Polls >= 2
+  }
+}
+
 class SyntheticOverviewHostTestAdapter extends WindowsSyntheticWorkspaceOverviewHost {
+  MotionEnabled := true
+  ViewVisible := true
+  ElapsedMs := 0
+  BreakReason := ""
+  _useTransitionMotion() => this.MotionEnabled
+  _isTransitionViewVisible(windowHwnd) => this.ViewVisible
+  _createTransitionLayer(bounds) {
+    this.TestLayer := SyntheticOverviewTransitionDouble(this, bounds)
+    if (this.BreakReason = "hide-while-creating")
+      this.Hide()
+    return this.TestLayer
+  }
+  _waitTransitionFrame() {
+    this.ElapsedMs += 10
+    switch this.BreakReason {
+      case "focus": this.ForegroundHwnd := 78000
+      case "display": this._transition.DisplayCallback.Call()
+      case "timeout": this.ElapsedMs += 2000
+      case "anchor": this.TestLayer.Anchor := 0
+      case "failure": this.TestLayer.FailFence := true
+    }
+  }
   __New(view, renderer:="legacy") {
     this.View := view
     this.CreatedDims := []
@@ -230,7 +281,7 @@ class SyntheticOverviewHostTestAdapter extends WindowsSyntheticWorkspaceOverview
   GetDiagnosticTimeMs() {
     if (this.FailDiagnosticClock)
       throw Error("Private clock failure C:\Private\clock.txt")
-    return 12345678900
+    return 12345678900 + this.ElapsedMs
   }
 
   _createDimLayer(monitor) {
@@ -273,6 +324,84 @@ class SyntheticOverviewHostAnyFailureClockAdapter extends SyntheticOverviewHostT
 }
 
 class SyntheticWorkspacesOverviewHostTests {
+  T49_BlackBarrierCoversBothDisplaysAndTheCommittedRevealSurvivesLogicalHide() {
+    host := SyntheticOverviewMultiHostTestAdapter(SyntheticOverviewHostWebViewDouble(), "v2")
+    try {
+      state := Map("modelRevision", 1)
+      host.Open(host.HandleCommand.Bind(host), state, false, true)
+      host.ForegroundHwnd := host.PeerView.Hwnd
+      host.FadeToBlackMs := 180, host.RevealDesktopMs := 240
+      Yunit.Assert(host.BeginDesktopTransition())
+      layer := host.TestLayer
+      Yunit.Assert(layer.Bounds.Length = 2 && layer.Bounds[1]["left"] = -1440 && layer.Bounds[1]["width"] = 1440 && layer.Bounds[2]["height"] = 1040)
+      Yunit.Assert(layer.WasInternalBeforeShow && layer.Frames[1] = "0:255:180" && layer.Polls >= 2 && host.GetTransitionAnchor() = layer.Anchor)
+      Yunit.Assert(!host.View.HideCount && !host.PeerView.HideCount && host.ForegroundHwnd = host.PeerView.Hwnd)
+      Yunit.Assert(host.FinishDesktopTransition(true) && layer.Frames[2] = "255:0:240" && host.GetTransitionAnchor() = 0)
+      endTimer := host._transition.EndTimer
+      host.Hide(true)
+      Yunit.Assert(host.View.HideCount = 1 && host.PeerView.HideCount = 1 && !layer.Closed && host.IsInternalWindow(layer.Anchor))
+      host.Open(host.HandleCommand.Bind(host), state, false, true)
+      Yunit.Assert(layer.Closed = 1 && !host.IsInternalWindow(layer.Anchor) && host.BeginDesktopTransition(), "warm reopen releases the previous group")
+      layer := host.TestLayer
+      endTimer.Call()
+      Yunit.Assert(!layer.Closed && host.GetTransitionAnchor() = layer.Anchor, "an old callback cannot destroy the next transition")
+      host.Close()
+      Yunit.Assert(layer.Closed = 1 && !host.IsInternalWindow(layer.Anchor) && !host.GetTransitionAnchor())
+    } finally host.Close()
+  }
+
+  T50_RefusalAndReducedMotionKeepTheRealBlackFrameBoundary() {
+    host := SyntheticOverviewMultiHostTestAdapter(SyntheticOverviewHostWebViewDouble(), "v2")
+    try {
+      host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 1), false)
+      host.ForegroundHwnd := host.View.Hwnd
+      host.MotionEnabled := false
+      Yunit.Assert(host.BeginDesktopTransition())
+      layer := host.TestLayer
+      Yunit.Assert(layer.Bounds.Length = 2 && layer.Frames[1] = "0:255:0" && layer.Polls >= 2, "one overview still covers every physical monitor")
+      Yunit.Assert(host.FinishDesktopTransition(false) && layer.Frames[2] = "255:0:0" && layer.Closed = 1 && !host.View.HideCount && host._isOpen)
+      host.MotionEnabled := true
+      host.FadeToBlackMs := 0, host.RevealDesktopMs := 0
+      Yunit.Assert(host.BeginDesktopTransition())
+      layer := host.TestLayer
+      host.Hide(true)
+      Yunit.Assert(!host._isOpen && host.GetTransitionAnchor() = layer.Anchor && layer.Frames.Length = 1, "clean close keeps black during focus restoration")
+      Yunit.Assert(host.FinishDesktopTransition(true) && layer.Frames[2] = "255:0:0" && layer.Closed = 1 && !host.GetTransitionAnchor())
+    } finally host.Close()
+  }
+
+  T51_MissingCoverageTimeoutFocusLossAndMonitorChangesCannotPass() {
+    host := SyntheticOverviewMultiHostTestAdapter(SyntheticOverviewHostWebViewDouble(), "v2")
+    try {
+      host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 1), false)
+      host.ForegroundHwnd := host.View.Hwnd
+      host.ViewVisible := false
+      Yunit.Assert(!host.BeginDesktopTransition() && !host.HasOwnProp("TestLayer"))
+      host.ViewVisible := true
+      for reason in ["focus", "display", "timeout", "anchor", "failure"] {
+        host.ForegroundHwnd := host.View.Hwnd
+        host.BreakReason := reason
+        Yunit.Assert(!host.BeginDesktopTransition() && host.LastError != "" && host.TestLayer.Closed = 1 && !host.View.HideCount && !host._transition, reason)
+      }
+      host.BreakReason := ""
+      host.ForegroundHwnd := host.View.Hwnd
+      Yunit.Assert(host.BeginDesktopTransition())
+      Yunit.Assert(!host.RepairTransitionAfterFocus(90001) && !host.TestLayer.HasOwnProp("RepairedFocus"))
+      host.ForegroundHwnd := 90001
+      Yunit.Assert(host.RepairTransitionAfterFocus(90001) && host.TestLayer.RepairedFocus = 90001)
+      host.TestLayer.Anchor := 0
+      Yunit.Assert(host.GetTransitionAnchor() = -1, "losing an active curtain must not look like no transition")
+      host.TestLayer.Anchor := host.TestLayer.Ids[2]
+      host._transition.DisplayCallback.Call()
+      Yunit.Assert(!host.RepairTransitionAfterFocus(90001) && host.GetTransitionAnchor() = -1)
+      host.Hide()
+      Yunit.Assert(!host.GetTransitionAnchor() && host.TestLayer.Closed = 1)
+      host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 1), false)
+      host.ForegroundHwnd := host.View.Hwnd, host.BreakReason := "hide-while-creating"
+      Yunit.Assert(!host.BeginDesktopTransition() && host.TestLayer.Closed = 1 && !host.TestLayer.Frames.Length && !host._transition)
+    } finally host.Close()
+  }
+
   T01_PointerMonitorBoundsAndOtherMonitorDimLayer() {
     view := SyntheticOverviewHostWebViewDouble()
     host := SyntheticOverviewHostTestAdapter(view)
@@ -391,8 +520,10 @@ class SyntheticWorkspacesOverviewHostTests {
     legacy := WindowsSyntheticWorkspaceOverviewHost(0, 0, "..\ui-v2")
     peer := host.PeerView
     try {
-      host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7), false, true)
-      Yunit.assert(view.Callbacks.Count = 9 && peer.Callbacks.Count = 9 && view.Callbacks.Has("ResizeWorkspaceWindow") && view.Callbacks.Has("StageWorkspaceLayout") && peer.Callbacks.Has("SetWindowOutlineColor"))
+      host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7, "isOpen", true, "overviewSessionId", 3), false, true)
+      Yunit.assert(view.Callbacks.Count = 11 && peer.Callbacks.Count = 11 && view.Callbacks.Has("ResizeWorkspaceWindow") && view.Callbacks.Has("StageWorkspaceLayout") && peer.Callbacks.Has("SetWindowOutlineColor") && peer.Callbacks.Has("SetWorkspaceAppearance"))
+      Yunit.assert(!peer.Callbacks["SetWorkspaceEditorFocus"].Call(peer, '{"focused":1,"overviewSessionId":2}'))
+      Yunit.assert(peer.Callbacks["SetWorkspaceEditorFocus"].Call(peer, '{"focused":1,"overviewSessionId":3}') && IsObject(host._openGroup.EditorHost))
       Yunit.assert(host._assetResourcePath("overview.js") == "plugins\SyntheticWorkspaces\ui-v2\overview.js")
       Yunit.assert(legacy._assetResourcePath("overview.js") == "plugins\SyntheticWorkspaces\ui\overview.js")
       Yunit.assert(view.Control.Routes.Count = 3 && peer.Control.Routes.Count = 3, "v2 must not expose extra URLs")
@@ -410,7 +541,7 @@ class SyntheticWorkspacesOverviewHostTests {
       Yunit.assert(command["name"] = "StageWorkspaceLayout" && command["viewMonitor"]["key"] = "right" && command["payload"]["monitorKey"] = "left")
       Yunit.assert(host.IsOpenViewWindow(view.Hwnd) && host.IsOpenViewWindow(peer.Hwnd) && !host.IsOpenViewWindow(0))
       host.Hide()
-      Yunit.assert(!host.IsOpenViewWindow(view.Hwnd) && !host.IsOpenViewWindow(peer.Hwnd))
+      Yunit.assert(!host.IsOpenViewWindow(view.Hwnd) && !host.IsOpenViewWindow(peer.Hwnd) && !IsObject(host._openGroup.EditorHost))
     } finally host.Close()
   }
 
@@ -436,39 +567,41 @@ class SyntheticWorkspacesOverviewHostTests {
     view := SyntheticOverviewHostWebViewDouble()
     host := SyntheticOverviewHostTestAdapter(view, "v2")
     cards := []
-    Loop 17
+    maxWarm := WindowsSyntheticWorkspaceOverviewHost.WARM_THUMBNAIL_COUNT
+    overflowId := "runtime-" (maxWarm + 1)
+    Loop maxWarm + 1
       cards.Push(Map("runtimeRecordId", "runtime-" A_Index, "thumbnailMode", "resize", "geometry", Map("left", -720, "top", 20, "width", 80, "height", 80)))
     state := Map("modelRevision", 7, "overviewSessionId", 4, "workspaces", [Map("windows", cards)])
     jpeg := "data:image/jpeg;base64,/9j/AAAA"
     try {
       host.Open(host.HandleCommand.Bind(host), state, false)
       view.Control.wv.Emit("DOMContentLoaded", {})
-      Loop 16
+      Loop maxWarm
         Yunit.assert(host.SendThumbnail(4, "runtime-" A_Index, A_Index, jpeg))
-      Yunit.assert(host._warmThumbnailIds.Count = 16 && InStr(view.Statements[view.Statements.Length], '"dataUri":'))
+      Yunit.assert(host._warmThumbnailIds.Count = maxWarm && InStr(view.Statements[view.Statements.Length], '"dataUri":'))
       host.Hide()
-      Yunit.assert(InStr(view.Statements[view.Statements.Length], "receiver.clearThumbnails(4)") && host._warmThumbnailIds.Count = 16)
+      Yunit.assert(InStr(view.Statements[view.Statements.Length], "receiver.clearThumbnails(4)") && host._warmThumbnailIds.Count = maxWarm)
       state["overviewSessionId"] := 5
       host.Open(host.HandleCommand.Bind(host), state, false)
       host.SendThumbnail(5, "runtime-1", 1, jpeg)
       warmRef := view.Statements[view.Statements.Length]
       warmAck := view.PendingPromises[view.PendingPromises.Length]
       Yunit.assert(InStr(warmRef, '"reuse":true') && !InStr(warmRef, '"dataUri"'), "warm replay should send only a reference")
-      host.SendThumbnail(5, "runtime-17", 17, jpeg)
-      Yunit.assert(host._warmThumbnailIds.Count = 16 && !host._warmThumbnailIds.Has("runtime-1"), "successful warm use must not promote the oldest entry")
+      host.SendThumbnail(5, overflowId, maxWarm + 1, jpeg)
+      Yunit.assert(host._warmThumbnailIds.Count = maxWarm && !host._warmThumbnailIds.Has("runtime-1"), "successful warm use must not promote the oldest entry")
       host.Hide()
       state["overviewSessionId"] := 6
       host.Open(host.HandleCommand.Bind(host), state, false)
       beforeStaleAck := view.Statements.Length
       Yunit.assert(!warmAck.Resolve("false") && view.Statements.Length = beforeStaleAck, "a late miss must not send data to a new session")
-      host.SendThumbnail(6, "runtime-17", 17, jpeg)
+      host.SendThumbnail(6, overflowId, maxWarm + 1, jpeg)
       Yunit.assert(InStr(view.Statements[view.Statements.Length], '"reuse":true'))
       ack := view.PendingPromises[view.PendingPromises.Length]
       beforeMiss := view.Statements.Length
       Yunit.assert(ack.Resolve("false") && view.Statements.Length = beforeMiss + 1)
       Yunit.assert(InStr(view.Statements[view.Statements.Length], '"dataUri":') && !InStr(view.Statements[view.Statements.Length], '"reuse"'))
-      host.SendThumbnail(6, "runtime-17", 17, "")
-      Yunit.assert(!host._warmThumbnailIds.Has("runtime-17") && InStr(view.Statements[view.Statements.Length], '"dataUri":""'))
+      host.SendThumbnail(6, overflowId, maxWarm + 1, "")
+      Yunit.assert(!host._warmThumbnailIds.Has(overflowId) && InStr(view.Statements[view.Statements.Length], '"dataUri":""'))
     } finally host.Close()
     Yunit.assert(host._warmThumbnailIds.Count = 0)
   }
@@ -704,6 +837,92 @@ class SyntheticWorkspacesOverviewHostTests {
     } finally {
       host.Close()
       backend.Close()
+    }
+  }
+
+  OverviewPngCacheSurvivesHideAndStaysBounded() {
+    host := SyntheticOverviewHostTestAdapter(SyntheticOverviewHostWebViewDouble(), "v2")
+    counts := Map()
+    host.DefineProp("_encodeIcon", {Call: (host, handle) => (counts[handle] := counts.Get(handle, 0) + 1, "png:" handle)})
+    try {
+      Yunit.Assert(host.ResolveIcon(Map("icon", 1)) = "png:1")
+      host.Hide()
+      Yunit.Assert(host.ResolveIcon(Map("icon", 1)) = "png:1" && counts[1] = 1, "hiding must keep the PNG cache")
+      loop WindowsSyntheticWorkspaceOverviewHost.ICON_CACHE_COUNT
+        host.ResolveIcon(Map("icon", A_Index + 1))
+      Yunit.Assert(host._iconsByHandle.Count = WindowsSyntheticWorkspaceOverviewHost.ICON_CACHE_COUNT && !host._iconsByHandle.Has(1), "only the oldest PNG must expire")
+      host.ResolveIcon(Map("icon", 1))
+      Yunit.Assert(counts[1] = 2 && !host._iconsByHandle.Has(2))
+    } finally host.Close()
+    Yunit.Assert(!host._iconsByHandle.Count && !host._iconOrder.Length, "closing must clear the cache")
+  }
+
+  OverviewPngKeepsAlphaMaskAndOpaqueWhite() {
+    host := SyntheticOverviewHostTestAdapter(SyntheticOverviewHostWebViewDouble(), "v2")
+    moduleHandle := DllCall("LoadLibraryW", "WStr", "gdiplus.dll", "Ptr")
+    startup := Buffer(A_PtrSize = 8 ? 24 : 16, 0)
+    NumPut("UInt", 1, startup)
+    token := 0
+    Yunit.Assert(DllCall("gdiplus\GdiplusStartup", "Ptr*", &token, "Ptr", startup, "Ptr", 0) = 0)
+    icons := []
+    try {
+      for kind in ["alpha", "mask", "mono"] {
+        mask := Buffer(48 * 6, 0)
+        xorData := Buffer(48 * (kind = "mono" ? 6 : 48 * 4), 0)
+        loop 48 {
+          row := A_Index - 1
+          loop 48 {
+            column := A_Index - 1
+            if (column < 16)
+              NumPut("UChar", 255, mask, row * 6 + (column >> 3))
+            else if (kind = "mono")
+              NumPut("UChar", 255, xorData, row * 6 + (column >> 3))
+            else {
+              pixel := kind = "mask" ? 0x00FFFFFF : column < 32 ? 0xFFFFFFFF : 0x80FF0000
+              NumPut("UInt", pixel, xorData, (row * 48 + column) * 4)
+            }
+          }
+        }
+        iconHandle := DllCall("User32\CreateIcon", "Ptr", 0, "Int", 48, "Int", 48, "UChar", 1, "UChar", kind = "mono" ? 1 : 32, "Ptr", mask, "Ptr", xorData, "Ptr")
+        Yunit.Assert(!!iconHandle)
+        icons.Push(iconHandle)
+        pixels := SyntheticWorkspacesOverviewHostTests._decodePngSamples(host.ResolveIcon(Map("icon", iconHandle)))
+        Yunit.Assert((pixels[1] >> 24) = 0, kind " must keep the transparent area")
+        Yunit.Assert(pixels[2] = 0xFFFFFFFF, kind " must keep opaque white")
+        if (kind = "alpha")
+          Yunit.Assert((pixels[3] >> 24) = 128 && ((pixels[3] >> 16) & 255) >= 254 && !(pixels[3] & 65535), "the red edge must stay red with half opacity: " Format("{:08X}", pixels[3]))
+      }
+    } finally {
+      host.Close()
+      for iconHandle in icons
+        DllCall("DestroyIcon", "Ptr", iconHandle)
+      DllCall("gdiplus\GdiplusShutdown", "Ptr", token)
+      DllCall("FreeLibrary", "Ptr", moduleHandle)
+    }
+  }
+
+  static _decodePngSamples(iconData) {
+    pngBase64 := SubStr(iconData, InStr(iconData, ",") + 1)
+    byteCount := 0
+    Yunit.Assert(pngBase64 != "" && DllCall("Crypt32\CryptStringToBinaryW", "WStr", pngBase64, "UInt", 0, "UInt", 1, "Ptr", 0, "UInt*", &byteCount, "Ptr", 0, "Ptr", 0))
+    bytes := Buffer(byteCount)
+    Yunit.Assert(DllCall("Crypt32\CryptStringToBinaryW", "WStr", pngBase64, "UInt", 0, "UInt", 1, "Ptr", bytes, "UInt*", &byteCount, "Ptr", 0, "Ptr", 0))
+    stream := DllCall("Shlwapi\SHCreateMemStream", "Ptr", bytes, "UInt", byteCount, "Ptr")
+    bitmap := 0
+    try {
+      Yunit.Assert(stream && DllCall("gdiplus\GdipLoadImageFromStream", "Ptr", stream, "Ptr*", &bitmap) = 0)
+      samples := []
+      for column in [7, 23, 39] {
+        argb := 0
+        Yunit.Assert(DllCall("gdiplus\GdipBitmapGetPixel", "Ptr", bitmap, "Int", column, "Int", 23, "UInt*", &argb) = 0)
+        samples.Push(argb)
+      }
+      return samples
+    } finally {
+      if (bitmap)
+        DllCall("gdiplus\GdipDisposeImage", "Ptr", bitmap)
+      if (stream)
+        ObjRelease(stream)
     }
   }
 

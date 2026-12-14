@@ -1,4 +1,5 @@
 #Include MonitorBackend.ahk
+#Include OverviewTransitionLayer.ahk
 #Include ..\..\..\lib\jsongo.ahk
 #Include ..\..\..\lib\WebViewToo-main\Lib\WebViewToo.ahk
 
@@ -9,7 +10,10 @@ class WindowsSyntheticWorkspaceOverviewHost {
   static THUMBNAIL_URI_LIMIT := 349551
   static THUMBNAIL_CACHE_BYTES := 8388608
   static THUMBNAIL_CACHE_COUNT := 256
-  static WARM_THUMBNAIL_COUNT := 16
+  static ICON_CACHE_COUNT := 128
+  static WARM_THUMBNAIL_COUNT := 48
+  FadeToBlackMs := 150
+  RevealDesktopMs := 150
 
   __New(monitorBackend:=0, webViewFactory:=0, renderer:="legacy") {
     this._monitorBackend := IsObject(monitorBackend) ? monitorBackend : WindowsSyntheticWorkspaceMonitorBackend()
@@ -28,6 +32,9 @@ class WindowsSyntheticWorkspaceOverviewHost {
     this._latestDiagnostics := 0
     this._internalHwnds := Map()
     this._dimLayers := []
+    this._transition := 0
+    this.DesktopTransitionMode := "fade"
+    this._visualsHidden := true
     this._eventTokens := []
     this._callbackNames := []
     this._scheduledCallback := 0
@@ -35,12 +42,14 @@ class WindowsSyntheticWorkspaceOverviewHost {
     this._deliveryGeneration := 0
     this._diagnosticsDeliveryFailed := false
     this._iconsByHandle := Map()
+    this._iconOrder := []
+    this._iconFactory := 0
     this._assetBytes := Map()
     this._gdiplusToken := 0
     this._gdiplusModule := 0
     this._documentReady := false
     this._isOpen := false
-    this._openGroup := {Opening: false, NextCloseNumber: 1, ThumbnailSession: 0, Thumbnails: Map(), ThumbnailBytes: 0}
+    this._openGroup := {Opening: false, NextCloseNumber: 1, ThumbnailSession: 0, Thumbnails: Map(), ThumbnailBytes: 0, WarmThumbnailReader: 0, EditorHost: 0}
     this._ownsThumbnailCache := true
     this._visibleThumbnailIds := Map()
     this._sentThumbnailIds := Map()
@@ -62,6 +71,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
       throw TypeError("Overview host requires a command callback")
     if (!(state is Map))
       throw TypeError("Overview host requires a state Map")
+    this._cancelDesktopTransition()
     monitors := this._monitorBackend.ReadMonitors()
     selectedMonitor := this._selectMonitor(monitors)
     this._openGroup.Opening := true
@@ -95,7 +105,14 @@ class WindowsSyntheticWorkspaceOverviewHost {
       this.OnCommandStarted := commandStarted
       this.OnCommandFinished := commandFinished
       throw openError
-    } finally this._openGroup.Opening := false
+    } finally {
+      this._openGroup.Opening := false
+      this._openGroup.WarmThumbnailReader := 0
+    }
+  }
+
+  SetWarmThumbnailReader(reader) {
+    this._openGroup.WarmThumbnailReader := reader
   }
 
   _openPeers(commandCallback, state, monitors, rootKey, showOnAllMonitors, activeKey) {
@@ -134,6 +151,8 @@ class WindowsSyntheticWorkspaceOverviewHost {
     peer._ownsThumbnailCache := false
     peer._latestDiagnostics := this._latestDiagnostics
     peer._latestActivity := this._latestActivity
+    peer.DesktopTransitionMode := this.DesktopTransitionMode
+    peer.RevealDesktopMs := this.RevealDesktopMs
     peer._openView(commandCallback, state, monitor, [], activate)
   }
 
@@ -164,43 +183,51 @@ class WindowsSyntheticWorkspaceOverviewHost {
       this._dimLayers.Push(dimLayer)
       this._internalHwnds[dimLayer.Hwnd] := true
     }
-    this._webView.Show((activate ? "" : "NA ") this._showOptions(monitor))
     this._isOpen := true
-    this._sendViewState(state)
+    prepared := this._prepareViewBeforeShow(state)
+    this._webView.Show((activate ? "" : "NA ") this._showOptions(monitor))
+    this._visualsHidden := false
+    if (!prepared)
+      this._sendViewState(state)
+    else this._scheduleThumbnailSync()
+    if (prepared && this.DesktopTransitionMode = "zoom")
+      this._sendDelivery("transition", "playZoomIn", this._openZoomMs())
     this._sendViewActivity(this._latestActivity)
     if (IsObject(this._latestDiagnostics))
       this._sendViewDiagnostics(this._latestDiagnostics)
     this.LastError := ""
   }
 
-  Hide() {
+  Hide(keepTransition:=false) {
+    this._openGroup.EditorHost := 0
+    if (!keepTransition)
+      this._cancelDesktopTransition()
     this.CancelScheduled()
     this.CancelDiagnostics()
     this.CancelActivity()
     this._cancelThumbnailSync()
+    hideError := 0
+    try this._hideViewVisuals()
+    catch Error as visualError
+      hideError := visualError
     this._clearViewThumbnails()
     this._isOpen := false
-    hideError := 0
     for monitorKey, peer in this._peerHosts {
-      try peer.Hide()
+      try peer.Hide(keepTransition)
       catch Error as peerError {
         if (!IsObject(hideError))
           hideError := peerError
       }
     }
-    try {
-      if (IsObject(this._webView))
-        this._webView.Hide()
-    } finally {
-      this._clearThumbnailCache()
-      this._removeDimLayers()
-    }
+    this._clearThumbnailCache()
     if (IsObject(hideError))
       throw hideError
     return true
   }
 
   Close() {
+    this._openGroup.EditorHost := 0
+    this._cancelDesktopTransition()
     this.CancelScheduled()
     this.CancelDiagnostics()
     this.CancelActivity()
@@ -244,6 +271,8 @@ class WindowsSyntheticWorkspaceOverviewHost {
     this._latestActivity := Map()
     this._diagnosticsDeliveryFailed := false
     this._iconsByHandle := Map()
+    this._iconOrder := []
+    this._iconFactory := 0
     this._assetBytes := Map()
     if (this._gdiplusToken) {
       DllCall("Gdiplus\GdiplusShutdown", "Ptr", this._gdiplusToken)
@@ -274,6 +303,10 @@ class WindowsSyntheticWorkspaceOverviewHost {
 
   IsForeground() {
     return IsObject(this._foregroundHost())
+  }
+
+  IsWorkspaceEditorFocused() {
+    return IsObject(this._openGroup.EditorHost) && this._foregroundHost() = this._openGroup.EditorHost
   }
 
   _foregroundHwnd() {
@@ -323,11 +356,59 @@ class WindowsSyntheticWorkspaceOverviewHost {
     this._latestState := state
     this._thumbnailScopeCurrent := false
     if (IsObject(this._webView) && this._documentReady) {
-      this._sendDelivery("state", "receiveState", this._stringify(this._scopeState(state)))
+      argumentsText := this._stringify(this._scopeState(state))
+      references := this._openingWarmThumbnailReferences()
+      if (references.Length)
+        argumentsText .= "," this._stringify(references)
+      this._sendDelivery("state", "receiveState", argumentsText)
       if (this._renderer = "v2")
         this._scheduleThumbnailSync()
       else
         this._syncViewThumbnails()
+    }
+  }
+
+  _openingWarmThumbnailReferences() {
+    references := []
+    reader := this._openGroup.WarmThumbnailReader
+    if (this._renderer != "v2" || !this._openGroup.Opening || !this._warmThumbnailIds.Count || !IsObject(reader))
+      return references
+    this._refreshThumbnailVisibility()
+    for runtimeRecordId, cached in this._warmThumbnailIds {
+      if (!this._visibleThumbnailIds.Get(runtimeRecordId, false))
+        continue
+      try {
+        if (reader.Call(runtimeRecordId) = cached.Generation)
+          references.Push(Map("runtimeRecordId", runtimeRecordId, "generation", cached.Generation))
+      }
+    }
+    return references
+  }
+
+  _prepareViewBeforeShow(state) {
+    if (this._renderer != "v2" || !this._documentReady)
+      return false
+    view := this._webView
+    generation := this._deliveryGeneration
+    this._thumbnailScopeCurrent := false
+    argumentsText := this._stringify(this._scopeState(state)) "," this._stringify(this._openingWarmThumbnailReferences()) "," this._openZoomMs()
+    prepared := this._awaitViewResult("prepareOpen", argumentsText, 160)
+    if (!this._isOpen || this._webView != view || this._deliveryGeneration != generation)
+      throw Error("The overview closed during preparation")
+    return prepared = "true"
+  }
+
+  _openZoomMs() => this.DesktopTransitionMode = "zoom" && this._useTransitionMotion() ? this.RevealDesktopMs : 0
+
+  _awaitViewResult(methodName, argumentsText, timeout) {
+    if (!this._documentReady || !IsObject(this._webView))
+      return ""
+    try {
+      statement := "window.WorkspaceOverview?." methodName "?.(" argumentsText ")"
+      promise := this._webView.ExecuteScriptAsync(statement)
+      return promise.await(timeout)
+    } catch Any {
+      return ""
     }
   }
 
@@ -696,6 +777,9 @@ class WindowsSyntheticWorkspaceOverviewHost {
     if (Type(iconHandle) != "Integer" || !iconHandle)
       return ""
     if (!this._iconsByHandle.Has(iconHandle)) {
+      if (this._iconOrder.Length >= WindowsSyntheticWorkspaceOverviewHost.ICON_CACHE_COUNT)
+        this._iconsByHandle.Delete(this._iconOrder.RemoveAt(1))
+      this._iconOrder.Push(iconHandle)
       try this._iconsByHandle[iconHandle] := this._encodeIcon(iconHandle)
       catch
         this._iconsByHandle[iconHandle] := ""
@@ -733,7 +817,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
       this._callbackNames.Push(commandName)
     }
     if (this._renderer = "v2") {
-      for commandName in ["ResizeWorkspaceWindow", "StageWorkspaceLayout", "SetWindowOutlineColor"] {
+      for commandName in ["ResizeWorkspaceWindow", "StageWorkspaceLayout", "SetWindowOutlineColor", "SetWorkspaceAppearance", "SetWorkspaceEditorFocus"] {
         view.AddCallbackToScript(commandName, this._dispatchCommand.Bind(this, commandName))
         this._callbackNames.Push(commandName)
       }
@@ -817,7 +901,11 @@ class WindowsSyntheticWorkspaceOverviewHost {
         return
     }
     this._sendViewActivity(this._latestActivity)
-    this._sendViewState(this._latestState)
+    if (this._renderer = "v2" && this.DesktopTransitionMode = "zoom") {
+      zoomMs := this._openZoomMs()
+      this._sendDelivery("state", "prepareOpen", this._stringify(this._scopeState(this._latestState)) ",[]," zoomMs)
+      this._sendDelivery("transition", "playZoomIn", zoomMs)
+    } else this._sendViewState(this._latestState)
     if (IsObject(this._latestDiagnostics))
       this._sendViewDiagnostics(this._latestDiagnostics)
     this._reportTiming("document ready", A_TickCount - this._openStartedAt)
@@ -846,6 +934,16 @@ class WindowsSyntheticWorkspaceOverviewHost {
       requestId := request.Get("requestId", "")
       if (this._openGroup.Opening && commandName != "GetWorkspaceOverviewState")
         throw Error("Wait for the overview to open")
+      if (commandName = "SetWorkspaceEditorFocus") {
+        if (!this._latestState.Get("isOpen", false) || request.Count != 2 || !request.Has("focused") || !(request["focused"] is Integer) || (request["focused"] != 0 && request["focused"] != 1)
+          || !(request.Get("overviewSessionId", -1) is Integer) || request["overviewSessionId"] != this._latestState.Get("overviewSessionId", 0))
+          return false
+        if (request["focused"])
+          this._openGroup.EditorHost := this
+        else if (this._openGroup.EditorHost = this)
+          this._openGroup.EditorHost := 0
+        return true
+      }
       isDraftEdit := this._renderer = "v2" && (commandName = "MoveWorkspaceWindow" || commandName = "ResizeWorkspaceWindow" || commandName = "StageWorkspaceLayout")
       if (commandName != "GetWorkspaceOverviewState" && !isDraftEdit && IsObject(this.OnCommandStarted)) {
         this.OnCommandStarted.Call()
@@ -944,6 +1042,229 @@ class WindowsSyntheticWorkspaceOverviewHost {
     }
   }
 
+  BeginDesktopTransition(workspaceId:="", readWarmFrame:=0) {
+    if (this._renderer != "v2" || !this._isOpen || this._openGroup.Opening || IsObject(this._transition)) {
+      this.LastError := "The overview is not ready for a desktop transition"
+      return false
+    }
+    session := {Phase: "preparing", Layer: 0, Hwnds: [], TopologyChanged: false, DisplayCallback: 0, EndTimer: 0, Zoom: this.DesktopTransitionMode = "zoom"}
+    this._transition := session
+    try {
+      foreground := this._foregroundHwnd()
+      if (!this.IsOpenViewWindow(foreground) || !this._isTransitionViewVisible(foreground))
+        throw Error("The overview no longer has focus")
+      session.DisplayCallback := this._onTransitionDisplayChange.Bind(this, session)
+      OnMessage(0x007E, session.DisplayCallback)
+      bounds := this._transitionBounds()
+      useMotion := this._useTransitionMotion()
+      fadeMs := useMotion ? this.FadeToBlackMs : 0
+      session.RevealMs := useMotion ? this.RevealDesktopMs : 0
+      deadline := this.GetDiagnosticTimeMs() + fadeMs + 1000
+      if (session.Zoom)
+        this._prepareZoomCover(bounds, workspaceId, fadeMs, readWarmFrame)
+      session.Layer := this._createTransitionLayer(bounds)
+      if (this._transition != session)
+        throw Error("The overview closed during the transition")
+      session.Hwnds := session.Layer.GetHwnds()
+      if (session.Hwnds.Length != bounds.Length)
+        throw Error("The transition does not cover every monitor")
+      for windowHwnd in session.Hwnds
+        this._internalHwnds[windowHwnd] := session
+      if (!session.Layer.Show() || !session.Layer.Animate(0, 255, fadeMs))
+        throw Error("Windows could not start the desktop transition")
+      loop {
+        if (this._transition != session || !this._isOpen || session.TopologyChanged || this._foregroundHwnd() != foreground)
+          throw Error("The overview or its monitors changed during the transition")
+        if (this.GetDiagnosticTimeMs() > deadline)
+          throw Error("The monitors did not turn black in time")
+        if (session.Layer.GetCoverageReady())
+          break
+        this._waitTransitionFrame()
+      }
+      if (!this._sameTransitionBounds(bounds, this._transitionBounds()) || !session.Layer.GetAnchor() || this.GetDiagnosticTimeMs() > deadline
+        || this._transition != session || !this._isOpen || session.TopologyChanged || this._foregroundHwnd() != foreground)
+        throw Error("The desktop is not fully covered")
+      session.Phase := "black"
+      this.LastError := ""
+      return true
+    } catch Error as transitionError {
+      if (!IsObject(this._transition) || this._transition = session)
+        this.LastError := transitionError.Message
+      this._cancelDesktopTransition(session)
+      return false
+    }
+  }
+
+  GetTransitionAnchor() {
+    session := this._transition
+    if (!IsObject(session) || session.Phase = "revealing")
+      return 0
+    if (session.Phase = "black" && !session.TopologyChanged) {
+      try {
+        anchor := session.Layer.GetAnchor()
+        if (anchor)
+          return anchor
+      }
+    }
+    return -1
+  }
+
+  RepairTransitionAfterFocus(focusHwnd) {
+    session := this._transition
+    if (!IsObject(session) || session.Phase != "black" || session.TopologyChanged || !focusHwnd || this._foregroundHwnd() != focusHwnd)
+      return false
+    try return session.Layer.RepairAfterFocus(focusHwnd)
+    catch Any
+      return false
+  }
+
+  FinishDesktopTransition(success) {
+    session := this._transition
+    if (!IsObject(session) || session.Phase != "black")
+      return false
+    try {
+      if (success) {
+        for monitorKey, peer in this._peerHosts
+          peer._hideViewVisuals()
+        this._hideViewVisuals()
+      } else if (session.Zoom)
+        this._resetZoomViews(true)
+      if (!session.Layer.Animate(255, 0, session.RevealMs) || this._transition != session)
+        throw Error("Windows could not finish the desktop transition")
+      session.Phase := "revealing"
+      if (session.RevealMs) {
+        session.EndTimer := this._cancelDesktopTransition.Bind(this, session)
+        SetTimer(session.EndTimer, -(session.RevealMs + 16))
+      } else this._cancelDesktopTransition(session)
+      return true
+    } catch Error as transitionError {
+      this.LastError := transitionError.Message
+      this._cancelDesktopTransition(session)
+      return false
+    }
+  }
+
+  _prepareZoomCover(bounds, workspaceId, milliseconds, readWarmFrame) {
+    if (workspaceId = "")
+      workspaceId := this._latestState.Get("activeWorkspaceId", "")
+    target := 0
+    for workspace in this._latestState.Get("workspaces", []) {
+      if (workspace.Get("id", "") = workspaceId) {
+        target := workspace
+        break
+      }
+    }
+    views := Map(this._viewMonitorKey, this)
+    for monitorKey, peer in this._peerHosts
+      views[monitorKey] := peer
+    prepareUntil := this.GetDiagnosticTimeMs() + 180
+    for area in bounds {
+      area["transitionColor"] := IsObject(target) ? target.Get("color", "#10151B") : "#10151B"
+      if (!IsObject(target) || !views.Has(area["key"]) || this.GetDiagnosticTimeMs() >= prepareUntil)
+        continue
+      view := views[area["key"]]
+      view._refreshThumbnailVisibility()
+      allowed := []
+      if (IsObject(readWarmFrame)) {
+        for card in target.Get("windows", []) {
+          recordId := card["runtimeRecordId"]
+          if (allowed.Length >= 48 || this.GetDiagnosticTimeMs() >= prepareUntil)
+            break
+          if (!view._visibleThumbnailIds.Get(recordId, false))
+            continue
+          try {
+            if (generation := readWarmFrame.Call(recordId))
+              allowed.Push(Map("runtimeRecordId", recordId, "generation", generation))
+          }
+        }
+      }
+      argumentsText := this._stringify(workspaceId) "," milliseconds "," this._stringify(allowed)
+      budget := prepareUntil - this.GetDiagnosticTimeMs()
+      if (budget > 0) {
+        response := view._awaitViewResult("prepareExitMotion", argumentsText, budget)
+        if (Type(response) = "String" && StrLen(response) <= 409618)
+          area["zoomFrame"] := Trim(response, '"')
+      }
+    }
+  }
+
+  _resetZoomViews(wait:=false) {
+    views := [this]
+    for monitorKey, peer in this._peerHosts
+      views.Push(peer)
+    for view in views {
+      if (view._documentReady && IsObject(view._webView)) {
+        if (wait)
+          view._awaitViewResult("resetZoom", "", 45)
+        else view._sendDelivery("transition", "resetZoom", "")
+      }
+    }
+  }
+
+  _hideViewVisuals() {
+    try {
+      if (!this._visualsHidden && IsObject(this._webView)) {
+        this._webView.Hide()
+        this._visualsHidden := true
+      }
+    } finally this._removeDimLayers()
+  }
+
+  _onTransitionDisplayChange(session, *) {
+    session.TopologyChanged := true
+  }
+
+  _transitionBounds() {
+    bounds := []
+    for monitor in this._monitorBackend.ReadMonitors()
+      bounds.Push(this._monitorRectangle(monitor))
+    if (!bounds.Length)
+      throw Error("No monitor is available for the transition")
+    return bounds
+  }
+
+  _sameTransitionBounds(before, after) {
+    if (before.Length != after.Length)
+      return false
+    for idx, rect in before {
+      for field in ["key", "left", "top", "width", "height"] {
+        if (rect[field] != after[idx][field])
+          return false
+      }
+    }
+    return true
+  }
+
+  _createTransitionLayer(bounds) => WindowsSyntheticWorkspaceOverviewTransitionLayer(bounds)
+  _isTransitionViewVisible(windowHwnd) => DllCall("IsWindowVisible", "Ptr", windowHwnd) && !DllCall("IsIconic", "Ptr", windowHwnd)
+  _useTransitionMotion() => DllCall("SystemParametersInfoW", "UInt", 0x1042, "UInt", 0, "Int*", &animations := 0, "UInt", 0) && animations
+  _waitTransitionFrame() => Sleep(8)
+
+  _cancelDesktopTransition(expected:=0) {
+    session := IsObject(expected) ? expected : this._transition
+    if (!IsObject(session))
+      return
+    if (this._transition = session)
+      this._transition := 0
+    if (session.Zoom && session.Phase = "preparing")
+      this._resetZoomViews()
+    if (IsObject(session.DisplayCallback))
+      try OnMessage(0x007E, session.DisplayCallback, 0)
+    if (IsObject(session.EndTimer))
+      SetTimer(session.EndTimer, 0)
+    session.EndTimer := 0
+    session.DisplayCallback := 0
+    layer := session.Layer
+    session.Layer := 0
+    if (IsObject(layer))
+      try layer.Close()
+    for windowHwnd in session.Hwnds {
+      if (this._internalHwnds.Get(windowHwnd, 0) = session)
+        this._internalHwnds.Delete(windowHwnd)
+    }
+    session.Hwnds := []
+  }
+
   _removeDimLayers() {
     for layer in this._dimLayers {
       this._internalHwnds.Delete(layer.Hwnd)
@@ -977,8 +1298,9 @@ class WindowsSyntheticWorkspaceOverviewHost {
     dataHandle := 0
     dataPointer := 0
     try {
-      if (DllCall("Gdiplus\GdipCreateBitmapFromHICON", "Ptr", iconHandle, "Ptr*", &bitmap, "UInt") != 0)
-        throw Error("Cannot read the app icon")
+      pixels := this._readIconPixels(iconHandle, &width, &height)
+      if (DllCall("Gdiplus\GdipCreateBitmapFromScan0", "Int", width, "Int", height, "Int", width * 4, "Int", 0x26200A, "Ptr", pixels, "Ptr*", &bitmap, "UInt") != 0)
+        throw Error("Cannot create the app icon bitmap")
       if (DllCall("Ole32\CreateStreamOnHGlobal", "Ptr", 0, "Int", true, "Ptr*", &stream, "Int") != 0)
         throw Error("Cannot create icon output")
       encoder := Buffer(16, 0)
@@ -1005,6 +1327,30 @@ class WindowsSyntheticWorkspaceOverviewHost {
         ObjRelease(stream)
       if (bitmap)
         DllCall("Gdiplus\GdipDisposeImage", "Ptr", bitmap)
+    }
+  }
+
+  _readIconPixels(iconHandle, &width, &height) {
+    if (!this._iconFactory)
+      this._iconFactory := ComObject("{CACAF262-9370-4615-A13B-9F5539DA4C0A}", "{EC5EC8A9-C395-4314-9C77-54D7A935FF70}")
+    ; WIC reads the alpha channel or the AND mask. Request straight BGRA for the PNG encoder.
+    ComCall(22, this._iconFactory, "Ptr", iconHandle, "Ptr*", &source := 0)
+    converted := 0
+    try {
+      pixelFormat := Buffer(16)
+      DllCall("Ole32\CLSIDFromString", "WStr", "{6FDDC324-4E03-4BFE-B185-3D77768DC90F}", "Ptr", pixelFormat)
+      if (DllCall("WindowsCodecs\WICConvertBitmapSource", "Ptr", pixelFormat, "Ptr", source, "Ptr*", &converted, "Int") < 0)
+        throw Error("Cannot read the app icon pixels")
+      ComCall(3, converted, "UInt*", &width := 0, "UInt*", &height := 0)
+      if (width < 1 || height < 1 || width > 256 || height > 256)
+        throw Error("App icon size is not supported")
+      pixels := Buffer(width * height * 4)
+      ComCall(7, converted, "Ptr", 0, "UInt", width * 4, "UInt", pixels.Size, "Ptr", pixels)
+      return pixels
+    } finally {
+      if (converted)
+        ObjRelease(converted)
+      ObjRelease(source)
     }
   }
 }

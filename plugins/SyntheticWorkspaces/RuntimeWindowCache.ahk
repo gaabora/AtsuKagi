@@ -62,8 +62,10 @@ class SyntheticWorkspaceRuntimeWindowRecord {
     this.CaptureProtected := !!snapshot.Get("captureProtected", false)
     this.MetadataReadable := !!snapshot.Get("metadataReadable", true)
     this.SnapshotFailed := !!snapshot.Get("snapshotFailed", false)
+    this.OwnerDecoration := !!snapshot.Get("ownerDecoration", false)
     observedState := Map(
       "geometry", this._cloneMap(snapshot.Get("geometry", 0)),
+      "normalGeometry", this._cloneMap(snapshot.Get("normalGeometry", 0)),
       "monitor", this._cloneMap(snapshot.Get("monitor", 0)),
       "resizable", !!snapshot.Get("resizable", false),
       "visible", !!snapshot.Get("visible", false),

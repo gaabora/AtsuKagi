@@ -22,6 +22,7 @@ class SyntheticWorkspacesController {
       this.root.className = 'setting-group synthetic-workspaces-settings';
       this.root.setAttribute('data-synthetic-workspaces-controller', '');
       this.root.innerHTML = '<h3>Workspaces</h3><p data-sw-status role="status"></p><p data-sw-message class="field-description"></p><p data-sw-error class="ui-field-error" role="alert"></p><div class="synthetic-workspaces-toolbar"><button type="button" class="app-btn app-btn-primary" data-sw-action="overview">Open overview</button><button type="button" class="app-btn" data-sw-action="restore">Restore all windows</button></div><p data-sw-action-reason class="field-description"></p><div data-sw-rows class="synthetic-workspaces-rows"></div>';
+      this.root.insertAdjacentHTML?.('beforeend', '<details><summary>Automatic window exclusions</summary><p class="field-description">Child controls, internal windows, hidden and tool windows, windows without a usable frame, and windows that cannot be read or do not respond are not placed. Edit your own rules under Window exclusions below.</p><p data-sw-exclusions></p></details>');
       section.insertBefore(this.root, section.querySelector('[data-plugin-slot="sections"]'));
       this.rows.clear();
       this.root.addEventListener('input', (event) => this._onInput(event));
@@ -64,6 +65,12 @@ class SyntheticWorkspacesController {
     }
     const labels = { loading: 'Workspaces are starting.', disabled: 'Plugin is disabled.', running: 'Workspaces are running.', stopped: 'Workspaces are stopped.', error: 'Workspaces need attention.' };
     this.root.querySelector('[data-sw-status]').textContent = this.settings ? labels[this.settings.status] || 'Workspace status is not available.' : 'Workspace details are not in this snapshot.';
+    const exclusions = this.root.querySelector('[data-sw-exclusions]');
+    if (exclusions) {
+      const counts = Object.entries(this.settings?.windowExclusions || {}).filter(([, count]) => Number.isSafeInteger(count) && count > 0);
+      exclusions.textContent = counts.length ? counts.map(([reason, count]) => `${reason}: ${count}`).join(' · ')
+        : this.settings?.running ? 'No excluded windows in the last scan.' : 'Counts are available while workspaces are running.';
+    }
     this._updateMessages();
     this._updateButtons();
     SettingsUi.prepare(this.root);

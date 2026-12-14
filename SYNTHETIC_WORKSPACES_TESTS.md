@@ -112,6 +112,7 @@ Feasibility evidence (2026-07-26): [`SyntheticWorkspacesCoverPrototype.ahk`](Syn
 - ✅ A failed verification keeps the previous committed active workspace.
 - ✅ An unexpected event during apply causes one bounded refresh and replan or a safe rollback.
 - ✅ Delayed native confirmation keeps the transaction guard and pending state active, without a second apply inside the wait. External changes, stop, timeout, and event-delivery failure cannot force a commit or replace the original event-delivery error.
+- ✅ A 140-event harmless burst settles before apply and during confirmation without a second native apply. An already-queued draft size does not force a retry. A real geometry change at the tail still blocks commit. A pending queue alone cannot confirm placement, and repeated native verification waits until event delivery settles.
 - ✅ Rollback does not overwrite a newer external window change.
 - ✅ Normal visible z-order is inactive owner groups, covers, active owner groups, and Haribol! shell UI; successfully moved unsupported windows stay outside the virtual desktop.
 - [ ] Suspend, reload, disable, and exit remove every cover and temporary topmost change.
@@ -119,6 +120,8 @@ Feasibility evidence (2026-07-26): [`SyntheticWorkspacesCoverPrototype.ahk`](Syn
 - ✅ Emergency restore makes every manageable window reachable.
 
 Focused native evidence (2026-12-01): `SyntheticWorkspacesPlacementTests.ahk --foreign-owner-cli` checks test-owned windows in a separate process, including a real owner/dialog relation. With an imposed 150 ms delay, immediate verification fails and bounded confirmation succeeds. A real runtime move then commits the whole group with one apply and one model revision, without changing foreground focus. No production owner-order change was needed for these checks. This does not identify the window from an earlier live-session failure or complete the full-application gate.
+
+Event-queue regression evidence (2026-12-14): the safe run passed 602 checks in 20 suites. The hidden draft and tile command checks passed 17 and 22 checks. The application load check reported no warnings, and the workspace-state hash stayed unchanged. Known property-event reads avoid a stack inventory but still detect current PID, classification, flags, and geometry. No working app restart, real input, or real placement was tested. The live Telegram size refusal from the December 4 log remains to be checked in the user session.
 
 Topmost race evidence (2026-12-01): the recorded live failure was a shell window below a managed topmost application window after both repair attempts. A separate native sample reproduced a delayed already-topmost foreign request overtaking the local shell after early verification had succeeded. After relative anchoring, all four non-activating native samples passed, foreground stayed unchanged, child-process cleanup passed, and the saved-state hash stayed unchanged. The 31 fake Windows-contract checks also cover focus raising a foreign window, local shell reassertion without activation, failed reassertion, and no repeated foreign requests. Real native focus was not tested in this block. The one 250 ms confirmation window, read-back, event guards, and one repair limit remain.
 

@@ -4,6 +4,7 @@ class SyntheticWorkspaceDiagnostics {
     "runtimeRecordId", true, "sourceWorkspaceId", true, "destinationWorkspaceId", true, "actualWorkspaceId", true, "activeWorkspaceId", true,
     "sourceSlot", true, "destinationSlot", true, "slotId", true, "result", true, "reason", true, "errorCode", true, "reasonCode", true,
     "attempt", true, "windowCount", true, "count", true, "pendingCount", true, "success", true, "committed", true, "switchingEnabled", true,
+    "excludedCount", true, "retainedCount", true, "zeroFrameCount", true,
     "requestedRevision", true, "currentRevision", true, "replayed", true, "appName", true, "windowClass", true, "property", true, "event", true, "expected", true, "actual", true)
 
   __New(clock:=0) {

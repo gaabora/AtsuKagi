@@ -106,7 +106,7 @@ class SyntheticOverviewRuntimeDouble {
 
   GetOverviewFloatingFrame(runtimeRecordId, monitorKey) => this.FloatingFrames.Get(runtimeRecordId, 0)
 
-  ApplyOverviewDraft(workspaceId, edits, focusRuntimeId, preserveForeground, context, layouts:=0) {
+  ApplyOverviewDraft(workspaceId, edits, focusRuntimeId, preserveForeground, context, layouts:=0, present:=0) {
     this.DraftApplyCount += 1
     this.LastDraft := Map("workspaceId", workspaceId, "edits", edits, "focusRuntimeId", focusRuntimeId, "preserveForeground", preserveForeground, "layouts", layouts)
     if (this.DraftRefuses)
@@ -115,6 +115,8 @@ class SyntheticOverviewRuntimeDouble {
       this.Cache.GetByRuntimeId(runtimeId).AssignWorkspace(edit["workspaceId"])
     this.Model.CommitActiveWorkspace(workspaceId)
     this.Model.PublishRevision()
+    if (IsObject(present))
+      present.Call()
     return true
   }
 
@@ -127,20 +129,24 @@ class SyntheticOverviewRuntimeDouble {
   RestoreOverviewFocus(runtimeId, context:=0) {
     this.RestoreCount += 1
     this.RestoredId := runtimeId
+    if (this.HasProp("OnRestore"))
+      this.OnRestore.Call()
     if (this.RestoreFails)
       throw Error("Test focus restore failed")
     return true
   }
 
-  SwitchWorkspace(workspaceId, diagnosticContext:=0) {
+  SwitchWorkspace(workspaceId, diagnosticContext:=0, present:=0) {
     this.SwitchCount += 1
     this.Model.CommitActiveWorkspace(workspaceId)
     this.Model.PublishRevision()
     this._notify()
+    if (IsObject(present))
+      present.Call()
     return true
   }
 
-  FocusWorkspaceWindow(runtimeId, diagnosticContext:=0) {
+  FocusWorkspaceWindow(runtimeId, diagnosticContext:=0, present:=0) {
     this.FocusCount += 1
     if (this.FocusFails)
       throw Error("Test destination focus failed")
@@ -149,6 +155,8 @@ class SyntheticOverviewRuntimeDouble {
     this.Model.CommitActiveWorkspace(record.WorkspaceId)
     this.Model.PublishRevision()
     this._notify()
+    if (IsObject(present))
+      present.Call()
     return true
   }
 
@@ -178,6 +186,10 @@ class SyntheticOverviewHostDouble {
   __New() {
     this.OpenCount := 0
     this.HideCount := 0
+    this.RevealCount := 0
+    this.RevealRefusalCount := 0
+    this.TransitionAllowed := true
+    this.Black := false
     this.CloseCount := 0
     this.States := []
     this.Inputs := []
@@ -203,8 +215,23 @@ class SyntheticOverviewHostDouble {
       throw Error("Test WebView open failed")
   }
 
-  Hide() {
+  BeginDesktopTransition(workspaceId:="", readWarmFrame:=0) {
+    this.Black := this.TransitionAllowed
+    return this.Black
+  }
+
+  FinishDesktopTransition(success) {
+    if (success)
+      this.RevealCount += 1
+    else this.RevealRefusalCount += 1
+    this.Black := false
+    return true
+  }
+
+  Hide(keepTransition:=false) {
     this.HideCount += 1
+    if (!keepTransition)
+      this.Black := false
     this.CancelDiagnostics()
     this.CancelActivity()
     if (this.HideFails)
@@ -353,6 +380,33 @@ class SyntheticOverviewOutlineDouble {
 }
 
 class SyntheticWorkspacesOverviewTests {
+  T52_V2RestoresMaximizedCardWithoutNativeWorkOnStage() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Overview.UseOverviewV2 := true
+      record := fixture.Runtime.Cache.GetByHwnd(1001)
+      normalFrame := Map("left", 100, "top", 80, "width", 400, "height", 300)
+      maxFrame := Map("left", 0, "top", 0, "width", 1000, "height", 800)
+      record.State.Observed["maximized"] := true
+      record.State.Observed["resizable"] := true
+      record.State.Observed["geometry"] := maxFrame
+      record.State.Observed["normalGeometry"] := normalFrame
+      fixture.Overview.Show()
+      state := fixture.Overview.GetState()
+      card := state["workspaces"][1]["windows"][1]
+      Yunit.assert(card["maximized"] && card["canPlace"] && card["canResize"] && card["normalGeometry"]["width"] = 400)
+      frame := normalFrame.Clone()
+      frame["expected"] := maxFrame
+      frame["monitorKey"] := "monitor-a"
+      payload := Map("requestId", "restore-max", "basedOnRevision", state["commandRevision"], "overviewSessionId", state["overviewSessionId"], "runtimeRecordId", record.RuntimeRecordId, "workspaceId", record.WorkspaceId, "resize", frame)
+      sender := Map("key", "monitor-a", "workLeft", 0, "workTop", 0, "workWidth", 1000, "workHeight", 800)
+      staged := fixture.Overview.HandleCommand("ResizeWorkspaceWindow", payload, sender)
+      Yunit.assert(staged["ok"] && staged["state"]["draftCount"] = 1 && !staged["state"]["workspaces"][1]["windows"][1]["maximized"])
+      Yunit.assert(record.State.Observed["maximized"] && !fixture.Runtime.ResizeCount && !fixture.Runtime.DraftApplyCount)
+      Yunit.assert(fixture.Overview.ApplyAndHide() && fixture.Runtime.LastDraft["edits"][record.RuntimeRecordId]["restoreMaximized"])
+    } finally fixture.Stop()
+  }
+
   OutlineCommandKeepsTheDraftAndRejectsAnOldSession() {
     fixture := SyntheticOverviewFixture()
     overview := fixture.Overview
@@ -1144,7 +1198,7 @@ class SyntheticWorkspacesOverviewTests {
       Yunit.assert(!failed["ok"] && failed["state"]["draftCount"] = 1 && fixture.Overview.IsOpen() && !fixture.Host.HideCount)
       fixture.Runtime.DraftRefuses := false
       committed := fixture.Request("FocusWorkspaceWindow", Map("runtimeRecordId", record.RuntimeRecordId), "commit-draft")
-      Yunit.assert(committed["ok"] && !fixture.Overview.IsOpen() && committed["state"]["draftCount"] = 0)
+      Yunit.assert(committed["ok"] && !fixture.Overview.IsOpen() && committed["state"]["draftCount"] = 0 && fixture.Host.RevealCount = 1)
       applied := fixture.Runtime.LastDraft["edits"][record.RuntimeRecordId]
       Yunit.assert(applied["sourceWorkspaceId"] = "workspace-1" && applied["workspaceId"] = "workspace-2" && applied["expected"]["left"] = 100 && applied["expected"]["width"] = 400)
       Yunit.assert(applied["left"] = 200 && applied["width"] = 500 && fixture.Runtime.LastDraft["focusRuntimeId"] = record.RuntimeRecordId && fixture.Runtime.LastDraft["workspaceId"] = "workspace-2")
@@ -1174,6 +1228,47 @@ class SyntheticWorkspacesOverviewTests {
       state := fixture.Overview.GetState()
       Yunit.assert(!fixture.Runtime.DraftApplyCount && state["draftCount"] = 0 && state["workspaces"][1]["windows"][1]["geometry"]["left"] = 200)
       Yunit.assert(!fixture.Overview.HandleCommand("MoveWorkspaceWindow", payload, sender)["ok"], "a previous session cannot replay an edit")
+    } finally fixture.Stop()
+  }
+
+  T66_OnlyAcceptedUserExitsRevealTheDesktop() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Overview.UseOverviewV2 := true
+      fixture.Overview.Show()
+      fixture.Overview.Hide()
+      Yunit.Assert(!fixture.Host.RevealCount, "internal hide must not animate")
+      fixture.Overview.Show()
+      fixture.Runtime.OnRestore := (*) => Yunit.Assert(fixture.Host.Black, "focus recovery must stay under black")
+      Yunit.Assert(fixture.Overview.ApplyAndHide() && fixture.Host.RevealCount = 1 && !fixture.Runtime.SwitchCount)
+      fixture.Overview.Show()
+      Yunit.Assert(fixture.Overview.ApplyAndSwitch("workspace-2") && fixture.Host.RevealCount = 2 && fixture.Runtime.SwitchCount = 1)
+      fixture.Overview.UseOverviewV2 := false
+      fixture.Overview.Show()
+      Yunit.Assert(fixture.Request("SwitchWorkspace", Map("workspaceId", "workspace-3"))["ok"] && fixture.Host.RevealCount = 2, "legacy exits still hide at once")
+    } finally fixture.Stop()
+  }
+
+  T67_V2ExitWaitsForBlackBeforeDrainAndClosesOnlyAfterCommit() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Overview.UseOverviewV2 := true
+      fixture.Overview.Show()
+      fixture.Host.TransitionAllowed := false
+      reply := fixture.Request("FocusWorkspaceWindow", Map("runtimeRecordId", fixture.Runtime.ForegroundId), "no-black")
+      Yunit.Assert(!reply["ok"] && fixture.Overview.IsOpen() && !fixture.Runtime.FocusCount && !fixture.Runtime.DrainCount)
+      fixture.Host.TransitionAllowed := true
+      fixture.Runtime.OnDrain := (*) => Yunit.Assert(fixture.Host.Black, "check window events only after black")
+      fixture.Runtime.FocusFails := true
+      reply := fixture.Request("FocusWorkspaceWindow", Map("runtimeRecordId", fixture.Runtime.ForegroundId), "under-black-refused")
+      Yunit.Assert(!reply["ok"] && fixture.Overview.IsOpen() && !fixture.Host.Black && fixture.Host.RevealRefusalCount = 1 && !fixture.Host.RevealCount)
+      fixture.Runtime.FocusFails := false
+      reply := fixture.Request("FocusWorkspaceWindow", Map("runtimeRecordId", fixture.Runtime.ForegroundId), "under-black-accepted")
+      Yunit.Assert(reply["ok"] && !fixture.Overview.IsOpen() && fixture.Host.RevealCount = 1)
+      fixture.Overview.Show()
+      fixture.Host.TransitionAllowed := false
+      reply := fixture.Request("CloseWorkspaceOverview", 0, "safe-close-no-layer")
+      Yunit.Assert(reply["ok"] && !fixture.Overview.IsOpen() && !fixture.Runtime.RestoreCount, "clean close must still release the view without touching focus")
     } finally fixture.Stop()
   }
 

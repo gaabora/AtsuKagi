@@ -21,6 +21,8 @@ class WindowsSyntheticWorkspacePlacementBackend {
 
   __New() {
     this.LastVerificationError := ""
+    this.ReadTransitionAnchor := 0
+    this.RepairTransitionAfterFocus := 0
     this._coversByMonitor := Map()
     this._coverColor := "101820"
     this._temporaryTopmostByHwnd := Map()
@@ -48,6 +50,8 @@ class WindowsSyntheticWorkspacePlacementBackend {
     this._requirePlan(plan)
     if (!this._isStarted)
       throw Error("Synthetic workspace placement backend is not started")
+    if (this._readTransitionAnchor() < 0)
+      return Map("success", false, "unsafeStack", false, "reason", "the desktop transition no longer covers the desktop")
     this._currentTransactionId := plan.Get("transactionId", "")
     if (IsObject(plan.Get("resizeWindow", 0)))
       return this._applyResize(plan)
@@ -129,7 +133,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
     threadId := DllCall("GetWindowThreadProcessId", "Ptr", windowHwnd, "UInt*", &actualPid, "UInt")
     if (!threadId || !actualPid || actualPid != windowPlan["resizePid"])
       return false
-    if (DllCall("GetAncestor", "Ptr", windowHwnd, "UInt", WindowsSyntheticWorkspacePlacementBackend.GA_ROOTOWNER, "Ptr") != windowHwnd || !DllCall("IsWindowVisible", "Ptr", windowHwnd) || DllCall("IsZoomed", "Ptr", windowHwnd))
+    if (DllCall("GetAncestor", "Ptr", windowHwnd, "UInt", WindowsSyntheticWorkspacePlacementBackend.GA_ROOTOWNER, "Ptr") != windowHwnd || !DllCall("IsWindowVisible", "Ptr", windowHwnd) || (DllCall("IsZoomed", "Ptr", windowHwnd) && !windowPlan.Get("applyMaximized", false)))
       return false
     threadInfo := Buffer(8 + 6 * A_PtrSize + 16, 0)
     NumPut("UInt", threadInfo.Size, threadInfo)
@@ -157,6 +161,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
       return this._verificationFailed("property=cover expected=complete-monitor-coverage actual=missing-or-changed-cover")
     if (!this._verifyWindowPlans(plan["windows"]))
       return false
+    this._repairTransitionAfterFocusedWindow(plan)
     if (!this._verifyStack(plan))
       return this.LastVerificationError != "" ? false : this._verificationFailed("property=stack expected=workspace-bands actual=invalid-z-order")
     foregroundHwnd := this.GetForegroundHwnd()
@@ -186,6 +191,10 @@ class WindowsSyntheticWorkspacePlacementBackend {
       if (!firstVerification) {
         if (A_TickCount - startedAt >= 250 || !continueCallback.Call() || A_TickCount - startedAt >= 250)
           return false
+        if (plan.Get("pendingWindowEvents", false)) {
+          Sleep(Min(10, Max(0, 250 - (A_TickCount - startedAt))))
+          continue
+        }
       }
       firstVerification := false
       if (plan.Get("pendingFocusShellRaise", false) && this.GetForegroundHwnd() = plan["focusHwnd"]) {
@@ -196,14 +205,21 @@ class WindowsSyntheticWorkspacePlacementBackend {
           return this._verificationFailed("property=stack expected=shell-above-active actual=local-raise-failed")
         }
         plan["pendingFocusShellRaise"] := false
+        if (A_TickCount - startedAt >= 250)
+          return false
       }
       verified := this.VerifyPlan(plan)
       if (!continueCallback.Call())
         return false
+      if (plan.Get("pendingWindowEvents", false)) {
+        if (verified)
+          this._verificationFailed("property=queue expected=settled actual=pending")
+        verified := false
+      }
       if (verified && plan.Get("pendingFocusShellRaise", false))
         verified := this._verificationFailed("property=stack expected=shell-above-active actual=waiting-for-post-focus-raise")
       if (verified)
-        return A_TickCount - startedAt < 250 ? true : this._verificationFailed("property=settle expected=confirmation-within-250ms actual=deadline-expired")
+        return true
       remainingMs := 250 - (A_TickCount - startedAt)
       if (remainingMs <= 0)
         return false
@@ -278,9 +294,8 @@ class WindowsSyntheticWorkspacePlacementBackend {
       if (!this._isWindow(windowHwnd))
         continue
       cleanupMinimized := recordsByHwnd.Has(windowHwnd) ? !!recordsByHwnd[windowHwnd].State.Desired.Get("minimized", savedState["minimized"]) : savedState["minimized"]
-      cleanupGeometry := recordsByHwnd.Has(windowHwnd) ? recordsByHwnd[windowHwnd].State.Desired.Get("geometry", savedState["geometry"]) : savedState["geometry"]
       if (cleanupMinimized != this._isMinimized(windowHwnd))
-        restoreSucceeded := this._setMinimized(windowHwnd, cleanupMinimized, cleanupGeometry) && restoreSucceeded
+        restoreSucceeded := this._setMinimized(windowHwnd, cleanupMinimized, 0) && restoreSucceeded
     }
     this._temporaryTopmostByHwnd := Map()
     this._temporaryMinimizedByHwnd := Map()
@@ -292,10 +307,14 @@ class WindowsSyntheticWorkspacePlacementBackend {
   }
 
   RepairRecoveredUnsupported(records) {
+    if (!this._offscreenByHwnd.Count)
+      return []
     responsiveHwnds := Map()
     repairedHwnds := []
     for record in records {
-      if (record.Classification = "unsupported" && this._offscreenByHwnd.Has(record.Hwnd)) {
+      if (!this._offscreenByHwnd.Has(record.Hwnd))
+        continue
+      if (record.Classification = "unsupported") {
         offscreenState := this._offscreenByHwnd[record.Hwnd]
         diagnosticText := offscreenState.Get("helperPid", 0) ? "offscreen helper attempt is running; covers remain in place" : offscreenState.Get("moved", false) ? "window moved outside the virtual desktop while unsupported" : "offscreen move was unavailable or rejected; covers remain in place"
         this._setUnsupportedDiagnostic(record, diagnosticText)
@@ -342,7 +361,10 @@ class WindowsSyntheticWorkspacePlacementBackend {
     foregroundHwnd := this.GetForegroundHwnd()
     if (foregroundHwnd = windowHwnd)
       return true
-    return foregroundHwnd = expectedForegroundHwnd && this._setForegroundWindow(windowHwnd)
+    if (foregroundHwnd != expectedForegroundHwnd || !this._setForegroundWindow(windowHwnd))
+      return false
+    this._repairTransitionForFocus(windowHwnd, expectedPid)
+    return true
   }
 
   _getOverviewFocusPid(windowHwnd) {
@@ -451,6 +473,27 @@ class WindowsSyntheticWorkspacePlacementBackend {
     if (DllCall("IsHungAppWindow", "Ptr", windowHwnd))
       return false
     targetState := windowPlan["target"]
+    if (windowPlan.Get("applyMaximized", false)) {
+      if (!this._resizeWindowIsCurrent(windowPlan) || !this._rectsMatch(this._readVisibleFrame(windowHwnd), windowPlan["current"]["geometry"], 0) || !this._setMaximized(windowHwnd, targetState["maximized"]))
+        return false
+      windowPlan["draftSizeQueued"] := true
+      this._recordApplied(windowHwnd, "maximized", windowPlan["prior"].Get("maximized", false), targetState["maximized"])
+      deadline := A_TickCount + 150
+      while (this._isMaximized(windowHwnd) != targetState["maximized"] && A_TickCount < deadline)
+        Sleep(5)
+      if (this._isMaximized(windowHwnd) != targetState["maximized"] || !this._resizeWindowIsCurrent(windowPlan))
+        return false
+      restoredFrame := this._readVisibleFrame(windowHwnd)
+      if (!restoredFrame.Count)
+        return false
+      if (windowPlan.Has("nativeRestorePosition")) {
+        if (!this._rectsMatch(this._readWindowRect(windowHwnd), targetState["geometry"], 0))
+          return false
+        targetState["geometry"] := restoredFrame
+        windowPlan["nativeRestorePosition"].Target := restoredFrame
+        windowPlan["applyGeometry"] := false
+      }
+    }
     if (windowPlan.Get("applyGeometry", false)) {
       draftResize := windowPlan.Get("draftResize", false)
       if (draftResize && (!this._resizeWindowIsCurrent(windowPlan) || !this._rectsMatch(this._readVisibleFrame(windowHwnd), windowPlan["current"]["geometry"], 0)))
@@ -459,7 +502,13 @@ class WindowsSyntheticWorkspacePlacementBackend {
         return false
       if (draftResize)
         windowPlan["draftSizeQueued"] := true
-      this._recordApplied(windowHwnd, "geometry", windowPlan["prior"]["geometry"], targetState["geometry"], draftResize ? windowPlan : 0)
+      undoWindow := windowPlan
+      if (IsSet(restoredFrame)) {
+        undoWindow := windowPlan.Clone()
+        undoWindow["prior"] := windowPlan["prior"].Clone()
+        undoWindow["prior"]["geometry"] := restoredFrame
+      }
+      this._recordApplied(windowHwnd, "geometry", undoWindow["prior"]["geometry"], targetState["geometry"], draftResize ? undoWindow : 0)
     }
     if (windowPlan.Get("applyTopmost", false)) {
       if (!this._temporaryTopmostByHwnd.Has(windowHwnd))
@@ -492,7 +541,10 @@ class WindowsSyntheticWorkspacePlacementBackend {
       actualMinimized := this._isMinimized(windowHwnd)
       if (actualMinimized != targetState["minimized"])
         return this._verificationFailed("property=minimized runtime=" windowPlan.Get("runtimeRecordId", "unknown-window") " expected=" targetState["minimized"] " actual=" actualMinimized)
-      verifyGeometry := windowPlan.Get("applyGeometry", false) || (windowPlan.Get("role", "") = "active" && !targetState["minimized"])
+      if (windowPlan.Get("applyMaximized", false) && this._isMaximized(windowHwnd) != targetState["maximized"])
+        return this._verificationFailed("property=maximized runtime=" windowPlan.Get("runtimeRecordId", "unknown-window") " expected=" targetState["maximized"])
+      record := windowPlan.Get("record", 0)
+      verifyGeometry := !(IsObject(record) && HasProp(record, "OwnerDecoration") && record.OwnerDecoration) && (windowPlan.Get("applyGeometry", false) || (windowPlan.Get("role", "") = "active" && !targetState["minimized"]))
       if (verifyGeometry) {
         actualGeometry := this._readVisibleFrame(windowHwnd)
         if (!this._rectsMatch(actualGeometry, targetState["geometry"], windowPlan.Has("resizePid") || windowPlan.Get("draftFrame", false) ? 0 : 2))
@@ -536,10 +588,15 @@ class WindowsSyntheticWorkspacePlacementBackend {
       restored := this._moveWindow(windowHwnd, priorState["geometry"]) && restored
     if (expectedState.Has("topmost") && this._readTopmost(windowHwnd) = expectedState["topmost"])
       restored := this._setTopmost(windowHwnd, priorState["topmost"]) && restored
+    if (restored && expectedState.Has("maximized") && this._isMaximized(windowHwnd) = expectedState["maximized"])
+      restored := this._setMaximized(windowHwnd, priorState["maximized"])
     return restored
   }
 
   _applyStack(plan) {
+    transitionAnchor := this._readTransitionAnchor()
+    if (transitionAnchor < 0)
+      return false
     shellHwnds := []
     this._appendVisibleHwnds(shellHwnds, plan.Get("shellHwnds", []))
     for shellHwnd in shellHwnds {
@@ -562,10 +619,10 @@ class WindowsSyntheticWorkspacePlacementBackend {
     ; Foreign queues can finish in any order. Never use another foreign window as the boundary.
     if (!this._placeBandBottomUp(activeHwnds, WindowsSyntheticWorkspacePlacementBackend.HWND_TOP) || (inactiveHwnds.Length && (!coverAnchor || !this._placeBandBottomUp(inactiveHwnds, coverAnchor))))
       return false
-    if (!this._raiseShellBand(shellHwnds))
+    if (!this._raiseShellBand(shellHwnds, transitionAnchor))
       return false
     ; A late foreign request must keep its final position below the shell.
-    specialAnchor := shellHwnds.Length ? shellHwnds[shellHwnds.Length] : WindowsSyntheticWorkspacePlacementBackend.HWND_TOPMOST
+    specialAnchor := shellHwnds.Length ? shellHwnds[shellHwnds.Length] : (transitionAnchor > 0 ? transitionAnchor : WindowsSyntheticWorkspacePlacementBackend.HWND_TOPMOST)
     if (shellHwnds.Length && (!this._isWindow(specialAnchor) || !this._readTopmost(specialAnchor)))
       return false
     specialHwnds := []
@@ -628,8 +685,20 @@ class WindowsSyntheticWorkspacePlacementBackend {
     return true
   }
 
-  _raiseShellBand(shellHwnds) {
-    return this._placeBandBottomUp(shellHwnds, WindowsSyntheticWorkspacePlacementBackend.HWND_TOPMOST)
+  _readTransitionAnchor() {
+    if (!IsObject(this.ReadTransitionAnchor))
+      return 0
+    try {
+      anchor := this.ReadTransitionAnchor.Call()
+      return Type(anchor) = "Integer" && (anchor = 0 || (anchor > 0 && this._isWindow(anchor) && this._readTopmost(anchor))) ? anchor : -1
+    } catch Any {
+      return -1
+    }
+  }
+
+  _raiseShellBand(shellHwnds, transitionAnchor?) {
+    anchor := transitionAnchor ?? this._readTransitionAnchor()
+    return anchor >= 0 && this._placeBandBottomUp(shellHwnds, anchor > 0 ? anchor : WindowsSyntheticWorkspacePlacementBackend.HWND_TOPMOST)
   }
 
   _readStackRanks() {
@@ -643,7 +712,10 @@ class WindowsSyntheticWorkspacePlacementBackend {
   }
 
   _verifyStack(plan) {
+    transitionAnchor := this._readTransitionAnchor()
     ranksByHwnd := this._readStackRanks()
+    if (transitionAnchor < 0 || (transitionAnchor && !ranksByHwnd.Has(transitionAnchor)))
+      return this._verificationFailed("property=stack expected=visible-transition-cover actual=missing-cover")
     coverRanks := []
     for monitorNumber, coverRecord in this._coversByMonitor {
       if (!ranksByHwnd.Has(coverRecord["hwnd"]))
@@ -676,6 +748,15 @@ class WindowsSyntheticWorkspacePlacementBackend {
     this._appendGroups(inactiveHwnds, plan.Get("inactiveGroups", []))
     this._appendGroups(specialHwnds, plan.Get("specialTopmostGroups", []))
     this._appendVisibleHwnds(shellHwnds, plan.Get("shellHwnds", []))
+    if (transitionAnchor) {
+      guardRank := ranksByHwnd[transitionAnchor]
+      for group in [activeHwnds, shellHwnds, specialHwnds] {
+        for windowHwnd in group {
+          if (ranksByHwnd.Get(windowHwnd, guardRank) <= guardRank)
+            return this._verificationFailed("property=stack expected=below-transition-cover actual=above-or-missing")
+        }
+      }
+    }
     for windowHwnd in activeHwnds {
       if (!ranksByHwnd.Has(windowHwnd) || ranksByHwnd[windowHwnd] >= highestCoverRank || this._readTopmost(windowHwnd))
         return this._verificationFailed("property=stack runtime=" this._describePlanWindow(plan, windowHwnd) " expected=above-covers-normal-band actual=rank:" ranksByHwnd.Get(windowHwnd, "missing") ",cover-rank:" highestCoverRank ",topmost:" this._readTopmost(windowHwnd))
@@ -719,20 +800,46 @@ class WindowsSyntheticWorkspacePlacementBackend {
     if (plan.Get("preserveForeground", false))
       return true
     focusHwnd := plan.Get("focusHwnd", 0)
-    if (focusHwnd)
+    if (focusHwnd) {
+      plan["requestedFocusHwnd"] := focusHwnd
       return this._requestFocus(focusHwnd)
+    }
     for shellHwnd in plan.Get("shellHwnds", []) {
-      if (this._isWindow(shellHwnd) && DllCall("IsWindowVisible", "Ptr", shellHwnd))
+      if (this._isWindow(shellHwnd) && DllCall("IsWindowVisible", "Ptr", shellHwnd)) {
+        plan["requestedFocusHwnd"] := shellHwnd
         return this._requestFocus(shellHwnd)
+      }
     }
     desktopHwnd := WinExist("ahk_class Progman")
     return desktopHwnd ? this._requestFocus(desktopHwnd) : true
   }
 
   _raiseShellAfterFocus(plan) {
+    this._repairTransitionAfterFocusedWindow(plan)
     shellHwnds := []
     this._appendVisibleHwnds(shellHwnds, plan.Get("shellHwnds", []))
     return this._raiseShellBand(shellHwnds)
+  }
+
+  _repairTransitionAfterFocusedWindow(plan) {
+    focusHwnd := plan.Get("requestedFocusHwnd", 0)
+    if (!IsObject(this.RepairTransitionAfterFocus) || !focusHwnd || this.GetForegroundHwnd() != focusHwnd)
+      return
+    ; Restore only our own transition windows, and only for the target of this verified focus request.
+    for windowPlan in plan["windows"] {
+      if (windowPlan["hwnd"] != focusHwnd)
+        continue
+      record := windowPlan.Get("record", 0)
+      if (IsObject(record))
+        this._repairTransitionForFocus(focusHwnd, record.Pid)
+      return
+    }
+  }
+
+  _repairTransitionForFocus(focusHwnd, expectedPid) {
+    if (IsObject(this.RepairTransitionAfterFocus) && expectedPid && this.GetForegroundHwnd() = focusHwnd
+      && this._readTransitionAnchor() < 0 && this._getOverviewFocusPid(focusHwnd) = expectedPid)
+      try this.RepairTransitionAfterFocus.Call(focusHwnd)
   }
 
   _requestFocus(windowHwnd) {
@@ -804,7 +911,9 @@ class WindowsSyntheticWorkspacePlacementBackend {
   _setTopmost(windowHwnd, enabled) {
     if (!this._isWindow(windowHwnd) || DllCall("IsHungAppWindow", "Ptr", windowHwnd))
       return false
-    insertAfterHwnd := enabled ? WindowsSyntheticWorkspacePlacementBackend.HWND_TOPMOST : WindowsSyntheticWorkspacePlacementBackend.HWND_NOTOPMOST
+    anchor := enabled ? this._readTransitionAnchor() : 0
+    ; A topmost window must stay below the black layer. Restoration still works after a layer failure.
+    insertAfterHwnd := enabled ? (anchor > 0 ? anchor : WindowsSyntheticWorkspacePlacementBackend.HWND_TOPMOST) : WindowsSyntheticWorkspacePlacementBackend.HWND_NOTOPMOST
     return this._setStackPosition(windowHwnd, insertAfterHwnd)
   }
 
@@ -821,6 +930,14 @@ class WindowsSyntheticWorkspacePlacementBackend {
     if (IsObject(geometry) && geometry.Count)
       return this._moveWindow(windowHwnd, geometry)
     return true
+  }
+
+  _isMaximized(windowHwnd) => !!DllCall("IsZoomed", "Ptr", windowHwnd)
+
+  _setMaximized(windowHwnd, maximized) {
+    if (!this._isWindow(windowHwnd) || DllCall("IsHungAppWindow", "Ptr", windowHwnd))
+      return false
+    return !!DllCall("ShowWindowAsync", "Ptr", windowHwnd, "Int", maximized ? 3 : 4)
   }
 
   _waitForMinimizedState(windowHwnd, minimized) {

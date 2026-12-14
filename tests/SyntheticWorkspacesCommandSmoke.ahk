@@ -126,6 +126,9 @@ class CommandSmokeHost extends WindowsSyntheticWorkspaceOverviewHost {
     super.__New(monitors, this._createView.Bind(this), useDraft ? "v2" : "legacy")
   }
   _showOptions(monitor) => "NA Hide " super._showOptions(monitor)
+  ; Keep this real WebView hidden. Only the fake desktop may change during an exit.
+  BeginDesktopTransition(workspaceId:="", readWarmFrame:=0) => true
+  FinishDesktopTransition(success) => true
   GetDiagnosticTimeMs() {
     static frequency := 0
     if (!this.MeasureDraft)
@@ -182,6 +185,8 @@ class SyntheticWorkspaceCommandSmoke {
     runtime.TilingEnabled := useTiles
     overview := SyntheticWorkspaceOverviewRuntime(runtime, this.Host)
     overview.UseOverviewV2 := useDraft
+    overview.SettingsService := SyntheticWorkspaceSettingsService(store)
+    overview.SettingsService.AttachPersistence(persistence)
     this.Host.Diagnostics := journal
     this.Service := SyntheticWorkspaceService(model, runtime, overview)
     this.Service.Start()
@@ -332,7 +337,7 @@ class SyntheticWorkspaceCommandSmoke {
 
   RunTiles(runtime, overview, backend, persistence, priorForeground) {
     overview.Show()
-    this.WaitDom("!!document.querySelector('#layout-space') && Number(document.querySelector('#workspace-grid').dataset.session)===1")
+    this.WaitDom("!!document.querySelector('.workspace-gear button') && Number(document.querySelector('#workspace-grid').dataset.session)===1")
     this.Assert(!DllCall("IsWindowVisible", "Ptr", this.Host.GetHostHwnd()), "The native tiling overview stays hidden")
     state := overview.GetState()
     scope := Map("monitorKey", "sample-screen")
@@ -361,7 +366,11 @@ class SyntheticWorkspaceCommandSmoke {
     this.Assert(backend.FullReads = baseline[1] && backend.ApplyCount = baseline[2] && backend.Writes = baseline[3] && persistence.Captures = baseline[4], "Tile staging does not read, place or save")
     this.Assert(backend.Snapshots[1003]["geometry"]["height"] = 300 && runtime.Cache.GetByHwnd(1003).WorkspaceId = "workspace-1", "Staging has not changed real assignment or geometry")
     this.CheckOutlineWhileTiled(runtime, overview, backend, layout["state"])
-    closed := this.InvokeDraft("CloseWorkspaceOverview", layout["state"], "close-tiles", Map(), false)
+    appearance := this.InvokeDraft("SetWorkspaceAppearance", layout["state"], "appearance-with-draft", Map("workspaceId", workspaceId, "customName", "Tiled work", "customColor", "325c8b"))
+    this.Assert(appearance["ok"] && appearance["state"]["draftCount"] = layout["state"]["draftCount"], "Appearance keeps the current layout draft")
+    this.Assert(runtime.Model.GetWorkspace(workspaceId).CustomName = "Tiled work" && runtime.Model.GetWorkspace(workspaceId).CustomColor = "325C8B", "Appearance uses the shared validated store")
+    this.Assert(backend.FullReads = baseline[1] && backend.ApplyCount = baseline[2] && overview.IsOpen(), "Appearance does not scan, place or close")
+    closed := this.InvokeDraft("CloseWorkspaceOverview", appearance["state"], "close-tiles", Map(), false)
     this.Assert(closed["ok"] && !overview.IsOpen(), "Close accepts the nested draft" (closed["ok"] ? "" : ": " closed["error"]["message"]))
     this.Assert(backend.ApplyCount = baseline[2] + 1 && backend.Snapshots[1003]["geometry"]["height"] = 300 && backend.Snapshots[1004]["geometry"]["left"] = 100,
       "Close on the current desk leaves other tile and floating frames alone")

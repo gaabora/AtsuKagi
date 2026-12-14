@@ -48,6 +48,10 @@ class SyntheticOverviewSmokeHost extends WindowsSyntheticWorkspaceOverviewHost {
   }
 
   _showOptions(monitor) {
+    if (this.HasProp("CheckPreparedImage") && this.CheckPreparedImage) {
+      probe := this.ReadDom("({prepared:window.__v2Card?.querySelector('.window-thumbnail')===window.__v2Image})")
+      this.PreparedImageAtShow := !!probe["prepared"]
+    }
     return (this.IsPeer ? "" : "NA ") (this.ShowWindow ? "" : "Hide ") super._showOptions(monitor)
   }
 
@@ -257,7 +261,7 @@ class SyntheticWorkspaceOverviewSmoke {
     this._assert(this.Host.SendThumbnail(1, "runtime-1001", 1, jpeg), "V2 accepts the first image as bytes")
     visibleThumb := "(()=>{const img=" card "?.querySelector('.window-thumbnail');return img?.complete&&img.naturalWidth===2})()"
     this._waitFor(visibleThumb, "V2 decodes the first image")
-    this.Host.ReadDom("(()=>{window.__v2Before=window.WorkspaceOverview.getThumbnailStats();return true})()")
+    this.Host.ReadDom("(()=>{window.__v2Image=window.__v2Card.querySelector('.window-thumbnail');window.__v2Before=window.WorkspaceOverview.getThumbnailStats();return true})()")
     this.State["isOpen"] := false
     this.Host.Hide()
     this._waitFor("!document.querySelector('.window-thumbnail')", "V2 hides the parked image on close")
@@ -266,8 +270,12 @@ class SyntheticWorkspaceOverviewSmoke {
     this.State["modelRevision"] += 1
     this.State["commandRevision"] += 1
     warmStartedAt := A_TickCount
+    this.Host.SetWarmThumbnailReader(runtimeRecordId => runtimeRecordId = "runtime-1001" ? 1 : 0)
+    this.Host.CheckPreparedImage := true
     this.Host.Open(this.HandleCommand.Bind(this), this.State, false, allMonitors)
-    this._waitFor(isReady " && document.getElementById('workspace-grid').dataset.session==='2' && !document.querySelector('.window-thumbnail')", "Reopen renders the new session without displaying a frame before authorization")
+    this._assert(this.Host.PreparedImageAtShow, "The same permitted image is in the DOM before the native Show call")
+    this.Host.CheckPreparedImage := false
+    this._waitFor(isReady " && document.getElementById('workspace-grid').dataset.session==='2' && window.__v2Card.querySelector('.window-thumbnail')===window.__v2Image", "The opening state authorizes and reattaches the same image without a later thumbnail delivery")
     warmMs := A_TickCount - warmStartedAt
     this._assert(this.Host.GetHostHwnd() = nativeView && (!allMonitors || this.Host._peerHosts["smoke-right"].GetHostHwnd() = peerView), "V2 reuses the same WebView controllers")
     this._assert(this.Host.SendThumbnail(2, "runtime-1001", 1, jpeg), "The current host session can authorize the same generation")
@@ -275,6 +283,11 @@ class SyntheticWorkspaceOverviewSmoke {
     imageMs := A_TickCount - warmStartedAt
     this._assert(this.Host.ReadDom("window.__v2Transfer.full===1 && window.__v2Transfer.reuse===1 && window.WorkspaceOverview.getThumbnailStats().decoded===window.__v2Before.decoded"), "No second byte transfer or decode for an unchanged frame")
     this._assert(this.Host.ReadDom("window.__v2Card===" card), "Unchanged cards keep their Svelte nodes across normal hide and open")
+    bounds := this.Host._transitionBounds()
+    this.Host._prepareZoomCover(bounds, this.State["activeWorkspaceId"], 0, runtimeRecordId => runtimeRecordId = "runtime-1001" ? 1 : 0)
+    sample := bounds[1].Get("zoomFrame", "")
+    this._assert(RegExMatch(sample, "^[1-9][0-9]{0,2}x[1-9][0-9]{0,2}:[A-Za-z0-9+/]+={0,2}$"), "The hidden renderer returns a bounded synthetic zoom map to the native host")
+    this.Host._resetZoomViews(true)
     FileAppend("PERF: overview v2 coldGridMs=" coldMs " warmGridMs=" warmMs " warmImageMs=" imageMs "`n", "*")
     this.Host.ReadDom("(()=>{const source=" card ";const bounds=source.getBoundingClientRect();const x=bounds.right-3,y=bounds.top+bounds.height/2;source.setPointerCapture=()=>{};source.releasePointerCapture=()=>{};const fire=(kind,button,buttons,clientX)=>source.dispatchEvent(new PointerEvent(kind,{bubbles:true,cancelable:true,pointerId:6,isPrimary:true,pointerType:'mouse',button,buttons,clientX,clientY:y}));fire('pointerdown',2,2,x);fire('pointermove',-1,2,x+30);return true})()")
     this._waitFor("!!document.querySelector('.drag-ghost')", "Right-button drag displays a resize preview")

@@ -23,38 +23,31 @@ class SyntheticWorkspaceWindowIdentityMatcher {
       }
       results[this._recordValue(record, "runtimeRecordId")] := result
     }
-    matchesByProfile := Map()
+    bestByRuntimeId := Map()
     for profile in profiles {
-      matchingIds := Map()
+      matchingIds := []
       for record in roots {
         if (this._matches(profile["match"], record, recordsByHwnd))
-          matchingIds[this._recordValue(record, "runtimeRecordId")] := true
+          matchingIds.Push(this._recordValue(record, "runtimeRecordId"))
       }
-      matchesByProfile[profile["id"]] := matchingIds
-    }
-    for record in roots {
-      runtimeRecordId := this._recordValue(record, "runtimeRecordId")
-      bestProfiles := []
-      bestPriority := 0
-      for profile in profiles {
-        if (!matchesByProfile[profile["id"]].Has(runtimeRecordId))
-          continue
+      for runtimeRecordId in matchingIds {
+        previous := bestByRuntimeId.Get(runtimeRecordId, 0)
         priority := profile["priority"]
-        if (!bestProfiles.Length || priority > bestPriority) {
-          bestProfiles := [profile]
-          bestPriority := priority
-        } else if (priority = bestPriority) {
-          bestProfiles.Push(profile)
-        }
+        if (IsObject(previous) && priority < previous.Profile["priority"])
+          continue
+        if (IsObject(previous) && priority = previous.Profile["priority"])
+          previous.Tied := true
+        else
+          bestByRuntimeId[runtimeRecordId] := {Profile: profile, Shared: matchingIds.Length > 1, Tied: false}
       }
-      if (!bestProfiles.Length)
-        continue
-      if (bestProfiles.Length > 1) {
+    }
+    for runtimeRecordId, best in bestByRuntimeId {
+      if (best.Tied) {
         results[runtimeRecordId] := this._emptyResult("Several identity rules share the highest priority", true)
         continue
       }
-      profile := bestProfiles[1]
-      if (matchesByProfile[profile["id"]].Count > 1) {
+      profile := best.Profile
+      if (best.Shared) {
         results[runtimeRecordId] := this._emptyResult("Identity rule matches several live root windows", true)
         continue
       }
@@ -90,8 +83,8 @@ class SyntheticWorkspaceWindowIdentityMatcher {
       return 0
     matchingCount := 0
     for currentRecord in runtimeRecords {
-      if (this._isRoot(currentRecord) && this._matches(match, currentRecord, Map()))
-        matchingCount += 1
+      if (this._isRoot(currentRecord) && this._matches(match, currentRecord, Map()) && ++matchingCount > 1)
+        return 0
     }
     if (matchingCount != 1)
       return 0

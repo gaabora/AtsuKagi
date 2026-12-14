@@ -137,7 +137,9 @@ Native child windows are controls or rendering surfaces, not separate workspace 
 
 - Keep a window's saved topmost state while its assigned workspace is active. Temporarily clear topmost before placing it in an inactive workspace and restore topmost when its workspace becomes active. Classify the window as `unsupported` if this cannot be done safely.
 - For a controllable fullscreen window that is not blocklisted, minimize it when its workspace becomes inactive and restore its previous fullscreen state when the workspace becomes active. Classify it as `unsupported` if minimize or restore fails.
-- Classify elevated, protected, and non-responsive windows as `unsupported`. Save their observed workspace, geometry, fullscreen, minimized, and topmost state. Do not focus, hide, minimize, restore, or perform a blocking move from the main process while they are unsupported.
+- Classify protected, non-responsive, and higher-privilege windows as `unsupported`. Elevated Haribol can manage an elevated window when the remaining native checks pass. Do not focus, hide, minimize, or restore unsupported windows. Show an available app icon without bypassing capture protection.
+- A managed fullscreen root blocks a new non-topmost root only on its workspace and monitor. Owned windows follow their root. A new ordinary window goes to the most recently used available workspace on that monitor, if one is free.
+- Store the normal restore frame of a maximized window as its freeform placement. A same-monitor workspace move keeps the maximized frame and native state.
 - Make one bounded non-activating helper-process attempt to move a non-responsive top-level window fully outside the virtual desktop without changing its size, focus, minimized state, or topmost state. Keep every monitor cover in place; the main process must not wait on the target window.
 - If Windows rejects the offscreen move, stop retrying, keep the covers, and report that the window may remain visible above its cover.
 - Recheck unsupported windows through low-rate reconciliation. When a window becomes controllable again, return it to normal workspace handling and restore its saved topmost state only when its assigned workspace is active.
@@ -210,6 +212,8 @@ Each pending entry records the transaction ID, runtime record ID, property, prio
 
 A successful native apply can return before Windows finishes an asynchronous operation, including a foreground change. Keep the guard and pending entries active while reading back the result. The Windows backend allows one 250 ms confirmation window per apply. Process captured events between checks. Stop waiting on a real external change, service stop, or event-delivery failure. Do not send the placement or focus request again during this wait. Keep the final read-back, commit barriers, and single repair limit. This window does not put a hard time limit on an individual native read or event callback.
 
+An event batch that reaches its count or time limit is pending work, not proof that the window state changed. During confirmation, drain it in bounded slices before another native verification. A success needs both confirmed placement and a settled event queue. If events do not settle within the confirmation window, fail without sending the placement again. Actual changes, queue overflow, and failed delivery keep the normal failure path.
+
 During the repair refresh, a late geometry event can match the rectangle already requested in the first safe apply. Keep that expected rectangle for its original runtime record until the new plan is ready. A different rectangle remains an external change. For an explicit workspace switch or background stack repair, log the destination count and observed window state before apply and after confirmed read-back, without adding a diagnostic desktop scan. Use runtime IDs and app names. The sampled cover relation is not proof that the window was visible to the user.
 
 Busy state also covers the fresh selected-window check before the transaction and cleanup and saving after it. Do not accept another window action during these stages. Keep busy activity separate from model revisions and publish idle only after the final state is ready.
@@ -240,7 +244,7 @@ Keep ignored records in the complete cache, but exclude them from placement and 
 - On resume, rebuild and verify the cache before covers may return.
 - Keep `RestoreAllSyntheticWorkspaceWindows()` in an unsuspended tray path that does not depend on the input router.
 - The emergency action removes covers, clears temporary topmost changes, makes every manageable window reachable, and disables switching.
-- Reload and exit use the same cleanup.
+- Reload and exit remove the covers and undo temporary window state changes. Save the latest visible frames first. Do not replay pre-launch rectangles on normal exit; only recover plugin-owned offscreen moves.
 - Disable synthetic mode when suspend cleanup or resume verification fails.
 
 ### Failure rules
