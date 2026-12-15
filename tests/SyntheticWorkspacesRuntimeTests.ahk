@@ -184,12 +184,18 @@ class SyntheticWorkspacesRuntimeTests {
 
    ExcludesZeroAreaAndUnavailableWithoutReadingAppMetadata() {
       backend := SyntheticWindowMetadataBackendDouble()
-      for overrides in [Map("geometry", Map("width", 0, "height", 700)), Map("responsive", false), Map("snapshotFailed", true)] {
+      for overrides in [Map("geometry", Map("width", 0, "height", 700)), Map("snapshotFailed", true)] {
          snapshot := CreateSyntheticWorkspaceRuntimeSnapshot(1001, overrides)
          backend._completeWindowSnapshot(snapshot, 1001)
          backend._applyClassification(snapshot)
          Yunit.assert(snapshot["classification"] != "managed" && !backend.MetadataReadCount)
       }
+      ; A hung window stays managed. Its process identity is read without a message to the window.
+      hung := CreateSyntheticWorkspaceRuntimeSnapshot(1002, Map("responsive", false))
+      backend._completeWindowSnapshot(hung, 1002)
+      backend._applyClassification(hung)
+      Yunit.assert(hung["classification"] = "managed" && backend.MetadataReadCount = 1, "a hung window keeps its workspace card and app identity")
+      backend.MetadataReadCount := 0
       minimized := CreateSyntheticWorkspaceRuntimeSnapshot(1001, Map("minimized", true))
       Yunit.assert(backend.ClassifySnapshot(minimized)["class"] = "managed", "minimized windows with a usable frame stay eligible")
       backend.BlocklistRules := WindowsSyntheticWorkspaceWindowBackend.ParseBlocklist("exe:Reader.exe + class:Preview, class:Stub, exe:C:\Apps\Reader.exe, class:")
@@ -394,7 +400,8 @@ class SyntheticWorkspacesRuntimeTests {
          Map("snapshot", CreateSyntheticWorkspaceRuntimeSnapshot(305, Map("toolWindow", true)), "expected", "ignored"),
          Map("snapshot", CreateSyntheticWorkspaceRuntimeSnapshot(306, Map("elevated", true)), "expected", "unsupported"),
          Map("snapshot", CreateSyntheticWorkspaceRuntimeSnapshot(307, Map("protected", true)), "expected", "unsupported"),
-         Map("snapshot", CreateSyntheticWorkspaceRuntimeSnapshot(308, Map("responsive", false)), "expected", "unsupported"),
+         Map("snapshot", CreateSyntheticWorkspaceRuntimeSnapshot(308, Map("responsive", false)), "expected", "managed"),
+         Map("snapshot", CreateSyntheticWorkspaceRuntimeSnapshot(316, Map("windowClass", "Ghost")), "expected", "ignored"),
          Map("snapshot", CreateSyntheticWorkspaceRuntimeSnapshot(309, Map("blocklisted", true)), "expected", "ignored"),
          Map("snapshot", CreateSyntheticWorkspaceRuntimeSnapshot(310, Map("ownerHwnd", 300, "rootOwnerHwnd", 300)), "expected", "owned-dialog"),
          Map("snapshot", CreateSyntheticWorkspaceRuntimeSnapshot(311, Map("globalWindow", true)), "expected", "global"),

@@ -89,19 +89,21 @@ class WindowsSyntheticWorkspacePlacementBackend {
     if (!this._usesCovers()) {
       for windowPlan in plan["windows"]
         this._trackHiddenFrame(windowPlan)
-      failedPlan := this._applyBatchedFrames(plan)
-      if (IsObject(failedPlan))
-        return Map("success", false, "unsafeStack", !geometryOnly, "reason", "window operation failed: operation=" failedPlan.Get("applyOperation", "unknown") " " this._describePlanWindow(plan, failedPlan["hwnd"]))
+      for failedPlan in this._applyBatchedFrames(plan)
+        this._recordWindowFailure(plan, failedPlan)
     }
+    ; A window that fails, closed, or does not respond is skipped and logged. The other windows are still placed.
     for windowPlan in plan["windows"] {
+      if (windowPlan.Get("applyFailed", false))
+        continue
       applied := this._applyWindowPlan(windowPlan)
       if (windowPlan.Get("draftSizeQueued", false))
         plan["draftSizeQueued"] := true
       if (!applied)
-        return Map("success", false, "unsafeStack", !geometryOnly, "reason", "window operation failed: operation=" windowPlan.Get("applyOperation", "unknown") " " this._describePlanWindow(plan, windowPlan["hwnd"]))
+        this._recordWindowFailure(plan, windowPlan)
     }
     if (geometryOnly)
-      return Map("success", true, "unsafeStack", false, "reason", "")
+      return this._windowFailureResult(plan)
     for windowPlan in plan["windows"] {
       if (windowPlan.Get("moveOffscreen", false)) {
         windowPlan["offscreenAttemptAccepted"] := this._startOffscreenAttempt(windowPlan)
@@ -128,7 +130,25 @@ class WindowsSyntheticWorkspacePlacementBackend {
       if (!plan["pendingFocusShellRaise"] && !this._raiseShellAfterFocus(plan))
         plan["shellRaiseFailed"] := true
     }
-    return Map("success", true, "unsafeStack", false, "reason", "")
+    return this._windowFailureResult(plan)
+  }
+
+  _recordWindowFailure(plan, windowPlan) {
+    windowPlan["applyFailed"] := true
+    if (!plan.Has("failedWindows"))
+      plan["failedWindows"] := []
+    plan["failedWindows"].Push("operation=" windowPlan.Get("applyOperation", "unknown") " " this._describePlanWindow(plan, windowPlan["hwnd"]))
+  }
+
+  ; Skipped windows are not an unsafe stack. Report them for the log; the runtime commits the rest.
+  _windowFailureResult(plan) {
+    failures := plan.Get("failedWindows", [])
+    if (!failures.Length)
+      return Map("success", true, "unsafeStack", false, "reason", "")
+    reason := "window operation failed: " failures[1]
+    if (failures.Length > 1)
+      reason .= " (and " (failures.Length - 1) " more)"
+    return Map("success", false, "unsafeStack", false, "reason", reason)
   }
 
   _applyResize(plan) {
@@ -683,37 +703,44 @@ class WindowsSyntheticWorkspacePlacementBackend {
   }
 
   ; Write all simple frame changes of the plan in one DeferWindowPos batch. Return 0 on success or the window plan that failed. If Windows cannot start the batch, use one async write per window instead.
+  ; Write the frames in one batch. Returns the window plans that were skipped or failed; the batch never waits on a window that does not respond.
   _applyBatchedFrames(plan) {
     entries := []
+    failed := []
     for windowPlan in plan["windows"] {
       if (!this._isBatchedFrame(windowPlan))
         continue
       windowPlan["applyOperation"] := "set-frame"
       windowHwnd := windowPlan["hwnd"]
       ; Never write a normal restore rectangle while Windows owns the maximized frame.
-      if (!this._isWindow(windowHwnd) || DllCall("IsHungAppWindow", "Ptr", windowHwnd) || windowPlan["current"].Get("maximized", false))
-        return windowPlan
+      if (!this._isWindow(windowHwnd) || !this._isResponsiveWindow(windowHwnd) || windowPlan["current"].Get("maximized", false)) {
+        failed.Push(windowPlan)
+        continue
+      }
       outerFrame := this._toOuterFrame(windowHwnd, windowPlan["target"]["geometry"])
-      if (!outerFrame.Count)
-        return windowPlan
+      if (!outerFrame.Count) {
+        failed.Push(windowPlan)
+        continue
+      }
       entries.Push(Map("plan", windowPlan, "frame", outerFrame))
     }
     if (!entries.Length)
-      return 0
+      return failed
     ; Record the undo journal before the write, so rollback also covers a partial batch.
     for entry in entries {
       windowPlan := entry["plan"]
       this._recordApplied(windowPlan["hwnd"], "geometry", windowPlan["prior"]["geometry"], windowPlan["target"]["geometry"])
     }
-    failedEntry := this._writeDeferredFrames(entries)
-    if (IsObject(failedEntry))
-      return failedEntry["plan"]
-    for entry in entries
-      entry["plan"]["frameApplied"] := true
-    return 0
+    for failedEntry in this._writeDeferredFrames(entries)
+      failed.Push(failedEntry["plan"])
+    for entry in entries {
+      if (!entry["plan"].Get("applyFailed", false) && !entry.Get("failed", false))
+        entry["plan"]["frameApplied"] := true
+    }
+    return failed
   }
 
-  ; Write outer frames in one DeferWindowPos batch. Return 0 on success or the entry that failed.
+  ; Write outer frames in one DeferWindowPos batch. Return the entries that failed.
   _writeDeferredFrames(entries) {
     flags := WindowsSyntheticWorkspacePlacementBackend.SWP_NOZORDER | WindowsSyntheticWorkspacePlacementBackend.SWP_NOACTIVATE | WindowsSyntheticWorkspacePlacementBackend.SWP_NOOWNERZORDER
     deferHandle := DllCall("BeginDeferWindowPos", "Int", entries.Length, "Ptr")
@@ -724,14 +751,17 @@ class WindowsSyntheticWorkspacePlacementBackend {
       deferHandle := DllCall("DeferWindowPos", "Ptr", deferHandle, "Ptr", entry["plan"]["hwnd"], "Ptr", 0, "Int", frame["left"], "Int", frame["top"], "Int", frame["width"], "Int", frame["height"], "UInt", flags, "Ptr")
     }
     ; A failed DeferWindowPos frees the batch before any write, so a plain write per window is still safe.
-    if (!deferHandle) {
-      for entry in entries {
-        if (!this._moveOuterWindow(entry["plan"]["hwnd"], entry["frame"]))
-          return entry
+    if (deferHandle && DllCall("EndDeferWindowPos", "Ptr", deferHandle))
+      return []
+    ; The batch failed. Write each window alone, so one failure does not stop the others.
+    failed := []
+    for entry in entries {
+      if (!this._moveOuterWindow(entry["plan"]["hwnd"], entry["frame"])) {
+        entry["failed"] := true
+        failed.Push(entry)
       }
-      return 0
     }
-    return DllCall("EndDeferWindowPos", "Ptr", deferHandle) ? 0 : entries[1]
+    return failed
   }
 
   _verifyWindowPlans(windowPlans) {

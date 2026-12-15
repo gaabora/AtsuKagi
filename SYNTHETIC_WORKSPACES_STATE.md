@@ -202,7 +202,7 @@ A switch is one best-effort placement pass:
 6. Deliver queued events, then apply the plan once. In `offscreen` mode one `DeferWindowPos` batch writes the hidden and destination frames without z-order or activation changes. In `cover` mode stack inactive groups, all covers as one band, active groups, and the Haribol! shell.
 7. Focus the valid last-active window or the next valid entry in focus history, best effort. Raise the shell band after focus.
 8. Check the result once and read the windows back, for the log and the cache only.
-9. Commit `activeWorkspaceId`, focus history, layouts, and desired state. A window that refused its frame keeps the frame Windows gave it; `placement.partial` logs the reason. There is no retry, replan, rollback, or switching stop.
+9. Commit `activeWorkspaceId`, focus history, layouts, and desired state. A window that refused its frame, closed, or does not respond is skipped in the apply step, so the other windows are still placed. It keeps the frame Windows gave it; `placement.partial` logs the reason. There is no retry, replan, rollback, or switching stop.
 10. When the shell band or covers may be out of order, request one stack repair. Stack repair runs at most once per second, except after a monitor change or a saved-state restore.
 11. Clear the pass guard through one cleanup path, then save and publish one new model revision.
 

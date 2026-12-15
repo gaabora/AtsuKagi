@@ -1234,11 +1234,13 @@ class SyntheticWorkspaceOverviewRuntime {
           deferred := runtime.GetDeferredOverviewPlacement(record.RuntimeRecordId)
         geometry := deferred is Map ? this._frameFields(deferred) : this._previewGeometry(record, rawMonitors)
         canPlace := this._canPlace(record)
-        window := Map("runtimeRecordId", record.RuntimeRecordId, "workspaceId", workspaceId, "title", record.DisplayTitle, "appName", appName,
+        ; The card title carries the mark, so the current overview build shows it without a UI change.
+        title := record.Responsive ? record.DisplayTitle : record.DisplayTitle " (not responding)"
+        window := Map("runtimeRecordId", record.RuntimeRecordId, "workspaceId", workspaceId, "title", title, "appName", appName,
           "color", this._color(record.BaseColor, workspaceColor), "icon", icon, "geometry", geometry, "canPlace", canPlace,
           "thumbnailAppId", thumbnailAppId, "thumbnailMode", thumbnailMode,
           "isActive", record.RuntimeRecordId = activeWindowId, "isLastActive", workspaceId != activeWorkspaceId && record.RuntimeRecordId = lastActiveId,
-          "unsupported", unsupported, "needsIdentityRule", !!record.NeedsIdentityRule, "identityReason", record.IdentityReason,
+          "unsupported", unsupported, "notResponding", !record.Responsive, "needsIdentityRule", !!record.NeedsIdentityRule, "identityReason", record.IdentityReason,
           "sessionLabel", record.IdentitySessionLabel, "saveStatus", record.IdentitySaveStatus)
         if (this.UseOverviewV2) {
           observed := record.State.Observed

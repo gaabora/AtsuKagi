@@ -21,7 +21,7 @@
 
 ## Local Contracts
 
-- Return `managed`, `owned-dialog`, `global`, `shell`, `ignored`, or `unsupported` with a non-empty reason.
+- Return `managed`, `owned-dialog`, `global`, `shell`, `ignored`, or `unsupported` with a non-empty reason. A window that does not respond stays `managed`; the snapshot carries `responsive=false`. A DWM `Ghost` window is `ignored`.
 - Native `WS_CHILD` windows are not workspace windows. Filter their native events before runtime delivery; accessibility child-object IDs are a different check. Direct child snapshots are ignored before app identity, icon, or other expensive metadata reads.
 - Keep real top-level owned dialogs under the normal rules. Do not exclude an entire application or guess rendering roles from its class name.
 - A visible layered tool window with the exact class `WindowShadow` and a direct root owner in the same process follows that owner in the stack. Do not move, resize, or focus the shadow as a separate application window.
@@ -69,6 +69,7 @@
 - The runtime drains captured events before apply and after the check. Events only update the cache. Only an event-delivery failure stops the pass. Queued inactive-window activation uses the existing reconciliation request outside event delivery.
 - Keep native CREATE and SHOW events distinct so restoring a known window is not treated as a new window.
 - `VerifyPlan` keeps its boolean result and resets `LastVerificationError` for each call. Failures name the property, runtime window where known, and expected and actual state without native handles or private paths. Stack and focus diagnostics can include the canonical class, executable name, and native window class, but not a title or process ID.
+- `ApplyPlan` skips a window that is closed, does not respond, or refuses its frame, and goes on with the others. `_windowFailureResult` returns `success=false` with `unsafeStack=false` and the first failed window in the reason, so the runtime commits the pass as `placement.partial`.
 - `ApplyPlan` distinguishes a rejected native focus request from an accepted request whose target has not reached the foreground. A failed shell raise after focus sets `shellRaiseFailed` and does not fail the apply. `FinishPlan` waits at most `FocusSettleMs` (250 ms) for a pending focus, raises the local shell band once, then runs one `VerifyPlan` for the log. It never resends foreign placement or focus and never blocks a commit.
 - For an explicit switch or stack repair, use the same z-order scan as stack verification to sample whether a destination window is above, below, or missing from the cover band. Send only the relation and runtime ID to diagnostics, not the native ranks or handles.
 - Input uses dynamic AHK callbacks, not a permanent low-level hook. Stable commits check raw physical state; repair debounce must not keep a released chord eligible.

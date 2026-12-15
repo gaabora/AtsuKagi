@@ -1570,11 +1570,13 @@ class SyntheticWorkspacesSwitchTests {
          empty["geometry"] := Map("left", 0, "top", 0, "width", 0, "height", 0)
          snapshots.SetSnapshot(empty)
          runtime.SwitchWorkspace(destination)
-         Yunit.assert(!placement.LastPlan["windows"].Length, "zero-area and unavailable windows have no native work")
+         ; A hung window stays managed and stays in the plan. The Windows backend skips its native writes.
+         Yunit.assert(runtime.Cache.GetByHwnd(7692).Classification = "managed", "a hung window keeps its workspace")
+         Yunit.assert(!SyntheticSwitchTestPlanHas(placement.LastPlan, 7691), "a zero-area window has no native work")
          Yunit.assert(runtime.GetWindowExclusionCounts()["window has no usable frame"] = 1)
          snapshots.SetSnapshot(original)
          runtime.SwitchWorkspace(initialWorkspace)
-         Yunit.assert(placement.LastPlan["windows"].Length = 1 && placement.LastPlan["windows"][1]["hwnd"] = 7691)
+         Yunit.assert(SyntheticSwitchTestPlanHas(placement.LastPlan, 7691))
          Yunit.assert(runtime.Cache.GetByHwnd(7691).WorkspaceId = initialWorkspace, "a usable frame restores eligibility without losing workspace")
       } finally runtime.Stop()
    }
@@ -1795,5 +1797,13 @@ SyntheticSwitchTestHasStage(stages, stage) {
    for value in stages
       if (value = stage)
          return true
+   return false
+}
+
+SyntheticSwitchTestPlanHas(plan, windowHwnd) {
+   for windowPlan in plan["windows"] {
+      if (windowPlan["hwnd"] = windowHwnd)
+         return true
+   }
    return false
 }

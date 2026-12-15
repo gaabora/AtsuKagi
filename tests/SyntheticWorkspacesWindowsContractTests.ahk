@@ -351,9 +351,11 @@ class SyntheticWorkspaceContractHiddenFrameBackend extends WindowsSyntheticWorks
     this.Frames := Map()
     this.Batches := []
     this.Moves := []
+    this.Hung := Map()
   }
 
   _isWindow(windowHwnd) => this.Frames.Has(windowHwnd)
+  _isResponsiveWindow(windowHwnd) => !this.Hung.Has(windowHwnd)
   _readVisibleFrame(windowHwnd) => this.Frames.Get(windowHwnd, Map()).Clone()
   _toOuterFrame(windowHwnd, geometry) => geometry.Clone()
   _isMinimized(windowHwnd) => false
@@ -370,7 +372,7 @@ class SyntheticWorkspaceContractHiddenFrameBackend extends WindowsSyntheticWorks
       this.Frames[entry["plan"]["hwnd"]] := entry["frame"].Clone()
     }
     this.Batches.Push(batch)
-    return 0
+    return []
   }
 
   _moveWindow(windowHwnd, geometry) {
@@ -418,13 +420,35 @@ class SyntheticWorkspacesWindowsContractTests {
     backend._currentTransactionId := "switch-1"
     for windowPlan in plan["windows"]
       backend._trackHiddenFrame(windowPlan)
-    Yunit.Assert(!IsObject(backend._applyBatchedFrames(plan)), "the batch must succeed")
+    Yunit.Assert(!backend._applyBatchedFrames(plan).Length, "the batch must succeed")
     Yunit.Assert(backend.Batches.Length = 1 && backend.Batches[1].Length = 2, "all frames must move in one DeferWindowPos batch")
     Yunit.Assert(plan["windows"][1]["frameApplied"] && plan["windows"][2]["frameApplied"], "the window loop must not write the frames again")
     journal := backend._appliedByTransaction["switch-1"]
     Yunit.Assert(journal.Has(501) && journal.Has(502) && journal[501]["prior"]["geometry"]["left"] = 100, "rollback must know every batched write")
     Yunit.Assert(backend._hiddenByHwnd.Has(501) && !backend._hiddenByHwnd.Has(502) && backend._hiddenByHwnd[501]["frame"]["left"] = 100, "only the hidden window must be tracked, with its visible frame")
     Yunit.Assert(backend._isRectOutsideVirtualDesktop(backend.Frames[501]) && backend.Frames[502]["left"] = 600)
+  }
+
+  T_AHungWindowIsSkippedAndTheOtherFramesStillMove() {
+    backend := SyntheticWorkspaceContractHiddenFrameBackend()
+    first := Map("left", 100, "top", 80, "width", 400, "height", 300)
+    hung := Map("left", 600, "top", 80, "width", 400, "height", 300)
+    last := Map("left", 1100, "top", 80, "width", 400, "height", 300)
+    for windowHwnd, frame in Map(601, first, 602, hung, 603, last)
+      backend.Frames[windowHwnd] := frame.Clone()
+    backend.Hung[602] := true
+    offscreen := (frame) => Map("left", frame["left"] + 3000, "top", frame["top"], "width", frame["width"], "height", frame["height"])
+    plan := Map("transactionId", "switch-1", "windows", [CreateSyntheticWorkspaceContractFramePlan(601, "inactive", first, offscreen(first), true),
+      CreateSyntheticWorkspaceContractFramePlan(602, "inactive", hung, offscreen(hung), true), CreateSyntheticWorkspaceContractFramePlan(603, "inactive", last, offscreen(last), true)])
+    backend._currentTransactionId := "switch-1"
+    failed := backend._applyBatchedFrames(plan)
+    Yunit.Assert(failed.Length = 1 && failed[1]["hwnd"] = 602, "only the hung window must be reported")
+    Yunit.Assert(backend.Batches.Length = 1 && backend.Batches[1].Length = 2 && backend.Frames[601]["left"] = 3100 && backend.Frames[603]["left"] = 4100, "the windows before and after the hung window must still move")
+    Yunit.Assert(backend.Frames[602]["left"] = 600 && !plan["windows"][2].Get("frameApplied", false), "the hung window must not get a write")
+    for failedPlan in failed
+      backend._recordWindowFailure(plan, failedPlan)
+    result := backend._windowFailureResult(plan)
+    Yunit.Assert(!result["success"] && !result["unsafeStack"] && InStr(result["reason"], "set-frame"), "a skipped window is logged as a partial placement, not an unsafe stack")
   }
 
   T_EmergencyRestoreReturnsHiddenWindowsToTheirDesiredFrames() {

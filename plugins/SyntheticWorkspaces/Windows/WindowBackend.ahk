@@ -267,6 +267,9 @@ class WindowsSyntheticWorkspaceWindowBackend {
     windowClass := snapshot.Get("windowClass", "")
     if (hasFrame && WindowsSyntheticWorkspaceWindowBackend.SHELL_CLASSES.Has(windowClass))
       return Map("class", "shell", "reason", "window is part of the Windows shell")
+    ; Windows shows a "Ghost" copy of a window that does not respond. The real window keeps its card, so the copy gets none.
+    if (windowClass == "Ghost")
+      return Map("class", "ignored", "reason", "window is the system copy of a window that is not responding")
     if (!snapshot.Get("visible", false))
       return Map("class", "ignored", "reason", "window is hidden")
     if (snapshot.Get("cloaked", false))
@@ -285,8 +288,7 @@ class WindowsSyntheticWorkspaceWindowBackend {
       return Map("class", "unsupported", "reason", "window process is protected or unreadable")
     if (snapshot.Get("elevated", false) && !this._hostElevated)
       return Map("class", "unsupported", "reason", "window needs an elevated Haribol process")
-    if (!snapshot.Get("responsive", true))
-      return Map("class", "unsupported", "reason", "window is not responding")
+    ; A window that is not responding stays managed: it keeps its workspace and overview card. Placement skips native writes to it until it responds.
     if (snapshot.Get("ownerHwnd", 0) || snapshot.Get("rootOwnerHwnd", snapshot.Get("hwnd", 0)) != snapshot.Get("hwnd", 0))
       return Map("class", "owned-dialog", "reason", "window follows its root owner")
     if (snapshot.Get("globalWindow", false))

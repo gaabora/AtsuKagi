@@ -429,6 +429,27 @@ class SyntheticWorkspacesThumbnailTests {
     fixture.Advance(500)
     Yunit.Assert(!fixture.Worker.Jobs.Length && !fixture.Coordinator._prehide.Count, "Windows cannot capture a minimized window; it keeps its last image")
   }
+
+  T24_AHungWindowKeepsItsLastImageAndIsNotCaptured() {
+    fixture := WorkspaceThumbnailCoordinatorFixture()
+    record := fixture.AddRecord()
+    fixture.Show(record)
+    fixture.Advance(1)
+    fixture.Complete(1)
+    Yunit.Assert(fixture.Updates.Length = 1 && fixture.Updates[1].uri != "")
+    ; The window backend keeps a hung window managed and reports responsive=false.
+    fixture.Cache.Upsert(Map("hwnd", 100, "pid", 1000, "classification", "managed", "classificationReason", "test", "executablePath", "example.exe",
+      "visible", true, "minimized", false, "responsive", false, "geometry", Map("left", 0, "top", 0, "width", 900, "height", 600)), "workspace-test")
+    fixture.Advance(1)
+    fixture.Advance(300000)
+    image := fixture.Coordinator.GetImage(record.RuntimeRecordId)
+    Yunit.Assert(image is Map && image["dataUri"] != "", "the hung window must keep its last image")
+    Yunit.Assert(fixture.Worker.Jobs.Length = 1 && fixture.Updates.Length = 1, "a hung window must not be captured and its image must not be cleared")
+    fixture.Coordinator.SetPreviewVisible(Map())
+    fixture.Show(record)
+    fixture.Advance(20)
+    Yunit.Assert(fixture.Updates.Length = 2 && fixture.Updates[2].uri != "", "opening the overview again shows the last image")
+  }
 }
 
 class WorkspaceThumbnailTestDiagnostics {
