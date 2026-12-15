@@ -816,7 +816,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
       this._callbackNames.Push(commandName)
     }
     if (this._renderer = "v2") {
-      for commandName in ["ResizeWorkspaceWindow", "StageWorkspaceLayout", "SetWindowOutlineColor", "SetWorkspaceAppearance", "SetWorkspaceEditorFocus"] {
+      for commandName in ["ResizeWorkspaceWindow", "StageWorkspaceLayout", "SetWindowOutlineColor", "SetWorkspaceAppearance", "SetWorkspaceEditorFocus", "ReportOverviewRefusal"] {
         view.AddCallbackToScript(commandName, this._dispatchCommand.Bind(this, commandName))
         this._callbackNames.Push(commandName)
       }
@@ -915,6 +915,22 @@ class WindowsSyntheticWorkspaceOverviewHost {
       try this.OnTiming.Call(stage, elapsedMs)
   }
 
+  static REFUSAL_GESTURES := Map("move", true, "resize", true, "divider", true)
+  static REFUSAL_CODES := Map("tile-too-small", true, "tile-split-limit", true, "no-drop-target", true, "action-unavailable", true, "source-changed", true, "tile-changed", true, "other", true)
+
+  ; Log a gesture that the overview refused before it sent a command. Only fixed codes are written, so the log never holds titles or frames.
+  _reportRefusal(request) {
+    if (!this._latestState.Get("isOpen", false) || request.Count != 3 || !(request.Get("overviewSessionId", -1) is Integer) || request["overviewSessionId"] != this._latestState.Get("overviewSessionId", 0))
+      return false
+    gesture := request.Get("gesture", "")
+    reason := request.Get("reason", "")
+    if (Type(gesture) != "String" || !WindowsSyntheticWorkspaceOverviewHost.REFUSAL_GESTURES.Has(gesture) || Type(reason) != "String" || !WindowsSyntheticWorkspaceOverviewHost.REFUSAL_CODES.Has(reason))
+      return false
+    if (IsObject(this.Diagnostics))
+      try this.Diagnostics.Write("overview.refused", Map("gesture", gesture, "reason", reason), -1, "warn")
+    return true
+  }
+
   _dispatchCommand(commandName, view, payload:="") {
     requestId := ""
     scopeStarted := false
@@ -943,6 +959,8 @@ class WindowsSyntheticWorkspaceOverviewHost {
           this._openGroup.EditorHost := 0
         return true
       }
+      if (commandName = "ReportOverviewRefusal")
+        return this._reportRefusal(request)
       isDraftEdit := this._renderer = "v2" && (commandName = "MoveWorkspaceWindow" || commandName = "ResizeWorkspaceWindow" || commandName = "StageWorkspaceLayout")
       if (commandName != "GetWorkspaceOverviewState" && !isDraftEdit && IsObject(this.OnCommandStarted)) {
         this.OnCommandStarted.Call()

@@ -4,6 +4,17 @@ import { decodeImage, Thumbnails } from './thumbnails';
 import { prepareZoomIn, zoomOut } from './zoom';
 import { changeTileShare, dockTile, hasTile, parseTileRoot, removeTile, tileArea, tileFrames, tileHit, type TileDivider, type TileEdge, type TileRoot } from './tile-layout';
 
+export type RefusalCode = 'tile-too-small' | 'tile-split-limit' | 'no-drop-target' | 'action-unavailable' | 'source-changed' | 'tile-changed' | 'other';
+
+export function refusalCode(reason: string): RefusalCode {
+  if (reason.startsWith('A window does not fit')) return 'tile-too-small';
+  if (reason.startsWith('This tile cannot be split')) return 'tile-split-limit';
+  if (reason.startsWith('Drop the window')) return 'no-drop-target';
+  if (reason.startsWith('The source window changed')) return 'source-changed';
+  if (reason.startsWith('The tile layout changed')) return 'tile-changed';
+  if (reason.startsWith('The window action is unavailable') || reason.startsWith('Wait for') || reason.startsWith('Workspace switching is stopped') || reason.startsWith('Loading')) return 'action-unavailable';
+  return 'other';
+}
 type Transport = (command: Command) => Promise<unknown>;
 type JournalRow = { at: number; line: string };
 type Gesture = {
@@ -51,7 +62,14 @@ export class Controller {
   private listeners = new Set<(value: View) => void>();
   private thumbs = new Thumbnails(decodeImage, () => this.render());
 
-  constructor(private readonly transport: Transport, private readonly editorFocus?: (session: number, focused: boolean) => void) {}
+  constructor(private readonly transport: Transport, private readonly editorFocus?: (session: number, focused: boolean) => void,
+    private readonly reportRefusal?: (session: number, gesture: string, reason: RefusalCode) => void) {}
+
+  // Tell the host why a gesture was refused before any command was sent. Only a fixed code goes out, never a title or a frame.
+  private refused(gesture: string, reason: string) {
+    if (!reason || !this.state) return;
+    try { this.reportRefusal?.(this.state.session, gesture, refusalCode(reason)); } catch { /* Diagnostics must not break the gesture. */ }
+  }
 
   subscribe = (listener: (value: View) => void) => {
     this.listeners.add(listener);
@@ -562,7 +580,7 @@ export class Controller {
     if (this.dividerGesture) {
       this.releaseDivider();
       this.dividerPreview = null;
-      if (reason) { this.localError = reason; this.log('CANCEL divider | ' + reason); }
+      if (reason) { this.localError = reason; this.log('CANCEL divider | ' + reason); this.refused('divider', reason); }
       this.render();
       return;
     }
@@ -573,7 +591,7 @@ export class Controller {
     }
     this.release();
     if (!this.drop) this.ghost = null;
-    if (reason) { this.localError = reason; this.log('CANCEL ' + gesture.kind + ' | ' + reason); }
+    if (reason) { this.localError = reason; this.log('CANCEL ' + gesture.kind + ' | ' + reason); this.refused(gesture.kind, reason); }
     this.render();
   };
 
@@ -584,7 +602,7 @@ export class Controller {
     this.ghost = { ...ghost, workspaceId: '', candidate: { ...ghost.candidate, visual }, pending: true, tile: undefined, landing: undefined, shifts: undefined };
     this.drop = { session: gesture.session };
     this.release();
-    if (reason) { this.localError = reason; this.log('CANCEL ' + gesture.kind + ' | ' + reason); }
+    if (reason) { this.localError = reason; this.log('CANCEL ' + gesture.kind + ' | ' + reason); this.refused(gesture.kind, reason); }
     this.render();
   }
 

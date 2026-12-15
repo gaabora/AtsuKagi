@@ -7,7 +7,7 @@ import '@karatala/ui-theme/komandir.css';
 import './overview-shell.css';
 
 type Callback = (input: string) => unknown | Promise<unknown>;
-type HostCallbacks = Partial<Record<Command['name'] | 'SetWorkspaceEditorFocus', Callback>>;
+type HostCallbacks = Partial<Record<Command['name'] | 'SetWorkspaceEditorFocus' | 'ReportOverviewRefusal', Callback>>;
 type HostObjects = HostCallbacks & { sync?: HostCallbacks };
 
 declare global {
@@ -27,6 +27,11 @@ const controller = new Controller(async command => {
   const host = hostObjects?.SetWorkspaceEditorFocus ? hostObjects : hostObjects?.sync;
   try { void Promise.resolve(host?.SetWorkspaceEditorFocus?.(JSON.stringify({ overviewSessionId, focused: Number(focused) }))).catch(() => {}); }
   catch { /* The view may already be closing. */ }
+}, (overviewSessionId, gesture, reason) => {
+  const hostObjects = window.chrome?.webview?.hostObjects;
+  const host = hostObjects?.ReportOverviewRefusal ? hostObjects : hostObjects?.sync;
+  try { void Promise.resolve(host?.ReportOverviewRefusal?.(JSON.stringify({ overviewSessionId, gesture, reason }))).catch(() => {}); }
+  catch { /* An older host has no refusal log. */ }
 });
 Object.assign(window, { WorkspaceOverview: {
   prepareOpen: (state: unknown, warm: unknown, milliseconds: unknown) => {

@@ -540,9 +540,17 @@ class SyntheticWorkspacesOverviewHostTests {
     peer := host.PeerView
     try {
       host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7, "isOpen", true, "overviewSessionId", 3), false, true)
-      Yunit.assert(view.Callbacks.Count = 11 && peer.Callbacks.Count = 11 && view.Callbacks.Has("ResizeWorkspaceWindow") && view.Callbacks.Has("StageWorkspaceLayout") && peer.Callbacks.Has("SetWindowOutlineColor") && peer.Callbacks.Has("SetWorkspaceAppearance"))
+      Yunit.assert(view.Callbacks.Count = 12 && peer.Callbacks.Count = 12 && view.Callbacks.Has("ReportOverviewRefusal") && view.Callbacks.Has("ResizeWorkspaceWindow") && view.Callbacks.Has("StageWorkspaceLayout") && peer.Callbacks.Has("SetWindowOutlineColor") && peer.Callbacks.Has("SetWorkspaceAppearance"))
       Yunit.assert(!peer.Callbacks["SetWorkspaceEditorFocus"].Call(peer, '{"focused":1,"overviewSessionId":2}'))
       Yunit.assert(peer.Callbacks["SetWorkspaceEditorFocus"].Call(peer, '{"focused":1,"overviewSessionId":3}') && IsObject(host._openGroup.EditorHost))
+      host.Diagnostics := SyntheticOverviewHostRefusalLog()
+      commandCount := host.Commands.Length
+      Yunit.assert(view.Callbacks["ReportOverviewRefusal"].Call(view, '{"overviewSessionId":3,"gesture":"move","reason":"tile-too-small"}'), "a UI refusal is logged")
+      Yunit.assert(!view.Callbacks["ReportOverviewRefusal"].Call(view, '{"overviewSessionId":3,"gesture":"move","reason":"C:\\Private"}'), "only fixed reason codes are logged")
+      Yunit.assert(!view.Callbacks["ReportOverviewRefusal"].Call(view, '{"overviewSessionId":2,"gesture":"move","reason":"other"}'), "a stale session is ignored")
+      Yunit.assert(host.Diagnostics.Entries.Length = 1 && host.Diagnostics.Entries[1].stage = "overview.refused" && host.Diagnostics.Entries[1].details["reason"] = "tile-too-small" && host.Diagnostics.Entries[1].details["gesture"] = "move")
+      Yunit.assert(host.Commands.Length = commandCount, "a refusal report is not a workspace command")
+      host.Diagnostics := 0
       Yunit.assert(host._assetResourcePath("overview.js") == "plugins\SyntheticWorkspaces\ui-v2\overview.js")
       Yunit.assert(legacy._assetResourcePath("overview.js") == "plugins\SyntheticWorkspaces\ui\overview.js")
       Yunit.assert(view.Control.Routes.Count = 3 && peer.Control.Routes.Count = 3, "v2 must not expose extra URLs")
@@ -1241,5 +1249,15 @@ class SyntheticOverviewHostScopeAdapter extends SyntheticOverviewHostTestAdapter
     if (this.CheckScope)
       this.SerializedInScope := this.ScopeDepth = 1
     return super._stringify(value)
+  }
+}
+
+class SyntheticOverviewHostRefusalLog {
+  __New() {
+    this.Entries := []
+  }
+
+  Write(stage, details:=0, startedAt:=-1, level:="debug") {
+    this.Entries.Push({stage: stage, details: details, level: level})
   }
 }
