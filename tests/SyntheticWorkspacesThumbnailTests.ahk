@@ -398,6 +398,37 @@ class SyntheticWorkspacesThumbnailTests {
       for key, value in entry.details
         Yunit.Assert(!InStr(value, "data:image"), "the journal never holds image data")
   }
+
+  T22_CaptureBeforeHideStartsAtOnceAndKeepsTheImageHidden() {
+    fixture := WorkspaceThumbnailCoordinatorFixture()
+    first := fixture.AddRecord()
+    second := fixture.AddRecord(200, 2000)
+    fixture.Ready := false
+    Yunit.Assert(fixture.Coordinator.CaptureBeforeHide([first.RuntimeRecordId, second.RuntimeRecordId]))
+    Yunit.Assert(fixture.Worker.Jobs.Length = 1 && fixture.Worker.Jobs[1].hwnd = 100, "the first capture starts before the switch, also while the runtime is busy")
+    fixture.Worker.Jobs[1].callback.Call("data:image/jpeg;base64,AAAA")
+    fixture.Ready := true
+    fixture.Advance(1)
+    fixture.Advance(1)
+    Yunit.Assert(fixture.Worker.Jobs.Length = 2 && fixture.Worker.Jobs[2].hwnd = 200, "the next window follows when the runtime is free")
+    fixture.Complete(2)
+    Yunit.Assert(!fixture.Updates.Length, "a hidden card gets no image message")
+    Yunit.Assert(fixture.Coordinator.GetImage(first.RuntimeRecordId) is Map && fixture.Coordinator.GetImage(second.RuntimeRecordId) is Map, "the images wait in the cache for the next overview")
+    fixture.Advance(500)
+    Yunit.Assert(fixture.Worker.Jobs.Length = 2, "one capture per window, no repeat")
+    fixture.Show(first)
+    fixture.Advance(1)
+    Yunit.Assert(fixture.Updates.Length = 1 && fixture.Updates[1].uri != "", "opening the overview shows the cached image")
+  }
+
+  T23_CaptureBeforeHideSkipsAMinimizedWindow() {
+    fixture := WorkspaceThumbnailCoordinatorFixture()
+    minimized := fixture.AddRecord(100, 1000, 900, 600, 0, true)
+    Yunit.Assert(fixture.Coordinator.CaptureBeforeHide([minimized.RuntimeRecordId]))
+    fixture.Advance(1)
+    fixture.Advance(500)
+    Yunit.Assert(!fixture.Worker.Jobs.Length && !fixture.Coordinator._prehide.Count, "Windows cannot capture a minimized window; it keeps its last image")
+  }
 }
 
 class WorkspaceThumbnailTestDiagnostics {

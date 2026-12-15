@@ -16,6 +16,8 @@ class SyntheticWorkspaceThumbnailCoordinator {
     this._visible := Map()
     this._dirty := Map()
     this._replayPending := Map()
+    ; Windows that a switch is about to hide. Each gets one capture, then leaves this map.
+    this._prehide := Map()
     this._flight := 0
     this._scheduledAt := -1
     ; Time when the preview set became non-empty, for the first-image trace. -1 when nothing is visible or the first image was already traced.
@@ -56,8 +58,39 @@ class SyntheticWorkspaceThumbnailCoordinator {
     this._images.Clear()
     this._observed := Map()
     this._visible := Map()
+    this._prehide := Map()
     this._dirty := Map()
     this._replayPending := Map()
+    return true
+  }
+
+  ; Capture windows that a switch is about to hide, best effort. The first request starts now, so the helper can read the window while the switch runs. A window that is minimized or protected by then keeps its last image.
+  CaptureBeforeHide(runtimeRecordIds) {
+    if (!this._started)
+      return false
+    for runtimeRecordId in runtimeRecordIds {
+      if (this._prehide.Has(runtimeRecordId))
+        continue
+      this._prehide[runtimeRecordId] := true
+      this._dirty[runtimeRecordId] := true
+    }
+    if (!this._dirty.Count)
+      return false
+    if (!IsObject(this._flight) && !this._workerBusy() && !this._ticking) {
+      this._ticking := true
+      try {
+        for runtimeRecordId in runtimeRecordIds {
+          if (A_Index > SyntheticWorkspaceThumbnailCoordinator.ObserveBatchSize)
+            break
+          if (this._dirty.Has(runtimeRecordId)) {
+            this._dirty.Delete(runtimeRecordId)
+            this._observe(runtimeRecordId)
+          }
+        }
+        this._startNext()
+      } finally this._ticking := false
+    }
+    this._requestTick(1)
     return true
   }
 
@@ -71,13 +104,13 @@ class SyntheticWorkspaceThumbnailCoordinator {
     else if (!this._visible.Count)
       this._visibleSince := -1
     for runtimeRecordId in previous {
-      if (!this._visible.Has(runtimeRecordId)) {
+      if (!this._visible.Has(runtimeRecordId) && !this._prehide.Has(runtimeRecordId)) {
         this._images.Hide(runtimeRecordId)
         if (this._replayPending.Has(runtimeRecordId))
           this._replayPending.Delete(runtimeRecordId)
       }
     }
-    if (IsObject(this._flight) && !this._visible.Has(this._flight.job["id"]))
+    if (IsObject(this._flight) && !this._wants(this._flight.job["id"]))
       this._cancelFlight()
     for runtimeRecordId in this._visible {
       if (!previous.Has(runtimeRecordId)) {
@@ -220,8 +253,7 @@ class SyntheticWorkspaceThumbnailCoordinator {
     identity := this._identity(record)
     if (this._observed.Has(runtimeRecordId) && this._observed[runtimeRecordId] !== identity)
       this._forget(runtimeRecordId)
-    visible := this._visible.Has(runtimeRecordId)
-    if (!visible)
+    if (!this._wants(runtimeRecordId))
       return
     geometry := record.State.Observed.Get("geometry", Map())
     width := geometry.Get("width", 0)
@@ -232,6 +264,13 @@ class SyntheticWorkspaceThumbnailCoordinator {
     }
     eligible := this._isEligible(record)
     this._images.Observe(runtimeRecordId, width, height, eligible, mode, true)
+    if (this._prehide.Has(runtimeRecordId)) {
+      if (!eligible || !this._images.Has(runtimeRecordId)) {
+        this._endPrehide(runtimeRecordId)
+        return
+      }
+      this._images.Require(runtimeRecordId)
+    }
     if (this._images.Has(runtimeRecordId))
       this._observed[runtimeRecordId] := identity
     if (IsObject(this._flight) && this._flight.job["id"] = runtimeRecordId) {
@@ -255,7 +294,7 @@ class SyntheticWorkspaceThumbnailCoordinator {
     flight := {job: job, finished: false, dataUri: "", startedAt: this._clock.Call()}
     this._flight := flight
     accepted := false
-    if (this._visible.Has(runtimeRecordId) && this._flight = flight)
+    if (this._wants(runtimeRecordId) && this._flight = flight)
       try accepted := this._worker.Start(record.Hwnd, record.Pid, this._workerFinished.Bind(this, job["generation"]))
     if (this._flight != flight) {
       if (accepted)
@@ -269,7 +308,7 @@ class SyntheticWorkspaceThumbnailCoordinator {
   }
 
   _workerFinished(generation, dataUri) {
-    if (!this._started || !IsObject(this._flight) || this._flight.job["generation"] != generation || this._flight.finished || !this._visible.Has(this._flight.job["id"]))
+    if (!this._started || !IsObject(this._flight) || this._flight.job["generation"] != generation || this._flight.finished || !this._wants(this._flight.job["id"]))
       return
     this._flight.finished := true
     this._flight.dataUri := dataUri
@@ -286,6 +325,8 @@ class SyntheticWorkspaceThumbnailCoordinator {
       return
     if (!matched) {
       this._traceCapture(runtimeRecordId, "stale", flight.startedAt)
+      if (this._prehide.Has(runtimeRecordId))
+        this._endPrehide(runtimeRecordId)
       this._observe(runtimeRecordId)
       this._flight := 0
       this._images.Complete(job)
@@ -294,7 +335,10 @@ class SyntheticWorkspaceThumbnailCoordinator {
     this._flight := 0
     this._traceCapture(runtimeRecordId, flight.dataUri != "" ? "image" : "empty", flight.startedAt)
     evicted := []
-    if (this._images.Complete(job, flight.dataUri, evicted)) {
+    completed := this._images.Complete(job, flight.dataUri, evicted)
+    if (this._prehide.Has(runtimeRecordId))
+      this._endPrehide(runtimeRecordId)
+    if (completed) {
       for evictedId in evicted
         this._notifyImage(evictedId, this._images.NextClearGeneration(), "")
       if (this._visible.Has(runtimeRecordId))
@@ -304,7 +348,7 @@ class SyntheticWorkspaceThumbnailCoordinator {
   }
 
   _matchesJob(record, job) {
-    if (!this._visible.Has(job["id"]) || !this._isManagedRoot(record) || !this._isEligible(record) || this._identity(record) !== this._observed.Get(job["id"], "") || !this._isCurrent(record) || this._isProtected(record))
+    if (!this._wants(job["id"]) || !this._isManagedRoot(record) || !this._isEligible(record) || this._identity(record) !== this._observed.Get(job["id"], "") || !this._isCurrent(record) || this._isProtected(record))
       return false
     mode := this._mode(record)
     if (mode = "off" || (!job["required"] && mode != "slow"))
@@ -313,7 +357,18 @@ class SyntheticWorkspaceThumbnailCoordinator {
     return geometry.Get("width", 0) = job["width"] && geometry.Get("height", 0) = job["height"]
   }
 
+  _wants(runtimeRecordId) => this._visible.Has(runtimeRecordId) || this._prehide.Has(runtimeRecordId)
+
+  ; A pre-hide capture is done. A card that is not on screen goes back to hidden and keeps its image.
+  _endPrehide(runtimeRecordId) {
+    this._prehide.Delete(runtimeRecordId)
+    if (!this._visible.Has(runtimeRecordId))
+      this._images.Hide(runtimeRecordId)
+  }
+
   _forget(runtimeRecordId) {
+    if (this._prehide.Has(runtimeRecordId))
+      this._prehide.Delete(runtimeRecordId)
     hadImage := this._images.HasImage(runtimeRecordId)
     this._images.Forget(runtimeRecordId)
     if (this._observed.Has(runtimeRecordId))

@@ -964,6 +964,7 @@ class SyntheticWorkspaceRuntime {
       this._drainCapturedWindowEvents()
       if (this._windowEventDeliveryFailed)
         throw Error("Native window event delivery failed before placement")
+      this._captureBeforeHide(plan)
       this._setTransactionPhase("apply", 1)
       applyResult := 0
       applyStartedAt := this._diagnosticNow()
@@ -1456,6 +1457,27 @@ class SyntheticWorkspaceRuntime {
   _clearAllPending() {
     for record in this.Cache.GetAll()
       record.State.Pending := Map()
+  }
+
+  ; Ask for one image of each window that this plan moves off the screen. Windows that will be minimized go first: Windows cannot capture them after that.
+  _captureBeforeHide(plan) {
+    if (!IsObject(this.ThumbnailCoordinator) || !HasMethod(this.ThumbnailCoordinator, "CaptureBeforeHide") || IsObject(plan["resizeWindow"]) || plan.Get("geometryOnly", false))
+      return
+    minimizing := []
+    moving := []
+    for windowPlan in plan["windows"] {
+      current := windowPlan["current"]
+      if (windowPlan["role"] != "inactive" || !current.Get("visible", false) || current.Get("minimized", false) || !(current.Get("geometry", 0) is Map) || !current["geometry"].Count || this._isOutsideMonitors(current["geometry"]))
+        continue
+      if (windowPlan.Get("applyMinimized", false))
+        minimizing.Push(windowPlan["runtimeRecordId"])
+      else
+        moving.Push(windowPlan["runtimeRecordId"])
+    }
+    for runtimeRecordId in moving
+      minimizing.Push(runtimeRecordId)
+    if (minimizing.Length)
+      try this.ThumbnailCoordinator.CaptureBeforeHide(minimizing)
   }
 
   ; Commit a plan whose placement was not fully confirmed. Workspace assignments and the destination stay. Each window keeps the frame Windows gave it; the cache reads it back. Nothing is rolled back and switching stays on.

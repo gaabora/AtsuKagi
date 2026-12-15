@@ -438,6 +438,24 @@ class SyntheticWorkspaceConfirmedRollbackBackend extends SyntheticWorkspacePlace
 }
 
 class SyntheticWorkspacesSwitchTests {
+   T05_SwitchAsksForAnImageOfEachWindowItHides() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(1503)])
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      try {
+         record := runtime.Cache.GetByHwnd(1503)
+         requests := []
+         runtime.ThumbnailCoordinator := {CaptureBeforeHide: (self, ids) => (requests.Push(ids.Clone()), true)}
+         placement.OnApply := (plan, backend) => requests.Push("apply")
+         Yunit.assert(record.WorkspaceId = model.GetActiveWorkspaceId() && runtime.SwitchWorkspace(model.GetWorkspaceIdForSlot("e")))
+         Yunit.assert(requests.Length = 2 && requests[1] is Array && requests[1].Length = 1 && requests[1][1] = record.RuntimeRecordId && requests[2] = "apply", "the capture request goes out before the windows move")
+      } finally {
+         runtime.ThumbnailCoordinator := 0
+         runtime.Stop()
+      }
+   }
    T04_StackRepairRunsAtMostOncePerInterval() {
       model := CreateSyntheticWorkspaceSwitchModel()
       placement := SyntheticWorkspacePlacementBackendTestDouble()

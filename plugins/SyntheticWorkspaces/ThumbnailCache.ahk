@@ -52,6 +52,15 @@ class SyntheticWorkspaceThumbnailCache {
     return true
   }
 
+  ; Ask for a new image of a row now, also when its size did not change.
+  Require(runtimeRecordId) {
+    row := this._rows.Get(runtimeRecordId, 0)
+    if (!IsObject(row) || (IsObject(this._running) && this._running["id"] = runtimeRecordId))
+      return false
+    row.requiredAt := this._clock.Call()
+    return true
+  }
+
   Hide(runtimeRecordId) {
     row := this._rows.Get(runtimeRecordId, 0)
     if (!IsObject(row) || !row.previewVisible)
