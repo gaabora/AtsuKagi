@@ -185,32 +185,28 @@ Drag eligibility and workspace eligibility are different. Do not reuse a private
 
 Use a low-rate reconciliation scan, recommended every one or two seconds, to find missed events. Scan only properties needed to repair the model. Pause or reduce scanning while a switch transaction applies.
 
-Expected native events from a transaction update observed state without starting another switch. An unexpected create, destroy, geometry, stack, or focus event marks the plan stale and follows the bounded replan rule in [`STATE-6`](#state-6).
+Native events during a placement pass only update observed state. They never stop, repeat or roll back the pass. A user move of a window that the pass does not move is kept. Only an event-delivery failure stops switching.
 
 <a id="state-6"></a>
 ## STATE-6: Workspace switching and recovery
 
 ### Transaction
 
-A switch is one guarded transaction:
+A switch is one best-effort placement pass:
 
 1. Validate the destination slot and resolve its current workspace ID.
-2. Refresh the window cache before saving current geometry or focus.
-3. Build an in-memory candidate with refreshed geometry, focus history, and a rollback snapshot.
-4. Resolve owner groups, dialogs, unsupported windows, and monitor groups.
-5. Prepare geometry, z-order, topmost, cover, and focus operations without changing the desktop.
-6. Start one transaction guard and mark each expected property as pending.
-7. Apply prepared geometry in batches.
-8. Keep successfully moved unsupported windows outside the virtual desktop, then stack complete manageable root-owner groups in this normal order: inactive groups, all monitor covers as one band, active groups, and Haribol! shell UI. In `offscreen` mode, step 7 writes the hidden frames and destination frames in one `DeferWindowPos` batch without z-order or activation changes. There are no covers and no inactive band; only the shell and special topmost bands move.
-9. Handle approved topmost windows outside the normal band.
-10. Focus the valid last-active runtime window or the next valid entry in runtime focus history.
-11. Read back geometry, stack bands, covers, and foreground focus.
-12. Run at most one bounded refresh, replan, and repair pass.
-13. On failure, restore only snapshot properties that still match values applied by this transaction.
-14. If safe stacking of covers or manageable windows cannot be restored, remove every cover and make all manageable windows reachable. A rejected unsupported offscreen move follows the reported exception in [`STATE-4`](#state-4-special) and does not remove covers.
-15. Commit `activeWorkspaceId`, geometry, focus history, and candidate state only after successful verification.
-16. Clear pending state and the transaction guard through one cleanup path, then save and publish one new model revision.
+2. Refresh the window cache from events (or a full scan when the event queue is not settled).
+3. Commit workspace assignments in the model. Placement results never undo them.
+4. Resolve owner groups, dialogs, unsupported windows, and monitor groups, and prepare geometry, z-order, topmost, cover, and focus operations.
+5. Ask for one thumbnail of each visible window that the pass hides, windows that will be minimized first.
+6. Deliver queued events, then apply the plan once. In `offscreen` mode one `DeferWindowPos` batch writes the hidden and destination frames without z-order or activation changes. In `cover` mode stack inactive groups, all covers as one band, active groups, and the Haribol! shell.
+7. Focus the valid last-active window or the next valid entry in focus history, best effort. Raise the shell band after focus.
+8. Check the result once and read the windows back, for the log and the cache only.
+9. Commit `activeWorkspaceId`, focus history, layouts, and desired state. A window that refused its frame keeps the frame Windows gave it; `placement.partial` logs the reason. There is no retry, replan, rollback, or switching stop.
+10. When the shell band or covers may be out of order, request one stack repair. Stack repair runs at most once per second, except after a monitor change or a saved-state restore.
+11. Clear the pass guard through one cleanup path, then save and publish one new model revision.
 
+Only an event-delivery failure still rolls back and stops switching, because the cache can no longer be trusted. Restore all stays a user action.
 Each pending entry records the transaction ID, runtime record ID, property, prior value, and expected target. A failed transaction does not change or save `activeWorkspaceId`.
 
 A successful native apply can return before Windows finishes an asynchronous operation, including a foreground change. Keep the guard and pending entries active while reading back the result. The Windows backend allows one 250 ms confirmation window per apply. Process captured events between checks. Stop waiting on a real external change, service stop, or event-delivery failure. Do not send the placement or focus request again during this wait. Keep the final read-back, commit barriers, and single repair limit. This window does not put a hard time limit on an individual native read or event callback.
