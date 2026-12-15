@@ -28,6 +28,8 @@ The Dec 15 log shows a 165 s overview open, a resize followed by a failed native
 ## 3. Separate the overview from native placement
 
 - [ ] Keep a warm WebView in an independent process. Close and release its input and topmost windows even if the placement worker does not answer. Test a stalled worker, a stalled renderer and cleanup on exit. Keep the existing host until this path passes.
+  - ✅ Add the standalone process worker and bounded PID-checked local pipe. Hidden native tests cover opening the real view, local close without parent polling, warm HWND reuse, shutdown and a broken parent channel. Pipe tests cover Unicode, queue limits and wrong peer PID.
+  - [ ] Connect asynchronous command replies, trusted sending-monitor context, thumbnail permissions and native transition barriers to the main engine. The prototype explicitly refuses engine actions and is not enabled in the plugin. A parent-stalled close is tested; a fully stalled renderer and production input ownership are not yet tested.
 
 ## 4. Reveal the destination without fading through black
 
