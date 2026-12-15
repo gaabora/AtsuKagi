@@ -1423,6 +1423,46 @@ class SyntheticWorkspacesOverviewTests {
       Yunit.assert(fixture.Overview.ApplyAndHide() && runtime.LastDraft["edits"][current.RuntimeRecordId]["layoutKind"] = "float")
     } finally fixture.Stop()
   }
+
+  T48_PlainMoveIntoOrOutOfLiveTilesFloatsOverThem() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      runtime := fixture.Runtime
+      fixture.Overview.UseOverviewV2 := true
+      runtime.TilingEnabled := true
+      tiled := runtime.Cache.GetByHwnd(1001)
+      tiled.State.Observed["resizable"] := true
+      outsider := runtime.Cache.GetByHwnd(1002)
+      runtime.TileRoots["workspace-1|monitor-a"] := Map("windowId", tiled.RuntimeRecordId)
+      fixture.Overview.Show()
+      state := fixture.Overview.GetState()
+      sender := Map("key", "monitor-a", "workLeft", 0, "workTop", 0, "workWidth", 1000, "workHeight", 800)
+      frame := SyntheticOverviewTestCardFrame(state, outsider.RuntimeRecordId)
+      placement := Map("monitorKey", "monitor-a", "left", 300, "top", 200, "width", frame["width"], "height", frame["height"])
+      payload := Map("requestId", "float-in", "basedOnRevision", state["commandRevision"], "overviewSessionId", state["overviewSessionId"], "runtimeRecordId", outsider.RuntimeRecordId, "workspaceId", "workspace-1", "placement", placement)
+      reply := fixture.Overview.HandleCommand("MoveWorkspaceWindow", payload, sender)
+      Yunit.assert(reply["ok"], "a plain move into a workspace with tiles must float over the tiles: " reply.Get("error", Map()).Get("message", ""))
+      Yunit.assert(fixture.Overview._draft[outsider.RuntimeRecordId]["layoutKind"] = "float" && fixture.Overview._draft[outsider.RuntimeRecordId]["workspaceId"] = "workspace-1")
+      state := reply["state"]
+      tiledFrame := SyntheticOverviewTestCardFrame(state, tiled.RuntimeRecordId)
+      placement := Map("monitorKey", "monitor-a", "left", tiledFrame["left"], "top", tiledFrame["top"], "width", tiledFrame["width"], "height", tiledFrame["height"])
+      payload := Map("requestId", "tile-out", "basedOnRevision", state["commandRevision"], "overviewSessionId", state["overviewSessionId"], "runtimeRecordId", tiled.RuntimeRecordId, "workspaceId", "workspace-3", "placement", placement)
+      refused := fixture.Overview.HandleCommand("MoveWorkspaceWindow", payload, sender)
+      Yunit.assert(!refused["ok"] && InStr(refused["error"]["message"], "out of its tile"), "a window in a tile must leave the tile tree first")
+      Yunit.assert(fixture.Overview.ApplyAndHide() && runtime.LastDraft["edits"][outsider.RuntimeRecordId]["layoutKind"] = "float", "the floating move is applied")
+    } finally fixture.Stop()
+  }
+}
+
+
+SyntheticOverviewTestCardFrame(state, runtimeRecordId) {
+  for workspace in state["workspaces"] {
+    for window in workspace["windows"] {
+      if (window["runtimeRecordId"] = runtimeRecordId)
+        return window["geometry"]
+    }
+  }
+  throw Error("The test card is missing")
 }
 
 TrySyntheticOverviewMidCommandPush(fixture, counts) {

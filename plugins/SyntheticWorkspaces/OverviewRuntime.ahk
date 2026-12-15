@@ -925,12 +925,7 @@ class SyntheticWorkspaceOverviewRuntime {
     }
     if (!IsObject(card) || !IsObject(destination) || !card["canPlace"])
       throw ValueError("The selected window cannot be placed in this workspace")
-    for workspace in [source, destination] {
-      for monitorKey in workspace["tiledMonitorKeys"] {
-        if (monitorKey = target["monitorKey"])
-          throw ValueError("This workspace has tiling enabled on the selected monitor")
-      }
-    }
+    floats := this._floatsOverTiles(runtimeId, source, destination, target["monitorKey"])
     prior := card["geometry"]
     left := viewMonitor.Get("left", target["workLeft"])
     top := viewMonitor.Get("top", target["workTop"])
@@ -960,11 +955,37 @@ class SyntheticWorkspaceOverviewRuntime {
     target["sourceWorkspaceId"] := previous["sourceWorkspaceId"]
     target["workspaceId"] := workspaceId
     target["expected"] := previous["expected"]
+    if (floats)
+      target["layoutKind"] := "float"
     if (!target.Get("restoreMaximized", false) && workspaceId = pin["sourceWorkspaceId"] && this._sameFrame(pin["preview"], target)) {
       if (this._draft.Has(runtimeId))
         this._draft.Delete(runtimeId)
     } else this._draft[runtimeId] := target
     this._draftRevision += 1
+  }
+
+  ; A plain move or resize into or out of a workspace with live tiles on this monitor makes the window float over the tiles. Return true when it floats.
+  ; Refuse only an old template layout, and a window that still has a tile in its source workspace: the tile tree must change first.
+  _floatsOverTiles(runtimeId, source, destination, monitorKey) {
+    floats := false
+    for workspace in [source, destination] {
+      tiled := false
+      for tiledKey in workspace["tiledMonitorKeys"] {
+        if (tiledKey == monitorKey)
+          tiled := true
+      }
+      if (!tiled)
+        continue
+      root := this._viewTileRoot(workspace, monitorKey)
+      if (Type(root) = "Integer" || !this._tileEditingEnabled())
+        throw ValueError("This workspace has tiling enabled on the selected monitor")
+      tileIds := Map()
+      SyntheticWorkspaceTiles.Validate(root, tileIds)
+      if (workspace = source && tileIds.Has(runtimeId))
+        throw ValueError("Move a window out of its tile before removing it")
+      floats := true
+    }
+    return floats
   }
 
   _isDraftResizeAnchored(prior, target) {
