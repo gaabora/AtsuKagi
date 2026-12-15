@@ -196,6 +196,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
     }
     showStartedAt := A_TickCount
     this._webView.Show((activate ? "" : "NA ") this._showOptions(monitor))
+    this._fitWebView()
     this._visualsHidden := false
     if (!queuedOpening)
       this._sendViewState(state)
@@ -1020,6 +1021,15 @@ class WindowsSyntheticWorkspaceOverviewHost {
         return monitor
     }
     return monitors[1]
+  }
+
+  ; Size the WebView to the whole window after each show. The library resizes it only on a Size event, and a missed event left the page at its 640 x 480 start size in one corner.
+  _fitWebView() {
+    try {
+      this._webView.GetClientPos(,, &width, &height)
+      if (width > 0 && height > 0)
+        this._webView.Control.Move(0, 0, width, height)
+    }
   }
 
   _showOptions(monitor) {
