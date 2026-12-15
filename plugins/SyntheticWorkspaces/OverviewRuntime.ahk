@@ -789,7 +789,8 @@ class SyntheticWorkspaceOverviewRuntime {
         if (!cards.Has(runtimeId) || claimed.Has(runtimeId) || otherMonitorTiles.Has(runtimeId) || (runtimeId = movedId ? movedTo != workspaceId : cards[runtimeId].WorkspaceId != workspaceId))
           throw ValueError("A tile refers to the wrong workspace or window")
         ; Use the same rule as the apply step, so a staged tile does not fail later.
-        if (HasMethod(this.Runtime, "GetOverviewTileRefusal") && (refusal := this.Runtime.GetOverviewTileRefusal(runtimeId, monitorKey)) != "")
+        restores := cards[runtimeId].Card.Get("maximized", false) && cards[runtimeId].Card["canResize"]
+        if (HasMethod(this.Runtime, "GetOverviewTileRefusal") && (refusal := this.Runtime.GetOverviewTileRefusal(runtimeId, monitorKey, restores)) != "")
           throw ValueError("This window cannot use a tile: " runtimeId " " refusal)
         claimed[runtimeId] := true
       }
@@ -847,7 +848,9 @@ class SyntheticWorkspaceOverviewRuntime {
   _stageLayoutFrame(draft, info, runtimeId, workspaceId, frame, monitor, viewMonitor, monitors, layoutKind, force:=false) {
     pin := this._draftBasePins.Get(runtimeId, 0)
     card := info.Card
-    if (!(pin is Map) || !card["canPlace"] || card.Get("maximized", false) || !this._validFrame(frame))
+    ; A maximized window can take a tile: the apply step restores it to normal first. It cannot float with a new frame here.
+    restores := card.Get("maximized", false) && layoutKind = "tile" && card["canResize"]
+    if (!(pin is Map) || !card["canPlace"] || (card.Get("maximized", false) && !restores) || !this._validFrame(frame))
       throw ValueError("A layout window is no longer available")
     prior := card["geometry"]
     left := viewMonitor.Get("left", monitor["workLeft"])
@@ -866,7 +869,7 @@ class SyntheticWorkspaceOverviewRuntime {
     if (((layoutKind = "tile" || changesSize) && !card["canResize"])
       || (changesSize && (frame["width"] < Min(160, original["width"]) || frame["height"] < Min(64, original["height"]))))
       throw ValueError("A layout window does not fit at this size")
-    if (!force && workspaceId = pin["sourceWorkspaceId"] && this._sameFrame(original, frame) && this._sameFrame(prior, frame)) {
+    if (!force && !restores && workspaceId = pin["sourceWorkspaceId"] && this._sameFrame(original, frame) && this._sameFrame(prior, frame)) {
       if (draft.Has(runtimeId))
         draft.Delete(runtimeId)
       return
@@ -874,6 +877,8 @@ class SyntheticWorkspaceOverviewRuntime {
     edit := this._frameFields(frame)
     edit["monitorKey"] := monitor["key"], edit["layoutKind"] := layoutKind
     edit["sourceWorkspaceId"] := pin["sourceWorkspaceId"], edit["workspaceId"] := workspaceId, edit["expected"] := original
+    if (restores)
+      edit["restoreMaximized"] := true
     for field in ["workLeft", "workTop", "workRight", "workBottom"]
       edit[field] := monitor[field]
     draft[runtimeId] := edit

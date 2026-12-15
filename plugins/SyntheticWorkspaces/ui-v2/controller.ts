@@ -384,17 +384,18 @@ export class Controller {
       return { space, candidate, layout: space.tilePreview && !current.card.maximized ? { updates: [this.tileUpdate(space, space.tilePreview.root)], move } : undefined };
     }
     if (!current.card.canPlace || current.card.frame.width !== gesture.card.frame.width || current.card.frame.height !== gesture.card.frame.height) return null;
-    if (current.card.maximized) {
-      if (space === current.space) return null;
-      const frame = current.card.frame;
-      return { space, candidate: { frame, visual: project(frame, monitor, cellRect), guideX: null, guideY: null } };
-    }
     const from = current.space;
     const sourceTree = from.tilePreview?.root ?? '';
     const sourceTiled = hasTile(sourceTree, current.card.id);
     const targetTree = space.tilePreview?.root ?? '';
     const previous = this.ghost?.workspaceId === space.id ? this.ghost.tile?.hit : undefined;
     const hit = space.tilePreview && !event.altKey ? tileHit(targetTree, monitor, cellRect, cursor, current.card.id, previous) : null;
+    // A maximized card dropped on a tile is restored to normal and takes the tile. Anywhere else it stays maximized.
+    if (current.card.maximized && !(current.card.canResize && hit && (hit.edge !== 'center' || !hit.targetId))) {
+      if (space === current.space) return null;
+      const frame = current.card.frame;
+      return { space, candidate: { frame, visual: project(frame, monitor, cellRect), guideX: null, guideY: null } };
+    }
     if (hit && (hit.edge !== 'center' || !hit.targetId || from === space && sourceTiled)) {
       const proposal = dockTile(targetTree, current.card.id, hit.targetId, hit.edge);
       const root = parseTileRoot(proposal, id);
@@ -428,7 +429,8 @@ export class Controller {
     const shifts: FrameShift = new Map();
     for (const [runtimeId, frame] of tileFrames(root, tileArea(monitor))) {
       const card = cards.get(runtimeId);
-      if (!card?.canPlace || !card.canResize || card.maximized || frame.width < Math.min(160, card.frame.width) || frame.height < Math.min(64, card.frame.height)) return null;
+      // Only the incoming card may be maximized: the host restores it before it takes the tile.
+      if (!card?.canPlace || !card.canResize || (card.maximized && card.id !== incoming?.id) || frame.width < Math.min(160, card.frame.width) || frame.height < Math.min(64, card.frame.height)) return null;
       if (!equalRect(card.frame, frame)) shifts.set(runtimeId, { from: card.frame, to: frame });
     }
     return shifts;

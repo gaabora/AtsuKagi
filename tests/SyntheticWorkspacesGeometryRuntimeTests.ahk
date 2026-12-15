@@ -1042,6 +1042,35 @@ class SyntheticWorkspacesGeometryRuntimeTests {
       } finally fixture.Stop()
    }
 
+   T29b_MaximizedWindowRestoresAndTakesItsStagedTile() {
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         fixture.Runtime.TilingEnabled := true
+         record := fixture.DestinationRecord
+         workspaceId := fixture.DestinationWorkspaceId
+         monitor := fixture.Monitors.Secondary
+         snapshot := fixture.Snapshots.SnapshotsByHwnd[record.Hwnd]
+         fullFrame := Map("left", monitor["workLeft"], "top", monitor["workTop"], "width", monitor["workRight"] - monitor["workLeft"], "height", monitor["workBottom"] - monitor["workTop"])
+         snapshot["normalGeometry"] := snapshot["geometry"].Clone()
+         snapshot["geometry"] := fullFrame.Clone()
+         snapshot["maximized"] := true
+         snapshot["resizable"] := true
+         fixture.Runtime.Refresh()
+         Yunit.assert(fixture.Runtime.GetOverviewTileRefusal(record.RuntimeRecordId, "monitor-b") = "state=maximized", "a maximized window still cannot join a live tile by itself")
+         Yunit.assert(fixture.Runtime.GetOverviewTileRefusal(record.RuntimeRecordId, "monitor-b", true) = "", "a staged restore lets it take a tile")
+         root := Map("windowId", record.RuntimeRecordId)
+         frame := SyntheticWorkspaceTiles.GetFrames(root, monitor)[record.RuntimeRecordId]
+         edit := CreateSyntheticOverviewDraftEdit(fixture, record, workspaceId, frame, monitor)
+         edit["layoutKind"] := "tile"
+         edit["restoreMaximized"] := true
+         layouts := Map(workspaceId, Map("monitor-b", Map("enabled", true, "root", root)))
+         Yunit.assert(fixture.Runtime.ApplyOverviewDraft(workspaceId, Map(record.RuntimeRecordId, edit), "", true, 0, layouts), "the draft must apply")
+         tileRoot := fixture.Runtime.GetOverviewTileRoot(workspaceId, "monitor-b")
+         Yunit.assert(tileRoot is Map && tileRoot["windowId"] = record.RuntimeRecordId, "the restored window keeps its tile instead of being dropped from the tree")
+         Yunit.assert(!snapshot["maximized"] && SyntheticGeometryRuntimeValuesEqual(snapshot["geometry"], frame), "the window is restored to normal and takes the tile frame")
+      } finally fixture.Stop()
+   }
+
    T28_DraftDropsATileThatCannotBeAppliedAndAppliesTheRest() {
       fixture := SyntheticGeometryRuntimeFixture()
       try {

@@ -1817,17 +1817,17 @@ class SyntheticWorkspaceRuntime {
       kept := Map()
       for runtimeRecordId, frame in SyntheticWorkspaceTiles.GetFrames(root, monitor) {
         record := this.Cache.GetByRuntimeId(runtimeRecordId)
-        reason := this._tileRefusalReason(record, monitor)
+        frameEdit := edits is Map ? edits.Get(runtimeRecordId, 0) : 0
+        reason := this._tileRefusalReason(record, monitor, frameEdit is Map && frameEdit.Get("restoreMaximized", false))
         if (reason = "" && framesById.Has(runtimeRecordId))
           reason := "used-by-another-tile"
         if (reason = "") {
-          frameEdit := edits is Map ? edits.Get(runtimeRecordId, 0) : 0
           finalWorkspace := frameEdit is Map ? frameEdit.Get("workspaceId", record.WorkspaceId) : record.WorkspaceId
           if (finalWorkspace != workspaceId)
             reason := "moved-to-another-workspace"
         }
         if (reason = "") {
-          original := record.State.Observed["geometry"]
+          original := frameEdit is Map && frameEdit.Get("restoreMaximized", false) ? frame : record.State.Observed["geometry"]
           if (frame["width"] < Min(160, original["width"]) || frame["height"] < Min(64, original["height"]))
             reason := "tile-too-small"
         }
@@ -1887,7 +1887,8 @@ class SyntheticWorkspaceRuntime {
   _canTileRecord(record, monitor) => this._tileRefusalReason(record, monitor) = ""
 
   ; Return the first condition that keeps a window out of a tile, or "" when the window can use a tile on this monitor.
-  _tileRefusalReason(record, monitor) {
+  ; allowMaximized is for a staged tile that restores a maximized window to normal before it takes the tile frame.
+  _tileRefusalReason(record, monitor, allowMaximized:=false) {
     if (!(monitor is Map))
       return "monitor-unavailable"
     if (!IsObject(record))
@@ -1898,7 +1899,7 @@ class SyntheticWorkspaceRuntime {
       return "owned-window"
     if (!record.Pid)
       return "no-process"
-    if (!this._canPositionDropWindow(record)) {
+    if (!this._canPositionDropWindow(record, allowMaximized)) {
       observed := record.State.Observed
       desired := record.State.Desired
       for flag in ["minimized", "maximized", "fullscreen"] {
@@ -1917,8 +1918,8 @@ class SyntheticWorkspaceRuntime {
   }
 
   ; Return "" when the overview may put this window in a tile on this monitor, or the safe reason when it may not.
-  GetOverviewTileRefusal(runtimeRecordId, monitorKey) {
-    return this._tileRefusalReason(this.Cache.GetByRuntimeId(runtimeRecordId), this._findMonitorByKey(monitorKey))
+  GetOverviewTileRefusal(runtimeRecordId, monitorKey, allowMaximized:=false) {
+    return this._tileRefusalReason(this.Cache.GetByRuntimeId(runtimeRecordId), this._findMonitorByKey(monitorKey), allowMaximized)
   }
 
   _prepareActiveTileDrops(workspaceId, batch) {
@@ -1931,7 +1932,9 @@ class SyntheticWorkspaceRuntime {
       try {
         for runtimeRecordId, frame in SyntheticWorkspaceTiles.GetFrames(root, monitor) {
           record := this.Cache.GetByRuntimeId(runtimeRecordId)
-          if (!this._canTileRecord(record, monitor))
+          staged := batch.Edits.Get(runtimeRecordId, 0)
+          restores := IsObject(staged) && staged.Drop.HasProp("RestoreMaximized") && staged.Drop.RestoreMaximized
+          if (this._tileRefusalReason(record, monitor, restores) != "")
             throw ValueError("A window in the tile group is not available")
           if (batch.Frames.Has(runtimeRecordId))
             continue

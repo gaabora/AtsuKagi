@@ -1424,6 +1424,30 @@ class SyntheticWorkspacesOverviewTests {
     } finally fixture.Stop()
   }
 
+  T49_MaximizedCardOnATileStagesARestore() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      runtime := fixture.Runtime
+      fixture.Overview.UseOverviewV2 := true
+      runtime.TilingEnabled := true
+      record := runtime.Cache.GetByHwnd(1001)
+      record.State.Observed["resizable"] := true
+      record.State.Observed["maximized"] := true
+      record.State.Observed["geometry"] := Map("left", 0, "top", 0, "width", 1000, "height", 800)
+      fixture.Overview.Show()
+      state := fixture.Overview.GetState()
+      Yunit.assert(SyntheticOverviewTestCard(state, record.RuntimeRecordId)["maximized"] && SyntheticOverviewTestCard(state, record.RuntimeRecordId)["canResize"])
+      sender := Map("key", "monitor-a", "workLeft", 0, "workTop", 0, "workWidth", 1000, "workHeight", 800)
+      update := Map("workspaceId", record.WorkspaceId, "enabled", true, "root", Map("windowId", record.RuntimeRecordId))
+      payload := Map("requestId", "tile-maximized", "basedOnRevision", state["commandRevision"], "overviewSessionId", state["overviewSessionId"], "monitorKey", "monitor-a", "updates", [update])
+      reply := fixture.Overview.HandleCommand("StageWorkspaceLayout", payload, sender)
+      Yunit.assert(reply["ok"], "a maximized window can take a tile: " reply.Get("error", Map()).Get("message", ""))
+      edit := fixture.Overview._draft[record.RuntimeRecordId]
+      Yunit.assert(edit["layoutKind"] = "tile" && edit["restoreMaximized"], "the apply step must restore the window before it takes the tile")
+      Yunit.assert(!SyntheticOverviewTestCard(reply["state"], record.RuntimeRecordId)["maximized"], "the card shows the normal tile frame")
+    } finally fixture.Stop()
+  }
+
   T48_PlainMoveIntoOrOutOfLiveTilesFloatsOverThem() {
     fixture := SyntheticOverviewFixture()
     try {
@@ -1454,6 +1478,16 @@ class SyntheticWorkspacesOverviewTests {
   }
 }
 
+
+SyntheticOverviewTestCard(state, runtimeRecordId) {
+  for workspace in state["workspaces"] {
+    for window in workspace["windows"] {
+      if (window["runtimeRecordId"] = runtimeRecordId)
+        return window
+    }
+  }
+  throw Error("The test card is missing")
+}
 
 SyntheticOverviewTestCardFrame(state, runtimeRecordId) {
   for workspace in state["workspaces"] {
