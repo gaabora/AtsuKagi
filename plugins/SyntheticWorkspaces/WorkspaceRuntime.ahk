@@ -1117,7 +1117,8 @@ class SyntheticWorkspaceRuntime {
             try onPlacementCommitted.Call()
           this._setTransactionPhase("save")
           saveStartedAt := this._diagnosticNow()
-          this._savePersistedState(traceDetails.Get("command", "") != "RepairWorkspaceStack" && !plan.Get("backgroundFrame", false) && !plan.Get("geometryOnly", false))
+          ; Schedule the file write. A synchronous write took 250 to 500 ms here and held the overview exit. The store writes 250 ms later, when the runtime is idle, and Stop still saves at once.
+          this._savePersistedState(false)
           this._trace("state.save", traceDetails, saveStartedAt)
         }
         this._trace("transaction.end", traceDetails, transactionStartedAt, committed ? "debug" : "error", Map("committed", committed, "switchingEnabled", this.IsSwitchingEnabled(), "activeWorkspaceId", this.Model.GetActiveWorkspaceId()))

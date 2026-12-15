@@ -393,6 +393,8 @@ class SyntheticWorkspacesPersistenceTests {
       Yunit.assert(fixture.Runtime.MoveWindowAndSwitchWorkspace(fixture.DestinationWorkspaceId, fixture.EditorHwnd), "a disk error must not turn a verified workspace switch into an apply error")
       editor := fixture.Runtime.Cache.GetByHwnd(fixture.EditorHwnd)
       Yunit.assert(editor.WorkspaceId = fixture.DestinationWorkspaceId && fixture.Model.GetActiveWorkspaceId() = fixture.DestinationWorkspaceId, "the successful switch must stay committed after disk failure")
+      ; The switch schedules its save, so the disk write happens after the overview exit.
+      Yunit.assert(fixture.Store.ScheduleCount > 0 && !fixture.Store.Flush(), "the scheduled save reaches the failing disk")
       Yunit.assert(fixture.Placement.RollbackCount = 0 && fixture.Persistence.LastError != "", "disk failure needs diagnostics, not window rollback")
       fixture.Store.FailSave := false
       Yunit.assert(fixture.Persistence.Save(true), "the current committed state must save when the disk works again")
@@ -565,6 +567,7 @@ class SyntheticWorkspacesPersistenceTests {
       root := Map("axis", "x", "share", 625, "first", Map("windowId", editor.RuntimeRecordId), "second", Map("windowId", browser.RuntimeRecordId))
       layouts := Map(workspaceId, Map("monitor-a", Map("enabled", true, "root", root)))
       Yunit.assert(fixture.Runtime.ApplyOverviewDraft(workspaceId, Map(), "", true, 0, layouts))
+      Yunit.assert(fixture.Store.Flush(), "the scheduled save writes the layout")
       saved := fixture.Store.Current
       AssertSyntheticPersistenceHasNoRuntimeIdentity(saved)
       tree := saved["workspaces"][1]["layoutsByMonitor"]["monitor-a"]["tileTree"]

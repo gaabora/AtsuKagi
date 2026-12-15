@@ -621,8 +621,8 @@ class SyntheticWorkspacesSwitchTests {
          throw Error("test presentation failure")
       }
       Yunit.Assert(runtime.FocusWorkspaceWindow(record.RuntimeRecordId, 0, present), "a visual callback error must not fail the verified selection")
-      Yunit.Assert(events.Length = 4 && events[1] = "verify" && events[2] = "cleanup:1" && events[3] = "present:" destination ":1:0" && events[4] = "save:1:1",
-         "verify and commit, clear pending state, then present and save while still busy")
+      Yunit.Assert(events.Length = 4 && events[1] = "verify" && events[2] = "cleanup:1" && events[3] = "present:" destination ":1:0" && events[4] = "save:0:1",
+         "verify and commit, clear pending state, present, then schedule the save while still busy")
       Yunit.Assert(!runtime.IsBusy() && runtime.IsSwitchingEnabled() && snapshots.SingleReadCount > 0)
       events.Length := 0
       placement.VerifyResults := [false, false]

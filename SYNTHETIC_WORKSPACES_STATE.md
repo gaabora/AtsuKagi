@@ -204,7 +204,7 @@ A switch is one best-effort placement pass:
 8. Check the result once and read the windows back, for the log and the cache only.
 9. Commit `activeWorkspaceId`, focus history, layouts, and desired state. A window that refused its frame, closed, or does not respond is skipped in the apply step, so the other windows are still placed. It keeps the frame Windows gave it; `placement.partial` logs the reason. There is no retry, replan, rollback, or switching stop.
 10. When the shell band or covers may be out of order, request one stack repair. Stack repair runs at most once per second, except after a monitor change or a saved-state restore.
-11. Clear the pass guard through one cleanup path, then save and publish one new model revision.
+11. Clear the pass guard through one cleanup path, schedule the state save, and publish one new model revision. The store writes the file about 250 ms later, when the runtime is idle, so the disk write does not hold the overview exit. Stop and Close still write at once.
 
 Only an event-delivery failure still rolls back and stops switching, because the cache can no longer be trusted. Restore all stays a user action.
 Each pending entry records the transaction ID, runtime record ID, property, prior value, and expected target. A failed transaction does not change or save `activeWorkspaceId`.
