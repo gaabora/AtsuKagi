@@ -49,6 +49,7 @@ The Dec 15 log shows a 165 s overview open, a resize followed by a failed native
 ## Follow-up
 
 - [ ] Define shared decoration requests for focus outlines, shadows and guides. Keep native drawing and window tracking behind an OS adapter. Test cost, input pass-through and window cleanup before adding effects to every window.
+- [ ] Optional UI Access build, so Haribol can also move the DWM ghost of a window that does not respond. The details and conditions are in [`PLAN-7`](SYNTHETIC_WORKSPACES_PLAN.md#plan-7).
 - [ ] Add app and class rules for placement, resize, hide method, previews and native transitions after collecting failure reasons. Keep safe defaults.
 
 Measure input response, first visible transition frame, target apply, time to reveal and background queue delay separately. Aim for a response within one frame and ordinary target placement within 100 ms before animation. These are targets, not verified performance. Do not restart the working app for automated tests.
