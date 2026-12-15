@@ -1071,6 +1071,25 @@ class SyntheticWorkspacesGeometryRuntimeTests {
       } finally fixture.Stop()
    }
 
+   T30_PlainEditAppliesWhenTheSameDraftTurnsTilingOff() {
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         fixture.Runtime.TilingEnabled := true
+         record := fixture.DestinationRecord
+         workspaceId := fixture.DestinationWorkspaceId
+         fixture.Model.GetWorkspace(workspaceId).LayoutsByMonitor["monitor-b"] := Map("templateId", "split", "gaps", Map("outer", 0, "inner", 0), "profileOrder", [], "tileTree", "")
+         target := record.State.Observed["geometry"].Clone()
+         target["left"] += 40
+         edit := CreateSyntheticOverviewDraftEdit(fixture, record, workspaceId, target, fixture.Monitors.Secondary)
+         edits := Map(record.RuntimeRecordId, edit)
+         Yunit.assert(SyntheticOverviewDraftRejected(fixture, workspaceId, edits, 0), "a plain edit on a tiled monitor is still refused")
+         layouts := Map(workspaceId, Map("monitor-b", Map("enabled", false, "root", "")))
+         Yunit.assert(fixture.Runtime.ApplyOverviewDraft(workspaceId, edits, "", true, 0, layouts), "the draft turns tiling off, so its plain edit applies")
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[record.Hwnd]["geometry"], target))
+         Yunit.assert(!fixture.Model.GetWorkspace(workspaceId).LayoutsByMonitor.Has("monitor-b"))
+      } finally fixture.Stop()
+   }
+
    T28_DraftDropsATileThatCannotBeAppliedAndAppliesTheRest() {
       fixture := SyntheticGeometryRuntimeFixture()
       try {

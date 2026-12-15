@@ -916,7 +916,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
   }
 
   static REFUSAL_GESTURES := Map("move", true, "resize", true, "divider", true)
-  static REFUSAL_CODES := Map("tile-too-small", true, "tile-split-limit", true, "no-drop-target", true, "action-unavailable", true, "source-changed", true, "tile-changed", true, "resize-blocked", true, "other", true)
+  static REFUSAL_CODES := Map("tile-too-small", true, "tile-split-limit", true, "no-drop-target", true, "action-unavailable", true, "source-changed", true, "tile-changed", true, "resize-blocked", true, "move-blocked", true, "fixed-layout", true, "maximized-same-workspace", true, "other", true)
 
   ; Log a gesture that the overview refused before it sent a command. Only fixed codes are written, so the log never holds titles or frames.
   _reportRefusal(request) {

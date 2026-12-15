@@ -4,7 +4,7 @@ import { decodeImage, Thumbnails } from './thumbnails';
 import { prepareZoomIn, zoomOut } from './zoom';
 import { changeTileShare, dockTile, hasTile, parseTileRoot, removeTile, tileArea, tileFrames, tileHit, type TileDivider, type TileEdge, type TileRoot } from './tile-layout';
 
-export type RefusalCode = 'tile-too-small' | 'tile-split-limit' | 'no-drop-target' | 'action-unavailable' | 'source-changed' | 'tile-changed' | 'resize-blocked' | 'other';
+export type RefusalCode = 'tile-too-small' | 'tile-split-limit' | 'no-drop-target' | 'action-unavailable' | 'source-changed' | 'tile-changed' | 'resize-blocked' | 'move-blocked' | 'fixed-layout' | 'maximized-same-workspace' | 'other';
 
 export function refusalCode(reason: string): RefusalCode {
   if (reason.startsWith('A window does not fit')) return 'tile-too-small';
@@ -13,6 +13,9 @@ export function refusalCode(reason: string): RefusalCode {
   if (reason.startsWith('The source window changed')) return 'source-changed';
   if (reason.startsWith('The tile layout changed')) return 'tile-changed';
   if (reason.startsWith('Resize is not available')) return 'resize-blocked';
+  if (reason.startsWith('Move is not available')) return 'move-blocked';
+  if (reason.startsWith('This workspace uses a fixed layout')) return 'fixed-layout';
+  if (reason.startsWith('A maximized window stays')) return 'maximized-same-workspace';
   if (reason.startsWith('The window action is unavailable') || reason.startsWith('Wait for') || reason.startsWith('Workspace switching is stopped') || reason.startsWith('Loading')) return 'action-unavailable';
   return 'other';
 }
@@ -21,6 +24,13 @@ export function resizeBlock(card: WindowCard, resizableHere: boolean): string {
   if (card.notResponding) return 'Resize is not available: the window is not responding.';
   if (card.canResize && !resizableHere) return 'Resize is not available for a tiled window. Drag a divider between tiles.';
   if (!card.canResize) return 'Resize is not available: the window does not allow it now.';
+  return '';
+}
+
+// Say why a card cannot move at all, or return an empty string.
+export function moveBlock(card: WindowCard): string {
+  if (card.notResponding) return 'Move is not available: the window is not responding.';
+  if (!card.canPlace) return 'Move is not available: the window cannot be placed now.';
   return '';
 }
 
@@ -40,7 +50,7 @@ type SplitEdit = Pick<Extract<Command, { name: 'StageWorkspaceLayout' }>['payloa
 type FrameShift = Map<string, { from: Rect; to: Rect }>;
 type TileHover = { hit: { targetId: string; edge: TileEdge }; problem: string };
 type Target = { space: Space; candidate: Candidate; tile?: TileHover; layout?: SplitEdit; shifts?: FrameShift };
-type Ghost = { kind: 'move' | 'resize'; card: WindowCard; workspaceId: string; candidate: Candidate; pending: boolean; tile?: TileHover; landing?: Rect; shifts?: FrameShift };
+type Ghost = { kind: 'move' | 'resize'; card: WindowCard; workspaceId: string; candidate: Candidate; pending: boolean; tile?: TileHover; landing?: Rect; shifts?: FrameShift; problem?: string };
 type DividerGesture = { pointerId: number; session: number; monitorKey: string; workspaceId: string; root: TileRoot; rootKey: string; divider: TileDivider; element: HTMLElement; cell: HTMLElement; grabOffset: number };
 type DividerPreview = { workspaceId: string; root: TileRoot; share: number; shifts: FrameShift; requestId?: string };
 type Drop = { session: number; requestId?: string; response?: Reply; animation?: Animation };
@@ -411,6 +421,25 @@ export class Controller {
     try { element.setPointerCapture(event.pointerId); } catch { /* The pointer can already be released. */ }
   };
 
+  // Explain a missing drop target with the first rule that fails, in the same order as candidate().
+  private noTargetReason(event: PointerEvent, gesture: Gesture): string {
+    const monitor = this.state?.monitor;
+    const current = this.findCard(gesture.card.id);
+    if (!monitor || !current || !this.sourceIsCurrent(gesture)) return 'The source window changed. Try again.';
+    const blocked = gesture.kind === 'move' ? moveBlock(current.card) : resizeBlock(current.card, this.canResizeIn(current.space, current.card.id));
+    if (blocked) return blocked;
+    if (!this.canMoveFrom(current.space)) return 'This workspace uses a fixed layout. Its windows cannot move here.';
+    const cursor = point(event);
+    const cell = document.elementFromPoint(cursor.x, cursor.y)?.closest<HTMLElement>('[data-cell]');
+    const space = this.state!.spaces.find(space => space.id === cell?.dataset.cell);
+    if (!cell || !space) return 'Drop the window on a workspace.';
+    if (!this.canMoveFrom(space)) return 'This workspace uses a fixed layout. Drop the window on another workspace.';
+    if (space !== current.space && !current.card.topmost && space.cards.some(card => card.fullscreenMonitorKey === monitor.key)) return 'A full-screen window covers this workspace.';
+    if (gesture.kind === 'move' && current.card.maximized && space === current.space) return 'A maximized window stays maximized. Drop it on a tile or on another workspace.';
+    if (gesture.kind === 'resize' && space.id !== current.space.id) return 'Resize the window on its own workspace.';
+    return this.state!.spaces.some(space => space.tilePreview) ? 'Drop the window in a tile or a reachable freeform position.' : 'Drop the window in a reachable freeform workspace position.';
+  }
+
   private candidate(event: PointerEvent, gesture: Gesture): Target | null {
     const monitor = this.state?.monitor;
     const current = this.findCard(gesture.card.id);
@@ -598,7 +627,11 @@ export class Controller {
     if (!gesture.moved) this.log('START ' + gesture.kind + ' | ' + gesture.card.id + ' | ' + gesture.source.id);
     gesture.moved = true;
     const target = this.candidate(event, gesture);
-    if (target || (gesture.kind === 'move' && gesture.card.canPlace && this.canMoveFrom(gesture.source))) this.ghost = this.dragGhost(gesture, point(event), target, false);
+    if (target || gesture.kind === 'move') {
+      this.ghost = this.dragGhost(gesture, point(event), target, false);
+      // Show why the drop would fail while the pointer is still down, not only after release.
+      if (!target) this.ghost = { ...this.ghost, problem: this.noTargetReason(event, gesture) };
+    }
     this.render();
   };
 
@@ -679,7 +712,7 @@ export class Controller {
     if (gesture.kind === 'resize' && !matchesResizeGesture(this.state.resizeGesture, event)) { this.returnGhost(gesture); return; }
     const target = this.candidate(event, gesture);
     if (!target) {
-      this.returnGhost(gesture, this.state.spaces.some(space => space.tilePreview) ? 'Drop the window in a tile or a reachable freeform position.' : 'Drop the window in a reachable freeform workspace position.', cursor);
+      this.returnGhost(gesture, this.noTargetReason(event, gesture), cursor);
       return;
     }
     if (target.tile?.problem) { this.returnGhost(gesture, target.tile.problem, cursor); return; }

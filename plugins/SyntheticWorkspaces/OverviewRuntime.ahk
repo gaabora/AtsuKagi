@@ -833,6 +833,16 @@ class SyntheticWorkspaceOverviewRuntime {
         if (saved is Map)
           this._stageLayoutFrame(nextDraft, info, runtimeId, workspaceId, saved, monitor, viewMonitor, monitors, "float", true)
       }
+      ; A plain edit staged before tiling turned on now floats over the tiles. Without this, the apply step refuses the whole draft.
+      if (enabled) {
+        for runtimeId, edit in nextDraft.Clone() {
+          if (edit["workspaceId"] = workspaceId && edit["monitorKey"] = monitorKey && edit.Get("layoutKind", "") = "") {
+            edit := edit.Clone()
+            edit["layoutKind"] := "float"
+            nextDraft[runtimeId] := edit
+          }
+        }
+      }
       layouts := nextLayouts.Get(workspaceId, 0)
       if (!(layouts is Map))
         layouts := nextLayouts[workspaceId] := Map()

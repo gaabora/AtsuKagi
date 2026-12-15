@@ -47,6 +47,7 @@ button:focus-visible, select:focus-visible, summary:focus-visible, [tabindex]:fo
 .window-icon { width: auto; height: auto; max-width: min(40px, 45%); max-height: min(40px, 45%); object-fit: contain; }
 .window-fallback { display: grid; place-items: center; width: min(22px, 45%); height: min(22px, 45%); overflow: hidden; border-radius: 4px; background: #10151bbf; font-size: 11px; }
 .window-rect.drag-ghost { position: fixed; z-index: 100; pointer-events: none; overflow: hidden; outline: 3px solid color-mix(in srgb, var(--window-color) 76%, #f6faff); outline-offset: -3px; border-radius: 7px; transform-origin: top left; box-shadow: 0 14px 32px #0e15276b, 0 3px 7px #0e152758; }
+.window-rect.drag-ghost.blocked-drop { outline-color: #ff6b5a; outline-style: dashed; filter: saturate(.55); }
 .window-rect.drag-ghost.is-pending-drop { box-shadow: 0 5px 10px #0e15273d; }
 .window-rect.tile-motion, .window-rect.divider-motion { transform: var(--tile-shift, none); transform-origin: top left; }
 .tile-divider { appearance: none; position: absolute; z-index: 5; border: 0; padding: 0; background: none; touch-action: none; }

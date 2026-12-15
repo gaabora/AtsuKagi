@@ -1424,6 +1424,33 @@ class SyntheticWorkspacesOverviewTests {
     } finally fixture.Stop()
   }
 
+  T51_TurningTilingOnFloatsAnEarlierPlainEdit() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      runtime := fixture.Runtime
+      fixture.Overview.UseOverviewV2 := true
+      runtime.TilingEnabled := true
+      tiled := runtime.Cache.GetByHwnd(1001)
+      tiled.State.Observed["resizable"] := true
+      outsider := runtime.Cache.GetByHwnd(1002)
+      outsider.AssignWorkspace("workspace-1")
+      fixture.Overview.Show()
+      state := fixture.Overview.GetState()
+      sender := Map("key", "monitor-a", "left", 0, "top", 0, "width", 1000, "height", 800, "workLeft", 0, "workTop", 0, "workWidth", 1000, "workHeight", 800)
+      frame := SyntheticOverviewTestCardFrame(state, outsider.RuntimeRecordId)
+      placement := Map("monitorKey", "monitor-a", "left", frame["left"] + 30, "top", frame["top"], "width", frame["width"], "height", frame["height"])
+      payload := Map("requestId", "plain", "basedOnRevision", state["commandRevision"], "overviewSessionId", state["overviewSessionId"], "runtimeRecordId", outsider.RuntimeRecordId, "workspaceId", "workspace-1", "placement", placement)
+      reply := fixture.Overview.HandleCommand("MoveWorkspaceWindow", payload, sender)
+      Yunit.assert(reply["ok"] && fixture.Overview._draft[outsider.RuntimeRecordId].Get("layoutKind", "") = "", "a move on a freeform workspace is a plain edit")
+      state := reply["state"]
+      update := Map("workspaceId", "workspace-1", "enabled", true, "root", Map("windowId", tiled.RuntimeRecordId))
+      payload := Map("requestId", "tiles-on", "basedOnRevision", state["commandRevision"], "overviewSessionId", state["overviewSessionId"], "monitorKey", "monitor-a", "updates", [update])
+      staged := fixture.Overview.HandleCommand("StageWorkspaceLayout", payload, sender)
+      Yunit.assert(staged["ok"], "tiling turns on: " staged.Get("error", Map()).Get("message", ""))
+      Yunit.assert(fixture.Overview._draft[outsider.RuntimeRecordId]["layoutKind"] = "float", "the earlier plain edit now floats, so the apply step accepts it")
+    } finally fixture.Stop()
+  }
+
   T50_AWindowThatRefusedItsTileShowsWhereItIs() {
     fixture := SyntheticOverviewFixture()
     try {

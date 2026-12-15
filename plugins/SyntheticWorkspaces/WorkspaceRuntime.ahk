@@ -1715,7 +1715,8 @@ class SyntheticWorkspaceRuntime {
             edits[runtimeRecordId] := edit
           }
         }
-        drop := this._prepareOverviewEdit(record, edit)
+        ; Check the edit against the layouts that this draft applies, not the saved ones. A draft that turns tiling off makes a plain edit valid.
+        drop := this._prepareOverviewEdit(record, edit, batch.Layouts)
         layoutKind := edit.Get("layoutKind", "")
         frame := framesById.Get(runtimeRecordId, 0)
         if (layoutKind = "tile" && (!IsObject(frame) || frame.WorkspaceId != drop.WorkspaceId || frame.MonitorKey != drop.Monitor["key"] || !this._valuesEqual(frame.Geometry, drop.Positions[runtimeRecordId].Target)))
@@ -1959,7 +1960,7 @@ class SyntheticWorkspaceRuntime {
     }
   }
 
-  _prepareOverviewEdit(record, edit) {
+  _prepareOverviewEdit(record, edit, pendingLayouts:=0) {
     if (!(edit is Map) || edit.Count != 12 + edit.Has("layoutKind") + edit.Has("restoreMaximized") || Type(edit.Get("workspaceId", 0)) != "String" || edit["workspaceId"] = "" || !this._overviewPlacementCurrent(record, edit))
       throw ValueError("A draft window, monitor, or original frame changed. Update the draft and try again")
     layoutKind := edit.Get("layoutKind", "")
@@ -1982,7 +1983,7 @@ class SyntheticWorkspaceRuntime {
       placement.Delete("restoreMaximized")
     if (!isResize)
       placement.Delete("expected")
-    return this._preparePositionedDrop(record, edit["workspaceId"], placement, isResize, true, layoutKind)
+    return this._preparePositionedDrop(record, edit["workspaceId"], placement, isResize, true, layoutKind, pendingLayouts)
   }
 
   _overviewPlacementCurrent(record, edit) {
@@ -2006,7 +2007,7 @@ class SyntheticWorkspaceRuntime {
       batch.Frames[runtimeRecordId] := drop
   }
 
-  _preparePositionedDrop(record, workspaceId, placement, isResize:=false, isDraft:=false, layoutKind:="") {
+  _preparePositionedDrop(record, workspaceId, placement, isResize:=false, isDraft:=false, layoutKind:="", pendingLayouts:=0) {
     workAreaFields := ["workLeft", "workTop", "workRight", "workBottom"]
     if (!(placement is Map) || (isResize ? placement.Count != 10 : placement.Count != 5 && placement.Count != 9) || Type(placement.Get("monitorKey", 0)) != "String" || placement["monitorKey"] = "")
       throw ValueError("The drop position is invalid")
@@ -2016,8 +2017,9 @@ class SyntheticWorkspaceRuntime {
     if (!(monitor is Map))
       throw ValueError("The drop monitor is no longer available")
     this._requireWorkspaceEntry(record, workspaceId, monitor["key"])
-    if (layoutKind = "" && !(isDraft && record.State.Observed.Get("maximized", false) && this.TilingEnabled && this.Model.GetWorkspace(workspaceId).LayoutsByMonitor.Get(monitor["key"], Map()).Get("templateId", "") = "split"))
-      this._requireFreeformDrop(workspaceId, monitor["key"])
+    layouts := pendingLayouts is Map && pendingLayouts.Has(workspaceId) ? pendingLayouts[workspaceId] : this.Model.GetWorkspace(workspaceId).LayoutsByMonitor
+    if (layoutKind = "" && !(isDraft && record.State.Observed.Get("maximized", false) && this.TilingEnabled && layouts.Get(monitor["key"], Map()).Get("templateId", "") = "split"))
+      this._requireFreeformDrop(layouts, monitor["key"])
     if (isResize || placement.Count = 9) {
       for fieldName in workAreaFields {
         if (!placement.Has(fieldName) || Type(placement[fieldName]) != "Integer" || placement[fieldName] != monitor[fieldName])
@@ -2117,8 +2119,8 @@ class SyntheticWorkspaceRuntime {
     return true
   }
 
-  _requireFreeformDrop(workspaceId, monitorKey) {
-    layout := this.Model.GetWorkspace(workspaceId).LayoutsByMonitor.Get(monitorKey, 0)
+  _requireFreeformDrop(layouts, monitorKey) {
+    layout := layouts.Get(monitorKey, 0)
     templateId := layout is Map ? layout.Get("templateId", "freeform") : "freeform"
     if (templateId != "freeform" && (templateId != "split" || this.TilingEnabled))
       throw ValueError("The selected workspace uses tiling on this monitor")

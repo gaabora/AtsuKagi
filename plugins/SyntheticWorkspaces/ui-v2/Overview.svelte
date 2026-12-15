@@ -145,7 +145,7 @@
         {#if state?.tileEditingEnabled}
           <p class="hints">Drop on a tile edge to split · Alt + drag to float · Drag a divider to resize</p>
         {/if}
-        <p id="activity-status" class="status" role="status">{optionsId ? '' : $view.ghost?.tile?.problem || $view.message}</p>
+        <p id="activity-status" class="status" role="status">{optionsId ? '' : $view.ghost?.tile?.problem || $view.ghost?.problem || $view.message}</p>
         {#if outlineGroups.length}
           <details id="outline-panel">
             <summary>Window outline</summary>
@@ -321,7 +321,7 @@
 {#if $view.ghost}
   {@const ghost = $view.ghost}
   {@const at = ghost.candidate.visual}
-  <div class="window-rect drag-ghost" class:is-pending-drop={ghost.pending} data-ghost="" style:--window-color={ghost.card.color}
+  <div class="window-rect drag-ghost" class:is-pending-drop={ghost.pending} class:blocked-drop={!!ghost.problem || !!ghost.tile?.problem} data-ghost="" style:--window-color={ghost.card.color}
     style:left={at.left + 'px'} style:top={at.top + 'px'} style:width={at.width + 'px'} style:height={at.height + 'px'} aria-hidden="true">
     <span class="image-anchor" class:preview-surface={ghost.card.thumbnailAppId && ghost.card.thumbnailMode !== 'off'} use:showImage={thumbnails.get(ghost.card.id)}></span>
     <span class="window-title">{ghost.card.title}</span>

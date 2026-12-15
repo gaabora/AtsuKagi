@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { refusalCode, resizeBlock, resizeCursor } from './controller';
+import { moveBlock, refusalCode, resizeBlock, resizeCursor } from './controller';
 import type { WindowCard } from './protocol';
 
 test('a UI refusal leaves only a fixed code, never the message text', () => {
@@ -28,4 +28,11 @@ test('the resize cursor shows the edge or the corner that moves', () => {
   expect(resizeCursor({ horizontal: 'right', vertical: 'top' })).toBe('nesw-resize');
   expect(resizeCursor({ horizontal: 'left', vertical: null })).toBe('ew-resize');
   expect(resizeCursor({ horizontal: null, vertical: 'bottom' })).toBe('ns-resize');
+});
+test('a card that cannot move says why, and each reason has its own code', () => {
+  expect(moveBlock(card({}))).toBe('');
+  expect(moveBlock(card({ notResponding: true, canPlace: false }))).toContain('not responding');
+  expect(refusalCode(moveBlock(card({ canPlace: false })))).toBe('move-blocked');
+  expect(refusalCode('This workspace uses a fixed layout. Drop the window on another workspace.')).toBe('fixed-layout');
+  expect(refusalCode('A maximized window stays maximized. Drop it on a tile or on another workspace.')).toBe('maximized-same-workspace');
 });
