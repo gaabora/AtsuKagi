@@ -163,6 +163,7 @@ class SyntheticWorkspaceContractResizeBackend extends SyntheticWorkspaceContract
 
   _resizeWindowIsCurrent(windowPlan) => this.CurrentWindow
   _getOverviewFocusPid(windowHwnd) => this.CurrentWindow ? 42 : 43
+  _readWindowPid(windowHwnd) => this.CurrentWindow ? 42 : 43
   _isResponsiveWindow(windowHwnd) => true
 
   _moveWindow(windowHwnd, frame) {
@@ -323,8 +324,12 @@ class SyntheticWorkspaceContractNormalCoverBackend extends SyntheticWorkspaceCon
 class SyntheticWorkspaceContractPreflightBackend extends SyntheticWorkspaceContractPlacementBackend {
   TargetPid := 42
   Responsive := true
-  _getOverviewFocusPid(windowHwnd) => this.TargetPid
+  Minimized := false
+  ; Like the native helper, the focus PID is zero for a minimized window. Identity checks must use the plain PID.
+  _getOverviewFocusPid(windowHwnd) => this.Minimized ? 0 : this.TargetPid
+  _readWindowPid(windowHwnd) => this.TargetPid
   _isResponsiveWindow(windowHwnd) => this.Responsive
+  _isMinimized(windowHwnd) => this.Minimized
   _isMaximized(windowHwnd) => false
 }
 
@@ -469,6 +474,17 @@ class SyntheticWorkspacesWindowsContractTests {
     backend.Responsive := true
     backend.Geometry["width"] += 1
     Yunit.Assert(InStr(backend.PreflightPlan(plan)["reason"], "property=frame"))
+  }
+
+  T_PreflightAcceptsAMinimizedWindowWithTheSamePid() {
+    backend := SyntheticWorkspaceContractPreflightBackend()
+    backend.Minimized := true
+    current := Map("geometry", backend.Geometry.Clone(), "minimized", true, "maximized", false)
+    windowPlan := Map("hwnd", 101, "runtimeRecordId", "minimized-window", "role", "inactive", "classification", "managed", "record", {Pid: 42}, "current", current, "applyGeometry", false)
+    result := backend.PreflightPlan(Map("windows", [windowPlan]))
+    Yunit.Assert(result["success"], "a minimized window with the same PID must pass preflight: " result.Get("reason", ""))
+    backend.TargetPid := 43
+    Yunit.Assert(InStr(backend.PreflightPlan(Map("windows", [windowPlan]))["reason"], "property=identity"), "a reused minimized window must still fail identity")
   }
 
   Begin() {

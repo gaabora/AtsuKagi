@@ -59,7 +59,8 @@ class WindowsSyntheticWorkspacePlacementBackend {
       if (windowPlan["role"] = "ignored" || windowPlan["classification"] = "unsupported")
         continue
       reason := ""
-      if (!this._isWindow(windowHwnd) || !record.Pid || this._getOverviewFocusPid(windowHwnd) != record.Pid)
+      ; Read the PID without the focus checks: a minimized or hidden window still has the same identity.
+      if (!this._isWindow(windowHwnd) || !record.Pid || this._readWindowPid(windowHwnd) != record.Pid)
         reason := "identity"
       else if (!this._isResponsiveWindow(windowHwnd))
         reason := "not-responding"
@@ -366,7 +367,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
 
   _matchesRollbackState(windowHwnd, appliedState, stateName) {
     expectedPid := appliedState.Get("pid", 0)
-    if (!expectedPid || !this._isWindow(windowHwnd) || this._getOverviewFocusPid(windowHwnd) != expectedPid || !this._isResponsiveWindow(windowHwnd))
+    if (!expectedPid || !this._isWindow(windowHwnd) || this._readWindowPid(windowHwnd) != expectedPid || !this._isResponsiveWindow(windowHwnd))
       return false
     for propertyName, expected in appliedState[stateName] {
       switch propertyName {
@@ -806,7 +807,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
       this._appliedByTransaction[transactionId] := Map()
     appliedWindows := this._appliedByTransaction[transactionId]
     if (!appliedWindows.Has(windowHwnd))
-      appliedWindows[windowHwnd] := Map("prior", Map(), "expected", Map(), "pid", this._getOverviewFocusPid(windowHwnd))
+      appliedWindows[windowHwnd] := Map("prior", Map(), "expected", Map(), "pid", this._readWindowPid(windowHwnd))
     appliedState := appliedWindows[windowHwnd]
     if (!appliedState["prior"].Has(propertyName))
       appliedState["prior"][propertyName] := priorValue
@@ -819,7 +820,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
     if (!this._isWindow(windowHwnd))
       return true
     expectedPid := appliedState.Get("pid", 0)
-    if (expectedPid && this._getOverviewFocusPid(windowHwnd) != expectedPid)
+    if (expectedPid && this._readWindowPid(windowHwnd) != expectedPid)
       return false
     priorState := appliedState["prior"]
     expectedState := appliedState["expected"]
