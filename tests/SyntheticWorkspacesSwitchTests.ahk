@@ -438,6 +438,26 @@ class SyntheticWorkspaceConfirmedRollbackBackend extends SyntheticWorkspacePlace
 }
 
 class SyntheticWorkspacesSwitchTests {
+   T04_StackRepairRunsAtMostOncePerInterval() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(1503)])
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      try {
+         runtime.SwitchWorkspace(model.GetActiveWorkspaceId())
+         applies := placement.ApplyCount
+         runtime._requestStackRepair(true, "partial-placement")
+         runtime._repairWorkspaceStack()
+         Yunit.assert(placement.ApplyCount = applies + 1 && !runtime._stackRepairRequested, "the first repair runs at once")
+         runtime._requestStackRepair(true, "partial-placement")
+         runtime._repairWorkspaceStack()
+         Yunit.assert(placement.ApplyCount = applies + 1 && runtime._stackRepairRequested, "a second repair inside the interval waits and keeps its request")
+         runtime._lastStackRepairAt := A_TickCount - SyntheticWorkspaceRuntime.StackRepairIntervalMs - 1
+         runtime._repairWorkspaceStack()
+         Yunit.assert(placement.ApplyCount = applies + 2 && !runtime._stackRepairRequested, "it runs once the interval ends")
+      } finally runtime.Stop()
+   }
    T03_OutsideEventsDuringApplyDoNotRetryOrRefuse() {
       model := CreateSyntheticWorkspaceSwitchModel()
       placement := SyntheticWorkspacePlacementBackendTestDouble()

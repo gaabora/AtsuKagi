@@ -422,7 +422,7 @@ class SyntheticWorkspacesPlacementTests {
       rootPlan := CreateSyntheticWorkspaceNativeWindowPlan(this.Backend, {Hwnd: fixture.RootHwnd})
       dialogPlan := CreateSyntheticWorkspaceNativeWindowPlan(this.Backend, {Hwnd: fixture.DialogHwnd})
       primePlan := CreateSyntheticWorkspaceNativePlan([anchorPlan, rootPlan, dialogPlan], [[fixture.DialogHwnd, fixture.RootHwnd], [fixture.AnchorHwnd]])
-      Yunit.Assert(this.Backend.ApplyPlan(primePlan)["success"] && this.Backend.WaitForPlan(primePlan, () => true), "the foreign owner group must start above the test covers")
+      Yunit.Assert(this.Backend.ApplyPlan(primePlan)["success"] && SyntheticPlacementSettles(this.Backend, primePlan), "the foreign owner group must start above the test covers")
       rootPlan["role"] := "inactive"
       dialogPlan["role"] := "inactive"
       plan := CreateSyntheticWorkspaceNativePlan([anchorPlan, rootPlan, dialogPlan], [[fixture.AnchorHwnd]], [[fixture.DialogHwnd, fixture.RootHwnd]])
@@ -430,7 +430,7 @@ class SyntheticWorkspacesPlacementTests {
       PostMessage(0x8002, 0, 0,, "ahk_id " fixture.RootHwnd)
       applied := this.Backend.ApplyPlan(plan)["success"]
       immediate := this.Backend.VerifyPlan(plan)
-      settled := this.Backend.WaitForPlan(plan, () => true)
+      settled := SyntheticPlacementSettles(this.Backend, plan)
       FileAppend("NATIVE OWNER: immediate=" immediate " settled=" settled " reason=" RegExReplace(this.Backend.LastVerificationError, "native-\d+", "test-window") "`n", "*")
       Yunit.Assert(applied && settled, "both foreign owner and dialog must settle below the same covers")
       Yunit.Assert(this.Backend.GetForegroundHwnd() = this.ForegroundBefore, "foreign owner placement must not activate a test window")
@@ -443,13 +443,13 @@ class SyntheticWorkspacesPlacementTests {
       anchorPlan := CreateSyntheticWorkspaceNativeWindowPlan(this.Backend, {Hwnd: fixture.AnchorHwnd})
       rootPlan := CreateSyntheticWorkspaceNativeWindowPlan(this.Backend, {Hwnd: fixture.RootHwnd})
       primePlan := CreateSyntheticWorkspaceNativePlan([anchorPlan, rootPlan], [[fixture.RootHwnd], [fixture.AnchorHwnd]])
-      Yunit.Assert(this.Backend.ApplyPlan(primePlan)["success"] && this.Backend.WaitForPlan(primePlan, () => true), "the foreign single window must start above the covers")
+      Yunit.Assert(this.Backend.ApplyPlan(primePlan)["success"] && SyntheticPlacementSettles(this.Backend, primePlan), "the foreign single window must start above the covers")
       rootPlan["role"] := "inactive"
       plan := CreateSyntheticWorkspaceNativePlan([anchorPlan, rootPlan], [[fixture.AnchorHwnd]], [[fixture.RootHwnd]])
       PostMessage(0x8002, 0, 0,, "ahk_id " fixture.RootHwnd)
       applied := this.Backend.ApplyPlan(plan)["success"]
       immediate := this.Backend.VerifyPlan(plan)
-      settled := this.Backend.WaitForPlan(plan, () => true)
+      settled := SyntheticPlacementSettles(this.Backend, plan)
       FileAppend("NATIVE ASYNC: immediate=" immediate " settled=" settled "`n", "*")
       Yunit.Assert(applied && !immediate && settled, "a delayed foreign acknowledgement must fail immediate verification but pass the bounded read-back wait")
       Yunit.Assert(this.Backend.GetForegroundHwnd() = this.ForegroundBefore, "waiting for the foreign process must preserve foreground focus")
@@ -496,7 +496,7 @@ class SyntheticWorkspacesPlacementTests {
       Yunit.Assert(this.Backend._readTopmost(fixture.RootHwnd), "the foreign window must already be topmost before its delayed request")
       PostMessage(0x8002, 0, 0,, "ahk_id " fixture.RootHwnd)
       applied := this.Backend.ApplyPlan(plan)["success"]
-      early := this.Backend.WaitForPlan(plan, () => true)
+      early := SyntheticPlacementSettles(this.Backend, plan)
       Sleep(200)
       late := this.Backend.VerifyPlan(plan)
       reason := RegExReplace(this.Backend.LastVerificationError, "native-\d+", "test-window")
@@ -524,12 +524,12 @@ class SyntheticWorkspacesPlacementTests {
       slowPlan := CreateSyntheticWorkspaceNativeWindowPlan(this.Backend, {Hwnd: slowHwnd})
       fastPlan := CreateSyntheticWorkspaceNativeWindowPlan(this.Backend, {Hwnd: fastHwnd})
       primePlan := CreateSyntheticWorkspaceNativePlan([activePlan, slowPlan, fastPlan], [[activeHwnd], [slowHwnd], [fastHwnd]])
-      Yunit.Assert(this.Backend.ApplyPlan(primePlan)["success"] && this.Backend.WaitForPlan(primePlan, () => true), "both foreign roots must start above the covers")
+      Yunit.Assert(this.Backend.ApplyPlan(primePlan)["success"] && SyntheticPlacementSettles(this.Backend, primePlan), "both foreign roots must start above the covers")
       slowPlan["role"] := "inactive"
       fastPlan["role"] := "inactive"
       plan := CreateSyntheticWorkspaceNativePlan([activePlan, slowPlan, fastPlan], [[activeHwnd]], [[slowHwnd], [fastHwnd]])
       PostMessage(0x8002, 0, 0,, "ahk_id " slowHwnd)
-      Yunit.Assert(this.Backend.ApplyPlan(plan)["success"] && this.Backend.WaitForPlan(plan, () => true), "both inactive foreign roots must settle below the same local cover band")
+      Yunit.Assert(this.Backend.ApplyPlan(plan)["success"] && SyntheticPlacementSettles(this.Backend, plan), "both inactive foreign roots must settle below the same local cover band")
       Sleep(170)
       Yunit.Assert(this.Backend.VerifyPlan(plan) && this.Backend.GetForegroundHwnd() = this.ForegroundBefore, "late placement must keep both bands without changing foreground focus")
     } finally {
@@ -588,11 +588,23 @@ class SyntheticWorkspacesForeignOwnerPlacementTests {
       plan["priorFocusHwnd"] := this.ForegroundBefore
       Yunit.Assert(!backend.VerifyPlan(plan) && InStr(backend.LastVerificationError, "expected=above-covers-normal-band"), "reproduce the active window starting below the covers")
       backend.IgnoreRaiseHwnd := fixture.RootHwnd
-      Yunit.Assert(backend.ApplyPlan(plan)["success"] && backend.WaitForPlan(plan, () => true), "one cold-start apply must lower the covers without relying on the foreign raise")
+      Yunit.Assert(backend.ApplyPlan(plan)["success"] && SyntheticPlacementSettles(backend, plan), "one cold-start apply must lower the covers without relying on the foreign raise")
       Yunit.Assert(backend.GetForegroundHwnd() = this.ForegroundBefore, "the native sample must not change foreground focus")
     } finally {
       try backend.Close()
       finally fixture.Close()
     }
+  }
+}
+
+; The backend checks a plan once. Native foreign windows settle later, so a test checks again for at most 250 ms.
+SyntheticPlacementSettles(backend, plan) {
+  startedAt := A_TickCount
+  loop {
+    if (backend.FinishPlan(plan))
+      return true
+    if (A_TickCount - startedAt >= 250)
+      return false
+    Sleep(10)
   }
 }

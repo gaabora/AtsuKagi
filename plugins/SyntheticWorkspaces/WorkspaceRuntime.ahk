@@ -5,6 +5,9 @@
 #Include SettingsDescriptor.ahk
 
 class SyntheticWorkspaceRuntime {
+  ; Shortest time between two stack repairs. A window that keeps changing the stack cannot start a repair loop.
+  static StackRepairIntervalMs := 1000
+
   __New(workspaceModel, windowBackend, runtimeWindowCache:=0, windowEventService:=0, placementBackend:=0, monitorBackend:=0, persistence:=0, diagnostics:=0) {
     if (!(workspaceModel is SyntheticWorkspaceModel))
       throw TypeError("Workspace runtime requires a SyntheticWorkspaceModel")
@@ -40,12 +43,13 @@ class SyntheticWorkspaceRuntime {
     this._hiddenFrameQueue := Map()
     this._hiddenFrameRuntimeId := ""
     this._sessionTileLayouts := Map()
-    this._externalGeometryByRuntimeId := Map()
     this._transactionAssignments := Map()
     this._lastCommittedPlan := 0
     this._stackRepairRequested := false
     this._stackRepairTrigger := ""
     this._repairingWorkspaceStack := false
+    this._lastStackRepairAt := 0
+    this._stackRepairTimer := ObjBindMethod(this, "_onStackRepairTimer")
     this._queuedRepairSwitch := ""
     this._nativeEventCallback := this._handleNativeWindowEvent.Bind(this)
     this._reconciliationCallback := this.Reconcile.Bind(this)
@@ -53,8 +57,6 @@ class SyntheticWorkspaceRuntime {
     this._switchingEnabled := true
     this._suspended := false
     this._transactionGuard := false
-    this._transactionStale := false
-    this._transactionFailureReason := ""
     this._transactionPhase := ""
     this._nextTransactionNumber := 1
     this._activePlan := 0
@@ -136,6 +138,8 @@ class SyntheticWorkspaceRuntime {
     if (!this._isRunning)
       return false
     this._queuedRepairSwitch := ""
+    SetTimer(this._stackRepairTimer, 0)
+    this._lastStackRepairAt := 0
     this._stopThumbnails()
     if (!this._transactionGuard && this.IsSwitchingEnabled())
       this._captureVisibleFramesForExit()
@@ -168,7 +172,6 @@ class SyntheticWorkspaceRuntime {
     this._switchingEnabled := false
     this._suspended := false
     this._transactionGuard := false
-    this._transactionStale := false
     this._preparingOperation := false
     this._activityAttempt := 0
     this._finishingTransaction := false
@@ -794,7 +797,6 @@ class SyntheticWorkspaceRuntime {
     this._queuedRepairSwitch := ""
     this._backgroundFrameQueue.Clear()
     this._hiddenFrameQueue.Clear()
-    this._transactionStale := true
     this._switchingEnabled := false
     this._stopThumbnails()
     this._publishActivity()
@@ -847,11 +849,8 @@ class SyntheticWorkspaceRuntime {
       throw Error("A synthetic workspace switch is already active")
     this.LastSwitchError := ""
     this._transactionGuard := true
-    this._transactionStale := false
-    this._transactionFailureReason := ""
     this._setTransactionPhase("refresh", 0)
     this._transactionCandidates := Map()
-    this._externalGeometryByRuntimeId := Map()
     this._transactionAssignments := assignmentRollback
     this._preserveForeground := preserveForeground
     this._requestedFocusRuntimeId := ""
@@ -994,7 +993,7 @@ class SyntheticWorkspaceRuntime {
         this._setTransactionPhase("verify")
         verifyStartedAt := this._diagnosticNow()
         lastFailureReason := "phase=verify workspace switch verification failed"
-        try verified := !!this.PlacementBackend.VerifyPlan(plan)
+        try verified := HasMethod(this.PlacementBackend, "FinishPlan") ? !!this.PlacementBackend.FinishPlan(plan) : !!this.PlacementBackend.VerifyPlan(plan)
         catch Error as verifyError {
           if (this._windowEventDeliveryFailed)
             throw verifyError
@@ -1015,7 +1014,6 @@ class SyntheticWorkspaceRuntime {
         readBackStartedAt := this._diagnosticNow()
         try this._readBackPlan(plan, traceDetails)
         this._trace("read-back.end", traceDetails, readBackStartedAt)
-        this._transactionStale := false
         this._commitSwitchPlan(plan)
         if (IsObject(overviewBatch)) {
           try this._queueBackgroundFrames(overviewBatch.Deferred)
@@ -1101,11 +1099,8 @@ class SyntheticWorkspaceRuntime {
       this._clearAllPending()
       this._finishingTransaction := true
       this._transactionGuard := false
-      this._transactionStale := false
-      this._transactionFailureReason := ""
       this._setTransactionPhase("cleanup")
       this._transactionCandidates := Map()
-      this._externalGeometryByRuntimeId := Map()
       this._transactionAssignments := Map()
       this._activePlan := 0
       this._preserveForeground := false
@@ -1131,16 +1126,6 @@ class SyntheticWorkspaceRuntime {
         this._setTransactionPhase("", 0)
       }
     }
-  }
-
-  _continuePlanVerification(plan, allowPending:=false) {
-    if (!this._transactionGuard || this._activePlan != plan || this._transactionStale || !this.IsSwitchingEnabled())
-      return false
-    settled := this._drainCapturedWindowEvents(false)
-    if (plan.Get("pendingWindowEvents", false) || !settled)
-      this._trace("events.drain", Map("operation", this._transactionPhase, "result", settled ? "settled" : "pending", "pendingCount", plan.Get("pendingWindowEventCount", 0), "transactionId", plan["transactionId"]))
-    plan["pendingWindowEvents"] := !settled
-    return (settled || allowPending) && this._transactionGuard && this._activePlan = plan && !this._transactionStale && this.IsSwitchingEnabled()
   }
 
   _buildSwitchPlan(transactionId, sourceWorkspaceId, destinationWorkspaceId, rollbackSnapshot, candidateFocusHistories, priorFocusHwnd, drop:=0, overviewBatch:=0) {
@@ -1250,15 +1235,6 @@ class SyntheticWorkspaceRuntime {
     isRequestedGroup := requestedRootHwnd && recordRootHwnd = requestedRootHwnd
     if (isRequestedGroup)
       candidateDesired["minimized"] := false
-    if (isRepairPass && this._externalGeometryByRuntimeId.Has(record.RuntimeRecordId)) {
-      externalGeometry := this._externalGeometryByRuntimeId[record.RuntimeRecordId]
-      ; A frame outside every monitor is a hidden frame, not a user choice.
-      if (!candidateDesired.Get("tilePlacement", false) && !this._isOutsideMonitors(externalGeometry)) {
-        candidateDesired["geometry"] := this._cloneValue(externalGeometry)
-        if (this._monitors.Length && !candidateDesired["fullscreen"] && !candidateDesired["minimized"])
-          candidateDesired["placement"] := SyntheticWorkspaceGeometry.Capture(externalGeometry, SyntheticWorkspaceGeometry.FindMonitorForRect(externalGeometry, this._monitors))
-      }
-    }
     dropGeometry := IsObject(drop) ? drop.Positions.Get(record.RuntimeRecordId, 0) : 0
     if (!IsObject(dropGeometry) && candidateDesired.Has("tilePlacement")) {
       tileMonitorKey := candidateDesired["tilePlacement"]
@@ -1485,7 +1461,6 @@ class SyntheticWorkspaceRuntime {
   ; Commit a plan whose placement was not fully confirmed. Workspace assignments and the destination stay. Each window keeps the frame Windows gave it; the cache reads it back. Nothing is rolled back and switching stays on.
   _acceptPartialPlan(plan, overviewBatch, traceDetails, reason, unsafeStack) {
     this._setTransactionPhase("accept-partial")
-    this._transactionStale := false
     try this._readBackPlan(plan, traceDetails)
     this._commitSwitchPlan(plan)
     if (IsObject(overviewBatch)) {
@@ -1621,10 +1596,6 @@ class SyntheticWorkspaceRuntime {
         record := this._acceptWindowSnapshot(windowPlan["hwnd"], batchSnapshots[windowPlan["hwnd"]])
       } else
         record := this._refreshWindow(windowPlan["hwnd"])
-      if (!IsObject(record) || record.Classification != windowPlan["classification"] || record.RuntimeRecordId != windowPlan["runtimeRecordId"])
-        this._markTransactionStale("read-back", windowPlan["record"], "identity")
-      else if (windowPlan.Get("applyMaximized", false) && record.State.Observed["maximized"] != windowPlan["target"]["maximized"])
-        this._markTransactionStale("read-back", record, "maximized")
     }
   }
 
@@ -2401,6 +2372,17 @@ class SyntheticWorkspaceRuntime {
       return
     }
     repairReason := this._stackRepairRequested ? (this._stackRepairTrigger != "" ? this._stackRepairTrigger : "replan-requested") : "stack-read-back-failed"
+    ; A monitor change or a saved-state restore is not a loop. It repairs at once.
+    waitMs := this._lastStackRepairAt && !this._monitorTopologyChanged && !this._persistedRestoreRequested ? this._lastStackRepairAt + SyntheticWorkspaceRuntime.StackRepairIntervalMs - A_TickCount : 0
+    if (waitMs > 0) {
+      ; Keep the request and run one repair when the interval ends.
+      if (!this._stackRepairRequested)
+        this._stackRepairTrigger := repairReason
+      this._stackRepairRequested := true
+      SetTimer(this._stackRepairTimer, -waitMs)
+      return
+    }
+    this._lastStackRepairAt := A_TickCount
     this._trace("repair.start", Map("reason", repairReason, "property", "stack", "result", "requested"))
     this._stackRepairRequested := false
     this._stackRepairTrigger := ""
@@ -2425,6 +2407,11 @@ class SyntheticWorkspaceRuntime {
       if (destination != "" && this.IsSwitchingEnabled() && !this.IsBusy() && !this.IsBackgroundWorkPaused())
         try this.SwitchWorkspace(destination)
     }
+  }
+
+  _onStackRepairTimer() {
+    if (this._isRunning && this._stackRepairRequested && IsObject(this.WindowEventService) && HasMethod(this.WindowEventService, "RequestReconciliation"))
+      this.WindowEventService.RequestReconciliation()
   }
 
   _isRedundantInventoryRepair(plan) {
@@ -2735,42 +2722,20 @@ class SyntheticWorkspaceRuntime {
     } finally this._flushingEventUpdates := false
   }
 
+  ; During a placement pass an event only updates the cache. It never stops or repeats the pass. A user move of a window that the pass does not move updates the frame the pass commits.
   _handleTransactionWindowEvent(eventType, windowHwnd) {
     priorRecord := this.Cache.GetByHwnd(windowHwnd)
-    if (eventType = "destroy") {
-      if (IsObject(priorRecord) && this._getWindowRole(priorRecord, false) != "ignored")
-        this._markTransactionStale(eventType, priorRecord, "window")
+    if (eventType = "destroy")
       return this.Cache.RemoveByHwnd(windowHwnd)
-    }
     if (eventType != "create" && eventType != "show" && eventType != "activate" && eventType != "title" && eventType != "state" && eventType != "geometry" && eventType != "stack")
       return false
-    priorState := IsObject(priorRecord) ? this._cloneValue(priorRecord.State.Observed) : Map()
-    priorRuntimeId := IsObject(priorRecord) ? priorRecord.RuntimeRecordId : ""
-    priorClass := IsObject(priorRecord) ? priorRecord.Classification : ""
-    priorRole := IsObject(priorRecord) ? this._getWindowRole(priorRecord, false) : "ignored"
     record := this._refreshEventWindow(windowHwnd, eventType, priorRecord)
-    if (!IsObject(record)) {
-      if (IsObject(priorRecord) && this._getWindowRole(priorRecord, false) != "ignored")
-        this._markTransactionStale(eventType, priorRecord, "window")
+    if (!IsObject(record))
       return false
-    }
-    if (eventType = "activate" && this._getForegroundHwnd() != windowHwnd)
-      return true
-    if (priorRole = "ignored" && this._getWindowRole(record, false) = "ignored" && eventType != "activate")
-      return true
-    if (priorRuntimeId != "" && (record.RuntimeRecordId != priorRuntimeId || record.Classification != priorClass))
-      this._markTransactionStale(eventType, record, "identity")
-    if (this._getWindowRole(record, false) = "ignored" && eventType != "activate")
-      return true
-    if (eventType = "create" || priorRuntimeId = "" || (eventType != "title" && !this._pendingEventMatches(record, eventType, priorState))) {
-      propertyName := eventType = "state" || eventType = "show" ? this._unexpectedStateProperty(record, priorState) : eventType
-      this._markTransactionStale(eventType, record, propertyName)
-      if (eventType = "geometry")
-        this._externalGeometryByRuntimeId[record.RuntimeRecordId] := this._cloneValue(record.State.Observed["geometry"])
-    }
+    if (eventType = "geometry")
+      this._keepUserGeometry(record)
     return true
   }
-
   _drainCapturedWindowEvents(markPendingAsStale:=true) {
     if (!IsObject(this.WindowEventService) || !HasMethod(this.WindowEventService, "DrainPending")) {
       this._flushWindowEventBatch(true)
@@ -2797,54 +2762,12 @@ class SyntheticWorkspaceRuntime {
       this._flushWindowEventBatch(true)
       return true
     }
-    if (markPendingAsStale && this._transactionGuard) {
-      this._transactionStale := true
-      if (this._transactionFailureReason = "")
-        this._transactionFailureReason := "phase=" this._transactionPhase " event=queue property=pending-window-events"
-    }
     return false
   }
 
-  _pendingEventMatches(record, eventType, priorState) {
-    pendingState := record.State.Pending
-    observedState := record.State.Observed
-    if (eventType = "stack")
-      return pendingState.Has("stack")
-    if (eventType = "activate")
-      return (pendingState.Has("focus") && this._getForegroundHwnd() = record.Hwnd) || this._expectedFallbackFocus(record)
-    if (eventType = "geometry") {
-      if (this._acceptRepairGeometry(record))
-        return true
-      if (record.OwnerDecoration)
-        return true
-      if (pendingState.Has("geometry") && this._rectanglesEqual(observedState.Get("geometry", Map()), pendingState["geometry"]["expected"]))
-        return true
-      resizeWindow := IsObject(this._activePlan) ? this._activePlan.Get("resizeWindow", 0) : 0
-      if (IsObject(resizeWindow) && record.RuntimeRecordId = resizeWindow["runtimeRecordId"] && this._isExpectedResizeFrame(resizeWindow, observedState.Get("geometry", 0)))
-        return true
-      return pendingState.Has("offscreen") || pendingState.Has("minimized") || pendingState.Has("maximized") || this._rectanglesEqual(observedState.Get("geometry", Map()), priorState.Get("geometry", Map()))
-    }
-    if (eventType = "state" || eventType = "show")
-      return this._unexpectedStateProperty(record, priorState) = ""
-    return false
-  }
-
-  _unexpectedStateProperty(record, priorState) {
-    for propertyName in ["topmost", "minimized", "maximized", "visible", "cloaked"] {
-      observedValue := record.State.Observed.Get(propertyName, false)
-      if (observedValue = priorState.Get(propertyName, false))
-        continue
-      if (!record.State.Pending.Has(propertyName) || observedValue != record.State.Pending[propertyName]["expected"])
-        return propertyName
-    }
-    return ""
-  }
-
-  _acceptRepairGeometry(record) {
-    if (!this._repairingWorkspaceStack)
-      return false
+  _keepUserGeometry(record) {
     if (!IsObject(this._activePlan))
-      return true
+      return false
     for windowPlan in this._activePlan["windows"] {
       if (windowPlan["runtimeRecordId"] != record.RuntimeRecordId)
         continue
@@ -2863,29 +2786,6 @@ class SyntheticWorkspaceRuntime {
       return true
     }
     return false
-  }
-
-  _markTransactionStale(eventType, record, propertyName) {
-    this._transactionStale := true
-    if (this._transactionFailureReason = "") {
-      this._transactionFailureReason := "phase=" this._transactionPhase " event=" eventType
-      if (IsObject(record))
-        this._transactionFailureReason .= " runtime=" record.RuntimeRecordId " class=" record.Classification
-      this._transactionFailureReason .= " property=" propertyName
-      if (IsObject(record))
-        this._transactionFailureReason .= " app=" record.ExecutableName " windowClass=" record.WindowClass
-    }
-  }
-
-  _expectedFallbackFocus(record) {
-    if (!IsObject(this._activePlan))
-      return false
-    ; A background repair does not own focus. Another foreground window is not a reason to replan, unless it belongs to an inactive workspace.
-    if (this._activePlan.Get("backgroundRepair", false) && this._activePlan.Get("preserveForeground", false))
-      return record.Hwnd = this._activePlan["priorFocusHwnd"] || this._getWindowRole(record, record.Classification = "global" || record.WorkspaceId = this._activePlan["destinationWorkspaceId"] || record.WorkspaceId = "") != "inactive"
-    if (this._activePlan.Get("preserveForeground", false))
-      return record.Hwnd = this._activePlan["priorFocusHwnd"]
-    return !this._activePlan["focusHwnd"] && record.Classification = "shell"
   }
 
   _refreshWindow(windowHwnd) {
