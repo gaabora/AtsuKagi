@@ -409,7 +409,8 @@ class SyntheticWorkspacesGeometryRuntimeTests {
          fixture.Snapshots.SetGeometry(1001, Map("left", 300, "top", 200, "width", 400, "height", 300))
          fixture.Runtime._handleNativeWindowEvent(Map("type", "geometry", "hwnd", 1001))
          fixture.Placement.VerifyResults := [false, false]
-         Yunit.Assert(!fixture.Runtime._applyNextHiddenFrame() && fixture.Runtime.IsSwitchingEnabled() && !fixture.Placement.RollbackCount && !fixture.Placement.EmergencyCount, "a failed scoped move must not stop switching")
+         fixture.Runtime._applyNextHiddenFrame()
+         Yunit.Assert(fixture.Runtime.IsSwitchingEnabled() && !fixture.Placement.RollbackCount && !fixture.Placement.EmergencyCount, "an unconfirmed scoped move must not stop switching")
       } finally fixture.Stop()
    }
 
@@ -900,23 +901,6 @@ class SyntheticWorkspacesGeometryRuntimeTests {
          Yunit.assert(SyntheticGeometryResizeRejected(fixture, root, resize), "a normal fixed-size frame must not be resized")
          Yunit.assert(fixture.Placement.ApplyCount = 0 && fixture.Runtime.IsSwitchingEnabled() && fixture.Model.GetRevision() = 0)
       } finally fixture.Stop()
-   }
-
-   T18_RefusedOrClampedResizeRestoresPriorFrameWithoutStoppingSwitching() {
-      for outcome in ["refused", "clamped"] {
-         fixture := SyntheticGeometryRuntimeFixture()
-         try {
-            root := fixture.Runtime.Cache.GetByHwnd(1001)
-            prior := fixture.Snapshots.SnapshotsByHwnd[1001]["geometry"].Clone()
-            resize := CreateSyntheticGeometryResize(fixture, root, Map("left", 100, "top", 80, "width", 200, "height", 300), fixture.Monitors.Primary)
-            fixture.Placement.ResizeOutcome := outcome
-            fixture.Placement.ResizeFrame := Map("left", 100, "top", 80, "width", 320, "height", 300)
-            Yunit.assert(SyntheticGeometryResizeRejected(fixture, root, resize))
-            Yunit.assert(fixture.Placement.UndoResizeCount = 1 && fixture.Placement.RollbackCount = 0 && fixture.Placement.ApplyCount = 1)
-            Yunit.assert(fixture.Runtime.IsSwitchingEnabled() && fixture.Model.GetRevision() = 0 && !fixture.Runtime.LastSwitchError)
-            Yunit.assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1001]["geometry"], prior))
-         } finally fixture.Stop()
-      }
    }
 
    T20_OverviewDraftAppliesOnlySelectedWorkspaceFramesAndKeepsTheRestForFocusEntry() {

@@ -952,162 +952,90 @@ class SyntheticWorkspaceRuntime {
       if (selection is Map && selection["kind"] = "background-frame")
         plan["backgroundFrame"] := true
       this._trace("plan.prepare", traceDetails, prepareStartedAt, "debug", Map("count", plan["windows"].Length))
-      attemptNumber := 1
-      while (attemptNumber <= 2) {
-        traceDetails["attempt"] := attemptNumber
-        if (attemptNumber = 2)
-          this._trace("retry", traceDetails, -1, "warning", Map("reason", lastFailureReason))
+      ; One pass: apply, one cheap check for the log, read back, commit. Outside events during the pass are normal events, not a reason to stop.
+      traceDetails["attempt"] := 1
+      if (traceDestination) {
+        plan["captureDestinationBands"] := true
+        this._traceDestinationWindows(plan, traceDetails, false, priorCoverSample)
+      }
+      this._markPlanPending(plan)
+      this._activePlan := plan
+      ; Deliver queued events first. They update the cache; only a lost event delivery stops the pass.
+      this._setTransactionPhase("before-apply", 1)
+      this._drainCapturedWindowEvents()
+      if (this._windowEventDeliveryFailed)
+        throw Error("Native window event delivery failed before placement")
+      this._setTransactionPhase("apply", 1)
+      applyResult := 0
+      applyStartedAt := this._diagnosticNow()
+      this._trace("apply.start", traceDetails, -1, "debug", Map("count", plan["windows"].Length, "pendingCount", plan["pendingEntries"].Length))
+      nativeApplyAttempted := true
+      try applyResult := this.PlacementBackend.ApplyPlan(plan)
+      catch Error as applyError
+        applyResult := Map("success", false, "unsafeStack", true, "reason", applyError.Message)
+      applySucceeded := IsObject(applyResult) ? !!applyResult.Get("success", false) : !!applyResult
+      if (IsObject(applyResult)) {
+        unsafeStack := unsafeStack || !!applyResult.Get("unsafeStack", false)
+        if (applyResult.Get("reason", "") != "")
+          lastFailureReason := "phase=apply " applyResult["reason"]
+      }
+      if (!applySucceeded && lastFailureReason = "workspace switch verification failed")
         lastFailureReason := "phase=apply window state operation failed"
-        if (!this._switchingEnabled)
-          throw Error("Synthetic workspace switching was disabled during the transaction")
-        if (attemptNumber = 2) {
-          previousPlan := plan
-          this._transactionStale := false
-          this._transactionFailureReason := ""
-          this._setTransactionPhase("refresh", attemptNumber)
-          this.Refresh(traceDetails)
-          if (IsObject(drop))
-            this._checkPositionedDropForRetry(drop)
-          if (IsObject(overviewBatch)) {
-            for preparedDrop in overviewBatch.ActiveDrops
-              this._checkPositionedDropForRetry(preparedDrop)
-          }
-          prepareStartedAt := this._diagnosticNow()
-          plan := this._buildSwitchPlan(transactionId, sourceWorkspaceId, destinationWorkspaceId, rollbackSnapshot, candidateFocusHistories, priorFocusHwnd, drop, overviewBatch)
-          this._clearPlanPending(previousPlan)
-          this._trace("plan.prepare", traceDetails, prepareStartedAt, "debug", Map("count", plan["windows"].Length))
+      this._trace("apply.end", traceDetails, applyStartedAt, applySucceeded ? "debug" : "warning", Map("success", applySucceeded, "reason", applySucceeded ? "" : lastFailureReason))
+      if (plan.Get("focusRefused", "") != "")
+        this._trace("focus.refused", traceDetails, -1, "warning", Map("reason", plan["focusRefused"], "result", "placement-only"))
+      ; A single window write outside the active workspace refuses only that request.
+      if (!applySucceeded && ((plan.Get("backgroundFrame", false) && !plan.Get("resizeQueued", false)) || plan.Get("geometryOnly", false)) && !this._windowEventDeliveryFailed) {
+        checkingSelection := true
+        throw ValueError(lastFailureReason)
+      }
+      verified := false
+      if (applySucceeded) {
+        this._setTransactionPhase("verify")
+        verifyStartedAt := this._diagnosticNow()
+        lastFailureReason := "phase=verify workspace switch verification failed"
+        try verified := !!this.PlacementBackend.VerifyPlan(plan)
+        catch Error as verifyError {
+          if (this._windowEventDeliveryFailed)
+            throw verifyError
+          lastFailureReason := "phase=verify " verifyError.Message
         }
-        if (traceDestination) {
-          plan["captureDestinationBands"] := true
-          this._traceDestinationWindows(plan, traceDetails, false, attemptNumber = 1 ? priorCoverSample : 0)
-        }
-        this._markPlanPending(plan)
-        this._activePlan := plan
-        this._setTransactionPhase("before-apply", attemptNumber)
-        this._drainCapturedWindowEvents()
-        applyResult := 0
-        if (!this._transactionStale && HasMethod(this.PlacementBackend, "PreflightPlan")) {
-          preflight := this.PlacementBackend.PreflightPlan(plan)
-          if (!preflight.Get("success", false)) {
-            this._transactionStale := true
-            this._transactionFailureReason := preflight.Get("reason", "window changed before apply")
-            this._trace("apply.preflight-refused", traceDetails, -1, "warning", Map("reason", this._transactionFailureReason))
-          }
-        }
-        applyAttempted := !this._transactionStale
-        applyStartedAt := -1
-        if (!this._transactionStale) {
-          this._setTransactionPhase("apply")
-          applyStartedAt := this._diagnosticNow()
-          this._trace("apply.start", traceDetails, -1, "debug", Map("count", plan["windows"].Length, "pendingCount", plan["pendingEntries"].Length))
-          nativeApplyAttempted := true
-          try applyResult := this.PlacementBackend.ApplyPlan(plan)
-          catch Error as applyError {
-            lastFailureReason := "phase=apply " applyError.Message
-            applyResult := Map("success", false, "unsafeStack", true, "reason", applyError.Message)
+        if (!verified && HasProp(this.PlacementBackend, "LastVerificationError") && Type(this.PlacementBackend.LastVerificationError) = "String" && this.PlacementBackend.LastVerificationError != "")
+          lastFailureReason := "phase=verify " this.PlacementBackend.LastVerificationError
+        unsafeStack := unsafeStack || plan.Get("unsafeStack", false)
+        this._trace("verify.end", traceDetails, verifyStartedAt, verified ? "debug" : "warning", Map("success", verified, "reason", verified ? plan.Get("foregroundChanged", "") : lastFailureReason))
+      }
+      this._drainCapturedWindowEvents()
+      if (this._windowEventDeliveryFailed)
+        throw Error("Native window event delivery failed during placement")
+      if (!this._transactionGuard || this._activePlan != plan || !this.IsRunning())
+        throw Error("Synthetic workspace switch was stopped during placement")
+      if (applySucceeded && verified && this.IsSwitchingEnabled()) {
+        this._setTransactionPhase("read-back")
+        readBackStartedAt := this._diagnosticNow()
+        try this._readBackPlan(plan, traceDetails)
+        this._trace("read-back.end", traceDetails, readBackStartedAt)
+        this._transactionStale := false
+        this._commitSwitchPlan(plan)
+        if (IsObject(overviewBatch)) {
+          try this._queueBackgroundFrames(overviewBatch.Deferred)
+          this._deferredOverviewPlacements := overviewBatch.Deferred
+          if (overviewBatch.Layouts.Count) {
+            this._sessionTileLayouts := overviewBatch.SessionLayouts
+            for workspaceId, nativeLayouts in overviewBatch.Layouts
+              this.Model.GetWorkspace(workspaceId).LayoutsByMonitor := nativeLayouts
           }
         }
-        applySucceeded := IsObject(applyResult) ? !!applyResult.Get("success", false) : !!applyResult
-        if (IsObject(applyResult)) {
-          unsafeStack := unsafeStack || !!applyResult.Get("unsafeStack", false)
-          if (applyResult.Get("reason", "") != "")
-            lastFailureReason := "phase=apply " applyResult["reason"]
-        }
-        if (applyAttempted)
-          this._trace("apply.end", traceDetails, applyStartedAt, applySucceeded ? "debug" : "error", Map("success", applySucceeded, "reason", applySucceeded ? "" : lastFailureReason))
-        else
-          this._trace("apply.skipped", traceDetails, -1, "warning", Map("reason", this._transactionFailureReason))
-        if (plan.Get("focusRefused", "") != "")
-          this._trace("focus.refused", traceDetails, -1, "warning", Map("reason", plan["focusRefused"], "result", "placement-only"))
-        verified := false
-        if (applySucceeded && !this._transactionStale) {
-          this._setTransactionPhase("verify")
-          verifyStartedAt := this._diagnosticNow()
-          this._trace("verify.start", traceDetails)
-          lastFailureReason := "phase=verify workspace switch verification failed"
-          try {
-            if (HasMethod(this.PlacementBackend, "WaitForPlan"))
-              verified := !!this.PlacementBackend.WaitForPlan(plan, this._continuePlanVerification.Bind(this, plan, true))
-            else
-              verified := !!this.PlacementBackend.VerifyPlan(plan)
-          }
-          catch Error as verifyError {
-            if (this._windowEventDeliveryFailed) {
-              this._trace("verify.end", traceDetails, verifyStartedAt, "error", Map("success", false, "reason", verifyError.Message))
-              throw verifyError
-            }
-            lastFailureReason := "phase=verify " verifyError.Message
-          }
-          if (!verified && HasProp(this.PlacementBackend, "LastVerificationError") && Type(this.PlacementBackend.LastVerificationError) = "String" && this.PlacementBackend.LastVerificationError != "")
-            lastFailureReason := "phase=verify " this.PlacementBackend.LastVerificationError
-          unsafeStack := unsafeStack || plan.Get("unsafeStack", false)
-          this._trace("verify.end", traceDetails, verifyStartedAt, verified ? "debug" : "error", Map("success", verified, "reason", verified ? plan.Get("foregroundChanged", "") : lastFailureReason))
-          if (!this._transactionGuard || this._activePlan != plan || !this.IsRunning())
-            throw Error("Synthetic workspace switch was stopped during confirmation")
-        }
-        if (verified && !this._transactionStale) {
-          this._setTransactionPhase("after-verify")
-          this._drainCapturedWindowEvents()
-        }
-        if (verified && !this._transactionStale) {
-          this._setTransactionPhase("read-back")
-          readBackStartedAt := this._diagnosticNow()
-          readBackSucceeded := false
-          this._trace("read-back.start", traceDetails)
-          try {
-            this._readBackPlan(plan, traceDetails)
-            if (IsObject(drop))
-              this._checkPositionedDropReadBack(drop)
-            if (IsObject(overviewBatch)) {
-              for preparedDrop in overviewBatch.ActiveDrops
-                this._checkPositionedDropReadBack(preparedDrop)
-            }
-            readBackSucceeded := !this._transactionStale
-          } finally this._trace("read-back.end", traceDetails, readBackStartedAt, readBackSucceeded ? "debug" : "error", Map("success", readBackSucceeded, "reason", this._transactionFailureReason))
-        }
-        if (verified && !this._transactionStale) {
-          this._setTransactionPhase("before-commit")
-          this._drainCapturedWindowEvents()
-        }
-        if (this._transactionStale)
-          lastFailureReason := this._transactionFailureReason != "" ? this._transactionFailureReason : "phase=" this._transactionPhase " window state changed during workspace switch"
-        if (applySucceeded && verified && !this._transactionStale && this.IsSwitchingEnabled()) {
-          this._commitSwitchPlan(plan)
-          if (IsObject(overviewBatch)) {
-            try this._queueBackgroundFrames(overviewBatch.Deferred)
-            this._deferredOverviewPlacements := overviewBatch.Deferred
-            if (overviewBatch.Layouts.Count) {
-              this._sessionTileLayouts := overviewBatch.SessionLayouts
-              for workspaceId, nativeLayouts in overviewBatch.Layouts
-                this.Model.GetWorkspace(workspaceId).LayoutsByMonitor := nativeLayouts
-            }
-          }
-          this._trace("commit", traceDetails, -1, "debug", Map("committed", true, "activeWorkspaceId", this.Model.GetActiveWorkspaceId()))
-          this._lastCommittedPlan := plan
-          this._stackRepairRequested := false
-          this._stackRepairTrigger := ""
-          committed := true
-          if (!IsObject(plan["resizeWindow"]))
-            this._syncCoverColor()
-          if (traceDestination)
-            this._traceDestinationWindows(plan, traceDetails, true)
-          return true
-        }
-        lastFailureReason := "attempt=" attemptNumber " " lastFailureReason
-        if (plan.Get("draftSizeQueued", false))
-          break
-        ; A failed background write touched one inactive window only. Refuse it and keep switching on.
-        if (((plan.Get("backgroundFrame", false) && !plan.Get("resizeQueued", false)) || plan.Get("geometryOnly", false)) && !this._windowEventDeliveryFailed) {
-          checkingSelection := true
-          throw ValueError(lastFailureReason)
-        }
-        if (IsObject(plan["resizeWindow"]) && applyAttempted) {
-          if (!unsafeStack && this._tryUndoResize(plan, traceDetails))
-            throw ValueError("The window could not use that size. Its previous size was restored.", -1, "resize-rejected")
-          break
-        }
-        this._clearPlanPending(plan, attemptNumber = 1 && applyAttempted && !unsafeStack)
-        attemptNumber += 1
+        this._trace("commit", traceDetails, -1, "debug", Map("committed", true, "activeWorkspaceId", this.Model.GetActiveWorkspaceId()))
+        this._lastCommittedPlan := plan
+        this._stackRepairRequested := false
+        this._stackRepairTrigger := ""
+        committed := true
+        if (!IsObject(plan["resizeWindow"]))
+          this._syncCoverColor()
+        if (traceDestination)
+          this._traceDestinationWindows(plan, traceDetails, true)
+        return true
       }
       throw Error("Synthetic workspace switch failed: " lastFailureReason)
     } catch Error as transactionError {
@@ -1213,28 +1141,6 @@ class SyntheticWorkspaceRuntime {
       this._trace("events.drain", Map("operation", this._transactionPhase, "result", settled ? "settled" : "pending", "pendingCount", plan.Get("pendingWindowEventCount", 0), "transactionId", plan["transactionId"]))
     plan["pendingWindowEvents"] := !settled
     return (settled || allowPending) && this._transactionGuard && this._activePlan = plan && !this._transactionStale && this.IsSwitchingEnabled()
-  }
-
-  _tryUndoResize(plan, traceDetails) {
-    if (!HasMethod(this.PlacementBackend, "UndoResize") || !this._continuePlanVerification(plan))
-      return false
-    startedAt := this._diagnosticNow()
-    restored := false
-    this._setTransactionPhase("resize-rollback")
-    this._trace("rollback.start", traceDetails)
-    try {
-      resizeWindow := plan["resizeWindow"]
-      if (!this.PlacementBackend.UndoResize(plan, this._isExpectedResizeFrame.Bind(this, resizeWindow), this._continuePlanVerification.Bind(this, plan)))
-        return false
-      resizeWindow["target"]["geometry"] := this._cloneValue(resizeWindow["prior"]["geometry"])
-      if (!this.PlacementBackend.VerifyPlan(plan) || !this._continuePlanVerification(plan))
-        return false
-      this._readBackPlan(plan, traceDetails)
-      record := this.Cache.GetByRuntimeId(resizeWindow["runtimeRecordId"])
-      restored := IsObject(record) && this._valuesEqual(record.State.Observed["geometry"], resizeWindow["prior"]["geometry"]) && this._continuePlanVerification(plan)
-      plan["resizeRestored"] := restored
-      return restored
-    } finally this._trace("rollback.end", traceDetails, startedAt, restored ? "warning" : "error", Map("success", restored))
   }
 
   _buildSwitchPlan(transactionId, sourceWorkspaceId, destinationWorkspaceId, rollbackSnapshot, candidateFocusHistories, priorFocusHwnd, drop:=0, overviewBatch:=0) {
@@ -1569,17 +1475,6 @@ class SyntheticWorkspaceRuntime {
   _markPlanPending(plan) {
     for pendingEntry in plan["pendingEntries"]
       pendingEntry["record"].State.Pending[pendingEntry["property"]] := pendingEntry
-  }
-
-  _clearPlanPending(plan, keepGeometry:=false) {
-    for pendingEntry in plan["pendingEntries"] {
-      record := pendingEntry["record"]
-      propertyName := pendingEntry["property"]
-      if (keepGeometry && propertyName = "geometry")
-        continue
-      if (record.State.Pending.Has(propertyName) && record.State.Pending[propertyName].Get("transactionId", "") = plan["transactionId"])
-        record.State.Pending.Delete(propertyName)
-    }
   }
 
   _clearAllPending() {
@@ -2247,33 +2142,6 @@ class SyntheticWorkspaceRuntime {
     }
     geometry := observed.Get("geometry", 0)
     return geometry is Map && geometry.Has("left") && geometry.Has("top") && geometry.Get("width", 0) > 0 && geometry.Get("height", 0) > 0
-  }
-
-  _checkPositionedDropForRetry(drop) {
-    monitor := this._findMonitorByKey(drop.Monitor["key"])
-    if (!(monitor is Map) || !this._valuesEqual(monitor, drop.Monitor))
-      throw Error("The drop monitor changed before confirmation")
-    root := this.Cache.GetByRuntimeId(drop.Root)
-    if (drop.LayoutKind = "" && !(drop.Exact && IsObject(root) && root.State.Observed.Get("maximized", false)))
-      this._requireFreeformDrop(drop.WorkspaceId, monitor["key"])
-    for runtimeRecordId, position in drop.Positions {
-      record := this.Cache.GetByRuntimeId(runtimeRecordId)
-      if (!this._positionedDropMemberStillCurrent(record, drop, runtimeRecordId))
-        throw Error("The window changed before drop confirmation")
-      currentGeometry := record.State.Observed["geometry"]
-      if (this._externalGeometryByRuntimeId.Has(runtimeRecordId) || (!this._rectanglesEqual(currentGeometry, position.Prior) && !this._rectanglesEqual(currentGeometry, position.Target)))
-        throw Error("The window moved outside the drop transaction")
-    }
-  }
-
-  _checkPositionedDropReadBack(drop) {
-    for runtimeRecordId, position in drop.Positions {
-      record := this.Cache.GetByRuntimeId(runtimeRecordId)
-      current := IsObject(record) ? record.State.Observed["geometry"] : 0
-      matched := drop.Exact ? this._valuesEqual(current, position.Target) : this._rectanglesEqual(current, position.Target)
-      if (!this._positionedDropMemberStillCurrent(record, drop, runtimeRecordId) || !matched)
-        this._markTransactionStale("read-back", record, drop.Resize ? "resize-frame" : "drop-position")
-    }
   }
 
   _positionedDropMemberStillCurrent(record, drop, runtimeRecordId) {
