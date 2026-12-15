@@ -88,12 +88,12 @@ export class Controller {
   private thumbs = new Thumbnails(decodeImage, () => this.render());
 
   constructor(private readonly transport: Transport, private readonly editorFocus?: (session: number, focused: boolean) => void,
-    private readonly reportRefusal?: (session: number, gesture: string, reason: RefusalCode) => void) {}
+    private readonly reportRefusal?: (session: number, gesture: string, reason: RefusalCode, runtimeRecordId: string) => void) {}
 
   // Tell the host why a gesture was refused before any command was sent. Only a fixed code goes out, never a title or a frame.
-  private refused(gesture: string, reason: string) {
+  private refused(gesture: string, reason: string, runtimeRecordId = '') {
     if (!reason || !this.state) return;
-    try { this.reportRefusal?.(this.state.session, gesture, refusalCode(reason)); } catch { /* Diagnostics must not break the gesture. */ }
+    try { this.reportRefusal?.(this.state.session, gesture, refusalCode(reason), runtimeRecordId); } catch { /* Diagnostics must not break the gesture. */ }
   }
 
   subscribe = (listener: (value: View) => void) => {
@@ -436,7 +436,7 @@ export class Controller {
         event.preventDefault();
         this.localError = blocked;
         this.log('CANCEL resize | ' + blocked);
-        this.refused('resize', blocked);
+        this.refused('resize', blocked, card.id);
         this.render();
         return;
       }
@@ -689,7 +689,7 @@ export class Controller {
     }
     this.release();
     if (!this.drop) this.ghost = null;
-    if (reason) { this.localError = reason; this.log('CANCEL ' + gesture.kind + ' | ' + reason); this.refused(gesture.kind, reason); }
+    if (reason) { this.localError = reason; this.log('CANCEL ' + gesture.kind + ' | ' + reason); this.refused(gesture.kind, reason, gesture.card.id); }
     this.render();
   };
 
@@ -700,7 +700,7 @@ export class Controller {
     this.ghost = { ...ghost, workspaceId: '', candidate: { ...ghost.candidate, visual }, pending: true, tile: undefined, landing: undefined, shifts: undefined };
     this.drop = { session: gesture.session };
     this.release();
-    if (reason) { this.localError = reason; this.log('CANCEL ' + gesture.kind + ' | ' + reason); this.refused(gesture.kind, reason); }
+    if (reason) { this.localError = reason; this.log('CANCEL ' + gesture.kind + ' | ' + reason); this.refused(gesture.kind, reason, gesture.card.id); }
     this.render();
   }
 

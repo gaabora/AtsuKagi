@@ -921,14 +921,21 @@ class WindowsSyntheticWorkspaceOverviewHost {
 
   ; Log a gesture that the overview refused before it sent a command. Only fixed codes are written, so the log never holds titles or frames.
   _reportRefusal(request) {
-    if (!this._latestState.Get("isOpen", false) || request.Count != 3 || !(request.Get("overviewSessionId", -1) is Integer) || request["overviewSessionId"] != this._latestState.Get("overviewSessionId", 0))
+    if (!this._latestState.Get("isOpen", false) || (request.Count != 3 && request.Count != 4) || !(request.Get("overviewSessionId", -1) is Integer) || request["overviewSessionId"] != this._latestState.Get("overviewSessionId", 0))
       return false
     gesture := request.Get("gesture", "")
     reason := request.Get("reason", "")
     if (Type(gesture) != "String" || !WindowsSyntheticWorkspaceOverviewHost.REFUSAL_GESTURES.Has(gesture) || Type(reason) != "String" || !WindowsSyntheticWorkspaceOverviewHost.REFUSAL_CODES.Has(reason))
       return false
+    ; The runtime record id links the refusal to the window in other log lines. It is a counter, not a title.
+    runtimeRecordId := request.Get("runtimeRecordId", "")
+    if (request.Count = 4 && (Type(runtimeRecordId) != "String" || !(runtimeRecordId = "" || RegExMatch(runtimeRecordId, "^runtime-\d{1,9}$"))))
+      return false
+    details := Map("gesture", gesture, "reason", reason)
+    if (runtimeRecordId != "")
+      details["runtimeRecordId"] := runtimeRecordId
     if (IsObject(this.Diagnostics))
-      try this.Diagnostics.Write("overview.refused", Map("gesture", gesture, "reason", reason), -1, "warn")
+      try this.Diagnostics.Write("overview.refused", details, -1, "warn")
     return true
   }
 

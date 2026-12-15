@@ -548,7 +548,10 @@ class SyntheticWorkspacesOverviewHostTests {
       Yunit.assert(view.Callbacks["ReportOverviewRefusal"].Call(view, '{"overviewSessionId":3,"gesture":"move","reason":"tile-too-small"}'), "a UI refusal is logged")
       Yunit.assert(!view.Callbacks["ReportOverviewRefusal"].Call(view, '{"overviewSessionId":3,"gesture":"move","reason":"C:\\Private"}'), "only fixed reason codes are logged")
       Yunit.assert(!view.Callbacks["ReportOverviewRefusal"].Call(view, '{"overviewSessionId":2,"gesture":"move","reason":"other"}'), "a stale session is ignored")
-      Yunit.assert(host.Diagnostics.Entries.Length = 1 && host.Diagnostics.Entries[1].stage = "overview.refused" && host.Diagnostics.Entries[1].details["reason"] = "tile-too-small" && host.Diagnostics.Entries[1].details["gesture"] = "move")
+      Yunit.assert(!view.Callbacks["ReportOverviewRefusal"].Call(view, '{"overviewSessionId":3,"gesture":"move","reason":"other","runtimeRecordId":"My title"}'), "only a runtime record id is logged with a refusal")
+      Yunit.assert(view.Callbacks["ReportOverviewRefusal"].Call(view, '{"overviewSessionId":3,"gesture":"move","reason":"move-blocked","runtimeRecordId":"runtime-12"}'))
+      Yunit.assert(host.Diagnostics.Entries.Length = 2 && host.Diagnostics.Entries[2].details["runtimeRecordId"] = "runtime-12")
+      Yunit.assert(host.Diagnostics.Entries[1].stage = "overview.refused" && host.Diagnostics.Entries[1].details["reason"] = "tile-too-small" && host.Diagnostics.Entries[1].details["gesture"] = "move")
       Yunit.assert(host.Commands.Length = commandCount, "a refusal report is not a workspace command")
       host.Diagnostics := 0
       Yunit.assert(host._assetResourcePath("overview.js") == "plugins\SyntheticWorkspaces\ui-v2\overview.js")

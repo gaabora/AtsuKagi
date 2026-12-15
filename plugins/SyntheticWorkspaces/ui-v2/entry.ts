@@ -27,10 +27,10 @@ const controller = new Controller(async command => {
   const host = hostObjects?.SetWorkspaceEditorFocus ? hostObjects : hostObjects?.sync;
   try { void Promise.resolve(host?.SetWorkspaceEditorFocus?.(JSON.stringify({ overviewSessionId, focused: Number(focused) }))).catch(() => {}); }
   catch { /* The view may already be closing. */ }
-}, (overviewSessionId, gesture, reason) => {
+}, (overviewSessionId, gesture, reason, runtimeRecordId) => {
   const hostObjects = window.chrome?.webview?.hostObjects;
   const host = hostObjects?.ReportOverviewRefusal ? hostObjects : hostObjects?.sync;
-  try { void Promise.resolve(host?.ReportOverviewRefusal?.(JSON.stringify({ overviewSessionId, gesture, reason }))).catch(() => {}); }
+  try { void Promise.resolve(host?.ReportOverviewRefusal?.(JSON.stringify({ overviewSessionId, gesture, reason, runtimeRecordId }))).catch(() => {}); }
   catch { /* An older host has no refusal log. */ }
 });
 Object.assign(window, { WorkspaceOverview: {
