@@ -1,0 +1,30 @@
+{
+  "automations": [
+    {
+      "action": "PreventSleep()",
+      "conditions": [
+        {
+          "type": "idle",
+          "value": 10000
+        }
+      ],
+      "enabled": 1,
+      "id": "automation-mw2eu7sj-ua57zs",
+      "name": "Keep awake during work hours",
+      "options": {
+        "catchUp": 0,
+        "conditionMode": "each-trigger",
+        "logRuns": 1,
+        "notifyOnError": 0,
+        "showInTray": 0
+      },
+      "triggers": [
+        {
+          "type": "schedule",
+          "value": "* 8-17 * * 1-5"
+        }
+      ]
+    }
+  ],
+  "schemaVersion": 1
+}
