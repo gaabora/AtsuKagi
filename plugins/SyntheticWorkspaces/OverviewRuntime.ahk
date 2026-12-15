@@ -1331,6 +1331,25 @@ class SyntheticWorkspaceOverviewRuntime {
     return state
   }
 
+  static TILE_MISMATCH_MARK := " (did not fit its tile)"
+  static TILE_MISMATCH_TOLERANCE := 16
+
+  ; Return the real frame of a window on the active workspace that is visibly outside its tile, or 0. A small difference, such as a terminal that rounds its size to whole characters, is not a mismatch.
+  _refusedTileFrame(runtimeId, tileFrame) {
+    record := this.Runtime.Cache.GetByRuntimeId(runtimeId)
+    if (!IsObject(record) || record.WorkspaceId != this.Runtime.Model.GetActiveWorkspaceId())
+      return 0
+    observed := record.State.Observed
+    actual := observed.Get("geometry", 0)
+    if (!observed.Get("visible", false) || observed.Get("minimized", false) || observed.Get("maximized", false) || !this._validFrame(actual))
+      return 0
+    limit := SyntheticWorkspaceOverviewRuntime.TILE_MISMATCH_TOLERANCE
+    if (Abs(actual["left"] - tileFrame["left"]) <= limit && Abs(actual["top"] - tileFrame["top"]) <= limit
+      && Abs(actual["left"] + actual["width"] - tileFrame["left"] - tileFrame["width"]) <= limit && Abs(actual["top"] + actual["height"] - tileFrame["top"] - tileFrame["height"]) <= limit)
+      return 0
+    return this._frameFields(actual)
+  }
+
   _projectLiveTileLayouts(workspace, monitors) {
     workspace["tileLayouts"] := []
     for monitor in monitors {
@@ -1347,7 +1366,16 @@ class SyntheticWorkspaceOverviewRuntime {
       workspace["tileLayouts"].Push(Map("monitorKey", monitorKey, "root", root))
       for card in workspace["windows"] {
         runtimeId := card["runtimeRecordId"]
-        if (frames.Has(runtimeId))
+        if (!frames.Has(runtimeId))
+          continue
+        ; A visible window that refused its tile frame shows where it really is, with a mark. Other cards show the tile.
+        actual := this._refusedTileFrame(runtimeId, frames[runtimeId])
+        if (IsObject(actual)) {
+          card["geometry"] := actual
+          card["tileMismatch"] := true
+          if (!InStr(card["title"], SyntheticWorkspaceOverviewRuntime.TILE_MISMATCH_MARK))
+            card["title"] := card["title"] SyntheticWorkspaceOverviewRuntime.TILE_MISMATCH_MARK
+        } else
           card["geometry"] := frames[runtimeId]
       }
     }

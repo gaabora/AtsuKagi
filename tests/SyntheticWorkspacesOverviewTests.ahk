@@ -1424,6 +1424,30 @@ class SyntheticWorkspacesOverviewTests {
     } finally fixture.Stop()
   }
 
+  T50_AWindowThatRefusedItsTileShowsWhereItIs() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      runtime := fixture.Runtime
+      fixture.Overview.UseOverviewV2 := true
+      runtime.TilingEnabled := true
+      activeId := runtime.Model.GetActiveWorkspaceId()
+      record := runtime.Cache.GetByHwnd(1001)
+      record.AssignWorkspace(activeId)
+      record.State.Observed["visible"] := true
+      record.State.Observed["minimized"] := false
+      record.State.Observed["maximized"] := false
+      runtime.TileRoots[activeId "|monitor-a"] := Map("windowId", record.RuntimeRecordId)
+      record.State.Observed["geometry"] := Map("left", 300, "top", 120, "width", 400, "height", 300)
+      card := SyntheticOverviewTestCard(fixture.Overview.GetState(), record.RuntimeRecordId)
+      Yunit.assert(card["geometry"]["left"] = 300 && card["geometry"]["width"] = 400, "the card shows the real frame, not the tile")
+      Yunit.assert(card.Get("tileMismatch", false) && InStr(card["title"], "did not fit its tile"), "the card is marked")
+      ; A terminal that rounds its size by a few pixels still counts as in its tile.
+      record.State.Observed["geometry"] := Map("left", 0, "top", 0, "width", 994, "height", 789)
+      card := SyntheticOverviewTestCard(fixture.Overview.GetState(), record.RuntimeRecordId)
+      Yunit.assert(!card.Get("tileMismatch", false) && card["geometry"]["width"] = 1000 && !InStr(card["title"], "did not fit"), "a window in its tile shows the tile frame without a mark")
+    } finally fixture.Stop()
+  }
+
   T49_MaximizedCardOnATileStagesARestore() {
     fixture := SyntheticOverviewFixture()
     try {
