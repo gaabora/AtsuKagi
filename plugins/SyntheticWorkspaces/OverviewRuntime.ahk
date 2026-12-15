@@ -193,7 +193,8 @@ class SyntheticWorkspaceOverviewRuntime {
     transition := 0
     this._beginCommandScope()
     try {
-      transition := this._beginDesktopTransition(context, workspaceId)
+      if (workspaceId != "" || this._hasDraft())
+        transition := this._beginDesktopTransition(context, workspaceId)
       return this._exitV2(workspaceId, "", context, transition)
     }
     catch Error as exitError {
@@ -397,7 +398,7 @@ class SyntheticWorkspaceOverviewRuntime {
         return this._reply(false, requestId, "workspace-busy", "Wait for the workspace switch to finish")
       context := Map("requestId", requestId, "command", commandName)
       if (this.UseOverviewV2 && this.Runtime.IsSwitchingEnabled()
-        && (commandName = "SwitchWorkspace" || commandName = "FocusWorkspaceWindow" || commandName = "CloseWorkspaceOverview"))
+        && (commandName = "SwitchWorkspace" || commandName = "FocusWorkspaceWindow" || (commandName = "CloseWorkspaceOverview" && this._hasDraft())))
         transition := this._beginDesktopTransition(context, this._transitionDestination(commandName, payload))
       if (commandName != "CloseWorkspaceOverview") {
         if (!this.Runtime.IsSwitchingEnabled() && commandName != "SetWorkspaceAppearance")
@@ -592,8 +593,13 @@ class SyntheticWorkspaceOverviewRuntime {
     this._trace("overview.transition.hold", details, transition.BlackAt, revealed ? "debug" : "error")
   }
 
+  ; A Close without draft changes moves no windows, so it needs no black or zoom cover. A refused draft is discarded on the next Close, so it needs none either.
+  _hasDraft() => (this._draft.Count || this._layoutDraft.Count) && !this._exitRefused
+
   _exitV2(workspaceId, focusRuntimeId, context, transition:=0) {
     closing := workspaceId = ""
+    ; A Close that started no transition restores focus itself. Only a failed transition start skips the focus request.
+    transitionSkipped := closing && !IsObject(transition) && !this._hasDraft()
     if (closing && this._exitRefused && (this._draft.Count || this._layoutDraft.Count)) {
       details := context.Clone()
       details["windowCount"] := this._draft.Count
@@ -603,7 +609,7 @@ class SyntheticWorkspaceOverviewRuntime {
       this._layoutDraft.Clear()
     }
     if (closing && ((!this._draft.Count && !this._layoutDraft.Count) || !this.Runtime.IsSwitchingEnabled())) {
-      restoreFocus := IsObject(transition) || !HasMethod(this.Host, "BeginDesktopTransition")
+      restoreFocus := IsObject(transition) || transitionSkipped || !HasMethod(this.Host, "BeginDesktopTransition")
       try return this._close(restoreFocus, context.Get("requestId", ""), IsObject(transition))
       finally this._finishDesktopTransition(transition, true)
     }

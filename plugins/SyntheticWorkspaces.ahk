@@ -456,8 +456,8 @@ class SyntheticWorkspaces extends AKPlugin {
       return
     this._overviewHost.FadeToBlackMs := this._readTransitionMs("OverviewFadeToBlackMs")
     this._overviewHost.RevealDesktopMs := this._readTransitionMs("OverviewRevealDesktopMs")
-    mode := this.Config.Has("OverviewTransitionMode") ? StrLower(Trim("" this.Config["OverviewTransitionMode"])) : "fade"
-    this._overviewHost.DesktopTransitionMode := mode = "zoom" ? "zoom" : "fade"
+    mode := this.Config.Has("OverviewTransitionMode") ? StrLower(Trim("" this.Config["OverviewTransitionMode"])) : "zoom"
+    this._overviewHost.DesktopTransitionMode := mode = "fade" ? "fade" : "zoom"
   }
 
   _readTransitionMs(key) {

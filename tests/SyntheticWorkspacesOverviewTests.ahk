@@ -219,6 +219,7 @@ class SyntheticOverviewHostDouble {
   }
 
   BeginDesktopTransition(workspaceId:="", readWarmFrame:=0) {
+    this.TransitionStarts := this.HasProp("TransitionStarts") ? this.TransitionStarts + 1 : 1
     this.Black := this.TransitionAllowed
     return this.Black
   }
@@ -383,6 +384,21 @@ class SyntheticOverviewOutlineDouble {
 }
 
 class SyntheticWorkspacesOverviewTests {
+  T55_V2CleanCloseHidesAtOnceWithoutADesktopTransition() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Overview.UseOverviewV2 := true
+      fixture.Overview.Show()
+      restores := fixture.Runtime.RestoreCount
+      closed := fixture.Request("CloseWorkspaceOverview", 0, "clean-close")
+      Yunit.assert(closed["ok"] && !fixture.Overview.IsOpen() && fixture.Host.HideCount = 1)
+      Yunit.assert(!fixture.Host.HasProp("TransitionStarts") || !fixture.Host.TransitionStarts, "a Close without changes must not cover the desktop")
+      Yunit.assert(fixture.Runtime.RestoreCount = restores + 1 && !fixture.Runtime.DraftApplyCount && !fixture.Runtime.SwitchCount, "it restores focus without a placement")
+      fixture.Overview.Show()
+      Yunit.assert(fixture.Overview.ApplyAndHide() && !fixture.Overview.IsOpen() && (!fixture.Host.HasProp("TransitionStarts") || !fixture.Host.TransitionStarts), "the Close key uses the same path")
+    } finally fixture.Stop()
+  }
+
   T54_V2SecondCloseAfterARefusedDraftLeavesWithoutApplying() {
     fixture := SyntheticOverviewFixture()
     try {
@@ -1282,13 +1298,14 @@ class SyntheticWorkspacesOverviewTests {
       fixture.Overview.Hide()
       Yunit.Assert(!fixture.Host.RevealCount, "internal hide must not animate")
       fixture.Overview.Show()
-      fixture.Runtime.OnRestore := (*) => Yunit.Assert(fixture.Host.Black, "focus recovery must stay under black")
-      Yunit.Assert(fixture.Overview.ApplyAndHide() && fixture.Host.RevealCount = 1 && !fixture.Runtime.SwitchCount)
+      ; A Close without changes moves no windows. It hides at once and restores focus without a cover.
+      restores := fixture.Runtime.RestoreCount
+      Yunit.Assert(fixture.Overview.ApplyAndHide() && !fixture.Host.RevealCount && !fixture.Runtime.SwitchCount && fixture.Runtime.RestoreCount = restores + 1)
       fixture.Overview.Show()
-      Yunit.Assert(fixture.Overview.ApplyAndSwitch("workspace-2") && fixture.Host.RevealCount = 2 && fixture.Runtime.SwitchCount = 1)
+      Yunit.Assert(fixture.Overview.ApplyAndSwitch("workspace-2") && fixture.Host.RevealCount = 1 && fixture.Runtime.SwitchCount = 1)
       fixture.Overview.UseOverviewV2 := false
       fixture.Overview.Show()
-      Yunit.Assert(fixture.Request("SwitchWorkspace", Map("workspaceId", "workspace-3"))["ok"] && fixture.Host.RevealCount = 2, "legacy exits still hide at once")
+      Yunit.Assert(fixture.Request("SwitchWorkspace", Map("workspaceId", "workspace-3"))["ok"] && fixture.Host.RevealCount = 1, "legacy exits still hide at once")
     } finally fixture.Stop()
   }
 
@@ -1311,7 +1328,7 @@ class SyntheticWorkspacesOverviewTests {
       fixture.Overview.Show()
       fixture.Host.TransitionAllowed := false
       reply := fixture.Request("CloseWorkspaceOverview", 0, "safe-close-no-layer")
-      Yunit.Assert(reply["ok"] && !fixture.Overview.IsOpen() && !fixture.Runtime.RestoreCount, "clean close must still release the view without touching focus")
+      Yunit.Assert(reply["ok"] && !fixture.Overview.IsOpen() && fixture.Runtime.RestoreCount = 1 && !fixture.Host.Black, "a clean close needs no cover, so it hides and restores focus even when a cover is unavailable")
     } finally fixture.Stop()
   }
 
