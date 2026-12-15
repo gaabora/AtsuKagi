@@ -1117,6 +1117,12 @@ class SyntheticWorkspaceRuntime {
       }
       if ((checkingSelection || (IsObject(plan) && plan.Get("resizeRestored", false))) && !this._windowEventDeliveryFailed)
         throw transactionError
+      ; Placement is best effort. Windows were written, so keep the new workspace assignments and the destination, log what did not land, and keep switching on.
+      if (IsObject(plan) && !this._windowEventDeliveryFailed && this.IsRunning()) {
+        this._acceptPartialPlan(plan, overviewBatch, traceDetails, transactionError.Message, unsafeStack)
+        committed := true
+        return true
+      }
       this._switchingEnabled := false
       this._lastCommittedPlan := 0
       if (IsObject(plan)) {
@@ -1579,6 +1585,30 @@ class SyntheticWorkspaceRuntime {
   _clearAllPending() {
     for record in this.Cache.GetAll()
       record.State.Pending := Map()
+  }
+
+  ; Commit a plan whose placement was not fully confirmed. Workspace assignments and the destination stay. Each window keeps the frame Windows gave it; the cache reads it back. Nothing is rolled back and switching stays on.
+  _acceptPartialPlan(plan, overviewBatch, traceDetails, reason, unsafeStack) {
+    this._setTransactionPhase("accept-partial")
+    this._transactionStale := false
+    try this._readBackPlan(plan, traceDetails)
+    this._commitSwitchPlan(plan)
+    if (IsObject(overviewBatch)) {
+      try this._queueBackgroundFrames(overviewBatch.Deferred)
+      this._deferredOverviewPlacements := overviewBatch.Deferred
+      if (overviewBatch.Layouts.Count) {
+        this._sessionTileLayouts := overviewBatch.SessionLayouts
+        for workspaceId, nativeLayouts in overviewBatch.Layouts
+          this.Model.GetWorkspace(workspaceId).LayoutsByMonitor := nativeLayouts
+      }
+    }
+    this._lastCommittedPlan := plan
+    this._trace("placement.partial", traceDetails, -1, "warning", Map("reason", SyntheticWorkspaceDiagnostics.SafeText(reason), "committed", true, "activeWorkspaceId", this.Model.GetActiveWorkspaceId(), "unsafeStack", !!unsafeStack))
+    ; One stack repair puts the shell band and covers back in order. It does not touch assignments.
+    if (unsafeStack)
+      try this._requestStackRepair(true, "partial-placement")
+    if (!IsObject(plan["resizeWindow"]))
+      try this._syncCoverColor()
   }
 
   _commitSwitchPlan(plan) {
