@@ -4,7 +4,7 @@ import { decodeImage, Thumbnails } from './thumbnails';
 import { prepareZoomIn, zoomOut } from './zoom';
 import { changeTileShare, dockTile, hasTile, parseTileRoot, removeTile, tileArea, tileFrames, tileHit, type TileDivider, type TileEdge, type TileRoot } from './tile-layout';
 
-export type RefusalCode = 'tile-too-small' | 'tile-split-limit' | 'no-drop-target' | 'action-unavailable' | 'source-changed' | 'tile-changed' | 'other';
+export type RefusalCode = 'tile-too-small' | 'tile-split-limit' | 'no-drop-target' | 'action-unavailable' | 'source-changed' | 'tile-changed' | 'resize-blocked' | 'other';
 
 export function refusalCode(reason: string): RefusalCode {
   if (reason.startsWith('A window does not fit')) return 'tile-too-small';
@@ -12,9 +12,24 @@ export function refusalCode(reason: string): RefusalCode {
   if (reason.startsWith('Drop the window')) return 'no-drop-target';
   if (reason.startsWith('The source window changed')) return 'source-changed';
   if (reason.startsWith('The tile layout changed')) return 'tile-changed';
+  if (reason.startsWith('Resize is not available')) return 'resize-blocked';
   if (reason.startsWith('The window action is unavailable') || reason.startsWith('Wait for') || reason.startsWith('Workspace switching is stopped') || reason.startsWith('Loading')) return 'action-unavailable';
   return 'other';
 }
+// Say why a card cannot be resized here, or return an empty string. resizableHere is false when the card is in a tile or the workspace uses a tile template.
+export function resizeBlock(card: WindowCard, resizableHere: boolean): string {
+  if (card.notResponding) return 'Resize is not available: the window is not responding.';
+  if (card.canResize && !resizableHere) return 'Resize is not available for a tiled window. Drag a divider between tiles.';
+  if (!card.canResize) return 'Resize is not available: the window does not allow it now.';
+  return '';
+}
+
+// The pointer shows the edge or corner that a resize gesture moves.
+export function resizeCursor(edges: Edges): string {
+  if (edges.horizontal && edges.vertical) return (edges.horizontal === 'left') === (edges.vertical === 'top') ? 'nwse-resize' : 'nesw-resize';
+  return edges.horizontal ? 'ew-resize' : 'ns-resize';
+}
+
 type Transport = (command: Command) => Promise<unknown>;
 type JournalRow = { at: number; line: string };
 type Gesture = {
@@ -373,7 +388,18 @@ export class Controller {
     if (!current) return;
     const { card, space } = current;
     const resize = matchesResizeGesture(this.state.resizeGesture, event);
-    if (event.button !== 0 && (!resize || !card.canResize || !this.canResizeIn(space, card.id))) return;
+    if (event.button !== 0) {
+      if (!resize) return;
+      const blocked = resizeBlock(card, this.canResizeIn(space, card.id));
+      if (blocked) {
+        event.preventDefault();
+        this.localError = blocked;
+        this.log('CANCEL resize | ' + blocked);
+        this.refused('resize', blocked);
+        this.render();
+        return;
+      }
+    }
     if (this.drop) { this.clearDrop(); this.render(); }
     event.preventDefault();
     const element = event.currentTarget;
@@ -381,6 +407,7 @@ export class Controller {
     const start = point(event);
     this.gesture = { kind: resize ? 'resize' : 'move', pointerId: event.pointerId, card, source: space, session: this.state.session, element, start,
       grab: { x: start.x - bounds.left, y: start.y - bounds.top }, bounds, edges: nearestEdges(bounds, start), moved: false };
+    if (resize) element.style.cursor = resizeCursor(this.gesture.edges);
     try { element.setPointerCapture(event.pointerId); } catch { /* The pointer can already be released. */ }
   };
 
@@ -547,8 +574,15 @@ export class Controller {
     const gesture = this.dividerGesture;
     this.dividerGesture = null;
     if (gesture) {
+      gesture.element.style.cursor = '';
       try { gesture.element.releasePointerCapture(gesture.pointerId); } catch { /* The pointer can already be released. */ }
     }
+  }
+
+  // The card tooltip adds the reason when the resize gesture is on and the card cannot be resized here.
+  cardTitle(card: WindowCard, space: Space) {
+    const blocked = this.state && this.state.resizeGesture !== 'off' ? resizeBlock(card, this.canResizeIn(space, card.id)) : '';
+    return blocked ? card.title + '\n' + blocked : card.title;
   }
 
   pointerMove = (event: PointerEvent) => {

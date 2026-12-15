@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { refusalCode } from './controller';
+import { refusalCode, resizeBlock, resizeCursor } from './controller';
+import type { WindowCard } from './protocol';
 
 test('a UI refusal leaves only a fixed code, never the message text', () => {
   expect(refusalCode('A window does not fit in the tile.')).toBe('tile-too-small');
@@ -7,4 +8,24 @@ test('a UI refusal leaves only a fixed code, never the message text', () => {
   expect(refusalCode('Drop the window in a tile or a reachable freeform position.')).toBe('no-drop-target');
   expect(refusalCode('The window action is unavailable.')).toBe('action-unavailable');
   expect(refusalCode('C:\\Private\\file.txt')).toBe('other');
+});
+
+const card = (fields: Partial<WindowCard>) => ({ canPlace: true, canResize: true, ...fields }) as WindowCard;
+
+test('a card that cannot be resized gets a short reason with a fixed code', () => {
+  expect(resizeBlock(card({}), true)).toBe('');
+  const hung = resizeBlock(card({ notResponding: true, canPlace: false, canResize: false }), true);
+  expect(hung).toContain('not responding');
+  const tiled = resizeBlock(card({}), false);
+  expect(tiled).toContain('divider');
+  expect(resizeBlock(card({ canResize: false }), true)).toContain('does not allow');
+  for (const reason of [hung, tiled]) expect(refusalCode(reason)).toBe('resize-blocked');
+});
+
+test('the resize cursor shows the edge or the corner that moves', () => {
+  expect(resizeCursor({ horizontal: 'left', vertical: 'top' })).toBe('nwse-resize');
+  expect(resizeCursor({ horizontal: 'right', vertical: 'bottom' })).toBe('nwse-resize');
+  expect(resizeCursor({ horizontal: 'right', vertical: 'top' })).toBe('nesw-resize');
+  expect(resizeCursor({ horizontal: 'left', vertical: null })).toBe('ew-resize');
+  expect(resizeCursor({ horizontal: null, vertical: 'bottom' })).toBe('ns-resize');
 });
