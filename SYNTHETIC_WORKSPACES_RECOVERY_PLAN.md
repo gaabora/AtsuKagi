@@ -23,6 +23,7 @@ The Dec 15 log shows a 165 s overview open, a resize followed by a failed native
   - Native window-state apply errors now include the operation and runtime window identity. Per-window timing and batch isolation are still open.
   - ✅ Add read-only target preflight and keep switching enabled if an outdated request is cancelled before any native apply. Fake tests cover two refused attempts followed by a successful user switch, reused PID, an unresponsive target, and a changed frame.
   - ✅ Treat refused foreground activation separately from placement. Keep foreground and log the refusal; continue native placement verification. An uncertain queued write or failed verification after apply still uses the safety stop.
+  - ✅ Permit another switch after an explicitly confirmed rollback and cache read-back. Keep the failed destination uncommitted and report `transaction.recovered`. Native fake tests cover exact undo versus partial, unconfirmed and reused targets. Runtime tests prove that a plain rollback boolean does not resume switching. Recovery removes covers; the next switch recreates them.
 
 ## 3. Separate the overview from native placement
 

@@ -428,7 +428,42 @@ class SyntheticWorkspacePreflightRefusalBackend extends SyntheticWorkspacePlacem
    }
 }
 
+class SyntheticWorkspaceConfirmedRollbackBackend extends SyntheticWorkspacePlacementBackendTestDouble {
+   ConfirmRollback := true
+   RollbackPlan(plan) {
+      result := super.RollbackPlan(plan)
+      plan["rollbackConfirmed"] := this.ConfirmRollback
+      return result
+   }
+}
+
 class SyntheticWorkspacesSwitchTests {
+   T_ConfirmedRollbackAllowsTheNextSwitchWithoutSavingTheFailedRequest() {
+      for confirmed in [false, true] {
+         model := CreateSyntheticWorkspaceSwitchModel()
+         samples := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(101)])
+         placement := SyntheticWorkspaceConfirmedRollbackBackend()
+         placement.ConfirmRollback := confirmed
+         placement.VerifyResults := [false, false]
+         runtime := SyntheticWorkspaceRuntime(model, samples, 0, 0, placement)
+         runtime.Start()
+         try {
+            before := model.GetActiveWorkspaceId()
+            destination := model.GetWorkspaceIdForSlot("e")
+            failure := 0
+            try runtime.SwitchWorkspace(destination)
+            catch Error as operationError
+               failure := operationError
+            Yunit.assert(IsObject(failure) && placement.RollbackCount = 1 && model.GetActiveWorkspaceId() = before && !model.GetRevision())
+            Yunit.assert(runtime.IsSwitchingEnabled() = confirmed, "a generic rollback boolean is not enough to resume")
+            if (confirmed) {
+               Yunit.assert(failure.Extra = "workspace-request-restored" && runtime.LastSwitchError = "")
+               Yunit.assert(runtime.SwitchWorkspace(destination) && model.GetActiveWorkspaceId() = destination)
+            }
+         } finally runtime.Stop()
+      }
+   }
+
    T_PreflightRefusalKeepsTheNextUserSwitchAvailable() {
       model := CreateSyntheticWorkspaceSwitchModel()
       samples := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(101)])

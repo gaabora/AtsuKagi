@@ -295,6 +295,11 @@ class WindowsSyntheticWorkspacePlacementBackend {
     rollbackSucceeded := !restoreFocusFirst || this._rollbackPlanFocus(plan)
     transactionId := plan.Get("transactionId", "")
     appliedWindows := this._appliedByTransaction.Get(transactionId, Map())
+    confirmed := plan.Get("preserveForeground", false) || !plan.Get("focusHwnd", 0) || this.GetForegroundHwnd() = plan["focusHwnd"]
+    for windowHwnd, appliedState in appliedWindows {
+      if (!this._matchesRollbackState(windowHwnd, appliedState, "expected"))
+        confirmed := false
+    }
     startedAt := A_TickCount
     for windowHwnd, appliedState in appliedWindows {
       if (!this._rollbackAppliedWindow(windowHwnd, appliedState, startedAt))
@@ -303,6 +308,13 @@ class WindowsSyntheticWorkspacePlacementBackend {
     if (!restoreFocusFirst)
       rollbackSucceeded := this._rollbackPlanFocus(plan) && rollbackSucceeded
     this.RemoveAllCovers()
+    if (rollbackSucceeded && confirmed) {
+      for windowHwnd, appliedState in appliedWindows {
+        if (!this._matchesRollbackState(windowHwnd, appliedState, "prior"))
+          confirmed := false
+      }
+    } else confirmed := false
+    plan["rollbackConfirmed"] := confirmed
     this.CompleteTransaction(transactionId)
     return rollbackSucceeded
   }
@@ -312,6 +324,31 @@ class WindowsSyntheticWorkspacePlacementBackend {
     priorFocusHwnd := plan.Get("priorFocusHwnd", 0)
     if (expectedFocusHwnd && this.GetForegroundHwnd() = expectedFocusHwnd && priorFocusHwnd && this._isWindow(priorFocusHwnd))
       return this._requestFocus(priorFocusHwnd) && this.GetForegroundHwnd() = priorFocusHwnd
+    return true
+  }
+
+  _matchesRollbackState(windowHwnd, appliedState, stateName) {
+    expectedPid := appliedState.Get("pid", 0)
+    if (!expectedPid || !this._isWindow(windowHwnd) || this._getOverviewFocusPid(windowHwnd) != expectedPid || !this._isResponsiveWindow(windowHwnd))
+      return false
+    for propertyName, expected in appliedState[stateName] {
+      switch propertyName {
+        case "geometry":
+          if (!this._rectsMatch(this._readVisibleFrame(windowHwnd), expected, 0))
+            return false
+        case "minimized":
+          if (this._isMinimized(windowHwnd) != expected)
+            return false
+        case "maximized":
+          if (this._isMaximized(windowHwnd) != expected)
+            return false
+        case "topmost":
+          if (this._readTopmost(windowHwnd) != expected)
+            return false
+        default:
+          return false
+      }
+    }
     return true
   }
 
@@ -606,7 +643,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
       this._appliedByTransaction[transactionId] := Map()
     appliedWindows := this._appliedByTransaction[transactionId]
     if (!appliedWindows.Has(windowHwnd))
-      appliedWindows[windowHwnd] := Map("prior", Map(), "expected", Map())
+      appliedWindows[windowHwnd] := Map("prior", Map(), "expected", Map(), "pid", this._getOverviewFocusPid(windowHwnd))
     appliedState := appliedWindows[windowHwnd]
     if (!appliedState["prior"].Has(propertyName))
       appliedState["prior"][propertyName] := priorValue
@@ -618,6 +655,9 @@ class WindowsSyntheticWorkspacePlacementBackend {
   _rollbackAppliedWindow(windowHwnd, appliedState, startedAt:=0) {
     if (!this._isWindow(windowHwnd))
       return true
+    expectedPid := appliedState.Get("pid", 0)
+    if (expectedPid && this._getOverviewFocusPid(windowHwnd) != expectedPid)
+      return false
     priorState := appliedState["prior"]
     expectedState := appliedState["expected"]
     resizeWindow := appliedState.Get("draftResize", 0)

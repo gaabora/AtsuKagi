@@ -1041,7 +1041,6 @@ class SyntheticWorkspaceRuntime {
       if ((checkingSelection || (IsObject(plan) && plan.Get("resizeRestored", false))) && !this._windowEventDeliveryFailed)
         throw transactionError
       this._switchingEnabled := false
-      this._reportFailure(transactionError.Message, traceDetails)
       this._lastCommittedPlan := 0
       if (IsObject(plan)) {
         rollbackStartedAt := this._diagnosticNow()
@@ -1053,6 +1052,24 @@ class SyntheticWorkspaceRuntime {
       }
       if (IsObject(rollbackSnapshot))
         this._restoreRuntimeSnapshot(rollbackSnapshot)
+      if (!unsafeStack && rollbackSucceeded && !this._windowEventDeliveryFailed && IsObject(plan) && plan.Get("rollbackConfirmed", false)) {
+        recovered := false
+        try {
+          this._readBackPlan(plan, traceDetails)
+          recovered := this.IsRunning() && !this._windowEventDeliveryFailed
+          for windowPlan in plan["windows"] {
+            record := this.Cache.GetByHwnd(windowPlan["hwnd"])
+            if (!IsObject(record) || record.RuntimeRecordId != windowPlan["runtimeRecordId"] || record.Classification != windowPlan["classification"])
+              recovered := false
+          }
+        }
+        if (recovered) {
+          this._switchingEnabled := true
+          this._trace("transaction.recovered", traceDetails, -1, "warning", Map("reason", transactionError.Message, "committed", false, "result", "windows-restored-covers-removed"))
+          throw ValueError("The window action failed. Its changes were restored; you can try again.", -1, "workspace-request-restored")
+        }
+      }
+      this._reportFailure(transactionError.Message, traceDetails)
       if (unsafeStack || !rollbackSucceeded || this._windowEventDeliveryFailed) {
         try this._emergencyRestore(traceDetails)
         this._switchingEnabled := false
@@ -2245,7 +2262,7 @@ class SyntheticWorkspaceRuntime {
     this._repairingWorkspaceStack := true
     try this._runSwitchTransaction(activeWorkspaceId, Map(), preserveForeground, 0, details, priorCoverSample)
     catch Error as repairError {
-      if (repairError.Extra = "workspace-request-changed") {
+      if (repairError.Extra = "workspace-request-changed" || repairError.Extra = "workspace-request-restored") {
         this._requestStackRepair(true, "repair-superseded")
         return
       }

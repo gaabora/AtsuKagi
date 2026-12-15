@@ -162,6 +162,8 @@ class SyntheticWorkspaceContractResizeBackend extends SyntheticWorkspaceContract
   }
 
   _resizeWindowIsCurrent(windowPlan) => this.CurrentWindow
+  _getOverviewFocusPid(windowHwnd) => this.CurrentWindow ? 42 : 43
+  _isResponsiveWindow(windowHwnd) => true
 
   _moveWindow(windowHwnd, frame) {
     this.MoveCount += 1
@@ -864,6 +866,7 @@ class SyntheticWorkspacesWindowsContractTests {
       if (mode = "replacement")
         backend.CurrentWindow := false
       Yunit.Assert(backend.RollbackPlan(plan) = (mode = "applied"), "only an exact applied frame on the same live target can restore")
+      Yunit.Assert(plan["rollbackConfirmed"] = (mode = "applied"), "continuing switching requires confirmed state before and after the undo")
       Yunit.Assert(backend.MoveCount = (mode = "applied" ? 2 : 1), "refuse partial, unconfirmed, or reused-window geometry")
       if (mode = "applied")
         Yunit.Assert(backend._rectsMatch(backend.Geometry, prior, 0), "wait for an exact restoration read-back")
