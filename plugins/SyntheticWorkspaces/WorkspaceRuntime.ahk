@@ -69,6 +69,8 @@ class SyntheticWorkspaceRuntime {
     this._finishingTransaction := false
     this._overviewCommandDepth := 0
     this._overviewTransitionPending := false
+    ; True while the overview is open or closing. Background stack repair waits until it closes, then runs once.
+    this._overviewOpen := false
     this._eventUpdatesPending := false
     this._eventIdentityUpdatesPending := false
     this._flushingEventUpdates := false
@@ -171,6 +173,7 @@ class SyntheticWorkspaceRuntime {
     this._activityAttempt := 0
     this._finishingTransaction := false
     this._overviewCommandDepth := 0
+    this._overviewOpen := false
     this._eventUpdatesPending := false
     this._eventIdentityUpdatesPending := false
     this._publishActivity()
@@ -193,6 +196,13 @@ class SyntheticWorkspaceRuntime {
 
   SetOverviewTransitionPending(pending) {
     this._overviewTransitionPending := pending
+  }
+
+  ; The overview calls this when it opens and after it has closed. A repair requested meanwhile runs once after close.
+  SetOverviewOpen(open) {
+    this._overviewOpen := !!open
+    if (!this._overviewOpen && this._stackRepairRequested)
+      this._requestStackRepair()
   }
 
   GetActivity() {
@@ -1026,7 +1036,7 @@ class SyntheticWorkspaceRuntime {
           if (!verified && HasProp(this.PlacementBackend, "LastVerificationError") && Type(this.PlacementBackend.LastVerificationError) = "String" && this.PlacementBackend.LastVerificationError != "")
             lastFailureReason := "phase=verify " this.PlacementBackend.LastVerificationError
           unsafeStack := unsafeStack || plan.Get("unsafeStack", false)
-          this._trace("verify.end", traceDetails, verifyStartedAt, verified ? "debug" : "error", Map("success", verified, "reason", verified ? "" : lastFailureReason))
+          this._trace("verify.end", traceDetails, verifyStartedAt, verified ? "debug" : "error", Map("success", verified, "reason", verified ? plan.Get("foregroundChanged", "") : lastFailureReason))
           if (!this._transactionGuard || this._activePlan != plan || !this.IsRunning())
             throw Error("Synthetic workspace switch was stopped during confirmation")
         }
@@ -1280,6 +1290,7 @@ class SyntheticWorkspaceRuntime {
       "destinationWorkspaceId", destinationWorkspaceId,
       "priorFocusHwnd", priorFocusHwnd,
       "preserveForeground", this._preserveForeground,
+      "backgroundRepair", this._repairingWorkspaceStack && this._hiddenFrameRuntimeId = "",
       "focusHwnd", focusHwnd,
       "focusHistories", candidateFocusHistories,
       "windows", windowPlans,
@@ -2466,7 +2477,8 @@ class SyntheticWorkspaceRuntime {
   }
 
   _repairWorkspaceStack() {
-    if (!this.IsSwitchingEnabled() || this._repairingWorkspaceStack || this.IsBusy() || this.IsBackgroundWorkPaused() || !IsObject(this.PlacementBackend))
+    ; Keep a requested repair while the overview is open. It covers the desktop, and its own exit runs a guarded transaction.
+    if (!this.IsSwitchingEnabled() || this._repairingWorkspaceStack || this.IsBusy() || this.IsBackgroundWorkPaused() || this._overviewOpen || !IsObject(this.PlacementBackend))
       return
     if (!IsObject(this._lastCommittedPlan) && !this._persistedRestoreRequested)
       return
@@ -2965,6 +2977,9 @@ class SyntheticWorkspaceRuntime {
   _expectedFallbackFocus(record) {
     if (!IsObject(this._activePlan))
       return false
+    ; A background repair does not own focus. Another foreground window is not a reason to replan, unless it belongs to an inactive workspace.
+    if (this._activePlan.Get("backgroundRepair", false) && this._activePlan.Get("preserveForeground", false))
+      return record.Hwnd = this._activePlan["priorFocusHwnd"] || this._getWindowRole(record, record.Classification = "global" || record.WorkspaceId = this._activePlan["destinationWorkspaceId"] || record.WorkspaceId = "") != "inactive"
     if (this._activePlan.Get("preserveForeground", false))
       return record.Hwnd = this._activePlan["priorFocusHwnd"]
     return !this._activePlan["focusHwnd"] && record.Classification = "shell"

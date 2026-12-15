@@ -240,6 +240,15 @@ class WindowsSyntheticWorkspacePlacementBackend {
     }
     foregroundHwnd := this.GetForegroundHwnd()
     if (plan.Get("preserveForeground", false)) {
+      ; A background repair does not own focus. If the user or the overview moved focus meanwhile, keep that foreground unless it is a window of an inactive workspace.
+      if (foregroundHwnd != plan.Get("priorFocusHwnd", 0) && plan.Get("backgroundRepair", false)) {
+        for windowPlan in plan["windows"] {
+          if (windowPlan["role"] = "inactive" && (windowPlan["hwnd"] = foregroundHwnd || windowPlan.Get("rootOwnerHwnd", 0) = foregroundHwnd))
+            return this._verificationFailed("property=focus expected=active-or-shell-window actual=" this._describePlanWindow(plan, foregroundHwnd))
+        }
+        plan["foregroundChanged"] := "expected=" this._describePlanWindow(plan, plan.Get("priorFocusHwnd", 0)) " actual=" this._describePlanWindow(plan, foregroundHwnd)
+        return true
+      }
       if (foregroundHwnd != plan.Get("priorFocusHwnd", 0))
         return this._verificationFailed("property=focus expected=" this._describePlanWindow(plan, plan.Get("priorFocusHwnd", 0)) " actual=" this._describePlanWindow(plan, foregroundHwnd))
       return true

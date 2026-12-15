@@ -550,6 +550,17 @@ class SyntheticWorkspacesWindowsContractTests {
     AssertSyntheticWorkspaceContractFailure(this.Backend, this.Plan, "focus")
   }
 
+  T08b_BackgroundRepairKeepsAForegroundTheUserChose() {
+    this.Plan["preserveForeground"] := true
+    this.Plan["priorFocusHwnd"] := 303
+    this.Plan["backgroundRepair"] := true
+    this.Backend.ForegroundHwnd := 202
+    Yunit.Assert(this.Backend.VerifyPlan(this.Plan), "a background repair must accept a foreground that the user changed: " this.Backend.LastVerificationError)
+    Yunit.Assert(InStr(this.Plan.Get("foregroundChanged", ""), "expected="), "the changed foreground is reported for the log")
+    this.Plan["windows"].Push(Map("hwnd", 202, "runtimeRecordId", "inactive-window", "classification", "managed", "role", "inactive", "target", this.WindowPlan["target"].Clone()))
+    AssertSyntheticWorkspaceContractFailure(this.Backend, this.Plan, "focus")
+  }
+
   T09_InactiveForegroundCannotPassAnUnfocusedPlan() {
     this.Plan["focusHwnd"] := 0
     this.Plan["inactiveHwnds"] := [202]

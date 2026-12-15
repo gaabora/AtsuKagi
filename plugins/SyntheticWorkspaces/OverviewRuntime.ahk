@@ -137,6 +137,7 @@ class SyntheticWorkspaceOverviewRuntime {
     this._capturedFocusId := this.Runtime.CaptureOverviewFocus()
     this._overviewSessionId += 1
     this._open := true
+    this._setRuntimeOverviewOpen(true)
     this._trace("overview.open", Map("result", "requested"))
     try {
       try this.Host.SendDiagnostics(this.Diagnostics.GetSnapshot())
@@ -511,11 +512,17 @@ class SyntheticWorkspaceOverviewRuntime {
         details["reason"] := SyntheticWorkspaceDiagnostics.SafeText(focusError.Message)
     }
     this._trace("overview.close", details)
+    this._setRuntimeOverviewOpen(false)
     this.RequestDiagnosticsUpdate()
     this.RequestActivityUpdate()
     if (IsObject(closeError))
       throw closeError
     return true
+  }
+
+  _setRuntimeOverviewOpen(open) {
+    if (HasMethod(this.Runtime, "SetOverviewOpen"))
+      try this.Runtime.SetOverviewOpen(open)
   }
 
   _dismissStoppedOverview(transition) {

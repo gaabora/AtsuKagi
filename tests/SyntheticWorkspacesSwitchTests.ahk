@@ -871,6 +871,28 @@ class SyntheticWorkspacesSwitchTests {
       } finally service.Stop()
    }
 
+   BackgroundRepairWaitsWhileTheOverviewIsOpen() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(1504)])
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      try {
+         runtime.SwitchWorkspace(model.GetActiveWorkspaceId())
+         applies := placement.ApplyCount
+         placement.StackValid := false
+         runtime.SetOverviewOpen(true)
+         runtime._requestStackRepair(true, "reconcile-role-changed")
+         runtime._repairWorkspaceStack()
+         Yunit.assert(placement.ApplyCount = applies && runtime._stackRepairRequested, "an open overview keeps the repair request without running it")
+         runtime.SetOverviewOpen(false)
+         runtime._repairWorkspaceStack()
+         Yunit.assert(placement.ApplyCount = applies + 1 && !runtime._stackRepairRequested && runtime.IsSwitchingEnabled(), "the repair runs once after the overview closes")
+         plan := placement.LastPlan
+         Yunit.assert(plan["backgroundRepair"] && plan["preserveForeground"], "a background repair plan does not own focus")
+      } finally runtime.Stop()
+   }
+
    FailedBackgroundRepairDiscardsTheQueuedSwitch() {
       model := CreateSyntheticWorkspaceSwitchModel()
       placement := SyntheticWorkspacePlacementBackendTestDouble()
