@@ -450,7 +450,7 @@ class SyntheticWorkspacesWindowsContractTests {
     Yunit.Assert(backend.Queued.Length = 3, "the window, its system copy, and one z-order change are queued")
     Yunit.Assert(backend.Queued[1]["hwnd"] = 701 && backend.Queued[1]["flags"] & 0x4000 && backend.Queued[1]["left"] = 3100, "the hung window gets an asynchronous move")
     Yunit.Assert(backend.Queued[2]["hwnd"] = 702 && backend.Queued[2]["left"] = 3100, "the system copy that the user sees moves too")
-    Yunit.Assert(backend.Queued[3]["hwnd"] = 702 && backend.Queued[3]["after"] = 1, "a hidden hung window goes to the bottom of the z-order")
+    Yunit.Assert(backend.Queued[3]["hwnd"] = 701 && backend.Queued[3]["after"] = 1, "a hidden hung window gets a queued move to the bottom of the z-order")
     Yunit.Assert(plan["hungMoves"].Length = 1 && InStr(plan["hungMoves"][1], "ghost=moved") && backend._hiddenByHwnd.Has(701), "the result is reported once and emergency restore knows the window")
     backend._moveHungWindows(plan)
     Yunit.Assert(backend.Queued.Length = 3 && !plan["hungMoves"].Length, "the same target is not queued again in the next pass")

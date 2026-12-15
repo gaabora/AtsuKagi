@@ -135,7 +135,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
     return this._windowFailureResult(plan)
   }
 
-  ; A window that is not responding cannot answer a normal move. Queue the move with SWP_ASYNCWINDOWPOS: Windows applies it when the window thread runs again, and the call never waits. Also move the system copy that Windows shows while the window does not respond, because that is what the user sees. A window on another workspace also goes to the bottom of the z-order, so the windows behind it can be used. Each window gets one attempt per new target, and no attempt counts as a failure.
+  ; A window that is not responding cannot answer a normal move. Queue the move with SWP_ASYNCWINDOWPOS: Windows applies it when the window thread runs again, and the call never waits. A window on another workspace also gets a queued move to the bottom of the z-order. Also try to move the ghost copy that Windows shows while the window does not respond. A desktop probe on Windows 10 showed that the ghost refuses the write (error 5, access denied), so the user sees the window at its old place until it responds again. Each window gets one attempt per new target, and no attempt counts as a failure.
   _moveHungWindows(plan) {
     results := []
     for entry in plan.Get("hungWindows", []) {
@@ -162,9 +162,11 @@ class WindowsSyntheticWorkspacePlacementBackend {
       lowered := false
       if (entry["hide"]) {
         bottomFlags := WindowsSyntheticWorkspacePlacementBackend.SWP_NOMOVE | WindowsSyntheticWorkspacePlacementBackend.SWP_NOSIZE | WindowsSyntheticWorkspacePlacementBackend.SWP_NOACTIVATE | WindowsSyntheticWorkspacePlacementBackend.SWP_NOOWNERZORDER | WindowsSyntheticWorkspacePlacementBackend.SWP_ASYNCWINDOWPOS
-        lowered := this._queueWindowPos(ghostHwnd && this._isWindow(ghostHwnd) ? ghostHwnd : windowHwnd, 1, Map("left", 0, "top", 0, "width", 0, "height", 0), bottomFlags)
+        lowered := this._queueWindowPos(windowHwnd, 1, Map("left", 0, "top", 0, "width", 0, "height", 0), bottomFlags)
       }
-      results.Push(this._describePlanWindow(plan, windowHwnd) " queued=" (queued ? 1 : 0) " ghost=" (ghostHwnd ? (ghostMoved ? "moved" : "failed") : "none") (entry["hide"] ? " bottom=" (lowered ? 1 : 0) : ""))
+      record := entry.Get("record", 0)
+      description := IsObject(record) && HasProp(record, "RuntimeRecordId") ? record.RuntimeRecordId " app=" (HasProp(record, "ExecutableName") ? record.ExecutableName : "") : "hwnd=" windowHwnd
+      results.Push(description " queued=" (queued ? 1 : 0) " ghost=" (ghostHwnd ? (ghostMoved ? "moved" : "failed") : "none") (entry["hide"] ? " bottom=" (lowered ? 1 : 0) : ""))
     }
     for windowHwnd in this._hungMoveTargets.Clone() {
       if (!this._isWindow(windowHwnd) || this._isResponsiveWindow(windowHwnd))
