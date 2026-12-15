@@ -2,7 +2,7 @@ import { equalRect, matchesResizeGesture, moveCandidate, nearestEdges, project, 
 import { directions, id, natural, packet, parseActivity, parseReply, parseSnapshot, slots, text, isColor, isMode, type Activity, type Command, type Input, type Reply, type Slot, type Snapshot, type Space, type WindowCard } from './protocol';
 import { decodeImage, Thumbnails } from './thumbnails';
 import { prepareZoomIn, zoomOut } from './zoom';
-import { changeTileShare, dockTile, hasTile, parseTileRoot, removeTile, tileArea, tileFrames, tileHit, type TileDivider, type TileEdge, type TileRoot } from './tile-layout';
+import { autoTileRoot, changeTileShare, dockTile, hasTile, parseTileRoot, removeTile, tileArea, tileFrames, tileHit, type TileDivider, type TileEdge, type TileRoot } from './tile-layout';
 
 export type RefusalCode = 'tile-too-small' | 'tile-split-limit' | 'no-drop-target' | 'action-unavailable' | 'source-changed' | 'tile-changed' | 'resize-blocked' | 'move-blocked' | 'fixed-layout' | 'maximized-same-workspace' | 'other';
 
@@ -303,6 +303,37 @@ export class Controller {
     if (!state?.tileEditingEnabled || !state.monitor || !space || !this.canMoveFrom(space) || !this.available() || this.gesture || this.dividerGesture || !!space.tilePreview === enabled) return;
     void this.send({ name: 'StageWorkspaceLayout', payload: { ...this.envelope(), overviewSessionId: state.session, monitorKey: state.monitor.key,
       updates: [{ workspaceId, enabled, root: '' }] } });
+  };
+
+  // The tiling state of a workspace on this monitor, for the cell badge.
+  tilingMode(space: Space): 'tiles' | 'freeform' | 'fixed' | 'off' {
+    const state = this.state;
+    if (!state?.monitor) return 'off';
+    if (space.tilePreview) return 'tiles';
+    if (space.tiledMonitorKeys.includes(state.monitor.key)) return 'fixed';
+    return state.tileEditingEnabled ? 'freeform' : 'off';
+  }
+
+  // One click turns tiles on with up to four recent windows of this monitor in tiles, or turns them off. Other windows float. The change is a draft like any other edit.
+  quickTiling = (workspaceId: string) => {
+    const state = this.state;
+    const space = state?.spaces.find(item => item.id === workspaceId);
+    if (!state?.monitor || !space) return;
+    const mode = this.tilingMode(space);
+    if (mode === 'tiles') { this.setTiling(workspaceId, false); return; }
+    if (mode !== 'freeform' || !this.available() || this.gesture || this.dividerGesture) return;
+    const monitor = state.monitor;
+    const inside = (card: WindowCard) => {
+      const x = card.frame.left + card.frame.width / 2;
+      const y = card.frame.top + card.frame.height / 2;
+      return x >= monitor.left && x < monitor.left + monitor.width && y >= monitor.top && y < monitor.top + monitor.height;
+    };
+    const rank = (card: WindowCard) => card.focusRank || Number.MAX_SAFE_INTEGER;
+    const ids = space.cards.filter(card => card.canPlace && card.canResize && !card.notResponding && !card.fullscreenMonitorKey && inside(card))
+      .sort((first, second) => rank(first) - rank(second)).slice(0, 4).map(card => card.id);
+    this.log('TILES ' + workspaceId + ' | ' + ids.length);
+    void this.send({ name: 'StageWorkspaceLayout', payload: { ...this.envelope(), overviewSessionId: state.session, monitorKey: monitor.key,
+      updates: [{ workspaceId, enabled: true, root: autoTileRoot(ids) }] } });
   };
 
   setAppearance = (workspaceId: string, customName: string, color: string) => {

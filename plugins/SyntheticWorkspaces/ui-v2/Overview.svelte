@@ -226,6 +226,7 @@
           {@const tileRoot = space.tilePreview?.root ?? ''}
           {@const workArea = tileArea(state.monitor)}
           {@const tileMotion = !!space.tilePreview && $view.ghost?.kind === 'move'}
+          {@const tiling = controller.tilingMode(space)}
           <button type="button" class="workspace-target" tabindex="-1" aria-label={'Open ' + (space.name || space.direction)} aria-disabled={!$view.available}
             onclick={() => { if (optionsId) closeOptions(); else controller.openSpace(space.id); }}></button>
           {#each space.cards as card (card.id)}
@@ -249,6 +250,13 @@
               </span>
             </button>
           {/each}
+          <button type="button" class="tiling-badge" class:tiles-on={tiling === 'tiles'} class:tiles-fixed={tiling === 'fixed'} data-tiling={tiling}
+            disabled={tiling === 'fixed' || tiling === 'off' || !$view.available}
+            aria-label={tiling === 'tiles' ? 'Tiles on. Turn tiles off' : tiling === 'freeform' ? 'Freeform. Arrange windows in tiles' : tiling === 'fixed' ? 'Fixed layout on this monitor' : 'Tiling is off in plugin settings'}
+            title={tiling === 'tiles' ? 'Tiles on. Click to turn them off.' : tiling === 'freeform' ? 'Freeform. Click to arrange up to four windows in tiles.' : tiling === 'fixed' ? 'This workspace uses a fixed layout on this monitor.' : 'Tiling is off. Turn on "Enable window tiling in the new overview" in the plugin settings.'}
+            onclick={() => { if (optionsId) closeOptions(); controller.quickTiling(space.id); }}>
+            <svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true">{#if tiling === 'tiles' || tiling === 'fixed'}<rect x="3" y="3" width="8" height="18" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/>{:else}<rect x="3" y="5" width="11" height="9" rx="1"/><rect x="10" y="10" width="11" height="9" rx="1"/>{/if}</svg>
+          </button>
           {#if space.appearance || state.tileEditingEnabled}
             <span class="workspace-gear" class:opened={optionsId === space.id}>
               <button id={'workspace-gear-' + space.id} type="button" aria-expanded={optionsId === space.id} aria-label={'Settings for ' + (space.name || space.direction)}

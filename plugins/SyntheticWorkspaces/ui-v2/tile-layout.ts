@@ -70,6 +70,15 @@ export function dockTile(root: TileRoot, windowId: string, targetId: string, edg
   return replaceLeaf(withoutMoving, leaf => leaf.windowId === targetId ? { axis, share: 500, first: before ? incoming : leaf, second: before ? leaf : incoming } : leaf);
 }
 
+// Arrange windows in halves: the first half on the left or top, the rest beside it, and so on. The order of ids is the order of the tiles.
+export function autoTileRoot(ids: string[], axis: 'x' | 'y' = 'x'): TileRoot {
+  if (!ids.length) return '';
+  if (ids.length === 1) return { windowId: ids[0] };
+  const half = Math.floor(ids.length / 2);
+  const next = axis === 'x' ? 'y' : 'x';
+  return { axis, share: 500, first: autoTileRoot(ids.slice(0, half), next) as TileNode, second: autoTileRoot(ids.slice(half), next) as TileNode };
+}
+
 export function changeTileShare(root: TileRoot, path: string, share: number): TileRoot | null {
   if (!root || 'windowId' in root || !Number.isInteger(share) || share < 1 || share > 999 || !/^[01]*$/.test(path)) return null;
   if (!path) return share === root.share ? root : { ...root, share };
