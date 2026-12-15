@@ -629,7 +629,7 @@ class SyntheticWorkspacesOverviewTests {
       record.Responsive := false
       preview := fixture.Overview.GetState()["workspaces"][3]["windows"][1]
       Yunit.assert(preview["runtimeRecordId"] = record.RuntimeRecordId && preview["notResponding"] && !preview["unsupported"] && InStr(preview["title"], "(not responding)"), "a hung window must keep its card on its workspace with a not-responding mark")
-      Yunit.assert(preview["thumbnailAppId"] = before["thumbnailAppId"] && !preview["canPlace"], "a hung window keeps its thumbnail and cannot be dragged until it responds")
+      Yunit.assert(preview["thumbnailAppId"] = before["thumbnailAppId"] && preview["canPlace"], "a hung window keeps its thumbnail and can still be dragged; the backend queues its move")
     } finally fixture.Stop()
   }
 

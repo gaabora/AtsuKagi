@@ -982,6 +982,10 @@ class SyntheticWorkspaceRuntime {
       if (!applySucceeded && lastFailureReason = "workspace switch verification failed")
         lastFailureReason := "phase=apply window state operation failed"
       this._trace("apply.end", traceDetails, applyStartedAt, applySucceeded ? "debug" : "warning", Map("success", applySucceeded, "reason", applySucceeded ? "" : lastFailureReason))
+      ; The backend reports a queued move of a window that is not responding once per new target.
+      hungMoves := plan.Get("hungMoves", [])
+      if (hungMoves.Length)
+        this._trace("placement.hung-window", traceDetails, -1, "warning", Map("count", hungMoves.Length, "reason", SyntheticWorkspaceDiagnostics.SafeText(hungMoves[1])))
       if (plan.Get("focusRefused", "") != "")
         this._trace("focus.refused", traceDetails, -1, "warning", Map("reason", plan["focusRefused"], "result", "placement-only"))
       ; A single window write outside the active workspace refuses only that request.
@@ -1139,16 +1143,21 @@ class SyntheticWorkspaceRuntime {
       this._moveRuntimeIdToHistoryFront(candidateFocusHistories[destinationWorkspaceId], IsObject(rootRecord) ? rootRecord.RuntimeRecordId : focusRecord.RuntimeRecordId)
     }
     windowPlans := []
+    hungWindows := []
     resizeWindow := 0
     isResize := IsObject(drop) && drop.Resize
     for record in this.Cache.GetAll() {
       if (this._getWindowRole(record, false) = "ignored" || this._isInternalWindow(record.Hwnd))
         continue
-      ; A window that is not responding cannot move. Leave it out of the pass, so it does not make every switch a partial one. It stays on its workspace and in the overview.
-      if (!record.Responsive)
-        continue
       individualDrop := IsObject(overviewBatch) ? overviewBatch.Frames.Get(record.RuntimeRecordId, drop) : drop
       windowPlan := this._buildWindowPlan(record, sourceWorkspaceId, destinationWorkspaceId, rollbackSnapshot, individualDrop)
+      ; A window that is not responding cannot answer a normal move. It is not part of the checked pass, so it never makes a switch partial. The backend queues one move for it, which Windows applies when the window runs again.
+      if (!record.Responsive) {
+        if (windowPlan["applyGeometry"] && windowPlan["role"] != "ignored" && windowPlan["classification"] != "unsupported")
+          hungWindows.Push(Map("hwnd", record.Hwnd, "record", record, "geometry", this._cloneValue(windowPlan["target"]["geometry"]), "hide", !!windowPlan["hideOffscreen"],
+            "hideOffscreen", windowPlan["hideOffscreen"], "visibleFrame", windowPlan["visibleFrame"], "applyGeometry", true))
+        continue
+      }
       if (IsObject(overviewBatch) && overviewBatch.Frames.Has(record.RuntimeRecordId)) {
         windowPlan["draftFrame"] := true
         if (individualDrop.Resize && individualDrop.Root = record.RuntimeRecordId) {
@@ -1201,6 +1210,7 @@ class SyntheticWorkspaceRuntime {
       "focusHwnd", focusHwnd,
       "focusHistories", candidateFocusHistories,
       "windows", windowPlans,
+      "hungWindows", hungWindows,
       "resizeWindow", resizeWindow,
       "activeGroups", bandPlan["activeGroups"],
       "inactiveGroups", bandPlan["inactiveGroups"],
@@ -2130,7 +2140,8 @@ class SyntheticWorkspaceRuntime {
   }
 
   _canPositionDropWindow(record, allowMaximized:=false) {
-    if (!IsObject(record) || !record.Responsive || !record.MetadataReadable || record.SnapshotFailed)
+    ; A window that is not responding can still get a queued move. See _buildSwitchPlan.
+    if (!IsObject(record) || !record.MetadataReadable || record.SnapshotFailed)
       return false
     observed := record.State.Observed
     desired := record.State.Desired

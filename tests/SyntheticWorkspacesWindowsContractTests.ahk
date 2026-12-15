@@ -352,7 +352,16 @@ class SyntheticWorkspaceContractHiddenFrameBackend extends WindowsSyntheticWorks
     this.Batches := []
     this.Moves := []
     this.Hung := Map()
+    this.Ghosts := Map()
+    this.Queued := []
   }
+
+  _ghostWindow(windowHwnd) => this.Ghosts.Get(windowHwnd, 0)
+  _queueWindowPos(windowHwnd, insertAfterHwnd, geometry, flags) {
+    this.Queued.Push(Map("hwnd", windowHwnd, "after", insertAfterHwnd, "flags", flags, "left", geometry["left"]))
+    return true
+  }
+  _describePlanWindow(plan, windowHwnd) => "hwnd=" windowHwnd
 
   _isWindow(windowHwnd) => this.Frames.Has(windowHwnd)
   _isResponsiveWindow(windowHwnd) => !this.Hung.Has(windowHwnd)
@@ -427,6 +436,27 @@ class SyntheticWorkspacesWindowsContractTests {
     Yunit.Assert(journal.Has(501) && journal.Has(502) && journal[501]["prior"]["geometry"]["left"] = 100, "rollback must know every batched write")
     Yunit.Assert(backend._hiddenByHwnd.Has(501) && !backend._hiddenByHwnd.Has(502) && backend._hiddenByHwnd[501]["frame"]["left"] = 100, "only the hidden window must be tracked, with its visible frame")
     Yunit.Assert(backend._isRectOutsideVirtualDesktop(backend.Frames[501]) && backend.Frames[502]["left"] = 600)
+  }
+
+  T_AHungWindowAndItsSystemCopyGetOneQueuedMove() {
+    backend := SyntheticWorkspaceContractHiddenFrameBackend()
+    backend.Frames[701] := Map("left", 100, "top", 80, "width", 400, "height", 300)
+    backend.Frames[702] := Map("left", 100, "top", 80, "width", 400, "height", 300)
+    backend.Hung[701] := true
+    backend.Ghosts[701] := 702
+    target := Map("left", 3100, "top", 80, "width", 400, "height", 300)
+    plan := Map("transactionId", "switch-1", "windows", [], "hungWindows", [Map("hwnd", 701, "geometry", target, "hide", true, "hideOffscreen", true, "visibleFrame", backend.Frames[701].Clone(), "applyGeometry", true)])
+    backend._moveHungWindows(plan)
+    Yunit.Assert(backend.Queued.Length = 3, "the window, its system copy, and one z-order change are queued")
+    Yunit.Assert(backend.Queued[1]["hwnd"] = 701 && backend.Queued[1]["flags"] & 0x4000 && backend.Queued[1]["left"] = 3100, "the hung window gets an asynchronous move")
+    Yunit.Assert(backend.Queued[2]["hwnd"] = 702 && backend.Queued[2]["left"] = 3100, "the system copy that the user sees moves too")
+    Yunit.Assert(backend.Queued[3]["hwnd"] = 702 && backend.Queued[3]["after"] = 1, "a hidden hung window goes to the bottom of the z-order")
+    Yunit.Assert(plan["hungMoves"].Length = 1 && InStr(plan["hungMoves"][1], "ghost=moved") && backend._hiddenByHwnd.Has(701), "the result is reported once and emergency restore knows the window")
+    backend._moveHungWindows(plan)
+    Yunit.Assert(backend.Queued.Length = 3 && !plan["hungMoves"].Length, "the same target is not queued again in the next pass")
+    backend.Hung.Delete(701)
+    backend._moveHungWindows(Map("windows", [], "hungWindows", []))
+    Yunit.Assert(!backend._hungMoveTargets.Has(701), "a window that responds again is forgotten")
   }
 
   T_AHungWindowIsSkippedAndTheOtherFramesStillMove() {

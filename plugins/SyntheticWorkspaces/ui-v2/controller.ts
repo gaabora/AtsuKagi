@@ -21,7 +21,6 @@ export function refusalCode(reason: string): RefusalCode {
 }
 // Say why a card cannot be resized here, or return an empty string. resizableHere is false when the card is in a tile or the workspace uses a tile template.
 export function resizeBlock(card: WindowCard, resizableHere: boolean): string {
-  if (card.notResponding) return 'Resize is not available: the window is not responding.';
   if (card.canResize && !resizableHere) return 'Resize is not available for a tiled window. Drag a divider between tiles.';
   if (!card.canResize) return 'Resize is not available: the window does not allow it now.';
   return '';
@@ -29,7 +28,6 @@ export function resizeBlock(card: WindowCard, resizableHere: boolean): string {
 
 // Say why a card cannot move at all, or return an empty string.
 export function moveBlock(card: WindowCard): string {
-  if (card.notResponding) return 'Move is not available: the window is not responding.';
   if (!card.canPlace) return 'Move is not available: the window cannot be placed now.';
   return '';
 }

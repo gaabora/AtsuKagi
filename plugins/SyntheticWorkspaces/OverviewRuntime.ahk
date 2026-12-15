@@ -1416,7 +1416,7 @@ class SyntheticWorkspaceOverviewRuntime {
 
   _canPlace(record) {
     state := record.State.Observed
-    return record.Classification = "managed" && record.Responsive && record.MetadataReadable && !record.SnapshotFailed && state.Get("visible", false) && !state.Get("minimized", false)
+    return record.Classification = "managed" && record.MetadataReadable && !record.SnapshotFailed && state.Get("visible", false) && !state.Get("minimized", false)
       && (this.UseOverviewV2 || !state.Get("maximized", false)) && !state.Get("fullscreen", false) && !state.Get("cloaked", false)
   }
 

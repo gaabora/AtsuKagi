@@ -1071,6 +1071,30 @@ class SyntheticWorkspacesGeometryRuntimeTests {
       } finally fixture.Stop()
    }
 
+   T31_HungWindowGetsAQueuedMoveOutsideTheCheckedPass() {
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         record := fixture.DestinationRecord
+         workspaceId := fixture.DestinationWorkspaceId
+         record.Responsive := false
+         fixture.Snapshots.SnapshotsByHwnd[record.Hwnd]["responsive"] := false
+         target := record.State.Observed["geometry"].Clone()
+         target["left"] += 60
+         edit := CreateSyntheticOverviewDraftEdit(fixture, record, workspaceId, target, fixture.Monitors.Secondary)
+         Yunit.assert(fixture.Runtime.ApplyOverviewDraft(workspaceId, Map(record.RuntimeRecordId, edit), "", true), "a draft move of a hung window is accepted")
+         plan := fixture.Placement.Plans[fixture.Placement.Plans.Length]
+         queued := 0
+         for entry in plan["hungWindows"] {
+            if (entry["hwnd"] = record.Hwnd)
+               queued := entry
+         }
+         Yunit.assert(IsObject(queued) && SyntheticGeometryRuntimeValuesEqual(queued["geometry"], target) && !queued["hide"], "the hung window gets one queued move to the dropped frame")
+         for windowPlan in plan["windows"]
+            Yunit.assert(windowPlan["hwnd"] != record.Hwnd, "the hung window is not in the checked pass")
+         Yunit.assert(fixture.Runtime.IsSwitchingEnabled(), "a hung window does not stop switching")
+      } finally fixture.Stop()
+   }
+
    T30_PlainEditAppliesWhenTheSameDraftTurnsTilingOff() {
       fixture := SyntheticGeometryRuntimeFixture()
       try {

@@ -28,6 +28,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
       throw ValueError("Unknown inactive window handling mode", -1, inactiveWindowHandling)
     this.InactiveWindowHandling := inactiveWindowHandling
     this._hiddenByHwnd := Map()
+    this._hungMoveTargets := Map()
     this.LastVerificationError := ""
     this.ReadTransitionAnchor := 0
     this.RepairTransitionAfterFocus := 0
@@ -102,6 +103,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
       if (!applied)
         this._recordWindowFailure(plan, windowPlan)
     }
+    this._moveHungWindows(plan)
     if (geometryOnly)
       return this._windowFailureResult(plan)
     for windowPlan in plan["windows"] {
@@ -131,6 +133,55 @@ class WindowsSyntheticWorkspacePlacementBackend {
         plan["shellRaiseFailed"] := true
     }
     return this._windowFailureResult(plan)
+  }
+
+  ; A window that is not responding cannot answer a normal move. Queue the move with SWP_ASYNCWINDOWPOS: Windows applies it when the window thread runs again, and the call never waits. Also move the system copy that Windows shows while the window does not respond, because that is what the user sees. A window on another workspace also goes to the bottom of the z-order, so the windows behind it can be used. Each window gets one attempt per new target, and no attempt counts as a failure.
+  _moveHungWindows(plan) {
+    results := []
+    for entry in plan.Get("hungWindows", []) {
+      windowHwnd := entry["hwnd"]
+      if (!this._isWindow(windowHwnd))
+        continue
+      target := entry["geometry"]
+      ghostHwnd := this._ghostWindow(windowHwnd)
+      key := target["left"] "," target["top"] "," target["width"] "," target["height"] "," entry["hide"] "," ghostHwnd
+      if (this._hungMoveTargets.Get(windowHwnd, "") = key)
+        continue
+      this._hungMoveTargets[windowHwnd] := key
+      flags := WindowsSyntheticWorkspacePlacementBackend.SWP_NOZORDER | WindowsSyntheticWorkspacePlacementBackend.SWP_NOACTIVATE | WindowsSyntheticWorkspacePlacementBackend.SWP_NOOWNERZORDER | WindowsSyntheticWorkspacePlacementBackend.SWP_ASYNCWINDOWPOS
+      outer := this._toOuterFrame(windowHwnd, target)
+      queued := outer.Count && this._queueWindowPos(windowHwnd, 0, outer, flags)
+      ; Remember a hidden frame, so emergency restore brings the window back when Haribol stops.
+      if (queued)
+        this._trackHiddenFrame(entry)
+      ghostMoved := false
+      if (ghostHwnd && this._isWindow(ghostHwnd)) {
+        ghostOuter := this._toOuterFrame(ghostHwnd, target)
+        ghostMoved := ghostOuter.Count && this._queueWindowPos(ghostHwnd, 0, ghostOuter, flags)
+      }
+      lowered := false
+      if (entry["hide"]) {
+        bottomFlags := WindowsSyntheticWorkspacePlacementBackend.SWP_NOMOVE | WindowsSyntheticWorkspacePlacementBackend.SWP_NOSIZE | WindowsSyntheticWorkspacePlacementBackend.SWP_NOACTIVATE | WindowsSyntheticWorkspacePlacementBackend.SWP_NOOWNERZORDER | WindowsSyntheticWorkspacePlacementBackend.SWP_ASYNCWINDOWPOS
+        lowered := this._queueWindowPos(ghostHwnd && this._isWindow(ghostHwnd) ? ghostHwnd : windowHwnd, 1, Map("left", 0, "top", 0, "width", 0, "height", 0), bottomFlags)
+      }
+      results.Push(this._describePlanWindow(plan, windowHwnd) " queued=" (queued ? 1 : 0) " ghost=" (ghostHwnd ? (ghostMoved ? "moved" : "failed") : "none") (entry["hide"] ? " bottom=" (lowered ? 1 : 0) : ""))
+    }
+    for windowHwnd in this._hungMoveTargets.Clone() {
+      if (!this._isWindow(windowHwnd) || this._isResponsiveWindow(windowHwnd))
+        this._hungMoveTargets.Delete(windowHwnd)
+    }
+    plan["hungMoves"] := results
+  }
+
+  ; Return the system copy that Windows shows in place of a window that does not respond, or 0. The export is old but not documented, so a missing one is not an error.
+  _ghostWindow(windowHwnd) {
+    try return DllCall("user32\GhostWindowFromHungWindow", "Ptr", windowHwnd, "Ptr")
+    catch
+      return 0
+  }
+
+  _queueWindowPos(windowHwnd, insertAfterHwnd, geometry, flags) {
+    return !!DllCall("SetWindowPos", "Ptr", windowHwnd, "Ptr", insertAfterHwnd, "Int", geometry["left"], "Int", geometry["top"], "Int", geometry["width"], "Int", geometry["height"], "UInt", flags)
   }
 
   _recordWindowFailure(plan, windowPlan) {
