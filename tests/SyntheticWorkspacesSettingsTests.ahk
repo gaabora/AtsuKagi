@@ -215,7 +215,7 @@ class SyntheticWorkspacesSettingsTests {
 
   T02_DescriptorKeepsDocumentedDefaultsAndNineActions() {
     descriptor := SyntheticWorkspaceSettingsDescriptor.Describe()
-    Yunit.Assert(descriptor["plugin"]["id"] = "SyntheticWorkspaces" && descriptor["config"].Length = 16 && descriptor["actions"].Length = 9, "descriptor must keep the documented settings and public actions")
+    Yunit.Assert(descriptor["plugin"]["id"] = "SyntheticWorkspaces" && descriptor["config"].Length = 17 && descriptor["actions"].Length = 9, "descriptor must keep the documented settings and public actions")
     defaults := Map()
     for setting in descriptor["config"] {
       defaults[setting["key"]] := setting["default"]
@@ -229,6 +229,7 @@ class SyntheticWorkspacesSettingsTests {
     Yunit.Assert(defaults["OverviewFadeToBlackMs"] = 150 && defaults["OverviewRevealDesktopMs"] = 150 && defaults["OverviewTransitionMode"] = "fade")
     Yunit.Assert(defaults["WorkspaceInputEnabled"] && defaults["WorkspaceSwitchMode"] = "while-held", "input settings must keep their defaults")
     Yunit.Assert(defaults["WorkspaceSwitchModifier"] = "capslock" && defaults["WorkspaceWindowBlocklist"] = "")
+    Yunit.Assert(defaults["InactiveWindowHandling"] = "offscreen", "inactive windows must move outside the screen by default")
     Yunit.Assert(defaults["OverviewConfirmKeys"] = "e" && defaults["OverviewBackKeys"] = "q" && defaults["DimOtherMonitorsInOverview"] && !defaults["OverviewOnAllMonitors"], "overview settings must keep their defaults")
     Yunit.Assert(!defaults["UseOverviewV2"] && !defaults["OverviewTilingEnabled"] && !defaults["OverviewSnapEnabled"], "new overview, tiling and snapping must stay opt-in")
     Yunit.Assert(defaults["OverviewSnapThreshold"] = 8 && defaults["OverviewResizeGesture"] = "right", "use eight desktop pixels for enabled snapping and right-drag to resize")

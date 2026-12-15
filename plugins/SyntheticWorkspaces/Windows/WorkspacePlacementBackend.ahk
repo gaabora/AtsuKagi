@@ -18,8 +18,14 @@ class WindowsSyntheticWorkspacePlacementBackend {
   static WM_MOUSEACTIVATE := 0x0021
   static MA_NOACTIVATEANDEAT := 4
   static OFFSCREEN_HELPER_TIMEOUT_MS := 500
+  static HIDDEN_FRAME_MARGIN := 100
 
-  __New() {
+  ; The hiding strategy for windows of inactive workspaces. "cover" keeps them on screen below one color cover per monitor. "offscreen" moves them outside the virtual desktop with the same size and uses no covers. Another platform backend can offer its own strategies with the same two methods: GetInactiveWindowHandling() and GetHiddenFrame().
+  __New(inactiveWindowHandling:="cover") {
+    if (inactiveWindowHandling != "cover" && inactiveWindowHandling != "offscreen")
+      throw ValueError("Unknown inactive window handling mode", -1, inactiveWindowHandling)
+    this.InactiveWindowHandling := inactiveWindowHandling
+    this._hiddenByHwnd := Map()
     this.LastVerificationError := ""
     this.ReadTransitionAnchor := 0
     this.RepairTransitionAfterFocus := 0
@@ -70,6 +76,22 @@ class WindowsSyntheticWorkspacePlacementBackend {
 
   _isResponsiveWindow(windowHwnd) => !DllCall("IsHungAppWindow", "Ptr", windowHwnd)
 
+  GetInactiveWindowHandling() => this.InactiveWindowHandling
+
+  _usesCovers() => this.InactiveWindowHandling = "cover"
+
+  ; Return the frame for a hidden window: the same size, moved right by the virtual desktop width plus a margin. A frame that is already outside stays the same, so a second call does not move it again.
+  GetHiddenFrame(frame) {
+    if (!(frame is Map) || !frame.Has("left") || !frame.Has("top") || !frame.Has("width") || !frame.Has("height"))
+      throw ValueError("The visible window frame is invalid")
+    if (this._isRectOutsideVirtualDesktop(frame))
+      return frame.Clone()
+    virtualLeft := DllCall("GetSystemMetrics", "Int", 76)
+    virtualRight := virtualLeft + DllCall("GetSystemMetrics", "Int", 78)
+    margin := WindowsSyntheticWorkspacePlacementBackend.HIDDEN_FRAME_MARGIN
+    return Map("left", Max(virtualRight + margin, frame["left"] - virtualLeft + virtualRight + margin), "top", frame["top"], "width", frame["width"], "height", frame["height"])
+  }
+
   ApplyPlan(plan) {
     this._requirePlan(plan)
     if (!this._isStarted)
@@ -79,15 +101,26 @@ class WindowsSyntheticWorkspacePlacementBackend {
     this._currentTransactionId := plan.Get("transactionId", "")
     if (IsObject(plan.Get("resizeWindow", 0)))
       return this._applyResize(plan)
-    if (!this._ensureCovers() || !this._verifyCoverGeometry())
+    ; A geometry-only plan moves one hidden window back outside. A failure there leaves the rest of the desktop safe.
+    geometryOnly := plan.Get("geometryOnly", false)
+    if (this._usesCovers() && (!this._ensureCovers() || !this._verifyCoverGeometry()))
       return Map("success", false, "unsafeStack", true, "reason", "desktop covers could not be created or verified")
+    if (!this._usesCovers()) {
+      for windowPlan in plan["windows"]
+        this._trackHiddenFrame(windowPlan)
+      failedPlan := this._applyBatchedFrames(plan)
+      if (IsObject(failedPlan))
+        return Map("success", false, "unsafeStack", !geometryOnly, "reason", "window operation failed: operation=" failedPlan.Get("applyOperation", "unknown") " " this._describePlanWindow(plan, failedPlan["hwnd"]))
+    }
     for windowPlan in plan["windows"] {
       applied := this._applyWindowPlan(windowPlan)
       if (windowPlan.Get("draftSizeQueued", false))
         plan["draftSizeQueued"] := true
       if (!applied)
-        return Map("success", false, "unsafeStack", true, "reason", "window operation failed: operation=" windowPlan.Get("applyOperation", "unknown") " " this._describePlanWindow(plan, windowPlan["hwnd"]))
+        return Map("success", false, "unsafeStack", !geometryOnly, "reason", "window operation failed: operation=" windowPlan.Get("applyOperation", "unknown") " " this._describePlanWindow(plan, windowPlan["hwnd"]))
     }
+    if (geometryOnly)
+      return Map("success", true, "unsafeStack", false, "reason", "")
     for windowPlan in plan["windows"] {
       if (windowPlan.Get("moveOffscreen", false)) {
         windowPlan["offscreenAttemptAccepted"] := this._startOffscreenAttempt(windowPlan)
@@ -120,7 +153,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
     windowPlan := plan["resizeWindow"]
     if (plan.Get("backgroundFrame", false) && !this.CanApplyBackgroundFrame(plan))
       return Map("success", false, "unsafeStack", false, "reason", "the queued window is not safely covered")
-    if (!this._verifyCoverGeometry())
+    if (this._usesCovers() && !this._verifyCoverGeometry())
       return Map("success", false, "unsafeStack", true, "reason", "desktop cover geometry changed before the resize")
     if (!this._resizeWindowIsCurrent(windowPlan) || !this._rectsMatch(this._readVisibleFrame(windowPlan["hwnd"]), windowPlan["prior"]["geometry"], 0))
       return Map("success", false, "unsafeStack", false, "reason", "the window changed before applying the resize")
@@ -132,7 +165,8 @@ class WindowsSyntheticWorkspacePlacementBackend {
   CanApplyBackgroundFrame(plan) {
     windowPlan := plan["resizeWindow"]
     windowHwnd := windowPlan["hwnd"]
-    return windowPlan["role"] = "inactive" && this.GetForegroundHwnd() != windowHwnd
+    ; Without covers a background move would show an inactive window on screen.
+    return this._usesCovers() && windowPlan["role"] = "inactive" && this.GetForegroundHwnd() != windowHwnd
       && !this._readTopmost(windowHwnd) && this.VerifyStackPlan(plan)
   }
 
@@ -187,19 +221,22 @@ class WindowsSyntheticWorkspacePlacementBackend {
   }
 
   VerifyStackPlan(plan) {
-    return this._verifyCoverGeometry() && this._verifyStack(plan)
+    return (!this._usesCovers() || this._verifyCoverGeometry()) && this._verifyStack(plan)
   }
 
   VerifyPlan(plan) {
     this.LastVerificationError := ""
     this._requirePlan(plan)
-    if (!this._verifyCoverGeometry())
+    if (this._usesCovers() && !this._verifyCoverGeometry())
       return this._verificationFailed("property=cover expected=complete-monitor-coverage actual=missing-or-changed-cover")
     if (!this._verifyWindowPlans(plan["windows"]))
       return false
-    this._repairTransitionAfterFocusedWindow(plan)
-    if (!this._verifyStack(plan))
-      return this.LastVerificationError != "" ? false : this._verificationFailed("property=stack expected=workspace-bands actual=invalid-z-order")
+    ; A geometry-only plan writes no z-order, so it does not check the bands of other windows.
+    if (!plan.Get("geometryOnly", false)) {
+      this._repairTransitionAfterFocusedWindow(plan)
+      if (!this._verifyStack(plan))
+        return this.LastVerificationError != "" ? false : this._verificationFailed("property=stack expected=workspace-bands actual=invalid-z-order")
+    }
     foregroundHwnd := this.GetForegroundHwnd()
     if (plan.Get("preserveForeground", false)) {
       if (foregroundHwnd != plan.Get("priorFocusHwnd", 0))
@@ -358,6 +395,8 @@ class WindowsSyntheticWorkspacePlacementBackend {
     recordsByHwnd := Map()
     for record in records
       recordsByHwnd[record.Hwnd] := record
+    restoreSucceeded := this._restoreHiddenFrames(recordsByHwnd)
+    this._hiddenByHwnd := Map()
     for windowHwnd, originalTopmost in this._temporaryTopmostByHwnd {
       cleanupTopmost := recordsByHwnd.Has(windowHwnd) ? !!recordsByHwnd[windowHwnd].State.Desired.Get("topmost", originalTopmost) : originalTopmost
       if (this._isWindow(windowHwnd) && this._readTopmost(windowHwnd) != cleanupTopmost)
@@ -377,6 +416,60 @@ class WindowsSyntheticWorkspacePlacementBackend {
     this._appliedByTransaction := Map()
     this._currentTransactionId := ""
     return restoreSucceeded
+  }
+
+  ; Move every window that this backend hid outside the desktop back to its visible frame. Prefer the current desired frame of a live record.
+  _restoreHiddenFrames(recordsByHwnd) {
+    restoreSucceeded := true
+    for windowHwnd, hiddenState in this._hiddenByHwnd {
+      expectedPid := hiddenState["pid"]
+      if (!this._isWindow(windowHwnd) || (expectedPid && this._readWindowPid(windowHwnd) != expectedPid) || this._isMinimized(windowHwnd))
+        continue
+      if (!this._isRectOutsideVirtualDesktop(this._readVisibleFrame(windowHwnd)))
+        continue
+      frame := hiddenState["frame"]
+      if (recordsByHwnd.Has(windowHwnd)) {
+        desiredFrame := recordsByHwnd[windowHwnd].State.Desired.Get("geometry", 0)
+        if (desiredFrame is Map && desiredFrame.Count && !this._isRectOutsideVirtualDesktop(desiredFrame))
+          frame := desiredFrame
+      }
+      if (DllCall("IsHungAppWindow", "Ptr", windowHwnd) || !this._moveWindow(windowHwnd, this._readOnScreenFrame(frame)))
+        restoreSucceeded := false
+    }
+    return restoreSucceeded
+  }
+
+  ; Use a frame inside the virtual desktop. Otherwise center the window in the primary monitor work area and keep its size when it fits.
+  _readOnScreenFrame(frame) {
+    if (frame is Map && frame.Get("width", 0) > 0 && frame.Get("height", 0) > 0 && !this._isRectOutsideVirtualDesktop(frame))
+      return frame.Clone()
+    MonitorGetWorkArea(MonitorGetPrimary(), &workLeft, &workTop, &workRight, &workBottom)
+    width := Min(workRight - workLeft, frame is Map ? Max(160, frame.Get("width", 800)) : 800)
+    height := Min(workBottom - workTop, frame is Map ? Max(64, frame.Get("height", 600)) : 600)
+    return Map("left", workLeft + (workRight - workLeft - width) // 2, "top", workTop + (workBottom - workTop - height) // 2, "width", width, "height", height)
+  }
+
+  ; Startup recovery after a crash. Each request is a Map with hwnd, pid and frame. Move only a visible, responsive window with the same PID that is fully outside the virtual desktop. Return the moved HWNDs.
+  ReturnWindowsOnScreen(requests) {
+    movedHwnds := []
+    for request in requests {
+      windowHwnd := request["hwnd"]
+      if (this._getOverviewFocusPid(windowHwnd) != request["pid"] || !this._isRectOutsideVirtualDesktop(this._readVisibleFrame(windowHwnd)))
+        continue
+      frame := this._readOnScreenFrame(request["frame"])
+      if (!this._moveWindow(windowHwnd, frame))
+        continue
+      deadline := A_TickCount + 150
+      while (A_TickCount < deadline && this._isRectOutsideVirtualDesktop(this._readVisibleFrame(windowHwnd)))
+        Sleep(10)
+      movedHwnds.Push(windowHwnd)
+    }
+    return movedHwnds
+  }
+
+  _readWindowPid(windowHwnd) {
+    actualPid := 0
+    return DllCall("GetWindowThreadProcessId", "Ptr", windowHwnd, "UInt*", &actualPid, "UInt") ? actualPid : 0
   }
 
   RepairRecoveredUnsupported(records) {
@@ -469,7 +562,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
   }
 
   Close() {
-    hadResources := this._isStarted || this._coversByMonitor.Count || this._temporaryTopmostByHwnd.Count || this._temporaryMinimizedByHwnd.Count || this._offscreenByHwnd.Count
+    hadResources := this._isStarted || this._coversByMonitor.Count || this._temporaryTopmostByHwnd.Count || this._temporaryMinimizedByHwnd.Count || this._offscreenByHwnd.Count || this._hiddenByHwnd.Count
     try this.EmergencyRestore([])
     this._offscreenByHwnd := Map()
     if (this._messageCallbackRegistered) {
@@ -569,7 +662,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
         windowPlan["applyGeometry"] := false
       }
     }
-    if (windowPlan.Get("applyGeometry", false)) {
+    if (windowPlan.Get("applyGeometry", false) && !windowPlan.Get("frameApplied", false)) {
       windowPlan["applyOperation"] := "set-frame"
       ; Never write a normal restore rectangle while Windows owns the maximized frame.
       if (windowPlan["current"].Get("maximized", false) && !windowPlan.Get("applyMaximized", false))
@@ -610,6 +703,74 @@ class WindowsSyntheticWorkspacePlacementBackend {
     return true
   }
 
+  ; Remember the visible frame of each window that this plan hides outside the desktop, before any write. Emergency restore uses it.
+  _trackHiddenFrame(windowPlan) {
+    windowHwnd := windowPlan["hwnd"]
+    if (windowPlan.Get("hideOffscreen", false)) {
+      record := windowPlan.Get("record", 0)
+      this._hiddenByHwnd[windowHwnd] := Map("pid", IsObject(record) && HasProp(record, "Pid") ? record.Pid : 0, "frame", windowPlan["visibleFrame"].Clone())
+    } else if (windowPlan.Get("applyGeometry", false) && this._hiddenByHwnd.Has(windowHwnd))
+      this._hiddenByHwnd.Delete(windowHwnd)
+  }
+
+  _isBatchedFrame(windowPlan) {
+    role := windowPlan.Get("role", "")
+    return windowPlan.Get("applyGeometry", false) && role != "ignored" && role != "shell" && windowPlan["classification"] != "unsupported"
+      && !windowPlan.Get("applyMaximized", false) && !windowPlan.Get("draftResize", false)
+  }
+
+  ; Write all simple frame changes of the plan in one DeferWindowPos batch. Return 0 on success or the window plan that failed. If Windows cannot start the batch, use one async write per window instead.
+  _applyBatchedFrames(plan) {
+    entries := []
+    for windowPlan in plan["windows"] {
+      if (!this._isBatchedFrame(windowPlan))
+        continue
+      windowPlan["applyOperation"] := "set-frame"
+      windowHwnd := windowPlan["hwnd"]
+      ; Never write a normal restore rectangle while Windows owns the maximized frame.
+      if (!this._isWindow(windowHwnd) || DllCall("IsHungAppWindow", "Ptr", windowHwnd) || windowPlan["current"].Get("maximized", false))
+        return windowPlan
+      outerFrame := this._toOuterFrame(windowHwnd, windowPlan["target"]["geometry"])
+      if (!outerFrame.Count)
+        return windowPlan
+      entries.Push(Map("plan", windowPlan, "frame", outerFrame))
+    }
+    if (!entries.Length)
+      return 0
+    ; Record the undo journal before the write, so rollback also covers a partial batch.
+    for entry in entries {
+      windowPlan := entry["plan"]
+      this._recordApplied(windowPlan["hwnd"], "geometry", windowPlan["prior"]["geometry"], windowPlan["target"]["geometry"])
+    }
+    failedEntry := this._writeDeferredFrames(entries)
+    if (IsObject(failedEntry))
+      return failedEntry["plan"]
+    for entry in entries
+      entry["plan"]["frameApplied"] := true
+    return 0
+  }
+
+  ; Write outer frames in one DeferWindowPos batch. Return 0 on success or the entry that failed.
+  _writeDeferredFrames(entries) {
+    flags := WindowsSyntheticWorkspacePlacementBackend.SWP_NOZORDER | WindowsSyntheticWorkspacePlacementBackend.SWP_NOACTIVATE | WindowsSyntheticWorkspacePlacementBackend.SWP_NOOWNERZORDER
+    deferHandle := DllCall("BeginDeferWindowPos", "Int", entries.Length, "Ptr")
+    for entry in entries {
+      if (!deferHandle)
+        break
+      frame := entry["frame"]
+      deferHandle := DllCall("DeferWindowPos", "Ptr", deferHandle, "Ptr", entry["plan"]["hwnd"], "Ptr", 0, "Int", frame["left"], "Int", frame["top"], "Int", frame["width"], "Int", frame["height"], "UInt", flags, "Ptr")
+    }
+    ; A failed DeferWindowPos frees the batch before any write, so a plain write per window is still safe.
+    if (!deferHandle) {
+      for entry in entries {
+        if (!this._moveOuterWindow(entry["plan"]["hwnd"], entry["frame"]))
+          return entry
+      }
+      return 0
+    }
+    return DllCall("EndDeferWindowPos", "Ptr", deferHandle) ? 0 : entries[1]
+  }
+
   _verifyWindowPlans(windowPlans) {
     for windowPlan in windowPlans {
       if (windowPlan["classification"] = "unsupported" || windowPlan.Get("role", "") = "ignored" || windowPlan.Get("role", "") = "shell")
@@ -624,10 +785,12 @@ class WindowsSyntheticWorkspacePlacementBackend {
       actualMinimized := this._isMinimized(windowHwnd)
       if (actualMinimized != targetState["minimized"])
         return this._verificationFailed("property=minimized runtime=" windowPlan.Get("runtimeRecordId", "unknown-window") " expected=" targetState["minimized"] " actual=" actualMinimized)
-      if (windowPlan.Get("applyMaximized", false) && this._isMaximized(windowHwnd) != targetState["maximized"])
+      ; A maximized window that was hidden by minimize returns to the maximized frame that Windows keeps. Check the state, not a frame.
+      restoresMaximized := windowPlan.Get("restoreHiddenMaximized", false)
+      if ((windowPlan.Get("applyMaximized", false) || restoresMaximized) && this._isMaximized(windowHwnd) != targetState["maximized"])
         return this._verificationFailed("property=maximized runtime=" windowPlan.Get("runtimeRecordId", "unknown-window") " expected=" targetState["maximized"])
       record := windowPlan.Get("record", 0)
-      verifyGeometry := !(IsObject(record) && HasProp(record, "OwnerDecoration") && record.OwnerDecoration) && (windowPlan.Get("applyGeometry", false) || (windowPlan.Get("role", "") = "active" && !targetState["minimized"]))
+      verifyGeometry := !restoresMaximized && !(IsObject(record) && HasProp(record, "OwnerDecoration") && record.OwnerDecoration) && (windowPlan.Get("applyGeometry", false) || (windowPlan.Get("role", "") = "active" && !targetState["minimized"]))
       if (verifyGeometry) {
         actualGeometry := this._readVisibleFrame(windowHwnd)
         if (!this._rectsMatch(actualGeometry, targetState["geometry"], windowPlan.Has("resizePid") || windowPlan.Get("draftFrame", false) ? 0 : 2))
@@ -695,16 +858,19 @@ class WindowsSyntheticWorkspacePlacementBackend {
         this._recordApplied(shellHwnd, "topmost", priorTopmost, true)
       }
     }
-    activeHwnds := []
-    inactiveHwnds := []
-    this._appendGroups(activeHwnds, plan.Get("activeGroups", []))
-    this._appendGroups(inactiveHwnds, plan.Get("inactiveGroups", []))
-    coverAnchor := this._coversByMonitor.Count ? this._prepareCoverBand(activeHwnds) : 0
-    if (this._coversByMonitor.Count && !coverAnchor)
-      return false
-    ; Foreign queues can finish in any order. Never use another foreign window as the boundary.
-    if (!this._placeBandBottomUp(activeHwnds, WindowsSyntheticWorkspacePlacementBackend.HWND_TOP) || (inactiveHwnds.Length && (!coverAnchor || !this._placeBandBottomUp(inactiveHwnds, coverAnchor))))
-      return false
+    ; Without covers, hidden windows are outside the desktop. Their z-order does not matter, so only the shell and special topmost bands move.
+    if (this._usesCovers()) {
+      activeHwnds := []
+      inactiveHwnds := []
+      this._appendGroups(activeHwnds, plan.Get("activeGroups", []))
+      this._appendGroups(inactiveHwnds, plan.Get("inactiveGroups", []))
+      coverAnchor := this._coversByMonitor.Count ? this._prepareCoverBand(activeHwnds) : 0
+      if (this._coversByMonitor.Count && !coverAnchor)
+        return false
+      ; Foreign queues can finish in any order. Never use another foreign window as the boundary.
+      if (!this._placeBandBottomUp(activeHwnds, WindowsSyntheticWorkspacePlacementBackend.HWND_TOP) || (inactiveHwnds.Length && (!coverAnchor || !this._placeBandBottomUp(inactiveHwnds, coverAnchor))))
+        return false
+    }
     if (!this._raiseShellBand(shellHwnds, transitionAnchor))
       return false
     ; A late foreign request must keep its final position below the shell.
@@ -802,6 +968,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
     ranksByHwnd := this._readStackRanks()
     if (transitionAnchor < 0 || (transitionAnchor && !ranksByHwnd.Has(transitionAnchor)))
       return this._verificationFailed("property=stack expected=visible-transition-cover actual=missing-cover")
+    usesCovers := this._usesCovers()
     coverRanks := []
     for monitorNumber, coverRecord in this._coversByMonitor {
       if (!ranksByHwnd.Has(coverRecord["hwnd"]))
@@ -810,11 +977,12 @@ class WindowsSyntheticWorkspacePlacementBackend {
         return this._verificationFailed("property=stack monitor=" monitorNumber " expected=normal-cover actual=topmost-cover")
       coverRanks.Push(ranksByHwnd[coverRecord["hwnd"]])
     }
-    if (!coverRanks.Length)
+    if (usesCovers && !coverRanks.Length)
       return this._verificationFailed("property=stack expected=desktop-covers actual=no-covers")
-    highestCoverRank := Min(coverRanks*)
-    lowestCoverRank := Max(coverRanks*)
-    if (plan.Get("captureDestinationBands", false)) {
+    ; Offscreen hiding has no cover band. Active and special windows only need a valid place in the stack.
+    highestCoverRank := usesCovers ? Min(coverRanks*) : ranksByHwnd.Count + 1
+    lowestCoverRank := usesCovers ? Max(coverRanks*) : ranksByHwnd.Count + 1
+    if (usesCovers && plan.Get("captureDestinationBands", false)) {
       sample := Map()
       for windowPlan in plan["windows"] {
         if (windowPlan["workspaceId"] != plan["destinationWorkspaceId"])
@@ -824,14 +992,15 @@ class WindowsSyntheticWorkspacePlacementBackend {
       }
       plan["destinationCoverSample"] := sample
     }
-    if (lowestCoverRank - highestCoverRank + 1 != coverRanks.Length)
+    if (usesCovers && lowestCoverRank - highestCoverRank + 1 != coverRanks.Length)
       return this._verificationFailed("property=stack expected=adjacent-covers actual=split-cover-band")
     activeHwnds := []
     inactiveHwnds := []
     shellHwnds := []
     specialHwnds := []
     this._appendGroups(activeHwnds, plan.Get("activeGroups", []))
-    this._appendGroups(inactiveHwnds, plan.Get("inactiveGroups", []))
+    if (usesCovers)
+      this._appendGroups(inactiveHwnds, plan.Get("inactiveGroups", []))
     this._appendGroups(specialHwnds, plan.Get("specialTopmostGroups", []))
     this._appendVisibleHwnds(shellHwnds, plan.Get("shellHwnds", []))
     if (transitionAnchor) {
@@ -1037,19 +1206,24 @@ class WindowsSyntheticWorkspacePlacementBackend {
   }
 
   _moveWindow(windowHwnd, geometry) {
+    outerGeometry := this._toOuterFrame(windowHwnd, geometry)
+    return outerGeometry.Count ? this._moveOuterWindow(windowHwnd, outerGeometry) : false
+  }
+
+  ; Convert a visible frame to the outer window rectangle with the current invisible border sizes. Return an empty Map on failure.
+  _toOuterFrame(windowHwnd, geometry) {
     if (!(geometry is Map) || !geometry.Has("left") || !geometry.Has("top") || !geometry.Has("width") || !geometry.Has("height"))
-      return false
+      return Map()
     currentWindowRect := this._readWindowRect(windowHwnd)
     currentVisibleRect := this._readVisibleFrame(windowHwnd)
     if (!currentWindowRect.Count || !currentVisibleRect.Count)
-      return false
-    outerGeometry := Map(
+      return Map()
+    return Map(
       "left", geometry["left"] + currentWindowRect["left"] - currentVisibleRect["left"],
       "top", geometry["top"] + currentWindowRect["top"] - currentVisibleRect["top"],
       "width", geometry["width"] + currentWindowRect["width"] - currentVisibleRect["width"],
       "height", geometry["height"] + currentWindowRect["height"] - currentVisibleRect["height"]
     )
-    return this._moveOuterWindow(windowHwnd, outerGeometry)
   }
 
   _moveOuterWindow(windowHwnd, geometry) {

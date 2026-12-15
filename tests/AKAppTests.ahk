@@ -219,7 +219,8 @@ class AKAppTests {
          for field in section["fields"]
             values[field["key"]] := field["value"]
       }
-      Yunit.assert(values.Count = 16)
+      Yunit.assert(values.Count = 17)
+      Yunit.assert(values["InactiveWindowHandling"] = "offscreen")
       Yunit.assert(values["WorkspaceInputEnabled"] = false)
       Yunit.assert(values["WorkspaceSwitchMode"] = "while-held")
       Yunit.assert(values["WorkspaceSwitchModifier"] = "alt-shift" && values["WorkspaceWindowBlocklist"] = "class:Preview")

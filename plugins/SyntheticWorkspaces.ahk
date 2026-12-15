@@ -75,7 +75,9 @@ class SyntheticWorkspaces extends AKPlugin {
     persistence := SyntheticWorkspacePersistence(stateStore)
     settingsService.AttachPersistence(persistence)
     this._reportStartupStage("Preparing desktop placement")
-    placementBackend := WindowsSyntheticWorkspacePlacementBackend()
+    ; The hiding strategy applies after a reload. There is no live switch between strategies.
+    handlingValue := this.Config.Has("InactiveWindowHandling") ? StrLower(Trim("" this.Config["InactiveWindowHandling"])) : "offscreen"
+    placementBackend := WindowsSyntheticWorkspacePlacementBackend(handlingValue = "cover" ? "cover" : "offscreen")
     this._placementBackend := placementBackend
     this._reportStartupStage("Preparing monitor discovery")
     monitorBackend := WindowsSyntheticWorkspaceMonitorBackend()

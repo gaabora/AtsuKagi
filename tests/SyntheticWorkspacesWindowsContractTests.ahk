@@ -328,7 +328,132 @@ class SyntheticWorkspaceContractPreflightBackend extends SyntheticWorkspaceContr
   _isMaximized(windowHwnd) => false
 }
 
+class SyntheticWorkspaceContractOffscreenStackBackend extends SyntheticWorkspaceContractNormalCoverBackend {
+  __New() {
+    super.__New()
+    this.InactiveWindowHandling := "offscreen"
+  }
+
+  _ensureCovers() {
+    throw Error("Offscreen mode must not create covers")
+  }
+}
+
+; A fake desktop from x=0 to x=3000 and y=0 to y=800. It never touches real windows.
+class SyntheticWorkspaceContractHiddenFrameBackend extends WindowsSyntheticWorkspacePlacementBackend {
+  __New() {
+    super.__New("offscreen")
+    this.Frames := Map()
+    this.Batches := []
+    this.Moves := []
+  }
+
+  _isWindow(windowHwnd) => this.Frames.Has(windowHwnd)
+  _readVisibleFrame(windowHwnd) => this.Frames.Get(windowHwnd, Map()).Clone()
+  _toOuterFrame(windowHwnd, geometry) => geometry.Clone()
+  _isMinimized(windowHwnd) => false
+  _isMaximized(windowHwnd) => false
+  _readTopmost(windowHwnd) => false
+  _readWindowPid(windowHwnd) => 42
+  _getOverviewFocusPid(windowHwnd) => this.Frames.Has(windowHwnd) ? 42 : 0
+  _isRectOutsideVirtualDesktop(windowRect) => windowRect["left"] + windowRect["width"] <= 0 || windowRect["left"] >= 3000 || windowRect["top"] + windowRect["height"] <= 0 || windowRect["top"] >= 800
+
+  _writeDeferredFrames(entries) {
+    batch := []
+    for entry in entries {
+      batch.Push(entry["plan"]["hwnd"])
+      this.Frames[entry["plan"]["hwnd"]] := entry["frame"].Clone()
+    }
+    this.Batches.Push(batch)
+    return 0
+  }
+
+  _moveWindow(windowHwnd, geometry) {
+    this.Moves.Push(windowHwnd)
+    this.Frames[windowHwnd] := geometry.Clone()
+    return true
+  }
+
+  Close() {
+    return false
+  }
+}
+
+CreateSyntheticWorkspaceContractFramePlan(windowHwnd, role, prior, target, hidden:=false) {
+  windowPlan := Map("hwnd", windowHwnd, "runtimeRecordId", "window-" windowHwnd, "classification", "managed", "role", role, "record", {Pid: 42},
+    "prior", Map("geometry", prior.Clone()), "current", Map("geometry", prior.Clone(), "maximized", false), "target", Map("geometry", target.Clone()), "applyGeometry", true)
+  if (hidden) {
+    windowPlan["hideOffscreen"] := true
+    windowPlan["visibleFrame"] := prior.Clone()
+  }
+  return windowPlan
+}
+
 class SyntheticWorkspacesWindowsContractTests {
+  T_OffscreenStackNeedsNoCoversAndIgnoresHiddenWindowOrder() {
+    backend := SyntheticWorkspaceContractOffscreenStackBackend()
+    plan := Map("windows", [], "activeGroups", [[401]], "inactiveGroups", [[201]], "specialTopmostGroups", [], "shellHwnds", [])
+    backend.Stack := [201, 401, 202, 402]
+    Yunit.Assert(backend.VerifyStackPlan(plan), "offscreen mode must pass without covers even when a hidden window is above an active window")
+    Yunit.Assert(backend._applyStack(plan) && !backend.LocalRaiseCount && !backend.Deferred.Length, "offscreen mode must not move active or hidden windows in the z-order")
+    coverBackend := SyntheticWorkspaceContractNormalCoverBackend()
+    coverBackend.Stack := [201, 401, 202, 402]
+    Yunit.Assert(!coverBackend._verifyStack(plan) && InStr(coverBackend.LastVerificationError, "no-covers"), "cover mode must still require its covers")
+  }
+
+  T_OffscreenFramesUseOneDeferredBatchAndTheUndoJournal() {
+    backend := SyntheticWorkspaceContractHiddenFrameBackend()
+    visible := Map("left", 100, "top", 80, "width", 400, "height", 300)
+    hidden := Map("left", 3200, "top", 80, "width", 400, "height", 300)
+    activePrior := Map("left", 5000, "top", 50, "width", 300, "height", 200)
+    activeTarget := Map("left", 600, "top", 50, "width", 300, "height", 200)
+    backend.Frames[501] := visible.Clone()
+    backend.Frames[502] := activePrior.Clone()
+    plan := Map("transactionId", "switch-1", "windows", [CreateSyntheticWorkspaceContractFramePlan(501, "inactive", visible, hidden, true), CreateSyntheticWorkspaceContractFramePlan(502, "active", activePrior, activeTarget)])
+    backend._currentTransactionId := "switch-1"
+    for windowPlan in plan["windows"]
+      backend._trackHiddenFrame(windowPlan)
+    Yunit.Assert(!IsObject(backend._applyBatchedFrames(plan)), "the batch must succeed")
+    Yunit.Assert(backend.Batches.Length = 1 && backend.Batches[1].Length = 2, "all frames must move in one DeferWindowPos batch")
+    Yunit.Assert(plan["windows"][1]["frameApplied"] && plan["windows"][2]["frameApplied"], "the window loop must not write the frames again")
+    journal := backend._appliedByTransaction["switch-1"]
+    Yunit.Assert(journal.Has(501) && journal.Has(502) && journal[501]["prior"]["geometry"]["left"] = 100, "rollback must know every batched write")
+    Yunit.Assert(backend._hiddenByHwnd.Has(501) && !backend._hiddenByHwnd.Has(502) && backend._hiddenByHwnd[501]["frame"]["left"] = 100, "only the hidden window must be tracked, with its visible frame")
+    Yunit.Assert(backend._isRectOutsideVirtualDesktop(backend.Frames[501]) && backend.Frames[502]["left"] = 600)
+  }
+
+  T_EmergencyRestoreReturnsHiddenWindowsToTheirDesiredFrames() {
+    backend := SyntheticWorkspaceContractHiddenFrameBackend()
+    backend.Frames[501] := Map("left", 3200, "top", 80, "width", 400, "height", 300)
+    backend.Frames[502] := Map("left", 3300, "top", 90, "width", 200, "height", 100)
+    backend.Frames[503] := Map("left", 50, "top", 60, "width", 200, "height", 100)
+    backend._hiddenByHwnd[501] := Map("pid", 42, "frame", Map("left", 100, "top", 80, "width", 400, "height", 300))
+    backend._hiddenByHwnd[502] := Map("pid", 42, "frame", Map("left", 300, "top", 90, "width", 200, "height", 100))
+    backend._hiddenByHwnd[503] := Map("pid", 42, "frame", Map("left", 900, "top", 90, "width", 200, "height", 100))
+    desired := Map("left", 700, "top", 120, "width", 400, "height", 300)
+    record := {Hwnd: 501, State: {Desired: Map("geometry", desired.Clone(), "topmost", false, "minimized", false)}, Classification: "managed"}
+    Yunit.Assert(backend.EmergencyRestore([record]), "emergency restore must succeed")
+    Yunit.Assert(backend.Frames[501]["left"] = 700 && backend.Frames[501]["top"] = 120, "a live record must return to its desired frame")
+    Yunit.Assert(backend.Frames[502]["left"] = 300, "a window without a record must return to its tracked visible frame")
+    Yunit.Assert(backend.Frames[503]["left"] = 50 && backend.Moves.Length = 2, "a window that is already on screen must not move")
+    Yunit.Assert(!backend._hiddenByHwnd.Count, "restore must clear the hidden window list")
+  }
+
+  T_HiddenFrameKeepsTheSizeAndIsStable() {
+    backend := WindowsSyntheticWorkspacePlacementBackend("offscreen")
+    frame := Map("left", 10, "top", 20, "width", 300, "height", 200)
+    hidden := backend.GetHiddenFrame(frame)
+    Yunit.Assert(backend._isRectOutsideVirtualDesktop(hidden) && hidden["width"] = 300 && hidden["height"] = 200 && hidden["top"] = 20, "the hidden frame must be outside the desktop with the same size")
+    again := backend.GetHiddenFrame(hidden)
+    Yunit.Assert(again["left"] = hidden["left"] && again["top"] = hidden["top"], "a hidden frame must not move again")
+    Yunit.Assert(backend.GetInactiveWindowHandling() = "offscreen" && WindowsSyntheticWorkspacePlacementBackend().GetInactiveWindowHandling() = "cover")
+    rejected := false
+    try WindowsSyntheticWorkspacePlacementBackend("bogus")
+    catch ValueError
+      rejected := true
+    Yunit.Assert(rejected, "an unknown strategy must be rejected")
+  }
+
   T_PreflightReportsTheWindowAndReasonWithoutPlacement() {
     backend := SyntheticWorkspaceContractPreflightBackend()
     current := Map("geometry", backend.Geometry.Clone(), "minimized", false, "maximized", false)

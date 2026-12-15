@@ -37,6 +37,8 @@ class SyntheticWorkspaceRuntime {
     this._deferredOverviewPlacements := Map()
     this._backgroundFrameQueue := Map()
     this._backgroundFramesReadyAt := 0
+    this._hiddenFrameQueue := Map()
+    this._hiddenFrameRuntimeId := ""
     this._sessionTileLayouts := Map()
     this._externalGeometryByRuntimeId := Map()
     this._transactionAssignments := Map()
@@ -96,6 +98,7 @@ class SyntheticWorkspaceRuntime {
         this.PlacementBackend.Start()
       }
       this.Refresh()
+      this._returnHiddenWindowsAtStartup()
       if (IsObject(this.WindowEventService)) {
         this._reportStartupStage("Starting window events")
         if (HasProp(this.WindowEventService, "OnBatchCompleted"))
@@ -156,6 +159,7 @@ class SyntheticWorkspaceRuntime {
     this.Cache.Clear()
     this._deferredOverviewPlacements.Clear()
     this._backgroundFrameQueue.Clear()
+    this._hiddenFrameQueue.Clear()
     this._sessionTileLayouts.Clear()
     if (IsObject(this.Persistence))
       this.Persistence.Close()
@@ -521,6 +525,8 @@ class SyntheticWorkspaceRuntime {
         currentRole := IsObject(refreshedRecord) ? this._getWindowRole(refreshedRecord, false) : "ignored"
         if (priorRole != currentRole)
           this._requestStackRepair(true, "reconcile-role-changed")
+        else if (this._isHiddenCandidate(refreshedRecord) && this._needsHiddenFrame(refreshedRecord))
+          this._queueHiddenFrame(refreshedRecord)
       } else
         existingRecord.UpdateObservedStackIndex(summary.Get("stackIndex", existingRecord.State.Observed.Get("stackIndex", 0)))
     }
@@ -541,6 +547,7 @@ class SyntheticWorkspaceRuntime {
       }
     }
     this._repairWorkspaceStack()
+    this._applyNextHiddenFrame()
     this._applyNextBackgroundFrame()
     this._savePersistedState(false)
     this._notifyStateChanged()
@@ -628,8 +635,55 @@ class SyntheticWorkspaceRuntime {
     return target
   }
 
+  ; A window outside the desktop is not on screen, so a non-destination workspace needs no queued background moves.
+  _isHiddenCandidate(record) {
+    if (!this._hidesOffscreen() || !IsObject(record) || !this._isManageableRecord(record) || record.OwnerDecoration || record.Classification = "global")
+      return false
+    rootRecord := this.Cache.GetByHwnd(record.RootOwnerHwnd)
+    if (record.Classification = "owned-dialog" && IsObject(rootRecord) && rootRecord.Classification = "global")
+      return false
+    return record.WorkspaceId != "" && record.WorkspaceId != this.Model.GetActiveWorkspaceId()
+  }
+
+  ; A normal hidden window that is on a monitor again must move back outside the desktop.
+  _needsHiddenFrame(record) {
+    observed := record.State.Observed
+    geometry := observed.Get("geometry", 0)
+    if (!observed.Get("visible", false) || observed.Get("cloaked", false) || observed.Get("minimized", false) || observed.Get("maximized", false) || observed.Get("fullscreen", false))
+      return false
+    return geometry is Map && geometry.Get("width", 0) > 0 && geometry.Get("height", 0) > 0 && this._monitors.Length && !this._isOutsideMonitors(geometry)
+  }
+
+  _queueHiddenFrame(record) {
+    this._hiddenFrameQueue[record.RuntimeRecordId] := true
+  }
+
+  ; Move one hidden window that came back on screen. A refusal is only traced. It never stops switching.
+  _applyNextHiddenFrame() {
+    if (!this._hiddenFrameQueue.Count || !this._hidesOffscreen() || !this.CanStartThumbnailWork() || !IsObject(this._lastCommittedPlan) || this._stackRepairRequested)
+      return false
+    activeWorkspaceId := this.Model.GetActiveWorkspaceId()
+    for runtimeId in this._hiddenFrameQueue.Clone() {
+      this._hiddenFrameQueue.Delete(runtimeId)
+      record := this.Cache.GetByRuntimeId(runtimeId)
+      if (!this._isHiddenCandidate(record) || !this._needsHiddenFrame(record))
+        continue
+      context := Map("command", "HideWorkspaceWindow", "runtimeRecordId", runtimeId, "workspaceId", record.WorkspaceId)
+      succeeded := false
+      try succeeded := this._runSwitchTransaction(activeWorkspaceId, Map(), true, Map("kind", "hidden-frame", "runtimeRecordId", runtimeId), context)
+      catch Error as hideError {
+        context["reason"] := hideError.Message
+        this._trace("hidden.frame.refused", context, -1, "warning")
+      }
+      if (this._hiddenFrameQueue.Count && IsObject(this.WindowEventService) && HasMethod(this.WindowEventService, "RequestReconciliation"))
+        this.WindowEventService.RequestReconciliation()
+      return succeeded
+    }
+    return false
+  }
+
   _queueBackgroundFrames(deferred) {
-    if (!HasMethod(this.PlacementBackend, "CanApplyBackgroundFrame"))
+    if (!HasMethod(this.PlacementBackend, "CanApplyBackgroundFrame") || this._hidesOffscreen())
       return
     for runtimeId, edit in deferred {
       if (edit = this._deferredOverviewPlacements.Get(runtimeId, 0) || !this._backgroundFrameEligible(this.Cache.GetByRuntimeId(runtimeId), edit))
@@ -724,6 +778,7 @@ class SyntheticWorkspaceRuntime {
     saveCurrentPlacement := !this._transactionGuard && this.IsSwitchingEnabled()
     this._queuedRepairSwitch := ""
     this._backgroundFrameQueue.Clear()
+    this._hiddenFrameQueue.Clear()
     this._transactionStale := true
     this._switchingEnabled := false
     this._stopThumbnails()
@@ -842,6 +897,12 @@ class SyntheticWorkspaceRuntime {
             throw ValueError("A queued move must not move owned windows")
           ; Use the existing single-window apply and exact read-back, without focus or stack writes.
           drop.Resize := true
+        } else if (selection["kind"] = "hidden-frame") {
+          record := this.Cache.GetByRuntimeId(selection["runtimeRecordId"])
+          if (!IsObject(record) || !this._isHiddenCandidate(record) || !this._needsHiddenFrame(record) || record.WorkspaceId = destinationWorkspaceId)
+            throw ValueError("The hidden window is no longer safe to move")
+          ; Plan a write for this window only. Other windows keep their current state.
+          this._hiddenFrameRuntimeId := record.RuntimeRecordId
         } else if (selection["kind"] = "overview-draft") {
           overviewBatch := this._prepareOverviewBatch(destinationWorkspaceId, selection["edits"], selection["runtimeRecordId"], selection["layouts"])
           for editedRuntimeId, prepared in overviewBatch.Edits {
@@ -1020,7 +1081,8 @@ class SyntheticWorkspaceRuntime {
         lastFailureReason := "attempt=" attemptNumber " " lastFailureReason
         if (plan.Get("draftSizeQueued", false))
           break
-        if (plan.Get("backgroundFrame", false) && !plan.Get("resizeQueued", false) && !this._windowEventDeliveryFailed) {
+        ; A failed background write touched one inactive window only. Refuse it and keep switching on.
+        if (((plan.Get("backgroundFrame", false) && !plan.Get("resizeQueued", false)) || plan.Get("geometryOnly", false)) && !this._windowEventDeliveryFailed) {
           checkingSelection := true
           throw ValueError(lastFailureReason)
         }
@@ -1099,6 +1161,7 @@ class SyntheticWorkspaceRuntime {
       this._activePlan := 0
       this._preserveForeground := false
       this._requestedFocusRuntimeId := ""
+      this._hiddenFrameRuntimeId := ""
       try {
         try {
           if (IsObject(plan) && HasMethod(this.PlacementBackend, "CompleteTransaction"))
@@ -1109,7 +1172,7 @@ class SyntheticWorkspaceRuntime {
             try onPlacementCommitted.Call()
           this._setTransactionPhase("save")
           saveStartedAt := this._diagnosticNow()
-          this._savePersistedState(traceDetails.Get("command", "") != "RepairWorkspaceStack" && !plan.Get("backgroundFrame", false))
+          this._savePersistedState(traceDetails.Get("command", "") != "RepairWorkspaceStack" && !plan.Get("backgroundFrame", false) && !plan.Get("geometryOnly", false))
           this._trace("state.save", traceDetails, saveStartedAt)
         }
         this._trace("transaction.end", traceDetails, transactionStartedAt, committed ? "debug" : "error", Map("committed", committed, "switchingEnabled", this.IsSwitchingEnabled(), "activeWorkspaceId", this.Model.GetActiveWorkspaceId()))
@@ -1178,6 +1241,20 @@ class SyntheticWorkspaceRuntime {
             windowPlan["nativeRestorePosition"] := individualDrop.Positions[record.RuntimeRecordId]
         }
       }
+      if (this._hiddenFrameRuntimeId != "") {
+        ; A hidden-frame plan moves one inactive window back outside the desktop. It writes no other state.
+        if (record.RuntimeRecordId != this._hiddenFrameRuntimeId) {
+          windowPlan["target"] := this._cloneValue(windowPlan["current"])
+          windowPlan["applyGeometry"] := false
+          windowPlan["hideOffscreen"] := false
+          windowPlan["restoreHiddenMaximized"] := false
+          windowPlan["keepDesired"] := true
+        } else
+          windowPlan["target"]["topmost"] := !!windowPlan["current"].Get("topmost", false)
+        windowPlan["applyTopmost"] := false
+        windowPlan["applyMinimized"] := false
+        windowPlan["applyMaximized"] := false
+      }
       if (isResize) {
         windowPlan["target"] := this._cloneValue(windowPlan["current"])
         selected := record.RuntimeRecordId = drop.Root
@@ -1185,6 +1262,8 @@ class SyntheticWorkspaceRuntime {
         windowPlan["applyTopmost"] := false
         windowPlan["applyMinimized"] := false
         windowPlan["moveOffscreen"] := false
+        windowPlan["hideOffscreen"] := false
+        windowPlan["restoreHiddenMaximized"] := false
         if (selected) {
           windowPlan["target"]["geometry"] := this._cloneValue(drop.Positions[drop.Root].Target)
           windowPlan["resizePid"] := record.Pid
@@ -1210,7 +1289,8 @@ class SyntheticWorkspaceRuntime {
       "specialTopmostGroups", bandPlan["specialTopmostGroups"],
       "shellHwnds", bandPlan["shellHwnds"],
       "inactiveHwnds", bandPlan["inactiveHwnds"],
-      "pendingEntries", []
+      "pendingEntries", [],
+      "geometryOnly", this._hiddenFrameRuntimeId != ""
     )
     this._preparePendingEntries(plan)
     return plan
@@ -1244,7 +1324,8 @@ class SyntheticWorkspaceRuntime {
       candidateDesired["minimized"] := false
     if (isRepairPass && this._externalGeometryByRuntimeId.Has(record.RuntimeRecordId)) {
       externalGeometry := this._externalGeometryByRuntimeId[record.RuntimeRecordId]
-      if (!candidateDesired.Get("tilePlacement", false)) {
+      ; A frame outside every monitor is a hidden frame, not a user choice.
+      if (!candidateDesired.Get("tilePlacement", false) && !this._isOutsideMonitors(externalGeometry)) {
         candidateDesired["geometry"] := this._cloneValue(externalGeometry)
         if (this._monitors.Length && !candidateDesired["fullscreen"] && !candidateDesired["minimized"])
           candidateDesired["placement"] := SyntheticWorkspaceGeometry.Capture(externalGeometry, SyntheticWorkspaceGeometry.FindMonitorForRect(externalGeometry, this._monitors))
@@ -1276,18 +1357,25 @@ class SyntheticWorkspaceRuntime {
       if (candidateDesired.Has("temporaryFallback"))
         candidateDesired.Delete("temporaryFallback")
     }
-    if (!isRepairPass)
-      this._transactionCandidates[record.RuntimeRecordId] := this._cloneValue(candidateDesired)
     rootRecord := this.Cache.GetByHwnd(record.RootOwnerHwnd)
     isGlobal := record.Classification = "global" || (record.Classification = "owned-dialog" && IsObject(rootRecord) && rootRecord.Classification = "global")
     isActive := isGlobal || (record.WorkspaceId != "" && record.WorkspaceId = destinationWorkspaceId)
+    manageable := this._isManageableRecord(record)
+    hidesOffscreen := this._hidesOffscreen()
+    ; Offscreen mode hides a maximized window with minimize, because Windows owns its frame. Remember the state, so the entry restores it.
+    if (hidesOffscreen && manageable && !isActive && !candidateDesired["fullscreen"] && !candidateDesired["minimized"] && currentState.Get("maximized", false) && !currentState.Get("minimized", false))
+      candidateDesired["maximized"] := true
+    if (!isRepairPass)
+      this._transactionCandidates[record.RuntimeRecordId] := this._cloneValue(candidateDesired)
+    currentlyMaximized := currentState.Get("maximized", false) && !currentState.Get("minimized", false)
+    hideByMinimize := manageable && (!!candidateDesired["fullscreen"] || (hidesOffscreen && (!!candidateDesired.Get("maximized", false) || (!isActive && currentlyMaximized))))
     targetState := this._cloneValue(currentState)
     targetState["geometry"] := this._cloneValue(IsObject(dropGeometry) ? dropGeometry.Target
       : candidateDesired.Get("tilePlacement", false) ? currentState["geometry"] : candidateDesired["geometry"])
-    targetState["topmost"] := this._isManageableRecord(record) ? !!candidateDesired["topmost"] && isActive : !!currentState.Get("topmost", false)
+    targetState["topmost"] := manageable ? !!candidateDesired["topmost"] && isActive : !!currentState.Get("topmost", false)
     targetState["minimized"] := !!currentState.Get("minimized", false)
     targetState["maximized"] := candidateDesired.Get("maximized", currentState.Get("maximized", false))
-    if (this._isManageableRecord(record) && !!candidateDesired["fullscreen"])
+    if (hideByMinimize)
       targetState["minimized"] := isActive ? !!candidateDesired["minimized"] : true
     if (isRequestedGroup && isActive)
       targetState["minimized"] := false
@@ -1303,10 +1391,25 @@ class SyntheticWorkspaceRuntime {
         this._resolveDesiredPlacement(candidateDesired, targetState)
     }
     role := this._getWindowRole(record, isActive)
-    applyMaximized := IsObject(dropGeometry) && this._isManageableRecord(record) && isActive && !!currentState.Get("maximized", false) != targetState["maximized"]
-    applyGeometry := (!this._repairingWorkspaceStack || this._monitorTopologyChanged) && !record.OwnerDecoration && this._isManageableRecord(record) && (isActive || IsObject(dropGeometry)) && !targetState["minimized"] && (applyMaximized || !this._valuesEqual(currentState.Get("geometry", Map()), targetState["geometry"]))
-    applyTopmost := this._isManageableRecord(record) && !!currentState.Get("topmost", false) != targetState["topmost"]
-    applyMinimized := this._isManageableRecord(record) && (candidateDesired["fullscreen"] || isRequestedGroup) && !!currentState.Get("minimized", false) != targetState["minimized"]
+    applyMaximized := IsObject(dropGeometry) && manageable && isActive && !!currentState.Get("maximized", false) != targetState["maximized"]
+    applyGeometry := (!this._repairingWorkspaceStack || this._monitorTopologyChanged) && !record.OwnerDecoration && manageable && (isActive || IsObject(dropGeometry)) && !targetState["minimized"] && (applyMaximized || !this._valuesEqual(currentState.Get("geometry", Map()), targetState["geometry"]))
+    applyTopmost := manageable && !!currentState.Get("topmost", false) != targetState["topmost"]
+    applyMinimized := manageable && (hideByMinimize || isRequestedGroup) && !!currentState.Get("minimized", false) != targetState["minimized"]
+    ; Windows restores the maximized frame of a window that was hidden by minimize. Do not write a normal frame to it.
+    restoreHiddenMaximized := hidesOffscreen && hideByMinimize && !candidateDesired["fullscreen"] && isActive && currentState.Get("minimized", false) && !targetState["minimized"]
+    if (restoreHiddenMaximized) {
+      targetState["maximized"] := true
+      applyGeometry := false
+    }
+    ; Offscreen mode moves a normal inactive window outside the desktop with the same size. Every pass checks it, so a startup or a repair also hides a window that came back.
+    hideOffscreen := hidesOffscreen && !isActive && manageable && !record.OwnerDecoration && !targetState["minimized"] && currentState.Get("visible", false)
+      && !currentState.Get("cloaked", false) && !currentState.Get("minimized", false) && !currentState.Get("maximized", false)
+    visibleFrame := 0
+    if (hideOffscreen) {
+      visibleFrame := this._readOnScreenFrame(IsObject(dropGeometry) ? dropGeometry.Target : candidateDesired["geometry"])
+      targetState["geometry"] := this.PlacementBackend.GetHiddenFrame(visibleFrame)
+      applyGeometry := !this._rectanglesEqual(currentState.Get("geometry", Map()), targetState["geometry"])
+    }
     return Map(
       "record", record,
       "runtimeRecordId", record.RuntimeRecordId,
@@ -1323,11 +1426,37 @@ class SyntheticWorkspaceRuntime {
       "applyTopmost", applyTopmost,
       "applyMinimized", applyMinimized,
       "applyMaximized", applyMaximized,
-      "moveOffscreen", false
+      "moveOffscreen", false,
+      "hideOffscreen", hideOffscreen,
+      "visibleFrame", visibleFrame,
+      "restoreHiddenMaximized", restoreHiddenMaximized
     )
   }
 
+  ; The placement backend owns the hiding strategy. The runtime only knows the mode name.
+  _hidesOffscreen() {
+    backend := this.PlacementBackend
+    return IsObject(backend) && HasMethod(backend, "GetInactiveWindowHandling") && HasMethod(backend, "GetHiddenFrame") && backend.GetInactiveWindowHandling() = "offscreen"
+  }
+
+  _isOutsideMonitors(geometry) => SyntheticWorkspaceGeometry.IsOutsideMonitors(geometry, this._monitors)
+
+  ; Return the frame on the nearest monitor when a frame is outside every monitor. A hidden frame must never become a visible frame.
+  _readOnScreenFrame(geometry) {
+    if (!this._isOutsideMonitors(geometry))
+      return this._cloneValue(geometry)
+    return SyntheticWorkspaceGeometry.Clamp(geometry, SyntheticWorkspaceGeometry.FindMonitorForRect(geometry, this._monitors))
+  }
+
+  ; Use the desired frame of a hidden window for planning. Its observed frame is outside the desktop.
+  _planningFrame(record) {
+    observed := record.State.Observed.Get("geometry", Map())
+    desired := record.State.Desired.Get("geometry", 0)
+    return this._isOutsideMonitors(observed) && desired is Map && desired.Count && !this._isOutsideMonitors(desired) ? desired : observed
+  }
+
   _buildBandPlan(windowPlans) {
+    hidesOffscreen := this._hidesOffscreen()
     groupsByRoot := Map()
     shellPlans := []
     inactiveHwnds := []
@@ -1340,7 +1469,8 @@ class SyntheticWorkspaceRuntime {
         continue
       if (windowPlan["role"] = "inactive")
         inactiveHwnds.Push(windowPlan["hwnd"])
-      if (windowPlan["target"]["minimized"])
+      ; Hidden windows outside the desktop need no z-order band, so their z-order is free.
+      if (windowPlan["target"]["minimized"] || (windowPlan["role"] = "inactive" && hidesOffscreen))
         continue
       rootOwnerHwnd := windowPlan["rootOwnerHwnd"]
       if (!groupsByRoot.Has(rootOwnerHwnd))
@@ -1396,6 +1526,11 @@ class SyntheticWorkspaceRuntime {
         this._addPendingEntry(plan, windowPlan, "minimized", windowPlan["prior"].Get("minimized", false), windowPlan["target"]["minimized"])
       if (windowPlan.Get("applyMaximized", false))
         this._addPendingEntry(plan, windowPlan, "maximized", windowPlan["prior"].Get("maximized", false), windowPlan["target"]["maximized"])
+      ; Windows reports a minimized window as not maximized. Expect that change when a maximized window is hidden or shown again.
+      else if (windowPlan["applyMinimized"] && windowPlan["target"]["minimized"] && windowPlan["current"].Get("maximized", false))
+        this._addPendingEntry(plan, windowPlan, "maximized", true, false)
+      else if (windowPlan.Get("restoreHiddenMaximized", false))
+        this._addPendingEntry(plan, windowPlan, "maximized", false, true)
       if (windowPlan["role"] = "active" || windowPlan["role"] = "inactive")
         this._addPendingEntry(plan, windowPlan, "stack", windowPlan["prior"].Get("stackIndex", 0), windowPlan["role"])
       if (windowPlan["moveOffscreen"])
@@ -1441,7 +1576,7 @@ class SyntheticWorkspaceRuntime {
     }
     for windowPlan in plan["windows"] {
       record := this.Cache.GetByRuntimeId(windowPlan["runtimeRecordId"])
-      if (IsObject(record)) {
+      if (IsObject(record) && !windowPlan.Get("keepDesired", false)) {
         record.State.Desired := this._cloneValue(windowPlan["candidateDesired"])
         record.RestoredPlacementPending := false
         if (this._transactionAssignments.Has(record.RuntimeRecordId))
@@ -1654,10 +1789,16 @@ class SyntheticWorkspaceRuntime {
         ; A stale deferred rectangle must not block opening its workspace.
       }
     }
+    hidesOffscreen := this._hidesOffscreen()
     for runtimeRecordId, prepared in batch.Edits {
+      edit := edits[runtimeRecordId]
       if (prepared.Drop.WorkspaceId = destinationWorkspaceId)
         this._addOverviewDrop(batch, prepared.Drop)
-      else if (edits[runtimeRecordId].Get("layoutKind", "") != "tile") {
+      else if (hidesOffscreen && !prepared.Drop.Resize && edit.Get("layoutKind", "") = "") {
+        ; Offscreen mode hides the window in this transaction, so its new frame becomes the desired frame now. Its read-back is the hidden frame, so do not add it to the active drops.
+        for positionId, position in prepared.Drop.Positions
+          batch.Frames[positionId] := prepared.Drop
+      } else if (edit.Get("layoutKind", "") != "tile") {
         deferred := edits[runtimeRecordId].Clone()
         deferred["sourceWorkspaceId"] := deferred["workspaceId"]
         batch.Deferred[runtimeRecordId] := deferred
@@ -1753,7 +1894,7 @@ class SyntheticWorkspaceRuntime {
 
   _canTileRecord(record, monitor) {
     return monitor is Map && this._canPositionDropWindow(record) && record.Classification = "managed" && !record.OwnerHwnd && (!record.RootOwnerHwnd || record.RootOwnerHwnd = record.Hwnd)
-      && record.Pid && record.State.Observed.Get("resizable", false) && SyntheticWorkspaceGeometry.FindMonitorForRect(record.State.Observed["geometry"], this._monitors)["key"] = monitor["key"]
+      && record.Pid && record.State.Observed.Get("resizable", false) && SyntheticWorkspaceGeometry.FindMonitorForRect(this._planningFrame(record), this._monitors)["key"] = monitor["key"]
   }
 
   _prepareActiveTileDrops(workspaceId, batch) {
@@ -2128,6 +2269,9 @@ class SyntheticWorkspaceRuntime {
   }
 
   _captureDesiredPlacement(desiredState, observedState) {
+    ; A window outside every monitor is hidden. Keep the desired state, so a hidden frame never becomes the saved frame.
+    if (!observedState.Get("minimized", false) && this._isOutsideMonitors(observedState.Get("geometry", Map())))
+      return
     desiredState["topmost"] := !!observedState.Get("topmost", false)
     desiredState["fullscreen"] := !!observedState.Get("fullscreen", false)
     desiredState["minimized"] := !!observedState.Get("minimized", false)
@@ -2506,6 +2650,17 @@ class SyntheticWorkspaceRuntime {
     }
     currentRole := this._getWindowRole(record, false)
     roleChanged := priorRole != currentRole
+    if (!roleChanged && this._isHiddenCandidate(record)) {
+      ; A hidden window has no z-order band, so its stack or frame events need no repair. Only a window that is on a monitor again needs work.
+      observed := record.State.Observed
+      if (this._needsHiddenFrame(record)) {
+        this._queueHiddenFrame(record)
+        this._requestStackRepair(false, "hidden-window-returned")
+      } else if (!observed["minimized"] && (observed["maximized"] || observed["fullscreen"]) && observed["visible"] && !observed["cloaked"])
+        this._requestStackRepair(true, "hidden-window-returned")
+      this._queueWindowEventUpdate()
+      return true
+    }
     if (roleChanged || (currentRole != "ignored" && eventType != "title" && eventType != "activate"))
       this._requestStackRepair(roleChanged, "event-" eventType)
     if (currentRole != "ignored" || priorRole != "ignored")
@@ -2824,8 +2979,11 @@ class SyntheticWorkspaceRuntime {
         if (!record.RestoredPlacementPending)
           continue
         desired := record.State.Desired
-        desired.Delete("placement")
         record.RestoredPlacementPending := false
+        ; A window outside every monitor keeps its saved placement. Startup uses it to return the window to the screen.
+        if (!record.State.Observed["minimized"] && this._isOutsideMonitors(record.State.Observed["geometry"]))
+          continue
+        desired.Delete("placement")
         if (this._isManageableRecord(record) && record.State.Observed["visible"] && !record.State.Observed["cloaked"])
           this._captureDesiredPlacement(desired, record.State.Observed)
       }
@@ -2957,6 +3115,38 @@ class SyntheticWorkspaceRuntime {
     }
     if (changed && IsObject(this.OnFailure))
       try this.OnFailure.Call(message)
+  }
+
+  ; After a crash, windows that offscreen mode hid can stay outside the desktop. At startup, return a visible window outside every monitor when it has a saved placement or a saved assignment. This is the only startup change to a live frame.
+  _returnHiddenWindowsAtStartup() {
+    if (!IsObject(this.PlacementBackend) || !HasMethod(this.PlacementBackend, "ReturnWindowsOnScreen") || !this._monitors.Length)
+      return 0
+    fallbackMonitorKey := IsObject(this.MonitorBackend) && HasMethod(this.MonitorBackend, "GetFallbackMonitorKey") ? this.MonitorBackend.GetFallbackMonitorKey(this._monitors) : ""
+    requests := []
+    for record in this.Cache.GetAll() {
+      observed := record.State.Observed
+      if (!this._isManageableRecord(record) || record.OwnerDecoration || !record.Pid || !observed.Get("visible", false) || observed.Get("minimized", false) || observed.Get("cloaked", false) || !this._isOutsideMonitors(observed.Get("geometry", Map())))
+        continue
+      placement := record.State.Desired.Get("placement", 0)
+      if (placement is Map)
+        frame := SyntheticWorkspaceGeometry.Resolve(placement, this._monitors, fallbackMonitorKey)["geometry"]
+      else if (record.MatchedProfileId != "")
+        frame := this._readOnScreenFrame(observed["geometry"])
+      else
+        continue
+      requests.Push(Map("hwnd", record.Hwnd, "pid", record.Pid, "frame", frame))
+    }
+    if (!requests.Length)
+      return 0
+    this._reportStartupStage("Returning hidden windows to the screen")
+    movedHwnds := this.PlacementBackend.ReturnWindowsOnScreen(requests)
+    for windowHwnd in movedHwnds {
+      record := this._refreshWindow(windowHwnd)
+      if (IsObject(record) && this._isManageableRecord(record))
+        this._captureDesiredPlacement(record.State.Desired, record.State.Observed)
+    }
+    this._trace("startup.hidden-windows-returned", 0, -1, "warning", Map("count", movedHwnds.Length, "pendingCount", requests.Length))
+    return movedHwnds.Length
   }
 
   _reportStartupStage(stage) {

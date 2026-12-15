@@ -86,6 +86,27 @@ class SyntheticWorkspaceGeometry {
     return bestMonitor
   }
 
+  ; A frame that touches no monitor is hidden, for example a window parked outside the desktop. Without monitors the answer is unknown, so return false.
+  static IsOutsideMonitors(geometry, monitors) {
+    if (!(geometry is Map) || !(monitors is Array) || !monitors.Length)
+      return false
+    for propertyName in ["left", "top", "width", "height"] {
+      if (!IsNumber(geometry.Get(propertyName, "")))
+        return false
+    }
+    if (geometry["width"] <= 0 || geometry["height"] <= 0)
+      return false
+    for monitor in monitors {
+      left := monitor.Get("left", monitor.Get("workLeft", 0))
+      top := monitor.Get("top", monitor.Get("workTop", 0))
+      right := monitor.Get("right", monitor.Get("workRight", 0))
+      bottom := monitor.Get("bottom", monitor.Get("workBottom", 0))
+      if (geometry["left"] < right && geometry["left"] + geometry["width"] > left && geometry["top"] < bottom && geometry["top"] + geometry["height"] > top)
+        return false
+    }
+    return true
+  }
+
   static _validateRect(geometry) {
     if (!(geometry is Map))
       throw TypeError("Freeform geometry must be a Map")

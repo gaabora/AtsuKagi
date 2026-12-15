@@ -227,8 +227,66 @@ class SyntheticGeometryBackgroundPlacementDouble extends SyntheticGeometryRuntim
    }
 }
 
+; Offscreen strategy on a fake desktop from x=0 to x=3000. Minimize hides a maximized window, and a later restore maximizes it again.
+class SyntheticGeometryOffscreenPlacementDouble extends SyntheticGeometryRuntimePlacementDouble {
+   __New(snapshotBackend) {
+      super.__New(snapshotBackend)
+      this.HiddenFrames := Map()
+      this.Returned := []
+   }
+
+   GetInactiveWindowHandling() => "offscreen"
+
+   IsOutside(frame) => frame["left"] + frame["width"] <= 0 || frame["left"] >= 3000 || frame["top"] + frame["height"] <= 0 || frame["top"] >= 800
+
+   GetHiddenFrame(frame) {
+      if (this.IsOutside(frame))
+         return frame.Clone()
+      return Map("left", Max(3100, frame["left"] + 3100), "top", frame["top"], "width", frame["width"], "height", frame["height"])
+   }
+
+   VerifyStackPlan(plan) => true
+
+   ApplyPlan(plan) {
+      for windowPlan in plan["windows"] {
+         if (windowPlan.Get("hideOffscreen", false))
+            this.HiddenFrames[windowPlan["hwnd"]] := windowPlan["visibleFrame"].Clone()
+      }
+      result := super.ApplyPlan(plan)
+      for windowPlan in plan["windows"] {
+         snapshot := this.SnapshotBackend.SnapshotsByHwnd[windowPlan["hwnd"]]
+         if (windowPlan["applyMinimized"] && windowPlan["target"]["minimized"])
+            snapshot["maximized"] := false
+         if (windowPlan.Get("restoreHiddenMaximized", false))
+            snapshot["maximized"] := true
+      }
+      return result
+   }
+
+   EmergencyRestore(records) {
+      super.EmergencyRestore(records)
+      for record in records {
+         snapshot := this.SnapshotBackend.SnapshotsByHwnd.Get(record.Hwnd, 0)
+         if (this.HiddenFrames.Has(record.Hwnd) && IsObject(snapshot) && this.IsOutside(snapshot["geometry"]))
+            snapshot["geometry"] := record.State.Desired.Get("geometry", this.HiddenFrames[record.Hwnd]).Clone()
+      }
+      this.HiddenFrames := Map()
+      return true
+   }
+
+   ReturnWindowsOnScreen(requests) {
+      movedHwnds := []
+      for request in requests {
+         this.Returned.Push(request["hwnd"])
+         this.SnapshotBackend.SnapshotsByHwnd[request["hwnd"]]["geometry"] := request["frame"].Clone()
+         movedHwnds.Push(request["hwnd"])
+      }
+      return movedHwnds
+   }
+}
+
 class SyntheticGeometryRuntimeFixture {
-   __New(background:=false) {
+   __New(background:=false, offscreen:=false) {
       workspaces := []
       slotMap := Map()
       workspaceNumber := 1
@@ -243,7 +301,7 @@ class SyntheticGeometryRuntimeFixture {
       this.DestinationWorkspaceId := slotMap["e"]
       this.Monitors := SyntheticGeometryRuntimeMonitorDouble()
       this.Snapshots := SyntheticGeometryRuntimeSnapshotDouble(this.Monitors)
-      this.Placement := background ? SyntheticGeometryBackgroundPlacementDouble(this.Snapshots) : SyntheticGeometryRuntimePlacementDouble(this.Snapshots)
+      this.Placement := offscreen ? SyntheticGeometryOffscreenPlacementDouble(this.Snapshots) : background ? SyntheticGeometryBackgroundPlacementDouble(this.Snapshots) : SyntheticGeometryRuntimePlacementDouble(this.Snapshots)
       this.Runtime := SyntheticWorkspaceRuntime(this.Model, this.Snapshots, 0, 0, this.Placement, this.Monitors)
       this.Runtime.Start()
       this.DestinationRecord := this.Runtime.Cache.GetByHwnd(1002)
@@ -264,6 +322,149 @@ class SyntheticGeometryRuntimeFixture {
 }
 
 class SyntheticWorkspacesGeometryRuntimeTests {
+   T_OffscreenSwitchHidesInactiveWindowsWithoutCoverBands() {
+      fixture := SyntheticGeometryRuntimeFixture(false, true)
+      try {
+         source := fixture.Runtime.Cache.GetByHwnd(1001)
+         visible := Map("left", 100, "top", 80, "width", 400, "height", 300)
+         Yunit.Assert(fixture.Runtime.SwitchWorkspace(fixture.DestinationWorkspaceId))
+         plan := fixture.Placement.Plans[1]
+         Yunit.Assert(!plan["inactiveGroups"].Length, "offscreen mode must not plan a cover band for hidden windows")
+         sourcePlan := plan["windows"][1]["hwnd"] = 1001 ? plan["windows"][1] : plan["windows"][2]
+         Yunit.Assert(sourcePlan["hideOffscreen"] && sourcePlan["applyGeometry"] && SyntheticGeometryRuntimeValuesEqual(sourcePlan["visibleFrame"], visible))
+         Yunit.Assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1001]["geometry"], Map("left", 3200, "top", 80, "width", 400, "height", 300)), "the hidden window must keep its size outside the desktop")
+         Yunit.Assert(SyntheticGeometryRuntimeValuesEqual(source.State.Desired["geometry"], visible), "desired geometry must keep the visible frame")
+         Yunit.Assert(SyntheticGeometryRuntimeValuesEqual(source.State.Desired["placement"], SyntheticWorkspaceGeometry.Capture(visible, fixture.Monitors.Primary)), "the saved placement must keep the visible frame")
+         Yunit.Assert(fixture.Runtime.SwitchWorkspace(fixture.SourceWorkspaceId))
+         Yunit.Assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1001]["geometry"], visible), "an entered workspace must show its windows at their desired frames")
+         Yunit.Assert(fixture.Snapshots.SnapshotsByHwnd[1002]["geometry"]["left"] = 5200 && fixture.DestinationRecord.State.Desired["geometry"]["left"] = 2100)
+      } finally fixture.Stop()
+   }
+
+   T_CoverModeKeepsInactiveWindowsOnScreenBelowTheCovers() {
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         Yunit.Assert(fixture.Runtime.SwitchWorkspace(fixture.DestinationWorkspaceId))
+         plan := fixture.Placement.Plans[1]
+         sourcePlan := plan["windows"][1]["hwnd"] = 1001 ? plan["windows"][1] : plan["windows"][2]
+         Yunit.Assert(plan["inactiveGroups"].Length = 1 && !sourcePlan["hideOffscreen"] && !sourcePlan["applyGeometry"], "cover mode must keep the cover band plan")
+         Yunit.Assert(fixture.Snapshots.SnapshotsByHwnd[1001]["geometry"]["left"] = 100, "cover mode must not move inactive windows")
+      } finally fixture.Stop()
+   }
+
+   T_RaisedHiddenWindowNeedsNoRepairAndAReturnedWindowIsHiddenAgain() {
+      fixture := SyntheticGeometryRuntimeFixture(false, true)
+      try {
+         source := fixture.Runtime.Cache.GetByHwnd(1001)
+         Yunit.Assert(fixture.Runtime.SwitchWorkspace(fixture.DestinationWorkspaceId))
+         fixture.Snapshots.SnapshotsByHwnd[1001]["stackIndex"] := 0
+         Yunit.Assert(fixture.Runtime._handleNativeWindowEvent(Map("type", "stack", "hwnd", 1001)))
+         Yunit.Assert(!fixture.Runtime._stackRepairRequested && !fixture.Runtime._hiddenFrameQueue.Count, "a z-order change of a hidden window must not request a repair")
+         fixture.Runtime._repairWorkspaceStack()
+         Yunit.Assert(fixture.Placement.ApplyCount = 1, "no repair transaction may run")
+         fixture.Snapshots.SetGeometry(1001, Map("left", 300, "top", 200, "width", 400, "height", 300))
+         Yunit.Assert(fixture.Runtime._handleNativeWindowEvent(Map("type", "geometry", "hwnd", 1001)))
+         Yunit.Assert(fixture.Runtime._hiddenFrameQueue.Has(source.RuntimeRecordId) && !fixture.Runtime._stackRepairRequested, "a returned window must queue one scoped move")
+         Yunit.Assert(fixture.Runtime._applyNextHiddenFrame())
+         plan := fixture.Placement.Plans[2]
+         Yunit.Assert(plan["geometryOnly"] && plan["preserveForeground"] && !plan["focusHwnd"])
+         for windowPlan in plan["windows"] {
+            if (windowPlan["hwnd"] != 1001)
+               Yunit.Assert(!windowPlan["applyGeometry"] && !windowPlan["applyMinimized"] && !windowPlan["applyTopmost"], "other windows must not change")
+         }
+         Yunit.Assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1001]["geometry"], Map("left", 3200, "top", 80, "width", 400, "height", 300)), "the window must hide at the frame of its desired geometry")
+         Yunit.Assert(source.State.Desired["geometry"]["left"] = 100 && fixture.Model.GetActiveWorkspaceId() = fixture.DestinationWorkspaceId && fixture.Runtime.IsSwitchingEnabled())
+      } finally fixture.Stop()
+   }
+
+   T_RefusedHiddenFrameKeepsSwitchingOn() {
+      fixture := SyntheticGeometryRuntimeFixture(false, true)
+      try {
+         Yunit.Assert(fixture.Runtime.SwitchWorkspace(fixture.DestinationWorkspaceId))
+         fixture.Snapshots.SetGeometry(1001, Map("left", 300, "top", 200, "width", 400, "height", 300))
+         fixture.Runtime._handleNativeWindowEvent(Map("type", "geometry", "hwnd", 1001))
+         fixture.Placement.VerifyResults := [false, false]
+         Yunit.Assert(!fixture.Runtime._applyNextHiddenFrame() && fixture.Runtime.IsSwitchingEnabled() && !fixture.Placement.RollbackCount && !fixture.Placement.EmergencyCount, "a failed scoped move must not stop switching")
+      } finally fixture.Stop()
+   }
+
+   T_OffscreenMinimizesAMaximizedInactiveWindowAndRestoresIt() {
+      fixture := SyntheticGeometryRuntimeFixture(false, true)
+      try {
+         source := fixture.Runtime.Cache.GetByHwnd(1001)
+         snapshot := fixture.Snapshots.SnapshotsByHwnd[1001]
+         snapshot["maximized"] := true
+         snapshot["geometry"] := Map("left", 0, "top", 0, "width", 1000, "height", 800)
+         snapshot["normalGeometry"] := Map("left", 100, "top", 80, "width", 400, "height", 300)
+         fixture.Runtime.Refresh()
+         Yunit.Assert(fixture.Runtime.SwitchWorkspace(fixture.DestinationWorkspaceId))
+         sourcePlan := fixture.Placement.Plans[1]["windows"][1]["hwnd"] = 1001 ? fixture.Placement.Plans[1]["windows"][1] : fixture.Placement.Plans[1]["windows"][2]
+         Yunit.Assert(sourcePlan["applyMinimized"] && !sourcePlan["hideOffscreen"] && !sourcePlan["applyGeometry"], "a maximized window must be hidden by minimize")
+         Yunit.Assert(snapshot["minimized"] && !snapshot["maximized"] && snapshot["geometry"]["left"] = 0)
+         Yunit.Assert(source.State.Desired["maximized"] && !source.State.Desired["minimized"])
+         Yunit.Assert(fixture.Runtime.SwitchWorkspace(fixture.SourceWorkspaceId))
+         returnPlan := fixture.Placement.Plans[2]["windows"][1]["hwnd"] = 1001 ? fixture.Placement.Plans[2]["windows"][1] : fixture.Placement.Plans[2]["windows"][2]
+         Yunit.Assert(returnPlan["restoreHiddenMaximized"] && returnPlan["applyMinimized"] && !returnPlan["applyGeometry"], "the entry must restore the window without a normal frame write")
+         Yunit.Assert(!snapshot["minimized"] && snapshot["maximized"])
+      } finally fixture.Stop()
+   }
+
+   T_DesiredGeometryNeverStoresAHiddenFrame() {
+      fixture := SyntheticGeometryRuntimeFixture(false, true)
+      try {
+         source := fixture.Runtime.Cache.GetByHwnd(1001)
+         visible := Map("left", 100, "top", 80, "width", 400, "height", 300)
+         Yunit.Assert(fixture.Runtime.SwitchWorkspace(fixture.DestinationWorkspaceId))
+         Yunit.Assert(fixture.Runtime._isOutsideMonitors(source.State.Observed["geometry"]))
+         fixture.Runtime._captureDesiredPlacement(source.State.Desired, source.State.Observed)
+         fixture.Runtime._captureVisibleFramesForExit()
+         fixture.Runtime._saveActiveObservedAsDesired()
+         Yunit.Assert(SyntheticGeometryRuntimeValuesEqual(source.State.Desired["geometry"], visible), "no capture path may store the hidden frame")
+         Yunit.Assert(SyntheticGeometryRuntimeValuesEqual(source.State.Desired["placement"], SyntheticWorkspaceGeometry.Capture(visible, fixture.Monitors.Primary)))
+      } finally fixture.Stop()
+   }
+
+   T_OffscreenDraftMoveToAnotherWorkspaceHidesAtTheNewFrame() {
+      fixture := SyntheticGeometryRuntimeFixture(false, true)
+      try {
+         record := fixture.Runtime.Cache.GetByHwnd(1001)
+         target := Map("left", 300, "top", 200, "width", 400, "height", 300)
+         edits := Map(record.RuntimeRecordId, CreateSyntheticOverviewDraftEdit(fixture, record, fixture.DestinationWorkspaceId, target, fixture.Monitors.Primary))
+         Yunit.Assert(fixture.Runtime.ApplyOverviewDraft(fixture.SourceWorkspaceId, edits, "", true))
+         Yunit.Assert(record.WorkspaceId = fixture.DestinationWorkspaceId && !fixture.Runtime.GetDeferredOverviewPlacement(record.RuntimeRecordId), "the move must apply now, not wait in the deferred list")
+         Yunit.Assert(SyntheticGeometryRuntimeValuesEqual(record.State.Desired["geometry"], target) && fixture.Snapshots.SnapshotsByHwnd[1001]["geometry"]["left"] = 3400)
+         Yunit.Assert(fixture.Runtime.SwitchWorkspace(fixture.DestinationWorkspaceId))
+         Yunit.Assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1001]["geometry"], target))
+      } finally fixture.Stop()
+   }
+
+   T_StartupReturnsOnlyHiddenWindowsWithASavedPlacement() {
+      fixture := SyntheticGeometryRuntimeFixture(false, true)
+      try {
+         saved := Map("left", 150, "top", 100, "width", 400, "height", 300)
+         fixture.Snapshots.SetGeometry(1001, Map("left", 5000, "top", 100, "width", 400, "height", 300))
+         fixture.Snapshots.AddWindow(1003, Map("left", 6000, "top", 100, "width", 300, "height", 200))
+         fixture.Runtime.Refresh()
+         source := fixture.Runtime.Cache.GetByHwnd(1001)
+         source.State.Desired["placement"] := SyntheticWorkspaceGeometry.Capture(saved, fixture.Monitors.Primary)
+         Yunit.Assert(fixture.Runtime._returnHiddenWindowsAtStartup() = 1)
+         Yunit.Assert(fixture.Placement.Returned.Length = 1 && fixture.Placement.Returned[1] = 1001, "only a hidden window with a saved placement may move")
+         Yunit.Assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1001]["geometry"], saved) && SyntheticGeometryRuntimeValuesEqual(source.State.Desired["geometry"], saved))
+         Yunit.Assert(fixture.Snapshots.SnapshotsByHwnd[1003]["geometry"]["left"] = 6000 && fixture.Snapshots.SnapshotsByHwnd[1002]["geometry"]["left"] = 2100, "other windows keep their live frames")
+      } finally fixture.Stop()
+   }
+
+   T_RestoreAllWindowsReturnsHiddenWindowsToTheirDesiredFrames() {
+      fixture := SyntheticGeometryRuntimeFixture(false, true)
+      try {
+         Yunit.Assert(fixture.Runtime.SwitchWorkspace(fixture.DestinationWorkspaceId))
+         Yunit.Assert(fixture.Snapshots.SnapshotsByHwnd[1001]["geometry"]["left"] = 3200)
+         Yunit.Assert(fixture.Runtime.RestoreAllWindows() && fixture.Placement.EmergencyCount = 1)
+         Yunit.Assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1001]["geometry"], Map("left", 100, "top", 80, "width", 400, "height", 300)), "emergency restore must return a hidden window to its desired frame")
+         Yunit.Assert(!fixture.Runtime.IsSwitchingEnabled())
+      } finally fixture.Stop()
+   }
+
    T_ExternalMaximizeAndRestoreOnInactiveWorkspaceKeepNativeFrames() {
       fixture := SyntheticGeometryRuntimeFixture()
       try {

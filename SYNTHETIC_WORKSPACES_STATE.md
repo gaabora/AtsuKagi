@@ -54,7 +54,7 @@ This table is the only place that tracks core workspace decision status.
 | `ST-D08` | Chosen | Yes | Synthetic workspaces and `VirtualDesktopManager` remain independent. |
 | `ST-D09` | Chosen | No | Untouched default name, badge, and color follow the current slot, while custom overrides move with the workspace identity. Reset returns to the current slot default. |
 | `ST-D10` | Open | No | Choose the first shipped tiling templates from the candidates in [`STATE-7`](#state-7). |
-| `ST-D11` | Chosen | No | Later settings provide one global inactive-window handling mode and an optional unique-window-profile override. Initial modes are `cover`, `minimize`, and `offscreen`; more modes may be added later. |
+| `ST-D11` | Chosen | No | The global setting `InactiveWindowHandling` chooses `offscreen` (default) or `cover`. It applies after a reload. The platform backend owns each strategy, so each platform can add and benchmark its own modes, for example `minimize`. A unique-window-profile override is still a later option. |
 
 <a id="state-3"></a>
 ## STATE-3: Public service and platform boundary
@@ -143,7 +143,10 @@ Native child windows are controls or rendering surfaces, not separate workspace 
 - Make one bounded non-activating helper-process attempt to move a non-responsive top-level window fully outside the virtual desktop without changing its size, focus, minimized state, or topmost state. Keep every monitor cover in place; the main process must not wait on the target window.
 - If Windows rejects the offscreen move, stop retrying, keep the covers, and report that the window may remain visible above its cover.
 - Recheck unsupported windows through low-rate reconciliation. When a window becomes controllable again, return it to normal workspace handling and restore its saved topmost state only when its assigned workspace is active.
-- The feasibility prototype does not implement settings. Later, the global handling mode and a unique-window-profile override choose `cover`, `minimize`, or `offscreen`; `inherit` uses the global mode.
+- The global handling mode `InactiveWindowHandling` is `offscreen` (default) or `cover`. A unique-window-profile override with `inherit` is still a later option.
+- In `offscreen` mode, a normal manageable inactive window moves fully outside the virtual desktop with the same size. A maximized or fullscreen inactive window is minimized and restored on entry, because Windows owns its frame. An already minimized window stays as it is. Unsupported windows keep the offscreen helper above.
+- A hidden frame is never a user frame. Desired geometry, saved placements, focus and capture paths, the overview projection, the exit capture, and overview drafts keep the visible frame. The overview shows a hidden window at its desired frame.
+- Hidden windows still show in the taskbar and Alt+Tab. Selecting one there activates it, and activation switches to its workspace.
 - A later `pinned` rule may keep a window topmost and visible in the same position on every workspace. It is not part of the MVP.
 
 Drag eligibility and workspace eligibility are different. Do not reuse a private WinDrag filter as the workspace filter.
@@ -198,7 +201,7 @@ A switch is one guarded transaction:
 5. Prepare geometry, z-order, topmost, cover, and focus operations without changing the desktop.
 6. Start one transaction guard and mark each expected property as pending.
 7. Apply prepared geometry in batches.
-8. Keep successfully moved unsupported windows outside the virtual desktop, then stack complete manageable root-owner groups in this normal order: inactive groups, all monitor covers as one band, active groups, and Haribol! shell UI.
+8. Keep successfully moved unsupported windows outside the virtual desktop, then stack complete manageable root-owner groups in this normal order: inactive groups, all monitor covers as one band, active groups, and Haribol! shell UI. In `offscreen` mode, step 7 writes the hidden frames and destination frames in one `DeferWindowPos` batch without z-order or activation changes. There are no covers and no inactive band; only the shell and special topmost bands move.
 9. Handle approved topmost windows outside the normal band.
 10. Focus the valid last-active runtime window or the next valid entry in runtime focus history.
 11. Read back geometry, stack bands, covers, and foreground focus.
@@ -224,6 +227,14 @@ Keep ignored records in the complete cache, but exclude them from placement and 
 
 ### Desktop covers
 
+These rules apply in `cover` mode. In `offscreen` mode there are no covers:
+
+- Stack verification does not check covers or inactive windows. A z-order change of a hidden window does not start a repair.
+- When a hidden normal window is on a monitor again, a scoped background plan moves only that window back outside. It uses its desired frame and writes no focus, z-order, or other window state. A refusal is traced and does not stop switching. A hidden maximized or fullscreen window that is shown again starts a normal repair.
+- Queued background frame moves are not used, because a background move would show an inactive window. A draft move of a normal window to another inactive workspace is applied in the same transaction to its hidden frame.
+
+Cover mode rules:
+
 - Create one non-activating cover per monitor.
 - Covers belong to Haribol! and never enter workspace enumeration or focus history.
 - Fill covers with the committed active workspace color. Use the current slot color when there is no override. A verified switch or a saved active-workspace color edit repaints covers without restacking or changing focus. Do not recolor for an inactive edit or an unverified destination.
@@ -245,6 +256,8 @@ Keep ignored records in the complete cache, but exclude them from placement and 
 - Keep `RestoreAllSyntheticWorkspaceWindows()` in an unsuspended tray path that does not depend on the input router.
 - The emergency action removes covers, clears temporary topmost changes, makes every manageable window reachable, and disables switching.
 - Reload and exit remove the covers and undo temporary window state changes. Save the latest visible frames first. Do not replay pre-launch rectangles on normal exit; only recover plugin-owned offscreen moves.
+- In `offscreen` mode, emergency restore, the tray restore action, the plugin "Restore all windows" action, suspend, and normal shutdown return every hidden window that is still outside the desktop to its desired frame. If that frame is not on screen, the window goes to the middle of the primary monitor work area.
+- Startup keeps live frames, with one exception: a visible manageable window fully outside every monitor returns on screen when it has a saved placement or a saved assignment. This recovers windows that were hidden before a crash.
 - Disable synthetic mode when suspend cleanup or resume verification fails.
 
 ### Failure rules

@@ -789,7 +789,7 @@ class SyntheticWorkspaceOverviewRuntime {
         saved := HasMethod(this.Runtime, "GetOverviewFloatingFrame") ? this.Runtime.GetOverviewFloatingFrame(runtimeId, monitorKey) : 0
         pin := this._draftBasePins.Get(runtimeId, 0)
         if (!(saved is Map) && pin is Map)
-          saved := SyntheticWorkspaceGeometry.Clamp(pin["expected"], monitor)
+          saved := SyntheticWorkspaceGeometry.Clamp(this._readPinVisibleFrame(pin, monitors), monitor)
         if (saved is Map)
           this._stageLayoutFrame(nextDraft, info, runtimeId, workspaceId, saved, monitor, viewMonitor, monitors, "float", true)
       }
@@ -821,7 +821,7 @@ class SyntheticWorkspaceOverviewRuntime {
       || frame["left"] + frame["width"] > monitor["workRight"] || frame["top"] + frame["height"] > monitor["workBottom"])
       throw ValueError("A layout window does not fit the work area")
     original := pin["expected"]
-    if (SyntheticWorkspaceGeometry.FindMonitorForRect(original, monitors)["key"] !== monitor["key"])
+    if (SyntheticWorkspaceGeometry.FindMonitorForRect(this._readPinVisibleFrame(pin, monitors), monitors)["key"] !== monitor["key"])
       throw ValueError("Move this layout window on its main monitor")
     changesSize := frame["width"] != original["width"] || frame["height"] != original["height"]
     if (((layoutKind = "tile" || changesSize) && !card["canResize"])
@@ -838,6 +838,11 @@ class SyntheticWorkspaceOverviewRuntime {
     for field in ["workLeft", "workTop", "workRight", "workBottom"]
       edit[field] := monitor[field]
     draft[runtimeId] := edit
+  }
+
+  ; The native frame of a hidden window is outside the desktop. Use its preview frame for monitor checks. The edit still sends the native frame as "expected".
+  _readPinVisibleFrame(pin, monitors) {
+    return SyntheticWorkspaceGeometry.IsOutsideMonitors(pin["expected"], monitors) ? pin["preview"] : pin["expected"]
   }
 
   _projectDraftTileLayout(workspace, changes) {
@@ -1205,7 +1210,8 @@ class SyntheticWorkspaceOverviewRuntime {
           nativeFrame := observed.Get("geometry", 0)
           hasNativeFrame := this._validFrame(nativeFrame)
           window["canPlace"] := canPlace && hasNativeFrame
-          window["canResize"] := window["canPlace"] && observed.Get("resizable", false) && (deferred is Map || this._sameFrame(geometry, nativeFrame))
+          ; A window hidden outside the desktop shows its desired frame. It can still be resized from there.
+          window["canResize"] := window["canPlace"] && observed.Get("resizable", false) && (deferred is Map || this._sameFrame(geometry, nativeFrame) || SyntheticWorkspaceGeometry.IsOutsideMonitors(nativeFrame, rawMonitors))
           window["maximized"] := observed.Get("maximized", false) && !(deferred is Map && deferred.Get("restoreMaximized", false))
           fullscreen := !unsupported && (observed.Get("fullscreen", false) || observed.Get("minimized", false) && record.State.Desired.Get("fullscreen", false))
           window["fullscreenMonitorKey"] := fullscreen && rawMonitors.Length ? SyntheticWorkspaceGeometry.FindMonitorForRect(geometry, rawMonitors)["key"] : ""
