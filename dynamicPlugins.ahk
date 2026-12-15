@@ -15,6 +15,10 @@ if FileExist('plugins/SwapButtonsHandler.ahk') {
   #Include plugins/SwapButtonsHandler.ahk
   APP.AddPlugin('SwapButtonsHandler')
 }
+if FileExist('plugins/SyntheticWorkspaces.ahk') {
+  #Include plugins/SyntheticWorkspaces.ahk
+  APP.AddPlugin('SyntheticWorkspaces')
+}
 if FileExist('plugins/TextLocaleManager.ahk') {
   #Include plugins/TextLocaleManager.ahk
   APP.AddPlugin('TextLocaleManager')
