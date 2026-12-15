@@ -340,7 +340,9 @@ class SyntheticWorkspacesPersistenceTests {
       Yunit.assert(restored.Hwnd != editor.Hwnd && restored.Pid != editor.Pid && restored.RuntimeRecordId != oldRuntimeId, "restart must use new OS and session IDs")
       Yunit.assert(restored.WorkspaceId = fixture.DestinationWorkspaceId && restored.MatchedProfileId = editor.MatchedProfileId, "stable identity must restore assignment after restart")
       Yunit.assert(fresh.Model.GetWorkspaceIdForSlot("w") = fixture.SourceWorkspaceId, "the swapped slot map must survive restart")
-      Yunit.assert(SyntheticPersistenceTestValuesEqual(restored.State.Desired["placement"]["normalized"], expectedNormalized), "saved placement must restore with the new runtime record")
+      liveFrame := fresh.Snapshots.SnapshotsByHwnd[fresh.EditorHwnd]["geometry"]
+      Yunit.assert(!SyntheticPersistenceTestValuesEqual(restored.State.Desired["placement"]["normalized"], expectedNormalized), "startup must not replay old geometry")
+      Yunit.assert(SyntheticPersistenceTestValuesEqual(restored.State.Desired["geometry"], liveFrame), "live placement must seed the new runtime record")
       focusHistory := fresh.Model.GetWorkspace(fixture.DestinationWorkspaceId).FocusHistory
       Yunit.assert(focusHistory.Length && focusHistory[1] = restored.RuntimeRecordId, "saved profile focus must resolve to the new runtime record")
     } finally {
@@ -378,7 +380,7 @@ class SyntheticWorkspacesPersistenceTests {
       savedProfile := FindSyntheticPersistenceTestProfile(fixture.Store.Current, "saved-editor")
       Yunit.assert(SyntheticPersistenceTestValuesEqual(savedProfile["placementsByMonitor"]["missing-monitor"], missingPlacement), "a temporary monitor projection must not replace its saved monitor placement")
       record := fixture.Runtime.Cache.GetByHwnd(fixture.EditorHwnd)
-      Yunit.assert(record.State.Desired["placement"]["monitorKey"] = "missing-monitor", "the live desired state must keep the missing monitor key")
+      Yunit.assert(record.State.Desired["placement"]["monitorKey"] = "monitor-a", "the live desired state uses the monitor observed at startup")
     } finally fixture.Stop()
   }
 
@@ -619,6 +621,9 @@ class SyntheticWorkspacesPersistenceTests {
       freshEditor := fresh.Runtime.Cache.GetByHwnd(fresh.EditorHwnd)
       freshTree := fresh.Runtime.GetOverviewTileRoot(workspaceId, "monitor-a")
       Yunit.assert(freshEditor.RuntimeRecordId != editor.RuntimeRecordId && freshTree["first"]["windowId"] = freshEditor.RuntimeRecordId)
+      Yunit.assert(SyntheticPersistenceTestValuesEqual(standalone, freshEditor.State.Observed["geometry"]), "startup must not replay the saved tile")
+      fresh.Runtime.SwitchWorkspace(fresh.DestinationWorkspaceId)
+      fresh.Runtime.SwitchWorkspace(workspaceId)
       Yunit.assert(freshEditor.State.Observed["geometry"]["width"] = 625 && freshEditor.State.Observed["geometry"]["height"] = 800)
       Yunit.assert(SyntheticPersistenceTestValuesEqual(standalone, fresh.Runtime.GetOverviewFloatingFrame(freshEditor.RuntimeRecordId, "monitor-a")))
       disabled := SyntheticPersistenceFixture(saved, 3000, true)

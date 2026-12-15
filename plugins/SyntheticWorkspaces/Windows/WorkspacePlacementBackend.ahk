@@ -496,7 +496,8 @@ class WindowsSyntheticWorkspacePlacementBackend {
     }
     if (windowPlan.Get("applyGeometry", false)) {
       draftResize := windowPlan.Get("draftResize", false)
-      if (draftResize && (!this._resizeWindowIsCurrent(windowPlan) || !this._rectsMatch(this._readVisibleFrame(windowHwnd), windowPlan["current"]["geometry"], 0)))
+      expectedBeforeResize := IsSet(restoredFrame) ? restoredFrame : windowPlan["current"]["geometry"]
+      if (draftResize && (!this._resizeWindowIsCurrent(windowPlan) || !this._rectsMatch(this._readVisibleFrame(windowHwnd), expectedBeforeResize, 0)))
         return false
       if (!this._moveWindow(windowHwnd, targetState["geometry"]))
         return false

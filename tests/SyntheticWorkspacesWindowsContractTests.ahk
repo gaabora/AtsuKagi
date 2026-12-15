@@ -185,6 +185,16 @@ class SyntheticWorkspaceContractResizeBackend extends SyntheticWorkspaceContract
   }
 }
 
+class SyntheticWorkspaceContractMaximizedResizeBackend extends SyntheticWorkspaceContractResizeBackend {
+  _isMaximized(windowHwnd) => !this.HasOwnProp("Normal")
+
+  _setMaximized(windowHwnd, maximized) {
+    this.Normal := true
+    this.Geometry := Map("left", 60, "top", 70, "width", 520, "height", 360)
+    return true
+  }
+}
+
 class SyntheticWorkspaceContractStackBackend extends WindowsSyntheticWorkspacePlacementBackend {
   __New() {
     super.__New()
@@ -737,6 +747,19 @@ class SyntheticWorkspacesWindowsContractTests {
       Yunit.Assert(!backend._appliedByTransaction.Has(plan["transactionId"]), "generic rollback must not write through the scoped resize target")
       backend.CompleteTransaction(plan["transactionId"])
     }
+  }
+
+  T_NewResizeChecksTheRestoredFrameAfterLeavingMaximizedState() {
+    backend := SyntheticWorkspaceContractMaximizedResizeBackend()
+    before := backend.Geometry.Clone()
+    prior := Map("geometry", before, "maximized", true)
+    target := Map("geometry", Map("left", 60, "top", 70, "width", 540, "height", 380), "maximized", false)
+    backend.Outcome := "exact"
+    plan := Map("hwnd", 888, "classification", "managed", "role", "active", "applyMaximized", true, "applyGeometry", true, "draftResize", true, "resizePid", 123,
+      "prior", prior, "current", prior, "target", target)
+    Yunit.Assert(backend._applyWindowPlan(plan) && backend.MoveCount = 1, "the native resize must follow successful restore")
+    undo := backend._appliedByTransaction[""][888]["prior"]["geometry"]
+    Yunit.Assert(undo["left"] = 60 && undo["width"] = 520, "rollback must use the normal frame")
   }
 
   T40_ResizeVerificationRequiresTheExactVisibleFrame() {

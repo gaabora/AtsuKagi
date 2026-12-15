@@ -27,6 +27,7 @@ class SyntheticOverviewRuntimeDouble {
     this.LastResize := 0
     this.DraftApplyCount := 0
     this.DraftRefuses := false
+    this.DraftStopsEngine := false
     this.LastDraft := 0
     this.TilingEnabled := false
     this.TileRoots := Map()
@@ -109,6 +110,8 @@ class SyntheticOverviewRuntimeDouble {
   ApplyOverviewDraft(workspaceId, edits, focusRuntimeId, preserveForeground, context, layouts:=0, present:=0) {
     this.DraftApplyCount += 1
     this.LastDraft := Map("workspaceId", workspaceId, "edits", edits, "focusRuntimeId", focusRuntimeId, "preserveForeground", preserveForeground, "layouts", layouts)
+    if (this.DraftStopsEngine)
+      this.SwitchingEnabled := false
     if (this.DraftRefuses)
       return false
     for runtimeId, edit in edits
@@ -380,6 +383,25 @@ class SyntheticOverviewOutlineDouble {
 }
 
 class SyntheticWorkspacesOverviewTests {
+  T53_V2PlacementFailureDismissesTheStoppedOverview() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Overview.UseOverviewV2 := true
+      fixture.Overview.Show()
+      record := fixture.Runtime.Cache.GetByHwnd(1001)
+      state := fixture.Overview.GetState()
+      frame := Map("monitorKey", "monitor-a", "left", 200, "top", 80, "width", 400, "height", 300)
+      payload := Map("requestId", "stage-before-stop", "basedOnRevision", state["commandRevision"], "overviewSessionId", state["overviewSessionId"], "runtimeRecordId", record.RuntimeRecordId, "workspaceId", record.WorkspaceId, "placement", frame)
+      sender := Map("key", "monitor-a", "workLeft", 0, "workTop", 0, "workWidth", 1000, "workHeight", 800)
+      Yunit.assert(fixture.Overview.HandleCommand("MoveWorkspaceWindow", payload, sender)["ok"])
+      fixture.Runtime.DraftRefuses := true
+      fixture.Runtime.DraftStopsEngine := true
+      result := fixture.Request("CloseWorkspaceOverview", 0, "stopped-close")
+      Yunit.assert(!result["ok"] && !fixture.Overview.IsOpen() && fixture.Host.HideCount = 1 && !fixture.Host.Black)
+      Yunit.assert(!fixture.OpenStates[fixture.OpenStates.Length], "closing must release overview input")
+    } finally fixture.Stop()
+  }
+
   T52_V2RestoresMaximizedCardWithoutNativeWorkOnStage() {
     fixture := SyntheticOverviewFixture()
     try {

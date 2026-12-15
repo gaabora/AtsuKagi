@@ -182,6 +182,8 @@ class SyntheticWorkspaceOverviewRuntime {
   _applyNativeOverviewExit(workspaceId:="") {
     if (!this._open)
       return false
+    if (workspaceId = "" && !this.Runtime.IsSwitchingEnabled())
+      return this._close(false)
     if (this._commandScopeDepth || this._runtimeIsBusy())
       throw Error("Wait for the current workspace action to finish")
     context := Map("command", workspaceId = "" ? "CloseWorkspaceOverview" : "SwitchWorkspace")
@@ -193,6 +195,7 @@ class SyntheticWorkspaceOverviewRuntime {
     }
     catch Error as exitError {
       this.LastError := this.Runtime.IsSwitchingEnabled() ? SyntheticWorkspaceDiagnostics.SafeText(exitError.Message) : this._stoppedMessage()
+      this._dismissStoppedOverview(transition)
       throw Error(this.LastError)
     }
     finally {
@@ -390,7 +393,7 @@ class SyntheticWorkspaceOverviewRuntime {
       if (this._runtimeIsBusy())
         return this._reply(false, requestId, "workspace-busy", "Wait for the workspace switch to finish")
       context := Map("requestId", requestId, "command", commandName)
-      if (this.UseOverviewV2 && (commandName = "CloseWorkspaceOverview" || this.Runtime.IsSwitchingEnabled())
+      if (this.UseOverviewV2 && this.Runtime.IsSwitchingEnabled()
         && (commandName = "SwitchWorkspace" || commandName = "FocusWorkspaceWindow" || commandName = "CloseWorkspaceOverview"))
         transition := this._beginDesktopTransition(context, this._transitionDestination(commandName, payload))
       if (commandName != "CloseWorkspaceOverview") {
@@ -456,6 +459,7 @@ class SyntheticWorkspaceOverviewRuntime {
       return this._rememberReply(requestId, requestFingerprint, this._reply(true, requestId))
     } catch Error as commandError {
       this.LastError := this.Runtime.IsSwitchingEnabled() ? SyntheticWorkspaceDiagnostics.SafeText(commandError.Message) : this._stoppedMessage()
+      this._dismissStoppedOverview(transition)
       reply := this._reply(false, Type(requestId) = "String" ? requestId : "", "command-rejected", this.LastError)
       if (requestFingerprint != "")
         return this._rememberReply(requestId, requestFingerprint, reply)
@@ -509,6 +513,15 @@ class SyntheticWorkspaceOverviewRuntime {
     if (IsObject(closeError))
       throw closeError
     return true
+  }
+
+  _dismissStoppedOverview(transition) {
+    if (!this._open || !this.UseOverviewV2 || this.Runtime.IsSwitchingEnabled())
+      return
+    ; Hide cancels the transition. Do not send a later completion that reveals the old view.
+    if (IsObject(transition))
+      transition.Finished := true
+    try this._close(false)
   }
 
   _transitionDestination(commandName, payload) {

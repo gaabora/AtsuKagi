@@ -20,6 +20,7 @@ Each topic has one owning document. Edit a rule only in its owner. Other documen
 | Keyboard and mouse input, CapsLock sessions, router contexts, and WinDrag integration | [`SYNTHETIC_WORKSPACES_INPUT.md`](SYNTHETIC_WORKSPACES_INPUT.md) |
 | Workspace and window state, switching, layouts, identity, persistence, and recovery | [`SYNTHETIC_WORKSPACES_STATE.md`](SYNTHETIC_WORKSPACES_STATE.md) |
 | Overview UI, settings, Control Center, One-Hand Control, and WebView bridge | [`SYNTHETIC_WORKSPACES_OVERVIEW.md`](SYNTHETIC_WORKSPACES_OVERVIEW.md) |
+| Recovery, asynchronous placement, and transition redesign | [`SYNTHETIC_WORKSPACES_RECOVERY_PLAN.md`](SYNTHETIC_WORKSPACES_RECOVERY_PLAN.md) |
 | Manual and future automated verification | [`SYNTHETIC_WORKSPACES_TESTS.md`](SYNTHETIC_WORKSPACES_TESTS.md) |
 
 Rules for this document set:

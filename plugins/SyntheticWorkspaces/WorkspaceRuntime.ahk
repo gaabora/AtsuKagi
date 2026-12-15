@@ -105,7 +105,7 @@ class SyntheticWorkspaceRuntime {
       if (IsObject(this.Persistence)) {
         this._reportStartupStage("Restoring committed workspace state")
         if (IsObject(this.PlacementBackend) && this._hasRestoredWindowState())
-          this._runSwitchTransaction(this.Model.GetActiveWorkspaceId(), Map(), false, 0, 0, 0, this.TilingEnabled)
+          this._runSwitchTransaction(this.Model.GetActiveWorkspaceId(), Map())
         else
           this._savePersistedState(false)
       }
@@ -1188,7 +1188,9 @@ class SyntheticWorkspaceRuntime {
       targetState["minimized"] := isActive ? !!candidateDesired["minimized"] : true
     if (isRequestedGroup && isActive)
       targetState["minimized"] := false
-    if (isActive && this._isManageableRecord(record) && !IsObject(dropGeometry) && !candidateDesired.Get("tilePlacement", false)) {
+    if (this._starting)
+      targetState["geometry"] := currentState["geometry"].Clone()
+    else if (isActive && this._isManageableRecord(record) && !IsObject(dropGeometry) && !candidateDesired.Get("tilePlacement", false)) {
       if (currentState.Get("maximized", false) && candidateDesired.Get("specialMonitorKey", "") = currentState["monitor"].Get("key", ""))
         targetState["geometry"] := currentState["geometry"].Clone()
       else
@@ -2633,6 +2635,17 @@ class SyntheticWorkspaceRuntime {
     if (!IsObject(this.Persistence))
       return false
     restored := this.Persistence.ResolveWindows()
+    if (this._starting) {
+      for record in this.Cache.GetAll() {
+        if (!record.RestoredPlacementPending)
+          continue
+        desired := record.State.Desired
+        desired.Delete("placement")
+        record.RestoredPlacementPending := false
+        if (this._isManageableRecord(record) && record.State.Observed["visible"] && !record.State.Observed["cloaked"])
+          this._captureDesiredPlacement(desired, record.State.Observed)
+      }
+    }
     if (restored) {
       this._stackRepairRequested := true
       this._stackRepairTrigger := "profile-restore"
