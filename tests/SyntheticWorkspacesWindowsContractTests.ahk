@@ -318,7 +318,32 @@ class SyntheticWorkspaceContractNormalCoverBackend extends SyntheticWorkspaceCon
   }
 }
 
+class SyntheticWorkspaceContractPreflightBackend extends SyntheticWorkspaceContractPlacementBackend {
+  TargetPid := 42
+  Responsive := true
+  _getOverviewFocusPid(windowHwnd) => this.TargetPid
+  _isResponsiveWindow(windowHwnd) => this.Responsive
+  _isMaximized(windowHwnd) => false
+}
+
 class SyntheticWorkspacesWindowsContractTests {
+  T_PreflightReportsTheWindowAndReasonWithoutPlacement() {
+    backend := SyntheticWorkspaceContractPreflightBackend()
+    current := Map("geometry", backend.Geometry.Clone(), "minimized", false, "maximized", false)
+    windowPlan := Map("hwnd", 101, "runtimeRecordId", "sample-window", "role", "active", "classification", "managed", "record", {Pid: 42}, "current", current, "applyGeometry", true)
+    plan := Map("windows", [windowPlan])
+    Yunit.Assert(backend.PreflightPlan(plan)["success"])
+    backend.TargetPid := 43
+    result := backend.PreflightPlan(plan)
+    Yunit.Assert(!result["success"] && InStr(result["reason"], "property=identity") && InStr(result["reason"], "sample-window"))
+    backend.TargetPid := 42
+    backend.Responsive := false
+    Yunit.Assert(InStr(backend.PreflightPlan(plan)["reason"], "property=not-responding"))
+    backend.Responsive := true
+    backend.Geometry["width"] += 1
+    Yunit.Assert(InStr(backend.PreflightPlan(plan)["reason"], "property=frame"))
+  }
+
   Begin() {
     this.Backend := SyntheticWorkspaceContractPlacementBackend()
     target := Map("geometry", this.Backend.Geometry.Clone(), "topmost", false, "minimized", false)
@@ -658,7 +683,8 @@ class SyntheticWorkspacesWindowsContractTests {
     backend.RejectFocus := true
     plan := Map("windows", [Map("hwnd", 201, "runtimeRecordId", "runtime-201", "role", "ignored")], "shellHwnds", [401, 402], "specialTopmostGroups", [[201, 202]], "focusHwnd", 201)
     result := backend.ApplyPlan(plan)
-    Yunit.Assert(!result["success"] && !result["unsafeStack"] && InStr(result["reason"], "request-not-accepted expected=runtime-201 actual=outside-plan"), "a refused request must not be reported as a successful apply")
+    Yunit.Assert(result["success"] && !result["unsafeStack"] && InStr(plan["focusRefused"], "request-not-accepted expected=runtime-201 actual=outside-plan"), "placement can succeed without claiming that the refused focus request succeeded")
+    Yunit.Assert(plan["preserveForeground"] && !plan["focusHwnd"], "do not retry activation or stop switching")
   }
 
   T35_NormalBandsDoNotDependOnAnotherForeignRequestFinishingFirst() {

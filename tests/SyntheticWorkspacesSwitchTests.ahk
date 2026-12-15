@@ -14,6 +14,11 @@ if (A_Args.Length && A_Args[1] = "--cli")
 else
    Yunit.Use(YunitWindow).Test(SyntheticWorkspacesSwitchTests)
 
+ChangeSyntheticFrameDuringRepair(runtime, samples) {
+   samples.SnapshotsByHwnd[101]["geometry"]["left"] := 345
+   runtime._handleNativeWindowEvent(Map("type", "geometry", "hwnd", 101))
+}
+
 CreateSyntheticWorkspaceSwitchModel() {
    workspaces := []
    slotMap := Map()
@@ -397,11 +402,13 @@ class SyntheticWorkspaceBatchSnapshotBackend extends SyntheticWorkspaceClassifie
    __New(snapshots) {
       super.__New(snapshots)
       this.BatchCount := 0
+      this.BatchSizes := []
       this.OnBatch := 0
    }
 
    ReadWindowSnapshots(windowHwnds) {
       this.BatchCount += 1
+      this.BatchSizes.Push(windowHwnds.Length)
       if (IsObject(this.OnBatch))
          this.OnBatch.Call()
       results := Map()
@@ -411,7 +418,79 @@ class SyntheticWorkspaceBatchSnapshotBackend extends SyntheticWorkspaceClassifie
    }
 }
 
+class SyntheticWorkspacePreflightRefusalBackend extends SyntheticWorkspacePlacementBackendTestDouble {
+   Refuse := true
+   PreflightCount := 0
+
+   PreflightPlan(plan) {
+      this.PreflightCount += 1
+      return Map("success", !this.Refuse, "reason", "operation=preflight property=frame runtime=test-window")
+   }
+}
+
 class SyntheticWorkspacesSwitchTests {
+   T_PreflightRefusalKeepsTheNextUserSwitchAvailable() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      samples := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(101)])
+      placement := SyntheticWorkspacePreflightRefusalBackend()
+      runtime := SyntheticWorkspaceRuntime(model, samples, 0, 0, placement)
+      runtime.Start()
+      try {
+         before := model.GetActiveWorkspaceId()
+         destination := model.GetWorkspaceIdForSlot("e")
+         refused := false
+         try runtime.SwitchWorkspace(destination)
+         catch ValueError as refusedError
+            refused := refusedError.Extra = "workspace-request-changed"
+         Yunit.assert(refused && placement.PreflightCount = 2 && !placement.ApplyCount && !placement.RollbackCount)
+         Yunit.assert(runtime.IsSwitchingEnabled() && model.GetActiveWorkspaceId() = before && runtime.LastSwitchError = "")
+         placement.Refuse := false
+         Yunit.assert(runtime.SwitchWorkspace(destination) && placement.ApplyCount = 1 && model.GetActiveWorkspaceId() = destination)
+      } finally runtime.Stop()
+   }
+
+   T_StackRepairAcceptsExternalGeometryWithoutWritingItBack() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      samples := SyntheticWorkspaceClassifiedSwitchSnapshotBackend([CreateSyntheticWorkspaceSwitchSnapshot(101, Map("pid", 1101))])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, samples, 0, 0, placement)
+      runtime.Start()
+      try {
+         runtime._repairingWorkspaceStack := true
+         placement.OnApply := (plan, backend) => ChangeSyntheticFrameDuringRepair(runtime, samples)
+         Yunit.assert(runtime._runSwitchTransaction(model.GetActiveWorkspaceId(), Map(), true))
+         Yunit.assert(runtime.IsSwitchingEnabled() && placement.ApplyCount = 1 && !placement.RollbackCount)
+         Yunit.assert(!placement.LastPlan["windows"][1]["applyGeometry"] && runtime.Cache.GetByHwnd(101).State.Observed["geometry"]["left"] = 345)
+      } finally {
+         runtime._repairingWorkspaceStack := false
+         runtime.Stop()
+      }
+   }
+
+   T_CachedSwitchRechecksManagedWindowsAndFallsBackOnIdentityChange() {
+      for reuseHandle in [false, true] {
+         model := CreateSyntheticWorkspaceSwitchModel()
+         samples := [CreateSyntheticWorkspaceSwitchSnapshot(101), CreateSyntheticWorkspaceSwitchSnapshot(102)]
+         Loop 500
+            samples.Push(CreateSyntheticWorkspaceSwitchSnapshot(1000 + A_Index, Map("classification", "ignored", "classificationReason", "window is hidden", "visible", false)))
+         snapshots := SyntheticWorkspaceBatchSnapshotBackend(samples)
+         placement := SyntheticWorkspacePlacementBackendTestDouble()
+         events := SyntheticWorkspaceQueuedSwitchEventService()
+         runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, events, placement)
+         runtime.Start()
+         try {
+            destination := model.GetWorkspaceIdForSlot("e")
+            runtime.Cache.GetByHwnd(102).AssignWorkspace(destination)
+            if (reuseHandle)
+               snapshots.SetSnapshot(CreateSyntheticWorkspaceSwitchSnapshot(102, Map("pid", 4500)))
+            Yunit.assert(runtime.SwitchWorkspace(destination))
+            Yunit.assert(snapshots.FullReadCount = (reuseHandle ? 2 : 1), "only a changed identity needs the full discovery pass")
+            Yunit.assert(snapshots.BatchCount = 2 && placement.ApplyCount = 1, "read the bounded set before planning and again after placement")
+            Yunit.assert(snapshots.BatchSizes[1] = 2 && snapshots.BatchSizes[2] = 2 && runtime.Cache.Count() = 502, "keep excluded windows cached without reading their placement metadata")
+         } finally runtime.Stop()
+      }
+   }
+
    T01_SuccessCommitsOnlyAfterApplyAndVerify() {
       global Yunit
       model := CreateSyntheticWorkspaceSwitchModel()

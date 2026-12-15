@@ -4,17 +4,25 @@ The Dec 15 log shows a 165 s overview open, a resize followed by a failed native
 
 ## 1. Make startup and failures safe
 
+- ✅ Stop ordinary stack repair from writing old window frames. A same-monitor geometry change with stable identity and flags updates the repair rather than stopping switching. Fake-window checks cover an external change during apply and native maximize/restore on an inactive workspace. Native return of a maximized window to a reconnected monitor remains open; do not simulate it by resizing.
+
 - ✅ Keep live window rectangles at startup. Read saved assignments and layouts, but do not replay old rectangles or tile frames during startup. Checked with saved rectangles and tiles that differ from live test windows.
 - ✅ Use the frame read after a maximized window returns to normal for the second resize check. Keep PID, owner, and exact final-frame checks. Checked with a fake native backend.
 - ✅ Hide the overview and release its transition and input state if placement stops the engine. A recoverable refusal still keeps the draft open. Checked with a fake host.
-- [ ] Remove synchronous renderer waits from opening. Time WebView creation, pre-show work, native show and first paint separately. Simulate a renderer that never replies.
+- ✅ Remove synchronous renderer waits from warm opening. Time WebView creation, opening state dispatch and native Show separately. Checked a fake renderer that does not reply and warm image reuse in a hidden WebView.
+- [ ] Measure first visible paint separately from opening state delivery and native Show on the real desktop.
 
 ## 2. Queue only the latest window changes
 
 - [ ] Render drag and resize from local view state. Give edits a revision and a window identity. Send them without waiting for native moves.
 - [ ] After about 2 s without an edit, queue changed frames. On exit or desk selection, put the target desk first and apply behind the overview. Run other desks in bounded background batches after reveal. Supersede obsolete edits. Verify a concurrent edit and a closed or reused window.
+  - After a committed overview exit, background reconciliation can try one scoped same-size move per pass after a two-second delay. It checks the cover bands and does not change focus or stack order. Resizes, maximized windows and tile edits still wait for workspace entry. Editing while the overview remains open does not start native placement.
 - [ ] Plan from the event cache and the affected workspace groups. Recheck each target before writing, and verify exact results without a full scan on each switch. Rebuild the cache on lost events or recovery.
+  - A settled native event queue can now use a targeted preflight of known eligible windows and unsupported roots. A changed identity or topology sends the switch back to full discovery. Native read-back and event barriers remain in place.
 - [ ] Keep a failed window result separate from the rest of the batch. Report its operation, reason and duration. Stop only when cover or window state is unsafe. Do not retry an uncertain native write.
+  - Native window-state apply errors now include the operation and runtime window identity. Per-window timing and batch isolation are still open.
+  - ✅ Add read-only target preflight and keep switching enabled if an outdated request is cancelled before any native apply. Fake tests cover two refused attempts followed by a successful user switch, reused PID, an unresponsive target, and a changed frame.
+  - ✅ Treat refused foreground activation separately from placement. Keep foreground and log the refusal; continue native placement verification. An uncertain queued write or failed verification after apply still uses the safety stop.
 
 ## 3. Separate the overview from native placement
 

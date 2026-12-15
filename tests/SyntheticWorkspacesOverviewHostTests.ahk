@@ -402,6 +402,25 @@ class SyntheticWorkspacesOverviewHostTests {
     } finally host.Close()
   }
 
+  T_WarmOpenAndHideDoNotWaitForRendererAcknowledgement() {
+    view := SyntheticOverviewHostWebViewDouble()
+    host := SyntheticOverviewHostTestAdapter(view)
+    host._renderer := "v2"
+    try {
+      state := Map("modelRevision", 1, "overviewSessionId", 1)
+      host.Open(host.HandleCommand.Bind(host), state, false)
+      view.Control.wv.Emit("DOMContentLoaded", {})
+      host.Hide()
+      opening := SyntheticOverviewHostPromiseDouble()
+      firstStatement := view.Statements.Length + 1
+      view.NextPromise := opening
+      host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 2, "overviewSessionId", 2), false)
+      Yunit.assert(opening.ThenCount = 1 && opening.AwaitCount = 0 && InStr(view.Statements[firstStatement], "prepareOpen"))
+      host.Hide()
+      Yunit.assert(view.HideCount = 2 && !opening.Resolve("true"), "a late reply cannot change the closed view")
+    } finally host.Close()
+  }
+
   T01_PointerMonitorBoundsAndOtherMonitorDimLayer() {
     view := SyntheticOverviewHostWebViewDouble()
     host := SyntheticOverviewHostTestAdapter(view)

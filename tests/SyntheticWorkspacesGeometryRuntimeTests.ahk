@@ -215,8 +215,20 @@ class SyntheticGeometryRuntimePlacementDouble {
    }
 }
 
+class SyntheticGeometryBackgroundPlacementDouble extends SyntheticGeometryRuntimePlacementDouble {
+   RefuseBackground := false
+
+   CanApplyBackgroundFrame(plan) => plan["resizeWindow"]["role"] = "inactive"
+
+   ApplyPlan(plan) {
+      if (this.RefuseBackground && plan.Get("backgroundFrame", false))
+         return Map("success", false, "unsafeStack", false, "reason", "the test cover no longer hides this window")
+      return super.ApplyPlan(plan)
+   }
+}
+
 class SyntheticGeometryRuntimeFixture {
-   __New() {
+   __New(background:=false) {
       workspaces := []
       slotMap := Map()
       workspaceNumber := 1
@@ -231,7 +243,7 @@ class SyntheticGeometryRuntimeFixture {
       this.DestinationWorkspaceId := slotMap["e"]
       this.Monitors := SyntheticGeometryRuntimeMonitorDouble()
       this.Snapshots := SyntheticGeometryRuntimeSnapshotDouble(this.Monitors)
-      this.Placement := SyntheticGeometryRuntimePlacementDouble(this.Snapshots)
+      this.Placement := background ? SyntheticGeometryBackgroundPlacementDouble(this.Snapshots) : SyntheticGeometryRuntimePlacementDouble(this.Snapshots)
       this.Runtime := SyntheticWorkspaceRuntime(this.Model, this.Snapshots, 0, 0, this.Placement, this.Monitors)
       this.Runtime.Start()
       this.DestinationRecord := this.Runtime.Cache.GetByHwnd(1002)
@@ -252,6 +264,62 @@ class SyntheticGeometryRuntimeFixture {
 }
 
 class SyntheticWorkspacesGeometryRuntimeTests {
+   T_ExternalMaximizeAndRestoreOnInactiveWorkspaceKeepNativeFrames() {
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         record := fixture.DestinationRecord
+         snapshot := fixture.Snapshots.SnapshotsByHwnd[record.Hwnd]
+         normal := snapshot["geometry"].Clone()
+         maximized := Map("left", 2000, "top", 0, "width", 1000, "height", 800)
+         snapshot["maximized"] := true
+         snapshot["geometry"] := maximized.Clone()
+         snapshot["normalGeometry"] := normal.Clone()
+         fixture.Runtime.SwitchWorkspace(record.WorkspaceId)
+         Yunit.assert(snapshot["maximized"] && SyntheticGeometryRuntimeValuesEqual(snapshot["geometry"], maximized))
+         Yunit.assert(!fixture.Placement.Plans[fixture.Placement.Plans.Length]["windows"][2]["applyGeometry"])
+         fixture.Runtime.SwitchWorkspace(fixture.SourceWorkspaceId)
+         snapshot["maximized"] := false
+         snapshot["geometry"] := normal.Clone()
+         fixture.Runtime.SwitchWorkspace(record.WorkspaceId)
+         Yunit.assert(!snapshot["maximized"] && SyntheticGeometryRuntimeValuesEqual(snapshot["geometry"], normal), "a system restore must not return to a stale full-size rectangle")
+      } finally fixture.Stop()
+   }
+
+   T_RefusedBackgroundFrameStaysDeferredWithoutStoppingSwitching() {
+      fixture := SyntheticGeometryRuntimeFixture(true)
+      try {
+         record := fixture.DestinationRecord
+         target := Map("left", 2240, "top", 150, "width", 400, "height", 300)
+         edits := Map(record.RuntimeRecordId, CreateSyntheticOverviewDraftEdit(fixture, record, record.WorkspaceId, target, fixture.Monitors.Secondary))
+         Yunit.assert(fixture.Runtime.ApplyOverviewDraft(fixture.SourceWorkspaceId, edits, "", true))
+         fixture.Placement.RefuseBackground := true
+         fixture.Runtime._backgroundFramesReadyAt := 0
+         Yunit.assert(!fixture.Runtime._applyNextBackgroundFrame() && fixture.Runtime.IsSwitchingEnabled() && fixture.Runtime.GetDeferredOverviewPlacement(record.RuntimeRecordId))
+         Yunit.assert(!fixture.Runtime._backgroundFrameQueue.Count && !fixture.Placement.RollbackCount)
+         fixture.Runtime.SwitchWorkspace(record.WorkspaceId)
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(record.State.Observed["geometry"], target))
+      } finally fixture.Stop()
+   }
+
+   T_BackgroundFrameMovesOneInactiveWindowWithoutSwitching() {
+      fixture := SyntheticGeometryRuntimeFixture(true)
+      try {
+         record := fixture.DestinationRecord
+         target := Map("left", 2240, "top", 150, "width", 400, "height", 300)
+         edits := Map(record.RuntimeRecordId, CreateSyntheticOverviewDraftEdit(fixture, record, record.WorkspaceId, target, fixture.Monitors.Secondary))
+         Yunit.assert(fixture.Runtime.ApplyOverviewDraft(fixture.SourceWorkspaceId, edits, "", true))
+         Yunit.assert(fixture.Runtime.GetDeferredOverviewPlacement(record.RuntimeRecordId) && fixture.Placement.ApplyCount = 1)
+         Yunit.assert(!fixture.Runtime._applyNextBackgroundFrame(), "do not write immediately after applying the selected workspace")
+         fixture.Runtime._backgroundFramesReadyAt := 0
+         Yunit.assert(fixture.Runtime._applyNextBackgroundFrame())
+         plan := fixture.Placement.Plans[2]
+         Yunit.assert(plan["backgroundFrame"] && plan["resizeWindow"]["hwnd"] = record.Hwnd && plan["preserveForeground"] && !plan["focusHwnd"])
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(record.State.Observed["geometry"], target) && !fixture.Runtime.GetDeferredOverviewPlacement(record.RuntimeRecordId))
+         Yunit.assert(fixture.Model.GetActiveWorkspaceId() = fixture.SourceWorkspaceId && fixture.Placement.ForegroundHwnd = 1001)
+         Yunit.assert(!fixture.Runtime._applyNextBackgroundFrame() && fixture.Placement.ApplyCount = 2)
+      } finally fixture.Stop()
+   }
+
    T28_MaximizedWindowMovesThenRestoresThroughTheDraft() {
       fixture := SyntheticGeometryRuntimeFixture()
       try {
@@ -455,7 +523,10 @@ class SyntheticWorkspacesGeometryRuntimeTests {
             Yunit.assert(fixture.DestinationRecord.State.Desired["specialMonitorKey"] = "monitor-b", "leaving an untouched " specialStateName " fallback must keep its missing monitor key")
             fixture.Monitors.Monitors := [fixture.Monitors.Primary, fixture.Monitors.Secondary]
             fixture.Runtime.SwitchWorkspace(fixture.DestinationWorkspaceId)
-            Yunit.assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1002]["geometry"], savedSpecialGeometry), "reconnecting the monitor should return the unchanged " specialStateName " window to its original monitor")
+            if (specialStateName = "maximized")
+               Yunit.assert(!fixture.Placement.Plans[fixture.Placement.Plans.Length]["windows"][2]["applyGeometry"], "do not simulate maximized monitor changes with a normal frame write")
+            else
+               Yunit.assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1002]["geometry"], savedSpecialGeometry), "reconnecting the monitor should return the unchanged fullscreen window to its original monitor")
             Yunit.assert(!fixture.DestinationRecord.State.Desired.Has("temporaryFallback"), "a returned " specialStateName " window should clear its temporary projection marker")
          } finally fixture.Stop()
       }

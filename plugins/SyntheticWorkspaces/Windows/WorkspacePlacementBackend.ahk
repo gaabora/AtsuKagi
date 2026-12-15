@@ -46,6 +46,30 @@ class WindowsSyntheticWorkspacePlacementBackend {
     return true
   }
 
+  PreflightPlan(plan) {
+    for windowPlan in plan["windows"] {
+      record := windowPlan["record"]
+      windowHwnd := windowPlan["hwnd"]
+      if (windowPlan["role"] = "ignored" || windowPlan["classification"] = "unsupported")
+        continue
+      reason := ""
+      if (!this._isWindow(windowHwnd) || !record.Pid || this._getOverviewFocusPid(windowHwnd) != record.Pid)
+        reason := "identity"
+      else if (!this._isResponsiveWindow(windowHwnd))
+        reason := "not-responding"
+      else if (this._isMinimized(windowHwnd) != windowPlan["current"].Get("minimized", false)
+        || this._isMaximized(windowHwnd) != windowPlan["current"].Get("maximized", false))
+        reason := "window-state"
+      else if (windowPlan.Get("applyGeometry", false) && !this._rectsMatch(this._readVisibleFrame(windowHwnd), windowPlan["current"]["geometry"], 0))
+        reason := "frame"
+      if (reason != "")
+        return Map("success", false, "reason", "operation=preflight property=" reason " " this._describePlanWindow(plan, windowHwnd))
+    }
+    return Map("success", true)
+  }
+
+  _isResponsiveWindow(windowHwnd) => !DllCall("IsHungAppWindow", "Ptr", windowHwnd)
+
   ApplyPlan(plan) {
     this._requirePlan(plan)
     if (!this._isStarted)
@@ -62,7 +86,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
       if (windowPlan.Get("draftSizeQueued", false))
         plan["draftSizeQueued"] := true
       if (!applied)
-        return Map("success", false, "unsafeStack", true, "reason", "a window state operation failed")
+        return Map("success", false, "unsafeStack", true, "reason", "window operation failed: operation=" windowPlan.Get("applyOperation", "unknown") " " this._describePlanWindow(plan, windowPlan["hwnd"]))
     }
     for windowPlan in plan["windows"] {
       if (windowPlan.Get("moveOffscreen", false)) {
@@ -78,7 +102,10 @@ class WindowsSyntheticWorkspacePlacementBackend {
     focusHwnd := plan.Get("focusHwnd", 0)
     if (!this._applyFocus(plan)) {
       expectedFocus := focusHwnd ? this._describePlanWindow(plan, focusHwnd) : "active-or-shell-window"
-      return Map("success", false, "unsafeStack", false, "reason", "property=focus request-not-accepted expected=" expectedFocus " actual=" this._describePlanWindow(plan, this.GetForegroundHwnd()))
+      plan["focusRefused"] := "property=focus request-not-accepted expected=" expectedFocus " actual=" this._describePlanWindow(plan, this.GetForegroundHwnd())
+      plan["focusHwnd"] := 0
+      plan["preserveForeground"] := true
+      plan["priorFocusHwnd"] := this.GetForegroundHwnd()
     }
     plan["pendingFocusShellRaise"] := false
     if (!plan.Get("preserveForeground", false)) {
@@ -91,6 +118,8 @@ class WindowsSyntheticWorkspacePlacementBackend {
 
   _applyResize(plan) {
     windowPlan := plan["resizeWindow"]
+    if (plan.Get("backgroundFrame", false) && !this.CanApplyBackgroundFrame(plan))
+      return Map("success", false, "unsafeStack", false, "reason", "the queued window is not safely covered")
     if (!this._verifyCoverGeometry())
       return Map("success", false, "unsafeStack", true, "reason", "desktop cover geometry changed before the resize")
     if (!this._resizeWindowIsCurrent(windowPlan) || !this._rectsMatch(this._readVisibleFrame(windowPlan["hwnd"]), windowPlan["prior"]["geometry"], 0))
@@ -98,6 +127,13 @@ class WindowsSyntheticWorkspacePlacementBackend {
     ; Resize has its own identity-checked recovery. Do not retry its write through generic rollback.
     plan["resizeQueued"] := this._moveWindow(windowPlan["hwnd"], windowPlan["target"]["geometry"])
     return Map("success", plan["resizeQueued"], "unsafeStack", false, "reason", plan["resizeQueued"] ? "" : "the window refused the resize request")
+  }
+
+  CanApplyBackgroundFrame(plan) {
+    windowPlan := plan["resizeWindow"]
+    windowHwnd := windowPlan["hwnd"]
+    return windowPlan["role"] = "inactive" && this.GetForegroundHwnd() != windowHwnd
+      && !this._readTopmost(windowHwnd) && this.VerifyStackPlan(plan)
   }
 
   UndoResize(plan, isExpectedFrame, continueCallback) {
@@ -468,12 +504,14 @@ class WindowsSyntheticWorkspacePlacementBackend {
     windowHwnd := windowPlan["hwnd"]
     if (windowPlan.Get("role", "") = "ignored" || windowPlan.Get("role", "") = "shell" || windowPlan["classification"] = "unsupported")
       return true
+    windowPlan["applyOperation"] := "check-window"
     if (!this._isWindow(windowHwnd))
       return false
     if (DllCall("IsHungAppWindow", "Ptr", windowHwnd))
       return false
     targetState := windowPlan["target"]
     if (windowPlan.Get("applyMaximized", false)) {
+      windowPlan["applyOperation"] := "restore-maximized"
       if (!this._resizeWindowIsCurrent(windowPlan) || !this._rectsMatch(this._readVisibleFrame(windowHwnd), windowPlan["current"]["geometry"], 0) || !this._setMaximized(windowHwnd, targetState["maximized"]))
         return false
       windowPlan["draftSizeQueued"] := true
@@ -495,6 +533,10 @@ class WindowsSyntheticWorkspacePlacementBackend {
       }
     }
     if (windowPlan.Get("applyGeometry", false)) {
+      windowPlan["applyOperation"] := "set-frame"
+      ; Never write a normal restore rectangle while Windows owns the maximized frame.
+      if (windowPlan["current"].Get("maximized", false) && !windowPlan.Get("applyMaximized", false))
+        return false
       draftResize := windowPlan.Get("draftResize", false)
       expectedBeforeResize := IsSet(restoredFrame) ? restoredFrame : windowPlan["current"]["geometry"]
       if (draftResize && (!this._resizeWindowIsCurrent(windowPlan) || !this._rectsMatch(this._readVisibleFrame(windowHwnd), expectedBeforeResize, 0)))
@@ -512,6 +554,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
       this._recordApplied(windowHwnd, "geometry", undoWindow["prior"]["geometry"], targetState["geometry"], draftResize ? undoWindow : 0)
     }
     if (windowPlan.Get("applyTopmost", false)) {
+      windowPlan["applyOperation"] := "set-topmost"
       if (!this._temporaryTopmostByHwnd.Has(windowHwnd))
         this._temporaryTopmostByHwnd[windowHwnd] := windowPlan["prior"]["topmost"]
       if (!this._setTopmost(windowHwnd, targetState["topmost"]))
@@ -519,9 +562,11 @@ class WindowsSyntheticWorkspacePlacementBackend {
       this._recordApplied(windowHwnd, "topmost", windowPlan["prior"]["topmost"], targetState["topmost"])
     }
     if (windowPlan.Get("applyMinimized", false)) {
+      windowPlan["applyOperation"] := "set-minimized"
       if (!this._temporaryMinimizedByHwnd.Has(windowHwnd))
         this._temporaryMinimizedByHwnd[windowHwnd] := Map("minimized", windowPlan["prior"]["minimized"], "geometry", windowPlan["prior"]["geometry"])
-      if (!this._setMinimized(windowHwnd, targetState["minimized"], targetState["geometry"]))
+      restoreGeometry := targetState.Get("maximized", false) ? 0 : targetState["geometry"]
+      if (!this._setMinimized(windowHwnd, targetState["minimized"], restoreGeometry))
         return false
       this._recordApplied(windowHwnd, "minimized", windowPlan["prior"]["minimized"], targetState["minimized"])
     }
@@ -928,7 +973,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
     DllCall("ShowWindowAsync", "Ptr", windowHwnd, "Int", 9)
     if (!this._waitForMinimizedState(windowHwnd, false))
       return false
-    if (IsObject(geometry) && geometry.Count)
+    if (IsObject(geometry) && geometry.Count && !this._isMaximized(windowHwnd))
       return this._moveWindow(windowHwnd, geometry)
     return true
   }

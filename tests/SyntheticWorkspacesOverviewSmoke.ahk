@@ -48,10 +48,6 @@ class SyntheticOverviewSmokeHost extends WindowsSyntheticWorkspaceOverviewHost {
   }
 
   _showOptions(monitor) {
-    if (this.HasProp("CheckPreparedImage") && this.CheckPreparedImage) {
-      probe := this.ReadDom("({prepared:window.__v2Card?.querySelector('.window-thumbnail')===window.__v2Image})")
-      this.PreparedImageAtShow := !!probe["prepared"]
-    }
     return (this.IsPeer ? "" : "NA ") (this.ShowWindow ? "" : "Hide ") super._showOptions(monitor)
   }
 
@@ -271,10 +267,7 @@ class SyntheticWorkspaceOverviewSmoke {
     this.State["commandRevision"] += 1
     warmStartedAt := A_TickCount
     this.Host.SetWarmThumbnailReader(runtimeRecordId => runtimeRecordId = "runtime-1001" ? 1 : 0)
-    this.Host.CheckPreparedImage := true
     this.Host.Open(this.HandleCommand.Bind(this), this.State, false, allMonitors)
-    this._assert(this.Host.PreparedImageAtShow, "The same permitted image is in the DOM before the native Show call")
-    this.Host.CheckPreparedImage := false
     this._waitFor(isReady " && document.getElementById('workspace-grid').dataset.session==='2' && window.__v2Card.querySelector('.window-thumbnail')===window.__v2Image", "The opening state authorizes and reattaches the same image without a later thumbnail delivery")
     warmMs := A_TickCount - warmStartedAt
     this._assert(this.Host.GetHostHwnd() = nativeView && (!allMonitors || this.Host._peerHosts["smoke-right"].GetHostHwnd() = peerView), "V2 reuses the same WebView controllers")

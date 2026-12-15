@@ -184,14 +184,25 @@ class WindowsSyntheticWorkspaceOverviewHost {
       this._internalHwnds[dimLayer.Hwnd] := true
     }
     this._isOpen := true
-    prepared := this._prepareViewBeforeShow(state)
+    queuedOpening := this._renderer = "v2" && this._documentReady
+    if (queuedOpening) {
+      prepareStartedAt := A_TickCount
+      this._thumbnailScopeCurrent := false
+      argumentsText := this._stringify(this._scopeState(state)) "," this._stringify(this._openingWarmThumbnailReferences()) "," this._openZoomMs()
+      this._sendDelivery("state", "prepareOpen", argumentsText)
+      if (this.DesktopTransitionMode = "zoom")
+        this._sendDelivery("transition", "playZoomIn", this._openZoomMs())
+      this._reportTiming("opening state dispatch", A_TickCount - prepareStartedAt)
+    }
+    showStartedAt := A_TickCount
     this._webView.Show((activate ? "" : "NA ") this._showOptions(monitor))
     this._visualsHidden := false
-    if (!prepared)
+    if (!queuedOpening)
       this._sendViewState(state)
-    else this._scheduleThumbnailSync()
-    if (prepared && this.DesktopTransitionMode = "zoom")
-      this._sendDelivery("transition", "playZoomIn", this._openZoomMs())
+    if (this._renderer = "v2") {
+      this._reportTiming("native show", A_TickCount - showStartedAt)
+      this._scheduleThumbnailSync()
+    }
     this._sendViewActivity(this._latestActivity)
     if (IsObject(this._latestDiagnostics))
       this._sendViewDiagnostics(this._latestDiagnostics)
@@ -199,6 +210,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
   }
 
   Hide(keepTransition:=false) {
+    this._deliveryGeneration += 1
     this._openGroup.EditorHost := 0
     if (!keepTransition)
       this._cancelDesktopTransition()
@@ -383,19 +395,6 @@ class WindowsSyntheticWorkspaceOverviewHost {
       }
     }
     return references
-  }
-
-  _prepareViewBeforeShow(state) {
-    if (this._renderer != "v2" || !this._documentReady)
-      return false
-    view := this._webView
-    generation := this._deliveryGeneration
-    this._thumbnailScopeCurrent := false
-    argumentsText := this._stringify(this._scopeState(state)) "," this._stringify(this._openingWarmThumbnailReferences()) "," this._openZoomMs()
-    prepared := this._awaitViewResult("prepareOpen", argumentsText, 160)
-    if (!this._isOpen || this._webView != view || this._deliveryGeneration != generation)
-      throw Error("The overview closed during preparation")
-    return prepared = "true"
   }
 
   _openZoomMs() => this.DesktopTransitionMode = "zoom" && this._useTransitionMotion() ? this.RevealDesktopMs : 0

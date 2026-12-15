@@ -35,6 +35,8 @@ class SyntheticWorkspaceRuntime {
     this._monitorTopologyChanged := false
     this._transactionCandidates := Map()
     this._deferredOverviewPlacements := Map()
+    this._backgroundFrameQueue := Map()
+    this._backgroundFramesReadyAt := 0
     this._sessionTileLayouts := Map()
     this._externalGeometryByRuntimeId := Map()
     this._transactionAssignments := Map()
@@ -153,6 +155,7 @@ class SyntheticWorkspaceRuntime {
     }
     this.Cache.Clear()
     this._deferredOverviewPlacements.Clear()
+    this._backgroundFrameQueue.Clear()
     this._sessionTileLayouts.Clear()
     if (IsObject(this.Persistence))
       this.Persistence.Close()
@@ -538,6 +541,7 @@ class SyntheticWorkspaceRuntime {
       }
     }
     this._repairWorkspaceStack()
+    this._applyNextBackgroundFrame()
     this._savePersistedState(false)
     this._notifyStateChanged()
     return this.Cache.Count()
@@ -624,6 +628,53 @@ class SyntheticWorkspaceRuntime {
     return target
   }
 
+  _queueBackgroundFrames(deferred) {
+    if (!HasMethod(this.PlacementBackend, "CanApplyBackgroundFrame"))
+      return
+    for runtimeId, edit in deferred {
+      if (edit = this._deferredOverviewPlacements.Get(runtimeId, 0) || !this._backgroundFrameEligible(this.Cache.GetByRuntimeId(runtimeId), edit))
+        continue
+      this._backgroundFrameQueue[runtimeId] := edit
+      this._backgroundFramesReadyAt := A_TickCount + 2000
+    }
+  }
+
+  _backgroundFrameEligible(record, edit) {
+    if (!this._overviewPlacementCurrent(record, edit) || edit.Get("layoutKind", "") != "" || edit.Get("restoreMaximized", false)
+      || !this._canPositionDropWindow(record) || record.State.Observed.Get("topmost", false) || record.State.Desired.Get("topmost", false)
+      || !record.State.Observed.Get("resizable", false) || record.State.Observed["monitor"].Get("key", "") != edit["monitorKey"])
+      return false
+    prior := edit["expected"]
+    monitor := this._findMonitorByKey(edit["monitorKey"])
+    return prior["width"] = edit["width"] && prior["height"] = edit["height"] && !this._valuesEqual(prior, this._readRequestedFrame(edit))
+      && this._frameFitsWorkArea(prior, monitor) && this._frameFitsWorkArea(edit, monitor)
+  }
+
+  _applyNextBackgroundFrame() {
+    if (!this._backgroundFrameQueue.Count || A_TickCount < this._backgroundFramesReadyAt || !this.CanStartThumbnailWork()
+      || !IsObject(this._lastCommittedPlan) || this._stackRepairRequested)
+      return false
+    activeWorkspaceId := this.Model.GetActiveWorkspaceId()
+    for runtimeId, edit in this._backgroundFrameQueue.Clone() {
+      this._backgroundFrameQueue.Delete(runtimeId)
+      if (edit != this._deferredOverviewPlacements.Get(runtimeId, 0) || edit["workspaceId"] = activeWorkspaceId
+        || !this._backgroundFrameEligible(this.Cache.GetByRuntimeId(runtimeId), edit))
+        continue
+      context := Map("command", "BackgroundWorkspaceFrame", "runtimeRecordId", runtimeId, "workspaceId", edit["workspaceId"])
+      try {
+        if (this._runSwitchTransaction(activeWorkspaceId, Map(), true, Map("kind", "background-frame", "runtimeRecordId", runtimeId, "edit", edit), context)) {
+          this._deferredOverviewPlacements.Delete(runtimeId)
+          return true
+        }
+      } catch Error as frameError {
+        context["reason"] := frameError.Message
+        this._trace("background.frame.refused", context, -1, "warning")
+      }
+      return false
+    }
+    return false
+  }
+
   _changeWindowPlacement(kind, workspaceId, windowHwnd, preserveForeground, expectedRuntimeId, diagnosticContext, placement) {
     operation := kind = "resize" ? "ResizeWindowInWorkspace" : "MoveWindowToWorkspace"
     details := this._operationDetails(diagnosticContext, operation, expectedRuntimeId, "", workspaceId)
@@ -672,6 +723,7 @@ class SyntheticWorkspaceRuntime {
       throw Error("Synthetic Workspaces capability unavailable: workspace placement")
     saveCurrentPlacement := !this._transactionGuard && this.IsSwitchingEnabled()
     this._queuedRepairSwitch := ""
+    this._backgroundFrameQueue.Clear()
     this._transactionStale := true
     this._switchingEnabled := false
     this._stopThumbnails()
@@ -748,9 +800,11 @@ class SyntheticWorkspaceRuntime {
     rollbackSucceeded := true
     checkingSelection := false
     lastFailureReason := "workspace switch verification failed"
+    nativeApplyAttempted := false
     try {
       this.SetReconciliationPaused(true)
-      this.Refresh(traceDetails)
+      if (!this._tryRefreshCachedSwitchWindows(traceDetails))
+        this.Refresh(traceDetails)
       prepareStartedAt := this._diagnosticNow()
       if (selection is Map) {
         checkingSelection := true
@@ -778,6 +832,16 @@ class SyntheticWorkspaceRuntime {
             assignmentRollback := this._assignOwnerGroupToWorkspace(record, selection["workspaceId"])
             this._transactionAssignments := assignmentRollback
           }
+        } else if (selection["kind"] = "background-frame") {
+          record := this.Cache.GetByRuntimeId(selection["runtimeRecordId"])
+          edit := selection["edit"]
+          if (!this._backgroundFrameEligible(record, edit) || record.WorkspaceId = sourceWorkspaceId)
+            throw ValueError("The queued window is no longer safe to move")
+          drop := this._prepareOverviewEdit(record, edit)
+          if (drop.Positions.Count != 1)
+            throw ValueError("A queued move must not move owned windows")
+          ; Use the existing single-window apply and exact read-back, without focus or stack writes.
+          drop.Resize := true
         } else if (selection["kind"] = "overview-draft") {
           overviewBatch := this._prepareOverviewBatch(destinationWorkspaceId, selection["edits"], selection["runtimeRecordId"], selection["layouts"])
           for editedRuntimeId, prepared in overviewBatch.Edits {
@@ -809,6 +873,8 @@ class SyntheticWorkspaceRuntime {
       this._nextTransactionNumber += 1
       traceDetails["transactionId"] := transactionId
       plan := this._buildSwitchPlan(transactionId, sourceWorkspaceId, destinationWorkspaceId, rollbackSnapshot, candidateFocusHistories, priorFocusHwnd, drop, overviewBatch)
+      if (selection is Map && selection["kind"] = "background-frame")
+        plan["backgroundFrame"] := true
       this._trace("plan.prepare", traceDetails, prepareStartedAt, "debug", Map("count", plan["windows"].Length))
       attemptNumber := 1
       while (attemptNumber <= 2) {
@@ -844,12 +910,21 @@ class SyntheticWorkspaceRuntime {
         this._setTransactionPhase("before-apply", attemptNumber)
         this._drainCapturedWindowEvents()
         applyResult := 0
+        if (!this._transactionStale && HasMethod(this.PlacementBackend, "PreflightPlan")) {
+          preflight := this.PlacementBackend.PreflightPlan(plan)
+          if (!preflight.Get("success", false)) {
+            this._transactionStale := true
+            this._transactionFailureReason := preflight.Get("reason", "window changed before apply")
+            this._trace("apply.preflight-refused", traceDetails, -1, "warning", Map("reason", this._transactionFailureReason))
+          }
+        }
         applyAttempted := !this._transactionStale
         applyStartedAt := -1
         if (!this._transactionStale) {
           this._setTransactionPhase("apply")
           applyStartedAt := this._diagnosticNow()
           this._trace("apply.start", traceDetails, -1, "debug", Map("count", plan["windows"].Length, "pendingCount", plan["pendingEntries"].Length))
+          nativeApplyAttempted := true
           try applyResult := this.PlacementBackend.ApplyPlan(plan)
           catch Error as applyError {
             lastFailureReason := "phase=apply " applyError.Message
@@ -866,6 +941,8 @@ class SyntheticWorkspaceRuntime {
           this._trace("apply.end", traceDetails, applyStartedAt, applySucceeded ? "debug" : "error", Map("success", applySucceeded, "reason", applySucceeded ? "" : lastFailureReason))
         else
           this._trace("apply.skipped", traceDetails, -1, "warning", Map("reason", this._transactionFailureReason))
+        if (plan.Get("focusRefused", "") != "")
+          this._trace("focus.refused", traceDetails, -1, "warning", Map("reason", plan["focusRefused"], "result", "placement-only"))
         verified := false
         if (applySucceeded && !this._transactionStale) {
           this._setTransactionPhase("verify")
@@ -921,6 +998,7 @@ class SyntheticWorkspaceRuntime {
         if (applySucceeded && verified && !this._transactionStale && this.IsSwitchingEnabled()) {
           this._commitSwitchPlan(plan)
           if (IsObject(overviewBatch)) {
+            try this._queueBackgroundFrames(overviewBatch.Deferred)
             this._deferredOverviewPlacements := overviewBatch.Deferred
             if (overviewBatch.Layouts.Count) {
               this._sessionTileLayouts := overviewBatch.SessionLayouts
@@ -942,6 +1020,10 @@ class SyntheticWorkspaceRuntime {
         lastFailureReason := "attempt=" attemptNumber " " lastFailureReason
         if (plan.Get("draftSizeQueued", false))
           break
+        if (plan.Get("backgroundFrame", false) && !plan.Get("resizeQueued", false) && !this._windowEventDeliveryFailed) {
+          checkingSelection := true
+          throw ValueError(lastFailureReason)
+        }
         if (IsObject(plan["resizeWindow"]) && applyAttempted) {
           if (!unsafeStack && this._tryUndoResize(plan, traceDetails))
             throw ValueError("The window could not use that size. Its previous size was restored.", -1, "resize-rejected")
@@ -952,6 +1034,10 @@ class SyntheticWorkspaceRuntime {
       }
       throw Error("Synthetic workspace switch failed: " lastFailureReason)
     } catch Error as transactionError {
+      if (!checkingSelection && !nativeApplyAttempted && !this._windowEventDeliveryFailed && this.IsSwitchingEnabled()) {
+        this._trace("transaction.cancelled", traceDetails, -1, "warning", Map("reason", transactionError.Message, "committed", false))
+        throw ValueError("The window changed before placement. Try the action again.", -1, "workspace-request-changed")
+      }
       if ((checkingSelection || (IsObject(plan) && plan.Get("resizeRestored", false))) && !this._windowEventDeliveryFailed)
         throw transactionError
       this._switchingEnabled := false
@@ -1006,7 +1092,7 @@ class SyntheticWorkspaceRuntime {
             try onPlacementCommitted.Call()
           this._setTransactionPhase("save")
           saveStartedAt := this._diagnosticNow()
-          this._savePersistedState(traceDetails.Get("command", "") != "RepairWorkspaceStack")
+          this._savePersistedState(traceDetails.Get("command", "") != "RepairWorkspaceStack" && !plan.Get("backgroundFrame", false))
           this._trace("state.save", traceDetails, saveStartedAt)
         }
         this._trace("transaction.end", traceDetails, transactionStartedAt, committed ? "debug" : "error", Map("committed", committed, "switchingEnabled", this.IsSwitchingEnabled(), "activeWorkspaceId", this.Model.GetActiveWorkspaceId()))
@@ -1188,17 +1274,20 @@ class SyntheticWorkspaceRuntime {
       targetState["minimized"] := isActive ? !!candidateDesired["minimized"] : true
     if (isRequestedGroup && isActive)
       targetState["minimized"] := false
-    if (this._starting)
+    if (this._starting || (this._repairingWorkspaceStack && !this._monitorTopologyChanged))
       targetState["geometry"] := currentState["geometry"].Clone()
     else if (isActive && this._isManageableRecord(record) && !IsObject(dropGeometry) && !candidateDesired.Get("tilePlacement", false)) {
-      if (currentState.Get("maximized", false) && candidateDesired.Get("specialMonitorKey", "") = currentState["monitor"].Get("key", ""))
+      if (!currentState.Get("minimized", false) && (currentState.Get("maximized", false) || candidateDesired.Get("maximized", false))) {
         targetState["geometry"] := currentState["geometry"].Clone()
-      else
+        candidateDesired["maximized"] := !!currentState.Get("maximized", false)
+        targetState["maximized"] := candidateDesired["maximized"]
+        candidateDesired["geometry"] := currentState["geometry"].Clone()
+      } else
         this._resolveDesiredPlacement(candidateDesired, targetState)
     }
     role := this._getWindowRole(record, isActive)
     applyMaximized := IsObject(dropGeometry) && this._isManageableRecord(record) && isActive && !!currentState.Get("maximized", false) != targetState["maximized"]
-    applyGeometry := !record.OwnerDecoration && this._isManageableRecord(record) && (isActive || IsObject(dropGeometry)) && !targetState["minimized"] && (applyMaximized || !this._valuesEqual(currentState.Get("geometry", Map()), targetState["geometry"]))
+    applyGeometry := (!this._repairingWorkspaceStack || this._monitorTopologyChanged) && !record.OwnerDecoration && this._isManageableRecord(record) && (isActive || IsObject(dropGeometry)) && !targetState["minimized"] && (applyMaximized || !this._valuesEqual(currentState.Get("geometry", Map()), targetState["geometry"]))
     applyTopmost := this._isManageableRecord(record) && !!currentState.Get("topmost", false) != targetState["topmost"]
     applyMinimized := this._isManageableRecord(record) && (candidateDesired["fullscreen"] || isRequestedGroup) && !!currentState.Get("minimized", false) != targetState["minimized"]
     return Map(
@@ -1355,6 +1444,52 @@ class SyntheticWorkspaceRuntime {
       this.Model.PublishRevision()
   }
 
+  _tryRefreshCachedSwitchWindows(diagnosticContext) {
+    events := this.WindowEventService
+    if (this._starting || this._repairingWorkspaceStack || this._stackRepairRequested || this._eventIdentityUpdatesPending || this._windowEventDeliveryFailed
+      || !IsObject(events) || !HasProp(events, "OnBatchCompleted") || !HasMethod(events, "IsQueueSettled") || !events.IsQueueSettled()
+      || !HasMethod(this.WindowBackend, "ReadWindowSnapshots"))
+      return false
+    startedAt := this._diagnosticNow()
+    this._refreshMonitors()
+    if (this._stackRepairRequested || this._monitorTopologyChanged || !events.IsQueueSettled())
+      return false
+    targets := Map()
+    handles := []
+    for record in this.Cache.GetAll() {
+      ; Unsupported roots can still affect saved identity rules.
+      if (this._getWindowRole(record, false) = "ignored" && record.Classification != "unsupported")
+        continue
+      targets[record.Hwnd] := record
+      handles.Push(record.Hwnd)
+    }
+    try snapshots := this.WindowBackend.ReadWindowSnapshots(handles)
+    catch Error
+      return false
+    if (!(snapshots is Map) || snapshots.Count != targets.Count || !events.IsQueueSettled())
+      return false
+    for windowHwnd, record in targets {
+      sample := snapshots.Get(windowHwnd, 0)
+      if (!(sample is Map) || sample.Get("hwnd", 0) != windowHwnd || sample.Get("pid", 0) != record.Pid || !record.Pid
+        || sample.Get("classification", "") != record.Classification || sample.Get("ownerHwnd", 0) != record.OwnerHwnd || sample.Get("rootOwnerHwnd", windowHwnd) != record.RootOwnerHwnd
+        || sample.Get("title", "") !== record.Title || sample.Get("executablePath", "") !== record.ExecutablePath || sample.Get("executableName", "") !== record.ExecutableName
+        || sample.Get("windowClass", "") !== record.WindowClass || sample.Get("appUserModelId", "") !== record.AppUserModelId
+        || !!sample.Get("metadataReadable", true) != record.MetadataReadable || !!sample.Get("snapshotFailed", false) != record.SnapshotFailed
+        || !!sample.Get("isHaribolShell", false) != record.IsHaribolShell || !!sample.Get("ownerDecoration", false) != record.OwnerDecoration)
+        return false
+      this._validateSnapshot(sample)
+    }
+    for windowHwnd, record in targets {
+      displayTitle := record.DisplayTitle
+      baseColor := record.BaseColor
+      record.UpdateSnapshot(snapshots[windowHwnd])
+      record.DisplayTitle := displayTitle
+      record.BaseColor := baseColor
+    }
+    this._trace("refresh.cached", diagnosticContext, startedAt, "debug", Map("count", targets.Count))
+    return true
+  }
+
   _readBackPlan(plan, diagnosticContext:=0) {
     if (!HasMethod(this.WindowBackend, "ReadWindowSnapshot")) {
       this.Refresh(diagnosticContext)
@@ -1489,13 +1624,14 @@ class SyntheticWorkspaceRuntime {
       this._requestedFocusRuntimeId := focusRuntimeId
     }
     for runtimeRecordId, edit in this._deferredOverviewPlacements {
-      if (batch.Edits.Has(runtimeRecordId) || framesById.Has(runtimeRecordId) || (edit.Get("layoutKind", "") != "" && !this.TilingEnabled) || !this._overviewPlacementCurrent(this.Cache.GetByRuntimeId(runtimeRecordId), edit)) {
+      if (batch.Edits.Has(runtimeRecordId) || framesById.Has(runtimeRecordId) || (edit.Get("layoutKind", "") != "" && !this.TilingEnabled)) {
         batch.Deferred.Delete(runtimeRecordId)
         continue
       }
       if (edit["workspaceId"] != destinationWorkspaceId)
         continue
       batch.Deferred.Delete(runtimeRecordId)
+      ; Validate a held frame only when its workspace is selected.
       try this._addOverviewDrop(batch, this._prepareOverviewEdit(this.Cache.GetByRuntimeId(runtimeRecordId), edit))
       catch ValueError {
         ; A stale deferred rectangle must not block opening its workspace.
@@ -2109,6 +2245,10 @@ class SyntheticWorkspaceRuntime {
     this._repairingWorkspaceStack := true
     try this._runSwitchTransaction(activeWorkspaceId, Map(), preserveForeground, 0, details, priorCoverSample)
     catch Error as repairError {
+      if (repairError.Extra = "workspace-request-changed") {
+        this._requestStackRepair(true, "repair-superseded")
+        return
+      }
       this._queuedRepairSwitch := ""
       this._reportFailure(repairError.Message)
       try this.RestoreAllWindows()
@@ -2496,6 +2636,8 @@ class SyntheticWorkspaceRuntime {
     if (eventType = "activate")
       return (pendingState.Has("focus") && this._getForegroundHwnd() = record.Hwnd) || this._expectedFallbackFocus(record)
     if (eventType = "geometry") {
+      if (this._acceptRepairGeometry(record))
+        return true
       if (record.OwnerDecoration)
         return true
       if (pendingState.Has("geometry") && this._rectanglesEqual(observedState.Get("geometry", Map()), pendingState["geometry"]["expected"]))
@@ -2519,6 +2661,31 @@ class SyntheticWorkspaceRuntime {
         return propertyName
     }
     return ""
+  }
+
+  _acceptRepairGeometry(record) {
+    if (!this._repairingWorkspaceStack)
+      return false
+    if (!IsObject(this._activePlan))
+      return true
+    for windowPlan in this._activePlan["windows"] {
+      if (windowPlan["runtimeRecordId"] != record.RuntimeRecordId)
+        continue
+      observed := record.State.Observed
+      if (windowPlan["applyGeometry"] || !this._valuesEqual(observed["monitor"], windowPlan["current"]["monitor"]))
+        return false
+      for flag in ["minimized", "maximized", "fullscreen", "visible", "cloaked"] {
+        if (observed[flag] != windowPlan["current"][flag])
+          return false
+      }
+      windowPlan["target"]["geometry"] := this._cloneValue(observed["geometry"])
+      if (record.WorkspaceId = this.Model.GetActiveWorkspaceId()) {
+        this._captureDesiredPlacement(windowPlan["candidateDesired"], observed)
+        this._transactionCandidates[record.RuntimeRecordId] := this._cloneValue(windowPlan["candidateDesired"])
+      }
+      return true
+    }
+    return false
   }
 
   _markTransactionStale(eventType, record, propertyName) {
