@@ -1154,7 +1154,7 @@ class SyntheticWorkspaceRuntime {
       ; A window that is not responding cannot answer a normal move. It is not part of the checked pass, so it never makes a switch partial. The backend queues one move for it, which Windows applies when the window runs again.
       if (!record.Responsive) {
         if (windowPlan["applyGeometry"] && windowPlan["role"] != "ignored" && windowPlan["classification"] != "unsupported")
-          hungWindows.Push(Map("hwnd", record.Hwnd, "record", record, "geometry", this._cloneValue(windowPlan["target"]["geometry"]), "hide", !!windowPlan["hideOffscreen"],
+          hungWindows.Push(Map("hwnd", record.Hwnd, "record", record, "geometry", this._cloneValue(windowPlan["target"]["geometry"]), "hide", !!windowPlan["hideOffscreen"], "candidateDesired", windowPlan["candidateDesired"],
             "hideOffscreen", windowPlan["hideOffscreen"], "visibleFrame", windowPlan["visibleFrame"], "applyGeometry", true))
         continue
       }
@@ -1284,6 +1284,12 @@ class SyntheticWorkspaceRuntime {
     ; Offscreen mode hides a maximized window with minimize, because Windows owns its frame. Remember the state, so the entry restores it.
     if (hidesOffscreen && manageable && !isActive && !candidateDesired["fullscreen"] && !candidateDesired["minimized"] && currentState.Get("maximized", false) && !currentState.Get("minimized", false))
       candidateDesired["maximized"] := true
+    ; The backend minimizes the ghost copy of a hung window that it hides, and the window is minimized when it responds. Remember this, so the window is restored when its workspace is active and it responds.
+    if (manageable && hidesOffscreen && !isActive && !record.Responsive && !currentState.Get("minimized", false) && !candidateDesired["minimized"])
+      candidateDesired["hungMinimized"] := true
+    hungRestore := manageable && isActive && record.Responsive && candidateDesired.Get("hungMinimized", false) && currentState.Get("minimized", false)
+    if (manageable && isActive && record.Responsive && candidateDesired.Has("hungMinimized"))
+      candidateDesired.Delete("hungMinimized")
     if (!isRepairPass)
       this._transactionCandidates[record.RuntimeRecordId] := this._cloneValue(candidateDesired)
     currentlyMaximized := currentState.Get("maximized", false) && !currentState.Get("minimized", false)
@@ -1298,6 +1304,8 @@ class SyntheticWorkspaceRuntime {
       targetState["minimized"] := isActive ? !!candidateDesired["minimized"] : true
     if (isRequestedGroup && isActive)
       targetState["minimized"] := false
+    if (hungRestore)
+      targetState["minimized"] := !!candidateDesired["minimized"]
     if (this._starting || (this._repairingWorkspaceStack && !this._monitorTopologyChanged))
       targetState["geometry"] := currentState["geometry"].Clone()
     else if (isActive && this._isManageableRecord(record) && !IsObject(dropGeometry) && !candidateDesired.Get("tilePlacement", false)) {
@@ -1311,9 +1319,9 @@ class SyntheticWorkspaceRuntime {
     }
     role := this._getWindowRole(record, isActive)
     applyMaximized := IsObject(dropGeometry) && manageable && isActive && !!currentState.Get("maximized", false) != targetState["maximized"]
-    applyGeometry := (!this._repairingWorkspaceStack || this._monitorTopologyChanged) && !record.OwnerDecoration && manageable && (isActive || IsObject(dropGeometry)) && !targetState["minimized"] && (applyMaximized || !this._valuesEqual(currentState.Get("geometry", Map()), targetState["geometry"]))
+    applyGeometry := !hungRestore && (!this._repairingWorkspaceStack || this._monitorTopologyChanged) && !record.OwnerDecoration && manageable && (isActive || IsObject(dropGeometry)) && !targetState["minimized"] && (applyMaximized || !this._valuesEqual(currentState.Get("geometry", Map()), targetState["geometry"]))
     applyTopmost := manageable && !!currentState.Get("topmost", false) != targetState["topmost"]
-    applyMinimized := manageable && (hideByMinimize || isRequestedGroup) && !!currentState.Get("minimized", false) != targetState["minimized"]
+    applyMinimized := manageable && (hideByMinimize || isRequestedGroup || hungRestore) && !!currentState.Get("minimized", false) != targetState["minimized"]
     ; Windows restores the maximized frame of a window that was hidden by minimize. Do not write a normal frame to it.
     restoreHiddenMaximized := hidesOffscreen && hideByMinimize && !candidateDesired["fullscreen"] && isActive && currentState.Get("minimized", false) && !targetState["minimized"]
     if (restoreHiddenMaximized) {
@@ -1533,6 +1541,14 @@ class SyntheticWorkspaceRuntime {
         record.RestoredPlacementPending := false
         if (this._transactionAssignments.Has(record.RuntimeRecordId))
           record.IdentitySessionChanged := true
+      }
+    }
+    ; A hung window is not in the checked pass, but its queued target is its new desired state.
+    for entry in plan.Get("hungWindows", []) {
+      record := entry["record"]
+      if (IsObject(record) && entry.Has("candidateDesired")) {
+        record.State.Desired := this._cloneValue(entry["candidateDesired"])
+        record.RestoredPlacementPending := false
       }
     }
     for workspaceId, focusHistory in plan["focusHistories"]

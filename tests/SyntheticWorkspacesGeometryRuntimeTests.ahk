@@ -366,6 +366,36 @@ class SyntheticWorkspacesGeometryRuntimeTests {
       } finally fixture.Stop()
    }
 
+   T_AHiddenHungWindowIsRestoredWhenItsWorkspaceReturnsAndItResponds() {
+      fixture := SyntheticGeometryRuntimeFixture(false, true)
+      try {
+         source := fixture.Runtime.Cache.GetByHwnd(1001)
+         visible := Map("left", 100, "top", 80, "width", 400, "height", 300)
+         source.Responsive := false
+         fixture.Snapshots.SnapshotsByHwnd[1001]["responsive"] := false
+         Yunit.Assert(fixture.Runtime.SwitchWorkspace(fixture.DestinationWorkspaceId))
+         hidden := 0
+         for entry in fixture.Placement.Plans[1]["hungWindows"] {
+            if (entry["hwnd"] = 1001)
+               hidden := entry
+         }
+         Yunit.Assert(IsObject(hidden) && hidden["hide"] && source.State.Desired.Get("hungMinimized", false), "the hidden hung window is queued and marked as minimized by Haribol")
+         ; The window wakes up minimized, because its ghost got the minimize command.
+         source.Responsive := true
+         fixture.Snapshots.SnapshotsByHwnd[1001]["responsive"] := true
+         fixture.Snapshots.SnapshotsByHwnd[1001]["minimized"] := true
+         source.State.Observed["minimized"] := true
+         Yunit.Assert(fixture.Runtime.SwitchWorkspace(fixture.SourceWorkspaceId))
+         restore := 0
+         for windowPlan in fixture.Placement.Plans[fixture.Placement.Plans.Length]["windows"] {
+            if (windowPlan["hwnd"] = 1001)
+               restore := windowPlan
+         }
+         Yunit.Assert(IsObject(restore) && restore["applyMinimized"] && !restore["target"]["minimized"] && !restore["applyGeometry"] && SyntheticGeometryRuntimeValuesEqual(restore["target"]["geometry"], visible), "the return restores the window to its visible frame")
+         Yunit.Assert(!source.State.Desired.Has("hungMinimized"), "the mark is removed after the restore")
+      } finally fixture.Stop()
+   }
+
    T_CoverModeKeepsInactiveWindowsOnScreenBelowTheCovers() {
       fixture := SyntheticGeometryRuntimeFixture()
       try {
@@ -1089,6 +1119,7 @@ class SyntheticWorkspacesGeometryRuntimeTests {
                queued := entry
          }
          Yunit.assert(IsObject(queued) && SyntheticGeometryRuntimeValuesEqual(queued["geometry"], target) && !queued["hide"], "the hung window gets one queued move to the dropped frame")
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(record.State.Desired["geometry"], target), "the dropped frame becomes the desired frame")
          for windowPlan in plan["windows"]
             Yunit.assert(windowPlan["hwnd"] != record.Hwnd, "the hung window is not in the checked pass")
          Yunit.assert(fixture.Runtime.IsSwitchingEnabled(), "a hung window does not stop switching")

@@ -354,6 +354,12 @@ class SyntheticWorkspaceContractHiddenFrameBackend extends WindowsSyntheticWorks
     this.Hung := Map()
     this.Ghosts := Map()
     this.Queued := []
+    this.MinimizedGhosts := []
+  }
+
+  _minimizeGhost(ghostHwnd) {
+    this.MinimizedGhosts.Push(ghostHwnd)
+    return true
   }
 
   _ghostWindow(windowHwnd) => this.Ghosts.Get(windowHwnd, 0)
@@ -438,6 +444,17 @@ class SyntheticWorkspacesWindowsContractTests {
     Yunit.Assert(backend._isRectOutsideVirtualDesktop(backend.Frames[501]) && backend.Frames[502]["left"] = 600)
   }
 
+  T_AMovedHungWindowKeepsItsGhost() {
+    backend := SyntheticWorkspaceContractHiddenFrameBackend()
+    backend.Frames[711] := Map("left", 100, "top", 80, "width", 400, "height", 300)
+    backend.Frames[712] := Map("left", 100, "top", 80, "width", 400, "height", 300)
+    backend.Hung[711] := true
+    backend.Ghosts[711] := 712
+    plan := Map("windows", [], "hungWindows", [Map("hwnd", 711, "geometry", Map("left", 700, "top", 80, "width", 400, "height", 300), "hide", false, "hideOffscreen", false, "visibleFrame", 0, "applyGeometry", true)])
+    backend._moveHungWindows(plan)
+    Yunit.Assert(backend.Queued.Length = 1 && !backend.MinimizedGhosts.Length && InStr(plan["hungMoves"][1], "ghost=kept"), "a move on the active workspace queues only the move and never minimizes")
+  }
+
   T_AHungWindowAndItsSystemCopyGetOneQueuedMove() {
     backend := SyntheticWorkspaceContractHiddenFrameBackend()
     backend.Frames[701] := Map("left", 100, "top", 80, "width", 400, "height", 300)
@@ -447,13 +464,13 @@ class SyntheticWorkspacesWindowsContractTests {
     target := Map("left", 3100, "top", 80, "width", 400, "height", 300)
     plan := Map("transactionId", "switch-1", "windows", [], "hungWindows", [Map("hwnd", 701, "geometry", target, "hide", true, "hideOffscreen", true, "visibleFrame", backend.Frames[701].Clone(), "applyGeometry", true)])
     backend._moveHungWindows(plan)
-    Yunit.Assert(backend.Queued.Length = 3, "the window, its system copy, and one z-order change are queued")
+    Yunit.Assert(backend.Queued.Length = 2, "the window move and one z-order change are queued")
     Yunit.Assert(backend.Queued[1]["hwnd"] = 701 && backend.Queued[1]["flags"] & 0x4000 && backend.Queued[1]["left"] = 3100, "the hung window gets an asynchronous move")
-    Yunit.Assert(backend.Queued[2]["hwnd"] = 702 && backend.Queued[2]["left"] = 3100, "the system copy that the user sees moves too")
-    Yunit.Assert(backend.Queued[3]["hwnd"] = 701 && backend.Queued[3]["after"] = 1, "a hidden hung window gets a queued move to the bottom of the z-order")
-    Yunit.Assert(plan["hungMoves"].Length = 1 && InStr(plan["hungMoves"][1], "ghost=moved") && backend._hiddenByHwnd.Has(701), "the result is reported once and emergency restore knows the window")
+    Yunit.Assert(backend.Queued[2]["hwnd"] = 701 && backend.Queued[2]["after"] = 1, "a hidden hung window gets a queued move to the bottom of the z-order")
+    Yunit.Assert(backend.MinimizedGhosts.Length = 1 && backend.MinimizedGhosts[1] = 702, "the ghost copy that the user sees gets one minimize command")
+    Yunit.Assert(plan["hungMoves"].Length = 1 && InStr(plan["hungMoves"][1], "ghost=minimized") && backend._hiddenByHwnd.Has(701), "the result is reported once and emergency restore knows the window")
     backend._moveHungWindows(plan)
-    Yunit.Assert(backend.Queued.Length = 3 && !plan["hungMoves"].Length, "the same target is not queued again in the next pass")
+    Yunit.Assert(backend.Queued.Length = 2 && backend.MinimizedGhosts.Length = 1 && !plan["hungMoves"].Length, "the same target is not queued again in the next pass")
     backend.Hung.Delete(701)
     backend._moveHungWindows(Map("windows", [], "hungWindows", []))
     Yunit.Assert(!backend._hungMoveTargets.Has(701), "a window that responds again is forgotten")

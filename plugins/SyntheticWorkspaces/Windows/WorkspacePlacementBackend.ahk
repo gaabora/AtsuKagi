@@ -135,7 +135,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
     return this._windowFailureResult(plan)
   }
 
-  ; A window that is not responding cannot answer a normal move. Queue the move with SWP_ASYNCWINDOWPOS: Windows applies it when the window thread runs again, and the call never waits. A window on another workspace also gets a queued move to the bottom of the z-order. Also try to move the ghost copy that Windows shows while the window does not respond. A desktop probe on Windows 10 showed that the ghost refuses the write (error 5, access denied), so the user sees the window at its old place until it responds again. Each window gets one attempt per new target, and no attempt counts as a failure.
+  ; A window that is not responding cannot answer a normal move. Queue the move with SWP_ASYNCWINDOWPOS: Windows applies it when the window thread runs again, and the call never waits. A window on another workspace also gets a queued move to the bottom of the z-order. The ghost copy that Windows shows while the window does not respond cannot be moved (a desktop probe on Windows 10 got error 5, access denied), so a hidden window gets a posted minimize on its ghost instead. Each window gets one attempt per new target, and no attempt counts as a failure.
   _moveHungWindows(plan) {
     results := []
     for entry in plan.Get("hungWindows", []) {
@@ -154,11 +154,10 @@ class WindowsSyntheticWorkspacePlacementBackend {
       ; Remember a hidden frame, so emergency restore brings the window back when Haribol stops.
       if (queued)
         this._trackHiddenFrame(entry)
-      ghostMoved := false
-      if (ghostHwnd && this._isWindow(ghostHwnd)) {
-        ghostOuter := this._toOuterFrame(ghostHwnd, target)
-        ghostMoved := ghostOuter.Count && this._queueWindowPos(ghostHwnd, 0, ghostOuter, flags)
-      }
+      ; The ghost refuses SetWindowPos and ShowWindowAsync (access denied), but it accepts a posted minimize command, like a click on its own button. Windows then minimizes the real window when it responds; the runtime restores it on return.
+      ghostMinimized := false
+      if (entry["hide"] && ghostHwnd && this._isWindow(ghostHwnd))
+        ghostMinimized := this._minimizeGhost(ghostHwnd)
       lowered := false
       if (entry["hide"]) {
         bottomFlags := WindowsSyntheticWorkspacePlacementBackend.SWP_NOMOVE | WindowsSyntheticWorkspacePlacementBackend.SWP_NOSIZE | WindowsSyntheticWorkspacePlacementBackend.SWP_NOACTIVATE | WindowsSyntheticWorkspacePlacementBackend.SWP_NOOWNERZORDER | WindowsSyntheticWorkspacePlacementBackend.SWP_ASYNCWINDOWPOS
@@ -166,7 +165,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
       }
       record := entry.Get("record", 0)
       description := IsObject(record) && HasProp(record, "RuntimeRecordId") ? record.RuntimeRecordId " app=" (HasProp(record, "ExecutableName") ? record.ExecutableName : "") : "hwnd=" windowHwnd
-      results.Push(description " queued=" (queued ? 1 : 0) " ghost=" (ghostHwnd ? (ghostMoved ? "moved" : "failed") : "none") (entry["hide"] ? " bottom=" (lowered ? 1 : 0) : ""))
+      results.Push(description " queued=" (queued ? 1 : 0) " ghost=" (!ghostHwnd ? "none" : !entry["hide"] ? "kept" : ghostMinimized ? "minimized" : "failed") (entry["hide"] ? " bottom=" (lowered ? 1 : 0) : ""))
     }
     for windowHwnd in this._hungMoveTargets.Clone() {
       if (!this._isWindow(windowHwnd) || this._isResponsiveWindow(windowHwnd))
@@ -180,6 +179,11 @@ class WindowsSyntheticWorkspacePlacementBackend {
     try return DllCall("user32\GhostWindowFromHungWindow", "Ptr", windowHwnd, "Ptr")
     catch
       return 0
+  }
+
+  ; WM_SYSCOMMAND with SC_MINIMIZE. PostMessage does not wait for the window.
+  _minimizeGhost(ghostHwnd) {
+    return !!DllCall("PostMessage", "Ptr", ghostHwnd, "UInt", 0x112, "Ptr", 0xF020, "Ptr", 0)
   }
 
   _queueWindowPos(windowHwnd, insertAfterHwnd, geometry, flags) {

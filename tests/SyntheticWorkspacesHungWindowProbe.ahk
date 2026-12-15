@@ -54,10 +54,65 @@ ProbeProcess(windowHwnd) {
     return "unreadable(" readError.Message ")"
 }
 
+ProbeOwner(windowHwnd) {
+  ownerPid := 0
+  DllCall("GetWindowThreadProcessId", "Ptr", windowHwnd, "UInt*", &ownerPid)
+  return "pid=" ownerPid " exe=" ProbeProcess(windowHwnd) " integrity=" ProbeIntegrity(ownerPid)
+}
+
+; Read the integrity level of a process: 0x2000 medium, 0x3000 high (administrator), 0x4000 system. PROCESS_QUERY_LIMITED_INFORMATION is enough.
+ProbeIntegrity(processId) {
+  processHandle := DllCall("OpenProcess", "UInt", 0x1000, "Int", false, "UInt", processId, "Ptr")
+  if (!processHandle)
+    return "unreadable(error " A_LastError ")"
+  tokenHandle := 0
+  level := "unreadable"
+  if (DllCall("advapi32\OpenProcessToken", "Ptr", processHandle, "UInt", 0x0008, "Ptr*", &tokenHandle)) {
+    needed := 0
+    DllCall("advapi32\GetTokenInformation", "Ptr", tokenHandle, "Int", 25, "Ptr", 0, "UInt", 0, "UInt*", &needed)
+    label := Buffer(Max(needed, 64), 0)
+    if (DllCall("advapi32\GetTokenInformation", "Ptr", tokenHandle, "Int", 25, "Ptr", label, "UInt", label.Size, "UInt*", &needed)) {
+      sid := NumGet(label, 0, "Ptr")
+      count := NumGet(DllCall("advapi32\GetSidSubAuthorityCount", "Ptr", sid, "Ptr"), "UChar")
+      level := Format("0x{:X}", NumGet(DllCall("advapi32\GetSidSubAuthority", "Ptr", sid, "UInt", count - 1, "Ptr"), "UInt"))
+    }
+    DllCall("CloseHandle", "Ptr", tokenHandle)
+  }
+  DllCall("CloseHandle", "Ptr", processHandle)
+  return level
+}
+
 ProbeGhost(windowHwnd) {
   try return DllCall("user32\GhostWindowFromHungWindow", "Ptr", windowHwnd, "Ptr")
   catch
     return 0
+}
+
+ProbeGhostState(ghostHwnd) {
+  if (!ghostHwnd || !DllCall("IsWindow", "Ptr", ghostHwnd))
+    return "none"
+  return "iconic=" DllCall("IsIconic", "Ptr", ghostHwnd) " visible=" DllCall("IsWindowVisible", "Ptr", ghostHwnd) " rect=" ProbeRect(ghostHwnd)
+}
+
+ProbeMinimizeGhost(windowHwnd, ghostHwnd, startedAt, foreground) {
+  ; SW_SHOWMINNOACTIVE = 7
+  asyncOk := DllCall("ShowWindowAsync", "Ptr", ghostHwnd, "Int", 7)
+  asyncError := A_LastError
+  Sleep(400)
+  ProbeLine("ShowWindowAsync ok=" asyncOk " error=" asyncError " ghost " ProbeGhostState(ghostHwnd) " focusSame=" (DllCall("GetForegroundWindow", "Ptr") = foreground ? 1 : 0))
+  if (!DllCall("IsIconic", "Ptr", ghostHwnd) && DllCall("IsWindowVisible", "Ptr", ghostHwnd)) {
+    ; WM_SYSCOMMAND = 0x112, SC_MINIMIZE = 0xF020
+    postOk := DllCall("PostMessage", "Ptr", ghostHwnd, "UInt", 0x112, "Ptr", 0xF020, "Ptr", 0)
+    postError := A_LastError
+    Sleep(400)
+    ProbeLine("PostMessage SC_MINIMIZE ok=" postOk " error=" postError " ghost " ProbeGhostState(ghostHwnd) " focusSame=" (DllCall("GetForegroundWindow", "Ptr") = foreground ? 1 : 0))
+  }
+  while (DllCall("IsHungAppWindow", "Ptr", windowHwnd) && A_TickCount - startedAt < 40000)
+    Sleep(200)
+  Sleep(800)
+  ProbeLine("awake=" (A_TickCount - startedAt) " ms real iconic=" DllCall("IsIconic", "Ptr", windowHwnd) " visible=" DllCall("IsWindowVisible", "Ptr", windowHwnd) " rect=" ProbeRect(windowHwnd) " ghost=" ProbeGhostState(ghostHwnd))
+  ProbeLine("focus unchanged=" (DllCall("GetForegroundWindow", "Ptr") = foreground ? 1 : 0))
+  ProbeLine("PROBE DONE")
 }
 
 ProbeMain() {
@@ -80,10 +135,15 @@ ProbeMain() {
         break
       Sleep(100)
     }
-    ProbeLine("hung=" (hungAt ? hungAt " ms" : "no") " ghost=" (ghostHwnd ? ProbeRect(ghostHwnd) " class=" WinGetClass(ghostHwnd) " process=" ProbeProcess(ghostHwnd) : "no") " focusSame=" (DllCall("GetForegroundWindow", "Ptr") = foreground ? 1 : 0))
+    ProbeLine("hung=" (hungAt ? hungAt " ms" : "no") " ghost=" (ghostHwnd ? ProbeRect(ghostHwnd) " class=" WinGetClass(ghostHwnd) " owner " ProbeOwner(ghostHwnd) : "no") " probe integrity=" ProbeIntegrity(DllCall("GetCurrentProcessId")) " focusSame=" (DllCall("GetForegroundWindow", "Ptr") = foreground ? 1 : 0))
     if (!hungAt)
       throw Error("The test window did not become hung")
-    backend := WindowsSyntheticWorkspacePlacementBackend("offscreen")
+    ; With --minimize-ghost, try to minimize the system copy without activation, then report what the real window does when it wakes.
+    if (A_Args.Length > 1 && A_Args[2] = "--minimize-ghost") {
+      ProbeMinimizeGhost(windowHwnd, ghostHwnd, startedAt, foreground)
+      return
+    }
+    backend :=WindowsSyntheticWorkspacePlacementBackend("offscreen")
     moved := Map("left", 700, "top", 320, "width", 360, "height", 220)
     plan := Map("windows", [], "hungWindows", [Map("hwnd", windowHwnd, "geometry", moved, "hide", false, "hideOffscreen", false, "visibleFrame", 0, "applyGeometry", true)])
     callStarted := A_TickCount
