@@ -1144,6 +1144,9 @@ class SyntheticWorkspaceRuntime {
     for record in this.Cache.GetAll() {
       if (this._getWindowRole(record, false) = "ignored" || this._isInternalWindow(record.Hwnd))
         continue
+      ; A window that is not responding cannot move. Leave it out of the pass, so it does not make every switch a partial one. It stays on its workspace and in the overview.
+      if (!record.Responsive)
+        continue
       individualDrop := IsObject(overviewBatch) ? overviewBatch.Frames.Get(record.RuntimeRecordId, drop) : drop
       windowPlan := this._buildWindowPlan(record, sourceWorkspaceId, destinationWorkspaceId, rollbackSnapshot, individualDrop)
       if (IsObject(overviewBatch) && overviewBatch.Frames.Has(record.RuntimeRecordId)) {

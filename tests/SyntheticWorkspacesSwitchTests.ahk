@@ -1570,8 +1570,9 @@ class SyntheticWorkspacesSwitchTests {
          empty["geometry"] := Map("left", 0, "top", 0, "width", 0, "height", 0)
          snapshots.SetSnapshot(empty)
          runtime.SwitchWorkspace(destination)
-         ; A hung window stays managed and stays in the plan. The Windows backend skips its native writes.
+         ; A hung window stays managed, but no pass plans it: it cannot move, and a planned hung window made every switch partial.
          Yunit.assert(runtime.Cache.GetByHwnd(7692).Classification = "managed", "a hung window keeps its workspace")
+         Yunit.assert(!SyntheticSwitchTestPlanHas(placement.LastPlan, 7692), "a hung window is not in the pass")
          Yunit.assert(!SyntheticSwitchTestPlanHas(placement.LastPlan, 7691), "a zero-area window has no native work")
          Yunit.assert(runtime.GetWindowExclusionCounts()["window has no usable frame"] = 1)
          snapshots.SetSnapshot(original)
