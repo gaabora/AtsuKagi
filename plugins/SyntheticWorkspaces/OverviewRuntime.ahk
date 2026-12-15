@@ -31,6 +31,8 @@ class SyntheticWorkspaceOverviewRuntime {
     this._overviewSessionId := 0
     this._draft := Map()
     this._layoutDraft := Map()
+    ; True after the draft was refused on exit. The next Close then leaves without the draft, so a bad draft never locks the overview.
+    this._exitRefused := false
     this._draftRevision := 0
     this._draftBaseState := 0
     this._draftBasePins := Map()
@@ -471,6 +473,7 @@ class SyntheticWorkspaceOverviewRuntime {
     capturedFocusId := this._capturedFocusId
     this._capturedFocusId := ""
     this._open := false
+    this._exitRefused := false
     this._draft.Clear()
     this._borderColors.Clear()
     this._layoutDraft.Clear()
@@ -561,7 +564,7 @@ class SyntheticWorkspaceOverviewRuntime {
       if (ready)
         try this.Host.FinishDesktopTransition(false)
       if (this._open && this._running && sessionId = this._overviewSessionId && context["command"] = "CloseWorkspaceOverview"
-        && ((!this._draft.Count && !this._layoutDraft.Count) || !this.Runtime.IsSwitchingEnabled()))
+        && ((!this._draft.Count && !this._layoutDraft.Count) || this._exitRefused || !this.Runtime.IsSwitchingEnabled()))
         return 0
       throw Error("The desktop transition could not start. The workspace was not changed.")
     }
@@ -584,6 +587,14 @@ class SyntheticWorkspaceOverviewRuntime {
 
   _exitV2(workspaceId, focusRuntimeId, context, transition:=0) {
     closing := workspaceId = ""
+    if (closing && this._exitRefused && (this._draft.Count || this._layoutDraft.Count)) {
+      details := context.Clone()
+      details["windowCount"] := this._draft.Count
+      details["layoutCount"] := this._layoutDraft.Count
+      this._trace("overview.draft-discarded", details, -1, "warn")
+      this._draft.Clear()
+      this._layoutDraft.Clear()
+    }
     if (closing && ((!this._draft.Count && !this._layoutDraft.Count) || !this.Runtime.IsSwitchingEnabled())) {
       restoreFocus := IsObject(transition) || !HasMethod(this.Host, "BeginDesktopTransition")
       try return this._close(restoreFocus, context.Get("requestId", ""), IsObject(transition))
@@ -600,15 +611,25 @@ class SyntheticWorkspaceOverviewRuntime {
     }
     this.Runtime.Model.GetWorkspace(workspaceId)
     present := IsObject(transition) ? this._finishDesktopTransition.Bind(this, transition, true) : 0
-    if (this._layoutDraft.Count)
-      committed := this.Runtime.ApplyOverviewDraft(workspaceId, this._clone(this._draft), focusRuntimeId, false, context, this._clone(this._layoutDraft), present)
-    else if (this._draft.Count)
-      committed := this.Runtime.ApplyOverviewDraft(workspaceId, this._clone(this._draft), focusRuntimeId, false, context, 0, present)
-    else if (focusRuntimeId != "")
-      committed := this.Runtime.FocusWorkspaceWindow(focusRuntimeId, context, present)
-    else committed := this.Runtime.SwitchWorkspace(workspaceId, context, present)
-    if (!committed)
-      throw Error("Window changes could not be applied. The overview is still open")
+    hasDraft := this._draft.Count || this._layoutDraft.Count
+    try {
+      if (this._layoutDraft.Count)
+        committed := this.Runtime.ApplyOverviewDraft(workspaceId, this._clone(this._draft), focusRuntimeId, false, context, this._clone(this._layoutDraft), present)
+      else if (this._draft.Count)
+        committed := this.Runtime.ApplyOverviewDraft(workspaceId, this._clone(this._draft), focusRuntimeId, false, context, 0, present)
+      else if (focusRuntimeId != "")
+        committed := this.Runtime.FocusWorkspaceWindow(focusRuntimeId, context, present)
+      else committed := this.Runtime.SwitchWorkspace(workspaceId, context, present)
+    } catch Error as applyError {
+      if (hasDraft)
+        this._exitRefused := true
+      throw hasDraft ? Error(applyError.Message ". Close the overview again to discard the changes") : applyError
+    }
+    if (!committed) {
+      if (hasDraft)
+        this._exitRefused := true
+      throw Error(hasDraft ? "Window changes could not be applied. Close the overview again to discard the changes" : "The workspace could not be changed. The overview is still open")
+    }
     try return this._close(false, context.Get("requestId", ""), IsObject(transition))
     finally this._finishDesktopTransition(transition, true)
   }
@@ -652,6 +673,8 @@ class SyntheticWorkspaceOverviewRuntime {
         this._stageLayoutDraft(payload, state, target, viewMonitor)
       else
         this._stageDraftFrame(payload["runtimeRecordId"], payload["workspaceId"], target, state, viewMonitor, isResize)
+      ; A changed draft gets a new apply attempt before Close discards it.
+      this._exitRefused := false
       this.LastError := ""
       state := this._projectDraft(this._draftBaseState)
       state["lastError"] := ""
@@ -752,6 +775,9 @@ class SyntheticWorkspaceOverviewRuntime {
       for runtimeId, frame in frames {
         if (!cards.Has(runtimeId) || claimed.Has(runtimeId) || otherMonitorTiles.Has(runtimeId) || (runtimeId = movedId ? movedTo != workspaceId : cards[runtimeId].WorkspaceId != workspaceId))
           throw ValueError("A tile refers to the wrong workspace or window")
+        ; Use the same rule as the apply step, so a staged tile does not fail later.
+        if (HasMethod(this.Runtime, "GetOverviewTileRefusal") && (refusal := this.Runtime.GetOverviewTileRefusal(runtimeId, monitorKey)) != "")
+          throw ValueError("This window cannot use a tile: " runtimeId " " refusal)
         claimed[runtimeId] := true
       }
       changes[workspaceId] := {Enabled: update["enabled"], Root: root, OldFrames: oldFrames, Frames: frames}

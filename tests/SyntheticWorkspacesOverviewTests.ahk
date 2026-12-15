@@ -383,6 +383,27 @@ class SyntheticOverviewOutlineDouble {
 }
 
 class SyntheticWorkspacesOverviewTests {
+  T54_V2SecondCloseAfterARefusedDraftLeavesWithoutApplying() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Overview.UseOverviewV2 := true
+      fixture.Overview.Show()
+      record := fixture.Runtime.Cache.GetByHwnd(1001)
+      state := fixture.Overview.GetState()
+      frame := Map("monitorKey", "monitor-a", "left", 200, "top", 80, "width", 400, "height", 300)
+      payload := Map("requestId", "stage-bad-draft", "basedOnRevision", state["commandRevision"], "overviewSessionId", state["overviewSessionId"], "runtimeRecordId", record.RuntimeRecordId, "workspaceId", record.WorkspaceId, "placement", frame)
+      sender := Map("key", "monitor-a", "workLeft", 0, "workTop", 0, "workWidth", 1000, "workHeight", 800)
+      Yunit.assert(fixture.Overview.HandleCommand("MoveWorkspaceWindow", payload, sender)["ok"])
+      fixture.Runtime.DraftRefuses := true
+      refused := fixture.Request("CloseWorkspaceOverview", 0, "close-refused")
+      Yunit.assert(!refused["ok"] && fixture.Overview.IsOpen() && fixture.Runtime.DraftApplyCount = 1, "the first Close tries the draft and keeps the overview open")
+      Yunit.assert(InStr(refused["error"]["message"], "Close the overview again"), "the refusal tells the user how to leave")
+      closed := fixture.Request("CloseWorkspaceOverview", 0, "close-discards")
+      Yunit.assert(closed["ok"] && !fixture.Overview.IsOpen() && fixture.Runtime.DraftApplyCount = 1, "the second Close leaves without the refused draft")
+      Yunit.assert(record.WorkspaceId = "workspace-1" && fixture.Runtime.IsSwitchingEnabled())
+    } finally fixture.Stop()
+  }
+
   T53_V2PlacementFailureDismissesTheStoppedOverview() {
     fixture := SyntheticOverviewFixture()
     try {

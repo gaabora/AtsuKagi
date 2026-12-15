@@ -1747,11 +1747,26 @@ class SyntheticWorkspaceRuntime {
   }
 
   _prepareOverviewBatch(destinationWorkspaceId, edits:=0, focusRuntimeId:="", layouts:=0) {
-    batch := {Edits: Map(), ActiveDrops: [], Frames: Map(), Deferred: this._deferredOverviewPlacements.Clone(), Layouts: Map(), SessionLayouts: this._sessionTileLayouts, Requests: layouts}
+    batch := {Edits: Map(), ActiveDrops: [], Frames: Map(), Deferred: this._deferredOverviewPlacements.Clone(), Layouts: Map(), SessionLayouts: this._sessionTileLayouts, Requests: layouts, DroppedTiles: Map(), PrunedLayouts: Map()}
     framesById := this._prepareLayoutChanges(batch, edits)
     if (edits is Map) {
-      for runtimeRecordId, edit in edits {
+      for runtimeRecordId, edit in edits.Clone() {
         record := this.Cache.GetByRuntimeId(runtimeRecordId)
+        if (edit is Map && edit.Get("layoutKind", "") = "tile") {
+          ; A dropped tile keeps the window where it is now.
+          if (batch.DroppedTiles.Has(runtimeRecordId)) {
+            edits.Delete(runtimeRecordId)
+            continue
+          }
+          ; A pruned tree gives the remaining tiles new frames. Use the frames that native placement calculated.
+          frame := framesById.Get(runtimeRecordId, 0)
+          if (IsObject(frame) && batch.PrunedLayouts.Has(frame.WorkspaceId "|" frame.MonitorKey)) {
+            edit := edit.Clone()
+            for field in ["left", "top", "width", "height"]
+              edit[field] := frame.Geometry[field]
+            edits[runtimeRecordId] := edit
+          }
+        }
         drop := this._prepareOverviewEdit(record, edit)
         layoutKind := edit.Get("layoutKind", "")
         frame := framesById.Get(runtimeRecordId, 0)
@@ -1831,18 +1846,10 @@ class SyntheticWorkspaceRuntime {
             nativeLayouts.Delete(monitorKey)
           continue
         }
+        root := this._pruneTileRoot(batch, edits, root, workspaceId, monitor, framesById)
         profiles := Map()
         for runtimeRecordId, frame in SyntheticWorkspaceTiles.GetFrames(root, monitor) {
           record := this.Cache.GetByRuntimeId(runtimeRecordId)
-          if (!this._canTileRecord(record, monitor) || framesById.Has(runtimeRecordId))
-            throw ValueError("A window cannot use this tile on the selected monitor")
-          frameEdit := edits.Get(runtimeRecordId, 0)
-          finalWorkspace := frameEdit is Map ? frameEdit.Get("workspaceId", record.WorkspaceId) : record.WorkspaceId
-          if (finalWorkspace != workspaceId)
-            throw ValueError("A tile contains a window from another workspace")
-          original := record.State.Observed["geometry"]
-          if (frame["width"] < Min(160, original["width"]) || frame["height"] < Min(64, original["height"]))
-            throw ValueError("A window does not fit its tile")
           framesById[runtimeRecordId] := {WorkspaceId: workspaceId, MonitorKey: monitorKey, Geometry: frame}
           if (record.IdentitySaveEligible && record.MatchedProfileId != "")
             profiles[runtimeRecordId] := record.MatchedProfileId
@@ -1854,6 +1861,44 @@ class SyntheticWorkspaceRuntime {
       batch.Layouts[workspaceId] := nativeLayouts
     }
     return framesById
+  }
+
+  ; Remove every tile that cannot be applied now, so one closed, moved, minimized or maximized window does not block the rest of the draft. The window keeps its current frame and floats. A smaller tree gives larger tiles, so repeat until every remaining tile fits.
+  _pruneTileRoot(batch, edits, root, workspaceId, monitor, framesById) {
+    loop 33 {
+      dropped := Map()
+      kept := Map()
+      for runtimeRecordId, frame in SyntheticWorkspaceTiles.GetFrames(root, monitor) {
+        record := this.Cache.GetByRuntimeId(runtimeRecordId)
+        reason := this._tileRefusalReason(record, monitor)
+        if (reason = "" && framesById.Has(runtimeRecordId))
+          reason := "used-by-another-tile"
+        if (reason = "") {
+          frameEdit := edits is Map ? edits.Get(runtimeRecordId, 0) : 0
+          finalWorkspace := frameEdit is Map ? frameEdit.Get("workspaceId", record.WorkspaceId) : record.WorkspaceId
+          if (finalWorkspace != workspaceId)
+            reason := "moved-to-another-workspace"
+        }
+        if (reason = "") {
+          original := record.State.Observed["geometry"]
+          if (frame["width"] < Min(160, original["width"]) || frame["height"] < Min(64, original["height"]))
+            reason := "tile-too-small"
+        }
+        if (reason = "")
+          kept[runtimeRecordId] := runtimeRecordId
+        else
+          dropped[runtimeRecordId] := reason
+      }
+      if (!dropped.Count)
+        return root
+      for runtimeRecordId, reason in dropped {
+        batch.DroppedTiles[runtimeRecordId] := reason
+        this._trace("overview.tile-dropped", Map("runtimeRecordId", runtimeRecordId, "destinationWorkspaceId", workspaceId, "reason", reason), -1, "warn")
+      }
+      batch.PrunedLayouts[workspaceId "|" monitor["key"]] := true
+      root := SyntheticWorkspaceTiles.MapIds(root, kept)
+    }
+    throw ValueError("The tile layout could not be reduced to windows that fit")
   }
 
   _keepsPriorTile(record, monitorKey, requests) {
@@ -1892,9 +1937,41 @@ class SyntheticWorkspaceRuntime {
     return SyntheticWorkspaceTiles.MapIds(root, ids)
   }
 
-  _canTileRecord(record, monitor) {
-    return monitor is Map && this._canPositionDropWindow(record) && record.Classification = "managed" && !record.OwnerHwnd && (!record.RootOwnerHwnd || record.RootOwnerHwnd = record.Hwnd)
-      && record.Pid && record.State.Observed.Get("resizable", false) && SyntheticWorkspaceGeometry.FindMonitorForRect(this._planningFrame(record), this._monitors)["key"] = monitor["key"]
+  _canTileRecord(record, monitor) => this._tileRefusalReason(record, monitor) = ""
+
+  ; Return the first condition that keeps a window out of a tile, or "" when the window can use a tile on this monitor.
+  _tileRefusalReason(record, monitor) {
+    if (!(monitor is Map))
+      return "monitor-unavailable"
+    if (!IsObject(record))
+      return "window-closed"
+    if (record.Classification != "managed")
+      return "classification=" record.Classification
+    if (record.OwnerHwnd || (record.RootOwnerHwnd && record.RootOwnerHwnd != record.Hwnd))
+      return "owned-window"
+    if (!record.Pid)
+      return "no-process"
+    if (!this._canPositionDropWindow(record)) {
+      observed := record.State.Observed
+      desired := record.State.Desired
+      for flag in ["minimized", "maximized", "fullscreen"] {
+        if (observed.Get(flag, false) || desired.Get(flag, false))
+          return "state=" flag
+      }
+      if (!observed.Get("visible", false) || observed.Get("cloaked", false))
+        return "not-visible"
+      return "not-responding-or-unreadable"
+    }
+    if (!record.State.Observed.Get("resizable", false))
+      return "not-resizable"
+    if (SyntheticWorkspaceGeometry.FindMonitorForRect(this._planningFrame(record), this._monitors)["key"] != monitor["key"])
+      return "other-monitor"
+    return ""
+  }
+
+  ; Return "" when the overview may put this window in a tile on this monitor, or the safe reason when it may not.
+  GetOverviewTileRefusal(runtimeRecordId, monitorKey) {
+    return this._tileRefusalReason(this.Cache.GetByRuntimeId(runtimeRecordId), this._findMonitorByKey(monitorKey))
   }
 
   _prepareActiveTileDrops(workspaceId, batch) {

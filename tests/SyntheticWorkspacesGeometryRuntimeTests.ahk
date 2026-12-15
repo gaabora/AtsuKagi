@@ -1124,6 +1124,52 @@ class SyntheticWorkspacesGeometryRuntimeTests {
          Yunit.assert(fixture.Placement.ApplyCount = 1 && fixture.Placement.RollbackCount = 1 && SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[record.Hwnd]["geometry"], prior))
       } finally fixture.Stop()
    }
+
+   T28_DraftDropsATileThatCannotBeAppliedAndAppliesTheRest() {
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         fixture.Runtime.TilingEnabled := true
+         workspaceId := fixture.DestinationWorkspaceId
+         monitor := fixture.Monitors.Secondary
+         standalone := Map("left", 2100, "top", 100, "width", 400, "height", 300)
+         for windowHwnd in [1003, 1004]
+            fixture.Snapshots.AddWindow(windowHwnd, standalone)
+         fixture.Runtime.Refresh()
+         roots := []
+         for windowHwnd in [1002, 1003, 1004] {
+            record := fixture.Runtime.Cache.GetByHwnd(windowHwnd)
+            record.AssignWorkspace(workspaceId)
+            roots.Push(Map("windowId", record.RuntimeRecordId))
+         }
+         split := Map("axis", "x", "share", 500, "first", roots[1], "second", Map("axis", "y", "share", 500, "first", roots[2], "second", roots[3]))
+         frames := SyntheticWorkspaceTiles.GetFrames(split, monitor)
+         edits := Map()
+         for runtimeId, frame in frames {
+            record := fixture.Runtime.Cache.GetByRuntimeId(runtimeId)
+            edit := CreateSyntheticOverviewDraftEdit(fixture, record, workspaceId, frame, monitor)
+            edit["layoutKind"] := "tile"
+            edits[runtimeId] := edit
+         }
+         ; The user minimizes one tiled window and moves another one to a different workspace before the draft is applied.
+         fixture.Snapshots.SnapshotsByHwnd[1003]["minimized"] := true
+         fixture.Runtime.Refresh()
+         movedRecord := fixture.Runtime.Cache.GetByHwnd(1004)
+         edits[movedRecord.RuntimeRecordId]["workspaceId"] := fixture.SourceWorkspaceId
+         edits[movedRecord.RuntimeRecordId].Delete("layoutKind")
+         movedFrame := movedRecord.State.Observed["geometry"].Clone()
+         for field in ["left", "top", "width", "height"]
+            edits[movedRecord.RuntimeRecordId][field] := movedFrame[field]
+         layouts := Map(workspaceId, Map("monitor-b", Map("enabled", true, "root", split)))
+         Yunit.assert(fixture.Runtime.ApplyOverviewDraft(fixture.SourceWorkspaceId, edits, "", true, 0, layouts), "one window that cannot use its tile must not block the rest of the draft")
+         root := fixture.Runtime.GetOverviewTileRoot(workspaceId, "monitor-b")
+         Yunit.assert(root is Map && root.Has("windowId") && root["windowId"] = fixture.DestinationRecord.RuntimeRecordId, "the remaining window gets the whole tile tree")
+         Yunit.assert(movedRecord.WorkspaceId = fixture.SourceWorkspaceId, "the moved window keeps its new workspace")
+         Yunit.assert(fixture.Runtime.IsSwitchingEnabled())
+         Yunit.assert(fixture.Runtime.SwitchWorkspace(workspaceId))
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1002]["geometry"], SyntheticWorkspaceTiles.GetFrames(root, monitor)[fixture.DestinationRecord.RuntimeRecordId]), "the remaining tile uses the frame of the smaller tree")
+         Yunit.assert(fixture.Runtime.GetOverviewTileRefusal(fixture.Runtime.Cache.GetByHwnd(1003).RuntimeRecordId, "monitor-b") = "state=minimized", "the refusal names the failed condition")
+      } finally fixture.Stop()
+   }
 }
 
 CreateSyntheticOverviewDraftEdit(fixture, record, workspaceId, target, monitor) {
