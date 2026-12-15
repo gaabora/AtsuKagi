@@ -10,12 +10,9 @@
     "bhughes339.replacerules",
     "boukichi.git-exclude",
     "ctf0.macros",
-    "dbaeumer.vscode-eslint",
     "denoland.vscode-deno",
     "dotjoshjohnson.xml",
     "eamodio.gitlens",
-    "embarcaderotechnologies.delphilsp",
-    "esbenp.prettier-vscode",
     "github.github-vscode-theme",
     "gruntfuggly.todo-tree",
     "gxl.git-graph",
@@ -39,7 +36,6 @@
     "tyriar.sort-lines",
     "vandanpatel.collapse-all-code",
     "wmaurer.change-case",
-    "xdebug.php-debug",
     "yandeu.five-server",
     "yzhang.markdown-all-in-one"
 	]
