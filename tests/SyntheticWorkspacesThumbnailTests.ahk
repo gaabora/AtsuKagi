@@ -368,6 +368,54 @@ class SyntheticWorkspacesThumbnailTests {
     Yunit.Assert(fixture.Worker.Jobs.Length = 2 && fixture.Worker.Canceled = 0 && !fixture.Timer, "a finished former-view job needs no worker cancellation or timer")
     Yunit.Assert(fixture.Updates.Length = 1 && fixture.Coordinator.GetImage(record.RuntimeRecordId)["generation"] = fixture.Updates[1].generation, "do not publish or clear the retained image after hide")
   }
+
+  T20_CaptureRunsWhenWorkspaceSwitchingIsStopped() {
+    fixture := WorkspaceThumbnailCoordinatorFixture()
+    fixture.Switching := false
+    record := fixture.AddRecord()
+    fixture.Show(record)
+    fixture.Advance(1)
+    Yunit.Assert(fixture.Worker.Jobs.Length = 1, "a stopped engine still captures previews")
+    fixture.Complete(1)
+    Yunit.Assert(fixture.Updates.Length = 1 && fixture.Updates[1].uri != "")
+  }
+
+  T21_CaptureResultsAndTheFirstImageAreTraced() {
+    fixture := WorkspaceThumbnailCoordinatorFixture()
+    first := fixture.AddRecord()
+    second := fixture.AddRecord(200, 2000)
+    fixture.Coordinator.SetPreviewVisible(Map(first.RuntimeRecordId, true, second.RuntimeRecordId, true))
+    fixture.Advance(1)
+    fixture.Now += 40
+    fixture.Complete(1, "")
+    fixture.Advance(1)
+    fixture.Complete(2)
+    captures := fixture.Diagnostics.Find("thumbnail.capture")
+    Yunit.Assert(captures.Length = 2 && captures[1].details["result"] = "empty" && captures[1].details["durationMs"] >= 40 && captures[2].details["result"] = "image")
+    firstImages := fixture.Diagnostics.Find("thumbnail.first-image")
+    Yunit.Assert(firstImages.Length = 1 && firstImages[1].details["runtimeRecordId"] = captures[2].details["runtimeRecordId"] && firstImages[1].details["sinceVisibleMs"] >= 40)
+    for entry in fixture.Diagnostics.Entries
+      for key, value in entry.details
+        Yunit.Assert(!InStr(value, "data:image"), "the journal never holds image data")
+  }
+}
+
+class WorkspaceThumbnailTestDiagnostics {
+  __New() {
+    this.Entries := []
+  }
+
+  Write(stage, details:=0, startedAt:=-1, level:="debug") {
+    this.Entries.Push({stage: stage, details: details, level: level})
+  }
+
+  Find(stage) {
+    found := []
+    for entry in this.Entries
+      if (entry.stage = stage)
+        found.Push(entry)
+    return found
+  }
 }
 
 class WorkspaceThumbnailTestWorker {
@@ -401,6 +449,8 @@ class WorkspaceThumbnailCoordinatorFixture {
     this.Due := -1
     this.Timer := 0
     this.Ready := true
+    this.Switching := true
+    this.Diagnostics := WorkspaceThumbnailTestDiagnostics()
     this.Mode := "resize"
     this.Protected := false
     this.LivePid := 0
@@ -410,8 +460,9 @@ class WorkspaceThumbnailCoordinatorFixture {
     this.Coordinator.Start()
   }
 
-  IsSwitchingEnabled() => true
-  CanStartThumbnailWork() => this.Ready
+  IsSwitchingEnabled() => this.Switching
+  CanStartThumbnailWork() => this.Switching && this.Ready
+  CanCaptureThumbnails() => this.Ready
   IsCaptureProtected(windowHwnd) => this.Protected
   IsThumbnailTargetCurrent(windowHwnd, expectedPid) => !this.LivePid || this.LivePid = expectedPid
 

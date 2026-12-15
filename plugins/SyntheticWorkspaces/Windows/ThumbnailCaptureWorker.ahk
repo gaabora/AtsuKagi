@@ -1,6 +1,9 @@
+; Starts one ThumbnailCaptureHelper.exe in serve mode and keeps it while captures continue.
+; Each Start sends one request and gets one reply. The helper stops after IdleMs without a request, on a timeout, on a protocol error, or at exit.
 class WindowsSyntheticWorkspaceThumbnailCaptureWorker {
   static MaxPacketBytes := 12 + 262144
   static CaptureTimeoutMs := 1500
+  static IdleMs := 10000
 
   __New(helperPath:="") {
     if (helperPath = "")
@@ -8,15 +11,21 @@ class WindowsSyntheticWorkspaceThumbnailCaptureWorker {
     isLocalExe := RegExMatch(helperPath, 'i)^[A-Z]:\\[^"]+\.exe$')
     attributes := isLocalExe ? FileExist(helperPath) : ""
     this._helperPath := attributes != "" && !InStr(attributes, "D") ? helperPath : ""
-    this._lease := 0
+    this._session := 0
+    this._job := 0
+    this._idleTimer := this._onIdle.Bind(this)
+    this._onExitCallback := this._onExit.Bind(this)
+    ; Number of helper processes started. Diagnostic and test use only.
+    this.SessionStarts := 0
   }
 
   Available() {
     return this._helperPath != ""
   }
 
+  ; True while a request waits for its reply, also after Cancel.
   Busy() {
-    return IsObject(this._lease)
+    return IsObject(this._job)
   }
 
   Start(windowHwnd, processId, onResult) {
@@ -25,79 +34,131 @@ class WindowsSyntheticWorkspaceThumbnailCaptureWorker {
     previousCritical := A_IsCritical
     Critical "On"
     try {
-      if (this._lease)
+      if (IsObject(this._job))
         return false
-      lease := {
-        readHandle: 0, writeHandle: 0, nullHandle: 0, eventHandle: 0, processHandle: 0,
-        overlapped: Buffer(3 * A_PtrSize + 8, 0), packet: Buffer(WindowsSyntheticWorkspaceThumbnailCaptureWorker.MaxPacketBytes + 1),
-        bytes: 0, pending: false, eof: false, cancelling: false, callback: onResult, timer: this._poll.Bind(this), onExit: this._onExit.Bind(this),
-        deadline: this._now() + WindowsSyntheticWorkspaceThumbnailCaptureWorker.CaptureTimeoutMs
-      }
-      this._lease := lease
-      if (!this._openPipe(lease) || !this._startHelper(lease, this._commandLine(windowHwnd, processId))) {
-        this._cancelLease(lease)
+      if (!IsObject(this._session) && !this._openSession())
+        return false
+      SetTimer(this._idleTimer, 0)
+      session := this._session
+      request := Buffer(16, 0)
+      NumPut("UInt", 0x31514854, "UInt", processId, "UInt64", windowHwnd, request)
+      written := 0
+      if (!DllCall("WriteFile", "Ptr", session.requestHandle, "Ptr", request, "UInt", 16, "UInt*", &written, "Ptr", 0, "Int") || written != 16) {
+        this._closeSession(session)
         return false
       }
-      this._closeHandle(lease.writeHandle)
-      lease.writeHandle := 0
-      this._closeHandle(lease.nullHandle)
-      lease.nullHandle := 0
-      OnExit(lease.onExit)
-      SetTimer(lease.timer, 15)
+      session.bytes := 0
+      this._job := {callback: onResult, cancelled: false, deadline: this._now() + WindowsSyntheticWorkspaceThumbnailCaptureWorker.CaptureTimeoutMs}
+      SetTimer(session.timer, 15)
       return true
     } catch {
-      if (IsSet(lease))
-        this._cancelLease(lease)
+      if (IsObject(this._session))
+        this._closeSession(this._session)
+      this._job := 0
       return false
     } finally Critical previousCritical
   }
 
+  ; Drop the reply of the current request. The helper keeps running, so Busy stays true until the reply or the timeout.
   Cancel() {
     previousCritical := A_IsCritical
     Critical "On"
     try {
-      if (this._lease)
-        this._cancelLease(this._lease)
+      if (IsObject(this._job)) {
+        this._job.cancelled := true
+        this._job.callback := 0
+      }
     } finally Critical previousCritical
   }
 
-  _openPipe(lease) {
+  ; Stop the helper now. A pending reply is dropped.
+  Shutdown() {
+    previousCritical := A_IsCritical
+    Critical "On"
+    try {
+      SetTimer(this._idleTimer, 0)
+      if (IsObject(this._session))
+        this._closeSession(this._session)
+      this._job := 0
+    } finally Critical previousCritical
+  }
+
+  _openSession() {
+    session := {
+      readHandle: 0, writeHandle: 0, nullHandle: 0, eventHandle: 0, processHandle: 0, requestHandle: 0, requestReadHandle: 0, processId: 0,
+      overlapped: Buffer(3 * A_PtrSize + 8, 0), packet: Buffer(WindowsSyntheticWorkspaceThumbnailCaptureWorker.MaxPacketBytes + 1),
+      bytes: 0, pending: false, closing: false
+    }
+    session.timer := this._poll.Bind(this, session)
+    this._session := session
+    if (!this._openPipe(session) || !this._openRequestPipe(session) || !this._startHelper(session, this._commandLine())) {
+      this._closeSession(session)
+      return false
+    }
+    this._closeHandle(session.writeHandle)
+    session.writeHandle := 0
+    this._closeHandle(session.nullHandle)
+    session.nullHandle := 0
+    this._closeHandle(session.requestReadHandle)
+    session.requestReadHandle := 0
+    this.SessionStarts += 1
+    OnExit(this._onExitCallback)
+    return true
+  }
+
+  _openPipe(session) {
     guid := Buffer(16, 0)
     guidText := Buffer(78, 0)
     if (DllCall("Ole32\CoCreateGuid", "Ptr", guid, "Int") != 0 || !DllCall("Ole32\StringFromGUID2", "Ptr", guid, "Ptr", guidText, "Int", 39, "Int"))
       return false
     pipeName := "\\.\pipe\Haribol.Thumbnail." StrGet(guidText, "UTF-16")
     ; Inbound, overlapped, first instance, byte mode, local clients only.
-    lease.readHandle := DllCall("CreateNamedPipeW", "Str", pipeName, "UInt", 0x40080001, "UInt", 8, "UInt", 1, "UInt", 0, "UInt", 65536, "UInt", 0, "Ptr", 0, "Ptr")
-    if (lease.readHandle = -1)
+    session.readHandle := DllCall("CreateNamedPipeW", "Str", pipeName, "UInt", 0x40080001, "UInt", 8, "UInt", 1, "UInt", 0, "UInt", 65536, "UInt", 0, "Ptr", 0, "Ptr")
+    if (session.readHandle = -1)
       return false
-    lease.eventHandle := DllCall("CreateEventW", "Ptr", 0, "Int", true, "Int", false, "Ptr", 0, "Ptr")
-    if (!lease.eventHandle)
+    session.eventHandle := DllCall("CreateEventW", "Ptr", 0, "Int", true, "Int", false, "Ptr", 0, "Ptr")
+    if (!session.eventHandle)
       return false
-    NumPut("Ptr", lease.eventHandle, lease.overlapped, 2 * A_PtrSize + 8)
+    NumPut("Ptr", session.eventHandle, session.overlapped, 2 * A_PtrSize + 8)
 
-    security := Buffer(3 * A_PtrSize, 0)
-    NumPut("UInt", security.Size, security, 0)
-    NumPut("Int", true, security, 2 * A_PtrSize)
+    security := this._inheritableSecurity()
     ; Identification-only context. The connected writer must be local and ours.
-    lease.writeHandle := DllCall("CreateFileW", "Str", pipeName, "UInt", 0x40000000, "UInt", 0, "Ptr", security, "UInt", 3, "UInt", 0x00110080, "Ptr", 0, "Ptr")
-    if (lease.writeHandle = -1)
+    session.writeHandle := DllCall("CreateFileW", "Str", pipeName, "UInt", 0x40000000, "UInt", 0, "Ptr", security, "UInt", 3, "UInt", 0x00110080, "Ptr", 0, "Ptr")
+    if (session.writeHandle = -1)
       return false
-    if (!DllCall("ConnectNamedPipe", "Ptr", lease.readHandle, "Ptr", lease.overlapped, "Int")) {
+    if (!DllCall("ConnectNamedPipe", "Ptr", session.readHandle, "Ptr", session.overlapped, "Int")) {
       pipeError := A_LastError
-      lease.pending := pipeError = 997
+      session.pending := pipeError = 997
       if (pipeError != 535)
         return false
     }
 
     clientPid := 0
-    if (!DllCall("GetNamedPipeClientProcessId", "Ptr", lease.readHandle, "UInt*", &clientPid, "Int") || clientPid != DllCall("GetCurrentProcessId", "UInt"))
+    if (!DllCall("GetNamedPipeClientProcessId", "Ptr", session.readHandle, "UInt*", &clientPid, "Int") || clientPid != DllCall("GetCurrentProcessId", "UInt"))
       return false
-    lease.nullHandle := DllCall("CreateFileW", "Str", "NUL", "UInt", 0xC0000000, "UInt", 3, "Ptr", security, "UInt", 3, "UInt", 0x80, "Ptr", 0, "Ptr")
-    return lease.nullHandle != -1
+    session.nullHandle := DllCall("CreateFileW", "Str", "NUL", "UInt", 0xC0000000, "UInt", 3, "Ptr", security, "UInt", 3, "UInt", 0x80, "Ptr", 0, "Ptr")
+    return session.nullHandle != -1
   }
 
-  _startHelper(lease, commandLine) {
+  ; Anonymous pipe for requests. Only the read side is inherited by the helper.
+  _openRequestPipe(session) {
+    readHandle := 0
+    writeHandle := 0
+    if (!DllCall("CreatePipe", "Ptr*", &readHandle, "Ptr*", &writeHandle, "Ptr", this._inheritableSecurity(), "UInt", 4096, "Int"))
+      return false
+    session.requestReadHandle := readHandle
+    session.requestHandle := writeHandle
+    return !!DllCall("SetHandleInformation", "Ptr", writeHandle, "UInt", 1, "UInt", 0, "Int")
+  }
+
+  _inheritableSecurity() {
+    security := Buffer(3 * A_PtrSize, 0)
+    NumPut("UInt", security.Size, security, 0)
+    NumPut("Int", true, security, 2 * A_PtrSize)
+    return security
+  }
+
+  _startHelper(session, commandLine) {
     attributeSize := 0
     DllCall("InitializeProcThreadAttributeList", "Ptr", 0, "UInt", 1, "UInt", 0, "UPtr*", &attributeSize, "Int")
     if (!attributeSize)
@@ -106,8 +167,8 @@ class WindowsSyntheticWorkspaceThumbnailCaptureWorker {
     if (!DllCall("InitializeProcThreadAttributeList", "Ptr", attributes, "UInt", 1, "UInt", 0, "UPtr*", &attributeSize, "Int"))
       return false
     try {
-      handles := Buffer(2 * A_PtrSize, 0)
-      NumPut("Ptr", lease.writeHandle, "Ptr", lease.nullHandle, handles)
+      handles := Buffer(3 * A_PtrSize, 0)
+      NumPut("Ptr", session.requestReadHandle, "Ptr", session.writeHandle, "Ptr", session.nullHandle, handles)
       if (!DllCall("UpdateProcThreadAttribute", "Ptr", attributes, "UInt", 0, "UPtr", 0x20002, "Ptr", handles, "UPtr", handles.Size, "Ptr", 0, "Ptr", 0, "Int"))
         return false
 
@@ -115,104 +176,109 @@ class WindowsSyntheticWorkspaceThumbnailCaptureWorker {
       startup := Buffer(startupInfoSize + A_PtrSize, 0)
       NumPut("UInt", startup.Size, startup)
       NumPut("UInt", 0x100, startup, A_PtrSize = 8 ? 60 : 44)
-      NumPut("Ptr", lease.nullHandle, "Ptr", lease.writeHandle, "Ptr", lease.nullHandle, startup, A_PtrSize = 8 ? 80 : 56)
+      NumPut("Ptr", session.requestReadHandle, "Ptr", session.writeHandle, "Ptr", session.nullHandle, startup, A_PtrSize = 8 ? 80 : 56)
       NumPut("Ptr", attributes.Ptr, startup, startupInfoSize)
       processInfo := Buffer(2 * A_PtrSize + 8, 0)
       writableCommand := Buffer(StrPut(commandLine, "UTF-16") * 2)
       StrPut(commandLine, writableCommand, "UTF-16")
-      ; STARTUPINFOEX with only stdout and NUL inherited. No console.
+      ; STARTUPINFOEX with only the request pipe, the reply pipe, and NUL inherited. No console.
       if (!DllCall("CreateProcessW", "Str", this._helperPath, "Ptr", writableCommand, "Ptr", 0, "Ptr", 0, "Int", true, "UInt", 0x08080000, "Ptr", 0, "Ptr", 0, "Ptr", startup, "Ptr", processInfo, "Int"))
         return false
-      lease.processHandle := NumGet(processInfo, "Ptr")
+      session.processHandle := NumGet(processInfo, "Ptr")
+      session.processId := NumGet(processInfo, 2 * A_PtrSize, "UInt")
       this._closeHandle(NumGet(processInfo, A_PtrSize, "Ptr"))
       return true
     } finally DllCall("DeleteProcThreadAttributeList", "Ptr", attributes)
   }
 
-  _commandLine(windowHwnd, processId) {
-    return Format('"{}" {:d} {:d}', this._helperPath, windowHwnd, processId)
+  _commandLine() {
+    return Format('"{}" --serve', this._helperPath)
   }
 
-  _poll() {
+  _poll(session) {
     previousCritical := A_IsCritical
     Critical "On"
     try {
-      lease := this._lease
-      if (!lease)
-        return
-      if (lease.cancelling) {
-        this._drainCancelledLease(lease)
+      if (session.closing) {
+        this._drainClosingSession(session)
         return
       }
+      if (this._session != session || !IsObject(this._job)) {
+        SetTimer(session.timer, 0)
+        return
+      }
+      job := this._job
       try {
-        result := this._now() >= lease.deadline ? -1 : this._readAvailable(lease)
-        if (result > 0) {
-          processStatus := this._waitStatus(lease.processHandle)
-          if (processStatus = 0) {
-            exitCode := 0
-            exited := DllCall("GetExitCodeProcess", "Ptr", lease.processHandle, "UInt*", &exitCode, "Int")
-            callback := lease.callback
-            dataUri := exited && exitCode = 0 ? this._getImage(lease.packet, lease.bytes) : ""
-            this._release(lease)
-          } else if (processStatus != 258)
-            result := -1
-        }
-        if (result < 0) {
-          callback := lease.callback
-          dataUri := ""
-          this._cancelLease(lease)
-        }
-      } catch {
-        callback := lease.callback
+        result := this._now() >= job.deadline ? -1 : this._readAvailable(session)
+        if (result > 0)
+          dataUri := this._getImage(session.packet, session.bytes)
+      } catch
+        result := -1
+      if (result = 0)
+        return
+      SetTimer(session.timer, 0)
+      this._job := 0
+      if (result < 0) {
         dataUri := ""
-        this._cancelLease(lease)
-      }
+        this._closeSession(session)
+      } else
+        SetTimer(this._idleTimer, -WindowsSyntheticWorkspaceThumbnailCaptureWorker.IdleMs)
       ; The callback only queues the result. Cancel cannot interleave with delivery.
-      if (IsSet(callback))
-        try callback.Call(dataUri)
+      if (!job.cancelled && HasMethod(job.callback, "Call"))
+        try job.callback.Call(dataUri)
     } finally Critical previousCritical
   }
 
-  _readAvailable(lease) {
-    if (lease.eof)
-      return 1
+  ; Returns 1 when one whole reply is in the packet, 0 when more bytes are due, and -1 on a protocol or pipe error.
+  _readAvailable(session) {
     ; A single poll does a bounded number of read completions. Never wait here.
     loop 8 {
+      if (session.bytes >= 12) {
+        expected := this._replySize(session.packet)
+        if (expected < 0 || session.bytes > expected)
+          return -1
+        if (session.bytes = expected)
+          return 1
+      }
       readReady := false
-      if (!lease.pending) {
-        DllCall("ResetEvent", "Ptr", lease.eventHandle, "Int")
-        readReady := DllCall("ReadFile", "Ptr", lease.readHandle, "Ptr", lease.packet.Ptr + lease.bytes, "UInt", lease.packet.Size - lease.bytes, "Ptr", 0, "Ptr", lease.overlapped, "Int")
+      if (!session.pending) {
+        DllCall("ResetEvent", "Ptr", session.eventHandle, "Int")
+        readSize := session.bytes >= 12 ? this._replySize(session.packet) - session.bytes : 12 - session.bytes
+        readReady := DllCall("ReadFile", "Ptr", session.readHandle, "Ptr", session.packet.Ptr + session.bytes, "UInt", readSize, "Ptr", 0, "Ptr", session.overlapped, "Int")
         if (!readReady && A_LastError != 997)
-          return this._readError(lease, A_LastError)
-        lease.pending := true
+          return -1
+        session.pending := true
       }
       if (!readReady) {
-        eventStatus := this._waitStatus(lease.eventHandle)
+        eventStatus := this._waitStatus(session.eventHandle)
         if (eventStatus != 0)
           return eventStatus = 258 ? 0 : -1
       }
       byteCount := 0
-      complete := DllCall("GetOverlappedResult", "Ptr", lease.readHandle, "Ptr", lease.overlapped, "UInt*", &byteCount, "Int", false, "Int")
+      complete := DllCall("GetOverlappedResult", "Ptr", session.readHandle, "Ptr", session.overlapped, "UInt*", &byteCount, "Int", false, "Int")
       if (!complete) {
-        readError := A_LastError
-        if (readError = 996)
+        if (A_LastError = 996)
           return 0
-        lease.pending := false
-        return this._readError(lease, readError)
+        session.pending := false
+        return -1
       }
-      lease.pending := false
-      lease.bytes += byteCount
-      if (!byteCount || lease.bytes > WindowsSyntheticWorkspaceThumbnailCaptureWorker.MaxPacketBytes)
+      session.pending := false
+      session.bytes += byteCount
+      if (!byteCount)
         return -1
     }
     return 0
   }
 
-  _readError(lease, errorCode) {
-    if (errorCode != 109)
+  ; THM1 is a header and JPEG bytes. THX1 is a refusal header with no bytes. Anything else is a protocol error.
+  _replySize(packet) {
+    magic := NumGet(packet, "UInt")
+    if (magic = 0x31584854)
+      return 12
+    if (magic != 0x314D4854)
       return -1
-    lease.eof := true
-    return 1
+    byteCount := NumGet(packet, 8, "UInt")
+    return byteCount < 4 || byteCount > WindowsSyntheticWorkspaceThumbnailCaptureWorker.MaxPacketBytes - 12 ? -1 : 12 + byteCount
   }
 
   _getImage(packet, packetSize) {
@@ -268,38 +334,42 @@ class WindowsSyntheticWorkspaceThumbnailCaptureWorker {
     return false
   }
 
-  _cancelLease(lease) {
-    if (!lease.cancelling) {
-      lease.cancelling := true
-      lease.callback := 0
-      this._closeHandle(lease.writeHandle)
-      lease.writeHandle := 0
-      this._closeHandle(lease.nullHandle)
-      lease.nullHandle := 0
-      if (lease.pending)
-        DllCall("CancelIoEx", "Ptr", lease.readHandle, "Ptr", lease.overlapped, "Int")
-      if (lease.processHandle && this._waitStatus(lease.processHandle) = 258)
-        DllCall("TerminateProcess", "Ptr", lease.processHandle, "UInt", 1, "Int")
+  _onIdle() {
+    if (!IsObject(this._job) && IsObject(this._session))
+      this.Shutdown()
+  }
+
+  ; Close the request pipe, stop the owned helper, and release handles after Windows finishes the pending read.
+  _closeSession(session) {
+    if (this._session = session)
+      this._session := 0
+    if (!session.closing) {
+      session.closing := true
+      for name in ["requestHandle", "requestReadHandle", "writeHandle", "nullHandle"] {
+        this._closeHandle(session.%name%)
+        session.%name% := 0
+      }
+      if (session.pending)
+        DllCall("CancelIoEx", "Ptr", session.readHandle, "Ptr", session.overlapped, "Int")
+      if (session.processHandle && this._waitStatus(session.processHandle) = 258)
+        DllCall("TerminateProcess", "Ptr", session.processHandle, "UInt", 1, "Int")
     }
-    if (!this._drainCancelledLease(lease))
-      SetTimer(lease.timer, 15)
+    if (!this._drainClosingSession(session))
+      SetTimer(session.timer, 15)
   }
 
-  _drainCancelledLease(lease) {
+  _drainClosingSession(session) {
     ; Keep the read buffer and OVERLAPPED alive until Windows signals completion.
-    if ((lease.pending && this._waitStatus(lease.eventHandle) != 0) || (lease.processHandle && this._waitStatus(lease.processHandle) != 0))
+    if ((session.pending && this._waitStatus(session.eventHandle) != 0) || (session.processHandle && this._waitStatus(session.processHandle) != 0))
       return false
-    this._release(lease)
+    SetTimer(session.timer, 0)
+    this._closeHandle(session.readHandle)
+    this._closeHandle(session.eventHandle)
+    this._closeHandle(session.processHandle)
+    session.readHandle := session.eventHandle := session.processHandle := 0
+    if (!IsObject(this._session))
+      OnExit(this._onExitCallback, 0)
     return true
-  }
-
-  _release(lease) {
-    SetTimer(lease.timer, 0)
-    OnExit(lease.onExit, 0)
-    this._closeHandle(lease.readHandle)
-    this._closeHandle(lease.eventHandle)
-    this._closeHandle(lease.processHandle)
-    this._lease := 0
   }
 
   _closeHandle(handle) {
@@ -316,6 +386,6 @@ class WindowsSyntheticWorkspaceThumbnailCaptureWorker {
   }
 
   _onExit(*) {
-    this.Cancel()
+    this.Shutdown()
   }
 }

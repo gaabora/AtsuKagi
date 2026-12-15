@@ -18,6 +18,8 @@ class SyntheticWorkspaceThumbnailCoordinator {
     this._replayPending := Map()
     this._flight := 0
     this._scheduledAt := -1
+    ; Time when the preview set became non-empty, for the first-image trace. -1 when nothing is visible or the first image was already traced.
+    this._visibleSince := -1
     this._started := false
     this._ticking := false
     this._tickCallback := this._tick.Bind(this)
@@ -64,6 +66,10 @@ class SyntheticWorkspaceThumbnailCoordinator {
       return false
     previous := this._visible
     this._visible := runtimeRecordIds.Clone()
+    if (!previous.Count && this._visible.Count)
+      this._visibleSince := this._clock.Call()
+    else if (!this._visible.Count)
+      this._visibleSince := -1
     for runtimeRecordId in previous {
       if (!this._visible.Has(runtimeRecordId)) {
         this._images.Hide(runtimeRecordId)
@@ -155,9 +161,10 @@ class SyntheticWorkspaceThumbnailCoordinator {
 
   _tick() {
     this._scheduledAt := -1
-    if (!this._started || this._ticking || !this._runtime.IsSwitchingEnabled())
+    ; Capture does not depend on workspace switching. A stopped engine still shows images in the overview.
+    if (!this._started || this._ticking)
       return
-    if (!this._runtime.CanStartThumbnailWork()) {
+    if (!this._canCapture()) {
       this._requestTick(50)
       return
     }
@@ -174,7 +181,7 @@ class SyntheticWorkspaceThumbnailCoordinator {
       this._replayVisibleImages()
       if (IsObject(this._flight) && this._flight.finished)
         this._finishFlight()
-      if (!IsObject(this._flight) && !this._workerBusy() && this._started && this._runtime.CanStartThumbnailWork())
+      if (!IsObject(this._flight) && !this._workerBusy() && this._started && this._canCapture())
         this._startNext()
     } finally {
       this._ticking := false
@@ -245,7 +252,7 @@ class SyntheticWorkspaceThumbnailCoordinator {
       this._images.Complete(job)
       return
     }
-    flight := {job: job, finished: false, dataUri: ""}
+    flight := {job: job, finished: false, dataUri: "", startedAt: this._clock.Call()}
     this._flight := flight
     accepted := false
     if (this._visible.Has(runtimeRecordId) && this._flight = flight)
@@ -255,8 +262,10 @@ class SyntheticWorkspaceThumbnailCoordinator {
         try this._worker.Cancel()
       return
     }
-    if (!accepted)
+    if (!accepted) {
+      this._traceCapture(runtimeRecordId, "start-refused", flight.startedAt)
       this._workerFinished(job["generation"], "")
+    }
   }
 
   _workerFinished(generation, dataUri) {
@@ -276,12 +285,14 @@ class SyntheticWorkspaceThumbnailCoordinator {
     if (this._flight != flight)
       return
     if (!matched) {
+      this._traceCapture(runtimeRecordId, "stale", flight.startedAt)
       this._observe(runtimeRecordId)
       this._flight := 0
       this._images.Complete(job)
       return
     }
     this._flight := 0
+    this._traceCapture(runtimeRecordId, flight.dataUri != "" ? "image" : "empty", flight.startedAt)
     evicted := []
     if (this._images.Complete(job, flight.dataUri, evicted)) {
       for evictedId in evicted
@@ -318,9 +329,34 @@ class SyntheticWorkspaceThumbnailCoordinator {
       return
     flight := this._flight
     this._flight := 0
-    if (!flight.finished)
+    if (!flight.finished) {
       try this._worker.Cancel()
+      this._traceCapture(flight.job["id"], "cancelled", flight.startedAt)
+    }
     this._images.Complete(flight.job)
+  }
+
+  _canCapture() {
+    if (HasMethod(this._runtime, "CanCaptureThumbnails"))
+      return !!this._runtime.CanCaptureThumbnails()
+    return !!this._runtime.CanStartThumbnailWork()
+  }
+
+  ; Write one capture result to the diagnostic journal. Contains only the runtime ID, result and times, never image data.
+  _traceCapture(runtimeRecordId, result, startedAt) {
+    now := this._clock.Call()
+    details := Map("runtimeRecordId", runtimeRecordId, "result", result, "durationMs", now - startedAt, "visibleCount", this._visible.Count)
+    this._trace("thumbnail.capture", details, result = "image" || result = "cancelled" ? "debug" : "warning")
+    if (result = "image" && this._visibleSince >= 0) {
+      this._trace("thumbnail.first-image", Map("runtimeRecordId", runtimeRecordId, "sinceVisibleMs", now - this._visibleSince, "visibleCount", this._visible.Count), "debug")
+      this._visibleSince := -1
+    }
+  }
+
+  _trace(stage, details, level) {
+    if (!HasProp(this._runtime, "Diagnostics") || !IsObject(this._runtime.Diagnostics))
+      return
+    try this._runtime.Diagnostics.Write(stage, details, -1, level)
   }
 
   _workerBusy() {

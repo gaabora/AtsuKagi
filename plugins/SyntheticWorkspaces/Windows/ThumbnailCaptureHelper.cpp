@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <cwchar>
 
 namespace haribol::thumbnail {
 
@@ -45,6 +46,27 @@ static_assert(sizeof(ThumbnailHeader) == 12);
 struct ComApartment {
   ComApartment() { winrt::init_apartment(); }
   ~ComApartment() { winrt::uninit_apartment(); }
+};
+
+// One Direct3D device for every capture of a serve session. A failed capture drops it, and the next request creates a new one.
+struct CaptureDevice {
+  winrt::com_ptr<ID3D11Device> device;
+  winrt::com_ptr<ID3D11DeviceContext> context;
+  IDirect3DDevice direct3D{nullptr};
+
+  void Ensure() {
+    if (this->device) return;
+    winrt::check_hresult(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, this->device.put(), nullptr, this->context.put()));
+    winrt::com_ptr<IInspectable> inspectable;
+    winrt::check_hresult(CreateDirect3D11DeviceFromDXGIDevice(this->device.as<IDXGIDevice>().get(), inspectable.put()));
+    this->direct3D = inspectable.as<IDirect3DDevice>();
+  }
+
+  void Reset() {
+    this->direct3D = nullptr;
+    this->context = nullptr;
+    this->device = nullptr;
+  }
 };
 
 struct MappedPixels {
@@ -132,7 +154,7 @@ winrt::com_ptr<IStream> EncodeJpeg(const D3D11_MAPPED_SUBRESOURCE& pixels, UINT 
   return stream;
 }
 
-winrt::com_ptr<IStream> CaptureWindow(HWND window, DWORD expectedPid, ThumbnailHeader& header, CaptureExit& failure) {
+winrt::com_ptr<IStream> CaptureWindow(HWND window, DWORD expectedPid, CaptureDevice& captureDevice, ThumbnailHeader& header, CaptureExit& failure) {
   using winrt::Windows::Foundation::Metadata::ApiInformation;
   using Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess;
   failure = unsupportedCapture;
@@ -150,13 +172,11 @@ winrt::com_ptr<IStream> CaptureWindow(HWND window, DWORD expectedPid, ThumbnailH
   }
 
   failure = createDevice;
-  winrt::com_ptr<ID3D11Device> device;
-  winrt::com_ptr<ID3D11DeviceContext> context;
-  winrt::check_hresult(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, device.put(), nullptr, context.put()));
-  winrt::com_ptr<IInspectable> inspectable;
-  winrt::check_hresult(CreateDirect3D11DeviceFromDXGIDevice(device.as<IDXGIDevice>().get(), inspectable.put()));
+  captureDevice.Ensure();
+  auto device = captureDevice.device;
+  auto context = captureDevice.context;
   failure = configureCapture;
-  auto pool = Direct3D11CaptureFramePool::CreateFreeThreaded(inspectable.as<IDirect3DDevice>(), DirectXPixelFormat::B8G8R8A8UIntNormalized, 1, size);
+  auto pool = Direct3D11CaptureFramePool::CreateFreeThreaded(captureDevice.direct3D, DirectXPixelFormat::B8G8R8A8UIntNormalized, 1, size);
   auto session = pool.CreateCaptureSession(item);
   session.IsCursorCaptureEnabled(false);
   if (ApiInformation::IsPropertyPresent(L"Windows.Graphics.Capture.GraphicsCaptureSession", L"IncludeSecondaryWindows")) session.IncludeSecondaryWindows(false);
@@ -219,36 +239,100 @@ bool WriteBytes(HANDLE pipe, const void* data, DWORD size) {
   return true;
 }
 
-int Run(int argc, wchar_t** argv, CaptureExit& failure) {
+bool ReadBytes(HANDLE pipe, void* data, DWORD size) {
+  auto cursor = static_cast<BYTE*>(data);
+  while (size) {
+    DWORD read = 0;
+    if (!ReadFile(pipe, cursor, size, &read, nullptr) || !read) return false;
+    size -= read;
+    cursor += read;
+  }
+  return true;
+}
+
+// Capture one target. Returns 0 and the image stream, or a failure code.
+int CaptureTarget(HWND window, DWORD expectedPid, CaptureDevice& captureDevice, ThumbnailHeader& header, winrt::com_ptr<IStream>& image) {
+  auto failure = unexpectedFailure;
+  try {
+    winrt::handle process{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, expectedPid)};
+    if (!process || WaitForSingleObject(process.get(), 0) != WAIT_TIMEOUT || !IsTargetAvailable(window, expectedPid)) return unavailableTarget;
+    image = CaptureWindow(window, expectedPid, captureDevice, header, failure);
+    if (!image) return failure;
+    if (WaitForSingleObject(process.get(), 0) != WAIT_TIMEOUT || !IsTargetAvailable(window, expectedPid)) {
+      image = nullptr;
+      return unavailableTarget;
+    }
+    return 0;
+  } catch (const winrt::hresult_error& error) {
+    image = nullptr;
+    captureDevice.Reset();
+    return (static_cast<int>(failure) << 16) | HRESULT_CODE(error.code().value);
+  }
+}
+
+bool WriteImage(HANDLE output, const ThumbnailHeader& header, IStream* image) {
+  HGLOBAL memory = nullptr;
+  if (FAILED(GetHGlobalFromStream(image, &memory))) return false;
+  auto data = GlobalLock(memory);
+  if (!data) return false;
+  auto written = WriteBytes(output, &header, sizeof(header)) && WriteBytes(output, data, header.byteCount);
+  GlobalUnlock(memory);
+  return written;
+}
+
+// One-shot mode: one HWND and PID on the command line, one image or a nonzero exit code.
+int RunOnce(int argc, wchar_t** argv) {
   auto output = GetStdHandle(STD_OUTPUT_HANDLE);
   std::uintptr_t handleValue = 0;
   DWORD expectedPid = 0;
   if (argc != 3 || GetFileType(output) != FILE_TYPE_PIPE || !ParseDecimal(argv[1], handleValue) || !ParseDecimal(argv[2], expectedPid)) return invalidArguments;
-
-  auto window = reinterpret_cast<HWND>(handleValue);
-  winrt::handle process{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, expectedPid)};
-  if (!process || WaitForSingleObject(process.get(), 0) != WAIT_TIMEOUT || !IsTargetAvailable(window, expectedPid)) return unavailableTarget;
-
   ComApartment apartment;
+  CaptureDevice captureDevice;
   ThumbnailHeader header;
-  auto image = CaptureWindow(window, expectedPid, header, failure);
-  if (!image) return failure;
-  if (WaitForSingleObject(process.get(), 0) != WAIT_TIMEOUT || !IsTargetAvailable(window, expectedPid)) return unavailableTarget;
-  failure = pipeFailure;
-  HGLOBAL memory = nullptr;
-  winrt::check_hresult(GetHGlobalFromStream(image.get(), &memory));
-  auto data = GlobalLock(memory);
-  if (!data) return pipeFailure;
-  auto written = WriteBytes(output, &header, sizeof(header)) && WriteBytes(output, data, header.byteCount);
-  GlobalUnlock(memory);
-  return written ? 0 : pipeFailure;
+  winrt::com_ptr<IStream> image;
+  auto result = CaptureTarget(reinterpret_cast<HWND>(handleValue), expectedPid, captureDevice, header, image);
+  if (result) return result;
+  return WriteImage(output, header, image.get()) ? 0 : pipeFailure;
+}
+
+struct ThumbnailRequest {
+  char magic[4];
+  std::uint32_t processId;
+  std::uint64_t windowHandle;
+};
+static_assert(sizeof(ThumbnailRequest) == 16);
+
+// Serve mode: read requests from stdin until it closes. Each request gets exactly one reply: a THM1 image, or a THX1 header whose byte count is the failure code.
+int RunServe() {
+  auto input = GetStdHandle(STD_INPUT_HANDLE);
+  auto output = GetStdHandle(STD_OUTPUT_HANDLE);
+  if (GetFileType(input) != FILE_TYPE_PIPE || GetFileType(output) != FILE_TYPE_PIPE) return invalidArguments;
+  ComApartment apartment;
+  CaptureDevice captureDevice;
+  ThumbnailRequest request{};
+  while (ReadBytes(input, &request, sizeof(request))) {
+    if (request.magic[0] != 'T' || request.magic[1] != 'H' || request.magic[2] != 'Q' || request.magic[3] != '1' || !request.processId || !request.windowHandle) return invalidArguments;
+    ThumbnailHeader header;
+    winrt::com_ptr<IStream> image;
+    auto result = CaptureTarget(reinterpret_cast<HWND>(static_cast<std::uintptr_t>(request.windowHandle)), request.processId, captureDevice, header, image);
+    if (!result) {
+      if (!WriteImage(output, header, image.get())) return pipeFailure;
+      continue;
+    }
+    ThumbnailHeader refusal;
+    refusal.magic[2] = 'X';
+    refusal.byteCount = static_cast<std::uint32_t>(result);
+    if (!WriteBytes(output, &refusal, sizeof(refusal))) return pipeFailure;
+  }
+  return 0;
 }
 
 } // namespace haribol::thumbnail
 
 int wmain(int argc, wchar_t** argv) {
-  auto failure = haribol::thumbnail::unexpectedFailure;
-  try { return haribol::thumbnail::Run(argc, argv, failure); }
-  catch (const winrt::hresult_error& error) { return (static_cast<int>(failure) << 16) | HRESULT_CODE(error.code().value); }
+  try {
+    if (argc == 2 && wcscmp(argv[1], L"--serve") == 0) return haribol::thumbnail::RunServe();
+    return haribol::thumbnail::RunOnce(argc, argv);
+  }
   catch (...) { return haribol::thumbnail::unexpectedFailure; }
 }

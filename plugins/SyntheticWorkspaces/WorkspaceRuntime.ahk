@@ -215,8 +215,13 @@ class SyntheticWorkspaceRuntime {
   IsBackgroundWorkPaused() => this._overviewCommandDepth > 0
 
   CanStartThumbnailWork() {
+    return this.IsSwitchingEnabled() && this.CanCaptureThumbnails()
+  }
+
+  ; Thumbnail capture only reads window pixels, so it does not need workspace switching. It still waits for a transaction, startup, or event delivery to finish.
+  CanCaptureThumbnails() {
     delivering := IsObject(this.WindowEventService) && HasMethod(this.WindowEventService, "IsDeliveringEvent") && this.WindowEventService.IsDeliveringEvent()
-    return this.IsSwitchingEnabled() && !this._starting && !this.IsBusy() && !this.IsBackgroundWorkPaused() && !this._flushingEventUpdates && !delivering
+    return !this._starting && !this.IsBusy() && !this.IsBackgroundWorkPaused() && !this._flushingEventUpdates && !delivering
   }
 
   _startThumbnails() {
