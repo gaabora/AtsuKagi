@@ -106,6 +106,7 @@ These items are outside the current design:
 - A universal one-hand overlay for every app mode.
 - UI Automation based identity.
 - Cloud sync.
+- A UI Access build of Haribol, to move the DWM ghost of a window that does not respond. The ghost belongs to `dwm.exe`, so a normal or administrator process gets "access denied" for a move (see `plugins/SyntheticWorkspaces/Windows/AGENTS.md`). A process with `uiAccess="true"` in its manifest can control windows of a higher integrity level. Windows requires three things: the manifest flag, an Authenticode signature with a certificate that the machine trusts (a self-signed certificate in the local Trusted Root store is enough for one machine), and an install path in a protected folder such as `Program Files`. AutoHotkey uses the same method for its `_UIA` builds. First check with the probe `tests/SyntheticWorkspacesHungWindowProbe.ahk` under a UI Access interpreter that `SetWindowPos` on the ghost then works. A UI Access process also needs care: it can send input to elevated windows, so its install folder must not be writable by the user.
 
 <a id="plan-8"></a>
 ## PLAN-8: Existing code to reuse carefully
