@@ -1598,7 +1598,8 @@ class SyntheticWorkspaceRuntime {
 
   _tryRefreshCachedSwitchWindows(diagnosticContext) {
     events := this.WindowEventService
-    if (this._starting || this._repairingWorkspaceStack || this._stackRepairRequested || this._eventIdentityUpdatesPending || this._windowEventDeliveryFailed
+    ; Pending identity work alone does not need a full scan: this path resolves identities after the targeted read.
+    if (this._starting || this._repairingWorkspaceStack || this._stackRepairRequested || this._windowEventDeliveryFailed
       || !IsObject(events) || !HasProp(events, "OnBatchCompleted") || !HasMethod(events, "IsQueueSettled") || !events.IsQueueSettled()
       || !HasMethod(this.WindowBackend, "ReadWindowSnapshots"))
       return false
@@ -1620,25 +1621,37 @@ class SyntheticWorkspaceRuntime {
       return false
     if (!(snapshots is Map) || snapshots.Count != targets.Count || !events.IsQueueSettled())
       return false
+    textChanged := false
     for windowHwnd, record in targets {
       sample := snapshots.Get(windowHwnd, 0)
+      ; Structural identity must stay the same. Title, executable text and AppUserModelID can change often, for example in editors and browsers; update them in place.
       if (!(sample is Map) || sample.Get("hwnd", 0) != windowHwnd || sample.Get("pid", 0) != record.Pid || !record.Pid
         || sample.Get("classification", "") != record.Classification || sample.Get("ownerHwnd", 0) != record.OwnerHwnd || sample.Get("rootOwnerHwnd", windowHwnd) != record.RootOwnerHwnd
-        || sample.Get("title", "") !== record.Title || sample.Get("executablePath", "") !== record.ExecutablePath || sample.Get("executableName", "") !== record.ExecutableName
-        || sample.Get("windowClass", "") !== record.WindowClass || sample.Get("appUserModelId", "") !== record.AppUserModelId
+        || sample.Get("windowClass", "") !== record.WindowClass
         || !!sample.Get("metadataReadable", true) != record.MetadataReadable || !!sample.Get("snapshotFailed", false) != record.SnapshotFailed
         || !!sample.Get("isHaribolShell", false) != record.IsHaribolShell || !!sample.Get("ownerDecoration", false) != record.OwnerDecoration)
         return false
       this._validateSnapshot(sample)
+      if (sample.Get("title", "") !== record.Title || sample.Get("executablePath", "") !== record.ExecutablePath || sample.Get("executableName", "") !== record.ExecutableName
+        || sample.Get("appUserModelId", "") !== record.AppUserModelId)
+        textChanged := true
     }
     for windowHwnd, record in targets {
+      sameTitle := snapshots[windowHwnd].Get("title", "") == record.Title
       displayTitle := record.DisplayTitle
       baseColor := record.BaseColor
       record.UpdateSnapshot(snapshots[windowHwnd])
-      record.DisplayTitle := displayTitle
+      if (sameTitle)
+        record.DisplayTitle := displayTitle
       record.BaseColor := baseColor
     }
-    this._trace("refresh.cached", diagnosticContext, startedAt, "debug", Map("count", targets.Count))
+    ; Text changes can change a profile match. Resolve identities once, like the full refresh does.
+    identityResolved := textChanged || this._eventIdentityUpdatesPending
+    if (identityResolved) {
+      this._eventIdentityUpdatesPending := false
+      this._resolvePersistedWindows()
+    }
+    this._trace("refresh.cached", diagnosticContext, startedAt, "debug", Map("count", targets.Count, "identityResolved", identityResolved))
     return true
   }
 

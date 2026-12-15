@@ -526,6 +526,29 @@ class SyntheticWorkspacesSwitchTests {
       }
    }
 
+   T_CachedSwitchKeepsTheFastPathWhenOnlyTitlesChange() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      samples := [CreateSyntheticWorkspaceSwitchSnapshot(101), CreateSyntheticWorkspaceSwitchSnapshot(102)]
+      snapshots := SyntheticWorkspaceBatchSnapshotBackend(samples)
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      events := SyntheticWorkspaceQueuedSwitchEventService()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, events, placement)
+      runtime.Start()
+      try {
+         destination := model.GetWorkspaceIdForSlot("e")
+         runtime.Cache.GetByHwnd(102).AssignWorkspace(destination)
+         ; Editors and browsers change titles all the time. A title event also leaves identity work pending.
+         snapshots.SetSnapshot(CreateSyntheticWorkspaceSwitchSnapshot(102, Map("title", "Renamed project - Editor", "executablePath", "C:\Apps\Editor\editor.exe")))
+         runtime._eventIdentityUpdatesPending := true
+         Yunit.assert(runtime.SwitchWorkspace(destination))
+         Yunit.assert(snapshots.FullReadCount = 1, "a title change must not start a full desktop scan")
+         Yunit.assert(runtime.Cache.GetByHwnd(102).Title = "Renamed project - Editor" && !runtime._eventIdentityUpdatesPending, "the cached path updates the title and resolves identities")
+         snapshots.SetSnapshot(CreateSyntheticWorkspaceSwitchSnapshot(101, Map("windowClass", "OtherClass")))
+         Yunit.assert(runtime.SwitchWorkspace(model.GetWorkspaceIdForSlot("n")))
+         Yunit.assert(snapshots.FullReadCount = 2, "a structural change still needs a full scan")
+      } finally runtime.Stop()
+   }
+
    T01_SuccessCommitsOnlyAfterApplyAndVerify() {
       global Yunit
       model := CreateSyntheticWorkspaceSwitchModel()
