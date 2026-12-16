@@ -10,7 +10,7 @@ A panel that is between the Windows taskbar and a dock. It shows the windows of 
 - Until Haribol is the shell, the panel runs next to the Windows taskbar. It does not hide the Windows taskbar.
 - Window clicks must be predictable: a click on a window button activates the window; a click on the button of the window that is already active minimizes it; a click on a minimized window restores it. A click on a window of another workspace switches to that workspace and activates the window.
 - Menus (window actions, the list of a workspace group) are native Windows menus, so the panel window can stay thin.
-- Button bars work like the Total Commander button bar: each button has an icon, a command, parameters, a start folder and a tooltip. A button can open another bar as a menu. Bars are stored in their own JSON file.
+- Button bars use the toolbar form of KoMandir (the user's own file manager, `T:\apps\KoMandir\data\settings\toolbar.json`): `display`, `items` (command ids, or groups `{id, label, icon, commands}` that open a menu), `appearance` (by id or `group:` id: `display` icons, text or both, and `row` top or bottom). The panel adds `commands`: id to `label`, `icon`, `tooltip`, and one of `action` (a Haribol action, the same text as in a hotkey) or `run` with `args` and `dir`. The file is `panel-toolbar.json` next to `config.ini`; `panel-toolbar.example.json` shows the form.
 - Tray: re-implement the tray host from public Microsoft documentation of `Shell_NotifyIcon`, `NOTIFYICONDATA` and the `TaskbarCreated` message. ManagedShell (Apache-2.0) is a reference for behavior only. bbLean is GPL: do not copy its code.
 
 ## Steps
@@ -22,7 +22,9 @@ A panel that is between the Windows taskbar and a dock. It shows the windows of 
    - A clock.
    - A right-click menu on a window: restore, minimize, maximize, move to a workspace, close.
    - Settings: on or off, edge (bottom, top, left, right), size, monitors (primary or all), reserve screen space (app bar), auto-hide, titles.
-2. Button bars like Total Commander: configuration file, editor, drop a file on a bar to add a button, icons from programs and icon files.
+2. Button bars in the KoMandir form
+   - Done: the file, built-in commands `overview` and `settings`, Haribol actions, programs, groups as menus, icons from programs, icon files and symbols, two rows in a panel of 56 px or more.
+   - Next: an editor in the panel, and a file dropped on the bar adds a button.
 3. Tray
    - Simple part: keyboard layout, volume, network, Haribol status, a button that opens the hidden icons of the Windows taskbar.
    - Real icons of other programs: an own `Shell_TrayWnd` window that gets `Shell_NotifyIcon` messages through `WM_COPYDATA`, forwards them to the Explorer tray while Explorer runs, and announces itself with `TaskbarCreated`. Then icon clicks, tooltips, balloons as Haribol notifications.

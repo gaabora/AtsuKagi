@@ -136,7 +136,14 @@ class SyntheticWorkspaces extends AKPlugin {
     panelValue := this.Config.Has("PanelEnabled") ? this.Config["PanelEnabled"] : false
     if (panelValue = true || StrLower(Trim("" panelValue)) = "true") {
       this._panelHost := WindowsSyntheticWorkspacePanelHost(monitorBackend, this._overviewHost.ResolveIcon.Bind(this._overviewHost))
-      this._panelRuntime := SyntheticWorkspacePanelRuntime(workspaceRuntime, this._panelHost, SyntheticWorkspacePanelRuntime.ParseSettings((key, fallback) => this.Config.Has(key) ? this.Config[key] : fallback))
+      toolbarText := ""
+      toolbarPath := (configDirectory != "" ? configDirectory : A_ScriptDir) "\panel-toolbar.json"
+      if (FileExist(toolbarPath))
+        try toolbarText := FileRead(toolbarPath, "UTF-8")
+      toolbar := SyntheticWorkspacePanelRuntime.ParseToolbar(toolbarText, &toolbarProblem)
+      if (toolbarProblem != "")
+        this._diagnostics.Write("panel.toolbar", Map("reason", toolbarProblem), -1, "warn")
+      this._panelRuntime := SyntheticWorkspacePanelRuntime(workspaceRuntime, this._panelHost, SyntheticWorkspacePanelRuntime.ParseSettings((key, fallback) => this.Config.Has(key) ? this.Config[key] : fallback), toolbar, this._runPanelCommand.Bind(this))
     }
     this._service.StartupProgress := this._reportStartupStage.Bind(this)
   }
@@ -618,6 +625,17 @@ class SyntheticWorkspaces extends AKPlugin {
     if (!this._isOverviewInputActive())
       return false
     return this._service.NavigateOverview(action, keyId)
+  }
+
+  ; A toolbar command: a Haribol action (the same text as in a hotkey), a program with parameters, or a built-in command.
+  _runPanelCommand(command) {
+    if (command.Get("builtin", "") = "settings")
+      return this.App.GUI.ShowSettings()
+    if (command.Has("action"))
+      return this.App.RunActionWithResult(command["action"], true)
+    path := this._panelHost.FindFile(command["run"])
+    target := path != "" ? path : command["run"]
+    return Run((InStr(target, " ") ? "`"" target "`"" : target) (command["args"] != "" ? " " command["args"] : ""), command["dir"] != "" ? command["dir"] : "")
   }
 
   ; The panel starts after the workspace service, so its first state has the windows. A panel failure must not stop the workspaces.

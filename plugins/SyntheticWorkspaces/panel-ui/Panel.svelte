@@ -18,10 +18,10 @@
   const date = $derived(now.toLocaleDateString([], { day: '2-digit', month: '2-digit' }));
   const fullDate = $derived(now.toLocaleDateString([], { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }));
 
-  function openMenu(event: MouseEvent, kind: 'window' | 'group', id: string) {
+  function openMenu(event: MouseEvent, kind: 'window' | 'group' | 'toolbar', id: string) {
     event.preventDefault();
     const target = event.currentTarget as HTMLElement;
-    const point = kind === 'group' ? menuPoint(edge, target.getBoundingClientRect(), window.devicePixelRatio) : { x: Math.round(event.clientX * window.devicePixelRatio), y: Math.round(event.clientY * window.devicePixelRatio) };
+    const point = kind !== 'window' ? menuPoint(edge, target.getBoundingClientRect(), window.devicePixelRatio) : { x: Math.round(event.clientX * window.devicePixelRatio), y: Math.round(event.clientY * window.devicePixelRatio) };
     send('OpenPanelMenu', { kind, id, x: point.x, y: point.y });
   }
 
@@ -45,6 +45,28 @@
         {/if}
       {/each}
     </div>
+
+    {#if layout.toolbarRows.length}
+      <div class="toolbar" role="toolbar" aria-label="Commands">
+        {#each layout.toolbarRows as row, rowIndex (rowIndex)}
+          <div class="toolbar-row">
+            {#each row as item (item.kind + ':' + item.id)}
+              <button class="tool" class:group={item.kind === 'group'} title={item.tooltip} aria-label={item.label}
+                onclick={event => item.kind === 'group' ? openMenu(event, 'toolbar', item.id) : send('RunPanelCommand', { id: item.id })}
+                oncontextmenu={event => item.kind === 'group' ? openMenu(event, 'toolbar', item.id) : event.preventDefault()}>
+                {#if item.display !== 'text'}
+                  {#if item.icon && 'image' in item.icon}<img src={item.icon.image} alt="" />
+                  {:else if item.icon && 'text' in item.icon}<span class="glyph">{item.icon.text}</span>
+                  {:else}<span class="glyph">{item.label.slice(0, 1)}</span>{/if}
+                {/if}
+                {#if item.display !== 'icons'}<span class="tool-label">{item.label}</span>{/if}
+                {#if item.kind === 'group'}<span class="chevron">▾</span>{/if}
+              </button>
+            {/each}
+          </div>
+        {/each}
+      </div>
+    {/if}
 
     <div class="windows" role="toolbar" aria-label="Windows">
       {#each layout.windows as window (window.runtimeRecordId)}

@@ -77,6 +77,46 @@ class WindowsSyntheticWorkspacePanelHost {
     return IsObject(this._iconResolver) ? this._iconResolver.Call(record) : ""
   }
 
+  ; The icon of a file for a toolbar button: "C:\path\app.exe", "app.exe" (found in PATH), "file.ico" or "file.dll,3" (zero-based index). The handles stay loaded, so the icon cache never sees a reused handle.
+  ResolveFileIcon(source) {
+    static icons := Map()
+    if (icons.Has(source))
+      return icons[source]
+    icons[source] := ""
+    path := this.FindFile(source, &index)
+    if (path = "")
+      return ""
+    try {
+      iconHandle := LoadPicture(path, "Icon" (index + 1) " w32 h32", &imageType)
+      if (iconHandle && imageType = 1)
+        icons[source] := this.ResolveIcon(Map("icon", iconHandle))
+    }
+    return icons[source]
+  }
+
+  FindFile(source, &index:=0) {
+    index := 0
+    if (RegExMatch(source, "^(.*),\s*(-?\d{1,5})$", &parts))
+      source := parts[1], index := Integer(parts[2])
+    source := Trim(source, " `t`"")
+    size := DllCall("ExpandEnvironmentStringsW", "WStr", source, "Ptr", 0, "UInt", 0, "UInt")
+    expanded := Buffer(size * 2 + 2)
+    DllCall("ExpandEnvironmentStringsW", "WStr", source, "Ptr", expanded, "UInt", size + 1, "UInt")
+    source := StrGet(expanded)
+    if (source = "")
+      return ""
+    if (FileExist(source) && !InStr(FileExist(source), "D"))
+      return source
+    if (RegExMatch(source, "[\\/:]"))
+      return ""
+    found := Buffer(2048 * 2)
+    for extension in ["", ".exe"] {
+      if (DllCall("SearchPathW", "Ptr", 0, "WStr", source, "Ptr", extension = "" ? 0 : StrPtr(extension), "UInt", 2048, "Ptr", found, "Ptr", 0, "UInt"))
+        return StrGet(found)
+    }
+    return ""
+  }
+
   SendState(state) {
     this._latestState := state
     for view in this._views
@@ -128,8 +168,13 @@ class WindowsSyntheticWorkspacePanelHost {
       if (item.Get("disabled", false))
         menu.Disable(label)
       iconHandle := item.Get("iconHandle", 0)
-      if (iconHandle is Integer && iconHandle)
+      if (iconHandle is Integer && iconHandle) {
         try menu.SetIcon(label, "HICON:*" iconHandle)
+      } else if (item.Get("iconPath", "") != "") {
+        iconPath := this.FindFile(item["iconPath"], &iconIndex)
+        if (iconPath != "")
+          try menu.SetIcon(label, iconPath, iconIndex + 1)
+      }
     }
     return menu
   }

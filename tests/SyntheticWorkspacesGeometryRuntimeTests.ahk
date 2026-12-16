@@ -1221,6 +1221,33 @@ class SyntheticWorkspacesGeometryRuntimeTests {
       Yunit.assert(settings["edge"] = "bottom" && settings["size"] = 120 && settings["monitors"] = "all" && settings["autoHide"] && settings["otherWorkspaces"] = "windows" && settings["buttonWidth"] = 200 && settings["reserveSpace"])
    }
 
+   ; The toolbar file has the KoMandir form. One bad entry is left out; the rest works.
+   T53_PanelToolbarParsesTheKoMandirFormAndRunsCommands() {
+      text := '{"display":"both","items":["overview","notepad",{"id":"tools","label":"Tools","icon":"T","commands":["notepad","nothing"]},"unknown"],"appearance":{"notepad":{"display":"icons","row":"bottom"},"group:tools":{"row":"top"}},"commands":{"notepad":{"label":"Notepad","run":"notepad.exe","args":"a.txt"},"broken":{"label":"No action"}}}'
+      toolbar := SyntheticWorkspacePanelRuntime.ParseToolbar(text, &problem)
+      Yunit.assert(problem != "" && !toolbar["commands"].Has("broken"), "a command without action or run is refused with a reason")
+      Yunit.assert(toolbar["items"].Length = 3 && toolbar["items"][1]["display"] = "both" && toolbar["items"][2]["display"] = "icons" && toolbar["items"][2]["row"] = "bottom")
+      Yunit.assert(toolbar["items"][3]["kind"] = "group" && toolbar["items"][3]["commands"].Length = 1, "a group keeps only known commands")
+      broken := SyntheticWorkspacePanelRuntime.ParseToolbar("{not json", &problem)
+      Yunit.assert(problem != "" && broken["items"].Length = 2, "a broken file gives the default toolbar")
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         host := SyntheticPanelHostDouble()
+         ran := []
+         panel := SyntheticWorkspacePanelRuntime(fixture.Runtime, host, 0, toolbar, (command) => ran.Push(command["id"]))
+         panel.Start()
+         view := host.States[1]["toolbar"]
+         Yunit.assert(view.Length = 3 && view[1]["icon"]["text"] = "▦" && !view[2].Has("run") && !view[2].Has("args"), "the view gets labels and icons, not the program")
+         Yunit.assert(panel.HandleCommand("RunPanelCommand", Map("id", "notepad"))["ok"] && host.Scheduled.Length)
+         host.Scheduled[host.Scheduled.Length].Call()
+         Yunit.assert(ran.Length = 1 && ran[1] = "notepad", "a command runs after the view call")
+         Yunit.assert(!panel.HandleCommand("RunPanelCommand", Map("id", "broken"))["ok"], "an unknown command is refused")
+         Yunit.assert(panel.HandleCommand("OpenPanelMenu", Map("kind", "toolbar", "id", "tools", "x", 1, "y", 1))["ok"])
+         menuItems := host.Menus[1]["items"]
+         Yunit.assert(menuItems.Length = 1 && menuItems[1]["commandId"] = "notepad" && menuItems[1]["iconPath"] = "notepad.exe")
+      } finally fixture.Stop()
+   }
+
    T25_SplitDraftRejectsAFrameThatDoesNotMatchTheTree() {
       fixture := SyntheticGeometryRuntimeFixture()
       try {

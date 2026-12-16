@@ -1,0 +1,24 @@
+{
+  "display": "icons",
+  "items": [
+    "overview",
+    "terminal",
+    {
+      "id": "tools",
+      "label": "Tools",
+      "icon": "🛠",
+      "commands": ["notepad", "taskManager", "settings"]
+    },
+    "screenSaver"
+  ],
+  "appearance": {
+    "overview": { "display": "both" },
+    "group:tools": { "row": "bottom" }
+  },
+  "commands": {
+    "terminal": { "label": "Terminal", "run": "wt.exe", "dir": "%USERPROFILE%" },
+    "notepad": { "label": "Notepad", "run": "notepad.exe" },
+    "taskManager": { "label": "Task Manager", "run": "taskmgr.exe" },
+    "screenSaver": { "label": "Screen saver", "icon": "🌙", "action": "Run(\"scrnsave.scr /s\")" }
+  }
+}

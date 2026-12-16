@@ -1,7 +1,106 @@
+#Include ..\..\lib\jsongo.ahk
+
 ; The panel: a bar with the windows of the active workspace, groups of the other workspaces, a workspace map and a clock.
 ; This class is portable. The host (Windows\PanelHost.ahk) owns the window, the app bar, the menus and the native window commands.
 class SyntheticWorkspacePanelRuntime {
-  static COMMANDS := ["GetPanelState", "ActivatePanelWindow", "SwitchWorkspace", "OpenPanelMenu"]
+  static COMMANDS := ["GetPanelState", "ActivatePanelWindow", "SwitchWorkspace", "OpenPanelMenu", "RunPanelCommand"]
+  static TOOLBAR_DISPLAYS := Map("icons", true, "text", true, "both", true)
+  static TOOLBAR_ROWS := Map("", true, "top", true, "bottom", true)
+  static TOOLBAR_LIMIT := 64
+
+  ; Commands that every toolbar knows. A file can replace them by id.
+  static BuiltInCommands() => Map(
+    "overview", Map("id", "overview", "label", "Workspace overview", "icon", "▦", "action", "ToggleSyntheticWorkspaceOverview"),
+    "settings", Map("id", "settings", "label", "Haribol settings", "icon", "⚙", "builtin", "settings"))
+
+  static DefaultToolbar() => SyntheticWorkspacePanelRuntime.ParseToolbar("")
+
+  ; The toolbar file has the KoMandir toolbar form: "display", "items" (command ids or groups {id, label, icon, commands}), "appearance" (by id, or "group:" id: display and row), and "commands" (id: label, icon, tooltip, and one of action, run).
+  ; An invalid entry is left out, so one typing error does not remove the whole toolbar. A file that is not JSON gives the default toolbar and an error text.
+  static ParseToolbar(text, &problem:="") {
+    problem := ""
+    raw := Map()
+    if (Trim(text) != "") {
+      previousSilent := jsongo.silent_error
+      try {
+        jsongo.silent_error := false
+        raw := jsongo.Parse(text)
+      } catch Error as parseError {
+        problem := "The toolbar file is not valid JSON: " parseError.Message
+        raw := Map()
+      } finally jsongo.silent_error := previousSilent
+      if (!(raw is Map)) {
+        problem := "The toolbar file must contain a JSON object"
+        raw := Map()
+      }
+    }
+    commands := SyntheticWorkspacePanelRuntime.BuiltInCommands()
+    rawCommands := raw.Get("commands", Map())
+    if (rawCommands is Map) {
+      for commandId, definition in rawCommands {
+        command := SyntheticWorkspacePanelRuntime._parseCommand(commandId, definition)
+        if (command is Map)
+          commands[commandId] := command
+        else if (problem = "")
+          problem := "The toolbar command " commandId " needs a label and an action or run"
+      }
+    }
+    display := raw.Get("display", "icons")
+    display := Type(display) = "String" && SyntheticWorkspacePanelRuntime.TOOLBAR_DISPLAYS.Has(display) ? display : "icons"
+    appearance := raw.Get("appearance", Map())
+    appearance := appearance is Map ? appearance : Map()
+    rawItems := raw.Get("items", ["overview", "settings"])
+    items := []
+    if (rawItems is Array) {
+      for rawItem in rawItems {
+        if (items.Length >= SyntheticWorkspacePanelRuntime.TOOLBAR_LIMIT)
+          break
+        if (Type(rawItem) = "String" && commands.Has(rawItem)) {
+          items.Push(SyntheticWorkspacePanelRuntime._withAppearance(Map("kind", "command", "id", rawItem), appearance.Get(rawItem, 0), display))
+        } else if (rawItem is Map && Type(rawItem.Get("id", 0)) = "String" && RegExMatch(rawItem["id"], "^[\w.:-]{1,64}$") && rawItem.Get("commands", 0) is Array) {
+          groupCommands := []
+          for commandId in rawItem["commands"] {
+            if (Type(commandId) = "String" && commands.Has(commandId) && groupCommands.Length < SyntheticWorkspacePanelRuntime.TOOLBAR_LIMIT)
+              groupCommands.Push(commandId)
+          }
+          label := SyntheticWorkspacePanelRuntime._text(rawItem.Get("label", ""), 64)
+          if (groupCommands.Length && label != "")
+            items.Push(SyntheticWorkspacePanelRuntime._withAppearance(Map("kind", "group", "id", rawItem["id"], "label", label, "icon", SyntheticWorkspacePanelRuntime._text(rawItem.Get("icon", ""), 260), "commands", groupCommands), appearance.Get("group:" rawItem["id"], 0), display))
+        } else if (problem = "")
+          problem := "The toolbar has an unknown item"
+      }
+    }
+    return Map("display", display, "items", items, "commands", commands)
+  }
+
+  static _parseCommand(commandId, definition) {
+    if (Type(commandId) != "String" || !RegExMatch(commandId, "^[\w.:-]{1,64}$") || !(definition is Map))
+      return 0
+    label := SyntheticWorkspacePanelRuntime._text(definition.Get("label", ""), 64)
+    action := SyntheticWorkspacePanelRuntime._text(definition.Get("action", ""), 1024)
+    run := SyntheticWorkspacePanelRuntime._text(definition.Get("run", ""), 1024)
+    if (label = "" || (action = "") = (run = ""))
+      return 0
+    command := Map("id", commandId, "label", label, "icon", SyntheticWorkspacePanelRuntime._text(definition.Get("icon", ""), 260), "tooltip", SyntheticWorkspacePanelRuntime._text(definition.Get("tooltip", ""), 256))
+    if (action != "")
+      command["action"] := action
+    else {
+      command["run"] := run
+      command["args"] := SyntheticWorkspacePanelRuntime._text(definition.Get("args", ""), 2048)
+      command["dir"] := SyntheticWorkspacePanelRuntime._text(definition.Get("dir", ""), 1024)
+    }
+    return command
+  }
+
+  static _withAppearance(item, appearance, display) {
+    itemDisplay := appearance is Map ? appearance.Get("display", "") : ""
+    row := appearance is Map ? appearance.Get("row", "") : ""
+    item["display"] := Type(itemDisplay) = "String" && SyntheticWorkspacePanelRuntime.TOOLBAR_DISPLAYS.Has(itemDisplay) ? itemDisplay : display
+    item["row"] := Type(row) = "String" && SyntheticWorkspacePanelRuntime.TOOLBAR_ROWS.Has(row) ? row : ""
+    return item
+  }
+
+  static _text(value, limit) => Type(value) = "String" ? SubStr(Trim(value), 1, limit) : ""
   static EDGES := Map("bottom", true, "top", true, "left", true, "right", true)
   static OTHER_MODES := Map("groups", true, "windows", true, "hidden", true)
 
@@ -30,10 +129,13 @@ class SyntheticWorkspacePanelRuntime {
 
   static _boolean(value) => value = true || StrLower(Trim("" value)) = "true" || Trim("" value) = "1"
 
-  __New(workspaceRuntime, host, settings:=0) {
+  __New(workspaceRuntime, host, settings:=0, toolbar:=0, commandRunner:=0) {
     this.Runtime := workspaceRuntime
     this.Host := host
     this.Settings := settings is Map ? settings : SyntheticWorkspacePanelRuntime.DefaultSettings()
+    this.Toolbar := toolbar is Map ? toolbar : SyntheticWorkspacePanelRuntime.DefaultToolbar()
+    ; The plugin runs a command: a Haribol action string, a program, or a built-in such as the settings window.
+    this.CommandRunner := commandRunner
     this._running := false
     this._changeCallback := this._onChanged.Bind(this)
     this._pushScheduled := false
@@ -104,7 +206,7 @@ class SyntheticWorkspacePanelRuntime {
         "color", color, "isActive", workspaceId = activeWorkspaceId, "windows", windows))
     }
     this._revision += 1
-    return Map("revision", this._revision, "activeWorkspaceId", activeWorkspaceId, "activeWindowId", activeWindowId, "switchingEnabled", !!runtime.IsSwitchingEnabled(), "settings", this.Settings, "workspaces", workspaces)
+    return Map("revision", this._revision, "toolbar", this._toolbarView(), "activeWorkspaceId", activeWorkspaceId, "activeWindowId", activeWindowId, "switchingEnabled", !!runtime.IsSwitchingEnabled(), "settings", this.Settings, "workspaces", workspaces)
   }
 
   ; Windows keep the order in which Haribol first saw them, so buttons do not jump when the focus changes.
@@ -150,6 +252,64 @@ class SyntheticWorkspacePanelRuntime {
     return RegExMatch(value, "i)^[0-9a-f]{6}$") ? "#" StrUpper(value) : fallback
   }
 
+  ; The view gets labels and icons only. Actions, programs and parameters stay in the host.
+  _toolbarView() {
+    items := []
+    for item in this.Toolbar["items"] {
+      if (item["kind"] = "command") {
+        command := this.Toolbar["commands"][item["id"]]
+        items.Push(Map("kind", "command", "id", item["id"], "label", command["label"], "tooltip", command.Get("tooltip", "") != "" ? command["tooltip"] : command["label"], "icon", this._commandIcon(command), "display", item["display"], "row", item["row"]))
+      } else
+        items.Push(Map("kind", "group", "id", item["id"], "label", item["label"], "tooltip", item["label"], "icon", this._iconText(item["icon"], ""), "display", item["display"], "row", item["row"]))
+    }
+    return items
+  }
+
+  _commandIcon(command) => this._iconText(command["icon"], command.Get("run", ""))
+
+  ; An icon is a short text (a symbol), a file with an icon, or empty: then a program command shows the icon of its program.
+  _iconText(icon, run) {
+    if (icon != "" && StrLen(icon) <= 4 && !InStr(icon, "\") && !InStr(icon, "/") && !InStr(icon, "."))
+      return Map("text", icon)
+    source := icon != "" ? icon : run
+    if (source = "" || !HasMethod(this.Host, "ResolveFileIcon"))
+      return icon != "" ? Map("text", SubStr(icon, 1, 1)) : ""
+    image := ""
+    try image := this.Host.ResolveFileIcon(source)
+    return Type(image) = "String" && RegExMatch(image, "i)^data:image/png;base64,[A-Za-z0-9+/=\r\n]+$") ? Map("image", image) : ""
+  }
+
+  RunCommand(commandId) {
+    if (!this.Toolbar["commands"].Has(commandId))
+      throw ValueError("Unknown toolbar command")
+    if (!IsObject(this.CommandRunner))
+      throw Error("Toolbar commands are not available")
+    command := this.Toolbar["commands"][commandId]
+    ; A command can open a window, for example the overview. Run it after the view call returns.
+    this.Host.Schedule(this._runCommandNow.Bind(this, command), 1)
+    return true
+  }
+
+  _runCommandNow(command) {
+    try this.CommandRunner.Call(command)
+    catch Error as runError
+      this.LastError := runError.Message
+  }
+
+  BuildToolbarGroupMenu(groupId) {
+    for item in this.Toolbar["items"] {
+      if (item["kind"] != "group" || item["id"] != groupId)
+        continue
+      items := []
+      for commandId in item["commands"] {
+        command := this.Toolbar["commands"][commandId]
+        items.Push(Map("label", StrReplace(command["label"], "&", "&&"), "action", "command", "commandId", commandId, "iconPath", command["icon"] != "" && StrLen(command["icon"]) > 4 ? command["icon"] : command.Get("run", "")))
+      }
+      return items
+    }
+    throw ValueError("Unknown toolbar group")
+  }
+
   HandleCommand(commandName, payload:=0) {
     if (!(payload is Map))
       payload := Map()
@@ -163,6 +323,8 @@ class SyntheticWorkspacePanelRuntime {
           this.SwitchWorkspace(this._requireId(payload, "workspaceId"))
         case "OpenPanelMenu":
           this.OpenMenu(payload)
+        case "RunPanelCommand":
+          this.RunCommand(this._requireId(payload, "id"))
         case "PanelWindowAction":
           this.WindowAction(this._requireId(payload, "runtimeRecordId"), payload.Get("action", ""), payload.Get("workspaceId", ""))
         default:
@@ -231,6 +393,8 @@ class SyntheticWorkspacePanelRuntime {
         items := this.BuildWindowMenu(this._requireId(payload, "id"))
       case "group":
         items := this.BuildGroupMenu(this._requireId(payload, "id"))
+      case "toolbar":
+        items := this.BuildToolbarGroupMenu(this._requireId(payload, "id"))
       default:
         throw ValueError("Unknown panel menu")
     }
@@ -293,6 +457,8 @@ class SyntheticWorkspacePanelRuntime {
     try {
       if (item["action"] = "switch")
         return this.SwitchWorkspace(item["workspaceId"])
+      if (item["action"] = "command")
+        return this.RunCommand(item["commandId"])
       return this.WindowAction(item["runtimeRecordId"], item["action"], item.Get("workspaceId", ""))
     } catch Error as menuError {
       this.LastError := menuError.Message

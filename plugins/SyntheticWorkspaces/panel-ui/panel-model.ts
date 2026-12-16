@@ -32,8 +32,21 @@ export type PanelSettings = {
   buttonWidth: number;
 };
 
+export type ToolbarIcon = { text: string } | { image: string } | null;
+
+export type ToolbarItem = {
+  kind: 'command' | 'group';
+  id: string;
+  label: string;
+  tooltip: string;
+  icon: ToolbarIcon;
+  display: 'icons' | 'text' | 'both';
+  row: '' | 'top' | 'bottom';
+};
+
 export type PanelState = {
   revision: number;
+  toolbar: ToolbarItem[];
   activeWorkspaceId: string;
   activeWindowId: string;
   switchingEnabled: boolean;
@@ -48,6 +61,30 @@ const text = (value: unknown, limit = 512) => typeof value === 'string' ? value.
 const color = (value: unknown) => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value : '#808080';
 const icon = (value: unknown) => typeof value === 'string' && /^data:image\/(png|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=\r\n]+$/i.test(value) ? value : '';
 const flag = (value: unknown) => value === true || value === 1;
+const displays = new Set(['icons', 'text', 'both']);
+const rows = new Set(['', 'top', 'bottom']);
+
+function toolbarIcon(value: unknown): ToolbarIcon {
+  if (!isRecord(value)) return null;
+  if (typeof value.image === 'string' && /^data:image\/png;base64,[A-Za-z0-9+/=\r\n]+$/i.test(value.image)) return { image: value.image };
+  if (typeof value.text === 'string' && value.text.length > 0) return { text: value.text.slice(0, 4) };
+  return null;
+}
+
+function toolbarItems(value: unknown): ToolbarItem[] {
+  if (!Array.isArray(value)) return [];
+  const items: ToolbarItem[] = [];
+  for (const item of value.slice(0, 64)) {
+    if (!isRecord(item) || (item.kind !== 'command' && item.kind !== 'group') || typeof item.id !== 'string') continue;
+    items.push({
+      kind: item.kind, id: item.id, label: text(item.label, 64), tooltip: text(item.tooltip, 256), icon: toolbarIcon(item.icon),
+      display: displays.has(item.display as string) ? item.display as ToolbarItem['display'] : 'icons',
+      row: rows.has(item.row as string) ? item.row as ToolbarItem['row'] : ''
+    });
+  }
+  return items;
+}
+
 const number = (value: unknown, minimum: number, maximum: number, fallback: number) => typeof value === 'number' && Number.isFinite(value) ? Math.min(maximum, Math.max(minimum, Math.round(value))) : fallback;
 
 // Accept a host packet only when it has the expected shape. Unknown fields are dropped.
@@ -69,6 +106,7 @@ export function parseState(raw: unknown): PanelState | null {
   }
   return {
     revision: number(raw.revision, 0, Number.MAX_SAFE_INTEGER, 0),
+    toolbar: toolbarItems(raw.toolbar),
     activeWorkspaceId: text(raw.activeWorkspaceId, 128),
     activeWindowId: text(raw.activeWindowId, 128),
     switchingEnabled: flag(raw.switchingEnabled),
@@ -90,7 +128,14 @@ export type PanelLayout = {
   groups: PanelWorkspace[];
   otherWindows: { workspace: PanelWorkspace; window: PanelWindow }[];
   showTitles: boolean;
+  toolbarRows: ToolbarItem[][];
 };
+
+// A horizontal panel of 56 px or more puts toolbar items with row "bottom" in a second row, as KoMandir does.
+export function toolbarRows(items: ToolbarItem[], vertical: boolean, size: number): ToolbarItem[][] {
+  if (vertical || size < 56 || !items.some(item => item.row === 'bottom')) return items.length ? [items] : [];
+  return [items.filter(item => item.row !== 'bottom'), items.filter(item => item.row === 'bottom')];
+}
 
 // What the bar shows: the windows of the active workspace, then the other workspaces as groups, as windows, or not at all.
 export function panelLayout(state: PanelState): PanelLayout {
@@ -104,7 +149,8 @@ export function panelLayout(state: PanelState): PanelLayout {
     windows: active?.windows ?? [],
     groups: mode === 'groups' ? others : [],
     otherWindows: mode === 'windows' ? others.flatMap(workspace => workspace.windows.map(window => ({ workspace, window }))) : [],
-    showTitles: state.settings.showTitles && !vertical
+    showTitles: state.settings.showTitles && !vertical,
+    toolbarRows: toolbarRows(state.toolbar, vertical, state.settings.size)
   };
 }
 

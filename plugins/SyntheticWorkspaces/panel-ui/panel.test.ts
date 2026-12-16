@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { menuPoint, panelLayout, parseState } from './panel-model';
+import { menuPoint, panelLayout, parseState, toolbarRows, type ToolbarItem } from './panel-model';
 
 const window = (id: string, extra: Record<string, unknown> = {}) => ({ runtimeRecordId: id, title: 'Title ' + id, appName: 'app', icon: '', color: '#112233', isActive: false, minimized: false, notResponding: false, ...extra });
 const raw = (settings: Record<string, unknown> = {}) => ({
@@ -44,6 +44,22 @@ describe('panel layout', () => {
   test('a vertical panel has no titles', () => {
     expect(panelLayout(parseState(raw({ edge: 'left' }))!).showTitles).toBe(false);
     expect(panelLayout(parseState(raw({ edge: 'top' }))!).showTitles).toBe(true);
+  });
+
+  test('toolbar items keep a safe icon and go to a second row only in a thick horizontal panel', () => {
+    const state = parseState({ ...raw(), toolbar: [
+      { kind: 'command', id: 'overview', label: 'Overview', tooltip: 'Overview', icon: { text: '▦' }, display: 'icons', row: '' },
+      { kind: 'command', id: 'notepad', label: 'Notepad', tooltip: '', icon: { image: 'javascript:1' }, display: 'odd', row: 'bottom' },
+      { kind: 'script', id: 'bad' }
+    ] })!;
+    expect(state.toolbar.map(item => item.id)).toEqual(['overview', 'notepad']);
+    expect(state.toolbar[1].icon).toBeNull();
+    expect(state.toolbar[1].display).toBe('icons');
+    const items: ToolbarItem[] = state.toolbar;
+    expect(toolbarRows(items, false, 40).length).toBe(1);
+    expect(toolbarRows(items, false, 64).map(row => row.map(item => item.id))).toEqual([['overview'], ['notepad']]);
+    expect(toolbarRows(items, true, 64).length).toBe(1);
+    expect(toolbarRows([], false, 64)).toEqual([]);
   });
 
   test('a menu opens on the side of the button that faces the screen, in screen pixels', () => {
