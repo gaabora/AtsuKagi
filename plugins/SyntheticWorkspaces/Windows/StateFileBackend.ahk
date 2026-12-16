@@ -127,3 +127,45 @@ class WindowsSyntheticWorkspaceStateFileBackend {
       throw Error("The workspace state file backend is closed.")
   }
 }
+
+; The one-shot restart hand-off file beside the state file. See SyntheticWorkspacePersistence.WriteHandoff.
+class WindowsSyntheticWorkspaceHandoffFileBackend {
+  __New(path) {
+    if (Type(path) != "String" || path = "")
+      throw ValueError("The hand-off file path is required.")
+    this.Path := path
+  }
+
+  ReadText() {
+    if (!FileExist(this.Path))
+      return 0
+    return FileRead(this.Path, "UTF-8")
+  }
+
+  WriteText(text) {
+    temporaryPath := this.Path ".tmp"
+    if (FileExist(temporaryPath))
+      FileDelete(temporaryPath)
+    FileAppend(text, temporaryPath, "UTF-8-RAW")
+    FileMove(temporaryPath, this.Path, true)
+    return true
+  }
+
+  Delete() {
+    if (FileExist(this.Path))
+      FileDelete(this.Path)
+    return true
+  }
+
+  ; Return the process creation time as text, or "" when it cannot be read. A reused PID has a different start time.
+  ReadProcessStartTime(processId) {
+    processHandle := DllCall("Kernel32\OpenProcess", "UInt", 0x1000, "Int", false, "UInt", processId, "Ptr")
+    if (!processHandle)
+      return ""
+    try {
+      if (!DllCall("Kernel32\GetProcessTimes", "Ptr", processHandle, "Int64*", &created := 0, "Int64*", &exited := 0, "Int64*", &kernelTime := 0, "Int64*", &userTime := 0, "Int"))
+        return ""
+      return created ? String(created) : ""
+    } finally DllCall("Kernel32\CloseHandle", "Ptr", processHandle)
+  }
+}

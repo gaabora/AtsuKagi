@@ -21,6 +21,7 @@ class SyntheticWorkspaceRuntimeWindowRecord {
     this.HasSessionOutlineColor := false
     this.LastStableProfileId := ""
     this.RestoredPlacementPending := false
+    this.HandoffRestored := false
     this.UpdateSnapshot(snapshot)
     this.AssignWorkspace(workspaceId)
   }

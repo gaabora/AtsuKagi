@@ -135,6 +135,26 @@ class SyntheticPersistenceStoreDouble {
   }
 }
 
+class SyntheticPersistenceHandoffDouble {
+  __New() {
+    this.Text := 0
+    this.StartTimes := Map()
+    this.DeleteCount := 0
+  }
+
+  ReadText() => this.Text
+  WriteText(text) {
+    this.Text := text
+    return true
+  }
+  Delete() {
+    this.DeleteCount += 1
+    this.Text := 0
+    return true
+  }
+  ReadProcessStartTime(processId) => this.StartTimes.Get(processId, "start-" processId)
+}
+
 class SyntheticPersistenceMonitorDouble {
   __New() {
     this.Primary := Map("key", "monitor-a", "primary", true, "left", 0, "top", 0, "right", 1000, "bottom", 800,
@@ -290,11 +310,12 @@ class SyntheticPersistencePlacementDouble {
 }
 
 class SyntheticPersistenceFixture {
-  __New(state:=0, hwndBase:=1000, reverseOrder:=false, sameApp:=false, enableTiles:=false) {
+  __New(state:=0, hwndBase:=1000, reverseOrder:=false, sameApp:=false, enableTiles:=false, handoff:=0) {
     if (!(state is Map))
       state := SyntheticWorkspaceStateSchema.CreateDefault()
     this.Store := SyntheticPersistenceStoreDouble(state)
     this.Persistence := SyntheticWorkspacePersistence(this.Store)
+    this.Persistence.HandoffBackend := handoff
     this.Model := SyntheticWorkspaceStateSchema.ToModel(state)
     this.Monitors := SyntheticPersistenceMonitorDouble()
     this.Snapshots := SyntheticPersistenceSnapshotDouble(this.Monitors, hwndBase, reverseOrder, sameApp)
@@ -345,6 +366,55 @@ class SyntheticWorkspacesPersistenceTests {
       Yunit.assert(SyntheticPersistenceTestValuesEqual(restored.State.Desired["geometry"], liveFrame), "live placement must seed the new runtime record")
       focusHistory := fresh.Model.GetWorkspace(fixture.DestinationWorkspaceId).FocusHistory
       Yunit.assert(focusHistory.Length && focusHistory[1] = restored.RuntimeRecordId, "saved profile focus must resolve to the new runtime record")
+    } finally {
+      if (IsObject(fresh))
+        fresh.Stop()
+      fixture.Stop()
+    }
+  }
+
+  T02b_RestartHandoffKeepsTheWorkspaceOfSameAppWindows() {
+    global Yunit
+    handoff := SyntheticPersistenceHandoffDouble()
+    fixture := SyntheticPersistenceFixture(0, 1000, false, true, false, handoff)
+    fresh := 0
+    try {
+      fixture.Runtime.MoveWindowToWorkspace(fixture.DestinationWorkspaceId, fixture.EditorHwnd)
+      fixture.Stop()
+      Yunit.assert(Type(handoff.Text) = "String" && InStr(handoff.Text, "hwnd"), "a normal stop writes the hand-off")
+      AssertSyntheticPersistenceHasNoRuntimeIdentity(fixture.Store.Current)
+      handoff.DeleteCount := 0
+      fresh := SyntheticPersistenceFixture(fixture.Store.Current, 1000, false, true, false, handoff)
+      editor := fresh.Runtime.Cache.GetByHwnd(fresh.EditorHwnd)
+      other := fresh.Runtime.Cache.GetByHwnd(fresh.BrowserHwnd)
+      Yunit.assert(editor.WorkspaceId = fixture.DestinationWorkspaceId && editor.HandoffRestored, "the same live window gets its workspace back")
+      Yunit.assert(other.WorkspaceId = fixture.SourceWorkspaceId, "the other copy keeps its own workspace")
+      Yunit.assert(handoff.Text = 0 && handoff.DeleteCount = 1, "the hand-off is read once and deleted")
+    } finally {
+      if (IsObject(fresh))
+        fresh.Stop()
+      fixture.Stop()
+    }
+  }
+
+  T02c_RestartHandoffRefusesAReusedHandleAndAnOldFile() {
+    global Yunit
+    handoff := SyntheticPersistenceHandoffDouble()
+    fixture := SyntheticPersistenceFixture(0, 1000, false, true, false, handoff)
+    fresh := 0
+    try {
+      fixture.Runtime.MoveWindowToWorkspace(fixture.DestinationWorkspaceId, fixture.EditorHwnd)
+      fixture.Stop()
+      saved := handoff.Text
+      ; The same HWND and PID now belong to a new process.
+      handoff.StartTimes[fixture.EditorHwnd + 10000] := "start-new"
+      fresh := SyntheticPersistenceFixture(fixture.Store.Current, 1000, false, true, false, handoff)
+      Yunit.assert(fresh.Runtime.Cache.GetByHwnd(fresh.EditorHwnd).WorkspaceId = fixture.SourceWorkspaceId, "a different process start time is not the same window")
+      fresh.Stop()
+      handoff.StartTimes := Map()
+      handoff.Text := RegExReplace(saved, '"writtenAt": ?"\d{14}"', '"writtenAt": "20000101000000"')
+      fresh := SyntheticPersistenceFixture(fixture.Store.Current, 1000, false, true, false, handoff)
+      Yunit.assert(fresh.Runtime.Cache.GetByHwnd(fresh.EditorHwnd).WorkspaceId = fixture.SourceWorkspaceId, "an old hand-off is ignored")
     } finally {
       if (IsObject(fresh))
         fresh.Stop()

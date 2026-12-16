@@ -165,7 +165,7 @@ Drag eligibility and workspace eligibility are different. Do not reuse a private
 - A session-only window may be last-active and may keep a runtime template position during the current run.
 - Persist only unambiguous profile IDs in focus history and layout order.
 - After restart, resolve saved profile IDs to live runtime records, then append other live windows in stable session order.
-- Never save HWND, PID, or a runtime record ID.
+- Never save HWND, PID, or a runtime record ID. One exception (user decision, Dec 16): the one-shot restart hand-off `synthetic-workspaces.handoff.json` beside the state file. A normal stop writes HWND, PID, process start time, window class, executable name, workspace and desired placement of each managed root window. The next start reads it once and deletes it, ignores it after 10 minutes, and accepts an entry only for the same live window (all five values match). The hand-off wins over a saved profile for that window. It is never part of `synthetic-workspaces.json` and is not a persistent identity.
 
 <a id="state-5"></a>
 ## STATE-5: Window cache and events

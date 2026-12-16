@@ -73,6 +73,8 @@ class SyntheticWorkspaces extends AKPlugin {
     workspaceModel := SyntheticWorkspaceStateSchema.ToModel(stateStore.Current)
     this._reportStartupStage("Creating workspace persistence")
     persistence := SyntheticWorkspacePersistence(stateStore)
+    SplitPath(this.App.GetConfigFilePath(), , &configDirectory)
+    persistence.HandoffBackend := WindowsSyntheticWorkspaceHandoffFileBackend((configDirectory != "" ? configDirectory : A_ScriptDir) "\synthetic-workspaces.handoff.json")
     settingsService.AttachPersistence(persistence)
     this._reportStartupStage("Preparing desktop placement")
     ; The hiding strategy applies after a reload. There is no live switch between strategies.

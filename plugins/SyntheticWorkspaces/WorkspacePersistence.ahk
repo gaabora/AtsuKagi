@@ -1,4 +1,4 @@
-#Include WorkspaceStateSchema.ahk
+#Include WorkspaceStateStore.ahk
 #Include WindowIdentityMatcher.ahk
 #Include SettingsService.ahk
 
@@ -13,7 +13,13 @@ class SyntheticWorkspacePersistence {
     this._thumbnailModes := Map()
     this._readThumbnailModes()
     this._captureCallback := this._captureDeferredState.Bind(this)
+    ; The restart hand-off. See WriteHandoff.
+    this.HandoffBackend := 0
+    this._handoffRead := false
+    this._handoffEntries := Map()
   }
+
+  static HandoffMaxAgeSeconds := 600
 
   LastError {
     get => this._localError != "" ? this._localError : this.Store.LastError
@@ -29,11 +35,127 @@ class SyntheticWorkspacePersistence {
     if (HasMethod(this.Store, "Reopen") && !this.Store.Reopen())
       throw Error(this.Store.LastError)
     this._runtime.Model.OnSlotMapChanged := this._saveSlotMap.Bind(this)
+    this._handoffRead := false
+    this._handoffEntries := Map()
+  }
+
+  ; Write the one-shot restart hand-off. It is the only file that holds HWND and PID. A window with several copies (VS Code, browsers) has no stable profile, so without it a restart of Haribol loses its workspace. The next start reads the file once, deletes it, and accepts an entry only for the same live window: same HWND, PID, process start time, window class and executable. The file is never part of synthetic-workspaces.json.
+  WriteHandoff() {
+    backend := this.HandoffBackend
+    if (!IsObject(backend) || !IsObject(this._runtime))
+      return false
+    windows := []
+    try {
+      for record in this._runtime.Cache.GetAll() {
+        if (record.Classification != "managed" || record.WorkspaceId = "" || !record.Pid || record.OwnerHwnd)
+          continue
+        processStart := backend.ReadProcessStartTime(record.Pid)
+        if (processStart = "")
+          continue
+        entry := Map("hwnd", record.Hwnd, "pid", record.Pid, "processStart", processStart, "windowClass", record.WindowClass,
+          "executableName", record.ExecutableName, "workspaceId", record.WorkspaceId)
+        placement := record.State.Desired.Get("placement", 0)
+        if (placement is Map && placement.Has("monitorKey") && placement.Has("normalized"))
+          entry["placement"] := this._clone(placement)
+        windows.Push(entry)
+      }
+      return backend.WriteText(SyntheticWorkspaceStateJsonCodec().Stringify(Map("version", 1, "writtenAt", A_NowUTC, "windows", windows)))
+    } catch Error as handoffError {
+      this.LastError := handoffError.Message
+      return false
+    }
+  }
+
+  ; Read the hand-off once per start and delete it. An old, invalid or missing file gives no entries.
+  _takeHandoff() {
+    if (this._handoffRead)
+      return this._handoffEntries
+    this._handoffRead := true
+    this._handoffEntries := Map()
+    backend := this.HandoffBackend
+    if (!IsObject(backend))
+      return this._handoffEntries
+    try {
+      sourceText := backend.ReadText()
+      try backend.Delete()
+      if (Type(sourceText) != "String" || sourceText = "")
+        return this._handoffEntries
+      handoff := SyntheticWorkspaceStateJsonCodec().Parse(sourceText)
+      writtenAt := handoff.Get("writtenAt", "")
+      if (handoff.Get("version", 0) != 1 || !RegExMatch(writtenAt, "^\d{14}$"))
+        return this._handoffEntries
+      age := DateDiff(A_NowUTC, writtenAt, "Seconds")
+      if (age < 0 || age > SyntheticWorkspacePersistence.HandoffMaxAgeSeconds)
+        return this._handoffEntries
+      for entry in handoff.Get("windows", []) {
+        if (this._isHandoffEntry(entry))
+          this._handoffEntries[entry["hwnd"]] := entry
+      }
+    } catch Error as handoffError {
+      this._handoffEntries := Map()
+      this.LastError := handoffError.Message
+    }
+    return this._handoffEntries
+  }
+
+  _isHandoffEntry(entry) {
+    if (!(entry is Map))
+      return false
+    for fieldName in ["hwnd", "pid"] {
+      if (!(entry.Get(fieldName, "") is Integer) || entry[fieldName] <= 0)
+        return false
+    }
+    for fieldName in ["processStart", "windowClass", "executableName", "workspaceId"] {
+      if (Type(entry.Get(fieldName, 0)) != "String")
+        return false
+    }
+    if (entry["processStart"] = "" || entry["workspaceId"] = "")
+      return false
+    if (entry.Has("placement")) {
+      placement := entry["placement"]
+      if (!(placement is Map) || Type(placement.Get("monitorKey", 0)) != "String" || !(placement.Get("normalized", 0) is Map))
+        return false
+      for fieldName in ["left", "top", "width", "height"] {
+        fieldValue := placement["normalized"].Get(fieldName, "")
+        if (!IsNumber(fieldValue) || fieldValue < -10 || fieldValue > 10)
+          return false
+      }
+    }
+    return true
+  }
+
+  _applyHandoff(record, entry) {
+    backend := this.HandoffBackend
+    if (record.Classification != "managed" || record.Pid != entry["pid"] || !(record.WindowClass == entry["windowClass"])
+      || StrCompare(record.ExecutableName, entry["executableName"], false) != 0)
+      return false
+    try {
+      if (backend.ReadProcessStartTime(record.Pid) !== entry["processStart"])
+        return false
+      this._runtime.Model.GetWorkspace(entry["workspaceId"])
+    } catch
+      return false
+    record.AssignWorkspace(entry["workspaceId"])
+    if (entry.Has("placement") && !record.State.Desired.Has("placement")) {
+      record.State.Desired["placement"] := this._clone(entry["placement"])
+      record.RestoredPlacementPending := true
+    }
+    record.HandoffRestored := true
+    return true
   }
 
   ResolveWindows() {
     runtime := this._runtime
     records := runtime.Cache.GetAll()
+    handoffRestored := false
+    handoff := this._takeHandoff()
+    if (handoff.Count) {
+      for record in records {
+        if (!record.HandoffRestored && handoff.Has(record.Hwnd) && this._applyHandoff(record, handoff[record.Hwnd]))
+          handoffRestored := true
+        handoff.Delete(record.Hwnd)
+      }
+    }
     profiles := this._state["windowProfiles"]
     results := this._matcher.Evaluate(profiles, records, &roots)
     addedProfile := false
@@ -75,7 +197,8 @@ class SyntheticWorkspacePersistence {
         record.RestoredPlacementPending := false
         record.State.Desired := Map("workspaceId", record.WorkspaceId)
       }
-      if (priorProfileId != record.MatchedProfileId && !record.IdentitySessionChanged) {
+      ; The hand-off is newer than the saved profile, so it wins for the same live window.
+      if (priorProfileId != record.MatchedProfileId && !record.IdentitySessionChanged && !record.HandoffRestored) {
         restored := restored || record.WorkspaceId != profile["workspaceId"]
         record.AssignWorkspace(profile["workspaceId"])
         if (this._restorePlacement(record, profile))
@@ -92,7 +215,7 @@ class SyntheticWorkspacePersistence {
         record.AssignWorkspace(rootRecord.WorkspaceId)
     }
     this._restoreFocusHistories(profilesById)
-    return restored
+    return restored || handoffRestored
   }
 
   Save(immediate:=false) {

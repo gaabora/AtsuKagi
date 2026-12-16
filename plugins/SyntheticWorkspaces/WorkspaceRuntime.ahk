@@ -147,6 +147,9 @@ class SyntheticWorkspaceRuntime {
       this._captureVisibleFramesForExit()
     if (!this._transactionGuard)
       this._savePersistedState(true, false)
+    ; The hand-off keeps the workspace of windows without a stable profile across a restart of Haribol.
+    if (!this._transactionGuard && this.IsSwitchingEnabled() && IsObject(this.Persistence) && HasMethod(this.Persistence, "WriteHandoff"))
+      try this.Persistence.WriteHandoff()
     this._isRunning := false
     stopError := 0
     if (IsObject(this.WindowEventService)) {
@@ -3143,7 +3146,7 @@ class SyntheticWorkspaceRuntime {
       }
     }
     for record in this.Cache.GetAll() {
-      if (record.RestoredPlacementPending || (record.MatchedProfileId != "" && record.WorkspaceId != this.Model.GetActiveWorkspaceId()))
+      if (record.RestoredPlacementPending || ((record.MatchedProfileId != "" || record.HandoffRestored) && record.WorkspaceId != this.Model.GetActiveWorkspaceId()))
         return true
     }
     return false
