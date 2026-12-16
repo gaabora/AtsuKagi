@@ -7,6 +7,7 @@
 class SyntheticWorkspaceRuntime {
   ; Shortest time between two stack repairs. A window that keeps changing the stack cannot start a repair loop.
   static StackRepairIntervalMs := 1000
+  static MinimizeHandoffMs := 1000
 
   __New(workspaceModel, windowBackend, runtimeWindowCache:=0, windowEventService:=0, placementBackend:=0, monitorBackend:=0, persistence:=0, diagnostics:=0) {
     if (!(workspaceModel is SyntheticWorkspaceModel))
@@ -576,7 +577,7 @@ class SyntheticWorkspaceRuntime {
     if (IsObject(foregroundRecord) && this._isManageableRecord(foregroundRecord)) {
       this._recordFocus(foregroundRecord, 0)
       ; While the overview is open, the user picks the workspace there. Another window that becomes active does not switch under the overview and its draft.
-      if (this.IsSwitchingEnabled() && !this._overviewOpen && foregroundRecord.WorkspaceId != "" && foregroundRecord.WorkspaceId != this.Model.GetActiveWorkspaceId()) {
+      if (this.IsSwitchingEnabled() && !this._overviewOpen && foregroundRecord.WorkspaceId != "" && foregroundRecord.WorkspaceId != this.Model.GetActiveWorkspaceId() && !this._skipMinimizeActivation(foregroundRecord)) {
         this._trace("switch.follow-activation", Map("command", "SwitchWorkspace", "destinationWorkspaceId", foregroundRecord.WorkspaceId, "runtimeRecordId", foregroundRecord.RuntimeRecordId, "appName", foregroundRecord.ExecutableName, "result", "reconcile"))
         this.SwitchWorkspace(foregroundRecord.WorkspaceId)
         return this.Cache.Count()
@@ -2538,7 +2539,7 @@ class SyntheticWorkspaceRuntime {
     followHwnd := this._activationFollowHwnd
     this._activationFollowHwnd := 0
     if (followHwnd && IsObject(foregroundRecord) && foregroundRecord.Hwnd = followHwnd && this._isManageableRecord(foregroundRecord)
-      && foregroundRecord.WorkspaceId != "" && foregroundRecord.WorkspaceId != activeWorkspaceId) {
+      && foregroundRecord.WorkspaceId != "" && foregroundRecord.WorkspaceId != activeWorkspaceId && !this._skipMinimizeActivation(foregroundRecord)) {
       this._trace("switch.follow-activation", Map("command", "SwitchWorkspace", "destinationWorkspaceId", foregroundRecord.WorkspaceId, "runtimeRecordId", foregroundRecord.RuntimeRecordId, "result", "requested"))
       try this.SwitchWorkspace(foregroundRecord.WorkspaceId)
       catch Error as followError
@@ -2784,16 +2785,20 @@ class SyntheticWorkspaceRuntime {
     if (eventType = "geometry" && this._tryUpdateActiveGeometry(windowHwnd, priorRecord))
       return true
     priorRole := IsObject(priorRecord) ? this._getWindowRole(priorRecord, false) : "ignored"
+    priorMinimized := IsObject(priorRecord) && priorRecord.State.Observed.Get("minimized", false)
     record := this._refreshEventWindow(windowHwnd, eventType, priorRecord)
     if (!IsObject(record))
       return false
+    if (eventType = "state" && !priorMinimized && record.State.Observed.Get("minimized", false) && record.WorkspaceId != "" && record.WorkspaceId = this.Model.GetActiveWorkspaceId())
+      this.ExpectMinimize()
     if (eventType = "create" || eventType = "show")
       this._repairOwnedDialogsForRoot(windowHwnd)
     if (eventType = "create" || eventType = "show" || eventType = "state")
       this._requestStrictTiles(record.WorkspaceId)
     if (eventType = "activate" && this._isManageableRecord(record)) {
       this._recordFocus(record, eventData.Get("eventTime", 0))
-      if (IsObject(this.PlacementBackend) && this.IsSwitchingEnabled() && !this._overviewOpen && record.WorkspaceId != "" && record.WorkspaceId != this.Model.GetActiveWorkspaceId()) {
+      if (IsObject(this.PlacementBackend) && this.IsSwitchingEnabled() && !this._overviewOpen && record.WorkspaceId != "" && record.WorkspaceId != this.Model.GetActiveWorkspaceId() && this._skipMinimizeActivation(record)) {
+      } else if (IsObject(this.PlacementBackend) && this.IsSwitchingEnabled() && !this._overviewOpen && record.WorkspaceId != "" && record.WorkspaceId != this.Model.GetActiveWorkspaceId()) {
         ; A switch cannot start inside event delivery or another transaction. Remember the window, so the next repair switches to its workspace instead of hiding it again (Alt+Tab).
         if (this.IsBusy() || this.IsBackgroundWorkPaused() || (IsObject(this.WindowEventService) && HasMethod(this.WindowEventService, "IsDeliveringEvent") && this.WindowEventService.IsDeliveringEvent())) {
           this._activationFollowHwnd := windowHwnd
@@ -3212,6 +3217,46 @@ class SyntheticWorkspaceRuntime {
   }
 
   ; The window that the user worked in last on the active workspace: the foreground window, or the first window in focus history while a Haribol window (such as the panel) has the focus.
+  ; A window of the active workspace is minimized now (the title bar button, the panel). Windows then activates the next window in z-order, which can be a hidden window of another workspace. For a short time such an activation does not switch the workspace: the next window of the active workspace gets the focus instead.
+  ExpectMinimize() {
+    this._minimizeHandoffUntil := A_TickCount + SyntheticWorkspaceRuntime.MinimizeHandoffMs
+  }
+
+  _skipMinimizeActivation(record) {
+    if (!this.HasOwnProp("_minimizeHandoffUntil") || A_TickCount > this._minimizeHandoffUntil)
+      return false
+    this._trace("switch.follow-skipped", Map("command", "SwitchWorkspace", "destinationWorkspaceId", record.WorkspaceId, "runtimeRecordId", record.RuntimeRecordId, "reason", "minimize-handoff"))
+    if (!this.HasOwnProp("_minimizeHandoffTimer"))
+      this._minimizeHandoffTimer := this._focusAfterMinimize.Bind(this)
+    SetTimer(this._minimizeHandoffTimer, -50)
+    return true
+  }
+
+  _focusAfterMinimize() {
+    if (!this.IsSwitchingEnabled() || this._overviewOpen)
+      return
+    if (this.IsBusy() || this.IsBackgroundWorkPaused()) {
+      if (A_TickCount <= this._minimizeHandoffUntil + 2000)
+        SetTimer(this._minimizeHandoffTimer, -100)
+      return
+    }
+    activeWorkspaceId := this.Model.GetActiveWorkspaceId()
+    foregroundRecord := this.Cache.GetByHwnd(this._getForegroundHwnd())
+    if (IsObject(foregroundRecord) && foregroundRecord.WorkspaceId = activeWorkspaceId)
+      return
+    for runtimeRecordId in this.Model.GetWorkspace(activeWorkspaceId).FocusHistory {
+      record := this.Cache.GetByRuntimeId(runtimeRecordId)
+      if (IsObject(record) && record.WorkspaceId = activeWorkspaceId && this._isManageableRecord(record) && !record.State.Observed.Get("minimized", false)) {
+        try this.FocusWorkspaceWindow(runtimeRecordId, Map("command", "MinimizeHandoff"))
+        catch Error as handoffError
+          this._trace("focus.refused", Map("command", "MinimizeHandoff", "runtimeRecordId", runtimeRecordId, "reason", handoffError.Message))
+        return
+      }
+    }
+    ; No other window: the stack repair keeps the other workspace hidden.
+    this._requestStackRepair(true, "minimize-handoff")
+  }
+
   GetLastActiveRuntimeId() {
     foregroundId := this.CaptureOverviewFocus()
     if (foregroundId != "")

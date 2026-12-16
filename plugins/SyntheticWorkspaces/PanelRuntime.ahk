@@ -419,6 +419,8 @@ class SyntheticWorkspacePanelRuntime {
   ActivateWindow(runtimeRecordId) {
     record := this._requireRecord(runtimeRecordId)
     if (record.WorkspaceId = this.Runtime.Model.GetActiveWorkspaceId() && !record.State.Observed.Get("minimized", false) && this.Runtime.GetLastActiveRuntimeId() = runtimeRecordId) {
+      if (HasMethod(this.Runtime, "ExpectMinimize"))
+        this.Runtime.ExpectMinimize()
       this.Host.WindowCommand(record.Hwnd, "minimize")
       return true
     }
@@ -436,6 +438,8 @@ class SyntheticWorkspacePanelRuntime {
       case "activate":
         return this.Runtime.FocusWorkspaceWindow(runtimeRecordId, Map("command", "PanelActivate"))
       case "minimize", "maximize", "restore", "close":
+        if ((action = "minimize" || action = "close") && record.WorkspaceId = this.Runtime.Model.GetActiveWorkspaceId() && HasMethod(this.Runtime, "ExpectMinimize"))
+          this.Runtime.ExpectMinimize()
         return this.Host.WindowCommand(record.Hwnd, action)
       case "move":
         this.Runtime.Model.GetWorkspace(workspaceId)

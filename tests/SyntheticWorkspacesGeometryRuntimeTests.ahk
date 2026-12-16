@@ -1182,6 +1182,10 @@ class SyntheticWorkspacesGeometryRuntimeTests {
          first := fixture.Runtime.Cache.GetByHwnd(1001)
          Yunit.assert(panel.HandleCommand("ActivatePanelWindow", Map("runtimeRecordId", first.RuntimeRecordId))["ok"])
          Yunit.assert(host.Commands.Length = 1 && host.Commands[1] = "1001:minimize", "a click on the active window minimizes it")
+         ; Windows then activates the next window in z-order, here a hidden window of another workspace. That must not switch the workspace.
+         Yunit.assert(fixture.Runtime._skipMinimizeActivation(fixture.DestinationRecord), "an activation just after the minimize does not switch")
+         fixture.Runtime._minimizeHandoffUntil := A_TickCount - 1
+         Yunit.assert(!fixture.Runtime._skipMinimizeActivation(fixture.DestinationRecord), "a later activation switches as before")
 
          applies := fixture.Placement.ApplyCount
          Yunit.assert(panel.HandleCommand("ActivatePanelWindow", Map("runtimeRecordId", fixture.DestinationRecord.RuntimeRecordId))["ok"])
