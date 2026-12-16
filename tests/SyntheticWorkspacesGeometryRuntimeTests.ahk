@@ -1093,6 +1093,47 @@ class SyntheticWorkspacesGeometryRuntimeTests {
       } finally fixture.Stop()
    }
 
+   ; Strict tiles outside the overview: a closed window gives its space away, a new window gets a tile of about its own size, and a window moved by hand goes back to its tile.
+   T24b_StrictTilesReflowOnCloseNewWindowAndHandMove() {
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         fixture.Runtime.TilingEnabled := true
+         workspaceId := fixture.SourceWorkspaceId
+         monitor := fixture.Monitors.Secondary
+         for windowHwnd in [1003, 1004]
+            fixture.Snapshots.AddWindow(windowHwnd, Map("left", 2100, "top", 100, "width", 400, "height", 300))
+         fixture.Runtime.Refresh()
+         first := fixture.Runtime.Cache.GetByHwnd(1003)
+         second := fixture.Runtime.Cache.GetByHwnd(1004)
+         for record in [first, second]
+            record.AssignWorkspace(workspaceId)
+         root := Map("axis", "x", "share", 500, "first", Map("windowId", first.RuntimeRecordId), "second", Map("windowId", second.RuntimeRecordId))
+         Yunit.assert(fixture.Runtime.ApplyOverviewDraft(workspaceId, Map(), "", true, 0, Map(workspaceId, Map("monitor-b", Map("enabled", 1, "root", root, "mode", "strict")))))
+         Yunit.assert(fixture.Snapshots.SnapshotsByHwnd[1003]["geometry"]["width"] = 500, "the strict layout applies")
+         fixture.Runtime._maintainStrictTiles()
+         applies := fixture.Placement.ApplyCount
+         fixture.Runtime._maintainStrictTiles()
+         Yunit.assert(fixture.Placement.ApplyCount = applies, "windows in their tiles need no work")
+
+         fixture.Snapshots.SnapshotsByHwnd.Delete(1004)
+         fixture.Runtime._handleNativeWindowEvent(Map("type", "destroy", "hwnd", 1004))
+         fixture.Runtime._maintainStrictTiles()
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1003]["geometry"], Map("left", 2000, "top", 0, "width", 1000, "height", 800)), "the other window takes the space of a closed window")
+
+         fixture.Snapshots.AddWindow(1006, Map("left", 2300, "top", 100, "width", 250, "height", 700))
+         fixture.Runtime.Refresh()
+         added := fixture.Runtime.Cache.GetByHwnd(1006)
+         added.AssignWorkspace(workspaceId)
+         fixture.Runtime._maintainStrictTiles()
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1006]["geometry"], Map("left", 2750, "top", 0, "width", 250, "height", 800)), "a new narrow window gets a narrow tile")
+
+         fixture.Snapshots.SetGeometry(1003, Map("left", 2200, "top", 200, "width", 300, "height", 300))
+         fixture.Runtime.Refresh()
+         fixture.Runtime._maintainStrictTiles()
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1003]["geometry"], Map("left", 2000, "top", 0, "width", 750, "height", 800)), "a window moved by hand goes back to its tile")
+      } finally fixture.Stop()
+   }
+
    T25_SplitDraftRejectsAFrameThatDoesNotMatchTheTree() {
       fixture := SyntheticGeometryRuntimeFixture()
       try {

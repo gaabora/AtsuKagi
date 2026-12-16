@@ -30,6 +30,47 @@ class SyntheticWorkspaceTiles {
     return Map("axis", root["axis"], "share", root["share"], "first", first, "second", second)
   }
 
+  ; Strict tiles give a new window a tile: it splits the largest tile. The split is side by side when the window is narrower than that tile in proportion, else one above the other.
+  ; The new tile takes about the window's own size along the split, at most 2/3 of the tile, and at least the minimum tile size. Return the same root when no tile can be split.
+  static MinWidth := 160
+  static MinHeight := 64
+
+  static AddWindow(root, windowId, monitor, preferredWidth, preferredHeight) {
+    leaf := Map("windowId", windowId)
+    if (!(root is Map))
+      return leaf
+    frames := this.GetFrames(root, monitor)
+    if (frames.Has(windowId))
+      return root
+    largestId := ""
+    largestArea := -1
+    for runtimeRecordId, frame in frames {
+      if (frame["width"] * frame["height"] > largestArea) {
+        largestArea := frame["width"] * frame["height"]
+        largestId := runtimeRecordId
+      }
+    }
+    target := frames[largestId]
+    if (preferredWidth > 0 && preferredHeight > 0)
+      sideBySide := preferredWidth / target["width"] <= preferredHeight / target["height"]
+    else
+      sideBySide := target["width"] >= target["height"]
+    extent := sideBySide ? target["width"] : target["height"]
+    minimum := sideBySide ? this.MinWidth : this.MinHeight
+    if (extent < 2 * minimum)
+      return root
+    wanted := sideBySide ? preferredWidth : preferredHeight
+    size := Max(minimum, Min(wanted > 0 ? wanted : extent // 2, Floor(extent * 2 / 3), extent - minimum))
+    share := Max(1, Min(999, Ceil(1000 * (extent - size) / extent)))
+    return this._replaceLeaf(root, largestId, Map("axis", sideBySide ? "x" : "y", "share", share, "first", Map("windowId", largestId), "second", leaf))
+  }
+
+  static _replaceLeaf(root, windowId, replacement) {
+    if (root.Has("windowId"))
+      return root["windowId"] = windowId ? replacement : root
+    return Map("axis", root["axis"], "share", root["share"], "first", this._replaceLeaf(root["first"], windowId, replacement), "second", this._replaceLeaf(root["second"], windowId, replacement))
+  }
+
   static _validate(root, seen, depth) {
     if (depth = 0 && Type(root) = "String" && root = "")
       return ""

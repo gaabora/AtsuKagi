@@ -557,6 +557,9 @@ class WindowsSyntheticWorkspacePlacementBackend {
     return false
   }
 
+  ; True while the user holds a mouse button, for example during a drag of a window.
+  IsPointerButtonDown() => GetKeyState("LButton", "P") || GetKeyState("RButton", "P")
+
   GetForegroundHwnd() {
     return DllCall("GetForegroundWindow", "Ptr")
   }

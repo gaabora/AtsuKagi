@@ -50,6 +50,8 @@ class SyntheticWorkspaceRuntime {
     this._repairingWorkspaceStack := false
     this._lastStackRepairAt := 0
     this._stackRepairTimer := ObjBindMethod(this, "_onStackRepairTimer")
+    this._strictTilesTimer := ObjBindMethod(this, "_maintainStrictTiles")
+    this._strictTilesLast := Map("signature", "", "at", 0)
     this._queuedRepairSwitch := ""
     this._activationFollowHwnd := 0
     this._nativeEventCallback := this._handleNativeWindowEvent.Bind(this)
@@ -143,6 +145,7 @@ class SyntheticWorkspaceRuntime {
     this._queuedRepairSwitch := ""
     this._activationFollowHwnd := 0
     SetTimer(this._stackRepairTimer, 0)
+    SetTimer(this._strictTilesTimer, 0)
     this._lastStackRepairAt := 0
     this._stopThumbnails()
     if (!this._transactionGuard && this.IsSwitchingEnabled())
@@ -2762,6 +2765,8 @@ class SyntheticWorkspaceRuntime {
       destroyedRecord := this.Cache.GetByHwnd(windowHwnd)
       affectsStack := IsObject(destroyedRecord) && this._getWindowRole(destroyedRecord, false) != "ignored"
       removed := this.Cache.RemoveByHwnd(windowHwnd)
+      if (IsObject(destroyedRecord))
+        this._requestStrictTiles(destroyedRecord.WorkspaceId)
       if (affectsStack)
         this._requestStackRepair(true, "event-destroy")
       if (affectsStack)
@@ -2771,6 +2776,8 @@ class SyntheticWorkspaceRuntime {
     if (eventType != "create" && eventType != "show" && eventType != "activate" && eventType != "title" && eventType != "state" && eventType != "geometry" && eventType != "stack")
       return false
     priorRecord := this.Cache.GetByHwnd(windowHwnd)
+    if (IsObject(priorRecord) && (eventType = "geometry" || eventType = "state"))
+      this._requestStrictTiles(priorRecord.WorkspaceId)
     if (eventType = "geometry" && this._tryUpdateActiveGeometry(windowHwnd, priorRecord))
       return true
     priorRole := IsObject(priorRecord) ? this._getWindowRole(priorRecord, false) : "ignored"
@@ -2779,6 +2786,8 @@ class SyntheticWorkspaceRuntime {
       return false
     if (eventType = "create" || eventType = "show")
       this._repairOwnedDialogsForRoot(windowHwnd)
+    if (eventType = "create" || eventType = "show" || eventType = "state")
+      this._requestStrictTiles(record.WorkspaceId)
     if (eventType = "activate" && this._isManageableRecord(record)) {
       this._recordFocus(record, eventData.Get("eventTime", 0))
       if (IsObject(this.PlacementBackend) && this.IsSwitchingEnabled() && !this._overviewOpen && record.WorkspaceId != "" && record.WorkspaceId != this.Model.GetActiveWorkspaceId()) {
@@ -2813,6 +2822,104 @@ class SyntheticWorkspaceRuntime {
       this._queueWindowEventUpdate()
     return true
   }
+
+  ; Strict tiles outside the overview: a closed or minimized window gives its space to the others, a new window gets a tile, and a tiled window that was moved or resized by hand goes back to its tile.
+  static StrictTilesDelayMs := 350
+  static StrictTilesTolerance := 16
+  static StrictTilesRetryMs := 5000
+
+  _requestStrictTiles(workspaceId) {
+    if (!this.TilingEnabled || workspaceId = "" || workspaceId != this.Model.GetActiveWorkspaceId() || !this._hasStrictTiles(workspaceId))
+      return
+    SetTimer(this._strictTilesTimer, -SyntheticWorkspaceRuntime.StrictTilesDelayMs)
+  }
+
+  _hasStrictTiles(workspaceId) {
+    for monitorKey, layout in this.Model.GetWorkspace(workspaceId).LayoutsByMonitor {
+      if (layout is Map && layout.Get("templateId", "") = "split" && layout.Get("tileMode", "overlap") = "strict")
+        return true
+    }
+    return false
+  }
+
+  _maintainStrictTiles() {
+    if (!this._isRunning || !this.TilingEnabled || this._overviewOpen)
+      return
+    ; Wait while Haribol is busy or a mouse button is down: the user may still drag the window.
+    if (this.IsBusy() || this.IsBackgroundWorkPaused() || !this.IsSwitchingEnabled() || (IsObject(this.PlacementBackend) && HasMethod(this.PlacementBackend, "IsPointerButtonDown") && this.PlacementBackend.IsPointerButtonDown())) {
+      SetTimer(this._strictTilesTimer, -SyntheticWorkspaceRuntime.StrictTilesDelayMs)
+      return
+    }
+    workspaceId := this.Model.GetActiveWorkspaceId()
+    plan := this._planStrictTiles(workspaceId)
+    if (!plan.Count)
+      return
+    signature := workspaceId "|" this._strictTilesSignature(plan)
+    ; A window that does not take its tile size must not cause a loop. Apply the same layout again only after a pause.
+    if (signature = this._strictTilesLast["signature"] && A_TickCount - this._strictTilesLast["at"] < SyntheticWorkspaceRuntime.StrictTilesRetryMs)
+      return
+    this._strictTilesLast := Map("signature", signature, "at", A_TickCount)
+    this._trace("tiles.strict", Map("command", "StrictTiles", "destinationWorkspaceId", workspaceId, "count", plan.Count))
+    try this.ApplyOverviewDraft(workspaceId, Map(), "", true, Map("command", "StrictTiles"), Map(workspaceId, plan))
+    catch Error as strictError
+      this._trace("tiles.strict", Map("command", "StrictTiles", "destinationWorkspaceId", workspaceId, "result", "failed", "reason", strictError.Message), -1, "warn")
+  }
+
+  ; Return the layout updates (monitor key to update) that put every window of a strict workspace in its tile, or an empty map when every window is already there.
+  _planStrictTiles(workspaceId) {
+    plan := Map()
+    for monitor in this._monitors {
+      monitorKey := monitor["key"]
+      stored := this.Model.GetWorkspace(workspaceId).LayoutsByMonitor.Get(monitorKey, 0)
+      if (!(stored is Map) || stored.Get("templateId", "") != "split" || stored.Get("tileMode", "overlap") != "strict")
+        continue
+      before := this._readTileRoot(workspaceId, monitorKey, this._sessionTileLayouts, false)
+      root := this._readTileRoot(workspaceId, monitorKey, this._sessionTileLayouts, true)
+      ids := Map()
+      if (root is Map)
+        SyntheticWorkspaceTiles.Validate(root, ids)
+      for record in this.Cache.GetByWorkspaceId(workspaceId) {
+        if (ids.Has(record.RuntimeRecordId) || !this._canTileRecord(record, monitor))
+          continue
+        geometry := record.State.Observed["geometry"]
+        root := SyntheticWorkspaceTiles.AddWindow(root, record.RuntimeRecordId, monitor, geometry["width"], geometry["height"])
+      }
+      if (!(root is Map))
+        continue
+      changed := !this._valuesEqual(root, before)
+      if (!changed) {
+        limit := SyntheticWorkspaceRuntime.StrictTilesTolerance
+        for runtimeRecordId, frame in SyntheticWorkspaceTiles.GetFrames(root, monitor) {
+          actual := this.Cache.GetByRuntimeId(runtimeRecordId).State.Observed["geometry"]
+          for field in ["left", "top", "width", "height"] {
+            if (Abs(actual[field] - frame[field]) > limit)
+              changed := true
+          }
+        }
+      }
+      if (changed)
+        plan[monitorKey] := Map("enabled", 1, "root", root, "mode", "strict")
+    }
+    return plan
+  }
+
+  ; The planned trees and the frames that the windows have now. A window that moved again by hand gives a new signature.
+  _strictTilesSignature(plan) {
+    text := ""
+    for monitorKey, update in plan {
+      text .= monitorKey "=" this._tileText(update["root"]) ";"
+      for runtimeRecordId in SyntheticWorkspaceTiles.GetFrames(update["root"], this._findMonitorByKey(monitorKey)) {
+        record := this.Cache.GetByRuntimeId(runtimeRecordId)
+        if (IsObject(record)) {
+          actual := record.State.Observed["geometry"]
+          text .= runtimeRecordId ":" actual["left"] "," actual["top"] "," actual["width"] "," actual["height"] ";"
+        }
+      }
+    }
+    return text
+  }
+
+  _tileText(root) => !(root is Map) ? "" : root.Has("windowId") ? root["windowId"] : root["axis"] root["share"] "(" this._tileText(root["first"]) "," this._tileText(root["second"]) ")"
 
   _tryUpdateActiveGeometry(windowHwnd, record) {
     if (this.IsBusy() || !this.IsSwitchingEnabled() || !IsObject(record) || record.Classification != "managed" || record.WorkspaceId != this.Model.GetActiveWorkspaceId() || record.RestoredPlacementPending)
