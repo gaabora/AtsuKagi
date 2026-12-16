@@ -39,6 +39,11 @@ The Dec 15 log shows a 165 s overview open, a resize followed by a failed native
 
 - [ ] Keep a warm WebView in an independent process. Close and release its input and topmost windows even if the placement worker does not answer. Test a stalled worker, a stalled renderer and cleanup on exit. Keep the existing host until this path passes.
   - ✅ Add the standalone process worker and bounded PID-checked local pipe. Hidden native tests cover opening the real view, local close without parent polling, warm HWND reuse, shutdown and a broken parent channel. Pipe tests cover Unicode, queue limits and wrong peer PID.
+  - [x] Step 1: Haribol-side proxy (`OverviewProcessProxy.ahk`) with the host methods, no waiting, answers from the worker report, listed engine commands only. Fake-channel tests in `tests/SyntheticWorkspacesOverviewProxyTests.ahk`.
+  - [ ] Step 2: the worker forwards engine commands with a request ID, closes on its own (Esc, close, no answer from Haribol in about 1.5 s) and releases input and topmost windows.
+  - [ ] Step 3: thumbnails captured by the worker for the windows Haribol allows.
+  - [ ] Step 4: focus and input: Haribol allows the worker to take focus; the desktop transition.
+  - [ ] Step 5: setting `OverviewInSeparateProcess`, off by default; the old overview takes over when the worker does not start or breaks.
   - [ ] Connect asynchronous command replies, trusted sending-monitor context, thumbnail permissions and native transition barriers to the main engine. The prototype explicitly refuses engine actions and is not enabled in the plugin. A parent-stalled close is tested; a fully stalled renderer and production input ownership are not yet tested.
 
 ## 4. Reveal the destination without fading through black

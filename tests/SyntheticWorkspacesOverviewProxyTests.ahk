@@ -1,0 +1,167 @@
+#Requires AutoHotkey v2.0
+#Include Yunit\Yunit.ahk
+#Include Yunit\Window.ahk
+#Include Yunit\Stdout.ahk
+#Include ..\plugins\SyntheticWorkspaces\Windows\OverviewProcessProxy.ahk
+
+; Step 1 of the overview process plan: the Haribol-side proxy, tested with a fake channel. No process, pipe or window is used.
+if (A_Args.Length && A_Args[1] = "--cli")
+  Yunit.Use(YunitStdOut).Test(SyntheticWorkspacesOverviewProxyTests)
+else
+  Yunit.Use(YunitWindow).Test(SyntheticWorkspacesOverviewProxyTests)
+
+class SyntheticOverviewProxyChannelDouble {
+  __New() {
+    this.Sent := []
+    this.Incoming := []
+    this.Full := false
+    this.FailPoll := false
+    this.Closed := false
+  }
+
+  Send(kind, payload) {
+    if (this.Full || this.Closed)
+      return false
+    this.Sent.Push(Map("kind", kind, "payload", payload))
+    return true
+  }
+
+  Poll() {
+    if (this.FailPoll)
+      throw Error("Overview pipe disconnected")
+    packets := this.Incoming
+    this.Incoming := []
+    return packets
+  }
+
+  Close() {
+    this.Closed := true
+  }
+
+  Receive(kind, payload) {
+    this.Incoming.Push(Map("version", 1, "kind", kind, "payload", payload))
+  }
+
+  Kinds() {
+    kinds := ""
+    for packet in this.Sent
+      kinds .= (kinds = "" ? "" : ",") packet["kind"]
+    return kinds
+  }
+
+  Last() => this.Sent[this.Sent.Length]
+}
+
+class SyntheticOverviewProxyUnderTest extends WindowsSyntheticOverviewProcessProxy {
+  ForegroundHwnd := 0
+  _foregroundHwnd() => this.ForegroundHwnd
+  _windowPid(windowHwnd) => windowHwnd = 777 ? 4242 : 0
+}
+
+class SyntheticWorkspacesOverviewProxyTests {
+  Begin() {
+    this.Channel := SyntheticOverviewProxyChannelDouble()
+    this.Proxy := SyntheticOverviewProxyUnderTest(this.Channel, 4242)
+    this.Calls := []
+    this.Callback := (name, request, monitor := 0) => (this.Calls.Push(Map("name", name, "request", request, "monitor", monitor)), Map("ok", true, "requestId", request.Get("requestId", ""), "name", name))
+  }
+
+  End() {
+    try this.Proxy.Close()
+  }
+
+  T01_OpenAndStateGoToTheWorkerWithoutWaiting() {
+    Yunit.assert(!this.Proxy.SendState(Map("modelRevision", 1)), "no state before the overview opens")
+    Yunit.assert(this.Proxy.Open(this.Callback, Map("modelRevision", 2), false, true))
+    Yunit.assert(this.Channel.Kinds() = "open" && this.Channel.Last()["payload"]["showOnAllMonitors"] = true && this.Channel.Last()["payload"]["state"]["modelRevision"] = 2, "open carries the state and options")
+    Yunit.assert(this.Proxy.SendState(Map("modelRevision", 3)) && this.Proxy.SendActivity(Map("busy", true)) && this.Proxy.SendInput("left", "key-1"))
+    Yunit.assert(this.Channel.Kinds() = "open,state,activity,input", "kinds=" this.Channel.Kinds())
+    this.Proxy.Hide()
+    Yunit.assert(this.Channel.Last()["kind"] = "hide" && !this.Proxy.IsOpen() && !this.Proxy.SendState(Map()), "hide stops further state")
+  }
+
+  T02_AnEngineCommandRunsHereAndTheReplyKeepsItsRequestId() {
+    started := 0
+    finished := 0
+    this.Proxy.OnCommandStarted := () => started += 1
+    this.Proxy.OnCommandFinished := () => finished += 1
+    this.Proxy.Open(this.Callback, Map())
+    this.Channel.Receive("command", Map("requestId", "v2-1", "name", "SwitchWorkspace", "request", Map("requestId", "v2-1", "slotId", "ne")))
+    this.Channel.Receive("command", Map("requestId", "v2-2", "name", "MoveWorkspaceWindow", "request", Map("requestId", "v2-2")))
+    Yunit.assert(this.Proxy.Pump() = 2 && this.Calls.Length = 2 && this.Calls[1]["name"] = "SwitchWorkspace", "both commands ran")
+    reply := this.Channel.Sent[2]
+    Yunit.assert(reply["kind"] = "reply" && reply["payload"]["requestId"] = "v2-1" && reply["payload"]["response"]["ok"], "the reply names its request")
+    Yunit.assert(started = 1 && finished = 1, "a draft edit is not a command scope; started=" started)
+  }
+
+  T03_OnlyKnownCommandsRunAndAMonitorCommandNeedsItsMonitor() {
+    this.Proxy.Open(this.Callback, Map())
+    this.Channel.Receive("command", Map("requestId", "x-1", "name", "DllCall", "request", Map()))
+    this.Channel.Receive("command", Map("requestId", "x-2", "name", "ResizeWorkspaceWindow", "request", Map("requestId", "x-2")))
+    monitor := Map("key", "monitor-a", "left", 0, "top", 0, "right", 100, "bottom", 100)
+    this.Channel.Receive("command", Map("requestId", "x-3", "name", "ResizeWorkspaceWindow", "request", Map("requestId", "x-3"), "monitor", monitor))
+    this.Proxy.Pump()
+    Yunit.assert(this.Calls.Length = 1 && this.Calls[1]["monitor"]["key"] = "monitor-a", "only the valid resize ran, with its monitor")
+    Yunit.assert(!this.Channel.Sent[2]["payload"]["response"]["ok"] && !this.Channel.Sent[3]["payload"]["response"]["ok"] && this.Channel.Sent[4]["payload"]["response"]["ok"], "refused commands still get a reply")
+  }
+
+  T04_QuestionsAreAnsweredFromTheLatestReport() {
+    this.Proxy.Open(this.Callback, Map())
+    this.Channel.Receive("report", Map("hwnds", [501, 502], "editorFocused", true, "previewMonitors", [Map("key", "monitor-a")]))
+    this.Proxy.Pump()
+    this.Proxy.ForegroundHwnd := 502
+    Yunit.assert(this.Proxy.IsOpenViewWindow(501) && !this.Proxy.IsOpenViewWindow(600), "view windows come from the report")
+    Yunit.assert(this.Proxy.IsForeground() && this.Proxy.IsWorkspaceEditorFocused() && this.Proxy.GetHostHwnd() = 501)
+    Yunit.assert(this.Proxy.GetVisiblePreviewMonitors().Length = 1)
+    Yunit.assert(this.Proxy.IsInternalWindow(777) && !this.Proxy.IsInternalWindow(600), "any window of the worker process is internal")
+    this.Proxy.Hide()
+    Yunit.assert(!this.Proxy.IsForeground() && !this.Proxy.IsWorkspaceEditorFocused() && !this.Proxy.GetVisiblePreviewMonitors().Length, "a hidden overview answers no")
+  }
+
+  T05_TheWorkerCanCloseTheOverviewOnItsOwn() {
+    closedWith := "none"
+    this.Proxy.OnClosed := (requestId) => closedWith := requestId
+    this.Proxy.Open(this.Callback, Map())
+    this.Channel.Receive("closed", Map("requestId", "esc-1"))
+    this.Proxy.Pump()
+    Yunit.assert(!this.Proxy.IsOpen() && closedWith = "esc-1", "a local close (Esc) reaches Haribol")
+    this.Channel.Receive("command", Map("requestId", "late", "name", "SwitchWorkspace", "request", Map()))
+    this.Proxy.Pump()
+    Yunit.assert(!this.Calls.Length && !this.Channel.Last()["payload"]["response"]["ok"], "a command after the close does not run")
+  }
+
+  T06_ABlockedOrBrokenChannelHandsOverToTheOldOverview() {
+    reason := ""
+    this.Proxy.OnBroken := (text) => reason := text
+    this.Proxy.Open(this.Callback, Map())
+    this.Channel.Full := true
+    Yunit.assert(!this.Proxy.SendState(Map()) && this.Proxy.Broken && InStr(reason, "does not read") && this.Channel.Closed, "a full queue stops the process path")
+    threw := false
+    try this.Proxy.Open(this.Callback, Map())
+    catch Error
+      threw := true
+    Yunit.assert(threw, "a broken proxy does not open")
+    other := SyntheticOverviewProxyUnderTest(SyntheticOverviewProxyChannelDouble())
+    other.Open(this.Callback, Map())
+    other.Channel.Receive("eval", Map("code", "1"))
+    other.Pump()
+    Yunit.assert(other.Broken && !other.IsOpen(), "an unknown packet stops the process path")
+    third := SyntheticOverviewProxyUnderTest(SyntheticOverviewProxyChannelDouble())
+    third.Channel.FailPoll := true
+    third.Pump()
+    Yunit.assert(third.Broken, "a failed read stops the process path")
+  }
+
+  T07_CloseShutsTheWorkerDown() {
+    this.Proxy.Open(this.Callback, Map())
+    this.Proxy.Close()
+    Yunit.assert(this.Channel.Last()["kind"] = "shutdown" && this.Channel.Closed && !this.Proxy.IsOpen())
+  }
+
+  T08_NoThumbnailOrTransitionYetButASafeAnswer() {
+    this.Proxy.Open(this.Callback, Map())
+    Yunit.assert(!this.Proxy.SendThumbnail(1, "runtime-1", 1, "data:image/jpeg;base64,AA") && this.Proxy.LastError != "")
+    Yunit.assert(!this.Proxy.BeginDesktopTransition("workspace-1") && !this.Proxy.FinishDesktopTransition(true) && this.Proxy.GetTransitionAnchor() = 0)
+    Yunit.assert(this.Proxy.IsOpen(), "a missing feature does not stop the overview")
+  }
+}
