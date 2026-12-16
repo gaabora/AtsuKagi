@@ -131,3 +131,21 @@ test('strict tiles for all windows use the size of each window', () => {
   const frames = tileFrames(addToStrict('', ['a', 'b'], area, sizes), area);
   expect(frames.get('b')).toEqual(rect(750, 0, 250, 600));
 });
+test('a divider pushes an outer divider on the same axis when its own group is full', () => {
+  // [a | b] | c with dividers at 400 and 600. Moving the a|b divider to 700 pushes the outer one until c has its minimum: 840.
+  const nested: TileNode = { axis: 'x', share: 600, first: { axis: 'x', share: 667, first: leaf('a'), second: leaf('b') }, second: leaf('c') };
+  const pushed = moveSeam(nested, area, '0', 700)!;
+  const frames = tileFrames(pushed, area);
+  expect(frames.get('b')).toEqual(rect(680, 0, 160, 600));
+  expect(frames.get('c')!.left).toBe(840);
+  // The other way the inner divider pushes nothing it does not touch.
+  expect(left(moveSeam(nested, area, '0', 200)!, 'c')).toBe(600);
+});
+
+test('a group that makes room for a docked window keeps its proportions', () => {
+  const pair: TileNode = { axis: 'x', share: 500, first: leaf('a'), second: leaf('b') };
+  const docked = tileFrames(strictDock(pair, 'd', { kind: 'frame', edge: 'right' }, area, { width: 400, height: 600 })!, area);
+  expect(docked.get('d')).toEqual(rect(600, 0, 400, 600));
+  expect(docked.get('a')!.width).toBe(300);
+  expect(docked.get('b')).toEqual(rect(300, 0, 300, 600));
+});

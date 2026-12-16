@@ -771,6 +771,25 @@ class SyntheticWorkspacesSwitchTests {
       runtime.Stop()
    }
 
+   T11b_ActivationDoesNotSwitchUnderAnOpenOverview() {
+      global Yunit
+      model := CreateSyntheticWorkspaceSwitchModel()
+      sourceWorkspaceId := model.GetActiveWorkspaceId()
+      destinationWorkspaceId := model.GetWorkspaceIdForSlot("e")
+      snapshotBackend := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(1101), CreateSyntheticWorkspaceSwitchSnapshot(1102)])
+      placementBackend := SyntheticWorkspacePlacementBackendTestDouble()
+      placementBackend.ForegroundHwnd := 1102
+      runtime := SyntheticWorkspaceRuntime(model, snapshotBackend, 0, 0, placementBackend)
+      runtime.Start()
+      try {
+         runtime.Cache.GetByHwnd(1102).AssignWorkspace(destinationWorkspaceId)
+         runtime.SetOverviewOpen(true)
+         runtime._handleNativeWindowEvent(Map("type", "activate", "hwnd", 1102, "eventTime", 10))
+         runtime.Reconcile()
+         Yunit.assert(model.GetActiveWorkspaceId() = sourceWorkspaceId, "another window that becomes active does not switch the workspace under the overview")
+      } finally runtime.Stop()
+   }
+
    T12_RepairKeepsOriginalTopmostAndFullscreenIntent() {
       global Yunit
       model := CreateSyntheticWorkspaceSwitchModel()

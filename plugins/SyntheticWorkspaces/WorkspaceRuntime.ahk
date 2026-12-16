@@ -569,7 +569,8 @@ class SyntheticWorkspaceRuntime {
     foregroundRecord := this.Cache.GetByHwnd(this._getForegroundHwnd())
     if (IsObject(foregroundRecord) && this._isManageableRecord(foregroundRecord)) {
       this._recordFocus(foregroundRecord, 0)
-      if (this.IsSwitchingEnabled() && foregroundRecord.WorkspaceId != "" && foregroundRecord.WorkspaceId != this.Model.GetActiveWorkspaceId()) {
+      ; While the overview is open, the user picks the workspace there. Another window that becomes active does not switch under the overview and its draft.
+      if (this.IsSwitchingEnabled() && !this._overviewOpen && foregroundRecord.WorkspaceId != "" && foregroundRecord.WorkspaceId != this.Model.GetActiveWorkspaceId()) {
         this._trace("switch.follow-activation", Map("command", "SwitchWorkspace", "destinationWorkspaceId", foregroundRecord.WorkspaceId, "runtimeRecordId", foregroundRecord.RuntimeRecordId, "appName", foregroundRecord.ExecutableName, "result", "reconcile"))
         this.SwitchWorkspace(foregroundRecord.WorkspaceId)
         return this.Cache.Count()
@@ -2780,7 +2781,7 @@ class SyntheticWorkspaceRuntime {
       this._repairOwnedDialogsForRoot(windowHwnd)
     if (eventType = "activate" && this._isManageableRecord(record)) {
       this._recordFocus(record, eventData.Get("eventTime", 0))
-      if (IsObject(this.PlacementBackend) && this.IsSwitchingEnabled() && record.WorkspaceId != "" && record.WorkspaceId != this.Model.GetActiveWorkspaceId()) {
+      if (IsObject(this.PlacementBackend) && this.IsSwitchingEnabled() && !this._overviewOpen && record.WorkspaceId != "" && record.WorkspaceId != this.Model.GetActiveWorkspaceId()) {
         ; A switch cannot start inside event delivery or another transaction. Remember the window, so the next repair switches to its workspace instead of hiding it again (Alt+Tab).
         if (this.IsBusy() || this.IsBackgroundWorkPaused() || (IsObject(this.WindowEventService) && HasMethod(this.WindowEventService, "IsDeliveringEvent") && this.WindowEventService.IsDeliveringEvent())) {
           this._activationFollowHwnd := windowHwnd

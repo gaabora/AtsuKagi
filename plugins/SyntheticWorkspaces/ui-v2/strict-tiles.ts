@@ -1,6 +1,6 @@
 // Strict tiles: every window of the workspace is in a tile. The drop rules, sizes and timings follow the documented behavior of the Trellis layout engine (DanFessler/trellis). No Trellis code is used.
 import { project, type Monitor, type Point, type Rect } from './geometry';
-import { hasTile, removeTile, tileArea, type TileEdge, type TileNode, type TileRoot } from './tile-layout';
+import { hasTile, removeTile, tileArea, tileFrames, type TileEdge, type TileNode, type TileRoot } from './tile-layout';
 
 // A tile is at least this large. The host uses the same minimum for a tile frame.
 export const minTileWidth = 160;
@@ -89,10 +89,29 @@ function replaceAt(root: TileNode, path: string, next: TileNode): TileNode {
 // Move the divider at a path to an absolute position. It stops where a tile on either side reaches its minimum size; the dividers beyond it are pushed.
 export function moveSeam(root: TileRoot, area: Rect, path: string, position: number): TileRoot | null {
   if (!root || !/^[01]*$/.test(path)) return null;
-  const found = nodeAt(root, area, path);
+  let found = nodeAt(root, area, path);
   if (!found || 'windowId' in found.node) return null;
-  const { node, bounds } = found;
-  const axis = node.axis;
+  const axis = found.node.axis;
+  // Past the edge of its own group, the divider pushes the nearest outer divider on the same axis, as far as that one can go.
+  const lowerAt = (item: { node: TileNode; bounds: Rect }) => start(item.bounds, axis) + minExtent((item.node as Extract<TileNode, { axis: string }>).first, axis);
+  const upperAt = (item: { node: TileNode; bounds: Rect }) => start(item.bounds, axis) + length(item.bounds, axis) - minExtent((item.node as Extract<TileNode, { axis: string }>).second, axis);
+  const outward = position > upperAt(found) ? '0' : position < lowerAt(found) ? '1' : '';
+  if (outward) {
+    for (let depth = path.length - 1; depth >= 0; depth -= 1) {
+      const outer = nodeAt(root, area, path.slice(0, depth));
+      if (!outer || 'windowId' in outer.node || outer.node.axis !== axis || path[depth] !== outward) continue;
+      const [outerFirst] = split(outer.bounds, axis, outer.node.share);
+      const current = start(outerFirst, axis) + length(outerFirst, axis);
+      const inner = found.node as Extract<TileNode, { axis: string }>;
+      const target = outward === '0' ? Math.max(current, position + minExtent(inner.second, axis)) : Math.min(current, position - minExtent(inner.first, axis));
+      const pushed = target === current ? root : moveSeam(root, area, path.slice(0, depth), target);
+      if (pushed) root = pushed;
+      break;
+    }
+    found = nodeAt(root, area, path);
+    if (!found || 'windowId' in found.node) return null;
+  }
+  const { node, bounds } = found as { node: Extract<TileNode, { axis: string }>; bounds: Rect };
   const lower = start(bounds, axis) + minExtent(node.first, axis);
   const upper = start(bounds, axis) + length(bounds, axis) - minExtent(node.second, axis);
   if (lower > upper) return null;
@@ -213,8 +232,15 @@ export function strictDock(original: TileRoot, movingId: string, hit: StrictHit,
     const [, second] = split(found.bounds, node.axis, node.share);
     const seam = start(second, node.axis);
     const size = Math.min(node.axis === 'x' ? preferred.width : preferred.height, Math.floor(length(found.bounds, node.axis) / 2));
-    const opened = moveSeam(inserted, area, hit.path, seam - size / 2);
-    return (opened && moveSeam(opened, area, hit.path + '1', seam + size / 2)) ?? inserted;
+    const bounds = found.bounds;
+    const axis = node.axis;
+    const left = shareFor(bounds, axis, seam - size / 2);
+    const [, rest] = split(bounds, axis, left);
+    const opened = replaceAt(collapsed, hit.path, { axis, share: left, first: node.first, second: { axis, share: shareFor(rest, axis, seam + size / 2), first: incoming, second: node.second } });
+    return fitsMinimum(opened, area) ? opened : (() => {
+      const moved = moveSeam(inserted, area, hit.path, seam - size / 2);
+      return (moved && moveSeam(moved, area, hit.path + '1', seam + size / 2)) ?? inserted;
+    })();
   }
   if (!hasTile(collapsed, hit.targetId)) return null;
   if (hit.edge === 'center') {
@@ -254,7 +280,18 @@ export function fitIncoming(root: TileRoot, area: Rect, windowId: string, prefer
   const extent = length(found.bounds, axis);
   const size = Math.min(axis === 'x' ? preferred.width : preferred.height, Math.floor(extent * maxIncomingPart));
   const position = side === '0' ? start(found.bounds, axis) + size : start(found.bounds, axis) + extent - size;
-  return moveSeam(root, area, parent, position) ?? root;
+  // The other side shrinks or grows as a whole, so its own tiles keep their proportions. If a tile there gets too small, move only the dividers that must move.
+  const parentNode = found.node;
+  const lower = start(found.bounds, axis) + minExtent(parentNode.first, axis);
+  const upper = start(found.bounds, axis) + extent - minExtent(parentNode.second, axis);
+  if (lower > upper) return root;
+  const scaled = replaceAt(root, parent, { ...parentNode, share: shareFor(found.bounds, axis, clamp(position, lower, upper)) });
+  return fitsMinimum(scaled, area) ? scaled : moveSeam(root, area, parent, position) ?? root;
+}
+
+function fitsMinimum(root: TileRoot, area: Rect) {
+  for (const frame of tileFrames(root, area).values()) if (frame.width < minTileWidth || frame.height < minTileHeight) return false;
+  return true;
 }
 
 function dockAt(root: TileNode, targetId: string, incoming: TileNode, edge: Exclude<TileEdge, 'center'>): TileNode {
