@@ -62,6 +62,11 @@ describe('panel layout', () => {
     expect(toolbarRows([], false, 64)).toEqual([]);
   });
 
+  test('tray icons keep only a safe image', () => {
+    const state = parseState({ ...raw(), tray: [{ id: 'tray-1', tip: 'Telegram', icon: 'data:image/png;base64,AAAA' }, { id: 'tray-2', tip: 'x', icon: 'http://x' }, { tip: 'no id' }] })!;
+    expect(state.tray).toEqual([{ id: 'tray-1', tip: 'Telegram', icon: 'data:image/png;base64,AAAA' }, { id: 'tray-2', tip: 'x', icon: '' }]);
+  });
+
   test('a menu opens on the side of the button that faces the screen, in screen pixels', () => {
     const rect = { left: 10, top: 2, right: 40, bottom: 38 };
     expect(menuPoint('bottom', rect, 1.5)).toEqual({ x: 15, y: 3 });

@@ -58,6 +58,12 @@ button:focus-visible { outline: 2px solid #7aa7ff; outline-offset: -2px; }
 .tool-label { white-space: nowrap; }
 .chevron { font-size: 9px; opacity: .6; margin-left: -2px; }
 
+.tray { display: flex; flex-wrap: wrap; align-content: center; gap: 1px; flex: none; max-width: 40vw; }
+.vertical .tray { max-width: none; justify-content: center; }
+.tray-icon { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 4px; }
+.tray-icon:hover { background: #ffffff18; }
+.tray-icon img { width: 16px; height: 16px; }
+
 .spacer { flex: 1 1 0; }
 .clock { display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 0 6px; flex: none; }
 .time { font-size: 13px; font-weight: 600; }

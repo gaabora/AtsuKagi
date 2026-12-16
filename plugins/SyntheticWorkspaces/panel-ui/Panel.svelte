@@ -25,6 +25,11 @@
     send('OpenPanelMenu', { kind, id, x: point.x, y: point.y });
   }
 
+  function trayClick(event: MouseEvent, id: string, button: 'left' | 'right' | 'double' | 'middle') {
+    event.preventDefault();
+    send('ClickTrayIcon', { id, button, x: Math.round(event.clientX * window.devicePixelRatio), y: Math.round(event.clientY * window.devicePixelRatio) });
+  }
+
   function groupIcons(workspace: PanelWorkspace) {
     return workspace.windows.filter(window => window.icon).slice(0, 3);
   }
@@ -103,6 +108,18 @@
     {/if}
 
     <div class="spacer"></div>
+
+    {#if state.tray.length}
+      <div class="tray" role="toolbar" aria-label="Notification icons">
+        {#each state.tray as item (item.id)}
+          <button class="tray-icon" title={item.tip} aria-label={item.tip}
+            onclick={event => trayClick(event, item.id, 'left')} ondblclick={event => trayClick(event, item.id, 'double')}
+            oncontextmenu={event => trayClick(event, item.id, 'right')} onauxclick={event => event.button === 1 && trayClick(event, item.id, 'middle')}>
+            {#if item.icon}<img src={item.icon} alt="" />{:else}<span class="glyph">•</span>{/if}
+          </button>
+        {/each}
+      </div>
+    {/if}
 
     <div class="clock" title={fullDate}>
       <span class="time">{time}</span>

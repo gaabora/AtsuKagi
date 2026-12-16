@@ -28,6 +28,8 @@ A panel that is between the Windows taskbar and a dock. It shows the windows of 
 3. Tray
    - Simple part: keyboard layout, volume, network, Haribol status, a button that opens the hidden icons of the Windows taskbar.
    - Real icons of other programs: an own `Shell_TrayWnd` window that gets `Shell_NotifyIcon` messages through `WM_COPYDATA`, forwards them to the Explorer tray while Explorer runs, and announces itself with `TaskbarCreated`. Then icon clicks, tooltips, balloons as Haribol notifications.
+   - Done (setting `PanelTrayIcons`, off by default, not yet checked live): `PanelTray.ahk` keeps the icons by the Shell_NotifyIcon rules; `Windows/PanelTrayHost.ahk` reads SHELLTRAYDATA (NOTIFYICONDATAW with 32-bit handles), keeps a copy of each icon, raises its window above the Explorer taskbar every 500 ms, sends every message on to Explorer with a 2 s timeout, and sends clicks in the form of the icon version (version 4: point in wParam, event and id in lParam, then NIN_SELECT or WM_CONTEXTMENU).
+   - Next: the simple part, balloons as notifications, the icon rectangle query (WM_COPYDATA kind 3) answered with the panel button.
 4. Shell mode: start Haribol as the user shell, hide the Explorer taskbar when Explorer runs, desktop and launcher.
 
 ## Later

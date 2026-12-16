@@ -300,7 +300,7 @@ class WindowsSyntheticWorkspacePanelHost {
       if (!(request is Map))
         throw TypeError("The panel command must be a JSON object")
       ; The view sends menu points in its own pixels. Add the window position to get a screen point.
-      if (commandName = "OpenPanelMenu" && request.Get("x", "") is Number && request.Get("y", "") is Number) {
+      if ((commandName = "OpenPanelMenu" || commandName = "ClickTrayIcon") && request.Get("x", "") is Number && request.Get("y", "") is Number) {
         WinGetPos(&viewX, &viewY,,, view.Hwnd)
         request["x"] := viewX + Round(request["x"])
         request["y"] := viewY + Round(request["y"])

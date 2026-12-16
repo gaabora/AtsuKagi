@@ -3,7 +3,7 @@
 ; The panel: a bar with the windows of the active workspace, groups of the other workspaces, a workspace map and a clock.
 ; This class is portable. The host (Windows\PanelHost.ahk) owns the window, the app bar, the menus and the native window commands.
 class SyntheticWorkspacePanelRuntime {
-  static COMMANDS := ["GetPanelState", "ActivatePanelWindow", "SwitchWorkspace", "OpenPanelMenu", "RunPanelCommand"]
+  static COMMANDS := ["GetPanelState", "ActivatePanelWindow", "SwitchWorkspace", "OpenPanelMenu", "RunPanelCommand", "ClickTrayIcon"]
   static TOOLBAR_DISPLAYS := Map("icons", true, "text", true, "both", true)
   static TOOLBAR_ROWS := Map("", true, "top", true, "bottom", true)
   static TOOLBAR_LIMIT := 64
@@ -136,6 +136,9 @@ class SyntheticWorkspacePanelRuntime {
     this.Toolbar := toolbar is Map ? toolbar : SyntheticWorkspacePanelRuntime.DefaultToolbar()
     ; The plugin runs a command: a Haribol action string, a program, or a built-in such as the settings window.
     this.CommandRunner := commandRunner
+    ; The notification icons (PanelTray.ahk) and the platform part that draws them and sends clicks. Both are optional.
+    this.Tray := 0
+    this.TrayHost := 0
     this._running := false
     this._changeCallback := this._onChanged.Bind(this)
     this._pushScheduled := false
@@ -149,6 +152,8 @@ class SyntheticWorkspacePanelRuntime {
     if (this._running)
       return false
     this.Runtime.AddChangeListener(this._changeCallback)
+    if (IsObject(this.Tray))
+      this.Tray.OnChanged := this._changeCallback
     this._running := true
     this.Host.Open(this.HandleCommand.Bind(this), this.GetState(), this.Settings)
     return true
@@ -159,6 +164,8 @@ class SyntheticWorkspacePanelRuntime {
       return false
     this._running := false
     this.Runtime.RemoveChangeListener(this._changeCallback)
+    if (IsObject(this.Tray))
+      this.Tray.OnChanged := 0
     this.Host.Close()
     return true
   }
@@ -206,7 +213,7 @@ class SyntheticWorkspacePanelRuntime {
         "color", color, "isActive", workspaceId = activeWorkspaceId, "windows", windows))
     }
     this._revision += 1
-    return Map("revision", this._revision, "toolbar", this._toolbarView(), "activeWorkspaceId", activeWorkspaceId, "activeWindowId", activeWindowId, "switchingEnabled", !!runtime.IsSwitchingEnabled(), "settings", this.Settings, "workspaces", workspaces)
+    return Map("revision", this._revision, "toolbar", this._toolbarView(), "tray", this._trayView(), "activeWorkspaceId", activeWorkspaceId, "activeWindowId", activeWindowId, "switchingEnabled", !!runtime.IsSwitchingEnabled(), "settings", this.Settings, "workspaces", workspaces)
   }
 
   ; Windows keep the order in which Haribol first saw them, so buttons do not jump when the focus changes.
@@ -279,6 +286,30 @@ class SyntheticWorkspacePanelRuntime {
     return Type(image) = "String" && RegExMatch(image, "i)^data:image/png;base64,[A-Za-z0-9+/=\r\n]+$") ? Map("image", image) : ""
   }
 
+  _trayView() {
+    items := []
+    if (!IsObject(this.Tray))
+      return items
+    for icon in this.Tray.Visible() {
+      image := ""
+      if (IsObject(this.TrayHost))
+        try image := this.TrayHost.IconImage(icon)
+      items.Push(Map("id", icon["id"], "tip", icon["tip"], "icon", Type(image) = "String" && RegExMatch(image, "i)^data:image/png;base64,[A-Za-z0-9+/=\r\n]+$") ? image : ""))
+    }
+    return items
+  }
+
+  ClickTrayIcon(id, button, x, y) {
+    if (!IsObject(this.Tray) || !IsObject(this.TrayHost))
+      throw Error("The tray is off")
+    icon := this.Tray.Get(id)
+    if (!(icon is Map))
+      throw ValueError("The tray icon is gone")
+    if (!(x is Integer) || !(y is Integer))
+      throw ValueError("A tray click needs a screen point")
+    return this.TrayHost.Click(icon, button, x, y)
+  }
+
   RunCommand(commandId) {
     if (!this.Toolbar["commands"].Has(commandId))
       throw ValueError("Unknown toolbar command")
@@ -323,6 +354,11 @@ class SyntheticWorkspacePanelRuntime {
           this.SwitchWorkspace(this._requireId(payload, "workspaceId"))
         case "OpenPanelMenu":
           this.OpenMenu(payload)
+        case "ClickTrayIcon":
+          button := payload.Get("button", "")
+          if (button != "left" && button != "right" && button != "double" && button != "middle")
+            throw ValueError("Unknown tray button")
+          this.ClickTrayIcon(this._requireId(payload, "id"), button, payload.Get("x", 0), payload.Get("y", 0))
         case "RunPanelCommand":
           this.RunCommand(this._requireId(payload, "id"))
         case "PanelWindowAction":

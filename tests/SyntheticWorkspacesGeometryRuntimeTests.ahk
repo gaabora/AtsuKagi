@@ -4,6 +4,8 @@
 #Include Yunit\Stdout.ahk
 #Include ..\plugins\SyntheticWorkspaces\WorkspaceRuntime.ahk
 #Include ..\plugins\SyntheticWorkspaces\PanelRuntime.ahk
+#Include ..\plugins\SyntheticWorkspaces\PanelTray.ahk
+#Include ..\plugins\SyntheticWorkspaces\Windows\PanelTrayHost.ahk
 #Include ..\plugins\SyntheticWorkspaces\SettingsDescriptor.ahk
 
 if (A_Args.Length && A_Args[1] = "--cli")
@@ -1245,6 +1247,69 @@ class SyntheticWorkspacesGeometryRuntimeTests {
          Yunit.assert(panel.HandleCommand("OpenPanelMenu", Map("kind", "toolbar", "id", "tools", "x", 1, "y", 1))["ok"])
          menuItems := host.Menus[1]["items"]
          Yunit.assert(menuItems.Length = 1 && menuItems[1]["commandId"] = "notepad" && menuItems[1]["iconPath"] = "notepad.exe")
+      } finally fixture.Stop()
+   }
+
+   ; Notification icons follow the Shell_NotifyIcon rules: add once, change, hide, set a version, delete.
+   T54_PanelTrayKeepsIconsAsShellNotifyIconDoes() {
+      tray := SyntheticWorkspacePanelTray()
+      changes := 0
+      tray.OnChanged := () => changes += 1
+      Yunit.assert(tray.Apply(0, Map("hwnd", 500, "uid", 1, "flags", 0x7, "callback", 0x8001, "iconHandle", 77, "tip", "Telegram")))
+      Yunit.assert(!tray.Apply(0, Map("hwnd", 500, "uid", 1, "flags", 0x1)), "the same icon cannot be added twice")
+      Yunit.assert(!tray.Apply(1, Map("hwnd", 500, "uid", 2, "flags", 0x4, "tip", "x")), "an unknown icon cannot change")
+      Yunit.assert(tray.Apply(1, Map("hwnd", 500, "uid", 1, "flags", 0x4, "tip", "Telegram (3)")) && tray.Visible()[1]["tip"] = "Telegram (3)" && tray.Visible()[1]["iconHandle"] = 77)
+      Yunit.assert(tray.Apply(1, Map("hwnd", 500, "uid", 1, "flags", 0x8, "state", 1, "stateMask", 1)) && !tray.Visible().Length && tray.Count() = 1, "a hidden icon stays known")
+      Yunit.assert(tray.Apply(4, Map("hwnd", 500, "uid", 1, "version", 4)) && !tray.Apply(4, Map("hwnd", 500, "uid", 1, "version", 5)))
+      Yunit.assert(tray.Apply(0, Map("hwnd", 600, "uid", 0, "flags", 0x21, "guid", "{11111111-2222-3333-4444-555555555555}", "callback", 0x8002)))
+      Yunit.assert(tray.Apply(1, Map("hwnd", 999, "uid", 9, "flags", 0x24, "guid", "{11111111-2222-3333-4444-555555555555}", "tip", "by guid")) && tray.Visible()[1]["tip"] = "by guid", "a GUID names the icon")
+      Yunit.assert(tray.Apply(2, Map("hwnd", 500, "uid", 1)) && tray.Count() = 1 && changes = 6)
+      Yunit.assert(tray.RemoveWindow(600) && !tray.Count())
+   }
+
+   T55_TrayClicksUseTheVersionOfTheIcon() {
+      legacy := Map("uid", 3, "version", 0)
+      messages := SyntheticWorkspacePanelTray.CallbackMessages(legacy, "left", 10, 20)
+      Yunit.assert(messages.Length = 2 && messages[1]["wParam"] = 3 && messages[1]["lParam"] = 0x201 && messages[2]["lParam"] = 0x202)
+      modern := Map("uid", 3, "version", 4)
+      messages := SyntheticWorkspacePanelTray.CallbackMessages(modern, "right", 10, 20)
+      Yunit.assert(messages.Length = 3 && messages[1]["wParam"] = (10 | (20 << 16)) && messages[1]["lParam"] = (0x204 | (3 << 16)) && (messages[3]["lParam"] & 0xFFFF) = 0x7B, "version 4 gets the point, the id in lParam and WM_CONTEXTMENU")
+      Yunit.assert(SyntheticWorkspacePanelTray.CallbackMessages(modern, "left", 0, 0)[3]["lParam"] & 0xFFFF = 0x400, "a version 4 left click ends with NIN_SELECT")
+   }
+
+   T56_TrayHostReadsShellTrayData() {
+      tray := SyntheticWorkspacePanelTray()
+      host := WindowsSyntheticWorkspacePanelTrayHost(tray)
+      data := Buffer(8 + 956, 0)
+      NumPut("UInt", 0x34753423, data, 0), NumPut("UInt", 0, data, 4)
+      NumPut("UInt", 956, data, 8), NumPut("UInt", A_ScriptHwnd, data, 12), NumPut("UInt", 7, data, 16), NumPut("UInt", 0x1 | 0x4 | 0x8, data, 20), NumPut("UInt", 0x8123, data, 24)
+      StrPut("Haribol test", data.Ptr + 8 + 24, 128, "UTF-16")
+      NumPut("UInt", 0, data, 8 + 280), NumPut("UInt", 1, data, 8 + 284)
+      Yunit.assert(host._readNotifyMessage(data.Ptr, data.Size), "a NIM_ADD message is read")
+      icon := tray.All()[1]
+      Yunit.assert(icon["hwnd"] = A_ScriptHwnd && icon["uid"] = 7 && icon["callback"] = 0x8123 && icon["tip"] = "Haribol test" && !icon["hidden"] && icon["pid"] = ProcessExist())
+      NumPut("UInt", 0x1234, data, 0)
+      Yunit.assert(!host._readNotifyMessage(data.Ptr, data.Size) && tray.Count() = 1, "a message without the signature is ignored")
+      Yunit.assert(!host._readNotifyMessage(data.Ptr, 20), "a short message is ignored")
+   }
+
+   T57_PanelSendsTrayClicksToTheHost() {
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         host := SyntheticPanelHostDouble()
+         panel := SyntheticWorkspacePanelRuntime(fixture.Runtime, host)
+         panel.Tray := SyntheticWorkspacePanelTray()
+         clicks := []
+         panel.TrayHost := {IconImage: (this, icon) => "data:image/png;base64,AAAA", Click: (this, icon, button, x, y) => clicks.Push(icon["id"] " " button " " x " " y)}
+         panel.Start()
+         panel.Tray.Apply(0, Map("hwnd", 500, "uid", 1, "flags", 0x5, "callback", 0x8001, "tip", "Telegram"))
+         Yunit.assert(host.Scheduled.Length >= 1, "a new icon updates the panel")
+         state := panel.GetState()
+         Yunit.assert(state["tray"].Length = 1 && state["tray"][1]["tip"] = "Telegram" && state["tray"][1]["icon"] = "data:image/png;base64,AAAA" && !state["tray"][1].Has("hwnd"))
+         Yunit.assert(panel.HandleCommand("ClickTrayIcon", Map("id", state["tray"][1]["id"], "button", "right", "x", 5, "y", 6))["ok"] && clicks[1] = "tray-1 right 5 6")
+         Yunit.assert(!panel.HandleCommand("ClickTrayIcon", Map("id", "tray-1", "button", "nose", "x", 5, "y", 6))["ok"] && !panel.HandleCommand("ClickTrayIcon", Map("id", "tray-9", "button", "left", "x", 5, "y", 6))["ok"])
+         panel.Stop()
+         Yunit.assert(!IsObject(panel.Tray.OnChanged), "a stopped panel no longer follows the tray")
       } finally fixture.Stop()
    }
 

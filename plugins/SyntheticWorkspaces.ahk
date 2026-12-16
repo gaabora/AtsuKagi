@@ -20,6 +20,8 @@
 #Include SyntheticWorkspaces\Windows\DiagnosticsFileBackend.ahk
 #Include SyntheticWorkspaces\PanelRuntime.ahk
 #Include SyntheticWorkspaces\Windows\PanelHost.ahk
+#Include SyntheticWorkspaces\PanelTray.ahk
+#Include SyntheticWorkspaces\Windows\PanelTrayHost.ahk
 #Include ..\includes\InputRouter.ahk
 
 class SyntheticWorkspaces extends AKPlugin {
@@ -35,6 +37,7 @@ class SyntheticWorkspaces extends AKPlugin {
     this._overviewHost := 0
     this._panelRuntime := 0
     this._panelHost := 0
+    this._panelTrayHost := 0
     this._prewarmTimer := 0
     this._overviewProcess := 0
     this._overviewProcessPid := 0
@@ -144,6 +147,12 @@ class SyntheticWorkspaces extends AKPlugin {
       if (toolbarProblem != "")
         this._diagnostics.Write("panel.toolbar", Map("reason", toolbarProblem), -1, "warn")
       this._panelRuntime := SyntheticWorkspacePanelRuntime(workspaceRuntime, this._panelHost, SyntheticWorkspacePanelRuntime.ParseSettings((key, fallback) => this.Config.Has(key) ? this.Config[key] : fallback), toolbar, this._runPanelCommand.Bind(this))
+      trayValue := this.Config.Has("PanelTrayIcons") ? this.Config["PanelTrayIcons"] : false
+      if (trayValue = true || StrLower(Trim("" trayValue)) = "true") {
+        this._panelRuntime.Tray := SyntheticWorkspacePanelTray()
+        this._panelTrayHost := WindowsSyntheticWorkspacePanelTrayHost(this._panelRuntime.Tray, this._overviewHost._encodeIcon.Bind(this._overviewHost))
+        this._panelRuntime.TrayHost := this._panelTrayHost
+      }
     }
     this._service.StartupProgress := this._reportStartupStage.Bind(this)
   }
@@ -642,8 +651,18 @@ class SyntheticWorkspaces extends AKPlugin {
   _startPanel() {
     if (!IsObject(this._panelRuntime) || this._panelRuntime.IsRunning() || !this._service.IsRunning())
       return false
-    try return this._panelRuntime.Start()
-    catch Error as panelError {
+    try {
+      this._panelRuntime.Start()
+      ; A tray failure leaves the panel and the Explorer tray as they are.
+      if (IsObject(this._panelTrayHost)) {
+        try this._panelTrayHost.Start()
+        catch Error as trayError {
+          if (IsObject(this._diagnostics))
+            this._diagnostics.Write("panel.tray-failure", Map("reason", trayError.Message), -1, "error")
+        }
+      }
+      return true
+    } catch Error as panelError {
       try this._panelRuntime.Stop()
       if (IsObject(this._diagnostics))
         this._diagnostics.Write("panel.failure", Map("reason", panelError.Message, "where", SyntheticWorkspaces.DescribeStack(panelError)), -1, "error")
@@ -656,6 +675,7 @@ class SyntheticWorkspaces extends AKPlugin {
     return (IsObject(this._placementBackend) && this._placementBackend.IsInternalWindow(windowHwnd)) || (IsObject(this._overviewHost) && this._overviewHost.IsInternalWindow(windowHwnd))
       || (IsObject(this._overviewProcess) && this._overviewProcess.IsInternalWindow(windowHwnd))
       || (IsObject(this._panelHost) && this._panelHost.IsInternalWindow(windowHwnd))
+      || (IsObject(this._panelTrayHost) && this._panelTrayHost.Hwnd = windowHwnd)
       || (IsObject(this._winDragSnapProvider) && HasMethod(this._winDragSnapProvider, "IsSnapGuideWindow") && this._winDragSnapProvider.IsSnapGuideWindow(windowHwnd))
   }
 
@@ -824,6 +844,8 @@ class SyntheticWorkspaces extends AKPlugin {
     if (IsObject(this._overviewProcess))
       try this._dropOverviewProcess("Haribol is closing")
     this._unregisterExitCallback()
+    if (IsObject(this._panelTrayHost))
+      try this._panelTrayHost.Stop()
     if (IsObject(this._panelRuntime))
       try this._panelRuntime.Stop()
     try {

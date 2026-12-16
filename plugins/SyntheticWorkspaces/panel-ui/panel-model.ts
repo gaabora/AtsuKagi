@@ -44,9 +44,12 @@ export type ToolbarItem = {
   row: '' | 'top' | 'bottom';
 };
 
+export type TrayIcon = { id: string; tip: string; icon: string };
+
 export type PanelState = {
   revision: number;
   toolbar: ToolbarItem[];
+  tray: TrayIcon[];
   activeWorkspaceId: string;
   activeWindowId: string;
   switchingEnabled: boolean;
@@ -107,6 +110,8 @@ export function parseState(raw: unknown): PanelState | null {
   return {
     revision: number(raw.revision, 0, Number.MAX_SAFE_INTEGER, 0),
     toolbar: toolbarItems(raw.toolbar),
+    tray: Array.isArray(raw.tray) ? raw.tray.filter(isRecord).filter(item => typeof item.id === 'string').slice(0, 256)
+      .map(item => ({ id: item.id as string, tip: text(item.tip, 128), icon: typeof item.icon === 'string' && /^data:image\/png;base64,[A-Za-z0-9+/=\r\n]+$/i.test(item.icon) ? item.icon : '' })) : [],
     activeWorkspaceId: text(raw.activeWorkspaceId, 128),
     activeWindowId: text(raw.activeWindowId, 128),
     switchingEnabled: flag(raw.switchingEnabled),
