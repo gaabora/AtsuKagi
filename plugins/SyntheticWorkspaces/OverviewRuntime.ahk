@@ -1026,6 +1026,9 @@ class SyntheticWorkspaceOverviewRuntime {
       SyntheticWorkspaceTiles.Validate(root, tileIds)
       if (workspace = source && tileIds.Has(runtimeId))
         throw ValueError("Move a window out of its tile before removing it")
+      ; A window that cannot take a tile can stay where it is in strict tiles, but no window floats into them.
+      if (workspace = destination && source != destination && this._viewTileMode(workspace, monitorKey) = "strict")
+        throw ValueError("This workspace uses strict tiles. Drop the window on a tile")
       floats := true
     }
     return floats

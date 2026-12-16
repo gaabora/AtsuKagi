@@ -13,7 +13,7 @@ export type WindowCard = {
   canPlace: boolean; canResize: boolean; unsupported: boolean; thumbnailAppId: string; thumbnailMode: WindowMode;
   maximized?: boolean; notResponding?: boolean; stagedMove?: boolean; fullscreenMonitorKey?: string; topmost?: boolean; normalFrame?: Rect;
 };
-export type Space = { id: string; slot: Slot; name: string; direction: string; color: string; active: boolean; tiledMonitorKeys: string[]; cards: WindowCard[]; focusedWindow: string; tilePreview?: { root: TileRoot };
+export type Space = { id: string; slot: Slot; name: string; direction: string; color: string; active: boolean; tiledMonitorKeys: string[]; cards: WindowCard[]; focusedWindow: string; tilePreview?: { root: TileRoot; mode: TileMode };
   appearance?: { name: string; color: string; defaultColor: string } };
 export type Snapshot = {
   modelRevision: number; commandRevision: number; session: number; open: boolean; switching: boolean; activeSpace: string; activeWindow: string;
@@ -23,7 +23,7 @@ export type Snapshot = {
 export type Activity = { sequence: number; busy: boolean; switching: boolean };
 export type Envelope = { requestId: string; basedOnRevision: number };
 type FrameRequest = { monitorKey: string } & Rect;
-export type TileUpdate = { workspaceId: string; enabled: boolean; root: TileRoot };
+export type TileUpdate = { workspaceId: string; enabled: boolean; root: TileRoot; mode?: TileMode };
 export type TileMove = { runtimeRecordId: string; workspaceId: string; placement?: FrameRequest };
 export type Command =
   | { name: 'GetWorkspaceOverviewState'; payload: { requestId: string } }
@@ -93,13 +93,14 @@ function focusedWindow(cards: WindowCard[]) {
   return ranked?.id || legacy?.id || '';
 }
 
-function parseTilePreview(space: Packet, scopedMonitor: Monitor, cards: WindowCard[]): { root: TileRoot } | undefined {
+export type TileMode = 'overlap' | 'strict';
+function parseTilePreview(space: Packet, scopedMonitor: Monitor, cards: WindowCard[]): { root: TileRoot; mode: TileMode } | undefined {
   const layouts = Array.isArray(space.tileLayouts) ? space.tileLayouts.slice(0, 32) : [space.tilePreview];
   const raw = layouts.map(packet).find(layout => layout?.monitorKey === scopedMonitor.key);
   if (!raw) return;
   const cardIds = new Set(cards.map(card => card.id));
   const root = parseTileRoot(raw.root, value => cardIds.has(id(value)) ? id(value) : '');
-  return root === null ? undefined : { root };
+  return root === null ? undefined : { root, mode: raw.mode === 'strict' ? 'strict' : 'overlap' };
 }
 
 export function parseSnapshot(value: unknown): Snapshot | null {

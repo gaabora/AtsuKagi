@@ -11,7 +11,7 @@ type Card = {
 };
 type Space = { id: string; slot: Slot; label: string; directionLabel: string; color: string; windows: Card[]; isActive: boolean; tiledMonitorKeys: string[];
   customName: string; customColor: string; defaultColor: string;
-  tilePreview?: { monitorKey: string; root: TileRoot } };
+  tilePreview?: { monitorKey: string; root: TileRoot; mode?: 'overlap' | 'strict' } };
 type StagedFrame = { runtimeRecordId: string; workspaceId: string; frame: Rect; tile?: boolean };
 type Delivery = {
   receiveActivity(data: unknown): boolean;
@@ -102,7 +102,7 @@ export function makeFixture(options: Options, buildIcon = (_color: string, _lett
   function setLayout(state: State, update: TileUpdate) {
     const space = state.workspaces.find(item => item.id === update.workspaceId)!;
     space.tiledMonitorKeys = update.enabled ? [previewMonitor.key] : [];
-    space.tilePreview = update.enabled ? { monitorKey: previewMonitor.key, root: update.root } : undefined;
+    space.tilePreview = update.enabled ? { monitorKey: previewMonitor.key, root: update.root, mode: update.mode ?? space.tilePreview?.mode ?? 'overlap' } : undefined;
   }
 
   function setFrame(state: State, edit: StagedFrame) {
@@ -183,7 +183,8 @@ export function makeFixture(options: Options, buildIcon = (_color: string, _lett
     for (const update of payload.updates) {
       const space = state.workspaces.find(item => item.id === update?.workspaceId);
       const root = parseTileRoot(update?.root, id);
-      if (!space || updates.has(space.id) || typeof update.enabled !== 'boolean' || root === null || (!update.enabled && root)) return 'The layout tree is invalid.';
+      if (!space || updates.has(space.id) || typeof update.enabled !== 'boolean' || root === null || (!update.enabled && root) ||
+        (update.mode !== undefined && update.mode !== 'overlap' && update.mode !== 'strict')) return 'The layout tree is invalid.';
       for (const [runtimeRecordId, frame] of tileFrames(root, area)) {
         const card = find(state, runtimeRecordId);
         const intended = runtimeRecordId === moved?.runtimeRecordId ? destination : owner(state, runtimeRecordId);
@@ -196,13 +197,15 @@ export function makeFixture(options: Options, buildIcon = (_color: string, _lett
           if (frame && runtimeRecordId !== moved?.runtimeRecordId) edits.set(runtimeRecordId, { runtimeRecordId, workspaceId: space.id, frame });
         }
       }
-      updates.set(space.id, { workspaceId: space.id, root, enabled: update.enabled });
+      updates.set(space.id, { workspaceId: space.id, root, enabled: update.enabled, mode: update.mode ?? space.tilePreview?.mode ?? 'overlap' });
     }
     if (moved && moving && source && destination) {
       const from = updates.get(source.id)?.root ?? source.tilePreview?.root ?? '';
       if (source !== destination && hasTile(from, moved.runtimeRecordId)) return 'Remove the card from its old tile first.';
       if (moved.placement) {
         const destRoot = updates.get(destination.id)?.root ?? destination.tilePreview?.root ?? '';
+        if ((updates.get(destination.id)?.mode ?? destination.tilePreview?.mode) === 'strict' && (updates.get(destination.id)?.enabled ?? !!destination.tilePreview))
+          return 'This workspace uses strict tiles. Drop the window on a tile.';
         const frame = moved.placement;
         if (frame.monitorKey !== previewMonitor.key || hasTile(destRoot, moved.runtimeRecordId) || !fits(moving, frame) ||
           ![frame.left, frame.top, frame.width, frame.height].every(Number.isInteger)) return 'The floating card does not fit this monitor.';
@@ -212,7 +215,7 @@ export function makeFixture(options: Options, buildIcon = (_color: string, _lett
     for (const edit of edits.values()) stageFrame(edit);
     for (const update of updates.values()) {
       const before = confirmed.workspaces.find(space => space.id === update.workspaceId)?.tilePreview;
-      if (!!before === update.enabled && JSON.stringify(before?.root ?? '') === JSON.stringify(update.root)) layouts.delete(update.workspaceId);
+      if (!!before === update.enabled && JSON.stringify(before?.root ?? '') === JSON.stringify(update.root) && (!before || before.mode === update.mode)) layouts.delete(update.workspaceId);
       else layouts.set(update.workspaceId, update);
     }
     return '';

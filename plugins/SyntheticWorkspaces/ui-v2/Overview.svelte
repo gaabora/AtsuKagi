@@ -252,12 +252,12 @@
               </span>
             </button>
           {/each}
-          <button type="button" class="tiling-badge" class:tiles-on={tiling === 'tiles'} class:tiles-fixed={tiling === 'fixed'} data-tiling={tiling}
+          <button type="button" class="tiling-badge" class:tiles-on={tiling === 'tiles' || tiling === 'strict'} class:tiles-strict={tiling === 'strict'} class:tiles-fixed={tiling === 'fixed'} data-tiling={tiling}
             disabled={tiling === 'fixed' || tiling === 'off' || !$view.available}
-            aria-label={tiling === 'tiles' ? 'Tiles on. Turn tiles off' : tiling === 'freeform' ? 'Freeform. Arrange windows in tiles' : tiling === 'fixed' ? 'Fixed layout on this monitor' : 'Tiling is off in plugin settings'}
-            title={tiling === 'tiles' ? 'Tiles on. Click to turn them off.' : tiling === 'freeform' ? 'Freeform. Click to arrange up to four windows in tiles.' : tiling === 'fixed' ? 'This workspace uses a fixed layout on this monitor.' : 'Tiling is off. Turn on "Enable window tiling in the new overview" in the plugin settings.'}
+            aria-label={tiling === 'tiles' ? 'Tiles with floating windows. Make all windows tiles' : tiling === 'strict' ? 'Strict tiles. Turn tiles off' : tiling === 'freeform' ? 'Freeform. Arrange windows in tiles' : tiling === 'fixed' ? 'Fixed layout on this monitor' : 'Tiling is off in plugin settings'}
+            title={tiling === 'tiles' ? 'Tiles, windows can float over them. Click for strict tiles: every window in a tile.' : tiling === 'strict' ? 'Strict tiles: every window is in a tile. Click to turn tiles off.' : tiling === 'freeform' ? 'Freeform. Click to arrange up to four windows in tiles.' : tiling === 'fixed' ? 'This workspace uses a fixed layout on this monitor.' : 'Tiling is off. Turn on "Enable window tiling in the new overview" in the plugin settings.'}
             onclick={() => { if (optionsId) closeOptions(); controller.quickTiling(space.id); }}>
-            <svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true">{#if tiling === 'tiles' || tiling === 'fixed'}<rect x="3" y="3" width="8" height="18" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/>{:else}<rect x="3" y="5" width="11" height="9" rx="1"/><rect x="10" y="10" width="11" height="9" rx="1"/>{/if}</svg>
+            <svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true">{#if tiling === 'strict'}<rect x="3" y="3" width="18" height="18" rx="1"/><path d="M12 3v18M12 12h9"/>{:else if tiling === 'tiles' || tiling === 'fixed'}<rect x="3" y="3" width="8" height="18" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/>{:else}<rect x="3" y="5" width="11" height="9" rx="1"/><rect x="10" y="10" width="11" height="9" rx="1"/>{/if}</svg>
           </button>
           {#if space.appearance || state.tileEditingEnabled}
             <span class="workspace-gear" class:opened={optionsId === space.id}>
@@ -302,7 +302,8 @@
             <button type="button" class="tile-divider" class:columns={divider.axis === 'x'} class:rows={divider.axis === 'y'} class:is-adjusting={!!splitter}
               data-divider-path={divider.path} tabindex="-1" aria-label={divider.axis === 'x' ? 'Resize tile columns' : 'Resize tile rows'}
               aria-disabled={!$view.available || !!$view.ghost} style:left={at.left + '%'} style:top={at.top + '%'}
-              style:--rail-size={(divider.axis === 'x' ? at.height : at.width) + '%'} onpointerdown={event => controller.dividerDown(event, space.id, divider)}></button>
+              style:--rail-size={(divider.axis === 'x' ? at.height : at.width) + '%'} onpointerdown={event => controller.dividerDown(event, space.id, divider)}
+              ondblclick={() => controller.evenDivider(space.id, divider)}></button>
           {/each}
           {#if overCell && !overCell.pending}
             {#if tile}
