@@ -224,19 +224,20 @@
           {@const overCell = $view.ghost?.workspaceId === space.id ? $view.ghost : undefined}
           {@const tile = overCell?.tile}
           {@const splitter = $view.divider?.workspaceId === space.id ? $view.divider : undefined}
+          {@const planned = $view.tiling?.workspaceId === space.id ? $view.tiling : undefined}
           {@const tileRoot = space.tilePreview?.root ?? ''}
           {@const workArea = tileArea(state.monitor)}
-          {@const tileMotion = !!space.tilePreview && $view.ghost?.kind === 'move'}
+          {@const tileMotion = !!space.tilePreview && $view.ghost?.kind === 'move' || !!planned}
           {@const tiling = controller.tilingMode(space)}
           <button type="button" class="workspace-target" tabindex="-1" aria-label={'Open ' + (space.name || space.direction)} aria-disabled={!$view.available}
             onclick={() => { if (optionsId) closeOptions(); else controller.openSpace(space.id); }}></button>
           {#each paintOrder(space.cards) as card (card.id)}
-            {@const shifted = splitter?.shifts.get(card.id) ?? $view.ghost?.shifts?.get(card.id)}
+            {@const shifted = splitter?.shifts.get(card.id) ?? planned?.shifts.get(card.id) ?? $view.ghost?.shifts?.get(card.id)}
             {@const at = project(shifted?.from ?? card.frame, state.monitor, unitRect)}
             {@const to = shifted ? project(shifted.to, state.monitor, unitRect) : null}
             {@const ghosted = $view.ghost?.card.id === card.id}
             <button type="button" class="window-rect" class:active-window={space.focusedWindow === card.id} class:selected-window={$view.selectedWindow === card.id} class:drag-shadow={ghosted}
-              class:tile-motion={tileMotion} class:divider-motion={!!splitter} class:floating-window={!!space.tilePreview && !hasTile(tileRoot, card.id)}
+              class:tile-motion={tileMotion} class:divider-motion={!!splitter} class:floating-window={(!!space.tilePreview || !!planned) && !hasTile(planned?.root ?? tileRoot, card.id)}
               class:unavailable-window={isUnavailableCard(card)} class:staged-move={!!card.stagedMove}
               style:--tile-shift={to ? frameTransform(at, to) : undefined}
               data-runtime-record-id={card.id} tabindex="-1" aria-label={card.title} aria-disabled={!$view.available} title={controller.cardTitle(card, space)}
@@ -256,6 +257,8 @@
             disabled={tiling === 'fixed' || tiling === 'off' || !$view.available}
             aria-label={tiling === 'tiles' ? 'Tiles with floating windows. Make all windows tiles' : tiling === 'strict' ? 'Strict tiles. Turn tiles off' : tiling === 'freeform' ? 'Freeform. Arrange windows in tiles' : tiling === 'fixed' ? 'Fixed layout on this monitor' : 'Tiling is off in plugin settings'}
             title={tiling === 'tiles' ? 'Tiles, windows can float over them. Click for strict tiles: every window in a tile.' : tiling === 'strict' ? 'Strict tiles: every window is in a tile. Click to turn tiles off.' : tiling === 'freeform' ? 'Freeform. Click to arrange up to four windows in tiles.' : tiling === 'fixed' ? 'This workspace uses a fixed layout on this monitor.' : 'Tiling is off. Turn on "Enable window tiling in the new overview" in the plugin settings.'}
+            onpointerenter={() => controller.previewTiling(space.id, true)} onpointerleave={() => controller.previewTiling(space.id, false)}
+            onfocus={() => controller.previewTiling(space.id, true)} onblur={() => controller.previewTiling(space.id, false)}
             onclick={() => { if (optionsId) closeOptions(); controller.quickTiling(space.id); }}>
             <svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true">{#if tiling === 'strict'}<rect x="3" y="3" width="18" height="18" rx="1"/><path d="M12 3v18M12 12h9"/>{:else if tiling === 'tiles' || tiling === 'fixed'}<rect x="3" y="3" width="8" height="18" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/>{:else}<rect x="3" y="5" width="11" height="9" rx="1"/><rect x="10" y="10" width="11" height="9" rx="1"/>{/if}</svg>
           </button>
@@ -297,7 +300,7 @@
               {#if $view.message}<p class="status" role="status">{$view.message}</p>{/if}
             </section>
           {/if}
-          {#each tileDividers(splitter?.root ?? tileRoot, workArea) as divider (divider.path)}
+          {#each tileDividers(splitter?.root ?? planned?.root ?? tileRoot, workArea) as divider (divider.path)}
             {@const at = project(dividerFrame(divider), state.monitor, unitRect)}
             <button type="button" class="tile-divider" class:columns={divider.axis === 'x'} class:rows={divider.axis === 'y'} class:is-adjusting={!!splitter}
               data-divider-path={divider.path} tabindex="-1" aria-label={divider.axis === 'x' ? 'Resize tile columns' : 'Resize tile rows'}

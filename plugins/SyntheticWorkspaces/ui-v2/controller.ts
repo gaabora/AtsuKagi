@@ -1,7 +1,7 @@
 import { equalRect, fitToWorkArea, matchesResizeGesture, moveCandidate, nearestEdges, project, resizeCandidate, type Candidate, type Edges, type Monitor, type Point, type Rect } from './geometry';
 import { directions, id, natural, packet, parseActivity, parseReply, parseSnapshot, slots, text, isColor, isMode, type Activity, type Command, type Input, type Reply, type Slot, type Snapshot, type Space, type WindowCard } from './protocol';
 import { decodeImage, Thumbnails } from './thumbnails';
-import { addToStrict, evenSeam, moveSeam, resizeTiled, sameHit, settleMs, strictDock, strictHit, type StrictHit } from './strict-tiles';
+import { addToStrict, evenSeam, fitIncoming, moveSeam, resizeTiled, sameHit, settleMs, strictDock, strictHit, type StrictHit } from './strict-tiles';
 import { prepareZoomIn, zoomOut } from './zoom';
 import { autoTileRoot, dockTile, hasTile, parseTileRoot, removeTile, tileArea, tileFrames, tileHit, type TileDivider, type TileEdge, type TileRoot } from './tile-layout';
 
@@ -64,10 +64,12 @@ type Target = { space: Space; candidate: Candidate; tile?: TileHover; layout?: S
 type Ghost = { kind: 'move' | 'resize'; card: WindowCard; workspaceId: string; candidate: Candidate; pending: boolean; tile?: TileHover; landing?: Rect; shifts?: FrameShift; problem?: string };
 type DividerGesture = { pointerId: number; session: number; monitorKey: string; workspaceId: string; root: TileRoot; rootKey: string; divider: TileDivider; element: HTMLElement; cell: HTMLElement; grabOffset: number };
 type DividerPreview = { workspaceId: string; root: TileRoot; share: number; shifts: FrameShift; requestId?: string };
+// What a click on the tiling badge would do, shown while the pointer is on the badge.
+type TilingPreview = { workspaceId: string; root: TileRoot; shifts: FrameShift };
 type Drop = { session: number; requestId?: string; response?: Reply; animation?: Animation };
 type View = {
   state: Snapshot | null; selected: Slot; selectedWindow: string; available: boolean; message: string; ghost: Ghost | null;
-  divider: DividerPreview | null; thumbnails: Map<string, HTMLImageElement>; journal: JournalRow[]; notice: Notice | null;
+  divider: DividerPreview | null; tiling: TilingPreview | null; thumbnails: Map<string, HTMLImageElement>; journal: JournalRow[]; notice: Notice | null;
 };
 // A short message next to the pointer. It says why a gesture did nothing, so a card never jumps back without a reason.
 export type Notice = { text: string; x: number; y: number; id: number };
@@ -90,6 +92,7 @@ export class Controller {
   private gesture: Gesture | null = null;
   private dividerGesture: DividerGesture | null = null;
   private dividerPreview: DividerPreview | null = null;
+  private tilingPreview: TilingPreview | null = null;
   private ghost: Ghost | null = null;
   private drop: Drop | null = null;
   private journal: JournalRow[] = [];
@@ -128,7 +131,7 @@ export class Controller {
   private view(): View {
     return { state: this.state, selected: this.selected, selectedWindow: this.selectedWindow, available: this.available(),
       message: !this.state?.switching || !this.activity?.switching ? this.state?.error || this.blockReason() : this.localError || this.state.error || this.blockReason(),
-      ghost: this.ghost, divider: this.dividerPreview, thumbnails: this.thumbs.displayed(), journal: this.journal, notice: this.notice };
+      ghost: this.ghost, divider: this.dividerPreview, tiling: this.tilingPreview, thumbnails: this.thumbs.displayed(), journal: this.journal, notice: this.notice };
   }
 
   private render() {
@@ -184,6 +187,8 @@ export class Controller {
     const newSession = previous?.session !== state.session;
     this.state = state;
     this.thumbs.update(state, warm);
+    // A badge preview follows the new layout while the pointer stays on the badge.
+    if (this.tilingPreview) this.tilingPreview = this.planTiling(this.tilingPreview.workspaceId);
     if (newSession || !state.open) {
       this.cancel();
       this.dividerPreview = null;
@@ -345,9 +350,36 @@ export class Controller {
     const space = state?.spaces.find(item => item.id === workspaceId);
     if (!state?.monitor || !space) return;
     const mode = this.tilingMode(space);
+    this.tilingPreview = null;
     if (mode === 'strict') { this.setTiling(workspaceId, false); return; }
     if ((mode !== 'freeform' && mode !== 'tiles') || !this.available() || this.gesture || this.dividerGesture) return;
-    const monitor = state.monitor;
+    const next = this.nextTiling(space);
+    if (!next) return;
+    this.log((next.mode === 'strict' ? 'STRICT ' : 'TILES ') + workspaceId + ' | ' + next.count);
+    void this.send({ name: 'StageWorkspaceLayout', payload: { ...this.envelope(), overviewSessionId: state.session, monitorKey: state.monitor.key,
+      updates: [{ workspaceId, enabled: true, root: next.root, mode: next.mode }] } });
+  };
+
+  // Show the tiles that a click on the badge would make. The cards move to their new tiles until the pointer leaves the badge.
+  previewTiling = (workspaceId: string, show: boolean) => {
+    const before = this.tilingPreview;
+    this.tilingPreview = show ? this.planTiling(workspaceId) : null;
+    if (before || this.tilingPreview) this.render();
+  };
+
+  private planTiling(workspaceId: string): TilingPreview | null {
+    const state = this.state;
+    const space = state?.spaces.find(item => item.id === workspaceId);
+    const mode = space ? this.tilingMode(space) : 'off';
+    if (!state?.monitor || !space || (mode !== 'freeform' && mode !== 'tiles') || !this.available() || this.gesture || this.dividerGesture) return null;
+    const next = this.nextTiling(space);
+    const shifts = next ? this.tileShifts(space, next.root, state.monitor) : null;
+    return next && shifts ? { workspaceId, root: next.root, shifts } : null;
+  }
+
+  private nextTiling(space: Space) {
+    const monitor = this.state?.monitor;
+    if (!monitor) return null;
     const inside = (card: WindowCard) => {
       const x = card.frame.left + card.frame.width / 2;
       const y = card.frame.top + card.frame.height / 2;
@@ -356,12 +388,11 @@ export class Controller {
     const rank = (card: WindowCard) => card.focusRank || Number.MAX_SAFE_INTEGER;
     const ranked = space.cards.filter(card => card.canPlace && card.canResize && !card.notResponding && !card.fullscreenMonitorKey && inside(card))
       .sort((first, second) => rank(first) - rank(second)).map(card => card.id);
-    const strict = mode === 'tiles';
-    const root = strict ? addToStrict(space.tilePreview?.root ?? '', ranked, tileArea(monitor)) : autoTileRoot(ranked.slice(0, 4));
-    this.log((strict ? 'STRICT ' : 'TILES ') + workspaceId + ' | ' + ranked.length);
-    void this.send({ name: 'StageWorkspaceLayout', payload: { ...this.envelope(), overviewSessionId: state.session, monitorKey: monitor.key,
-      updates: [{ workspaceId, enabled: true, root, mode: strict ? 'strict' : 'overlap' }] } });
-  };
+    const strict = !!space.tilePreview;
+    const sizes = new Map(space.cards.map(card => [card.id, this.preferredSize(card)]));
+    const root = strict ? addToStrict(space.tilePreview?.root ?? '', ranked, tileArea(monitor), sizes) : addToStrict('', ranked.slice(0, 4), tileArea(monitor), sizes);
+    return { root, mode: strict ? 'strict' as const : 'overlap' as const, count: ranked.length };
+  }
 
   setAppearance = (workspaceId: string, customName: string, color: string) => {
     const state = this.state;
@@ -545,7 +576,9 @@ export class Controller {
     // A drop on a tile edge docks the window. A tiled window dropped on the middle of another tile swaps with it. A drop on the middle of its own tile makes it float there.
     if (hit && hit.targetId !== current.card.id && (hit.edge !== 'center' || !hit.targetId || from === space && sourceTiled)) {
       const proposal = dockTile(targetTree, current.card.id, hit.targetId, hit.edge);
-      const root = parseTileRoot(proposal, id);
+      const parsed = parseTileRoot(proposal, id);
+      // A docked window keeps about its own size. A swap keeps the tile sizes.
+      const root = parsed !== null && hit.edge !== 'center' ? fitIncoming(parsed, tileArea(monitor), current.card.id, this.preferredSize(current.card, gesture)) : parsed;
       const next = root !== null ? this.layoutMove(current.card, from, space, root, monitor) : null;
       const frame = next?.shifts.get(current.card.id)?.to ?? (root !== null ? tileFrames(root, tileArea(monitor)).get(current.card.id) : undefined);
       const cue = frame ?? tileFrames(targetTree, tileArea(monitor)).get(hit.targetId) ?? tileArea(monitor);
@@ -591,11 +624,17 @@ export class Controller {
     const cue: TileHover['hit'] = hit.kind === 'tile' ? { targetId: hit.targetId, edge: hit.edge } : { targetId: '', edge: hit.kind === 'frame' ? hit.edge : 'center' };
     const visual = dragVisual(point(event), gesture);
     if (!card.canResize) return { space, candidate: { frame: area, visual, guideX: null, guideY: null }, tile: { hit: cue, problem: 'This window cannot be resized, so it cannot take a tile.' } };
-    const root = strictDock(original, card.id, hit, area);
+    const root = strictDock(original, card.id, hit, area, this.preferredSize(card, gesture));
     const next = root !== null ? this.layoutMove(card, from, space, root, monitor) : null;
     const frame = next?.shifts.get(card.id)?.to ?? (root !== null ? tileFrames(root, area).get(card.id) : undefined);
     return { space, candidate: { frame: frame ?? area, visual, guideX: null, guideY: null },
       tile: { hit: cue, problem: next && frame ? '' : root === null ? 'This tile cannot be split again.' : 'A window does not fit in the tile.' }, layout: next?.layout, shifts: next?.shifts };
+  }
+
+  // The size a window wants in a tile: its size before the drag, or its normal size when it is maximized.
+  private preferredSize(card: WindowCard, gesture?: Gesture) {
+    const frame = card.maximized ? card.normalFrame ?? card.frame : gesture?.card.frame ?? card.frame;
+    return { width: frame.width, height: frame.height };
   }
 
   private floatFrame(frame: Rect, monitor: Monitor): Rect {

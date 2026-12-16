@@ -109,3 +109,25 @@ test('the tile badge goes from tiles to strict tiles, and strict tiles refuse a 
     else Reflect.deleteProperty(globalThis, 'requestAnimationFrame');
   }
 });
+test('a docked window keeps about its own size, so a narrow tall window stays narrow', () => {
+  const tall = { width: 220, height: 560 };
+  const framed = strictDock(columns, 'd', { kind: 'frame', edge: 'left' }, area, tall)!;
+  expect(tileFrames(framed, area).get('d')).toEqual(rect(0, 0, 220, 600));
+  // The middle of a wide tile splits side by side for a narrow window, one above the other for a wide low window.
+  const wide: TileNode = { axis: 'y', share: 500, first: leaf('a'), second: leaf('b') };
+  expect(tileFrames(strictDock(wide, 'd', { kind: 'tile', targetId: 'a', edge: 'center' }, area, tall)!, area).get('d')).toEqual(rect(780, 0, 220, 300));
+  const low = strictDock({ windowId: 'a' }, 'd', { kind: 'tile', targetId: 'a', edge: 'center' }, area, { width: 900, height: 150 })!;
+  expect(tileFrames(low, area).get('d')).toEqual(rect(0, 450, 1000, 150));
+  // A seam opens around the window: both sides give up space.
+  const seamed = tileFrames(strictDock(columns, 'd', { kind: 'seam', path: '' }, area, tall)!, area);
+  expect(seamed.get('d')).toEqual(rect(190, 0, 220, 600));
+  expect(seamed.get('b')!.left).toBe(410);
+  // A window larger than the space keeps the other side usable.
+  expect(tileFrames(strictDock({ windowId: 'a' }, 'd', { kind: 'tile', targetId: 'a', edge: 'right' }, area, { width: 990, height: 600 })!, area).get('a')!.width).toBe(334);
+});
+
+test('strict tiles for all windows use the size of each window', () => {
+  const sizes = new Map([['a', { width: 1000, height: 600 }], ['b', { width: 250, height: 600 }]]);
+  const frames = tileFrames(addToStrict('', ['a', 'b'], area, sizes), area);
+  expect(frames.get('b')).toEqual(rect(750, 0, 250, 600));
+});

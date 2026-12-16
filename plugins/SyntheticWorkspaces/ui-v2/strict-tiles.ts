@@ -13,6 +13,10 @@ export const settleMs = 150;
 export const seamDistance = 6;
 export const frameDistance = 8;
 
+export type Size = { width: number; height: number };
+// A docked window takes about its own size along the split axis, but at most this part of the space it splits, so the other side stays usable.
+export const maxIncomingPart = 2 / 3;
+
 export type StrictHit =
   | { kind: 'tile'; targetId: string; edge: TileEdge }
   | { kind: 'seam'; path: string }
@@ -183,7 +187,8 @@ function swap(root: TileNode, firstId: string, secondId: string): TileNode {
 }
 
 // The tree after a drop. `original` still contains the moving window when it was tiled here; `collapsed` is the same tree without it.
-export function strictDock(original: TileRoot, movingId: string, hit: StrictHit, area: Rect): TileRoot | null {
+// With preferred, the new tile takes about the size of the window before the drag, so a narrow tall window stays narrow and tall.
+export function strictDock(original: TileRoot, movingId: string, hit: StrictHit, area: Rect, preferred?: Size): TileRoot | null {
   const collapsed = removeTile(original, movingId);
   const incoming: TileNode = { windowId: movingId };
   if (hit.kind === 'empty') return collapsed ? null : incoming;
@@ -192,7 +197,8 @@ export function strictDock(original: TileRoot, movingId: string, hit: StrictHit,
     // The window goes beside the whole group and takes a third of it.
     const axis = hit.edge === 'left' || hit.edge === 'right' ? 'x' : 'y';
     const before = hit.edge === 'left' || hit.edge === 'top';
-    return { axis, share: before ? 333 : 667, first: before ? incoming : collapsed, second: before ? collapsed : incoming };
+    const docked: TileNode = { axis, share: before ? 333 : 667, first: before ? incoming : collapsed, second: before ? collapsed : incoming };
+    return preferred ? fitIncoming(docked, area, movingId, preferred) : docked;
   }
   if (hit.kind === 'seam') {
     const found = nodeAt(collapsed, area, hit.path);
@@ -201,16 +207,54 @@ export function strictDock(original: TileRoot, movingId: string, hit: StrictHit,
     // The window goes between the two sides. Each side gives up a part in proportion to its size, so the new tile takes a third.
     const outer = Math.round(node.share * 2 / 3);
     const inner = clamp(Math.round((node.share / 3) * 1000 / (1000 - outer)), 1, 999);
-    return replaceAt(collapsed, hit.path, { axis: node.axis, share: clamp(outer, 1, 999), first: node.first, second: { axis: node.axis, share: inner, first: incoming, second: node.second } });
+    const inserted = replaceAt(collapsed, hit.path, { axis: node.axis, share: clamp(outer, 1, 999), first: node.first, second: { axis: node.axis, share: inner, first: incoming, second: node.second } });
+    if (!preferred) return inserted;
+    // Center the window on the seam at about its own size. Both sides give up space.
+    const [, second] = split(found.bounds, node.axis, node.share);
+    const seam = start(second, node.axis);
+    const size = Math.min(node.axis === 'x' ? preferred.width : preferred.height, Math.floor(length(found.bounds, node.axis) / 2));
+    const opened = moveSeam(inserted, area, hit.path, seam - size / 2);
+    return (opened && moveSeam(opened, area, hit.path + '1', seam + size / 2)) ?? inserted;
   }
   if (!hasTile(collapsed, hit.targetId)) return null;
   if (hit.edge === 'center') {
     // A tiled window swaps with the target. A window from outside the tiles splits the target along its longer side.
     if (hasTile(original, movingId)) return swap(original as TileNode, movingId, hit.targetId);
     const target = tileBounds(collapsed, area, hit.targetId);
-    return dockAt(collapsed, hit.targetId, incoming, target && target.width >= target.height ? 'right' : 'bottom');
+    const edge = target && sideBySide(target, preferred) ? 'right' : 'bottom';
+    const docked = dockAt(collapsed, hit.targetId, incoming, edge);
+    return preferred ? fitIncoming(docked, area, movingId, preferred) : docked;
   }
-  return dockAt(collapsed, hit.targetId, incoming, hit.edge);
+  const docked = dockAt(collapsed, hit.targetId, incoming, hit.edge);
+  return preferred ? fitIncoming(docked, area, movingId, preferred) : docked;
+}
+
+// Split a tile side by side when the window is narrower than the tile in proportion, else one above the other. Without a window size, split the longer side.
+function sideBySide(target: Rect, preferred?: Size) {
+  if (!preferred || preferred.width <= 0 || preferred.height <= 0) return target.width >= target.height;
+  return preferred.width / target.width <= preferred.height / target.height;
+}
+
+// Move the divider next to a window so that its tile is about the preferred size along that divider. The divider stops at the minimum tile sizes.
+export function fitIncoming(root: TileRoot, area: Rect, windowId: string, preferred: Size): TileRoot {
+  if (!root || 'windowId' in root || !hasTile(root, windowId)) return root;
+  let node: TileNode = root;
+  let path = '';
+  let parent = '';
+  let side = '0';
+  while (!('windowId' in node)) {
+    parent = path;
+    side = hasTile(node.first, windowId) ? '0' : '1';
+    path += side;
+    node = side === '0' ? node.first : node.second;
+  }
+  const found = nodeAt(root, area, parent);
+  if (!found || 'windowId' in found.node) return root;
+  const axis = found.node.axis;
+  const extent = length(found.bounds, axis);
+  const size = Math.min(axis === 'x' ? preferred.width : preferred.height, Math.floor(extent * maxIncomingPart));
+  const position = side === '0' ? start(found.bounds, axis) + size : start(found.bounds, axis) + extent - size;
+  return moveSeam(root, area, parent, position) ?? root;
 }
 
 function dockAt(root: TileNode, targetId: string, incoming: TileNode, edge: Exclude<TileEdge, 'center'>): TileNode {
@@ -229,7 +273,7 @@ function tileBounds(root: TileNode, area: Rect, windowId: string): Rect | null {
 }
 
 // Add windows that are not in the tree yet. Each one splits the largest tile along its longer side.
-export function addToStrict(root: TileRoot, ids: string[], area: Rect): TileRoot {
+export function addToStrict(root: TileRoot, ids: string[], area: Rect, sizes?: Map<string, Size>): TileRoot {
   let next = root;
   for (const windowId of ids) {
     if (hasTile(next, windowId)) continue;
@@ -244,7 +288,9 @@ export function addToStrict(root: TileRoot, ids: string[], area: Rect): TileRoot
     walk(next, area);
     const target = largest as { id: string; bounds: Rect } | null;
     if (!target) continue;
-    next = dockAt(next, target.id, { windowId }, target.bounds.width >= target.bounds.height ? 'right' : 'bottom');
+    const preferred = sizes?.get(windowId);
+    next = dockAt(next, target.id, { windowId }, sideBySide(target.bounds, preferred) ? 'right' : 'bottom');
+    if (preferred) next = fitIncoming(next, area, windowId, preferred);
   }
   return next;
 }
