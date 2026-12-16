@@ -642,6 +642,14 @@ class SyntheticWorkspaceRuntime {
     return this._readTileRoot(workspaceId, monitorKey, this._sessionTileLayouts, true)
   }
 
+  ; The tile mode of a tiled workspace on a monitor: "overlap" or "strict". An empty string means no tiles there.
+  GetOverviewTileMode(workspaceId, monitorKey) {
+    if (!this.TilingEnabled)
+      return ""
+    stored := this.Model.GetWorkspace(workspaceId).LayoutsByMonitor.Get(monitorKey, 0)
+    return stored is Map && stored["templateId"] = "split" ? stored.Get("tileMode", "overlap") : ""
+  }
+
   GetOverviewFloatingFrame(runtimeRecordId, monitorKey) {
     if (!this.TilingEnabled)
       return 0
@@ -1872,7 +1880,9 @@ class SyntheticWorkspaceRuntime {
       nativeLayouts := workspace.LayoutsByMonitor.Clone()
       for monitorKey, update in requestsByMonitor {
         monitor := this._findMonitorByKey(monitorKey)
-        if (!(monitor is Map) || !(update is Map) || update.Count != 2 || !update.Has("root") || Type(update.Get("enabled", "")) != "Integer" || (update["enabled"] != 0 && update["enabled"] != 1))
+        tileMode := update is Map ? update.Get("mode", "overlap") : ""
+        if (!(monitor is Map) || !(update is Map) || update.Count != (update.Has("mode") ? 3 : 2) || !update.Has("root") || Type(update.Get("enabled", "")) != "Integer" || (update["enabled"] != 0 && update["enabled"] != 1)
+          || (tileMode !== "overlap" && tileMode !== "strict"))
           throw ValueError("The layout change has an invalid mode or monitor")
         root := SyntheticWorkspaceTiles.Validate(update["root"])
         if (!update["enabled"]) {
@@ -1892,7 +1902,7 @@ class SyntheticWorkspaceRuntime {
             profiles[runtimeRecordId] := record.MatchedProfileId
         }
         sessionLayouts[monitorKey] := root
-        nativeLayouts[monitorKey] := Map("templateId", "split", "gaps", Map("outer", 0, "inner", 0), "profileOrder", [], "tileTree", SyntheticWorkspaceTiles.MapIds(root, profiles))
+        nativeLayouts[monitorKey] := Map("templateId", "split", "gaps", Map("outer", 0, "inner", 0), "profileOrder", [], "tileTree", SyntheticWorkspaceTiles.MapIds(root, profiles), "tileMode", tileMode)
       }
       batch.SessionLayouts[workspaceId] := sessionLayouts
       batch.Layouts[workspaceId] := nativeLayouts

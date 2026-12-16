@@ -1486,6 +1486,40 @@ class SyntheticWorkspacesOverviewTests {
     } finally fixture.Stop()
   }
 
+  ; A strict tile layout keeps its mode in the draft and the applied layout. A window cannot float into it.
+  T46b_V2StrictTilesRefuseAFloatingWindow() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      runtime := fixture.Runtime
+      fixture.Overview.UseOverviewV2 := true
+      runtime.TilingEnabled := true
+      first := runtime.Cache.GetByHwnd(1001)
+      second := runtime.AddWindow(1003, "workspace-1", "Terminal")
+      outsider := runtime.Cache.GetByHwnd(1002)
+      for record in [first, second, outsider]
+        record.State.Observed["resizable"] := true
+      fixture.Overview.Show()
+      state := fixture.Overview.GetState()
+      sender := Map("key", "monitor-a", "left", 0, "top", 0, "width", 1000, "height", 800, "workLeft", 0, "workTop", 0, "workWidth", 1000, "workHeight", 800)
+      root := Map("axis", "x", "share", 500, "first", Map("windowId", first.RuntimeRecordId), "second", Map("windowId", second.RuntimeRecordId))
+      payload := Map("requestId", "strict-on", "basedOnRevision", state["commandRevision"], "overviewSessionId", state["overviewSessionId"], "monitorKey", "monitor-a",
+        "updates", [Map("workspaceId", "workspace-1", "enabled", true, "root", root, "mode", "strict")])
+      staged := fixture.Overview.HandleCommand("StageWorkspaceLayout", payload, sender)
+      Yunit.assert(staged["ok"] && staged["state"]["workspaces"][1]["tileLayouts"][1]["mode"] = "strict", "the draft shows the strict mode")
+      state := staged["state"]
+      move := Map("workspaceId", "workspace-1", "runtimeRecordId", outsider.RuntimeRecordId, "placement", Map("monitorKey", "monitor-a", "left", 100, "top", 100, "width", 300, "height", 200))
+      payload := Map("requestId", "strict-float", "basedOnRevision", state["commandRevision"], "overviewSessionId", state["overviewSessionId"], "monitorKey", "monitor-a",
+        "updates", [Map("workspaceId", "workspace-1", "enabled", true, "root", root)], "move", move)
+      refused := fixture.Overview.HandleCommand("StageWorkspaceLayout", payload, sender)
+      Yunit.assert(!refused["ok"] && InStr(refused["error"]["message"], "strict"), "a window cannot float in a strict workspace")
+      badMode := Map("requestId", "bad-mode", "basedOnRevision", state["commandRevision"], "overviewSessionId", state["overviewSessionId"], "monitorKey", "monitor-a",
+        "updates", [Map("workspaceId", "workspace-1", "enabled", true, "root", root, "mode", "loose")])
+      Yunit.assert(!fixture.Overview.HandleCommand("StageWorkspaceLayout", badMode, sender)["ok"], "an unknown mode is refused")
+      Yunit.assert(fixture.Overview.ApplyAndHide())
+      Yunit.assert(runtime.LastDraft["layouts"]["workspace-1"]["monitor-a"]["mode"] = "strict", "the apply step gets the strict mode")
+    } finally fixture.Stop()
+  }
+
   T47_V2RejectsForeignTreeLeavesAndRestoresFreeformWhenDisabled() {
     fixture := SyntheticOverviewFixture()
     try {

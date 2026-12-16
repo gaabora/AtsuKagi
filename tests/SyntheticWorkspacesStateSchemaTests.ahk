@@ -51,6 +51,18 @@ class SyntheticWorkspacesStateSchemaTests {
     AssertSyntheticWorkspaceSchemaRejected(state, "a tile leaf must be unique", "repeated window")
   }
 
+  SplitTreeKeepsAKnownTileMode() {
+    state := CreateSyntheticWorkspaceSchemaFixture()
+    layout := Map("templateId", "split", "gaps", Map("outer", 0, "inner", 0), "profileOrder", [], "tileTree", Map("windowId", "profile-editor"), "tileMode", "strict")
+    state["workspaces"][1]["layoutsByMonitor"]["display-A"] := layout
+    Yunit.Assert(SyntheticWorkspaceStateSchema.Validate(state)["workspaces"][1]["layoutsByMonitor"]["display-A"]["tileMode"] = "strict")
+    layout["tileMode"] := "loose"
+    AssertSyntheticWorkspaceSchemaRejected(state, "an unknown tile mode is refused", "tileMode")
+    layout := Map("templateId", "freeform", "gaps", Map("outer", 0, "inner", 0), "profileOrder", [], "tileMode", "strict")
+    state["workspaces"][1]["layoutsByMonitor"]["display-A"] := layout
+    AssertSyntheticWorkspaceSchemaRejected(state, "a freeform layout has no tile mode", "tile tree")
+  }
+
   T01_DefaultContainsEightMappedWorkspaces() {
     state := SyntheticWorkspaceStateSchema.Validate(SyntheticWorkspaceStateSchema.CreateDefault())
     model := SyntheticWorkspaceStateSchema.ToModel(state)

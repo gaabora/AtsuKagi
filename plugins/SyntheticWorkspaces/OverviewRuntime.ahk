@@ -736,6 +736,14 @@ class SyntheticWorkspaceOverviewRuntime {
     return 0
   }
 
+  _viewTileMode(workspace, monitorKey) {
+    for layout in workspace.Get("tileLayouts", []) {
+      if (layout["monitorKey"] == monitorKey)
+        return layout.Get("mode", "overlap")
+    }
+    return "overlap"
+  }
+
   _stageLayoutDraft(payload, state, monitor, viewMonitor) {
     monitorKey := monitor["key"]
     if (!(payload["updates"] is Array) || !payload["updates"].Length || payload["updates"].Length > 2)
@@ -780,8 +788,8 @@ class SyntheticWorkspaceOverviewRuntime {
     claimed := Map()
     monitors := this.Runtime.GetMonitors()
     for update in payload["updates"] {
-      if (!(update is Map) || update.Count != 3 || !update.Has("workspaceId") || !update.Has("root") || Type(update.Get("enabled", "")) != "Integer"
-        || (update["enabled"] != 0 && update["enabled"] != 1) || Type(update["workspaceId"]) != "String")
+      if (!(update is Map) || update.Count != (update.Has("mode") ? 4 : 3) || !update.Has("workspaceId") || !update.Has("root") || Type(update.Get("enabled", "")) != "Integer"
+        || (update["enabled"] != 0 && update["enabled"] != 1) || Type(update["workspaceId"]) != "String" || (update.Get("mode", "overlap") !== "overlap" && update.Get("mode", "overlap") !== "strict"))
         throw ValueError("The tile layout update is invalid")
       workspaceId := update["workspaceId"]
       if (!workspaces.Has(workspaceId) || changes.Has(workspaceId))
@@ -808,7 +816,9 @@ class SyntheticWorkspaceOverviewRuntime {
           throw ValueError("This window cannot use a tile: " runtimeId " " refusal)
         claimed[runtimeId] := true
       }
-      changes[workspaceId] := {Enabled: update["enabled"], Root: root, OldFrames: oldFrames, Frames: frames}
+      ; Without a mode the update keeps the mode that the workspace has now.
+      tileMode := update.Has("mode") ? update["mode"] : this._viewTileMode(workspace, monitorKey)
+      changes[workspaceId] := {Enabled: update["enabled"], Root: root, OldFrames: oldFrames, Frames: frames, Mode: tileMode}
     }
     if (movedId != "") {
       sourceId := cards[movedId].WorkspaceId
@@ -818,6 +828,8 @@ class SyntheticWorkspaceOverviewRuntime {
         throw ValueError("The original tile must be updated before moving this window")
       if (IsObject(placement) = claimed.Has(movedId))
         throw ValueError("A window can use a tile or a floating position, not both")
+      if (IsObject(placement) && (changes.Has(movedTo) ? changes[movedTo].Enabled && changes[movedTo].Mode = "strict" : this._viewTileMode(workspaces[movedTo], monitorKey) = "strict" && Type(destinationRoot) != "Integer"))
+        throw ValueError("This workspace uses strict tiles. Drop the window on a tile")
       if (!changes.Has(movedTo) && Type(destinationRoot) = "Integer") {
         for tiledKey in workspaces[movedTo]["tiledMonitorKeys"] {
           if (tiledKey == monitorKey)
@@ -860,7 +872,7 @@ class SyntheticWorkspaceOverviewRuntime {
       layouts := nextLayouts.Get(workspaceId, 0)
       if (!(layouts is Map))
         layouts := nextLayouts[workspaceId] := Map()
-      layouts[monitorKey] := Map("enabled", enabled, "root", change.Root)
+      layouts[monitorKey] := Map("enabled", enabled, "root", change.Root, "mode", change.Mode)
     }
     if (IsObject(placement))
       this._stageLayoutFrame(nextDraft, cards[movedId], movedId, movedTo, placement, monitor, viewMonitor, monitors, "float", true)
@@ -929,7 +941,7 @@ class SyntheticWorkspaceOverviewRuntime {
     for monitorKey, update in changes {
       if (update["enabled"]) {
         keys.Push(monitorKey)
-        layouts.Push(Map("monitorKey", monitorKey, "root", update["root"]))
+        layouts.Push(Map("monitorKey", monitorKey, "root", update["root"], "mode", update.Get("mode", "overlap")))
       }
     }
     workspace["tiledMonitorKeys"] := keys
@@ -1397,7 +1409,8 @@ class SyntheticWorkspaceOverviewRuntime {
         frames := Map()
       }
       workspace["tiledMonitorKeys"].Push(monitorKey)
-      workspace["tileLayouts"].Push(Map("monitorKey", monitorKey, "root", root))
+      tileMode := HasMethod(this.Runtime, "GetOverviewTileMode") ? this.Runtime.GetOverviewTileMode(workspace["id"], monitorKey) : "overlap"
+      workspace["tileLayouts"].Push(Map("monitorKey", monitorKey, "root", root, "mode", tileMode = "strict" ? "strict" : "overlap"))
       for card in workspace["windows"] {
         runtimeId := card["runtimeRecordId"]
         if (!frames.Has(runtimeId))

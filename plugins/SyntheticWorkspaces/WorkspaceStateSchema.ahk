@@ -73,7 +73,7 @@ class SyntheticWorkspaceStateSchema {
       for monitorKey, layout in layouts {
         this._monitorKey(monitorKey, path)
         layoutPath := path ".layoutsByMonitor[" monitorKey "]"
-        this._keys(layout, ["templateId", "gaps", "profileOrder", "tileTree"], ["templateId", "gaps", "profileOrder"], layoutPath)
+        this._keys(layout, ["templateId", "gaps", "profileOrder", "tileTree", "tileMode"], ["templateId", "gaps", "profileOrder"], layoutPath)
         templateId := this._choice(layout["templateId"], ["freeform", "full", "two-columns", "two-rows", "four-grid", "split"], layoutPath ".templateId")
         gaps := layout["gaps"]
         this._keys(gaps, ["outer", "inner"], ["outer", "inner"], layoutPath ".gaps")
@@ -87,13 +87,16 @@ class SyntheticWorkspaceStateSchema {
             throw ValueError(layoutPath " requires one tile tree, zero gaps and no separate order")
           treeIds := Map()
           savedLayout["tileTree"] := SyntheticWorkspaceTiles.Validate(layout["tileTree"], treeIds)
+          ; "overlap" lets windows float over the tiles. "strict" keeps every window in a tile.
+          if (layout.Has("tileMode"))
+            savedLayout["tileMode"] := this._choice(layout["tileMode"], ["overlap", "strict"], layoutPath ".tileMode")
           for profileId in treeIds {
             this._reference(profileId, profileIds, layoutPath ".tileTree")
             if (profileIds[profileId] !== workspaceId)
               throw ValueError(layoutPath ".tileTree contains a profile from another workspace")
             this._unique(orderedProfiles, profileId, layoutPath ".tileTree (conflicting monitor order)")
           }
-        } else if (layout.Has("tileTree"))
+        } else if (layout.Has("tileTree") || layout.Has("tileMode"))
           throw ValueError(layoutPath " must not contain a tile tree for this template")
         state["workspaces"][idx]["layoutsByMonitor"][monitorKey] := savedLayout
       }
