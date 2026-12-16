@@ -20,6 +20,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
     this._webViewFactory := webViewFactory
     this._renderer := renderer == "v2" ? "v2" : "legacy"
     this._webView := 0
+    this._creatingWebView := false
     this._commandCallback := 0
     this.OnCommandStarted := 0
     this.OnCommandFinished := 0
@@ -158,7 +159,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
 
   ; Create the hidden WebView and load the page before the first open. The first open then costs only the show, not 1.4 to 2.6 s of WebView start and page load. Only for v2: its page waits hidden for the opening state.
   Prewarm() {
-    if (this._renderer != "v2" || IsObject(this._webView) || this._isOpen)
+    if (this._renderer != "v2" || IsObject(this._webView) || this._isOpen || this._creatingWebView)
       return false
     startedAt := A_TickCount
     this._createWebView()
@@ -797,7 +798,16 @@ class WindowsSyntheticWorkspaceOverviewHost {
     return this._iconsByHandle[iconHandle]
   }
 
+  ; WebView creation waits without a limit and lets other AutoHotkey threads run (Promise.await). A hotkey during that wait must not start a second creation inside the first: they wait for each other, the overview command never ends and Haribol refuses every later command.
   _createWebView() {
+    if (this._creatingWebView)
+      throw Error("The overview is still loading. Try again in a moment")
+    this._creatingWebView := true
+    try this._createWebViewNow()
+    finally this._creatingWebView := false
+  }
+
+  _createWebViewNow() {
     this._documentReady := false
     settings := {DefaultWidth: 640, DefaultHeight: 480}
     loaderPath := this._projectDirectory "\lib\WebViewToo-main\Lib\" (A_PtrSize * 8) "bit\WebView2Loader.dll"

@@ -275,6 +275,13 @@ class SyntheticOverviewHostTestAdapter extends WindowsSyntheticWorkspaceOverview
   }
 
   _makeView(settings) {
+    this.FactoryCalls := this.HasProp("FactoryCalls") ? this.FactoryCalls + 1 : 1
+    ; A hotkey that runs while the real WebView2 creation waits (Promise.await lets other threads run).
+    if (this.HasProp("DuringCreation") && IsObject(this.DuringCreation)) {
+      callback := this.DuringCreation
+      this.DuringCreation := 0
+      callback.Call()
+    }
     return this.View
   }
 
@@ -988,6 +995,18 @@ class SyntheticWorkspacesOverviewHostTests {
     } finally host.Close()
   }
 
+  T14c_AnOpenDuringThePrewarmFailsFastAndDoesNotCreateASecondWebView() {
+    view := SyntheticOverviewHostWebViewDouble()
+    host := SyntheticOverviewHostTestAdapter(view, "v2")
+    nestedError := ""
+    try {
+      host.DuringCreation := () => NestedOverviewOpen(host, &nestedError)
+      Yunit.assert(host.Prewarm() && host.FactoryCalls = 1, "the prewarm creates one WebView, also when a hotkey opens the overview during the creation")
+      Yunit.assert(InStr(nestedError, "still loading") && !host._isOpen && !host._creatingWebView, "the nested open fails at once: " nestedError)
+      Yunit.assert(IsObject(host._webView) && host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7), false) && host.FactoryCalls = 1 && host._isOpen, "the next open uses the prewarmed WebView")
+    } finally host.Close()
+  }
+
   T14b_PrewarmLoadsThePageHiddenSoTheFirstOpenIsQueued() {
     view := SyntheticOverviewHostWebViewDouble()
     host := SyntheticOverviewHostTestAdapter(view, "v2")
@@ -1287,4 +1306,11 @@ class SyntheticOverviewHostRefusalLog {
   Write(stage, details:=0, startedAt:=-1, level:="debug") {
     this.Entries.Push({stage: stage, details: details, level: level})
   }
+}
+
+; Open the overview as a hotkey thread would, and keep its error.
+NestedOverviewOpen(host, &message) {
+  try host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7), false)
+  catch Error as openError
+    message := openError.Message
 }
