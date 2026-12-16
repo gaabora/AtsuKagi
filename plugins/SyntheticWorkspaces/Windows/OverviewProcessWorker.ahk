@@ -18,9 +18,26 @@ class WindowsSyntheticOverviewWorkerHost extends WindowsSyntheticWorkspaceOvervi
     return WebViewGui("+AlwaysOnTop -Caption -DPIScale", "Haribol overview process",, settings)
   }
   _showOptions(monitor) => (this.HiddenTest ? "NA Hide " : "") super._showOptions(monitor)
+
+  ; The windows that Haribol must treat as overview windows.
+  ReportHwnds() {
+    hwnds := []
+    for windowHwnd in this._internalHwnds
+      hwnds.Push(windowHwnd)
+    for monitorKey, peer in this._peerHosts {
+      for windowHwnd in peer._internalHwnds
+        hwnds.Push(windowHwnd)
+    }
+    return hwnds
+  }
 }
 
+; The separate overview process (step 2 of the overview process plan).
+; It shows the overview and sends engine commands to Haribol with a request ID. It waits for the reply only in this process, at most ReplyTimeoutMs. When Haribol does not answer, the overview closes on its own: it hides its topmost windows and releases input, so a busy or hung Haribol never leaves the overview on the screen.
 class WindowsSyntheticOverviewProcessWorker {
+  static ReplyTimeoutMs := 1500
+  static ParentSilenceMs := 10000
+
   __New(pipeName, parentPid, hiddenTest) {
     this.ParentHandle := DllCall("OpenProcess", "UInt", 0x100000, "Int", false, "UInt", parentPid, "Ptr")
     if (!this.ParentHandle)
@@ -28,11 +45,15 @@ class WindowsSyntheticOverviewProcessWorker {
     this.Pipe := WindowsSyntheticOverviewProcessPipe(pipeName, false, parentPid)
     if (!this.Pipe.CheckPeer())
       throw Error("Overview parent could not be checked")
+    this.HiddenTest := hiddenTest
     this.Host := WindowsSyntheticOverviewWorkerHost()
     this.Host.HiddenTest := hiddenTest
     this.State := Map()
+    this.Replies := Map()
+    this.NextRequestNumber := 1
     this.LastParentMessage := A_TickCount
     this.LastHeartbeat := 0
+    this.LastReport := ""
     this.TickCallback := this.Tick.Bind(this)
     this.ExitCallback := this.Stop.Bind(this)
     OnExit(this.ExitCallback)
@@ -42,50 +63,118 @@ class WindowsSyntheticOverviewProcessWorker {
 
   Tick() {
     try {
-      if (DllCall("WaitForSingleObject", "Ptr", this.ParentHandle, "UInt", 0, "UInt") != 258 || A_TickCount - this.LastParentMessage > 10000)
+      if (DllCall("WaitForSingleObject", "Ptr", this.ParentHandle, "UInt", 0, "UInt") != 258 || A_TickCount - this.LastParentMessage > WindowsSyntheticOverviewProcessWorker.ParentSilenceMs)
         ExitApp()
-      for packet in this.Pipe.Poll() {
-        this.LastParentMessage := A_TickCount
-        switch packet["kind"] {
-          case "ping":
-            this.Pipe.Send("pong", packet["payload"])
-          case "open":
-            this.State := packet["payload"]
-            this.Host.Open(this.HandleCommand.Bind(this), this.State, false)
-            this.Pipe.Send("opened", Map("hwnd", this.Host.GetHostHwnd(), "session", this.State.Get("overviewSessionId", 0)))
-          case "state":
-            this.State := packet["payload"]
-            this.Host.SendState(this.State)
-          case "hide":
-            this.Host.Hide()
-            this.Pipe.Send("closed", Map())
-          case "shutdown":
-            ExitApp()
-          default:
-            throw Error("Unknown overview process command")
-        }
-      }
+      this.ReadPackets()
+      this.SendReport()
       if (A_TickCount - this.LastHeartbeat >= 500) {
         this.LastHeartbeat := A_TickCount
         if (!this.Pipe.Send("alive", Map()))
           ExitApp()
       }
-    } catch Error {
+    } catch Error as tickError {
+      if (this.HiddenTest)
+        try FileAppend(tickError.Message " at " tickError.Line, A_Temp "\HaribolOverview-" ProcessExist() ".error", "UTF-8")
       ExitApp(3)
     }
   }
 
-  HandleCommand(commandName, request, viewMonitor:=0) {
-    if (commandName = "CloseWorkspaceOverview") {
-      this.Host.Hide()
-      this.Pipe.Send("closed", Map("requestId", request.Get("requestId", "")))
-      return Map("ok", true, "requestId", request.Get("requestId", ""), "modelRevision", this.State.Get("modelRevision", 0))
+  ReadPackets() {
+    for packet in this.Pipe.Poll() {
+      this.LastParentMessage := A_TickCount
+      payload := packet["payload"]
+      switch packet["kind"] {
+        case "ping":
+          this.Pipe.Send("pong", Map())
+        case "open":
+          state := payload.Get("state", 0)
+          if (!(state is Map))
+            throw Error("The overview opening state is invalid")
+          this.State := state
+          this.Host.DesktopTransitionMode := payload.Get("transitionMode", "fade") = "zoom" ? "zoom" : "fade"
+          this.Host.Open(this.HandleCommand.Bind(this), state, !!payload.Get("dimOtherMonitors", true), !!payload.Get("showOnAllMonitors", false))
+          this.Pipe.Send("opened", Map("hwnd", this.Host.GetHostHwnd(), "session", state.Get("overviewSessionId", 0)))
+          this.LastReport := ""
+        case "state":
+          if (payload.Get("state", 0) is Map) {
+            this.State := payload["state"]
+            this.Host.SendState(this.State)
+          }
+        case "activity":
+          this.Host.SendActivity(payload.Get("activity", Map()))
+        case "diagnostics":
+          this.Host.SendDiagnostics(payload.Get("snapshot", Map()))
+        case "input":
+          this.Host.SendInput(payload.Get("action", ""), payload.Get("keyId", ""))
+        case "forget-thumbnail":
+          this.Host.ForgetThumbnail(payload.Get("runtimeRecordId", ""), payload.Get("generation", 0))
+        case "reply":
+          requestId := payload.Get("requestId", "")
+          if (Type(requestId) = "String" && requestId != "" && this.Replies.Has(requestId))
+            this.Replies[requestId] := payload.Get("response", Map("ok", false))
+        case "hide":
+          this.Host.Hide()
+          this.LastReport := ""
+        case "shutdown":
+          ExitApp()
+        case "test-command":
+          ; Only the hidden test may act as the view.
+          if (!this.HiddenTest)
+            throw Error("Unknown overview process command")
+          response := this.HandleCommand(payload.Get("name", ""), payload.Get("request", Map()))
+          this.Pipe.Send("test-result", Map("response", response))
+        default:
+          throw Error("Unknown overview process command")
+      }
     }
+  }
+
+  ; Tell Haribol which windows are the overview, and whether it is in front. Send only a change.
+  SendReport() {
+    foregroundHwnd := DllCall("GetForegroundWindow", "Ptr")
+    report := Map("hwnds", this.Host.ReportHwnds(), "foregroundHwnd", this.Host.IsOpenViewWindow(foregroundHwnd) ? foregroundHwnd : 0,
+      "editorFocused", !!this.Host.IsWorkspaceEditorFocused(), "previewMonitors", this.Host.GetVisiblePreviewMonitors())
+    text := jsongo.Stringify(report)
+    if (text == this.LastReport)
+      return
+    if (this.Pipe.Send("report", report))
+      this.LastReport := text
+  }
+
+  ; The view calls this for every command. The state question is answered here; every other command goes to Haribol.
+  HandleCommand(commandName, request, viewMonitor:=0) {
+    requestId := request is Map ? request.Get("requestId", "") : ""
+    if (Type(requestId) != "String" || requestId = "" || StrLen(requestId) > 96)
+      requestId := "worker-" this.NextRequestNumber++
     if (commandName = "GetWorkspaceOverviewState")
-      return Map("ok", true, "requestId", request.Get("requestId", ""), "modelRevision", this.State.Get("modelRevision", 0), "state", this.State)
-    ; The isolated host does not yet execute engine commands.
-    return Map("ok", false, "requestId", request.Get("requestId", ""), "modelRevision", this.State.Get("modelRevision", 0),
-      "error", Map("code", "engine-not-connected", "message", "The separate overview engine bridge is not connected"))
+      return Map("ok", true, "requestId", requestId, "modelRevision", this.State.Get("modelRevision", 0), "state", this.State)
+    ; A_TickCount is the same clock in both processes. Haribol refuses a command that the worker already gave up.
+    packet := Map("requestId", requestId, "name", commandName, "request", request, "sentAt", A_TickCount)
+    if (viewMonitor is Map)
+      packet["monitor"] := viewMonitor
+    this.Replies[requestId] := 0
+    try {
+      if (this.Pipe.Send("command", packet)) {
+        deadline := A_TickCount + WindowsSyntheticOverviewProcessWorker.ReplyTimeoutMs
+        while (A_TickCount < deadline) {
+          this.ReadPackets()
+          response := this.Replies.Get(requestId, 0)
+          if (IsObject(response))
+            return response
+          Sleep(10)
+        }
+      }
+    } finally this.Replies.Delete(requestId)
+    ; Haribol did not answer. Close locally, so the topmost overview never stays on the screen.
+    this.CloseLocally(requestId)
+    return Map("ok", false, "requestId", requestId, "modelRevision", this.State.Get("modelRevision", 0),
+      "error", Map("code", "engine-timeout", "message", "Haribol did not answer. The overview closed."))
+  }
+
+  CloseLocally(requestId:="") {
+    try this.Host.Hide()
+    this.LastReport := ""
+    this.Pipe.Send("closed", Map("requestId", requestId, "reason", "engine-timeout"))
   }
 
   Stop(*) {

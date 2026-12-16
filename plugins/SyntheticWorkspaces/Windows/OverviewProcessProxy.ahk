@@ -10,6 +10,10 @@ class WindowsSyntheticOverviewProcessProxy {
   static DRAFT_COMMANDS := ["MoveWorkspaceWindow", "ResizeWorkspaceWindow", "StageWorkspaceLayout"]
   static MONITOR_COMMANDS := ["ResizeWorkspaceWindow", "StageWorkspaceLayout", "SetWindowOutlineColor"]
   static POLL_MS := 15
+  ; The worker waits this long for a reply and then closes. An older command must not run.
+  static COMMAND_TIMEOUT_MS := 1500
+  ; The worker closes itself after 10 s without a parent message, so the proxy pings it.
+  static PING_MS := 2000
 
   __New(channel, workerPid:=0, iconHost:=0) {
     if (!IsObject(channel) || !HasMethod(channel, "Send") || !HasMethod(channel, "Poll") || !HasMethod(channel, "Close"))
@@ -23,6 +27,7 @@ class WindowsSyntheticOverviewProcessProxy {
     this._timers := Map()
     this._pollTimer := 0
     this.LastPacketAt := 0
+    this._lastPingAt := A_TickCount
     this.Broken := false
     this.LastError := ""
     this.OnCommandStarted := 0
@@ -180,6 +185,10 @@ class WindowsSyntheticOverviewProcessProxy {
       }
       handled += 1
     }
+    if (!this.Broken && A_TickCount - this._lastPingAt >= WindowsSyntheticOverviewProcessProxy.PING_MS) {
+      this._lastPingAt := A_TickCount
+      this._send("ping", Map())
+    }
     return handled
   }
 
@@ -195,6 +204,9 @@ class WindowsSyntheticOverviewProcessProxy {
         throw Error("The overview is not open")
       if (!this._listed(WindowsSyntheticOverviewProcessProxy.COMMANDS, commandName) || !(request is Map))
         throw ValueError("The overview command is not allowed")
+      sentAt := payload.Get("sentAt", 0)
+      if (sentAt is Integer && sentAt && A_TickCount - sentAt > WindowsSyntheticOverviewProcessProxy.COMMAND_TIMEOUT_MS)
+        throw Error("The overview command expired before Haribol could run it")
       if (commandName != "GetWorkspaceOverviewState" && !this._listed(WindowsSyntheticOverviewProcessProxy.DRAFT_COMMANDS, commandName) && IsObject(this.OnCommandStarted)) {
         this.OnCommandStarted.Call()
         scopeStarted := true

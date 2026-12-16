@@ -152,6 +152,14 @@ class SyntheticWorkspacesOverviewProxyTests {
     Yunit.assert(third.Broken, "a failed read stops the process path")
   }
 
+  T06b_ACommandThatTheWorkerGaveUpDoesNotRun() {
+    this.Proxy.Open(this.Callback, Map())
+    this.Channel.Receive("command", Map("requestId", "old", "name", "FocusWorkspaceWindow", "request", Map(), "sentAt", A_TickCount - 5000))
+    this.Channel.Receive("command", Map("requestId", "new", "name", "FocusWorkspaceWindow", "request", Map(), "sentAt", A_TickCount))
+    this.Proxy.Pump()
+    Yunit.assert(this.Calls.Length = 1 && !this.Channel.Sent[2]["payload"]["response"]["ok"] && this.Channel.Sent[3]["payload"]["response"]["ok"], "only the fresh command runs")
+  }
+
   T07_CloseShutsTheWorkerDown() {
     this.Proxy.Open(this.Callback, Map())
     this.Proxy.Close()

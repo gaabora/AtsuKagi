@@ -3,7 +3,9 @@
 #Warn All, StdOut
 #Warn LocalSameAsGlobal, Off
 #Include ..\plugins\SyntheticWorkspaces\Windows\OverviewProcessPipe.ahk
+#Include ..\plugins\SyntheticWorkspaces\Windows\OverviewProcessProxy.ahk
 
+; The real worker with a hidden WebView and an isolated profile, driven by the real Haribol-side proxy over the real pipe. It starts no Haribol, hooks or window placement.
 if (!A_Args.Length || A_Args[1] != "--cli")
   ExitApp(2)
 
@@ -13,7 +15,53 @@ CheckOverviewProcess(condition, description) {
   FileAppend("PASS: " description "`n", "*")
 }
 
-WaitOverviewPacket(pipe, kind, timeout:=8000) {
+; The test channel keeps the test-only packets away from the proxy.
+class SmokeOverviewChannel {
+  __New(pipe) {
+    this.Pipe := pipe
+    this.Seen := []
+    this.TestResults := []
+    this.Held := []
+  }
+  ; Write the queued packets now and keep what arrives for the next Poll.
+  Flush() {
+    for packet in this._read()
+      this.Held.Push(packet)
+  }
+  Send(kind, payload) => this.Pipe.Send(kind, payload)
+  Close() => this.Pipe.Close()
+  Poll() {
+    packets := this.Held
+    this.Held := []
+    for packet in this._read()
+      packets.Push(packet)
+    return packets
+  }
+  _read() {
+    packets := []
+    for packet in this.Pipe.Poll() {
+      this.Seen.Push(packet["kind"])
+      if (packet["kind"] = "test-result")
+        this.TestResults.Push(packet["payload"])
+      else
+        packets.Push(packet)
+    }
+    return packets
+  }
+}
+
+PumpUntil(proxy, condition, timeout:=8000, label:="") {
+  startedAt := A_TickCount
+  while (A_TickCount - startedAt < timeout) {
+    proxy.Pump()
+    if (condition.Call())
+      return true
+    Sleep(15)
+  }
+  throw Error("Overview process timeout: " label)
+}
+
+WaitRawPacket(pipe, kind, timeout:=8000) {
   startedAt := A_TickCount
   while (A_TickCount - startedAt < timeout) {
     for packet in pipe.Poll() {
@@ -25,48 +73,74 @@ WaitOverviewPacket(pipe, kind, timeout:=8000) {
   throw Error("Overview process packet timeout: " kind)
 }
 
-guid := Buffer(16)
-guidText := Buffer(78)
-DllCall("ole32\CoCreateGuid", "Ptr", guid)
-DllCall("ole32\StringFromGUID2", "Ptr", guid, "Ptr", guidText, "Int", 39)
-pipeName := "HaribolOverview" Trim(StrGet(guidText), "{}")
+NewPipeName() {
+  guid := Buffer(16)
+  guidText := Buffer(78)
+  DllCall("ole32\CoCreateGuid", "Ptr", guid)
+  DllCall("ole32\StringFromGUID2", "Ptr", guid, "Ptr", guidText, "Int", 39)
+  return "HaribolOverview" Trim(StrGet(guidText), "{}")
+}
+
+pipeName := NewPipeName()
 pipe := WindowsSyntheticOverviewProcessPipe(pipeName, true)
 childPid := 0
 foreground := DllCall("GetForegroundWindow", "Ptr")
+commands := []
+proxy := 0
 try {
   command := '"' A_AhkPath '" /ErrorStdOut=UTF-8 "' A_ScriptDir '\..\plugins\SyntheticWorkspaces\Windows\OverviewProcessWorker.ahk" "' pipeName '" ' ProcessExist() ' hidden-test'
   Run(command, A_ScriptDir, "Hide", &childPid)
   pipe.ExpectedPid := childPid
-  WaitOverviewPacket(pipe, "ready")
-  CheckOverviewProcess(pipe.Connected, "Separate overview connects only to its expected parent")
+  channel := SmokeOverviewChannel(pipe)
+  proxy := WindowsSyntheticOverviewProcessProxy(channel, childPid)
   state := Map("modelRevision", 1, "commandRevision", 1, "overviewSessionId", 1, "isOpen", true, "switchingEnabled", false, "activeWorkspaceId", "workspace-1", "activeWindowRuntimeId", "", "workspaces", [])
   for idx, slot in ["n", "ne", "e", "se", "s", "sw", "w", "nw"]
     state["workspaces"].Push(Map("id", "workspace-" idx, "slot", slot, "label", "Sample", "color", "#31576A", "isActive", idx = 1, "windows", [], "windowCount", 0))
-  CheckOverviewProcess(pipe.Send("open", state), "Parent queues an opening state without waiting for the renderer")
-  opened := WaitOverviewPacket(pipe, "opened")
-  windowHwnd := opened["hwnd"]
-  CheckOverviewProcess(windowHwnd && !DllCall("IsWindowVisible", "Ptr", windowHwnd), "Real child WebView remains hidden in this test")
+  answer := true
+  engine := (name, request, monitor := 0) => (commands.Push(name), answer ? Map("ok", true, "requestId", request.Get("requestId", ""), "modelRevision", 2, "name", name) : Map("ok", false))
+  PumpUntil(proxy, () => pipe.Connected, 8000, "ready")
+  CheckOverviewProcess(pipe.Connected, "Separate overview connects only to its expected parent")
+  CheckOverviewProcess(proxy.Open(engine, state, false, false), "The proxy queues the opening state without waiting for the renderer")
+  PumpUntil(proxy, () => proxy.GetHostHwnd() != 0, 8000, "report")
+  windowHwnd := proxy.GetHostHwnd()
+  CheckOverviewProcess(!DllCall("IsWindowVisible", "Ptr", windowHwnd) && proxy.IsInternalWindow(windowHwnd), "The worker reports its hidden WebView, and Haribol treats it as an overview window")
   CheckOverviewProcess(DllCall("GetForegroundWindow", "Ptr") = foreground, "Opening the isolated sample keeps actual foreground")
-  ; Stop polling in the parent and ask only our child window to close.
+
+  ; A view command goes to Haribol and the reply comes back with the same request ID.
+  pipe.Send("test-command", Map("name", "SwitchWorkspace", "request", Map("requestId", "smoke-1", "slotId", "ne")))
+  PumpUntil(proxy, () => channel.TestResults.Length = 1, 8000, "command reply")
+  response := channel.TestResults[1]["response"]
+  CheckOverviewProcess(commands.Length = 1 && commands[1] = "SwitchWorkspace" && response["ok"] && response["requestId"] = "smoke-1" && response["name"] = "SwitchWorkspace", "A view command runs in Haribol and its reply returns to the view")
+
+  ; Haribol does not answer: the overview closes on its own.
+  pipe.Send("test-command", Map("name", "FocusWorkspaceWindow", "request", Map("requestId", "smoke-2")))
+  channel.Flush()
+  Sleep(WindowsSyntheticOverviewWorker_ReplyTimeoutMs() + 700)
+  PumpUntil(proxy, () => channel.TestResults.Length = 2 && !proxy.IsOpen(), 8000, "local close")
+  late := channel.TestResults[2]["response"]
+  CheckOverviewProcess(!late["ok"] && late["error"]["code"] = "engine-timeout", "Without an answer from Haribol the view gets an error, not a wait")
+  CheckOverviewProcess(!proxy.IsOpen() && ProcessExist(childPid), "Without an answer the overview closes on its own and the worker stays ready")
+  CheckOverviewProcess(commands.Length = 1, "The late command did not run in Haribol after the overview closed")
+
+  ; A window close is an engine command: Haribol applies the drafts and closes.
+  proxy.Open(engine, state, false, false)
+  PumpUntil(proxy, () => proxy.GetHostHwnd() = windowHwnd, 8000, "reopen")
+  CheckOverviewProcess(proxy.GetHostHwnd() = windowHwnd, "Reopen reuses the same child WebView")
   DllCall("PostMessageW", "Ptr", windowHwnd, "UInt", 0x10, "Ptr", 0, "Ptr", 0)
-  Sleep(400)
-  WaitOverviewPacket(pipe, "closed")
-  CheckOverviewProcess(ProcessExist(childPid), "The child handles local close while the parent does not poll")
-  pipe.Send("open", state)
-  reopened := WaitOverviewPacket(pipe, "opened")
-  CheckOverviewProcess(reopened["hwnd"] = windowHwnd, "Reopen reuses the same child WebView")
-  pipe.Send("shutdown", Map())
-  pipe.Poll()
+  PumpUntil(proxy, () => commands.Length = 2, 8000, "close command")
+  CheckOverviewProcess(commands[2] = "CloseWorkspaceOverview", "Closing the overview window asks Haribol to close the overview")
+
+  proxy.Close()
   ProcessWaitClose(childPid, 4)
   CheckOverviewProcess(!ProcessExist(childPid), "Shutdown ends the owned overview process")
   childPid := 0
-  pipe.Close()
+
   pipe := WindowsSyntheticOverviewProcessPipe(pipeName, true)
   Run(command, A_ScriptDir, "Hide", &childPid)
   pipe.ExpectedPid := childPid
-  WaitOverviewPacket(pipe, "ready")
-  pipe.Send("open", state)
-  WaitOverviewPacket(pipe, "opened")
+  WaitRawPacket(pipe, "ready")
+  pipe.Send("open", Map("state", state))
+  WaitRawPacket(pipe, "opened")
   pipe.Close()
   ProcessWaitClose(childPid, 4)
   CheckOverviewProcess(!ProcessExist(childPid), "Losing the parent channel closes the child and its WebView")
@@ -78,8 +152,14 @@ try {
     FileAppend("FAIL: worker " FileRead(errorPath, "UTF-8") "`n", "*")
   ExitApp(1)
 } finally {
+  if (IsObject(proxy))
+    try proxy.Close()
   pipe.Close()
   if (childPid && ProcessExist(childPid))
     ProcessClose(childPid)
 }
+FileAppend("OVERVIEW PROCESS SMOKE PASSED`n", "*")
 ExitApp()
+
+; The worker file cannot be included here (it starts a worker), so the test keeps its own copy of the timeout.
+WindowsSyntheticOverviewWorker_ReplyTimeoutMs() => 1500
