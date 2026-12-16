@@ -16,6 +16,7 @@
 ;   key <keys>         send keys (AutoHotkey Send syntax), then take a screenshot
 ;   drag x1 y1 x2 y2   left-button drag in screen pixels, then take a screenshot
 ;   rdrag x1 y1 x2 y2  right-button drag (the overview resize gesture), then take a screenshot
+;   dblclick x y       double-click, then take a screenshot
 ;   shot <name>        take a screenshot
 ;   find <rrggbb>      print the screen box of pixels with this color (to find a test card)
 ;   cards              print each card of the open overview with its screen box and center (from the state Haribol writes)
@@ -61,6 +62,7 @@ try {
       Sleep(900)
       Out("shot " SelfTest_Shot("key"))
     case "drag": SelfTest_Drag("L")
+    case "dblclick": SelfTest_DoubleClick()
     case "rdrag": SelfTest_Drag("R")
     case "shot":
       Out("shot " SelfTest_Shot(A_Args.Length >= 3 ? A_Args[3] : "shot"))
@@ -256,6 +258,26 @@ SelfTest_Drag(button) {
     Send("{Alt up}")
   Sleep(1000)
   Out("shot " SelfTest_Shot(button = "L" ? "drag" : "resize"))
+  SelfTest_PrintLogSince(logPath, sizeBefore)
+}
+
+; Two left clicks at one point, quickly enough for a double-click.
+SelfTest_DoubleClick() {
+  x := Integer(A_Args[3]), y := Integer(A_Args[4])
+  logPath := SelfTest_LatestLog()
+  sizeBefore := FileGetSize(logPath)
+  MouseMove(x + 20, y + 20, 0)
+  Sleep(60)
+  loop 4 {
+    MouseMove(x + 20 - 5 * A_Index, y + 20 - 5 * A_Index, 0)
+    Sleep(30)
+  }
+  Sleep(150)
+  Click()
+  Sleep(60)
+  Click()
+  Sleep(1000)
+  Out("shot " SelfTest_Shot("dblclick"))
   SelfTest_PrintLogSince(logPath, sizeBefore)
 }
 
