@@ -120,7 +120,8 @@ class SyntheticWorkspaceScopedNativeSnapshotBackend extends WindowsSyntheticWork
     this.ShellHwnd := shellHwnd
   }
 
-  ReadTopLevelWindowSnapshots() {
+  ; Same signature as the real backend: the guarded read passes a cache lookup. The scoped sample reads its own windows only, so it does not use it.
+  ReadTopLevelWindowSnapshots(lookup:=0) {
     this._monitors := this._monitorBackend.ReadMonitors()
     snapshots := []
     for windowHwnd in this.WindowHwnds {
@@ -158,7 +159,7 @@ CreateSyntheticWorkspaceNativeWindowPlan(backend, windowGui, role:="active", ove
   snapshot := Map("hwnd", windowHwnd, "classification", "managed", "classificationReason", "native test window", "responsive", true, "visible", true, "geometry", observedState["geometry"])
   record := SyntheticWorkspaceRuntimeWindowRecord("native-" windowHwnd, snapshot, "workspace-1")
   record.State.Desired := observedState.Clone()
-  windowPlan := Map("hwnd", windowHwnd, "record", record, "runtimeRecordId", record.RuntimeRecordId, "classification", "managed", "role", role, "prior", observedState.Clone(), "target", observedState.Clone(), "applyGeometry", false, "applyTopmost", false, "applyMinimized", false, "moveOffscreen", false)
+  windowPlan := Map("hwnd", windowHwnd, "record", record, "runtimeRecordId", record.RuntimeRecordId, "classification", "managed", "role", role, "prior", observedState.Clone(), "current", observedState.Clone(), "target", observedState.Clone(), "applyGeometry", false, "applyTopmost", false, "applyMinimized", false, "moveOffscreen", false)
   if (overrides is Map) {
     for propertyName, propertyValue in overrides
       windowPlan[propertyName] := propertyValue
