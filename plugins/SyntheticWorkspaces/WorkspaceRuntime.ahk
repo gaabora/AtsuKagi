@@ -152,6 +152,9 @@ class SyntheticWorkspaceRuntime {
     ; The hand-off keeps the workspace of windows without a stable profile across a restart of Haribol.
     if (!this._transactionGuard && this.IsSwitchingEnabled() && IsObject(this.Persistence) && HasMethod(this.Persistence, "WriteHandoff"))
       try this.Persistence.WriteHandoff()
+    ; The placement backend returns hidden windows to their desired frames below. A frame staged in the overview is newer: the next start keeps the frame it finds on the screen.
+    if (!this._transactionGuard)
+      try this._takeDeferredPlacementsForRestore()
     this._isRunning := false
     stopError := 0
     if (IsObject(this.WindowEventService)) {
