@@ -696,6 +696,19 @@ class SyntheticWorkspacesOverviewTests {
     } finally fixture.Stop()
   }
 
+  T04a_RestoredPlacementOfAClosedWorkspaceIsThePreviewFrame() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      record := fixture.Runtime.Cache.GetByHwnd(1002)
+      monitors := fixture.Runtime.GetMonitors()
+      placement := Map("monitorKey", monitors[1]["key"], "normalized", Map("left", 0.1, "top", 0.1, "width", 0.6, "height", 0.8))
+      record.State.Desired := Map("workspaceId", record.WorkspaceId, "placement", placement)
+      expected := SyntheticWorkspaceGeometry.Resolve(placement, monitors)["geometry"]
+      preview := fixture.Overview.GetState()["workspaces"][3]["windows"][1]
+      Yunit.assert(preview["runtimeRecordId"] = record.RuntimeRecordId && preview["geometry"]["width"] = expected["width"] && preview["geometry"]["left"] = expected["left"], "a restart restores the saved frame; the card shows it before the workspace opens")
+    } finally fixture.Stop()
+  }
+
   T04b_HungWindowStaysOnItsWorkspaceWithAMarkAndItsThumbnail() {
     fixture := SyntheticOverviewFixture()
     try {

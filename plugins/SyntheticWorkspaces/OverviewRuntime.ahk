@@ -1552,6 +1552,9 @@ class SyntheticWorkspaceOverviewRuntime {
     observed := record.State.Observed
     desired := record.State.Desired
     geometry := desired.Get("geometry", observed.Get("geometry", Map()))
+    ; A saved placement without a frame (a restart restored it, and its workspace did not open yet) is newer than the observed frame.
+    if (!desired.Has("geometry") && desired.Get("placement", 0) is Map && monitors.Length)
+      try geometry := SyntheticWorkspaceGeometry.Resolve(desired["placement"], monitors)["geometry"]
     if (record.Classification != "unsupported" && record.WorkspaceId = this.Runtime.Model.GetActiveWorkspaceId() && !observed.Get("minimized", false))
       geometry := observed.Get("geometry", geometry)
     if (!(geometry is Map) || !geometry.Has("width") || !geometry.Has("height") || geometry["width"] <= 0 || geometry["height"] <= 0)
