@@ -26,6 +26,8 @@ class WindowsSyntheticOverviewProcessProxy {
     this._report := WindowsSyntheticOverviewProcessProxy._emptyReport()
     this._timers := Map()
     this._pollTimer := 0
+    this._pumping := false
+    this._held := []
     this.LastPacketAt := 0
     this._lastPingAt := A_TickCount
     this.Broken := false
@@ -154,11 +156,22 @@ class WindowsSyntheticOverviewProcessProxy {
   IsOpen() => this._isOpen
 
   ; Read the channel once: run engine commands, keep reports, follow a local close of the worker.
+  ; A timer can call Pump again while a command waits inside it. That call does nothing; the packets wait for the next Pump.
   Pump() {
-    if (this.Broken)
+    if (this.Broken || this._pumping)
       return 0
-    try packets := this.Channel.Poll()
-    catch Error as channelError
+    this._pumping := true
+    try return this._pump()
+    finally this._pumping := false
+  }
+
+  _pump() {
+    packets := this._held
+    this._held := []
+    try {
+      for packet in this.Channel.Poll()
+        packets.Push(packet)
+    } catch Error as channelError
       return this._fail("The overview process channel failed: " channelError.Message)
     handled := 0
     for packet in packets {
@@ -213,6 +226,11 @@ class WindowsSyntheticOverviewProcessProxy {
         this.OnCommandStarted.Call()
         scopeStarted := true
       }
+      ; Haribol has the command now. The worker waits longer for the reply of an accepted command.
+      if (requestId != "") {
+        this._send("accepted", Map("requestId", requestId))
+        this._flush()
+      }
       monitor := payload.Get("monitor", 0)
       usesMonitor := this._listed(WindowsSyntheticOverviewProcessProxy.MONITOR_COMMANDS, commandName) || (commandName = "MoveWorkspaceWindow" && request.Has("placement"))
       if (usesMonitor && !(monitor is Map))
@@ -226,6 +244,18 @@ class WindowsSyntheticOverviewProcessProxy {
         try this.OnCommandFinished.Call()
     }
     this._send("reply", Map("requestId", requestId, "response", response))
+  }
+
+  ; Write the queued packets now, inside a long command. What arrives waits for the next Pump.
+  _flush() {
+    if (this.Broken)
+      return false
+    try {
+      for packet in this.Channel.Poll()
+        this._held.Push(packet)
+    } catch Error as channelError
+      return this._fail("The overview process channel failed: " channelError.Message)
+    return true
   }
 
   _readReport(payload) {

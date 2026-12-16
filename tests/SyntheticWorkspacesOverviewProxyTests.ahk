@@ -50,6 +50,15 @@ class SyntheticOverviewProxyChannelDouble {
   }
 
   Last() => this.Sent[this.Sent.Length]
+
+  Replies() {
+    replies := []
+    for packet in this.Sent {
+      if (packet["kind"] = "reply")
+        replies.Push(packet["payload"])
+    }
+    return replies
+  }
 }
 
 class SyntheticOverviewProxyUnderTest extends WindowsSyntheticOverviewProcessProxy {
@@ -89,8 +98,9 @@ class SyntheticWorkspacesOverviewProxyTests {
     this.Channel.Receive("command", Map("requestId", "v2-1", "name", "SwitchWorkspace", "request", Map("requestId", "v2-1", "slotId", "ne")))
     this.Channel.Receive("command", Map("requestId", "v2-2", "name", "MoveWorkspaceWindow", "request", Map("requestId", "v2-2")))
     Yunit.assert(this.Proxy.Pump() = 2 && this.Calls.Length = 2 && this.Calls[1]["name"] = "SwitchWorkspace", "both commands ran")
-    reply := this.Channel.Sent[2]
-    Yunit.assert(reply["kind"] = "reply" && reply["payload"]["requestId"] = "v2-1" && reply["payload"]["response"]["ok"], "the reply names its request")
+    reply := this.Channel.Replies()[1]
+    Yunit.assert(reply["requestId"] = "v2-1" && reply["response"]["ok"], "the reply names its request")
+    Yunit.assert(this.Channel.Kinds() = "open,accepted,reply,accepted,reply", "Haribol says accepted before it runs a command; kinds=" this.Channel.Kinds())
     Yunit.assert(started = 1 && finished = 1, "a draft edit is not a command scope; started=" started)
   }
 
@@ -102,7 +112,8 @@ class SyntheticWorkspacesOverviewProxyTests {
     this.Channel.Receive("command", Map("requestId", "x-3", "name", "ResizeWorkspaceWindow", "request", Map("requestId", "x-3"), "monitor", monitor))
     this.Proxy.Pump()
     Yunit.assert(this.Calls.Length = 1 && this.Calls[1]["monitor"]["key"] = "monitor-a", "only the valid resize ran, with its monitor")
-    Yunit.assert(!this.Channel.Sent[2]["payload"]["response"]["ok"] && !this.Channel.Sent[3]["payload"]["response"]["ok"] && this.Channel.Sent[4]["payload"]["response"]["ok"], "refused commands still get a reply")
+    replies := this.Channel.Replies()
+    Yunit.assert(replies.Length = 3 && !replies[1]["response"]["ok"] && !replies[2]["response"]["ok"] && replies[3]["response"]["ok"], "refused commands still get a reply")
   }
 
   T04_QuestionsAreAnsweredFromTheLatestReport() {
@@ -157,7 +168,21 @@ class SyntheticWorkspacesOverviewProxyTests {
     this.Channel.Receive("command", Map("requestId", "old", "name", "FocusWorkspaceWindow", "request", Map(), "sentAt", A_TickCount - 5000))
     this.Channel.Receive("command", Map("requestId", "new", "name", "FocusWorkspaceWindow", "request", Map(), "sentAt", A_TickCount))
     this.Proxy.Pump()
-    Yunit.assert(this.Calls.Length = 1 && !this.Channel.Sent[2]["payload"]["response"]["ok"] && this.Channel.Sent[3]["payload"]["response"]["ok"], "only the fresh command runs")
+    replies := this.Channel.Replies()
+    Yunit.assert(this.Calls.Length = 1 && !replies[1]["response"]["ok"] && replies[2]["response"]["ok"] && this.Channel.Kinds() = "open,reply,accepted,reply", "only the fresh command runs; kinds=" this.Channel.Kinds())
+  }
+
+  T06c_PumpDoesNotRunAgainInsideACommand() {
+    proxy := this.Proxy
+    inner := -1
+    channel := this.Channel
+    callback := (name, request, monitor := 0) => (channel.Receive("command", Map("requestId", "inner", "name", "SwitchWorkspace", "request", Map())), inner := proxy.Pump(), Map("ok", true, "name", name))
+    proxy.Open(callback, Map())
+    channel.Receive("command", Map("requestId", "outer", "name", "SwitchWorkspace", "request", Map()))
+    proxy.Pump()
+    Yunit.assert(inner = 0 && channel.Replies().Length = 1, "the inner Pump waits; replies=" channel.Replies().Length)
+    proxy.Pump()
+    Yunit.assert(channel.Replies().Length = 2 && channel.Replies()[2]["requestId"] = "inner", "the waiting command runs on the next Pump")
   }
 
   T07_CloseShutsTheWorkerDown() {

@@ -97,7 +97,7 @@ try {
   for idx, slot in ["n", "ne", "e", "se", "s", "sw", "w", "nw"]
     state["workspaces"].Push(Map("id", "workspace-" idx, "slot", slot, "label", "Sample", "color", "#31576A", "isActive", idx = 1, "windows", [], "windowCount", 0))
   answer := true
-  engine := (name, request, monitor := 0) => (commands.Push(name), answer ? Map("ok", true, "requestId", request.Get("requestId", ""), "modelRevision", 2, "name", name) : Map("ok", false))
+  engine := (name, request, monitor := 0) => (commands.Push(name), name = "SetWorkspaceThumbnailMode" ? Sleep(2500) : 0, answer ? Map("ok", true, "requestId", request.Get("requestId", ""), "modelRevision", 2, "name", name) : Map("ok", false))
   PumpUntil(proxy, () => pipe.Connected, 8000, "ready")
   CheckOverviewProcess(pipe.Connected, "Separate overview connects only to its expected parent")
   CheckOverviewProcess(proxy.Open(engine, state, false, false), "The proxy queues the opening state without waiting for the renderer")
@@ -112,12 +112,19 @@ try {
   response := channel.TestResults[1]["response"]
   CheckOverviewProcess(commands.Length = 1 && commands[1] = "SwitchWorkspace" && response["ok"] && response["requestId"] = "smoke-1" && response["name"] = "SwitchWorkspace", "A view command runs in Haribol and its reply returns to the view")
 
+  ; A slow command that Haribol accepted, like a long switch, does not close the overview.
+  pipe.Send("test-command", Map("name", "SetWorkspaceThumbnailMode", "request", Map("requestId", "smoke-slow")))
+  PumpUntil(proxy, () => channel.TestResults.Length = 2, 8000, "slow reply")
+  slow := channel.TestResults[2]["response"]
+  CheckOverviewProcess(slow["ok"] && slow["requestId"] = "smoke-slow" && proxy.IsOpen(), "A slow command that Haribol accepted keeps the overview open and returns its reply")
+  commands.RemoveAt(commands.Length)
+
   ; Haribol does not answer: the overview closes on its own.
   pipe.Send("test-command", Map("name", "FocusWorkspaceWindow", "request", Map("requestId", "smoke-2")))
   channel.Flush()
   Sleep(WindowsSyntheticOverviewWorker_ReplyTimeoutMs() + 700)
-  PumpUntil(proxy, () => channel.TestResults.Length = 2 && !proxy.IsOpen(), 8000, "local close")
-  late := channel.TestResults[2]["response"]
+  PumpUntil(proxy, () => channel.TestResults.Length = 3 && !proxy.IsOpen(), 8000, "local close")
+  late := channel.TestResults[3]["response"]
   CheckOverviewProcess(!late["ok"] && late["error"]["code"] = "engine-timeout", "Without an answer from Haribol the view gets an error, not a wait")
   CheckOverviewProcess(!proxy.IsOpen() && ProcessExist(childPid), "Without an answer the overview closes on its own and the worker stays ready")
   CheckOverviewProcess(commands.Length = 1, "The late command did not run in Haribol after the overview closed")

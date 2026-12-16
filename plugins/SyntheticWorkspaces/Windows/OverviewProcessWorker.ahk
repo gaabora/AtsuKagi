@@ -36,6 +36,8 @@ class WindowsSyntheticOverviewWorkerHost extends WindowsSyntheticWorkspaceOvervi
 ; It shows the overview and sends engine commands to Haribol with a request ID. It waits for the reply only in this process, at most ReplyTimeoutMs. When Haribol does not answer, the overview closes on its own: it hides its topmost windows and releases input, so a busy or hung Haribol never leaves the overview on the screen.
 class WindowsSyntheticOverviewProcessWorker {
   static ReplyTimeoutMs := 1500
+  ; Haribol accepted the command and works on it, for example a switch. Wait longer, but not forever.
+  static AcceptedTimeoutMs := 10000
   static ParentSilenceMs := 10000
 
   __New(pipeName, parentPid, hiddenTest) {
@@ -108,6 +110,10 @@ class WindowsSyntheticOverviewProcessWorker {
           this.Host.SendInput(payload.Get("action", ""), payload.Get("keyId", ""))
         case "forget-thumbnail":
           this.Host.ForgetThumbnail(payload.Get("runtimeRecordId", ""), payload.Get("generation", 0))
+        case "accepted":
+          requestId := payload.Get("requestId", "")
+          if (Type(requestId) = "String" && this.Replies.Has(requestId) && !IsObject(this.Replies[requestId]))
+            this.Replies[requestId] := "accepted"
         case "reply":
           requestId := payload.Get("requestId", "")
           if (Type(requestId) = "String" && requestId != "" && this.Replies.Has(requestId))
@@ -155,12 +161,15 @@ class WindowsSyntheticOverviewProcessWorker {
     this.Replies[requestId] := 0
     try {
       if (this.Pipe.Send("command", packet)) {
-        deadline := A_TickCount + WindowsSyntheticOverviewProcessWorker.ReplyTimeoutMs
-        while (A_TickCount < deadline) {
+        sentAt := A_TickCount
+        loop {
           this.ReadPackets()
           response := this.Replies.Get(requestId, 0)
           if (IsObject(response))
             return response
+          limit := response = "accepted" ? WindowsSyntheticOverviewProcessWorker.AcceptedTimeoutMs : WindowsSyntheticOverviewProcessWorker.ReplyTimeoutMs
+          if (A_TickCount - sentAt >= limit)
+            break
           Sleep(10)
         }
       }
