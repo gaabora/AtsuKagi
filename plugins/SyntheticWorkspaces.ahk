@@ -163,6 +163,31 @@ class SyntheticWorkspaces extends AKPlugin {
     this._diagnostics := SyntheticWorkspaceDiagnostics(backend.Now.Bind(backend))
     this._diagnostics.OnRecord := backend.Queue.Bind(backend)
     this._diagnostics.Write("session.start")
+    ; An unhandled error still shows its dialog. Also write it to the log, so a later check sees it without a screenshot.
+    if (!this.HasOwnProp("_errorLogger")) {
+      this._errorLogger := this._logUnhandledError.Bind(this)
+      OnError(this._errorLogger)
+    }
+  }
+
+  _logUnhandledError(thrown, mode) {
+    try {
+      ; Only the fields that the diagnostics accept: the message and its specific part, the function, the file line and the stack.
+      details := Map("result", mode)
+      if (thrown is Error) {
+        details["reason"] := thrown.Message (thrown.Extra != "" ? " (" SubStr("" thrown.Extra, 1, 200) ")" : "")
+        details["command"] := thrown.What
+        details["where"] := SyntheticWorkspaces.DescribeStack(thrown)
+        SplitPath(thrown.File, &fileName)
+        details["operation"] := fileName ":" thrown.Line
+      } else
+        details["reason"] := SubStr("" thrown, 1, 200)
+      if (IsObject(this._diagnostics))
+        this._diagnostics.Write("app.unhandled-error", details, -1, "error")
+      if (IsObject(this._fileDiagnostics))
+        this._fileDiagnostics.Flush()
+    }
+    return 0
   }
 
   _reportFileLogFailure(message) {
@@ -846,6 +871,10 @@ class SyntheticWorkspaces extends AKPlugin {
 
   _shutdown() {
     this._inputReady := false
+    if (this.HasOwnProp("_errorLogger")) {
+      OnError(this._errorLogger, 0)
+      this.DeleteProp("_errorLogger")
+    }
     if (IsObject(this._prewarmTimer))
       SetTimer(this._prewarmTimer, 0)
     this._prewarmTimer := 0
