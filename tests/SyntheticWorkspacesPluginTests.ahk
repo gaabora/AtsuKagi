@@ -506,6 +506,7 @@ class SyntheticWorkspacesPluginTests {
       Yunit.assert(failed && files.Length = 1, "a construction failure must flush its own run log")
       content := FileRead(files[1], "UTF-8")
       Yunit.assert(InStr(content, "startup.failure") && InStr(content, "session.start") && !InStr(content, "Private"), "the failed-start log must retain the safe error and session boundary")
+      Yunit.assert(RegExMatch(content, '"where":"SyntheticWorkspacesPluginTests\.ahk:\d+ ') && !InStr(content, "C:\\"), "the failed-start log must say where it failed, without folders")
    }
 
    T23_SettingsStatusReportsAWorkspaceTransactionOrOverviewScopeAsBusy() {

@@ -5,7 +5,7 @@ class SyntheticWorkspaceDiagnostics {
     "sourceSlot", true, "destinationSlot", true, "slotId", true, "result", true, "reason", true, "errorCode", true, "reasonCode", true,
     "attempt", true, "windowCount", true, "count", true, "pendingCount", true, "success", true, "committed", true, "switchingEnabled", true,
     "excludedCount", true, "retainedCount", true, "zeroFrameCount", true,
-    "requestedRevision", true, "currentRevision", true, "replayed", true, "appName", true, "windowClass", true, "property", true, "event", true, "expected", true, "actual", true)
+    "requestedRevision", true, "currentRevision", true, "replayed", true, "appName", true, "windowClass", true, "property", true, "event", true, "expected", true, "actual", true, "where", true)
 
   __New(clock:=0) {
     this.Clock := clock

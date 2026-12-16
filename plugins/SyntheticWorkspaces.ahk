@@ -48,7 +48,7 @@ class SyntheticWorkspaces extends AKPlugin {
       this._attachDiagnosticsLog(WindowsSyntheticWorkspaceDiagnosticsFileBackend(configDirectory "\logs"))
       try this._createWorkspaceService()
       catch Error as constructionError {
-        this._finishFailedStartup(constructionError.Message)
+        this._finishFailedStartup(constructionError.Message, constructionError)
         throw constructionError
       }
     }
@@ -144,11 +144,30 @@ class SyntheticWorkspaces extends AKPlugin {
     }
   }
 
-  _finishFailedStartup(message) {
+  _finishFailedStartup(message, failure:=0) {
+    ; The stack shows where the startup failed. Without it a message such as "Item has no value" cannot be found.
+    details := Map("reason", message)
+    if (failure is Error)
+      details["where"] := SyntheticWorkspaces.DescribeStack(failure)
     if (IsObject(this._diagnostics))
-      this._diagnostics.Write("startup.failure", Map("reason", message), -1, "error")
+      this._diagnostics.Write("startup.failure", details, -1, "error")
     if (IsObject(this._fileDiagnostics))
       this._fileDiagnostics.Close()
+  }
+
+  ; Only file names, lines and function names: no folders and no source text, so no private data goes to the log.
+  static DescribeStack(failure) {
+    frames := []
+    for stackLine in StrSplit(failure.Stack, "`n", "`r") {
+      if (RegExMatch(stackLine, "([^\\/]+\.ahk) \((\d+)\) : \[([^\]]*)\]", &frame))
+        frames.Push(frame[1] ":" frame[2] " " frame[3])
+      if (frames.Length >= 10)
+        break
+    }
+    text := ""
+    for frameText in frames
+      text .= (text = "" ? "" : " < ") frameText
+    return text
   }
 
   __DescribePlugin() {
@@ -220,7 +239,7 @@ class SyntheticWorkspaces extends AKPlugin {
     }
     catch Error as startError {
       this._unregisterExitCallback()
-      this._finishFailedStartup(startError.Message)
+      this._finishFailedStartup(startError.Message, startError)
       throw startError
     } finally this._startupReporting := false
   }
@@ -244,7 +263,40 @@ class SyntheticWorkspaces extends AKPlugin {
       this._prewarmTimer := this._prewarmOverview.Bind(this)
       SetTimer(this._prewarmTimer, -2500)
     }
+    this._startSelfTestCommands()
     return this._configureWorkspaceInput()
+  }
+
+  ; The live self-test (tests\SyntheticWorkspacesLiveSelfTest.ahk) cannot press the overview keys: the input layer reads the physical key state. Only when Haribol starts with --self-test, it accepts these fixed commands by WM_COPYDATA (dwData 0x48534654). Nothing else runs.
+  static SELF_TEST_COMMANDS := Map("overview-toggle", "ToggleSyntheticWorkspaceOverview", "overview-show", "ShowSyntheticWorkspaceOverview", "overview-hide", "HideSyntheticWorkspaceOverview")
+  static SELF_TEST_SLOTS := Map("n", true, "ne", true, "e", true, "se", true, "s", true, "sw", true, "w", true, "nw", true)
+
+  _startSelfTestCommands() {
+    selfTest := false
+    for argument in A_Args
+      selfTest := selfTest || argument = "--self-test"
+    if (!selfTest || this.HasProp("_selfTestCallback"))
+      return false
+    this._selfTestCallback := this._onSelfTestCommand.Bind(this)
+    OnMessage(0x4A, this._selfTestCallback)
+    try this._diagnostics.Write("self-test.commands", Map("result", "on"), -1, "warning")
+    return true
+  }
+
+  _onSelfTestCommand(wParam, lParam, msg, hwnd) {
+    if (NumGet(lParam, 0, "UPtr") != 0x48534654)
+      return
+    command := StrGet(NumGet(lParam, 2 * A_PtrSize, "Ptr"), NumGet(lParam, A_PtrSize, "UInt") // 2, "UTF-16")
+    command := RTrim(command, "`n`r ")
+    ; Run after the message returns, so the sender never waits for an overview command.
+    if (SyntheticWorkspaces.SELF_TEST_COMMANDS.Has(command))
+      SetTimer(ObjBindMethod(this, SyntheticWorkspaces.SELF_TEST_COMMANDS[command]), -1)
+    else if (RegExMatch(command, "^switch:([a-z]{1,2})$", &slotMatch) && SyntheticWorkspaces.SELF_TEST_SLOTS.Has(slotMatch[1]))
+      SetTimer(ObjBindMethod(this, "SwitchSyntheticWorkspace", slotMatch[1]), -1)
+    else
+      return 0
+    try this._diagnostics.Write("self-test.command", Map("command", command))
+    return 1
   }
 
   _prewarmOverview() {
