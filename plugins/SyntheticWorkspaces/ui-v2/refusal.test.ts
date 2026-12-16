@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { isUnavailableCard, moveBlock, refusalCode, resizeBlock, resizeCursor } from './controller';
+import { isUnavailableCard, moveBlock, paintOrder, refusalCode, resizeBlock, resizeCursor } from './controller';
 import type { WindowCard } from './protocol';
 
 test('a UI refusal leaves only a fixed code, never the message text', () => {
@@ -41,6 +41,10 @@ test('a window that Haribol cannot move shows only its outline on the map', () =
   expect(isUnavailableCard(card({ unsupported: true }))).toBe(true);
   expect(isUnavailableCard(card({ notResponding: true, canPlace: false }))).toBe(true);
   expect(isUnavailableCard(card({ notResponding: true }))).toBe(false);
-  expect(isUnavailableCard(card({ canPlace: false }))).toBe(false);
+  expect(isUnavailableCard(card({ canPlace: false }))).toBe(true);
   expect(isUnavailableCard(card({}))).toBe(false);
+});
+test('an outline-only card is drawn below all other cards', () => {
+  const cards = [card({ id: 'top' }), card({ id: 'hung', canPlace: false }), card({ id: 'next' })];
+  expect(paintOrder(cards).map(item => item.id)).toEqual(['hung', 'top', 'next']);
 });

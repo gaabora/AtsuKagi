@@ -27,9 +27,14 @@ export function resizeBlock(card: WindowCard, resizableHere: boolean): string {
 }
 
 // Say why a card cannot move at all, or return an empty string.
-// Haribol cannot move this window (an elevated or unsupported window, or a hung one that cannot be placed). The map draws only its colored outline, so it does not hide the cards below it.
+// Haribol cannot move this window now (an elevated, unsupported, hung or minimized window). The map draws only its colored outline below all other cards, and clicks go through it, so it does not hide or block the cards below it.
 export function isUnavailableCard(card: WindowCard): boolean {
-  return !!card.unsupported || (!!card.notResponding && !card.canPlace);
+  return !!card.unsupported || !card.canPlace;
+}
+
+// Draw the outline-only cards first, so that every other card is above them.
+export function paintOrder(cards: readonly WindowCard[]): WindowCard[] {
+  return [...cards.filter(isUnavailableCard), ...cards.filter(card => !isUnavailableCard(card))];
 }
 
 export function moveBlock(card: WindowCard): string {

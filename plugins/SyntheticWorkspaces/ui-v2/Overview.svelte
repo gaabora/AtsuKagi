@@ -2,7 +2,7 @@
   import IconButton from '@karatala/ui-komandir/IconButton.svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import type { Controller } from './controller';
-  import { isUnavailableCard } from './controller';
+  import { isUnavailableCard, paintOrder } from './controller';
   import { slots, type Space, type WindowCard } from './protocol';
   import { loadedIconAccent, outlineSpaces, windowOutline } from './outline';
   import { project, type Rect } from './geometry';
@@ -230,7 +230,7 @@
           {@const tiling = controller.tilingMode(space)}
           <button type="button" class="workspace-target" tabindex="-1" aria-label={'Open ' + (space.name || space.direction)} aria-disabled={!$view.available}
             onclick={() => { if (optionsId) closeOptions(); else controller.openSpace(space.id); }}></button>
-          {#each space.cards as card (card.id)}
+          {#each paintOrder(space.cards) as card (card.id)}
             {@const shifted = splitter?.shifts.get(card.id) ?? $view.ghost?.shifts?.get(card.id)}
             {@const at = project(shifted?.from ?? card.frame, state.monitor, unitRect)}
             {@const to = shifted ? project(shifted.to, state.monitor, unitRect) : null}
