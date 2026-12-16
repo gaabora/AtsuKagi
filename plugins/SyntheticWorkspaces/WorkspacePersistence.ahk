@@ -141,8 +141,11 @@ class SyntheticWorkspacePersistence {
     } catch
       return false
     record.AssignWorkspace(entry["workspaceId"])
-    if (entry.Has("placement") && !record.State.Desired.Has("placement")) {
+    ; The hand-off was written at the last exit, so its frame is newer than any frame this start found before. An older desired frame must not win.
+    if (entry.Has("placement")) {
       record.State.Desired["placement"] := this._clone(entry["placement"])
+      if (record.State.Desired.Has("geometry"))
+        record.State.Desired.Delete("geometry")
       record.RestoredPlacementPending := true
     }
     record.HandoffRestored := true

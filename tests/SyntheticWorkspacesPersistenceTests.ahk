@@ -439,6 +439,22 @@ class SyntheticWorkspacesPersistenceTests {
     }
   }
 
+  T02b3_RestartHandoffFrameWinsOverAnOlderDesiredFrame() {
+    global Yunit
+    handoff := SyntheticPersistenceHandoffDouble()
+    fixture := SyntheticPersistenceFixture(0, 1000, false, true, false, handoff)
+    try {
+      editor := fixture.Runtime.Cache.GetByHwnd(fixture.EditorHwnd)
+      newer := Map("monitorKey", "monitor-new", "normalized", Map("left", 0.1, "top", 0.1, "width", 0.6, "height", 0.9))
+      editor.State.Desired["placement"] := Map("monitorKey", "monitor-old", "normalized", Map("left", 0, "top", 0, "width", 0.5, "height", 0.5))
+      editor.State.Desired["geometry"] := Map("left", 0, "top", 0, "width", 100, "height", 100)
+      entry := Map("hwnd", editor.Hwnd, "pid", editor.Pid, "processStart", "start-" editor.Pid, "windowClass", editor.WindowClass,
+        "executableName", editor.ExecutableName, "workspaceId", editor.WorkspaceId, "placement", newer)
+      Yunit.assert(fixture.Persistence._applyHandoff(editor, entry), "the same live window takes the hand-off")
+      Yunit.assert(editor.State.Desired["placement"]["monitorKey"] = "monitor-new" && !editor.State.Desired.Has("geometry"), "the hand-off frame replaces an older desired frame")
+    } finally fixture.Stop()
+  }
+
   T02c_RestartHandoffRefusesAReusedHandleAndAnOldFile() {
     global Yunit
     handoff := SyntheticPersistenceHandoffDouble()

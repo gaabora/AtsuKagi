@@ -127,6 +127,8 @@ SelfTest_Restart() {
     }
     Out("PASS: Haribol " oldPid " exited normally in " (A_TickCount - exitStartedAt) " ms")
   }
+  ; Keep a copy of the restart hand-off: the new Haribol reads and deletes it.
+  try FileCopy(SelfTest_Root "\synthetic-workspaces.handoff.json", SelfTest_Shots "\handoff.json", true)
   before := SelfTest_LatestLog()
   Run('"' A_AhkPath '" "' SelfTest_Root '\Haribol!.ahk" --self-test', SelfTest_Root,, &newPid)
   startedAt := A_TickCount
