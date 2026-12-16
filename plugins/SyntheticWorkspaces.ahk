@@ -267,7 +267,7 @@ class SyntheticWorkspaces extends AKPlugin {
     return this._configureWorkspaceInput()
   }
 
-  ; The live self-test (tests\SyntheticWorkspacesLiveSelfTest.ahk) cannot press the overview keys: the input layer reads the physical key state. Only when Haribol starts with --self-test, it accepts these fixed commands by WM_COPYDATA (dwData 0x48534654). Nothing else runs.
+  ; The live self-test (tests\SyntheticWorkspacesLiveSelfTest.ahk) cannot press the overview keys: the input layer reads the physical key state. Only when Haribol starts with --self-test, it accepts these fixed commands by WM_COPYDATA (dwData 0x48534654): the overview commands, dump, switch:<slot> and move:<slot>:<hwnd>. Nothing else runs.
   static SELF_TEST_COMMANDS := Map("overview-toggle", "ToggleSyntheticWorkspaceOverview", "overview-show", "ShowSyntheticWorkspaceOverview", "overview-hide", "HideSyntheticWorkspaceOverview")
   static SELF_TEST_SLOTS := Map("n", true, "ne", true, "e", true, "se", true, "s", true, "sw", true, "w", true, "nw", true)
 
@@ -295,6 +295,8 @@ class SyntheticWorkspaces extends AKPlugin {
       SetTimer(ObjBindMethod(this, SyntheticWorkspaces.SELF_TEST_COMMANDS[command]), -1)
     else if (RegExMatch(command, "^switch:([a-z]{1,2})$", &slotMatch) && SyntheticWorkspaces.SELF_TEST_SLOTS.Has(slotMatch[1]))
       SetTimer(ObjBindMethod(this, "SwitchSyntheticWorkspace", slotMatch[1]), -1)
+    else if (RegExMatch(command, "^move:([a-z]{1,2}):(\d+)$", &moveMatch) && SyntheticWorkspaces.SELF_TEST_SLOTS.Has(moveMatch[1]))
+      SetTimer(ObjBindMethod(this, "MoveWindowToSyntheticWorkspace", moveMatch[1], Integer(moveMatch[2])), -1)
     else
       return 0
     try this._diagnostics.Write("self-test.command", Map("command", command))

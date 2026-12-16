@@ -5,7 +5,7 @@
 #Include ..\lib\jsongo.ahk
 
 ; Live self-test of Haribol on the real desktop. CHANGES THE SCREEN AND RESTARTS HARIBOL. Run it only with the user's OK, and warn the user before each run.
-; It moves only its own test windows ("HaribolSelfTest ..."), never the user's windows. Screenshots go to %TEMP%\HaribolSelfTest.
+; Drag phases act on whatever card is under the pointer, and the place phase moves the user's windows: use them only when the user asked for it. Screenshots go to %TEMP%\HaribolSelfTest.
 ; Usage: SyntheticWorkspacesLiveSelfTest.ahk --desktop <phase> [arguments]
 ;   cmd <command>      send a self-test command to Haribol: overview-toggle, overview-show, overview-hide, switch:<slot>
 ;   restart            close Haribol (normal exit) and start it with --self-test; wait until it is ready
@@ -20,6 +20,7 @@
 ;   find <rrggbb>      print the screen box of pixels with this color (to find a test card)
 ;   cards              print each card of the open overview with its screen box and center (from the state Haribol writes)
 ;   check              print the test window rectangles and the log of this Haribol session
+;   place <slot> <exe> <title regex>  move every top window of this process whose title matches to the workspace of the slot (the user asked for it; no mouse, no screenshot)
 if (A_Args.Length < 2 || A_Args[1] != "--desktop")
   ExitApp(2)
 
@@ -66,6 +67,7 @@ try {
     case "find": SelfTest_Find(A_Args[3])
     case "check": SelfTest_Check()
     case "cards": SelfTest_Cards()
+    case "place": SelfTest_Place(A_Args[3], A_Args[4], A_Args.Length >= 5 ? A_Args[5] : "")
     default:
       Out("FAIL: unknown phase " phase)
       ExitApp(2)
@@ -376,4 +378,21 @@ SelfTest_Cards() {
         window.Get("canPlace", 0), window.Get("canResize", 0), window.Get("maximized", 0), SubStr(window.Get("title", ""), 1, 40)))
     }
   }
+}
+; Move the matching windows with the test-only move command. Each window is moved one at a time, after the last move ends.
+SelfTest_Place(slot, exe, pattern) {
+  moved := 0
+  for windowHwnd in WinGetList("ahk_exe " exe) {
+    try title := WinGetTitle(windowHwnd)
+    catch
+      continue
+    if (title = "" || (pattern != "" && !RegExMatch(title, pattern)))
+      continue
+    ok := SelfTest_Command("move:" slot ":" windowHwnd)
+    Out((ok ? "PASS" : "FAIL") ": move to " slot " " exe " | " title)
+    moved += ok
+    Sleep(1500)
+  }
+  if (!moved)
+    Out("FAIL: no window of " exe " matches " pattern)
 }
