@@ -292,22 +292,22 @@ class SyntheticWorkspaces extends AKPlugin {
     if (command = "dump")
       SetTimer(ObjBindMethod(this, "_writeSelfTestState"), -1)
     else if (SyntheticWorkspaces.SELF_TEST_COMMANDS.Has(command))
-      SetTimer(ObjBindMethod(this, SyntheticWorkspaces.SELF_TEST_COMMANDS[command]), -1)
+      SetTimer(ObjBindMethod(this, "_runSelfTestCommand", SyntheticWorkspaces.SELF_TEST_COMMANDS[command]), -1)
     else if (RegExMatch(command, "^switch:([a-z]{1,2})$", &slotMatch) && SyntheticWorkspaces.SELF_TEST_SLOTS.Has(slotMatch[1]))
-      SetTimer(ObjBindMethod(this, "SwitchSyntheticWorkspace", slotMatch[1]), -1)
+      SetTimer(ObjBindMethod(this, "_runSelfTestCommand", "SwitchSyntheticWorkspace", slotMatch[1]), -1)
     else if (RegExMatch(command, "^move:([a-z]{1,2}):(\d+)$", &moveMatch) && SyntheticWorkspaces.SELF_TEST_SLOTS.Has(moveMatch[1]))
-      SetTimer(ObjBindMethod(this, "_runSelfTestMove", moveMatch[1], Integer(moveMatch[2])), -1)
+      SetTimer(ObjBindMethod(this, "_runSelfTestCommand", "MoveWindowToSyntheticWorkspace", moveMatch[1], Integer(moveMatch[2])), -1)
     else
       return 0
     try this._diagnostics.Write("self-test.command", Map("command", command))
     return 1
   }
 
-  ; Self-test only. A refused move is written to the log; it must not show an error dialog.
-  _runSelfTestMove(slot, windowHwnd) {
-    try this.MoveWindowToSyntheticWorkspace(slot, windowHwnd)
-    catch Error as moveError
-      try this._diagnostics.Write("self-test.move", Map("result", "refused", "reason", moveError.Message), -1, "warning")
+  ; Self-test only. A refused command is written to the log; it must not show an error dialog, which stops the next commands.
+  _runSelfTestCommand(methodName, arguments*) {
+    try this.%methodName%(arguments*)
+    catch Error as commandError
+      try this._diagnostics.Write(methodName = "MoveWindowToSyntheticWorkspace" ? "self-test.move" : "self-test.refused", Map("command", methodName, "result", "refused", "reason", commandError.Message), -1, "warning")
   }
 
   ; Self-test only: write the last overview state (cards, frames, slots) to %TEMP%\HaribolSelfTest\state.json, so the test can find cards on the screen.
