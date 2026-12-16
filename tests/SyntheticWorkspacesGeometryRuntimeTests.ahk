@@ -575,6 +575,20 @@ class SyntheticWorkspacesGeometryRuntimeTests {
       } finally fixture.Stop()
    }
 
+   T_ExitKeepsARestoredPlacementOfAClosedWorkspace() {
+      fixture := SyntheticGeometryRuntimeFixture(true)
+      try {
+         record := fixture.DestinationRecord
+         Yunit.assert(record.WorkspaceId != fixture.Model.GetActiveWorkspaceId(), "the window is on a closed workspace")
+         placement := SyntheticWorkspaceGeometry.Capture(Map("left", 2240, "top", 150, "width", 400, "height", 300), fixture.Monitors.Secondary)
+         record.State.Desired := Map("workspaceId", record.WorkspaceId, "placement", placement)
+         record.RestoredPlacementPending := true
+         fixture.Runtime.Stop()
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(record.State.Desired["placement"], placement), "the exit must not replace a restored placement with the older observed frame")
+         Yunit.assert(record.State.Desired["geometry"]["left"] = 2240 && record.State.Desired["geometry"]["width"] = 400, "the exit restore uses the frame of the placement")
+      } finally fixture.Stop()
+   }
+
    T_RestoreAllWindowsKeepsAStagedFrameOfAClosedWorkspace() {
       fixture := SyntheticGeometryRuntimeFixture(true)
       try {

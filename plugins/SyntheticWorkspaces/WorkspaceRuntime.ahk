@@ -2317,6 +2317,12 @@ class SyntheticWorkspaceRuntime {
       state := record.State.Observed
       if (!this._isManageableRecord(record) || record.OwnerDecoration || !state["visible"] || state["minimized"] || state["cloaked"])
         continue
+      ; A window on a closed workspace whose saved placement was not applied yet keeps that placement: its observed frame is older. Give it the frame of the placement, so the exit restore puts it there.
+      if (record.RestoredPlacementPending && record.WorkspaceId != this.Model.GetActiveWorkspaceId() && record.State.Desired.Get("placement", 0) is Map) {
+        if (!record.State.Desired.Has("geometry") && this._monitors.Length)
+          try record.State.Desired["geometry"] := SyntheticWorkspaceGeometry.Resolve(record.State.Desired["placement"], this._monitors, this.MonitorBackend.GetFallbackMonitorKey(this._monitors))["geometry"]
+        continue
+      }
       targets.Push(record.Hwnd)
       pins[record.Hwnd] := {Record: record, Pid: record.Pid}
     }
