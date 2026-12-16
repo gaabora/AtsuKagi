@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { moveBlock, refusalCode, resizeBlock, resizeCursor } from './controller';
+import { isUnavailableCard, moveBlock, refusalCode, resizeBlock, resizeCursor } from './controller';
 import type { WindowCard } from './protocol';
 
 test('a UI refusal leaves only a fixed code, never the message text', () => {
@@ -36,4 +36,11 @@ test('a card that cannot move says why, and each reason has its own code', () =>
   expect(refusalCode(moveBlock(card({ canPlace: false })))).toBe('move-blocked');
   expect(refusalCode('This workspace uses a fixed layout. Drop the window on another workspace.')).toBe('fixed-layout');
   expect(refusalCode('A maximized window stays maximized. Drop it on a tile or on another workspace.')).toBe('maximized-same-workspace');
+});
+test('a window that Haribol cannot move shows only its outline on the map', () => {
+  expect(isUnavailableCard(card({ unsupported: true }))).toBe(true);
+  expect(isUnavailableCard(card({ notResponding: true, canPlace: false }))).toBe(true);
+  expect(isUnavailableCard(card({ notResponding: true }))).toBe(false);
+  expect(isUnavailableCard(card({ canPlace: false }))).toBe(false);
+  expect(isUnavailableCard(card({}))).toBe(false);
 });
