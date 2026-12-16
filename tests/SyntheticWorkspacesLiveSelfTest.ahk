@@ -286,6 +286,8 @@ SelfTest_Check() {
 }
 
 ; Print the log rows that matter: overview, commands, refusals, placement problems, failures.
+SelfTest_ReadLogSince(logPath, offset) => SubStr(FileRead(logPath, "UTF-8"), offset + 1)
+
 SelfTest_PrintLogSince(logPath, offset, summary:=false) {
   text := FileRead(logPath, "UTF-8")
   text := SubStr(text, offset + 1)
@@ -388,10 +390,30 @@ SelfTest_Place(slot, exe, pattern) {
       continue
     if (title = "" || (pattern != "" && !RegExMatch(title, pattern)))
       continue
-    ok := SelfTest_Command("move:" slot ":" windowHwnd)
-    Out((ok ? "PASS" : "FAIL") ": move to " slot " " exe " | " title)
-    moved += ok
-    Sleep(1500)
+    logPath := SelfTest_LatestLog()
+    sizeBefore := FileGetSize(logPath)
+    if (!SelfTest_Command("move:" slot ":" windowHwnd)) {
+      Out("FAIL: Haribol did not take the command for " title)
+      return
+    }
+    ; Wait for the end of this move in the log, so that the next move never meets a busy runtime.
+    result := "TIMEOUT"
+    loop 100 {
+      Sleep(100)
+      text := SelfTest_ReadLogSince(logPath, sizeBefore)
+      if (InStr(text, "self-test.move")) {
+        result := "REFUSED"
+        break
+      }
+      if (RegExMatch(text, '"success":(\d)[^\n]*"stage":"operation\.end"', &endMatch)) {
+        result := endMatch[1] = "1" ? "PASS" : "FAIL"
+        break
+      }
+    }
+    Out(result ": move to " slot " " exe " | " title)
+    moved += result = "PASS"
+    if (result = "TIMEOUT")
+      return
   }
   if (!moved)
     Out("FAIL: no window of " exe " matches " pattern)
