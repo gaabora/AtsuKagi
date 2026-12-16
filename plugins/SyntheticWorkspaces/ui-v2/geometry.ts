@@ -35,12 +35,28 @@ function chooseGuide(first: number, last: number, areaFirst: number, areaLast: n
   return best as { offset: number; guide: number } | null;
 }
 
+// A window may hang partly outside the work area while the user can still reach it: its top edge stays inside, and at least these many pixels stay inside on the other sides. The host uses the same rule.
+export const reachableWidth = 64;
+export const reachableHeight = 40;
+
+export function isReachable(frame: Rect, monitor: Monitor) {
+  const right = monitor.workLeft + monitor.workWidth;
+  const bottom = monitor.workTop + monitor.workHeight;
+  return frame.width <= monitor.workWidth && frame.height <= monitor.workHeight && frame.top >= monitor.workTop && frame.top <= bottom - Math.min(frame.height, reachableHeight) &&
+    frame.left + frame.width >= monitor.workLeft + Math.min(frame.width, reachableWidth) && frame.left <= right - Math.min(frame.width, reachableWidth);
+}
+
+// A window larger than the work area becomes the work area size on that axis when it moves. Only a resizable window can do this.
+export function fitToWorkArea(frame: Rect, monitor: Monitor): Rect {
+  return { ...frame, width: Math.min(frame.width, monitor.workWidth), height: Math.min(frame.height, monitor.workHeight) };
+}
+
 export function moveCandidate(source: Rect, monitor: Monitor, cell: Rect, pointer: Point, grab: Point, neighbors: Rect[], snap: Snap): Candidate | null {
   if (source.width > monitor.workWidth || source.height > monitor.workHeight || cell.width <= 0 || cell.height <= 0) return null;
   const right = monitor.workLeft + monitor.workWidth;
   const bottom = monitor.workTop + monitor.workHeight;
-  let left = limit(Math.round(monitor.left + (pointer.x - cell.left - grab.x) * monitor.width / cell.width), monitor.workLeft, right - source.width);
-  let top = limit(Math.round(monitor.top + (pointer.y - cell.top - grab.y) * monitor.height / cell.height), monitor.workTop, bottom - source.height);
+  let left = limit(Math.round(monitor.left + (pointer.x - cell.left - grab.x) * monitor.width / cell.width), monitor.workLeft - source.width + Math.min(source.width, reachableWidth), right - Math.min(source.width, reachableWidth));
+  let top = limit(Math.round(monitor.top + (pointer.y - cell.top - grab.y) * monitor.height / cell.height), monitor.workTop, bottom - Math.min(source.height, reachableHeight));
   const near = snap.neighborEnabled ? snap.neighborDistance : 0;
   const screen = snap.enabled ? snap.distance : 0;
   const horizontal = chooseGuide(left, left + source.width, monitor.workLeft, right, screen, near ? neighbors.flatMap(frame => [frame.left, frame.left + frame.width]) : [], near);
@@ -70,15 +86,17 @@ export function resizeCandidate(source: Rect, monitor: Monitor, cell: Rect, delt
   const bottom = source.top + source.height;
   const areaRight = monitor.workLeft + monitor.workWidth;
   const areaBottom = monitor.workTop + monitor.workHeight;
-  if (source.left < monitor.workLeft || source.top < monitor.workTop || right > areaRight || bottom > areaBottom) return null;
+  if (!isReachable(source, monitor)) return null;
   const changeX = Math.round(delta.x * monitor.width / cell.width);
   const changeY = Math.round(delta.y * monitor.height / cell.height);
   const minWidth = Math.min(160, source.width);
   const minHeight = Math.min(64, source.height);
-  const left = edges.horizontal === 'left' ? limit(source.left + changeX, monitor.workLeft, right - minWidth) : source.left;
+  // An edge that is already outside the work area can stay there. An edge inside it cannot leave it.
+  const left = edges.horizontal === 'left' ? limit(source.left + changeX, Math.min(monitor.workLeft, source.left), right - minWidth) : source.left;
   const top = edges.vertical === 'top' ? limit(source.top + changeY, monitor.workTop, bottom - minHeight) : source.top;
-  const nextRight = edges.horizontal === 'right' ? limit(right + changeX, source.left + minWidth, areaRight) : right;
-  const nextBottom = edges.vertical === 'bottom' ? limit(bottom + changeY, source.top + minHeight, areaBottom) : bottom;
-  const frame = { left, top, width: nextRight - left, height: nextBottom - top };
+  const nextRight = edges.horizontal === 'right' ? limit(right + changeX, source.left + minWidth, Math.max(areaRight, right)) : right;
+  const nextBottom = edges.vertical === 'bottom' ? limit(bottom + changeY, source.top + minHeight, Math.max(areaBottom, bottom)) : bottom;
+  const frame = { left, top, width: Math.min(nextRight - left, monitor.workWidth), height: Math.min(nextBottom - top, monitor.workHeight) };
+  if (!isReachable(frame, monitor)) return null;
   return { frame, visual: project(frame, monitor, cell), guideX: null, guideY: null };
 }

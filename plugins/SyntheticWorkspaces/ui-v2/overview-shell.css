@@ -114,3 +114,8 @@ button:focus-visible, select:focus-visible, summary:focus-visible, [tabindex]:fo
     .window-rect.drag-ghost { box-shadow: 0 2px 4px #0e15273d; }
   }
 }
+.pointer-notice { position: fixed; z-index: 120; max-width: 320px; margin: 0; padding: 6px 9px; transform: translate(16px, 14px); border-radius: 6px; color: #fff3ef; background: #3a1d1dee; box-shadow: 0 4px 14px #0e15276b; font-size: 12px; line-height: 1.35; pointer-events: none; animation: pointer-notice 3200ms ease-out forwards; }
+.pointer-notice.flip-x { transform: translate(calc(-100% - 12px), 14px); }
+.pointer-notice.flip-y { transform: translate(16px, calc(-100% - 10px)); }
+.pointer-notice.flip-x.flip-y { transform: translate(calc(-100% - 12px), calc(-100% - 10px)); }
+@keyframes pointer-notice { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }

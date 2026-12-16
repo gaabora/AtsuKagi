@@ -570,6 +570,7 @@ class SyntheticWorkspaceRuntime {
     if (IsObject(foregroundRecord) && this._isManageableRecord(foregroundRecord)) {
       this._recordFocus(foregroundRecord, 0)
       if (this.IsSwitchingEnabled() && foregroundRecord.WorkspaceId != "" && foregroundRecord.WorkspaceId != this.Model.GetActiveWorkspaceId()) {
+        this._trace("switch.follow-activation", Map("command", "SwitchWorkspace", "destinationWorkspaceId", foregroundRecord.WorkspaceId, "runtimeRecordId", foregroundRecord.RuntimeRecordId, "appName", foregroundRecord.ExecutableName, "result", "reconcile"))
         this.SwitchWorkspace(foregroundRecord.WorkspaceId)
         return this.Cache.Count()
       }
@@ -2121,7 +2122,7 @@ class SyntheticWorkspaceRuntime {
       positions := Map(record.RuntimeRecordId, {Prior: priorGeometry.Clone(), Target: targetGeometry})
       return {Root: record.RuntimeRecordId, RootHwnd: record.Hwnd, WorkspaceId: workspaceId, Monitor: monitor.Clone(), Positions: positions, Resize: false, Exact: true, LayoutKind: layoutKind}
     }
-    if (isDraft && !this._frameFitsWorkArea(targetGeometry, monitor))
+    if (isDraft && !SyntheticWorkspaceGeometry.IsReachable(targetGeometry, monitor))
       throw ValueError("The draft window frame does not fit the work area")
     if (isResize) {
       expected := placement.Get("expected", 0)
@@ -2141,14 +2142,18 @@ class SyntheticWorkspaceRuntime {
       positions := Map(record.RuntimeRecordId, {Prior: priorGeometry.Clone(), Target: targetGeometry})
       return {Root: record.RuntimeRecordId, RootHwnd: record.Hwnd, WorkspaceId: workspaceId, Monitor: monitor.Clone(), Positions: positions, Resize: true, Exact: true, LayoutKind: layoutKind, RestoreMaximized: isDraft && record.State.Observed.Get("maximized", false)}
     }
-    if (targetGeometry["width"] != priorGeometry["width"] || targetGeometry["height"] != priorGeometry["height"])
+    if ((targetGeometry["width"] != priorGeometry["width"] || targetGeometry["height"] != priorGeometry["height"])
+      && !(isDraft && SyntheticWorkspaceGeometry.IsFitToWorkArea(priorGeometry, targetGeometry, monitor, record.State.Observed.Get("resizable", false))))
       throw ValueError("The selected window size changed before the drop")
     workWidth := monitor["workRight"] - monitor["workLeft"]
     workHeight := monitor["workBottom"] - monitor["workTop"]
     if (targetGeometry["width"] > workWidth || targetGeometry["height"] > workHeight)
       throw ValueError("The selected window does not fit on the drop monitor")
-    targetGeometry["left"] := Max(monitor["workLeft"], Min(targetGeometry["left"], monitor["workRight"] - targetGeometry["width"]))
-    targetGeometry["top"] := Max(monitor["workTop"], Min(targetGeometry["top"], monitor["workBottom"] - targetGeometry["height"]))
+    ; A draft keeps its reachable frame, also when it hangs partly outside the work area. A direct drop stays inside.
+    if (!isDraft) {
+      targetGeometry["left"] := Max(monitor["workLeft"], Min(targetGeometry["left"], monitor["workRight"] - targetGeometry["width"]))
+      targetGeometry["top"] := Max(monitor["workTop"], Min(targetGeometry["top"], monitor["workBottom"] - targetGeometry["height"]))
+    }
     positions := Map(record.RuntimeRecordId, {Prior: priorGeometry.Clone(), Target: targetGeometry})
     offsetLeft := targetGeometry["left"] - priorGeometry["left"]
     offsetTop := targetGeometry["top"] - priorGeometry["top"]
@@ -2163,7 +2168,9 @@ class SyntheticWorkspaceRuntime {
         continue
       positions[dialog.RuntimeRecordId] := {Prior: dialogPrior.Clone(), Target: dialogTarget}
     }
-    return {Root: record.RuntimeRecordId, RootHwnd: record.Hwnd, WorkspaceId: workspaceId, Monitor: monitor.Clone(), Positions: positions, Resize: false, Exact: isDraft, LayoutKind: layoutKind}
+    ; A window shrunk to fit the work area uses the resize apply and read-back.
+    shrunk := targetGeometry["width"] != priorGeometry["width"] || targetGeometry["height"] != priorGeometry["height"]
+    return {Root: record.RuntimeRecordId, RootHwnd: record.Hwnd, WorkspaceId: workspaceId, Monitor: monitor.Clone(), Positions: positions, Resize: shrunk, Exact: isDraft, LayoutKind: layoutKind}
   }
 
   _readRequestedFrame(request) {
@@ -2769,6 +2776,7 @@ class SyntheticWorkspaceRuntime {
           this._activationFollowHwnd := windowHwnd
           this._requestStackRepair(true, "inactive-window-activated")
         } else {
+          this._trace("switch.follow-activation", Map("command", "SwitchWorkspace", "destinationWorkspaceId", record.WorkspaceId, "runtimeRecordId", record.RuntimeRecordId, "appName", record.ExecutableName, "result", "direct"))
           try this.SwitchWorkspace(record.WorkspaceId)
           catch Error as activationSwitchError
             this._reportFailure(activationSwitchError.Message)

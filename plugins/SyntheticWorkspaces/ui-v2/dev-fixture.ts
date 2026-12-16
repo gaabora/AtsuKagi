@@ -1,4 +1,4 @@
-import { equalRect, intersects, type Monitor, type Rect } from './geometry';
+import { equalRect, intersects, isReachable, type Monitor, type Rect } from './geometry';
 import { id, isColor, isMode, natural, packet, type Command, type Slot, type TileUpdate, type WindowMode } from './protocol';
 import { hasTile, parseTileRoot, tileArea, tileFrames, type TileRoot } from './tile-layout';
 
@@ -34,8 +34,8 @@ const descriptors = [
   ['e', 'Projects', '#D48A33'], ['sw', 'Desk', '#8556B4'], ['s', 'Media', '#C84C61'], ['se', 'Archive', '#D25B42']
 ] as const;
 const rect = (left: number, top: number, width: number, height: number): Rect => ({ left, top, width, height });
-const inBounds = (frame: Rect, monitor: Monitor) => frame.width > 0 && frame.height > 0 && frame.left >= monitor.workLeft && frame.top >= monitor.workTop &&
-  frame.left + frame.width <= monitor.workLeft + monitor.workWidth && frame.top + frame.height <= monitor.workTop + monitor.workHeight;
+// The host accepts a frame that hangs partly outside the work area while it stays reachable.
+const inBounds = (frame: Rect, monitor: Monitor) => frame.width > 0 && frame.height > 0 && isReachable(frame, monitor);
 
 export function fixtureOptions(url: URL): Options {
   const query = url.searchParams;

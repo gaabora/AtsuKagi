@@ -27,7 +27,8 @@ const reuse = (sessionId: number, runtimeRecordId = 'window-one', generation = 1
 test('screen cells project physical frames at negative monitor origins', () => {
   expect(project(rect(-900, 400, 300, 150), monitor, cell)).toEqual(rect(400, 250, 100, 50));
   const moved = check(moveCandidate(rect(-1000, 150, 300, 120), monitor, cell, { x: 290, y: 460 }, { x: 15, y: 12 }, [], noSnap));
-  expect(moved.frame).toEqual(rect(-1190, 860, 300, 120));
+  // The window may hang outside the work area: 64 px stay inside on the left, 40 px above the bottom.
+  expect(moved.frame).toEqual(rect(-1275, 940, 300, 120));
   expect(moveCandidate(rect(-1000, 150, 1200, 120), monitor, cell, { x: 305, y: 250 }, { x: 0, y: 0 }, [], noSnap)).toBeNull();
 });
 
@@ -58,7 +59,9 @@ test('corner resize anchors the opposite edges and clamps to the work area', () 
   expect(stretched.frame).toEqual(rect(-1190, 130, 440, 300));
   const narrowed = check(resizeCandidate(source, monitor, cell, { x: -110, y: -110 }, { horizontal: 'right', vertical: 'bottom' }));
   expect(narrowed.frame).toEqual(rect(-1050, 250, 160, 64));
-  expect(resizeCandidate({ ...source, left: -1200 }, monitor, cell, { x: 1, y: 1 }, { horizontal: 'right', vertical: 'bottom' })).toBeNull();
+  const outside = check(resizeCandidate({ ...source, left: -1200 }, monitor, cell, { x: 3, y: 3 }, { horizontal: 'right', vertical: 'bottom' }));
+  expect(outside.frame).toEqual(rect(-1200, 250, 309, 189));
+  expect(resizeCandidate({ ...source, left: -1450 }, monitor, cell, { x: 1, y: 1 }, { horizontal: 'right', vertical: 'bottom' })).toBeNull();
 });
 
 test('typed snapshots scope to the preview monitor and strip unsafe icon sources', () => {

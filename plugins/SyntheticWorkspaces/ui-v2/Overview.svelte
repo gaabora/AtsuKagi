@@ -338,3 +338,10 @@
     {#if ghost.card.icon}<img class="window-icon" src={ghost.card.icon} alt="" draggable="false" />{:else}<span class="window-fallback">{label(ghost.card.appName)}</span>{/if}
   </div>
 {/if}
+
+{#if $view.notice}
+  {#key $view.notice.id}
+    <p class="pointer-notice" role="status" class:flip-x={$view.notice.x > innerWidth - 340} class:flip-y={$view.notice.y > innerHeight - 90}
+      style:left={$view.notice.x + 'px'} style:top={$view.notice.y + 'px'}>{$view.notice.text}</p>
+  {/key}
+{/if}

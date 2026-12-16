@@ -45,7 +45,7 @@ class SyntheticWorkspaceGeometry {
       "width", Max(1, Round(normalized["width"] * workWidth)),
       "height", Max(1, Round(normalized["height"] * workHeight))
     )
-    return Map("geometry", this.Clamp(geometry, targetMonitor), "monitorKey", targetMonitor["key"], "isFallback", !IsObject(savedMonitor))
+    return Map("geometry", this.ClampReachable(geometry, targetMonitor), "monitorKey", targetMonitor["key"], "isFallback", !IsObject(savedMonitor))
   }
 
   static Clamp(geometry, monitor) {
@@ -58,6 +58,36 @@ class SyntheticWorkspaceGeometry {
     left := Max(monitor["workLeft"], Min(Round(geometry["left"]), monitor["workRight"] - width))
     top := Max(monitor["workTop"], Min(Round(geometry["top"]), monitor["workBottom"] - height))
     return Map("left", left, "top", top, "width", width, "height", height)
+  }
+
+  ; A window may hang partly outside the work area, if the user can still reach it: its top edge stays in the work area, at least ReachableHeight pixels of it are above the work area bottom, and at least ReachableWidth pixels of it are inside horizontally. It is never larger than the work area.
+  static ReachableWidth := 64
+  static ReachableHeight := 40
+
+  static IsReachable(geometry, monitor) {
+    workWidth := monitor["workRight"] - monitor["workLeft"]
+    workHeight := monitor["workBottom"] - monitor["workTop"]
+    return geometry["width"] <= workWidth && geometry["height"] <= workHeight
+      && geometry["top"] >= monitor["workTop"] && geometry["top"] <= monitor["workBottom"] - Min(geometry["height"], this.ReachableHeight)
+      && geometry["left"] + geometry["width"] >= monitor["workLeft"] + Min(geometry["width"], this.ReachableWidth)
+      && geometry["left"] <= monitor["workRight"] - Min(geometry["width"], this.ReachableWidth)
+  }
+
+  ; A move may shrink a resizable window that is larger than the work area, to the work area size on that axis. Each other size stays the same.
+  static IsFitToWorkArea(prior, target, monitor, resizable) {
+    if (!resizable)
+      return false
+    workWidth := monitor["workRight"] - monitor["workLeft"]
+    workHeight := monitor["workBottom"] - monitor["workTop"]
+    return target["width"] = Min(prior["width"], workWidth) && target["height"] = Min(prior["height"], workHeight)
+      && (prior["width"] > workWidth || prior["height"] > workHeight)
+  }
+
+  ; Like Clamp, but keep a reachable position that hangs partly outside the work area.
+  static ClampReachable(geometry, monitor) {
+    clamped := this.Clamp(geometry, monitor)
+    moved := Map("left", Round(geometry["left"]), "top", Round(geometry["top"]), "width", clamped["width"], "height", clamped["height"])
+    return this.IsReachable(moved, monitor) ? moved : clamped
   }
 
   static FindMonitorForRect(geometry, monitors) {

@@ -75,6 +75,28 @@ class SyntheticWorkspacesGeometryTests {
       AssertSyntheticGeometryRect(clamped, 100, 40, 1200, 800, "oversized unreachable geometry should be limited to the available work area")
    }
 
+   T06b_AWindowCanHangPartlyOutsideTheWorkAreaIfItStaysReachable() {
+      monitor := CreateSyntheticGeometryMonitor("screen", 100, 40, 1200, 800)
+      Yunit.assert(SyntheticWorkspaceGeometry.IsReachable(Map("left", -300, "top", 600, "width", 500, "height", 400), monitor), "a window with 100 px inside on the left and its top edge inside is reachable")
+      Yunit.assert(!SyntheticWorkspaceGeometry.IsReachable(Map("left", -370, "top", 100, "width", 500, "height", 400), monitor), "less than 64 px inside is not reachable")
+      Yunit.assert(!SyntheticWorkspaceGeometry.IsReachable(Map("left", 200, "top", 20, "width", 500, "height", 400), monitor), "the title bar must not go above the work area")
+      Yunit.assert(!SyntheticWorkspaceGeometry.IsReachable(Map("left", 200, "top", 810, "width", 500, "height", 400), monitor), "at least 40 px must stay above the work area bottom")
+      Yunit.assert(!SyntheticWorkspaceGeometry.IsReachable(Map("left", 100, "top", 40, "width", 1300, "height", 400), monitor), "a window wider than the work area is not reachable")
+      kept := SyntheticWorkspaceGeometry.ClampReachable(Map("left", 1200, "top", 500, "width", 500, "height", 400), monitor)
+      AssertSyntheticGeometryRect(kept, 1200, 500, 500, 400, "a reachable frame keeps its position")
+      clamped := SyntheticWorkspaceGeometry.ClampReachable(Map("left", 1290, "top", 500, "width", 500, "height", 400), monitor)
+      AssertSyntheticGeometryRect(clamped, 800, 440, 500, 400, "an unreachable frame is clamped inside")
+   }
+
+   T06c_AMoveCanShrinkOnlyAResizableWindowThatIsLargerThanTheWorkArea() {
+      monitor := CreateSyntheticGeometryMonitor("screen", 0, 0, 1920, 1040)
+      prior := Map("left", 0, "top", 0, "width", 3440, "height", 900)
+      Yunit.assert(SyntheticWorkspaceGeometry.IsFitToWorkArea(prior, Map("width", 1920, "height", 900), monitor, true))
+      Yunit.assert(!SyntheticWorkspaceGeometry.IsFitToWorkArea(prior, Map("width", 1920, "height", 900), monitor, false), "a window that cannot resize keeps its size")
+      Yunit.assert(!SyntheticWorkspaceGeometry.IsFitToWorkArea(prior, Map("width", 1000, "height", 900), monitor, true), "the size becomes exactly the work area size")
+      Yunit.assert(!SyntheticWorkspaceGeometry.IsFitToWorkArea(Map("width", 800, "height", 600), Map("width", 700, "height", 600), monitor, true), "a window that fits keeps its size")
+   }
+
    T07_ClampRepairsBottomRightAndTooSmallWindow() {
       monitor := CreateSyntheticGeometryMonitor("screen", 0, 20, 1000, 780)
       clamped := SyntheticWorkspaceGeometry.Clamp(Map("left", 4000, "top", 5000, "width", 1, "height", 1), monitor)

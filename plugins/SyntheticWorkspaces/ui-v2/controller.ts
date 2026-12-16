@@ -1,4 +1,4 @@
-import { equalRect, matchesResizeGesture, moveCandidate, nearestEdges, project, resizeCandidate, type Candidate, type Edges, type Monitor, type Point, type Rect } from './geometry';
+import { equalRect, fitToWorkArea, matchesResizeGesture, moveCandidate, nearestEdges, project, resizeCandidate, type Candidate, type Edges, type Monitor, type Point, type Rect } from './geometry';
 import { directions, id, natural, packet, parseActivity, parseReply, parseSnapshot, slots, text, isColor, isMode, type Activity, type Command, type Input, type Reply, type Slot, type Snapshot, type Space, type WindowCard } from './protocol';
 import { decodeImage, Thumbnails } from './thumbnails';
 import { prepareZoomIn, zoomOut } from './zoom';
@@ -64,8 +64,11 @@ type DividerPreview = { workspaceId: string; root: TileRoot; share: number; shif
 type Drop = { session: number; requestId?: string; response?: Reply; animation?: Animation };
 type View = {
   state: Snapshot | null; selected: Slot; selectedWindow: string; available: boolean; message: string; ghost: Ghost | null;
-  divider: DividerPreview | null; thumbnails: Map<string, HTMLImageElement>; journal: JournalRow[];
+  divider: DividerPreview | null; thumbnails: Map<string, HTMLImageElement>; journal: JournalRow[]; notice: Notice | null;
 };
+// A short message next to the pointer. It says why a gesture did nothing, so a card never jumps back without a reason.
+export type Notice = { text: string; x: number; y: number; id: number };
+const noticeMs = 3200;
 const exitsOverview = (name: Command['name']) => name === 'SwitchWorkspace' || name === 'FocusWorkspaceWindow' || name === 'CloseWorkspaceOverview';
 const threshold = 5;
 const point = (event: PointerEvent): Point => ({ x: event.clientX, y: event.clientY });
@@ -87,6 +90,8 @@ export class Controller {
   private ghost: Ghost | null = null;
   private drop: Drop | null = null;
   private journal: JournalRow[] = [];
+  private notice: Notice | null = null;
+  private lastCursor: Point | null = null;
   private diagnosticSequence = 0;
   private scheduled = false;
   private settling = false;
@@ -97,6 +102,13 @@ export class Controller {
 
   constructor(private readonly transport: Transport, private readonly editorFocus?: (session: number, focused: boolean) => void,
     private readonly reportRefusal?: (session: number, gesture: string, reason: RefusalCode, runtimeRecordId: string) => void) {}
+
+  private showNotice(text: string, at: Point | null = this.lastCursor) {
+    if (!text || !at) return;
+    const notice = { text, x: at.x, y: at.y, id: (this.notice?.id ?? 0) + 1 };
+    this.notice = notice;
+    setTimeout(() => { if (this.notice === notice) { this.notice = null; this.render(); } }, noticeMs);
+  }
 
   // Tell the host why a gesture was refused before any command was sent. Only a fixed code goes out, never a title or a frame.
   private refused(gesture: string, reason: string, runtimeRecordId = '') {
@@ -113,7 +125,7 @@ export class Controller {
   private view(): View {
     return { state: this.state, selected: this.selected, selectedWindow: this.selectedWindow, available: this.available(),
       message: !this.state?.switching || !this.activity?.switching ? this.state?.error || this.blockReason() : this.localError || this.state.error || this.blockReason(),
-      ghost: this.ghost, divider: this.dividerPreview, thumbnails: this.thumbs.displayed(), journal: this.journal };
+      ghost: this.ghost, divider: this.dividerPreview, thumbnails: this.thumbs.displayed(), journal: this.journal, notice: this.notice };
   }
 
   private render() {
@@ -269,6 +281,7 @@ export class Controller {
     if (this.drop?.requestId === response.requestId) {
       this.drop.response = response;
       if (!response.ok && this.ghost) this.ghost = { ...this.ghost, tile: undefined, shifts: undefined };
+      if (!response.ok) this.showNotice(response.error || 'The workspace command was rejected.');
     }
     if (this.dividerPreview?.requestId === response.requestId) this.dividerPreview = null;
     if (currentState && (read || currentRequest) && !response.ok) this.localError = response.error || 'The workspace command was rejected.';
@@ -427,8 +440,9 @@ export class Controller {
 
   private freeform(space: Space) { return !!this.state?.monitor && !space.tiledMonitorKeys.includes(this.state.monitor.key); }
   private canMoveFrom(space: Space) { return this.freeform(space) || !!(this.state?.tileEditingEnabled && space.tilePreview); }
-  private canResizeIn(space: Space, runtimeId: string) {
-    return this.freeform(space) || !!(this.state?.tileEditingEnabled && space.tilePreview && !hasTile(space.tilePreview.root, runtimeId));
+  // A tiled window can be resized too: it leaves its tile and floats at the new size.
+  private canResizeIn(space: Space, _runtimeId: string) {
+    return this.freeform(space) || !!(this.state?.tileEditingEnabled && space.tilePreview);
   }
 
   pointerDown = (event: PointerEvent, runtimeId: string) => {
@@ -445,6 +459,7 @@ export class Controller {
         this.localError = blocked;
         this.log('CANCEL resize | ' + blocked);
         this.refused('resize', blocked, card.id);
+        this.showNotice(blocked, point(event));
         this.render();
         return;
       }
@@ -494,6 +509,10 @@ export class Controller {
       const candidate = resizeCandidate(current.card.maximized ? tileArea(monitor) : gesture.card.frame, monitor, cellRect, { x: cursor.x - gesture.start.x, y: cursor.y - gesture.start.y }, gesture.edges);
       if (!candidate) return null;
       const move = { runtimeRecordId: current.card.id, workspaceId: space.id, placement: { monitorKey: monitor.key, ...candidate.frame } };
+      if (space.tilePreview && !current.card.maximized && hasTile(space.tilePreview.root, current.card.id)) {
+        const next = this.layoutMove(current.card, space, space, removeTile(space.tilePreview.root, current.card.id), monitor, candidate.frame);
+        return next ? { space, candidate, layout: next.layout, shifts: next.shifts } : null;
+      }
       return { space, candidate, layout: space.tilePreview && !current.card.maximized ? { updates: [this.tileUpdate(space, space.tilePreview.root)], move } : undefined };
     }
     if (!current.card.canPlace || current.card.frame.width !== gesture.card.frame.width || current.card.frame.height !== gesture.card.frame.height) return null;
@@ -509,7 +528,8 @@ export class Controller {
       const frame = current.card.frame;
       return { space, candidate: { frame, visual: project(frame, monitor, cellRect), guideX: null, guideY: null } };
     }
-    if (hit && (hit.edge !== 'center' || !hit.targetId || from === space && sourceTiled)) {
+    // A drop on a tile edge docks the window. A tiled window dropped on the middle of another tile swaps with it. A drop on the middle of its own tile makes it float there.
+    if (hit && hit.targetId !== current.card.id && (hit.edge !== 'center' || !hit.targetId || from === space && sourceTiled)) {
       const proposal = dockTile(targetTree, current.card.id, hit.targetId, hit.edge);
       const root = parseTileRoot(proposal, id);
       const next = root !== null ? this.layoutMove(current.card, from, space, root, monitor) : null;
@@ -518,7 +538,7 @@ export class Controller {
       return { space, candidate: { frame: cue, visual: dragVisual(cursor, gesture), guideX: null, guideY: null },
         tile: { hit, problem: next && frame ? '' : root === null ? 'This tile cannot be split again.' : 'A window does not fit in the tile.' }, layout: next?.layout, shifts: next?.shifts };
     }
-    const frame = sourceTiled ? this.floatFrame(gesture.card.frame, monitor) : gesture.card.frame;
+    const frame = sourceTiled ? this.floatFrame(gesture.card.frame, monitor) : current.card.canResize ? fitToWorkArea(gesture.card.frame, monitor) : gesture.card.frame;
     const grab = { x: gesture.grab.x * frame.width / gesture.card.frame.width, y: gesture.grab.y * frame.height / gesture.card.frame.height };
     const neighbors = space.cards.filter(card => card.id !== gesture.card.id && card.canPlace).map(card => card.frame);
     const candidate = moveCandidate(frame, monitor, cellRect, cursor, grab, neighbors, this.state!.snap);
@@ -697,7 +717,7 @@ export class Controller {
     }
     this.release();
     if (!this.drop) this.ghost = null;
-    if (reason) { this.localError = reason; this.log('CANCEL ' + gesture.kind + ' | ' + reason); this.refused(gesture.kind, reason, gesture.card.id); }
+    if (reason) { this.localError = reason; this.log('CANCEL ' + gesture.kind + ' | ' + reason); this.refused(gesture.kind, reason, gesture.card.id); this.showNotice(reason); }
     this.render();
   };
 
@@ -708,7 +728,7 @@ export class Controller {
     this.ghost = { ...ghost, workspaceId: '', candidate: { ...ghost.candidate, visual }, pending: true, tile: undefined, landing: undefined, shifts: undefined };
     this.drop = { session: gesture.session };
     this.release();
-    if (reason) { this.localError = reason; this.log('CANCEL ' + gesture.kind + ' | ' + reason); this.refused(gesture.kind, reason, gesture.card.id); }
+    if (reason) { this.localError = reason; this.log('CANCEL ' + gesture.kind + ' | ' + reason); this.refused(gesture.kind, reason, gesture.card.id); this.showNotice(reason, cursor ?? this.lastCursor); }
     this.render();
   }
 
@@ -747,6 +767,7 @@ export class Controller {
     const moved = gesture.moved || Math.hypot(event.clientX - gesture.start.x, event.clientY - gesture.start.y) >= threshold;
     if (!moved) { this.cancel(); if (gesture.kind === 'move') this.focusWindow(gesture.card.id); return; }
     const cursor = point(event);
+    this.lastCursor = cursor;
     if (!this.available() || !this.state?.monitor) { this.returnGhost(gesture, this.blockReason() || 'The window action is unavailable.', cursor); return; }
     if (gesture.kind === 'resize' && !matchesResizeGesture(this.state.resizeGesture, event)) { this.returnGhost(gesture); return; }
     const target = this.candidate(event, gesture);

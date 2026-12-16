@@ -883,8 +883,10 @@ class SyntheticWorkspaceOverviewRuntime {
     bottom := viewMonitor.Has("height") ? top + viewMonitor["height"] : monitor["workBottom"]
     if (prior["left"] >= right || prior["left"] + prior["width"] <= left || prior["top"] >= bottom || prior["top"] + prior["height"] <= top)
       throw ValueError("The layout window is not on the selected monitor")
-    if (frame["left"] < monitor["workLeft"] || frame["top"] < monitor["workTop"]
-      || frame["left"] + frame["width"] > monitor["workRight"] || frame["top"] + frame["height"] > monitor["workBottom"])
+    ; A tile fits the work area. A floating window can hang partly outside it.
+    fits := frame["left"] >= monitor["workLeft"] && frame["top"] >= monitor["workTop"]
+      && frame["left"] + frame["width"] <= monitor["workRight"] && frame["top"] + frame["height"] <= monitor["workBottom"]
+    if (layoutKind = "tile" ? !fits : !SyntheticWorkspaceGeometry.IsReachable(frame, monitor))
       throw ValueError("A layout window does not fit the work area")
     original := pin["expected"]
     if (SyntheticWorkspaceGeometry.FindMonitorForRect(this._readPinVisibleFrame(pin, monitors), monitors)["key"] !== monitor["key"])
@@ -964,17 +966,17 @@ class SyntheticWorkspaceOverviewRuntime {
     if (prior["left"] >= right || prior["left"] + prior["width"] <= left || prior["top"] >= bottom || prior["top"] + prior["height"] <= top)
       throw ValueError("The source window is not on the selected monitor")
     keepsMaximized := card.Get("maximized", false) && !isResize && this._sameFrame(prior, target)
-    if (!keepsMaximized && (target["left"] < target["workLeft"] || target["top"] < target["workTop"] || target["left"] + target["width"] > target["workRight"] || target["top"] + target["height"] > target["workBottom"]))
-      throw ValueError("The window must fit in the selected monitor work area")
+    if (!keepsMaximized && !SyntheticWorkspaceGeometry.IsReachable(target, target))
+      throw ValueError("The window must stay reachable in the selected monitor work area")
     if (isResize) {
       if (source != destination || !card["canResize"] || !this._sameFrame(prior, target["expected"]) || (!card.Get("maximized", false) && !this._isDraftResizeAnchored(prior, target)))
         throw ValueError("The resize does not match the current window frame")
       original := this._draft.Get(runtimeId, pin)["expected"]
       if (target["width"] < Min(160, original["width"]) || target["height"] < Min(64, original["height"]))
         throw ValueError("The draft window frame is too small")
-      if (!card.Get("maximized", false) && (prior["left"] < target["workLeft"] || prior["top"] < target["workTop"] || prior["left"] + prior["width"] > target["workRight"] || prior["top"] + prior["height"] > target["workBottom"]))
-        throw ValueError("The original window must fit in the selected monitor work area")
-    } else if (prior["width"] != target["width"] || prior["height"] != target["height"])
+      if (!card.Get("maximized", false) && !SyntheticWorkspaceGeometry.IsReachable(prior, target))
+        throw ValueError("The original window must be reachable in the selected monitor work area")
+    } else if ((prior["width"] != target["width"] || prior["height"] != target["height"]) && !SyntheticWorkspaceGeometry.IsFitToWorkArea(prior, target, target, card["canResize"]))
       throw ValueError("Moving through the overview must keep the window size")
     if (source = destination && this._sameFrame(prior, target))
       return
