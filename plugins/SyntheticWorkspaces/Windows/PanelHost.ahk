@@ -1,0 +1,416 @@
+#Include MonitorBackend.ahk
+#Include ..\..\..\lib\jsongo.ahk
+#Include ..\..\..\lib\WebViewToo-main\Lib\WebViewToo.ahk
+
+; The Windows side of the panel: one WebView window on each selected monitor, registered as an app bar so maximized windows do not cover it.
+class WindowsSyntheticWorkspacePanelHost {
+  static ORIGIN := "https://haribol-panel.invalid"
+  static PAGE_URL := "https://haribol-panel.invalid/panel.html"
+  static ASSETS := ["panel.html", "panel.css", "panel.js"]
+  static EDGE_CODES := Map("left", 0, "top", 1, "right", 2, "bottom", 3)
+  static AUTO_HIDE_POLL_MS := 100
+  static AUTO_HIDE_DELAY_MS := 600
+
+  __New(monitorBackend:=0, iconResolver:=0) {
+    this._monitorBackend := IsObject(monitorBackend) ? monitorBackend : WindowsSyntheticWorkspaceMonitorBackend()
+    this._iconResolver := iconResolver
+    this._views := []
+    this._commandCallback := 0
+    this._latestState := Map()
+    this._settings := Map()
+    this._assetBytes := Map()
+    this._appBarMessage := DllCall("RegisterWindowMessageW", "WStr", "HaribolPanelAppBar", "UInt")
+    this._appBarHandler := this._onAppBarMessage.Bind(this)
+    this._displayHandler := this._onDisplayChange.Bind(this)
+    this._autoHideTimer := this._pollAutoHide.Bind(this)
+    this._menuOpen := false
+    this._pendingMenu := 0
+    this._menuTimer := this._showPendingMenu.Bind(this)
+    SplitPath(A_LineFile,, &sourceDirectory)
+    this._projectDirectory := A_IsCompiled ? A_ScriptDir : sourceDirectory "\..\..\.."
+    this.LastError := ""
+  }
+
+  Open(commandCallback, state, settings) {
+    if (this._views.Length)
+      this.Close()
+    this._commandCallback := commandCallback
+    this._latestState := state
+    this._settings := settings
+    OnMessage(this._appBarMessage, this._appBarHandler)
+    OnMessage(0x7E, this._displayHandler)
+    for monitor in this._selectedMonitors()
+      this._views.Push(this._createView(monitor))
+    for view in this._views
+      this._place(view, true)
+    if (this._settings["autoHide"])
+      SetTimer(this._autoHideTimer, WindowsSyntheticWorkspacePanelHost.AUTO_HIDE_POLL_MS)
+  }
+
+  Close() {
+    SetTimer(this._autoHideTimer, 0)
+    SetTimer(this._menuTimer, 0)
+    OnMessage(this._appBarMessage, this._appBarHandler, 0)
+    OnMessage(0x7E, this._displayHandler, 0)
+    for view in this._views {
+      if (view.AppBar)
+        try DllCall("Shell32\SHAppBarMessage", "UInt", 1, "Ptr", this._appBarData(view), "UPtr")
+      try view.Gui.Destroy()
+    }
+    this._views := []
+    return true
+  }
+
+  IsInternalWindow(windowHwnd) {
+    for view in this._views {
+      if (view.Hwnd = windowHwnd || DllCall("IsChild", "Ptr", view.Hwnd, "Ptr", windowHwnd))
+        return true
+    }
+    return false
+  }
+
+  Schedule(callback, delayMs) {
+    SetTimer(callback, -Max(1, delayMs))
+  }
+
+  ResolveIcon(record) {
+    return IsObject(this._iconResolver) ? this._iconResolver.Call(record) : ""
+  }
+
+  SendState(state) {
+    this._latestState := state
+    for view in this._views
+      this._deliver(view)
+  }
+
+  ; Windows commands go to the window like a click on its own title bar buttons, so the window can ask before it closes.
+  WindowCommand(windowHwnd, action) {
+    static COMMANDS := Map("minimize", 0xF020, "maximize", 0xF030, "restore", 0xF120, "close", 0xF060)
+    if (!COMMANDS.Has(action))
+      throw ValueError("Unknown window command")
+    return !!DllCall("PostMessageW", "Ptr", windowHwnd, "UInt", 0x112, "Ptr", COMMANDS[action], "Ptr", 0)
+  }
+
+  ; The view call must return before a menu opens, so the menu shows from a timer.
+  ShowMenu(items, x, y, callback) {
+    this._pendingMenu := {Items: items, X: x, Y: y, Callback: callback}
+    SetTimer(this._menuTimer, -1)
+  }
+
+  _showPendingMenu() {
+    pending := this._pendingMenu
+    this._pendingMenu := 0
+    if (!IsObject(pending))
+      return
+    menu := this._buildMenu(pending.Items, pending.Callback)
+    previousMode := A_CoordModeMenu
+    CoordMode("Menu", "Screen")
+    this._menuOpen := true
+    try menu.Show(pending.X, pending.Y)
+    finally {
+      this._menuOpen := false
+      CoordMode("Menu", previousMode)
+    }
+  }
+
+  _buildMenu(items, callback) {
+    menu := Menu()
+    for item in items {
+      if (item.Get("separator", false)) {
+        menu.Add()
+        continue
+      }
+      label := item["label"]
+      if (item.Has("items"))
+        menu.Add(label, this._buildMenu(item["items"], callback))
+      else
+        menu.Add(label, this._runMenuItem.Bind(this, callback, item))
+      if (item.Get("disabled", false))
+        menu.Disable(label)
+      iconHandle := item.Get("iconHandle", 0)
+      if (iconHandle is Integer && iconHandle)
+        try menu.SetIcon(label, "HICON:*" iconHandle)
+    }
+    return menu
+  }
+
+  _runMenuItem(callback, item, *) {
+    callback.Call(item)
+  }
+
+  _selectedMonitors() {
+    monitors := this._monitorBackend.ReadMonitors()
+    if (!(monitors is Array) || !monitors.Length)
+      throw Error("No monitor is available for the panel")
+    if (this._settings["monitors"] = "all")
+      return monitors
+    for monitor in monitors {
+      if (monitor.Get("primary", false))
+        return [monitor]
+    }
+    return [monitors[1]]
+  }
+
+  _createView(monitor) {
+    settings := {DefaultWidth: 640, DefaultHeight: 40}
+    loaderPath := this._projectDirectory "\lib\WebViewToo-main\Lib\" (A_PtrSize * 8) "bit\WebView2Loader.dll"
+    if (A_IsCompiled) {
+      loaderName := (A_PtrSize * 8) "bit\WebView2Loader.dll"
+      WebViewCtrl.CreateFileFromResource(loaderName, WebViewCtrl.TempDir)
+      settings.DllPath := WebViewCtrl.TempDir "\" loaderName
+    } else if (FileExist(loaderPath))
+      settings.DllPath := loaderPath
+    ; WS_EX_NOACTIVATE: a click on the panel must not take the focus from the window the user works in.
+    gui := WebViewGui("+AlwaysOnTop -Caption -DPIScale +ToolWindow +E0x08000000", "Haribol! - Panel",, settings)
+    view := {Gui: gui, Hwnd: gui.Hwnd, MonitorKey: monitor["key"], Monitor: monitor, AppBar: false, Shown: false, Hidden: false, LeftAt: 0, Ready: false, Rect: 0}
+    gui.RemoveHostObjectFromScript("gui")
+    try gui.RemoveHostObjectFromScript("global")
+    try gui.Control.wv.ClearVirtualHostNameToFolderMapping("ahk.localhost")
+    for settingName in ["AreDefaultContextMenusEnabled", "IsStatusBarEnabled", "AreDevToolsEnabled", "AreDefaultScriptDialogsEnabled", "IsZoomControlEnabled", "AreBrowserAcceleratorKeysEnabled"]
+      try gui.Control.wv.Settings.%settingName% := false
+    core := gui.Control.wv
+    core.add_NavigationStarting(this._onNavigation.Bind(this))
+    core.add_FrameNavigationStarting((sender, args) => args.Cancel := true)
+    core.add_NewWindowRequested((sender, args) => args.Handled := true)
+    core.add_DownloadStarting(this._onDownload.Bind(this))
+    core.add_DOMContentLoaded(this._onDocumentReady.Bind(this, view))
+    core.add_WebResourceRequested(this._onAssetRequest.Bind(this))
+    core.AddWebResourceRequestedFilter(WindowsSyntheticWorkspacePanelHost.ORIGIN "/*", 0)
+    for commandName in SyntheticWorkspacePanelRuntime.COMMANDS
+      gui.AddCallbackToScript(commandName, this._dispatchCommand.Bind(this, commandName, view))
+    for assetName in WindowsSyntheticWorkspacePanelHost.ASSETS
+      gui.Control.AddRoute("/" assetName, this._readAsset.Bind(this, assetName), "haribol-panel.invalid")
+    gui.OnEvent("Close", (*) => true)
+    gui.Navigate(WindowsSyntheticWorkspacePanelHost.PAGE_URL)
+    return view
+  }
+
+  _onNavigation(core, args) {
+    try core.RemoveHostObjectFromScript("global")
+    try core.RemoveHostObjectFromScript("gui")
+    if (StrCompare(args.Uri, WindowsSyntheticWorkspacePanelHost.PAGE_URL, false) != 0)
+      args.Cancel := true
+  }
+
+  _onDownload(core, args) {
+    args.Cancel := true
+    args.Handled := true
+  }
+
+  _onDocumentReady(view, core, args) {
+    if (StrCompare(core.Source, WindowsSyntheticWorkspacePanelHost.PAGE_URL, false) != 0)
+      return
+    view.Ready := true
+    this._deliver(view)
+  }
+
+  _deliver(view) {
+    if (!view.Ready)
+      return
+    state := this._latestState.Clone()
+    state["view"] := Map("monitorKey", view.MonitorKey, "edge", this._settings["edge"])
+    statement := "(() => { const panel = window.HaribolPanel; return !!panel && panel.setState(" this._stringify(state) ") !== false; })()"
+    try view.Gui.ExecuteScriptAsync(statement)
+    catch Error as deliveryError
+      this.LastError := deliveryError.Message
+  }
+
+  _readAsset(assetName, *) {
+    if (!this._assetBytes.Has(assetName)) {
+      resourcePath := "plugins\SyntheticWorkspaces\panel-ui\" assetName
+      this._assetBytes[assetName] := A_IsCompiled ? WebViewCtrl.ExeRead(resourcePath) : FileRead(this._projectDirectory "\" resourcePath, "RAW")
+    }
+    return this._assetBytes[assetName]
+  }
+
+  _onAssetRequest(core, args) {
+    if (!RegExMatch(args.Request.Uri, "^https://haribol-panel\.invalid/(panel\.(html|css|js))$", &assetMatch)) {
+      args.Response := this._makeResponse(core, Buffer(0), "text/plain", 403)
+      return
+    }
+    mimeType := assetMatch[2] = "js" ? "text/javascript" : assetMatch[2] = "css" ? "text/css" : "text/html"
+    try args.Response := this._makeResponse(core, this._readAsset(assetMatch[1]), mimeType, 200)
+    catch Error
+      args.Response := this._makeResponse(core, Buffer(0), "text/plain", 404)
+  }
+
+  _makeResponse(core, bytes, mimeType, statusCode) {
+    headers := "Content-Type: " mimeType "; charset=utf-8`r`nX-Content-Type-Options: nosniff`r`nCache-Control: no-store"
+    headers .= "`r`nContent-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    stream := WebView2.CreateMemStream(bytes)
+    return core.Environment.CreateWebResourceResponse(stream, statusCode, statusCode = 200 ? "OK" : "Unavailable", headers)
+  }
+
+  _dispatchCommand(commandName, view, webView, payload:="") {
+    try {
+      if (!IsObject(this._commandCallback) || StrCompare(webView.Control.wv.Source, WindowsSyntheticWorkspacePanelHost.PAGE_URL, false) != 0)
+        throw Error("The panel command source is not allowed")
+      if (Type(payload) != "String" || StrLen(payload) > 8192)
+        throw ValueError("The panel command must be a small JSON object")
+      previousSilent := jsongo.silent_error
+      try {
+        jsongo.silent_error := false
+        request := payload = "" ? Map() : jsongo.Parse(payload)
+      } finally jsongo.silent_error := previousSilent
+      if (!(request is Map))
+        throw TypeError("The panel command must be a JSON object")
+      ; The view sends menu points in its own pixels. Add the window position to get a screen point.
+      if (commandName = "OpenPanelMenu" && request.Get("x", "") is Number && request.Get("y", "") is Number) {
+        WinGetPos(&viewX, &viewY,,, view.Hwnd)
+        request["x"] := viewX + Round(request["x"])
+        request["y"] := viewY + Round(request["y"])
+      }
+      return this._stringify(this._commandCallback.Call(commandName, request))
+    } catch Error as commandError {
+      this.LastError := commandError.Message
+      return this._stringify(Map("ok", false, "error", commandError.Message))
+    }
+  }
+
+  ; Thickness in screen pixels. The size setting is in pixels at 100% scale.
+  _thickness() => Round(this._settings["size"] * A_ScreenDPI / 96)
+
+  _appBarData(view) {
+    data := Buffer(A_PtrSize = 8 ? 48 : 36, 0)
+    NumPut("UInt", data.Size, data, 0)
+    NumPut("Ptr", view.Hwnd, data, A_PtrSize = 8 ? 8 : 4)
+    return data
+  }
+
+  _place(view, show:=false) {
+    monitor := view.Monitor
+    thickness := this._thickness()
+    edge := this._settings["edge"]
+    left := monitor["left"], top := monitor["top"], right := monitor["right"], bottom := monitor["bottom"]
+    switch edge {
+      case "bottom": top := bottom - thickness
+      case "top": bottom := top + thickness
+      case "left": right := left + thickness
+      case "right": left := right - thickness
+    }
+    if (this._settings["reserveSpace"] && !this._settings["autoHide"]) {
+      offset := A_PtrSize = 8 ? 8 : 4
+      data := this._appBarData(view)
+      if (!view.AppBar) {
+        NumPut("UInt", this._appBarMessage, data, offset + A_PtrSize)
+        view.AppBar := !!DllCall("Shell32\SHAppBarMessage", "UInt", 0, "Ptr", data, "UPtr")
+      }
+      if (view.AppBar) {
+        rectOffset := offset + A_PtrSize + 8
+        NumPut("UInt", WindowsSyntheticWorkspacePanelHost.EDGE_CODES[edge], data, offset + A_PtrSize + 4)
+        NumPut("Int", left, data, rectOffset), NumPut("Int", top, data, rectOffset + 4), NumPut("Int", right, data, rectOffset + 8), NumPut("Int", bottom, data, rectOffset + 12)
+        DllCall("Shell32\SHAppBarMessage", "UInt", 2, "Ptr", data, "UPtr")
+        ; Other app bars (the Windows taskbar) can push the proposed rectangle. Keep the thickness on our edge.
+        left := NumGet(data, rectOffset, "Int"), top := NumGet(data, rectOffset + 4, "Int"), right := NumGet(data, rectOffset + 8, "Int"), bottom := NumGet(data, rectOffset + 12, "Int")
+        switch edge {
+          case "bottom": top := bottom - thickness
+          case "top": bottom := top + thickness
+          case "left": right := left + thickness
+          case "right": left := right - thickness
+        }
+        NumPut("Int", left, data, rectOffset), NumPut("Int", top, data, rectOffset + 4), NumPut("Int", right, data, rectOffset + 8), NumPut("Int", bottom, data, rectOffset + 12)
+        DllCall("Shell32\SHAppBarMessage", "UInt", 3, "Ptr", data, "UPtr")
+        left := NumGet(data, rectOffset, "Int"), top := NumGet(data, rectOffset + 4, "Int"), right := NumGet(data, rectOffset + 8, "Int"), bottom := NumGet(data, rectOffset + 12, "Int")
+      }
+    }
+    view.Rect := Map("left", left, "top", top, "right", right, "bottom", bottom)
+    view.Gui.Show("NA x" left " y" top " w" (right - left) " h" (bottom - top))
+    this._fit(view)
+    view.Shown := true
+    view.Hidden := false
+    view.LeftAt := 0
+    if (this._settings["autoHide"] && !show)
+      this._hideView(view)
+  }
+
+  _fit(view) {
+    try {
+      view.Gui.GetClientPos(,, &width, &height)
+      if (width > 0 && height > 0)
+        view.Gui.Control.Move(0, 0, width, height)
+    }
+  }
+
+  ; Auto-hide: the panel slides away and leaves 2 pixels on its edge. The pointer on that strip shows it again.
+  _hideView(view) {
+    rect := view.Rect
+    keep := 2
+    switch this._settings["edge"] {
+      case "bottom": y := rect["bottom"] - keep, x := rect["left"]
+      case "top": y := rect["top"] - (rect["bottom"] - rect["top"]) + keep, x := rect["left"]
+      case "left": x := rect["left"] - (rect["right"] - rect["left"]) + keep, y := rect["top"]
+      case "right": x := rect["right"] - keep, y := rect["top"]
+    }
+    WinMove(x, y,,, view.Hwnd)
+    view.Hidden := true
+  }
+
+  _pollAutoHide() {
+    if (this._menuOpen)
+      return
+    previousMode := A_CoordModeMouse
+    CoordMode("Mouse", "Screen")
+    MouseGetPos(&mouseX, &mouseY)
+    CoordMode("Mouse", previousMode)
+    for view in this._views {
+      rect := view.Rect
+      inside := mouseX >= rect["left"] && mouseX < rect["right"] && mouseY >= rect["top"] && mouseY < rect["bottom"]
+      if (view.Hidden) {
+        edgeHit := false
+        switch this._settings["edge"] {
+          case "bottom": edgeHit := mouseY >= rect["bottom"] - 2 && mouseY < rect["bottom"] && mouseX >= rect["left"] && mouseX < rect["right"]
+          case "top": edgeHit := mouseY >= rect["top"] && mouseY < rect["top"] + 2 && mouseX >= rect["left"] && mouseX < rect["right"]
+          case "left": edgeHit := mouseX >= rect["left"] && mouseX < rect["left"] + 2 && mouseY >= rect["top"] && mouseY < rect["bottom"]
+          case "right": edgeHit := mouseX >= rect["right"] - 2 && mouseX < rect["right"] && mouseY >= rect["top"] && mouseY < rect["bottom"]
+        }
+        if (edgeHit) {
+          WinMove(rect["left"], rect["top"],,, view.Hwnd)
+          view.Hidden := false
+          view.LeftAt := 0
+        }
+      } else if (inside)
+        view.LeftAt := 0
+      else if (!view.LeftAt)
+        view.LeftAt := A_TickCount
+      else if (A_TickCount - view.LeftAt >= WindowsSyntheticWorkspacePanelHost.AUTO_HIDE_DELAY_MS)
+        this._hideView(view)
+    }
+  }
+
+  _onAppBarMessage(wParam, lParam, msg, hwnd) {
+    for view in this._views {
+      if (view.Hwnd != hwnd)
+        continue
+      switch wParam {
+        case 1:
+          this._place(view)
+        case 2:
+          ; A full-screen window on this monitor: step back so it is not covered.
+          WinSetAlwaysOnTop(lParam ? 0 : 1, view.Hwnd)
+          if (lParam)
+            DllCall("SetWindowPos", "Ptr", view.Hwnd, "Ptr", 1, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)
+      }
+      return 0
+    }
+  }
+
+  _onDisplayChange(*) {
+    SetTimer(this._replaceViews.Bind(this), -500)
+  }
+
+  _replaceViews() {
+    if (!this._views.Length)
+      return
+    try this.Open(this._commandCallback, this._latestState, this._settings)
+    catch Error as displayError
+      this.LastError := displayError.Message
+  }
+
+  _stringify(value) {
+    previousSilent := jsongo.silent_error
+    try {
+      jsongo.silent_error := false
+      return jsongo.Stringify(value)
+    } finally jsongo.silent_error := previousSilent
+  }
+}

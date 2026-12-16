@@ -69,6 +69,7 @@ class SyntheticWorkspaceRuntime {
     this.LastSwitchError := ""
     this.OnFailure := 0
     this.OnChanged := 0
+    this._changeListeners := []
     this.OnActivityChanged := 0
     this._activitySequence := 0
     this._activityAttempt := 0
@@ -3189,6 +3190,41 @@ class SyntheticWorkspaceRuntime {
     this._syncCoverColor()
     if (IsObject(this.OnChanged))
       try this.OnChanged.Call()
+    for listener in this._changeListeners.Clone()
+      try listener.Call()
+  }
+
+  ; More views than the overview (for example the panel) can follow state changes. A listener must not change the state.
+  AddChangeListener(listener) {
+    if (!HasMethod(listener, "Call"))
+      throw TypeError("A change listener must be callable")
+    this._changeListeners.Push(listener)
+  }
+
+  RemoveChangeListener(listener) {
+    for listenerIndex, knownListener in this._changeListeners {
+      if (knownListener = listener) {
+        this._changeListeners.RemoveAt(listenerIndex)
+        return true
+      }
+    }
+    return false
+  }
+
+  ; The window that the user worked in last on the active workspace: the foreground window, or the first window in focus history while a Haribol window (such as the panel) has the focus.
+  GetLastActiveRuntimeId() {
+    foregroundId := this.CaptureOverviewFocus()
+    if (foregroundId != "")
+      return foregroundId
+    foreground := this._getForegroundHwnd()
+    if (!foreground || !this._isInternalWindow(foreground))
+      return ""
+    for runtimeRecordId in this.Model.GetWorkspace(this.Model.GetActiveWorkspaceId()).FocusHistory {
+      record := this.Cache.GetByRuntimeId(runtimeRecordId)
+      if (IsObject(record) && this._isManageableRecord(record) && !record.State.Observed.Get("minimized", false))
+        return runtimeRecordId
+    }
+    return ""
   }
 
   _syncCoverColor() {

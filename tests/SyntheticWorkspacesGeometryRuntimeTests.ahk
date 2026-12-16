@@ -3,6 +3,8 @@
 #Include Yunit\Window.ahk
 #Include Yunit\Stdout.ahk
 #Include ..\plugins\SyntheticWorkspaces\WorkspaceRuntime.ahk
+#Include ..\plugins\SyntheticWorkspaces\PanelRuntime.ahk
+#Include ..\plugins\SyntheticWorkspaces\SettingsDescriptor.ahk
 
 if (A_Args.Length && A_Args[1] = "--cli")
    Yunit.Use(YunitStdOut).Test(SyntheticWorkspacesGeometryRuntimeTests)
@@ -283,6 +285,23 @@ class SyntheticGeometryOffscreenPlacementDouble extends SyntheticGeometryRuntime
       }
       return movedHwnds
    }
+}
+
+; The panel host without a window: it keeps what the panel asked for.
+class SyntheticPanelHostDouble {
+   __New() {
+      this.States := []
+      this.Commands := []
+      this.Menus := []
+      this.Scheduled := []
+      this.Closed := false
+   }
+   Open(callback, state, settings) => this.States.Push(state)
+   Close() => this.Closed := true
+   Schedule(callback, delayMs) => this.Scheduled.Push(callback)
+   SendState(state) => this.States.Push(state)
+   WindowCommand(windowHwnd, action) => this.Commands.Push(windowHwnd ":" action)
+   ShowMenu(items, x, y, callback) => this.Menus.Push(Map("items", items, "x", x, "y", y, "callback", callback))
 }
 
 class SyntheticGeometryRuntimeFixture {
@@ -1138,6 +1157,68 @@ class SyntheticWorkspacesGeometryRuntimeTests {
          fixture.Runtime._maintainStrictTiles()
          Yunit.assert(SyntheticGeometryRuntimeValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1003]["geometry"], Map("left", 2000, "top", 0, "width", 750, "height", 800)), "a window moved by hand goes back to its tile")
       } finally fixture.Stop()
+   }
+
+   ; The panel lists the windows of the active workspace and the other workspaces, and a click works like a taskbar button.
+   T50_PanelListsWindowsAndAClickActivatesOrMinimizes() {
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         host := SyntheticPanelHostDouble()
+         panel := SyntheticWorkspacePanelRuntime(fixture.Runtime, host)
+         Yunit.assert(panel.Start() && host.States.Length = 1)
+         state := host.States[1]
+         Yunit.assert(state["activeWorkspaceId"] = fixture.SourceWorkspaceId && state["workspaces"].Length = 8)
+         active := state["workspaces"][1]
+         Yunit.assert(active["isActive"] && active["windows"].Length = 1 && active["windows"][1]["isActive"], "the foreground window is the active button")
+         destination := 0
+         for workspace in state["workspaces"] {
+            if (workspace["id"] = fixture.DestinationWorkspaceId)
+               destination := workspace
+         }
+         Yunit.assert(destination["windows"].Length = 1 && destination["windows"][1]["runtimeRecordId"] = fixture.DestinationRecord.RuntimeRecordId, "other workspaces keep their windows for the groups")
+
+         first := fixture.Runtime.Cache.GetByHwnd(1001)
+         Yunit.assert(panel.HandleCommand("ActivatePanelWindow", Map("runtimeRecordId", first.RuntimeRecordId))["ok"])
+         Yunit.assert(host.Commands.Length = 1 && host.Commands[1] = "1001:minimize", "a click on the active window minimizes it")
+
+         applies := fixture.Placement.ApplyCount
+         Yunit.assert(panel.HandleCommand("ActivatePanelWindow", Map("runtimeRecordId", fixture.DestinationRecord.RuntimeRecordId))["ok"])
+         Yunit.assert(fixture.Placement.ApplyCount > applies && fixture.Model.GetActiveWorkspaceId() = fixture.DestinationWorkspaceId, "a window of another workspace switches to its workspace")
+         Yunit.assert(host.Scheduled.Length >= 1, "a state change schedules a panel update")
+
+         Yunit.assert(!panel.HandleCommand("ActivatePanelWindow", Map("runtimeRecordId", "runtime-999"))["ok"], "an unknown window is refused")
+         Yunit.assert(!panel.HandleCommand("RunSomething", Map())["ok"], "an unknown command is refused")
+         Yunit.assert(panel.Stop() && host.Closed)
+      } finally fixture.Stop()
+   }
+
+   T51_PanelMenusListWindowsAndMoveTargets() {
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         host := SyntheticPanelHostDouble()
+         panel := SyntheticWorkspacePanelRuntime(fixture.Runtime, host)
+         panel.Start()
+         Yunit.assert(panel.HandleCommand("OpenPanelMenu", Map("kind", "group", "id", fixture.DestinationWorkspaceId, "x", 10, "y", 900))["ok"])
+         items := host.Menus[1]["items"]
+         Yunit.assert(items[1]["action"] = "switch" && items[2].Get("separator", false) && items[3]["runtimeRecordId"] = fixture.DestinationRecord.RuntimeRecordId, "a group menu can switch and lists the windows")
+         record := fixture.Runtime.Cache.GetByHwnd(1001)
+         Yunit.assert(panel.HandleCommand("OpenPanelMenu", Map("kind", "window", "id", record.RuntimeRecordId, "x", 10, "y", 900))["ok"])
+         moves := 0
+         for item in host.Menus[2]["items"] {
+            if (item.Has("items"))
+               moves := item["items"]
+         }
+         Yunit.assert(moves.Length = 8 && moves[1]["disabled"] && !moves[2]["disabled"], "the window menu can move to every other workspace")
+         Yunit.assert(host.Menus[2]["callback"].Call(moves[3]), "a menu item moves the window")
+         Yunit.assert(record.WorkspaceId = moves[3]["workspaceId"])
+         Yunit.assert(!panel.HandleCommand("OpenPanelMenu", Map("kind", "group", "id", fixture.DestinationWorkspaceId, "x", "10", "y", 900))["ok"], "a menu needs a numeric point")
+      } finally fixture.Stop()
+   }
+
+   T52_PanelSettingsFallBackToSafeValues() {
+      values := Map("PanelEdge", "Middle", "PanelSize", "999", "PanelMonitors", "ALL", "PanelAutoHide", "true", "PanelOtherWorkspaces", "windows", "PanelButtonWidth", "abc")
+      settings := SyntheticWorkspacePanelRuntime.ParseSettings((key, fallback) => values.Has(key) ? values[key] : fallback)
+      Yunit.assert(settings["edge"] = "bottom" && settings["size"] = 120 && settings["monitors"] = "all" && settings["autoHide"] && settings["otherWorkspaces"] = "windows" && settings["buttonWidth"] = 200 && settings["reserveSpace"])
    }
 
    T25_SplitDraftRejectsAFrameThatDoesNotMatchTheTree() {

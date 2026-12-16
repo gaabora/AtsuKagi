@@ -18,6 +18,8 @@
 #Include SyntheticWorkspaces\ThumbnailCoordinator.ahk
 #Include SyntheticWorkspaces\Windows\ThumbnailCaptureWorker.ahk
 #Include SyntheticWorkspaces\Windows\DiagnosticsFileBackend.ahk
+#Include SyntheticWorkspaces\PanelRuntime.ahk
+#Include SyntheticWorkspaces\Windows\PanelHost.ahk
 #Include ..\includes\InputRouter.ahk
 
 class SyntheticWorkspaces extends AKPlugin {
@@ -31,6 +33,8 @@ class SyntheticWorkspaces extends AKPlugin {
     this._stateLoadWarning := false
     this._overviewRuntime := 0
     this._overviewHost := 0
+    this._panelRuntime := 0
+    this._panelHost := 0
     this._prewarmTimer := 0
     this._overviewProcess := 0
     this._overviewProcessPid := 0
@@ -129,6 +133,11 @@ class SyntheticWorkspaces extends AKPlugin {
     this._overviewRuntime.OnDiagnostics := this._reportDiagnostics.Bind(this)
     this._reportStartupStage("Preparing the workspace service")
     this._service := SyntheticWorkspaceService(workspaceModel, workspaceRuntime, this._overviewRuntime)
+    panelValue := this.Config.Has("PanelEnabled") ? this.Config["PanelEnabled"] : false
+    if (panelValue = true || StrLower(Trim("" panelValue)) = "true") {
+      this._panelHost := WindowsSyntheticWorkspacePanelHost(monitorBackend, this._overviewHost.ResolveIcon.Bind(this._overviewHost))
+      this._panelRuntime := SyntheticWorkspacePanelRuntime(workspaceRuntime, this._panelHost, SyntheticWorkspacePanelRuntime.ParseSettings((key, fallback) => this.Config.Has(key) ? this.Config[key] : fallback))
+    }
     this._service.StartupProgress := this._reportStartupStage.Bind(this)
   }
 
@@ -257,6 +266,7 @@ class SyntheticWorkspaces extends AKPlugin {
     if (HasMethod(this.App, "_findPluginInstanceById"))
       this._winDragSnapProvider := this.App._findPluginInstanceById("WinDrag")
     this._inputReady := true
+    this._startPanel()
     processValue := this.Config.Has("OverviewInSeparateProcess") ? this.Config["OverviewInSeparateProcess"] : false
     if (this._useOverviewV2 && (processValue = true || StrLower(Trim("" processValue)) = "true"))
       this._startOverviewProcess()
@@ -610,9 +620,24 @@ class SyntheticWorkspaces extends AKPlugin {
     return this._service.NavigateOverview(action, keyId)
   }
 
+  ; The panel starts after the workspace service, so its first state has the windows. A panel failure must not stop the workspaces.
+  _startPanel() {
+    if (!IsObject(this._panelRuntime) || this._panelRuntime.IsRunning() || !this._service.IsRunning())
+      return false
+    try return this._panelRuntime.Start()
+    catch Error as panelError {
+      try this._panelRuntime.Stop()
+      if (IsObject(this._diagnostics))
+        this._diagnostics.Write("panel.failure", Map("reason", panelError.Message, "where", SyntheticWorkspaces.DescribeStack(panelError)), -1, "error")
+      try this.outputDebugLine(SyntheticWorkspaces.LOG_ERROR, "The Haribol panel could not start: " panelError.Message, Map("source", "SyntheticWorkspaces"))
+      return false
+    }
+  }
+
   _isInternalWorkspaceWindow(windowHwnd) {
     return (IsObject(this._placementBackend) && this._placementBackend.IsInternalWindow(windowHwnd)) || (IsObject(this._overviewHost) && this._overviewHost.IsInternalWindow(windowHwnd))
       || (IsObject(this._overviewProcess) && this._overviewProcess.IsInternalWindow(windowHwnd))
+      || (IsObject(this._panelHost) && this._panelHost.IsInternalWindow(windowHwnd))
       || (IsObject(this._winDragSnapProvider) && HasMethod(this._winDragSnapProvider, "IsSnapGuideWindow") && this._winDragSnapProvider.IsSnapGuideWindow(windowHwnd))
   }
 
@@ -781,6 +806,8 @@ class SyntheticWorkspaces extends AKPlugin {
     if (IsObject(this._overviewProcess))
       try this._dropOverviewProcess("Haribol is closing")
     this._unregisterExitCallback()
+    if (IsObject(this._panelRuntime))
+      try this._panelRuntime.Stop()
     try {
       try this._closeWorkspaceInput()
       finally this._service.Stop()
