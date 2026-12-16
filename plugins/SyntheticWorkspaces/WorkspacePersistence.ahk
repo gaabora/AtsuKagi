@@ -155,7 +155,9 @@ class SyntheticWorkspacePersistence {
       for record in records {
         if (!record.HandoffRestored && handoff.Has(record.Hwnd) && this._applyHandoff(record, handoff[record.Hwnd]))
           handoffRestored := true
-        handoff.Delete(record.Hwnd)
+        ; A window that opened after the last exit has no entry. Map.Delete throws for a missing key, and that stopped the startup.
+        if (handoff.Has(record.Hwnd))
+          handoff.Delete(record.Hwnd)
       }
     }
     profiles := this._state["windowProfiles"]

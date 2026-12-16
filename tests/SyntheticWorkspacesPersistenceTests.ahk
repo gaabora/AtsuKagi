@@ -411,6 +411,34 @@ class SyntheticWorkspacesPersistenceTests {
     }
   }
 
+  T02b2_RestartHandoffWithoutAnEntryForALiveWindowStillStarts() {
+    global Yunit
+    handoff := SyntheticPersistenceHandoffDouble()
+    fixture := SyntheticPersistenceFixture(0, 1000, false, true, false, handoff)
+    fresh := 0
+    try {
+      fixture.Runtime.MoveWindowToWorkspace(fixture.DestinationWorkspaceId, fixture.EditorHwnd)
+      fixture.Stop()
+      ; Keep only the editor: the other live window opened after the exit, so the file has no entry for it.
+      codec := SyntheticWorkspaceStateJsonCodec()
+      saved := codec.Parse(handoff.Text)
+      kept := []
+      for entry in saved["windows"] {
+        if (entry["hwnd"] = fixture.EditorHwnd)
+          kept.Push(entry)
+      }
+      saved["windows"] := kept
+      handoff.Text := codec.Stringify(saved)
+      fresh := SyntheticPersistenceFixture(fixture.Store.Current, 1000, false, true, false, handoff)
+      Yunit.assert(fresh.Runtime.Cache.GetByHwnd(fresh.EditorHwnd).WorkspaceId = fixture.DestinationWorkspaceId, "the window in the hand-off gets its workspace back")
+      Yunit.assert(IsObject(fresh.Runtime.Cache.GetByHwnd(fresh.BrowserHwnd)), "a live window without an entry does not stop the startup")
+    } finally {
+      if (IsObject(fresh))
+        fresh.Stop()
+      fixture.Stop()
+    }
+  }
+
   T02c_RestartHandoffRefusesAReusedHandleAndAnOldFile() {
     global Yunit
     handoff := SyntheticPersistenceHandoffDouble()
