@@ -12,6 +12,8 @@ export type WindowCard = {
   outlineOverride: string; borderColor: string; outlineSaveEligible: boolean; outlineSessionOnly: boolean;
   canPlace: boolean; canResize: boolean; unsupported: boolean; thumbnailAppId: string; thumbnailMode: WindowMode;
   maximized?: boolean; notResponding?: boolean; stagedMove?: boolean; fullscreenMonitorKey?: string; topmost?: boolean; normalFrame?: Rect;
+  // The frame of a tiled window before it took its tile.
+  floatFrame?: Rect;
 };
 export type Space = { id: string; slot: Slot; name: string; direction: string; color: string; active: boolean; tiledMonitorKeys: string[]; cards: WindowCard[]; focusedWindow: string; tilePreview?: { root: TileRoot; mode: TileMode };
   appearance?: { name: string; color: string; defaultColor: string } };
@@ -77,7 +79,7 @@ function windowCard(value: unknown, fallback: string): WindowCard | null {
   return { id: runtimeId, title: text(raw.title) || 'Untitled window', appName: text(raw.appName), color: color(raw.color, fallback), icon: icon(raw.icon), frame,
     outlineOverride: color(raw.outlineOverride, ''), borderColor: color(raw.borderColor, ''), outlineSaveEligible: boolean(raw.outlineSaveEligible), outlineSessionOnly: boolean(raw.outlineSessionOnly),
     active: boolean(raw.isActive), lastActive: boolean(raw.isLastActive), focusRank: natural(raw.focusRank) ? raw.focusRank : 0, canPlace: boolean(raw.canPlace), canResize: boolean(raw.canResize),
-    maximized: boolean(raw.maximized), notResponding: boolean(raw.notResponding), stagedMove: boolean(raw.stagedMove), fullscreenMonitorKey: text(raw.fullscreenMonitorKey, 1024), topmost: boolean(raw.topmost), normalFrame: rectangle(raw.normalGeometry) ?? undefined,
+    maximized: boolean(raw.maximized), notResponding: boolean(raw.notResponding), stagedMove: boolean(raw.stagedMove), fullscreenMonitorKey: text(raw.fullscreenMonitorKey, 1024), topmost: boolean(raw.topmost), normalFrame: rectangle(raw.normalGeometry) ?? undefined, floatFrame: rectangle(raw.floatGeometry) ?? undefined,
     unsupported: boolean(raw.unsupported), thumbnailAppId: id(raw.thumbnailAppId), thumbnailMode: isMode(raw.thumbnailMode) ? raw.thumbnailMode : 'resize' };
 }
 

@@ -1533,6 +1533,10 @@ class SyntheticWorkspacesOverviewTests {
       runtime.FloatingFrames[current.RuntimeRecordId] := Map("left", 140, "top", 120, "width", 440, "height", 320)
       fixture.Overview.Show()
       state := fixture.Overview.GetState()
+      for card in state["workspaces"][1]["windows"] {
+        if (card["runtimeRecordId"] = current.RuntimeRecordId)
+          Yunit.assert(card["floatGeometry"]["width"] = 440, "a tiled card carries the frame it had before its tile")
+      }
       sender := Map("key", "monitor-a", "workLeft", 0, "workTop", 0, "workWidth", 1000, "workHeight", 800)
       payload := Map("requestId", "foreign-tile", "basedOnRevision", state["commandRevision"], "overviewSessionId", state["overviewSessionId"], "monitorKey", "monitor-a",
         "updates", [Map("workspaceId", "workspace-1", "enabled", true, "root", Map("windowId", outsider.RuntimeRecordId))])

@@ -1427,6 +1427,10 @@ class SyntheticWorkspaceOverviewRuntime {
             card["title"] := card["title"] SyntheticWorkspaceOverviewRuntime.TILE_MISMATCH_MARK
         } else
           card["geometry"] := frames[runtimeId]
+        ; The frame the window had before it took a tile. A window that leaves its tile gets this size back.
+        saved := HasMethod(this.Runtime, "GetOverviewFloatingFrame") ? this.Runtime.GetOverviewFloatingFrame(runtimeId, monitorKey) : 0
+        if (saved is Map)
+          card["floatGeometry"] := saved
       }
     }
   }

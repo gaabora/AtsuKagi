@@ -585,7 +585,8 @@ export class Controller {
       return { space, candidate: { frame: cue, visual: dragVisual(cursor, gesture), guideX: null, guideY: null },
         tile: { hit, problem: next && frame ? '' : root === null ? 'This tile cannot be split again.' : 'A window does not fit in the tile.' }, layout: next?.layout, shifts: next?.shifts };
     }
-    const frame = sourceTiled ? this.floatFrame(gesture.card.frame, monitor) : current.card.canResize ? fitToWorkArea(gesture.card.frame, monitor) : gesture.card.frame;
+    // A window that leaves its tile gets back the size it had before it took the tile.
+    const frame = sourceTiled ? this.floatFrame(current.card.floatFrame ?? gesture.card.frame, monitor) : current.card.canResize ? fitToWorkArea(gesture.card.frame, monitor) : gesture.card.frame;
     const grab = { x: gesture.grab.x * frame.width / gesture.card.frame.width, y: gesture.grab.y * frame.height / gesture.card.frame.height };
     const neighbors = space.cards.filter(card => card.id !== gesture.card.id && card.canPlace).map(card => card.frame);
     const candidate = moveCandidate(frame, monitor, cellRect, cursor, grab, neighbors, this.state!.snap);
@@ -633,7 +634,7 @@ export class Controller {
 
   // The size a window wants in a tile: its size before the drag, or its normal size when it is maximized.
   private preferredSize(card: WindowCard, gesture?: Gesture) {
-    const frame = card.maximized ? card.normalFrame ?? card.frame : gesture?.card.frame ?? card.frame;
+    const frame = card.maximized ? card.normalFrame ?? card.frame : card.floatFrame ?? gesture?.card.frame ?? card.frame;
     return { width: frame.width, height: frame.height };
   }
 
