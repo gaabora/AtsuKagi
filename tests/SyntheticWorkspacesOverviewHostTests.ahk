@@ -988,6 +988,30 @@ class SyntheticWorkspacesOverviewHostTests {
     } finally host.Close()
   }
 
+  T14b_PrewarmLoadsThePageHiddenSoTheFirstOpenIsQueued() {
+    view := SyntheticOverviewHostWebViewDouble()
+    host := SyntheticOverviewHostTestAdapter(view, "v2")
+    timings := []
+    host.OnTiming := (stage, elapsedMs) => timings.Push(stage)
+    try {
+      Yunit.assert(host.Prewarm() && !host._isOpen, "prewarm creates the WebView without opening the overview")
+      Yunit.assert(view.ShowOptions = "", "a prewarmed WebView stays hidden")
+      view.Control.wv.Emit("DOMContentLoaded", {})
+      Yunit.assert(host._documentReady && !host._isOpen && !host.Prewarm(), "the page loads hidden, and a second prewarm does nothing")
+      host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7), false)
+      created := 0
+      queued := 0
+      for stage in timings {
+        created += stage = "WebView creation"
+        queued += stage = "opening state dispatch"
+      }
+      Yunit.assert(!created && queued = 1, "the first open after a prewarm only sends the state")
+    } finally host.Close()
+    legacy := SyntheticOverviewHostTestAdapter(SyntheticOverviewHostWebViewDouble())
+    try Yunit.assert(!legacy.Prewarm(), "the legacy page is not prewarmed")
+    finally legacy.Close()
+  }
+
   T15_FailedTimingReportsDoNotBreakTheOverview() {
     view := SyntheticOverviewHostWebViewDouble()
     host := SyntheticOverviewHostTestAdapter(view)

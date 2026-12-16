@@ -156,6 +156,16 @@ class WindowsSyntheticWorkspaceOverviewHost {
     peer._openView(commandCallback, state, monitor, [], activate)
   }
 
+  ; Create the hidden WebView and load the page before the first open. The first open then costs only the show, not 1.4 to 2.6 s of WebView start and page load. Only for v2: its page waits hidden for the opening state.
+  Prewarm() {
+    if (this._renderer != "v2" || IsObject(this._webView) || this._isOpen)
+      return false
+    startedAt := A_TickCount
+    this._createWebView()
+    this._reportTiming("WebView prewarm", A_TickCount - startedAt)
+    return true
+  }
+
   _createPeerHost() {
     return WindowsSyntheticWorkspaceOverviewHost(this._monitorBackend, this._webViewFactory, this._renderer)
   }

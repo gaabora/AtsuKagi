@@ -15,6 +15,7 @@
 - `StateFileBackend.ahk` owns UTF-8 file reads, same-folder temporary files, flush and close, atomic replacement, replacement-failure recovery, and the save timer.
 - `DiagnosticsFileBackend.ahk` owns per-run JSONL files, UTC timestamps, queued UTF-8 output, retry, and exit flushing.
 - `OverviewHost.ahk` owns topmost borderless overview WebViews, full monitor bounds, non-activating dim layers, group transition timing, fixed JSON callbacks, app-icon PNG conversion, and separate state and diagnostic channels.
+- `OverviewHost.Prewarm` (v2 only) creates the hidden WebView and loads the page 2.5 s after the plugins are ready, so the first open of a session only sends the state. Before, the first open took 1.4 to 2.6 s. Shutdown cancels the timer.
 - `OverviewProcessPipe.ahk` owns the bounded local message channel for the separate-process prototype. `OverviewProcessWorker.ahk` owns its independent WebView, parent lifetime handle, idle deadline and local close. This path is not yet selected by the plugin.
 - `OverviewTransitionLayer.ahk` owns a DirectComposition layer on each physical monitor. Layers share a device and opacity curve. The texture is black for Fade, or a capped workspace map or workspace color for Zoom. It does not capture the desktop, take focus, or consume mouse input.
 - `ThumbnailCaptureHelper.cpp` captures one window frame in a separate process. `ThumbnailCaptureWorker.ahk` owns its asynchronous local pipe, packet validation, deadline, and cleanup. `THUMBNAIL_CAPTURE_HELPER.md` owns the build, limits, and fixture checks.

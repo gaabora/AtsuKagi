@@ -29,6 +29,7 @@ class SyntheticWorkspaces extends AKPlugin {
     this._stateLoadWarning := false
     this._overviewRuntime := 0
     this._overviewHost := 0
+    this._prewarmTimer := 0
     this._useOverviewV2 := false
     this._overviewRightButtonContext := this._allowDesktopRightButton.Bind(this)
     this._placementBackend := 0
@@ -229,7 +230,21 @@ class SyntheticWorkspaces extends AKPlugin {
     if (HasMethod(this.App, "_findPluginInstanceById"))
       this._winDragSnapProvider := this.App._findPluginInstanceById("WinDrag")
     this._inputReady := true
+    ; Prepare the overview page after startup, so the first open is fast. The delay keeps it out of the startup work.
+    if (this._useOverviewV2 && IsObject(this._overviewHost) && HasMethod(this._overviewHost, "Prewarm")) {
+      this._prewarmTimer := this._prewarmOverview.Bind(this)
+      SetTimer(this._prewarmTimer, -2500)
+    }
     return this._configureWorkspaceInput()
+  }
+
+  _prewarmOverview() {
+    this._prewarmTimer := 0
+    if (!this._inputReady || !IsObject(this._overviewHost))
+      return
+    try this._overviewHost.Prewarm()
+    catch Error as prewarmError
+      try this._diagnostics.Write("overview.prewarm", Map("result", "failed", "reason", prewarmError.Message), -1, "warning")
   }
 
   OnConfigChanged(key, value) {
@@ -578,6 +593,9 @@ class SyntheticWorkspaces extends AKPlugin {
 
   _shutdown() {
     this._inputReady := false
+    if (IsObject(this._prewarmTimer))
+      SetTimer(this._prewarmTimer, 0)
+    this._prewarmTimer := 0
     this._unregisterExitCallback()
     try {
       try this._closeWorkspaceInput()
