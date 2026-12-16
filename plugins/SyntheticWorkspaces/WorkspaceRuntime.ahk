@@ -51,6 +51,7 @@ class SyntheticWorkspaceRuntime {
     this._lastStackRepairAt := 0
     this._stackRepairTimer := ObjBindMethod(this, "_onStackRepairTimer")
     this._queuedRepairSwitch := ""
+    this._activationFollowHwnd := 0
     this._nativeEventCallback := this._handleNativeWindowEvent.Bind(this)
     this._reconciliationCallback := this.Reconcile.Bind(this)
     this._isRunning := false
@@ -138,6 +139,7 @@ class SyntheticWorkspaceRuntime {
     if (!this._isRunning)
       return false
     this._queuedRepairSwitch := ""
+    this._activationFollowHwnd := 0
     SetTimer(this._stackRepairTimer, 0)
     this._lastStackRepairAt := 0
     this._stopThumbnails()
@@ -2446,6 +2448,17 @@ class SyntheticWorkspaceRuntime {
     this._stackRepairTrigger := ""
     activeWorkspaceId := this.Model.GetActiveWorkspaceId()
     foregroundRecord := this.Cache.GetByHwnd(this._getForegroundHwnd())
+    ; The user activated a window on another workspace while Haribol was busy. If it still has focus, follow it with a switch. A repair would hide it again.
+    followHwnd := this._activationFollowHwnd
+    this._activationFollowHwnd := 0
+    if (followHwnd && IsObject(foregroundRecord) && foregroundRecord.Hwnd = followHwnd && this._isManageableRecord(foregroundRecord)
+      && foregroundRecord.WorkspaceId != "" && foregroundRecord.WorkspaceId != activeWorkspaceId) {
+      this._trace("switch.follow-activation", Map("command", "SwitchWorkspace", "destinationWorkspaceId", foregroundRecord.WorkspaceId, "runtimeRecordId", foregroundRecord.RuntimeRecordId, "result", "requested"))
+      try this.SwitchWorkspace(foregroundRecord.WorkspaceId)
+      catch Error as followError
+        this._reportFailure(followError.Message)
+      return
+    }
     preserveForeground := !IsObject(foregroundRecord) || !this._isManageableRecord(foregroundRecord) || foregroundRecord.WorkspaceId = "" || foregroundRecord.WorkspaceId = activeWorkspaceId
     details := Map("command", "RepairWorkspaceStack", "reason", repairReason)
     this._repairingWorkspaceStack := true
@@ -2689,9 +2702,11 @@ class SyntheticWorkspaceRuntime {
     if (eventType = "activate" && this._isManageableRecord(record)) {
       this._recordFocus(record, eventData.Get("eventTime", 0))
       if (IsObject(this.PlacementBackend) && this.IsSwitchingEnabled() && record.WorkspaceId != "" && record.WorkspaceId != this.Model.GetActiveWorkspaceId()) {
-        if (this.IsBusy() || this.IsBackgroundWorkPaused() || (IsObject(this.WindowEventService) && HasMethod(this.WindowEventService, "IsDeliveringEvent") && this.WindowEventService.IsDeliveringEvent()))
+        ; A switch cannot start inside event delivery or another transaction. Remember the window, so the next repair switches to its workspace instead of hiding it again (Alt+Tab).
+        if (this.IsBusy() || this.IsBackgroundWorkPaused() || (IsObject(this.WindowEventService) && HasMethod(this.WindowEventService, "IsDeliveringEvent") && this.WindowEventService.IsDeliveringEvent())) {
+          this._activationFollowHwnd := windowHwnd
           this._requestStackRepair(true, "inactive-window-activated")
-        else {
+        } else {
           try this.SwitchWorkspace(record.WorkspaceId)
           catch Error as activationSwitchError
             this._reportFailure(activationSwitchError.Message)

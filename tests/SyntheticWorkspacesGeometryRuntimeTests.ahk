@@ -396,6 +396,23 @@ class SyntheticWorkspacesGeometryRuntimeTests {
       } finally fixture.Stop()
    }
 
+   T_AltTabToAWindowOnAnotherWorkspaceWhileBusyFollowsItWithASwitch() {
+      fixture := SyntheticGeometryRuntimeFixture(false, true)
+      try {
+         Yunit.Assert(fixture.Runtime.SwitchWorkspace(fixture.DestinationWorkspaceId))
+         ; Alt+Tab brings back the window of the source workspace while Haribol is busy.
+         fixture.Placement.ForegroundHwnd := 1001
+         fixture.Runtime._preparingOperation := true
+         fixture.Runtime._handleNativeWindowEvent(Map("type", "activate", "hwnd", 1001))
+         fixture.Runtime._preparingOperation := false
+         Yunit.Assert(fixture.Model.GetActiveWorkspaceId() = fixture.DestinationWorkspaceId && fixture.Runtime._stackRepairRequested, "a busy runtime only remembers the activation")
+         fixture.Runtime._lastStackRepairAt := 0
+         fixture.Runtime._repairWorkspaceStack()
+         Yunit.Assert(fixture.Model.GetActiveWorkspaceId() = fixture.SourceWorkspaceId, "the next repair switches to the workspace of the activated window")
+         Yunit.Assert(fixture.Snapshots.SnapshotsByHwnd[1001]["geometry"]["left"] = 100, "the activated window is visible, not hidden again")
+      } finally fixture.Stop()
+   }
+
    T_CoverModeKeepsInactiveWindowsOnScreenBelowTheCovers() {
       fixture := SyntheticGeometryRuntimeFixture()
       try {
