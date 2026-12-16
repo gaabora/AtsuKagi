@@ -17,6 +17,8 @@ class SyntheticOverviewProxyChannelDouble {
     this.Full := false
     this.FailPoll := false
     this.Closed := false
+    ; Packets that the real pipe has not written yet.
+    this.Queue := []
   }
 
   Send(kind, payload) {
@@ -225,9 +227,30 @@ class SyntheticWorkspacesOverviewProxyTests {
     Yunit.assert(!this.Proxy.Broken && this.Proxy.GetTransitionAnchor() = 0, "a late cover is ignored")
   }
 
-  T08_NoThumbnailYetButASafeAnswer() {
+  T08_ThumbnailsGoToTheWorkerAndWaitWhenTheChannelIsBusy() {
     this.Proxy.Open(this.Callback, Map())
-    Yunit.assert(!this.Proxy.SendThumbnail(1, "runtime-1", 1, "data:image/jpeg;base64,AA") && this.Proxy.LastError != "")
-    Yunit.assert(this.Proxy.IsOpen(), "a missing feature does not stop the overview")
+    Yunit.assert(this.Proxy.SendThumbnail(1, "runtime-1", 1, "data:image/jpeg;base64,/9j/AA") && this.Channel.Last()["kind"] = "thumbnail" && this.Channel.Last()["payload"]["runtimeRecordId"] = "runtime-1")
+    loop 12
+      this.Channel.Queue.Push(A_Index)
+    sent := this.Channel.Sent.Length
+    Yunit.assert(this.Proxy.SendThumbnail(1, "runtime-2", 1, "data:image/jpeg;base64,/9j/BB") && this.Proxy.SendThumbnail(1, "runtime-2", 2, "data:image/jpeg;base64,/9j/CC") && this.Proxy.SendThumbnail(1, "runtime-2", 1, "data:image/jpeg;base64,/9j/DD"), "a busy channel keeps the frame")
+    Yunit.assert(this.Channel.Sent.Length = sent && !this.Proxy.Broken, "nothing is written while the queue is busy")
+    this.Proxy.Pump()
+    Yunit.assert(this.Channel.Sent.Length = sent, "the frame still waits")
+    this.Channel.Queue := []
+    this.Proxy.Pump()
+    frames := []
+    for packet in this.Channel.Sent {
+      if (packet["kind"] = "thumbnail")
+        frames.Push(packet["payload"])
+    }
+    Yunit.assert(frames.Length = 2 && frames[2]["generation"] = 2 && frames[2]["dataUri"] = "data:image/jpeg;base64,/9j/CC", "only the newest frame of the window is sent")
+    loop 12
+      this.Channel.Queue.Push(A_Index)
+    this.Proxy.SendThumbnail(1, "runtime-3", 1, "data:image/jpeg;base64,/9j/EE")
+    this.Proxy.Hide()
+    this.Channel.Queue := []
+    this.Proxy.Pump()
+    Yunit.assert(this.Channel.Last()["kind"] != "thumbnail" && !this.Proxy.SendThumbnail(1, "runtime-4", 1, "data:image/jpeg;base64,/9j/FF"), "a hidden overview gets no frames")
   }
 }

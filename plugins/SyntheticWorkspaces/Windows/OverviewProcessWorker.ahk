@@ -121,6 +121,9 @@ class WindowsSyntheticOverviewProcessWorker {
           this.Host.SendDiagnostics(payload.Get("snapshot", Map()))
         case "input":
           this.Host.SendInput(payload.Get("action", ""), payload.Get("keyId", ""))
+        case "thumbnail":
+          ; The host checks the session, the IDs and the JPEG data URI itself.
+          this.Host.SendThumbnail(payload.Get("sessionId", 0), payload.Get("runtimeRecordId", ""), payload.Get("generation", 0), payload.Get("dataUri", ""))
         case "forget-thumbnail":
           this.Host.ForgetThumbnail(payload.Get("runtimeRecordId", ""), payload.Get("generation", 0))
         case "accepted":
@@ -151,6 +154,11 @@ class WindowsSyntheticOverviewProcessWorker {
             throw Error("Unknown overview process command")
           response := this.HandleCommand(payload.Get("name", ""), payload.Get("request", Map()))
           this.Pipe.Send("test-result", Map("response", response))
+        case "test-thumbnails":
+          if (!this.HiddenTest)
+            throw Error("Unknown overview process command")
+          frames := this.Host._openGroup.Thumbnails
+          this.Pipe.Send("test-result", Map("response", Map("count", frames.Count, "has", frames.Has(payload.Get("runtimeRecordId", "")))))
         default:
           throw Error("Unknown overview process command")
       }

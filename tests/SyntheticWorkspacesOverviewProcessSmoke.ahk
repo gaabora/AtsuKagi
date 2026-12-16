@@ -28,6 +28,7 @@ class SmokeOverviewChannel {
     for packet in this._read()
       this.Held.Push(packet)
   }
+  Queue => this.Pipe.Queue
   Send(kind, payload) => this.Pipe.Send(kind, payload)
   Close() => this.Pipe.Close()
   Poll() {
@@ -111,6 +112,22 @@ try {
   PumpUntil(proxy, () => channel.TestResults.Length = 1, 8000, "command reply")
   response := channel.TestResults[1]["response"]
   CheckOverviewProcess(commands.Length = 1 && commands[1] = "SwitchWorkspace" && response["ok"] && response["requestId"] = "smoke-1" && response["name"] = "SwitchWorkspace", "A view command runs in Haribol and its reply returns to the view")
+
+  ; Haribol captures a thumbnail and the worker shows it. A real-size frame passes the pipe; a flood drops frames but never breaks the channel.
+  jpeg := "data:image/jpeg;base64,/9j/"
+  loop 4000
+    jpeg .= "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFB"
+  CheckOverviewProcess(proxy.SendThumbnail(1, "runtime-7", 3, jpeg), "A thumbnail of " StrLen(jpeg) " characters is queued")
+  dropped := 0
+  loop 30
+    dropped += !proxy.SendThumbnail(1, "runtime-flood-" A_Index, 1, "data:image/jpeg;base64,/9j/" A_Index "AAAA")
+  CheckOverviewProcess(!dropped && !proxy.Broken && proxy._waitingThumbnails.Count, "A flood of thumbnails waits in Haribol (" proxy._waitingThumbnails.Count ") and keeps the channel")
+  PumpUntil(proxy, () => !pipe.Queue.Length && !proxy._waitingThumbnails.Count, 8000, "thumbnail drain")
+  pipe.Send("test-thumbnails", Map("runtimeRecordId", "runtime-7"))
+  PumpUntil(proxy, () => channel.TestResults.Length = 2, 8000, "thumbnail count")
+  frames := channel.TestResults[2]["response"]
+  CheckOverviewProcess(frames["has"] && frames["count"] = 31, "The worker shows every thumbnail, also the ones that waited: " frames["count"])
+  channel.TestResults.RemoveAt(2)
 
   ; The hidden view has no focus, so the worker refuses the cover. The answer comes over the real pipe, and no cover stays.
   startedAt := A_TickCount

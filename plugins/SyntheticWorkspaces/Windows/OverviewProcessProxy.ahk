@@ -1,4 +1,5 @@
 #Include OverviewTransitionLayer.ahk
+#Include OverviewProcessPipe.ahk
 
 ; The Haribol side of the separate overview process (step 1 of the overview process plan).
 ; It has the methods of WindowsSyntheticWorkspaceOverviewHost that the overview runtime and the plugin call. Each call becomes a packet on the channel; the proxy never waits for the worker.
@@ -33,6 +34,7 @@ class WindowsSyntheticOverviewProcessProxy {
     this._pumping := false
     this._transition := 0
     this._held := []
+    this._waitingThumbnails := Map()
     this.LastPacketAt := 0
     this._lastPingAt := A_TickCount
     this.Broken := false
@@ -82,6 +84,7 @@ class WindowsSyntheticOverviewProcessProxy {
     this._isOpen := false
     this._report["editorFocused"] := false
     ; The runtime reveals the desktop first and then hides with keepTransition, so the reveal animation can end in the worker.
+    this._waitingThumbnails.Clear()
     if (!keepTransition)
       this._transition := 0
     if (wasOpen && !this.Broken) {
@@ -119,11 +122,46 @@ class WindowsSyntheticOverviewProcessProxy {
   CancelActivity() => this._cancelTimer("activity")
   CancelDiagnostics() => this._cancelTimer("diagnostics")
 
-  ; TODO(overview process step 3): the worker captures its own thumbnails. Until then the process overview has no thumbnails.
+  ; Haribol captures the thumbnails, so its capture rules stay in one place; the frame goes to the worker as a packet.
+  ; When the channel queue is nearly full, the newest frame of each window waits here and Pump sends it later. It never breaks the channel, and commands and replies keep room in the queue.
+  static THUMBNAIL_QUEUE_ROOM := 6
+  static THUMBNAIL_URI_LIMIT := 349551
+  static THUMBNAIL_WAITING_LIMIT := 64
+
   SendThumbnail(sessionId, runtimeRecordId, generation, dataUri) {
-    this.LastError := "Thumbnails are not available in the separate overview process yet"
-    return false
+    if (!this._isOpen || this.Broken || Type(runtimeRecordId) != "String" || Type(dataUri) != "String" || StrLen(dataUri) > WindowsSyntheticOverviewProcessProxy.THUMBNAIL_URI_LIMIT)
+      return false
+    frame := Map("sessionId", sessionId, "runtimeRecordId", runtimeRecordId, "generation", generation, "dataUri", dataUri)
+    if (!this._waitingThumbnails.Count && this._thumbnailRoom())
+      return this._send("thumbnail", frame)
+    waiting := this._waitingThumbnails.Get(runtimeRecordId, 0)
+    if (IsObject(waiting) && waiting["generation"] > generation)
+      return true
+    if (!IsObject(waiting) && this._waitingThumbnails.Count >= WindowsSyntheticOverviewProcessProxy.THUMBNAIL_WAITING_LIMIT) {
+      this.LastError := "The overview process channel is busy. The thumbnail waits for the next capture"
+      return false
+    }
+    this._waitingThumbnails[runtimeRecordId] := frame
+    return true
   }
+
+  _thumbnailRoom() => this._queuedPackets() <= WindowsSyntheticOverviewProcessPipe.MaxQueued - WindowsSyntheticOverviewProcessProxy.THUMBNAIL_QUEUE_ROOM
+
+  _sendWaitingThumbnails() {
+    if (!this._isOpen) {
+      this._waitingThumbnails.Clear()
+      return
+    }
+    while (this._waitingThumbnails.Count && this._thumbnailRoom() && !this.Broken) {
+      for runtimeRecordId, frame in this._waitingThumbnails {
+        this._waitingThumbnails.Delete(runtimeRecordId)
+        this._send("thumbnail", frame)
+        break
+      }
+    }
+  }
+
+  _queuedPackets() => this.Channel.HasProp("Queue") && this.Channel.Queue is Array ? this.Channel.Queue.Length : 0
 
   ForgetThumbnail(runtimeRecordId, generation) => this._sendWhileOpen("forget-thumbnail", Map("runtimeRecordId", runtimeRecordId, "generation", generation))
 
@@ -308,6 +346,8 @@ class WindowsSyntheticOverviewProcessProxy {
       }
       handled += 1
     }
+    if (!this.Broken && this._waitingThumbnails.Count)
+      this._sendWaitingThumbnails()
     if (!this.Broken && A_TickCount - this._lastPingAt >= WindowsSyntheticOverviewProcessProxy.PING_MS) {
       this._lastPingAt := A_TickCount
       this._send("ping", Map())

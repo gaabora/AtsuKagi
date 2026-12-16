@@ -395,7 +395,7 @@ The optional v2 grid includes outline settings, freeform placement, and optional
 <a id="overview-12"></a>
 ## OVERVIEW-12: Optional TypeScript overview
 
-- `OverviewInSeparateProcess` (test, off by default) runs the new overview in its own AutoHotkey process. The overview then closes on its own when Haribol does not answer in 1.5 s. When the process does not start or breaks, the local overview takes over. It has the desktop transition but no thumbnails yet.
+- `OverviewInSeparateProcess` (test, off by default) runs the new overview in its own AutoHotkey process. The overview then closes on its own when Haribol does not answer in 1.5 s. When the process does not start or breaks, the local overview takes over. Haribol still captures the thumbnails and sends them to the process. The zoom cover has no warm thumbnails there yet.
 - `UseOverviewV2` selects the new local page at app load. The old overview and the settings WebView keep their own JavaScript. The new page uses Bun for build and tests, with no server during use.
 - Request a 48 px native icon for the new overview. Prefer the large fallback when this size is not available. Keep transparent PNG data in a bounded memory cache and preserve both alpha and legacy masks.
 - Keep an open WebView and a small set of decoded previews in memory after hide. A new overview session still needs current state. Do not show a parked image until the host checks the live window, capture policy, protection, and exact generation. A clear packet revokes the image. Never store these images on disk.
