@@ -108,6 +108,8 @@ class SyntheticWorkspaceRuntime {
         this._reportStartupStage("Starting window events")
         if (HasProp(this.WindowEventService, "OnBatchCompleted"))
           this.WindowEventService.OnBatchCompleted := this._flushWindowEventBatch.Bind(this)
+        if (HasProp(this.WindowEventService, "OnHandlerError"))
+          this.WindowEventService.OnHandlerError := this._onWindowEventHandlerError.Bind(this)
         this.WindowEventService.Start(this._nativeEventCallback, this._reconciliationCallback)
       }
       this._switchingEnabled := true
@@ -2812,6 +2814,22 @@ class SyntheticWorkspaceRuntime {
       this._keepUserGeometry(record)
     return true
   }
+  ; An event handler threw. The event service skipped the event and asked for a full refresh. Log the place in the code so the bug can be found.
+  _onWindowEventHandlerError(description, eventData) {
+    this._eventHandlerErrorCount := (this.HasOwnProp("_eventHandlerErrorCount") ? this._eventHandlerErrorCount : 0) + 1
+    count := this._eventHandlerErrorCount
+    if (count > 5 && Mod(count, 100) != 0)
+      return
+    details := Map("reason", description, "count", count)
+    if (eventData is Map) {
+      details["eventType"] := eventData.Get("type", "")
+      record := this.Cache.GetByHwnd(eventData.Get("hwnd", 0))
+      if (IsObject(record))
+        details["appName"] := record.ExecutableName
+    }
+    try this.Diagnostics.Write("event.handler-error", details, -1, "error")
+  }
+
   _drainCapturedWindowEvents(markPendingAsStale:=true) {
     if (!IsObject(this.WindowEventService) || !HasMethod(this.WindowEventService, "DrainPending")) {
       this._flushWindowEventBatch(true)

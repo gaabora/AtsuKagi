@@ -185,7 +185,7 @@ Drag eligibility and workspace eligibility are different. Do not reuse a private
 
 Use a low-rate reconciliation scan, recommended every one or two seconds, to find missed events. Scan only properties needed to repair the model. Pause or reduce scanning while a switch transaction applies.
 
-Native events during a placement pass only update observed state. They never stop, repeat or roll back the pass. A user move of a window that the pass does not move is kept. Only an event-delivery failure stops switching.
+Native events during a placement pass only update observed state. They never stop, repeat or roll back the pass. A user move of a window that the pass does not move is kept. Only an event-delivery failure (a lost event, such as a queue overflow) stops switching. An error in the handling of one event skips that event, is logged as `event.handler-error` with its place in the code, and starts a full refresh.
 
 <a id="state-6"></a>
 ## STATE-6: Workspace switching and recovery

@@ -1178,10 +1178,16 @@ class SyntheticWorkspacesSwitchTests {
       placement := SyntheticWorkspacePlacementBackendTestDouble()
       runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, events, placement)
       runtime.Start()
+      ; A bug in one event handler skips that event. It must not stop switching or restore every window.
       events._eventCallback := (eventData) => Integer("invalid event callback")
       events._queueWindowEvent(Map("type", "geometry", "hwnd", 4201, "nativeEvent", 0, "eventTime", 1))
       try runtime.Reconcile()
-      Yunit.assert(!runtime.IsSwitchingEnabled() && placement.EmergencyCount = 1 && runtime.LastSwitchError != "", "a broken delivery callback must not leave windows behind covers")
+      Yunit.assert(runtime.IsSwitchingEnabled() && placement.EmergencyCount = 0 && events.HandlerErrorCount = 1, "a handler error must not stop switching")
+      ; A lost event (queue overflow) still stops switching and returns every window.
+      events._eventDeliveryError := "Native window event queue overflow"
+      events._queueWindowEvent(Map("type", "geometry", "hwnd", 4201, "nativeEvent", 0, "eventTime", 2))
+      try runtime.Reconcile()
+      Yunit.assert(!runtime.IsSwitchingEnabled() && placement.EmergencyCount = 1 && runtime.LastSwitchError != "", "a lost event must not leave windows behind covers")
       runtime.Stop()
    }
 

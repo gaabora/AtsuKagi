@@ -681,9 +681,15 @@ class SyntheticWorkspacesWindowsContractTests {
     eventService.Stop()
     Yunit.Assert(!eventService._pendingEvents.Length && !eventService._eventDrainScheduled && !eventService._eventDeliveryError, "stop must clear the queue, worker, and failure state")
     failing := SyntheticWorkspaceContractEventService()
-    failing._eventCallback := (eventData) => Integer("invalid delivery")
+    failing._eventCallback := (eventData) => (eventData["hwnd"] = 101 ? Map()["missing"] : failing.Events.Push(eventData))
+    reported := []
+    failing.OnHandlerError := (description, eventData) => reported.Push(description)
     failing._queueWindowEvent(Map("type", "create", "hwnd", 101, "nativeEvent", 0, "eventTime", 1))
-    Yunit.Assert(failing.DrainPending()["status"] = "failed" && failing.LastCallbackError != "", "callback failures must be sticky until cleanup")
+    failing._queueWindowEvent(Map("type", "create", "hwnd", 102, "nativeEvent", 0, "eventTime", 2))
+    result := failing.DrainPending()
+    Yunit.Assert(result["status"] = "settled" && failing.HandlerErrorCount = 1 && failing.Events.Length = 1 && failing.Events[1]["hwnd"] = 102, "a handler error skips only its own event; result=" result["status"])
+    Yunit.Assert(reported.Length = 1 && InStr(reported[1], "at SyntheticWorkspacesWindowsContractTests.ahk:"), "the report must name the place in the code; report=" (reported.Length ? reported[1] : ""))
+    failing.Stop()
   }
 
   T23_StackDiagnosticsDescribeOnlySafeWindowIdentity() {

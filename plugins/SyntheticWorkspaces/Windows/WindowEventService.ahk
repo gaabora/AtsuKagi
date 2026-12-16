@@ -40,6 +40,23 @@ class WindowsSyntheticWorkspaceWindowEventService {
     this._isRunning := false
     this.LastCallbackError := ""
     this.OnBatchCompleted := 0
+    ; Called with (description, eventData) when the event handler throws. See DrainPending.
+    this.OnHandlerError := 0
+    this.HandlerErrorCount := 0
+  }
+
+  ; Describe an error with its place in the code, for the log.
+  static DescribeError(caughtError) {
+    description := caughtError.Message
+    if (caughtError.HasProp("Extra") && caughtError.Extra != "")
+      description .= " (" caughtError.Extra ")"
+    if (caughtError.HasProp("File") && caughtError.File != "") {
+      SplitPath(caughtError.File, &fileName)
+      description .= " at " fileName ":" caughtError.Line
+    }
+    if (caughtError.HasProp("Stack") && caughtError.Stack != "")
+      description .= " stack: " SubStr(RegExReplace(caughtError.Stack, "\s*\R\s*", " | "), 1, 900)
+    return description
   }
 
   Start(eventCallback, reconciliationCallback) {
@@ -105,11 +122,14 @@ class WindowsSyntheticWorkspaceWindowEventService {
           if (!byType.Count)
             this._coalescibleByHwnd.Delete(windowHwnd)
         }
+        ; A handler error is a bug in the handling of one event, not a lost event. Skip the event, report it, and refresh the cache from the real windows. Before, it stopped switching and restored every window.
         try this._eventCallback.Call(eventData)
-        catch Error as deliveryError {
-          this._eventDeliveryError := deliveryError.Message
-          this.LastCallbackError := deliveryError.Message
-          break
+        catch Error as handlerError {
+          this.HandlerErrorCount += 1
+          this.LastCallbackError := WindowsSyntheticWorkspaceWindowEventService.DescribeError(handlerError)
+          if (IsObject(this.OnHandlerError))
+            try this.OnHandlerError.Call(this.LastCallbackError, eventData)
+          try this.RequestReconciliation()
         }
         delivered += 1
         if (this._eventDeliveryError != "" || A_TickCount - startedAt >= maxDurationMs)
@@ -117,9 +137,12 @@ class WindowsSyntheticWorkspaceWindowEventService {
       }
       if (delivered && this._eventDeliveryError = "" && IsObject(this.OnBatchCompleted)) {
         try this.OnBatchCompleted.Call()
-        catch Error as deliveryError {
-          this._eventDeliveryError := deliveryError.Message
-          this.LastCallbackError := deliveryError.Message
+        catch Error as batchError {
+          this.HandlerErrorCount += 1
+          this.LastCallbackError := WindowsSyntheticWorkspaceWindowEventService.DescribeError(batchError)
+          if (IsObject(this.OnHandlerError))
+            try this.OnHandlerError.Call(this.LastCallbackError, 0)
+          try this.RequestReconciliation()
         }
       }
     } finally {
