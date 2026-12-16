@@ -120,6 +120,18 @@ class SyntheticWorkspaceOverviewRuntime {
     return this._open
   }
 
+  ; Change the view host, for example to the separate overview process or back to the local WebView. Only while the overview is closed.
+  UseHost(host) {
+    if (this._open || this._commandScopeDepth || !IsObject(host))
+      return false
+    if (host = this.Host)
+      return true
+    host.OnCommandStarted := this._beginCommandScope.Bind(this)
+    host.OnCommandFinished := this._endCommandScope.Bind(this)
+    this.Host := host
+    return true
+  }
+
   Show() {
     if (this._commandScopeDepth)
       throw Error("Wait for the overview command to finish")

@@ -35,6 +35,8 @@ class WindowsSyntheticOverviewProcessProxy {
     this.OnTiming := 0
     this.OnClosed := 0
     this.OnBroken := 0
+    this.OnReady := 0
+    this.Ready := false
     this.Diagnostics := 0
     this.DesktopTransitionMode := "fade"
     this.FadeToBlackMs := 0
@@ -58,6 +60,8 @@ class WindowsSyntheticOverviewProcessProxy {
     this._commandCallback := commandCallback
     payload := Map("state", state, "dimOtherMonitors", !!dimOtherMonitors, "showOnAllMonitors", !!showOnAllMonitors,
       "transitionMode", this.DesktopTransitionMode)
+    ; Haribol has the foreground after the hotkey. Let the worker take it, so its overview gets the keyboard.
+    this._allowForeground()
     if (!this._send("open", payload))
       throw Error(this.LastError)
     this._isOpen := true
@@ -117,13 +121,7 @@ class WindowsSyntheticOverviewProcessProxy {
   ; Icons are read from native windows, so Haribol reads them and puts them in the state.
   ResolveIcon(record) => IsObject(this._iconHost) ? this._iconHost.ResolveIcon(record) : ""
 
-  ; TODO(overview process step 4): the desktop transition needs the view in front. Until then a switch from the process overview has no transition, as when a transition cannot start.
-  BeginDesktopTransition(workspaceId:="", readWarmFrame:=0) {
-    this.LastError := "The separate overview process has no desktop transition yet"
-    return false
-  }
-
-  FinishDesktopTransition(success) => false
+  ; TODO(overview process step 4): the desktop transition needs the view in front. Until then the proxy has no BeginDesktopTransition or FinishDesktopTransition, so the runtime switches without a transition, as for a host without one. A host that has the methods but refuses would stop every switch.
   GetTransitionAnchor() => 0
   RepairTransitionAfterFocus(focusHwnd) => false
   Prewarm() => false
@@ -177,7 +175,11 @@ class WindowsSyntheticOverviewProcessProxy {
           this._cancelTimers()
           if (IsObject(this.OnClosed))
             try this.OnClosed.Call(payload.Get("requestId", ""))
-        case "ready", "opened", "alive", "pong":
+        case "ready":
+          this.Ready := true
+          if (IsObject(this.OnReady))
+            try this.OnReady.Call()
+        case "opened", "alive", "pong":
           ; Only proof that the worker still runs; LastPacketAt is set above.
           handled += 0
         default:
@@ -323,6 +325,11 @@ class WindowsSyntheticOverviewProcessProxy {
   }
 
   _foregroundHwnd() => DllCall("GetForegroundWindow", "Ptr")
+
+  _allowForeground() {
+    if (this.WorkerPid)
+      DllCall("AllowSetForegroundWindow", "UInt", this.WorkerPid)
+  }
 
   _windowPid(windowHwnd) {
     processId := 0

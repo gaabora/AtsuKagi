@@ -169,7 +169,7 @@ class SyntheticWorkspacesOverviewProxyTests {
   T08_NoThumbnailOrTransitionYetButASafeAnswer() {
     this.Proxy.Open(this.Callback, Map())
     Yunit.assert(!this.Proxy.SendThumbnail(1, "runtime-1", 1, "data:image/jpeg;base64,AA") && this.Proxy.LastError != "")
-    Yunit.assert(!this.Proxy.BeginDesktopTransition("workspace-1") && !this.Proxy.FinishDesktopTransition(true) && this.Proxy.GetTransitionAnchor() = 0)
+    Yunit.assert(!HasMethod(this.Proxy, "BeginDesktopTransition") && !HasMethod(this.Proxy, "FinishDesktopTransition") && this.Proxy.GetTransitionAnchor() = 0, "no transition methods, so a switch runs without one")
     Yunit.assert(this.Proxy.IsOpen(), "a missing feature does not stop the overview")
   }
 }

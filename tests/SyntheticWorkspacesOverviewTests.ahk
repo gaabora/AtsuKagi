@@ -5,6 +5,7 @@
 #Include ..\plugins\SyntheticWorkspaces\OverviewRuntime.ahk
 #Include ..\plugins\SyntheticWorkspaces\WorkspaceStateSchema.ahk
 #Include ..\plugins\SyntheticWorkspaces\RuntimeWindowCache.ahk
+#Include ..\plugins\SyntheticWorkspaces\Windows\OverviewProcessProxy.ahk
 
 if (A_Args.Length && A_Args[1] = "--cli")
   Yunit.Use(YunitStdOut).Test(SyntheticWorkspacesOverviewTests)
@@ -318,6 +319,35 @@ class SyntheticOverviewHostDouble {
   }
 }
 
+; A channel to the separate overview process, without a process.
+class SyntheticOverviewProcessChannelDouble {
+  __New() {
+    this.Sent := []
+    this.Incoming := []
+  }
+  Send(kind, payload) {
+    this.Sent.Push(Map("kind", kind, "payload", payload))
+    return true
+  }
+  Poll() {
+    packets := this.Incoming
+    this.Incoming := []
+    return packets
+  }
+  Close() {
+  }
+  Receive(kind, payload) => this.Incoming.Push(Map("version", 1, "kind", kind, "payload", payload))
+  LastReply() {
+    index := this.Sent.Length
+    while (index >= 1) {
+      if (this.Sent[index]["kind"] = "reply")
+        return this.Sent[index]["payload"]
+      index -= 1
+    }
+    return 0
+  }
+}
+
 class SyntheticOverviewFixture {
   __New() {
     this.Runtime := SyntheticOverviewRuntimeDouble()
@@ -545,6 +575,37 @@ class SyntheticWorkspacesOverviewTests {
       Yunit.assert(fixture.Overview.Show(), "open one overview session")
       Yunit.assert(fixture.Host.OpenCount = 1 && fixture.Host.ShowOnAllMonitors && !fixture.Host.DimOtherMonitors)
       Yunit.assert(fixture.Overview.Hide() && fixture.Host.HideCount = 1 && fixture.Runtime.RestoreCount = 1)
+    } finally fixture.Stop()
+  }
+
+  T00b_UseHostChangesTheViewOnlyWhileClosed() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      oldHost := fixture.Host
+      newHost := SyntheticOverviewHostDouble()
+      fixture.Overview.Show()
+      Yunit.assert(!fixture.Overview.UseHost(newHost) && fixture.Overview.Host = oldHost, "an open overview keeps its host")
+      fixture.Overview.Hide()
+      Yunit.assert(fixture.Overview.UseHost(newHost) && fixture.Overview.Host = newHost && newHost.HasProp("OnCommandStarted") && IsObject(newHost.OnCommandStarted), "a closed overview takes the new host with the command callbacks")
+      Yunit.assert(fixture.Overview.Show() && newHost.OpenCount = 1, "the next open uses the new host")
+      fixture.Overview.Hide()
+      Yunit.assert(fixture.Overview.UseHost(oldHost) && fixture.Overview.Host = oldHost, "the old host comes back after a fallback")
+    } finally fixture.Stop()
+  }
+
+  T00c_ProcessOverviewSwitchesWithoutATransition() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Overview.UseOverviewV2 := true
+      channel := SyntheticOverviewProcessChannelDouble()
+      proxy := WindowsSyntheticOverviewProcessProxy(channel, 0)
+      Yunit.assert(fixture.Overview.UseHost(proxy) && fixture.Overview.Show() && channel.Sent[channel.Sent.Length]["kind"] = "open", "the runtime opens the process overview")
+      state := fixture.Overview.GetState()
+      channel.Receive("command", Map("requestId", "process-switch", "name", "SwitchWorkspace", "request", Map("requestId", "process-switch", "basedOnRevision", state["commandRevision"], "workspaceId", "workspace-3"), "sentAt", A_TickCount))
+      proxy.Pump()
+      reply := channel.LastReply()
+      Yunit.assert(IsObject(reply) && reply["requestId"] = "process-switch" && reply["response"]["ok"], "the switch from the process overview succeeds: " jsongo.Stringify(reply))
+      Yunit.assert(fixture.Runtime.Model.GetActiveWorkspaceId() = "workspace-3" && !fixture.Overview.IsOpen(), "the workspace changed and the overview closed")
     } finally fixture.Stop()
   }
 

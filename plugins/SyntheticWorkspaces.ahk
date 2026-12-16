@@ -13,6 +13,8 @@
 #Include SyntheticWorkspaces\OverviewInputBindings.ahk
 #Include SyntheticWorkspaces\OverviewRuntime.ahk
 #Include SyntheticWorkspaces\Windows\OverviewHost.ahk
+#Include SyntheticWorkspaces\Windows\OverviewProcessPipe.ahk
+#Include SyntheticWorkspaces\Windows\OverviewProcessProxy.ahk
 #Include SyntheticWorkspaces\ThumbnailCoordinator.ahk
 #Include SyntheticWorkspaces\Windows\ThumbnailCaptureWorker.ahk
 #Include SyntheticWorkspaces\Windows\DiagnosticsFileBackend.ahk
@@ -30,6 +32,9 @@ class SyntheticWorkspaces extends AKPlugin {
     this._overviewRuntime := 0
     this._overviewHost := 0
     this._prewarmTimer := 0
+    this._overviewProcess := 0
+    this._overviewProcessPid := 0
+    this._overviewProcessTimer := 0
     this._useOverviewV2 := false
     this._overviewRightButtonContext := this._allowDesktopRightButton.Bind(this)
     this._placementBackend := 0
@@ -230,6 +235,9 @@ class SyntheticWorkspaces extends AKPlugin {
     if (HasMethod(this.App, "_findPluginInstanceById"))
       this._winDragSnapProvider := this.App._findPluginInstanceById("WinDrag")
     this._inputReady := true
+    processValue := this.Config.Has("OverviewInSeparateProcess") ? this.Config["OverviewInSeparateProcess"] : false
+    if (this._useOverviewV2 && (processValue = true || StrLower(Trim("" processValue)) = "true"))
+      this._startOverviewProcess()
     ; Prepare the overview page after startup, so the first open is fast. The delay keeps it out of the startup work.
     if (this._useOverviewV2 && IsObject(this._overviewHost) && HasMethod(this._overviewHost, "Prewarm")) {
       this._prewarmTimer := this._prewarmOverview.Bind(this)
@@ -359,13 +367,13 @@ class SyntheticWorkspaces extends AKPlugin {
   }
 
   _isInputBlocked() {
-    return this._inputRuntimeDisabled || this.App.IsInputRoutingBlocked() || (this._useOverviewV2 && IsObject(this._overviewHost) && HasMethod(this._overviewHost, "IsWorkspaceEditorFocused") && this._overviewHost.IsWorkspaceEditorFocused())
+    return this._inputRuntimeDisabled || this.App.IsInputRoutingBlocked() || (this._useOverviewV2 && IsObject(host := this._activeOverviewHost()) && HasMethod(host, "IsWorkspaceEditorFocused") && host.IsWorkspaceEditorFocused())
   }
 
   _writeWorkspaceGesture(details) => this._diagnostics.Write("input.gesture", details)
 
   _isOverviewInputActive() {
-    return this._overviewInputOpen && (!IsObject(this._overviewHost) || this._overviewHost.IsForeground())
+    return this._overviewInputOpen && (!IsObject(host := this._activeOverviewHost()) || host.IsForeground())
   }
 
   GetOverviewRightButtonContext() => this._useOverviewV2 ? this._overviewRightButtonContext : 0
@@ -377,7 +385,7 @@ class SyntheticWorkspaces extends AKPlugin {
     if (gesture = "off" || GetKeyState("LWin", "P") || GetKeyState("RWin", "P") || GetKeyState("Alt", "P") != (gesture = "alt-right") || GetKeyState("Ctrl", "P") != (gesture = "ctrl-right") || GetKeyState("Shift", "P") != (gesture = "shift-right"))
       return true
     MouseGetPos(,, &windowHwnd)
-    return !this._overviewHost.IsOpenViewWindow(windowHwnd)
+    return !this._activeOverviewHost().IsOpenViewWindow(windowHwnd)
   }
 
   _stopWorkspaceInput() {
@@ -520,7 +528,96 @@ class SyntheticWorkspaces extends AKPlugin {
 
   _isInternalWorkspaceWindow(windowHwnd) {
     return (IsObject(this._placementBackend) && this._placementBackend.IsInternalWindow(windowHwnd)) || (IsObject(this._overviewHost) && this._overviewHost.IsInternalWindow(windowHwnd))
+      || (IsObject(this._overviewProcess) && this._overviewProcess.IsInternalWindow(windowHwnd))
       || (IsObject(this._winDragSnapProvider) && HasMethod(this._winDragSnapProvider, "IsSnapGuideWindow") && this._winDragSnapProvider.IsSnapGuideWindow(windowHwnd))
+  }
+
+  ; The host that shows the overview now: the separate process when it is ready, else the local WebView.
+  _activeOverviewHost() => IsObject(this._overviewRuntime) && this._overviewRuntime.HasProp("Host") ? this._overviewRuntime.Host : this._overviewHost
+
+  ; Start the separate overview process (setting OverviewInSeparateProcess, off by default). The local overview works until the process reports ready, and again when the process breaks.
+  _startOverviewProcess() {
+    if (!this._useOverviewV2 || A_IsCompiled || IsObject(this._overviewProcess))
+      return false
+    workerPath := A_LineFile "\..\SyntheticWorkspaces\Windows\OverviewProcessWorker.ahk"
+    try {
+      guid := Buffer(16)
+      guidText := Buffer(78)
+      DllCall("ole32\CoCreateGuid", "Ptr", guid)
+      DllCall("ole32\StringFromGUID2", "Ptr", guid, "Ptr", guidText, "Int", 39)
+      pipeName := "HaribolOverview" Trim(StrGet(guidText), "{}")
+      pipe := WindowsSyntheticOverviewProcessPipe(pipeName, true)
+      Run('"' A_AhkPath '" "' workerPath '" "' pipeName '" ' ProcessExist() ' view', A_ScriptDir, "Hide", &workerPid)
+      pipe.ExpectedPid := workerPid
+      proxy := WindowsSyntheticOverviewProcessProxy(pipe, workerPid, this._overviewHost)
+      proxy.Diagnostics := this._diagnostics
+      proxy.OnReady := this._useOverviewProcess.Bind(this)
+      proxy.OnBroken := this._dropOverviewProcess.Bind(this)
+      proxy.OnClosed := this._onOverviewProcessClosed.Bind(this)
+      this._overviewProcess := proxy
+      this._overviewProcessPid := workerPid
+      proxy.StartPolling()
+      ; A worker that is not ready in 10 s is not used.
+      this._overviewProcessTimer := this._checkOverviewProcessStart.Bind(this)
+      SetTimer(this._overviewProcessTimer, -10000)
+      this._diagnostics.Write("overview.process", Map("result", "started"))
+      return true
+    } catch Error as startError {
+      this._diagnostics.Write("overview.process", Map("result", "failed", "reason", startError.Message), -1, "warning")
+      this._dropOverviewProcess(startError.Message)
+      return false
+    }
+  }
+
+  _useOverviewProcess() {
+    proxy := this._overviewProcess
+    if (!IsObject(proxy) || proxy.Broken)
+      return
+    if (!this._overviewRuntime.UseHost(proxy)) {
+      ; The local overview is open. Try again soon.
+      SetTimer(this._useOverviewProcess.Bind(this), -500)
+      return
+    }
+    this._diagnostics.Write("overview.process", Map("result", "ready"))
+  }
+
+  _checkOverviewProcessStart() {
+    this._overviewProcessTimer := 0
+    if (IsObject(this._overviewProcess) && !this._overviewProcess.Ready)
+      this._dropOverviewProcess("The overview process did not start in time")
+  }
+
+  ; The process broke or did not start: go back to the local overview.
+  _dropOverviewProcess(reason) {
+    proxy := this._overviewProcess
+    this._overviewProcess := 0
+    if (IsObject(this._overviewProcessTimer))
+      SetTimer(this._overviewProcessTimer, 0)
+    this._overviewProcessTimer := 0
+    if (IsObject(this._overviewRuntime) && IsObject(proxy) && this._overviewRuntime.Host = proxy)
+      this._restoreLocalOverview(proxy)
+    if (IsObject(proxy))
+      try proxy.Close()
+    if (this._overviewProcessPid && ProcessExist(this._overviewProcessPid))
+      try ProcessClose(this._overviewProcessPid)
+    this._overviewProcessPid := 0
+    try this._diagnostics.Write("overview.process", Map("result", "dropped", "reason", reason), -1, "warning")
+  }
+
+  ; Give the overview back to the local WebView. A running command keeps the host, so try again after it.
+  _restoreLocalOverview(proxy, attempt:=0) {
+    if (!IsObject(this._overviewRuntime) || this._overviewRuntime.Host != proxy)
+      return
+    if (this._overviewRuntime.IsOpen())
+      try this._overviewRuntime.Hide()
+    if (!this._overviewRuntime.UseHost(this._overviewHost) && attempt < 40)
+      SetTimer(this._restoreLocalOverview.Bind(this, proxy, attempt + 1), -250)
+  }
+
+  ; The worker closed the overview on its own, because Haribol did not answer in time.
+  _onOverviewProcessClosed(requestId) {
+    if (IsObject(this._overviewRuntime) && this._overviewRuntime.IsOpen() && this._overviewRuntime.Host = this._overviewProcess)
+      try this._overviewRuntime.Hide()
   }
 
   _readOverviewMoveSnap() {
@@ -596,6 +693,8 @@ class SyntheticWorkspaces extends AKPlugin {
     if (IsObject(this._prewarmTimer))
       SetTimer(this._prewarmTimer, 0)
     this._prewarmTimer := 0
+    if (IsObject(this._overviewProcess))
+      try this._dropOverviewProcess("Haribol is closing")
     this._unregisterExitCallback()
     try {
       try this._closeWorkspaceInput()
