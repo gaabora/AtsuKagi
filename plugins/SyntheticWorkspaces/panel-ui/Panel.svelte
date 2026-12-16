@@ -21,7 +21,10 @@
   function openMenu(event: MouseEvent, kind: 'window' | 'group' | 'toolbar', id: string) {
     event.preventDefault();
     const target = event.currentTarget as HTMLElement;
-    const point = kind !== 'window' ? menuPoint(edge, target.getBoundingClientRect(), window.devicePixelRatio) : { x: Math.round(event.clientX * window.devicePixelRatio), y: Math.round(event.clientY * window.devicePixelRatio) };
+    // A menu opens at the panel side of the button, so it never covers the panel. A window menu keeps the pointer position along the panel.
+    const rect = target.getBoundingClientRect();
+    const along = edge === 'left' || edge === 'right' ? { left: rect.left, right: rect.right, top: event.clientY, bottom: event.clientY } : { left: event.clientX, right: event.clientX, top: rect.top, bottom: rect.bottom };
+    const point = menuPoint(edge, kind === 'window' ? along : rect, window.devicePixelRatio);
     send('OpenPanelMenu', { kind, id, x: point.x, y: point.y });
   }
 

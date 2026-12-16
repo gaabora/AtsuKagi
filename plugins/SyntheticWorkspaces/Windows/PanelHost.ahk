@@ -172,14 +172,17 @@ class WindowsSyntheticWorkspacePanelHost {
     if (!IsObject(pending))
       return
     panelMenu := this._buildMenu(pending.Items, pending.Callback)
-    previousMode := A_CoordModeMenu
-    CoordMode("Menu", "Screen")
+    ; The menu opens away from the panel edge: above a bottom panel, left of a right panel. Menu.Show has no such option, so call TrackPopupMenuEx with the script window; its WM_COMMAND runs the item as Menu.Show does.
+    edge := this._settings.Get("edge", "bottom")
+    flags := 0x2 | (edge = "bottom" ? 0x20 : 0) | (edge = "right" ? 0x8 : 0)
     this._menuOpen := true
-    try panelMenu.Show(pending.X, pending.Y)
-    finally {
+    try {
+      DllCall("SetForegroundWindow", "Ptr", A_ScriptHwnd)
+      DllCall("TrackPopupMenuEx", "Ptr", panelMenu.Handle, "UInt", flags, "Int", pending.X, "Int", pending.Y, "Ptr", A_ScriptHwnd, "Ptr", 0)
+      ; Windows needs a message after the menu, or the next menu can close at once.
+      DllCall("PostMessageW", "Ptr", A_ScriptHwnd, "UInt", 0, "Ptr", 0, "Ptr", 0)
+    } finally
       this._menuOpen := false
-      CoordMode("Menu", previousMode)
-    }
   }
 
   _buildMenu(items, callback) {

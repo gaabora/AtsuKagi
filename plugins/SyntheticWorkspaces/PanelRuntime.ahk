@@ -397,6 +397,9 @@ class SyntheticWorkspacePanelRuntime {
       return Map("ok", true)
     } catch Error as commandError {
       this.LastError := commandError.Message
+      ; The view shows nothing for a refused command. The plugin writes it to the log.
+      if (HasProp(this, "OnCommandFailed") && IsObject(this.OnCommandFailed))
+        try this.OnCommandFailed.Call(commandName, commandError)
       return Map("ok", false, "error", commandError.Message)
     }
   }

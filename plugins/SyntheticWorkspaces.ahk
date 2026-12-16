@@ -153,6 +153,7 @@ class SyntheticWorkspaces extends AKPlugin {
         this._panelTrayHost := WindowsSyntheticWorkspacePanelTrayHost(this._panelRuntime.Tray, this._overviewHost._encodeIcon.Bind(this._overviewHost))
         this._panelRuntime.TrayHost := this._panelTrayHost
       }
+      this._panelRuntime.OnCommandFailed := this._logPanelCommandFailure.Bind(this)
     }
     this._service.StartupProgress := this._reportStartupStage.Bind(this)
   }
@@ -168,6 +169,11 @@ class SyntheticWorkspaces extends AKPlugin {
       this._errorLogger := this._logUnhandledError.Bind(this)
       OnError(this._errorLogger)
     }
+  }
+
+  _logPanelCommandFailure(commandName, failure) {
+    if (IsObject(this._diagnostics))
+      this._diagnostics.Write("panel.command-failed", Map("command", commandName, "reason", failure.Message (failure.Extra != "" ? " (" SubStr("" failure.Extra, 1, 200) ")" : ""), "where", SyntheticWorkspaces.DescribeStack(failure)), -1, "error")
   }
 
   _logUnhandledError(thrown, mode) {
