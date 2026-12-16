@@ -9,6 +9,7 @@
 ; Usage: SyntheticWorkspacesLiveSelfTest.ahk --desktop <phase> [arguments]
 ;   cmd <command>      send a self-test command to Haribol: overview-toggle, overview-show, overview-hide, switch:<slot>
 ;   restart            close Haribol (normal exit) and start it with --self-test; wait until it is ready
+;   front              activate the test windows so that their cards are on top
 ;   windows            start a child process with two test windows (magenta A, cyan B)
 ;   close-windows      close the test windows
 ;   open               open the overview with the self-test command and take a screenshot
@@ -41,6 +42,13 @@ try {
     case "windows": SelfTest_StartWindows()
     case "host-windows": SelfTest_HostWindows()
     case "close-windows": SelfTest_CloseWindows()
+    case "front":
+      ; Put the test windows above the user's windows, so their cards are on top in the overview.
+      for title in ["HaribolSelfTest B", "HaribolSelfTest A"] {
+        try WinActivate(title)
+        Sleep(300)
+      }
+      SelfTest_PrintWindows()
     case "open": SelfTest_Open()
     case "cmd":
       Out((SelfTest_Command(A_Args[3]) ? "PASS" : "FAIL") ": command " A_Args[3])
@@ -124,8 +132,15 @@ SelfTest_Restart() {
   while (A_TickCount - startedAt < 60000) {
     Sleep(500)
     logPath := SelfTest_LatestLog()
-    if (logPath != before && FileExist(logPath) && InStr(FileRead(logPath, "UTF-8"), "Workspace services are ready")) {
+    if (logPath = before || !FileExist(logPath))
+      continue
+    logText := FileRead(logPath, "UTF-8")
+    if (InStr(logText, "Workspace services are ready")) {
       ready := true
+      break
+    }
+    if (RegExMatch(logText, '"where":"[^"]*', &failure)) {
+      Out("FAIL: startup failed: " failure[0])
       break
     }
   }
@@ -240,9 +255,9 @@ SelfTest_Find(color) {
         hits += 1
         minX := Min(minX, x), minY := Min(minY, y), maxX := Max(maxX, x), maxY := Max(maxY, y)
       }
-      x += 8
+      x += 20
     }
-    y += 8
+    y += 20
   }
   Out(hits ? Format("found {} samples box x={}..{} y={}..{} center={},{}", hits, minX, maxX, minY, maxY, (minX + maxX) // 2, (minY + maxY) // 2) : "not found")
 }

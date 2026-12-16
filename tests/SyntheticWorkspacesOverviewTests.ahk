@@ -1575,6 +1575,20 @@ class SyntheticWorkspacesOverviewTests {
     } finally fixture.Stop()
   }
 
+  T48b_AWindowMovedToAnotherWorkspaceIsDrawnOnTopThere() {
+    frame := Map("left", 10, "top", 10, "width", 300, "height", 200)
+    card := (id) => Map("runtimeRecordId", id, "geometry", frame.Clone(), "isActive", false, "focusRank", 0)
+    base := Map("activeWindowRuntimeId", "", "workspaces", [
+      Map("id", "east", "windows", [card("moved"), card("east-other")]),
+      Map("id", "north", "windows", [card("north-big"), card("north-small")])])
+    projector := {_draft: Map("moved", Map("workspaceId", "north", "left", 40, "top", 40, "width", 300, "height", 200)), _layoutDraft: Map()}
+    projector.base := SyntheticWorkspaceOverviewRuntime.Prototype
+    state := projector._projectDraft(base)
+    north := state["workspaces"][2]["windows"]
+    Yunit.assert(north.Length = 3 && north[3]["runtimeRecordId"] = "moved", "the moved card is last, so it is drawn above the cards of its new workspace")
+    Yunit.assert(state["workspaces"][1]["windows"].Length = 1, "the moved card leaves its old workspace")
+  }
+
   T48_PlainMoveIntoOrOutOfLiveTilesFloatsOverThem() {
     fixture := SyntheticOverviewFixture()
     try {

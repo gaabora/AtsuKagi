@@ -1044,6 +1044,8 @@ class SyntheticWorkspaceOverviewRuntime {
       workspaces[copy["id"]] := copy
       state["workspaces"].Push(copy)
     }
+    ; A card is drawn above the cards before it. A window moved to another workspace goes last there, so it is on top and not hidden under a large window.
+    movedWindows := []
     for workspace in base["workspaces"] {
       for window in workspace["windows"] {
         runtimeId := window["runtimeRecordId"]
@@ -1062,11 +1064,15 @@ class SyntheticWorkspaceOverviewRuntime {
               state["activeWindowRuntimeId"] := ""
             if (window["focusRank"] > 0)
               window["focusRank"] += 100000
+            movedWindows.Push(window)
+            continue
           }
         }
         workspaces[workspaceId]["windows"].Push(window)
       }
     }
+    for window in movedWindows
+      workspaces[window["workspaceId"]]["windows"].Push(window)
     for workspace in state["workspaces"]
       workspace["windowCount"] := workspace["windows"].Length
     return state
