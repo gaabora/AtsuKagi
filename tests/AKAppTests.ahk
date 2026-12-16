@@ -538,16 +538,13 @@ class AKAppTests {
       Yunit.assert(gui.Activations = 0)
    }
 
-   T29_DebugSettingsOpenOnlyAfterPluginStartup() {
+   ; Startup does not open Settings, also at a high debug level. The user opens it from the tray or a hotkey.
+   T29_StartupDoesNotOpenSettings() {
       core := ReadRepoFile("includes\AKApp.ahk")
       Yunit.assert(RegExMatch(core, "ms)^  _initGUI\([^)]*\)\s*\{.*?^  \}", &guiInit))
       Yunit.assert(!InStr(guiInit[0], "ShowSettings"))
       main := ReadRepoFile("Haribol!.ahk")
-      pluginLoad := InStr(main, "#Include dynamicPlugins.ahk")
-      hotkeyBinding := InStr(main, "APP.BindAllHotkeys()")
-      debugSettings := InStr(main, "APP.GUI.ShowSettings()")
-      Yunit.assert(pluginLoad > 0 && hotkeyBinding > pluginLoad && debugSettings > hotkeyBinding)
-      AssertSourceMatches(main, "s)APP\.BindAllHotkeys\(\)\s+if \(APP\.Config\.GENERAL\.DebugLevel >= 4\)\s+APP\.GUI\.ShowSettings\(\)", "automatic debug settings must open only after plugins and hotkeys are ready")
+      Yunit.assert(!InStr(main, "ShowSettings"))
    }
 
    T30_StartupTraceStaysOffWithoutTheExplicitFlag() {
