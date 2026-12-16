@@ -19,6 +19,19 @@ class WindowsSyntheticOverviewWorkerHost extends WindowsSyntheticWorkspaceOvervi
   }
   _showOptions(monitor) => (this.HiddenTest ? "NA Hide " : "") super._showOptions(monitor)
 
+  ; The cover windows of the running transition, top first, for Haribol to check the window stack.
+  TransitionWindows() {
+    windows := []
+    session := this._transition
+    if (!IsObject(session) || session.Phase != "black" || !IsObject(session.Layer))
+      return windows
+    for window in session.Layer._windows {
+      bounds := window.Bounds
+      windows.Push(Map("hwnd", window.Gui.Hwnd, "left", bounds["left"], "top", bounds["top"], "width", bounds["width"], "height", bounds["height"]))
+    }
+    return windows
+  }
+
   ; The windows that Haribol must treat as overview windows.
   ReportHwnds() {
     hwnds := []
@@ -119,8 +132,17 @@ class WindowsSyntheticOverviewProcessWorker {
           if (Type(requestId) = "String" && requestId != "" && this.Replies.Has(requestId))
             this.Replies[requestId] := payload.Get("response", Map("ok", false))
         case "hide":
-          this.Host.Hide()
+          this.Host.Hide(!!payload.Get("keepTransition", false))
           this.LastReport := ""
+        case "transition-begin":
+          this.Host.FadeToBlackMs := Max(0, Min(500, Integer(payload.Get("fadeMs", 0))))
+          this.Host.RevealDesktopMs := Max(0, Min(500, Integer(payload.Get("revealMs", 0))))
+          this.Host.DesktopTransitionMode := payload.Get("mode", "fade") = "zoom" ? "zoom" : "fade"
+          workspaceId := payload.Get("workspaceId", "")
+          ok := this.Host.BeginDesktopTransition(Type(workspaceId) = "String" ? workspaceId : "", 0)
+          this.Pipe.Send("transition-ready", Map("ok", !!ok, "error", ok ? "" : this.Host.LastError, "windows", ok ? this.Host.TransitionWindows() : []))
+        case "transition-finish":
+          this.Host.FinishDesktopTransition(!!payload.Get("success", false))
         case "shutdown":
           ExitApp()
         case "test-command":

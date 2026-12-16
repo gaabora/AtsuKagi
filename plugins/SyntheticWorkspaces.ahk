@@ -96,8 +96,9 @@ class SyntheticWorkspaces extends AKPlugin {
     this._overviewHost.OnTiming := this._reportOverviewTiming.Bind(this)
     this._overviewHost.Diagnostics := this._diagnostics
     if (this._useOverviewV2) {
-      placementBackend.ReadTransitionAnchor := this._overviewHost.GetTransitionAnchor.Bind(this._overviewHost)
-      placementBackend.RepairTransitionAfterFocus := this._overviewHost.RepairTransitionAfterFocus.Bind(this._overviewHost)
+      ; The active host owns the transition: the local WebView or the separate overview process.
+      placementBackend.ReadTransitionAnchor := (*) => this._activeOverviewHost().GetTransitionAnchor()
+      placementBackend.RepairTransitionAfterFocus := (focusHwnd) => this._activeOverviewHost().RepairTransitionAfterFocus(focusHwnd)
       this._configureOverviewTransition()
     }
     this._reportStartupStage("Preparing window discovery")
@@ -483,6 +484,15 @@ class SyntheticWorkspaces extends AKPlugin {
     this._overviewHost.RevealDesktopMs := this._readTransitionMs("OverviewRevealDesktopMs")
     mode := this.Config.Has("OverviewTransitionMode") ? StrLower(Trim("" this.Config["OverviewTransitionMode"])) : "zoom"
     this._overviewHost.DesktopTransitionMode := mode = "fade" ? "fade" : "zoom"
+    this._copyTransitionSettings(this._overviewProcess)
+  }
+
+  _copyTransitionSettings(proxy) {
+    if (!IsObject(proxy))
+      return
+    proxy.FadeToBlackMs := this._overviewHost.FadeToBlackMs
+    proxy.RevealDesktopMs := this._overviewHost.RevealDesktopMs
+    proxy.DesktopTransitionMode := this._overviewHost.DesktopTransitionMode
   }
 
   _readTransitionMs(key) {
@@ -551,6 +561,7 @@ class SyntheticWorkspaces extends AKPlugin {
       pipe.ExpectedPid := workerPid
       proxy := WindowsSyntheticOverviewProcessProxy(pipe, workerPid, this._overviewHost)
       proxy.Diagnostics := this._diagnostics
+      this._copyTransitionSettings(proxy)
       proxy.OnReady := this._useOverviewProcess.Bind(this)
       proxy.OnBroken := this._dropOverviewProcess.Bind(this)
       proxy.OnClosed := this._onOverviewProcessClosed.Bind(this)

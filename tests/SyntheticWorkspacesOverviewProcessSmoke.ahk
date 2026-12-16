@@ -112,6 +112,11 @@ try {
   response := channel.TestResults[1]["response"]
   CheckOverviewProcess(commands.Length = 1 && commands[1] = "SwitchWorkspace" && response["ok"] && response["requestId"] = "smoke-1" && response["name"] = "SwitchWorkspace", "A view command runs in Haribol and its reply returns to the view")
 
+  ; The hidden view has no focus, so the worker refuses the cover. The answer comes over the real pipe, and no cover stays.
+  startedAt := A_TickCount
+  covered := proxy.BeginDesktopTransition("workspace-2")
+  CheckOverviewProcess(!covered && InStr(proxy.LastError, "could not cover") && A_TickCount - startedAt < 1500 && proxy.GetTransitionAnchor() = 0 && proxy.IsOpen(), "A refused cover answers at once and leaves no cover: " proxy.LastError)
+
   ; A slow command that Haribol accepted, like a long switch, does not close the overview.
   pipe.Send("test-command", Map("name", "SetWorkspaceThumbnailMode", "request", Map("requestId", "smoke-slow")))
   PumpUntil(proxy, () => channel.TestResults.Length = 2, 8000, "slow reply")

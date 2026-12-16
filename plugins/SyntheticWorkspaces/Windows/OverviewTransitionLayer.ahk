@@ -109,37 +109,59 @@ class WindowsSyntheticWorkspaceOverviewTransitionLayer {
   }
 
   RepairAfterFocus(focusHwnd) {
-    if (this.GetAnchor())
-      return true
-    if (!focusHwnd || DllCall("GetForegroundWindow", "Ptr") != focusHwnd || !this._findAnchor(focusHwnd))
+    if (!this._shown || !this._windows.Length)
       return false
-    loop this._windows.Length {
+    windows := []
+    for window in this._windows
+      windows.Push({Hwnd: window.Gui.Hwnd, Bounds: window.Bounds})
+    try return WindowsSyntheticWorkspaceOverviewTransitionLayer.RepairStack(windows, DllCall("GetCurrentProcessId", "UInt"), focusHwnd)
+    catch Any
+      return false
+  }
+
+  ; A focused window may cover the topmost cover. Raise only the cover windows of ownPid again, and only when the focused window is the one that covers them.
+  static RepairStack(windows, ownPid, focusHwnd) {
+    layer := WindowsSyntheticWorkspaceOverviewTransitionLayer
+    if (layer.FindStackAnchor(windows, ownPid))
+      return true
+    if (!focusHwnd || DllCall("GetForegroundWindow", "Ptr") != focusHwnd || !layer.FindStackAnchor(windows, ownPid, focusHwnd))
+      return false
+    loop windows.Length {
       if (DllCall("GetForegroundWindow", "Ptr") != focusHwnd)
         return false
-      windowHwnd := this._windows[this._windows.Length + 1 - A_Index].Gui.Hwnd
+      windowHwnd := windows[windows.Length + 1 - A_Index].Hwnd
       DllCall("GetWindowThreadProcessId", "Ptr", windowHwnd, "UInt*", &pid := 0)
-      if (pid != DllCall("GetCurrentProcessId", "UInt"))
+      if (pid != ownPid)
         return false
       if (!DllCall("SetWindowPos", "Ptr", windowHwnd, "Ptr", -1, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x0013))
         return false
     }
-    return !!this.GetAnchor() && DllCall("GetForegroundWindow", "Ptr") = focusHwnd
+    return !!layer.FindStackAnchor(windows, ownPid) && DllCall("GetForegroundWindow", "Ptr") = focusHwnd
   }
 
   _findAnchor(allowedFocusHwnd) {
     if (!this._shown || !this._windows.Length)
       return 0
-    ; Verify the visible group in desktop stack order. Never raise a foreign window.
+    windows := []
+    for window in this._windows
+      windows.Push({Hwnd: window.Gui.Hwnd, Bounds: window.Bounds})
+    return WindowsSyntheticWorkspaceOverviewTransitionLayer.FindStackAnchor(windows, DllCall("GetCurrentProcessId", "UInt"), allowedFocusHwnd)
+  }
+
+  ; Verify the visible group in desktop stack order: the cover windows (entries {Hwnd, Bounds}, top first) of ownerPid are on top and nothing else covers them. Return the lowest cover window, or 0.
+  ; Haribol also calls this for the cover of the separate overview process.
+  static FindStackAnchor(windows, ownPid, allowedFocusHwnd:=0) {
+    if (!(windows is Array) || !windows.Length || !ownPid)
+      return 0
     expected := 1
     rect := Buffer(16)
     windowHwnd := DllCall("GetTopWindow", "Ptr", 0, "Ptr")
-    ownPid := DllCall("GetCurrentProcessId", "UInt")
     loop 512 {
       if (!windowHwnd)
         return 0
       if (DllCall("IsWindowVisible", "Ptr", windowHwnd) && !DllCall("IsIconic", "Ptr", windowHwnd)) {
-        window := this._windows[expected]
-        ours := windowHwnd = window.Gui.Hwnd
+        window := windows[expected]
+        ours := windowHwnd = window.Hwnd
         result := DllCall("Dwmapi\DwmGetWindowAttribute", "Ptr", windowHwnd, "UInt", 14, "UInt*", &cloaked := 0, "UInt", 4, "Int")
         if (result < 0 || !cloaked) {
           if (!DllCall("GetWindowRect", "Ptr", windowHwnd, "Ptr", rect))
@@ -152,10 +174,10 @@ class WindowsSyntheticWorkspaceOverviewTransitionLayer {
               return 0
             if (left != area["left"] || top != area["top"] || right != left + area["width"] || bottom != top + area["height"])
               return 0
-            if (++expected > this._windows.Length)
+            if (++expected > windows.Length)
               return windowHwnd
           } else if (windowHwnd != allowedFocusHwnd || expected != 1 || !(DllCall("GetWindowLongW", "Ptr", windowHwnd, "Int", -20, "UInt") & 8)) {
-            for entry in this._windows {
+            for entry in windows {
               area := entry.Bounds
               if (Max(left, area["left"]) < Min(right, area["left"] + area["width"]) && Max(top, area["top"]) < Min(bottom, area["top"] + area["height"]))
                 return 0

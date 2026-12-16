@@ -1,3 +1,5 @@
+#Include OverviewTransitionLayer.ahk
+
 ; The Haribol side of the separate overview process (step 1 of the overview process plan).
 ; It has the methods of WindowsSyntheticWorkspaceOverviewHost that the overview runtime and the plugin call. Each call becomes a packet on the channel; the proxy never waits for the worker.
 ; Questions such as "is the overview in front" are answered from the latest report of the worker.
@@ -14,6 +16,8 @@ class WindowsSyntheticOverviewProcessProxy {
   static COMMAND_TIMEOUT_MS := 1500
   ; The worker closes itself after 10 s without a parent message, so the proxy pings it.
   static PING_MS := 2000
+  ; The worker covers the desktop in FadeToBlackMs; this is the extra time for the packets.
+  static TRANSITION_EXTRA_MS := 1200
 
   __New(channel, workerPid:=0, iconHost:=0) {
     if (!IsObject(channel) || !HasMethod(channel, "Send") || !HasMethod(channel, "Poll") || !HasMethod(channel, "Close"))
@@ -27,6 +31,7 @@ class WindowsSyntheticOverviewProcessProxy {
     this._timers := Map()
     this._pollTimer := 0
     this._pumping := false
+    this._transition := 0
     this._held := []
     this.LastPacketAt := 0
     this._lastPingAt := A_TickCount
@@ -76,8 +81,13 @@ class WindowsSyntheticOverviewProcessProxy {
     wasOpen := this._isOpen
     this._isOpen := false
     this._report["editorFocused"] := false
-    if (wasOpen && !this.Broken)
-      this._send("hide", Map())
+    ; The runtime reveals the desktop first and then hides with keepTransition, so the reveal animation can end in the worker.
+    if (!keepTransition)
+      this._transition := 0
+    if (wasOpen && !this.Broken) {
+      this._send("hide", Map("keepTransition", !!keepTransition))
+      this._flush()
+    }
     return true
   }
 
@@ -123,9 +133,105 @@ class WindowsSyntheticOverviewProcessProxy {
   ; Icons are read from native windows, so Haribol reads them and puts them in the state.
   ResolveIcon(record) => IsObject(this._iconHost) ? this._iconHost.ResolveIcon(record) : ""
 
-  ; TODO(overview process step 4): the desktop transition needs the view in front. Until then the proxy has no BeginDesktopTransition or FinishDesktopTransition, so the runtime switches without a transition, as for a host without one. A host that has the methods but refuses would stop every switch.
-  GetTransitionAnchor() => 0
-  RepairTransitionAfterFocus(focusHwnd) => false
+  ; The worker covers the desktop with its own topmost windows and names them. Haribol waits here, as with the local overview, and then checks the window stack itself.
+  BeginDesktopTransition(workspaceId:="", readWarmFrame:=0) {
+    if (!this._isOpen || this.Broken || IsObject(this._transition)) {
+      this.LastError := "The overview is not ready for a desktop transition"
+      return false
+    }
+    fadeMs := Max(0, Integer(this.FadeToBlackMs))
+    if (!this._send("transition-begin", Map("workspaceId", workspaceId, "fadeMs", fadeMs, "revealMs", Max(0, Integer(this.RevealDesktopMs)), "mode", this.DesktopTransitionMode)))
+      return false
+    ready := this._waitForPacket("transition-ready", fadeMs + WindowsSyntheticOverviewProcessProxy.TRANSITION_EXTRA_MS)
+    windows := IsObject(ready) && ready.Get("ok", false) ? this._readTransitionWindows(ready.Get("windows", [])) : []
+    if (!windows.Length) {
+      this.LastError := IsObject(ready) ? "The overview process could not cover the desktop: " ready.Get("error", "") : "The overview process did not cover the desktop in time"
+      ; A late cover must not stay on the screen.
+      if (!this.Broken)
+        this._send("transition-finish", Map("success", false)), this._flush()
+      return false
+    }
+    this._transition := {Windows: windows, Phase: "black"}
+    if (!this._findAnchor()) {
+      this._transition := 0
+      this.LastError := "The desktop is not fully covered"
+      this._send("transition-finish", Map("success", false)), this._flush()
+      return false
+    }
+    this.LastError := ""
+    return true
+  }
+
+  FinishDesktopTransition(success) {
+    transition := this._transition
+    this._transition := 0
+    if (!IsObject(transition) || this.Broken)
+      return false
+    if (!this._send("transition-finish", Map("success", !!success)))
+      return false
+    return this._flush()
+  }
+
+  ; 0: no transition. -1: a transition that no longer covers the desktop. Else the lowest cover window.
+  GetTransitionAnchor() {
+    if (!IsObject(this._transition))
+      return 0
+    anchor := this._findAnchor()
+    return anchor ? anchor : -1
+  }
+
+  RepairTransitionAfterFocus(focusHwnd) {
+    if (!IsObject(this._transition) || !this.WorkerPid)
+      return false
+    try return WindowsSyntheticWorkspaceOverviewTransitionLayer.RepairStack(this._transition.Windows, this.WorkerPid, focusHwnd)
+    catch Any
+      return false
+  }
+
+  _findAnchor() {
+    if (!IsObject(this._transition) || !this.WorkerPid)
+      return 0
+    try return WindowsSyntheticWorkspaceOverviewTransitionLayer.FindStackAnchor(this._transition.Windows, this.WorkerPid)
+    catch Any
+      return 0
+  }
+
+  _readTransitionWindows(entries) {
+    windows := []
+    if (!(entries is Array) || entries.Length > 16)
+      return windows
+    for entry in entries {
+      if (!(entry is Map))
+        return []
+      for keyName in ["hwnd", "left", "top", "width", "height"] {
+        if (!(entry.Get(keyName, "") is Integer))
+          return []
+      }
+      if (entry["hwnd"] <= 0 || entry["width"] <= 0 || entry["height"] <= 0)
+        return []
+      windows.Push({Hwnd: entry["hwnd"], Bounds: Map("left", entry["left"], "top", entry["top"], "width", entry["width"], "height", entry["height"])})
+    }
+    return windows
+  }
+
+  ; Wait for one packet kind inside a command. Other packets wait for the next Pump.
+  _waitForPacket(kind, timeoutMs) {
+    startedAt := A_TickCount
+    loop {
+      if (!this._flush())
+        return 0
+      for index, packet in this._held {
+        if (packet["kind"] = kind) {
+          this._held.RemoveAt(index)
+          this.LastPacketAt := A_TickCount
+          return packet["payload"]
+        }
+      }
+      if (A_TickCount - startedAt >= timeoutMs)
+        return 0
+      Sleep(5)
+    }
+  }
   Prewarm() => false
 
   GetVisiblePreviewMonitors() {
@@ -184,6 +290,7 @@ class WindowsSyntheticOverviewProcessProxy {
           this._readReport(payload)
         case "closed":
           this._isOpen := false
+          this._transition := 0
           this._report["editorFocused"] := false
           this._cancelTimers()
           if (IsObject(this.OnClosed))
@@ -192,7 +299,8 @@ class WindowsSyntheticOverviewProcessProxy {
           this.Ready := true
           if (IsObject(this.OnReady))
             try this.OnReady.Call()
-        case "opened", "alive", "pong":
+        case "opened", "alive", "pong", "transition-ready":
+          ; transition-ready here is late: BeginDesktopTransition already gave up and asked the worker to reveal.
           ; Only proof that the worker still runs; LastPacketAt is set above.
           handled += 0
         default:

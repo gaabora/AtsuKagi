@@ -319,6 +319,11 @@ class SyntheticOverviewHostDouble {
   }
 }
 
+; The real cover check walks the desktop window stack.
+class SyntheticOverviewProcessProxyDouble extends WindowsSyntheticOverviewProcessProxy {
+  _findAnchor() => IsObject(this._transition) ? 901 : 0
+}
+
 ; A channel to the separate overview process, without a process.
 class SyntheticOverviewProcessChannelDouble {
   __New() {
@@ -327,7 +332,16 @@ class SyntheticOverviewProcessChannelDouble {
   }
   Send(kind, payload) {
     this.Sent.Push(Map("kind", kind, "payload", payload))
+    ; The worker covers the desktop at once.
+    if (kind = "transition-begin")
+      this.Receive("transition-ready", Map("ok", true, "error", "", "windows", [Map("hwnd", 901, "left", 0, "top", 0, "width", 1000, "height", 800)]))
     return true
+  }
+  Kinds() {
+    kinds := ""
+    for packet in this.Sent
+      kinds .= (kinds = "" ? "" : ",") packet["kind"]
+    return kinds
   }
   Poll() {
     packets := this.Incoming
@@ -593,12 +607,12 @@ class SyntheticWorkspacesOverviewTests {
     } finally fixture.Stop()
   }
 
-  T00c_ProcessOverviewSwitchesWithoutATransition() {
+  T00c_ProcessOverviewSwitchesBehindTheWorkerCover() {
     fixture := SyntheticOverviewFixture()
     try {
       fixture.Overview.UseOverviewV2 := true
       channel := SyntheticOverviewProcessChannelDouble()
-      proxy := WindowsSyntheticOverviewProcessProxy(channel, 0)
+      proxy := SyntheticOverviewProcessProxyDouble(channel, 4242)
       Yunit.assert(fixture.Overview.UseHost(proxy) && fixture.Overview.Show() && channel.Sent[channel.Sent.Length]["kind"] = "open", "the runtime opens the process overview")
       state := fixture.Overview.GetState()
       channel.Receive("command", Map("requestId", "process-switch", "name", "SwitchWorkspace", "request", Map("requestId", "process-switch", "basedOnRevision", state["commandRevision"], "workspaceId", "workspace-3"), "sentAt", A_TickCount))
@@ -606,6 +620,7 @@ class SyntheticWorkspacesOverviewTests {
       reply := channel.LastReply()
       Yunit.assert(IsObject(reply) && reply["requestId"] = "process-switch" && reply["response"]["ok"], "the switch from the process overview succeeds: " jsongo.Stringify(reply))
       Yunit.assert(fixture.Runtime.Model.GetActiveWorkspaceId() = "workspace-3" && !fixture.Overview.IsOpen(), "the workspace changed and the overview closed")
+      Yunit.assert(RegExMatch(channel.Kinds(), "accepted,transition-begin,.*transition-finish,.*hide.*reply$") && channel.Sent[channel.Sent.Length - 1]["payload"]["keepTransition"], "cover, place, reveal, hide without cutting the reveal, reply; kinds=" channel.Kinds())
     } finally fixture.Stop()
   }
 

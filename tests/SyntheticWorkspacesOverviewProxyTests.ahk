@@ -63,7 +63,10 @@ class SyntheticOverviewProxyChannelDouble {
 
 class SyntheticOverviewProxyUnderTest extends WindowsSyntheticOverviewProcessProxy {
   ForegroundHwnd := 0
+  CoverAnchor := 901
   _foregroundHwnd() => this.ForegroundHwnd
+  ; The real check walks the desktop window stack. The test decides the answer.
+  _findAnchor() => IsObject(this._transition) ? this.CoverAnchor : 0
   _windowPid(windowHwnd) => windowHwnd = 777 ? 4242 : 0
 }
 
@@ -191,10 +194,40 @@ class SyntheticWorkspacesOverviewProxyTests {
     Yunit.assert(this.Channel.Last()["kind"] = "shutdown" && this.Channel.Closed && !this.Proxy.IsOpen())
   }
 
-  T08_NoThumbnailOrTransitionYetButASafeAnswer() {
+  T08a_TheWorkerCoversTheDesktopAndHaribolChecksTheCover() {
+    this.Proxy.FadeToBlackMs := 120
+    this.Proxy.Open(this.Callback, Map())
+    cover := [Map("hwnd", 901, "left", 0, "top", 0, "width", 1920, "height", 1080)]
+    this.Channel.Receive("transition-ready", Map("ok", true, "error", "", "windows", cover))
+    Yunit.assert(this.Proxy.BeginDesktopTransition("workspace-2"), "the cover is ready: " this.Proxy.LastError)
+    begin := this.Channel.Sent[2]
+    Yunit.assert(begin["kind"] = "transition-begin" && begin["payload"]["workspaceId"] = "workspace-2" && begin["payload"]["fadeMs"] = 120)
+    Yunit.assert(this.Proxy.GetTransitionAnchor() = 901, "the anchor comes from the live stack check")
+    this.Proxy.CoverAnchor := 0
+    Yunit.assert(this.Proxy.GetTransitionAnchor() = -1, "a broken cover stops placement")
+    this.Proxy.CoverAnchor := 901
+    this.Proxy.Hide(true)
+    Yunit.assert(this.Channel.Last()["kind"] = "hide" && this.Channel.Last()["payload"]["keepTransition"] && this.Proxy.GetTransitionAnchor() = 901, "hide keeps the cover for the reveal")
+    Yunit.assert(this.Proxy.FinishDesktopTransition(true) && this.Channel.Last()["kind"] = "transition-finish" && this.Channel.Last()["payload"]["success"], "finish reveals the desktop")
+    Yunit.assert(this.Proxy.GetTransitionAnchor() = 0 && !this.Proxy.FinishDesktopTransition(true), "the transition ends once")
+  }
+
+  T08b_ARefusedOrLateCoverIsRevealedAndTheSwitchStops() {
+    this.Proxy.Open(this.Callback, Map())
+    this.Channel.Receive("transition-ready", Map("ok", false, "error", "The overview no longer has focus", "windows", []))
+    Yunit.assert(!this.Proxy.BeginDesktopTransition("workspace-2") && InStr(this.Proxy.LastError, "no longer has focus"), "error=" this.Proxy.LastError)
+    Yunit.assert(this.Channel.Last()["kind"] = "transition-finish" && !this.Channel.Last()["payload"]["success"], "the worker is told to reveal")
+    startedAt := A_TickCount
+    Yunit.assert(!this.Proxy.BeginDesktopTransition("workspace-2") && InStr(this.Proxy.LastError, "in time"), "no answer is a refusal")
+    Yunit.assert(A_TickCount - startedAt < 3000 && this.Channel.Last()["kind"] = "transition-finish", "the wait has a limit")
+    this.Channel.Receive("transition-ready", Map("ok", true, "windows", []))
+    this.Proxy.Pump()
+    Yunit.assert(!this.Proxy.Broken && this.Proxy.GetTransitionAnchor() = 0, "a late cover is ignored")
+  }
+
+  T08_NoThumbnailYetButASafeAnswer() {
     this.Proxy.Open(this.Callback, Map())
     Yunit.assert(!this.Proxy.SendThumbnail(1, "runtime-1", 1, "data:image/jpeg;base64,AA") && this.Proxy.LastError != "")
-    Yunit.assert(!HasMethod(this.Proxy, "BeginDesktopTransition") && !HasMethod(this.Proxy, "FinishDesktopTransition") && this.Proxy.GetTransitionAnchor() = 0, "no transition methods, so a switch runs without one")
     Yunit.assert(this.Proxy.IsOpen(), "a missing feature does not stop the overview")
   }
 }
