@@ -1081,7 +1081,11 @@ class WindowsSyntheticWorkspacePlacementBackend {
         if (ranksByHwnd[shellHwnd] >= ranksByHwnd[windowHwnd])
           return this._verificationFailed("property=stack runtime=" this._describePlanWindow(plan, shellHwnd) " expected=shell-above-active actual=below:" this._describePlanWindow(plan, windowHwnd))
       }
+      ; A pinned (topmost) app that gets the focus can put itself back on top of the topmost band, as Electron apps do. That is not a placement error.
+      focusedHwnd := plan.Get("focusHwnd", 0)
       for windowHwnd in specialHwnds {
+        if (windowHwnd = focusedHwnd)
+          continue
         if (ranksByHwnd[shellHwnd] >= ranksByHwnd[windowHwnd])
           return this._verificationFailed("property=stack runtime=" this._describePlanWindow(plan, shellHwnd) " expected=shell-above-topmost actual=below:" this._describePlanWindow(plan, windowHwnd))
       }
