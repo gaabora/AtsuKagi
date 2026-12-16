@@ -60,6 +60,8 @@ describe('panel layout', () => {
     expect(toolbarRows(items, false, 64).map(row => row.map(item => item.id))).toEqual([['overview'], ['notepad']]);
     expect(toolbarRows(items, true, 64).length).toBe(1);
     expect(toolbarRows([], false, 64)).toEqual([]);
+    const many = ['a', 'b', 'c', 'd', 'e'].map(id => ({ ...items[0], id }));
+    expect(toolbarRows(many, false, 64).map(row => row.map(item => item.id))).toEqual([['a', 'b', 'c'], ['d', 'e']]);
   });
 
   test('tray icons keep only a safe image', () => {

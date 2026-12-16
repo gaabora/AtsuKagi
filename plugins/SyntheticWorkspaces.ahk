@@ -643,8 +643,16 @@ class SyntheticWorkspaces extends AKPlugin {
     if (command.Has("action"))
       return this.App.RunActionWithResult(command["action"], true)
     path := this._panelHost.FindFile(command["run"])
-    target := path != "" ? path : command["run"]
-    return Run((InStr(target, " ") ? "`"" target "`"" : target) (command["args"] != "" ? " " command["args"] : ""), command["dir"] != "" ? command["dir"] : "")
+    commandLine := SyntheticWorkspacePanelRuntime.QuoteArgument(path != "" ? path : command["run"])
+    for argument in command["arguments"]
+      commandLine .= " " SyntheticWorkspacePanelRuntime.QuoteArgument(argument)
+    directory := command["dir"]
+    if (InStr(directory, "%")) {
+      expanded := Buffer(65534, 0)
+      if (DllCall("ExpandEnvironmentStringsW", "WStr", directory, "Ptr", expanded, "UInt", 32767))
+        directory := StrGet(expanded)
+    }
+    return Run(commandLine, directory, command["windowMode"] = "minimized" ? "Min" : command["windowMode"] = "maximized" ? "Max" : "")
   }
 
   ; The panel starts after the workspace service, so its first state has the windows. A panel failure must not stop the workspaces.

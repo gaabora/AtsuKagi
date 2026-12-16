@@ -15,7 +15,8 @@ class SyntheticWorkspacePanelRuntime {
 
   static DefaultToolbar() => SyntheticWorkspacePanelRuntime.ParseToolbar("")
 
-  ; The toolbar file has the KoMandir toolbar form: "display", "items" (command ids or groups {id, label, icon, commands}), "appearance" (by id, or "group:" id: display and row), and "commands" (id: label, icon, tooltip, and one of action, run).
+  ; The toolbar file has the KoMandir toolbar form (KoMandir src/toolbar-file.ts and src/file-manager/toolbar.ts): {"default": layout, "current": layout}, where a layout has "display", "items" (command ids, or groups {id, label, icon, commands, hidden}) and "appearance" (by id or "group:" id: display and row). A plain layout without "default" also works.
+  ; Programs use the form of KoMandir custom commands: "commands": [{id, label, icon, tooltip, executable, arguments, workingDirectory, windowMode, iconSource}], used in items as "custom:" id. Haribol adds "action" (a Haribol action, the same text as in a hotkey) in place of "executable".
   ; An invalid entry is left out, so one typing error does not remove the whole toolbar. A file that is not JSON gives the default toolbar and an error text.
   static ParseToolbar(text, &problem:="") {
     problem := ""
@@ -35,21 +36,22 @@ class SyntheticWorkspacePanelRuntime {
       }
     }
     commands := SyntheticWorkspacePanelRuntime.BuiltInCommands()
-    rawCommands := raw.Get("commands", Map())
-    if (rawCommands is Map) {
-      for commandId, definition in rawCommands {
-        command := SyntheticWorkspacePanelRuntime._parseCommand(commandId, definition)
+    rawCommands := raw.Get("commands", [])
+    if (rawCommands is Array) {
+      for definition in rawCommands {
+        command := SyntheticWorkspacePanelRuntime._parseCommand(definition)
         if (command is Map)
-          commands[commandId] := command
+          commands[command["id"]] := command
         else if (problem = "")
-          problem := "The toolbar command " commandId " needs a label and an action or run"
+          problem := "A toolbar command needs an id, a label and an executable or action"
       }
     }
-    display := raw.Get("display", "icons")
+    layout := raw.Get("current", 0) is Map ? raw["current"] : raw.Get("default", 0) is Map ? raw["default"] : raw
+    display := layout.Get("display", "icons")
     display := Type(display) = "String" && SyntheticWorkspacePanelRuntime.TOOLBAR_DISPLAYS.Has(display) ? display : "icons"
-    appearance := raw.Get("appearance", Map())
+    appearance := layout.Get("appearance", Map())
     appearance := appearance is Map ? appearance : Map()
-    rawItems := raw.Get("items", ["overview", "settings"])
+    rawItems := layout.Get("items", ["overview", "settings"])
     items := []
     if (rawItems is Array) {
       for rawItem in rawItems {
@@ -57,13 +59,15 @@ class SyntheticWorkspacePanelRuntime {
           break
         if (Type(rawItem) = "String" && commands.Has(rawItem)) {
           items.Push(SyntheticWorkspacePanelRuntime._withAppearance(Map("kind", "command", "id", rawItem), appearance.Get(rawItem, 0), display))
-        } else if (rawItem is Map && Type(rawItem.Get("id", 0)) = "String" && RegExMatch(rawItem["id"], "^[\w.:-]{1,64}$") && rawItem.Get("commands", 0) is Array) {
+        } else if (rawItem is Map && Type(rawItem.Get("id", 0)) = "String" && RegExMatch(rawItem["id"], "^[\w-]{1,80}$") && rawItem.Get("commands", 0) is Array) {
+          if (rawItem.Get("hidden", false))
+            continue
           groupCommands := []
           for commandId in rawItem["commands"] {
             if (Type(commandId) = "String" && commands.Has(commandId) && groupCommands.Length < SyntheticWorkspacePanelRuntime.TOOLBAR_LIMIT)
               groupCommands.Push(commandId)
           }
-          label := SyntheticWorkspacePanelRuntime._text(rawItem.Get("label", ""), 64)
+          label := SyntheticWorkspacePanelRuntime._text(rawItem.Get("label", ""), 100)
           if (groupCommands.Length && label != "")
             items.Push(SyntheticWorkspacePanelRuntime._withAppearance(Map("kind", "group", "id", rawItem["id"], "label", label, "icon", SyntheticWorkspacePanelRuntime._text(rawItem.Get("icon", ""), 260), "commands", groupCommands), appearance.Get("group:" rawItem["id"], 0), display))
         } else if (problem = "")
@@ -73,23 +77,47 @@ class SyntheticWorkspacePanelRuntime {
     return Map("display", display, "items", items, "commands", commands)
   }
 
-  static _parseCommand(commandId, definition) {
-    if (Type(commandId) != "String" || !RegExMatch(commandId, "^[\w.:-]{1,64}$") || !(definition is Map))
+  static _parseCommand(definition) {
+    if (!(definition is Map) || Type(definition.Get("id", 0)) != "String" || !RegExMatch(definition["id"], "^[a-z0-9-]{1,80}$"))
       return 0
-    label := SyntheticWorkspacePanelRuntime._text(definition.Get("label", ""), 64)
+    label := SyntheticWorkspacePanelRuntime._text(definition.Get("label", ""), 100)
     action := SyntheticWorkspacePanelRuntime._text(definition.Get("action", ""), 1024)
-    run := SyntheticWorkspacePanelRuntime._text(definition.Get("run", ""), 1024)
-    if (label = "" || (action = "") = (run = ""))
+    executable := SyntheticWorkspacePanelRuntime._text(definition.Get("executable", ""), 32767)
+    if (label = "" || (action = "") = (executable = ""))
       return 0
-    command := Map("id", commandId, "label", label, "icon", SyntheticWorkspacePanelRuntime._text(definition.Get("icon", ""), 260), "tooltip", SyntheticWorkspacePanelRuntime._text(definition.Get("tooltip", ""), 256))
-    if (action != "")
+    command := Map("id", "custom:" definition["id"], "label", label, "icon", SyntheticWorkspacePanelRuntime._text(definition.Get("icon", ""), 260), "tooltip", SyntheticWorkspacePanelRuntime._text(definition.Get("tooltip", ""), 256), "iconFile", "")
+    source := definition.Get("iconSource", 0)
+    if (source is Map && source.Get("kind", "") = "file" && Type(source.Get("path", 0)) = "String" && source["path"] != "")
+      command["iconFile"] := source["path"] "," (source.Get("index", 0) is Integer ? source["index"] : 0)
+    if (action != "") {
       command["action"] := action
-    else {
-      command["run"] := run
-      command["args"] := SyntheticWorkspacePanelRuntime._text(definition.Get("args", ""), 2048)
-      command["dir"] := SyntheticWorkspacePanelRuntime._text(definition.Get("dir", ""), 1024)
+      return command
     }
+    arguments := definition.Get("arguments", [])
+    if (!(arguments is Array))
+      return 0
+    command["run"] := executable
+    command["arguments"] := []
+    for argument in arguments {
+      if (Type(argument) != "String")
+        return 0
+      command["arguments"].Push(argument)
+    }
+    command["dir"] := SyntheticWorkspacePanelRuntime._text(definition.Get("workingDirectory", ""), 32767)
+    mode := definition.Get("windowMode", "normal")
+    command["windowMode"] := mode = "minimized" || mode = "maximized" ? mode : "normal"
+    if (source is Map && source.Get("kind", "") = "program" && command["iconFile"] = "")
+      command["iconFile"] := executable
     return command
+  }
+
+  ; One argument for a Windows command line (CommandLineToArgvW rules): quotes around text with spaces or quotes; a quote and the backslashes before it get a backslash.
+  static QuoteArgument(argument) {
+    if (argument != "" && !RegExMatch(argument, "[\s`"]"))
+      return argument
+    quoted := RegExReplace(argument, "(\\*)`"", "$1$1\`"")
+    quoted := RegExReplace(quoted, "(\\+)$", "$1$1")
+    return "`"" quoted "`""
   }
 
   static _withAppearance(item, appearance, display) {
@@ -99,7 +127,6 @@ class SyntheticWorkspacePanelRuntime {
     item["row"] := Type(row) = "String" && SyntheticWorkspacePanelRuntime.TOOLBAR_ROWS.Has(row) ? row : ""
     return item
   }
-
   static _text(value, limit) => Type(value) = "String" ? SubStr(Trim(value), 1, limit) : ""
   static EDGES := Map("bottom", true, "top", true, "left", true, "right", true)
   static OTHER_MODES := Map("groups", true, "windows", true, "hidden", true)
@@ -272,13 +299,14 @@ class SyntheticWorkspacePanelRuntime {
     return items
   }
 
-  _commandIcon(command) => this._iconText(command["icon"], command.Get("run", ""))
+  _commandIcon(command) => command.Get("iconFile", "") != "" ? this._iconText("", command["iconFile"]) : this._iconText(command["icon"], command.Get("run", ""))
 
   ; An icon is a short text (a symbol), a file with an icon, or empty: then a program command shows the icon of its program.
   _iconText(icon, run) {
     if (icon != "" && StrLen(icon) <= 4 && !InStr(icon, "\") && !InStr(icon, "/") && !InStr(icon, "."))
       return Map("text", icon)
-    source := icon != "" ? icon : run
+    ; A KoMandir catalog icon name is not a file here. Then the program shows its own icon.
+    source := icon != "" && RegExMatch(icon, "[\\/.]") ? icon : run
     if (source = "" || !HasMethod(this.Host, "ResolveFileIcon"))
       return icon != "" ? Map("text", SubStr(icon, 1, 1)) : ""
     image := ""
@@ -334,7 +362,7 @@ class SyntheticWorkspacePanelRuntime {
       items := []
       for commandId in item["commands"] {
         command := this.Toolbar["commands"][commandId]
-        items.Push(Map("label", StrReplace(command["label"], "&", "&&"), "action", "command", "commandId", commandId, "iconPath", command["icon"] != "" && StrLen(command["icon"]) > 4 ? command["icon"] : command.Get("run", "")))
+        items.Push(Map("label", StrReplace(command["label"], "&", "&&"), "action", "command", "commandId", commandId, "iconPath", command.Get("iconFile", "") != "" ? command["iconFile"] : command.Get("run", "")))
       }
       return items
     }

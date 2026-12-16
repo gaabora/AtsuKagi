@@ -1,24 +1,26 @@
 {
-  "display": "icons",
-  "items": [
-    "overview",
-    "terminal",
-    {
-      "id": "tools",
-      "label": "Tools",
-      "icon": "🛠",
-      "commands": ["notepad", "taskManager", "settings"]
-    },
-    "screenSaver"
-  ],
-  "appearance": {
-    "overview": { "display": "both" },
-    "group:tools": { "row": "bottom" }
+  "default": {
+    "display": "icons",
+    "items": [
+      "overview",
+      "custom:terminal",
+      {
+        "id": "tools",
+        "label": "Tools",
+        "icon": "🛠",
+        "commands": ["custom:notepad", "custom:task-manager", "settings"]
+      },
+      "custom:screen-saver"
+    ],
+    "appearance": {
+      "overview": { "display": "both" },
+      "group:tools": { "row": "bottom" }
+    }
   },
-  "commands": {
-    "terminal": { "label": "Terminal", "run": "wt.exe", "dir": "%USERPROFILE%" },
-    "notepad": { "label": "Notepad", "run": "notepad.exe" },
-    "taskManager": { "label": "Task Manager", "run": "taskmgr.exe" },
-    "screenSaver": { "label": "Screen saver", "icon": "🌙", "action": "Run(\"scrnsave.scr /s\")" }
-  }
+  "commands": [
+    { "id": "terminal", "label": "Terminal", "icon": "", "executable": "wt.exe", "arguments": [], "workingDirectory": "%USERPROFILE%", "iconSource": { "kind": "program" } },
+    { "id": "notepad", "label": "Notepad", "icon": "", "executable": "notepad.exe", "arguments": [] },
+    { "id": "task-manager", "label": "Task Manager", "icon": "", "executable": "taskmgr.exe", "arguments": [] },
+    { "id": "screen-saver", "label": "Screen saver", "icon": "🌙", "action": "Run(\"scrnsave.scr /s\")" }
+  ]
 }

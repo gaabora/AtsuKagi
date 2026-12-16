@@ -136,10 +136,13 @@ export type PanelLayout = {
   toolbarRows: ToolbarItem[][];
 };
 
-// A horizontal panel of 56 px or more puts toolbar items with row "bottom" in a second row, as KoMandir does.
+// A horizontal panel of 56 px or more has two toolbar rows, as KoMandir does: an item without a row goes to the bottom row when there are more than 4 items and it is in the second half.
 export function toolbarRows(items: ToolbarItem[], vertical: boolean, size: number): ToolbarItem[][] {
-  if (vertical || size < 56 || !items.some(item => item.row === 'bottom')) return items.length ? [items] : [];
-  return [items.filter(item => item.row !== 'bottom'), items.filter(item => item.row === 'bottom')];
+  if (vertical || size < 56) return items.length ? [items] : [];
+  const row = (item: ToolbarItem, index: number) => item.row || (items.length > 4 && index >= Math.ceil(items.length / 2) ? 'bottom' : 'top');
+  const top = items.filter((item, index) => row(item, index) === 'top');
+  const bottom = items.filter((item, index) => row(item, index) === 'bottom');
+  return [top, bottom].filter(list => list.length);
 }
 
 // What the bar shows: the windows of the active workspace, then the other workspaces as groups, as windows, or not at all.
