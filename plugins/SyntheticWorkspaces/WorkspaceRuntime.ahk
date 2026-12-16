@@ -651,6 +651,16 @@ class SyntheticWorkspaceRuntime {
     return SyntheticWorkspaceGeometry.Resolve(placement, [monitor], monitorKey)["geometry"]
   }
 
+  ; The saved form (monitor key and normalized frame) of a frame that waits for a closed workspace, or 0. The restart hand-off uses it, so a restart keeps the staged frame.
+  GetDeferredPlacementForSave(runtimeRecordId) {
+    edit := this._deferredOverviewPlacements.Get(runtimeRecordId, 0)
+    record := this.Cache.GetByRuntimeId(runtimeRecordId)
+    if (!(edit is Map) || !IsObject(record) || !this._overviewPlacementCurrent(record, edit) || edit.Get("layoutKind", "") = "tile" || edit.Get("restoreMaximized", false))
+      return 0
+    monitor := this._findMonitorByKey(edit["monitorKey"])
+    return IsObject(monitor) ? SyntheticWorkspaceGeometry.Capture(this._readRequestedFrame(edit), monitor) : 0
+  }
+
   GetDeferredOverviewPlacement(runtimeRecordId) {
     edit := this._deferredOverviewPlacements.Get(runtimeRecordId, 0)
     if (!(edit is Map) || !this.IsSwitchingEnabled() || !this._overviewPlacementCurrent(this.Cache.GetByRuntimeId(runtimeRecordId), edit))

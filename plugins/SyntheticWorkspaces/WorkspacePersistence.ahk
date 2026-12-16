@@ -57,6 +57,9 @@ class SyntheticWorkspacePersistence {
         entry := Map("hwnd", record.Hwnd, "pid", record.Pid, "processStart", processStart, "windowClass", record.WindowClass,
           "executableName", record.ExecutableName, "workspaceId", record.WorkspaceId)
         placement := record.State.Desired.Get("placement", 0)
+        ; A frame staged in the overview for a closed workspace is newer than the desired placement.
+        if (HasMethod(this._runtime, "GetDeferredPlacementForSave") && (deferred := this._runtime.GetDeferredPlacementForSave(record.RuntimeRecordId)) is Map)
+          placement := deferred
         if (placement is Map && placement.Has("monitorKey") && placement.Has("normalized"))
           entry["placement"] := this._clone(placement)
         windows.Push(entry)
