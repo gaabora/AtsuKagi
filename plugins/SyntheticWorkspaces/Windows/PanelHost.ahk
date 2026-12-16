@@ -171,11 +171,11 @@ class WindowsSyntheticWorkspacePanelHost {
     this._pendingMenu := 0
     if (!IsObject(pending))
       return
-    menu := this._buildMenu(pending.Items, pending.Callback)
+    panelMenu := this._buildMenu(pending.Items, pending.Callback)
     previousMode := A_CoordModeMenu
     CoordMode("Menu", "Screen")
     this._menuOpen := true
-    try menu.Show(pending.X, pending.Y)
+    try panelMenu.Show(pending.X, pending.Y)
     finally {
       this._menuOpen := false
       CoordMode("Menu", previousMode)
@@ -183,29 +183,29 @@ class WindowsSyntheticWorkspacePanelHost {
   }
 
   _buildMenu(items, callback) {
-    menu := Menu()
+    panelMenu := Menu()
     for item in items {
       if (item.Get("separator", false)) {
-        menu.Add()
+        panelMenu.Add()
         continue
       }
       label := item["label"]
       if (item.Has("items"))
-        menu.Add(label, this._buildMenu(item["items"], callback))
+        panelMenu.Add(label, this._buildMenu(item["items"], callback))
       else
-        menu.Add(label, this._runMenuItem.Bind(this, callback, item))
+        panelMenu.Add(label, this._runMenuItem.Bind(this, callback, item))
       if (item.Get("disabled", false))
-        menu.Disable(label)
+        panelMenu.Disable(label)
       iconHandle := item.Get("iconHandle", 0)
       if (iconHandle is Integer && iconHandle) {
-        try menu.SetIcon(label, "HICON:*" iconHandle)
+        try panelMenu.SetIcon(label, "HICON:*" iconHandle)
       } else if (item.Get("iconPath", "") != "") {
         iconPath := this.FindFile(item["iconPath"], &iconIndex)
         if (iconPath != "")
-          try menu.SetIcon(label, iconPath, iconIndex + 1)
+          try panelMenu.SetIcon(label, iconPath, iconIndex + 1)
       }
     }
-    return menu
+    return panelMenu
   }
 
   _runMenuItem(callback, item, *) {
@@ -235,14 +235,14 @@ class WindowsSyntheticWorkspacePanelHost {
     } else if (FileExist(loaderPath))
       settings.DllPath := loaderPath
     ; WS_EX_NOACTIVATE: a click on the panel must not take the focus from the window the user works in.
-    gui := WebViewGui("+AlwaysOnTop -Caption -DPIScale +ToolWindow +E0x08000000", "Haribol! - Panel",, settings)
-    view := {Gui: gui, Hwnd: gui.Hwnd, MonitorKey: monitor["key"], Monitor: monitor, AppBar: false, Shown: false, Hidden: false, LeftAt: 0, Ready: false, Rect: 0}
-    gui.RemoveHostObjectFromScript("gui")
-    try gui.RemoveHostObjectFromScript("global")
-    try gui.Control.wv.ClearVirtualHostNameToFolderMapping("ahk.localhost")
+    panelGui := WebViewGui("+AlwaysOnTop -Caption -DPIScale +ToolWindow +E0x08000000", "Haribol! - Panel",, settings)
+    view := {Gui: panelGui, Hwnd: panelGui.Hwnd, MonitorKey: monitor["key"], Monitor: monitor, AppBar: false, Shown: false, Hidden: false, LeftAt: 0, Ready: false, Rect: 0}
+    panelGui.RemoveHostObjectFromScript("gui")
+    try panelGui.RemoveHostObjectFromScript("global")
+    try panelGui.Control.wv.ClearVirtualHostNameToFolderMapping("ahk.localhost")
     for settingName in ["AreDefaultContextMenusEnabled", "IsStatusBarEnabled", "AreDevToolsEnabled", "AreDefaultScriptDialogsEnabled", "IsZoomControlEnabled", "AreBrowserAcceleratorKeysEnabled"]
-      try gui.Control.wv.Settings.%settingName% := false
-    core := gui.Control.wv
+      try panelGui.Control.wv.Settings.%settingName% := false
+    core := panelGui.Control.wv
     core.add_NavigationStarting(this._onNavigation.Bind(this))
     core.add_FrameNavigationStarting((sender, args) => args.Cancel := true)
     core.add_NewWindowRequested((sender, args) => args.Handled := true)
@@ -251,11 +251,11 @@ class WindowsSyntheticWorkspacePanelHost {
     core.add_WebResourceRequested(this._onAssetRequest.Bind(this))
     core.AddWebResourceRequestedFilter(WindowsSyntheticWorkspacePanelHost.ORIGIN "/*", 0)
     for commandName in SyntheticWorkspacePanelRuntime.COMMANDS
-      gui.AddCallbackToScript(commandName, this._dispatchCommand.Bind(this, commandName, view))
+      panelGui.AddCallbackToScript(commandName, this._dispatchCommand.Bind(this, commandName, view))
     for assetName in WindowsSyntheticWorkspacePanelHost.ASSETS
-      gui.Control.AddRoute("/" assetName, this._readAsset.Bind(this, assetName), "haribol-panel.invalid")
-    gui.OnEvent("Close", (*) => true)
-    gui.Navigate(WindowsSyntheticWorkspacePanelHost.PAGE_URL)
+      panelGui.Control.AddRoute("/" assetName, this._readAsset.Bind(this, assetName), "haribol-panel.invalid")
+    panelGui.OnEvent("Close", (*) => true)
+    panelGui.Navigate(WindowsSyntheticWorkspacePanelHost.PAGE_URL)
     return view
   }
 
