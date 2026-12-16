@@ -1585,7 +1585,7 @@ class SyntheticWorkspacesOverviewTests {
     projector.base := SyntheticWorkspaceOverviewRuntime.Prototype
     state := projector._projectDraft(base)
     north := state["workspaces"][2]["windows"]
-    Yunit.assert(north.Length = 3 && north[3]["runtimeRecordId"] = "moved", "the moved card is last, so it is drawn above the cards of its new workspace")
+    Yunit.assert(north.Length = 3 && north[3]["runtimeRecordId"] = "moved" && north[3].Get("stagedMove", false) && !north[1].Has("stagedMove"), "the moved card is last, so it is drawn above the cards of its new workspace")
     Yunit.assert(state["workspaces"][1]["windows"].Length = 1, "the moved card leaves its old workspace")
   }
 

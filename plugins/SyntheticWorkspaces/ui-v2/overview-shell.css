@@ -43,6 +43,8 @@ button:focus-visible, select:focus-visible, summary:focus-visible, [tabindex]:fo
 .window-rect.active-window::after { content: ''; position: absolute; inset: -2px; z-index: 3; border: 3px solid var(--window-outline, #ddebff); border-radius: calc(var(--window-radius) + 2px); pointer-events: none; }
 .window-rect.selected-window { z-index: 4; }
 .window-rect.selected-window::before { content: ''; position: absolute; inset: min(4px, 12%); z-index: 4; border: 1px dashed white; box-shadow: 0 0 0 1px #10151b; border-radius: 2px; pointer-events: none; }
+/* A window moved here by the draft: above the focused card, so it does not disappear under a large window. */
+.window-rect.staged-move { z-index: 5; }
 .window-rect.floating-window { z-index: 6; box-shadow: 0 4px 14px #0e15276b; }
 .window-rect.floating-window.active-window, .window-rect.floating-window.selected-window { z-index: 7; }
 .window-rect:hover { filter: brightness(1.09); }

@@ -237,7 +237,7 @@
             {@const ghosted = $view.ghost?.card.id === card.id}
             <button type="button" class="window-rect" class:active-window={space.focusedWindow === card.id} class:selected-window={$view.selectedWindow === card.id} class:drag-shadow={ghosted}
               class:tile-motion={tileMotion} class:divider-motion={!!splitter} class:floating-window={!!space.tilePreview && !hasTile(tileRoot, card.id)}
-              class:unavailable-window={isUnavailableCard(card)}
+              class:unavailable-window={isUnavailableCard(card)} class:staged-move={!!card.stagedMove}
               style:--tile-shift={to ? frameTransform(at, to) : undefined}
               data-runtime-record-id={card.id} tabindex="-1" aria-label={card.title} aria-disabled={!$view.available} title={controller.cardTitle(card, space)}
               style:left={at.left + '%'} style:top={at.top + '%'} style:width={at.width + '%'} style:height={at.height + '%'}

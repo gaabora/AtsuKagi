@@ -91,6 +91,13 @@ test('focus priority uses only visible live and ranked cards, then legacy histor
   expect(check(parseSnapshot(raw)).spaces[0].focusedWindow).toBe('');
 });
 
+test('a staged move keeps its mark, so it is drawn above the focused card', () => {
+  const raw = state(1, ['moved', 'plain']);
+  Object.assign(raw.workspaces[0].windows[0], { stagedMove: 1 });
+  const cards = check(parseSnapshot(raw)).spaces[0].cards;
+  expect(cards.map(card => !!card.stagedMove)).toEqual([true, false]);
+});
+
 test('snap is off without explicit independent host flags', () => {
   expect(check(parseSnapshot(state())).snap).toEqual({ enabled: false, neighborEnabled: false, distance: 10, neighborDistance: 20 });
   expect(check(parseSnapshot({ ...state(), moveSnap: { enabled: 1, distance: 25 } })).snap).toEqual({ enabled: true, neighborEnabled: false, distance: 25, neighborDistance: 20 });

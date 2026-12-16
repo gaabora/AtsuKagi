@@ -246,6 +246,8 @@ class SyntheticWorkspaceOverviewRuntime {
     return true
   }
 
+  GetSelfTestState() => this._lastState is Map ? this._clone(this._lastState) : 0
+
   GetState(profile:=false) {
     if (this._runtimeIsBusy() || this._buildingState) {
       if (IsObject(this._lastState))
@@ -1064,6 +1066,8 @@ class SyntheticWorkspaceOverviewRuntime {
               state["activeWindowRuntimeId"] := ""
             if (window["focusRank"] > 0)
               window["focusRank"] += 100000
+            ; The UI draws a staged move above the focused card of its new workspace.
+            window["stagedMove"] := true
             movedWindows.Push(window)
             continue
           }
