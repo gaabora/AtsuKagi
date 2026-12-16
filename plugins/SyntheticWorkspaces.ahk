@@ -111,6 +111,8 @@ class SyntheticWorkspaces extends AKPlugin {
     workspaceRuntime := SyntheticWorkspaceRuntime(workspaceModel, windowBackend, 0, windowEventService, placementBackend, monitorBackend, persistence, this._diagnostics)
     tilingValue := this.Config.Has("OverviewTilingEnabled") ? this.Config["OverviewTilingEnabled"] : false
     workspaceRuntime.TilingEnabled := this._useOverviewV2 && (tilingValue = true || StrLower(Trim("" tilingValue)) = "true")
+    autoValue := this.Config.Has("StrictTilesAutoArrange") ? this.Config["StrictTilesAutoArrange"] : false
+    workspaceRuntime.StrictTilesAutoArrange := autoValue = true || StrLower(Trim("" autoValue)) = "true"
     workspaceRuntime.StartupProgress := this._reportStartupStage.Bind(this)
     workspaceRuntime.OnFailure := this._reportRuntimeFailure.Bind(this)
     workspaceRuntime.InternalWindowCallback := this._isInternalWorkspaceWindow.Bind(this)

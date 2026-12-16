@@ -1110,6 +1110,12 @@ class SyntheticWorkspacesGeometryRuntimeTests {
          root := Map("axis", "x", "share", 500, "first", Map("windowId", first.RuntimeRecordId), "second", Map("windowId", second.RuntimeRecordId))
          Yunit.assert(fixture.Runtime.ApplyOverviewDraft(workspaceId, Map(), "", true, 0, Map(workspaceId, Map("monitor-b", Map("enabled", 1, "root", root, "mode", "strict")))))
          Yunit.assert(fixture.Snapshots.SnapshotsByHwnd[1003]["geometry"]["width"] = 500, "the strict layout applies")
+         fixture.Snapshots.SetGeometry(1003, Map("left", 2200, "top", 200, "width", 300, "height", 300))
+         fixture.Runtime.Refresh()
+         applies := fixture.Placement.ApplyCount
+         fixture.Runtime._maintainStrictTiles()
+         Yunit.assert(fixture.Placement.ApplyCount = applies, "without the setting, strict tiles do not change windows by themselves")
+         fixture.Runtime.StrictTilesAutoArrange := true
          fixture.Runtime._maintainStrictTiles()
          applies := fixture.Placement.ApplyCount
          fixture.Runtime._maintainStrictTiles()

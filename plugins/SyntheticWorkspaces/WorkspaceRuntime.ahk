@@ -28,6 +28,8 @@ class SyntheticWorkspaceRuntime {
     this.Cache := runtimeWindowCache
     this.ThumbnailCoordinator := 0
     this.TilingEnabled := false
+    ; Off by default: windows in strict tiles change only when the user arranges them in the overview.
+    this.StrictTilesAutoArrange := false
     this.WindowEventService := windowEventService
     this.PlacementBackend := placementBackend
     this.MonitorBackend := monitorBackend
@@ -2829,7 +2831,7 @@ class SyntheticWorkspaceRuntime {
   static StrictTilesRetryMs := 5000
 
   _requestStrictTiles(workspaceId) {
-    if (!this.TilingEnabled || workspaceId = "" || workspaceId != this.Model.GetActiveWorkspaceId() || !this._hasStrictTiles(workspaceId))
+    if (!this.TilingEnabled || !this.StrictTilesAutoArrange || workspaceId = "" || workspaceId != this.Model.GetActiveWorkspaceId() || !this._hasStrictTiles(workspaceId))
       return
     SetTimer(this._strictTilesTimer, -SyntheticWorkspaceRuntime.StrictTilesDelayMs)
   }
@@ -2843,7 +2845,7 @@ class SyntheticWorkspaceRuntime {
   }
 
   _maintainStrictTiles() {
-    if (!this._isRunning || !this.TilingEnabled || this._overviewOpen)
+    if (!this._isRunning || !this.TilingEnabled || !this.StrictTilesAutoArrange || this._overviewOpen)
       return
     ; Wait while Haribol is busy or a mouse button is down: the user may still drag the window.
     if (this.IsBusy() || this.IsBackgroundWorkPaused() || !this.IsSwitchingEnabled() || (IsObject(this.PlacementBackend) && HasMethod(this.PlacementBackend, "IsPointerButtonDown") && this.PlacementBackend.IsPointerButtonDown())) {
