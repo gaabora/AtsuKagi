@@ -342,6 +342,7 @@ A unique window profile may contain:
 - Exact window class.
 - Exact AppUserModelID when available.
 - Exact, contains, wildcard, or regular-expression title matcher.
+- Title key matcher (`"mode": "key"`): the key that `SyntheticWorkspaceWindowTitleKey` reads from the title, such as the folder of a VS Code window. Compared without case.
 - Optional contains or regular-expression process launch-argument matcher.
 - Optional root-owner rule.
 - One workspace assignment for the MVP.
@@ -359,6 +360,7 @@ Do not apply placement or workspace assignment from a profile that currently mat
 - Treat a matcher based only on the current exact title as fragile and keep it as a draft until confirmed.
 - Apply weak, fragile, or ambiguous changes for the current session only and show `Not saved - define identity`.
 - Give same-app ambiguous windows visible session labels such as `1 of 3`.
+- Title tier, for apps with several windows (VS Code, browsers): a root with a title key that is unique among the live roots of its app gets an automatic title profile (executable, class and title key). The profile keeps the latest workspace and placement of its key, also while a stronger profile matches the window. A title profile matches only a root that no other profile matches, and only when its key is unique among the live roots. Two title profiles on one root is a tie. A title change never moves a window that already had a stable identity in this session. The per-app rules are data in `WindowTitleKey.ahk`: apps with a rule always get title profiles; other apps get them only while they have several windows. Up to 12 title profiles of closed windows stay per app; the oldest go first.
 - Show a `Needs identity rule` marker.
 
 ### Later identity and visual tools

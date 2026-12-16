@@ -1,3 +1,5 @@
+#Include WindowTitleKey.ahk
+
 class SyntheticWorkspaceWindowIdentityMatcher {
   Evaluate(profiles, runtimeRecords, &roots:=0) {
     results := Map()
@@ -24,7 +26,13 @@ class SyntheticWorkspaceWindowIdentityMatcher {
       results[this._recordValue(record, "runtimeRecordId")] := result
     }
     bestByRuntimeId := Map()
+    titleProfiles := []
     for profile in profiles {
+      ; A title profile is the weakest tier. It is checked after all other profiles.
+      if (this.IsTitleProfile(profile)) {
+        titleProfiles.Push(profile)
+        continue
+      }
       matchingIds := []
       for record in roots {
         if (this._matches(profile["match"], record, recordsByHwnd))
@@ -60,8 +68,84 @@ class SyntheticWorkspaceWindowIdentityMatcher {
         "saveMessage", saveEligible ? "" : "Not saved - define identity"
       )
     }
+    this._matchTitleProfiles(titleProfiles, roots, results)
     this._setSessionLabels(roots, results)
     return results
+  }
+
+  IsTitleProfile(profile) {
+    match := profile["match"]
+    return match.Has("title") && match["title"]["mode"] = "key"
+  }
+
+  ; A title profile matches a root only when no other profile matches it, and only when its key is unique among the live roots of the app.
+  _matchTitleProfiles(titleProfiles, roots, results) {
+    if (!titleProfiles.Length)
+      return
+    titleMatches := Map()
+    for profile in titleProfiles {
+      matchingIds := []
+      for record in roots {
+        if (this._matches(profile["match"], record, Map()))
+          matchingIds.Push(this._recordValue(record, "runtimeRecordId"))
+      }
+      if (matchingIds.Length != 1 || results[matchingIds[1]]["profileId"] != "")
+        continue
+      runtimeRecordId := matchingIds[1]
+      titleMatches[runtimeRecordId] := titleMatches.Has(runtimeRecordId) ? 0 : profile
+    }
+    for runtimeRecordId, profile in titleMatches {
+      if (!IsObject(profile))
+        continue
+      results[runtimeRecordId] := Map(
+        "profileId", profile["id"], "ambiguous", false, "confidence", "strong",
+        "reason", "Matched title key " profile["match"]["title"]["value"], "saveEligible", true,
+        "needsIdentityRule", false, "sessionLabel", "", "saveMessage", ""
+      )
+    }
+  }
+
+  ; Return the match of a title profile for the record, or 0 when the record has no title key or its key is not unique among the live roots of the app.
+  BuildTitleMatch(record, runtimeRecords) {
+    if (!this._isRoot(record) || this._recordValue(record, "classification") != "managed" || !this._recordValue(record, "metadataReadable", true) || this._recordValue(record, "snapshotFailed", false))
+      return 0
+    titleKey := SyntheticWorkspaceWindowTitleKey.Read(this._recordValue(record, "executableName"), this._recordValue(record, "title"))
+    if (titleKey = "")
+      return 0
+    match := Map()
+    executablePath := this._recordValue(record, "executablePath")
+    executableName := this._recordValue(record, "executableName")
+    if (executablePath != "")
+      match["executablePath"] := executablePath
+    else if (executableName != "")
+      match["executableName"] := executableName
+    else
+      return 0
+    windowClass := this._recordValue(record, "windowClass")
+    if (windowClass != "")
+      match["windowClass"] := windowClass
+    appMatch := match.Clone()
+    match["title"] := Map("mode", "key", "value", titleKey)
+    matchingCount := 0
+    appCount := 0
+    for currentRecord in runtimeRecords {
+      if (!this._isRoot(currentRecord) || !this._matches(appMatch, currentRecord, Map()))
+        continue
+      appCount += 1
+      if (this._matches(match, currentRecord, Map()) && ++matchingCount > 1)
+        return 0
+    }
+    ; An app without its own rule gets title profiles only while it has several windows. One window is told apart by the app profile.
+    hasOwnRule := SyntheticWorkspaceWindowTitleKey.RuleFor(executableName) != SyntheticWorkspaceWindowTitleKey.DefaultRule
+    return matchingCount = 1 && (hasOwnRule || appCount > 1) ? match : 0
+  }
+
+  SameTitleMatch(firstMatch, secondMatch) {
+    for fieldName in ["executablePath", "executableName", "windowClass"] {
+      if (StrCompare(firstMatch.Get(fieldName, ""), secondMatch.Get(fieldName, ""), false) != 0)
+        return false
+    }
+    return firstMatch.Has("title") && secondMatch.Has("title") && StrCompare(firstMatch["title"]["value"], secondMatch["title"]["value"], false) = 0
   }
 
   BuildAutomaticProfile(record, runtimeRecords, profileId) {
@@ -108,8 +192,14 @@ class SyntheticWorkspaceWindowIdentityMatcher {
         return false
       }
     }
-    if (match.Has("title") && !this._matchesTitle(match["title"], this._recordValue(record, "title")))
-      return false
+    if (match.Has("title")) {
+      if (match["title"]["mode"] = "key") {
+        titleKey := SyntheticWorkspaceWindowTitleKey.Read(this._recordValue(record, "executableName"), this._recordValue(record, "title"))
+        if (titleKey = "" || StrCompare(titleKey, match["title"]["value"], false) != 0)
+          return false
+      } else if (!this._matchesTitle(match["title"], this._recordValue(record, "title")))
+        return false
+    }
     if (match.Has("rootOwner")) {
       rootOwnerHwnd := this._recordValue(record, "rootOwnerHwnd", this._recordValue(record, "hwnd", 0))
       if (!recordsByHwnd.Has(rootOwnerHwnd) || !this._matches(match["rootOwner"], recordsByHwnd[rootOwnerHwnd], Map()))

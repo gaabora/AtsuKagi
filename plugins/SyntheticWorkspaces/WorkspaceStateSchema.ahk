@@ -153,7 +153,7 @@ class SyntheticWorkspaceStateSchema {
         result[fieldName] := this._match(fieldValue, fieldPath, false)
       else if (fieldName = "title") {
         this._keys(fieldValue, ["mode", "value"], ["mode", "value"], fieldPath)
-        mode := this._choice(fieldValue["mode"], ["exact", "contains", "wildcard", "regex"], fieldPath ".mode")
+        mode := this._choice(fieldValue["mode"], ["exact", "contains", "wildcard", "regex", "key"], fieldPath ".mode")
         titleValue := this._text(fieldValue["value"], fieldPath ".value")
         if (mode = "regex") {
           try RegExMatch("", titleValue)

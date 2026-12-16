@@ -155,6 +155,18 @@ class SyntheticPersistenceHandoffDouble {
   ReadProcessStartTime(processId) => this.StartTimes.Get(processId, "start-" processId)
 }
 
+; Make both test windows VS Code windows with these titles.
+SetSyntheticPersistenceCodeWindows(fixture, editorTitle, browserTitle) {
+  for windowHwnd, windowTitle in Map(fixture.EditorHwnd, editorTitle, fixture.BrowserHwnd, browserTitle) {
+    snapshot := fixture.Snapshots.SnapshotsByHwnd[windowHwnd]
+    snapshot["executablePath"] := "C:\Apps\Code.exe"
+    snapshot["executableName"] := "Code.exe"
+    snapshot["windowClass"] := "Chrome_WidgetWin_1"
+    snapshot["appUserModelId"] := "Microsoft.VisualStudioCode"
+    snapshot["title"] := windowTitle
+  }
+}
+
 class SyntheticPersistenceMonitorDouble {
   __New() {
     this.Primary := Map("key", "monitor-a", "primary", true, "left", 0, "top", 0, "right", 1000, "bottom", 800,
@@ -310,7 +322,7 @@ class SyntheticPersistencePlacementDouble {
 }
 
 class SyntheticPersistenceFixture {
-  __New(state:=0, hwndBase:=1000, reverseOrder:=false, sameApp:=false, enableTiles:=false, handoff:=0) {
+  __New(state:=0, hwndBase:=1000, reverseOrder:=false, sameApp:=false, enableTiles:=false, handoff:=0, prepare:=0) {
     if (!(state is Map))
       state := SyntheticWorkspaceStateSchema.CreateDefault()
     this.Store := SyntheticPersistenceStoreDouble(state)
@@ -327,6 +339,8 @@ class SyntheticPersistenceFixture {
     this.BrowserHwnd := hwndBase + 2
     this.SourceWorkspaceId := state["slotMap"]["n"]
     this.DestinationWorkspaceId := state["slotMap"]["e"]
+    if (HasMethod(prepare))
+      prepare.Call(this)
     this.Runtime.Start()
   }
 
@@ -420,6 +434,78 @@ class SyntheticWorkspacesPersistenceTests {
         fresh.Stop()
       fixture.Stop()
     }
+  }
+
+  T02d_TitleKeyReadsTheFolderAndCleansTheTitle() {
+    global Yunit
+    dot := Chr(0x25CF)
+    Yunit.assert(SyntheticWorkspaceWindowTitleKey.Read("Code.exe", dot " main.ts - Haribol! - Visual Studio Code") = "Haribol!", "VS Code gives the folder")
+    Yunit.assert(SyntheticWorkspaceWindowTitleKey.Read("code.exe", "Haribol! - Visual Studio Code [Administrator]") = "Haribol!", "a window without an editor gives the folder")
+    Yunit.assert(SyntheticWorkspaceWindowTitleKey.Read("Code.exe", "Visual Studio Code") = "", "the app name alone has no key")
+    Yunit.assert(SyntheticWorkspaceWindowTitleKey.Read("vivaldi.exe", "(3) Inbox - Mail - Vivaldi") = "Inbox - Mail", "other apps lose the app name and the counter")
+    Yunit.assert(SyntheticWorkspaceWindowTitleKey.Read("notepad.exe", "Untitled") = "", "a title with one part has no key")
+  }
+
+  T02e_TitleKeyRestoresSameAppWindowsAfterRestart() {
+    global Yunit
+    prepare := (fixture) => SetSyntheticPersistenceCodeWindows(fixture, "main.ts - alpha - Visual Studio Code", Chr(0x25CF) " notes.md - beta - Visual Studio Code")
+    fixture := SyntheticPersistenceFixture(0, 1000, false, true, false, 0, prepare)
+    fresh := 0
+    try {
+      editor := fixture.Runtime.Cache.GetByHwnd(fixture.EditorHwnd)
+      Yunit.assert(editor.IdentitySaveEligible && editor.TitleProfileId != "", "a unique folder key gives a stable identity")
+      fixture.Runtime.MoveWindowToWorkspace(fixture.DestinationWorkspaceId, fixture.EditorHwnd)
+      Yunit.assert(fixture.Persistence.Save(true), "the state saves")
+      saved := CloneSyntheticPersistenceTestValue(fixture.Store.Current)
+      AssertSyntheticPersistenceHasNoRuntimeIdentity(saved)
+      keys := Map()
+      for profile in saved["windowProfiles"] {
+        if (profile["match"].Has("title"))
+          keys[profile["match"]["title"]["value"]] := profile["workspaceId"]
+      }
+      Yunit.assert(keys.Get("alpha", "") = fixture.DestinationWorkspaceId && keys.Get("beta", "") = fixture.SourceWorkspaceId, "each folder saves its workspace")
+      ; After a restart VS Code shows another file of the same folder.
+      freshPrepare := (freshFixture) => SetSyntheticPersistenceCodeWindows(freshFixture, "other.ts - alpha - Visual Studio Code", "beta - Visual Studio Code")
+      fresh := SyntheticPersistenceFixture(saved, 2000, true, true, false, 0, freshPrepare)
+      Yunit.assert(fresh.Runtime.Cache.GetByHwnd(fresh.EditorHwnd).WorkspaceId = fixture.DestinationWorkspaceId, "the alpha window returns to its workspace")
+      Yunit.assert(fresh.Runtime.Cache.GetByHwnd(fresh.BrowserHwnd).WorkspaceId = fixture.SourceWorkspaceId, "the beta window stays")
+    } finally {
+      if (IsObject(fresh))
+        fresh.Stop()
+      fixture.Stop()
+    }
+  }
+
+  T02f_TitleKeyNeverMovesAKnownWindowOrGuessesASharedKey() {
+    global Yunit
+    prepare := (fixture) => SetSyntheticPersistenceCodeWindows(fixture, "a.ts - alpha - Visual Studio Code", "b.ts - beta - Visual Studio Code")
+    fixture := SyntheticPersistenceFixture(0, 1000, false, true, false, 0, prepare)
+    try {
+      ; A saved profile for the gamma folder is on another workspace.
+      fixture.Runtime.MoveWindowToWorkspace(fixture.DestinationWorkspaceId, fixture.BrowserHwnd)
+      fixture.Snapshots.SnapshotsByHwnd[fixture.BrowserHwnd]["title"] := "b.ts - gamma - Visual Studio Code"
+      fixture.Runtime.Refresh()
+      Yunit.assert(fixture.Persistence.Save(true), "the state saves")
+      fixture.Snapshots.SnapshotsByHwnd[fixture.BrowserHwnd]["title"] := "b.ts - delta - Visual Studio Code"
+      fixture.Runtime.Refresh()
+      fixture.Runtime.MoveWindowToWorkspace(fixture.SourceWorkspaceId, fixture.BrowserHwnd)
+      Yunit.assert(fixture.Persistence.Save(true), "the state saves")
+      gammaWorkspaceId := ""
+      for profile in fixture.Store.Current["windowProfiles"] {
+        if (profile["match"].Has("title") && profile["match"]["title"]["value"] = "gamma")
+          gammaWorkspaceId := profile["workspaceId"]
+      }
+      Yunit.assert(gammaWorkspaceId = fixture.DestinationWorkspaceId, "the gamma folder is saved on the other workspace")
+      ; The alpha window opens the gamma folder. Its title changes, but it stays where it is.
+      fixture.Snapshots.SnapshotsByHwnd[fixture.EditorHwnd]["title"] := "c.ts - gamma - Visual Studio Code"
+      fixture.Runtime.Refresh()
+      editor := fixture.Runtime.Cache.GetByHwnd(fixture.EditorHwnd)
+      Yunit.assert(editor.WorkspaceId = fixture.SourceWorkspaceId, "a title change must not move a window with a known identity")
+      ; Two windows with the same folder are not told apart.
+      fixture.Snapshots.SnapshotsByHwnd[fixture.BrowserHwnd]["title"] := "d.ts - gamma - Visual Studio Code"
+      fixture.Runtime.Refresh()
+      Yunit.assert(!fixture.Runtime.Cache.GetByHwnd(fixture.EditorHwnd).IdentitySaveEligible && !fixture.Runtime.Cache.GetByHwnd(fixture.BrowserHwnd).IdentitySaveEligible, "a shared key gives no identity")
+    } finally fixture.Stop()
   }
 
   T02_SameAppAmbiguousMoveRemainsSessionOnly() {

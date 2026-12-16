@@ -22,6 +22,8 @@ class SyntheticWorkspaceRuntimeWindowRecord {
     this.LastStableProfileId := ""
     this.RestoredPlacementPending := false
     this.HandoffRestored := false
+    ; The title profile of the latest unique title key of this window. See SyntheticWorkspaceWindowTitleKey.
+    this.TitleProfileId := ""
     this.UpdateSnapshot(snapshot)
     this.AssignWorkspace(workspaceId)
   }

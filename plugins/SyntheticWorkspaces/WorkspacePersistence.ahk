@@ -20,6 +20,8 @@ class SyntheticWorkspacePersistence {
   }
 
   static HandoffMaxAgeSeconds := 600
+  ; Title profiles of closed windows are kept up to this count per app. The oldest go first.
+  static MaxTitleProfilesPerApp := 12
 
   LastError {
     get => this._localError != "" ? this._localError : this.Store.LastError
@@ -170,6 +172,8 @@ class SyntheticWorkspacePersistence {
       profiles.Push(profile)
       addedProfile := true
     }
+    if (this._updateTitleProfiles(roots))
+      addedProfile := true
     if (addedProfile)
       results := this._matcher.Evaluate(profiles, records)
     profilesById := this._profilesById()
@@ -191,6 +195,13 @@ class SyntheticWorkspacePersistence {
       if (record.MatchedProfileId = "")
         continue
       profile := profilesById[record.MatchedProfileId]
+      ; A window that had a stable identity in this session keeps its workspace when a title profile takes part in the change. A title change must not move it.
+      if (record.LastStableProfileId != "" && record.LastStableProfileId != record.MatchedProfileId
+        && (this._isTitleProfileId(record.LastStableProfileId, profilesById) || this._matcher.IsTitleProfile(profile))) {
+        record.LastStableProfileId := record.MatchedProfileId
+        this._applyVisuals(record, profile["visuals"])
+        continue
+      }
       if (record.LastStableProfileId != "" && record.LastStableProfileId != record.MatchedProfileId) {
         record.HasSessionOutlineColor := false
         record.IdentitySessionChanged := false
@@ -216,6 +227,98 @@ class SyntheticWorkspacePersistence {
     }
     this._restoreFocusHistories(profilesById)
     return restored || handoffRestored
+  }
+
+  ; Give each managed root with a unique title key the title profile of that key. A new key gets a new profile with the current workspace of the window.
+  _updateTitleProfiles(roots) {
+    profiles := this._state["windowProfiles"]
+    added := false
+    for record in roots {
+      if (record.WorkspaceId = "")
+        continue
+      match := this._matcher.BuildTitleMatch(record, roots)
+      if (!(match is Map))
+        continue
+      found := 0
+      for profile in profiles {
+        if (this._matcher.IsTitleProfile(profile) && this._matcher.SameTitleMatch(profile["match"], match)) {
+          found := profile
+          break
+        }
+      }
+      if (!IsObject(found)) {
+        found := Map("id", this._nextProfileId(), "source", "auto", "priority", 0, "identityConfirmed", false,
+          "match", match, "workspaceId", record.WorkspaceId, "placementsByMonitor", Map(), "visuals", Map())
+        profiles.Push(found)
+        added := true
+        record.TitleProfileId := found["id"]
+        this._trimTitleProfiles(found)
+      }
+      record.TitleProfileId := found["id"]
+    }
+    return added
+  }
+
+  _trimTitleProfiles(newProfile) {
+    liveIds := Map()
+    for record in this._runtime.Cache.GetAll() {
+      for profileId in [record.TitleProfileId, record.MatchedProfileId, record.LastStableProfileId] {
+        if (profileId != "")
+          liveIds[profileId] := true
+      }
+    }
+    sameApp := []
+    for profile in this._state["windowProfiles"] {
+      if (this._matcher.IsTitleProfile(profile) && StrCompare(profile["match"].Get("executablePath", "") profile["match"].Get("executableName", ""), newProfile["match"].Get("executablePath", "") newProfile["match"].Get("executableName", ""), false) = 0)
+        sameApp.Push(profile)
+    }
+    removeIds := Map()
+    extra := sameApp.Length - SyntheticWorkspacePersistence.MaxTitleProfilesPerApp
+    for profile in sameApp {
+      if (extra <= 0)
+        break
+      if (liveIds.Has(profile["id"]))
+        continue
+      removeIds[profile["id"]] := true
+      extra -= 1
+    }
+    if (removeIds.Count)
+      this._removeProfiles(removeIds)
+  }
+
+  ; Remove profiles and every saved reference to them.
+  _removeProfiles(removeIds) {
+    profiles := this._state["windowProfiles"]
+    loop profiles.Length {
+      profileIndex := profiles.Length - A_Index + 1
+      if (removeIds.Has(profiles[profileIndex]["id"]))
+        profiles.RemoveAt(profileIndex)
+    }
+    keepIds := Map()
+    for profile in profiles
+      keepIds[profile["id"]] := profile["id"]
+    for savedWorkspace in this._state["workspaces"] {
+      focusIds := []
+      for profileId in savedWorkspace["focusHistory"] {
+        if (keepIds.Has(profileId))
+          focusIds.Push(profileId)
+      }
+      savedWorkspace["focusHistory"] := focusIds
+      for monitorKey, layout in savedWorkspace["layoutsByMonitor"] {
+        if (layout.Has("tileTree") && layout["tileTree"] is Map)
+          layout["tileTree"] := SyntheticWorkspaceTiles.MapIds(layout["tileTree"], keepIds)
+        orderIds := []
+        for profileId in layout.Get("profileOrder", []) {
+          if (keepIds.Has(profileId))
+            orderIds.Push(profileId)
+        }
+        layout["profileOrder"] := orderIds
+      }
+    }
+  }
+
+  _isTitleProfileId(profileId, profilesById) {
+    return profilesById.Has(profileId) && this._matcher.IsTitleProfile(profilesById[profileId])
   }
 
   Save(immediate:=false) {
@@ -420,16 +523,15 @@ class SyntheticWorkspacePersistence {
       profilesById[profile["id"]] := profile
     if (!(currentMatches is Map))
       currentMatches := this._matcher.Evaluate(candidate["windowProfiles"], runtime.Cache.GetAll())
-    for record in runtime.Cache.GetAll() {
+    records := runtime.Cache.GetAll()
+    for record in records {
+      ; The title profile keeps the latest workspace of its key even while a stronger profile matches the window.
+      titleProfile := record.TitleProfileId != "" && record.TitleProfileId != record.MatchedProfileId ? profilesById.Get(record.TitleProfileId, 0) : 0
+      if (IsObject(titleProfile) && record.WorkspaceId != "" && this._ownsTitleProfile(record, titleProfile, records))
+        this._saveRecordToProfile(record, titleProfile)
       if (!this._canSaveRecord(record, currentMatches) || !profilesById.Has(record.MatchedProfileId))
         continue
-      profile := profilesById[record.MatchedProfileId]
-      profile["workspaceId"] := record.WorkspaceId
-      placement := record.State.Desired.Get("placement", 0)
-      if (placement is Map && placement.Has("monitorKey") && placement.Has("normalized")) {
-        profile["placementsByMonitor"][placement["monitorKey"]] := this._clone(placement["normalized"])
-        profile["preferredMonitorKey"] := placement["monitorKey"]
-      }
+      this._saveRecordToProfile(record, profilesById[record.MatchedProfileId])
     }
     workspaces := []
     for savedWorkspace in candidate["workspaces"] {
@@ -460,6 +562,26 @@ class SyntheticWorkspacePersistence {
     }
     candidate["workspaces"] := workspaces
     return SyntheticWorkspaceStateSchema.Validate(candidate)
+  }
+
+  _saveRecordToProfile(record, profile) {
+    profile["workspaceId"] := record.WorkspaceId
+    placement := record.State.Desired.Get("placement", 0)
+    if (placement is Map && placement.Has("monitorKey") && placement.Has("normalized")) {
+      profile["placementsByMonitor"][placement["monitorKey"]] := this._clone(placement["normalized"])
+      profile["preferredMonitorKey"] := placement["monitorKey"]
+    }
+  }
+
+  ; The window still has the key of the title profile, and no other live window has it.
+  _ownsTitleProfile(record, profile, records) {
+    if (!this._matcher._matches(profile["match"], record, Map()))
+      return false
+    for otherRecord in records {
+      if (otherRecord != record && otherRecord.Classification = "managed" && !otherRecord.OwnerHwnd && this._matcher._matches(profile["match"], otherRecord, Map()))
+        return false
+    }
+    return true
   }
 
   _restorePlacement(record, profile) {
