@@ -575,6 +575,19 @@ class SyntheticWorkspacesGeometryRuntimeTests {
       } finally fixture.Stop()
    }
 
+   T_RestoreAllWindowsKeepsAStagedFrameOfAClosedWorkspace() {
+      fixture := SyntheticGeometryRuntimeFixture(true)
+      try {
+         record := fixture.DestinationRecord
+         target := Map("left", 2240, "top", 150, "width", 400, "height", 300)
+         edits := Map(record.RuntimeRecordId, CreateSyntheticOverviewDraftEdit(fixture, record, record.WorkspaceId, target, fixture.Monitors.Secondary))
+         Yunit.assert(fixture.Runtime.ApplyOverviewDraft(fixture.SourceWorkspaceId, edits, "", true))
+         Yunit.assert(fixture.Runtime.GetDeferredOverviewPlacement(record.RuntimeRecordId), "the frame waits for its workspace")
+         fixture.Runtime.RestoreAllWindows()
+         Yunit.assert(SyntheticGeometryRuntimeValuesEqual(record.State.Desired["geometry"], target) && record.State.Desired.Has("placement"), "exit restores and saves the window with the staged frame")
+      } finally fixture.Stop()
+   }
+
    T_BackgroundFrameMovesOneInactiveWindowWithoutSwitching() {
       fixture := SyntheticGeometryRuntimeFixture(true)
       try {

@@ -812,6 +812,7 @@ class SyntheticWorkspaceRuntime {
       try this.Refresh()
     if (saveCurrentPlacement) {
       this._saveActiveObservedAsDesired()
+      this._takeDeferredPlacementsForRestore()
       if (IsObject(this.Persistence))
         this.Persistence.Save(true)
     }
@@ -819,6 +820,22 @@ class SyntheticWorkspaceRuntime {
     restoreSucceeded := this._emergencyRestore(Map("command", "RestoreAllWindows"))
     this._switchingEnabled := false
     return restoreSucceeded
+  }
+
+  ; A frame staged in the overview for a window on a closed workspace waits in memory until that workspace opens. When all windows come back (exit, suspend), use it as the frame of the window, so it is restored and saved with the new size.
+  _takeDeferredPlacementsForRestore() {
+    for runtimeId, edit in this._deferredOverviewPlacements.Clone() {
+      record := this.Cache.GetByRuntimeId(runtimeId)
+      ; Switching is already off here, so read the edit itself. A stale edit (the window changed since) is not used.
+      if (!IsObject(record) || !this._overviewPlacementCurrent(record, edit) || edit.Get("layoutKind", "") = "tile" || edit.Get("restoreMaximized", false))
+        continue
+      frame := this._readRequestedFrame(edit)
+      desired := record.State.Desired
+      if (desired.Get("maximized", false) || desired.Get("fullscreen", false) || desired.Get("minimized", false))
+        continue
+      try this._captureDesiredPlacement(desired, Map("geometry", frame, "topmost", desired.Get("topmost", false)))
+    }
+    this._deferredOverviewPlacements := Map()
   }
 
   PrepareForSuspend() {
