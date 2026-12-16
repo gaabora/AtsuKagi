@@ -575,6 +575,26 @@ class SyntheticWorkspacesSwitchTests {
       } finally runtime.Stop()
    }
 
+   T_CachedSwitchDeliversQueuedEventsInsteadOfAFullScan() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceBatchSnapshotBackend([CreateSyntheticWorkspaceSwitchSnapshot(101), CreateSyntheticWorkspaceSwitchSnapshot(102)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      events := SyntheticWorkspaceQueuedSwitchEventService()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, events, placement)
+      runtime.Start()
+      try {
+         destination := model.GetWorkspaceIdForSlot("e")
+         runtime.Cache.GetByHwnd(102).AssignWorkspace(destination)
+         ; A busy editor has a title event in the queue when the user switches.
+         snapshots.SetSnapshot(CreateSyntheticWorkspaceSwitchSnapshot(101, Map("title", "Busy - Editor")))
+         events._queueWindowEvent(Map("type", "title", "hwnd", 101, "nativeEvent", 0, "eventTime", 5))
+         Yunit.assert(!events.IsQueueSettled(), "the test needs a queued event")
+         Yunit.assert(runtime.SwitchWorkspace(destination))
+         Yunit.assert(snapshots.FullReadCount = 1, "queued events are delivered, not a reason for a full scan; fullReads=" snapshots.FullReadCount)
+         Yunit.assert(runtime.Cache.GetByHwnd(101).Title = "Busy - Editor", "the queued event updated the cache")
+      } finally runtime.Stop()
+   }
+
    T01_SuccessCommitsOnlyAfterApplyAndVerify() {
       global Yunit
       model := CreateSyntheticWorkspaceSwitchModel()

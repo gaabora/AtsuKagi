@@ -1571,17 +1571,36 @@ class SyntheticWorkspaceRuntime {
       this.Model.PublishRevision()
   }
 
+  ; Refresh the cache with one targeted read instead of a full scan. A full scan costs 0.3 to 3 s with many windows.
   _tryRefreshCachedSwitchWindows(diagnosticContext) {
+    miss := this._cachedRefreshMiss(diagnosticContext)
+    if (miss = "")
+      return true
+    this._trace("refresh.cached-miss", diagnosticContext, -1, "debug", Map("reason", miss))
+    return false
+  }
+
+  ; Return "" when the targeted refresh worked, or the reason for a full scan.
+  _cachedRefreshMiss(diagnosticContext) {
     events := this.WindowEventService
-    ; Pending identity work alone does not need a full scan: this path resolves identities after the targeted read.
-    if (this._starting || this._repairingWorkspaceStack || this._stackRepairRequested || this._windowEventDeliveryFailed
-      || !IsObject(events) || !HasProp(events, "OnBatchCompleted") || !HasMethod(events, "IsQueueSettled") || !events.IsQueueSettled()
+    if (this._starting || this._repairingWorkspaceStack || this._windowEventDeliveryFailed
+      || !IsObject(events) || !HasProp(events, "OnBatchCompleted") || !HasMethod(events, "IsQueueSettled")
       || !HasMethod(this.WindowBackend, "ReadWindowSnapshots"))
-      return false
+      return "unsupported"
+    ; Editors and browsers send title and position events all the time. Deliver the queued ones first; they only update the cache.
+    if (!events.IsQueueSettled())
+      try this._drainCapturedWindowEvents(false)
+    if (!events.IsQueueSettled())
+      return "events-pending"
+    ; Pending identity work alone does not need a full scan: this path resolves identities after the targeted read.
+    if (this._stackRepairRequested)
+      return "stack-repair-requested"
     startedAt := this._diagnosticNow()
     this._refreshMonitors()
-    if (this._stackRepairRequested || this._monitorTopologyChanged || !events.IsQueueSettled())
-      return false
+    if (this._monitorTopologyChanged)
+      return "monitors-changed"
+    if (this._stackRepairRequested || !events.IsQueueSettled())
+      return "events-pending"
     targets := Map()
     handles := []
     for record in this.Cache.GetAll() {
@@ -1592,10 +1611,12 @@ class SyntheticWorkspaceRuntime {
       handles.Push(record.Hwnd)
     }
     try snapshots := this.WindowBackend.ReadWindowSnapshots(handles)
-    catch Error
-      return false
-    if (!(snapshots is Map) || snapshots.Count != targets.Count || !events.IsQueueSettled())
-      return false
+    catch Error as readError
+      return "read-failed: " readError.Message
+    if (!(snapshots is Map) || snapshots.Count != targets.Count)
+      return "window-count " (snapshots is Map ? snapshots.Count : 0) "/" targets.Count
+    if (!events.IsQueueSettled())
+      return "events-pending"
     textChanged := false
     for windowHwnd, record in targets {
       sample := snapshots.Get(windowHwnd, 0)
@@ -1605,7 +1626,7 @@ class SyntheticWorkspaceRuntime {
         || sample.Get("windowClass", "") !== record.WindowClass
         || !!sample.Get("metadataReadable", true) != record.MetadataReadable || !!sample.Get("snapshotFailed", false) != record.SnapshotFailed
         || !!sample.Get("isHaribolShell", false) != record.IsHaribolShell || !!sample.Get("ownerDecoration", false) != record.OwnerDecoration)
-        return false
+        return "window-changed " record.ExecutableName " " record.Classification "->" (sample is Map ? sample.Get("classification", "") : "none")
       this._validateSnapshot(sample)
       if (sample.Get("title", "") !== record.Title || sample.Get("executablePath", "") !== record.ExecutablePath || sample.Get("executableName", "") !== record.ExecutableName
         || sample.Get("appUserModelId", "") !== record.AppUserModelId)
@@ -1627,7 +1648,7 @@ class SyntheticWorkspaceRuntime {
       this._resolvePersistedWindows()
     }
     this._trace("refresh.cached", diagnosticContext, startedAt, "debug", Map("count", targets.Count, "identityResolved", identityResolved))
-    return true
+    return ""
   }
 
   _readBackPlan(plan, diagnosticContext:=0) {
