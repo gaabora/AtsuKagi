@@ -26,28 +26,57 @@ class WindowsSyntheticWorkspacePanelHost {
     this._menuOpen := false
     this._pendingMenu := 0
     this._menuTimer := this._showPendingMenu.Bind(this)
+    this._replaceTimer := this._replaceViews.Bind(this)
+    ; A WebView2 view is created while messages run, so a display change can come in the middle of Open. The generation tells Open that its views are old.
+    this._generation := 0
+    this._opening := false
+    this._replaceAgain := false
     SplitPath(A_LineFile,, &sourceDirectory)
     this._projectDirectory := A_IsCompiled ? A_ScriptDir : sourceDirectory "\..\..\.."
     this.LastError := ""
   }
 
   Open(commandCallback, state, settings) {
-    if (this._views.Length)
+    if (this._views.Length || this._opening)
       this.Close()
     this._commandCallback := commandCallback
     this._latestState := state
     this._settings := settings
+    generation := this._generation
+    this._opening := true
     OnMessage(this._appBarMessage, this._appBarHandler)
     OnMessage(0x7E, this._displayHandler)
-    for monitor in this._selectedMonitors()
-      this._views.Push(this._createView(monitor))
-    for view in this._views
-      this._place(view, true)
-    if (this._settings["autoHide"])
-      SetTimer(this._autoHideTimer, WindowsSyntheticWorkspacePanelHost.AUTO_HIDE_POLL_MS)
+    try {
+      for monitor in this._selectedMonitors() {
+        view := this._createView(monitor)
+        ; Close or another Open ran while the view was made: this view is old.
+        if (generation != this._generation) {
+          try view.Gui.Destroy()
+          return false
+        }
+        this._views.Push(view)
+      }
+      for view in this._views
+        this._place(view, true)
+      if (this._settings["autoHide"])
+        SetTimer(this._autoHideTimer, WindowsSyntheticWorkspacePanelHost.AUTO_HIDE_POLL_MS)
+    } finally {
+      if (generation = this._generation) {
+        this._opening := false
+        if (this._replaceAgain) {
+          this._replaceAgain := false
+          SetTimer(this._replaceTimer, -500)
+        }
+      }
+    }
+    return true
   }
 
   Close() {
+    this._generation += 1
+    this._opening := false
+    this._replaceAgain := false
+    SetTimer(this._replaceTimer, 0)
     SetTimer(this._autoHideTimer, 0)
     SetTimer(this._menuTimer, 0)
     OnMessage(this._appBarMessage, this._appBarHandler, 0)
@@ -439,11 +468,16 @@ class WindowsSyntheticWorkspacePanelHost {
     }
   }
 
+  ; Several display changes come together (a remote session reconnects). One timer waits for the last one.
   _onDisplayChange(*) {
-    SetTimer(this._replaceViews.Bind(this), -500)
+    SetTimer(this._replaceTimer, -500)
   }
 
   _replaceViews() {
+    if (this._opening) {
+      this._replaceAgain := true
+      return
+    }
     if (!this._views.Length)
       return
     try this.Open(this._commandCallback, this._latestState, this._settings)
