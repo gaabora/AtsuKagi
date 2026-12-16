@@ -18,6 +18,7 @@
 ;   rdrag x1 y1 x2 y2  right-button drag (the overview resize gesture), then take a screenshot
 ;   shot <name>        take a screenshot
 ;   find <rrggbb>      print the screen box of pixels with this color (to find a test card)
+;   cards              print each card of the open overview with its screen box and center (from the state Haribol writes)
 ;   check              print the test window rectangles and the log of this Haribol session
 if (A_Args.Length < 2 || A_Args[1] != "--desktop")
   ExitApp(2)
@@ -64,6 +65,7 @@ try {
       Out("shot " SelfTest_Shot(A_Args.Length >= 3 ? A_Args[3] : "shot"))
     case "find": SelfTest_Find(A_Args[3])
     case "check": SelfTest_Check()
+    case "cards": SelfTest_Cards()
     default:
       Out("FAIL: unknown phase " phase)
       ExitApp(2)
@@ -228,8 +230,16 @@ SelfTest_Drag(button) {
   x1 := Integer(A_Args[3]), y1 := Integer(A_Args[4]), x2 := Integer(A_Args[5]), y2 := Integer(A_Args[6])
   logPath := SelfTest_LatestLog()
   sizeBefore := FileGetSize(logPath)
-  MouseMove(x1, y1, 0)
+  ; The WebView takes a press at the last pointer position it saw. Move in small steps first, so it sees the start point.
+  MouseMove(x1 + 20, y1 + 20, 0)
+  Sleep(60)
+  loop 4 {
+    MouseMove(x1 + 20 - 5 * A_Index, y1 + 20 - 5 * A_Index, 0)
+    Sleep(30)
+  }
   Sleep(150)
+  if (A_Args.Length >= 7 && A_Args[7] = "alt")
+    Send("{Alt down}")
   Click(button " Down")
   steps := 20
   loop steps {
@@ -238,6 +248,8 @@ SelfTest_Drag(button) {
   }
   Sleep(150)
   Click(button " Up")
+  if (A_Args.Length >= 7 && A_Args[7] = "alt")
+    Send("{Alt up}")
   Sleep(1000)
   Out("shot " SelfTest_Shot(button = "L" ? "drag" : "resize"))
   SelfTest_PrintLogSince(logPath, sizeBefore)
@@ -321,4 +333,45 @@ SelfTest_Shot(name) {
   DllCall("DeleteDC", "Ptr", memoryDc)
   DllCall("ReleaseDC", "Ptr", 0, "Ptr", screenDc)
   return path
+}
+
+; Ask Haribol for its last overview state and print where each card is on the screen.
+; A cell is one ninth of the monitor, and a card is its window frame scaled down by 3 inside that cell.
+SelfTest_Cards() {
+  path := A_Temp "\HaribolSelfTest\state.json"
+  try FileDelete(path)
+  if (!SelfTest_Command("dump")) {
+    Out("FAIL: Haribol did not accept the dump command")
+    return
+  }
+  deadline := A_TickCount + 3000
+  while (!FileExist(path) && A_TickCount < deadline)
+    Sleep(50)
+  Sleep(200)
+  state := jsongo.Parse(FileRead(path, "UTF-8"))
+  if (!state.Has("workspaces")) {
+    Out("FAIL: no overview state")
+    return
+  }
+  monitor := state.Get("monitor", 0)
+  MonitorGet(1, &monitorLeft, &monitorTop, &monitorRight, &monitorBottom)
+  monitorWidth := monitorRight - monitorLeft, monitorHeight := monitorBottom - monitorTop
+  columns := Map("nw", 0, "w", 0, "sw", 0, "n", 1, "s", 1, "ne", 2, "e", 2, "se", 2)
+  rows := Map("nw", 0, "n", 0, "ne", 0, "w", 1, "e", 1, "sw", 2, "s", 2, "se", 2)
+  for workspace in state["workspaces"] {
+    slot := workspace.Get("slot", workspace.Get("direction", ""))
+    if (!columns.Has(slot))
+      continue
+    cellLeft := monitorLeft + columns[slot] * monitorWidth / 3, cellTop := monitorTop + rows[slot] * monitorHeight / 3
+    tiled := workspace.Get("tiledMonitorKeys", []).Length ? " tiled" : ""
+    Out(Format("workspace {} slot={} cell=({},{}){} windows={}", workspace["id"], slot, Round(cellLeft), Round(cellTop), tiled, workspace["windows"].Length))
+    for window in workspace["windows"] {
+      frame := window["geometry"]
+      left := cellLeft + (frame["left"] - monitorLeft) / 3, top := cellTop + (frame["top"] - monitorTop) / 3
+      width := frame["width"] / 3, height := frame["height"] / 3
+      Out(Format("  card {} [{}] box=({},{} {}x{}) center=({},{}) place={} resize={} max={} {}", window["runtimeRecordId"], SubStr(window.Get("appName", ""), 1, 20),
+        Round(left), Round(top), Round(width), Round(height), Round(left + width / 2), Round(top + height / 2),
+        window.Get("canPlace", 0), window.Get("canResize", 0), window.Get("maximized", 0), SubStr(window.Get("title", ""), 1, 40)))
+    }
+  }
 }

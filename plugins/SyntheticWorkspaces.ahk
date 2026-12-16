@@ -289,7 +289,9 @@ class SyntheticWorkspaces extends AKPlugin {
     command := StrGet(NumGet(lParam, 2 * A_PtrSize, "Ptr"), NumGet(lParam, A_PtrSize, "UInt") // 2, "UTF-16")
     command := RTrim(command, "`n`r ")
     ; Run after the message returns, so the sender never waits for an overview command.
-    if (SyntheticWorkspaces.SELF_TEST_COMMANDS.Has(command))
+    if (command = "dump")
+      SetTimer(ObjBindMethod(this, "_writeSelfTestState"), -1)
+    else if (SyntheticWorkspaces.SELF_TEST_COMMANDS.Has(command))
       SetTimer(ObjBindMethod(this, SyntheticWorkspaces.SELF_TEST_COMMANDS[command]), -1)
     else if (RegExMatch(command, "^switch:([a-z]{1,2})$", &slotMatch) && SyntheticWorkspaces.SELF_TEST_SLOTS.Has(slotMatch[1]))
       SetTimer(ObjBindMethod(this, "SwitchSyntheticWorkspace", slotMatch[1]), -1)
@@ -297,6 +299,15 @@ class SyntheticWorkspaces extends AKPlugin {
       return 0
     try this._diagnostics.Write("self-test.command", Map("command", command))
     return 1
+  }
+
+  ; Self-test only: write the last overview state (cards, frames, slots) to %TEMP%\HaribolSelfTest\state.json, so the test can find cards on the screen.
+  _writeSelfTestState() {
+    state := IsObject(this._overviewRuntime) ? this._overviewRuntime.GetSelfTestState() : 0
+    path := A_Temp "\HaribolSelfTest\state.json"
+    DirCreate(A_Temp "\HaribolSelfTest")
+    try FileDelete(path)
+    FileAppend(state is Map ? jsongo.Stringify(state) : "{}", path, "UTF-8")
   }
 
   _prewarmOverview() {
