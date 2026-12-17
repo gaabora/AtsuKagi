@@ -252,7 +252,7 @@ class WinDrag extends AKPlugin {
     insets := { left: ctx.leftInset, top: ctx.topInset, right: ctx.rightInset, bottom: ctx.bottomInset }
 
     Loop {
-      pollStatus := this._pollDragInput(ctx)
+      pollStatus := this._nextDragInput(ctx)
       if (pollStatus = "released")
         break
       if (pollStatus = "cancelled") {
@@ -330,7 +330,7 @@ class WinDrag extends AKPlugin {
     wasQuickPositioning := false
 
     Loop {
-      pollStatus := this._pollDragInput(ctx)
+      pollStatus := this._nextDragInput(ctx)
       if (pollStatus = "released")
         break
       if (pollStatus = "cancelled") {
@@ -559,7 +559,7 @@ class WinDrag extends AKPlugin {
     stickyOrigH := ctx.hWinSrc
 
     Loop {
-      pollStatus := this._pollDragInput(ctx)
+      pollStatus := this._nextDragInput(ctx, stickyKey)
       if (pollStatus = "released")
         break
       if (pollStatus = "cancelled") {
@@ -723,9 +723,32 @@ class WinDrag extends AKPlugin {
       quickPositionHotkey: QuickPositionHotkey,
       quickPositionHotkey_wasUp: QuickPositionHotkey_wasUp,
       EscButtonState: "U",
-      isQuickPositioning: false
+      isQuickPositioning: false,
+      lastInputState: ""
     }
     return true
+  }
+
+  ; Wait until the pointer or a modifier changes, so a still pointer does not move the window again. The first call returns at once.
+  _nextDragInput(ctx, modifierKey := "") {
+    Loop {
+      pollStatus := this._pollDragInput(ctx)
+      if (pollStatus != "continue")
+        return pollStatus
+      inputState := ctx.xMouLst "," ctx.yMouLst "," IsHotkeyStatePressed(ctx.quickPositionHotkey) "," IsHotkeyStatePressed(modifierKey)
+      if (inputState != ctx.lastInputState) {
+        ctx.lastInputState := inputState
+        return pollStatus
+      }
+      this._pauseDragPoll()
+    }
+  }
+
+  ; AHK Sleep takes about 15 ms, which is too long for a smooth drag. This pause takes 1 to 2 ms.
+  _pauseDragPoll() {
+    DllCall("Winmm\timeBeginPeriod", "UInt", 1)
+    DllCall("Sleep", "UInt", 1)
+    DllCall("Winmm\timeEndPeriod", "UInt", 1)
   }
 
   _pollDragInput(ctx) {
