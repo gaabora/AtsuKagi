@@ -1,5 +1,5 @@
 import { equalRect, fitToWorkArea, matchesResizeGesture, moveCandidate, nearestEdges, project, resizeCandidate, type Candidate, type Edges, type Monitor, type Point, type Rect } from './geometry';
-import { directions, id, natural, packet, parseActivity, parseReply, parseSnapshot, slots, text, isColor, isMode, type Activity, type Command, type Input, type Reply, type Slot, type Snapshot, type Space, type WindowCard } from './protocol';
+import { inputs, id, natural, packet, parseActivity, parseReply, parseSnapshot, slots, text, isColor, isMode, type Activity, type Command, type Direction, type Input, type Reply, type Slot, type Snapshot, type Space, type WindowCard } from './protocol';
 import { decodeImage, Thumbnails } from './thumbnails';
 import { addToStrict, evenSeam, fitIncoming, moveSeam, resizeTiled, sameHit, settleMs, strictDock, strictHit, type StrictHit } from './strict-tiles';
 import { exitMap, playZoomOut, prepareZoomIn, zoomOut } from './zoom';
@@ -81,6 +81,29 @@ const threshold = 5;
 const point = (event: PointerEvent): Point => ({ x: event.clientX, y: event.clientY });
 const dragVisual = (cursor: Point, gesture: Gesture): Rect => ({ left: cursor.x - gesture.grab.x, top: cursor.y - gesture.grab.y, width: gesture.bounds.width, height: gesture.bounds.height });
 const displayTime = (at: number) => new Date(at).toLocaleTimeString();
+
+// The next cell of the 3x3 grid in a direction. It stays at the edge of the grid.
+export function neighborSlot(slot: Slot, direction: Direction): Slot {
+  const index = slots.indexOf(slot);
+  const column = Math.max(0, Math.min(2, index % 3 + (direction === 'west' ? -1 : direction === 'east' ? 1 : 0)));
+  const row = Math.max(0, Math.min(2, Math.floor(index / 3) + (direction === 'north' ? -1 : direction === 'south' ? 1 : 0)));
+  return slots[row * 3 + column];
+}
+
+// The window whose center is nearest in that direction (ties: the lower id).
+export function nearestCard(cards: WindowCard[], from: WindowCard, direction: Direction) {
+  let best: WindowCard | undefined;
+  let distance = Infinity;
+  for (const card of cards) {
+    if (card.id === from.id) continue;
+    const horizontal = card.frame.left + card.frame.width / 2 - from.frame.left - from.frame.width / 2;
+    const vertical = card.frame.top + card.frame.height / 2 - from.frame.top - from.frame.height / 2;
+    if (direction === 'north' && vertical >= 0 || direction === 'south' && vertical <= 0 || direction === 'west' && horizontal >= 0 || direction === 'east' && horizontal <= 0) continue;
+    const score = horizontal ** 2 + vertical ** 2;
+    if (score < distance || score === distance && best && card.id < best.id) { distance = score; best = card; }
+  }
+  return best;
+}
 
 export class Controller {
   private state: Snapshot | null = null;
@@ -439,7 +462,7 @@ export class Controller {
 
   keyDown = (event: KeyboardEvent) => { if (this.state?.ownedCodes.includes(event.code) && !(event.target instanceof HTMLInputElement && ['text', 'color'].includes(event.target.type))) event.preventDefault(); };
   input = (value: unknown, key: unknown = '') => {
-    if (!this.state?.open || ![...directions, 'confirm', 'back'].some(action => action === value)) return false;
+    if (!this.state?.open || typeof value !== 'string' || !inputs.includes(value)) return false;
     const action = value as Input;
     const active = document.activeElement;
     if (active instanceof HTMLButtonElement && active.closest('.workspace-options, .workspace-gear') && action === 'confirm') {
@@ -478,30 +501,101 @@ export class Controller {
         else if (space) this.openSpace(space.id);
         else if (this.selected === 'center' && this.state.draftCount) this.close();
       }
-    } else if (this.selectedWindow) {
-      const cards = this.space(this.selected)?.cards || [];
-      const selected = cards.find(card => card.id === this.selectedWindow);
-      if (!selected) return true;
-      let distance = Infinity;
-      let closest = selected.id;
-      for (const card of cards) {
-        if (card === selected) continue;
-        const horizontal = card.frame.left + card.frame.width / 2 - selected.frame.left - selected.frame.width / 2;
-        const vertical = card.frame.top + card.frame.height / 2 - selected.frame.top - selected.frame.height / 2;
-        if (action === 'north' && vertical >= 0 || action === 'south' && vertical <= 0 || action === 'west' && horizontal >= 0 || action === 'east' && horizontal <= 0) continue;
-        const score = horizontal ** 2 + vertical ** 2;
-        if (score < distance || score === distance && card.id < closest) { distance = score; closest = card.id; }
-      }
-      this.selectedWindow = closest;
     } else {
-      const index = slots.indexOf(this.selected);
-      const column = Math.max(0, Math.min(2, index % 3 + (action === 'west' ? -1 : action === 'east' ? 1 : 0)));
-      const row = Math.max(0, Math.min(2, Math.floor(index / 3) + (action === 'north' ? -1 : action === 'south' ? 1 : 0)));
-      this.selected = slots[row * 3 + column];
+      const [mode, direction] = action.includes('-') ? action.split('-') as [string, Direction] : ['window', action as Direction];
+      if (mode === 'space') {
+        this.selectedWindow = '';
+        this.selected = neighborSlot(this.selected, direction);
+      } else if (mode === 'move') this.keyboardMove(direction);
+      else if (mode === 'send') this.keyboardSend(direction);
+      else this.selectWindowToward(direction);
     }
     this.render();
     return true;
   };
+
+  // WASD: the nearest window in that direction. With no selected window, take the focused one. A workspace without windows lets WASD go to the next workspace.
+  private selectWindowToward(direction: Direction) {
+    const cards = this.space(this.selected)?.cards || [];
+    const selected = cards.find(card => card.id === this.selectedWindow);
+    if (!selected) {
+      const space = this.space(this.selected);
+      if (space?.cards.length) this.selectedWindow = space.focusedWindow && cards.some(card => card.id === space.focusedWindow) ? space.focusedWindow : cards[0].id;
+      else { this.selectedWindow = ''; this.selected = neighborSlot(this.selected, direction); }
+      return;
+    }
+    this.selectedWindow = nearestCard(cards, selected, direction)?.id ?? selected.id;
+  }
+
+  // Shift+WASD: a tiled window changes places with the nearest tiled window. A free window moves one step (1/16 of the work area) and stays inside the work area.
+  private keyboardMove(direction: Direction) {
+    const monitor = this.state?.monitor;
+    const current = this.selectedWindow ? this.findCard(this.selectedWindow) : undefined;
+    if (!monitor || !current) { this.showNotice('Select a window with WASD first.', null); return; }
+    if (!this.available()) { this.showNotice(this.blockReason() || 'The window action is unavailable.', null); return; }
+    const { card, space } = current;
+    if (!card.canPlace || !this.canMoveFrom(space)) { this.refused('keyboard-move', 'Move is not available for this window.', card.id); this.showNotice('Move is not available for this window.', null); return; }
+    const root = space.tilePreview?.root ?? '';
+    if (space.tilePreview && hasTile(root, card.id)) {
+      const neighbor = nearestCard(space.cards.filter(item => item.id !== card.id && hasTile(root, item.id)), card, direction);
+      if (!neighbor) return;
+      const swapped = dockTile(root, card.id, neighbor.id, 'center');
+      const parsed = swapped !== null ? parseTileRoot(swapped, id) : null;
+      const next = parsed !== null ? this.layoutMove(card, space, space, parsed, monitor) : null;
+      if (!next) { this.showNotice('A window does not fit in the tile.', null); return; }
+      this.log('KEY MOVE swap | ' + card.id + ' | ' + neighbor.id);
+      void this.send({ name: 'StageWorkspaceLayout', payload: { ...this.envelope(), overviewSessionId: this.state!.session, monitorKey: monitor.key, ...next.layout } });
+      return;
+    }
+    if (card.maximized) { this.showNotice('A maximized window stays maximized. Use Shift+Alt+WASD to send it to another workspace.', null); return; }
+    const stepX = Math.max(16, Math.round(monitor.workWidth / 16)), stepY = Math.max(16, Math.round(monitor.workHeight / 16));
+    const frame = card.frame;
+    const left = Math.max(monitor.workLeft, Math.min(monitor.workLeft + monitor.workWidth - frame.width, frame.left + (direction === 'west' ? -stepX : direction === 'east' ? stepX : 0)));
+    const top = Math.max(monitor.workTop, Math.min(monitor.workTop + monitor.workHeight - frame.height, frame.top + (direction === 'north' ? -stepY : direction === 'south' ? stepY : 0)));
+    if (left === frame.left && top === frame.top) return;
+    const placement = { ...frame, left, top };
+    this.log('KEY MOVE step | ' + card.id + ' | ' + [left, top, frame.width, frame.height].join(','));
+    if (space.tilePreview) {
+      const next = this.layoutMove(card, space, space, root, monitor, placement);
+      if (next) void this.send({ name: 'StageWorkspaceLayout', payload: { ...this.envelope(), overviewSessionId: this.state!.session, monitorKey: monitor.key, ...next.layout } });
+      return;
+    }
+    void this.send({ name: 'MoveWorkspaceWindow', payload: { ...this.envelope(), overviewSessionId: this.state!.session, runtimeRecordId: card.id, workspaceId: space.id, placement: { monitorKey: monitor.key, ...placement } } });
+  }
+
+  // Shift+Alt+WASD: send the window to the next workspace in that direction. It keeps its frame there. The selection goes with it.
+  private keyboardSend(direction: Direction) {
+    const monitor = this.state?.monitor;
+    const current = this.selectedWindow ? this.findCard(this.selectedWindow) : undefined;
+    if (!monitor || !current) { this.showNotice('Select a window with WASD first.', null); return; }
+    if (!this.available()) { this.showNotice(this.blockReason() || 'The window action is unavailable.', null); return; }
+    const { card, space: from } = current;
+    let slot = from.slot;
+    let target: Space | undefined;
+    for (let step = 0; step < 2 && !target; step++) {
+      const next = neighborSlot(slot, direction);
+      if (next === slot) break;
+      slot = next;
+      target = this.space(slot);
+    }
+    if (!target || target === from) return;
+    const reason = !card.canPlace ? 'Move is not available for this window.'
+      : !this.canMoveFrom(from) || !this.canMoveFrom(target) ? 'This workspace uses a fixed layout.'
+      : !card.topmost && target.cards.some(item => item.fullscreenMonitorKey === monitor.key) ? 'A full-screen window covers this workspace.'
+      : this.strict(target) && !card.maximized ? 'This workspace uses strict tiles. Drag the window with the mouse to choose its tile.' : '';
+    if (reason) { this.refused('keyboard-send', reason, card.id); this.showNotice(reason, null); return; }
+    const tiled = !!from.tilePreview && hasTile(from.tilePreview.root, card.id);
+    const frame = card.maximized ? card.frame : tiled ? this.floatFrame(card.floatFrame ?? card.frame, monitor) : fitToWorkArea(card.frame, monitor);
+    this.log('KEY SEND | ' + card.id + ' | ' + target.id);
+    this.selected = target.slot;
+    if (card.maximized || (!from.tilePreview && !target.tilePreview)) {
+      void this.send({ name: 'MoveWorkspaceWindow', payload: { ...this.envelope(), overviewSessionId: this.state!.session, runtimeRecordId: card.id, workspaceId: target.id, placement: { monitorKey: monitor.key, ...frame } } });
+      return;
+    }
+    const next = this.layoutMove(card, from, target, target.tilePreview?.root ?? '', monitor, frame);
+    if (!next) { this.selected = from.slot; this.showNotice('A window does not fit in the tile.', null); return; }
+    void this.send({ name: 'StageWorkspaceLayout', payload: { ...this.envelope(), overviewSessionId: this.state!.session, monitorKey: monitor.key, ...next.layout } });
+  }
 
   private sourceIsCurrent(gesture: Gesture) {
     const current = this.findCard(gesture.card.id);

@@ -16,12 +16,12 @@ class SyntheticWorkspacesOverviewInputTests {
     config := SyntheticWorkspaceOverviewInputBindings.Build()
     Yunit.Assert(config["settings"]["confirmKeys"][1] = "Enter" && config["settings"]["confirmKeys"][2] = "E", "Enter and E must share confirmation")
     Yunit.Assert(config["settings"]["backKeys"][1] = "Escape" && config["settings"]["backKeys"][2] = "Q", "Escape and Q must share back")
-    Yunit.Assert(config["bindings"].Length = 8, "only four navigation keys and four command keys are needed by default")
+    Yunit.Assert(config["bindings"].Length = 20, "four navigation keys in four modifier modes and four command keys by default")
   }
 
   T02_EmptyExtrasKeepTheTwoPrimaryKeys() {
     config := SyntheticWorkspaceOverviewInputBindings.Build("", "")
-    Yunit.Assert(config["bindings"].Length = 6, "empty extra keys must not remove the primary commands")
+    Yunit.Assert(config["bindings"].Length = 18, "empty extra keys must not remove the primary commands")
   }
 
   T03_ListsNormalizeAndRemoveDuplicates() {
@@ -89,6 +89,25 @@ class SyntheticWorkspacesOverviewInputTests {
       router.HandleKey("e", false, 20, Map())
       Yunit.Assert(actions.Length = 1 && actions[1] = "NavigateSyntheticWorkspaceOverview(confirm,e)", "Alt-Tab or session-lock return must restore normal overview navigation")
     } finally backend.Close()
+  }
+
+  ; Each modifier mode of WASD reaches exactly one overview action. Ctrl or Win with W reaches none.
+  T10_ModifiersChooseTheWasdMode() {
+    actions := []
+    router := AKInputRouter((action) => actions.Push(action))
+    router.SetOverviewOpen(true)
+    router.PushContext("overview-space", SyntheticWorkspaceOverviewInputBindings.Build()["bindings"])
+    for row in [[[], "north"], [["lalt"], "space-north"], [["rshift"], "move-north"], [["lalt", "lshift"], "send-north"], [["lctrl"], ""], [["lalt", "lwin"], ""]] {
+      actions.Length := 0
+      for modifierKey in row[1]
+        router.ObservePassThrough(modifierKey, true)
+      router.HandleKey("w", true, 10, Map())
+      router.HandleKey("w", false, 20, Map())
+      for modifierKey in row[1]
+        router.ObservePassThrough(modifierKey, false)
+      expected := row[2] = "" ? 0 : 1
+      Yunit.Assert(actions.Length = expected && (!expected || actions[1] = "NavigateSyntheticWorkspaceOverview(" row[2] ",w)"), "W with " row.Length " gave " (actions.Length ? actions[1] : "nothing"))
+    }
   }
 
   T09_DrainedKeyGuardsRequestNativeBindingRefresh() {

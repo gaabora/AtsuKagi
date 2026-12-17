@@ -139,7 +139,7 @@
           </IconButton>
         </header>
         {#if draftCount}<p id="draft-status" class="status" role="status">{draftCount} {draftCount === 1 ? 'change' : 'changes'} pending. Choose a workspace or window, or close to apply.</p>{/if}
-        <p id="key-hints" class="hints">Click to open · Drag to move · WASD: select · {hints($view.state?.confirmKeys, 'Enter')}: confirm · {hints($view.state?.backKeys, 'Escape')}: back</p>
+        <p id="key-hints" class="hints">Click to open · Drag to move · WASD: window · Alt+WASD: workspace · Shift+WASD: move · Shift+Alt+WASD: send · {hints($view.state?.confirmKeys, 'Enter')}: confirm · {hints($view.state?.backKeys, 'Escape')}: back</p>
         {#if $view.state?.resizeGesture && $view.state.resizeGesture !== 'off'}
           <p class="hints">{ $view.state.resizeGesture === 'right' ? 'Right drag' : $view.state.resizeGesture === 'alt-right' ? 'Alt + right drag' : $view.state.resizeGesture === 'ctrl-right' ? 'Ctrl + right drag' : 'Shift + right drag' }: resize</p>
         {/if}

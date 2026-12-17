@@ -430,6 +430,16 @@ class AKInputRouter {
           return false
       }
     }
+    ; exactModifiers: these modifier families ("alt", "ctrl", "shift", "win") are held, and no other family is held.
+    if (binding.Has("exactModifiers")) {
+      for family in ["alt", "ctrl", "shift", "win"] {
+        wanted := false
+        for modifierKey in binding["exactModifiers"]
+          wanted := wanted || modifierKey = family
+        if (this._isHeld(family, heldSnapshot) != wanted)
+          return false
+      }
+    }
     prefixKey := binding["prefixKey"]
     if (prefixKey != "" && !this._isHeld(prefixKey, heldSnapshot))
       return false

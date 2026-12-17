@@ -223,14 +223,12 @@ class SyntheticWorkspaceOverviewRuntime {
   HandleInput(action, keyId:="") {
     if (!this._open)
       return false
-    for allowedAction in ["north", "south", "west", "east", "confirm", "back"] {
-      if (action = allowedAction) {
-        this._trace("overview.input", Map("action", action, "keyId", keyId, "result", "received"))
-        this.Host.SendInput(action, keyId)
-        return true
-      }
-    }
-    throw ValueError("Unknown overview input action")
+    ; A direction alone selects a window. With "space-" it selects a workspace, with "move-" it moves the window, with "send-" it sends the window to the next workspace.
+    if (!RegExMatch(action, "^(?:(?:space|move|send)-)?(?:north|south|west|east)$|^(?:confirm|back)$"))
+      throw ValueError("Unknown overview input action")
+    this._trace("overview.input", Map("action", action, "keyId", keyId, "result", "received"))
+    this.Host.SendInput(action, keyId)
+    return true
   }
 
   RequestUpdate() {

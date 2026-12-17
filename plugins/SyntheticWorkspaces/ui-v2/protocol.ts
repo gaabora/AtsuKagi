@@ -6,7 +6,10 @@ export type Slot = typeof slots[number];
 export type WindowMode = 'off' | 'resize' | 'slow';
 export const directions = ['north', 'south', 'west', 'east'] as const;
 export type Direction = typeof directions[number];
-export type Input = Direction | 'confirm' | 'back';
+// WASD selects a window, Alt+WASD a workspace, Shift+WASD moves the window in its workspace, and Shift+Alt+WASD sends it to the next workspace.
+export const inputModes = ['space', 'move', 'send'] as const;
+export type Input = Direction | 'confirm' | 'back' | `${typeof inputModes[number]}-${Direction}`;
+export const inputs: readonly string[] = [...directions, 'confirm', 'back', ...inputModes.flatMap(mode => directions.map(direction => mode + '-' + direction))];
 export type WindowCard = {
   id: string; title: string; appName: string; color: string; icon: string; frame: Rect; active: boolean; lastActive: boolean; focusRank: number;
   outlineOverride: string; borderColor: string; outlineSaveEligible: boolean; outlineSessionOnly: boolean;

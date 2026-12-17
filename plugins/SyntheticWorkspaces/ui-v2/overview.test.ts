@@ -149,6 +149,48 @@ test('a short action does not blink the wait text or the controls', async () => 
   }
 });
 
+test('WASD selects a window, Alt+WASD a workspace, Shift+WASD moves it, Shift+Alt+WASD sends it to the next workspace', async () => {
+  const globals = { document: { activeElement: null }, HTMLButtonElement: class MockButton {}, requestAnimationFrame: () => 1 };
+  const previous = Object.entries(globals).map(([field]) => [field, Object.getOwnPropertyDescriptor(globalThis, field)] as const);
+  for (const [field, value] of Object.entries(globals)) Object.defineProperty(globalThis, field, { value, configurable: true, writable: true });
+  try {
+    const raw = state(1, ['one', 'two']);
+    raw.workspaces[0].windows[1].geometry = rect(-700, 250, 300, 180);
+    raw.workspaces.push({ slot: 'ne', id: 'space-b', label: 'Next', color: '#112233', tiledMonitorKeys: [], windows: [] });
+    const sent: Command[] = [];
+    const controller = new Controller(async command => {
+      sent.push(command);
+      return { requestId: command.payload.requestId, modelRevision: raw.modelRevision, ok: true, state: raw };
+    });
+    controller.receiveState(raw);
+    controller.receiveActivity({ sequence: 1, busy: 0, switchingEnabled: 1 });
+    let seen = { selected: '', selectedWindow: '' };
+    const look = () => { const stop = controller.subscribe(view => { seen = { selected: view.selected, selectedWindow: view.selectedWindow }; }); stop(); return seen; };
+    expect(controller.input('east', 'D')).toBe(true);
+    expect(look()).toEqual({ selected: 'n', selectedWindow: 'one' });
+    controller.input('east', 'D');
+    expect(look().selectedWindow).toBe('two');
+    controller.input('move-west', 'D');
+    const move = sent.at(-1)!;
+    expect(move.name).toBe('MoveWorkspaceWindow');
+    expect(move.name === 'MoveWorkspaceWindow' && move.payload.placement).toEqual({ monitorKey: 'main', ...rect(-700 - Math.round(1190 / 16), 250, 300, 180) });
+    await wait();
+    controller.input('send-east', 'D');
+    const send = sent.at(-1)!;
+    expect(send.name === 'MoveWorkspaceWindow' && [send.payload.workspaceId, send.payload.runtimeRecordId]).toEqual(['space-b', 'two']);
+    expect(look().selected).toBe('ne');
+    await wait();
+    controller.input('space-west', 'A');
+    expect(look()).toEqual({ selected: 'n', selectedWindow: '' });
+    expect(controller.input('jump-west', 'A')).toBe(false);
+  } finally {
+    for (const [field, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, field, descriptor);
+      else Reflect.deleteProperty(globalThis, field);
+    }
+  }
+});
+
 test('overview input keeps the window-level Back local and applies only on exit or a chosen window', async () => {
   const globals = { document: { activeElement: null }, HTMLButtonElement: class MockButton {}, requestAnimationFrame: () => 1 };
   const previous = Object.entries(globals).map(([field]) => [field, Object.getOwnPropertyDescriptor(globalThis, field)] as const);

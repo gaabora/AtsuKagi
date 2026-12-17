@@ -1,12 +1,18 @@
 class SyntheticWorkspaceOverviewInputBindings {
+
   static Build(confirmText:="e", backText:="q") {
     confirmKeys := this._parse(confirmText, "enter")
     backKeys := this._parse(backText, "escape")
     usedKeys := Map("w", true, "a", true, "s", true, "d", true)
     bindings := []
     keyIds := ["w", "a", "s", "d"]
-    for keyId, action in Map("w", "north", "a", "west", "s", "south", "d", "east")
+    ; WASD selects a window, Alt+WASD a workspace, Shift+WASD moves the window in its workspace, Shift+Alt+WASD sends it to the next workspace.
+    for keyId, action in Map("w", "north", "a", "west", "s", "south", "d", "east") {
       bindings.Push(Map("key", keyId, "withoutModifiers", true, "action", "NavigateSyntheticWorkspaceOverview(" action "," keyId ")"))
+      bindings.Push(Map("key", keyId, "exactModifiers", ["alt"], "action", "NavigateSyntheticWorkspaceOverview(space-" action "," keyId ")"))
+      bindings.Push(Map("key", keyId, "exactModifiers", ["shift"], "action", "NavigateSyntheticWorkspaceOverview(move-" action "," keyId ")"))
+      bindings.Push(Map("key", keyId, "exactModifiers", ["alt", "shift"], "action", "NavigateSyntheticWorkspaceOverview(send-" action "," keyId ")"))
+    }
     for action, keys in Map("confirm", confirmKeys, "back", backKeys) {
       for keyId in keys {
         if (usedKeys.Has(keyId))

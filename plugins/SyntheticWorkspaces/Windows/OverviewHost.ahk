@@ -678,7 +678,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
       target._recordDeliveryFailure("input", target._isOpen ? "document-not-ready" : "overview-closed", -1, target._deliveryGeneration)
       return false
     }
-    if (action != "north" && action != "south" && action != "west" && action != "east" && action != "confirm" && action != "back")
+    if (!RegExMatch(action, "^(?:(?:space|move|send)-)?(?:north|south|west|east)$|^(?:confirm|back)$"))
       throw ValueError("Unknown overview input action")
     argumentsText := this._stringify(action) (keyId != "" ? "," this._stringify(keyId) : "")
     target._sendDelivery("input", "input", argumentsText)
