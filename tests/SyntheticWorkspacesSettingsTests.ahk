@@ -212,6 +212,19 @@ class SyntheticWorkspacesSettingsTests {
     Yunit.Assert(rejected, "only off is a valid notice rule")
   }
 
+  AppPinIsSavedForTheAppAndCanBeRemoved() {
+    fixture := SyntheticSettingsFixture(true)
+    fixture.Record.ExecutablePath := "C:\Apps\Editor.exe"
+    sibling := {ExecutablePath: "c:\apps\editor.exe", AppUserModelId: ""}
+    workspaceId := fixture.Store.Current["slotMap"]["e"]
+    Yunit.Assert(fixture.Persistence.GetAppPin(sibling) = "")
+    Yunit.Assert(fixture.Persistence.SetAppPin(fixture.Record, workspaceId) && fixture.Persistence.GetAppPin(sibling) = workspaceId)
+    Yunit.Assert(!fixture.Persistence.SetAppPin(sibling, workspaceId), "the same pin is not saved twice")
+    Yunit.Assert(SyntheticWorkspacePersistence(fixture.Store).GetAppPin(sibling) = workspaceId, "the pin is read again after a restart")
+    Yunit.Assert(fixture.Persistence.SetAppPin(sibling, "") && fixture.Persistence.GetAppPin(fixture.Record) = "")
+    Yunit.Assert(SyntheticWorkspacePersistence(fixture.Store).GetAppPin(sibling) = "", "the removed pin stays removed")
+  }
+
   FailedThumbnailModeSaveKeepsTheOldModeAndPendingGeometry() {
     fixture := SyntheticSettingsFixture(true)
     fixture.Record.AppUserModelId := "Editor.App"

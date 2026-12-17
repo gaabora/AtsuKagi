@@ -12,6 +12,7 @@ class SyntheticWorkspacePersistence {
     this._savingSettings := false
     this._thumbnailModes := Map()
     this._noticeOffApps := Map()
+    this._appPins := Map()
     ; New windows that a user profile placed on a workspace that is not active. The runtime takes them after each resolve.
     this._arrivedElsewhere := []
     this._readThumbnailModes()
@@ -203,9 +204,28 @@ class SyntheticWorkspacePersistence {
       record.BaseColor := record.DefaultBaseColor
       if (!record.HasSessionOutlineColor)
         record.OutlineColorOverride := ""
+      ; A window that opened while Haribol runs stays on the workspace where it opened (the active one). A pin of its app, or a user profile of the window, sends it to its workspace; then the runtime tells the user where it went. Checked once per window.
+      if (!record.HasOwnProp("OpenedWhileRunning")) {
+        record.OpenedWhileRunning := priorProfileId = "" && record.LastStableProfileId = "" && !record.HandoffRestored && !record.IdentitySessionChanged
+          && HasMethod(runtime, "IsStarting") && !runtime.IsStarting() && record.Classification = "managed"
+        record.PinChecked := false
+      }
+      if (record.OpenedWhileRunning && !record.PinChecked) {
+        record.PinChecked := true
+        if (this._sendToWorkspace(record, this.GetAppPin(record), 0))
+          restored := true
+      }
       if (record.MatchedProfileId = "")
         continue
       profile := profilesById[record.MatchedProfileId]
+      ; The first profile of such a window: an automatic profile follows the window; a user profile sends it to its workspace (when no app pin did).
+      if (record.OpenedWhileRunning && record.LastStableProfileId = "" && !record.IdentitySessionChanged) {
+        if (profile["source"] = "user" && this.GetAppPin(record) = "" && this._sendToWorkspace(record, profile["workspaceId"], profile))
+          restored := true
+        record.LastStableProfileId := record.MatchedProfileId
+        this._applyVisuals(record, profile["visuals"])
+        continue
+      }
       ; A window that had a stable identity in this session keeps its workspace when a title profile takes part in the change. A title change must not move it.
       if (record.LastStableProfileId != "" && record.LastStableProfileId != record.MatchedProfileId
         && (this._isTitleProfileId(record.LastStableProfileId, profilesById) || this._matcher.IsTitleProfile(profile))) {
@@ -218,20 +238,6 @@ class SyntheticWorkspacePersistence {
         record.IdentitySessionChanged := false
         record.RestoredPlacementPending := false
         record.State.Desired := Map("workspaceId", record.WorkspaceId)
-      }
-      ; A window that opened while Haribol runs stays on the workspace where it opened (the active one). Only a user profile pins it to its workspace; then the runtime tells the user where it went.
-      if (priorProfileId = "" && record.LastStableProfileId = "" && !record.HandoffRestored && !record.IdentitySessionChanged
-        && HasMethod(runtime, "IsStarting") && !runtime.IsStarting() && record.Classification = "managed") {
-        if (profile["source"] = "user" && record.WorkspaceId != profile["workspaceId"]) {
-          record.AssignWorkspace(profile["workspaceId"])
-          this._restorePlacement(record, profile)
-          restored := true
-          if (profile["workspaceId"] != runtime.Model.GetActiveWorkspaceId())
-            this._arrivedElsewhere.Push(record)
-        }
-        record.LastStableProfileId := record.MatchedProfileId
-        this._applyVisuals(record, profile["visuals"])
-        continue
       }
       ; The hand-off is newer than the saved profile, so it wins for the same live window.
       if (priorProfileId != record.MatchedProfileId && !record.IdentitySessionChanged && !record.HandoffRestored) {
@@ -533,6 +539,8 @@ class SyntheticWorkspacePersistence {
         this._thumbnailModes[SyntheticWorkspaceStateSchema.ThumbnailAppKey(rule["match"])] := rule["thumbnailMode"]
       if (rule.Get("newWindowNotice", "") = "off")
         this._noticeOffApps[SyntheticWorkspaceStateSchema.ThumbnailAppKey(rule["match"])] := true
+      if (rule.Get("pinnedWorkspaceId", "") != "")
+        this._appPins[SyntheticWorkspaceStateSchema.ThumbnailAppKey(rule["match"])] := rule["pinnedWorkspaceId"]
     }
   }
 
@@ -543,6 +551,40 @@ class SyntheticWorkspacePersistence {
   }
 
   SaveNewWindowNoticeOff(record) {
+    if (this.IsNewWindowNoticeOff(record))
+      return false
+    appKey := this._saveAppRule(record, "notice-app-", (rule) => rule["newWindowNotice"] := "off")
+    this._noticeOffApps[appKey] := true
+    return true
+  }
+
+  ; The workspace that the app of this window is pinned to, or "".
+  GetAppPin(record) {
+    appKey := this.GetThumbnailAppKey(record)
+    if (appKey != "" && this._appPins.Has(appKey))
+      return this._appPins[appKey]
+    return this._appPins.Get("path:" StrLower(record.ExecutablePath), "")
+  }
+
+  ; Pin the app of this window to a workspace, or unpin it with "". Windows that are open now do not move.
+  SetAppPin(record, workspaceId) {
+    if (workspaceId != "")
+      this._runtime.Model.GetWorkspace(workspaceId)
+    if (this.GetAppPin(record) = workspaceId)
+      return false
+    appKey := this._saveAppRule(record, "pin-app-", (rule) => workspaceId != "" ? rule["pinnedWorkspaceId"] := workspaceId : rule.Has("pinnedWorkspaceId") && rule.Delete("pinnedWorkspaceId"))
+    if (workspaceId != "")
+      this._appPins[appKey] := workspaceId
+    else {
+      this._appPins.Delete(appKey)
+      if (this._appPins.Has("path:" StrLower(record.ExecutablePath)))
+        this._appPins.Delete("path:" StrLower(record.ExecutablePath))
+    }
+    return true
+  }
+
+  ; Change the app rule of this window (one rule per app) and save at once. Returns the app key.
+  _saveAppRule(record, idPrefix, change) {
     if (this._savingSettings || !IsObject(this._runtime) || this._runtime.IsApplyingTransaction())
       throw Error("A workspace change is in progress. Try again.")
     if (!this.Store.HasLoaded || this.Store.WriteBlocked)
@@ -551,8 +593,6 @@ class SyntheticWorkspacePersistence {
     appKey := SyntheticWorkspaceStateSchema.ThumbnailAppKey(match)
     if (appKey = "")
       throw ValueError("This window has no app identity for a rule.")
-    if (this.IsNewWindowNoticeOff(record))
-      return false
     this._savingSettings := true
     try {
       candidate := this._runtime.IsSwitchingEnabled() ? this._buildCandidate() : SyntheticWorkspaceStateSchema.Validate(this._state)
@@ -565,19 +605,29 @@ class SyntheticWorkspacePersistence {
       }
       if (!IsObject(matchRule)) {
         ruleNumber := 1
-        while (usedIds.Has("notice-app-" ruleNumber))
+        while (usedIds.Has(idPrefix ruleNumber))
           ruleNumber += 1
-        matchRule := Map("id", "notice-app-" ruleNumber, "priority", 0, "match", match, "visuals", Map())
+        matchRule := Map("id", idPrefix ruleNumber, "priority", 0, "match", match, "visuals", Map())
         candidate["appVisualRules"].Push(matchRule)
       }
-      matchRule["newWindowNotice"] := "off"
+      change.Call(matchRule)
       if (!this.Store.Reopen() || !this.Store.SaveNow(candidate, true))
-        throw Error("The notice rule could not be saved.")
+        throw Error("The app rule could not be saved.")
       this._state := candidate
-      this._noticeOffApps[appKey] := true
       this._localError := ""
-      return true
+      return appKey
     } finally this._savingSettings := false
+  }
+
+  _sendToWorkspace(record, workspaceId, profile) {
+    if (workspaceId = "" || workspaceId = record.WorkspaceId)
+      return false
+    record.AssignWorkspace(workspaceId)
+    if (IsObject(profile))
+      this._restorePlacement(record, profile)
+    if (workspaceId != this._runtime.Model.GetActiveWorkspaceId())
+      this._arrivedElsewhere.Push(record)
+    return true
   }
 
   TakeArrivedElsewhere() {

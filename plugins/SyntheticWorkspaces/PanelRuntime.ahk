@@ -444,6 +444,11 @@ class SyntheticWorkspacePanelRuntime {
         if ((action = "minimize" || action = "close") && record.WorkspaceId = this.Runtime.Model.GetActiveWorkspaceId() && HasMethod(this.Runtime, "ExpectMinimize"))
           this.Runtime.ExpectMinimize()
         return this.Host.WindowCommand(record.Hwnd, action)
+      case "pin", "unpin":
+        persistence := this._persistence()
+        if (!IsObject(persistence))
+          throw Error("Pins are not available")
+        return persistence.SetAppPin(record, action = "pin" ? record.WorkspaceId : "")
       case "move":
         this.Runtime.Model.GetWorkspace(workspaceId)
         return this.Runtime.MoveWindowToWorkspace(workspaceId, record.Hwnd, true, runtimeRecordId, Map("command", "PanelMove"))
@@ -494,9 +499,35 @@ class SyntheticWorkspacePanelRuntime {
       moves.Push(item)
     }
     items.Push(Map("label", "Move to workspace", "items", moves))
+    ; A pinned app opens its new windows on its workspace.
+    persistence := this._persistence()
+    if (IsObject(persistence) && persistence.GetThumbnailAppKey(record) != "") {
+      pinnedId := persistence.GetAppPin(record)
+      appName := StrReplace(RegExReplace(record.ExecutableName, "i)\.exe$", ""), "&", "&&")
+      if (pinnedId = "")
+        items.Push(this._item("Pin " appName " to this workspace", "pin", runtimeRecordId, record.WorkspaceId = ""))
+      else
+        items.Push(this._item("Unpin " appName " from " this._workspaceLabel(pinnedId), "unpin", runtimeRecordId))
+    }
     items.Push(Map("separator", true))
     items.Push(this._item("Close", "close", runtimeRecordId))
     return items
+  }
+
+  _persistence() {
+    persistence := HasProp(this.Runtime, "Persistence") ? this.Runtime.Persistence : 0
+    return IsObject(persistence) && HasMethod(persistence, "GetAppPin") && HasMethod(persistence, "SetAppPin") ? persistence : 0
+  }
+
+  _workspaceLabel(workspaceId) {
+    defaults := SyntheticWorkspaceSettingsDescriptor.GetSlotInfo()
+    for slotId in SyntheticWorkspaceModel.GetSlotIds() {
+      if (this.Runtime.Model.GetWorkspaceIdForSlot(slotId) != workspaceId)
+        continue
+      workspace := this.Runtime.Model.GetWorkspace(workspaceId)
+      return defaults[slotId]["badge"] " " (workspace.CustomName != "" ? workspace.CustomName : defaults[slotId]["label"])
+    }
+    return workspaceId
   }
 
   BuildGroupMenu(workspaceId) {

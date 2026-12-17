@@ -101,7 +101,7 @@ class SyntheticWorkspaceStateSchema {
         state["workspaces"][idx]["layoutsByMonitor"][monitorKey] := savedLayout
       }
     }
-    state["appVisualRules"] := this._appRules(candidate["appVisualRules"])
+    state["appVisualRules"] := this._appRules(candidate["appVisualRules"], workspaceIds)
     state["quickLaunchEntries"] := this._quickLaunchEntries(candidate["quickLaunchEntries"])
     launchIds := Map()
     for entry in state["quickLaunchEntries"]
@@ -210,14 +210,14 @@ class SyntheticWorkspaceStateSchema {
     return result
   }
 
-  static _appRules(rules) {
+  static _appRules(rules, workspaceIds:=0) {
     result := []
     ruleIds := Map()
     thumbnailApps := Map()
     for idx, rule in this._array(rules, "appVisualRules") {
       path := "appVisualRules[" idx "]"
       keys := ["id", "priority", "match", "visuals"]
-      this._keys(rule, ["id", "priority", "match", "visuals", "thumbnailMode", "newWindowNotice"], keys, path)
+      this._keys(rule, ["id", "priority", "match", "visuals", "thumbnailMode", "newWindowNotice", "pinnedWorkspaceId"], keys, path)
       ruleId := this._id(rule["id"], path ".id")
       this._unique(ruleIds, ruleId, path ".id")
       matchRule := rule["match"]
@@ -240,6 +240,12 @@ class SyntheticWorkspaceStateSchema {
         if (this.ThumbnailAppKey(normalizedMatch) = "" || rule["newWindowNotice"] !== "off")
           throw ValueError(path " requires an exact app identity and newWindowNotice off")
         normalizedRule["newWindowNotice"] := "off"
+      }
+      ; A new window of a pinned app opens on this workspace.
+      if (rule.Has("pinnedWorkspaceId")) {
+        if (this.ThumbnailAppKey(normalizedMatch) = "" || !(workspaceIds is Map))
+          throw ValueError(path " requires an exact app identity for a pin")
+        normalizedRule["pinnedWorkspaceId"] := this._reference(rule["pinnedWorkspaceId"], workspaceIds, path ".pinnedWorkspaceId")
       }
       result.Push(normalizedRule)
     }
