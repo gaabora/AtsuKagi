@@ -3,27 +3,52 @@ import { id, natural, slots, type Snapshot, type Space } from './protocol';
 
 const unit = { left: 0, top: 0, width: 100, height: 100 };
 const normal = 'none';
+const zoomScale = 3;
+// The map blurs while it grows, so the large soft pixels of the zoomed map and of the cover do not show. The cover map has the same blur (see paintMap).
+export const exitBlurPx = 12;
+const iconCenter = 'translate(-50%, -50%)';
+// The map scale goes from 1 to zoomScale in a straight line, so the icon scale is 1 / (1 + (zoomScale - 1) * progress). Nine steps keep the icon size almost constant.
+const iconSteps = Array.from({ length: 9 }, (_, step) => {
+  const offset = step / 8;
+  return { offset, transform: iconCenter + ' scale(' + (1 / (1 + (zoomScale - 1) * offset)).toFixed(4) + ')' };
+});
 let motion: Animation | undefined;
+let iconMotions: Animation[] = [];
 
 const grid = () => document.getElementById('workspace-grid');
 const transform = (space: Space) => {
   const index = slots.indexOf(space.slot);
-  return `translate(${-100 * (index % 3)}%, ${-100 * Math.floor(index / 3)}%) scale(3)`;
+  return `translate(${-100 * (index % 3)}%, ${-100 * Math.floor(index / 3)}%) scale(${zoomScale})`;
 };
 const duration = (value: unknown) => natural(value) && value <= 500 && !matchMedia('(prefers-reduced-motion: reduce)').matches ? value : 0;
 
 export function resetZoom() {
   motion?.cancel();
   motion = undefined;
+  for (const running of iconMotions) running.cancel();
+  iconMotions = [];
   grid()?.style.removeProperty('transform');
+  grid()?.style.removeProperty('filter');
 }
 
-function animate(from: string, to: string, milliseconds: number) {
+const easing = 'cubic-bezier(.4, 0, .2, 1)';
+
+// Icons keep their size on the screen while the map zooms: they get the opposite scale.
+function counterScaleIcons(element: HTMLElement, zoomingIn: boolean, milliseconds: number) {
+  const keyframes = zoomingIn ? iconSteps.map(step => ({ offset: 1 - step.offset, transform: step.transform })).reverse() : iconSteps;
+  for (const icon of element.querySelectorAll<HTMLElement>('.window-icon, .window-fallback'))
+    iconMotions.push(icon.animate(keyframes, { duration: Math.max(1, milliseconds), easing, fill: zoomingIn ? 'none' : 'forwards' }));
+}
+
+function animate(from: string, to: string, milliseconds: number, blur = false) {
   const element = grid();
   if (!element) return;
   element.style.transform = to;
+  if (blur) element.style.filter = `blur(${exitBlurPx}px)`;
+  counterScaleIcons(element, to === normal, milliseconds);
   if (milliseconds) {
-    const running = element.animate([{ transform: from }, { transform: to }], { duration: milliseconds, easing: 'cubic-bezier(.4, 0, .2, 1)' });
+    const keyframes: Keyframe[] = blur ? [{ transform: from, filter: 'blur(0px)' }, { transform: to, filter: `blur(${exitBlurPx}px)` }] : [{ transform: from }, { transform: to }];
+    const running = element.animate(keyframes, { duration: milliseconds, easing });
     motion = running;
     running.finished.then(() => {
       if (motion === running) motion = undefined;
@@ -55,7 +80,7 @@ export function playZoomOut(state: Snapshot | null, workspaceId: unknown, millis
   const target = state?.open ? state.spaces.find(space => space.id === id(workspaceId)) : undefined;
   if (!target) return false;
   resetZoom();
-  animate(normal, transform(target), duration(milliseconds));
+  animate(normal, transform(target), duration(milliseconds), true);
   return true;
 }
 
@@ -95,11 +120,19 @@ function paintMap(space: Space, state: Snapshot, thumbnails: Map<string, HTMLIma
       brush.drawImage(image, left + (cardWidth - image.naturalWidth * scale) / 2, top + (cardHeight - image.naturalHeight * scale) / 2, image.naturalWidth * scale, image.naturalHeight * scale);
       brush.restore();
     }
-    const icon = document.querySelector<HTMLImageElement>(`[data-runtime-record-id="${CSS.escape(card.id)}"] .window-icon`);
-    if (icon?.complete && icon.naturalWidth) {
-      const size = Math.min(16, cardWidth * .4, cardHeight * .4);
-      brush.drawImage(icon, left + (cardWidth - size) / 2, top + (cardHeight - size) / 2, size, size);
-    }
+    // No icon: on the full-screen cover it would be a large soft blot.
+  }
+  // The same blur as the zoomed view at the end of its motion, scaled to the map.
+  const blurPx = Math.max(0.5, exitBlurPx * zoomScale * ratio);
+  const sharp = document.createElement('canvas');
+  sharp.width = width;
+  sharp.height = height;
+  const copy = sharp.getContext('2d');
+  if (copy) {
+    copy.drawImage(canvas, 0, 0);
+    brush.filter = `blur(${blurPx.toFixed(2)}px)`;
+    brush.drawImage(sharp, 0, 0);
+    brush.filter = 'none';
   }
   const pixels = brush.getImageData(0, 0, width, height).data;
   for (let idx = 0; idx < pixels.length; idx += 4) {
