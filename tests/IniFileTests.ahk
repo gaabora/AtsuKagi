@@ -208,7 +208,13 @@ class IniFileTests {
       conf := ""
    }
 
+   End() {
+      if (this.HasOwnProp("_ownFile"))
+         FileDelete(this._ownFile), this.DeleteProp("_ownFile")
+   }
+
    T13_SaveWritesOnlyChangedTextAndCanRevert() {
+      UseOwnIniFile(this, "T13")
       RecreateIniFile(this.ConfFile, "[GENERAL]`ntest=one")
       conf := IniFile(this.ConfFile)
       FileSetTime("20200101000000", this.ConfFile, "M")
@@ -223,6 +229,7 @@ class IniFileTests {
    }
 
    T14_FailedSaveKeepsTheOldFileAndTheNextSaveTriesAgain() {
+      UseOwnIniFile(this, "T14")
       RecreateIniFile(this.ConfFile, "[GENERAL]`ntest=one`n")
       conf := IniFile(this.ConfFile)
       blocker := FileOpen(this.ConfFile, "r-d")
@@ -241,6 +248,7 @@ class IniFileTests {
    }
 
    T15_Utf16FileKeepsItsEncoding() {
+      UseOwnIniFile(this, "T15")
       FileDelete(this.ConfFile)
       cyrillicText := Chr(0x41F) Chr(0x440) Chr(0x438) Chr(0x432) Chr(0x435) Chr(0x442)
       FileAppend("[GENERAL]`nname=" cyrillicText "`n", this.ConfFile, "UTF-16")
@@ -292,6 +300,12 @@ class IniFileTests {
 
 }
 
+
+; A late autosave of an earlier test can still write test.ini.
+UseOwnIniFile(testCase, testName) {
+   testCase.ConfFile := testCase._ownFile := A_Temp "\haribol-ini-" ProcessExist() "-" testName ".ini"
+   FileAppend("", testCase.ConfFile)
+}
 
 RecreateIniFile(Path, Content) {
    FileDelete(Path)
