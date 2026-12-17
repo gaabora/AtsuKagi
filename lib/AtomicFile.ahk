@@ -1,12 +1,17 @@
 ; Replaces a whole text file. After a crash or a failed write the path has the complete old text or the complete new text.
 class AtomicFile {
   ; encoding is a FileOpen encoding. "UTF-8" and "UTF-16" add a byte order mark, "UTF-8-RAW" and "CP0" do not. Line ends stay as they are in the text.
-  static WriteText(path, text, encoding) {
+  ; Pass &failedPath to keep the unsaved file after a failed write. failedPath then has its path. It is "" after a good write.
+  static WriteText(path, text, encoding, failedPath := 0) {
     temporaryPath := path "." ProcessExist() "." A_TickCount "." Random(1, 0x7FFFFFFF) ".tmp"
     backupPath := temporaryPath ".previous"
+    keepFailed := failedPath is VarRef
     temporaryFile := 0
+    succeeded := false
+    if (keepFailed)
+      %failedPath% := ""
     try {
-      temporaryFile := FileOpen(temporaryPath, "w", encoding)
+      temporaryFile := FileOpen(temporaryPath, "w-rwd", encoding)
       this._writeAll(temporaryFile, text, RegExReplace(encoding, "i)-RAW$"), temporaryPath)
       temporaryFile.Close()
       if (FileExist(path)) {
@@ -14,14 +19,17 @@ class AtomicFile {
           throw OSError(A_LastError, "ReplaceFileW", path)
       } else if (!DllCall("Kernel32\MoveFileExW", "WStr", temporaryPath, "WStr", path, "UInt", 0x8, "Int"))
         throw OSError(A_LastError, "MoveFileExW", path)
+      succeeded := true
     } finally {
       if (IsObject(temporaryFile))
         temporaryFile.Close()
       ; ReplaceFileW can fail after it moved the old file to the backup name. Put the old file back.
       if (FileExist(backupPath) && !FileExist(path))
         DllCall("Kernel32\MoveFileExW", "WStr", backupPath, "WStr", path, "UInt", 0x8, "Int")
+      if (!succeeded && keepFailed)
+        %failedPath% := FileExist(backupPath) ? backupPath : FileExist(temporaryPath) ? temporaryPath : ""
       ; If the old file could not go back, keep both copies.
-      if (FileExist(path) || !FileExist(backupPath)) {
+      else if (FileExist(path) || !FileExist(backupPath)) {
         for leftoverPath in [temporaryPath, backupPath] {
           if (FileExist(leftoverPath))
             try FileDelete(leftoverPath)

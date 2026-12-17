@@ -1,3 +1,5 @@
+#Include ..\..\lib\AtomicFile.ahk
+
 class WindowsAutomationPlatform {
   GetLocalTimestamp() {
     return A_Now
@@ -166,21 +168,8 @@ class WindowsAutomationPlatform {
   }
 
   AtomicReplaceText(path, text) {
-    temporaryPath := path "." ProcessExist() "." this.GetMonotonicMilliseconds() ".tmp"
-    try {
-      temporaryFile := FileOpen(temporaryPath, "w", "UTF-8-RAW")
-      if (!IsObject(temporaryFile))
-        throw Error("Unable to open temporary automation file: " temporaryPath)
-      temporaryFile.Write(text)
-      temporaryFile.Close()
-      moveFlags := 0x1 | 0x8
-      if (!DllCall("Kernel32\MoveFileExW", "WStr", temporaryPath, "WStr", path, "UInt", moveFlags, "Int"))
-        throw OSError(A_LastError, "MoveFileExW", path)
-      return true
-    } finally {
-      if (FileExist(temporaryPath))
-        try FileDelete(temporaryPath)
-    }
+    AtomicFile.WriteText(path, text, "UTF-8-RAW")
+    return true
   }
 
   _getActivePowerSchemePointer() {

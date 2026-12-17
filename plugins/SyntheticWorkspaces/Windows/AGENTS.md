@@ -12,7 +12,7 @@
 - `WorkspacePlacementBackend.ahk` applies prepared window state, z-order bands, covers and focus, checks a plan once for the log (`FinishPlan`), and keeps rollback and emergency restore for an event-delivery failure and for Restore all.
 - `OffscreenHelper.ahk` makes one bounded non-activating offscreen move attempt in a separate AutoHotkey process.
 - `InputBackend.ahk` owns conditional AHK key callbacks, layout-independent physical scan-code reads, the temporary pass-through observer, the input clock and physical repair timer, and session-lock notifications.
-- `StateFileBackend.ahk` owns UTF-8 file reads, same-folder temporary files, flush and close, atomic replacement, replacement-failure recovery, and the save timer.
+- `StateFileBackend.ahk` owns UTF-8 file reads, the recovery path after a failed write, and the save timer. `lib/AtomicFile.ahk` does the temporary file, flush, and replacement for it, for the hand-off file, and for the wallpaper originals.
 - `DiagnosticsFileBackend.ahk` owns per-run JSONL files, UTC timestamps, queued UTF-8 output, retry, and exit flushing.
 - `OverviewHost.ahk` owns topmost borderless overview WebViews, full monitor bounds, non-activating dim layers, group transition timing, fixed JSON callbacks, app-icon PNG conversion, and separate state and diagnostic channels.
 - `OverviewHost.Prewarm` (v2 only) creates the hidden WebView and loads the page 2.5 s after the plugins are ready, so the first open of a session only sends the state. Before, the first open took 1.4 to 2.6 s. Shutdown cancels the timer.
