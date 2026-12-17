@@ -173,7 +173,7 @@ test('WASD selects a window, Alt+WASD a workspace, Shift+WASD moves it, Shift+Al
     controller.input('move-west', 'D');
     const move = sent.at(-1)!;
     expect(move.name).toBe('MoveWorkspaceWindow');
-    expect(move.name === 'MoveWorkspaceWindow' && move.payload.placement).toEqual({ monitorKey: 'main', ...rect(-700 - Math.round(1190 / 16), 250, 300, 180) });
+    expect(move.name === 'MoveWorkspaceWindow' && move.payload.placement).toEqual({ monitorKey: 'main', ...rect(-892, 250, 300, 180) });
     await wait();
     controller.input('send-east', 'D');
     const send = sent.at(-1)!;

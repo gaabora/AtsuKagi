@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { Controller } from './controller';
+import { Controller, neighborSlot, snapStep } from './controller';
 import { fixtureOptions, makeFixture } from './dev-fixture';
 import type { Monitor, Rect } from './geometry';
 import { parseSnapshot } from './protocol';
@@ -148,4 +148,64 @@ test('a group that makes room for a docked window keeps its proportions', () => 
   expect(docked.get('d')).toEqual(rect(600, 0, 400, 600));
   expect(docked.get('a')!.width).toBe(300);
   expect(docked.get('b')).toEqual(rect(300, 0, 300, 600));
+});
+
+test('Shift+WASD stops at halves, quarters and eighths of the work area, at the window edges on them and in the middle', () => {
+  // Work area 0..1000, window 300 wide at 40: the stops east are 75 (right edge on 3/8), 125 (left edge on 1/8) and 200 (right edge on the half).
+  // A stop closer than 1/24 of the work area (about 42) is skipped.
+  expect(snapStep(40, 300, 0, 1000, 1)).toBe(125);
+  expect(snapStep(75, 300, 0, 1000, 1)).toBe(125);
+  expect(snapStep(125, 300, 0, 1000, 1)).toBe(200);
+  expect(snapStep(325, 300, 0, 1000, 1)).toBe(375);
+  expect(snapStep(375, 300, 0, 1000, 1)).toBe(450);
+  // The last stop puts the window on the edge, and a window on the edge stays.
+  expect(snapStep(600, 300, 0, 1000, 1)).toBe(700);
+  expect(snapStep(700, 300, 0, 1000, 1)).toBe(700);
+  expect(snapStep(130, 300, 0, 1000, -1)).toBe(75);
+  expect(snapStep(75, 300, 0, 1000, -1)).toBe(0);
+});
+
+test('Shift+Alt+WASD gives the window a new tile in a workspace with strict tiles', async () => {
+  const sample = makeFixture(fixtureOptions(new URL('http://127.0.0.1/?tiles=on')));
+  const globals = { document: { activeElement: null }, HTMLButtonElement: class MockButton {}, requestAnimationFrame: () => 1 };
+  const saved = Object.entries(globals).map(([field]) => [field, Object.getOwnPropertyDescriptor(globalThis, field)] as const);
+  for (const [field, value] of Object.entries(globals)) Object.defineProperty(globalThis, field, { value, configurable: true, writable: true });
+  try {
+    const sent: string[] = [];
+    const controller = new Controller(async command => { sent.push(command.name); return sample.model(command); });
+    const space = () => parseSnapshot(sample.state)!.spaces.find(item => item.id === 'preview-e')!;
+    controller.receiveState(sample.state);
+    controller.receiveActivity({ sequence: 1, busy: 0, switchingEnabled: 1 });
+    controller.quickTiling('preview-e');
+    await Promise.resolve();
+    controller.receiveState(sample.state);
+    expect(controller.tilingMode(space())).toBe('strict');
+    const target = space();
+    const directions = ['north', 'south', 'west', 'east'] as const;
+    let found: { slot: string; card: string; direction: typeof directions[number] } | undefined;
+    for (const from of parseSnapshot(sample.state)!.spaces) {
+      if (from.id === target.id || from.tilePreview) continue;
+      const card = from.cards.find(item => item.canPlace && item.canResize && !item.maximized);
+      if (!card) continue;
+      for (const direction of directions) {
+        const once = neighborSlot(from.slot, direction);
+        const twice = neighborSlot(once, direction);
+        if (once === target.slot || (once === 'cc' && twice === target.slot)) found ??= { slot: from.slot, card: card.id, direction };
+      }
+    }
+    expect(found).toBeDefined();
+    const internal = controller as unknown as { selected: string; selectedWindow: string };
+    internal.selected = found!.slot;
+    internal.selectedWindow = found!.card;
+    controller.input(('send-' + found!.direction) as never, 'D');
+    await Promise.resolve();
+    expect(sent.at(-1)).toBe('StageWorkspaceLayout');
+    controller.receiveState(sample.state);
+    expect(hasTile(space().tilePreview!.root, found!.card)).toBe(true);
+  } finally {
+    for (const [field, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, field, descriptor);
+      else Reflect.deleteProperty(globalThis, field);
+    }
+  }
 });

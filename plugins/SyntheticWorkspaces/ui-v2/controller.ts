@@ -90,6 +90,18 @@ export function neighborSlot(slot: Slot, direction: Direction): Slot {
   return slots[row * 3 + column];
 }
 
+// Shift+WASD stops for one axis: an edge of the window on a line that cuts the work area in eighths, or the window in the middle. Returns the next stop in the direction (sign -1 or 1) that is at least 1/24 of the work area away (a smaller step is hard to see), or the same position.
+export function snapStep(position: number, size: number, start: number, length: number, sign: -1 | 1) {
+  const stops = [Math.round(start + (length - size) / 2)];
+  for (let part = 0; part <= 8; part++) {
+    const line = Math.round(start + part * length / 8);
+    stops.push(line, line - size);
+  }
+  const inside = stops.filter(stop => stop >= start && stop + size <= start + length && (stop - position) * sign >= Math.max(8, length / 24));
+  if (!inside.length) return Math.max(start, Math.min(start + length - size, position));
+  return sign > 0 ? Math.min(...inside) : Math.max(...inside);
+}
+
 // The window whose center is nearest in that direction (ties: the lower id).
 export function nearestCard(cards: WindowCard[], from: WindowCard, direction: Direction) {
   let best: WindowCard | undefined;
@@ -535,7 +547,7 @@ export class Controller {
     this.selectedWindow = nearestCard(cards, selected, direction)?.id ?? selected.id;
   }
 
-  // Shift+WASD: a tiled window changes places with the nearest tiled window. A free window moves one step (1/16 of the work area) and stays inside the work area.
+  // Shift+WASD: a tiled window changes places with the nearest tiled window. A free window moves to the next stop of snapStep: halves, quarters and eighths of the work area, its edges and its middle.
   private keyboardMove(direction: Direction) {
     const monitor = this.state?.monitor;
     const current = this.selectedWindow ? this.findCard(this.selectedWindow) : undefined;
@@ -556,10 +568,11 @@ export class Controller {
       return;
     }
     if (card.maximized) { this.showNotice('A maximized window stays maximized. Use Shift+Alt+WASD to send it to another workspace.', null); return; }
-    const stepX = Math.max(16, Math.round(monitor.workWidth / 16)), stepY = Math.max(16, Math.round(monitor.workHeight / 16));
     const frame = card.frame;
-    const left = Math.max(monitor.workLeft, Math.min(monitor.workLeft + monitor.workWidth - frame.width, frame.left + (direction === 'west' ? -stepX : direction === 'east' ? stepX : 0)));
-    const top = Math.max(monitor.workTop, Math.min(monitor.workTop + monitor.workHeight - frame.height, frame.top + (direction === 'north' ? -stepY : direction === 'south' ? stepY : 0)));
+    const horizontal = direction === 'west' || direction === 'east';
+    const sign = direction === 'west' || direction === 'north' ? -1 : 1;
+    const left = horizontal ? snapStep(frame.left, frame.width, monitor.workLeft, monitor.workWidth, sign) : frame.left;
+    const top = horizontal ? frame.top : snapStep(frame.top, frame.height, monitor.workTop, monitor.workHeight, sign);
     if (left === frame.left && top === frame.top) return;
     const placement = { ...frame, left, top };
     this.log('KEY MOVE step | ' + card.id + ' | ' + [left, top, frame.width, frame.height].join(','));
@@ -571,7 +584,7 @@ export class Controller {
     void this.send({ name: 'MoveWorkspaceWindow', payload: { ...this.envelope(), overviewSessionId: this.state!.session, runtimeRecordId: card.id, workspaceId: space.id, placement: { monitorKey: monitor.key, ...placement } } });
   }
 
-  // Shift+Alt+WASD: send the window to the next workspace in that direction. It keeps its frame there. The selection goes with it.
+  // Shift+Alt+WASD: send the window to the next workspace in that direction. It keeps its frame there, or takes a new tile when that workspace uses strict tiles (the largest tile splits, as for a new window). The selection goes with it.
   private keyboardSend(direction: Direction) {
     const monitor = this.state?.monitor;
     const current = this.selectedWindow ? this.findCard(this.selectedWindow) : undefined;
@@ -590,17 +603,18 @@ export class Controller {
     const reason = !card.canPlace ? 'Move is not available for this window.'
       : !this.canMoveFrom(from) || !this.canMoveFrom(target) ? 'This workspace uses a fixed layout.'
       : !card.topmost && target.cards.some(item => item.fullscreenMonitorKey === monitor.key) ? 'A full-screen window covers this workspace.'
-      : this.strict(target) && !card.maximized ? 'This workspace uses strict tiles. Drag the window with the mouse to choose its tile.' : '';
+      : this.strict(target) && !card.canResize ? 'This window cannot be resized, so it cannot take a tile.' : '';
     if (reason) { this.refused('keyboard-send', reason, card.id); this.showNotice(reason, null); return; }
     const tiled = !!from.tilePreview && hasTile(from.tilePreview.root, card.id);
     const frame = card.maximized ? card.frame : tiled ? this.floatFrame(card.floatFrame ?? card.frame, monitor) : fitToWorkArea(card.frame, monitor);
     this.log('KEY SEND | ' + card.id + ' | ' + target.id);
     this.selected = target.slot;
-    if (card.maximized || (!from.tilePreview && !target.tilePreview)) {
+    if (!this.strict(target) && (card.maximized || (!from.tilePreview && !target.tilePreview))) {
       void this.send({ name: 'MoveWorkspaceWindow', payload: { ...this.envelope(), overviewSessionId: this.state!.session, runtimeRecordId: card.id, workspaceId: target.id, placement: { monitorKey: monitor.key, ...frame } } });
       return;
     }
-    const next = this.layoutMove(card, from, target, target.tilePreview?.root ?? '', monitor, frame);
+    const strictRoot = this.strict(target) ? addToStrict(target.tilePreview!.root, [card.id], tileArea(monitor), new Map([[card.id, this.preferredSize(card)]])) : null;
+    const next = strictRoot !== null ? this.layoutMove(card, from, target, strictRoot, monitor) : this.layoutMove(card, from, target, target.tilePreview?.root ?? '', monitor, frame);
     if (!next) { this.selected = from.slot; this.showNotice('A window does not fit in the tile.', null); return; }
     void this.send({ name: 'StageWorkspaceLayout', payload: { ...this.envelope(), overviewSessionId: this.state!.session, monitorKey: monitor.key, ...next.layout } });
   }
