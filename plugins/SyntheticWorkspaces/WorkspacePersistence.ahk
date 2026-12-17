@@ -207,9 +207,12 @@ class SyntheticWorkspacePersistence {
       ; A window that opened while Haribol runs stays on the workspace where it opened (the active one). A pin of its app, or a user profile of the window, sends it to its workspace; then the runtime tells the user where it went. Checked once per window.
       if (!record.HasOwnProp("OpenedWhileRunning")) {
         record.OpenedWhileRunning := priorProfileId = "" && record.LastStableProfileId = "" && !record.HandoffRestored && !record.IdentitySessionChanged
-          && HasMethod(runtime, "IsStarting") && !runtime.IsStarting() && record.Classification = "managed"
+          && HasMethod(runtime, "IsStarting") && !runtime.IsStarting()
         record.PinChecked := false
       }
+      ; A new window is often not a managed window on the first pass (it is still hidden). Wait for it; do not let the normal path mark its profile as stable before.
+      if (record.OpenedWhileRunning && record.LastStableProfileId = "" && record.Classification != "managed")
+        continue
       if (record.OpenedWhileRunning && !record.PinChecked) {
         record.PinChecked := true
         if (this._sendToWorkspace(record, this.GetAppPin(record), 0))
@@ -555,6 +558,17 @@ class SyntheticWorkspacePersistence {
       return false
     appKey := this._saveAppRule(record, "notice-app-", (rule) => rule["newWindowNotice"] := "off")
     this._noticeOffApps[appKey] := true
+    return true
+  }
+
+  ; Show the notice for new windows of this app again.
+  ClearNewWindowNoticeOff(record) {
+    if (!this.IsNewWindowNoticeOff(record))
+      return false
+    appKey := this._saveAppRule(record, "notice-app-", (rule) => rule.Has("newWindowNotice") && rule.Delete("newWindowNotice"))
+    this._noticeOffApps.Delete(appKey)
+    if (this._noticeOffApps.Has("path:" StrLower(record.ExecutablePath)))
+      this._noticeOffApps.Delete("path:" StrLower(record.ExecutablePath))
     return true
   }
 

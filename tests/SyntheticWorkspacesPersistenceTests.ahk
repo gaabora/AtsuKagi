@@ -717,10 +717,15 @@ class SyntheticWorkspacesPersistenceTests {
       fixture.Runtime.OnWindowArrivedElsewhere := (record) => arrivals.Push(record.Hwnd)
       fixture.Snapshots.AddWindow(1003, "Late", 600)
       fixture.Snapshots.SnapshotsByHwnd[1003]["executablePath"] := "C:\Apps\Late.exe"
+      fixture.Snapshots.SnapshotsByHwnd[1003]["classification"] := "ignored"
       fixture.Snapshots.Order.Push(1003)
       fixture.Events.Emit("create", 1003)
       fixture.Runtime.Reconcile()
       record := fixture.Runtime.Cache.GetByHwnd(1003)
+      Yunit.assert(IsObject(record) && record.Classification = "ignored" && record.WorkspaceId != fixture.DestinationWorkspaceId && !arrivals.Length, "a window that is still hidden waits")
+      fixture.Snapshots.SnapshotsByHwnd[1003]["classification"] := "managed"
+      fixture.Events.Emit("show", 1003)
+      fixture.Runtime.Reconcile()
       Yunit.assert(record.ExecutablePath = "C:\Apps\Late.exe", "the test window has the pinned program path")
       Yunit.assert(record.WorkspaceId = fixture.DestinationWorkspaceId && arrivals.Length = 1 && fixture.Model.GetActiveWorkspaceId() = fixture.SourceWorkspaceId, "the pinned app opens on its workspace, the user gets a notice, and the workspace does not switch")
       fixture.Runtime.Reconcile()

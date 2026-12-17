@@ -199,6 +199,9 @@ class SyntheticWorkspacesSettingsTests {
     Yunit.Assert(!fixture.Persistence.SaveNewWindowNoticeOff(sibling), "a second rule for the same app is not saved")
     restored := SyntheticWorkspacePersistence(fixture.Store)
     Yunit.Assert(restored.IsNewWindowNoticeOff(sibling), "the rule is read again after a restart")
+    Yunit.Assert(fixture.Persistence.ClearNewWindowNoticeOff(sibling) && !fixture.Persistence.IsNewWindowNoticeOff(fixture.Record))
+    Yunit.Assert(!SyntheticWorkspacePersistence(fixture.Store).IsNewWindowNoticeOff(sibling), "the notice is on again after a restart")
+    Yunit.Assert(fixture.Persistence.SaveNewWindowNoticeOff(fixture.Record), "the rule can be set again")
     bad := fixture.Store.Current.Clone()
     rules := []
     for rule in fixture.Store.Current["appVisualRules"]

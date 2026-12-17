@@ -444,6 +444,11 @@ class SyntheticWorkspacePanelRuntime {
         if ((action = "minimize" || action = "close") && record.WorkspaceId = this.Runtime.Model.GetActiveWorkspaceId() && HasMethod(this.Runtime, "ExpectMinimize"))
           this.Runtime.ExpectMinimize()
         return this.Host.WindowCommand(record.Hwnd, action)
+      case "notice-on":
+        persistence := this._persistence()
+        if (!IsObject(persistence) || !HasMethod(persistence, "ClearNewWindowNoticeOff"))
+          throw Error("Notice rules are not available")
+        return persistence.ClearNewWindowNoticeOff(record)
       case "pin", "unpin":
         persistence := this._persistence()
         if (!IsObject(persistence))
@@ -508,6 +513,8 @@ class SyntheticWorkspacePanelRuntime {
         items.Push(this._item("Pin " appName " to this workspace", "pin", runtimeRecordId, record.WorkspaceId = ""))
       else
         items.Push(this._item("Unpin " appName " from " this._workspaceLabel(pinnedId), "unpin", runtimeRecordId))
+      if (HasMethod(persistence, "IsNewWindowNoticeOff") && persistence.IsNewWindowNoticeOff(record))
+        items.Push(this._item("Show notices for " appName " again", "notice-on", runtimeRecordId))
     }
     items.Push(Map("separator", true))
     items.Push(this._item("Close", "close", runtimeRecordId))
