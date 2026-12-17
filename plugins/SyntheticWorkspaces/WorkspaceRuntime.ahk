@@ -1073,6 +1073,11 @@ class SyntheticWorkspaceRuntime {
       if (!this._transactionGuard || this._activePlan != plan || !this.IsRunning())
         throw Error("Synthetic workspace switch was stopped during placement")
       if (applySucceeded && verified && this.IsSwitchingEnabled()) {
+        ; The windows are in place. Start the overview reveal now: the read-back only reads the windows and can take half a second.
+        if (IsObject(onPlacementCommitted)) {
+          placementPresented := true
+          try onPlacementCommitted.Call()
+        }
         this._setTransactionPhase("read-back")
         readBackStartedAt := this._diagnosticNow()
         try this._readBackPlan(plan, traceDetails)
@@ -1175,7 +1180,7 @@ class SyntheticWorkspaceRuntime {
             this.PlacementBackend.CompleteTransaction(plan["transactionId"])
         } finally this.SetReconciliationPaused(false)
         if (committed) {
-          if (IsObject(onPlacementCommitted))
+          if (IsObject(onPlacementCommitted) && !(IsSet(placementPresented) && placementPresented))
             try onPlacementCommitted.Call()
           this._setTransactionPhase("save")
           saveStartedAt := this._diagnosticNow()

@@ -432,7 +432,7 @@ class SyntheticWorkspaces extends AKPlugin {
   }
 
   OnConfigChanged(key, value) {
-    if (key = "OverviewFadeToBlackMs" || key = "OverviewRevealDesktopMs" || key = "OverviewTransitionMode") {
+    if (key = "OverviewFadeToBlackMs" || key = "OverviewRevealDesktopMs" || key = "OverviewTransitionMode" || key = "OverviewMotion") {
       this._configureOverviewTransition()
       return
     }
@@ -659,6 +659,8 @@ class SyntheticWorkspaces extends AKPlugin {
     this._overviewHost.RevealDesktopMs := this._readTransitionMs("OverviewRevealDesktopMs")
     mode := this.Config.Has("OverviewTransitionMode") ? StrLower(Trim("" this.Config["OverviewTransitionMode"])) : "zoom"
     this._overviewHost.DesktopTransitionMode := mode = "fade" ? "fade" : "zoom"
+    motion := this.Config.Has("OverviewMotion") ? StrLower(Trim("" this.Config["OverviewMotion"])) : "system"
+    this._overviewHost.MotionMode := motion = "on" ? "on" : "system"
     this._copyTransitionSettings(this._overviewProcess)
   }
 

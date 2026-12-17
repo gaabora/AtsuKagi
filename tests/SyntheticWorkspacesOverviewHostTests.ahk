@@ -465,7 +465,7 @@ class SyntheticWorkspacesOverviewHostTests {
       firstStatement := view.Statements.Length + 1
       view.NextPromise := opening
       host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 2, "overviewSessionId", 2), false)
-      Yunit.assert(opening.ThenCount = 1 && opening.AwaitCount = 0 && InStr(view.Statements[firstStatement], "prepareOpen"))
+      Yunit.assert(opening.ThenCount = 1 && opening.AwaitCount = 0 && InStr(view.Statements[firstStatement], "setMotion") && InStr(view.Statements[firstStatement + 1], "prepareOpen"), "the motion choice reaches the view before the opening zoom")
       host.Hide()
       Yunit.assert(view.HideCount = 2 && !opening.Resolve("true"), "a late reply cannot change the closed view")
     } finally host.Close()

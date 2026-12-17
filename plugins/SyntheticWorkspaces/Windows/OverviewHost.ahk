@@ -14,6 +14,8 @@ class WindowsSyntheticWorkspaceOverviewHost {
   static WARM_THUMBNAIL_COUNT := 48
   FadeToBlackMs := 150
   RevealDesktopMs := 150
+  ; "system": no motion when Windows animations are off (and the view follows prefers-reduced-motion). "on": always use the times above.
+  MotionMode := "system"
   ; After the windows move, apps need a few frames to draw at the new place (more for a window that comes back from minimized). The cover stays this long, so the reveal shows finished windows.
   RevealSettleMs := 120
   ; Zoom: the map zooms first, then the cover fades in over the finished zoom this fast, so two different pictures do not move at the same time.
@@ -160,6 +162,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
     peer._latestActivity := this._latestActivity
     peer.DesktopTransitionMode := this.DesktopTransitionMode
     peer.RevealDesktopMs := this.RevealDesktopMs
+    peer.MotionMode := this.MotionMode
     peer.RevealSettleMs := this.RevealSettleMs
     peer._openView(commandCallback, state, monitor, [], activate)
   }
@@ -207,6 +210,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
       prepareStartedAt := A_TickCount
       this._thumbnailScopeCurrent := false
       argumentsText := this._stringify(this._scopeState(state)) "," this._stringify(this._openingWarmThumbnailReferences()) "," this._openZoomMs()
+      this._sendDelivery("transition", "setMotion", this.MotionMode = "on" ? "true" : "false")
       this._sendDelivery("state", "prepareOpen", argumentsText)
       this._exitMap := 0
       this._sendDelivery("transition", "setExitZoom", this.DesktopTransitionMode = "zoom" ? "true" : "false")
@@ -939,8 +943,10 @@ class WindowsSyntheticWorkspaceOverviewHost {
         return
     }
     this._sendViewActivity(this._latestActivity)
-    if (this._renderer = "v2")
+    if (this._renderer = "v2") {
+      this._sendDelivery("transition", "setMotion", this.MotionMode = "on" ? "true" : "false")
       this._sendDelivery("transition", "setExitZoom", this.DesktopTransitionMode = "zoom" ? "true" : "false")
+    }
     if (this._renderer = "v2" && this.DesktopTransitionMode = "zoom") {
       zoomMs := this._openZoomMs()
       this._sendDelivery("state", "prepareOpen", this._stringify(this._scopeState(this._latestState)) ",[]," zoomMs)
@@ -1224,6 +1230,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
       if (!session.Layer.Animate(255, 0, session.RevealMs) || this._transition != session)
         throw Error("Windows could not finish the desktop transition")
       session.Phase := "revealing"
+      session.RevealAt := this.GetDiagnosticTimeMs()
       if (session.RevealMs) {
         session.EndTimer := this._cancelDesktopTransition.Bind(this, session)
         SetTimer(session.EndTimer, -(session.RevealMs + 16))
@@ -1384,7 +1391,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
 
   _createTransitionLayer(bounds) => WindowsSyntheticWorkspaceOverviewTransitionLayer(bounds)
   _isTransitionViewVisible(windowHwnd) => DllCall("IsWindowVisible", "Ptr", windowHwnd) && !DllCall("IsIconic", "Ptr", windowHwnd)
-  _useTransitionMotion() => DllCall("SystemParametersInfoW", "UInt", 0x1042, "UInt", 0, "Int*", &animations := 0, "UInt", 0) && animations
+  _useTransitionMotion() => this.MotionMode = "on" || DllCall("SystemParametersInfoW", "UInt", 0x1042, "UInt", 0, "Int*", &animations := 0, "UInt", 0) && animations
   _waitTransitionFrame() => Sleep(8)
 
   _cancelDesktopTransition(expected:=0) {
@@ -1393,6 +1400,9 @@ class WindowsSyntheticWorkspaceOverviewHost {
       return
     if (this._transition = session)
       this._transition := 0
+    ; A layer that ends before its reveal time cuts the fade. Log the phase and the reveal time.
+    if (IsObject(this.Diagnostics) && IsObject(session.Layer))
+      try this.Diagnostics.Write("overview.transition.end", Map("result", session.Phase, "reason", "reveal=" (session.HasOwnProp("RevealMs") ? session.RevealMs : "none") " motion=" this.MotionMode), session.HasOwnProp("RevealAt") ? session.RevealAt : -1, "debug")
     if (session.Zoom && session.Phase = "preparing")
       this._resetZoomViews()
     if (IsObject(session.DisplayCallback))

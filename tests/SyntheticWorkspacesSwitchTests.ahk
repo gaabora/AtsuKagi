@@ -623,7 +623,8 @@ class SyntheticWorkspacesSwitchTests {
       runtime.Stop()
    }
 
-   T01b_PresentCommittedDesktopAfterCleanupBeforeSave() {
+   ; The reveal starts as soon as verify finds the windows in place. The read-back, commit, cleanup and save come after it.
+   T01b_PresentVerifiedDesktopBeforeReadBackAndSave() {
       model := CreateSyntheticWorkspaceSwitchModel()
       destination := model.GetWorkspaceIdForSlot("e")
       snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(103)])
@@ -641,8 +642,9 @@ class SyntheticWorkspacesSwitchTests {
          throw Error("test presentation failure")
       }
       Yunit.Assert(runtime.FocusWorkspaceWindow(record.RuntimeRecordId, 0, present), "a visual callback error must not fail the verified selection")
-      Yunit.Assert(events.Length = 4 && events[1] = "verify" && events[2] = "cleanup:1" && events[3] = "present:" destination ":1:0" && events[4] = "save:0:1",
-         "verify and commit, clear pending state, present, then schedule the save while still busy")
+      Yunit.Assert(events.Length = 4 && events[1] = "verify" && InStr(events[2], "present:") = 1 && events[3] = "cleanup:1" && events[4] = "save:0:1",
+         "verify, present, then commit, clear pending state, and schedule the save while still busy")
+      Yunit.Assert(model.GetActiveWorkspaceId() = destination, "the switch still commits after the early present")
       Yunit.Assert(!runtime.IsBusy() && runtime.IsSwitchingEnabled() && snapshots.SingleReadCount > 0)
       events.Length := 0
       placement.VerifyResults := [false, false]

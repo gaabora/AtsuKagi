@@ -2,7 +2,7 @@ import { flushSync, mount } from 'svelte';
 import Overview from './Overview.svelte';
 import { Controller } from './controller';
 import type { Command } from './protocol';
-import { playZoomIn, resetZoom } from './zoom';
+import { playZoomIn, resetZoom, setMotion } from './zoom';
 import '@karatala/ui-theme/komandir.css';
 import './overview-shell.css';
 
@@ -49,7 +49,7 @@ Object.assign(window, { WorkspaceOverview: {
     return controller.prepareOpenMotion(milliseconds);
   },
   playZoomIn, resetZoom: () => { resetZoom(); return true; }, prepareExitMotion: controller.prepareExitMotion, playExitMotion: controller.playExitMotion,
-  setExitZoom: (value: unknown) => { exitZoom = value === true; return true; },
+  setExitZoom: (value: unknown) => { exitZoom = value === true; return true; }, setMotion,
   receiveState: controller.receiveState, receiveActivity: controller.receiveActivity, receiveDiagnostics: controller.receiveDiagnostics,
   receiveThumbnail: controller.receiveThumbnail, clearThumbnails: controller.clearThumbnails, forgetThumbnail: controller.forgetThumbnail,
   getThumbnailStats: controller.getThumbnailStats, input: controller.input, handleInput: controller.input
