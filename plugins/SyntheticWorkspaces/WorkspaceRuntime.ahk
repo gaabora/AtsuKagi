@@ -8,6 +8,7 @@ class SyntheticWorkspaceRuntime {
   ; Shortest time between two stack repairs. A window that keeps changing the stack cannot start a repair loop.
   static StackRepairIntervalMs := 1000
   static MinimizeHandoffMs := 1000
+  static ArrivedElsewhereMs := 5000
 
   __New(workspaceModel, windowBackend, runtimeWindowCache:=0, windowEventService:=0, placementBackend:=0, monitorBackend:=0, persistence:=0, diagnostics:=0) {
     if (!(workspaceModel is SyntheticWorkspaceModel))
@@ -86,6 +87,9 @@ class SyntheticWorkspaceRuntime {
     this.InternalWindowCallback := 0
     this.StartupProgress := 0
     this._starting := false
+    this._arrivedElsewhere := Map()
+    ; Called with the record of a new window that a user profile placed on a workspace that is not active.
+    this.OnWindowArrivedElsewhere := 0
     this._windowEventDeliveryFailed := false
     this._requestedFocusRuntimeId := ""
     this._workspaceEntryHistory := []
@@ -3167,6 +3171,15 @@ class SyntheticWorkspaceRuntime {
     if (!IsObject(this.Persistence))
       return false
     restored := this.Persistence.ResolveWindows()
+    if (HasMethod(this.Persistence, "TakeArrivedElsewhere")) {
+      for record in this.Persistence.TakeArrivedElsewhere() {
+        ; The window took the focus when it opened. Its activation must not switch to its pinned workspace; the user gets a notice instead.
+        this._arrivedElsewhere[record.Hwnd] := A_TickCount + SyntheticWorkspaceRuntime.ArrivedElsewhereMs
+        this._trace("window.arrived-elsewhere", Map("command", "ResolveWindows", "runtimeRecordId", record.RuntimeRecordId, "destinationWorkspaceId", record.WorkspaceId, "appName", record.ExecutableName))
+        if (IsObject(this.OnWindowArrivedElsewhere))
+          try this.OnWindowArrivedElsewhere.Call(record)
+      }
+    }
     if (this._starting) {
       for record in this.Cache.GetAll() {
         if (!record.RestoredPlacementPending)
@@ -3222,10 +3235,20 @@ class SyntheticWorkspaceRuntime {
     this._minimizeHandoffUntil := A_TickCount + SyntheticWorkspaceRuntime.MinimizeHandoffMs
   }
 
+  IsStarting() => this._starting
+
   _skipMinimizeActivation(record) {
-    if (!this.HasOwnProp("_minimizeHandoffUntil") || A_TickCount > this._minimizeHandoffUntil)
+    reason := ""
+    if (this.HasOwnProp("_minimizeHandoffUntil") && A_TickCount <= this._minimizeHandoffUntil)
+      reason := "minimize-handoff"
+    else if (this._arrivedElsewhere.Has(record.Hwnd) && A_TickCount <= this._arrivedElsewhere[record.Hwnd]) {
+      reason := "arrived-elsewhere"
+      this._arrivedElsewhere.Delete(record.Hwnd)
+      this._minimizeHandoffUntil := A_TickCount + SyntheticWorkspaceRuntime.MinimizeHandoffMs
+    }
+    if (reason = "")
       return false
-    this._trace("switch.follow-skipped", Map("command", "SwitchWorkspace", "destinationWorkspaceId", record.WorkspaceId, "runtimeRecordId", record.RuntimeRecordId, "reason", "minimize-handoff"))
+    this._trace("switch.follow-skipped", Map("command", "SwitchWorkspace", "destinationWorkspaceId", record.WorkspaceId, "runtimeRecordId", record.RuntimeRecordId, "reason", reason))
     if (!this.HasOwnProp("_minimizeHandoffTimer"))
       this._minimizeHandoffTimer := this._focusAfterMinimize.Bind(this)
     SetTimer(this._minimizeHandoffTimer, -50)

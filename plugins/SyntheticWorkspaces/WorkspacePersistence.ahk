@@ -11,6 +11,9 @@ class SyntheticWorkspacePersistence {
     this._localError := ""
     this._savingSettings := false
     this._thumbnailModes := Map()
+    this._noticeOffApps := Map()
+    ; New windows that a user profile placed on a workspace that is not active. The runtime takes them after each resolve.
+    this._arrivedElsewhere := []
     this._readThumbnailModes()
     this._captureCallback := this._captureDeferredState.Bind(this)
     ; The restart hand-off. See WriteHandoff.
@@ -215,6 +218,20 @@ class SyntheticWorkspacePersistence {
         record.IdentitySessionChanged := false
         record.RestoredPlacementPending := false
         record.State.Desired := Map("workspaceId", record.WorkspaceId)
+      }
+      ; A window that opened while Haribol runs stays on the workspace where it opened (the active one). Only a user profile pins it to its workspace; then the runtime tells the user where it went.
+      if (priorProfileId = "" && record.LastStableProfileId = "" && !record.HandoffRestored && !record.IdentitySessionChanged
+        && HasMethod(runtime, "IsStarting") && !runtime.IsStarting() && record.Classification = "managed") {
+        if (profile["source"] = "user" && record.WorkspaceId != profile["workspaceId"]) {
+          record.AssignWorkspace(profile["workspaceId"])
+          this._restorePlacement(record, profile)
+          restored := true
+          if (profile["workspaceId"] != runtime.Model.GetActiveWorkspaceId())
+            this._arrivedElsewhere.Push(record)
+        }
+        record.LastStableProfileId := record.MatchedProfileId
+        this._applyVisuals(record, profile["visuals"])
+        continue
       }
       ; The hand-off is newer than the saved profile, so it wins for the same live window.
       if (priorProfileId != record.MatchedProfileId && !record.IdentitySessionChanged && !record.HandoffRestored) {
@@ -514,7 +531,59 @@ class SyntheticWorkspacePersistence {
     for rule in this._state["appVisualRules"] {
       if (rule.Has("thumbnailMode"))
         this._thumbnailModes[SyntheticWorkspaceStateSchema.ThumbnailAppKey(rule["match"])] := rule["thumbnailMode"]
+      if (rule.Get("newWindowNotice", "") = "off")
+        this._noticeOffApps[SyntheticWorkspaceStateSchema.ThumbnailAppKey(rule["match"])] := true
     }
+  }
+
+  ; The app keys of a window: its app id, else its program path. The same keys as the thumbnail rules.
+  IsNewWindowNoticeOff(record) {
+    appKey := this.GetThumbnailAppKey(record)
+    return (appKey != "" && this._noticeOffApps.Has(appKey)) || this._noticeOffApps.Has("path:" StrLower(record.ExecutablePath))
+  }
+
+  SaveNewWindowNoticeOff(record) {
+    if (this._savingSettings || !IsObject(this._runtime) || this._runtime.IsApplyingTransaction())
+      throw Error("A workspace change is in progress. Try again.")
+    if (!this.Store.HasLoaded || this.Store.WriteBlocked)
+      throw Error("Workspace settings could not be loaded. The saved file was not changed.")
+    match := this._thumbnailMatch(record)
+    appKey := SyntheticWorkspaceStateSchema.ThumbnailAppKey(match)
+    if (appKey = "")
+      throw ValueError("This window has no app identity for a rule.")
+    if (this.IsNewWindowNoticeOff(record))
+      return false
+    this._savingSettings := true
+    try {
+      candidate := this._runtime.IsSwitchingEnabled() ? this._buildCandidate() : SyntheticWorkspaceStateSchema.Validate(this._state)
+      matchRule := 0
+      usedIds := Map()
+      for rule in candidate["appVisualRules"] {
+        usedIds[rule["id"]] := true
+        if (SyntheticWorkspaceStateSchema.ThumbnailAppKey(rule["match"]) == appKey && !IsObject(matchRule))
+          matchRule := rule
+      }
+      if (!IsObject(matchRule)) {
+        ruleNumber := 1
+        while (usedIds.Has("notice-app-" ruleNumber))
+          ruleNumber += 1
+        matchRule := Map("id", "notice-app-" ruleNumber, "priority", 0, "match", match, "visuals", Map())
+        candidate["appVisualRules"].Push(matchRule)
+      }
+      matchRule["newWindowNotice"] := "off"
+      if (!this.Store.Reopen() || !this.Store.SaveNow(candidate, true))
+        throw Error("The notice rule could not be saved.")
+      this._state := candidate
+      this._noticeOffApps[appKey] := true
+      this._localError := ""
+      return true
+    } finally this._savingSettings := false
+  }
+
+  TakeArrivedElsewhere() {
+    arrived := this._arrivedElsewhere
+    this._arrivedElsewhere := []
+    return arrived
   }
 
   _saveSlotMap() {

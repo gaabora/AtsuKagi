@@ -662,12 +662,15 @@ class SyntheticWorkspacesPersistenceTests {
       "placementsByMonitor", Map("monitor-a", normalized), "visuals", Map()))
     fixture := SyntheticPersistenceFixture(state)
     try {
+      arrivals := []
+      fixture.Runtime.OnWindowArrivedElsewhere := (record) => arrivals.Push(record.Hwnd)
       fixture.Snapshots.AddWindow(1003, "Late", 600)
       fixture.Snapshots.Order.Push(1003)
       fixture.Events.Emit("create", 1003)
       fixture.Runtime.Reconcile()
       record := fixture.Runtime.Cache.GetByHwnd(1003)
       Yunit.assert(record.WorkspaceId = fixture.DestinationWorkspaceId && record.MatchedProfileId = "late-app", "a later-born window must restore its saved inactive assignment")
+      Yunit.assert(arrivals.Length = 1 && arrivals[1] = 1003, "the user hears that a pinned window opened on another workspace")
       Yunit.assert(fixture.Model.GetActiveWorkspaceId() = fixture.SourceWorkspaceId, "restoring an inactive profile must not switch the active workspace")
       inactivePlanned := false
       if (fixture.Placement.LastPlan is Map) {
@@ -680,6 +683,27 @@ class SyntheticWorkspacesPersistenceTests {
       fixture.Runtime.SwitchWorkspace(fixture.DestinationWorkspaceId)
       expectedGeometry := Map("left", 200, "top", 200, "width", 400, "height", 400)
       Yunit.assert(SyntheticPersistenceTestValuesEqual(fixture.Snapshots.SnapshotsByHwnd[1003]["geometry"], expectedGeometry), "activating the later-born profile must apply its saved normalized placement")
+    } finally fixture.Stop()
+  }
+
+  ; A new window with only an automatic profile opens on the active workspace, not where an older window of the same app was.
+  T10b_LaterBornWindowWithAnAutomaticProfileStaysOnTheActiveWorkspace() {
+    global Yunit
+    state := SyntheticWorkspaceStateSchema.CreateDefault()
+    state["windowProfiles"].Push(Map("id", "late-auto", "source", "auto", "priority", 0, "identityConfirmed", false,
+      "match", Map("executableName", "Late.exe"), "workspaceId", state["slotMap"]["e"],
+      "placementsByMonitor", Map(), "visuals", Map()))
+    fixture := SyntheticPersistenceFixture(state)
+    try {
+      arrivals := []
+      fixture.Runtime.OnWindowArrivedElsewhere := (record) => arrivals.Push(record.Hwnd)
+      fixture.Snapshots.AddWindow(1003, "Late", 600)
+      fixture.Snapshots.Order.Push(1003)
+      fixture.Events.Emit("create", 1003)
+      fixture.Runtime.Reconcile()
+      record := fixture.Runtime.Cache.GetByHwnd(1003)
+      Yunit.assert(record.MatchedProfileId = "late-auto" && record.WorkspaceId = fixture.SourceWorkspaceId && !arrivals.Length, "the new window stays where it opened, with no notice")
+      Yunit.assert(fixture.Persistence.Save(true) && FindSyntheticPersistenceTestProfile(fixture.Store.Current, "late-auto")["workspaceId"] = fixture.SourceWorkspaceId, "the profile follows the new window")
     } finally fixture.Stop()
   }
 

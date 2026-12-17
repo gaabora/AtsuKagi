@@ -188,6 +188,30 @@ class SyntheticWorkspacesSettingsTests {
     Yunit.Assert(savedState["quickLaunchEntries"].Length = 1 && savedState["controlCenter"]["pins"].Length = 1)
   }
 
+  NewWindowNoticeRuleIsSavedForTheApp() {
+    fixture := SyntheticSettingsFixture(true)
+    fixture.Record.ExecutablePath := "C:\Apps\Editor.exe"
+    sibling := {ExecutablePath: "c:\apps\editor.exe", AppUserModelId: ""}
+    otherApp := {ExecutablePath: "C:\Other\Editor.exe", AppUserModelId: ""}
+    Yunit.Assert(!fixture.Persistence.IsNewWindowNoticeOff(sibling))
+    Yunit.Assert(fixture.Persistence.SaveNewWindowNoticeOff(fixture.Record))
+    Yunit.Assert(fixture.Persistence.IsNewWindowNoticeOff(sibling) && !fixture.Persistence.IsNewWindowNoticeOff(otherApp))
+    Yunit.Assert(!fixture.Persistence.SaveNewWindowNoticeOff(sibling), "a second rule for the same app is not saved")
+    restored := SyntheticWorkspacePersistence(fixture.Store)
+    Yunit.Assert(restored.IsNewWindowNoticeOff(sibling), "the rule is read again after a restart")
+    bad := fixture.Store.Current.Clone()
+    rules := []
+    for rule in fixture.Store.Current["appVisualRules"]
+      rules.Push(rule.Clone())
+    rules[rules.Length]["newWindowNotice"] := "on"
+    bad["appVisualRules"] := rules
+    rejected := false
+    try SyntheticWorkspaceStateSchema.Validate(bad)
+    catch Error
+      rejected := true
+    Yunit.Assert(rejected, "only off is a valid notice rule")
+  }
+
   FailedThumbnailModeSaveKeepsTheOldModeAndPendingGeometry() {
     fixture := SyntheticSettingsFixture(true)
     fixture.Record.AppUserModelId := "Editor.App"
@@ -215,7 +239,7 @@ class SyntheticWorkspacesSettingsTests {
 
   T02_DescriptorKeepsDocumentedDefaultsAndNineActions() {
     descriptor := SyntheticWorkspaceSettingsDescriptor.Describe()
-    Yunit.Assert(descriptor["plugin"]["id"] = "SyntheticWorkspaces" && descriptor["config"].Length = 29 && descriptor["actions"].Length = 9, "descriptor must keep the documented settings and public actions")
+    Yunit.Assert(descriptor["plugin"]["id"] = "SyntheticWorkspaces" && descriptor["config"].Length = 30 && descriptor["actions"].Length = 9, "descriptor must keep the documented settings and public actions")
     defaults := Map()
     for setting in descriptor["config"] {
       defaults[setting["key"]] := setting["default"]

@@ -22,6 +22,7 @@
 #Include SyntheticWorkspaces\Windows\PanelHost.ahk
 #Include SyntheticWorkspaces\PanelTray.ahk
 #Include SyntheticWorkspaces\Windows\PanelTrayHost.ahk
+#Include SyntheticWorkspaces\Windows\WindowNoticeHost.ahk
 #Include ..\includes\InputRouter.ahk
 
 class SyntheticWorkspaces extends AKPlugin {
@@ -38,6 +39,8 @@ class SyntheticWorkspaces extends AKPlugin {
     this._panelRuntime := 0
     this._panelHost := 0
     this._panelTrayHost := 0
+    this._noticeHost := 0
+    this._persistence := 0
     this._prewarmTimer := 0
     this._overviewProcess := 0
     this._overviewProcessPid := 0
@@ -123,6 +126,12 @@ class SyntheticWorkspaces extends AKPlugin {
     workspaceRuntime.StartupProgress := this._reportStartupStage.Bind(this)
     workspaceRuntime.OnFailure := this._reportRuntimeFailure.Bind(this)
     workspaceRuntime.InternalWindowCallback := this._isInternalWorkspaceWindow.Bind(this)
+    this._persistence := persistence
+    noticeValue := this.Config.Has("NewWindowNotice") ? this.Config["NewWindowNotice"] : true
+    if (noticeValue = true || StrLower(Trim("" noticeValue)) = "true") {
+      this._noticeHost := WindowsSyntheticWorkspaceNoticeHost()
+      workspaceRuntime.OnWindowArrivedElsewhere := this._showArrivedNotice.Bind(this)
+    }
     this._reportStartupStage("Preparing the overview runtime")
     this._overviewRuntime := SyntheticWorkspaceOverviewRuntime(workspaceRuntime, this._overviewHost)
     this._overviewRuntime.UseOverviewV2 := this._useOverviewV2
@@ -168,6 +177,39 @@ class SyntheticWorkspaces extends AKPlugin {
     if (!this.HasOwnProp("_errorLogger")) {
       this._errorLogger := this._logUnhandledError.Bind(this)
       OnError(this._errorLogger)
+    }
+  }
+
+  ; A new window of a pinned app opened on another workspace. Tell the user where, and offer to go there or to stop these notices for the app.
+  _showArrivedNotice(record) {
+    if (!IsObject(this._noticeHost) || (IsObject(this._persistence) && this._persistence.IsNewWindowNoticeOff(record)))
+      return false
+    runtime := HasProp(this._service, "_workspaceRuntime") ? this._service._workspaceRuntime : 0
+    if (!IsObject(runtime))
+      return false
+    workspaceId := record.WorkspaceId
+    workspaceLabel := workspaceId
+    color := ""
+    defaults := SyntheticWorkspaceSettingsDescriptor.GetSlotInfo()
+    for slotId in SyntheticWorkspaceModel.GetSlotIds() {
+      if (runtime.Model.GetWorkspaceIdForSlot(slotId) != workspaceId)
+        continue
+      workspace := runtime.Model.GetWorkspace(workspaceId)
+      workspaceLabel := defaults[slotId]["badge"] " " (workspace.CustomName != "" ? workspace.CustomName : defaults[slotId]["label"])
+      color := workspace.HasProp("CustomColor") && workspace.CustomColor != "" ? workspace.CustomColor : defaults[slotId].Get("color", "")
+      break
+    }
+    appName := RegExReplace(record.ExecutableName, "i)\.exe$", "")
+    title := record.DisplayTitle != "" ? record.DisplayTitle : record.Title
+    runtimeRecordId := record.RuntimeRecordId
+    actions := [
+      {label: "Go to the window", callback: () => runtime.FocusWorkspaceWindow(runtimeRecordId, Map("command", "NoticeGoTo"))},
+      {label: "Always ignore " appName, callback: () => this._persistence.SaveNewWindowNoticeOff(record)}]
+    try return this._noticeHost.Show("New window on " workspaceLabel, appName (title != "" ? ": " SubStr(title, 1, 120) : ""), actions, color)
+    catch Error as noticeError {
+      if (IsObject(this._diagnostics))
+        this._diagnostics.Write("notice.failure", Map("reason", noticeError.Message), -1, "error")
+      return false
     }
   }
 
@@ -715,6 +757,7 @@ class SyntheticWorkspaces extends AKPlugin {
       || (IsObject(this._overviewProcess) && this._overviewProcess.IsInternalWindow(windowHwnd))
       || (IsObject(this._panelHost) && this._panelHost.IsInternalWindow(windowHwnd))
       || (IsObject(this._panelTrayHost) && this._panelTrayHost.Hwnd = windowHwnd)
+      || (IsObject(this._noticeHost) && this._noticeHost.Hwnd = windowHwnd)
       || (IsObject(this._winDragSnapProvider) && HasMethod(this._winDragSnapProvider, "IsSnapGuideWindow") && this._winDragSnapProvider.IsSnapGuideWindow(windowHwnd))
   }
 
@@ -887,6 +930,8 @@ class SyntheticWorkspaces extends AKPlugin {
     if (IsObject(this._overviewProcess))
       try this._dropOverviewProcess("Haribol is closing")
     this._unregisterExitCallback()
+    if (IsObject(this._noticeHost))
+      try this._noticeHost.Close()
     if (IsObject(this._panelTrayHost))
       try this._panelTrayHost.Stop()
     if (IsObject(this._panelRuntime))

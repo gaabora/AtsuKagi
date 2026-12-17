@@ -217,7 +217,7 @@ class SyntheticWorkspaceStateSchema {
     for idx, rule in this._array(rules, "appVisualRules") {
       path := "appVisualRules[" idx "]"
       keys := ["id", "priority", "match", "visuals"]
-      this._keys(rule, ["id", "priority", "match", "visuals", "thumbnailMode"], keys, path)
+      this._keys(rule, ["id", "priority", "match", "visuals", "thumbnailMode", "newWindowNotice"], keys, path)
       ruleId := this._id(rule["id"], path ".id")
       this._unique(ruleIds, ruleId, path ".id")
       matchRule := rule["match"]
@@ -234,6 +234,12 @@ class SyntheticWorkspaceStateSchema {
           throw ValueError(path " requires an exact app identity and a valid thumbnail mode")
         this._unique(thumbnailApps, appKey, path ".thumbnailMode")
         normalizedRule["thumbnailMode"] := rule["thumbnailMode"]
+      }
+      ; "off": a new window of this app that opens on another workspace shows no notice.
+      if (rule.Has("newWindowNotice")) {
+        if (this.ThumbnailAppKey(normalizedMatch) = "" || rule["newWindowNotice"] !== "off")
+          throw ValueError(path " requires an exact app identity and newWindowNotice off")
+        normalizedRule["newWindowNotice"] := "off"
       }
       result.Push(normalizedRule)
     }
