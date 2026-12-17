@@ -1,4 +1,5 @@
 #Requires AutoHotkey >=2.0.18
+#Include AtomicFile.ahk
 
 class IniFileProto {
   class IniSectionProto {
@@ -89,7 +90,7 @@ class IniFileProto {
   }
   __pIniFile_Path := ''
   __pIniFile_Data := Map()
-  __pIniFile_PrevData := Map()
+  __pIniFile_PrevData := ''
   __pIniFile_Settings := Map()
   __isReservedPropName(Name) {
     return Name = "__pIniFile_Data"
@@ -148,19 +149,22 @@ class IniFileProto {
     return setterFn
   }
   _writeIni() {
-    oldContent := ""
-    for sectionName, sectionContent in this.__pIniFile_PrevData {
-      oldContent .= "[" sectionName "]`n" sectionContent
-    }
     newContent := this.ToString()
-    if (oldContent = newContent) {
+    if (this.__pIniFile_PrevData == newContent && FileExist(this.__pIniFile_Path)) {
       outputDebug("_writeIni: no changes made" )
       return
     }
-    if (FileExist(this.__pIniFile_Path))
-      FileDelete(this.__pIniFile_Path)
     outputDebug("_writeIni: WRITING TO FILE " this.__pIniFile_Path)
-    FileAppend(newContent, this.__pIniFile_Path)
+    AtomicFile.WriteText(this.__pIniFile_Path, newContent, this._fileEncoding())
+    this.__pIniFile_PrevData := newContent
+  }
+  ; IniRead reads a file with a UTF-16 byte order mark as UTF-16 and any other file in the system code page.
+  _fileEncoding() {
+    if (!FileExist(this.__pIniFile_Path))
+      return "CP0"
+    iniReader := FileOpen(this.__pIniFile_Path, "r", "CP0")
+    try return iniReader.Encoding = "UTF-16" ? "UTF-16" : "CP0"
+    finally iniReader.Close()
   }
   _debounceFactory(TimeoutMs := 800) {
     static lastCallback := 0
@@ -189,10 +193,10 @@ class IniFileProto {
         throw TypeError("Not allowed to use reserved name for section name " . sectionName . " found in file " . filePath)
       outputDebug("IniRead(" filePath ", " sectionName ")")
       sectionContent := IniRead(filePath, sectionName)
-      this.__pIniFile_PrevData[sectionName] := sectionContent
       this.__pIniFile_Data[sectionName] := IniFile.IniSection(this, sectionName, sectionContent)
       this._addSection(sectionName)
     }
+    this.__pIniFile_PrevData := this.ToString()
   }
   Save() {
     this._writeIni()

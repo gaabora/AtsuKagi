@@ -204,7 +204,50 @@ class IniFileTests {
       conf[sectionName].%keyName% := expected
       result := conf[sectionName].%keyName%
       Yunit.assert(result = expected, '[].%%')
-      
+
+      conf := ""
+   }
+
+   T13_SaveWritesOnlyChangedTextAndCanRevert() {
+      RecreateIniFile(this.ConfFile, "[GENERAL]`ntest=one")
+      conf := IniFile(this.ConfFile)
+      FileSetTime("20200101000000", this.ConfFile, "M")
+      conf.Save()
+      Yunit.assert(FileGetTime(this.ConfFile, "M") = "20200101000000", "a save with no change must not write")
+      for value in ["two", "one", "ONE"] {
+         conf["GENERAL"]["test"] := value
+         conf.Save()
+         Yunit.assert(IniRead(this.ConfFile, "GENERAL", "test") == value, "each change must be saved, also back to the loaded value")
+      }
+      conf := ""
+   }
+
+   T14_FailedSaveKeepsTheOldFileAndTheNextSaveTriesAgain() {
+      RecreateIniFile(this.ConfFile, "[GENERAL]`ntest=one`n")
+      conf := IniFile(this.ConfFile)
+      blocker := FileOpen(this.ConfFile, "r-d")
+      conf["GENERAL"]["test"] := "two"
+      failed := false
+      try conf.Save()
+      catch OSError
+         failed := true
+      blocker.Close()
+      Yunit.assert(failed && FileRead(this.ConfFile) == "[GENERAL]`ntest=one`n", "a failed save must report an error and keep the old text")
+      loop files this.ConfFile ".*.tmp*"
+         Yunit.assert(false, "a failed save must remove its temporary file")
+      conf.Save()
+      Yunit.assert(IniRead(this.ConfFile, "GENERAL", "test") = "two")
+      conf := ""
+   }
+
+   T15_Utf16FileKeepsItsEncoding() {
+      FileDelete(this.ConfFile)
+      cyrillicText := Chr(0x41F) Chr(0x440) Chr(0x438) Chr(0x432) Chr(0x435) Chr(0x442)
+      FileAppend("[GENERAL]`nname=" cyrillicText "`n", this.ConfFile, "UTF-16")
+      conf := IniFile(this.ConfFile)
+      conf["GENERAL"]["other"] := cyrillicText
+      conf.Save()
+      Yunit.assert(IniRead(this.ConfFile, "GENERAL", "name") == cyrillicText && IniRead(this.ConfFile, "GENERAL", "other") == cyrillicText)
       conf := ""
    }
 
