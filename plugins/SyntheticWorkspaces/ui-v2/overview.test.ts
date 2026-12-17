@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { Controller } from './controller';
+import { busyShowMs, Controller } from './controller';
 import { matchesResizeGesture, moveCandidate, nearestEdges, project, resizeCandidate, type Monitor, type Rect } from './geometry';
 import { parseActivity, parseReply, parseSnapshot, type Command } from './protocol';
 import { Thumbnails } from './thumbnails';
@@ -118,6 +118,35 @@ test('missing capability is fail-closed and stale command identifiers are reject
     workspaceId: 'space-a', resize: { monitorKey: 'main', ...rect(-1050, 250, 390, 180), expected: rect(-1050, 250, 300, 180) } } };
   expect(parseReply({ requestId: 'test-2', modelRevision: 2, ok: 1, state: raw }, request)).toBeNull();
   expect(parseReply({ requestId: 'test-1', modelRevision: 13, ok: true, state: raw }, request)?.state?.session).toBe(1);
+});
+
+test('a short action does not blink the wait text or the controls', async () => {
+  const globals = { document: { activeElement: null }, HTMLButtonElement: class MockButton {}, requestAnimationFrame: () => 1 };
+  const previous = Object.entries(globals).map(([field]) => [field, Object.getOwnPropertyDescriptor(globalThis, field)] as const);
+  for (const [field, value] of Object.entries(globals)) Object.defineProperty(globalThis, field, { value, configurable: true, writable: true });
+  try {
+    const controller = new Controller(async command => ({ requestId: command.payload.requestId, modelRevision: 13, ok: true, state: state() }));
+    controller.receiveState(state());
+    controller.receiveActivity({ sequence: 1, busy: 0, switchingEnabled: 1 });
+    controller.receiveActivity({ sequence: 2, busy: 1, switchingEnabled: 1 });
+    let seen: { available: boolean, message: string } | null = null;
+    const unsubscribe = controller.subscribe(view => { seen = { available: view.available, message: view.message }; });
+    expect(seen!).toEqual({ available: true, message: '' });
+    await new Promise(resolve => setTimeout(resolve, busyShowMs + 50));
+    unsubscribe();
+    const late = controller.subscribe(view => { seen = { available: view.available, message: view.message }; });
+    expect(seen!).toEqual({ available: false, message: 'Wait for the current workspace action to finish.' });
+    late();
+    controller.receiveActivity({ sequence: 3, busy: 0, switchingEnabled: 1 });
+    const done = controller.subscribe(view => { seen = { available: view.available, message: view.message }; });
+    expect(seen!).toEqual({ available: true, message: '' });
+    done();
+  } finally {
+    for (const [field, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, field, descriptor);
+      else Reflect.deleteProperty(globalThis, field);
+    }
+  }
 });
 
 test('overview input keeps the window-level Back local and applies only on exit or a chosen window', async () => {

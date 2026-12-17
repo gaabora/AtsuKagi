@@ -74,6 +74,8 @@ type View = {
 // A short message next to the pointer. It says why a gesture did nothing, so a card never jumps back without a reason.
 export type Notice = { text: string; x: number; y: number; id: number };
 const noticeMs = 3200;
+// Most actions take about 100 ms. Only a busy time longer than this shows the wait text and the disabled controls, so they do not blink after each action.
+export const busyShowMs = 700;
 const exitsOverview = (name: Command['name']) => name === 'SwitchWorkspace' || name === 'FocusWorkspaceWindow' || name === 'CloseWorkspaceOverview';
 const threshold = 5;
 const point = (event: PointerEvent): Point => ({ x: event.clientX, y: event.clientY });
@@ -128,9 +130,27 @@ export class Controller {
     return () => this.listeners.delete(listener);
   };
 
+  private busyTimer: ReturnType<typeof setTimeout> | null = null;
+  private busyShown = false;
+
+  // True while a short action is busy and the user must not see it yet. Commands still check available(), so a click in this time does nothing.
+  private quietBusy() {
+    const busyOnly = !!this.state?.open && this.state.switching && this.activity?.switching !== false && !this.available();
+    if (!busyOnly) {
+      if (this.busyTimer) clearTimeout(this.busyTimer);
+      this.busyTimer = null;
+      this.busyShown = false;
+      return false;
+    }
+    if (!this.busyShown && !this.busyTimer) this.busyTimer = setTimeout(() => { this.busyTimer = null; this.busyShown = true; this.render(); }, busyShowMs);
+    return !this.busyShown;
+  }
+
   private view(): View {
-    return { state: this.state, selected: this.selected, selectedWindow: this.selectedWindow, available: this.available(),
-      message: !this.state?.switching || !this.activity?.switching ? this.state?.error || this.blockReason() : this.localError || this.state.error || this.blockReason(),
+    const quiet = this.quietBusy();
+    const reason = quiet ? '' : this.blockReason();
+    return { state: this.state, selected: this.selected, selectedWindow: this.selectedWindow, available: this.available() || quiet,
+      message: !this.state?.switching || !this.activity?.switching ? this.state?.error || reason : this.localError || this.state.error || reason,
       ghost: this.ghost, divider: this.dividerPreview, tiling: this.tilingPreview, thumbnails: this.thumbs.displayed(), journal: this.journal, notice: this.notice };
   }
 
