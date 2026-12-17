@@ -250,6 +250,9 @@ class SyntheticOverviewHostTestAdapter extends WindowsSyntheticWorkspaceOverview
   BreakReason := ""
   _useTransitionMotion() => this.MotionEnabled
   _isTransitionViewVisible(windowHwnd) => this.ViewVisible
+  Flushes := 0
+  _flushComposition() => this.Flushes += 1
+  _prepareZoomCover(bounds, workspaceId, milliseconds, readWarmFrame) => this.ZoomPreparedAt := this.ElapsedMs
   _createTransitionLayer(bounds) {
     this.TestLayer := SyntheticOverviewTransitionDouble(this, bounds)
     if (this.BreakReason = "hide-while-creating")
@@ -343,7 +346,9 @@ class SyntheticWorkspacesOverviewHostTests {
       Yunit.Assert(layer.Bounds.Length = 2 && layer.Bounds[1]["left"] = -1440 && layer.Bounds[1]["width"] = 1440 && layer.Bounds[2]["height"] = 1040)
       Yunit.Assert(layer.WasInternalBeforeShow && layer.Frames[1] = "0:255:180" && layer.Polls >= 2 && host.GetTransitionAnchor() = layer.Anchor)
       Yunit.Assert(!host.View.HideCount && !host.PeerView.HideCount && host.ForegroundHwnd = host.PeerView.Hwnd)
+      settleStart := host.ElapsedMs
       Yunit.Assert(host.FinishDesktopTransition(true) && layer.Frames[2] = "255:0:240" && host.GetTransitionAnchor() = 0)
+      Yunit.Assert(host.ElapsedMs - settleStart >= host.RevealSettleMs && host.Flushes = 2, "the cover stays until the moved windows drew themselves")
       endTimer := host._transition.EndTimer
       host.Hide(true)
       Yunit.Assert(host.View.HideCount = 1 && host.PeerView.HideCount = 1 && !layer.Closed && host.IsInternalWindow(layer.Anchor))
@@ -354,6 +359,20 @@ class SyntheticWorkspacesOverviewHostTests {
       Yunit.Assert(!layer.Closed && host.GetTransitionAnchor() = layer.Anchor, "an old callback cannot destroy the next transition")
       host.Close()
       Yunit.Assert(layer.Closed = 1 && !host.IsInternalWindow(layer.Anchor) && !host.GetTransitionAnchor())
+    } finally host.Close()
+  }
+
+  T49b_ZoomFinishesTheMapMotionBeforeTheCoverFadesIn() {
+    host := SyntheticOverviewMultiHostTestAdapter(SyntheticOverviewHostWebViewDouble(), "v2")
+    try {
+      host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 1), false)
+      host.ForegroundHwnd := host.View.Hwnd
+      host.DesktopTransitionMode := "zoom", host.FadeToBlackMs := 180, host.RevealDesktopMs := 100
+      Yunit.Assert(host.BeginDesktopTransition("space-a"))
+      layer := host.TestLayer
+      Yunit.Assert(layer.Frames[1] = "0:255:60", "the cover fades in fast after the zoom")
+      Yunit.Assert(host.ElapsedMs - host.ZoomPreparedAt >= 180, "the map zoom ends before the cover shows")
+      Yunit.Assert(host.FinishDesktopTransition(false) && layer.Frames[2] = "255:0:100" && host.Flushes = 0, "a refused change does not wait for windows")
     } finally host.Close()
   }
 

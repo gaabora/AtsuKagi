@@ -14,6 +14,10 @@ class WindowsSyntheticWorkspaceOverviewHost {
   static WARM_THUMBNAIL_COUNT := 48
   FadeToBlackMs := 150
   RevealDesktopMs := 150
+  ; After the windows move, apps need a few frames to draw at the new place (more for a window that comes back from minimized). The cover stays this long, so the reveal shows finished windows.
+  RevealSettleMs := 120
+  ; Zoom: the map zooms first, then the cover fades in over the finished zoom this fast, so two different pictures do not move at the same time.
+  static ZOOM_COVER_FADE_MS := 60
 
   __New(monitorBackend:=0, webViewFactory:=0, renderer:="legacy") {
     this._monitorBackend := IsObject(monitorBackend) ? monitorBackend : WindowsSyntheticWorkspaceMonitorBackend()
@@ -154,6 +158,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
     peer._latestActivity := this._latestActivity
     peer.DesktopTransitionMode := this.DesktopTransitionMode
     peer.RevealDesktopMs := this.RevealDesktopMs
+    peer.RevealSettleMs := this.RevealSettleMs
     peer._openView(commandCallback, state, monitor, [], activate)
   }
 
@@ -1113,9 +1118,20 @@ class WindowsSyntheticWorkspaceOverviewHost {
       useMotion := this._useTransitionMotion()
       fadeMs := useMotion ? this.FadeToBlackMs : 0
       session.RevealMs := useMotion ? this.RevealDesktopMs : 0
-      deadline := this.GetDiagnosticTimeMs() + fadeMs + 1000
       if (session.Zoom)
         this._prepareZoomCover(bounds, workspaceId, fadeMs, readWarmFrame)
+      ; Zoom: wait until the map zoom in the view ends, then cover it quickly with the same map.
+      coverMs := fadeMs
+      if (session.Zoom && fadeMs) {
+        zoomEnd := this.GetDiagnosticTimeMs() + fadeMs
+        while (this.GetDiagnosticTimeMs() < zoomEnd) {
+          if (this._transition != session || !this._isOpen || session.TopologyChanged)
+            throw Error("The overview or its monitors changed during the transition")
+          this._waitTransitionFrame()
+        }
+        coverMs := Min(fadeMs, WindowsSyntheticWorkspaceOverviewHost.ZOOM_COVER_FADE_MS)
+      }
+      deadline := this.GetDiagnosticTimeMs() + coverMs + 1000
       session.Layer := this._createTransitionLayer(bounds)
       if (this._transition != session)
         throw Error("The overview closed during the transition")
@@ -1124,7 +1140,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
         throw Error("The transition does not cover every monitor")
       for windowHwnd in session.Hwnds
         this._internalHwnds[windowHwnd] := session
-      if (!session.Layer.Show() || !session.Layer.Animate(0, 255, fadeMs))
+      if (!session.Layer.Show() || !session.Layer.Animate(0, 255, coverMs))
         throw Error("Windows could not start the desktop transition")
       loop {
         if (this._transition != session || !this._isOpen || session.TopologyChanged || this._foregroundHwnd() != foreground)
@@ -1181,6 +1197,9 @@ class WindowsSyntheticWorkspaceOverviewHost {
         for monitorKey, peer in this._peerHosts
           peer._hideViewVisuals()
         this._hideViewVisuals()
+        this._settleUnderCover(session)
+        if (this._transition != session)
+          throw Error("The overview closed during the transition")
       } else if (session.Zoom)
         this._resetZoomViews(true)
       if (!session.Layer.Animate(255, 0, session.RevealMs) || this._transition != session)
@@ -1240,6 +1259,19 @@ class WindowsSyntheticWorkspaceOverviewHost {
           area["zoomFrame"] := Trim(response, '"')
       }
     }
+  }
+
+  ; Keep the cover until the moved windows drew themselves: two compositor frames around a short wait.
+  _settleUnderCover(session) {
+    this._flushComposition()
+    settleEnd := this.GetDiagnosticTimeMs() + this.RevealSettleMs
+    while (this.GetDiagnosticTimeMs() < settleEnd && this._transition = session && !session.TopologyChanged)
+      this._waitTransitionFrame()
+    this._flushComposition()
+  }
+
+  _flushComposition() {
+    try DllCall("dwmapi\DwmFlush")
   }
 
   _resetZoomViews(wait:=false) {
