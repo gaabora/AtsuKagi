@@ -3,6 +3,7 @@
 #Include SyntheticWorkspaces\Windows\WindowBackend.ahk
 #Include SyntheticWorkspaces\Windows\WindowEventService.ahk
 #Include SyntheticWorkspaces\Windows\WorkspacePlacementBackend.ahk
+#Include SyntheticWorkspaces\Windows\WallpaperBackend.ahk
 #Include SyntheticWorkspaces\InputBindings.ahk
 #Include SyntheticWorkspaces\Windows\InputBackend.ahk
 #Include SyntheticWorkspaces\WorkspacePersistence.ahk
@@ -123,6 +124,7 @@ class SyntheticWorkspaces extends AKPlugin {
     workspaceRuntime.TilingEnabled := this._useOverviewV2 && (tilingValue = true || StrLower(Trim("" tilingValue)) = "true")
     autoValue := this.Config.Has("StrictTilesAutoArrange") ? this.Config["StrictTilesAutoArrange"] : false
     workspaceRuntime.StrictTilesAutoArrange := autoValue = true || StrLower(Trim("" autoValue)) = "true"
+    workspaceRuntime.WallpaperBackend := WindowsSyntheticWorkspaceWallpaperBackend((configDirectory != "" ? configDirectory : A_ScriptDir) "\synthetic-workspaces.wallpaper.ini", A_AppData "\Haribol\Wallpapers")
     workspaceRuntime.StartupProgress := this._reportStartupStage.Bind(this)
     workspaceRuntime.OnFailure := this._reportRuntimeFailure.Bind(this)
     workspaceRuntime.InternalWindowCallback := this._isInternalWorkspaceWindow.Bind(this)

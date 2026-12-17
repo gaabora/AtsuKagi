@@ -456,6 +456,14 @@ export class Controller {
     void this.send({ name: 'SetWorkspaceAppearance', payload: { ...this.envelope(), overviewSessionId: state.session, workspaceId, customName: customName.trim(), customColor: color.slice(1) } });
   };
 
+  // Saves the name and color, then the host asks for a picture file (pick), or drops the picture ('').
+  setWallpaper = (workspaceId: string, customName: string, color: string, pick: boolean) => {
+    const state = this.state;
+    if (!state?.spaces.some(space => space.id === workspaceId && space.appearance) || !this.available() || (color && !isColor(color))) return;
+    const choice = pick ? { pickWallpaper: true as const } : { wallpaper: '' };
+    void this.send({ name: 'SetWorkspaceAppearance', payload: { ...this.envelope(), overviewSessionId: state.session, workspaceId, customName: customName.trim(), customColor: color.slice(1), ...choice } });
+  };
+
   setEditorFocus = (focused: boolean) => { if (this.state?.open) this.editorFocus?.(this.state.session, focused); };
 
   setSettingsPopup = (close?: () => void) => { this.closeSettingsPopup = close; };

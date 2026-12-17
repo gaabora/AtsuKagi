@@ -286,6 +286,15 @@
                       <svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.6-6.4L3 8m0-5v5h5"/></svg>
                     </IconButton>
                   </div>
+                  <div class="workspace-option-row">
+                    <span class="wallpaper-name" title={space.appearance.wallpaper || 'Windows wallpaper'}>{space.appearance.wallpaper ? space.appearance.wallpaper.split('\\').pop() : 'Windows wallpaper'}</span>
+                    <button class="layout-toggle" type="button" disabled={!$view.available} onclick={() => controller.setWallpaper(space.id, customName, customColor, true)}>Picture...</button>
+                    {#if space.appearance.wallpaper}
+                      <IconButton label="Use the Windows wallpaper" ghost disabled={!$view.available} onclick={() => controller.setWallpaper(space.id, customName, customColor, false)}>
+                        <svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12"/></svg>
+                      </IconButton>
+                    {/if}
+                  </div>
                 </form>
               {/if}
               {#if state.tileEditingEnabled && (space.tilePreview || !space.tiledMonitorKeys.includes(state.monitor.key))}

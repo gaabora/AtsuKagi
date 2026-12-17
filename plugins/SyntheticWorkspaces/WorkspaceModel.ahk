@@ -4,6 +4,8 @@ class SyntheticWorkspaceRecord {
     this._id := workspaceId
     this.CustomName := ""
     this.CustomColor := ""
+    ; Full path of the desktop picture for this workspace, or empty for the Windows wallpaper.
+    this.Wallpaper := ""
     this.LayoutsByMonitor := Map()
     this.FocusHistory := []
   }

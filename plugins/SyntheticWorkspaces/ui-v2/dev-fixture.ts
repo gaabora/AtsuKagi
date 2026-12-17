@@ -10,7 +10,7 @@ type Card = {
   unsupported?: true;
 };
 type Space = { id: string; slot: Slot; label: string; directionLabel: string; color: string; windows: Card[]; isActive: boolean; tiledMonitorKeys: string[];
-  customName: string; customColor: string; defaultColor: string;
+  customName: string; customColor: string; defaultColor: string; wallpaper?: string;
   tilePreview?: { monitorKey: string; root: TileRoot; mode?: 'overlap' | 'strict' } };
 type StagedFrame = { runtimeRecordId: string; workspaceId: string; frame: Rect; tile?: boolean };
 type Delivery = {
@@ -270,6 +270,9 @@ export function makeFixture(options: Options, buildIcon = (_color: string, _lett
       space.customColor = customColor.toUpperCase();
       space.label = customName || space.directionLabel;
       space.color = customColor ? '#' + space.customColor : space.defaultColor;
+      // The real host opens a file dialog. The fixture picks a sample path at once.
+      if (command.payload.pickWallpaper) space.wallpaper = 'C:\\Pictures\\' + space.slot + '.jpg';
+      else if (typeof command.payload.wallpaper === 'string') space.wallpaper = command.payload.wallpaper;
       confirmed.modelRevision++;
       return reply(true);
     } else {

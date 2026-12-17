@@ -400,6 +400,7 @@ class SyntheticWorkspacePersistence {
       workspace := this._runtime.Model.GetWorkspace(savedWorkspace["id"])
       savedWorkspace["customName"] := workspace.CustomName
       savedWorkspace["customColor"] := workspace.CustomColor
+      SyntheticWorkspacePersistence._putWallpaper(savedWorkspace, workspace.Wallpaper)
     }
     return candidate
   }
@@ -424,6 +425,7 @@ class SyntheticWorkspacePersistence {
           workspace := this._runtime.Model.GetWorkspace(savedWorkspace["id"])
           workspace.CustomName := savedWorkspace["customName"]
           workspace.CustomColor := savedWorkspace["customColor"]
+          workspace.Wallpaper := savedWorkspace.Get("wallpaper", "")
         }
         this._runtime.Model.PublishRevision()
         this._runtime._notifyStateChanged()
@@ -433,6 +435,13 @@ class SyntheticWorkspacePersistence {
       this._localError := appearanceError.Message
       return Map("ok", false, "error", appearanceError.Message)
     } finally this._savingSettings := false
+  }
+
+  static _putWallpaper(savedWorkspace, wallpaper) {
+    if (wallpaper != "")
+      savedWorkspace["wallpaper"] := wallpaper
+    else if (savedWorkspace.Has("wallpaper"))
+      savedWorkspace.Delete("wallpaper")
   }
 
   GetThumbnailAppKey(record) {
@@ -679,6 +688,7 @@ class SyntheticWorkspacePersistence {
       workspace := runtime.Model.GetWorkspace(savedWorkspace["id"])
       savedWorkspace["customName"] := workspace.CustomName
       savedWorkspace["customColor"] := workspace.CustomColor
+      SyntheticWorkspacePersistence._putWallpaper(savedWorkspace, workspace.Wallpaper)
       savedWorkspace["layoutsByMonitor"] := this._clone(workspace.LayoutsByMonitor)
       for monitorKey, layout in savedWorkspace["layoutsByMonitor"] {
         if (layout["templateId"] = "split") {

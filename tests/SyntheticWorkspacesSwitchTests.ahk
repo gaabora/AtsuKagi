@@ -623,6 +623,28 @@ class SyntheticWorkspacesSwitchTests {
       runtime.Stop()
    }
 
+   ; The desktop picture changes at the start of the switch, while the overview still covers the desktop: Windows draws it about one second later. Stop puts the Windows wallpaper back.
+   T01a_WallpaperChangesAtTheStartOfTheSwitchAndStopRestores() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      destination := model.GetWorkspaceIdForSlot("e")
+      model.GetWorkspace(destination).Wallpaper := "C:\Pictures\east.png"
+      model.GetWorkspace(model.GetWorkspaceIdForSlot("w")).Wallpaper := "C:\Pictures\west.png"
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(103)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      events := []
+      known := 0
+      runtime.WallpaperBackend := {Apply: (self, path, pictures) => (known := pictures, events.Push("wallpaper:" path), true), Close: (*) => events.Push("restore"), LastError: ""}
+      runtime.Start()
+      placement.OnVerify := (*) => events.Push("verify")
+      events.Length := 0
+      Yunit.Assert(runtime.SwitchWorkspace(destination, 0, (*) => events.Push("present")), "the switch should commit")
+      Yunit.Assert(events.Length >= 3 && events[1] = "wallpaper:C:\Pictures\east.png" && events[2] = "verify" && events[3] = "present", "the picture changes before placement and the reveal")
+      Yunit.Assert(known.Count = 2 && known.Has("c:\pictures\west.png"), "the backend knows the pictures of all workspaces")
+      runtime.Stop()
+      Yunit.Assert(events[events.Length] = "restore", "stop puts the Windows wallpaper back")
+   }
+
    ; The reveal starts as soon as verify finds the windows in place. The read-back, commit, cleanup and save come after it.
    T01b_PresentVerifiedDesktopBeforeReadBackAndSave() {
       model := CreateSyntheticWorkspaceSwitchModel()

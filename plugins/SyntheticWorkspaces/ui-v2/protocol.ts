@@ -19,7 +19,7 @@ export type WindowCard = {
   floatFrame?: Rect;
 };
 export type Space = { id: string; slot: Slot; name: string; direction: string; color: string; active: boolean; tiledMonitorKeys: string[]; cards: WindowCard[]; focusedWindow: string; tilePreview?: { root: TileRoot; mode: TileMode };
-  appearance?: { name: string; color: string; defaultColor: string } };
+  appearance?: { name: string; color: string; defaultColor: string; wallpaper: string } };
 export type Snapshot = {
   modelRevision: number; commandRevision: number; session: number; open: boolean; switching: boolean; activeSpace: string; activeWindow: string;
   monitor: Monitor | null; spaces: Space[]; snap: Snap; resizeGesture: Gesture; confirmKeys: string[]; backKeys: string[]; ownedCodes: string[]; error: string;
@@ -39,7 +39,8 @@ export type Command =
   | { name: 'StageWorkspaceLayout'; payload: Envelope & { overviewSessionId: number; monitorKey: string; updates: TileUpdate[]; move?: TileMove } }
   | { name: 'CloseWorkspaceOverview'; payload: Envelope }
   | { name: 'SetWindowOutlineColor'; payload: Envelope & { overviewSessionId: number; runtimeRecordId: string; color: string } }
-  | { name: 'SetWorkspaceAppearance'; payload: Envelope & { overviewSessionId: number; workspaceId: string; customName: string; customColor: string } }
+  // wallpaper: a new picture path, or '' to drop it. pickWallpaper: the host opens a file dialog and saves the chosen picture later.
+  | { name: 'SetWorkspaceAppearance'; payload: Envelope & { overviewSessionId: number; workspaceId: string; customName: string; customColor: string; wallpaper?: string; pickWallpaper?: true } }
   | { name: 'SetWorkspaceThumbnailMode'; payload: Envelope & { runtimeRecordId: string; thumbnailMode: WindowMode } };
 export type Reply = { requestId: string; modelRevision: number; ok: boolean; state: Snapshot | null; error: string };
 export type Packet = Record<string, unknown>;
@@ -137,7 +138,7 @@ export function parseSnapshot(value: unknown): Snapshot | null {
     const tiledMonitorKeys = Array.isArray(space.tiledMonitorKeys) ? space.tiledMonitorKeys.filter((item): item is string => typeof item === 'string' && item.length <= 1024).slice(0, 32) : [];
     const tilePreview = tileEditingEnabled && scopedMonitor ? parseTilePreview(space, scopedMonitor, cards) : undefined;
     const appearance = isColor(space.defaultColor) && typeof space.customName === 'string' && typeof space.customColor === 'string'
-      ? { name: text(space.customName, 4096), color: color('#' + space.customColor, ''), defaultColor: space.defaultColor } : undefined;
+      ? { name: text(space.customName, 4096), color: color('#' + space.customColor, ''), defaultColor: space.defaultColor, wallpaper: text(space.wallpaper, 1024) } : undefined;
     spaces.push({ id: workspaceId, slot: space.slot, name: name === text(space.badge) ? '' : name, direction: text(space.directionLabel) || slotNames[space.slot],
       color: color(space.color, fallback), active: boolean(space.isActive), tiledMonitorKeys, cards, focusedWindow: focusedWindow(cards), ...(tilePreview ? { tilePreview } : {}), ...(appearance ? { appearance } : {}) });
   }

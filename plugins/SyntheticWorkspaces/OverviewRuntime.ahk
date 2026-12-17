@@ -462,10 +462,15 @@ class SyntheticWorkspaceOverviewRuntime {
             this.RequestUpdate()
         case "SetWorkspaceAppearance":
           request := Map("workspaceId", payload["workspaceId"], "customName", payload["customName"], "customColor", payload["customColor"])
+          if (payload.Has("wallpaper"))
+            request["wallpaper"] := payload["wallpaper"]
           result := this.SettingsService.SaveAppearance(request)
           if (!result["ok"])
             throw ValueError(result["error"])
           this.RequestUpdate()
+          ; The host opens the file dialog after this command returns to the view, and calls back with the chosen file.
+          if (payload.Get("pickWallpaper", false))
+            this.Host.PickPictureFile(this._acceptPickedWallpaper.Bind(this, payload["workspaceId"], payload["overviewSessionId"]))
         case "CloseWorkspaceOverview":
           if (this.UseOverviewV2)
             this._exitV2("", "", context, transition)
@@ -481,6 +486,24 @@ class SyntheticWorkspaceOverviewRuntime {
         return this._rememberReply(requestId, requestFingerprint, reply)
       return reply
     } finally this._finishDesktopTransition(transition, false)
+  }
+
+  ; Saves the picture file chosen in the host dialog as the desktop picture of the workspace. The overview must still be open in the same session.
+  _acceptPickedWallpaper(workspaceId, overviewSessionId, picked) {
+    if (picked = "" || !this._open || !this.Runtime.IsSwitchingEnabled())
+      return
+    try {
+      if (overviewSessionId != this._overviewSessionId)
+        return
+      workspace := this.Runtime.Model.GetWorkspace(workspaceId)
+      result := this.SettingsService.SaveAppearance(Map("workspaceId", workspaceId, "customName", workspace.CustomName, "customColor", workspace.CustomColor, "wallpaper", picked))
+      if (!result["ok"])
+        throw ValueError(result["error"])
+      this.RequestUpdate()
+    } catch Error as pickError {
+      this.LastError := SyntheticWorkspaceDiagnostics.SafeText(pickError.Message)
+      try this.Runtime._trace("wallpaper.pick-failed", Map(), -1, "warning", Map("reason", SyntheticWorkspaceDiagnostics.SafeText(pickError.Message " in " pickError.What " line " pickError.Line)))
+    }
   }
 
   _close(restoreFocus, requestId:="", keepTransition:=false) {
@@ -1369,6 +1392,7 @@ class SyntheticWorkspaceOverviewRuntime {
         if (IsObject(this.SettingsService)) {
           workspaceView["customName"] := workspace.CustomName
           workspaceView["customColor"] := workspace.CustomColor
+          workspaceView["wallpaper"] := workspace.Wallpaper
           workspaceView["defaultColor"] := slotDefaults["color"]
         }
         if (tileEditingEnabled)
@@ -1660,6 +1684,8 @@ class SyntheticWorkspaceOverviewRuntime {
       case "SetWorkspaceAppearance":
         if (!this.UseOverviewV2 || !IsObject(this.SettingsService))
           throw ValueError("Workspace appearance editing is not available")
+        if (payload.Has("pickWallpaper") && !HasMethod(this.Host, "PickPictureFile"))
+          throw ValueError("This overview cannot open a file dialog")
         requiredKeys.Push("workspaceId", "overviewSessionId", "customName", "customColor")
       case "CloseWorkspaceOverview":
       default:
@@ -1671,6 +1697,8 @@ class SyntheticWorkspaceOverviewRuntime {
       if (commandName = "MoveWorkspaceWindow" && keyName == "placement")
         continue
       if (commandName = "StageWorkspaceLayout" && keyName == "move")
+        continue
+      if (commandName = "SetWorkspaceAppearance" && (keyName == "wallpaper" || keyName == "pickWallpaper"))
         continue
       allowed := false
       for requiredKey in requiredKeys {
@@ -1692,6 +1720,10 @@ class SyntheticWorkspaceOverviewRuntime {
       if (payload.Has(referenceName) && (Type(payload[referenceName]) != "String" || StrLen(payload[referenceName]) > 128 || payload[referenceName] = ""))
         throw ValueError("The overview " referenceName " is invalid")
     }
+    if (payload.Has("pickWallpaper") && (payload["pickWallpaper"] !== true || payload.Has("wallpaper")))
+      throw ValueError("Ask for a picture file or send a picture path, not both")
+    if (payload.Has("wallpaper"))
+      SyntheticWorkspaceStateSchema.Wallpaper(payload["wallpaper"])
     if (payload.Has("thumbnailMode") && !SyntheticWorkspaceStateSchema.IsThumbnailMode(payload["thumbnailMode"]))
       throw ValueError("The thumbnail mode is invalid")
     if (payload.Has("color") && (Type(payload["color"]) != "String" || (payload["color"] != "" && !RegExMatch(payload["color"], "i)^#[0-9a-f]{6}\z"))))

@@ -292,6 +292,20 @@ class SyntheticWorkspacesSettingsTests {
     fixture.Store.Close()
   }
 
+  T03b_WallpaperSavesWithTheAppearanceAndCanBeDropped() {
+    fixture := SyntheticSettingsFixture()
+    request := SyntheticSettingsRequest("Work", "aabbcc")
+    request["wallpaper"] := "C:\Pictures\desk.jpg"
+    Yunit.Assert(fixture.Service.SaveAppearance(request)["ok"] && fixture.Store.Current["workspaces"][1]["wallpaper"] = "C:\Pictures\desk.jpg", "the picture saves with the name and color")
+    Yunit.Assert(fixture.Service.SaveAppearance(SyntheticSettingsRequest("Work", "aabbcc"))["ok"] && fixture.Store.Current["workspaces"][1]["wallpaper"] = "C:\Pictures\desk.jpg", "a request without a picture keeps the picture")
+    Yunit.Assert(fixture.Service.GetSnapshot()["workspaces"][1]["wallpaper"] = "C:\Pictures\desk.jpg", "the settings snapshot shows the picture")
+    request["wallpaper"] := "desk.jpg"
+    Yunit.Assert(!fixture.Service.SaveAppearance(request)["ok"] && fixture.Store.Current["workspaces"][1]["wallpaper"] = "C:\Pictures\desk.jpg", "a path that is not full does not save")
+    request["wallpaper"] := ""
+    Yunit.Assert(fixture.Service.SaveAppearance(request)["ok"] && !fixture.Store.Current["workspaces"][1].Has("wallpaper"), "an empty picture drops it")
+    fixture.Store.Close()
+  }
+
   T04_InvalidIdsNamesColorsAndExtraFieldsDoNotWrite() {
     fixture := SyntheticSettingsFixture()
     invalidRequests := [SyntheticSettingsRequest("Work", "12345"), SyntheticSettingsRequest("Work", "#AABBCC"), SyntheticSettingsRequest("Bad`nname"), SyntheticSettingsRequest({}, "AABBCC"), SyntheticSettingsRequest("Work", "AABBCC", "missing-workspace")]

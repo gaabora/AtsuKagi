@@ -322,6 +322,30 @@ class WindowsSyntheticWorkspaceOverviewHost {
     return true
   }
 
+  ; Opens a picture file dialog over the overview after the current command returns, then calls onPicked with the full path, or with "" when the user cancels.
+  PickPictureFile(onPicked) {
+    SetTimer(this._pickPictureFile.Bind(this, onPicked), -1)
+  }
+
+  _pickPictureFile(onPicked) {
+    ; A timer can run inside a view callback that waits for WebView2. The dialog must not hold that callback: the view would show the overview as busy until the dialog closes.
+    if (WindowsSyntheticWorkspaceOverviewHost.ViewCommandDepth > 0) {
+      try this.Diagnostics.Write("overview.picture-dialog", Map("result", "deferred", "reason", "depth " WindowsSyntheticWorkspaceOverviewHost.ViewCommandDepth), -1, "debug")
+      SetTimer(this._pickPictureFile.Bind(this, onPicked), -50)
+      return
+    }
+    picked := ""
+    try {
+      if (IsObject(this._webView))
+        this._webView.Opt("+OwnDialogs")
+      picked := FileSelect(1, "", "Picture for the workspace", "Pictures (*.jpg; *.jpeg; *.png; *.bmp; *.gif; *.tif; *.tiff; *.webp; *.jxr)")
+    } catch Error as pickError {
+      if (IsObject(this.Diagnostics))
+        try this.Diagnostics.Write("overview.picture-dialog", Map("result", "failed", "reason", pickError.Message " in " pickError.What), -1, "warning")
+    }
+    try onPicked.Call(picked)
+  }
+
   GetHostHwnd() {
     return IsObject(this._webView) ? this._webView.Hwnd : 0
   }

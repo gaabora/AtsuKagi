@@ -34,6 +34,8 @@ class SyntheticWorkspaceRuntime {
     this.StrictTilesAutoArrange := false
     this.WindowEventService := windowEventService
     this.PlacementBackend := placementBackend
+    ; Optional. Shows the picture of the active workspace on the desktop: Apply(path, knownPictures) and Close().
+    this.WallpaperBackend := 0
     this.MonitorBackend := monitorBackend
     this.Persistence := persistence
     this.Diagnostics := IsObject(diagnostics) ? diagnostics : SyntheticWorkspaceDiagnostics()
@@ -167,6 +169,8 @@ class SyntheticWorkspaceRuntime {
     if (!this._transactionGuard)
       try this._takeDeferredPlacementsForRestore()
     this._isRunning := false
+    if (IsObject(this.WallpaperBackend))
+      try this.WallpaperBackend.Close()
     stopError := 0
     if (IsObject(this.WindowEventService)) {
       try this.WindowEventService.Stop()
@@ -917,6 +921,8 @@ class SyntheticWorkspaceRuntime {
     traceDestination := diagnosticContext is Map && (traceDetails["command"] = "SwitchWorkspace" || traceDetails["command"] = "RepairWorkspaceStack")
     transactionStartedAt := this._diagnosticNow()
     this._trace("transaction.start", traceDetails)
+    ; Windows draws a new wallpaper about one second after the call. Start it now, while the overview still covers the desktop. A failed switch puts the active picture back through _notifyStateChanged.
+    this._syncWallpaper(destinationWorkspaceId)
     plan := 0
     drop := 0
     overviewBatch := 0
@@ -1075,6 +1081,7 @@ class SyntheticWorkspaceRuntime {
       if (applySucceeded && verified && this.IsSwitchingEnabled()) {
         ; The windows are in place. Start the overview reveal now: the read-back only reads the windows and can take half a second.
         if (IsObject(onPlacementCommitted)) {
+          this._waitForWallpaper(traceDetails)
           placementPresented := true
           try onPlacementCommitted.Call()
         }
@@ -1180,8 +1187,10 @@ class SyntheticWorkspaceRuntime {
             this.PlacementBackend.CompleteTransaction(plan["transactionId"])
         } finally this.SetReconciliationPaused(false)
         if (committed) {
-          if (IsObject(onPlacementCommitted) && !(IsSet(placementPresented) && placementPresented))
+          if (IsObject(onPlacementCommitted) && !(IsSet(placementPresented) && placementPresented)) {
+            this._waitForWallpaper(traceDetails)
             try onPlacementCommitted.Call()
+          }
           this._setTransactionPhase("save")
           saveStartedAt := this._diagnosticNow()
           ; Schedule the file write. A synchronous write took 250 to 500 ms here and held the overview exit. The store writes 250 ms later, when the runtime is idle, and Stop still saves at once.
@@ -3211,6 +3220,7 @@ class SyntheticWorkspaceRuntime {
     if (this._transactionGuard)
       return
     this._syncCoverColor()
+    this._syncWallpaper()
     if (IsObject(this.OnChanged))
       try this.OnChanged.Call()
     for listener in this._changeListeners.Clone()
@@ -3298,6 +3308,30 @@ class SyntheticWorkspaceRuntime {
         return runtimeRecordId
     }
     return ""
+  }
+
+  ; A new desktop picture can still be on its way when the overview reveals the desktop. The cover stays until Windows draws it, at most 1.5 seconds after the switch started.
+  _waitForWallpaper(traceDetails) {
+    if (!IsObject(this.WallpaperBackend) || !HasMethod(this.WallpaperBackend, "WaitDrawn"))
+      return
+    startedAt := this._diagnosticNow()
+    try this._trace(this.WallpaperBackend.WaitDrawn(1500) ? "wallpaper.drawn" : "wallpaper.slow", traceDetails, startedAt, "debug")
+  }
+
+  _syncWallpaper(workspaceId:="") {
+    if (!IsObject(this.WallpaperBackend))
+      return
+    try {
+      knownPictures := Map()
+      for slotId in SyntheticWorkspaceModel.GetSlotIds() {
+        picture := this.Model.GetWorkspace(this.Model.GetWorkspaceIdForSlot(slotId)).Wallpaper
+        if (picture != "")
+          knownPictures[StrLower(picture)] := true
+      }
+      workspace := this.Model.GetWorkspace(workspaceId != "" ? workspaceId : this.Model.GetActiveWorkspaceId())
+      if (!this.WallpaperBackend.Apply(workspace.Wallpaper, knownPictures))
+        this._trace("wallpaper.failed", Map(), -1, "warning", Map("reason", SyntheticWorkspaceDiagnostics.SafeText(this.WallpaperBackend.LastError)))
+    }
   }
 
   _syncCoverColor() {

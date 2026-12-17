@@ -99,6 +99,20 @@ class SyntheticWorkspacesStateSchemaTests {
     Yunit.Assert(workspace.LayoutsByMonitor["display-A"]["profileOrder"].Length = 1, "model should own detached layout data")
   }
 
+  T03b_WallpaperIsOptionalAndMustBeAPicturePath() {
+    source := CreateSyntheticWorkspaceSchemaFixture()
+    source["workspaces"][2]["wallpaper"] := "D:\Pictures\Work desk.JPG"
+    source["workspaces"][3]["wallpaper"] := ""
+    state := SyntheticWorkspaceStateSchema.Validate(source)
+    Yunit.Assert(state["workspaces"][2]["wallpaper"] = "D:\Pictures\Work desk.JPG" && !state["workspaces"][1].Has("wallpaper") && !state["workspaces"][3].Has("wallpaper"), "a picture path is kept and an empty one is left out")
+    model := SyntheticWorkspaceStateSchema.ToModel(source)
+    Yunit.Assert(model.GetWorkspace("workspace-2").Wallpaper = "D:\Pictures\Work desk.JPG" && model.GetWorkspace("workspace-1").Wallpaper = "", "the model keeps the picture of each workspace")
+    for badPath in ["Pictures\relative.jpg", "C:\Pictures\notes.txt", "C:\Pictures\a|b.png", 42] {
+      source["workspaces"][2]["wallpaper"] := badPath
+      AssertSyntheticWorkspaceSchemaRejected(source, "a wallpaper must be the full path of a picture file", "wallpaper")
+    }
+  }
+
   T04_UnsupportedVersionsFailClearly() {
     for version in [0, 2, "1", 1.5] {
       state := SyntheticWorkspaceStateSchema.CreateDefault()

@@ -25,11 +25,15 @@ class SyntheticWorkspaceStateSchema {
     for idx, workspace in this._array(candidate["workspaces"], "workspaces") {
       path := "workspaces[" idx "]"
       keys := ["id", "customName", "customColor", "layoutsByMonitor", "focusHistory"]
-      this._keys(workspace, keys, keys, path)
+      this._keys(workspace, ["id", "customName", "customColor", "layoutsByMonitor", "focusHistory", "wallpaper"], keys, path)
       workspaceId := this._id(workspace["id"], path ".id")
       this._unique(workspaceIds, workspaceId, path ".id")
       state["workspaces"].Push(Map("id", workspaceId, "customName", this._text(workspace["customName"], path ".customName", true),
         "customColor", this._color(workspace["customColor"], path ".customColor"), "layoutsByMonitor", Map(), "focusHistory", []))
+      ; The desktop picture of the workspace. The key is left out when the workspace has none.
+      wallpaper := this.Wallpaper(workspace.Get("wallpaper", ""), path ".wallpaper")
+      if (wallpaper != "")
+        state["workspaces"][idx]["wallpaper"] := wallpaper
     }
     if (state["workspaces"].Length != 8)
       throw ValueError("State requires exactly eight workspaces")
@@ -135,6 +139,7 @@ class SyntheticWorkspaceStateSchema {
       workspace := SyntheticWorkspaceRecord(savedWorkspace["id"])
       workspace.CustomName := savedWorkspace["customName"]
       workspace.CustomColor := savedWorkspace["customColor"]
+      workspace.Wallpaper := savedWorkspace.Get("wallpaper", "")
       workspace.LayoutsByMonitor := savedWorkspace["layoutsByMonitor"]
       ; Saved profile IDs must be resolved to live runtime IDs before focus restore.
       workspaces.Push(workspace)
@@ -362,6 +367,14 @@ class SyntheticWorkspaceStateSchema {
     this._text(value, path ".monitorKey")
     if (StrLen(value) > 1024 || RegExMatch(value, "^\d+$"))
       throw ValueError(path " requires a stable monitor key, not an index")
+  }
+
+  ; A wallpaper is empty or the full path of a picture file. The file can be missing later: the desktop then keeps the Windows wallpaper.
+  static Wallpaper(value, path:="wallpaper") {
+    this._text(value, path, true)
+    if (value != "" && (StrLen(value) > 1024 || !RegExMatch(value, "i)^(?:[A-Z]:\\|\\\\[^\\/]+\\)[^<>`"|?*]+\.(?:jpe?g|png|bmp|gif|tiff?|webp|jxr)$")))
+      throw ValueError(path " must be empty or the full path of a picture file")
+    return value
   }
 
   static _color(value, path) {
