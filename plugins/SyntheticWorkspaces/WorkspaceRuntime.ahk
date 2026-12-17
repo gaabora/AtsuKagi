@@ -3349,7 +3349,9 @@ class SyntheticWorkspaceRuntime {
         }
       }
     }
-    return "visible=" (snapshot.Get("visible", false) ? 1 : 0) " minimized=" (snapshot.Get("minimized", false) ? 1 : 0) " cloaked=" (snapshot.Get("cloaked", false) ? 1 : 0) " on-screen=" onScreen
+    ; The frame shows in the log when a window comes back to an old place after a move or a resize.
+    frame := geometry.Count ? " frame=" geometry["left"] "," geometry["top"] "," geometry["width"] "x" geometry["height"] : ""
+    return "visible=" (snapshot.Get("visible", false) ? 1 : 0) " minimized=" (snapshot.Get("minimized", false) ? 1 : 0) " cloaked=" (snapshot.Get("cloaked", false) ? 1 : 0) " max=" (snapshot.Get("maximized", false) ? 1 : 0) " on-screen=" onScreen frame
   }
 
   _trace(stage, details:=0, startedAt:=-1, level:="debug", extraDetails:=0) {

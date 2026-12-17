@@ -1225,6 +1225,17 @@ class SyntheticWorkspaceOverviewRuntime {
       details["destinationSlot"] := this.Runtime.Model.GetSlotForWorkspace(destinationId)
       if (IsObject(record))
         details["appName"] := record.ExecutableName
+      ; The asked frame, so the log shows when a window comes back to an old place after a move or a resize.
+      for fieldName, value in payload {
+        if (value is Map && value.Has("left") && value.Has("top") && value.Has("width") && value.Has("height")) {
+          details["frame"] := fieldName " " Round(value["left"]) "," Round(value["top"]) "," Round(value["width"]) "x" Round(value["height"])
+          break
+        }
+      }
+      if (IsObject(record) && record.State.Observed.Has("geometry")) {
+        geometry := record.State.Observed["geometry"]
+        details["observedFrame"] := geometry["left"] "," geometry["top"] "," geometry["width"] "x" geometry["height"]
+      }
     } catch Any {
     }
     return details
