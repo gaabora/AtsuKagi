@@ -21,7 +21,7 @@ class SyntheticWorkspacesController {
       this.root = document.createElement('div');
       this.root.className = 'setting-group synthetic-workspaces-settings';
       this.root.setAttribute('data-synthetic-workspaces-controller', '');
-      this.root.innerHTML = '<h3>Workspaces</h3><p data-sw-status role="status"></p><p data-sw-message class="field-description"></p><p data-sw-error class="ui-field-error" role="alert"></p><div class="synthetic-workspaces-toolbar"><button type="button" class="app-btn app-btn-primary" data-sw-action="overview">Open overview</button><button type="button" class="app-btn" data-sw-action="restore">Restore all windows</button></div><p data-sw-action-reason class="field-description"></p><div data-sw-rows class="synthetic-workspaces-rows"></div>';
+      this.root.innerHTML = '<h3>Workspaces</h3><p data-sw-status role="status"></p><p data-sw-message class="field-description"></p><p data-sw-error class="ui-field-error" role="alert"></p><div class="synthetic-workspaces-toolbar"><button type="button" class="app-btn app-btn-primary" data-sw-action="overview">Open overview</button><button type="button" class="app-btn" data-sw-action="restore">Restore all windows</button></div><p data-sw-action-reason class="field-description"></p><div data-sw-rows class="synthetic-workspaces-rows"><div class="synthetic-workspace-center" aria-hidden="true">Control Center</div></div>';
       this.root.insertAdjacentHTML?.('beforeend', '<details><summary>Automatic window exclusions</summary><p class="field-description">Child controls, internal windows, hidden and tool windows, windows without a usable frame, and windows that cannot be read or do not respond are not placed. Edit your own rules under Window exclusions below.</p><p data-sw-exclusions></p></details>');
       section.insertBefore(this.root, section.querySelector('[data-plugin-slot="sections"]'));
       this.rows.clear();
@@ -100,9 +100,10 @@ class SyntheticWorkspacesController {
     const colorId = `${inputPrefix}-color`;
     const swatchId = `${inputPrefix}-swatch`;
     const errorId = `${inputPrefix}-error`;
-    const nameControl = `<input type="text" class="app-input-text" id="${nameId}" data-sw-field="customName" aria-describedby="${nameId}-help ${errorId}">`;
-    const colorControl = `<div class="field-with-actions"><input type="text" class="app-input-text" id="${colorId}" data-sw-field="customColor" data-color-swatch-id="${swatchId}" aria-describedby="${colorId}-help ${errorId}"><div class="field-actions"><button type="button" class="app-btn app-btn-subtle field-btn" data-color-input-id="${colorId}" data-color-swatch-id="${swatchId}" data-win-toggle="modal" data-win-target="#ColorPickerDialog" aria-label="Choose workspace color"><span id="${swatchId}" class="color-swatch-small" aria-hidden="true"></span><span>Pick</span></button></div></div>`;
-    element.innerHTML = `<h4 data-sw-direction></h4><div class="synthetic-workspace-fields">${SettingsUi.field(nameId, 'Name', nameControl, 'Leave empty to use the direction arrow.')}${SettingsUi.field(colorId, 'Color', colorControl, 'Leave empty to use the default color.')}<button type="button" class="app-btn app-btn-subtle" data-sw-reset>Reset name and color</button></div><p class="ui-field-error" id="${errorId}" data-sw-row-error role="alert"></p>`;
+    const nameControl = `<input type="text" class="app-input-text" id="${nameId}" data-sw-field="customName" aria-describedby="${errorId}">`;
+    const colorControl = `<div class="field-with-actions"><input type="text" class="app-input-text" id="${colorId}" data-sw-field="customColor" data-color-swatch-id="${swatchId}" aria-describedby="${errorId}"><div class="field-actions"><button type="button" class="app-btn app-btn-subtle field-btn" data-color-input-id="${colorId}" data-color-swatch-id="${swatchId}" data-win-toggle="modal" data-win-target="#ColorPickerDialog" aria-label="Choose workspace color"><span id="${swatchId}" class="color-swatch-small" aria-hidden="true"></span></button></div></div>`;
+    // One compact cell of the 3 x 3 map: direction and reset on top, then the name and the color. Empty fields use the defaults, shown as placeholders.
+    element.innerHTML = `<div class="synthetic-workspace-head"><span data-sw-direction></span><button type="button" class="app-btn app-btn-subtle synthetic-workspace-reset" data-sw-reset title="Reset name and color" aria-label="Reset name and color">&#x21BA;</button></div><label class="visually-hidden" for="${nameId}">Name</label>${nameControl}<label class="visually-hidden" for="${colorId}">Color</label>${colorControl}<p class="ui-field-error" id="${errorId}" data-sw-row-error role="alert"></p>`;
     return { element, workspaceId, name: element.querySelector('[data-sw-field="customName"]'), color: element.querySelector('[data-sw-field="customColor"]'),
       swatch: element.querySelector('.color-swatch-small'), direction: element.querySelector('[data-sw-direction]'), error: element.querySelector('[data-sw-row-error]'),
       saved: { customName: '', customColor: '' }, versions: { customName: 0, customColor: 0 }, dirty: new Set(), pending: false, queuedRequest: null, defaultColor: '' };
@@ -112,6 +113,11 @@ class SyntheticWorkspacesController {
     row.saved = { customName: `${workspace.customName || ''}`, customColor: `${workspace.customColor || ''}` };
     row.defaultColor = workspace.defaultColor || '';
     row.direction.textContent = `${workspace.badge || ''} ${workspace.directionLabel || workspace.slot || ''}`.trim();
+    // The slot places the cell in the 3 x 3 map, as in the overview.
+    if (row.element.style && /^(?:nw|n|ne|w|e|sw|s|se)$/.test(`${workspace.slot}`)) {
+      row.element.style.gridArea = workspace.slot;
+      row.element.style.setProperty?.('--sw-color', `${workspace.color || workspace.defaultColor || 'transparent'}`);
+    }
     row.name.placeholder = workspace.badge || workspace.directionLabel || '';
     row.color.placeholder = row.defaultColor;
     row.color.dataset.colorDefault = row.defaultColor;
