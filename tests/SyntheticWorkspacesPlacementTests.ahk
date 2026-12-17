@@ -187,6 +187,24 @@ class SyntheticWorkspacesPlacementTests {
       DllCall("SetForegroundWindow", "Ptr", this.ForegroundBefore)
   }
 
+  ; A window outside every monitor has no invisible border in the DWM frame. The reader keeps the border it saw on screen, so a window that comes back lands on its old frame.
+  T00_OffscreenWindowKeepsItsVisibleFrameAndComesBackExactly() {
+    sizable := Gui("+Resize -DPIScale", "SW native check border")
+    this.Windows.Push(sizable)
+    MonitorGetWorkArea(MonitorGetPrimary(), &workLeft, &workTop)
+    sizable.Show("NA x" (workLeft + 60) " y" (workTop + 60) " w300 h200")
+    onScreen := this.Backend._readVisibleFrame(sizable.Hwnd)
+    windowRect := this.Backend._readWindowRect(sizable.Hwnd)
+    Yunit.Assert(windowRect["width"] > onScreen["width"], "the test window has an invisible border")
+    hidden := Map("left", 9000, "top", onScreen["top"], "width", onScreen["width"], "height", onScreen["height"])
+    Yunit.Assert(this.Backend._moveWindow(sizable.Hwnd, hidden))
+    offScreen := this.Backend._readVisibleFrame(sizable.Hwnd)
+    Yunit.Assert(offScreen["left"] = 9000 && offScreen["width"] = onScreen["width"] && offScreen["height"] = onScreen["height"], "offscreen " offScreen["left"] "," offScreen["width"] "x" offScreen["height"] " on screen " onScreen["left"] "," onScreen["width"] "x" onScreen["height"] " rect " windowRect["width"])
+    Yunit.Assert(this.Backend._moveWindow(sizable.Hwnd, onScreen))
+    back := this.Backend._readVisibleFrame(sizable.Hwnd)
+    Yunit.Assert(back["left"] = onScreen["left"] && back["top"] = onScreen["top"] && back["width"] = onScreen["width"] && back["height"] = onScreen["height"], "back " back["left"] "," back["width"] "x" back["height"])
+  }
+
   T01_RealCoversDoNotActivateAndStayInOneBand() {
     activeGui := CreateSyntheticWorkspacePlacementWindow("active", "225522")
     inactiveGui := CreateSyntheticWorkspacePlacementWindow("inactive", "552222")

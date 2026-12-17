@@ -18,6 +18,8 @@ class WindowsSyntheticWorkspaceOverviewHost {
   RevealSettleMs := 120
   ; Zoom: the map zooms first, then the cover fades in over the finished zoom this fast, so two different pictures do not move at the same time.
   static ZOOM_COVER_FADE_MS := 60
+  ; Inside a view command, WebView2 gives no script result: the host must not wait for one.
+  static ViewCommandDepth := 0
 
   __New(monitorBackend:=0, webViewFactory:=0, renderer:="legacy") {
     this._monitorBackend := IsObject(monitorBackend) ? monitorBackend : WindowsSyntheticWorkspaceMonitorBackend()
@@ -206,6 +208,8 @@ class WindowsSyntheticWorkspaceOverviewHost {
       this._thumbnailScopeCurrent := false
       argumentsText := this._stringify(this._scopeState(state)) "," this._stringify(this._openingWarmThumbnailReferences()) "," this._openZoomMs()
       this._sendDelivery("state", "prepareOpen", argumentsText)
+      this._exitMap := 0
+      this._sendDelivery("transition", "setExitZoom", this.DesktopTransitionMode = "zoom" ? "true" : "false")
       if (this.DesktopTransitionMode = "zoom")
         this._sendDelivery("transition", "playZoomIn", this._openZoomMs())
       this._reportTiming("opening state dispatch", A_TickCount - prepareStartedAt)
@@ -422,8 +426,17 @@ class WindowsSyntheticWorkspaceOverviewHost {
     try {
       statement := "window.WorkspaceOverview?." methodName "?.(" argumentsText ")"
       promise := this._webView.ExecuteScriptAsync(statement)
-      return promise.await(timeout)
-    } catch Any {
+      ; Promise.await of WebViewToo subtracts the whole elapsed time again on each wake-up, so a long timeout ends much too early. Wait in short steps up to our own deadline.
+      deadline := A_TickCount + timeout
+      loop {
+        try return promise.await(Min(20, Max(1, deadline - A_TickCount)))
+        catch TimeoutError as waitError {
+          if (A_TickCount >= deadline)
+            throw waitError
+        }
+      }
+    } catch Any as viewError {
+      this.LastViewResultError := methodName ": " (viewError is Error ? Type(viewError) " " viewError.Message : Type(viewError))
       return ""
     }
   }
@@ -842,7 +855,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
       this._callbackNames.Push(commandName)
     }
     if (this._renderer = "v2") {
-      for commandName in ["ResizeWorkspaceWindow", "StageWorkspaceLayout", "SetWindowOutlineColor", "SetWorkspaceAppearance", "SetWorkspaceEditorFocus", "ReportOverviewRefusal"] {
+      for commandName in ["ResizeWorkspaceWindow", "StageWorkspaceLayout", "SetWindowOutlineColor", "SetWorkspaceAppearance", "SetWorkspaceEditorFocus", "ReportOverviewRefusal", "ProvideExitMap"] {
         view.AddCallbackToScript(commandName, this._dispatchCommand.Bind(this, commandName))
         this._callbackNames.Push(commandName)
       }
@@ -926,6 +939,8 @@ class WindowsSyntheticWorkspaceOverviewHost {
         return
     }
     this._sendViewActivity(this._latestActivity)
+    if (this._renderer = "v2")
+      this._sendDelivery("transition", "setExitZoom", this.DesktopTransitionMode = "zoom" ? "true" : "false")
     if (this._renderer = "v2" && this.DesktopTransitionMode = "zoom") {
       zoomMs := this._openZoomMs()
       this._sendDelivery("state", "prepareOpen", this._stringify(this._scopeState(this._latestState)) ",[]," zoomMs)
@@ -967,9 +982,12 @@ class WindowsSyntheticWorkspaceOverviewHost {
   _dispatchCommand(commandName, view, payload:="") {
     requestId := ""
     scopeStarted := false
+    WindowsSyntheticWorkspaceOverviewHost.ViewCommandDepth += 1
     try {
       if (!IsObject(this._commandCallback) || StrCompare(view.Control.wv.Source, WindowsSyntheticWorkspaceOverviewHost.PAGE_URL, false) != 0)
         throw Error("Overview command source is not allowed")
+      if (commandName = "ProvideExitMap")
+        return this._acceptExitMap(payload)
       if (Type(payload) != "String" || StrLen(payload) > 65536)
         throw ValueError("Overview command must contain a small JSON object")
       previousSilent := jsongo.silent_error
@@ -1022,6 +1040,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
       safeRequestId := Type(requestId) = "String" && StrLen(requestId) <= 128 ? requestId : ""
       return this._stringify(Map("ok", false, "requestId", safeRequestId, "modelRevision", this._latestState.Get("modelRevision", 0), "error", Map("code", "invalid-request", "message", commandError.Message)))
     } finally {
+      WindowsSyntheticWorkspaceOverviewHost.ViewCommandDepth -= 1
       if (scopeStarted && IsObject(this.OnCommandFinished))
         this.OnCommandFinished.Call()
     }
@@ -1217,6 +1236,25 @@ class WindowsSyntheticWorkspaceOverviewHost {
     }
   }
 
+  ; The view sends "session|workspaceId|WxH:base64" just before an exit command. The host cannot ask the view for it during that command: WebView2 gives no script result inside a view callback.
+  _acceptExitMap(payload) {
+    this._exitMap := 0
+    if (this._renderer != "v2" || Type(payload) != "String" || StrLen(payload) > 409700 || !this._latestState.Get("isOpen", false))
+      return false
+    parts := StrSplit(payload, "|", , 3)
+    if (parts.Length != 3 || parts[1] != String(this._latestState.Get("overviewSessionId", 0)) || parts[2] = "" || StrLen(parts[2]) > 128
+      || !RegExMatch(parts[3], "^(\d{1,3})x(\d{1,3}):[A-Za-z0-9+/]+={0,2}$", &size) || size[1] < 1 || size[2] < 1 || size[1] > 320 || size[2] > 240)
+      return false
+    this._exitMap := {WorkspaceId: parts[2], Frame: parts[3], At: A_TickCount}
+    return true
+  }
+
+  _takeExitMap(workspaceId) {
+    exitMap := this.HasOwnProp("_exitMap") ? this._exitMap : 0
+    this._exitMap := 0
+    return IsObject(exitMap) && exitMap.WorkspaceId = workspaceId && A_TickCount - exitMap.At < 3000 ? exitMap.Frame : ""
+  }
+
   _prepareZoomCover(bounds, workspaceId, milliseconds, readWarmFrame) {
     if (workspaceId = "")
       workspaceId := this._latestState.Get("activeWorkspaceId", "")
@@ -1230,12 +1268,26 @@ class WindowsSyntheticWorkspaceOverviewHost {
     views := Map(this._viewMonitorKey, this)
     for monitorKey, peer in this._peerHosts
       views[monitorKey] := peer
-    prepareUntil := this.GetDiagnosticTimeMs() + 180
+    ; The view paints and encodes a small map. Give it more time than the zoom: the cover now waits for the zoom to end anyway.
+    prepareUntil := this.GetDiagnosticTimeMs() + 400
     for area in bounds {
       area["transitionColor"] := IsObject(target) ? target.Get("color", "#10151B") : "#10151B"
       if (!IsObject(target) || !views.Has(area["key"]) || this.GetDiagnosticTimeMs() >= prepareUntil)
         continue
       view := views[area["key"]]
+      if ((sentFrame := view._takeExitMap(workspaceId)) != "") {
+        area["zoomFrame"] := sentFrame
+        view._sendDelivery("transition", "playExitMotion", this._stringify(workspaceId) "," milliseconds)
+        if (IsObject(this.Diagnostics))
+          try this.Diagnostics.Write("overview.transition.zoom-map", Map("result", SubStr(sentFrame, 1, InStr(sentFrame, ":") - 1), "reason", "sent by the view"), prepareUntil - 400, "debug")
+        continue
+      }
+      if (WindowsSyntheticWorkspaceOverviewHost.ViewCommandDepth > 0) {
+        view._sendDelivery("transition", "playExitMotion", this._stringify(workspaceId) "," milliseconds)
+        if (IsObject(this.Diagnostics))
+          try this.Diagnostics.Write("overview.transition.zoom-map", Map("result", "none", "reason", "the view sent no map before its command"), prepareUntil - 400, "debug")
+        continue
+      }
       view._refreshThumbnailVisibility()
       allowed := []
       if (IsObject(readWarmFrame)) {
@@ -1257,6 +1309,15 @@ class WindowsSyntheticWorkspaceOverviewHost {
         response := view._awaitViewResult("prepareExitMotion", argumentsText, budget)
         if (Type(response) = "String" && StrLen(response) <= 409618)
           area["zoomFrame"] := Trim(response, '"')
+        if (SubStr(area.Get("zoomFrame", ""), 1, 6) = "error:") {
+          zoomError := SubStr(area["zoomFrame"], 1, 200)
+          area.Delete("zoomFrame")
+        }
+      }
+      if (IsObject(this.Diagnostics)) {
+        frameText := area.Get("zoomFrame", "")
+        try this.Diagnostics.Write("overview.transition.zoom-map", Map("result", frameText != "" ? SubStr(frameText, 1, InStr(frameText, ":") - 1) : "none",
+          "reason", frameText != "" ? "" : IsSet(zoomError) ? zoomError : (budget > 0 ? "no picture from the view (" Type(response) " " (Type(response) = "String" ? StrLen(response) : 0) ") " (view.HasOwnProp("LastViewResultError") ? SubStr(view.LastViewResultError, 1, 200) : "") : "no time left")), prepareUntil - 400, "debug")
       }
     }
   }

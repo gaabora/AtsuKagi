@@ -1,3 +1,4 @@
+#Include WindowFrameReader.ahk
 #Include MonitorBackend.ahk
 
 class WindowsSyntheticWorkspaceWindowBackend {
@@ -466,16 +467,7 @@ class WindowsSyntheticWorkspaceWindowBackend {
     return DllCall(styleCall, "Ptr", windowHwnd, "Int", -16, "Ptr")
   }
 
-  _readVisibleFrame(windowHwnd) {
-    rectBuffer := Buffer(16, 0)
-    try {
-      if (DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", windowHwnd, "UInt", WindowsSyntheticWorkspaceWindowBackend.DWMWA_EXTENDED_FRAME_BOUNDS, "Ptr", rectBuffer.Ptr, "UInt", rectBuffer.Size, "Int") = 0)
-        return this._rectBufferToMap(rectBuffer)
-    }
-    if (!DllCall("GetWindowRect", "Ptr", windowHwnd, "Ptr", rectBuffer.Ptr))
-      return Map()
-    return this._rectBufferToMap(rectBuffer)
-  }
+  _readVisibleFrame(windowHwnd) => WindowsSyntheticWorkspaceFrameReader.ReadVisibleFrame(windowHwnd)
 
   _hasUsableFrame(frame) => frame.Get("width", 0) > 0 && frame.Get("height", 0) > 0
 

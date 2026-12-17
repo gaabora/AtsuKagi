@@ -1,3 +1,4 @@
+#Include WindowFrameReader.ahk
 class WindowsSyntheticWorkspacePlacementBackend {
   ; Longest wait for a focus request before the shell band is raised.
   static FocusSettleMs := 250
@@ -846,7 +847,9 @@ class WindowsSyntheticWorkspacePlacementBackend {
       verifyGeometry := !restoresMaximized && !(IsObject(record) && HasProp(record, "OwnerDecoration") && record.OwnerDecoration) && (windowPlan.Get("applyGeometry", false) || (windowPlan.Get("role", "") = "active" && !targetState["minimized"]))
       if (verifyGeometry) {
         actualGeometry := this._readVisibleFrame(windowHwnd)
-        if (!this._rectsMatch(actualGeometry, targetState["geometry"], windowPlan.Has("resizePid") || windowPlan.Get("draftFrame", false) ? 0 : 2))
+        ; A frame saved before WindowFrameReader can be the outer rectangle of the window (an off-screen window had no border in the DWM frame). The window then has exactly that outer rectangle: accept it, do not fail the switch.
+        if (!this._rectsMatch(actualGeometry, targetState["geometry"], windowPlan.Has("resizePid") || windowPlan.Get("draftFrame", false) ? 0 : 2)
+          && !(!windowPlan.Has("resizePid") && !windowPlan.Get("draftFrame", false) && this._rectsMatch(this._readWindowRect(windowHwnd), targetState["geometry"], 0)))
           return this._verificationFailed("property=geometry runtime=" windowPlan.Get("runtimeRecordId", "unknown-window") " expected=" this._describeVerificationRect(targetState["geometry"]) " actual=" this._describeVerificationRect(actualGeometry))
       }
     }
@@ -1275,12 +1278,11 @@ class WindowsSyntheticWorkspacePlacementBackend {
     currentVisibleRect := this._readVisibleFrame(windowHwnd)
     if (!currentWindowRect.Count || !currentVisibleRect.Count)
       return Map()
-    return Map(
-      "left", geometry["left"] + currentWindowRect["left"] - currentVisibleRect["left"],
-      "top", geometry["top"] + currentWindowRect["top"] - currentVisibleRect["top"],
-      "width", geometry["width"] + currentWindowRect["width"] - currentVisibleRect["width"],
-      "height", geometry["height"] + currentWindowRect["height"] - currentVisibleRect["height"]
-    )
+    ; The frame reader keeps the invisible border of a window outside every monitor (see WindowFrameReader.ahk).
+    borders := Map("left", currentWindowRect["left"] - currentVisibleRect["left"], "top", currentWindowRect["top"] - currentVisibleRect["top"],
+      "width", currentWindowRect["width"] - currentVisibleRect["width"], "height", currentWindowRect["height"] - currentVisibleRect["height"])
+    return Map("left", geometry["left"] + borders["left"], "top", geometry["top"] + borders["top"],
+      "width", geometry["width"] + borders["width"], "height", geometry["height"] + borders["height"])
   }
 
   _moveOuterWindow(windowHwnd, geometry) {
@@ -1313,15 +1315,8 @@ class WindowsSyntheticWorkspacePlacementBackend {
   _readVisibleFrame(windowHwnd) {
     if (!this._isWindow(windowHwnd))
       return Map()
-    rectBuffer := Buffer(16, 0)
-    try {
-      if (DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", windowHwnd, "UInt", WindowsSyntheticWorkspacePlacementBackend.DWMWA_EXTENDED_FRAME_BOUNDS, "Ptr", rectBuffer.Ptr, "UInt", rectBuffer.Size, "Int") = 0) {
-        left := NumGet(rectBuffer, 0, "Int")
-        top := NumGet(rectBuffer, 4, "Int")
-        return Map("left", left, "top", top, "width", NumGet(rectBuffer, 8, "Int") - left, "height", NumGet(rectBuffer, 12, "Int") - top)
-      }
-    }
-    return this._readWindowRect(windowHwnd)
+    frame := WindowsSyntheticWorkspaceFrameReader.ReadVisibleFrame(windowHwnd)
+    return frame.Count ? frame : this._readWindowRect(windowHwnd)
   }
 
   _readTopmost(windowHwnd) {

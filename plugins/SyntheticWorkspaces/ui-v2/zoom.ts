@@ -45,12 +45,26 @@ export function playZoomIn(milliseconds: unknown) {
 }
 
 export function zoomOut(state: Snapshot | null, thumbnails: Map<string, HTMLImageElement>, workspaceId: unknown, milliseconds: unknown) {
+  const map = exitMap(state, thumbnails, workspaceId);
+  if (map) playZoomOut(state, workspaceId, milliseconds);
+  return map;
+}
+
+// Zoom the map into one workspace. The host starts it when the cover is ready to follow.
+export function playZoomOut(state: Snapshot | null, workspaceId: unknown, milliseconds: unknown) {
+  const target = state?.open ? state.spaces.find(space => space.id === id(workspaceId)) : undefined;
+  if (!target) return false;
+  resetZoom();
+  animate(normal, transform(target), duration(milliseconds));
+  return true;
+}
+
+// The picture of one workspace for the cover. The host logs a text that is not a map, so a failure here is visible in the log. The cover then uses the workspace color.
+export function exitMap(state: Snapshot | null, thumbnails: Map<string, HTMLImageElement>, workspaceId: unknown) {
   if (!id(workspaceId) || !state?.open || !state.monitor) return '';
   const target = state.spaces.find(space => space.id === workspaceId);
   if (!target) return '';
-  resetZoom();
-  animate(normal, transform(target), duration(milliseconds));
-  return paintMap(target, state, thumbnails);
+  try { return paintMap(target, state, thumbnails) || 'error: no 2d canvas'; } catch (error) { return 'error: ' + (error instanceof Error ? error.name + ' ' + error.message : String(error)).slice(0, 160); }
 }
 
 // Draw a small copy of our own map. Never read the screen or decode more thumbnails for a transition.

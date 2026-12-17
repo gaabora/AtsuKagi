@@ -2,7 +2,7 @@ import { equalRect, fitToWorkArea, matchesResizeGesture, moveCandidate, nearestE
 import { directions, id, natural, packet, parseActivity, parseReply, parseSnapshot, slots, text, isColor, isMode, type Activity, type Command, type Input, type Reply, type Slot, type Snapshot, type Space, type WindowCard } from './protocol';
 import { decodeImage, Thumbnails } from './thumbnails';
 import { addToStrict, evenSeam, fitIncoming, moveSeam, resizeTiled, sameHit, settleMs, strictDock, strictHit, type StrictHit } from './strict-tiles';
-import { prepareZoomIn, zoomOut } from './zoom';
+import { exitMap, playZoomOut, prepareZoomIn, zoomOut } from './zoom';
 import { autoTileRoot, dockTile, hasTile, parseTileRoot, removeTile, tileArea, tileFrames, tileHit, type TileDivider, type TileEdge, type TileRoot } from './tile-layout';
 
 export type RefusalCode = 'tile-too-small' | 'tile-split-limit' | 'no-drop-target' | 'action-unavailable' | 'source-changed' | 'tile-changed' | 'resize-blocked' | 'move-blocked' | 'fixed-layout' | 'maximized-same-workspace' | 'other';
@@ -200,6 +200,19 @@ export class Controller {
   prepareOpenMotion = (milliseconds: unknown) => { prepareZoomIn(this.state, milliseconds); return true; };
   prepareExitMotion = (workspaceId: unknown, milliseconds: unknown, allowed: unknown) =>
     zoomOut(this.state, this.thumbs.verifiedForZoom(allowed), workspaceId, milliseconds);
+  playExitMotion = (workspaceId: unknown, milliseconds: unknown) => playZoomOut(this.state, workspaceId, milliseconds);
+
+  // The host cannot ask the view for the map while it runs a view command, so the view paints the map of the destination before it sends an exit command.
+  exitMapFor = (command: Command) => {
+    const state = this.state;
+    if (!state?.open) return null;
+    const workspaceId = command.name === 'SwitchWorkspace' ? id(command.payload.workspaceId)
+      : command.name === 'FocusWorkspaceWindow' ? state.spaces.find(space => space.cards.some(card => card.id === command.payload.runtimeRecordId))?.id ?? ''
+      : command.name === 'CloseWorkspaceOverview' ? state.activeSpace : '';
+    if (!workspaceId) return null;
+    const frame = exitMap(state, this.thumbs.forExitMap(), workspaceId);
+    return frame && !frame.startsWith('error:') ? { session: state.session, workspaceId, frame } : null;
+  };
 
   private applyState(state: Snapshot, warm?: unknown) {
     const previous = this.state;

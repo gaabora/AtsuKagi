@@ -376,6 +376,30 @@ class SyntheticWorkspacesOverviewHostTests {
     } finally host.Close()
   }
 
+  ; WebView2 gives no script result inside a view command. The view sends the map before its exit command, and the host never waits for the view there.
+  T49c_TheViewSendsTheExitMapBeforeItsCommand() {
+    view := SyntheticOverviewHostWebViewDouble()
+    host := SyntheticOverviewMultiHostTestAdapter(view, "v2")
+    try {
+      host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 1, "isOpen", true, "overviewSessionId", 4, "workspaces", [Map("id", "space-a", "color", "#336699", "windows", [])]), false)
+      Yunit.Assert(!view.Callbacks["ProvideExitMap"].Call(view, "3|space-a|2x1:AAAAAAAAAAA="), "a map from an old overview session is refused")
+      Yunit.Assert(!view.Callbacks["ProvideExitMap"].Call(view, "4|space-a|2x1:<script>"), "a map must be base64")
+      Yunit.Assert(view.Callbacks["ProvideExitMap"].Call(view, "4|space-a|2x1:AAAAAAAAAAA="))
+      bounds := [Map("key", host._viewMonitorKey)]
+      before := view.Statements.Length
+      WindowsSyntheticWorkspaceOverviewHost.ViewCommandDepth += 1
+      try WindowsSyntheticWorkspaceOverviewHost.Prototype._prepareZoomCover.Call(host, bounds, "space-a", 150, 0)
+      finally WindowsSyntheticWorkspaceOverviewHost.ViewCommandDepth -= 1
+      Yunit.Assert(bounds[1].Get("zoomFrame", "") = "2x1:AAAAAAAAAAA=" && bounds[1]["transitionColor"] = "#336699", "the cover uses the map that the view sent")
+      Yunit.Assert(view.Statements.Length = before + 1 && InStr(view.Statements[-1], "playExitMotion") && InStr(view.Statements[-1], "150"), "the view zoom starts without a wait for a result")
+      bounds := [Map("key", host._viewMonitorKey)]
+      WindowsSyntheticWorkspaceOverviewHost.ViewCommandDepth += 1
+      try WindowsSyntheticWorkspaceOverviewHost.Prototype._prepareZoomCover.Call(host, bounds, "space-a", 150, 0)
+      finally WindowsSyntheticWorkspaceOverviewHost.ViewCommandDepth -= 1
+      Yunit.Assert(!bounds[1].Has("zoomFrame") && !InStr(view.Statements[-1], "prepareExitMotion"), "a map is used once, and the host does not ask the view inside a command")
+    } finally host.Close()
+  }
+
   T50_RefusalAndReducedMotionKeepTheRealBlackFrameBoundary() {
     host := SyntheticOverviewMultiHostTestAdapter(SyntheticOverviewHostWebViewDouble(), "v2")
     try {
@@ -566,7 +590,7 @@ class SyntheticWorkspacesOverviewHostTests {
     peer := host.PeerView
     try {
       host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7, "isOpen", true, "overviewSessionId", 3), false, true)
-      Yunit.assert(view.Callbacks.Count = 12 && peer.Callbacks.Count = 12 && view.Callbacks.Has("ReportOverviewRefusal") && view.Callbacks.Has("ResizeWorkspaceWindow") && view.Callbacks.Has("StageWorkspaceLayout") && peer.Callbacks.Has("SetWindowOutlineColor") && peer.Callbacks.Has("SetWorkspaceAppearance"))
+      Yunit.assert(view.Callbacks.Count = 13 && peer.Callbacks.Count = 13 && view.Callbacks.Has("ProvideExitMap") && view.Callbacks.Has("ReportOverviewRefusal") && view.Callbacks.Has("ResizeWorkspaceWindow") && view.Callbacks.Has("StageWorkspaceLayout") && peer.Callbacks.Has("SetWindowOutlineColor") && peer.Callbacks.Has("SetWorkspaceAppearance"))
       Yunit.assert(!peer.Callbacks["SetWorkspaceEditorFocus"].Call(peer, '{"focused":1,"overviewSessionId":2}'))
       Yunit.assert(peer.Callbacks["SetWorkspaceEditorFocus"].Call(peer, '{"focused":1,"overviewSessionId":3}') && IsObject(host._openGroup.EditorHost))
       host.Diagnostics := SyntheticOverviewHostRefusalLog()

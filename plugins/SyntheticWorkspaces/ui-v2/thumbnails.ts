@@ -52,6 +52,14 @@ export class Thumbnails {
   }
 
   displayed() { return this.images; }
+  // The pictures that the view shows now, for the map that the view sends before an exit command.
+  forExitMap() {
+    const result = new Map<string, HTMLImageElement>();
+    if (this.blocked) return result;
+    for (const [key, frame] of this.active) result.set(key, frame.image);
+    return result;
+  }
+
   verifiedForZoom(value: unknown) {
     const result = new Map<string, HTMLImageElement>();
     if (!Array.isArray(value) || value.length > limit || this.blocked) return result;
