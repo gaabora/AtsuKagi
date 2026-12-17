@@ -60,31 +60,21 @@ class WindowsSyntheticWorkspaceWallpaperBackend {
       if (path != "")
         this._setPictures[StrLower(path)] := true
       this._beforeGrid := 0
-      ; One monitor that refuses the picture does not stop the others.
       for monitorId, shown in current {
-        wanted := path != "" ? path : this._original(monitorId, shown)
+        wanted := path != "" ? path : this._originals.Get(monitorId, shown)
         if (!IsObject(this._beforeGrid) && shown != wanted && (wanted = "" || FileExist(wanted))) {
           try this._beforeGrid := this._readDesktopGrid()
           this._changedAt := A_TickCount
         }
-        try this._show(monitorId, shown, wanted)
-        catch Error as monitorError
-          this.LastError := monitorError.Message
+        this._show(monitorId, shown, wanted)
       }
+      this._applied := path
+      return true
     } catch Error as wallpaperError {
+      this._applied := Chr(0)
       this.LastError := wallpaperError.Message
+      return false
     }
-    ; A failure is not tried again for the same picture: the next change of the workspace or of its picture tries again.
-    this._applied := path
-    return this.LastError = ""
-  }
-
-  ; The original wallpaper of a monitor: the source picture while it is there, else the copy of it.
-  _original(monitorId, shown) {
-    if (!(this._originals is Map) || !this._originals.Has(monitorId))
-      return shown
-    original := this._originals[monitorId]
-    return original.Source != "" && FileExist(original.Source) ? original.Source : original.Copy
   }
 
   ; Puts the original wallpapers back. Call it when Haribol stops.
@@ -93,7 +83,7 @@ class WindowsSyntheticWorkspaceWallpaperBackend {
       return false
     try {
       for monitorId, shown in this._readMonitors()
-        try this._show(monitorId, shown, this._original(monitorId, shown))
+        this._show(monitorId, shown, this._originals.Get(monitorId, shown))
     }
     this._applied := Chr(0)
     return true
@@ -147,13 +137,7 @@ class WindowsSyntheticWorkspaceWallpaperBackend {
       monitorId := StrGet(idPointer)
       DllCall("ole32\CoTaskMemFree", "Ptr", idPointer)
       pathPointer := 0
-      ; A monitor that is attached but not shown has no wallpaper, or an empty rectangle. SetWallpaper fails on it.
-      monitorRect := Buffer(16, 0)
-      try ComCall(7, this._desktop, "WStr", monitorId, "Ptr", monitorRect)
-      catch
-        continue
-      if (NumGet(monitorRect, 8, "Int") <= NumGet(monitorRect, 0, "Int") || NumGet(monitorRect, 12, "Int") <= NumGet(monitorRect, 4, "Int"))
-        continue
+      ; A monitor that is attached but not shown has no wallpaper.
       try ComCall(4, this._desktop, "WStr", monitorId, "Ptr*", &pathPointer)
       catch
         continue
@@ -169,13 +153,10 @@ class WindowsSyntheticWorkspaceWallpaperBackend {
       this._originals := this._readOriginals()
     changed := false
     for monitorId, shown in current {
-      if (knownPictures.Has(StrLower(shown)) || this._setPictures.Has(StrLower(shown)))
-        continue
-      original := this._originals.Get(monitorId, 0)
-      if (IsObject(original) && (shown = original.Source || shown = original.Copy))
-        continue
-      this._originals[monitorId] := {Source: shown, Copy: this._keepCopy(monitorId, shown)}
-      changed := true
+      if (!knownPictures.Has(StrLower(shown)) && !this._setPictures.Has(StrLower(shown)) && this._originals.Get(monitorId, Chr(0)) != shown) {
+        this._originals[monitorId] := this._keepCopy(monitorId, shown)
+        changed := true
+      }
     }
     if (changed)
       this._writeOriginals()
@@ -184,9 +165,6 @@ class WindowsSyntheticWorkspaceWallpaperBackend {
   ; Copies the original picture of a monitor, so the restore does not depend on a file that Windows may delete.
   _keepCopy(monitorId, shown) {
     if (shown = "" || this.CopiesDirectory = "" || !FileExist(shown))
-      return shown
-    ; A picture that is already a copy stays as it is.
-    if (InStr(shown, this.CopiesDirectory "\") = 1)
       return shown
     try {
       SplitPath(shown, , , &extension)
@@ -207,10 +185,9 @@ class WindowsSyntheticWorkspaceWallpaperBackend {
       return originals
     try {
       for line in StrSplit(FileRead(this.OriginalsPath, "UTF-8"), "`n", "`r") {
-        ; monitorId, source picture, copy of it. An older file has no copy column.
         parts := StrSplit(line, "`t")
-        if (parts.Length >= 2 && parts[1] != "")
-          originals[parts[1]] := {Source: parts[2], Copy: parts.Length >= 3 ? parts[3] : parts[2]}
+        if (parts.Length = 2 && parts[1] != "")
+          originals[parts[1]] := parts[2]
       }
     }
     return originals
@@ -220,8 +197,8 @@ class WindowsSyntheticWorkspaceWallpaperBackend {
     if (this.OriginalsPath = "")
       return
     text := ""
-    for monitorId, original in this._originals
-      text .= monitorId "`t" original.Source "`t" original.Copy "`n"
+    for monitorId, shown in this._originals
+      text .= monitorId "`t" shown "`n"
     try AtomicFile.WriteText(this.OriginalsPath, text, "UTF-8-RAW")
   }
 }
