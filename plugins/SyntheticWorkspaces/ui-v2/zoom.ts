@@ -43,14 +43,18 @@ function counterScaleIcons(element: HTMLElement, zoomingIn: boolean, millisecond
     iconMotions.push(icon.animate(keyframes, { duration: Math.max(1, milliseconds), easing, fill: zoomingIn ? 'none' : 'forwards' }));
 }
 
-function animate(from: string, to: string, milliseconds: number, blur = false) {
+// The zoomed end of a motion is blurred: the exit grows into a blur, and the entry starts from one (the host fades the view in over the desktop at the same time).
+function animate(from: string, to: string, milliseconds: number) {
   const element = grid();
   if (!element) return;
+  const zoomingIn = to === normal;
+  const blurred = `blur(${exitBlurPx}px)`;
   element.style.transform = to;
-  if (blur) element.style.filter = `blur(${exitBlurPx}px)`;
-  counterScaleIcons(element, to === normal, milliseconds);
+  if (zoomingIn) element.style.removeProperty('filter');
+  else element.style.filter = blurred;
+  counterScaleIcons(element, zoomingIn, milliseconds);
   if (milliseconds) {
-    const keyframes: Keyframe[] = blur ? [{ transform: from, filter: 'blur(0px)' }, { transform: to, filter: `blur(${exitBlurPx}px)` }] : [{ transform: from }, { transform: to }];
+    const keyframes: Keyframe[] = [{ transform: from, filter: zoomingIn ? blurred : 'blur(0px)' }, { transform: to, filter: zoomingIn ? 'blur(0px)' : blurred }];
     const running = element.animate(keyframes, { duration: milliseconds, easing });
     motion = running;
     running.finished.then(() => {
@@ -63,7 +67,10 @@ export function prepareZoomIn(state: Snapshot | null, milliseconds: unknown) {
   resetZoom();
   const active = state?.spaces.find(space => space.id === state.activeSpace);
   const element = grid();
-  if (element && active && duration(milliseconds)) element.style.transform = transform(active);
+  if (element && active && duration(milliseconds)) {
+    element.style.transform = transform(active);
+    element.style.filter = `blur(${exitBlurPx}px)`;
+  }
 }
 
 export function playZoomIn(milliseconds: unknown) {
@@ -83,7 +90,7 @@ export function playZoomOut(state: Snapshot | null, workspaceId: unknown, millis
   const target = state?.open ? state.spaces.find(space => space.id === id(workspaceId)) : undefined;
   if (!target) return false;
   resetZoom();
-  animate(normal, transform(target), duration(milliseconds), true);
+  animate(normal, transform(target), duration(milliseconds));
   return true;
 }
 

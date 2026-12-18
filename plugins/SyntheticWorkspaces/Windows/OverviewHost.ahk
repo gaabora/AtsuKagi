@@ -16,6 +16,10 @@ class WindowsSyntheticWorkspaceOverviewHost {
   RevealDesktopMs := 150
   ; "system": no motion when Windows animations are off (and the view follows prefers-reduced-motion). "on": always use the times above.
   MotionMode := "system"
+  _openFadeTimer := 0
+  _openFadeMs := 0
+  _openFadeStartedAt := 0
+  _viewLayeredHwnd := 0
   ; After the windows move, apps need a few frames to draw at the new place (more for a window that comes back from minimized). The cover stays this long, so the reveal shows finished windows.
   RevealSettleMs := 120
   ; Zoom: the map zooms first, then the cover fades in over the finished zoom this fast, so two different pictures do not move at the same time.
@@ -205,7 +209,17 @@ class WindowsSyntheticWorkspaceOverviewHost {
       this._internalHwnds[dimLayer.Hwnd] := true
     }
     this._isOpen := true
+    ; Size the hidden view to the monitor first. Else the first frames after Show have the layout of the old size (a small map in the corner on the first open).
+    try {
+      bounds := this._monitorRectangle(monitor)
+      if (this._visualsHidden || !IsObject(this._webView) || !DllCall("IsWindowVisible", "Ptr", this._webView.Hwnd)) {
+        this._webView.Move(bounds["left"], bounds["top"], bounds["width"], bounds["height"])
+        this._fitWebView()
+      }
+    }
     queuedOpening := this._renderer = "v2" && this._documentReady
+    ; The view fades in over the desktop while its map zooms out of the active workspace, as the exit fades the desktop in.
+    this._prepareOpenFade(queuedOpening ? this._openZoomMs() : 0)
     if (queuedOpening) {
       prepareStartedAt := A_TickCount
       this._thumbnailScopeCurrent := false
@@ -221,6 +235,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
     showStartedAt := A_TickCount
     this._webView.Show((activate ? "" : "NA ") this._showOptions(monitor))
     this._fitWebView()
+    this._startOpenFade()
     this._visualsHidden := false
     if (!queuedOpening)
       this._sendViewState(state)
@@ -235,6 +250,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
   }
 
   Hide(keepTransition:=false) {
+    this._stopOpenFade()
     this._deliveryGeneration += 1
     this._openGroup.EditorHost := 0
     if (!keepTransition)
@@ -444,6 +460,54 @@ class WindowsSyntheticWorkspaceOverviewHost {
       }
     }
     return references
+  }
+
+  ; Opacity of the view window from 0 to 255 over the first part of the opening zoom. The window stays layered after it: a change of the style would repaint the view.
+  _prepareOpenFade(zoomMs) {
+    this._stopOpenFade()
+    this._openFadeMs := zoomMs > 0 ? Max(60, Round(zoomMs * 0.6)) : 0
+    this._setViewAlpha(this._openFadeMs ? 0 : 255)
+  }
+
+  _startOpenFade() {
+    if (!this._openFadeMs)
+      return
+    ; The clock starts at the first timer tick: the open keeps this thread busy for about 0.1 s after Show, and the fade must not be over before it can run.
+    this._openFadeStartedAt := 0
+    this._openFadeTimer := this._stepOpenFade.Bind(this)
+    SetTimer(this._openFadeTimer, 10)
+  }
+
+  _stepOpenFade() {
+    if (!this._openFadeStartedAt)
+      this._openFadeStartedAt := A_TickCount
+    progress := Min(1, (A_TickCount - this._openFadeStartedAt) / this._openFadeMs)
+    this._setViewAlpha(Round(255 * progress))
+    if (progress >= 1)
+      this._stopOpenFade()
+  }
+
+  _stopOpenFade() {
+    if (IsObject(this._openFadeTimer))
+      SetTimer(this._openFadeTimer, 0)
+    this._openFadeTimer := 0
+    if (this._openFadeMs) {
+      this._openFadeMs := 0
+      this._setViewAlpha(255)
+    }
+  }
+
+  _setViewAlpha(alpha) {
+    try {
+      hwnd := this._webView.Hwnd
+      if (this._viewLayeredHwnd != hwnd) {
+        if (alpha >= 255)
+          return
+        WinSetExStyle("+0x80000", hwnd)
+        this._viewLayeredHwnd := hwnd
+      }
+      DllCall("SetLayeredWindowAttributes", "Ptr", hwnd, "UInt", 0, "UChar", alpha, "UInt", 2)
+    }
   }
 
   _openZoomMs() => this.DesktopTransitionMode = "zoom" && this._useTransitionMotion() ? this.RevealDesktopMs : 0

@@ -146,3 +146,5 @@
 ## Child DOX Index
 
 - No child DOX files.
+- Overview open: the host sizes the hidden view to the monitor before Show, makes the view window layered with alpha 0, and fades it in (60% of the zoom time, clock from the first timer tick) while the view zooms out of the active workspace from a blur. So the entry mirrors the exit and the desktop does not cut to the map.
+- Panel space: `PanelHost.ReserveSpace` registers hidden app bars before the workspace runtime starts, so the startup placement already uses the final work area. `Open` releases them right before the panel views register; `Close` releases them too.
