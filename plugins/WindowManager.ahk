@@ -1,3 +1,5 @@
+#Include ..\lib\WindowInfo.ahk
+
 class WindowManager extends AKPlugin {
   _fullScreenWindowStates := Map()
   _fallbackBorders := Map()
@@ -915,27 +917,14 @@ class WindowManager extends AKPlugin {
       return false
     }
 
-    cloaked := 0
-    try {
-      if (DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", hwnd, "UInt", WindowFlags.DWMWA_CLOAKED, "UInt*", &cloaked, "UInt", Win32Sizes.DWORD) = 0 && cloaked)
-        return false
-    }
-    return true
+    return !WindowInfo.IsCloaked(hwnd)
   }
 
   _getVisibleWindowFrame(hwnd) {
-    rect := Buffer(16, 0)
     try {
-      if (DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", hwnd, "UInt", WindowFlags.DWMWA_EXTENDED_FRAME_BOUNDS, "Ptr", rect.Ptr, "UInt", rect.Size) = 0) {
-        left := NumGet(rect, 0, "Int")
-        top := NumGet(rect, 4, "Int")
-        return {
-          x: left,
-          y: top,
-          w: NumGet(rect, 8, "Int") - left,
-          h: NumGet(rect, 12, "Int") - top
-        }
-      }
+      frame := WindowInfo.ReadDwmFrame(hwnd)
+      if (IsObject(frame))
+        return {x: frame.left, y: frame.top, w: frame.right - frame.left, h: frame.bottom - frame.top}
     }
 
     try {

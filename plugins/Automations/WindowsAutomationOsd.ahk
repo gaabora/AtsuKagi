@@ -1,3 +1,5 @@
+#Include ..\..\lib\WindowInfo.ahk
+
 class WindowsAutomationOsd {
   __New() {
     this._channels := Map()
@@ -76,14 +78,7 @@ class WindowsAutomationOsd {
 
   _getPointerMonitorIndex() {
     MouseGetPos(&mouseLeft, &mouseTop)
-    monitorCount := MonitorGetCount()
-    Loop monitorCount {
-      monitorIndex := A_Index
-      MonitorGet(monitorIndex, &monitorLeft, &monitorTop, &monitorRight, &monitorBottom)
-      if (mouseLeft >= monitorLeft && mouseLeft < monitorRight && mouseTop >= monitorTop && mouseTop < monitorBottom)
-        return monitorIndex
-    }
-    return MonitorGetPrimary()
+    return WindowInfo.MonitorAt(mouseLeft, mouseTop) || MonitorGetPrimary()
   }
 
   _startExit(channel, *) {

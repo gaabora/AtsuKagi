@@ -1,4 +1,5 @@
 #Include ..\lib\WindowEdgeSnap.ahk
+#Include ..\lib\WindowInfo.ahk
 
 class WinDrag extends AKPlugin {
   _overlayGui := ""
@@ -976,19 +977,14 @@ class WinDrag extends AKPlugin {
       return false
 
     WinGetPos(&winX, &winY, &winW, &winH, "ahk_id " hwnd)
-    rect := Buffer(16, 0)
-    if (DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", hwnd, "UInt", WindowFlags.DWMWA_EXTENDED_FRAME_BOUNDS, "Ptr", rect.Ptr, "UInt", rect.Size) != 0)
+    frame := WindowInfo.ReadDwmFrame(hwnd)
+    if (!IsObject(frame))
       return false
 
-    visX := NumGet(rect, 0, "Int")
-    visY := NumGet(rect, 4, "Int")
-    visR := NumGet(rect, 8, "Int")
-    visB := NumGet(rect, 12, "Int")
-
-    leftInset := Max(0, visX - winX)
-    topInset := Max(0, visY - winY)
-    rightInset := Max(0, (winX + winW) - visR)
-    bottomInset := Max(0, (winY + winH) - visB)
+    leftInset := Max(0, frame.left - winX)
+    topInset := Max(0, frame.top - winY)
+    rightInset := Max(0, (winX + winW) - frame.right)
+    bottomInset := Max(0, (winY + winH) - frame.bottom)
     return true
   }
 
@@ -999,11 +995,8 @@ class WinDrag extends AKPlugin {
     if (!DllCall("IsWindowVisible", "Ptr", hwnd))
       return true
 
-    isWindowInvisible := 0
-    if (DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", hwnd, "UInt", WindowFlags.DWMWA_CLOAKED, "UInt*", &isWindowInvisible, "UInt", Win32Sizes.DWORD) = 0) {
-      if (isWindowInvisible)
-        return true
-    }
+    if (WindowInfo.IsCloaked(hwnd))
+      return true
 
     exStyle := WinGetExStyle("ahk_id " hwnd)
     if (exStyle & WindowFlags.WS_EX_TOOLWINDOW)
@@ -1238,11 +1231,8 @@ class WinDrag extends AKPlugin {
           continue
         if (checkWorkspace && !workspacePlugin.IsWinDragSnapCandidate(hwnd))
           continue
-        rect := Buffer(16, 0)
-        if (DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", hwnd, "UInt", WindowFlags.DWMWA_EXTENDED_FRAME_BOUNDS, "Ptr", rect.Ptr, "UInt", rect.Size) != 0)
-          continue
-        frame := {left: NumGet(rect, 0, "Int"), right: NumGet(rect, 8, "Int"), top: NumGet(rect, 4, "Int"), bottom: NumGet(rect, 12, "Int")}
-        if (frame.right > frame.left && frame.bottom > frame.top)
+        frame := WindowInfo.ReadDwmFrame(hwnd)
+        if (IsObject(frame) && frame.right > frame.left && frame.bottom > frame.top)
           frames.Push(frame)
       } catch
         continue
@@ -1398,25 +1388,13 @@ class WinDrag extends AKPlugin {
 
     threshold := Max(1, Round(Number(this.Config.SnapEdgeThreshold)))
 
-    ; Use MonitorGet (full bounds) to find which monitor the cursor is on,
+    ; Use the full monitor bounds to find which monitor the cursor is on,
     ; so snap zones still work when cursor enters the taskbar area.
     ; Then use MonitorGetWorkArea on that monitor for zone geometry.
-    CurScrLeft := 0
-    CurScrRight := A_ScreenWidth
-    CurScrTop := 0
-    CurScrBottom := A_ScreenHeight
-    monitorFound := false
-    MonitorCount := MonitorGetCount()
-    Loop MonitorCount {
-      MonitorGet(A_Index, &mLeft, &mTop, &mRight, &mBottom)
-      if (mouseX >= mLeft && mouseX < mRight && mouseY >= mTop && mouseY < mBottom) {
-        MonitorGetWorkArea(A_Index, &CurScrLeft, &CurScrTop, &CurScrRight, &CurScrBottom)
-        monitorFound := true
-        break
-      }
-    }
-    if (!monitorFound)
+    monitorIndex := WindowInfo.MonitorAt(mouseX, mouseY)
+    if (!monitorIndex)
       return false
+    MonitorGetWorkArea(monitorIndex, &CurScrLeft, &CurScrTop, &CurScrRight, &CurScrBottom)
 
     scrWidth := CurScrRight - CurScrLeft
     scrHeight := CurScrBottom - CurScrTop

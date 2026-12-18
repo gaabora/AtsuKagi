@@ -17,6 +17,7 @@
 - `GetWindowsRelease()` centralizes the Windows release distinction used by version-specific runtime assets.
 - `AtomicFile.ahk` replaces a whole text file through a flushed temporary file in the same folder. The caller gives the encoding. A failed write throws, keeps the old file, and removes the temporary file, or keeps it when the caller passes `&failedPath`. Use it for every new state or settings file. `WindowsDeviceInputBindingStore` still has its own writer, because it keeps failed data in a fixed `.pending` file.
 - `IniFile.ahk` saves through `AtomicFile`, keeps the encoding that `IniRead` uses for the file (UTF-16 with a byte order mark, or the system code page), and does not write when the text is the same as the last loaded or saved text.
+- `WindowInfo.ahk` answers read-only window questions that plugins share: cloaked state, raw DWM frame, and the monitor at a point. Synthetic Workspaces keeps its own readers, because it must correct frames outside the monitors and must tell a failed read from a visible window.
 - `WindowEdgeSnap.ahk` chooses the nearest guide on one axis in visible-frame coordinates, without OS calls. Break ties with the screen guide first, then the lower guide position, then the leading window edge.
 - `Notify.Show` supports configurable content padding, maximum width, rounded radius, and rounded-card borders; rounded regions target HWNDs directly, and borderless cards must not apply the DWM frame shadow.
 

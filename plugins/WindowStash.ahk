@@ -1,3 +1,5 @@
+#Include ..\lib\WindowInfo.ahk
+
 class WindowStash extends AKPlugin {
   StashedWindows := Map()
   RevealedHwnd := 0
@@ -795,18 +797,14 @@ class WindowStash extends AKPlugin {
         return insets
     }
 
-    visibleRect := Buffer(16, 0)
-    if (DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", hwnd, "UInt", WindowFlags.DWMWA_EXTENDED_FRAME_BOUNDS, "Ptr", visibleRect.Ptr, "UInt", visibleRect.Size, "Int") != 0)
+    visibleFrame := WindowInfo.ReadDwmFrame(hwnd)
+    if (!IsObject(visibleFrame))
       return insets
 
-    visibleLeft := NumGet(visibleRect, 0, "Int")
-    visibleTop := NumGet(visibleRect, 4, "Int")
-    visibleRight := NumGet(visibleRect, 8, "Int")
-    visibleBottom := NumGet(visibleRect, 12, "Int")
-    insets["left"] := Max(0, visibleLeft - frame["x"])
-    insets["top"] := Max(0, visibleTop - frame["y"])
-    insets["right"] := Max(0, frame["x"] + frame["w"] - visibleRight)
-    insets["bottom"] := Max(0, frame["y"] + frame["h"] - visibleBottom)
+    insets["left"] := Max(0, visibleFrame.left - frame["x"])
+    insets["top"] := Max(0, visibleFrame.top - frame["y"])
+    insets["right"] := Max(0, frame["x"] + frame["w"] - visibleFrame.right)
+    insets["bottom"] := Max(0, frame["y"] + frame["h"] - visibleFrame.bottom)
     return insets
   }
 
