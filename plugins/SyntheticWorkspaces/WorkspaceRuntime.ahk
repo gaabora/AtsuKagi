@@ -62,6 +62,7 @@ class SyntheticWorkspaceRuntime {
     this._lastStackRepairAt := 0
     this._stackRepairTimer := ObjBindMethod(this, "_onStackRepairTimer")
     this._activationTimer := ObjBindMethod(this, "_followActivation")
+    this._activationRetries := 0
     this._strictTilesTimer := ObjBindMethod(this, "_maintainStrictTiles")
     this._strictTilesLast := Map("signature", "", "at", 0)
     this._queuedRepairSwitch := ""
@@ -611,6 +612,10 @@ class SyntheticWorkspaceRuntime {
       ; While the overview is open, the user picks the workspace there. Another window that becomes active does not switch under the overview and its draft.
       if (this.IsSwitchingEnabled() && !this._overviewOpen && foregroundRecord.WorkspaceId != "" && foregroundRecord.WorkspaceId != this.Model.GetActiveWorkspaceId() && !this._skipMinimizeActivation(foregroundRecord)) {
         this._trace("switch.follow-activation", Map("command", "SwitchWorkspace", "destinationWorkspaceId", foregroundRecord.WorkspaceId, "runtimeRecordId", foregroundRecord.RuntimeRecordId, "appName", foregroundRecord.ExecutableName, "result", "reconcile"))
+        ; This pass read every window, and the switch plans every window. A requested repair does not need a second full scan in the switch.
+        this._stackRepairRequested := false
+        this._stackRepairTrigger := ""
+        this._activationFollowHwnd := 0
         this.SwitchWorkspace(foregroundRecord.WorkspaceId)
         return this.Cache.Count()
       }
@@ -2638,8 +2643,17 @@ class SyntheticWorkspaceRuntime {
     windowHwnd := this._activationFollowHwnd
     if (!windowHwnd || !this._isRunning)
       return
-    if (this.IsBusy() || this.IsBackgroundWorkPaused() || (IsObject(this.WindowEventService) && HasMethod(this.WindowEventService, "IsDeliveringEvent") && this.WindowEventService.IsDeliveringEvent())) {
+    if (this.IsBackgroundWorkPaused()) {
       this._requestStackRepair(true, "inactive-window-activated")
+      return
+    }
+    ; A short operation (a thumbnail, a hidden frame, another event) ends soon. Try again for about 1 s before the slow repair path.
+    if (this.IsBusy() || (IsObject(this.WindowEventService) && HasMethod(this.WindowEventService, "IsDeliveringEvent") && this.WindowEventService.IsDeliveringEvent())) {
+      this._activationRetries += 1
+      if (this._activationRetries <= 40)
+        SetTimer(this._activationTimer, -25)
+      else
+        this._requestStackRepair(true, "inactive-window-activated")
       return
     }
     this._activationFollowHwnd := 0
@@ -2650,6 +2664,11 @@ class SyntheticWorkspaceRuntime {
       return
     }
     this._trace("switch.follow-activation", Map("command", "SwitchWorkspace", "destinationWorkspaceId", record.WorkspaceId, "runtimeRecordId", record.RuntimeRecordId, "appName", record.ExecutableName, "result", "after-event"))
+    ; The switch plans every window. The repair that the busy path requested for this activation is not needed after it.
+    if (this._stackRepairTrigger = "inactive-window-activated") {
+      this._stackRepairRequested := false
+      this._stackRepairTrigger := ""
+    }
     try this.SwitchWorkspace(record.WorkspaceId)
     catch Error as activationSwitchError
       this._reportFailure(activationSwitchError.Message)
@@ -2889,11 +2908,17 @@ class SyntheticWorkspaceRuntime {
       } else if (IsObject(this.PlacementBackend) && this.IsSwitchingEnabled() && !this._overviewOpen && record.WorkspaceId != "" && record.WorkspaceId != this.Model.GetActiveWorkspaceId()) {
         ; A switch cannot start inside event delivery or another transaction. Remember the window, so the next repair switches to its workspace instead of hiding it again (Alt+Tab).
         if (this.IsBusy() || this.IsBackgroundWorkPaused()) {
+          ; The repair is the safe path. The timer below can switch sooner, when the running operation ends.
           this._activationFollowHwnd := windowHwnd
           this._requestStackRepair(true, "inactive-window-activated")
-        } else if (IsObject(this.WindowEventService) && HasMethod(this.WindowEventService, "IsDeliveringEvent") && this.WindowEventService.IsDeliveringEvent()) {
-          ; A click on the taskbar. Switch right after this event delivery, without the full window reconciliation (it cost 0.3 to 1 s before the switch).
+          if (!this.IsBackgroundWorkPaused()) {
+            this._activationRetries := 0
+            SetTimer(this._activationTimer, -25)
+          }
+        } else if ((IsObject(this.WindowEventService) && HasMethod(this.WindowEventService, "IsDeliveringEvent") && this.WindowEventService.IsDeliveringEvent())) {
+          ; A click on the taskbar. Switch right after this event delivery or the running operation, without the full window reconciliation (it cost 0.3 to 1 s before the switch).
           this._activationFollowHwnd := windowHwnd
+          this._activationRetries := 0
           SetTimer(this._activationTimer, -1)
         } else {
           this._trace("switch.follow-activation", Map("command", "SwitchWorkspace", "destinationWorkspaceId", record.WorkspaceId, "runtimeRecordId", record.RuntimeRecordId, "appName", record.ExecutableName, "result", "direct"))

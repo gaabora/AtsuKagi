@@ -1358,8 +1358,11 @@ class SyntheticWorkspacesSwitchTests {
       events._onWinEvent(0, WindowsSyntheticWorkspaceWindowEventService.EVENT_SYSTEM_FOREGROUND, 4402, 0, 0, 0, 1)
       events.DrainPending(64, 100)
       Yunit.assert(!placement.ApplyCount && model.GetActiveWorkspaceId() != destination, "activation delivery must not recursively start a switch")
+      runtime._requestStackRepair(true, "inactive-window-activated")
       runtime.Reconcile()
       Yunit.assert(model.GetActiveWorkspaceId() = destination && placement.ApplyCount = 1, "reconciliation must perform the same guarded activation switch after delivery")
+      ; The reconciliation read every window. A requested repair must not make the switch scan them all again.
+      Yunit.assert(!runtime._stackRepairRequested && runtime._stackRepairTrigger = "", "the switch after a reconciliation drops the requested repair")
       runtime.Stop()
    }
 
