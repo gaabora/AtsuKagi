@@ -255,6 +255,10 @@ class WindowsSyntheticWorkspaceOverviewTransitionLayer {
   }
 
   _mapSurface(bounds) {
+    ; A full copy of the monitor (the switch cover): BGRA, one pixel for each screen pixel.
+    screenPixels := bounds.Get("screenPixels", 0)
+    if (screenPixels is Buffer && screenPixels.Size = 4 * bounds["width"] * bounds["height"])
+      return {Surface: this._uploadSurface(screenPixels, bounds["width"], bounds["height"]), Width: bounds["width"], Height: bounds["height"]}
     encoded := bounds.Get("zoomFrame", "")
     if (StrLen(encoded) <= 409616 && RegExMatch(encoded, "^([1-9][0-9]{0,2})x([1-9][0-9]{0,2}):([A-Za-z0-9+/]+={0,2})$", &frame)) {
       width := Integer(frame[1]), height := Integer(frame[2])
@@ -282,8 +286,10 @@ class WindowsSyntheticWorkspaceOverviewTransitionLayer {
       throw ValueError("The transition needs valid monitor bounds")
     layer := Gui("-Caption -DPIScale +ToolWindow +E0x08280020", "Haribol! - Workspace transition")
     region := bounds.Clone()
-    if (region.Has("zoomFrame"))
-      region.Delete("zoomFrame")
+    for pictureKey in ["zoomFrame", "screenPixels"] {
+      if (region.Has(pictureKey))
+        region.Delete(pictureKey)
+    }
     this._windows.Push({Gui: layer, Bounds: region})
     ; Only the composition curve should animate. Older Windows versions have no corner preference.
     DllCall("Dwmapi\DwmSetWindowAttribute", "Ptr", layer.Hwnd, "UInt", 3, "UInt*", &disabled := 1, "UInt", 4, "Int")

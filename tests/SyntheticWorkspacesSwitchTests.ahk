@@ -645,6 +645,35 @@ class SyntheticWorkspacesSwitchTests {
       Yunit.Assert(events[events.Length] = "restore", "stop puts the Windows wallpaper back")
    }
 
+   ; A switch without the overview cross-fades: the cover is up before any window moves, and it fades out after verify. The overview brings its own cover.
+   T01c_SwitchCoverHidesTheWindowMovesOfAHotkeySwitch() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      destination := model.GetWorkspaceIdForSlot("e")
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(103)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      events := []
+      runtime.SwitchCover := {Begin: (self, monitors) => (events.Push("cover"), true), Reveal: (*) => events.Push("reveal"), LastError: ""}
+      runtime.Start()
+      placement.OnVerify := (*) => events.Push("verify")
+      events.Length := 0
+      Yunit.Assert(runtime.SwitchWorkspace(destination), "the switch should commit")
+      Yunit.Assert(events.Length >= 3 && events[1] = "cover" && events[2] = "verify" && events[3] = "reveal", "cover, then the windows, then the fade")
+      reveals := 0
+      for eventName in events
+        reveals += eventName = "reveal"
+      Yunit.Assert(reveals >= 1, "the cover fades out")
+      events.Length := 0
+      runtime.SwitchWorkspace(model.GetWorkspaceIdForSlot("w"), 0, (*) => events.Push("present"))
+      for eventName in events
+        Yunit.Assert(eventName != "cover", "the overview switch has its own cover")
+      events.Length := 0
+      runtime.SwitchWorkspace(model.GetActiveWorkspaceId())
+      for eventName in events
+        Yunit.Assert(eventName != "cover", "a switch to the active workspace needs no cover")
+      runtime.Stop()
+   }
+
    ; The reveal starts as soon as verify finds the windows in place. The read-back, commit, cleanup and save come after it.
    T01b_PresentVerifiedDesktopBeforeReadBackAndSave() {
       model := CreateSyntheticWorkspaceSwitchModel()

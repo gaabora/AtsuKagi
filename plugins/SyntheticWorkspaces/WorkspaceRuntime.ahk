@@ -36,6 +36,8 @@ class SyntheticWorkspaceRuntime {
     this.PlacementBackend := placementBackend
     ; Optional. Shows the picture of the active workspace on the desktop: Apply(path, knownPictures) and Close().
     this.WallpaperBackend := 0
+    ; Optional cross-fade for a switch without the overview (Windows\SwitchCover.ahk). Begin(monitors) -> bool, Reveal().
+    this.SwitchCover := 0
     this.MonitorBackend := monitorBackend
     this.Persistence := persistence
     this.Diagnostics := IsObject(diagnostics) ? diagnostics : SyntheticWorkspaceDiagnostics()
@@ -612,15 +614,37 @@ class SyntheticWorkspaceRuntime {
     succeeded := false
     reason := ""
     this._trace("operation.start", details)
+    cover := 0
     try {
       this._requireSwitchingAvailable()
       this.Model.GetWorkspace(workspaceId)
+      ; A switch without the overview cross-fades: a copy of the screen covers the window moves and fades out when the windows are in place.
+      if (!IsObject(onPlacementCommitted) && IsObject(this.SwitchCover) && workspaceId != this.Model.GetActiveWorkspaceId()) {
+        coverStartedAt := this._diagnosticNow()
+        coverDetails := details.Clone()
+        try {
+          monitors := this._monitors.Length ? this._monitors : (IsObject(this.MonitorBackend) ? this.MonitorBackend.ReadMonitors() : [])
+          if (this.SwitchCover.Begin(monitors))
+            cover := this.SwitchCover
+        }
+        coverDetails["result"] := IsObject(cover) ? "ready" : "unavailable"
+        if (!IsObject(cover))
+          coverDetails["reason"] := this.SwitchCover.HasProp("LastError") ? this.SwitchCover.LastError : ""
+        this._trace("switch.cover", coverDetails, coverStartedAt, "debug")
+        if (IsObject(cover))
+          onPlacementCommitted := ObjBindMethod(cover, "Reveal")
+      }
       succeeded := this._runSwitchTransaction(workspaceId, Map(), false, 0, details, 0, true, onPlacementCommitted)
       return succeeded
     } catch Error as operationError {
       reason := operationError.Message
       throw operationError
-    } finally this._finishDiagnosticOperation(details, startedAt, succeeded, reason)
+    } finally {
+      ; Also after a failure: the copy must never stay on the screen.
+      if (IsObject(cover))
+        try cover.Reveal()
+      this._finishDiagnosticOperation(details, startedAt, succeeded, reason)
+    }
   }
 
   RequestWorkspaceSwitch(workspaceId) {

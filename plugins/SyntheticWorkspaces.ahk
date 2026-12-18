@@ -4,6 +4,7 @@
 #Include SyntheticWorkspaces\Windows\WindowEventService.ahk
 #Include SyntheticWorkspaces\Windows\WorkspacePlacementBackend.ahk
 #Include SyntheticWorkspaces\Windows\WallpaperBackend.ahk
+#Include SyntheticWorkspaces\Windows\SwitchCover.ahk
 #Include SyntheticWorkspaces\InputBindings.ahk
 #Include SyntheticWorkspaces\Windows\InputBackend.ahk
 #Include SyntheticWorkspaces\WorkspacePersistence.ahk
@@ -124,6 +125,9 @@ class SyntheticWorkspaces extends AKPlugin {
     workspaceRuntime.TilingEnabled := this._useOverviewV2 && (tilingValue = true || StrLower(Trim("" tilingValue)) = "true")
     autoValue := this.Config.Has("StrictTilesAutoArrange") ? this.Config["StrictTilesAutoArrange"] : false
     workspaceRuntime.StrictTilesAutoArrange := autoValue = true || StrLower(Trim("" autoValue)) = "true"
+    this._switchCover := WindowsSyntheticWorkspaceSwitchCover()
+    this._switchRuntime := workspaceRuntime
+    this._configureSwitchCover()
     workspaceRuntime.WallpaperBackend := WindowsSyntheticWorkspaceWallpaperBackend((configDirectory != "" ? configDirectory : A_ScriptDir) "\synthetic-workspaces.wallpaper.ini", A_AppData "\Haribol\Wallpapers")
     workspaceRuntime.StartupProgress := this._reportStartupStage.Bind(this)
     workspaceRuntime.OnFailure := this._reportRuntimeFailure.Bind(this)
@@ -439,7 +443,7 @@ class SyntheticWorkspaces extends AKPlugin {
   }
 
   OnConfigChanged(key, value) {
-    if (key = "OverviewFadeToBlackMs" || key = "OverviewRevealDesktopMs" || key = "OverviewTransitionMode" || key = "OverviewMotion") {
+    if (key = "OverviewFadeToBlackMs" || key = "OverviewRevealDesktopMs" || key = "OverviewTransitionMode" || key = "OverviewMotion" || key = "SwitchMotion") {
       this._configureOverviewTransition()
       return
     }
@@ -660,6 +664,7 @@ class SyntheticWorkspaces extends AKPlugin {
   }
 
   _configureOverviewTransition() {
+    this._configureSwitchCover()
     if (!this._useOverviewV2 || !IsObject(this._overviewHost))
       return
     this._overviewHost.FadeToBlackMs := this._readTransitionMs("OverviewFadeToBlackMs")
@@ -669,6 +674,17 @@ class SyntheticWorkspaces extends AKPlugin {
     motion := this.Config.Has("OverviewMotion") ? StrLower(Trim("" this.Config["OverviewMotion"])) : "system"
     this._overviewHost.MotionMode := motion = "on" ? "on" : "system"
     this._copyTransitionSettings(this._overviewProcess)
+  }
+
+  ; SwitchMotion=fade: a switch without the overview cross-fades over OverviewRevealDesktopMs. OverviewMotion decides if it follows the Windows animation setting.
+  _configureSwitchCover() {
+    if (!this.HasOwnProp("_switchCover") || !IsObject(this._switchCover) || !this.HasOwnProp("_switchRuntime") || !IsObject(this._switchRuntime))
+      return
+    mode := this.Config.Has("SwitchMotion") ? StrLower(Trim("" this.Config["SwitchMotion"])) : "fade"
+    motion := this.Config.Has("OverviewMotion") ? StrLower(Trim("" this.Config["OverviewMotion"])) : "system"
+    this._switchCover.RevealMs := this._readTransitionMs("OverviewRevealDesktopMs")
+    this._switchCover.FollowSystemMotion := motion != "on"
+    this._switchRuntime.SwitchCover := mode = "off" ? 0 : this._switchCover
   }
 
   _copyTransitionSettings(proxy) {
@@ -766,6 +782,7 @@ class SyntheticWorkspaces extends AKPlugin {
 
   _isInternalWorkspaceWindow(windowHwnd) {
     return (IsObject(this._placementBackend) && this._placementBackend.IsInternalWindow(windowHwnd)) || (IsObject(this._overviewHost) && this._overviewHost.IsInternalWindow(windowHwnd))
+      || (this.HasOwnProp("_switchCover") && IsObject(this._switchCover) && this._switchCover.IsInternalWindow(windowHwnd))
       || (IsObject(this._overviewProcess) && this._overviewProcess.IsInternalWindow(windowHwnd))
       || (IsObject(this._panelHost) && this._panelHost.IsInternalWindow(windowHwnd))
       || (IsObject(this._panelTrayHost) && this._panelTrayHost.Hwnd = windowHwnd)
