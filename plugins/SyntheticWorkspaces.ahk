@@ -337,9 +337,14 @@ class SyntheticWorkspaces extends AKPlugin {
     }
     try {
       this._reportStartupStage("Starting workspace services")
+      ; The panel space is taken first, so the startup placement already uses the final work area.
+      if (IsObject(this._panelHost) && IsObject(this._panelRuntime) && HasMethod(this._panelHost, "ReserveSpace"))
+        try this._panelHost.ReserveSpace(this._panelRuntime.Settings)
       return this._service.Start()
     }
     catch Error as startError {
+      if (IsObject(this._panelHost) && HasMethod(this._panelHost, "ReleaseSpace"))
+        try this._panelHost.ReleaseSpace()
       this._unregisterExitCallback()
       this._finishFailedStartup(startError.Message, startError)
       throw startError
@@ -751,6 +756,7 @@ class SyntheticWorkspaces extends AKPlugin {
       return true
     } catch Error as panelError {
       try this._panelRuntime.Stop()
+      try this._panelHost.ReleaseSpace()
       if (IsObject(this._diagnostics))
         this._diagnostics.Write("panel.failure", Map("reason", panelError.Message, "where", SyntheticWorkspaces.DescribeStack(panelError)), -1, "error")
       try this.outputDebugLine(SyntheticWorkspaces.LOG_ERROR, "The Haribol panel could not start: " panelError.Message, Map("source", "SyntheticWorkspaces"))

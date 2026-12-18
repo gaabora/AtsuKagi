@@ -15,6 +15,8 @@ class WindowsSyntheticWorkspacePanelHost {
     this._monitorBackend := IsObject(monitorBackend) ? monitorBackend : WindowsSyntheticWorkspaceMonitorBackend()
     this._iconResolver := iconResolver
     this._views := []
+    ; Hidden app bars that hold the panel space until the panel views take it (ReserveSpace).
+    this._reserved := []
     this._commandCallback := 0
     this._latestState := Map()
     this._settings := Map()
@@ -56,6 +58,8 @@ class WindowsSyntheticWorkspacePanelHost {
         }
         this._views.Push(view)
       }
+      ; The views take the space from the reservation: release it right before they register.
+      this.ReleaseSpace()
       for view in this._views
         this._place(view, true)
       if (this._settings["autoHide"])
@@ -72,7 +76,34 @@ class WindowsSyntheticWorkspacePanelHost {
     return true
   }
 
+  ; Takes the panel space before the panel exists. The workspace runtime places the windows at startup, seconds before the panel page is ready.
+  ; Without the reservation the work area becomes smaller after that placement, and the windows are placed again: they jump twice. Open gives the space to the panel views.
+  ReserveSpace(settings) {
+    this.ReleaseSpace()
+    if (!settings["reserveSpace"] || settings["autoHide"])
+      return 0
+    this._settings := settings
+    for monitor in this._selectedMonitors() {
+      holder := Gui("-Caption +ToolWindow")
+      view := {Monitor: monitor, Hwnd: holder.Hwnd, AppBar: false, Gui: holder}
+      this._reserved.Push(view)
+      left := monitor["left"], top := monitor["top"], right := monitor["right"], bottom := monitor["bottom"]
+      this._registerSpace(view, &left, &top, &right, &bottom)
+    }
+    return this._reserved.Length
+  }
+
+  ReleaseSpace() {
+    for view in this._reserved {
+      if (view.AppBar)
+        try DllCall("Shell32\SHAppBarMessage", "UInt", 1, "Ptr", this._appBarData(view), "UPtr")
+      try view.Gui.Destroy()
+    }
+    this._reserved := []
+  }
+
   Close() {
+    this.ReleaseSpace()
     this._generation += 1
     this._opening := false
     this._replaceAgain := false
@@ -356,9 +387,22 @@ class WindowsSyntheticWorkspacePanelHost {
 
   _place(view, show:=false) {
     monitor := view.Monitor
+    left := monitor["left"], top := monitor["top"], right := monitor["right"], bottom := monitor["bottom"]
+    this._registerSpace(view, &left, &top, &right, &bottom)
+    view.Rect := Map("left", left, "top", top, "right", right, "bottom", bottom)
+    view.Gui.Show("NA x" left " y" top " w" (right - left) " h" (bottom - top))
+    this._fit(view)
+    view.Shown := true
+    view.Hidden := false
+    view.LeftAt := 0
+    if (this._settings["autoHide"] && !show)
+      this._hideView(view)
+  }
+
+  ; Cuts the monitor rectangle to the panel edge. With reserveSpace, registers the view as an app bar, so the rectangle is the one Windows gives.
+  _registerSpace(view, &left, &top, &right, &bottom) {
     thickness := this._thickness()
     edge := this._settings["edge"]
-    left := monitor["left"], top := monitor["top"], right := monitor["right"], bottom := monitor["bottom"]
     switch edge {
       case "bottom": top := bottom - thickness
       case "top": bottom := top + thickness
@@ -390,14 +434,6 @@ class WindowsSyntheticWorkspacePanelHost {
         left := NumGet(data, rectOffset, "Int"), top := NumGet(data, rectOffset + 4, "Int"), right := NumGet(data, rectOffset + 8, "Int"), bottom := NumGet(data, rectOffset + 12, "Int")
       }
     }
-    view.Rect := Map("left", left, "top", top, "right", right, "bottom", bottom)
-    view.Gui.Show("NA x" left " y" top " w" (right - left) " h" (bottom - top))
-    this._fit(view)
-    view.Shown := true
-    view.Hidden := false
-    view.LeftAt := 0
-    if (this._settings["autoHide"] && !show)
-      this._hideView(view)
   }
 
   _fit(view) {
