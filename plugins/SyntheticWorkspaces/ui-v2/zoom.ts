@@ -20,10 +20,15 @@ const transform = (space: Space) => {
   const index = slots.indexOf(space.slot);
   return `translate(${-100 * (index % 3)}%, ${-100 * Math.floor(index / 3)}%) scale(${zoomScale})`;
 };
-// The host can ask for motion also when Windows animations are off (setting OverviewMotion=on). Then the view does not follow prefers-reduced-motion for the zoom.
-let forceMotion = false;
-export function setMotion(value: unknown) { forceMotion = value === true; return true; }
-const duration = (value: unknown) => natural(value) && value <= 500 && (forceMotion || !matchMedia('(prefers-reduced-motion: reduce)').matches) ? value : 0;
+// The host sets the motion mode (setting OverviewMotion). true: animate also when Windows animations are off. 'off': no animation at all. Else follow prefers-reduced-motion.
+let motionMode: 'system' | 'on' | 'off' = 'system';
+export function setMotion(value: unknown) {
+  motionMode = value === true ? 'on' : value === 'off' ? 'off' : 'system';
+  if (typeof document !== 'undefined') document.documentElement.classList.toggle('no-motion', motionMode === 'off');
+  return true;
+}
+export const reducedMotion = () => motionMode === 'off' || (motionMode !== 'on' && matchMedia('(prefers-reduced-motion: reduce)').matches);
+const duration = (value: unknown) => natural(value) && value <= 500 && !reducedMotion() ? value : 0;
 
 export function resetZoom() {
   motion?.cancel();

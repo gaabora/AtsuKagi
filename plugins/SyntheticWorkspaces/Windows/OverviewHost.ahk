@@ -224,7 +224,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
       prepareStartedAt := A_TickCount
       this._thumbnailScopeCurrent := false
       argumentsText := this._stringify(this._scopeState(state)) "," this._stringify(this._openingWarmThumbnailReferences()) "," this._openZoomMs()
-      this._sendDelivery("transition", "setMotion", this.MotionMode = "on" ? "true" : "false")
+      this._sendDelivery("transition", "setMotion", this._motionArgument())
       this._sendDelivery("state", "prepareOpen", argumentsText)
       this._exitMap := 0
       this._sendDelivery("transition", "setExitZoom", this.DesktopTransitionMode = "zoom" ? "true" : "false")
@@ -1044,7 +1044,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
     }
     this._sendViewActivity(this._latestActivity)
     if (this._renderer = "v2") {
-      this._sendDelivery("transition", "setMotion", this.MotionMode = "on" ? "true" : "false")
+      this._sendDelivery("transition", "setMotion", this._motionArgument())
       this._sendDelivery("transition", "setExitZoom", this.DesktopTransitionMode = "zoom" ? "true" : "false")
     }
     if (this._renderer = "v2" && this.DesktopTransitionMode = "zoom") {
@@ -1493,7 +1493,10 @@ class WindowsSyntheticWorkspaceOverviewHost {
 
   _createTransitionLayer(bounds) => WindowsSyntheticWorkspaceOverviewTransitionLayer(bounds)
   _isTransitionViewVisible(windowHwnd) => DllCall("IsWindowVisible", "Ptr", windowHwnd) && !DllCall("IsIconic", "Ptr", windowHwnd)
-  _useTransitionMotion() => this.MotionMode = "on" || DllCall("SystemParametersInfoW", "UInt", 0x1042, "UInt", 0, "Int*", &animations := 0, "UInt", 0) && animations
+  ; "on": always animate. "off": never animate (instant overview and switch). "system": follow the Windows animation setting.
+  _useTransitionMotion() => this.MotionMode != "off" && (this.MotionMode = "on" || DllCall("SystemParametersInfoW", "UInt", 0x1042, "UInt", 0, "Int*", &animations := 0, "UInt", 0) && animations)
+
+  _motionArgument() => this.MotionMode = "on" ? "true" : this.MotionMode = "off" ? "`"off`"" : "false"
   _waitTransitionFrame() => Sleep(8)
 
   _cancelDesktopTransition(expected:=0) {

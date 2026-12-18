@@ -107,6 +107,7 @@ button:focus-visible, select:focus-visible, summary:focus-visible, [tabindex]:fo
 .journal-actions { display: flex; align-items: center; gap: 4px; padding: 0 8px 4px; }
 #journal-lines { max-height: clamp(100px, 14vh, 160px); margin: 0; overflow: auto; padding: 5px 8px; font: 11px/1.5 Consolas, monospace; color: #c3d0df; }
 .clipboard-field { position: fixed; opacity: 0; pointer-events: none; }
+/* OverviewMotion=off: no animation, also when Windows has them on. */.no-motion .window-rect, :root.no-motion .tile-target, :root.no-motion .tile-target::before { transition: none; }
 @media (prefers-reduced-motion: no-preference) {
   .window-rect:not(.drag-ghost) { transition: filter 100ms ease-out; }
   .window-rect.tile-motion { transition: transform var(--dock-motion), filter 100ms ease-out; }

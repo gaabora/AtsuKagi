@@ -585,6 +585,9 @@ class SyntheticWorkspaceOverviewRuntime {
   _beginDesktopTransition(context, workspaceId:="") {
     if (!this.UseOverviewV2 || !HasMethod(this.Host, "BeginDesktopTransition") || !HasMethod(this.Host, "FinishDesktopTransition"))
       return 0
+    ; OverviewMotion=off: no cover. The open overview hides the window moves, and it closes at once when the windows are in place.
+    if (this.Host.HasProp("MotionMode") && this.Host.MotionMode = "off")
+      return 0
     sessionId := this._overviewSessionId
     startedAt := this._diagnosticNow()
     ready := false

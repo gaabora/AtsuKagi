@@ -38,6 +38,9 @@ class SyntheticWorkspaceRuntime {
     this.WallpaperBackend := 0
     ; Optional cross-fade for a switch without the overview (Windows\SwitchCover.ahk). Begin(monitors) -> bool, Reveal().
     this.SwitchCover := 0
+    ; True for a reload of Haribol: Stop leaves the windows of other workspaces outside the monitors and keeps the wallpaper, and the next start hides them there again. So a reload does not show every window for a moment.
+    this.KeepHiddenWindowsOnStop := false
+    this._startupKeptHidden := []
     this.MonitorBackend := monitorBackend
     this.Persistence := persistence
     this.Diagnostics := IsObject(diagnostics) ? diagnostics : SyntheticWorkspaceDiagnostics()
@@ -136,6 +139,7 @@ class SyntheticWorkspaceRuntime {
         else
           this._savePersistedState(false)
       }
+      this._startupKeptHidden := []
       this._reportStartupStage("The workspace runtime is ready")
       this._startThumbnails()
       return true
@@ -143,6 +147,12 @@ class SyntheticWorkspaceRuntime {
       this._isRunning := false
       if (IsObject(this.WindowEventService))
         try this.WindowEventService.Stop()
+      ; A failed start must not leave windows outside the monitors.
+      if (this._startupKeptHidden.Length && IsObject(this.PlacementBackend))
+        try this.PlacementBackend.ReturnWindowsOnScreen(this._startupKeptHidden)
+      this._startupKeptHidden := []
+      if (IsObject(this.PlacementBackend) && HasProp(this.PlacementBackend, "KeepHiddenOnClose"))
+        this.PlacementBackend.KeepHiddenOnClose := false
       try this._closePlacementBackend()
       this.Cache.Clear()
       try this._closeWindowBackend()
@@ -167,13 +177,23 @@ class SyntheticWorkspaceRuntime {
     if (!this._transactionGuard)
       this._savePersistedState(true, false)
     ; The hand-off keeps the workspace of windows without a stable profile across a restart of Haribol.
-    if (!this._transactionGuard && this.IsSwitchingEnabled() && IsObject(this.Persistence) && HasMethod(this.Persistence, "WriteHandoff"))
-      try this.Persistence.WriteHandoff()
+    handoffWritten := false
+    if (!this._transactionGuard && this.IsSwitchingEnabled() && IsObject(this.Persistence) && HasMethod(this.Persistence, "WriteHandoff")) {
+      try {
+        this.Persistence.WriteHandoff()
+        handoffWritten := true
+      }
+    }
+    ; Without a hand-off the next start cannot find the workspace of every window, so the windows must come back.
+    keepHidden := this.KeepHiddenWindowsOnStop && handoffWritten
+    this.KeepHiddenWindowsOnStop := false
+    if (IsObject(this.PlacementBackend) && HasProp(this.PlacementBackend, "KeepHiddenOnClose"))
+      this.PlacementBackend.KeepHiddenOnClose := keepHidden
     ; The placement backend returns hidden windows to their desired frames below. A frame staged in the overview is newer: the next start keeps the frame it finds on the screen.
     if (!this._transactionGuard)
       try this._takeDeferredPlacementsForRestore()
     this._isRunning := false
-    if (IsObject(this.WallpaperBackend))
+    if (IsObject(this.WallpaperBackend) && !keepHidden)
       try this.WallpaperBackend.Close()
     stopError := 0
     if (IsObject(this.WindowEventService)) {
@@ -3509,6 +3529,8 @@ class SyntheticWorkspaceRuntime {
       return 0
     fallbackMonitorKey := IsObject(this.MonitorBackend) && HasMethod(this.MonitorBackend, "GetFallbackMonitorKey") ? this.MonitorBackend.GetFallbackMonitorKey(this._monitors) : ""
     requests := []
+    this._startupKeptHidden := []
+    activeWorkspaceId := this.Model.GetActiveWorkspaceId()
     for record in this.Cache.GetAll() {
       observed := record.State.Observed
       if (!this._isManageableRecord(record) || record.OwnerDecoration || !record.Pid || !observed.Get("visible", false) || observed.Get("minimized", false) || observed.Get("cloaked", false) || !this._isOutsideMonitors(observed.Get("geometry", Map())))
@@ -3520,8 +3542,17 @@ class SyntheticWorkspaceRuntime {
         frame := this._readOnScreenFrame(observed["geometry"])
       else
         continue
-      requests.Push(Map("hwnd", record.Hwnd, "pid", record.Pid, "frame", frame))
+      request := Map("hwnd", record.Hwnd, "pid", record.Pid, "frame", frame)
+      ; A saved window of another workspace (after a reload) stays outside: the first switch keeps it hidden there, with this frame as its visible frame. A failed start returns it.
+      if (placement is Map && record.WorkspaceId != "" && record.WorkspaceId != activeWorkspaceId && this._isKnownWorkspace(record.WorkspaceId)) {
+        record.State.Desired["geometry"] := this._cloneValue(frame)
+        this._startupKeptHidden.Push(request)
+        continue
+      }
+      requests.Push(request)
     }
+    if (this._startupKeptHidden.Length)
+      this._trace("startup.hidden-windows-kept", 0, -1, "debug", Map("count", this._startupKeptHidden.Length))
     if (!requests.Length)
       return 0
     this._reportStartupStage("Returning hidden windows to the screen")
@@ -3533,6 +3564,14 @@ class SyntheticWorkspaceRuntime {
     }
     this._trace("startup.hidden-windows-returned", 0, -1, "warning", Map("count", movedHwnds.Length, "pendingCount", requests.Length))
     return movedHwnds.Length
+  }
+
+  _isKnownWorkspace(workspaceId) {
+    for knownId in this.Model.GetWorkspaceIds() {
+      if (knownId = workspaceId)
+        return true
+    }
+    return false
   }
 
   _reportStartupStage(stage) {

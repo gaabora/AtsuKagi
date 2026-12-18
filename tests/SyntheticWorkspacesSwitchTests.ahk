@@ -234,6 +234,22 @@ class SyntheticWorkspaceBusyActivationEvents {
    }
 }
 
+class SyntheticWorkspaceHandoffPersistenceDouble {
+   Handoffs := 0
+   FailHandoff := false
+   Attach(runtime) => true
+   Open() => true
+   Close() => true
+   ResolveWindows() => false
+   Save(immediate:=false) => true
+   WriteHandoff() {
+      if (this.FailHandoff)
+         throw Error("hand-off failed")
+      this.Handoffs += 1
+      return true
+   }
+}
+
 class SyntheticWorkspacePlacementBackendTestDouble {
    __New() {
       this.StartCount := 0
@@ -620,6 +636,25 @@ class SyntheticWorkspacesSwitchTests {
       Yunit.Assert(model.GetActiveWorkspaceId() = destination, "the switch follows the activated window")
       Yunit.Assert(events.Reconciliations = 0, "no full reconciliation before the switch")
       runtime.Stop()
+   }
+
+   ; A reload keeps the hidden windows outside the monitors, but only with a written hand-off. A normal stop returns them.
+   T01e_ReloadKeepsHiddenWindowsOnlyWithAHandoff() {
+      for handoffFails in [false, true, false] {
+         model := CreateSyntheticWorkspaceSwitchModel()
+         snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(101)])
+         placement := SyntheticWorkspacePlacementBackendTestDouble()
+         placement.KeepHiddenOnClose := false
+         persistence := SyntheticWorkspaceHandoffPersistenceDouble()
+         persistence.FailHandoff := handoffFails
+         runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement, 0, persistence)
+         runtime.Start()
+         reload := A_Index < 3
+         runtime.KeepHiddenWindowsOnStop := reload
+         runtime.Stop()
+         Yunit.Assert(placement.KeepHiddenOnClose = (reload && !handoffFails), "keep hidden windows: reload=" reload " handoffFails=" handoffFails)
+         Yunit.Assert(!runtime.KeepHiddenWindowsOnStop, "the request is used once")
+      }
    }
 
    T01_SuccessCommitsOnlyAfterApplyAndVerify() {

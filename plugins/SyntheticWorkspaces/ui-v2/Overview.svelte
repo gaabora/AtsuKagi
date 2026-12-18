@@ -7,6 +7,7 @@
   import { loadedIconAccent, outlineSpaces, windowOutline } from './outline';
   import { project, type Rect } from './geometry';
   import { hasTile, tileArea, tileDividers, type TileDivider } from './tile-layout';
+  import { reducedMotion } from './zoom';
 
   const { controller }: { controller: Controller } = $props();
   let choice = $state('');
@@ -71,7 +72,7 @@
     function update(next?: HTMLImageElement) {
       if (!next) { node.replaceChildren(); return; }
       if (node.firstChild === next) return;
-      const fadeIn = !node.firstChild && !shownImages.has(next) && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const fadeIn = !node.firstChild && !shownImages.has(next) && !reducedMotion();
       shownImages.add(next);
       next.alt = '';
       next.className = 'window-thumbnail';

@@ -2,7 +2,7 @@ import { equalRect, fitToWorkArea, matchesResizeGesture, moveCandidate, nearestE
 import { inputs, id, natural, packet, parseActivity, parseReply, parseSnapshot, slots, text, isColor, isMode, type Activity, type Command, type Direction, type Input, type Reply, type Slot, type Snapshot, type Space, type WindowCard } from './protocol';
 import { decodeImage, Thumbnails } from './thumbnails';
 import { addToStrict, evenSeam, fitIncoming, moveSeam, resizeTiled, sameHit, settleMs, strictDock, strictHit, type StrictHit } from './strict-tiles';
-import { exitMap, playZoomOut, prepareZoomIn, zoomOut } from './zoom';
+import { exitMap, playZoomOut, prepareZoomIn, reducedMotion, zoomOut } from './zoom';
 import { autoTileRoot, dockTile, hasTile, parseTileRoot, removeTile, tileArea, tileFrames, tileHit, type TileDivider, type TileEdge, type TileRoot } from './tile-layout';
 
 export type RefusalCode = 'tile-too-small' | 'tile-split-limit' | 'no-drop-target' | 'action-unavailable' | 'source-changed' | 'tile-changed' | 'resize-blocked' | 'move-blocked' | 'fixed-layout' | 'maximized-same-workspace' | 'other';
@@ -958,7 +958,7 @@ export class Controller {
 
   private returnGhost(gesture: Gesture, reason = '', cursor?: Point) {
     const ghost = this.ghost;
-    if (!ghost || !this.sourceIsCurrent(gesture) || matchMedia('(prefers-reduced-motion: reduce)').matches) { this.cancel(reason); return; }
+    if (!ghost || !this.sourceIsCurrent(gesture) || reducedMotion()) { this.cancel(reason); return; }
     const visual = cursor && gesture.kind === 'move' ? dragVisual(cursor, gesture) : ghost.candidate.visual;
     this.ghost = { ...ghost, workspaceId: '', candidate: { ...ghost.candidate, visual }, pending: true, tile: undefined, landing: undefined, shifts: undefined };
     this.drop = { session: gesture.session };
@@ -1053,7 +1053,7 @@ export class Controller {
     const image = document.querySelector<HTMLElement>('[data-ghost]');
     const bounds = card?.getBoundingClientRect();
     const start = ghost.candidate.visual;
-    if (!bounds || !image?.animate || matchMedia('(prefers-reduced-motion: reduce)').matches ||
+    if (!bounds || !image?.animate || reducedMotion() ||
       ['left', 'top', 'width', 'height'].every(field => Math.abs(bounds[field as keyof Rect] - start[field as keyof Rect]) < .75)) {
       this.clearDrop(); this.render(); return;
     }

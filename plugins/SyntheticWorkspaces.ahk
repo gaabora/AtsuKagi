@@ -673,7 +673,7 @@ class SyntheticWorkspaces extends AKPlugin {
     mode := this.Config.Has("OverviewTransitionMode") ? StrLower(Trim("" this.Config["OverviewTransitionMode"])) : "zoom"
     this._overviewHost.DesktopTransitionMode := mode = "fade" ? "fade" : "zoom"
     motion := this.Config.Has("OverviewMotion") ? StrLower(Trim("" this.Config["OverviewMotion"])) : "system"
-    this._overviewHost.MotionMode := motion = "on" ? "on" : "system"
+    this._overviewHost.MotionMode := motion = "on" || motion = "off" ? motion : "system"
     this._copyTransitionSettings(this._overviewProcess)
   }
 
@@ -685,6 +685,9 @@ class SyntheticWorkspaces extends AKPlugin {
     motion := this.Config.Has("OverviewMotion") ? StrLower(Trim("" this.Config["OverviewMotion"])) : "system"
     this._switchCover.RevealMs := this._readTransitionMs("OverviewRevealDesktopMs")
     this._switchCover.FollowSystemMotion := motion != "on"
+    ; OverviewMotion=off asks for instant switches: no cross-fade either.
+    if (motion = "off")
+      mode := "off"
     this._switchRuntime.SwitchCover := mode = "off" ? 0 : this._switchCover
     ; Make the cover layer a moment after start, so the first switch only copies the screen.
     if (mode != "off")
@@ -702,6 +705,7 @@ class SyntheticWorkspaces extends AKPlugin {
     proxy.FadeToBlackMs := this._overviewHost.FadeToBlackMs
     proxy.RevealDesktopMs := this._overviewHost.RevealDesktopMs
     proxy.DesktopTransitionMode := this._overviewHost.DesktopTransitionMode
+    proxy.MotionMode := this._overviewHost.MotionMode
   }
 
   _readTransitionMs(key) {
@@ -993,7 +997,10 @@ class SyntheticWorkspaces extends AKPlugin {
     this._exitRegistered := false
   }
 
-  _onExit(*) {
+  _onExit(exitReason:="", *) {
+    ; A reload starts Haribol again at once: the windows of other workspaces can stay hidden.
+    if (exitReason = "Reload" && this.HasOwnProp("_switchRuntime") && IsObject(this._switchRuntime))
+      this._switchRuntime.KeepHiddenWindowsOnStop := true
     try this._shutdown()
     return 0
   }

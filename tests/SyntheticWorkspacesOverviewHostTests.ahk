@@ -583,6 +583,18 @@ class SyntheticWorkspacesOverviewHostTests {
     } finally host.Close()
   }
 
+  ; OverviewMotion=off: no zoom and no fades, and the view gets "off" for its own animations.
+  T33b_MotionOffTurnsEveryTransitionOff() {
+    host := WindowsSyntheticWorkspaceOverviewHost(0, 0, "..\ui-v2")
+    try {
+      host.MotionMode := "off"
+      host.DesktopTransitionMode := "zoom"
+      Yunit.assert(!host._useTransitionMotion() && host._openZoomMs() = 0 && host._motionArgument() = "`"off`"", "off turns the zoom and fades off")
+      host.MotionMode := "on"
+      Yunit.assert(host._useTransitionMotion() && host._motionArgument() = "true", "on always animates")
+    } finally host.Close()
+  }
+
   T34_V2UsesOnlyFixedAssetsAndPassesTrustedMonitorForResize() {
     view := SyntheticOverviewHostWebViewDouble()
     host := SyntheticOverviewMultiHostTestAdapter(view, "v2")

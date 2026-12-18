@@ -431,13 +431,17 @@ class WindowsSyntheticWorkspacePlacementBackend {
     return true
   }
 
+  ; True only for a reload of Haribol (see WorkspaceRuntime.KeepHiddenWindowsOnStop): close leaves the hidden windows outside the monitors.
+  KeepHiddenOnClose := false
+
   EmergencyRestore(records) {
     this.RemoveAllCovers()
     restoreSucceeded := true
     recordsByHwnd := Map()
     for record in records
       recordsByHwnd[record.Hwnd] := record
-    restoreSucceeded := this._restoreHiddenFrames(recordsByHwnd)
+    if (!this.KeepHiddenOnClose)
+      restoreSucceeded := this._restoreHiddenFrames(recordsByHwnd)
     this._hiddenByHwnd := Map()
     for windowHwnd, originalTopmost in this._temporaryTopmostByHwnd {
       cleanupTopmost := recordsByHwnd.Has(windowHwnd) ? !!recordsByHwnd[windowHwnd].State.Desired.Get("topmost", originalTopmost) : originalTopmost
