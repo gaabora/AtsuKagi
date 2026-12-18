@@ -145,6 +145,8 @@ class SyntheticWorkspaces extends AKPlugin {
     this._overviewRuntime.SettingsService := settingsService
     thumbnailWorker := WindowsSyntheticWorkspaceThumbnailCaptureWorker()
     thumbnails := SyntheticWorkspaceThumbnailCoordinator(workspaceRuntime, thumbnailWorker, persistence.GetThumbnailMode.Bind(persistence), this._overviewRuntime.PublishThumbnail.Bind(this._overviewRuntime))
+    thumbnails.StorePath := (configDirectory != "" ? configDirectory : A_ScriptDir) "\synthetic-workspaces.thumbnails.cache"
+    thumbnails.BackgroundCapture := true
     workspaceRuntime.ThumbnailCoordinator := thumbnails
     this._overviewRuntime.ThumbnailCoordinator := thumbnails
     this._overviewRuntime.OnOpenChanged := this._setOverviewInputOpen.Bind(this)

@@ -13,3 +13,4 @@ synthetic-workspaces.json
 synthetic-workspaces.json.*.tmp*
 synthetic-workspaces.handoff.json*
 node_modules/
+synthetic-workspaces.thumbnails.cache*

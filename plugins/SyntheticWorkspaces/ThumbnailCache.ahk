@@ -113,6 +113,24 @@ class SyntheticWorkspaceThumbnailCache {
     return true
   }
 
+  ; Put a saved image (from the file of an earlier run) in a row that has no image yet.
+  Seed(runtimeRecordId, dataUri) {
+    row := this._rows.Get(runtimeRecordId, 0)
+    if (!IsObject(row) || row.image != "" || Type(dataUri) != "String" || 2 * StrLen(dataUri) > this._byteLimit || !RegExMatch(dataUri, "^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}\z"))
+      return false
+    this._cachedBytes += 2 * StrLen(dataUri)
+    row.image := dataUri
+    row.imageGeneration := ++this._lastGeneration
+    this._trimImages(0)
+    return true
+  }
+
+  ; Width and height of the window when its row was last observed.
+  GetSize(runtimeRecordId) {
+    row := this._rows.Get(runtimeRecordId, 0)
+    return IsObject(row) ? [row.width, row.height] : 0
+  }
+
   GetImage(runtimeRecordId) {
     row := this._rows.Get(runtimeRecordId, 0)
     return IsObject(row) ? row.image : ""

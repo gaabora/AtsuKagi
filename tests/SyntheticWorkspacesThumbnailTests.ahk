@@ -430,6 +430,94 @@ class SyntheticWorkspacesThumbnailTests {
     Yunit.Assert(!fixture.Worker.Jobs.Length && !fixture.Coordinator._prehide.Count, "Windows cannot capture a minimized window; it keeps its last image")
   }
 
+  T25_AWindowOutsideTheMonitorsKeepsItsImage() {
+    fixture := WorkspaceThumbnailCoordinatorFixture()
+    record := fixture.AddRecord()
+    fixture.Show(record)
+    fixture.Advance(1)
+    fixture.Complete(1)
+    fixture.OffMonitors := true
+    fixture.Mode := "slow"
+    fixture.Coordinator.RefreshPolicies()
+    fixture.Advance(1)
+    fixture.Advance(SyntheticWorkspaceThumbnailCache.SlowRefreshMs)
+    fixture.Advance(1)
+    Yunit.Assert(fixture.Worker.Jobs.Length = 1, "a hidden window with an image is not captured: the capture would be empty")
+    image := fixture.Coordinator.GetImage(record.RuntimeRecordId)
+    Yunit.Assert(image is Map && image["dataUri"] != "", "the image from the time on the monitor stays")
+    second := fixture.AddRecord(200, 2000)
+    fixture.Coordinator.SetPreviewVisible(Map(second.RuntimeRecordId, true))
+    fixture.Advance(1)
+    fixture.Complete(2)
+    fixture.Coordinator._images.Require(second.RuntimeRecordId)
+    fixture.Coordinator.RefreshPolicies()
+    fixture.Advance(1)
+    fixture.Advance(1)
+    Yunit.Assert(fixture.Coordinator.GetImage(second.RuntimeRecordId) is Map, "an empty capture never removes the image of a window outside the monitors")
+  }
+
+  T26_ImagesSurviveARestartInOneFile() {
+    path := A_Temp "\haribol-thumbnail-test-" A_TickCount ".cache"
+    try {
+      fixture := WorkspaceThumbnailCoordinatorFixture()
+      fixture.Coordinator.StorePath := path
+      record := fixture.AddRecord(A_ScriptHwnd, 1000)
+      fixture.Show(record)
+      fixture.Advance(1)
+      fixture.Complete(1)
+      Yunit.Assert(!FileExist(path), "no write while the image is new: the file is written rarely")
+      fixture.Coordinator.Stop()
+      Yunit.Assert(FileExist(path), "stop writes the images")
+      next := WorkspaceThumbnailCoordinatorFixture()
+      next.Coordinator.Stop()
+      next.Coordinator.StorePath := path
+      next.Coordinator.Start()
+      again := next.AddRecord(A_ScriptHwnd, 1000)
+      next.Show(again)
+      next.Advance(1)
+      next.Advance(1)
+      image := next.Coordinator.GetImage(again.RuntimeRecordId)
+      Yunit.Assert(image is Map && image["dataUri"] = "data:image/jpeg;base64,AAAA", "the same window gets its saved image at once")
+      Yunit.Assert(next.Updates.Length >= 1 && next.Updates[1].uri != "", "the overview receives the saved image")
+      other := WorkspaceThumbnailCoordinatorFixture()
+      other.Coordinator.Stop()
+      other.Coordinator.StorePath := path
+      other.Coordinator.Start()
+      resized := other.AddRecord(A_ScriptHwnd, 1000, 1000, 700)
+      other.Show(resized)
+      other.Advance(1)
+      Yunit.Assert(!(other.Coordinator.GetImage(resized.RuntimeRecordId) is Map), "a window with another size does not use the saved image")
+    } finally {
+      try FileDelete(path)
+    }
+  }
+
+  T27_BackgroundCaptureTakesTheOldestWindowOfTheActiveWorkspace() {
+    fixture := WorkspaceThumbnailCoordinatorFixture()
+    fixture.Coordinator.BackgroundCapture := true
+    first := fixture.AddRecord(100, 1000)
+    second := fixture.AddRecord(200, 2000)
+    fixture.Coordinator._captureActiveInBackground()
+    Yunit.Assert(fixture.Worker.Jobs.Length = 1, "one background capture at a time")
+    fixture.Complete(1)
+    fixture.Advance(1)
+    fixture.Coordinator._captureActiveInBackground()
+    Yunit.Assert(fixture.Worker.Jobs.Length = 2 && fixture.Worker.Jobs[2].hwnd != fixture.Worker.Jobs[1].hwnd, "the next window is the one without an image")
+    fixture.Complete(2)
+    fixture.Advance(1)
+    fixture.Coordinator._captureActiveInBackground()
+    Yunit.Assert(fixture.Worker.Jobs.Length = 2, "fresh images are not captured again")
+    Yunit.Assert(!fixture.Updates.Length && fixture.Coordinator.GetImage(first.RuntimeRecordId) is Map, "background images wait for the overview")
+    fixture.OffMonitors := true
+    fixture.Now += SyntheticWorkspaceThumbnailCoordinator.BackgroundRefreshMs
+    fixture.Coordinator._captureActiveInBackground()
+    Yunit.Assert(fixture.Worker.Jobs.Length = 2, "a window outside the monitors is not captured in the background")
+    fixture.OffMonitors := false
+    fixture.Show(first)
+    fixture.Coordinator._captureActiveInBackground()
+    Yunit.Assert(fixture.Worker.Jobs.Length <= 3 && fixture.Coordinator._prehide.Count = 0, "no background capture while the overview is open")
+  }
+
   T24_AHungWindowKeepsItsLastImageAndIsNotCaptured() {
     fixture := WorkspaceThumbnailCoordinatorFixture()
     record := fixture.AddRecord()
@@ -504,6 +592,8 @@ class WorkspaceThumbnailCoordinatorFixture {
     this.Switching := true
     this.Diagnostics := WorkspaceThumbnailTestDiagnostics()
     this.Mode := "resize"
+    this.Model := this
+    this.OffMonitors := false
     this.Protected := false
     this.LivePid := 0
     this.Updates := []
@@ -512,6 +602,9 @@ class WorkspaceThumbnailCoordinatorFixture {
     this.Coordinator.Start()
   }
 
+  ; The fixture is also the runtime model: every test record is on the active workspace.
+  GetActiveWorkspaceId() => "workspace-test"
+  _isOutsideMonitors(geometry) => this.OffMonitors
   IsSwitchingEnabled() => this.Switching
   CanStartThumbnailWork() => this.Switching && this.Ready
   CanCaptureThumbnails() => this.Ready

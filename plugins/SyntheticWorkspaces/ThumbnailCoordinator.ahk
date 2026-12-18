@@ -1,7 +1,14 @@
 #Include ThumbnailCache.ahk
+#Include ..\..\lib\AtomicFile.ahk
 
 class SyntheticWorkspaceThumbnailCoordinator {
   static ObserveBatchSize := 8
+  ; Background capture of windows on the active workspace: one window per interval, each again after the refresh time. A window outside the monitors draws nothing, so its image must come from the time it was on a monitor.
+  static BackgroundIntervalMs := 3000
+  static BackgroundRefreshMs := 45000
+  ; The image file is written at most this often while Haribol runs, and at stop.
+  static StoreWriteMs := 900000
+  static StoreHeader := "HaribolThumbnails1"
 
   __New(runtime, worker, modeForRecord, onImage, clock:=0, schedule:=0, cancelTimer:=0) {
     this._runtime := runtime
@@ -26,6 +33,17 @@ class SyntheticWorkspaceThumbnailCoordinator {
     this._ticking := false
     this._tickCallback := this._tick.Bind(this)
     this._recordChangedCallback := this._onRecordChanged.Bind(this)
+    ; Path of the file that keeps the images between runs of Haribol. "" turns the file off.
+    this.StorePath := ""
+    ; True: capture windows of the active workspace in the background, so a window has an image before a switch hides it.
+    this.BackgroundCapture := false
+    this._backgroundCallback := this._captureActiveInBackground.Bind(this)
+    ; Images read from the file, by window key, until a window takes its image.
+    this._stored := Map()
+    ; Time of the last good image of each window.
+    this._capturedAt := Map()
+    this._storeDirty := false
+    this._lastStoreWrite := 0
   }
 
   Available() {
@@ -41,6 +59,10 @@ class SyntheticWorkspaceThumbnailCoordinator {
       return false
     this._started := true
     this._runtime.Cache.OnThumbnailRecordChanged := this._recordChangedCallback
+    this._readStore()
+    this._lastStoreWrite := this._clock.Call()
+    if (this.BackgroundCapture)
+      SetTimer(this._backgroundCallback, SyntheticWorkspaceThumbnailCoordinator.BackgroundIntervalMs)
     return true
   }
 
@@ -48,6 +70,8 @@ class SyntheticWorkspaceThumbnailCoordinator {
     if (!this._started)
       return false
     this._started := false
+    SetTimer(this._backgroundCallback, 0)
+    try this._writeStore()
     this._runtime.Cache.OnThumbnailRecordChanged := 0
     this._cancelScheduledTick()
     this._cancelFlight()
@@ -61,6 +85,8 @@ class SyntheticWorkspaceThumbnailCoordinator {
     this._prehide := Map()
     this._dirty := Map()
     this._replayPending := Map()
+    this._stored := Map()
+    this._capturedAt := Map()
     return true
   }
 
@@ -264,6 +290,7 @@ class SyntheticWorkspaceThumbnailCoordinator {
     }
     eligible := this._isEligible(record)
     this._images.Observe(runtimeRecordId, width, height, eligible, mode, true)
+    this._seedStoredImage(runtimeRecordId, record, width, height)
     if (this._prehide.Has(runtimeRecordId)) {
       if (!eligible || !this._images.Has(runtimeRecordId)) {
         this._endPrehide(runtimeRecordId)
@@ -289,6 +316,14 @@ class SyntheticWorkspaceThumbnailCoordinator {
     if (!this._matchesJob(record, job)) {
       this._observe(runtimeRecordId)
       this._images.Complete(job)
+      return
+    }
+    ; A window outside the monitors draws nothing: the capture would be empty. Keep the image from the time it was on a monitor.
+    if (this._images.HasImage(runtimeRecordId) && this._isOffMonitors(record)) {
+      this._images.Complete(job)
+      if (this._prehide.Has(runtimeRecordId))
+        this._endPrehide(runtimeRecordId)
+      this._requestTick(1)
       return
     }
     flight := {job: job, finished: false, dataUri: "", startedAt: this._clock.Call()}
@@ -339,12 +374,108 @@ class SyntheticWorkspaceThumbnailCoordinator {
     if (this._prehide.Has(runtimeRecordId))
       this._endPrehide(runtimeRecordId)
     if (completed) {
+      this._capturedAt[runtimeRecordId] := this._clock.Call()
+      this._storeDirty := true
       for evictedId in evicted
         this._notifyImage(evictedId, this._images.NextClearGeneration(), "")
       if (this._visible.Has(runtimeRecordId))
         this._notifyImage(runtimeRecordId, job["generation"], flight.dataUri)
-    } else if (this._visible.Has(runtimeRecordId) && this._images.ClearImage(runtimeRecordId))
+    } else if ((flight.dataUri != "" || !this._isOffMonitors(record)) && this._visible.Has(runtimeRecordId) && this._images.ClearImage(runtimeRecordId))
       this._notifyImage(runtimeRecordId, this._images.NextClearGeneration(), "")
+    ; A window outside the monitors draws nothing, so its capture is empty. It keeps the image from the time it was on a monitor.
+  }
+
+  ; One background capture: the window of the active workspace with the oldest image, when nothing else uses the helper and the overview is closed.
+  _captureActiveInBackground() {
+    if (!this._started || !this.BackgroundCapture)
+      return
+    now := this._clock.Call()
+    if (this._storeDirty && now - this._lastStoreWrite >= SyntheticWorkspaceThumbnailCoordinator.StoreWriteMs)
+      try this._writeStore()
+    if (IsObject(this._flight) || this._workerBusy() || this._visible.Count || this._prehide.Count || !this._canCapture())
+      return
+    activeWorkspaceId := this._runtime.Model.GetActiveWorkspaceId()
+    bestId := ""
+    bestAge := -1
+    for record in this._runtime.Cache.GetAll() {
+      if (record.WorkspaceId != activeWorkspaceId || !this._isManagedRoot(record) || !this._isEligible(record) || this._isOffMonitors(record))
+        continue
+      age := this._capturedAt.Has(record.RuntimeRecordId) ? now - this._capturedAt[record.RuntimeRecordId] : 0x7FFFFFFF
+      if (age >= SyntheticWorkspaceThumbnailCoordinator.BackgroundRefreshMs && age > bestAge && this._mode(record) != "off") {
+        bestId := record.RuntimeRecordId
+        bestAge := age
+      }
+    }
+    if (bestId != "")
+      this.CaptureBeforeHide([bestId])
+  }
+
+  _isOffMonitors(record) {
+    if (!HasMethod(this._runtime, "_isOutsideMonitors"))
+      return false
+    try return !!this._runtime._isOutsideMonitors(record.State.Observed.Get("geometry", Map()))
+    catch Any
+      return false
+  }
+
+  _storeKey(record) => record.Hwnd ":" record.Pid ":" StrLower(record.ExecutablePath)
+
+  ; A window that Haribol saw in an earlier run (same HWND, PID and program) gets its saved image until a new capture replaces it.
+  _seedStoredImage(runtimeRecordId, record, width, height) {
+    if (!this._stored.Count || this._images.HasImage(runtimeRecordId) || !this._images.Has(runtimeRecordId))
+      return
+    key := this._storeKey(record)
+    if (!this._stored.Has(key))
+      return
+    entry := this._stored[key]
+    this._stored.Delete(key)
+    if (entry["width"] != width || entry["height"] != height || !this._images.Seed(runtimeRecordId, entry["dataUri"]))
+      return
+    this._capturedAt[runtimeRecordId] := this._clock.Call() - SyntheticWorkspaceThumbnailCoordinator.BackgroundRefreshMs
+    if (this._visible.Has(runtimeRecordId))
+      this._replayPending[runtimeRecordId] := true
+  }
+
+  _readStore() {
+    this._stored := Map()
+    if (this.StorePath = "" || !FileExist(this.StorePath))
+      return
+    try text := FileRead(this.StorePath, "UTF-8")
+    catch Any
+      return
+    lines := StrSplit(text, "`n", "`r")
+    if (!lines.Length || lines[1] != SyntheticWorkspaceThumbnailCoordinator.StoreHeader)
+      return
+    for line in lines {
+      fields := StrSplit(line, "`t")
+      if (A_Index = 1 || fields.Length != 4 || !IsInteger(fields[2]) || !IsInteger(fields[3]))
+        continue
+      if (RegExMatch(fields[1], "^(\d+):\d+:", &keyMatch) && DllCall("IsWindow", "Ptr", Integer(keyMatch[1])))
+        this._stored[fields[1]] := Map("width", Integer(fields[2]), "height", Integer(fields[3]), "dataUri", fields[4])
+    }
+  }
+
+  ; One file for all images. It is written only when an image changed, at most every StoreWriteMs and at stop, to keep SSD writes low.
+  _writeStore() {
+    if (this.StorePath = "" || !this._storeDirty)
+      return false
+    text := SyntheticWorkspaceThumbnailCoordinator.StoreHeader "`n"
+    for runtimeRecordId in this._observed {
+      record := this._runtime.Cache.GetByRuntimeId(runtimeRecordId)
+      image := this._images.GetImageEntry(runtimeRecordId)
+      size := this._images.GetSize(runtimeRecordId)
+      if (IsObject(record) && image is Map && IsObject(size))
+        text .= this._storeKey(record) "`t" size[1] "`t" size[2] "`t" image["dataUri"] "`n"
+    }
+    ; Saved images of windows that this run did not observe yet stay in the file while the window exists.
+    for key, entry in this._stored {
+      if (RegExMatch(key, "^(\d+):", &keyMatch) && DllCall("IsWindow", "Ptr", Integer(keyMatch[1])))
+        text .= key "`t" entry["width"] "`t" entry["height"] "`t" entry["dataUri"] "`n"
+    }
+    AtomicFile.WriteText(this.StorePath, text, "UTF-8-RAW")
+    this._storeDirty := false
+    this._lastStoreWrite := this._clock.Call()
+    return true
   }
 
   _matchesJob(record, job) {
