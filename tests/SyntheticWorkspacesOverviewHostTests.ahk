@@ -590,7 +590,7 @@ class SyntheticWorkspacesOverviewHostTests {
     peer := host.PeerView
     try {
       host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7, "isOpen", true, "overviewSessionId", 3), false, true)
-      Yunit.assert(view.Callbacks.Count = 13 && peer.Callbacks.Count = 13 && view.Callbacks.Has("ProvideExitMap") && view.Callbacks.Has("ReportOverviewRefusal") && view.Callbacks.Has("ResizeWorkspaceWindow") && view.Callbacks.Has("StageWorkspaceLayout") && peer.Callbacks.Has("SetWindowOutlineColor") && peer.Callbacks.Has("SetWorkspaceAppearance"))
+      Yunit.assert(view.Callbacks.Count = 14 && peer.Callbacks.Count = 14 && view.Callbacks.Has("ReportEntryMotion") && view.Callbacks.Has("ProvideExitMap") && view.Callbacks.Has("ReportOverviewRefusal") && view.Callbacks.Has("ResizeWorkspaceWindow") && view.Callbacks.Has("StageWorkspaceLayout") && peer.Callbacks.Has("SetWindowOutlineColor") && peer.Callbacks.Has("SetWorkspaceAppearance"))
       Yunit.assert(!peer.Callbacks["SetWorkspaceEditorFocus"].Call(peer, '{"focused":1,"overviewSessionId":2}'))
       Yunit.assert(peer.Callbacks["SetWorkspaceEditorFocus"].Call(peer, '{"focused":1,"overviewSessionId":3}') && IsObject(host._openGroup.EditorHost))
       host.Diagnostics := SyntheticOverviewHostRefusalLog()

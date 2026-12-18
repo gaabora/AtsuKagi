@@ -469,18 +469,30 @@ class WindowsSyntheticWorkspaceOverviewHost {
     this._setViewAlpha(this._openFadeMs ? 0 : 255)
   }
 
+  ; The view reports when its zoom starts (ReportEntryMotion), and the fade starts then: else the view fades in as it was and zooms later.
+  ; Without the report (an old page, a lost frame) the fade starts after 400 ms.
   _startOpenFade() {
     if (!this._openFadeMs)
       return
-    ; The clock starts at the first timer tick: the open keeps this thread busy for about 0.1 s after Show, and the fade must not be over before it can run.
     this._openFadeStartedAt := 0
+    this._openFadeTimer := this._beginOpenFade.Bind(this)
+    SetTimer(this._openFadeTimer, -400)
+  }
+
+  _beginOpenFade(*) {
+    if (!this._openFadeMs || this._openFadeStartedAt)
+      return true
+    if (IsObject(this._openFadeTimer))
+      SetTimer(this._openFadeTimer, 0)
+    ; The clock starts at the first tick of the step timer: this thread can still be busy with the open.
     this._openFadeTimer := this._stepOpenFade.Bind(this)
     SetTimer(this._openFadeTimer, 10)
+    return true
   }
 
   _stepOpenFade() {
     if (!this._openFadeStartedAt)
-      this._openFadeStartedAt := A_TickCount
+      this._openFadeStartedAt := A_TickCount - 1
     progress := Min(1, (A_TickCount - this._openFadeStartedAt) / this._openFadeMs)
     this._setViewAlpha(Round(255 * progress))
     if (progress >= 1)
@@ -947,7 +959,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
       this._callbackNames.Push(commandName)
     }
     if (this._renderer = "v2") {
-      for commandName in ["ResizeWorkspaceWindow", "StageWorkspaceLayout", "SetWindowOutlineColor", "SetWorkspaceAppearance", "SetWorkspaceEditorFocus", "ReportOverviewRefusal", "ProvideExitMap"] {
+      for commandName in ["ResizeWorkspaceWindow", "StageWorkspaceLayout", "SetWindowOutlineColor", "SetWorkspaceAppearance", "SetWorkspaceEditorFocus", "ReportOverviewRefusal", "ProvideExitMap", "ReportEntryMotion"] {
         view.AddCallbackToScript(commandName, this._dispatchCommand.Bind(this, commandName))
         this._callbackNames.Push(commandName)
       }
@@ -1082,6 +1094,8 @@ class WindowsSyntheticWorkspaceOverviewHost {
         throw Error("Overview command source is not allowed")
       if (commandName = "ProvideExitMap")
         return this._acceptExitMap(payload)
+      if (commandName = "ReportEntryMotion")
+        return this._beginOpenFade()
       if (Type(payload) != "String" || StrLen(payload) > 65536)
         throw ValueError("Overview command must contain a small JSON object")
       previousSilent := jsongo.silent_error

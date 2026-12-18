@@ -7,7 +7,7 @@ import '@karatala/ui-theme/komandir.css';
 import './overview-shell.css';
 
 type Callback = (input: string) => unknown | Promise<unknown>;
-type HostCallbacks = Partial<Record<Command['name'] | 'SetWorkspaceEditorFocus' | 'ReportOverviewRefusal' | 'ProvideExitMap', Callback>>;
+type HostCallbacks = Partial<Record<Command['name'] | 'SetWorkspaceEditorFocus' | 'ReportOverviewRefusal' | 'ProvideExitMap' | 'ReportEntryMotion', Callback>>;
 type HostObjects = HostCallbacks & { sync?: HostCallbacks };
 
 declare global {
@@ -48,7 +48,13 @@ Object.assign(window, { WorkspaceOverview: {
     if (!flushSync(() => controller.prepareOpen(state, warm))) return false;
     return controller.prepareOpenMotion(milliseconds);
   },
-  playZoomIn, resetZoom: () => { resetZoom(); return true; }, prepareExitMotion: controller.prepareExitMotion, playExitMotion: controller.playExitMotion,
+  playZoomIn: (milliseconds: unknown) => playZoomIn(milliseconds, started => {
+    const hostObjects = window.chrome?.webview?.hostObjects;
+    const host = hostObjects?.ReportEntryMotion ? hostObjects : hostObjects?.sync;
+    try { void Promise.resolve(host?.ReportEntryMotion?.(String(started))).catch(() => {}); }
+    catch { /* The host then fades the view in on its own timer. */ }
+  }),
+  resetZoom: () => { resetZoom(); return true; }, prepareExitMotion: controller.prepareExitMotion, playExitMotion: controller.playExitMotion,
   setExitZoom: (value: unknown) => { exitZoom = value === true; return true; }, setMotion,
   receiveState: controller.receiveState, receiveActivity: controller.receiveActivity, receiveDiagnostics: controller.receiveDiagnostics,
   receiveThumbnail: controller.receiveThumbnail, clearThumbnails: controller.clearThumbnails, forgetThumbnail: controller.forgetThumbnail,

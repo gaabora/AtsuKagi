@@ -73,9 +73,18 @@ export function prepareZoomIn(state: Snapshot | null, milliseconds: unknown) {
   }
 }
 
-export function playZoomIn(milliseconds: unknown) {
+// The zoom starts after two frames, so the zoomed and blurred map is on the screen first (the window is still transparent then).
+// onStart tells the host the time of the motion: the host fades the window in at the same moment, so the fade, the zoom and the blur are one motion.
+export function playZoomIn(milliseconds: unknown, onStart?: (milliseconds: number) => void) {
   const from = grid()?.style.transform;
-  if (from && from !== normal) animate(from, normal, duration(milliseconds));
+  const time = duration(milliseconds);
+  if (!from || from === normal || !time) { onStart?.(0); return true; }
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    // A close or a new open in the meantime changed the map: no motion.
+    if (grid()?.style.transform !== from) { onStart?.(0); return; }
+    animate(from, normal, time);
+    onStart?.(time);
+  }));
   return true;
 }
 
