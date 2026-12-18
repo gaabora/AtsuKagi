@@ -1,0 +1,28 @@
+/* Document defaults. Controls read these through the KoMandir roles in theme.ts and @karatala/ui-theme/komandir.css. */
+:root {
+  --ui-font-family: "Segoe UI", Tahoma, sans-serif;
+  --ui-font-normal: 13px;
+  --ui-font-small: 12px;
+  --ui-weight-normal: 400;
+  --ui-weight-strong: 600;
+  font: var(--ui-font-normal)/1.35 var(--ui-font-family);
+}
+:root :is(button, input, select, textarea) { font: inherit; }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; overflow: hidden; background: var(--theme-workbench-background); color: var(--theme-workbench-foreground); }
+
+.page-header h1 { margin: 12px 0 4px; font-size: 20px; font-weight: var(--ui-weight-strong); }
+.page-header p { margin: 0 0 14px; color: var(--theme-workbench-muted); }
+.empty-page { color: var(--theme-workbench-muted); }
+.page-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+
+/* Search and log targets: a short accent ring around the revealed row. */
+.setting-highlight { border-radius: 6px; box-shadow: 0 0 0 2px var(--theme-workbench-accent); transition: box-shadow 0.3s; }
+
+/* A confirmation can open above the recorder window (z-index 1800), so it must stack over it. */
+.ui-confirm-popover { z-index: 1900; }
+
+/* A card of settings rows, used by settings sections, plugin actions and plugin panels. */
+.settings-group { padding: 4px 16px 8px; margin-bottom: 14px; border-radius: 8px; background: var(--theme-workbench-surface); }
+.settings-group > h2 { margin: 10px 0 2px; font-size: 13px; font-weight: var(--ui-weight-strong); color: var(--theme-workbench-muted); }
+.settings-group .setting-row + .setting-row { border-top: 1px solid color-mix(in srgb, var(--theme-workbench-border) 45%, transparent); }

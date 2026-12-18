@@ -261,6 +261,10 @@ class AKApp extends AKBase {
           Map("value", 125, "label", "125%"),
           Map("value", 150, "label", "150%"),
         ]),
+        Map("key", "SettingsUi", "label", "Settings window", "description", "Which settings page opens. The new page needs a build in ui/dist. Applies the next time settings open.", "type", "string", "control", "select", "default", "legacy", "section", "General", "options", [
+          Map("value", "legacy", "label", "Classic"),
+          Map("value", "svelte", "label", "New (preview)"),
+        ]),
         Map("key", "DebugLevel", "label", "Debug Level", "description", "0 = Error .. 5 = Trace", "type", "integer", "control", "select", "default", A_IsCompiled ? 0 : 5, "section", "General", "options", [
           Map("value", 0, "label", "0 - Error"),
           Map("value", 1, "label", "1 - Warning"),

@@ -1,0 +1,258 @@
+// Settings state and atomic saves. Each save changes the shown value first and restores it when the host rejects the change.
+import { isOk, type HostBridge, type HostResult } from "../host/HostBridge";
+import { actionNameOf } from "./hotkeys";
+import type { ApplyStateOptions, FieldDescriptor, FieldValue, HotkeyEntry, LogEntry, SettingsPageDescriptor, SettingsState } from "./types";
+
+export const GENERAL_PAGE = "general";
+export const PLUGINS_PAGE = "plugins";
+export const HOTKEYS_PAGE = "hotkeys";
+export const LOGS_PAGE = "logs";
+export const pluginPageKey = (pluginId: string) => `plugin-${pluginId}`;
+const FIXED_PAGES = new Set([GENERAL_PAGE, PLUGINS_PAGE, HOTKEYS_PAGE, LOGS_PAGE]);
+
+/** Most log entries kept in the window, as LogsController.appendLogs does. */
+export const LOG_BUFFER_SIZE = 500;
+
+export interface SaveResult { ok: boolean; error?: string }
+
+function isEnabledPage(page: SettingsPageDescriptor, disabled: Set<string>): boolean {
+  return Boolean(page?.id) && page.enabled !== false && page.enabled !== 0 && !disabled.has(`${page.id}`.toLowerCase());
+}
+
+function navOrder(page: SettingsPageDescriptor): number {
+  return Number.isFinite(Number(page.navOrder)) ? Number(page.navOrder) : 100;
+}
+
+function hostError(result: HostResult | null | undefined, fallback: string): string {
+  const problems = Array.isArray(result?.problems) ? (result.problems as unknown[]).map(problem => `${problem ?? ""}`.trim()).filter(Boolean) : [];
+  return problems.length ? problems.join("; ") : `${result?.error || fallback}`;
+}
+
+export class SettingsStore {
+  state = $state<SettingsState | null>(null);
+  page = $state<string>(GENERAL_PAGE);
+  /** Last save error per field key, for example "general:DebugLevel" or "plugin:WinDrag:OverlayColor". */
+  errors = $state<Record<string, string>>({});
+  /** Plugins whose enable switch changed in this window. The change needs an app reload. */
+  changedPlugins = $state<Record<string, boolean>>({});
+  /** A request to show one setting, consumed by the App after the page renders. */
+  reveal = $state<SettingRef | null>(null);
+
+  /** Plugin pages shown in navigation. Disabled plugins have no page. */
+  visiblePluginPages = $derived.by(() => {
+    const plugins = this.state?.plugins;
+    if (!plugins) return [];
+    const disabled = new Set(plugins.disabled.map(pluginId => `${pluginId}`.toLowerCase()));
+    return plugins.pages.filter(page => isEnabledPage(page, disabled)).sort((first, second) => navOrder(first) - navOrder(second) || `${first.title || first.id}`.localeCompare(`${second.title || second.id}`));
+  });
+
+  /** Assigned hotkeys with both parts present. */
+  hotkeyEntries = $derived<HotkeyEntry[]>((this.state?.hotkeys ?? []).map(entry => ({ hotKey: `${entry?.hotKey ?? ""}`, action: `${entry?.action ?? ""}` })).filter(entry => entry.hotKey && entry.action));
+
+  constructor(private readonly bridge: HostBridge) {}
+
+  get hostKind() { return this.bridge.kind; }
+  get host() { return this.bridge; }
+
+  applyState(next: SettingsState, options: ApplyStateOptions = {}): void {
+    this.state = next;
+    if (!options.preserveView && next.openPage) this.page = `${next.openPage}`;
+    this.ensureVisiblePage();
+  }
+
+  appendLogs(entries: LogEntry[]): void {
+    if (!this.state || !Array.isArray(entries) || !entries.length) return;
+    const logs = [...(this.state.logs ?? []), ...entries];
+    this.state.logs = logs.length > LOG_BUFFER_SIZE ? logs.slice(logs.length - LOG_BUFFER_SIZE) : logs;
+  }
+
+  async clearLogs(): Promise<void> {
+    try {
+      await this.bridge.clearLogs();
+    } catch (error) {
+      console.error("Failed to clear logs on host", error);
+    }
+    if (this.state) this.state.logs = [];
+  }
+
+  /** A hidden or unknown page returns to Plugins, as the current WebView does. */
+  ensureVisiblePage(): void {
+    if (FIXED_PAGES.has(this.page)) return;
+    if (!this.visiblePluginPages.some(page => pluginPageKey(page.id) === this.page)) this.page = PLUGINS_PAGE;
+  }
+
+  /**
+   * A page with an unsaved draft can ask before navigation. It resolves true to continue.
+   * The Automations editor uses it to confirm discarding a changed rule.
+   */
+  leaveGuard: ((target: SettingRef) => Promise<boolean>) | null = null;
+
+  /** Opens a page, after the leave guard agrees. */
+  async openPage(page: string): Promise<void> {
+    if (page === this.page) return;
+    if (this.leaveGuard && !(await this.leaveGuard({ page }))) return;
+    this.page = page;
+    this.ensureVisiblePage();
+  }
+
+  /** Opens a page and asks the App to reveal one setting on it. */
+  async goTo(ref: SettingRef): Promise<void> {
+    if (!ref?.page) return;
+    if (this.leaveGuard && !(await this.leaveGuard(ref))) return;
+    this.page = ref.page;
+    this.ensureVisiblePage();
+    if (this.page === ref.page) this.reveal = { ...ref };
+  }
+
+  private async runSave(errorKey: string, apply: () => void, restore: () => void, call: () => Promise<HostResult>, fallback = "The setting was not saved."): Promise<SaveResult> {
+    apply();
+    let result: HostResult;
+    try {
+      result = await call();
+    } catch (error) {
+      result = { ok: false, error: (error as Error).message };
+    }
+    if (isOk(result)) {
+      delete this.errors[errorKey];
+      return { ok: true };
+    }
+    restore();
+    const error = hostError(result, fallback);
+    this.errors[errorKey] = error;
+    console.error("Failed to save setting", { errorKey, error });
+    return { ok: false, error };
+  }
+
+  async saveGeneralField(field: FieldDescriptor, value: FieldValue): Promise<boolean> {
+    return (await this.saveGeneralFieldResult(field, value)).ok;
+  }
+
+  saveGeneralFieldResult(field: FieldDescriptor, value: FieldValue): Promise<SaveResult> {
+    const previous = field.value;
+    return this.runSave(`general:${field.key}`, () => { field.value = value; }, () => { field.value = previous; }, async () => {
+      const result = await this.bridge.saveGeneralSetting(field.key, value);
+      if (isOk(result) && field.key === "DebugLevel" && this.state?.plugins) this.state.plugins.globalDebugLevel = Number(value);
+      return result;
+    });
+  }
+
+  async savePluginField(pluginId: string, field: FieldDescriptor, value: FieldValue): Promise<boolean> {
+    return (await this.savePluginFieldResult(pluginId, field, value)).ok;
+  }
+
+  savePluginFieldResult(pluginId: string, field: FieldDescriptor, value: FieldValue): Promise<SaveResult> {
+    const previous = field.value;
+    return this.runSave(`plugin:${pluginId}:${field.key}`, () => { field.value = value; }, () => { field.value = previous; }, () => this.bridge.savePluginSetting(pluginId, field.key, value));
+  }
+
+  /** Saves every field that differs from its default. Fields without a default stay unchanged. Returns the number of failed fields. */
+  async resetPluginFields(page: SettingsPageDescriptor): Promise<number> {
+    let failed = 0;
+    for (const field of (page.sections ?? []).flatMap(section => section.fields ?? [])) {
+      if (field.default === undefined || `${field.value ?? ""}` === `${field.default}`) continue;
+      if (!(await this.savePluginField(page.id, field, field.default))) failed += 1;
+    }
+    return failed;
+  }
+
+  togglePlugin(pluginId: string, enabled: boolean): Promise<boolean> {
+    const plugins = this.state?.plugins;
+    if (!plugins) return Promise.resolve(false);
+    const previous = [...plugins.disabled];
+    const apply = () => {
+      plugins.disabled = plugins.disabled.filter(entry => entry !== pluginId);
+      if (!enabled) plugins.disabled.push(pluginId);
+    };
+    return this.runSave(`plugin-toggle:${pluginId}`, apply, () => { plugins.disabled = previous; }, async () => {
+      const result = await this.bridge.togglePlugin(pluginId, enabled);
+      if (isOk(result)) {
+        this.changedPlugins[pluginId] = !this.changedPlugins[pluginId];
+        this.ensureVisiblePage();
+      }
+      return result;
+    }).then(result => result.ok);
+  }
+
+  /** level -1 removes the plugin override, so the plugin uses the global debug level. */
+  setPluginDebugLevel(pluginId: string, level: number): Promise<boolean> {
+    const plugins = this.state?.plugins;
+    if (!plugins) return Promise.resolve(false);
+    const hadOverride = Object.hasOwn(plugins.debugLevels, pluginId);
+    const previous = plugins.debugLevels[pluginId];
+    const write = (next: number | undefined) => {
+      if (next === undefined || next < 0) delete plugins.debugLevels[pluginId];
+      else plugins.debugLevels[pluginId] = next;
+    };
+    return this.runSave(`plugin-debug:${pluginId}`, () => write(level), () => write(hadOverride ? previous : undefined), () => this.bridge.setPluginDebugLevel(pluginId, level)).then(result => result.ok);
+  }
+
+  // --- Action hotkeys ---
+
+  /** Hotkeys assigned to an action. The action text may carry arguments, for example "Navigate(north)". */
+  hotkeysForAction(actionName: string): string[] {
+    const wanted = `${actionName ?? ""}`.trim();
+    if (!wanted) return [];
+    return this.hotkeyEntries.filter(entry => actionNameOf(entry.action) === wanted).map(entry => entry.hotKey);
+  }
+
+  handlerForHotkey(hotkey: string): string {
+    const wanted = `${hotkey ?? ""}`.trim();
+    return wanted ? `${this.hotkeyEntries.find(entry => entry.hotKey.trim() === wanted)?.action ?? ""}`.trim() : "";
+  }
+
+  defaultHotkeyForAction(actionName: string): string {
+    const values = this.state?.defaultActionHotkeys?.[`${actionName ?? ""}`.trim()];
+    return Array.isArray(values) ? `${values.map(value => `${value ?? ""}`.trim()).find(Boolean) ?? ""}` : "";
+  }
+
+  /**
+   * Saves an action hotkey through the host, then updates the local list.
+   * A replaced hotkey uses SaveHotkey; an action with an existing hotkey replaces that one; otherwise AddHotkey.
+   */
+  async applyActionHotkey(actionName: string, hotkey: string, replaceHotkey: string, allowRisky: boolean, handler: string): Promise<SaveResult> {
+    const newRaw = `${hotkey ?? ""}`.trim();
+    const replaceRaw = `${replaceHotkey ?? ""}`.trim();
+    const action = `${handler || actionName || ""}`.trim();
+    if (!newRaw) return { ok: false, error: "Hotkey cannot be empty." };
+    const existing = replaceRaw ? "" : this.hotkeyEntries.find(entry => actionNameOf(entry.action) === actionName)?.hotKey ?? "";
+    let result: HostResult;
+    try {
+      result = replaceRaw || existing ? await this.bridge.saveHotkey(replaceRaw || existing, newRaw, action, allowRisky) : await this.bridge.addHotkey(newRaw, action, allowRisky);
+    } catch (error) {
+      result = { ok: false, error: (error as Error).message };
+    }
+    if (!isOk(result)) {
+      const error = hostError(result, "Failed to save hotkey.");
+      console.error("Failed to save action hotkey", { actionName, hotkey: newRaw, error });
+      return { ok: false, error };
+    }
+    const oldRaw = replaceRaw || existing;
+    const entries = (this.state?.hotkeys ?? []).filter(entry => `${entry.hotKey}`.trim() !== newRaw);
+    const idx = oldRaw ? entries.findIndex(entry => `${entry.hotKey}`.trim() === oldRaw) : -1;
+    if (idx >= 0) entries[idx] = { hotKey: newRaw, action };
+    else entries.push({ hotKey: newRaw, action });
+    if (this.state) this.state.hotkeys = entries;
+    return { ok: true };
+  }
+
+  /** Removes an assigned hotkey through the host first; the local list changes only after success. */
+  async removeHotkey(hotkey: string): Promise<SaveResult> {
+    const raw = `${hotkey ?? ""}`.trim();
+    if (!raw) return { ok: false, error: "No hotkey to remove." };
+    let result: HostResult;
+    try {
+      result = await this.bridge.removeHotkey(raw);
+    } catch (error) {
+      result = { ok: false, error: (error as Error).message };
+    }
+    if (!isOk(result)) return { ok: false, error: hostError(result, "Could not remove the hotkey. Try again.") };
+    if (this.state) this.state.hotkeys = (this.state.hotkeys ?? []).filter(entry => `${entry.hotKey}`.trim() !== raw);
+    return { ok: true };
+  }
+
+  closeSettings() { return this.bridge.closeSettings(); }
+  minimize() { return this.bridge.minimize(); }
+}
+
+/** A target for search results and log links. Logs from AHK use hotKey; search uses hotkey. */
+export interface SettingRef { page: string; key?: string; action?: string; hotkey?: string; hotKey?: string; index?: number | string }

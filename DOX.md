@@ -90,3 +90,5 @@ When the user requests a durable behavior change, record it here or in the relev
 - [`lib/AGENTS.md`](lib/AGENTS.md): shared AHK libraries and vendored runtime dependencies.
 - [`plugins/AGENTS.md`](plugins/AGENTS.md): dynamically loaded feature plugins and action contracts.
 - [`tests/AGENTS.md`](tests/AGENTS.md): legacy test sources and test support code.
+- [`ui/AGENTS.md`](ui/AGENTS.md): new Svelte settings frontend with KoMandir controls from `vendor/shared`; `[GENERAL] SettingsUi=svelte` opens its build, while `includes/ui/` stays the default.
+- `vendor/shared`: Git submodule of [karatala-ts](https://github.com/karatala/karatala-ts) on branch `dev`, owned by that repository; its own `AGENTS.md` and `docs/` apply. Do not edit it here. The Synthetic Workspaces overview builders still pin karatala-ts `da0fd4b` (see `plugins/SyntheticWorkspaces/ui/OVERVIEW_BUILD.md`); point `HARIBOL_KARATALA_DIR` to a checkout at that commit to rebuild the overview.

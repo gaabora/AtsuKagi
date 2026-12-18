@@ -1,0 +1,23 @@
+{
+  "name": "haribol-settings-ui",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 3220 --strictPort",
+    "build": "vite build",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@karatala/karatala-ts": "file:../vendor/shared/packages/karatala-ts",
+    "@karatala/ui": "file:../vendor/shared/packages/ui",
+    "@karatala/ui-theme": "file:../vendor/shared/packages/ui-theme",
+    "svelte": "5.57.3"
+  },
+  "devDependencies": {
+    "vite": "8.3.0",
+    "@sveltejs/vite-plugin-svelte": "7.3.1",
+    "svelte-check": "4.7.8",
+    "typescript": "6.0.3"
+  }
+}

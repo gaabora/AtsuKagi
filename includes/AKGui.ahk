@@ -122,7 +122,7 @@ class AKGui extends AKBase {
 
     nw.OnEvent("Close", (*) => this._closeSettings(nw))
     this._traceSettingsStartup("Navigate begin")
-    nw.Navigate("includes/ui/settings.html")
+    nw.Navigate(this._settingsPagePath())
     this._traceSettingsStartup("Navigate end")
     this._traceSettingsStartup("Show begin")
     this._showSettingsAtSavedBounds(nw)
@@ -130,6 +130,28 @@ class AKGui extends AKBase {
     this._traceSettingsStartup("Show end")
     ; if (this.App.Config.GENERAL.DebugLevel >= 4)
     ;   this._openDevTools()
+  }
+
+  ; [GENERAL] SettingsUi: "legacy" (default) opens includes/ui/settings.html; "svelte" opens the build of ui/ in ui/dist.
+  ; Both pages are served from https://ahk.localhost/ and use the same host callbacks and SettingsPageBridge.
+  ; Without a build (script mode) or its exe resources (compiled), the legacy page opens and a warning is logged.
+  static LEGACY_SETTINGS_PAGE := "includes/ui/settings.html"
+  static SVELTE_SETTINGS_PAGE := "ui/dist/index.html"
+
+  _settingsPagePath() {
+    choice := ""
+    try choice := StrLower(Trim("" this.App.Config.GENERAL.SettingsUi))
+    if (choice != "svelte")
+      return AKGui.LEGACY_SETTINGS_PAGE
+    available := false
+    if (A_IsCompiled) {
+      try available := !!WebViewCtrl.ExeRead(AKGui.SVELTE_SETTINGS_PAGE)
+    } else
+      available := !!FileExist(StrReplace(AKGui.SVELTE_SETTINGS_PAGE, "/", "\"))
+    if (available)
+      return AKGui.SVELTE_SETTINGS_PAGE
+    this.outputDebugLine(AKApp.LOG_WARNING, "SettingsUi=svelte, but " AKGui.SVELTE_SETTINGS_PAGE " is missing (run bun run build in ui/). The legacy settings page opens.", Map("source", "core", "settingRef", Map("page", "general", "key", "SettingsUi")))
+    return AKGui.LEGACY_SETTINGS_PAGE
   }
 
   _traceSettingsStartup(stage) {

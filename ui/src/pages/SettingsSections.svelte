@@ -1,0 +1,28 @@
+<script lang="ts">
+  import SettingsField from "../fields/SettingsField.svelte";
+  import { useAppContext } from "../context";
+  import { askRemoveFieldHotkey, openFieldRecorder, type FieldTarget } from "../hotkeys/assign";
+  import type { FieldDescriptor, FieldValue, SettingsSection } from "../settings/types";
+
+  let { sections, scope, pluginId = "", errorFor, onSave }: { sections: SettingsSection[]; scope: "general" | "plugin"; pluginId?: string; errorFor(field: FieldDescriptor): string | undefined; onSave(field: FieldDescriptor, value: FieldValue): Promise<boolean> } = $props();
+  const { store, recorder } = useAppContext();
+
+  /** Browse opens the AHK audio file dialog, as the current settings page does for these sound fields. */
+  const BROWSE_KEYS = new Set(["StartupSound", "NotificationSound"]);
+  const target = (field: FieldDescriptor): FieldTarget => ({ scope, pluginId, field });
+</script>
+
+{#each sections as section, sectionIdx (`${section.id || section.title || `section-${sectionIdx}`}`)}
+  <section class="settings-group" data-section-id={section.id || section.title}>
+    <h2>{section.title || section.id}</h2>
+    {#each section.fields ?? [] as field, fieldIdx (`${field.key || `field-${fieldIdx}`}`)}
+      <SettingsField
+        {field}
+        error={errorFor(field)}
+        onSave={value => onSave(field, value)}
+        onAssignHotkey={trigger => openFieldRecorder(store, recorder, target(field), trigger)}
+        onRemoveHotkey={trigger => askRemoveFieldHotkey(store, target(field), trigger)}
+        onBrowse={scope === "general" && BROWSE_KEYS.has(field.key) ? () => store.host.browseForFile(`${field.value ?? ""}`) : undefined} />
+    {/each}
+  </section>
+{/each}

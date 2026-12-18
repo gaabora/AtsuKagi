@@ -1,0 +1,234 @@
+// Browser preview host. It keeps example data in localStorage and never calls AHK or changes real settings.
+// Simulated system actions are written to the Logs page through SettingsPageBridge.appendLogs.
+import type { HostBridge, HostResult, WorkspaceCommand } from "./HostBridge";
+import { EXAMPLE_ACTIONS, createSettingsDevData, exampleAutomations, exampleRuntime, type BrowserScenario } from "./fixtures";
+import type { FieldDescriptor, SettingsState } from "../settings/types";
+import type { Automation, AutomationRuntime } from "../automations/types";
+
+interface PreviewData { state: SettingsState; automations: Automation[]; runtime: AutomationRuntime; logId: number; pluginReloadPending?: boolean }
+
+export class BrowserMockBridge implements HostBridge {
+  readonly kind = "browser";
+  readonly scenario: BrowserScenario;
+  private readonly storageKey: string;
+  private store: PreviewData;
+
+  constructor(scenario: BrowserScenario) {
+    this.scenario = scenario;
+    this.storageKey = `haribol.ui.preview.v2.${scenario}`;
+    this.store = this.readStorage() ?? { state: createSettingsDevData(scenario), automations: exampleAutomations(scenario), runtime: exampleRuntime(), logId: 100 };
+    this.applyReload();
+  }
+
+  get data(): SettingsState { return this.store.state; }
+
+  /** Same as an app reload: plugin pages and workspaces follow the saved enable state, and the theme follows DarkTheme. */
+  private applyReload(): void {
+    const plugins = this.data.plugins;
+    plugins?.pages.forEach(page => { page.enabled = !plugins.disabled.includes(page.id); });
+    const settings = this.data.syntheticWorkspaces;
+    if (settings && this.store.pluginReloadPending) {
+      const enabled = !plugins?.disabled.includes("SyntheticWorkspaces");
+      const failed = this.scenario === "workspaces-error";
+      const loading = this.scenario === "workspaces-loading";
+      const running = enabled && !failed && !loading;
+      Object.assign(settings, {
+        enabled, loaded: running, running, switchingEnabled: running, canEdit: enabled, canOpenOverview: running, canRestoreWindows: running,
+        status: !enabled ? "disabled" : failed ? "error" : loading ? "loading" : "running",
+        message: !enabled ? "The plugin is disabled." : loading ? "The app is loading plugins. Wait for startup to finish." : failed ? "The workspace engine could not start." : "Workspace switching is running.",
+        actionReason: running ? "" : loading ? "Wait for startup to finish before using window actions." : "Start the plugin before using window actions.",
+      });
+    }
+    delete this.store.pluginReloadPending;
+    this.data.theme = this.resolveTheme();
+  }
+
+  private resolveTheme(): "dark" | "light" {
+    const value = Number(this.findGeneralField("DarkTheme")?.value ?? -1);
+    if (value === 1) return "dark";
+    if (value === 0) return "light";
+    return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  }
+
+  private readStorage(): PreviewData | null {
+    try {
+      const saved = JSON.parse(localStorage.getItem(this.storageKey) || "null") as PreviewData | null;
+      return saved?.state ? saved : null;
+    } catch (error) {
+      console.warn("Could not read browser preview data", error);
+      return null;
+    }
+  }
+
+  private persist(): HostResult {
+    try {
+      localStorage.setItem(this.storageKey, JSON.stringify(this.store));
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: `Could not save browser data: ${(error as Error).message}` };
+    }
+  }
+
+  /** Runs a change on a copy and keeps it only when it was saved. */
+  private change(mutate: (data: PreviewData) => HostResult | void): HostResult {
+    const previous = structuredClone(this.store);
+    const failure = mutate(this.store);
+    if (failure && !failure.ok) { this.store = previous; return failure; }
+    const result = this.persist();
+    if (!result.ok) this.store = previous;
+    return result;
+  }
+
+  private saveError(text = "The value was not saved."): HostResult | null {
+    return this.scenario === "save-error" ? { ok: false, error: `Example save failure. ${text}` } : null;
+  }
+
+  private findGeneralField(key: string): FieldDescriptor | undefined {
+    return this.data.generalPage?.sections?.flatMap(section => section.fields ?? []).find(entry => entry.key === key);
+  }
+
+  private pushState(): void {
+    window.SettingsPageBridge?.applyState(structuredClone(this.data), { preserveView: true });
+  }
+
+  private simulate(label: string): HostResult {
+    console.info(`[Browser preview] ${label}. No system action was run.`);
+    const entry = { id: ++this.store.logId, level: 3, time: new Date().toLocaleTimeString(), text: `[Browser preview] ${label}` };
+    this.store.state.logs = [...(this.store.state.logs ?? []), entry].slice(-500);
+    this.persist();
+    window.SettingsPageBridge?.appendLogs([entry]);
+    return { ok: true };
+  }
+
+  /** Clears stored example data. Used by the preview reset button. */
+  resetExamples(): void {
+    localStorage.removeItem(this.storageKey);
+  }
+
+  async saveGeneralSetting(key: string, value: unknown): Promise<HostResult> {
+    const failure = this.saveError();
+    if (failure) return failure;
+    if (!this.findGeneralField(key)) return { ok: false, error: "Preview field not found" };
+    const result = this.change(data => {
+      this.findGeneralField(key)!.value = value as FieldDescriptor["value"];
+      if (key === "DebugLevel" && data.state.plugins) data.state.plugins.globalDebugLevel = Number(value);
+      if (key === "DarkTheme") data.state.theme = this.resolveTheme();
+    });
+    if (result.ok && key === "DarkTheme") this.pushState();
+    return result;
+  }
+
+  async savePluginSetting(pluginId: string, key: string, value: unknown): Promise<HostResult> {
+    const failure = this.saveError();
+    if (failure) return failure;
+    const find = (data: PreviewData) => data.state.plugins?.pages.find(entry => entry.id === pluginId)?.sections?.flatMap(section => section.fields ?? []).find(entry => entry.key === key);
+    if (!find(this.store)) return { ok: false, error: "Preview field not found" };
+    return this.change(data => {
+      find(data)!.value = value as FieldDescriptor["value"];
+      if (pluginId === "Automations" && key === "SchedulerEnabled") data.runtime.running = Boolean(value);
+    });
+  }
+
+  async togglePlugin(pluginId: string, enabled: boolean): Promise<HostResult> {
+    const failure = this.saveError();
+    if (failure) return failure;
+    if (!this.data.plugins) return { ok: false, error: "Preview plugin list not found" };
+    return this.change(data => {
+      const plugins = data.state.plugins!;
+      plugins.disabled = plugins.disabled.filter(entry => entry !== pluginId);
+      if (!enabled) plugins.disabled.push(pluginId);
+      const settings = data.state.syntheticWorkspaces;
+      if (pluginId === "SyntheticWorkspaces" && settings) {
+        settings.canEdit = enabled;
+        if (enabled && !settings.running) { settings.status = "stopped"; settings.message = "The enable change is saved. Reload the browser example to start the plugin."; }
+      }
+      data.pluginReloadPending = true;
+    });
+  }
+
+  async setPluginDebugLevel(pluginId: string, level: number): Promise<HostResult> {
+    const failure = this.saveError();
+    if (failure) return failure;
+    if (!this.data.plugins) return { ok: false, error: "Preview plugin list not found" };
+    return this.change(data => {
+      if (level < 0) delete data.state.plugins!.debugLevels[pluginId];
+      else data.state.plugins!.debugLevels[pluginId] = level;
+    });
+  }
+
+  async getAutomations(): Promise<HostResult> {
+    return structuredClone({ ok: true, schemaVersion: 1, automations: this.store.automations, availableActions: EXAMPLE_ACTIONS, runtime: this.store.runtime });
+  }
+
+  async saveAutomations(payload: unknown): Promise<HostResult> {
+    const failure = this.saveError("Your changes were not saved.");
+    if (failure) return failure;
+    const automations = (payload as { automations?: Automation[] })?.automations;
+    if (!Array.isArray(automations)) return { ok: false, error: "Automation data is missing." };
+    return this.change(data => { data.automations = structuredClone(automations); });
+  }
+
+  private async setEnabled(automationId: string, enabled: boolean): Promise<HostResult> {
+    const collection = structuredClone(this.store.automations);
+    const automation = collection.find(entry => entry.id === automationId);
+    if (!automation) return { ok: false, error: "Automation not found" };
+    automation.enabled = enabled;
+    return this.saveAutomations({ automations: collection });
+  }
+
+  async enableAutomation(automationId: string) { return this.setEnabled(automationId, true); }
+  async disableAutomation(automationId: string) { return this.setEnabled(automationId, false); }
+  async toggleAutomation(automationId: string) { return this.setEnabled(automationId, !this.store.automations.find(entry => entry.id === automationId)?.enabled); }
+  async runAutomation(automationId: string) { return this.simulate(`Run ${automationId}`); }
+  async testAutomationAction(automationId: string) { return this.simulate(`Test action ${automationId}`); }
+  async showLowBatteryOsd() { return this.simulate("Show battery OSD"); }
+  async showTimeUntilSleep() { return this.simulate("Show sleep countdown"); }
+
+  async saveSyntheticWorkspaceAppearance(workspaceId: string, customName: string, customColor: string): Promise<HostResult> {
+    const failure = this.saveError("The workspace was not changed.");
+    if (failure) return failure;
+    const settings = this.data.syntheticWorkspaces;
+    if (!settings?.canEdit || !(settings.workspaces ?? []).some(entry => entry.id === workspaceId)) return { ok: false, error: "Workspace settings are not available." };
+    if (typeof customName !== "string" || typeof customColor !== "string" || !/^(?:[0-9a-f]{6})?$/i.test(customColor)) return { ok: false, error: "Use six HEX digits for the color, or leave it empty." };
+    const result = this.change(data => {
+      const workspace = data.state.syntheticWorkspaces!.workspaces!.find(entry => entry.id === workspaceId)!;
+      Object.assign(workspace, { customName, customColor: customColor.toUpperCase(), label: customName || workspace.badge, color: customColor ? `#${customColor.toUpperCase()}` : workspace.defaultColor });
+    });
+    return { ...result, settings: structuredClone(this.data.syntheticWorkspaces) };
+  }
+
+  async resetSyntheticWorkspaceAppearance(workspaceId: string) { return this.saveSyntheticWorkspaceAppearance(workspaceId, "", ""); }
+
+  async runSyntheticWorkspaceSettingsAction(command: WorkspaceCommand): Promise<HostResult> {
+    const settings = this.data.syntheticWorkspaces;
+    if (!["overview", "restore"].includes(command)) return { ok: false, error: "Unknown workspace command." };
+    if (!(command === "overview" ? settings?.canOpenOverview : settings?.canRestoreWindows)) return { ok: false, error: settings?.actionReason || "Workspace actions are not available." };
+    return this.simulate(command === "overview" ? "Open workspace overview" : "Restore all workspace windows");
+  }
+
+  async saveHotkey(oldHotKey: string, hotKey: string, action: string): Promise<HostResult> {
+    const failure = this.saveError("The hotkey was not saved.");
+    if (failure) return failure;
+    return this.change(data => {
+      data.state.hotkeys = (data.state.hotkeys ?? []).filter(entry => entry.hotKey !== oldHotKey && entry.hotKey !== hotKey);
+      data.state.hotkeys.push({ hotKey, action });
+    });
+  }
+
+  async addHotkey(hotKey: string, action: string) { return this.saveHotkey("", hotKey, action); }
+
+  async removeHotkey(hotKey: string): Promise<HostResult> {
+    const failure = this.saveError("The hotkey was not removed.");
+    if (failure) return failure;
+    return this.change(data => { data.state.hotkeys = (data.state.hotkeys ?? []).filter(entry => entry.hotKey !== hotKey); });
+  }
+
+  async startHotkeyRecording() { return { ok: false, success: false, error: "Key recording is available in the application. Use Manual Setup in the browser preview." }; }
+  async stopHotkeyRecording() { return { ok: true }; }
+  async clearLogs() { this.change(data => { data.state.logs = []; }); }
+  async setLogPageActive() {}
+  async closeSettings() { this.simulate("Close settings"); }
+  async minimize() { this.simulate("Minimize settings"); }
+  async browseForFile(currentPath = "") { this.simulate("Open the file dialog"); return currentPath; }
+  async openDevTools() { this.simulate("Open developer tools (use F12)"); return true; }
+}

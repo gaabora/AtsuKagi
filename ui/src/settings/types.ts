@@ -1,0 +1,86 @@
+// Shapes of the settings payload that AKGui._populateSettingsPage sends through SettingsPageBridge.applyState.
+
+export type FieldValue = string | number | boolean;
+
+export interface FieldOption { value: FieldValue; label?: string }
+
+export interface FieldDescriptor {
+  key: string;
+  label?: string;
+  description?: string;
+  type?: string;
+  control?: string;
+  value?: FieldValue;
+  default?: FieldValue;
+  options?: FieldOption[];
+  validation?: { min?: number; max?: number; step?: number; required?: boolean };
+  step?: number;
+  section?: string;
+  scope?: string;
+  pluginId?: string;
+}
+
+export interface SettingsSection { id?: string; title?: string; fields?: FieldDescriptor[] }
+
+export interface SettingsPageDescriptor {
+  id: string;
+  title?: string;
+  description?: string;
+  icon?: string;
+  navOrder?: number;
+  enabled?: boolean | number;
+  sections?: SettingsSection[];
+  actions?: PluginAction[];
+}
+
+/** One plugin action that can have hotkeys. firstArgChoices lists commands for its first argument. */
+export interface PluginAction { action: string; label?: string; description?: string; category?: string; firstArgChoices?: string[] }
+
+export interface HotkeyEntry { hotKey: string; action: string }
+
+export interface PluginsState {
+  available: string[];
+  disabled: string[];
+  debugLevels: Record<string, number>;
+  globalDebugLevel: number;
+  pages: SettingsPageDescriptor[];
+}
+
+export interface LogEntry { id?: number; level?: number; time?: string; text?: string; source?: string; settingRef?: Record<string, unknown>; [key: string]: unknown }
+
+export interface SettingsState {
+  title?: string;
+  theme?: "dark" | "light";
+  generalPage?: SettingsPageDescriptor;
+  plugins?: PluginsState;
+  hotkeys?: HotkeyEntry[];
+  defaultActionHotkeys?: Record<string, string[]>;
+  logs?: LogEntry[];
+  logLevelFilter?: number[];
+  syntheticWorkspaces?: WorkspaceSettings | null;
+  openPage?: string;
+  pageRequest?: unknown;
+}
+
+export interface ApplyStateOptions { preserveView?: boolean }
+
+export interface WorkspaceInfo { id: string; slot?: string; badge?: string; directionLabel?: string; defaultColor?: string; customName?: string; customColor?: string; label?: string; color?: string }
+
+/** Synthetic Workspaces snapshot from AKApp.GetSyntheticWorkspaceSettingsSnapshot. */
+export interface WorkspaceSettings {
+  enabled?: boolean | number;
+  loaded?: boolean;
+  running?: boolean;
+  switchingEnabled?: boolean;
+  status?: "loading" | "disabled" | "running" | "stopped" | "error" | string;
+  message?: string;
+  error?: string;
+  canEdit?: boolean;
+  canOpenOverview?: boolean;
+  canRestoreWindows?: boolean;
+  actionReason?: string;
+  windowExclusions?: Record<string, number>;
+  workspaces?: WorkspaceInfo[];
+}
+
+export const LOG_LEVELS = ["Error", "Warning", "Notice", "Info", "Debug", "Trace"] as const;

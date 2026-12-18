@@ -1,0 +1,3 @@
+[test]
+preload = ["./test/svelte-preload.ts"]
+root = "./src"
