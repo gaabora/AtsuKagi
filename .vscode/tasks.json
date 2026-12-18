@@ -3,6 +3,7 @@
   "tasks": [
     {
       "label": "Haribol: Setup",
+      "group": "build",
       "type": "process",
       "command": "bun",
       "args": ["run", "setup"],
@@ -12,6 +13,7 @@
     },
     {
       "label": "Haribol: Build (settings UI)",
+      "group": "build",
       "type": "shell",
       "command": "bun install; if ($?) { bun run build }",
       "options": {
