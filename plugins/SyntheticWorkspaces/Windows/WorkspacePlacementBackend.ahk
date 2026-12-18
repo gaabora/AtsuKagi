@@ -9,6 +9,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
   static SWP_NOMOVE := 0x0002
   static SWP_NOZORDER := 0x0004
   static SWP_NOACTIVATE := 0x0010
+  static SWP_FRAMECHANGED := 0x0020
   static SWP_NOOWNERZORDER := 0x0200
   static SWP_NOSENDCHANGING := 0x0400
   static SWP_ASYNCWINDOWPOS := 0x4000
@@ -809,7 +810,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
       if (!deferHandle)
         break
       frame := entry["frame"]
-      deferHandle := DllCall("DeferWindowPos", "Ptr", deferHandle, "Ptr", entry["plan"]["hwnd"], "Ptr", 0, "Int", frame["left"], "Int", frame["top"], "Int", frame["width"], "Int", frame["height"], "UInt", flags, "Ptr")
+      deferHandle := DllCall("DeferWindowPos", "Ptr", deferHandle, "Ptr", entry["plan"]["hwnd"], "Ptr", 0, "Int", frame["left"], "Int", frame["top"], "Int", frame["width"], "Int", frame["height"], "UInt", flags | this._returnFlags(entry["plan"]["hwnd"], frame), "Ptr")
     }
     ; A failed DeferWindowPos frees the batch before any write, so a plain write per window is still safe.
     if (deferHandle && DllCall("EndDeferWindowPos", "Ptr", deferHandle))
@@ -1291,7 +1292,19 @@ class WindowsSyntheticWorkspacePlacementBackend {
     if (!this._isWindow(windowHwnd) || DllCall("IsHungAppWindow", "Ptr", windowHwnd))
       return false
     flags := WindowsSyntheticWorkspacePlacementBackend.SWP_NOZORDER | WindowsSyntheticWorkspacePlacementBackend.SWP_NOACTIVATE | WindowsSyntheticWorkspacePlacementBackend.SWP_NOOWNERZORDER | WindowsSyntheticWorkspacePlacementBackend.SWP_ASYNCWINDOWPOS
+    flags |= this._returnFlags(windowHwnd, geometry)
     return !!DllCall("SetWindowPos", "Ptr", windowHwnd, "Ptr", 0, "Int", geometry["left"], "Int", geometry["top"], "Int", geometry["width"], "Int", geometry["height"], "UInt", flags)
+  }
+
+  ; A window that comes back from outside every monitor gets SWP_FRAMECHANGED, so it calculates its border again on the monitor.
+  ; Chromium and Electron windows (browsers, VS Code, Claude) give themselves no resize border when a size change happens outside every monitor. A move back alone does not recalculate the border, so the window then has no resize cursor at its edges.
+  _returnFlags(windowHwnd, outerFrame) {
+    current := Buffer(16, 0)
+    if (!DllCall("GetWindowRect", "Ptr", windowHwnd, "Ptr", current) || DllCall("MonitorFromRect", "Ptr", current, "UInt", 0, "Ptr"))
+      return 0
+    target := Buffer(16, 0)
+    NumPut("Int", outerFrame["left"], "Int", outerFrame["top"], "Int", outerFrame["left"] + outerFrame["width"], "Int", outerFrame["top"] + outerFrame["height"], target)
+    return DllCall("MonitorFromRect", "Ptr", target, "UInt", 0, "Ptr") ? WindowsSyntheticWorkspacePlacementBackend.SWP_FRAMECHANGED : 0
   }
 
   _setStackPosition(windowHwnd, insertAfterHwnd) {

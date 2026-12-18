@@ -58,6 +58,7 @@ class SyntheticWorkspaceRuntime {
     this._repairingWorkspaceStack := false
     this._lastStackRepairAt := 0
     this._stackRepairTimer := ObjBindMethod(this, "_onStackRepairTimer")
+    this._activationTimer := ObjBindMethod(this, "_followActivation")
     this._strictTilesTimer := ObjBindMethod(this, "_maintainStrictTiles")
     this._strictTilesLast := Map("signature", "", "at", 0)
     this._queuedRepairSwitch := ""
@@ -157,6 +158,7 @@ class SyntheticWorkspaceRuntime {
     this._queuedRepairSwitch := ""
     this._activationFollowHwnd := 0
     SetTimer(this._stackRepairTimer, 0)
+    SetTimer(this._activationTimer, 0)
     SetTimer(this._strictTilesTimer, 0)
     this._lastStackRepairAt := 0
     this._stopThumbnails()
@@ -628,6 +630,8 @@ class SyntheticWorkspaceRuntime {
             cover := this.SwitchCover
         }
         coverDetails["result"] := IsObject(cover) ? "ready" : "unavailable"
+        if (this.SwitchCover.HasProp("LastCopy"))
+          coverDetails["reasonCode"] := "copy-" this.SwitchCover.LastCopy
         if (!IsObject(cover))
           coverDetails["reason"] := this.SwitchCover.HasProp("LastError") ? this.SwitchCover.LastError : ""
         this._trace("switch.cover", coverDetails, coverStartedAt, "debug")
@@ -2609,6 +2613,28 @@ class SyntheticWorkspaceRuntime {
     }
   }
 
+  ; The switch for a window of another workspace that took the focus during an event delivery. A repair or a reconciliation that runs first uses the same remembered window.
+  _followActivation() {
+    windowHwnd := this._activationFollowHwnd
+    if (!windowHwnd || !this._isRunning)
+      return
+    if (this.IsBusy() || this.IsBackgroundWorkPaused() || (IsObject(this.WindowEventService) && HasMethod(this.WindowEventService, "IsDeliveringEvent") && this.WindowEventService.IsDeliveringEvent())) {
+      this._requestStackRepair(true, "inactive-window-activated")
+      return
+    }
+    this._activationFollowHwnd := 0
+    record := this.Cache.GetByHwnd(windowHwnd)
+    if (!IsObject(record) || this._getForegroundHwnd() != windowHwnd || !this._isManageableRecord(record) || !this.IsSwitchingEnabled() || this._overviewOpen
+      || record.WorkspaceId = "" || record.WorkspaceId = this.Model.GetActiveWorkspaceId() || this._skipMinimizeActivation(record)) {
+      this._requestStackRepair(true, "inactive-window-activated")
+      return
+    }
+    this._trace("switch.follow-activation", Map("command", "SwitchWorkspace", "destinationWorkspaceId", record.WorkspaceId, "runtimeRecordId", record.RuntimeRecordId, "appName", record.ExecutableName, "result", "after-event"))
+    try this.SwitchWorkspace(record.WorkspaceId)
+    catch Error as activationSwitchError
+      this._reportFailure(activationSwitchError.Message)
+  }
+
   _onStackRepairTimer() {
     if (this._isRunning && this._stackRepairRequested && IsObject(this.WindowEventService) && HasMethod(this.WindowEventService, "RequestReconciliation"))
       this.WindowEventService.RequestReconciliation()
@@ -2842,9 +2868,13 @@ class SyntheticWorkspaceRuntime {
       if (IsObject(this.PlacementBackend) && this.IsSwitchingEnabled() && !this._overviewOpen && record.WorkspaceId != "" && record.WorkspaceId != this.Model.GetActiveWorkspaceId() && this._skipMinimizeActivation(record)) {
       } else if (IsObject(this.PlacementBackend) && this.IsSwitchingEnabled() && !this._overviewOpen && record.WorkspaceId != "" && record.WorkspaceId != this.Model.GetActiveWorkspaceId()) {
         ; A switch cannot start inside event delivery or another transaction. Remember the window, so the next repair switches to its workspace instead of hiding it again (Alt+Tab).
-        if (this.IsBusy() || this.IsBackgroundWorkPaused() || (IsObject(this.WindowEventService) && HasMethod(this.WindowEventService, "IsDeliveringEvent") && this.WindowEventService.IsDeliveringEvent())) {
+        if (this.IsBusy() || this.IsBackgroundWorkPaused()) {
           this._activationFollowHwnd := windowHwnd
           this._requestStackRepair(true, "inactive-window-activated")
+        } else if (IsObject(this.WindowEventService) && HasMethod(this.WindowEventService, "IsDeliveringEvent") && this.WindowEventService.IsDeliveringEvent()) {
+          ; A click on the taskbar. Switch right after this event delivery, without the full window reconciliation (it cost 0.3 to 1 s before the switch).
+          this._activationFollowHwnd := windowHwnd
+          SetTimer(this._activationTimer, -1)
         } else {
           this._trace("switch.follow-activation", Map("command", "SwitchWorkspace", "destinationWorkspaceId", record.WorkspaceId, "runtimeRecordId", record.RuntimeRecordId, "appName", record.ExecutableName, "result", "direct"))
           try this.SwitchWorkspace(record.WorkspaceId)

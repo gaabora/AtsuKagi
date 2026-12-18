@@ -86,6 +86,117 @@ class WindowsSyntheticWorkspaceOverviewTransitionLayer {
     }
   }
 
+  IsShown() => this._shown
+
+  ; Hides the windows and keeps the device, the windows and the pictures, so Show can use them again.
+  Hide() {
+    if (!this._device)
+      return false
+    for window in this._windows
+      DllCall("ShowWindow", "Ptr", window.Gui.Hwnd, "Int", 0)
+    try {
+      ComCall(4, this._opacity, "Float", 0)
+      ComCall(3, this._device)
+    }
+    this._shown := false
+    this._blackAt := 0
+    return true
+  }
+
+  ; Copies each monitor into a picture of its own window, one screen pixel for one picture pixel. DXGI desktop duplication copies on the GPU, so this costs some milliseconds, not a read of the full screen into memory.
+  ; Call it while the layer is hidden: the copy includes every visible window. Return false when a monitor cannot be copied (another adapter, a turned monitor, the secure desktop); the pictures then stay as they were.
+  CaptureScreen(timeoutMs:=200) {
+    if (!this._device || this._shown)
+      return false
+    outputs := []
+    try {
+      outputs := this._readOutputs()
+      for window in this._windows {
+        area := window.Bounds
+        source := 0
+        for output in outputs {
+          if (output.Left = area["left"] && output.Top = area["top"] && output.Width = area["width"] && output.Height = area["height"]) {
+            source := output
+            break
+          }
+        }
+        if (!IsObject(source))
+          return false
+        if (!window.HasOwnProp("Screen") || !window.Screen) {
+          ComCall(8, this._device, "UInt", area["width"], "UInt", area["height"], "UInt", 87, "UInt", 3, "Ptr*", &surface := 0) ; BGRA8, ignore alpha.
+          this._refs.Push(surface)
+          window.Screen := surface
+        }
+        this._copyOutput(source.Output, window.Screen)
+      }
+      matrix := Buffer(24, 0)
+      NumPut("Float", 1, matrix, 0), NumPut("Float", 1, matrix, 12)
+      for window in this._windows {
+        ComCall(8, window.Visual, "Ptr", matrix)
+        ComCall(11, window.Visual, "UInt", 0)
+        ComCall(15, window.Visual, "Ptr", window.Screen)
+      }
+      ComCall(3, this._device)
+      return true
+    } catch Any {
+      return false
+    } finally {
+      for output in outputs
+        ObjRelease(output.Output)
+    }
+  }
+
+  ; The outputs of the adapter of the device: {Output (IDXGIOutput1, the caller releases it), Left, Top, Width, Height}. Only outputs without rotation.
+  _readOutputs() {
+    outputs := []
+    dxgiDevice := ComObjQuery(this._driver, "{54EC77FA-1377-44E6-8C32-88FD5F44C84C}")
+    ComCall(7, dxgiDevice, "Ptr*", &adapter := 0)
+    try {
+      loop 16 {
+        if (ComCall(7, adapter, "UInt", A_Index - 1, "Ptr*", &output := 0, "Int") < 0)
+          break
+        try {
+          desc := Buffer(96, 0)
+          ComCall(7, output, "Ptr", desc)
+          rotation := NumGet(desc, 84, "UInt")
+          if (NumGet(desc, 80, "Int") && rotation <= 1) {
+            left := NumGet(desc, 64, "Int"), top := NumGet(desc, 68, "Int")
+            outputOne := ComObjQuery(output, "{00CDDEA8-939B-4B83-A340-A685226666CC}")
+            ObjAddRef(outputOne.Ptr)
+            outputs.Push({Output: outputOne.Ptr, Left: left, Top: top, Width: NumGet(desc, 72, "Int") - left, Height: NumGet(desc, 76, "Int") - top})
+          }
+        } finally ObjRelease(output)
+      }
+    } catch Any as failure {
+      for entry in outputs
+        ObjRelease(entry.Output)
+      throw failure
+    } finally ObjRelease(adapter)
+    return outputs
+  }
+
+  _copyOutput(output, surface) {
+    ComCall(22, output, "Ptr", this._driver, "Ptr*", &duplication := 0) ; DuplicateOutput.
+    try {
+      info := Buffer(48, 0)
+      ComCall(8, duplication, "UInt", 200, "Ptr", info, "Ptr*", &resource := 0) ; AcquireNextFrame: the first frame is the screen of now.
+      try {
+        texture := ComObjQuery(resource, "{6F15AAF2-D208-4E89-9AB4-489535D34F9C}")
+        offset := Buffer(8)
+        ComCall(3, surface, "Ptr", 0, "Ptr", this._guid("{6F15AAF2-D208-4E89-9AB4-489535D34F9C}"), "Ptr*", &target := 0, "Ptr", offset) ; BeginDraw.
+        try ComCall(46, this._drawingContext, "Ptr", target, "UInt", 0, "UInt", NumGet(offset, 0, "Int"), "UInt", NumGet(offset, 4, "Int"), "UInt", 0, "Ptr", texture, "UInt", 0, "Ptr", 0, "Int") ; CopySubresourceRegion.
+        finally {
+          ObjRelease(target)
+          ComCall(4, surface) ; EndDraw.
+        }
+      } finally {
+        texture := 0
+        ObjRelease(resource)
+        ComCall(14, duplication) ; ReleaseFrame.
+      }
+    } finally ObjRelease(duplication)
+  }
+
   GetCoverageReady() {
     return this._shown && this._blackAt && this._pastBlackFrame()
   }
@@ -219,6 +330,7 @@ class WindowsSyntheticWorkspaceOverviewTransitionLayer {
     if (result < 0)
       throw OSError(result)
     this._refs.Push(driver, context)
+    this._driver := driver
     this._drawingContext := context
     dxgi := ComObjQuery(driver, "{54EC77FA-1377-44E6-8C32-88FD5F44C84C}")
     deviceId := this._guid("{5F4633FE-1E08-4CB8-8C75-CE24333F5602}")
@@ -301,6 +413,7 @@ class WindowsSyntheticWorkspaceOverviewTransitionLayer {
     this._refs.Push(target)
     ComCall(6, this._device, "Ptr*", &visual := 0)
     this._refs.Push(visual)
+    this._windows[this._windows.Length].Visual := visual
     image := this._mapSurface(bounds)
     matrix := Buffer(24, 0)
     NumPut("Float", bounds["width"] / image.Width, matrix, 0), NumPut("Float", bounds["height"] / image.Height, matrix, 12)

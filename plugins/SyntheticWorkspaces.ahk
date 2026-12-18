@@ -127,6 +127,7 @@ class SyntheticWorkspaces extends AKPlugin {
     workspaceRuntime.StrictTilesAutoArrange := autoValue = true || StrLower(Trim("" autoValue)) = "true"
     this._switchCover := WindowsSyntheticWorkspaceSwitchCover()
     this._switchRuntime := workspaceRuntime
+    this._switchMonitors := monitorBackend
     this._configureSwitchCover()
     workspaceRuntime.WallpaperBackend := WindowsSyntheticWorkspaceWallpaperBackend((configDirectory != "" ? configDirectory : A_ScriptDir) "\synthetic-workspaces.wallpaper.ini", A_AppData "\Haribol\Wallpapers")
     workspaceRuntime.StartupProgress := this._reportStartupStage.Bind(this)
@@ -685,6 +686,14 @@ class SyntheticWorkspaces extends AKPlugin {
     this._switchCover.RevealMs := this._readTransitionMs("OverviewRevealDesktopMs")
     this._switchCover.FollowSystemMotion := motion != "on"
     this._switchRuntime.SwitchCover := mode = "off" ? 0 : this._switchCover
+    ; Make the cover layer a moment after start, so the first switch only copies the screen.
+    if (mode != "off")
+      SetTimer(this._prepareSwitchCover.Bind(this), -3000)
+  }
+
+  _prepareSwitchCover() {
+    if (IsObject(this._switchRuntime.SwitchCover) && this.HasOwnProp("_switchMonitors") && IsObject(this._switchMonitors))
+      try this._switchCover.Prepare(this._switchMonitors.ReadMonitors())
   }
 
   _copyTransitionSettings(proxy) {

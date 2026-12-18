@@ -595,6 +595,33 @@ class SyntheticWorkspacesSwitchTests {
       } finally runtime.Stop()
    }
 
+   ; A taskbar click on a window of another workspace arrives during an event delivery. The switch follows right after it, without a full reconciliation.
+   T01d_ActivationDuringEventDeliverySwitchesWithoutReconciliation() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      destination := model.GetWorkspaceIdForSlot("e")
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(101), CreateSyntheticWorkspaceSwitchSnapshot(102)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      placement.ForegroundHwnd := 101
+      events := {Delivering: true, Reconciliations: 0, Callback: 0}
+      events.Start := (self, eventCallback, reconciliationCallback) => (self.Callback := eventCallback, true)
+      events.Stop := (*) => true
+      events.SetReconciliationPaused := (*) => true
+      events.IsDeliveringEvent := (self) => self.Delivering
+      events.RequestReconciliation := (self) => (self.Reconciliations += 1, true)
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, events, placement)
+      runtime.Start()
+      runtime.Cache.GetByHwnd(102).AssignWorkspace(destination)
+      placement.ForegroundHwnd := 102
+      events.Reconciliations := 0
+      events.Callback.Call(Map("type", "activate", "hwnd", 102, "eventTime", 0))
+      Yunit.Assert(model.GetActiveWorkspaceId() != destination, "no switch inside the event delivery")
+      events.Delivering := false
+      runtime._followActivation()
+      Yunit.Assert(model.GetActiveWorkspaceId() = destination, "the switch follows the activated window")
+      Yunit.Assert(events.Reconciliations = 0, "no full reconciliation before the switch")
+      runtime.Stop()
+   }
+
    T01_SuccessCommitsOnlyAfterApplyAndVerify() {
       global Yunit
       model := CreateSyntheticWorkspaceSwitchModel()
