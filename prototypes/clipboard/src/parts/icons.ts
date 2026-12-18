@@ -1,0 +1,7 @@
+// Material Design Icons paths (24 x 24) for UiIcon path and UiButton path. The license is in vendor/shared/packages/ui/MATERIAL-DESIGN-ICONS-LICENSE.
+import { mdiCheckboxMultipleOutline, mdiClose, mdiCodeBraces, mdiCogOutline, mdiContentCopy, mdiContentPaste, mdiDeleteOutline, mdiEyeOffOutline, mdiEyeOutline, mdiFileOutline, mdiFilterVariant, mdiFormatLetterCase, mdiHomeOutline, mdiImageOutline, mdiKeyboardOutline, mdiLinkVariant, mdiLockOutline, mdiMagnify, mdiNoteTextOutline, mdiPaletteOutline, mdiPause, mdiPencilOutline, mdiPin, mdiPinOutline, mdiPlay, mdiPlus, mdiStar, mdiStarOutline, mdiTagOutline, mdiTextBoxOutline } from "@mdi/js";
+import type { ClipKind } from "../model/types";
+
+export const icons = { selectMany: mdiCheckboxMultipleOutline, close: mdiClose, settings: mdiCogOutline, copy: mdiContentCopy, paste: mdiContentPaste, remove: mdiDeleteOutline, hide: mdiEyeOffOutline, show: mdiEyeOutline, filter: mdiFilterVariant, pasteAs: mdiFormatLetterCase, home: mdiHomeOutline, keyboard: mdiKeyboardOutline, lock: mdiLockOutline, search: mdiMagnify, note: mdiNoteTextOutline, pause: mdiPause, edit: mdiPencilOutline, pinned: mdiPin, pin: mdiPinOutline, resume: mdiPlay, add: mdiPlus, favorite: mdiStar, favoriteOff: mdiStarOutline, tag: mdiTagOutline };
+
+export const kindIcons: Record<ClipKind, string> = { text: mdiTextBoxOutline, link: mdiLinkVariant, image: mdiImageOutline, file: mdiFileOutline, color: mdiPaletteOutline, code: mdiCodeBraces };
