@@ -72,8 +72,8 @@ GetDefaultHotkeysConfig() {
   config["#!i"]          := "ShowHoveredWindowInfo"
   config["#!l"]          := "ShowWindowList"
 
-  config["#LButton"]     := "EnterWindowMovingMode"
-  config["#RButton"]     := "IfThenElse(IsMouseOverWindowTitlebar, MinimizeHoveredWindow, EnterWindowResizingMode)"
+  config["!+LButton"]    := "EnterWindowMovingMode"
+  config["!+RButton"]    := "IfThenElse(IsMouseOverWindowTitlebar, MinimizeHoveredWindow, EnterWindowResizingMode)"
   config["#MButton"]     := "IfThenElse(IsMouseOverWindowTitlebar, CloseHoveredWindow, ToggleHoveredWindowMaximized)"
   config["#!MButton"]    := "ToggleHoveredWindowFullScreen"
   config["#F11"]         := "ToggleWindowFullScreen"
