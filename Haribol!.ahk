@@ -86,7 +86,7 @@ if (APP.Config.GENERAL.WelcomeMessage) {
 ;@Ahk2Exe-AddResource includes\ui\vendor\windows-ui.min.js, includes\ui\vendor\windows-ui.min.js
 ;@Ahk2Exe-AddResource includes\ui\vendor\winui-icons.min.css, includes\ui\vendor\winui-icons.min.css
 ;@Ahk2Exe-AddResource includes\ui\vendor\winui-icons.slim.css, includes\ui\vendor\winui-icons.slim.css
-; New settings UI ([GENERAL] SettingsUi=svelte). ui\dist is not in Git: the "build exe" task runs "bun run build" in ui\ first.
+; New settings UI ([GENERAL] SettingsUi=svelte). ui\dist is not in Git: the "Haribol: Build (EXE)" task runs "bun run build" in ui\ first.
 ;@Ahk2Exe-AddResource ui\dist\index.html, ui\dist\index.html
 ;@Ahk2Exe-AddResource ui\dist\assets\settings.js, ui\dist\assets\settings.js
 ;@Ahk2Exe-AddResource ui\dist\assets\settings.css, ui\dist\assets\settings.css

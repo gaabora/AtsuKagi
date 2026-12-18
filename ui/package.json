@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "setup": "bun scripts/setup.ts && bun run build",
     "dev": "vite --host 127.0.0.1 --port 3220 --strictPort",
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json",

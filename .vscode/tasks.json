@@ -2,7 +2,16 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "build settings ui",
+      "label": "Haribol: Setup",
+      "type": "process",
+      "command": "bun",
+      "args": ["run", "setup"],
+      "options": { "cwd": "${workspaceFolder}/ui" },
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    },
+    {
+      "label": "Haribol: Build (settings UI)",
       "type": "shell",
       "command": "bun install; if ($?) { bun run build }",
       "options": {
@@ -15,8 +24,8 @@
       "problemMatcher": []
     },
     {
-      "label": "build exe",
-      "dependsOn": ["build settings ui"],
+      "label": "Haribol: Build (EXE)",
+      "dependsOn": ["Haribol: Build (settings UI)"],
       "group": {
         "kind": "build"
       },
@@ -50,7 +59,7 @@
       }
     },
     {
-      "label": "test",
+      "label": "Haribol: Test",
       "type": "shell",
       "command": "${config:haribol.paths.ahkRuntime}",
       "args": [
@@ -79,7 +88,7 @@
       }
     },
     {
-      "label": "test cli",
+      "label": "Haribol: Test (CLI)",
       "type": "shell",
       "command": "${config:haribol.paths.ahkRuntime}",
       "args": [
@@ -91,7 +100,7 @@
       "problemMatcher": []
     },
     {
-      "label": "test gui",
+      "label": "Haribol: Test (GUI)",
       "type": "shell",
       "command": "${config:haribol.paths.ahkRuntime}",
       "args": [
@@ -103,7 +112,7 @@
       "problemMatcher": []
     },
     {
-      "label": "run script",
+      "label": "Haribol: Run (script)",
       "group": {
         "kind": "build"
       },
@@ -132,7 +141,7 @@
       }
     },
     {
-      "label": "run exe",
+      "label": "Haribol: Run (EXE)",
       "group": {
         "kind": "build"
       },
