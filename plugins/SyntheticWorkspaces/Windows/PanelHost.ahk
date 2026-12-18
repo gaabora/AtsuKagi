@@ -1,4 +1,5 @@
 #Include MonitorBackend.ahk
+#Include ExeResource.ahk
 #Include ..\..\..\lib\jsongo.ahk
 #Include ..\..\..\lib\WebViewToo-main\Lib\WebViewToo.ahk
 
@@ -326,7 +327,7 @@ class WindowsSyntheticWorkspacePanelHost {
   _readAsset(assetName, *) {
     if (!this._assetBytes.Has(assetName)) {
       resourcePath := "plugins\SyntheticWorkspaces\panel-ui\" assetName
-      this._assetBytes[assetName] := A_IsCompiled ? WebViewCtrl.ExeRead(resourcePath) : FileRead(this._projectDirectory "\" resourcePath, "RAW")
+      this._assetBytes[assetName] := A_IsCompiled ? WindowsSyntheticWorkspaceExeResource.ReadBytes(resourcePath) : FileRead(this._projectDirectory "\" resourcePath, "RAW")
     }
     return this._assetBytes[assetName]
   }
