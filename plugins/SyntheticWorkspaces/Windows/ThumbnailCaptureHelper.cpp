@@ -121,7 +121,7 @@ winrt::com_ptr<IStream> EncodeJpeg(const D3D11_MAPPED_SUBRESOURCE& pixels, UINT 
   failure = prepareImage;
   auto factory = winrt::create_instance<IWICImagingFactory>(CLSID_WICImagingFactory, CLSCTX_INPROC_SERVER);
   winrt::com_ptr<IWICBitmap> bitmap;
-  winrt::check_hresult(factory->CreateBitmapFromMemory(width, height, GUID_WICPixelFormat32bppPBGRA, pixels.RowPitch, pixels.RowPitch * height, static_cast<BYTE*>(pixels.pData), bitmap.put()));
+  winrt::check_hresult(factory->CreateBitmapFromMemory(width, height, GUID_WICPixelFormat32bppPBGRA, pixels.RowPitch, pixels.RowPitch * (height - 1) + width * 4, static_cast<BYTE*>(pixels.pData), bitmap.put()));
   winrt::com_ptr<IWICBitmapScaler> scaled;
   winrt::check_hresult(factory->CreateBitmapScaler(scaled.put()));
   winrt::check_hresult(scaled->Initialize(bitmap.get(), header.width, header.height, WICBitmapInterpolationModeFant));
@@ -152,6 +152,86 @@ winrt::com_ptr<IStream> EncodeJpeg(const D3D11_MAPPED_SUBRESOURCE& pixels, UINT 
   if (!stat.cbSize.QuadPart || stat.cbSize.QuadPart > maxImageBytes) return {};
   header.byteCount = static_cast<std::uint32_t>(stat.cbSize.QuadPart);
   return stream;
+}
+
+// A GDI bitmap that PrintWindow draws into. The pixels are BGRA, top row first.
+struct PrintBitmap {
+  HDC memory = nullptr;
+  HBITMAP bitmap = nullptr;
+  HGDIOBJ previous = nullptr;
+  BYTE* bits = nullptr;
+
+  PrintBitmap(int width, int height) {
+    this->memory = CreateCompatibleDC(nullptr);
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    void* data = nullptr;
+    if (this->memory) this->bitmap = CreateDIBSection(this->memory, &info, DIB_RGB_COLORS, &data, nullptr, 0);
+    if (!this->bitmap) return;
+    this->bits = static_cast<BYTE*>(data);
+    this->previous = SelectObject(this->memory, this->bitmap);
+  }
+  PrintBitmap(const PrintBitmap&) = delete;
+  PrintBitmap& operator=(const PrintBitmap&) = delete;
+  ~PrintBitmap() {
+    if (this->previous) SelectObject(this->memory, this->previous);
+    if (this->bitmap) DeleteObject(this->bitmap);
+    if (this->memory) DeleteDC(this->memory);
+  }
+};
+
+// Windows Graphics Capture gives no picture of a window outside every monitor. PrintWindow asks DWM for the last content of that window. It does not move, show, or activate the window.
+// A window that stops answering blocks this call. The parent then stops the helper at its reply timeout.
+winrt::com_ptr<IStream> PrintHiddenWindow(HWND window, ThumbnailHeader& header, CaptureExit& failure) {
+  constexpr UINT renderFullContent = 2; // PW_RENDERFULLCONTENT.
+  constexpr int maxInvisibleBorder = 12;
+  failure = changedSize;
+  RECT area{};
+  if (!GetWindowRect(window, &area)) return {};
+  const int width = area.right - area.left;
+  const int height = area.bottom - area.top;
+  if (!IsSourceSizeSafe(width, height)) return {};
+  failure = copyFrame;
+  PrintBitmap picture(width, height);
+  if (!picture.bits || !PrintWindow(window, picture.memory, renderFullContent)) return {};
+  GdiFlush();
+
+  failure = rejectedImage;
+  auto pixels = reinterpret_cast<std::uint32_t*>(picture.bits);
+  const auto pixelCount = static_cast<std::size_t>(width) * height;
+  for (std::size_t index = 0; index < pixelCount; ++index) pixels[index] |= 0xFF000000; // GDI does not write alpha.
+  auto isBlackLine = [&](std::size_t start, std::size_t step, int count) {
+    for (int index = 0; index < count; ++index) {
+      if (pixels[start + step * index] != 0xFF000000) return false;
+    }
+    return true;
+  };
+  // The window rectangle includes the invisible resize border, which is black here.
+  const auto stride = static_cast<std::size_t>(width);
+  int left = 0, top = 0, right = width, bottom = height;
+  while (left < maxInvisibleBorder && left < right - 3 && isBlackLine(left, stride, height)) ++left;
+  while (width - right < maxInvisibleBorder && right > left + 3 && isBlackLine(static_cast<std::size_t>(right) - 1, stride, height)) --right;
+  while (top < maxInvisibleBorder && top < bottom - 3 && isBlackLine(stride * top, 1, width)) ++top;
+  while (height - bottom < maxInvisibleBorder && bottom > top + 3 && isBlackLine(stride * (static_cast<std::size_t>(bottom) - 1), 1, width)) --bottom;
+
+  // A program that dropped its content while hidden gives one flat color. The icon card is better than that.
+  constexpr int samples = 64;
+  const auto firstColor = pixels[stride * (top + (bottom - top) / (2 * samples)) + left + (right - left) / (2 * samples)];
+  bool isFlat = true;
+  for (int rowIndex = 0; isFlat && rowIndex < samples; ++rowIndex) {
+    const auto row = stride * (top + (bottom - top) * (2 * rowIndex + 1) / (2 * samples));
+    for (int columnIndex = 0; isFlat && columnIndex < samples; ++columnIndex) isFlat = pixels[row + left + (right - left) * (2 * columnIndex + 1) / (2 * samples)] == firstColor;
+  }
+  if (isFlat) return {};
+
+  D3D11_MAPPED_SUBRESOURCE mapped{};
+  mapped.pData = pixels + stride * top + left;
+  mapped.RowPitch = static_cast<UINT>(stride * 4);
+  return EncodeJpeg(mapped, static_cast<UINT>(right - left), static_cast<UINT>(bottom - top), header, failure);
 }
 
 winrt::com_ptr<IStream> CaptureWindow(HWND window, DWORD expectedPid, CaptureDevice& captureDevice, ThumbnailHeader& header, CaptureExit& failure) {
@@ -256,7 +336,9 @@ int CaptureTarget(HWND window, DWORD expectedPid, CaptureDevice& captureDevice, 
   try {
     winrt::handle process{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, expectedPid)};
     if (!process || WaitForSingleObject(process.get(), 0) != WAIT_TIMEOUT || !IsTargetAvailable(window, expectedPid)) return unavailableTarget;
-    image = CaptureWindow(window, expectedPid, captureDevice, header, failure);
+    image = MonitorFromWindow(window, MONITOR_DEFAULTTONULL)
+      ? CaptureWindow(window, expectedPid, captureDevice, header, failure)
+      : PrintHiddenWindow(window, header, failure);
     if (!image) return failure;
     if (WaitForSingleObject(process.get(), 0) != WAIT_TIMEOUT || !IsTargetAvailable(window, expectedPid)) {
       image = nullptr;
@@ -330,6 +412,7 @@ int RunServe() {
 } // namespace haribol::thumbnail
 
 int wmain(int argc, wchar_t** argv) {
+  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); // Window rectangles in real pixels.
   try {
     if (argc == 2 && wcscmp(argv[1], L"--serve") == 0) return haribol::thumbnail::RunServe();
     return haribol::thumbnail::RunOnce(argc, argv);

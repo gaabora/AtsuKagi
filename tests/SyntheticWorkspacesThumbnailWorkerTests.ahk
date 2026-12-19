@@ -96,6 +96,22 @@ class SyntheticWorkspacesThumbnailWorkerTests {
     Yunit.Assert(!replies.Length && !worker.Busy() && !worker.SessionStarts)
   }
 
+  ; An exe that was built in the repository has no helper beside it. It took no image at all before.
+  T07_ACompiledHaribolFindsTheHelperOfThePluginFolder() {
+    directory := A_Temp "\haribol-helper-test-" DllCall("GetCurrentProcessId", "UInt")
+    pluginDirectory := directory "\plugins\SyntheticWorkspaces\Windows"
+    name := "\ThumbnailCaptureHelper.exe"
+    find := (isCompiled) => WindowsSyntheticWorkspaceThumbnailCaptureWorker.FindHelper(directory, isCompiled)
+    DirCreate(pluginDirectory)
+    try {
+      Yunit.Assert(find(true) = directory name, "without any helper the place beside the exe is the answer")
+      FileAppend("", pluginDirectory name)
+      Yunit.Assert(find(true) = pluginDirectory name && find(false) = pluginDirectory name)
+      FileAppend("", directory name)
+      Yunit.Assert(find(true) = directory name && find(false) = pluginDirectory name, "a helper beside the exe comes first")
+    } finally DirDelete(directory, true)
+  }
+
   T06_ShutdownStopsTheHelperAndTheNextRequestStartsANewOne() {
     worker := SyntheticThumbnailPipeFixtureWorker()
     replies := []

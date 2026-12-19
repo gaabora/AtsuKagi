@@ -3,7 +3,7 @@
 
 class SyntheticWorkspaceThumbnailCoordinator {
   static ObserveBatchSize := 8
-  ; Background capture of windows on the active workspace: one window per interval, each again after the refresh time. A window outside the monitors draws nothing, so its image must come from the time it was on a monitor.
+  ; Background capture: one window per interval. A window of the active workspace gets a new image after the refresh time. A hidden window gets one only when it has none, because its content on a monitor is the better picture.
   static BackgroundIntervalMs := 3000
   static BackgroundRefreshMs := 45000
   ; The image file is written at most this often while Haribol runs, and at stop.
@@ -42,6 +42,8 @@ class SyntheticWorkspaceThumbnailCoordinator {
     this._stored := Map()
     ; Time of the last good image of each window.
     this._capturedAt := Map()
+    ; Time of the last background try of each window, so a window that gives no image does not block the others.
+    this._backgroundTriedAt := Map()
     this._storeDirty := false
     this._lastStoreWrite := 0
   }
@@ -87,6 +89,7 @@ class SyntheticWorkspaceThumbnailCoordinator {
     this._replayPending := Map()
     this._stored := Map()
     this._capturedAt := Map()
+    this._backgroundTriedAt := Map()
     return true
   }
 
@@ -318,7 +321,7 @@ class SyntheticWorkspaceThumbnailCoordinator {
       this._images.Complete(job)
       return
     }
-    ; A window outside the monitors draws nothing: the capture would be empty. Keep the image from the time it was on a monitor.
+    ; Many programs stop drawing outside the monitors. Keep the image from the time the window was on a monitor.
     if (this._images.HasImage(runtimeRecordId) && this._isOffMonitors(record)) {
       this._images.Complete(job)
       if (this._prehide.Has(runtimeRecordId))
@@ -382,10 +385,10 @@ class SyntheticWorkspaceThumbnailCoordinator {
         this._notifyImage(runtimeRecordId, job["generation"], flight.dataUri)
     } else if ((flight.dataUri != "" || !this._isOffMonitors(record)) && this._visible.Has(runtimeRecordId) && this._images.ClearImage(runtimeRecordId))
       this._notifyImage(runtimeRecordId, this._images.NextClearGeneration(), "")
-    ; A window outside the monitors draws nothing, so its capture is empty. It keeps the image from the time it was on a monitor.
+    ; The capture of a window outside the monitors can be empty. It keeps the image that it has.
   }
 
-  ; One background capture: the window of the active workspace with the oldest image, when nothing else uses the helper and the overview is closed.
+  ; One background capture, when nothing else uses the helper and the overview is closed: the window of the active workspace with the oldest image, then a hidden window without an image.
   _captureActiveInBackground() {
     if (!this._started || !this.BackgroundCapture)
       return
@@ -398,16 +401,22 @@ class SyntheticWorkspaceThumbnailCoordinator {
     bestId := ""
     bestAge := -1
     for record in this._runtime.Cache.GetAll() {
-      if (record.WorkspaceId != activeWorkspaceId || !this._isManagedRoot(record) || !this._isEligible(record) || this._isOffMonitors(record))
+      if (!this._isManagedRoot(record) || !this._isEligible(record))
         continue
-      age := this._capturedAt.Has(record.RuntimeRecordId) ? now - this._capturedAt[record.RuntimeRecordId] : 0x7FFFFFFF
+      isHidden := this._isOffMonitors(record)
+      if (isHidden ? this._images.HasImage(record.RuntimeRecordId) : record.WorkspaceId != activeWorkspaceId)
+        continue
+      lastAt := Max(this._capturedAt.Get(record.RuntimeRecordId, -1), this._backgroundTriedAt.Get(record.RuntimeRecordId, -1))
+      age := lastAt >= 0 ? now - lastAt : 0x7FFFFFFF - isHidden
       if (age >= SyntheticWorkspaceThumbnailCoordinator.BackgroundRefreshMs && age > bestAge && this._mode(record) != "off") {
         bestId := record.RuntimeRecordId
         bestAge := age
       }
     }
-    if (bestId != "")
+    if (bestId != "") {
+      this._backgroundTriedAt[bestId] := now
       this.CaptureBeforeHide([bestId])
+    }
   }
 
   _isOffMonitors(record) {

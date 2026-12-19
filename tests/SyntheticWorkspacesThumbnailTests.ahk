@@ -511,11 +511,18 @@ class SyntheticWorkspacesThumbnailTests {
     fixture.OffMonitors := true
     fixture.Now += SyntheticWorkspaceThumbnailCoordinator.BackgroundRefreshMs
     fixture.Coordinator._captureActiveInBackground()
-    Yunit.Assert(fixture.Worker.Jobs.Length = 2, "a window outside the monitors is not captured in the background")
+    Yunit.Assert(fixture.Worker.Jobs.Length = 2, "a hidden window that has an image is not captured in the background")
+    hidden := fixture.AddRecord(300, 3000)
+    fixture.Coordinator._captureActiveInBackground()
+    Yunit.Assert(fixture.Worker.Jobs.Length = 3 && fixture.Worker.Jobs[3].hwnd = 300, "a hidden window without an image is captured in the background")
+    fixture.Complete(3, "")
+    fixture.Advance(1)
+    fixture.Coordinator._captureActiveInBackground()
+    Yunit.Assert(fixture.Worker.Jobs.Length = 3, "a window that gave no image waits for the refresh time")
     fixture.OffMonitors := false
     fixture.Show(first)
     fixture.Coordinator._captureActiveInBackground()
-    Yunit.Assert(fixture.Worker.Jobs.Length <= 3 && fixture.Coordinator._prehide.Count = 0, "no background capture while the overview is open")
+    Yunit.Assert(fixture.Worker.Jobs.Length <= 4 && fixture.Coordinator._prehide.Count = 0, "no background capture while the overview is open")
   }
 
   T24_AHungWindowKeepsItsLastImageAndIsNotCaptured() {

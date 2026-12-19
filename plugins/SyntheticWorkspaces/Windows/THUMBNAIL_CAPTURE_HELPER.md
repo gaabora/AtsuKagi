@@ -2,12 +2,14 @@
 
 `ThumbnailCaptureHelper.cpp` uses [Windows Graphics Capture](https://learn.microsoft.com/en-us/windows/win32/api/windows.graphics.capture.interop/nf-windows-graphics-capture-interop-igraphicscaptureiteminterop-createforwindow) for one window. The cursor is off, and the normal Windows capture border stays on. It does not activate or move a window, ask Windows to draw a minimized window, or use a screen capture fallback.
 
+Graphics Capture gives no picture of a window outside every monitor, where Haribol keeps the windows of other workspaces. For such a window the helper uses `PrintWindow` with `PW_RENDERFULLCONTENT`, after the same checks (PID, visible, not minimized, not hung, not protected). It cuts the black invisible border off and refuses a picture of one flat color.
+
 ## Build
 
 Use the Visual Studio x64 developer prompt with MSVC, the Windows SDK 10.0.26100.0, and its C++/WinRT headers. Build from the repository root. Create a new temporary output folder first and set `THUMBNAIL_PROOF_DIR` to its absolute path. Keep the fixture test build separate from the runtime binary.
 
 ```bat
-cl /nologo /std:c++20 /EHsc /O2 /W4 /WX /MT /I"%WindowsSdkDir%Include\%WindowsSDKVersion%cppwinrt" /Fo"%THUMBNAIL_PROOF_DIR%\ThumbnailCaptureHelper.obj" /Fe"%THUMBNAIL_PROOF_DIR%\ThumbnailCaptureHelper.exe" plugins\SyntheticWorkspaces\Windows\ThumbnailCaptureHelper.cpp /link d3d11.lib dwmapi.lib user32.lib windowsapp.lib windowscodecs.lib ole32.lib
+cl /nologo /std:c++20 /EHsc /O2 /W4 /WX /MT /I"%WindowsSdkDir%Include\%WindowsSDKVersion%cppwinrt" /Fo"%THUMBNAIL_PROOF_DIR%\ThumbnailCaptureHelper.obj" /Fe"%THUMBNAIL_PROOF_DIR%\ThumbnailCaptureHelper.exe" plugins\SyntheticWorkspaces\Windows\ThumbnailCaptureHelper.cpp /link d3d11.lib dwmapi.lib user32.lib gdi32.lib windowsapp.lib windowscodecs.lib ole32.lib
 cl /nologo /std:c++20 /EHsc /O2 /W4 /WX /MT /Fo"%THUMBNAIL_PROOF_DIR%\ThumbnailCaptureSmoke.obj" /Fe"%THUMBNAIL_PROOF_DIR%\ThumbnailCaptureSmoke.exe" tests\SyntheticWorkspacesThumbnailCaptureSmoke.cpp /link user32.lib gdi32.lib dwmapi.lib windowscodecs.lib ole32.lib
 ```
 
@@ -15,7 +17,7 @@ Run only on Windows 10 version 2004 or later. A system without window capture or
 
 ## Runtime location
 
-For script mode, place a trusted `ThumbnailCaptureHelper.exe` in `plugins\SyntheticWorkspaces\Windows` under the Haribol script directory. For compiled mode, place it next to the main Haribol executable. The worker does not search the current directory or `PATH`. If the file is absent when Haribol starts, thumbnails are unavailable and the overview keeps its usual cards. Keep test builds in their temporary folder.
+For script mode, place a trusted `ThumbnailCaptureHelper.exe` in `plugins\SyntheticWorkspaces\Windows` under the Haribol script directory. For compiled mode, place it next to the main Haribol executable; when it is not there, the worker uses the same `plugins\SyntheticWorkspaces\Windows` folder below the executable, so an exe built in the repository works without a copy. The worker does not search the current directory or `PATH`. If the file is absent when Haribol starts, thumbnails are unavailable and the overview keeps its usual cards. Keep test builds in their temporary folder.
 
 ## Parent process contract
 

@@ -7,7 +7,7 @@ class WindowsSyntheticWorkspaceThumbnailCaptureWorker {
 
   __New(helperPath:="") {
     if (helperPath = "")
-      helperPath := A_ScriptDir (A_IsCompiled ? "" : "\plugins\SyntheticWorkspaces\Windows") "\ThumbnailCaptureHelper.exe"
+      helperPath := WindowsSyntheticWorkspaceThumbnailCaptureWorker.FindHelper(A_ScriptDir, A_IsCompiled)
     isLocalExe := RegExMatch(helperPath, 'i)^[A-Z]:\\[^"]+\.exe$')
     attributes := isLocalExe ? FileExist(helperPath) : ""
     this._helperPath := attributes != "" && !InStr(attributes, "D") ? helperPath : ""
@@ -17,6 +17,13 @@ class WindowsSyntheticWorkspaceThumbnailCaptureWorker {
     this._onExitCallback := this._onExit.Bind(this)
     ; Number of helper processes started. Diagnostic and test use only.
     this.SessionStarts := 0
+  }
+
+  ; The helper of the plugin folder. A compiled Haribol first looks beside itself; an exe that was built in the repository has the helper only in the plugin folder.
+  static FindHelper(directory, isCompiled) {
+    pluginPath := directory "\plugins\SyntheticWorkspaces\Windows\ThumbnailCaptureHelper.exe"
+    besidePath := directory "\ThumbnailCaptureHelper.exe"
+    return isCompiled && (FileExist(besidePath) || !FileExist(pluginPath)) ? besidePath : pluginPath
   }
 
   Available() {
