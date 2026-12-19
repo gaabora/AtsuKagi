@@ -348,7 +348,7 @@ class SyntheticWorkspacesOverviewHostTests {
       Yunit.Assert(!host.View.HideCount && !host.PeerView.HideCount && host.ForegroundHwnd = host.PeerView.Hwnd)
       settleStart := host.ElapsedMs
       Yunit.Assert(host.FinishDesktopTransition(true) && layer.Frames[2] = "255:0:240" && host.GetTransitionAnchor() = 0)
-      Yunit.Assert(host.ElapsedMs - settleStart >= host.RevealSettleMs && host.Flushes = 2, "the cover stays until the moved windows drew themselves")
+      Yunit.Assert(host.ElapsedMs - settleStart >= host.RevealSettleMs && host.Flushes = 1, "the cover stays until the moved windows drew themselves")
       endTimer := host._transition.EndTimer
       host.Hide(true)
       Yunit.Assert(host.View.HideCount = 1 && host.PeerView.HideCount = 1 && !layer.Closed && host.IsInternalWindow(layer.Anchor))

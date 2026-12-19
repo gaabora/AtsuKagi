@@ -161,6 +161,7 @@ class WindowsSyntheticOverviewProcessWorker {
         case "transition-begin":
           this.Host.FadeToBlackMs := Max(0, Min(500, Integer(payload.Get("fadeMs", 0))))
           this.Host.RevealDesktopMs := Max(0, Min(500, Integer(payload.Get("revealMs", 0))))
+          this.Host.RevealSettleMs := Max(0, Min(500, Integer(payload.Get("settleMs", 30))))
           this.Host.DesktopTransitionMode := payload.Get("mode", "fade") = "zoom" ? "zoom" : "fade"
           this.SetMotionMode(payload)
           this.CoverStartedAt := A_TickCount

@@ -59,6 +59,7 @@ class WindowsSyntheticOverviewProcessProxy {
     this.MotionMode := "system"
     this.FadeToBlackMs := 0
     this.RevealDesktopMs := 0
+    this.RevealSettleMs := 30
   }
 
   static _emptyReport() => Map("hwnds", [], "foregroundHwnd", 0, "editorFocused", false, "previewMonitors", [])
@@ -214,7 +215,7 @@ class WindowsSyntheticOverviewProcessProxy {
       return false
     }
     fadeMs := Max(0, Integer(this.FadeToBlackMs))
-    if (!this._send("transition-begin", Map("workspaceId", workspaceId, "fadeMs", fadeMs, "revealMs", Max(0, Integer(this.RevealDesktopMs)), "mode", this.DesktopTransitionMode, "motionMode", this.MotionMode)))
+    if (!this._send("transition-begin", Map("workspaceId", workspaceId, "fadeMs", fadeMs, "revealMs", Max(0, Integer(this.RevealDesktopMs)), "settleMs", this.RevealSettleMs, "mode", this.DesktopTransitionMode, "motionMode", this.MotionMode)))
       return false
     this._coverReply := 0
     this._transition := {Windows: [], Phase: "pending", Deadline: A_TickCount + fadeMs + WindowsSyntheticOverviewProcessProxy.TRANSITION_EXTRA_MS}

@@ -459,7 +459,7 @@ class SyntheticWorkspaces extends AKPlugin {
   }
 
   OnConfigChanged(key, value) {
-    if (key = "OverviewFadeToBlackMs" || key = "OverviewRevealDesktopMs" || key = "OverviewTransitionMode" || key = "OverviewMotion" || key = "SwitchMotion") {
+    if (key = "OverviewFadeToBlackMs" || key = "OverviewRevealDesktopMs" || key = "OverviewRevealSettleMs" || key = "OverviewTransitionMode" || key = "OverviewMotion" || key = "SwitchMotion") {
       this._configureOverviewTransition()
       return
     }
@@ -709,6 +709,7 @@ class SyntheticWorkspaces extends AKPlugin {
       return
     this._overviewHost.FadeToBlackMs := this._readTransitionMs("OverviewFadeToBlackMs")
     this._overviewHost.RevealDesktopMs := this._readTransitionMs("OverviewRevealDesktopMs")
+    this._overviewHost.RevealSettleMs := this._readTransitionMs("OverviewRevealSettleMs", 30)
     mode := this.Config.Has("OverviewTransitionMode") ? StrLower(Trim("" this.Config["OverviewTransitionMode"])) : "zoom"
     this._overviewHost.DesktopTransitionMode := mode = "fade" ? "fade" : "zoom"
     motion := this.Config.Has("OverviewMotion") ? StrLower(Trim("" this.Config["OverviewMotion"])) : "system"
@@ -743,13 +744,14 @@ class SyntheticWorkspaces extends AKPlugin {
       return
     proxy.FadeToBlackMs := this._overviewHost.FadeToBlackMs
     proxy.RevealDesktopMs := this._overviewHost.RevealDesktopMs
+    proxy.RevealSettleMs := this._overviewHost.RevealSettleMs
     proxy.DesktopTransitionMode := this._overviewHost.DesktopTransitionMode
     proxy.MotionMode := this._overviewHost.MotionMode
   }
 
-  _readTransitionMs(key) {
-    value := this.Config.Has(key) ? this.Config[key] : 150
-    return IsNumber(value) ? Round(Min(500, Max(0, value)) / 10) * 10 : 150
+  _readTransitionMs(key, fallback:=150) {
+    value := this.Config.Has(key) ? this.Config[key] : fallback
+    return IsNumber(value) ? Round(Min(500, Max(0, value)) / 10) * 10 : fallback
   }
 
   _configureOverviewOptions() {

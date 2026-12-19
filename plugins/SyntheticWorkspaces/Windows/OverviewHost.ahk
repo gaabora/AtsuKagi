@@ -22,7 +22,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
   _openFadeStartedAt := 0
   _viewLayeredHwnd := 0
   ; After the windows move, apps need a few frames to draw at the new place (more for a window that comes back from minimized). The cover stays this long, so the reveal shows finished windows.
-  RevealSettleMs := 50
+  RevealSettleMs := 30
   ; Zoom: the map zooms first, then the cover fades in over the finished zoom this fast, so two different pictures do not move at the same time.
   static ZOOM_COVER_FADE_MS := 60
   ; From this zoom time on, the cover fades in over the end of the zoom. The eased zoom almost stands still there, so the exit gets more motion for the same time.
@@ -1349,10 +1349,11 @@ class WindowsSyntheticWorkspaceOverviewHost {
       return false
     try {
       if (success) {
+        settleEnd := this.GetDiagnosticTimeMs() + this.RevealSettleMs
         for monitorKey, peer in this._peerHosts
           peer._hideViewVisuals()
         this._hideViewVisuals()
-        this._settleUnderCover(session)
+        this._settleUnderCover(session, settleEnd)
         if (this._transition != session)
           throw Error("The overview closed during the transition")
       } else if (session.Zoom)
@@ -1459,13 +1460,11 @@ class WindowsSyntheticWorkspaceOverviewHost {
     }
   }
 
-  ; Keep the cover until the moved windows drew themselves: two compositor frames around a short wait.
-  _settleUnderCover(session) {
+  ; Keep the cover until the moved windows drew themselves: one compositor frame, then the rest of RevealSettleMs. The time to hide the views counts too, so the setting is the whole pause.
+  _settleUnderCover(session, settleEnd) {
     this._flushComposition()
-    settleEnd := this.GetDiagnosticTimeMs() + this.RevealSettleMs
     while (this.GetDiagnosticTimeMs() < settleEnd && this._transition = session && !session.TopologyChanged)
       this._waitTransitionFrame()
-    this._flushComposition()
   }
 
   _flushComposition() {

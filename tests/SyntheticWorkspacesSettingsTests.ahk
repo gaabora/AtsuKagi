@@ -255,7 +255,7 @@ class SyntheticWorkspacesSettingsTests {
 
   T02_DescriptorKeepsDocumentedDefaultsAndNineActions() {
     descriptor := SyntheticWorkspaceSettingsDescriptor.Describe()
-    Yunit.Assert(descriptor["plugin"]["id"] = "SyntheticWorkspaces" && descriptor["config"].Length = 33 && descriptor["config"][4]["key"] = "InactiveWindowHandling" && descriptor["config"][5]["key"] = "DesktopTint" && descriptor["config"][5]["default"] = 0 && descriptor["actions"].Length = 9, "descriptor must keep the documented settings and public actions")
+    Yunit.Assert(descriptor["plugin"]["id"] = "SyntheticWorkspaces" && descriptor["config"].Length = 34 && descriptor["config"][4]["key"] = "InactiveWindowHandling" && descriptor["config"][5]["key"] = "DesktopTint" && descriptor["config"][5]["default"] = 0 && descriptor["actions"].Length = 9, "descriptor must keep the documented settings and public actions")
     defaults := Map()
     for setting in descriptor["config"] {
       defaults[setting["key"]] := setting["default"]
@@ -266,7 +266,7 @@ class SyntheticWorkspacesSettingsTests {
         Yunit.Assert(setting["type"] = "integer" && setting["control"] = "range" && limits["min"] = 0 && limits["max"] = 500 && limits["step"] = 10)
       }
     }
-    Yunit.Assert(defaults["OverviewFadeToBlackMs"] = 150 && defaults["OverviewRevealDesktopMs"] = 150 && defaults["OverviewTransitionMode"] = "zoom")
+    Yunit.Assert(defaults["OverviewFadeToBlackMs"] = 150 && defaults["OverviewRevealDesktopMs"] = 150 && defaults["OverviewRevealSettleMs"] = 30 && defaults["OverviewTransitionMode"] = "zoom")
     Yunit.Assert(defaults["WorkspaceInputEnabled"] && defaults["WorkspaceSwitchMode"] = "while-held", "input settings must keep their defaults")
     Yunit.Assert(defaults["WorkspaceSwitchModifier"] = "capslock" && defaults["WorkspaceWindowBlocklist"] = "")
     Yunit.Assert(defaults["InactiveWindowHandling"] = "offscreen", "inactive windows must move outside the screen by default")

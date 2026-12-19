@@ -336,7 +336,10 @@ class SyntheticWorkspacesInputIntegrationTests {
     this.Plugin._useOverviewV2 := true
     rebindCount := this.App.RebindCount
     this.Plugin._configureOverviewTransition()
-    Yunit.Assert(host.FadeToBlackMs = 150 && host.RevealDesktopMs = 150)
+    Yunit.Assert(host.FadeToBlackMs = 150 && host.RevealDesktopMs = 150 && host.RevealSettleMs = 30)
+    this.Plugin.Config["OverviewRevealSettleMs"] := 80
+    this.Plugin.OnConfigChanged("OverviewRevealSettleMs", 80)
+    Yunit.Assert(host.RevealSettleMs = 80)
     for sample in [["160", 160], ["154.5", 150], ["155", 160], ["-7", 0], ["503", 500], ["invalid", 150]] {
       this.Plugin.Config["OverviewFadeToBlackMs"] := sample[1]
       this.Plugin.OnConfigChanged("OverviewFadeToBlackMs", sample[1])
