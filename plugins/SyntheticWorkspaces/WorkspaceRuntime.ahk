@@ -64,6 +64,8 @@ class SyntheticWorkspaceRuntime {
     this._lastStackRepairAt := 0
     this._stackRepairTimer := ObjBindMethod(this, "_onStackRepairTimer")
     this._activationTimer := ObjBindMethod(this, "_followActivation")
+    this._prepareTimer := ObjBindMethod(this, "PrepareForSwitch")
+    this._preparedAt := 0
     this._activationRetries := 0
     this._strictTilesTimer := ObjBindMethod(this, "_maintainStrictTiles")
     this._strictTilesLast := Map("signature", "", "at", 0)
@@ -178,6 +180,8 @@ class SyntheticWorkspaceRuntime {
     this._activationFollowHwnd := 0
     SetTimer(this._stackRepairTimer, 0)
     SetTimer(this._activationTimer, 0)
+    SetTimer(this._prepareTimer, 0)
+    this._preparedAt := 0
     SetTimer(this._strictTilesTimer, 0)
     this._lastStackRepairAt := 0
     this._stopThumbnails()
@@ -266,8 +270,40 @@ class SyntheticWorkspaceRuntime {
   ; The overview calls this when it opens and after it has closed. A repair requested meanwhile runs once after close.
   SetOverviewOpen(open) {
     this._overviewOpen := !!open
+    this._preparedAt := 0
+    SetTimer(this._prepareTimer, this._overviewOpen && this._isRunning ? -SyntheticWorkspaceRuntime.PrepareDelayMs : 0)
     if (!this._overviewOpen && this._stackRepairRequested)
       this._requestStackRepair()
+  }
+
+  ; The read of all managed windows costs 0.1 to 0.3 s, and it was the longest step between a click in the overview and the desktop. Do it while the user still looks at the overview. Window events keep the cache current after that, and the exit then needs only a cheap check.
+  ; The windows behind the open overview do not move by hand, and the check after the placement still finds a wrong result.
+  static PrepareDelayMs := 200
+  static PrepareEveryMs := 4000
+  static PreparedMaxAgeMs := 7000
+
+  PrepareForSwitch() {
+    if (!this._isRunning || !this._overviewOpen)
+      return false
+    prepared := false
+    if (this.IsSwitchingEnabled() && this.CanCaptureThumbnails()) {
+      try prepared := this._cachedRefreshMiss(Map("command", "PrepareForSwitch"), true) = ""
+    }
+    if (this._isRunning && this._overviewOpen)
+      SetTimer(this._prepareTimer, prepared ? -SyntheticWorkspaceRuntime.PrepareEveryMs : -SyntheticWorkspaceRuntime.PrepareDelayMs * 2)
+    return prepared
+  }
+
+  ; Events were delivered and the monitors were read before this call.
+  _isPreparedForSwitch() {
+    if (!this._preparedAt || !this._overviewOpen || A_TickCount - this._preparedAt > SyntheticWorkspaceRuntime.PreparedMaxAgeMs)
+      return false
+    handles := []
+    for record in this.Cache.GetAll() {
+      if (this._getWindowRole(record, false) != "ignored")
+        handles.Push(record.Hwnd)
+    }
+    return HasMethod(this.WindowBackend, "AreWindowsAlive") && this.WindowBackend.AreWindowsAlive(handles)
   }
 
   GetActivity() {
@@ -1237,7 +1273,7 @@ class SyntheticWorkspaceRuntime {
       if (!unsafeStack && rollbackSucceeded && !this._windowEventDeliveryFailed && IsObject(plan) && plan.Get("rollbackConfirmed", false)) {
         recovered := false
         try {
-          this._readBackPlan(plan, traceDetails)
+          this._readBackPlan(plan, traceDetails, true)
           recovered := this.IsRunning() && !this._windowEventDeliveryFailed
           for windowPlan in plan["windows"] {
             record := this.Cache.GetByHwnd(windowPlan["hwnd"])
@@ -1270,6 +1306,7 @@ class SyntheticWorkspaceRuntime {
       if (!committed)
         this._restoreAssignments(assignmentRollback)
       this._clearAllPending()
+      this._preparedAt := 0
       this._finishingTransaction := true
       this._transactionGuard := false
       this._setTransactionPhase("cleanup")
@@ -1749,7 +1786,8 @@ class SyntheticWorkspaceRuntime {
   }
 
   ; Return "" when the targeted refresh worked, or the reason for a full scan.
-  _cachedRefreshMiss(diagnosticContext) {
+  ; preparing: the read runs ahead of a switch, from a timer. A command can interrupt it at any line.
+  _cachedRefreshMiss(diagnosticContext, preparing:=false) {
     events := this.WindowEventService
     if (this._starting || this._windowEventDeliveryFailed
       || !IsObject(events) || !HasProp(events, "OnBatchCompleted") || !HasMethod(events, "IsQueueSettled")
@@ -1770,6 +1808,15 @@ class SyntheticWorkspaceRuntime {
       return "monitors-changed"
     if (!events.IsQueueSettled())
       return "events-pending"
+    if (!preparing && this._isPreparedForSwitch()) {
+      if (this._eventIdentityUpdatesPending) {
+        this._eventIdentityUpdatesPending := false
+        this._resolvePersistedWindows()
+      }
+      this._trace("refresh.prepared", diagnosticContext, startedAt, "debug")
+      return ""
+    }
+    transactionNumber := this._nextTransactionNumber
     targets := Map()
     handles := []
     for record in this.Cache.GetAll() {
@@ -1786,6 +1833,16 @@ class SyntheticWorkspaceRuntime {
       return "window-count " (snapshots is Map ? snapshots.Count : 0) "/" targets.Count
     if (!events.IsQueueSettled())
       return "events-pending"
+    ; A switch can run completely between two lines of a prepared read. Its windows have new places then: do not write the older ones over them.
+    previousCritical := Critical(preparing ? "On" : A_IsCritical)
+    try {
+      if (preparing && (this._transactionGuard || this._nextTransactionNumber != transactionNumber || !this._overviewOpen || !events.IsQueueSettled()))
+        return "interrupted"
+      return this._acceptCachedSnapshots(targets, snapshots, diagnosticContext, startedAt, preparing)
+    } finally Critical(previousCritical)
+  }
+
+  _acceptCachedSnapshots(targets, snapshots, diagnosticContext, startedAt, preparing) {
     textChanged := false
     for windowHwnd, record in targets {
       sample := snapshots.Get(windowHwnd, 0)
@@ -1816,11 +1873,21 @@ class SyntheticWorkspaceRuntime {
       this._eventIdentityUpdatesPending := false
       this._resolvePersistedWindows()
     }
-    this._trace("refresh.cached", diagnosticContext, startedAt, "debug", Map("count", targets.Count, "identityResolved", identityResolved))
+    this._preparedAt := preparing ? A_TickCount : 0
+    this._trace(preparing ? "refresh.prepare" : "refresh.cached", diagnosticContext, startedAt, "debug", Map("count", targets.Count, "identityResolved", identityResolved))
     return ""
   }
 
-  _readBackPlan(plan, diagnosticContext:=0) {
+  ; A switch writes to about one third of the windows. The others were read just before, and their window events still update the cache, so a batch read-back skips them.
+  _needsReadBack(plan, windowPlan) {
+    for fieldName in ["applyGeometry", "applyTopmost", "applyMinimized", "applyMaximized", "restoreHiddenMaximized", "frameApplied", "applyFailed", "draftFrame", "resizePid", "queuedFrame"] {
+      if (windowPlan.Get(fieldName, false))
+        return true
+    }
+    return windowPlan["hwnd"] = plan.Get("focusHwnd", 0) || windowPlan["hwnd"] = plan.Get("priorFocusHwnd", 0) || windowPlan["hwnd"] = plan.Get("requestedFocusHwnd", 0)
+  }
+
+  _readBackPlan(plan, diagnosticContext:=0, readAll:=false) {
     if (!HasMethod(this.WindowBackend, "ReadWindowSnapshot")) {
       this.Refresh(diagnosticContext)
       return
@@ -1829,17 +1896,25 @@ class SyntheticWorkspaceRuntime {
     if (HasMethod(this.WindowBackend, "ReadWindowSnapshots")) {
       windowHwnds := []
       for windowPlan in plan["windows"] {
-        if (windowPlan["role"] != "ignored")
+        if (windowPlan["role"] != "ignored" && (readAll || this._needsReadBack(plan, windowPlan)))
           windowHwnds.Push(windowPlan["hwnd"])
       }
       batchSnapshots := this.WindowBackend.ReadWindowSnapshots(windowHwnds)
       if (!(batchSnapshots is Map))
         throw TypeError("Window read-back batch must be a Map")
     }
+    ; The switch changed the order of all windows, also of those that it did not write to. Events do not carry the order.
+    stackRanks := !readAll && batchSnapshots is Map && HasMethod(this.WindowBackend, "ReadStackRanks") ? this.WindowBackend.ReadStackRanks() : 0
     for windowPlan in plan["windows"] {
       if (windowPlan["role"] = "ignored")
         continue
       if (batchSnapshots is Map) {
+        if (!readAll && !this._needsReadBack(plan, windowPlan)) {
+          skippedRecord := this.Cache.GetByHwnd(windowPlan["hwnd"])
+          if (IsObject(skippedRecord) && stackRanks is Map && stackRanks.Has(windowPlan["hwnd"]))
+            skippedRecord.UpdateObservedStackIndex(stackRanks[windowPlan["hwnd"]])
+          continue
+        }
         if (!batchSnapshots.Has(windowPlan["hwnd"]))
           throw ValueError("Window read-back batch is incomplete")
         record := this._acceptWindowSnapshot(windowPlan["hwnd"], batchSnapshots[windowPlan["hwnd"]])

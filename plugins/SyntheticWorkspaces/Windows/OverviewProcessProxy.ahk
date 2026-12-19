@@ -363,11 +363,23 @@ class WindowsSyntheticOverviewProcessProxy {
   ; Read the channel once: run engine commands, keep reports, follow a local close of the worker.
   ; A timer can call Pump again while a command waits inside it. That call does nothing; the packets wait for the next Pump.
   Pump() {
+    if (this._pumping)
+      this.KeepAlive()
     if (this.Broken || this._pumping)
       return 0
     this._pumping := true
     try return this._pump()
     finally this._pumping := false
+  }
+
+  ; Only a sign of life for the worker, and the queued packets. It runs no command, so it is safe while a command, a hotkey or a window drag holds Pump back. Without it the worker thinks after 10 s that Haribol is gone.
+  KeepAlive() {
+    if (this.Broken || A_TickCount - this._lastPingAt < WindowsSyntheticOverviewProcessProxy.PING_MS)
+      return false
+    if (IsObject(this.Diagnostics) && A_TickCount - this._lastPingAt > 2 * WindowsSyntheticOverviewProcessProxy.PING_MS)
+      try this.Diagnostics.Write("overview.process", Map("result", "held", "count", A_TickCount - this._lastPingAt, "reason", "Another action held the channel back"), -1, "warning")
+    this._lastPingAt := A_TickCount
+    return this._send("ping", Map()) && this._flush()
   }
 
   _pump() {
@@ -394,6 +406,9 @@ class WindowsSyntheticOverviewProcessProxy {
           this._cancelTimers()
           if (IsObject(this.OnClosed))
             try this.OnClosed.Call(payload.Get("requestId", ""))
+        case "timing":
+          if (IsObject(this.Diagnostics) && Type(payload.Get("text", 0)) = "String")
+            try this.Diagnostics.Write("overview.worker", Map("result", SubStr(payload["text"], 1, 160)))
         case "ready":
           this.Ready := true
           if (IsObject(this.OnReady))

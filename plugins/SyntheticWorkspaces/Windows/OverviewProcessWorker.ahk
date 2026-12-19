@@ -70,6 +70,8 @@ class WindowsSyntheticOverviewProcessWorker {
     this.NextRequestNumber := 1
     this.LastParentMessage := A_TickCount
     this.LastHeartbeat := 0
+    this.CoverStartedAt := 0
+    this.CoverReadyAt := 0
     this.LastReport := ""
     this.TickCallback := this.Tick.Bind(this)
     this.ExitCallback := this.Stop.Bind(this)
@@ -84,9 +86,16 @@ class WindowsSyntheticOverviewProcessWorker {
 
   Tick() {
     try {
-      if (DllCall("WaitForSingleObject", "Ptr", this.ParentHandle, "UInt", 0, "UInt") != 258 || A_TickCount - this.LastParentMessage > WindowsSyntheticOverviewProcessWorker.ParentSilenceMs)
+      if (DllCall("WaitForSingleObject", "Ptr", this.ParentHandle, "UInt", 0, "UInt") != 258)
         ExitApp()
+      ; Read first: after a pause of this process the messages of Haribol wait in the channel.
       this.ReadPackets()
+      ; Haribol is alive but says nothing. Only the overview must not stay on the screen; the process and its loaded page stay for the next open.
+      if (A_TickCount - this.LastParentMessage > WindowsSyntheticOverviewProcessWorker.ParentSilenceMs) {
+        this.LastParentMessage := A_TickCount
+        if (this.Host._isOpen)
+          this.CloseLocally()
+      }
       this.SendReport()
       if (A_TickCount - this.LastHeartbeat >= 500) {
         this.LastHeartbeat := A_TickCount
@@ -154,13 +163,18 @@ class WindowsSyntheticOverviewProcessWorker {
           this.Host.RevealDesktopMs := Max(0, Min(500, Integer(payload.Get("revealMs", 0))))
           this.Host.DesktopTransitionMode := payload.Get("mode", "fade") = "zoom" ? "zoom" : "fade"
           this.SetMotionMode(payload)
+          this.CoverStartedAt := A_TickCount
           workspaceId := payload.Get("workspaceId", "")
           ok := this.Host.BeginDesktopTransition(Type(workspaceId) = "String" ? workspaceId : "", 0)
+          this.CoverReadyAt := A_TickCount
           ; The worker has the foreground now. Without this permission Windows can refuse the focus change that Haribol makes next, and the chosen window gets no keyboard.
           DllCall("AllowSetForegroundWindow", "UInt", this.ParentPid)
           this.Pipe.Send("transition-ready", Map("ok", !!ok, "error", ok ? "" : this.Host.LastError, "windows", ok ? this.Host.TransitionWindows() : []))
         case "transition-finish":
-          this.Host.FinishDesktopTransition(!!payload.Get("success", false))
+          settleStartedAt := A_TickCount
+          if (this.Host.FinishDesktopTransition(!!payload.Get("success", false)) && payload.Get("success", false))
+            ; What the user saw, for the log of Haribol. A_TickCount is the same clock there.
+            this.Pipe.Send("timing", Map("text", "cover=" this.CoverStartedAt "-" this.CoverReadyAt " settle=" settleStartedAt "-" A_TickCount " reveal=" A_TickCount + this.Host.RevealDesktopMs))
         case "shutdown":
           ExitApp()
         case "test-command":

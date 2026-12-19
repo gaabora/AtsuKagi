@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Куда уходит время при переключении стола</title>
+<style>
+:root { --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink2: #666666; --grid: #e7e7e7; --axis: #c2c2c2; --wait: #257de0; --back: #f47230; }
+@media (prefers-color-scheme: dark) { :root { --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink2: #9c9c9c; --grid: #303030; --axis: #474747; --wait: #338ced; --back: #e76624; } }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 24px 16px 48px; background: var(--page); color: var(--ink); font: 15px/1.45 "Segoe UI", system-ui, sans-serif; }
+main { max-width: 960px; margin: 0 auto; }
+h1 { font-size: 24px; margin: 0 0 6px; text-wrap: balance; }
+h2 { font-size: 17px; margin: 0 0 2px; }
+p { margin: 0 0 14px; color: var(--ink2); max-width: 70ch; }
+section, details { background: var(--surface); border: 1px solid var(--grid); border-radius: 8px; padding: 16px; margin: 0 0 14px; }
+summary { cursor: pointer; font-weight: 600; }
+details[open] summary { margin-bottom: 12px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 0 0 14px; color: var(--ink2); }
+.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 7px; vertical-align: -1px; }
+.row { display: grid; grid-template-columns: 250px 1fr; gap: 12px; align-items: center; min-height: 26px; }
+.row > span { text-align: right; font-size: 13px; line-height: 1.2; }
+.track { position: relative; height: 26px; margin-right: 60px; background-image: linear-gradient(to right, var(--grid) 1px, transparent 1px); background-size: var(--tick) 100%; }
+.bar { position: absolute; top: 6px; height: 14px; min-width: 3px; border-radius: 4px; }
+.bar:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.bar b { position: absolute; left: 100%; margin-left: 6px; top: -3px; font-weight: 400; font-size: 12px; color: var(--ink2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wait { background: var(--wait); } .back { background: var(--back); }
+.shown { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px solid var(--ink); }
+.axis .track { background: none; height: 20px; border-top: 1px solid var(--axis); }
+.axis .track span { position: absolute; top: 2px; transform: translateX(-50%); font-size: 11px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 5px 8px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; white-space: normal; }
+th { color: var(--ink2); font-weight: 400; font-size: 13px; }
+@media (max-width: 640px) { .row { grid-template-columns: 1fr; gap: 0; margin-bottom: 4px; } .row > span { text-align: left; } .axis > span { display: none; } .track { margin-right: 50px; } }
+</style>
+</head>
+<body>
+<main>
+<h1>Куда уходит время при переключении стола</h1>
+<p id="lead"></p>
+<div class="legend"><span><i class="wait"></i>Ты это ждёшь: стола ещё не видно</span><span><i class="back"></i>Фон: стол уже показан</span><span><i style="width:0;border-left:2px solid var(--ink);border-radius:0"></i>Стол показан</span></div>
+<div id="typical"></div>
+<section><h2>Все переключения: обычно и в худшем случае</h2><p>Миллисекунды. «Обычно» это медиана.</p><div class="scroll"><table id="table"></table></div></section>
+<div id="others"></div>
+<p>Время берётся из лога Haribol. Часы лога идут шагом около 15 мс, поэтому короткие шаги неточные.</p>
+</main>
+<script>
+const data = /*DATA*/null;
+const list = [].concat(data.switches);
+const make = (tag, className, text) => { const node = document.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node; };
+const median = (values) => [...values].sort((first, second) => first - second)[Math.floor(values.length / 2)];
+const chart = (entry) => {
+  const box = make('div');
+  const tick = entry.total > 1200 ? 200 : 100;
+  const span = Math.ceil(entry.total / tick) * tick;
+  const place = (value) => `${value / span * 100}%`;
+  const merged = new Map();
+  for (const step of [].concat(entry.steps)) { const key = step.key + step.phase; if (!merged.has(key)) merged.set(key, []); merged.get(key).push(step); }
+  const addRow = (label, fill, extra) => { const row = make('div', 'row' + (extra || '')); row.append(make('span', '', label)); const track = make('div', 'track'); track.style.setProperty('--tick', `${tick / span * 100}%`); fill(track); row.append(track); box.append(row); };
+  for (const steps of merged.values()) {
+    const name = data.names[steps[0].key] || steps[0].key;
+    addRow(name, (track) => {
+      const line = make('div', 'shown'); line.style.left = place(entry.shown); track.append(line);
+      steps.forEach((step, index) => {
+        const bar = make('div', 'bar ' + step.phase);
+        bar.style.left = place(step.from); bar.style.width = place(step.to - step.from); bar.tabIndex = 0;
+        bar.title = `${name}: ${step.to - step.from} мс (с ${step.from} по ${step.to} мс)`;
+        if (index === steps.length - 1) bar.append(make('b', '', `${steps.reduce((sum, item) => sum + item.to - item.from, 0)} мс`));
+        track.append(bar);
+      });
+    });
+  }
+  addRow('', (track) => { for (let at = 0; at <= span; at += tick * (span / tick > 8 ? 2 : 1)) { const mark = make('span', '', at); mark.style.left = place(at); track.append(mark); } }, ' axis');
+  return box;
+};
+const ordered = [...list].sort((first, second) => first.shown - second.shown);
+const typical = ordered[Math.floor(ordered.length / 2)];
+document.getElementById('lead').textContent = `Переключений в логе: ${list.length}. От выбора в обзоре до показа стола обычно ${typical.shown} мс (от ${ordered[0].shown} до ${ordered[ordered.length - 1].shown}).`;
+const main = make('section'); main.append(make('h2', '', `Обычное переключение, ${typical.time}`), make('p', '', `Стол показан через ${typical.shown} мс, Haribol освободился через ${typical.total} мс.`), chart(typical));
+document.getElementById('typical').append(main);
+const table = document.getElementById('table');
+const head = make('tr'); for (const title of ['Шаг', 'Когда', 'Обычно', 'Худшее', 'Раз']) head.append(make('th', '', title)); table.append(head);
+for (const phase of ['wait', 'back']) for (const key of Object.keys(data.names)) {
+  const values = list.map((entry) => [].concat(entry.steps).filter((step) => step.key === key && step.phase === phase).reduce((sum, step) => sum + step.to - step.from, 0)).filter((value) => value > 0);
+  if (!values.length) continue;
+  const row = make('tr'); for (const text of [data.names[key], phase === 'wait' ? 'ждёшь' : 'фон', median(values), Math.max(...values), values.length]) row.append(make('td', '', text)); table.append(row);
+}
+for (const entry of list) { if (entry === typical) continue; const box = make('details'); box.append(make('summary', '', `${entry.time}: показ через ${entry.shown} мс, всего ${entry.total} мс`), chart(entry)); document.getElementById('others').append(box); }
+</script>
+</body>
+</html>

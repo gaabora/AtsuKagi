@@ -22,7 +22,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
   _openFadeStartedAt := 0
   _viewLayeredHwnd := 0
   ; After the windows move, apps need a few frames to draw at the new place (more for a window that comes back from minimized). The cover stays this long, so the reveal shows finished windows.
-  RevealSettleMs := 120
+  RevealSettleMs := 50
   ; Zoom: the map zooms first, then the cover fades in over the finished zoom this fast, so two different pictures do not move at the same time.
   static ZOOM_COVER_FADE_MS := 60
   ; From this zoom time on, the cover fades in over the end of the zoom. The eased zoom almost stands still there, so the exit gets more motion for the same time.

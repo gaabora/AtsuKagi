@@ -149,6 +149,23 @@ class SyntheticWorkspacesOverviewProxyTests {
     Yunit.assert(!this.Calls.Length && !this.Channel.Last()["payload"]["response"]["ok"], "a command after the close does not run")
   }
 
+  T06b_AHeldPumpStillSendsASignOfLife() {
+    this.Proxy.Open(this.Callback, Map())
+    this.Proxy._pumping := true
+    this.Proxy._lastPingAt := A_TickCount - WindowsSyntheticOverviewProcessProxy.PING_MS - 100
+    this.Channel.Receive("command", Map("requestId", "held", "name", "SwitchWorkspace", "request", Map()))
+    this.Proxy.Pump()
+    Yunit.assert(this.Channel.Last()["kind"] = "ping" && !this.Calls.Length, "the ping goes out, the command waits")
+    this.Proxy._pumping := false
+    this.Proxy.Pump()
+    Yunit.assert(this.Calls.Length = 1, "the waiting command runs after that")
+    records := []
+    this.Proxy.Diagnostics := {Write: (self, stage, details, *) => records.Push(stage " " details["result"])}
+    this.Channel.Receive("timing", Map("text", "cover=1-2 settle=3-4 reveal=5"))
+    this.Proxy.Pump()
+    Yunit.assert(records.Length = 1 && records[1] = "overview.worker cover=1-2 settle=3-4 reveal=5" && !this.Proxy.Broken)
+  }
+
   T06a_AFullQueueIsWrittenBeforeTheProcessIsGivenUp() {
     this.Proxy.Open(this.Callback, Map())
     this.Channel.Receive("alive", Map())

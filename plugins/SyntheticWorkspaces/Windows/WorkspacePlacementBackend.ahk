@@ -145,7 +145,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
     }
     stackedAt := A_TickCount
     this._waitForFrames(plan)
-    plan["applyParts"] := "write=" (writtenAt - startedAt) " stack-focus=" (stackedAt - writtenAt) " settle=" (A_TickCount - stackedAt)
+    plan["applyParts"] := "write=" (writtenAt - startedAt) " stack-focus=" (stackedAt - writtenAt) " settle=" (A_TickCount - stackedAt) (plan.Has("frameWaits") ? " no-change=" Trim(plan["frameWaits"]) : "")
     if (!stackPlaced)
       return Map("success", false, "unsafeStack", true, "reason", "z-order band placement failed")
     return this._windowFailureResult(plan)
@@ -868,6 +868,9 @@ class WindowsSyntheticWorkspacePlacementBackend {
           ; Only a size can be refused for good. A window that did not move yet can still move.
           if (samePlace && elapsed >= WindowsSyntheticWorkspacePlacementBackend.RefusedSizeSettleMs && this._isResponsiveWindow(windowPlan["hwnd"]))
             this._refusedFrames[windowPlan["hwnd"]] := queued.Key
+          ; Name the window in the log: it used up the whole wait.
+          waitedRecord := windowPlan.Get("record", 0)
+          plan["frameWaits"] := plan.Get("frameWaits", "") " " (IsObject(waitedRecord) && HasProp(waitedRecord, "ExecutableName") ? waitedRecord.ExecutableName : "window") (samePlace ? ":size" : ":move")
           continue
         }
         remaining.Push(windowPlan)

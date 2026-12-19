@@ -432,6 +432,16 @@ class SyntheticWorkspaceBatchSnapshotBackend extends SyntheticWorkspaceClassifie
          results[windowHwnd] := this.SnapshotsByHwnd.Get(windowHwnd, 0)
       return results
    }
+
+   ReadStackRanks() => Map(101, 41, 102, 42)
+
+   AreWindowsAlive(windowHwnds) {
+      for windowHwnd in windowHwnds {
+         if (!this.SnapshotsByHwnd.Has(windowHwnd))
+            return false
+      }
+      return true
+   }
 }
 
 class SyntheticWorkspacePreflightRefusalBackend extends SyntheticWorkspacePlacementBackendTestDouble {
@@ -583,9 +593,42 @@ class SyntheticWorkspacesSwitchTests {
             Yunit.assert(runtime.SwitchWorkspace(destination))
             Yunit.assert(snapshots.FullReadCount = (reuseHandle ? 2 : 1), "only a changed identity needs the full discovery pass")
             Yunit.assert(snapshots.BatchCount = 2 && placement.ApplyCount = 1, "read the bounded set before planning and again after placement")
-            Yunit.assert(snapshots.BatchSizes[1] = 2 && snapshots.BatchSizes[2] = 2 && runtime.Cache.Count() = 502, "keep excluded windows cached without reading their placement metadata")
+            Yunit.assert(snapshots.BatchSizes[1] = 2 && snapshots.BatchSizes[2] = (reuseHandle ? 0 : 1) && runtime.Cache.Count() = 502, "keep excluded windows cached, and read back only the windows that the switch touched: the new focus window, or none when the reused handle left the destination empty")
          } finally runtime.Stop()
       }
+   }
+
+   T_AnOpenOverviewReadsTheWindowsAheadOfTheSwitch() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceBatchSnapshotBackend([CreateSyntheticWorkspaceSwitchSnapshot(101), CreateSyntheticWorkspaceSwitchSnapshot(102)])
+      events := SyntheticWorkspaceQueuedSwitchEventService()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, events, SyntheticWorkspacePlacementBackendTestDouble())
+      runtime.Start()
+      try {
+         first := model.GetActiveWorkspaceId()
+         destination := model.GetWorkspaceIdForSlot("e")
+         runtime.Cache.GetByHwnd(102).AssignWorkspace(destination)
+         Yunit.assert(!runtime.PrepareForSwitch() && !snapshots.BatchCount, "no read ahead without an open overview")
+         runtime.SetOverviewOpen(true)
+         Yunit.assert(runtime.PrepareForSwitch() && snapshots.BatchCount = 1)
+         Yunit.assert(runtime.SwitchWorkspace(destination) && snapshots.BatchCount = 2 && snapshots.FullReadCount = 1, "the switch uses the read of the overview; only the read-back is left")
+         Yunit.assert(snapshots.BatchSizes[2] = 1 && runtime.Cache.GetByHwnd(101).State.Observed["stackIndex"] = 41, "a window that the read-back skips still gets its new place in the window order")
+         Yunit.assert(!runtime._preparedAt, "a switch moves windows, so the read is used once")
+         Yunit.assert(runtime.PrepareForSwitch())
+         runtime._preparedAt := A_TickCount - SyntheticWorkspaceRuntime.PreparedMaxAgeMs - 1000
+         count := snapshots.BatchCount
+         Yunit.assert(runtime.SwitchWorkspace(first) && snapshots.BatchCount = count + 2, "an old read is not used")
+         ; A switch runs inside the read ahead, as an overview command does.
+         snapshots.OnBatch := () => (snapshots.OnBatch := 0, runtime.SwitchWorkspace(destination))
+         Yunit.assert(!runtime.PrepareForSwitch() && !runtime._preparedAt && model.GetActiveWorkspaceId() = destination, "a read that a switch interrupted must not write its older places")
+         runtime.PrepareForSwitch()
+         snapshots.SnapshotsByHwnd.Delete(101)
+         count := snapshots.FullReadCount
+         runtime.SwitchWorkspace(first)
+         Yunit.assert(snapshots.FullReadCount > count, "a closed window needs a new read")
+         runtime.SetOverviewOpen(false)
+         Yunit.assert(!runtime._preparedAt)
+      } finally runtime.Stop()
    }
 
    T_CachedSwitchKeepsTheFastPathWhenOnlyTitlesChange() {

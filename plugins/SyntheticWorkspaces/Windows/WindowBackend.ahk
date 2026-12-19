@@ -224,6 +224,21 @@ class WindowsSyntheticWorkspaceWindowBackend {
     }
   }
 
+  ReadStackRanks() {
+    previousDetectHiddenWindows := A_DetectHiddenWindows
+    DetectHiddenWindows(true)
+    try return this._readStackRanks()
+    finally DetectHiddenWindows(previousDetectHiddenWindows)
+  }
+
+  AreWindowsAlive(windowHwnds) {
+    for windowHwnd in windowHwnds {
+      if (!this._isWindow(windowHwnd))
+        return false
+    }
+    return true
+  }
+
   ReadReconciliationWindowSnapshots() {
     this._monitors := this._monitorBackend.ReadMonitors()
     snapshots := []
