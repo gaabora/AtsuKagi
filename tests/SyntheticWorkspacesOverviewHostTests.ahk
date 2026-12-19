@@ -362,7 +362,7 @@ class SyntheticWorkspacesOverviewHostTests {
     } finally host.Close()
   }
 
-  T49b_ZoomFinishesTheMapMotionBeforeTheCoverFadesIn() {
+  T49b_TheCoverFadesInOverTheEndOfALongZoomAndAfterAShortOne() {
     host := SyntheticOverviewMultiHostTestAdapter(SyntheticOverviewHostWebViewDouble(), "v2")
     try {
       host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 1), false)
@@ -371,8 +371,15 @@ class SyntheticWorkspacesOverviewHostTests {
       Yunit.Assert(host.BeginDesktopTransition("space-a"))
       layer := host.TestLayer
       Yunit.Assert(layer.Frames[1] = "0:255:60", "the cover fades in fast after the zoom")
-      Yunit.Assert(host.ElapsedMs - host.ZoomPreparedAt >= 180, "the map zoom ends before the cover shows")
+      coveredAt := host.ElapsedMs - host.ZoomPreparedAt
+      Yunit.Assert(coveredAt >= 120 && coveredAt < 180, "the cover starts 60 ms before a long zoom ends: " coveredAt)
       Yunit.Assert(host.FinishDesktopTransition(false) && layer.Frames[2] = "255:0:100" && host.Flushes = 0, "a refused change does not wait for windows")
+      host.Close()
+      host := SyntheticOverviewMultiHostTestAdapter(SyntheticOverviewHostWebViewDouble(), "v2")
+      host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 1), false)
+      host.ForegroundHwnd := host.View.Hwnd
+      host.DesktopTransitionMode := "zoom", host.FadeToBlackMs := 100
+      Yunit.Assert(host.BeginDesktopTransition("space-a") && host.ElapsedMs - host.ZoomPreparedAt >= 100, "a short zoom ends before the cover shows")
     } finally host.Close()
   }
 

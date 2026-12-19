@@ -200,7 +200,7 @@ class SyntheticWorkspacesOverviewProxyTests {
     this.Proxy.FadeToBlackMs := 120
     this.Proxy.MotionMode := "on"
     this.Proxy.Open(this.Callback, Map())
-    Yunit.assert(this.Channel.Last()["payload"]["motionMode"] = "on", "the worker needs the animation setting: it does not read config.ini")
+    Yunit.assert(this.Channel.Last()["payload"]["motionMode"] = "on" && this.Channel.Last()["payload"]["revealMs"] = 0, "the worker needs the animation setting: it does not read config.ini")
     cover := [Map("hwnd", 901, "left", 0, "top", 0, "width", 1920, "height", 1080)]
     this.Channel.Receive("transition-ready", Map("ok", true, "error", "", "windows", cover))
     Yunit.assert(this.Proxy.BeginDesktopTransition("workspace-2"), "the cover is ready: " this.Proxy.LastError)

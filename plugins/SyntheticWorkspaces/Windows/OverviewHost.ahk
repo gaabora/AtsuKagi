@@ -25,6 +25,8 @@ class WindowsSyntheticWorkspaceOverviewHost {
   RevealSettleMs := 120
   ; Zoom: the map zooms first, then the cover fades in over the finished zoom this fast, so two different pictures do not move at the same time.
   static ZOOM_COVER_FADE_MS := 60
+  ; From this zoom time on, the cover fades in over the end of the zoom. The eased zoom almost stands still there, so the exit gets more motion for the same time.
+  static ZOOM_OVERLAP_FROM_MS := 150
   ; Inside a view command, WebView2 gives no script result: the host must not wait for one.
   static ViewCommandDepth := 0
 
@@ -469,7 +471,8 @@ class WindowsSyntheticWorkspaceOverviewHost {
   _prepareOpenFade(zoomMs) {
     this._stopOpenFade()
     this._openFadeStartedAt := 0
-    this._openFadeMs := zoomMs > 0 ? Max(60, Round(zoomMs * 0.6)) : 0
+    ; A short fade: most of the eased zoom is in its first half, and a longer fade hid it.
+    this._openFadeMs := zoomMs > 0 ? Max(60, Round(zoomMs * 0.35)) : 0
     this._setViewAlpha(this._openFadeMs ? 0 : 255)
   }
 
@@ -488,9 +491,11 @@ class WindowsSyntheticWorkspaceOverviewHost {
       return true
     if (IsObject(this._openFadeTimer))
       SetTimer(this._openFadeTimer, 0)
-    ; The clock starts at the first tick of the step timer: this thread can still be busy with the open.
+    ; The zoom of the view already runs. Show a part of the fade at once: the first timer tick can come 50 to 90 ms later, and the zoom would be half over.
     this._openFadeTimer := this._stepOpenFade.Bind(this)
     SetTimer(this._openFadeTimer, 10)
+    this._openFadeStartedAt := A_TickCount - Round(this._openFadeMs * 0.3)
+    this._stepOpenFade()
     return true
   }
 
@@ -1262,7 +1267,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
         this._prepareZoomCover(bounds, workspaceId, fadeMs, readWarmFrame)
       ; Zoom: wait until the map zoom in the view ends, then cover it quickly with the same map.
       coverMs := fadeMs
-      zoomEnd := this.GetDiagnosticTimeMs() + fadeMs
+      zoomEnd := this.GetDiagnosticTimeMs() + fadeMs - (fadeMs >= WindowsSyntheticWorkspaceOverviewHost.ZOOM_OVERLAP_FROM_MS ? WindowsSyntheticWorkspaceOverviewHost.ZOOM_COVER_FADE_MS : 0)
       ; Make the hidden cover windows while the view still zooms. This work came after the zoom before, and the finished zoom stood still for that time.
       session.Layer := this._createTransitionLayer(bounds)
       if (this._transition != session)

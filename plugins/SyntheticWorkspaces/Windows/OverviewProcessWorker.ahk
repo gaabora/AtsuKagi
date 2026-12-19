@@ -73,6 +73,10 @@ class WindowsSyntheticOverviewProcessWorker {
     this.TickCallback := this.Tick.Bind(this)
     this.ExitCallback := this.Stop.Bind(this)
     OnExit(this.ExitCallback)
+    ; Load the page before Haribol starts to use this process. Else the first overview shows an empty window for 0.6 s or more, without its opening motion.
+    if (!hiddenTest)
+      try this.Host.Prewarm()
+    this.LastParentMessage := A_TickCount
     this.Pipe.Send("ready", Map())
     SetTimer(this.TickCallback, 15)
   }
@@ -109,6 +113,8 @@ class WindowsSyntheticOverviewProcessWorker {
           this.State := state
           this.Host.DesktopTransitionMode := payload.Get("transitionMode", "fade") = "zoom" ? "zoom" : "fade"
           this.SetMotionMode(payload)
+          ; The opening zoom uses the reveal time.
+          this.Host.RevealDesktopMs := Max(0, Min(500, Integer(payload.Get("revealMs", this.Host.RevealDesktopMs))))
           this.Host.Open(this.HandleCommand.Bind(this), state, !!payload.Get("dimOtherMonitors", true), !!payload.Get("showOnAllMonitors", false))
           this.Pipe.Send("opened", Map("hwnd", this.Host.GetHostHwnd(), "session", state.Get("overviewSessionId", 0)))
           this.LastReport := ""

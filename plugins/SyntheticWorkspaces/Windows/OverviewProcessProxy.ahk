@@ -69,7 +69,7 @@ class WindowsSyntheticOverviewProcessProxy {
       throw TypeError("The overview command callback is required")
     this._commandCallback := commandCallback
     payload := Map("state", state, "dimOtherMonitors", !!dimOtherMonitors, "showOnAllMonitors", !!showOnAllMonitors,
-      "transitionMode", this.DesktopTransitionMode, "motionMode", this.MotionMode)
+      "transitionMode", this.DesktopTransitionMode, "motionMode", this.MotionMode, "revealMs", Max(0, Integer(this.RevealDesktopMs)))
     ; Haribol has the foreground after the hotkey. Let the worker take it, so its overview gets the keyboard.
     this._allowForeground()
     if (!this._send("open", payload))
