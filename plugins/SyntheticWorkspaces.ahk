@@ -903,6 +903,12 @@ class SyntheticWorkspaces extends AKPlugin {
       try this._overviewRuntime.Hide()
   }
 
+  ; WinDrag holds the timers back during a drag. The overview process ends after 10 s without a packet, so WinDrag calls this about twice per second.
+  ServeOverviewProcess() {
+    if (IsObject(this._overviewProcess) && !this._overviewProcess.IsOpen())
+      this._overviewProcess.Pump()
+  }
+
   _readOverviewMoveSnap() {
     if (IsObject(this._winDragSnapProvider) && HasMethod(this._winDragSnapProvider, "GetMoveSnapSettings"))
       return this._winDragSnapProvider.GetMoveSnapSettings()

@@ -13,6 +13,11 @@ class WinDrag extends AKPlugin {
   _snappedWindows := Map()
   windowState := {}
   _trace := 0
+  ; The newest frame that waits for the dragged window, and the frame that the window got last.
+  _dragTarget := 0
+  _dragSent := 0
+  _workspacePlugin := 0
+  _servedAt := 0
 
   __DescribePlugin() {
     return Map(
@@ -764,6 +769,11 @@ class WinDrag extends AKPlugin {
 
     this.saveOriginalWindowState(hwnd)
     this.enableEscapeHook()
+    this._dragTarget := 0
+    this._dragSent := 0
+    this._workspacePlugin := 0
+    if (HasMethod(this.App, "_findPluginInstanceById"))
+      try this._workspacePlugin := this.App._findPluginInstanceById("SyntheticWorkspaces")
 
     if (this.Config.BringToFront)
       WinActivate("ahk_id " hwnd)
@@ -835,7 +845,10 @@ class WinDrag extends AKPlugin {
       pollStatus := this._pollDragInput(ctx)
       if (IsObject(trace))
         trace.Poll(() => this._readTraceState(ctx.hwnd, ctx.mouseButton))
+      this._flushDragFrame()
+      this._serveDuringDrag()
       if (pollStatus != "continue") {
+        this._finishDragFrames(pollStatus = "released")
         if (IsObject(trace))
           trace.Add(pollStatus)
         return pollStatus
@@ -851,6 +864,65 @@ class WinDrag extends AKPlugin {
       }
       this._pauseDragPoll()
     }
+  }
+
+  ; Send the frame without waiting for the program of the window: a slow program needs 20 to 110 ms for one move, and the drag stood still for that time.
+  ; Only one frame is on its way. While the window did not take it yet, the newest frame waits and older ones are dropped, so the window does not trail behind the pointer.
+  _sendDragFrame(hwnd, x, y, w, h) {
+    this._dragTarget := {hwnd: hwnd, x: Round(x), y: Round(y), w: Round(w), h: Round(h)}
+    this._flushDragFrame()
+  }
+
+  _flushDragFrame(force := false) {
+    target := this._dragTarget
+    if (!IsObject(target) || (!force && !this._isDragFrameTaken()))
+      return
+    this._dragTarget := 0
+    if (!this.Config.UseSetWindowPos) {
+      this._applyWindowRect(target.hwnd, target.x, target.y, target.w, target.h)
+      return
+    }
+    this._dragSent := {hwnd: target.hwnd, before: this._frameText(target.hwnd), wanted: target.x "," target.y "," target.w "," target.h, at: A_TickCount}
+    DllCall("SetWindowPos", "Ptr", target.hwnd, "Ptr", 0, "Int", target.x, "Int", target.y, "Int", target.w, "Int", target.h, "UInt", WindowFlags.SWP_NOZORDER | WindowFlags.SWP_NOACTIVATE | WindowFlags.SWP_ASYNCWINDOWPOS)
+  }
+
+  ; A window can limit its size, so any change counts. A window that does not change at all gets the next frame after 100 ms.
+  _isDragFrameTaken() {
+    sent := this._dragSent
+    if (!IsObject(sent))
+      return true
+    current := this._frameText(sent.hwnd)
+    return current = sent.wanted || current != sent.before || A_TickCount - sent.at >= 100
+  }
+
+  ; GetWindowRect does not wait for the program of the window.
+  _frameText(hwnd) {
+    rect := Buffer(16, 0)
+    if (!DllCall("GetWindowRect", "Ptr", hwnd, "Ptr", rect))
+      return ""
+    left := NumGet(rect, 0, "Int"), top := NumGet(rect, 4, "Int")
+    return left "," top "," (NumGet(rect, 8, "Int") - left) "," (NumGet(rect, 12, "Int") - top)
+  }
+
+  ; Before the drag ends or is undone, the last frame must be in place. Else it would arrive after the snap zone or the original frame.
+  _finishDragFrames(applyNewest) {
+    if (applyNewest)
+      this._flushDragFrame(true)
+    this._dragTarget := 0
+    if (!IsObject(this._dragSent))
+      return
+    endAt := A_TickCount + 300
+    while (A_TickCount < endAt && this._frameText(this._dragSent.hwnd) != this._dragSent.wanted && A_TickCount - this._dragSent.at < 100)
+      this._pauseDragPoll()
+    this._dragSent := 0
+  }
+
+  _serveDuringDrag() {
+    if (!IsObject(this._workspacePlugin) || A_TickCount - this._servedAt < 500)
+      return
+    this._servedAt := A_TickCount
+    if (HasMethod(this._workspacePlugin, "ServeOverviewProcess"))
+      try this._workspacePlugin.ServeOverviewProcess()
   }
 
   ; The window snaps to edges while a modifier of the drag hotkey is down. After the user releases all of them, the window follows the pointer freely until the mouse button is up. A hotkey without modifiers always snaps.
@@ -1250,7 +1322,7 @@ class WinDrag extends AKPlugin {
   }
 
   _hideSnapPreview() {
-    if (IsObject(this._snapPreviewGui)) {
+    if (IsObject(this._snapPreviewGui) && DllCall("IsWindowVisible", "Ptr", this._snapPreviewGui.Hwnd)) {
       try this._snapPreviewGui.Show("Hide")
     }
   }
@@ -1516,9 +1588,9 @@ class WinDrag extends AKPlugin {
     showContent := isQuickPositioning ? this.Config.ShowWindowContentOnQuickPosition : this.Config[showContentKey]
     if (showContent) {
       if (isQuickPositioning)
-        this._applyVisibleWindowRect(hwnd, x, y, w, h, insets.left, insets.top, insets.right, insets.bottom)
+        this._sendDragFrame(hwnd, x - insets.left, y - insets.top, w + insets.left + insets.right, h + insets.top + insets.bottom)
       else
-        this._applyWindowRect(hwnd, x, y, w, h)
+        this._sendDragFrame(hwnd, x, y, w, h)
     } else {
       this._showOverlay(x, y, w, h)
     }

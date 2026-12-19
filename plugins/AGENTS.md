@@ -31,6 +31,7 @@
 - `WindowManager.ToggleWindowOnTop` must refuse enabling top-most state for maximized or fullscreen windows, while still allowing an existing top-most state to be disabled.
 - Mouse-driven plugins must extract the base key from `A_ThisHotkey` before calling key-state APIs.
 - WinDrag drag loops run under `Critical` (`_runDrag`), so no timer (a window check, a stack repair) stops the window during a drag. Start each new drag loop through `_runDrag`.
+- WinDrag sends the dragged window its frame with SWP_ASYNCWINDOWPOS and keeps one frame on its way (`_sendDragFrame`); `_finishDragFrames` waits for the last one before a snap zone or an undo. The drag loop also calls `SyntheticWorkspaces.ServeOverviewProcess`, because the overview process ends after 10 s without a packet.
 - WinDrag drag loops write the window only when the pointer or a modifier key changes, and pause 1 to 2 ms between reads. Do not use AHK `Sleep` there: it takes about 15 ms and makes a drag less smooth.
 - WinDrag `DebugLog` (off by default) writes `logs\windrag-<date>.log` through `lib/DragTrace.ahk`: each step with its parts, a stall of the drag thread, the state each second, and the window position 0.7 s after the drag. Keep window titles out of it.
 - WinDrag snaps to edges only while a modifier of the drag hotkey is down. When the user releases all of them, the window follows the pointer without guides until the mouse button is up.

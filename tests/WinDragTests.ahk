@@ -82,6 +82,23 @@ class WinDragTests {
       Yunit.Assert(InStr(text, "END done steps=1 slow=1"), text)
    }
 
+   T11_OneFrameIsOnItsWayAndTheNewestWaits() {
+      drag := {base: WinDrag.Prototype, _trace: 0, _dragTarget: 0, _dragSent: 0, Config: {UseSetWindowPos: 1}}
+      drag.DefineProp("_frameText", {call: (owner, hwnd) => owner.frame})
+      drag.frame := "0,0,10,10"
+      drag._sendDragFrame(0, 5, 0, 10, 10)
+      drag._sendDragFrame(0, 6, 0, 10, 10)
+      drag._sendDragFrame(0, 7, 0, 10, 10)
+      Yunit.Assert(drag._dragSent.wanted = "5,0,10,10" && drag._dragTarget.x = 7, "the window did not take the first frame, so only the newest waits")
+      drag.frame := "5,0,10,10"
+      drag._flushDragFrame()
+      Yunit.Assert(drag._dragSent.wanted = "7,0,10,10" && !IsObject(drag._dragTarget))
+      drag._sendDragFrame(0, 9, 0, 10, 10)
+      drag.frame := "7,0,10,10"
+      drag._finishDragFrames(false)
+      Yunit.Assert(!IsObject(drag._dragTarget) && !IsObject(drag._dragSent), "a cancelled drag drops the waiting frame")
+   }
+
    T06_TimersWaitUntilTheDragEnds() {
       runs := Map("count", 0)
       timer := () => runs["count"] += 1

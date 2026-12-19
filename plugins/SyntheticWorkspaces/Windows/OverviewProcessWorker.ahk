@@ -108,6 +108,7 @@ class WindowsSyntheticOverviewProcessWorker {
             throw Error("The overview opening state is invalid")
           this.State := state
           this.Host.DesktopTransitionMode := payload.Get("transitionMode", "fade") = "zoom" ? "zoom" : "fade"
+          this.SetMotionMode(payload)
           this.Host.Open(this.HandleCommand.Bind(this), state, !!payload.Get("dimOtherMonitors", true), !!payload.Get("showOnAllMonitors", false))
           this.Pipe.Send("opened", Map("hwnd", this.Host.GetHostHwnd(), "session", state.Get("overviewSessionId", 0)))
           this.LastReport := ""
@@ -142,6 +143,7 @@ class WindowsSyntheticOverviewProcessWorker {
           this.Host.FadeToBlackMs := Max(0, Min(500, Integer(payload.Get("fadeMs", 0))))
           this.Host.RevealDesktopMs := Max(0, Min(500, Integer(payload.Get("revealMs", 0))))
           this.Host.DesktopTransitionMode := payload.Get("mode", "fade") = "zoom" ? "zoom" : "fade"
+          this.SetMotionMode(payload)
           workspaceId := payload.Get("workspaceId", "")
           ok := this.Host.BeginDesktopTransition(Type(workspaceId) = "String" ? workspaceId : "", 0)
           this.Pipe.Send("transition-ready", Map("ok", !!ok, "error", ok ? "" : this.Host.LastError, "windows", ok ? this.Host.TransitionWindows() : []))
@@ -164,6 +166,12 @@ class WindowsSyntheticOverviewProcessWorker {
           throw Error("Unknown overview process command")
       }
     }
+  }
+
+  ; The worker does not read config.ini. Without this the overview follows the Windows animation setting, which is off in a remote session.
+  SetMotionMode(payload) {
+    mode := payload.Get("motionMode", "system")
+    this.Host.MotionMode := mode = "on" || mode = "off" ? mode : "system"
   }
 
   ; Tell Haribol which windows are the overview, and whether it is in front. Send only a change.

@@ -48,6 +48,7 @@ class WindowsSyntheticOverviewProcessProxy {
     this.Ready := false
     this.Diagnostics := 0
     this.DesktopTransitionMode := "fade"
+    this.MotionMode := "system"
     this.FadeToBlackMs := 0
     this.RevealDesktopMs := 0
   }
@@ -68,7 +69,7 @@ class WindowsSyntheticOverviewProcessProxy {
       throw TypeError("The overview command callback is required")
     this._commandCallback := commandCallback
     payload := Map("state", state, "dimOtherMonitors", !!dimOtherMonitors, "showOnAllMonitors", !!showOnAllMonitors,
-      "transitionMode", this.DesktopTransitionMode)
+      "transitionMode", this.DesktopTransitionMode, "motionMode", this.MotionMode)
     ; Haribol has the foreground after the hotkey. Let the worker take it, so its overview gets the keyboard.
     this._allowForeground()
     if (!this._send("open", payload))
@@ -178,7 +179,7 @@ class WindowsSyntheticOverviewProcessProxy {
       return false
     }
     fadeMs := Max(0, Integer(this.FadeToBlackMs))
-    if (!this._send("transition-begin", Map("workspaceId", workspaceId, "fadeMs", fadeMs, "revealMs", Max(0, Integer(this.RevealDesktopMs)), "mode", this.DesktopTransitionMode)))
+    if (!this._send("transition-begin", Map("workspaceId", workspaceId, "fadeMs", fadeMs, "revealMs", Max(0, Integer(this.RevealDesktopMs)), "mode", this.DesktopTransitionMode, "motionMode", this.MotionMode)))
       return false
     ready := this._waitForPacket("transition-ready", fadeMs + WindowsSyntheticOverviewProcessProxy.TRANSITION_EXTRA_MS)
     windows := IsObject(ready) && ready.Get("ok", false) ? this._readTransitionWindows(ready.Get("windows", [])) : []

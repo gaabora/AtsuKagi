@@ -11,7 +11,7 @@ class WindowsSyntheticWorkspaceDesktopTint {
   ; opacityPercent: 1 to 100. At 100 the wallpaper and the desktop icons are not visible.
   __New(opacityPercent, readMonitorAreas:=0) {
     this._alpha := Round(Min(100, Max(1, opacityPercent)) * 255 / 100)
-    this._readMonitorAreas := readMonitorAreas ? readMonitorAreas : WindowsSyntheticWorkspaceDesktopTint.ReadMonitorAreas
+    this._readMonitorAreas := readMonitorAreas ? readMonitorAreas : ObjBindMethod(WindowsSyntheticWorkspaceDesktopTint, "ReadMonitorAreas")
     this._layers := []
     this._areas := ""
     this._color := ""

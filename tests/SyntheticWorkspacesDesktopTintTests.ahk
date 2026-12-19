@@ -53,6 +53,11 @@ class SyntheticWorkspacesDesktopTintTests {
       } finally tint.Close()
    }
 
+   T04_TheDefaultReaderGivesEveryMonitor() {
+      areas := WindowsSyntheticWorkspaceDesktopTint(60)._readMonitorAreas.Call()
+      Yunit.Assert(areas.Length = MonitorGetCount() && areas[1].right > areas[1].left)
+   }
+
    T03_OpacitySettingIsLimited() {
       parse := (value) => WindowsSyntheticWorkspaceDesktopTint.ParseOpacity(value)
       Yunit.Assert(parse("60") = 60 && parse("") = 0 && parse("off") = 0 && parse(-5) = 0 && parse(400) = 100)

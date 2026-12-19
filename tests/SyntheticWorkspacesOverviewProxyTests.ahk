@@ -198,12 +198,14 @@ class SyntheticWorkspacesOverviewProxyTests {
 
   T08a_TheWorkerCoversTheDesktopAndHaribolChecksTheCover() {
     this.Proxy.FadeToBlackMs := 120
+    this.Proxy.MotionMode := "on"
     this.Proxy.Open(this.Callback, Map())
+    Yunit.assert(this.Channel.Last()["payload"]["motionMode"] = "on", "the worker needs the animation setting: it does not read config.ini")
     cover := [Map("hwnd", 901, "left", 0, "top", 0, "width", 1920, "height", 1080)]
     this.Channel.Receive("transition-ready", Map("ok", true, "error", "", "windows", cover))
     Yunit.assert(this.Proxy.BeginDesktopTransition("workspace-2"), "the cover is ready: " this.Proxy.LastError)
     begin := this.Channel.Sent[2]
-    Yunit.assert(begin["kind"] = "transition-begin" && begin["payload"]["workspaceId"] = "workspace-2" && begin["payload"]["fadeMs"] = 120)
+    Yunit.assert(begin["kind"] = "transition-begin" && begin["payload"]["workspaceId"] = "workspace-2" && begin["payload"]["fadeMs"] = 120 && begin["payload"]["motionMode"] = "on")
     Yunit.assert(this.Proxy.GetTransitionAnchor() = 901, "the anchor comes from the live stack check")
     this.Proxy.CoverAnchor := 0
     Yunit.assert(this.Proxy.GetTransitionAnchor() = -1, "a broken cover stops placement")
