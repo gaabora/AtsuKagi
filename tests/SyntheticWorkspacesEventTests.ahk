@@ -217,7 +217,7 @@ class SyntheticWorkspaceNativeGeometryReaderDouble extends WindowsSyntheticWorks
       return 3
    }
 
-   _readWindowSnapshot(windowHwnd, stackIndex) => CreateSyntheticWorkspaceEventSnapshot(windowHwnd, Map("stackIndex", stackIndex))
+   _readWindowSnapshot(windowHwnd, stackIndex, reuseAppData:=false) => CreateSyntheticWorkspaceEventSnapshot(windowHwnd, Map("stackIndex", stackIndex))
 }
 
 class SyntheticWorkspacesEventTests {

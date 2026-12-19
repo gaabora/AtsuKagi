@@ -1,7 +1,11 @@
 #Include WindowFrameReader.ahk
+#Include WindowList.ahk
 class WindowsSyntheticWorkspacePlacementBackend {
   ; Longest wait for a focus request before the shell band is raised.
   static FocusSettleMs := 250
+  ; Longest wait for the queued window moves of one plan, and the wait for a window that may refuse a size change in its place.
+  static FrameSettleMs := 1000
+  static RefusedSizeSettleMs := 150
   static HWND_TOP := 0
   static HWND_TOPMOST := -1
   static HWND_NOTOPMOST := -2
@@ -84,6 +88,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
     this._currentTransactionId := plan.Get("transactionId", "")
     if (IsObject(plan.Get("resizeWindow", 0)))
       return this._applyResize(plan)
+    startedAt := A_TickCount
     ; A geometry-only plan moves one hidden window back outside. A failure there leaves the rest of the desktop safe.
     geometryOnly := plan.Get("geometryOnly", false)
     if (this._usesCovers() && (!this._ensureCovers() || !this._verifyCoverGeometry()))
@@ -105,8 +110,10 @@ class WindowsSyntheticWorkspacePlacementBackend {
         this._recordWindowFailure(plan, windowPlan)
     }
     this._moveHungWindows(plan)
-    if (geometryOnly)
+    if (geometryOnly) {
+      this._waitForFrames(plan)
       return this._windowFailureResult(plan)
+    }
     for windowPlan in plan["windows"] {
       if (windowPlan.Get("moveOffscreen", false)) {
         windowPlan["offscreenAttemptAccepted"] := this._startOffscreenAttempt(windowPlan)
@@ -116,6 +123,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
           this._setUnsupportedDiagnostic(windowPlan["record"], "offscreen helper attempt started; covers remain in place")
       }
     }
+    writtenAt := A_TickCount
     ; The focus moves also after a failed z-order. Without this, the focus stays on a hidden window of the old workspace, and the next reconciliation follows it back there.
     stackPlaced := this._applyStack(plan)
     focusHwnd := plan.Get("focusHwnd", 0)
@@ -133,6 +141,9 @@ class WindowsSyntheticWorkspacePlacementBackend {
       if (!plan["pendingFocusShellRaise"] && !this._raiseShellAfterFocus(plan))
         plan["shellRaiseFailed"] := true
     }
+    stackedAt := A_TickCount
+    this._waitForFrames(plan)
+    plan["applyParts"] := "write=" (writtenAt - startedAt) " stack-focus=" (stackedAt - writtenAt) " settle=" (A_TickCount - stackedAt)
     if (!stackPlaced)
       return Map("success", false, "unsafeStack", true, "reason", "z-order band placement failed")
     return this._windowFailureResult(plan)
@@ -769,8 +780,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
       && !windowPlan.Get("applyMaximized", false) && !windowPlan.Get("draftResize", false)
   }
 
-  ; Write all simple frame changes of the plan in one DeferWindowPos batch. Return 0 on success or the window plan that failed. If Windows cannot start the batch, use one async write per window instead.
-  ; Write the frames in one batch. Returns the window plans that were skipped or failed; the batch never waits on a window that does not respond.
+  ; Queue all simple frame changes of the plan. Returns the window plans that were skipped or failed; a window that does not respond never holds the others.
   _applyBatchedFrames(plan) {
     entries := []
     failed := []
@@ -798,7 +808,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
       windowPlan := entry["plan"]
       this._recordApplied(windowPlan["hwnd"], "geometry", windowPlan["prior"]["geometry"], windowPlan["target"]["geometry"])
     }
-    for failedEntry in this._writeDeferredFrames(entries)
+    for failedEntry in this._writeQueuedFrames(entries)
       failed.Push(failedEntry["plan"])
     for entry in entries {
       if (!entry["plan"].Get("applyFailed", false) && !entry.Get("failed", false))
@@ -807,28 +817,48 @@ class WindowsSyntheticWorkspacePlacementBackend {
     return failed
   }
 
-  ; Write outer frames in one DeferWindowPos batch. Return the entries that failed.
-  _writeDeferredFrames(entries) {
-    flags := WindowsSyntheticWorkspacePlacementBackend.SWP_NOZORDER | WindowsSyntheticWorkspacePlacementBackend.SWP_NOACTIVATE | WindowsSyntheticWorkspacePlacementBackend.SWP_NOOWNERZORDER
-    deferHandle := DllCall("BeginDeferWindowPos", "Int", entries.Length, "Ptr")
-    for entry in entries {
-      if (!deferHandle)
-        break
-      frame := entry["frame"]
-      deferHandle := DllCall("DeferWindowPos", "Ptr", deferHandle, "Ptr", entry["plan"]["hwnd"], "Ptr", 0, "Int", frame["left"], "Int", frame["top"], "Int", frame["width"], "Int", frame["height"], "UInt", flags | this._returnFlags(entry["plan"]["hwnd"], frame), "Ptr")
-    }
-    ; A failed DeferWindowPos frees the batch before any write, so a plain write per window is still safe.
-    if (deferHandle && DllCall("EndDeferWindowPos", "Ptr", deferHandle))
-      return []
-    ; The batch failed. Write each window alone, so one failure does not stop the others.
+  ; Queue the outer frames with SWP_ASYNCWINDOWPOS. Return the entries that failed.
+  ; A DeferWindowPos batch sent each move to its window and waited for the answer before the next one, so the slow windows (browsers, editors) added up to 0.2 to 0.5 s. Queued moves run at the same time in all programs: eight windows of 30 ms each took 40 ms instead of 250 ms. _waitForFrames waits for the result.
+  _writeQueuedFrames(entries) {
     failed := []
     for entry in entries {
+      before := this._readWindowRect(entry["plan"]["hwnd"])
       if (!this._moveOuterWindow(entry["plan"]["hwnd"], entry["frame"])) {
         entry["failed"] := true
         failed.Push(entry)
+        continue
       }
+      if (before.Count && !this._rectsMatch(before, entry["frame"], 0))
+        entry["plan"]["queuedFrame"] := {Before: before, Target: entry["frame"]}
     }
     return failed
+  }
+
+  ; Wait until each queued move took effect. A window can choose another size than the plan asks, so any change of its rectangle counts. A window that stays in its place can refuse the size without any change; it gets a short wait only.
+  _waitForFrames(plan) {
+    waiting := []
+    for windowPlan in plan["windows"] {
+      if (windowPlan.Has("queuedFrame"))
+        waiting.Push(windowPlan)
+    }
+    startedAt := A_TickCount
+    while (waiting.Length) {
+      elapsed := A_TickCount - startedAt
+      remaining := []
+      for windowPlan in waiting {
+        queued := windowPlan["queuedFrame"]
+        current := this._readWindowRect(windowPlan["hwnd"])
+        if (!current.Count || !this._rectsMatch(current, queued.Before, 0))
+          continue
+        samePlace := queued.Before["left"] = queued.Target["left"] && queued.Before["top"] = queued.Target["top"]
+        if (elapsed >= (samePlace ? WindowsSyntheticWorkspacePlacementBackend.RefusedSizeSettleMs : WindowsSyntheticWorkspacePlacementBackend.FrameSettleMs) || !this._isResponsiveWindow(windowPlan["hwnd"]))
+          continue
+        remaining.Push(windowPlan)
+      }
+      waiting := remaining
+      if (waiting.Length)
+        Sleep(5)
+    }
   }
 
   _verifyWindowPlans(windowPlans) {
@@ -1018,15 +1048,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
     return this._placeBandBottomUp(shellHwnds, anchor > 0 ? anchor : WindowsSyntheticWorkspacePlacementBackend.HWND_TOPMOST)
   }
 
-  _readStackRanks() {
-    ranksByHwnd := Map()
-    stackRank := 1
-    for windowHwnd in WinGetList() {
-      ranksByHwnd[windowHwnd] := stackRank
-      stackRank += 1
-    }
-    return ranksByHwnd
-  }
+  _readStackRanks() => WindowsSyntheticWorkspaceWindowList.ReadRanks()
 
   _verifyStack(plan) {
     transitionAnchor := this._readTransitionAnchor()

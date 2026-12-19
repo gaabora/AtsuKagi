@@ -62,9 +62,9 @@ class SyntheticWorkspaceTimedReadBackend extends WindowsSyntheticWorkspaceWindow
     return Round(ticks * 1000 / this.Frequency, 2)
   }
 
-  _readWindowSnapshot(windowHwnd, stackIndex) {
+  _readWindowSnapshot(windowHwnd, stackIndex, reuseAppData:=false) {
     startedAt := this.Now()
-    try return super._readWindowSnapshot(windowHwnd, stackIndex)
+    try return super._readWindowSnapshot(windowHwnd, stackIndex, reuseAppData)
     finally this.Ticks["snapshot"] += this.Now() - startedAt
   }
 

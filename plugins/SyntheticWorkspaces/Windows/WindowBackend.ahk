@@ -1,5 +1,6 @@
 #Include WindowFrameReader.ahk
 #Include MonitorBackend.ahk
+#Include WindowList.ahk
 
 class WindowsSyntheticWorkspaceWindowBackend {
   static WS_EX_TOPMOST := 0x00000008
@@ -25,6 +26,8 @@ class WindowsSyntheticWorkspaceWindowBackend {
     this._shellProcessId := shellProcessId ? shellProcessId : DllCall("GetCurrentProcessId", "UInt")
     this._internalWindowCallback := internalWindowCallback
     this._iconHandlesByPath := Map()
+    ; The program data of each window from its last full read (see _readWindowAppMetadata).
+    this._appDataByHwnd := Map()
     this._iconSize := iconSize = 48 ? 48 : 0
     this._hostElevated := !!A_IsAdmin
     this.BlocklistRules := []
@@ -50,7 +53,7 @@ class WindowsSyntheticWorkspaceWindowBackend {
       DetectHiddenWindows(true)
       try {
         this._reportDiscoveryStage("Reading the native window list")
-        windowHwnds := WinGetList()
+        windowHwnds := WindowsSyntheticWorkspaceWindowList.Read()
         this._discoveryTotal := windowHwnds.Length
         stackIndex := 1
         for windowHwnd in windowHwnds {
@@ -200,7 +203,7 @@ class WindowsSyntheticWorkspaceWindowBackend {
           snapshots[windowHwnd] := 0
           continue
         }
-        try snapshot := this._readWindowSnapshot(windowHwnd, ranks.Get(windowHwnd, 0))
+        try snapshot := this._readWindowSnapshot(windowHwnd, ranks.Get(windowHwnd, 0), true)
         catch Error {
           if (!this._isWindow(windowHwnd)) {
             snapshots[windowHwnd] := 0
@@ -222,7 +225,7 @@ class WindowsSyntheticWorkspaceWindowBackend {
     DetectHiddenWindows(true)
     try {
       stackIndex := 1
-      for windowHwnd in WinGetList() {
+      for windowHwnd in WindowsSyntheticWorkspaceWindowList.Read() {
         try snapshots.Push(this._readReconciliationWindowSnapshot(windowHwnd, stackIndex))
         stackIndex += 1
       }
@@ -297,7 +300,7 @@ class WindowsSyntheticWorkspaceWindowBackend {
     return Map("class", "managed", "reason", "normal controllable top-level window")
   }
 
-  _readWindowSnapshot(windowHwnd, stackIndex) {
+  _readWindowSnapshot(windowHwnd, stackIndex, reuseAppData:=false) {
     style := this._readWindowStyle(windowHwnd)
     if (style & WindowsSyntheticWorkspaceWindowBackend.WS_CHILD) {
       snapshot := this._createFailedSnapshot(windowHwnd, stackIndex)
@@ -308,7 +311,6 @@ class WindowsSyntheticWorkspaceWindowBackend {
       snapshot["appUserModelIdReason"] := "AppUserModelID is not read for a child window"
       return snapshot
     }
-    selector := "ahk_id " windowHwnd
     snapshot := Map(
       "hwnd", windowHwnd,
       "pid", 0,
@@ -343,21 +345,18 @@ class WindowsSyntheticWorkspaceWindowBackend {
       "baseColor", "",
       "colorPreset", ""
     )
-    try snapshot["pid"] := WinGetPID(selector)
-    catch
+    ; Direct calls: WinGetPID, WinGetClass, WinGetTitle and WinGetExStyle together took about 1 ms for each window.
+    DllCall("GetWindowThreadProcessId", "Ptr", windowHwnd, "UInt*", &windowPid := 0, "UInt")
+    snapshot["pid"] := windowPid
+    if (!windowPid)
       snapshot["metadataReadable"] := false
     snapshot["isHaribolShell"] := snapshot["pid"] = this._shellProcessId
-    try snapshot["windowClass"] := WinGetClass(selector)
-    catch
+    snapshot["windowClass"] := this._readWindowClass(windowHwnd)
+    if (snapshot["windowClass"] = "")
       snapshot["metadataReadable"] := false
-    try snapshot["title"] := WinGetTitle(selector)
-    catch
-      snapshot["metadataReadable"] := false
+    snapshot["title"] := this._readWindowTitle(windowHwnd)
     snapshot["normalizedTitle"] := Trim(RegExReplace(snapshot["title"], "\s+", " "))
-    extendedStyle := 0
-    try extendedStyle := WinGetExStyle(selector)
-    catch
-      snapshot["metadataReadable"] := false
+    extendedStyle := DllCall("GetWindowLongW", "Ptr", windowHwnd, "Int", -20, "UInt")
     snapshot["topmost"] := (extendedStyle & WindowsSyntheticWorkspaceWindowBackend.WS_EX_TOPMOST) != 0
     snapshot["toolWindow"] := (extendedStyle & WindowsSyntheticWorkspaceWindowBackend.WS_EX_TOOLWINDOW) != 0
     snapshot["ownerDecoration"] := this._isOwnerDecoration(snapshot, extendedStyle)
@@ -367,25 +366,34 @@ class WindowsSyntheticWorkspaceWindowBackend {
     if (snapshot["maximized"])
       snapshot["normalGeometry"] := this._readNormalFrame(windowHwnd, snapshot["monitor"], snapshot["toolWindow"])
     snapshot["fullscreen"] := !snapshot["maximized"] && this._isFullscreen(snapshot["geometry"], snapshot["monitor"], snapshot["visible"], snapshot["minimized"])
-    return this._completeWindowSnapshot(snapshot, windowHwnd)
+    return this._completeWindowSnapshot(snapshot, windowHwnd, reuseAppData)
   }
 
-  _completeWindowSnapshot(snapshot, windowHwnd) {
+  _completeWindowSnapshot(snapshot, windowHwnd, reuseAppData:=false) {
     snapshot["internalWindowResult"] := this._readRule(this._internalWindowCallback, windowHwnd)
     classification := this.ClassifySnapshot(snapshot)["class"]
     if (classification = "ignored" || classification = "unsupported")
       snapshot["appUserModelIdReason"] := "AppUserModelID is not read for an excluded window"
     else
-      this._readWindowAppMetadata(snapshot, windowHwnd)
+      this._readWindowAppMetadata(snapshot, windowHwnd, reuseAppData)
     snapshot["displayTitle"] := snapshot["title"]
     return snapshot
   }
 
-  _readWindowAppMetadata(snapshot, windowHwnd) {
+  ; reuseAppData: a batch read (before and after each switch) takes the program name, path, access rights and AppUserModelID from the last full read of the same window, process and class. These reads were half of the batch time.
+  ; The process keeps the first three for its whole life. A window event reads the window in full, so a changed AppUserModelID still arrives. The exclusion rules always run: the settings can change them.
+  _readWindowAppMetadata(snapshot, windowHwnd, reuseAppData:=false) {
     selector := "ahk_id " windowHwnd
-    try snapshot["executableName"] := WinGetProcessName(selector)
-    catch
-      snapshot["metadataReadable"] := false
+    appData := reuseAppData ? this._appDataByHwnd.Get(windowHwnd, 0) : 0
+    if (IsObject(appData) && (appData.Pid != snapshot["pid"] || appData.WindowClass !== snapshot["windowClass"]))
+      appData := 0
+    if (IsObject(appData))
+      snapshot["executableName"] := appData.ExecutableName
+    else {
+      try snapshot["executableName"] := WinGetProcessName(selector)
+      catch
+        snapshot["metadataReadable"] := false
+    }
     if (this.MatchesBlocklist(snapshot["executableName"], snapshot["windowClass"])) {
       snapshot["blocklisted"] := true
       return
@@ -395,13 +403,17 @@ class WindowsSyntheticWorkspaceWindowBackend {
     snapshot["blocklistCheckFailed"] := blocklistResult["failed"]
     if (snapshot["blocklisted"] || snapshot["blocklistCheckFailed"])
       return
-    processAccess := this._readProcessAccess(snapshot["pid"])
+    processAccess := IsObject(appData) ? appData.Access : this._readProcessAccess(snapshot["pid"])
     snapshot["elevated"] := processAccess["elevated"]
     snapshot["protected"] := processAccess["protected"]
-    try snapshot["executablePath"] := WinGetProcessPath(selector)
-    catch {
-      snapshot["metadataReadable"] := false
-      return
+    if (IsObject(appData))
+      snapshot["executablePath"] := appData.ExecutablePath
+    else {
+      try snapshot["executablePath"] := WinGetProcessPath(selector)
+      catch {
+        snapshot["metadataReadable"] := false
+        return
+      }
     }
     if ((snapshot["elevated"] && !this._hostElevated) || snapshot["protected"] || !snapshot["metadataReadable"]) {
       snapshot["icon"] := this._readCachedIcon(snapshot["executablePath"])
@@ -411,12 +423,24 @@ class WindowsSyntheticWorkspaceWindowBackend {
     snapshot["globalWindow"] := globalRuleResult["matched"]
     snapshot["globalRuleCheckFailed"] := globalRuleResult["failed"]
     this._reportDiscoveryStage("Reading window app identity")
-    appUserModelIdResult := this._readAppUserModelId(windowHwnd)
+    appUserModelIdResult := IsObject(appData) ? appData.AppUserModelId : this._readAppUserModelId(windowHwnd)
+    if (!IsObject(appData))
+      this._rememberAppData(windowHwnd, {Pid: snapshot["pid"], WindowClass: snapshot["windowClass"], ExecutableName: snapshot["executableName"], ExecutablePath: snapshot["executablePath"], Access: processAccess, AppUserModelId: appUserModelIdResult})
     snapshot["appUserModelId"] := appUserModelIdResult["value"]
     snapshot["appUserModelIdAvailable"] := appUserModelIdResult["available"]
     snapshot["appUserModelIdReason"] := appUserModelIdResult["reason"]
     this._reportDiscoveryStage("Reading the window app icon")
     snapshot["icon"] := this._readCachedIcon(snapshot["executablePath"])
+  }
+
+  _rememberAppData(windowHwnd, appData) {
+    if (this._appDataByHwnd.Count >= 512) {
+      for rememberedHwnd in this._appDataByHwnd.Clone() {
+        if (!this._isWindow(rememberedHwnd))
+          this._appDataByHwnd.Delete(rememberedHwnd)
+      }
+    }
+    this._appDataByHwnd[windowHwnd] := appData
   }
 
   _createFailedSnapshot(windowHwnd, stackIndex) {
@@ -460,6 +484,26 @@ class WindowsSyntheticWorkspaceWindowBackend {
       "baseColor", "",
       "colorPreset", ""
     )
+  }
+
+  _readWindowClass(windowHwnd) {
+    nameBuffer := Buffer(514, 0)
+    length := DllCall("GetClassNameW", "Ptr", windowHwnd, "Ptr", nameBuffer, "Int", 257, "Int")
+    return length ? StrGet(nameBuffer, length, "UTF-16") : ""
+  }
+
+  ; InternalGetWindowText reads the stored title in one call. GetWindowTextW gives the same text for a window of another process, but needs a second call for the length.
+  _readWindowTitle(windowHwnd) {
+    shortBuffer := Buffer(1024, 0)
+    length := DllCall("InternalGetWindowText", "Ptr", windowHwnd, "Ptr", shortBuffer, "Int", 512, "Int")
+    if (length < 511)
+      return length ? StrGet(shortBuffer, length, "UTF-16") : ""
+    capacity := DllCall("GetWindowTextLengthW", "Ptr", windowHwnd, "Int") + 1
+    if (capacity <= 1)
+      return ""
+    titleBuffer := Buffer(capacity * 2, 0)
+    length := DllCall("GetWindowTextW", "Ptr", windowHwnd, "Ptr", titleBuffer, "Int", capacity, "Int")
+    return length ? StrGet(titleBuffer, length, "UTF-16") : ""
   }
 
   _readWindowStyle(windowHwnd) {
@@ -611,7 +655,7 @@ class WindowsSyntheticWorkspaceWindowBackend {
 
   _readStackIndex(windowHwnd) {
     stackIndex := 1
-    for stackedHwnd in WinGetList() {
+    for stackedHwnd in WindowsSyntheticWorkspaceWindowList.Read() {
       if (stackedHwnd = windowHwnd)
         return stackIndex
       stackIndex += 1
@@ -619,15 +663,7 @@ class WindowsSyntheticWorkspaceWindowBackend {
     return 0
   }
 
-  _readStackRanks() {
-    ranks := Map()
-    stackIndex := 1
-    for windowHwnd in WinGetList() {
-      ranks[windowHwnd] := stackIndex
-      stackIndex += 1
-    }
-    return ranks
-  }
+  _readStackRanks() => WindowsSyntheticWorkspaceWindowList.ReadRanks()
 
   _isWindow(windowHwnd) {
     return !!DllCall("IsWindow", "Ptr", windowHwnd)

@@ -1120,7 +1120,7 @@ class SyntheticWorkspaceRuntime {
       }
       if (!applySucceeded && lastFailureReason = "workspace switch verification failed")
         lastFailureReason := "phase=apply window state operation failed"
-      this._trace("apply.end", traceDetails, applyStartedAt, applySucceeded ? "debug" : "warning", Map("success", applySucceeded, "reason", applySucceeded ? "" : lastFailureReason))
+      this._trace("apply.end", traceDetails, applyStartedAt, applySucceeded ? "debug" : "warning", Map("success", applySucceeded, "result", plan.Get("applyParts", ""), "reason", applySucceeded ? "" : lastFailureReason))
       ; The backend reports a queued move of a window that is not responding once per new target.
       hungMoves := plan.Get("hungMoves", [])
       if (hungMoves.Length)
@@ -1184,6 +1184,12 @@ class SyntheticWorkspaceRuntime {
         if (traceDestination)
           this._traceDestinationWindows(plan, traceDetails, true)
         return true
+      }
+      ; This pass is partial, but the catch below still commits it. The windows do not move any more, so do not hold the cover for the read-back.
+      if (IsObject(onPlacementCommitted) && !plan.Get("resizeRestored", false)) {
+        this._waitForWallpaper(traceDetails)
+        placementPresented := true
+        try onPlacementCommitted.Call()
       }
       throw Error("Synthetic workspace switch failed: " lastFailureReason)
     } catch Error as transactionError {

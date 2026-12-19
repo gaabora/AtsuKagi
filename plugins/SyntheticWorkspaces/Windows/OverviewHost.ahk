@@ -1262,16 +1262,8 @@ class WindowsSyntheticWorkspaceOverviewHost {
         this._prepareZoomCover(bounds, workspaceId, fadeMs, readWarmFrame)
       ; Zoom: wait until the map zoom in the view ends, then cover it quickly with the same map.
       coverMs := fadeMs
-      if (session.Zoom && fadeMs) {
-        zoomEnd := this.GetDiagnosticTimeMs() + fadeMs
-        while (this.GetDiagnosticTimeMs() < zoomEnd) {
-          if (this._transition != session || !this._isOpen || session.TopologyChanged)
-            throw Error("The overview or its monitors changed during the transition")
-          this._waitTransitionFrame()
-        }
-        coverMs := Min(fadeMs, WindowsSyntheticWorkspaceOverviewHost.ZOOM_COVER_FADE_MS)
-      }
-      deadline := this.GetDiagnosticTimeMs() + coverMs + 1000
+      zoomEnd := this.GetDiagnosticTimeMs() + fadeMs
+      ; Make the hidden cover windows while the view still zooms. This work came after the zoom before, and the finished zoom stood still for that time.
       session.Layer := this._createTransitionLayer(bounds)
       if (this._transition != session)
         throw Error("The overview closed during the transition")
@@ -1280,6 +1272,15 @@ class WindowsSyntheticWorkspaceOverviewHost {
         throw Error("The transition does not cover every monitor")
       for windowHwnd in session.Hwnds
         this._internalHwnds[windowHwnd] := session
+      if (session.Zoom && fadeMs) {
+        while (this.GetDiagnosticTimeMs() < zoomEnd) {
+          if (this._transition != session || !this._isOpen || session.TopologyChanged)
+            throw Error("The overview or its monitors changed during the transition")
+          this._waitTransitionFrame()
+        }
+        coverMs := Min(fadeMs, WindowsSyntheticWorkspaceOverviewHost.ZOOM_COVER_FADE_MS)
+      }
+      deadline := this.GetDiagnosticTimeMs() + coverMs + 1000
       if (!session.Layer.Show() || !session.Layer.Animate(0, 255, coverMs))
         throw Error("Windows could not start the desktop transition")
       loop {

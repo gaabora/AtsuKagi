@@ -380,7 +380,7 @@ class SyntheticWorkspaceContractHiddenFrameBackend extends WindowsSyntheticWorks
   _getOverviewFocusPid(windowHwnd) => this.Frames.Has(windowHwnd) ? 42 : 0
   _isRectOutsideVirtualDesktop(windowRect) => windowRect["left"] + windowRect["width"] <= 0 || windowRect["left"] >= 3000 || windowRect["top"] + windowRect["height"] <= 0 || windowRect["top"] >= 800
 
-  _writeDeferredFrames(entries) {
+  _writeQueuedFrames(entries) {
     batch := []
     for entry in entries {
       batch.Push(entry["plan"]["hwnd"])
@@ -411,7 +411,46 @@ CreateSyntheticWorkspaceContractFramePlan(windowHwnd, role, prior, target, hidde
   return windowPlan
 }
 
+; Windows that take a queued move only after some reads.
+class SyntheticWorkspaceContractQueuedFrameBackend extends WindowsSyntheticWorkspacePlacementBackend {
+  __New() {
+    super.__New("offscreen")
+    this.Rects := Map(), this.Targets := Map(), this.Reads := Map(), this.Order := [], this.Never := Map()
+  }
+  _isResponsiveWindow(windowHwnd) => true
+  _moveOuterWindow(windowHwnd, geometry) {
+    this.Order.Push(windowHwnd)
+    this.Targets[windowHwnd] := geometry
+    this.Reads[windowHwnd] := 0
+    return true
+  }
+  _readWindowRect(windowHwnd) {
+    if (this.Targets.Has(windowHwnd) && ++this.Reads[windowHwnd] > 3 && !this.Never.Has(windowHwnd))
+      this.Rects[windowHwnd] := this.Targets[windowHwnd]
+    return this.Rects[windowHwnd].Clone()
+  }
+}
+
 class SyntheticWorkspacesWindowsContractTests {
+  T_QueuedFramesAreAllSentBeforeTheWait() {
+    backend := SyntheticWorkspaceContractQueuedFrameBackend()
+    makeRect := (left, height) => Map("left", left, "top", 10, "width", 400, "height", height)
+    backend.Rects[1] := makeRect(100, 300), backend.Rects[2] := makeRect(600, 300), backend.Rects[3] := makeRect(900, 497)
+    ; Window 3 stays in its place and refuses the new height, so its rectangle never changes.
+    backend.Never[3] := true
+    plan := Map("windows", [Map("hwnd", 1), Map("hwnd", 2), Map("hwnd", 3)])
+    entries := []
+    for windowPlan in plan["windows"]
+      entries.Push(Map("plan", windowPlan, "frame", A_Index = 3 ? makeRect(900, 489) : makeRect(5000 + A_Index, 300)))
+    Yunit.Assert(!backend._writeQueuedFrames(entries).Length && backend.Order.Length = 3, "every move is queued before the first wait")
+    Yunit.Assert(backend.Rects[1]["left"] = 100, "nothing has moved yet")
+    startedAt := A_TickCount
+    backend._waitForFrames(plan)
+    elapsed := A_TickCount - startedAt
+    Yunit.Assert(backend.Rects[1]["left"] = 5001 && backend.Rects[2]["left"] = 5002, "the wait ends only after the moves arrived")
+    Yunit.Assert(elapsed >= 140 && elapsed < 600, "a window that refuses a size holds the switch for a short time only: " elapsed)
+  }
+
   T_OffscreenStackNeedsNoCoversAndIgnoresHiddenWindowOrder() {
     backend := SyntheticWorkspaceContractOffscreenStackBackend()
     plan := Map("windows", [], "activeGroups", [[401]], "inactiveGroups", [[201]], "specialTopmostGroups", [], "shellHwnds", [])
@@ -436,7 +475,7 @@ class SyntheticWorkspacesWindowsContractTests {
     for windowPlan in plan["windows"]
       backend._trackHiddenFrame(windowPlan)
     Yunit.Assert(!backend._applyBatchedFrames(plan).Length, "the batch must succeed")
-    Yunit.Assert(backend.Batches.Length = 1 && backend.Batches[1].Length = 2, "all frames must move in one DeferWindowPos batch")
+    Yunit.Assert(backend.Batches.Length = 1 && backend.Batches[1].Length = 2, "all frames must be queued together")
     Yunit.Assert(plan["windows"][1]["frameApplied"] && plan["windows"][2]["frameApplied"], "the window loop must not write the frames again")
     journal := backend._appliedByTransaction["switch-1"]
     Yunit.Assert(journal.Has(501) && journal.Has(502) && journal[501]["prior"]["geometry"]["left"] = 100, "rollback must know every batched write")

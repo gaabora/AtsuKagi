@@ -100,7 +100,7 @@ class SyntheticWindowMetadataBackendDouble extends WindowsSyntheticWorkspaceWind
       this.CurrentIdentity := "first-app-id"
    }
 
-   _readWindowAppMetadata(snapshot, windowHwnd) {
+   _readWindowAppMetadata(snapshot, windowHwnd, reuseAppData:=false) {
       this.MetadataReadCount += 1
       snapshot["executablePath"] := "C:\Apps\Test.exe"
       snapshot["executableName"] := "Test.exe"
@@ -136,7 +136,7 @@ class SyntheticWindowBatchBackendDouble extends SyntheticWindowMetadataBackendDo
       return this.Rows.Has(windowHwnd)
    }
 
-   _readWindowSnapshot(windowHwnd, stackIndex) {
+   _readWindowSnapshot(windowHwnd, stackIndex, reuseAppData:=false) {
       this.SnapshotReadCount += 1
       if (this.RemoveDuringRead = windowHwnd) {
          this.Rows.Delete(windowHwnd)
@@ -144,11 +144,76 @@ class SyntheticWindowBatchBackendDouble extends SyntheticWindowMetadataBackendDo
       }
       snapshot := this.Rows[windowHwnd].Clone()
       snapshot["stackIndex"] := stackIndex
-      return this._completeWindowSnapshot(snapshot, windowHwnd)
+      return this._completeWindowSnapshot(snapshot, windowHwnd, reuseAppData)
    }
 }
 
+; Counts the slow reads of program data. The window itself is a fake.
+class SyntheticWindowAppDataBackendDouble extends WindowsSyntheticWorkspaceWindowBackend {
+   AccessReads := 0
+   IdentityReads := 0
+   Identity := "first-app-id"
+   _readProcessAccess(processId) {
+      this.AccessReads += 1
+      return Map("elevated", false, "protected", false)
+   }
+   _readAppUserModelId(windowHwnd) {
+      this.IdentityReads += 1
+      return Map("value", this.Identity, "available", true, "reason", "")
+   }
+   _readCachedIcon(executablePath) => 0
+}
+
 class SyntheticWorkspacesRuntimeTests {
+   T19_ABatchReadReusesTheProgramDataOfTheSameWindowOnly() {
+      backend := SyntheticWindowAppDataBackendDouble(0, 0, 900)
+      probe := Gui("+ToolWindow")
+      previousDetectHiddenWindows := A_DetectHiddenWindows
+      DetectHiddenWindows(true)
+      try {
+         pid := DllCall("GetCurrentProcessId", "UInt")
+         read := (reuse, windowClass) => (snapshot := Map("pid", pid, "windowClass", windowClass, "metadataReadable", true, "executableName", "", "executablePath", ""), backend._readWindowAppMetadata(snapshot, probe.Hwnd, reuse), snapshot)
+         first := read(false, "FirstClass")
+         Yunit.assert(first["metadataReadable"] && first["executableName"] != "" && first["executablePath"] != "" && first["appUserModelId"] = "first-app-id" && backend.IdentityReads = 1)
+         backend.Identity := "second-app-id"
+         again := read(true, "FirstClass")
+         Yunit.assert(again["executableName"] = first["executableName"] && again["executablePath"] = first["executablePath"] && again["appUserModelId"] = "first-app-id", "a batch read gives the same data")
+         Yunit.assert(backend.IdentityReads = 1 && backend.AccessReads = 1, "a batch read does not ask Windows again")
+         backend.BlocklistRules := WindowsSyntheticWorkspaceWindowBackend.ParseBlocklist("exe:" first["executableName"])
+         Yunit.assert(read(true, "FirstClass")["blocklisted"], "the exclusion rules still run")
+         backend.BlocklistRules := []
+         Yunit.assert(read(false, "FirstClass")["appUserModelId"] = "second-app-id", "a window event reads the window in full")
+         Yunit.assert(read(true, "FirstClass")["appUserModelId"] = "second-app-id" && backend.IdentityReads = 2)
+         read(true, "OtherClass")
+         Yunit.assert(backend.IdentityReads = 3, "another window behind the same handle is read in full")
+      } finally {
+         DetectHiddenWindows(previousDetectHiddenWindows)
+         probe.Destroy()
+      }
+   }
+
+   T20_TheFastWindowListMatchesWinGetList() {
+      previousDetectHiddenWindows := A_DetectHiddenWindows
+      try {
+         for includeHidden in [true, false] {
+            DetectHiddenWindows(includeHidden)
+            matched := false
+            ; Windows open and close all the time on a real desktop, so compare more than once.
+            loop 10 {
+               expected := WinGetList()
+               actual := WindowsSyntheticWorkspaceWindowList.Read()
+               matched := expected.Length = actual.Length
+               for idx, windowHwnd in expected
+                  matched := matched && actual[idx] = windowHwnd
+               if (matched)
+                  break
+               Sleep(20)
+            }
+            Yunit.assert(matched, "includeHidden=" includeHidden " expected=" expected.Length " actual=" actual.Length)
+         }
+      } finally DetectHiddenWindows(previousDetectHiddenWindows)
+   }
+
    T11_IgnoredHeaderReadsDoNotNeedAppMetadata() {
       backend := SyntheticWindowMetadataBackendDouble()
       for propertyName in ["visible", "cloaked", "toolWindow"] {

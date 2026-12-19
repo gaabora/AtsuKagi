@@ -765,6 +765,23 @@ class SyntheticWorkspacesSwitchTests {
    }
 
    ; A switch without the overview cross-fades: the cover is up before any window moves, and it fades out after verify. The overview brings its own cover.
+   T01d_APartialPassRevealsBeforeTheReadBack() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(101)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      try {
+         source := model.GetActiveWorkspaceId()
+         placement.VerifyResults := [false]
+         placement.VerifyErrors := ["property=geometry runtime=runtime-1"]
+         reveals := []
+         Yunit.assert(runtime.SwitchWorkspace(model.GetWorkspaceIdForSlot("e"), 0, (*) => reveals.Push(model.GetActiveWorkspaceId())))
+         Yunit.assert(reveals.Length = 1 && reveals[1] = source, "the reveal comes once, before the read-back and the commit")
+         Yunit.assert(model.GetActiveWorkspaceId() = model.GetWorkspaceIdForSlot("e"), "the partial pass is still committed")
+      } finally runtime.Stop()
+   }
+
    T01c_SwitchCoverHidesTheWindowMovesOfAHotkeySwitch() {
       model := CreateSyntheticWorkspaceSwitchModel()
       destination := model.GetWorkspaceIdForSlot("e")
