@@ -520,7 +520,7 @@ class WindowManager extends AKPlugin {
     CoordMode("Mouse", "Screen")
     MouseGetPos(&x, &y, &hwnd)
     try {
-      ErrorLevel := SendMessage(WindowFlags.WM_NCHITTEST, 0, (x & 0xFFFF) | (y & 0xFFFF) << 16, , "ahk_id " hwnd)
+      ErrorLevel := SendMessage(WindowFlags.WM_NCHITTEST, 0, (x & 0xFFFF) | (y & 0xFFFF) << 16, , "ahk_id " hwnd,,,, 300)
       return 1 * ErrorLevel
     } catch {
       return -2

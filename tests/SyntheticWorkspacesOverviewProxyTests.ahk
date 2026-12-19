@@ -266,6 +266,15 @@ class SyntheticWorkspacesOverviewProxyTests {
   }
 
   ; Without the monitors at once, Haribol sent no pictures after an open, and the map and its zoom were only colors.
+  T08e_TheWorkerPassesTheFocusOnlyDuringATransition() {
+    this.Proxy.Open(this.Callback, Map())
+    Yunit.assert(!this.Proxy.PassForeground(555) && this.Channel.Kinds() = "open", "no focus request outside a transition")
+    this.Proxy._transition := {Windows: [], Phase: "black"}
+    Yunit.assert(!this.Proxy.PassForeground(555) && this.Channel.Last()["kind"] = "focus" && this.Channel.Last()["payload"]["hwnd"] = 555, "a focus that never arrives ends the wait")
+    this.Proxy.ForegroundHwnd := 556
+    Yunit.assert(this.Proxy.PassForeground(556))
+  }
+
   T08d_TheOpenKnowsItsMonitorsAndItsCurrentPicturesAtOnce() {
     monitor := Map("key", "one", "left", 0, "top", 0, "width", 1920, "height", 1080)
     this.Proxy._iconHost := {GetOpeningMonitors: (owner, showOnAll) => [monitor]}

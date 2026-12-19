@@ -365,6 +365,11 @@ class SyntheticWorkspacesPluginTests {
          Yunit.assert(!plugin.NavigateSyntheticWorkspaceOverview("confirm"), "overview navigation must not act while closed")
          plugin._setOverviewInputOpen(true)
          Yunit.assert(plugin.NavigateSyntheticWorkspaceOverview("confirm") && overview.LastAction = "confirm", "the public navigation action must delegate through the portable service")
+         plugin._inputStalledAt := A_TickCount
+         Yunit.assert(!plugin.ToggleSyntheticWorkspaceOverview() && overview.LastAction = "confirm", "a key from the time when Haribol was stopped must not toggle the overview")
+         plugin._inputStalledAt := A_TickCount - 5000
+         plugin.ToggleSyntheticWorkspaceOverview()
+         Yunit.assert(overview.LastAction != "confirm", "later the key works again")
       } finally plugin._shutdown()
    }
 

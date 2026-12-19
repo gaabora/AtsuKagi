@@ -40,6 +40,8 @@ class WindowsSyntheticWorkspacePlacementBackend {
     this.LastVerificationError := ""
     this.ReadTransitionAnchor := 0
     this.RepairTransitionAfterFocus := 0
+    ; Optional. The overview process holds the foreground during a transition, and Windows can refuse a focus change that Haribol asks for. PassForeground(hwnd) lets that process give the focus to the window.
+    this.PassForeground := 0
     this.DescribeTransitionBlocker := 0
     this._coversByMonitor := Map()
     this._coverColor := "101820"
@@ -129,7 +131,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
     ; The focus moves also after a failed z-order. Without this, the focus stays on a hidden window of the old workspace, and the next reconciliation follows it back there.
     stackPlaced := this._applyStack(plan)
     focusHwnd := plan.Get("focusHwnd", 0)
-    if (!this._applyFocus(plan)) {
+    if (!this._applyFocus(plan) && !this._passForeground(plan)) {
       expectedFocus := focusHwnd ? this._describePlanWindow(plan, focusHwnd) : "active-or-shell-window"
       plan["focusRefused"] := "property=focus request-not-accepted expected=" expectedFocus " actual=" this._describePlanWindow(plan, this.GetForegroundHwnd())
       plan["focusHwnd"] := 0
@@ -343,19 +345,31 @@ class WindowsSyntheticWorkspacePlacementBackend {
   ; Finish a placement and check it once for the log. When the focus request is still in progress, wait at most FocusSettleMs for it, then raise the shell band. The result never blocks a commit.
   FinishPlan(plan) {
     this.LastVerificationError := ""
-    if (plan.Get("pendingFocusShellRaise", false)) {
-      startedAt := A_TickCount
-      while (this.GetForegroundHwnd() != plan["focusHwnd"] && A_TickCount - startedAt < WindowsSyntheticWorkspacePlacementBackend.FocusSettleMs)
-        Sleep(10)
-      if (!this._raiseShellAfterFocus(plan))
-        plan["shellRaiseFailed"] := true
-      plan["pendingFocusShellRaise"] := false
-    }
+    this.SettleFocus(plan)
     verified := this.VerifyPlan(plan)
     if (verified && plan.Get("shellRaiseFailed", false))
       verified := this._verificationFailed("property=stack expected=shell-above-active actual=local-raise-failed")
     return verified
   }
+
+  ; Wait for a focus request that is still in progress, then raise the shell band. The runtime calls it before it shows the desktop, so the check of all windows does not hold the desktop back.
+  SettleFocus(plan) {
+    if (!plan.Get("pendingFocusShellRaise", false))
+      return
+    startedAt := A_TickCount
+    passed := false
+    while (this.GetForegroundHwnd() != plan["focusHwnd"] && A_TickCount - startedAt < WindowsSyntheticWorkspacePlacementBackend.FocusSettleMs) {
+      if (!passed && A_TickCount - startedAt >= 40) {
+        passed := true
+        this._passForeground(plan)
+      } else
+        Sleep(10)
+    }
+    if (!this._raiseShellAfterFocus(plan))
+      plan["shellRaiseFailed"] := true
+    plan["pendingFocusShellRaise"] := false
+  }
+
   _verificationFailed(reason) {
     this.LastVerificationError := reason
     return false
@@ -1185,6 +1199,14 @@ class WindowsSyntheticWorkspacePlacementBackend {
     shellHwnds := []
     this._appendVisibleHwnds(shellHwnds, plan.Get("shellHwnds", []))
     return this._raiseShellBand(shellHwnds)
+  }
+
+  _passForeground(plan) {
+    windowHwnd := plan.Get("requestedFocusHwnd", 0)
+    if (!IsObject(this.PassForeground) || !windowHwnd || !this._isWindow(windowHwnd) || this._isMinimized(windowHwnd))
+      return false
+    try this.PassForeground.Call(windowHwnd)
+    return this.GetForegroundHwnd() = windowHwnd
   }
 
   _repairTransitionAfterFocusedWindow(plan) {

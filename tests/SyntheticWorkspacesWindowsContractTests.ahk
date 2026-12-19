@@ -871,6 +871,16 @@ class SyntheticWorkspacesWindowsContractTests {
     Yunit.Assert(plan["preserveForeground"] && !plan["focusHwnd"], "do not retry activation or stop switching")
   }
 
+  T34b_TheOverviewProcessGivesTheFocusThatWindowsRefusedToHaribol() {
+    backend := SyntheticWorkspaceContractStackBackend()
+    backend.RejectFocus := true
+    asked := []
+    backend.PassForeground := (windowHwnd) => (asked.Push(windowHwnd), backend.ConfirmFocus(windowHwnd))
+    plan := Map("windows", [Map("hwnd", 201, "runtimeRecordId", "runtime-201", "role", "ignored")], "shellHwnds", [401, 402], "specialTopmostGroups", [[201, 202]], "focusHwnd", 201)
+    Yunit.Assert(backend.ApplyPlan(plan)["success"] && asked.Length = 1 && asked[1] = 201, "ask once, and only after the refusal")
+    Yunit.Assert(!plan.Has("focusRefused") && plan["focusHwnd"] = 201 && !plan["pendingFocusShellRaise"], "the chosen window has the focus")
+  }
+
   T35_NormalBandsDoNotDependOnAnotherForeignRequestFinishingFirst() {
     backend := SyntheticWorkspaceContractNormalCoverBackend()
     backend.Live[501] := true

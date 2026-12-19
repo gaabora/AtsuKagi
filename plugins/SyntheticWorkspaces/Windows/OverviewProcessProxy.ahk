@@ -15,8 +15,8 @@ class WindowsSyntheticOverviewProcessProxy {
   static POLL_MS := 15
   ; The worker waits this long for a reply and then closes. An older command must not run.
   static COMMAND_TIMEOUT_MS := 1500
-  ; The worker closes itself after 10 s without a parent message, so the proxy pings it.
-  static PING_MS := 2000
+  ; The worker closes the overview after 5 s without a parent message, so the proxy pings it.
+  static PING_MS := 1000
   ; The worker sends a packet every 500 ms.
   static SILENT_MS := 3000
   static FULL_QUEUE_WAIT_MS := 1000
@@ -285,6 +285,23 @@ class WindowsSyntheticOverviewProcessProxy {
       return false
   }
 
+  ; The worker has the foreground while it covers the desktop, so Windows accepts a focus change from it. Haribol asks for this only after Windows refused its own request.
+  static PASS_FOREGROUND_MS := 200
+  PassForeground(windowHwnd) {
+    if (!IsObject(this._transition) || this.Broken || !windowHwnd || !this._send("focus", Map("hwnd", windowHwnd)))
+      return false
+    startedAt := A_TickCount
+    loop {
+      if (!this._flush())
+        return false
+      if (this._foregroundHwnd() = windowHwnd)
+        return true
+      if (A_TickCount - startedAt >= WindowsSyntheticOverviewProcessProxy.PASS_FOREGROUND_MS)
+        return false
+      Sleep(5)
+    }
+  }
+
   _findAnchor() {
     if (!IsObject(this._transition) || !this.WorkerPid)
       return 0
@@ -372,7 +389,7 @@ class WindowsSyntheticOverviewProcessProxy {
     finally this._pumping := false
   }
 
-  ; Only a sign of life for the worker, and the queued packets. It runs no command, so it is safe while a command, a hotkey or a window drag holds Pump back. Without it the worker thinks after 10 s that Haribol is gone.
+  ; Only a sign of life for the worker, and the queued packets. It runs no command, so it is safe while a command, a hotkey or a window drag holds Pump back. Without it the worker thinks after 5 s that Haribol is gone.
   KeepAlive() {
     if (this.Broken || A_TickCount - this._lastPingAt < WindowsSyntheticOverviewProcessProxy.PING_MS)
       return false

@@ -52,7 +52,7 @@ class WindowsSyntheticOverviewProcessWorker {
   static ReplyTimeoutMs := 1500
   ; Haribol accepted the command and works on it, for example a switch. Wait longer, but not forever.
   static AcceptedTimeoutMs := 10000
-  static ParentSilenceMs := 10000
+  static ParentSilenceMs := 5000
 
   __New(pipeName, parentPid, hiddenTest) {
     this.ParentHandle := DllCall("OpenProcess", "UInt", 0x100000, "Int", false, "UInt", parentPid, "Ptr")
@@ -170,6 +170,10 @@ class WindowsSyntheticOverviewProcessWorker {
           ; The worker has the foreground now. Without this permission Windows can refuse the focus change that Haribol makes next, and the chosen window gets no keyboard.
           DllCall("AllowSetForegroundWindow", "UInt", this.ParentPid)
           this.Pipe.Send("transition-ready", Map("ok", !!ok, "error", ok ? "" : this.Host.LastError, "windows", ok ? this.Host.TransitionWindows() : []))
+        case "focus":
+          focusHwnd := payload.Get("hwnd", 0)
+          if (focusHwnd is Integer && focusHwnd > 0)
+            DllCall("SetForegroundWindow", "Ptr", focusHwnd)
         case "transition-finish":
           settleStartedAt := A_TickCount
           if (this.Host.FinishDesktopTransition(!!payload.Get("success", false)) && payload.Get("success", false))

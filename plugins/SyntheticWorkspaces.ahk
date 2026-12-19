@@ -77,6 +77,7 @@ class SyntheticWorkspaces extends AKPlugin {
     this._inputRuntimeDisabled := false
     this._closingInput := false
     this._overviewInputOpen := false
+    this._inputStalledAt := 0
     this._overviewContextToken := 0
     this._capsInputEnabled := false
     this._overviewKeyIds := []
@@ -112,6 +113,7 @@ class SyntheticWorkspaces extends AKPlugin {
       ; The active host owns the transition: the local WebView or the separate overview process.
       placementBackend.ReadTransitionAnchor := (*) => this._activeOverviewHost().GetTransitionAnchor()
       placementBackend.DescribeTransitionBlocker := (*) => WindowsSyntheticWorkspaceOverviewTransitionLayer.DescribeBlocker()
+      placementBackend.PassForeground := (focusHwnd) => HasMethod(this._activeOverviewHost(), "PassForeground") && this._activeOverviewHost().PassForeground(focusHwnd)
       placementBackend.RepairTransitionAfterFocus := (focusHwnd) => this._activeOverviewHost().RepairTransitionAfterFocus(focusHwnd)
       this._configureOverviewTransition()
     }
@@ -650,7 +652,16 @@ class SyntheticWorkspaces extends AKPlugin {
     }
   }
 
+  ; The keys that the user pressed while Haribol was stopped all run right after it. They opened and closed the overview again, and the last one decided where the user landed. Ignore them.
+  static STALL_MS := 2000
+  static STALE_KEYS_MS := 300
+
   ToggleSyntheticWorkspaceOverview() {
+    if (this._inputStalledAt && A_TickCount - this._inputStalledAt < SyntheticWorkspaces.STALE_KEYS_MS) {
+      if (IsObject(this._diagnostics))
+        this._diagnostics.Write("overview.toggle", Map("result", "ignored", "reason", "Keys pressed while Haribol was stopped"), -1, "warning")
+      return false
+    }
     result := this._service.ToggleSyntheticWorkspaceOverview()
     this._setOverviewInputOpen(IsObject(this._overviewRuntime) ? this._overviewRuntime.IsOpen() : !this._overviewInputOpen)
     return result
@@ -661,19 +672,34 @@ class SyntheticWorkspaces extends AKPlugin {
     if (!changed)
       return
     this._overviewInputOpen := !!isOpen
+    startedAt := A_TickCount
+    steps := ""
+    markStep := (stepName) => steps .= stepName "=" (A_TickCount - startedAt) " "
     if (IsObject(this._inputRouter))
       this._inputRouter.SetOverviewOpen(isOpen, this._inputRouter.GetHeldSnapshot())
+    markStep("router")
     if (changed && this._inputReady && !this._inputRuntimeDisabled) {
       if (!this._inputConfigured || !this._capsInputEnabled)
         this._configureWorkspaceInput()
       else {
         this._deferGuardedBindingRestore()
+        markStep("defer")
         bindings := this._configureOverviewOptions()
+        markStep("options")
         this._overviewKeyIds := bindings["keyIds"]
         this._refreshOverviewContext(bindings)
+        markStep("context")
         this._inputBackend.ConfigureContextKeys(bindings["keyIds"])
+        markStep("keys")
       }
       this.App.RefreshInputOwnedHotkeys()
+      markStep("hotkeys")
+    }
+    ; Something held this thread for about 10 s here several times. The times since the start name the step, and the last hotkey shows if another action interrupted it.
+    if (A_TickCount - startedAt >= SyntheticWorkspaces.STALL_MS) {
+      this._inputStalledAt := A_TickCount
+      if (IsObject(this._diagnostics))
+        this._diagnostics.Write("overview.input-stall", Map("result", Trim(steps), "reason", "last-hotkey=" A_ThisHotkey " prior=" A_PriorHotkey), A_TickCount - startedAt, "warning")
     }
   }
 

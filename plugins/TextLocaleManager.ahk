@@ -479,7 +479,10 @@ class TextLocaleManager extends AKPlugin { ; TODO: needs review, maybe some fixe
   }
 
   _requestKeyboardLayout(layoutHkl, requestFlags, targetHwnd) {
-    SendMessage(KeyboardInputFlags.WM_INPUTLANGCHANGEREQUEST, requestFlags, layoutHkl,, "ahk_id " . targetHwnd)
+    ; Wait a short time only. The default is 5 s, and all of Haribol stops while a busy program does not answer. The program still gets the message later.
+    try SendMessage(KeyboardInputFlags.WM_INPUTLANGCHANGEREQUEST, requestFlags, layoutHkl,, "ahk_id " . targetHwnd,,,, 300)
+    catch TimeoutError
+      this.outputDebugLine(AKBase.LOG_WARNING, "The active window did not answer the keyboard layout request in time")
   }
   
   _getUsersKeyboardLayouts() {

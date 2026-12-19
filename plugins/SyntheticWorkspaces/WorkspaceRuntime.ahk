@@ -66,6 +66,8 @@ class SyntheticWorkspaceRuntime {
     this._activationTimer := ObjBindMethod(this, "_followActivation")
     this._prepareTimer := ObjBindMethod(this, "PrepareForSwitch")
     this._preparedAt := 0
+    this._focusRefusedUntil := 0
+    this._focusRefusedSource := ""
     this._activationRetries := 0
     this._strictTilesTimer := ObjBindMethod(this, "_maintainStrictTiles")
     this._strictTilesLast := Map("signature", "", "at", 0)
@@ -270,7 +272,6 @@ class SyntheticWorkspaceRuntime {
   ; The overview calls this when it opens and after it has closed. A repair requested meanwhile runs once after close.
   SetOverviewOpen(open) {
     this._overviewOpen := !!open
-    this._preparedAt := 0
     SetTimer(this._prepareTimer, this._overviewOpen && this._isRunning ? -SyntheticWorkspaceRuntime.PrepareDelayMs : 0)
     if (!this._overviewOpen && this._stackRepairRequested)
       this._requestStackRepair()
@@ -294,9 +295,10 @@ class SyntheticWorkspaceRuntime {
     return prepared
   }
 
+  ; The cache is current: window events keep it, and a reconciliation, a read ahead of a switch, or the last switch checked it a short time ago. A switch by hotkey, taskbar or overview then reads no window again; the next reconciliation after the switch finds what the events missed.
   ; Events were delivered and the monitors were read before this call.
   _isPreparedForSwitch() {
-    if (!this._preparedAt || !this._overviewOpen || A_TickCount - this._preparedAt > SyntheticWorkspaceRuntime.PreparedMaxAgeMs)
+    if (!this._preparedAt || A_TickCount - this._preparedAt > SyntheticWorkspaceRuntime.PreparedMaxAgeMs)
       return false
     handles := []
     for record in this.Cache.GetAll() {
@@ -654,6 +656,7 @@ class SyntheticWorkspaceRuntime {
     this._eventUpdatesPending := false
     this._eventIdentityUpdatesPending := false
     this._resolvePersistedWindows()
+    this._preparedAt := A_TickCount
     foregroundRecord := this.Cache.GetByHwnd(this._getForegroundHwnd())
     if (IsObject(foregroundRecord) && this._isManageableRecord(foregroundRecord)) {
       this._recordFocus(foregroundRecord, 0)
@@ -1053,6 +1056,7 @@ class SyntheticWorkspaceRuntime {
     lastFailureReason := "workspace switch verification failed"
     nativeApplyAttempted := false
     placementPresented := false
+    placementVerified := false
     try {
       this.SetReconciliationPaused(true)
       if (!this._tryRefreshCachedSwitchWindows(traceDetails))
@@ -1173,14 +1177,23 @@ class SyntheticWorkspaceRuntime {
       hungMoves := plan.Get("hungMoves", [])
       if (hungMoves.Length)
         this._trace("placement.hung-window", traceDetails, -1, "warning", Map("count", hungMoves.Length, "reason", SyntheticWorkspaceDiagnostics.SafeText(hungMoves[1])))
-      if (plan.Get("focusRefused", "") != "")
+      if (plan.Get("focusRefused", "") != "") {
         this._trace("focus.refused", traceDetails, -1, "warning", Map("reason", plan["focusRefused"], "result", "placement-only"))
+        ; Windows now gives the focus to some window, often one of the old workspace. That is not a choice of the user, so do not switch back to it.
+        if (sourceWorkspaceId != destinationWorkspaceId) {
+          this._focusRefusedUntil := A_TickCount + SyntheticWorkspaceRuntime.FocusRefusedMs
+          this._focusRefusedSource := sourceWorkspaceId
+        }
+      }
       ; A single window write outside the active workspace refuses only that request.
       if (!applySucceeded && ((plan.Get("backgroundFrame", false) && !plan.Get("resizeQueued", false)) || plan.Get("geometryOnly", false)) && !this._windowEventDeliveryFailed) {
         checkingSelection := true
         throw ValueError(lastFailureReason)
       }
-      ; The windows are in place. Start the reveal now: the check below and the read-back only read the windows, and a slow program makes them take half a second. A focus request that is still in progress can bring its window up late, so that case waits for the check.
+      ; A focus request that is still in progress can bring its window up late. Wait for it only, not for the check of all windows.
+      if (applySucceeded && plan.Get("pendingFocusShellRaise", false) && HasMethod(this.PlacementBackend, "SettleFocus"))
+        try this.PlacementBackend.SettleFocus(plan)
+      ; The windows are in place. Start the reveal now: the check below and the read-back only read the windows, and a slow program makes them take half a second.
       if (applySucceeded && IsObject(onPlacementCommitted) && !plan.Get("pendingFocusShellRaise", false) && !IsObject(plan["resizeWindow"]) && !this._windowEventDeliveryFailed && this.IsRunning() && this.IsSwitchingEnabled()) {
         this._waitForWallpaper(traceDetails)
         placementPresented := true
@@ -1232,6 +1245,7 @@ class SyntheticWorkspaceRuntime {
         this._stackRepairRequested := false
         this._stackRepairTrigger := ""
         committed := true
+        placementVerified := true
         if (!IsObject(plan["resizeWindow"]))
           this._syncCoverColor()
         if (traceDestination)
@@ -1306,7 +1320,8 @@ class SyntheticWorkspaceRuntime {
       if (!committed)
         this._restoreAssignments(assignmentRollback)
       this._clearAllPending()
-      this._preparedAt := 0
+      ; The check and the read-back of this switch were good, so the next switch can use the cache at once. A partial switch needs a new read.
+      this._preparedAt := placementVerified ? A_TickCount : 0
       this._finishingTransaction := true
       this._transactionGuard := false
       this._setTransactionPhase("cleanup")
@@ -1808,6 +1823,7 @@ class SyntheticWorkspaceRuntime {
       return "monitors-changed"
     if (!events.IsQueueSettled())
       return "events-pending"
+    this._dropClosedWindows()
     if (!preparing && this._isPreparedForSwitch()) {
       if (this._eventIdentityUpdatesPending) {
         this._eventIdentityUpdatesPending := false
@@ -1840,6 +1856,14 @@ class SyntheticWorkspaceRuntime {
         return "interrupted"
       return this._acceptCachedSnapshots(targets, snapshots, diagnosticContext, startedAt, preparing)
     } finally Critical(previousCritical)
+  }
+
+  ; A window can close just before a switch, before its event arrives. Drop it here, as its event does. A full scan for it took about 0.8 s.
+  _dropClosedWindows() {
+    if (!HasMethod(this.WindowBackend, "FindClosedWindows"))
+      return
+    for windowHwnd in this.WindowBackend.FindClosedWindows(this.Cache.GetHwnds())
+      this._handleNativeWindowEvent(Map("type", "destroy", "hwnd", windowHwnd))
   }
 
   _acceptCachedSnapshots(targets, snapshots, diagnosticContext, startedAt, preparing) {
@@ -2923,16 +2947,21 @@ class SyntheticWorkspaceRuntime {
   }
 
   _cloneValue(value) {
+    ; Clone copies the plain values at once. A switch copies some hundred maps, so this saves one call for each plain value.
     if (value is Map) {
-      clonedMap := Map()
-      for propertyName, propertyValue in value
-        clonedMap[propertyName] := this._cloneValue(propertyValue)
+      clonedMap := value.Clone()
+      for propertyName, propertyValue in value {
+        if (IsObject(propertyValue))
+          clonedMap[propertyName] := this._cloneValue(propertyValue)
+      }
       return clonedMap
     }
     if (value is Array) {
-      clonedArray := []
-      for item in value
-        clonedArray.Push(this._cloneValue(item))
+      clonedArray := value.Clone()
+      for itemIndex, item in value {
+        if (IsSet(item) && IsObject(item))
+          clonedArray[itemIndex] := this._cloneValue(item)
+      }
       return clonedArray
     }
     return value
@@ -3482,12 +3511,19 @@ class SyntheticWorkspaceRuntime {
     this._minimizeHandoffUntil := A_TickCount + SyntheticWorkspaceRuntime.MinimizeHandoffMs
   }
 
+  ; After a refused focus request, this long an active window of the old workspace does not switch back.
+  static FocusRefusedMs := 3000
+
   IsStarting() => this._starting
 
   _skipMinimizeActivation(record) {
     reason := ""
     if (this.HasOwnProp("_minimizeHandoffUntil") && A_TickCount <= this._minimizeHandoffUntil)
       reason := "minimize-handoff"
+    else if (A_TickCount <= this._focusRefusedUntil && record.WorkspaceId = this._focusRefusedSource) {
+      reason := "focus-refused"
+      this._minimizeHandoffUntil := A_TickCount + SyntheticWorkspaceRuntime.MinimizeHandoffMs
+    }
     else if (this._arrivedElsewhere.Has(record.Hwnd) && A_TickCount <= this._arrivedElsewhere[record.Hwnd]) {
       reason := "arrived-elsewhere"
       this._arrivedElsewhere.Delete(record.Hwnd)

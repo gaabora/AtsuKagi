@@ -239,6 +239,15 @@ class WindowsSyntheticWorkspaceWindowBackend {
     return true
   }
 
+  FindClosedWindows(windowHwnds) {
+    closed := []
+    for windowHwnd in windowHwnds {
+      if (!this._isWindow(windowHwnd))
+        closed.Push(windowHwnd)
+    }
+    return closed
+  }
+
   ReadReconciliationWindowSnapshots() {
     this._monitors := this._monitorBackend.ReadMonitors()
     snapshots := []
