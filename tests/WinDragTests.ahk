@@ -59,10 +59,33 @@ class WinDragTests {
       Yunit.Assert(drag._isSnapHeld({dragModifiers: []}), "a hotkey without modifiers")
    }
 
+   T10_DragLogHasTheTimeOfEachPartAndTheStalls() {
+      path := A_Temp "\haribol-drag-trace-" A_TickCount ".log"
+      trace := DragTrace(path, "test")
+      trace.Poll(() => "state")
+      trace.BeginStep()
+      DllCall("Sleep", "UInt", 45)
+      trace.Mark("move")
+      trace.Note("pointer=1,2")
+      trace.EndStep()
+      trace.Poll(() => "state")
+      DllCall("Sleep", "UInt", 45)
+      trace.Poll(() => "state")
+      trace._flushedAt -= 2000
+      trace.Poll(() => "button down")
+      text := FileRead(path)
+      Yunit.Assert(InStr(text, "START test") && RegExMatch(text, "SLOW [\d.]+ ms move=[\d.]+ other=[\d.]+ pointer=1,2"), text)
+      Yunit.Assert(InStr(text, "STALL") && InStr(text, "ALIVE button down"), "the file has the state before the drag ends: " text)
+      trace.Finish("done")
+      text := FileRead(path)
+      FileDelete(path)
+      Yunit.Assert(InStr(text, "END done steps=1 slow=1"), text)
+   }
+
    T06_TimersWaitUntilTheDragEnds() {
       runs := Map("count", 0)
       timer := () => runs["count"] += 1
-      drag := {base: WinDrag.Prototype}
+      drag := {base: WinDrag.Prototype, _trace: 0}
       during := -1
       SetTimer(timer, 10)
       try {
@@ -111,7 +134,8 @@ class WinDragTests {
          "ShowGeometryTooltip",
          "OverlayColor",
          "OverlayOpacity",
-         "UseSetWindowPos"
+         "UseSetWindowPos",
+         "DebugLog"
       ])
    }
 

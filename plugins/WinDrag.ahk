@@ -1,5 +1,6 @@
 #Include ..\lib\WindowEdgeSnap.ahk
 #Include ..\lib\WindowInfo.ahk
+#Include ..\lib\DragTrace.ahk
 
 class WinDrag extends AKPlugin {
   _overlayGui := ""
@@ -11,6 +12,7 @@ class WinDrag extends AKPlugin {
   _infoTipVisible := false
   _snappedWindows := Map()
   windowState := {}
+  _trace := 0
 
   __DescribePlugin() {
     return Map(
@@ -203,6 +205,14 @@ class WinDrag extends AKPlugin {
           "default", true,
           "section", "Performance",
         ),
+        Map(
+          "key", "DebugLog",
+          "label", "Write a drag log",
+          "description", "Write each step of a drag with its time to logs\windrag-<date>.log. It has program names and window positions, but no window titles. Use it only to find a problem",
+          "type", "boolean",
+          "default", false,
+          "section", "Performance",
+        ),
       ],
       "actions", [
         Map(
@@ -291,7 +301,48 @@ class WinDrag extends AKPlugin {
   _runDrag(dragLoop) {
     previousCritical := Critical("On")
     try dragLoop.Call()
-    finally Critical(previousCritical)
+    finally {
+      Critical(previousCritical)
+      this._finishTrace()
+    }
+  }
+
+  _isTraceOn() => this.Config.Has("DebugLog") && !!this.Config["DebugLog"]
+
+  _tracePath() => A_ScriptDir "\logs\windrag-" FormatTime(A_NowUTC, "yyyy-MM-dd") ".log"
+
+  _traceMark(phase) {
+    if (IsObject(this._trace))
+      this._trace.Mark(phase)
+  }
+
+  _traceNote(text) {
+    if (IsObject(this._trace))
+      this._trace.Note(text)
+  }
+
+  _readTraceState(hwnd, mouseButton) {
+    frame := "gone"
+    try {
+      WinGetPos(&left, &top, &width, &height, "ahk_id " hwnd)
+      frame := left "," top " " width "x" height
+    }
+    keys := ""
+    for keyName in ["Alt", "Shift", "Ctrl", "LWin"]
+      keys .= GetKeyState(keyName, "P") ? keyName " " : ""
+    return "window=" frame " button=" GetKeyState(mouseButton, "P") "/" GetKeyState(mouseButton) " keys=" Trim(keys) " guides=" this._moveGuides.Count
+  }
+
+  ; Write the result of the drag, and 0.7 s later where the window is then: another part of Haribol can move it back.
+  _finishTrace() {
+    trace := this._trace
+    this._trace := 0
+    if (!IsObject(trace))
+      return
+    hwnd := trace.Hwnd
+    mouseButton := trace.MouseButton
+    trace.Finish(this._readTraceState(hwnd, mouseButton))
+    SetTimer(() => (trace.Add("AFTER " this._readTraceState(hwnd, mouseButton)), trace.Flush()), -700)
   }
 
   _moveWindow(ctx) {
@@ -334,7 +385,13 @@ class WinDrag extends AKPlugin {
     screenDistance := snapSettings["enabled"] ? snapSettings["distance"] : 0
     neighborDistance := snapSettings["neighborEnabled"] ? snapSettings["neighborDistance"] : 0
     monitorFrames := screenDistance || neighborDistance ? this._readMoveSnapMonitors() : []
+    this._traceMark("start")
     neighborFrames := neighborDistance ? this._getNeighborFrames(ctx.hwnd) : []
+    if (IsObject(this._trace)) {
+      neighborsAt := this._trace._markedAt
+      this._trace.Mark("neighbors")
+      this._trace.Add(Format("neighbors {} in {:.1f} ms, screen snap {} px, window snap {} px", neighborFrames.Length, this._trace._markedAt - neighborsAt, screenDistance, neighborDistance))
+    }
     lastMonitor := 0
     neighborEdges := Map("x", [], "y", [])
     insets := { left: ctx.leftInset, top: ctx.topInset, right: ctx.rightInset, bottom: ctx.bottomInset }
@@ -389,12 +446,16 @@ class WinDrag extends AKPlugin {
             xWinDst += horizontal.offset
           if (IsObject(vertical))
             yWinDst += vertical.offset
+          this._traceMark("snap")
+          this._traceNote("snap=" (IsObject(horizontal) ? horizontal.offset : "-") "," (IsObject(vertical) ? vertical.offset : "-"))
           this._showMoveGuide("x", horizontal, this._guideArea("x", horizontal, visible, neighborEdges["x"], neighborDistance, workArea))
           this._showMoveGuide("y", vertical, this._guideArea("y", vertical, visible, neighborEdges["y"], neighborDistance, workArea))
         } else this._hideMoveGuides()
       }
+      this._traceMark("guides")
 
       this._handleSnapPreview(ctx.xMouLst, ctx.yMouLst, ctx.isQuickPositioning, &pendingSnapZone)
+      this._traceMark("preview")
 
       this._renderDragFeedback(ctx.hwnd, xWinDst, yWinDst, wWinDst, hWinDst, insets, ctx.isQuickPositioning, "ShowWindowContentOnMove")
       this._updateInfoTip(this.formatWindowGeometryInfo(xWinDst, yWinDst, wWinDst, hWinDst), xWinDst + wWinDst/2, yWinDst + hWinDst/2)
@@ -677,6 +738,7 @@ class WinDrag extends AKPlugin {
     CoordMode("Mouse", "Screen")
     CoordMode("Pixel", "Screen")
     CoordMode("ToolTip", "Screen")
+    sessionAt := DragTrace.Now()
 
     this.initEscapeHook()
     this.disableEscapeHook()
@@ -685,10 +747,15 @@ class WinDrag extends AKPlugin {
     hotkeyInfo := ExtractHotkeyInfo(A_ThisHotkey)
     MouseButton := hotkeyInfo.key
 
-    if (!hwnd || this._isSystemWindow(hwnd))
+    if (!hwnd || this._isSystemWindow(hwnd)) {
+      if (this._isTraceOn())
+        this._writeRefusal(hwnd, "system window")
       return false
+    }
 
     if (this.IsWindowBlocklisted(hwnd, callerName)) {
+      if (this._isTraceOn())
+        this._writeRefusal(hwnd, "blocklist")
       SendEvent("{Blind}{" MouseButton " down}")
       KeyWait(MouseButton, "U")
       SendEvent("{Blind}{" MouseButton " up}")
@@ -741,18 +808,45 @@ class WinDrag extends AKPlugin {
       isQuickPositioning: false,
       lastInputState: ""
     }
+    if (this._isTraceOn()) {
+      processName := "?"
+      try processName := WinGetProcessName("ahk_id " hwnd)
+      this._trace := DragTrace(this._tracePath(), callerName " " A_ThisHotkey " " processName " at " xMouSrc "," yMouSrc " " this._readTraceState(hwnd, MouseButton) Format(" prepare={:.1f} ms", DragTrace.Now() - sessionAt))
+      this._trace.Hwnd := hwnd
+      this._trace.MouseButton := MouseButton
+    }
     return true
+  }
+
+  _writeRefusal(hwnd, reason) {
+    windowName := "no window"
+    try windowName := WinGetProcessName("ahk_id " hwnd) " " WinGetClass("ahk_id " hwnd)
+    DragTrace.Write(this._tracePath(), FormatTime(A_NowUTC, "HH:mm:ss") " REFUSED " reason ": " windowName "`n")
   }
 
   ; Wait until the pointer or a modifier changes, so a still pointer does not move the window again. The first call returns at once.
   _nextDragInput(ctx, modifierKey := "") {
+    trace := this._trace
+    if (IsObject(trace)) {
+      trace.Note(this._readTraceState(ctx.hwnd, ctx.mouseButton))
+      trace.EndStep()
+    }
     Loop {
       pollStatus := this._pollDragInput(ctx)
-      if (pollStatus != "continue")
+      if (IsObject(trace))
+        trace.Poll(() => this._readTraceState(ctx.hwnd, ctx.mouseButton))
+      if (pollStatus != "continue") {
+        if (IsObject(trace))
+          trace.Add(pollStatus)
         return pollStatus
+      }
       inputState := ctx.xMouLst "," ctx.yMouLst "," IsHotkeyStatePressed(ctx.quickPositionHotkey) "," IsHotkeyStatePressed(modifierKey) "," this._isSnapHeld(ctx)
       if (inputState != ctx.lastInputState) {
         ctx.lastInputState := inputState
+        if (IsObject(trace)) {
+          trace.BeginStep()
+          trace.Note("pointer=" ctx.xMouLst "," ctx.yMouLst)
+        }
         return pollStatus
       }
       this._pauseDragPoll()
@@ -1418,6 +1512,7 @@ class WinDrag extends AKPlugin {
   }
 
   _renderDragFeedback(hwnd, x, y, w, h, insets, isQuickPositioning, showContentKey) {
+    this._traceMark("compute")
     showContent := isQuickPositioning ? this.Config.ShowWindowContentOnQuickPosition : this.Config[showContentKey]
     if (showContent) {
       if (isQuickPositioning)
@@ -1427,6 +1522,8 @@ class WinDrag extends AKPlugin {
     } else {
       this._showOverlay(x, y, w, h)
     }
+    this._traceMark("move")
+    this._traceNote("target=" Round(x) "," Round(y) " " Round(w) "x" Round(h))
   }
 
   _finalizeDragFeedback(hwnd, x, y, w, h, insets, isQuickPositioning, showContentKey, cancelled) {
@@ -1567,6 +1664,11 @@ class WinDrag extends AKPlugin {
   }
 
   _updateInfoTip(text, centerX, centerY) {
+    this._drawInfoTip(text, centerX, centerY)
+    this._traceMark("tooltip")
+  }
+
+  _drawInfoTip(text, centerX, centerY) {
     if (!IsObject(this._infoTipGui) || !IsObject(this._infoTipTextCtrl))
       this._createInfoTip()
 
