@@ -42,7 +42,7 @@ export type Command =
   // wallpaper: a new picture path, or '' to drop it. pickWallpaper: the host opens a file dialog and saves the chosen picture later.
   | { name: 'SetWorkspaceAppearance'; payload: Envelope & { overviewSessionId: number; workspaceId: string; customName: string; customColor: string; wallpaper?: string; pickWallpaper?: true } }
   | { name: 'SetWorkspaceThumbnailMode'; payload: Envelope & { runtimeRecordId: string; thumbnailMode: WindowMode } };
-export type Reply = { requestId: string; modelRevision: number; ok: boolean; state: Snapshot | null; error: string };
+export type Reply = { requestId: string; modelRevision: number; ok: boolean; state: Snapshot | null; error: string; busy?: boolean };
 export type Packet = Record<string, unknown>;
 
 const slotColors = { nw: '#3F97A2', n: '#49A84A', ne: '#8DA63E', w: '#3D70C4', center: '#10151B', e: '#D48A33', sw: '#8556B4', s: '#C84C61', se: '#D25B42' };
@@ -164,5 +164,6 @@ export function parseReply(value: unknown, request: Command): Reply | null {
   }
   const raw = packet(value);
   if (!raw || raw.requestId !== request.payload.requestId || !natural(raw.modelRevision) || !isBoolean(raw.ok)) return null;
-  return { requestId: request.payload.requestId, modelRevision: raw.modelRevision, ok: boolean(raw.ok), state: parseSnapshot(raw.state), error: text(packet(raw.error)?.message) };
+  return { requestId: request.payload.requestId, modelRevision: raw.modelRevision, ok: boolean(raw.ok), state: parseSnapshot(raw.state), error: text(packet(raw.error)?.message),
+    busy: packet(raw.error)?.code === 'workspace-busy' };
 }

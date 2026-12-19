@@ -21,6 +21,14 @@ class SyntheticWorkspaceOverviewRuntime {
     this.OnOpenChanged := 0
     this.ReadMoveSnap := 0
     this.ThumbnailCoordinator := 0
+    ; Called with a text when a toggle that had to wait could not run.
+    this.OnDeferredError := 0
+    ; The platform timer for that wait: called with (callback, periodMs), 0 stops it.
+    this.SetWaitTimer := 0
+    ; The toggle that waits for the running action: "open", "close" or "".
+    this._waitingToggle := ""
+    this._waitingToggleSince := 0
+    this._waitingToggleTimer := this._runWaitingToggle.Bind(this)
     this.SettingsService := 0
     this._thumbnailAppIds := Map()
     this._thumbnailViewIds := Map()
@@ -84,6 +92,7 @@ class SyntheticWorkspaceOverviewRuntime {
   Stop() {
     if (!this._running)
       return false
+    this._cancelWaitingToggle()
     stopError := 0
     try this.Hide()
     catch Error as closeError
@@ -186,8 +195,52 @@ class SyntheticWorkspaceOverviewRuntime {
     return this._close(true)
   }
 
+  ; The key can come while a switch or an overview command still ends. Then the toggle waits for it instead of failing.
   Toggle() {
+    if (this._running && this._mustWaitForAction() && (!this._open || this.Runtime.IsSwitchingEnabled())) {
+      if (this._waitingToggle = "") {
+        this._waitingToggle := this._open ? "close" : "open"
+        this._waitingToggleSince := A_TickCount
+        this._trace("overview.toggle", Map("result", "waiting", "operation", this._waitingToggle))
+        this._setWaitTimer(25)
+      }
+      return false
+    }
+    this._cancelWaitingToggle()
     return this._open ? this.ApplyAndHide() : this.Show()
+  }
+
+  _mustWaitForAction() => this._commandScopeDepth || this._handlingCommand || this._buildingState || this._runtimeIsBusy()
+
+  _cancelWaitingToggle() {
+    this._waitingToggle := ""
+    this._setWaitTimer(0)
+  }
+
+  _setWaitTimer(periodMs) {
+    if (IsObject(this.SetWaitTimer))
+      this.SetWaitTimer.Call(this._waitingToggleTimer, periodMs)
+  }
+
+  _runWaitingToggle() {
+    operation := this._waitingToggle
+    expired := A_TickCount - this._waitingToggleSince > 8000
+    if (this._running && operation != "" && !expired && this._mustWaitForAction())
+      return
+    this._cancelWaitingToggle()
+    ; The action that ran meanwhile can already have opened or closed the overview.
+    if (!this._running || operation = "" || (operation = "open") = !!this._open)
+      return
+    try {
+      if (expired)
+        throw Error("The running workspace action did not finish in time")
+      operation = "open" ? this.Show() : this.ApplyAndHide()
+    } catch Error as toggleError {
+      reason := SyntheticWorkspaceDiagnostics.SafeText(toggleError.Message)
+      this._trace("overview.toggle", Map("result", "failed", "operation", operation, "reason", reason), -1, "warning")
+      if (IsObject(this.OnDeferredError))
+        try this.OnDeferredError.Call(reason)
+    }
   }
 
   ApplyAndHide() => this.UseOverviewV2 ? this._applyNativeOverviewExit() : this.Hide()
@@ -326,8 +379,10 @@ class SyntheticWorkspaceOverviewRuntime {
     if (commandName = "GetWorkspaceOverviewState")
       return this._handleCommand(commandName, payload)
     stage := this._isDraftStage(commandName)
-    if (this._handlingCommand || this._buildingState)
+    if (this._handlingCommand || this._buildingState) {
+      this._trace("command.refused", Map("command", commandName, "errorCode", "workspace-busy", "requestId", payload is Map ? payload.Get("requestId", "") : ""))
       return this._reply(false, payload is Map ? payload.Get("requestId", "") : "", "workspace-busy", "Wait for the overview command to finish", stage ? this._draftReplyState() : 0)
+    }
     this._handlingCommand := true
     if (stage)
       this._commandScopeDepth += 1

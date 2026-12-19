@@ -149,6 +149,63 @@ test('a short action does not blink the wait text or the controls', async () => 
   }
 });
 
+test('a drag, a drop and a click during a short action wait for it instead of being lost', async () => {
+  class MockElement {
+    style = {};
+    dataset = { cell: 'space-b' };
+    closest() { return this; }
+    getBoundingClientRect() { return cell; }
+    setPointerCapture() {}
+    releasePointerCapture() {}
+  }
+  const element = new MockElement();
+  const globals = { document: { activeElement: null, elementFromPoint: () => element }, HTMLElement: MockElement, HTMLButtonElement: class MockButton {}, requestAnimationFrame: () => 1 };
+  const previous = Object.entries(globals).map(([field]) => [field, Object.getOwnPropertyDescriptor(globalThis, field)] as const);
+  for (const [field, value] of Object.entries(globals)) Object.defineProperty(globalThis, field, { value, configurable: true, writable: true });
+  try {
+    const raw = state(1, ['one', 'two']);
+    raw.workspaces.push({ slot: 'ne', id: 'space-b', label: 'Next', color: '#112233', tiledMonitorKeys: [], windows: [] });
+    const sent: Command[] = [];
+    let busyReplies = 1;
+    const controller = new Controller(async command => {
+      sent.push(command);
+      const busy = busyReplies-- > 0;
+      return { requestId: command.payload.requestId, modelRevision: raw.modelRevision, ok: !busy, state: raw, ...(busy ? { error: { code: 'workspace-busy', message: 'Wait' } } : {}) };
+    });
+    const pointer = (clientX: number, clientY: number, buttons: number) =>
+      ({ isPrimary: true, pointerId: 1, button: 0, buttons, clientX, clientY, currentTarget: element, altKey: false, type: 'pointer', preventDefault() {} }) as unknown as PointerEvent;
+    const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+    controller.receiveState(raw);
+    controller.receiveActivity({ sequence: 1, busy: 1, switchingEnabled: 1 });
+    controller.pointerDown(pointer(350, 200, 1), 'one');
+    controller.pointerMove(pointer(450, 260, 1));
+    controller.pointerUp(pointer(450, 260, 0));
+    controller.pointerCancel(pointer(450, 260, 0)); // The browser reports the lost capture after release.
+    await sleep(60);
+    expect(sent).toHaveLength(0);
+    controller.receiveActivity({ sequence: 2, busy: 0, switchingEnabled: 1 });
+    await sleep(250);
+    expect(sent.map(command => command.name)).toEqual(['MoveWorkspaceWindow', 'MoveWorkspaceWindow']);
+    expect(sent[0].payload.requestId).toBe(sent[1].payload.requestId);
+    expect(sent[0].name === 'MoveWorkspaceWindow' && [sent[0].payload.workspaceId, sent[0].payload.runtimeRecordId]).toEqual(['space-b', 'one']);
+    controller.cancel();
+    const clicker = new Controller(async command => { sent.push(command); return { requestId: command.payload.requestId, modelRevision: raw.modelRevision, ok: true, state: raw }; });
+    clicker.receiveState(raw);
+    clicker.receiveActivity({ sequence: 1, busy: 1, switchingEnabled: 1 });
+    clicker.pointerDown(pointer(350, 200, 1), 'two');
+    clicker.pointerUp(pointer(350, 200, 0));
+    expect(sent).toHaveLength(2);
+    clicker.receiveActivity({ sequence: 2, busy: 0, switchingEnabled: 1 });
+    await sleep(60);
+    expect(sent.at(-1)!.name).toBe('FocusWorkspaceWindow');
+  } finally {
+    for (const [field, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, field, descriptor);
+      else Reflect.deleteProperty(globalThis, field);
+    }
+  }
+});
+
 test('WASD selects a window, Alt+WASD a workspace, Shift+WASD moves it, Shift+Alt+WASD sends it to the next workspace', async () => {
   const globals = { document: { activeElement: null }, HTMLButtonElement: class MockButton {}, requestAnimationFrame: () => 1 };
   const previous = Object.entries(globals).map(([field]) => [field, Object.getOwnPropertyDescriptor(globalThis, field)] as const);

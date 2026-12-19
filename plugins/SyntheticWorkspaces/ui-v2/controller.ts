@@ -52,6 +52,8 @@ export function resizeCursor(edges: Edges): string {
 type Transport = (command: Command) => Promise<unknown>;
 type JournalRow = { at: number; line: string };
 type Gesture = {
+  // The button is up and the drop waits for a running action.
+  released?: boolean;
   kind: 'move' | 'resize'; pointerId: number; card: WindowCard; source: Space; session: number; element: HTMLElement;
   start: Point; grab: Point; bounds: Rect; edges: Edges; moved: boolean;
   // Strict tiles: the shown drop target, and a new target that waits until it stays the same for the settle time.
@@ -76,6 +78,9 @@ export type Notice = { text: string; x: number; y: number; id: number };
 const noticeMs = 3200;
 // Most actions take about 100 ms. Only a busy time longer than this shows the wait text and the disabled controls, so they do not blink after each action.
 export const busyShowMs = 700;
+// A click, a drop or a command that comes while a short action runs waits for it at most this long.
+export const busyWaitMs = 3000;
+const busyPollMs = 25;
 const exitsOverview = (name: Command['name']) => name === 'SwitchWorkspace' || name === 'FocusWorkspaceWindow' || name === 'CloseWorkspaceOverview';
 const threshold = 5;
 const point = (event: PointerEvent): Point => ({ x: event.clientX, y: event.clientY });
@@ -168,7 +173,7 @@ export class Controller {
   private busyTimer: ReturnType<typeof setTimeout> | null = null;
   private busyShown = false;
 
-  // True while a short action is busy and the user must not see it yet. Commands still check available(), so a click in this time does nothing.
+  // True while a short action is busy and the user must not see it yet. A click or a drop in this time waits for the action (whenReady).
   private quietBusy() {
     const busyOnly = !!this.state?.open && this.state.switching && this.activity?.switching !== false && !this.available();
     if (!busyOnly) {
@@ -215,6 +220,31 @@ export class Controller {
   }
 
   private available() { return !!this.state?.open && this.state.switching && !!this.activity?.switching && !this.activity.busy && !this.request && !this.dropIsPending(); }
+
+  // True when only a short action is in the way. An action that leaves the overview makes every later click pointless.
+  private canWait() {
+    return !!this.state?.open && this.state.switching && this.activity?.switching !== false && !(this.request && exitsOverview(this.request.name));
+  }
+
+  private waiting: ReturnType<typeof setInterval> | null = null;
+
+  // Run the action now, or as soon as the running action ends. A newer action replaces one that waits.
+  private whenReady(run: () => void, giveUp?: () => void) {
+    if (this.waiting) clearInterval(this.waiting);
+    this.waiting = null;
+    if (this.available()) { run(); return; }
+    if (!this.canWait()) { giveUp?.(); return; }
+    const session = this.state!.session;
+    const started = performance.now();
+    const timer = setInterval(() => {
+      const current = this.canWait() && this.state!.session === session && performance.now() - started < busyWaitMs;
+      if (current && !this.available()) return;
+      clearInterval(timer);
+      if (this.waiting === timer) this.waiting = null;
+      if (current) run(); else giveUp?.();
+    }, busyPollMs);
+    this.waiting = timer;
+  }
 
   receiveState = (value: unknown, warm: unknown = undefined) => {
     const state = parseSnapshot(value);
@@ -343,10 +373,15 @@ export class Controller {
     this.log('SENT ' + request.name + ' | ' + request.payload.requestId);
     let response: Reply;
     try {
-      const raw = await this.transport(request);
-      const reply = parseReply(raw, request);
-      if (!reply) throw new Error('Invalid response');
-      response = reply;
+      const session = this.state?.session;
+      for (;;) {
+        const reply = parseReply(await this.transport(request), request);
+        if (!reply) throw new Error('Invalid response');
+        response = reply;
+        // The host did nothing yet: it was still busy. Ask again with the same request ID.
+        if (read || reply.ok || !reply.busy || this.request !== request || this.state?.session !== session || performance.now() - started > busyWaitMs) break;
+        await new Promise(resolve => setTimeout(resolve, 4 * busyPollMs));
+      }
     } catch {
       response = { requestId: request.payload.requestId, modelRevision: this.state?.modelRevision ?? 0, ok: false, state: null, error: 'The overview command failed. Open the Journal for details.' };
     }
@@ -366,13 +401,17 @@ export class Controller {
   }
 
   openSpace = (workspaceId: string) => {
-    if (!this.available() || !this.state?.spaces.some(space => space.id === workspaceId)) return;
-    void this.send({ name: 'SwitchWorkspace', payload: { ...this.envelope(), workspaceId } });
+    this.whenReady(() => {
+      if (!this.state?.spaces.some(space => space.id === workspaceId)) return;
+      void this.send({ name: 'SwitchWorkspace', payload: { ...this.envelope(), workspaceId } });
+    });
   };
 
   focusWindow = (runtimeRecordId: string) => {
-    if (!this.available() || !this.findCard(runtimeRecordId)) return;
-    void this.send({ name: 'FocusWorkspaceWindow', payload: { ...this.envelope(), runtimeRecordId } });
+    this.whenReady(() => {
+      if (!this.findCard(runtimeRecordId)) return;
+      void this.send({ name: 'FocusWorkspaceWindow', payload: { ...this.envelope(), runtimeRecordId } });
+    });
   };
 
   close = () => {
@@ -632,7 +671,10 @@ export class Controller {
   }
 
   pointerDown = (event: PointerEvent, runtimeId: string) => {
-    if (!event.isPrimary || this.gesture || this.dividerGesture || !this.available() || !this.state?.monitor || !(event.currentTarget instanceof HTMLElement)) return;
+    // A drag can start while a short action runs; its drop waits for the action. Only the card that still waits for its own drop cannot be taken.
+    const dropping = this.dropIsPending();
+    if (!event.isPrimary || this.gesture || this.dividerGesture || !(this.available() || this.canWait()) || !this.state?.monitor || !(event.currentTarget instanceof HTMLElement)
+      || dropping && this.ghost?.card.id === runtimeId) return;
     const current = this.findCard(runtimeId);
     if (!current) return;
     const { card, space } = current;
@@ -650,7 +692,7 @@ export class Controller {
         return;
       }
     }
-    if (this.drop) { this.clearDrop(); this.render(); }
+    if (this.drop && !dropping) { this.clearDrop(); this.render(); }
     event.preventDefault();
     const element = event.currentTarget;
     const bounds = element.getBoundingClientRect();
@@ -913,10 +955,14 @@ export class Controller {
       return;
     }
     const gesture = this.gesture;
-    if (!gesture || event.pointerId !== gesture.pointerId) return;
+    if (!gesture || gesture.released || event.pointerId !== gesture.pointerId) return;
     if (!(event.buttons & (gesture.kind === 'resize' ? 2 : 1))) { this.cancel(); return; }
     if (!gesture.moved && Math.hypot(event.clientX - gesture.start.x, event.clientY - gesture.start.y) < threshold) return;
-    if (!gesture.moved) this.log('START ' + gesture.kind + ' | ' + gesture.card.id + ' | ' + gesture.source.id);
+    if (!gesture.moved) {
+      this.log('START ' + gesture.kind + ' | ' + gesture.card.id + ' | ' + gesture.source.id);
+      // The picture of an earlier drop that still waits for its reply makes room for this one.
+      if (this.drop) this.clearDrop();
+    }
     gesture.moved = true;
     gesture.lastMove = event;
     const target = this.candidate(event, gesture);
@@ -967,7 +1013,7 @@ export class Controller {
     this.render();
   }
 
-  pointerCancel = (event: PointerEvent) => { if (this.gesture?.pointerId === event.pointerId || this.dividerGesture?.pointerId === event.pointerId) this.cancel(); };
+  pointerCancel = (event: PointerEvent) => { if (this.gesture?.released) return; if (this.gesture?.pointerId === event.pointerId || this.dividerGesture?.pointerId === event.pointerId) this.cancel(); };
 
   restoreWindow(runtimeId: string) {
     const current = this.findCard(runtimeId);
@@ -999,12 +1045,19 @@ export class Controller {
       return;
     }
     const gesture = this.gesture;
-    if (!gesture || event.pointerId !== gesture.pointerId) return;
+    if (!gesture || gesture.released || event.pointerId !== gesture.pointerId) return;
     const moved = gesture.moved || Math.hypot(event.clientX - gesture.start.x, event.clientY - gesture.start.y) >= threshold;
     if (!moved) { this.cancel(); if (gesture.kind === 'move') this.focusWindow(gesture.card.id); return; }
     const cursor = point(event);
     this.lastCursor = cursor;
-    if (!this.available() || !this.state?.monitor) { this.returnGhost(gesture, this.blockReason() || 'The window action is unavailable.', cursor); return; }
+    gesture.moved = true;
+    gesture.released = true;
+    this.whenReady(() => { if (this.gesture === gesture) this.finishDrop(event, gesture, cursor); },
+      () => { if (this.gesture === gesture) this.returnGhost(gesture, this.blockReason() || 'The window action is unavailable.', cursor); });
+  };
+
+  private finishDrop(event: PointerEvent, gesture: Gesture, cursor: Point) {
+    if (!this.state?.monitor) { this.returnGhost(gesture, 'The window action is unavailable.', cursor); return; }
     if (gesture.kind === 'resize' && !matchesResizeGesture(this.state.resizeGesture, event)) { this.returnGhost(gesture); return; }
     const target = this.candidate(event, gesture);
     if (!target) {
@@ -1029,7 +1082,7 @@ export class Controller {
     this.release();
     this.log('DROP ' + (target.tile ? 'tile ' + target.tile.hit.edge : target.layout ? 'float' : gesture.kind) + ' | ' + gesture.card.id + ' | ' + target.space.id + ' | ' + [frame.left, frame.top, frame.width, frame.height].join(','));
     void this.send(request);
-  };
+  }
 
   private dropIsPending() { return !!this.drop?.requestId && !this.drop.animation; }
 

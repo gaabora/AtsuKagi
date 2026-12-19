@@ -151,6 +151,8 @@ class SyntheticWorkspaces extends AKPlugin {
     this._overviewRuntime.ThumbnailCoordinator := thumbnails
     this._overviewRuntime.OnOpenChanged := this._setOverviewInputOpen.Bind(this)
     this._overviewRuntime.ReadMoveSnap := this._readOverviewMoveSnap.Bind(this)
+    this._overviewRuntime.SetWaitTimer := (callback, periodMs) => SetTimer(callback, periodMs)
+    this._overviewRuntime.OnDeferredError := (reason) => this.App.ShowInfo(reason, "Workspace overview", 6000, "error")
     this._overviewRuntime.OnDiagnostics := this._reportDiagnostics.Bind(this)
     this._reportStartupStage("Preparing the workspace service")
     this._service := SyntheticWorkspaceService(workspaceModel, workspaceRuntime, this._overviewRuntime)

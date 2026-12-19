@@ -867,6 +867,38 @@ class SyntheticWorkspacesOverviewTests {
     } finally fixture.Stop()
   }
 
+  ; The overview key can come while a switch still ends. It failed with "Wait for the workspace switch to finish".
+  T12b_AToggleDuringARunningActionWaitsForIt() {
+    fixture := SyntheticOverviewFixture()
+    errors := []
+    try {
+      fixture.Overview.OnDeferredError := (reason) => errors.Push(reason)
+      periods := []
+      fixture.Overview.SetWaitTimer := (callback, periodMs) => periods.Push(periodMs)
+      fixture.Runtime.Busy := true
+      Yunit.assert(!fixture.Overview.Toggle() && !fixture.Overview.Toggle(), "a toggle while busy waits, and a second press is the same request")
+      fixture.Overview._runWaitingToggle()
+      Yunit.assert(!fixture.Overview.IsOpen() && fixture.Overview._waitingToggle = "open")
+      fixture.Runtime.Busy := false
+      fixture.Overview._runWaitingToggle()
+      Yunit.assert(fixture.Overview.IsOpen() && fixture.Overview._waitingToggle = "" && !errors.Length && periods[1] = 25 && periods[periods.Length] = 0, "it opens when the action ends, and the timer stops")
+      fixture.Runtime.Busy := true
+      fixture.Overview.Toggle()
+      Yunit.assert(fixture.Overview._waitingToggle = "close")
+      fixture.Runtime.Busy := false
+      fixture.Overview._runWaitingToggle()
+      Yunit.assert(!fixture.Overview.IsOpen(), "a close waits too")
+      fixture.Runtime.Busy := true
+      fixture.Overview.Toggle()
+      fixture.Overview._waitingToggleSince -= 9000
+      fixture.Overview._runWaitingToggle()
+      Yunit.assert(!fixture.Overview.IsOpen() && errors.Length = 1 && fixture.Overview._waitingToggle = "", "an action that never ends gives one message")
+    } finally {
+      fixture.Runtime.Busy := false
+      fixture.Stop()
+    }
+  }
+
   T12_UpdatesCoalesceAndDoNotPublishPendingState() {
     fixture := SyntheticOverviewFixture()
     try {
