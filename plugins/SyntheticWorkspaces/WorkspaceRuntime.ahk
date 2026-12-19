@@ -1731,13 +1731,14 @@ class SyntheticWorkspaceRuntime {
     if (!events.IsQueueSettled())
       return "events-pending"
     ; Pending identity work alone does not need a full scan: this path resolves identities after the targeted read.
-    if (this._stackRepairRequested)
-      return "stack-repair-requested"
+    ; A requested stack repair does not need one either: the window events already updated the cache, the read below checks each managed window, and the switch plans all of them again. Only a restore of saved windows still reads everything.
+    if (this._persistedRestoreRequested)
+      return "profile-restore"
     startedAt := this._diagnosticNow()
     this._refreshMonitors()
     if (this._monitorTopologyChanged)
       return "monitors-changed"
-    if (this._stackRepairRequested || !events.IsQueueSettled())
+    if (!events.IsQueueSettled())
       return "events-pending"
     targets := Map()
     handles := []

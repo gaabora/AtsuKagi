@@ -591,6 +591,29 @@ class SyntheticWorkspacesSwitchTests {
       } finally runtime.Stop()
    }
 
+   T_CachedSwitchIgnoresAPendingStackRepair() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceBatchSnapshotBackend([CreateSyntheticWorkspaceSwitchSnapshot(101), CreateSyntheticWorkspaceSwitchSnapshot(102)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      events := SyntheticWorkspaceQueuedSwitchEventService()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, events, placement)
+      runtime.Start()
+      try {
+         destination := model.GetWorkspaceIdForSlot("e")
+         runtime.Cache.GetByHwnd(102).AssignWorkspace(destination)
+         ; A new window opens just before the user switches. Its event updates the cache and requests a repair.
+         snapshots.SetSnapshot(CreateSyntheticWorkspaceSwitchSnapshot(103))
+         runtime._handleNativeWindowEvent(Map("type", "create", "hwnd", 103, "nativeEvent", 0, "eventTime", 5))
+         Yunit.assert(runtime._stackRepairRequested, "the test needs a requested repair")
+         Yunit.assert(runtime.SwitchWorkspace(destination) && model.GetActiveWorkspaceId() = destination)
+         Yunit.assert(snapshots.FullReadCount = 1, "a requested repair must not start a full scan before the switch; fullReads=" snapshots.FullReadCount)
+         planned := false
+         for windowPlan in placement.LastPlan["windows"]
+            planned := planned || windowPlan["hwnd"] = 103
+         Yunit.assert(planned && !runtime._stackRepairRequested, "the switch plans the new window and completes the repair request")
+      } finally runtime.Stop()
+   }
+
    T_CachedSwitchDeliversQueuedEventsInsteadOfAFullScan() {
       model := CreateSyntheticWorkspaceSwitchModel()
       snapshots := SyntheticWorkspaceBatchSnapshotBackend([CreateSyntheticWorkspaceSwitchSnapshot(101), CreateSyntheticWorkspaceSwitchSnapshot(102)])
