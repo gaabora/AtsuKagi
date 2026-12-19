@@ -46,6 +46,19 @@ class WinDragTests {
       Yunit.Assert(screen.left = 1010 && screen.right = 1400)
    }
 
+   T09_SnappingStopsWhenAllDragModifiersAreReleased() {
+      down := Map("!", true, "+", true)
+      drag := {base: WinDrag.Prototype}
+      drag.DefineProp("_isModifierDown", {call: (owner, modifier) => down[modifier]})
+      ctx := {dragModifiers: ExtractHotkeyInfo("!+LButton").modifiers}
+      Yunit.Assert(ctx.dragModifiers.Length = 2 && drag._isSnapHeld(ctx))
+      down["!"] := false
+      Yunit.Assert(drag._isSnapHeld(ctx), "one modifier is still down")
+      down["+"] := false
+      Yunit.Assert(!drag._isSnapHeld(ctx))
+      Yunit.Assert(drag._isSnapHeld({dragModifiers: []}), "a hotkey without modifiers")
+   }
+
    T06_TimersWaitUntilTheDragEnds() {
       runs := Map("count", 0)
       timer := () => runs["count"] += 1

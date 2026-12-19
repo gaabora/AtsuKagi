@@ -376,7 +376,7 @@ class WinDrag extends AKPlugin {
         yWinDst := ctx.yWinSrc + ctx.yMouDif
 
         monitor := this._moveSnapMonitorAt(monitorFrames, ctx.xMouLst, ctx.yMouLst)
-        if (IsObject(monitor)) {
+        if (IsObject(monitor) && this._isSnapHeld(ctx)) {
           if (lastMonitor != monitor) {
             lastMonitor := monitor
             neighborEdges := this._neighborAxes(neighborFrames, monitor.workArea)
@@ -620,7 +620,7 @@ class WinDrag extends AKPlugin {
           stickyOrigH := ctx.hWinSrc
         }
 
-        if (this.Config.EnableSnapping) {
+        if (this.Config.EnableSnapping && this._isSnapHeld(ctx)) {
           xWinDst := ctx.xWinSrc + (xMul = 1 ? 1 : 0) * xMouDif
           yWinDst := ctx.yWinSrc + (yMul = 1 ? 1 : 0) * yMouDif
           wWinDst := ctx.wWinSrc - xMul * xMouDif
@@ -724,6 +724,7 @@ class WinDrag extends AKPlugin {
     ctx := {
       hwnd: hwnd,
       mouseButton: MouseButton,
+      dragModifiers: hotkeyInfo.modifiers,
       xMouSrc: xMouSrc,
       yMouSrc: yMouSrc,
       xWinSrc: xWinSrc,
@@ -749,7 +750,7 @@ class WinDrag extends AKPlugin {
       pollStatus := this._pollDragInput(ctx)
       if (pollStatus != "continue")
         return pollStatus
-      inputState := ctx.xMouLst "," ctx.yMouLst "," IsHotkeyStatePressed(ctx.quickPositionHotkey) "," IsHotkeyStatePressed(modifierKey)
+      inputState := ctx.xMouLst "," ctx.yMouLst "," IsHotkeyStatePressed(ctx.quickPositionHotkey) "," IsHotkeyStatePressed(modifierKey) "," this._isSnapHeld(ctx)
       if (inputState != ctx.lastInputState) {
         ctx.lastInputState := inputState
         return pollStatus
@@ -757,6 +758,17 @@ class WinDrag extends AKPlugin {
       this._pauseDragPoll()
     }
   }
+
+  ; The window snaps to edges while a modifier of the drag hotkey is down. After the user releases all of them, the window follows the pointer freely until the mouse button is up. A hotkey without modifiers always snaps.
+  _isSnapHeld(ctx) {
+    for modifier in ctx.dragModifiers {
+      if (this._isModifierDown(modifier))
+        return true
+    }
+    return !ctx.dragModifiers.Length
+  }
+
+  _isModifierDown(modifier) => IsHotkeyStatePressed(ResolveHotkeyStateKeyName(modifier)) || (modifier = "#" && IsHotkeyStatePressed("RWin"))
 
   ; AHK Sleep takes about 15 ms, which is too long for a smooth drag. This pause takes 1 to 2 ms.
   _pauseDragPoll() {
