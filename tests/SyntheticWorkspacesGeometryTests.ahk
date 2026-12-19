@@ -38,6 +38,18 @@ class SyntheticWorkspacesGeometryTests {
       AssertSyntheticGeometryRect(resolved["geometry"], 2200, 300, 1000, 800, "same stable monitor should restore scaled geometry after resolution or work-area changes")
    }
 
+   ; The panel takes its space in steps at startup. Each step scaled every window, so the windows grew at each start.
+   T02a_AWorkAreaChangeOfTheSameMonitorKeepsTheFrame() {
+      screen := (workBottom, width := 3440, left := 0) => Map("key", "screen", "left", left, "top", 0, "right", left + width, "bottom", 1440, "workLeft", left, "workTop", 0, "workRight", left + width, "workBottom", workBottom, "primary", true)
+      frame := Map("left", 129, "top", 204, "width", 1125, "height", 661)
+      placement := SyntheticWorkspaceGeometry.Capture(frame, screen(1330))
+      AssertSyntheticGeometryRect(SyntheticWorkspaceGeometry.Resolve(placement, [screen(1370)])["geometry"], 129, 204, 1125, 661, "a larger work area does not change the window")
+      AssertSyntheticGeometryRect(SyntheticWorkspaceGeometry.Resolve(placement, [screen(1370, 3440, 1000)])["geometry"], 1129, 204, 1125, 661, "the frame follows the monitor")
+      AssertSyntheticGeometryRect(SyntheticWorkspaceGeometry.Resolve(placement, [screen(1330, 1720)])["geometry"], 65, 204, 563, 661, "another monitor size still scales the window")
+      placement.Delete("frame")
+      AssertSyntheticGeometryRect(SyntheticWorkspaceGeometry.Resolve(placement, [screen(1370)])["geometry"], 129, 210, 1125, 681, "an old saved placement still loads")
+   }
+
    T03_MissingMonitorUsesPointerFallbackWithoutEditingPlacement() {
       global Yunit
       missingMonitor := CreateSyntheticGeometryMonitor("missing", 2000, 0, 1000, 800)

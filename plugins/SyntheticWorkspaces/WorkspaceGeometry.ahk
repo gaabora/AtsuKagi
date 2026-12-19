@@ -4,12 +4,38 @@ class SyntheticWorkspaceGeometry {
     this._validateMonitor(monitor)
     workWidth := monitor["workRight"] - monitor["workLeft"]
     workHeight := monitor["workBottom"] - monitor["workTop"]
-    return Map("monitorKey", monitor["key"], "normalized", Map(
+    placement := Map("monitorKey", monitor["key"], "normalized", Map(
       "left", (geometry["left"] - monitor["workLeft"]) / workWidth,
       "top", (geometry["top"] - monitor["workTop"]) / workHeight,
       "width", geometry["width"] / workWidth,
       "height", geometry["height"] / workHeight
     ))
+    if (this._hasBounds(monitor))
+      placement["frame"] := Map("left", geometry["left"] - monitor["left"], "top", geometry["top"] - monitor["top"], "width", geometry["width"], "height", geometry["height"],
+        "monitorWidth", monitor["right"] - monitor["left"], "monitorHeight", monitor["bottom"] - monitor["top"])
+    return placement
+  }
+
+  static _hasBounds(monitor) {
+    for propertyName in ["left", "top", "right", "bottom"] {
+      if (!IsNumber(monitor.Get(propertyName, "")))
+        return false
+    }
+    return true
+  }
+
+  ; The exact frame, if the monitor still has the size it had at the capture. A panel or a taskbar changes only the work area, and then a window must not move or change its size. Without it, a start of Haribol made every window a little larger: the work area changes while the panel takes its space. 0: use the normalized frame.
+  static _exactFrame(placement, monitor) {
+    frame := placement.Get("frame", 0)
+    if (!(frame is Map) || !this._hasBounds(monitor))
+      return 0
+    for propertyName in ["left", "top", "width", "height"] {
+      if (!IsNumber(frame.Get(propertyName, "")))
+        return 0
+    }
+    if (frame.Get("monitorWidth", 0) != monitor["right"] - monitor["left"] || frame.Get("monitorHeight", 0) != monitor["bottom"] - monitor["top"])
+      return 0
+    return Map("left", monitor["left"] + frame["left"], "top", monitor["top"] + frame["top"], "width", frame["width"], "height", frame["height"])
   }
 
   static Resolve(placement, monitors, fallbackMonitorKey:="") {
@@ -39,7 +65,9 @@ class SyntheticWorkspaceGeometry {
       targetMonitor := IsObject(primaryMonitor) ? primaryMonitor : monitors[1]
     workWidth := targetMonitor["workRight"] - targetMonitor["workLeft"]
     workHeight := targetMonitor["workBottom"] - targetMonitor["workTop"]
-    geometry := Map(
+    geometry := IsObject(savedMonitor) ? this._exactFrame(placement, savedMonitor) : 0
+    if (!IsObject(geometry))
+      geometry := Map(
       "left", Round(targetMonitor["workLeft"] + normalized["left"] * workWidth),
       "top", Round(targetMonitor["workTop"] + normalized["top"] * workHeight),
       "width", Max(1, Round(normalized["width"] * workWidth)),
