@@ -1,0 +1,134 @@
+#Include Workspaces\WorkspaceSwitcher.ahk
+#Include Workspaces\WorkspaceWindows.ahk
+#Include Workspaces\WorkspaceOverview.ahk
+
+; Eight workspaces around the middle of a 3x3 map, and an overview of them. It replaces SyntheticWorkspaces: only one of the two can run.
+class Workspaces extends AKPlugin {
+  static DIRECTION_KEYS := Map("sc011", 1, "sc020", 2, "sc01F", 4, "sc01E", 8)
+  ; Two direction keys name a corner. Wait this long for the second one.
+  static CHORD_MS := 70
+  static SAVE_DELAY_MS := 60000
+
+  __DescribePlugin() {
+    return Map(
+      "plugin", Map("id", "Workspaces", "title", "Workspaces", "description", "Eight workspaces and an overview. Turn off Synthetic Workspaces first", "category", "Windows"),
+      "page", Map("description", "Workspace switching and the overview", "icon", "icons10-copy"),
+      "config", [
+        Map("key", "SwitchModifier", "label", "Switch keys", "description", "Hold these keys and press W, A, S, D, or two of them for a corner. Alt is !, Ctrl is ^, Shift is +, Win is #", "type", "string", "default", "!+", "section", "Workspaces"),
+        Map("key", "OverviewAnimationMs", "label", "Overview zoom (ms)", "description", "Zero opens and closes the overview at once", "type", "integer", "control", "range", "default", 150, "validation", Map("min", 0, "max", 500, "step", 10), "section", "Workspaces")
+      ],
+      "actions", [
+        Map("action", "ToggleWorkspaceOverview", "label", "Open or close the workspace overview", "description", "Click a window or a workspace to go there. Drag a window to move it", "params", []),
+        Map("action", "SwitchWorkspace", "label", "Switch workspace", "description", "1 is the top one, then clockwise to 8", "params", [Map("name", "workspace", "type", "integer", "default", 1)])
+      ]
+    )
+  }
+
+  _init() {
+    this.__ApplyDefaultConfig()
+    if (!ArrayContains(this.App._getDisabledPlugins(), "SyntheticWorkspaces"))
+      throw Error("Turn off the SyntheticWorkspaces plugin first: both would move the same windows")
+    this._statePath := A_ScriptDir "\workspaces.state"
+    this._windows := WorkspaceWindows()
+    this._switcher := WorkspaceSwitcher(this._windows)
+    this._overview := WorkspaceOverview(this._switcher, this._windows)
+    this._overview.OnDirection := ObjBindMethod(this, "_onDirection")
+    this._overview.AnimationMs := this.Config["OverviewAnimationMs"]
+    this._directions := 0
+    this._goTimer := ObjBindMethod(this, "_go")
+    this._saveTimer := ObjBindMethod(this, "_save")
+    this._switcher.OnChanged := () => SetTimer(this._saveTimer, -Workspaces.SAVE_DELAY_MS)
+    if (FileExist(this._statePath))
+      this._switcher.Restore(FileRead(this._statePath, "UTF-8"))
+    this._switcher.Arrange()
+    this._eventCallback := CallbackCreate(ObjBindMethod(this, "_onForegroundEvent"), , 7)
+    ; Only the change of the active window, from other processes. No other event is needed.
+    this._eventHook := DllCall("SetWinEventHook", "UInt", 3, "UInt", 3, "Ptr", 0, "Ptr", this._eventCallback, "UInt", 0, "UInt", 0, "UInt", 2, "Ptr")
+    ; Windows moves windows when a monitor changes. Put them back when it is done.
+    this._arrangeTimer := ObjBindMethod(this._switcher, "Arrange")
+    OnMessage(0x7E, (*) => SetTimer(this._arrangeTimer, -1500))
+    OnExit(ObjBindMethod(this, "_onExit"))
+    this._bindKeys("On")
+  }
+
+  OnConfigChanged(key, value) {
+    if (key = "OverviewAnimationMs")
+      this._overview.AnimationMs := value
+    else if (key = "SwitchModifier") {
+      this._bindKeys("Off")
+      this._bindKeys("On")
+    }
+  }
+
+  ToggleWorkspaceOverview() {
+    if (this._overview.IsOpen)
+      this._overview.Close()
+    else
+      this._overview.Open()
+  }
+
+  SwitchWorkspace(workspace:=1) {
+    workspace := Min(8, Max(1, Integer(workspace)))
+    if (this._overview.IsOpen) {
+      this._overview.Close(workspace)
+      return
+    }
+    if (workspace = this._switcher.Active)
+      return
+    startedAt := A_TickCount
+    this._switcher.Switch(workspace)
+    this.App.outputDebugLine(AKApp.LOG_DEBUG, "Switch to workspace " workspace ": " A_TickCount - startedAt " ms", Map("source", "Workspaces"))
+  }
+
+  _bindKeys(state) {
+    if (state = "On")
+      this._boundModifier := this.Config["SwitchModifier"]
+    HotIf()
+    for keyName, direction in Workspaces.DIRECTION_KEYS
+      Hotkey(this._boundModifier keyName, ObjBindMethod(this, "_onDirection", direction), state)
+  }
+
+  ; Keys that are still down count too: hold W and press D for the top right corner.
+  _onDirection(direction, *) {
+    this._directions |= direction
+    for keyName, heldDirection in Workspaces.DIRECTION_KEYS {
+      if (GetKeyState(keyName, "P"))
+        this._directions |= heldDirection
+    }
+    SetTimer(this._goTimer, -Workspaces.CHORD_MS)
+  }
+
+  _go() {
+    workspace := WorkspaceSwitcher.BY_DIRECTION.Get(this._directions, 0)
+    this._directions := 0
+    if (workspace)
+      this.SwitchWorkspace(workspace)
+  }
+
+  ; Leave the callback of Windows at once. The work runs in its own thread.
+  _onForegroundEvent(hookHandle, eventId, windowHwnd, *) {
+    if (windowHwnd)
+      SetTimer(() => this._followForeground(windowHwnd), -1)
+  }
+
+  _followForeground(windowHwnd) {
+    if (!this._overview.IsOpen)
+      this._switcher.OnForeground(windowHwnd)
+  }
+
+  _save() {
+    try {
+      stateFile := FileOpen(this._statePath, "w", "UTF-8-RAW")
+      stateFile.Write(this._switcher.Serialize())
+      stateFile.Close()
+    }
+  }
+
+  ; A reload starts this plugin again at once, so the windows stay where they are. Every other exit brings them back.
+  _onExit(reason, *) {
+    DllCall("UnhookWinEvent", "Ptr", this._eventHook)
+    if ((reason != "Reload" && reason != "Single") || ArrayContains(this.App._getDisabledPlugins(), "Workspaces"))
+      this._switcher.ShowAll()
+    this._save()
+  }
+}

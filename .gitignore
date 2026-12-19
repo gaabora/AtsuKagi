@@ -15,3 +15,4 @@ synthetic-workspaces.handoff.json*
 node_modules/
 synthetic-workspaces.thumbnails.cache*
 native/target/
+workspaces.state
