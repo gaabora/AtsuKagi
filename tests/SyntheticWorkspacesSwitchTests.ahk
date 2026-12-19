@@ -182,7 +182,7 @@ class SyntheticWorkspaceClassifiedSwitchSnapshotBackend extends SyntheticWorkspa
       return snapshot
    }
 
-   ReadReconciliationWindowSnapshots() {
+   ReadReconciliationWindowSnapshots(knownHidden:=0) {
       return this.ReadTopLevelWindowSnapshots()
    }
 }
@@ -444,6 +444,17 @@ class SyntheticWorkspaceBatchSnapshotBackend extends SyntheticWorkspaceClassifie
    }
 }
 
+; It skips a known hidden window that is still hidden, as the Windows backend does.
+class SyntheticWorkspaceHiddenAwareBackend extends SyntheticWorkspaceClosedWindowBackend {
+   ReadReconciliationWindowSnapshots(knownHidden:=0) {
+      this.KnownHidden := knownHidden
+      snapshots := []
+      for windowHwnd, snapshot in this.SnapshotsByHwnd
+         snapshots.Push(knownHidden.Has(windowHwnd) && !snapshot["visible"] ? Map("hwnd", windowHwnd, "stackIndex", A_Index, "stillHidden", true) : snapshot)
+      return snapshots
+   }
+}
+
 class SyntheticWorkspaceClosedWindowBackend extends SyntheticWorkspaceBatchSnapshotBackend {
    FindClosedWindows(windowHwnds) {
       closed := []
@@ -660,6 +671,22 @@ class SyntheticWorkspacesSwitchTests {
          placement.VerifyResults := [false]
          runtime.SwitchWorkspace(first)
          Yunit.assert(!runtime._preparedAt, "a switch that failed its check needs a new read")
+      } finally runtime.Stop()
+   }
+
+   T_TheRegularCheckReadsAHiddenWindowOnlyWhenItShows() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      hiddenWindow := CreateSyntheticWorkspaceSwitchSnapshot(900, Map("classification", "ignored", "classificationReason", "window is hidden", "visible", false))
+      snapshots := SyntheticWorkspaceHiddenAwareBackend([CreateSyntheticWorkspaceSwitchSnapshot(101), hiddenWindow])
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, SyntheticWorkspaceQueuedSwitchEventService(), SyntheticWorkspacePlacementBackendTestDouble())
+      runtime.Start()
+      try {
+         runtime.Reconcile()
+         Yunit.assert(snapshots.KnownHidden.Count = 1 && snapshots.KnownHidden.Has(900), "only the hidden window without a role can be skipped")
+         Yunit.assert(IsObject(runtime.Cache.GetByHwnd(900)) && !runtime.Cache.GetByHwnd(900).State.Observed["visible"], "a skipped window stays in the cache")
+         snapshots.SetSnapshot(CreateSyntheticWorkspaceSwitchSnapshot(900))
+         runtime.Reconcile()
+         Yunit.assert(runtime.Cache.GetByHwnd(900).State.Observed["visible"], "a window that shows is read again, also when its event was lost")
       } finally runtime.Stop()
    }
 

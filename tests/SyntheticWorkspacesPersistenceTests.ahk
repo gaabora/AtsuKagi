@@ -216,7 +216,7 @@ class SyntheticPersistenceSnapshotDouble {
     return this.SnapshotsByHwnd.Has(windowHwnd) ? CloneSyntheticPersistenceTestValue(this.SnapshotsByHwnd[windowHwnd]) : 0
   }
 
-  ReadReconciliationWindowSnapshots() {
+  ReadReconciliationWindowSnapshots(knownHidden:=0) {
     return this.ReadTopLevelWindowSnapshots()
   }
 

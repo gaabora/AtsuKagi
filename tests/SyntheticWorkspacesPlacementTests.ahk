@@ -132,7 +132,7 @@ class SyntheticWorkspaceScopedNativeSnapshotBackend extends WindowsSyntheticWork
     return snapshots
   }
 
-  ReadReconciliationWindowSnapshots() {
+  ReadReconciliationWindowSnapshots(knownHidden:=0) {
     return this.ReadTopLevelWindowSnapshots()
   }
 

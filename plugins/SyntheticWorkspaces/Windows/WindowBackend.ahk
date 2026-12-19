@@ -248,7 +248,8 @@ class WindowsSyntheticWorkspaceWindowBackend {
     return closed
   }
 
-  ReadReconciliationWindowSnapshots() {
+  ; knownHidden: the handles that the cache knows as hidden windows without a role. Programs keep hundreds of them, and they were most of the 0.5 s of this read. While such a window stays hidden, only its handle and its place are returned.
+  ReadReconciliationWindowSnapshots(knownHidden:=0) {
     this._monitors := this._monitorBackend.ReadMonitors()
     snapshots := []
     previousDetectHiddenWindows := A_DetectHiddenWindows
@@ -256,7 +257,10 @@ class WindowsSyntheticWorkspaceWindowBackend {
     try {
       stackIndex := 1
       for windowHwnd in WindowsSyntheticWorkspaceWindowList.Read() {
-        try snapshots.Push(this._readReconciliationWindowSnapshot(windowHwnd, stackIndex))
+        if (knownHidden is Map && knownHidden.Has(windowHwnd) && !DllCall("IsWindowVisible", "Ptr", windowHwnd))
+          snapshots.Push(Map("hwnd", windowHwnd, "stackIndex", stackIndex, "stillHidden", true))
+        else
+          try snapshots.Push(this._readReconciliationWindowSnapshot(windowHwnd, stackIndex))
         stackIndex += 1
       }
     } finally {

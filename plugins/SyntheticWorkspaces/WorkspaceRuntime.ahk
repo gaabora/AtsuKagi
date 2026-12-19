@@ -623,7 +623,12 @@ class SyntheticWorkspaceRuntime {
       this._notifyStateChanged()
       return this.Cache.Count()
     }
-    summaries := this.WindowBackend.ReadReconciliationWindowSnapshots()
+    knownHidden := Map()
+    for record in this.Cache.GetAll() {
+      if (!record.State.Observed.Get("visible", false) && this._getWindowRole(record, false) = "ignored")
+        knownHidden[record.Hwnd] := true
+    }
+    summaries := this.WindowBackend.ReadReconciliationWindowSnapshots(knownHidden)
     if (!(summaries is Array))
       throw TypeError("Window backend must return an Array of reconciliation snapshots")
     seenHwnds := Map()
@@ -637,7 +642,7 @@ class SyntheticWorkspaceRuntime {
         throw ValueError("Window backend returned duplicate reconciliation HWND", -1, windowHwnd)
       seenHwnds[windowHwnd] := true
       existingRecord := this.Cache.GetByHwnd(windowHwnd)
-      if (!IsObject(existingRecord) || this._reconciliationSnapshotChanged(existingRecord, summary)) {
+      if (!IsObject(existingRecord) || (!summary.Get("stillHidden", false) && this._reconciliationSnapshotChanged(existingRecord, summary))) {
         priorRole := IsObject(existingRecord) ? this._getWindowRole(existingRecord, false) : "ignored"
         refreshedRecord := this._refreshWindow(windowHwnd)
         currentRole := IsObject(refreshedRecord) ? this._getWindowRole(refreshedRecord, false) : "ignored"
