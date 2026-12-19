@@ -1,0 +1,12 @@
+[package]
+name = "haribol-windows"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+haribol-core = { path = "../core" }
+
+[[bin]]
+name = "window-probe"
+path = "src/bin/window_probe.rs"
