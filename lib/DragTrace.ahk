@@ -83,7 +83,7 @@ class DragTrace {
     isSlow := elapsed > DragTrace.SLOW_MS
     this._slowSteps += isSlow
     this.Add(Format("{} {:.1f} ms{}{}", isSlow ? "SLOW" : "step", elapsed, parts, this._stepText))
-    this._polledAt := DragTrace.Now()0
+    this._polledAt := DragTrace.Now()
   }
 
   Finish(text) {
