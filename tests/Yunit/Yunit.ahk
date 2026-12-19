@@ -1,4 +1,6 @@
 #Requires AutoHotkey v2.0
+; Local change: tests start many processes, and each would leave an icon in the notification area.
+#NoTrayIcon
 
 class Yunit
 {

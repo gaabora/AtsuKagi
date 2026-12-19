@@ -1,4 +1,5 @@
 #Requires AutoHotKey v2.0
+#NoTrayIcon
 
 testFiles := [
    "CliWarningsTests.ahk",

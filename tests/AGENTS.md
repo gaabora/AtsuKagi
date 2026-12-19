@@ -11,6 +11,7 @@
 - `RunAllTests.ahk` runs all suites through Yunit stdout mode for CLI/task output.
 - `RunAllTestsGui.ahk` opens each suite in Yunit window mode for manual GUI review.
 - `CliWarnings.ahk` sends default load warnings to stdout without changing the main script path. `RunAllTests.ahk` injects it for validation and execution, and skips a suite if its load check reports a warning or error.
+- Scripts that tests, probes, or Haribol start as their own process use `#NoTrayIcon`. `Yunit.ahk` has it for every suite. A stopped process leaves its icon in the notification area until the pointer goes over it. Only the main program has an icon.
 - `CliWarningsTests.ahk` uses small test-owned scripts to check warning capture and unchanged script paths and arguments.
 - `SyntheticWorkspacesSwitchTests.ahk` uses fake snapshot and placement backends and must not create covers, move real windows, or change real focus.
 - `AutomationsTests.ahk` checks the descriptor, cron parsing, and scheduler with fake time, idle state, battery access, and action execution. It must not start timers or perform real system actions.

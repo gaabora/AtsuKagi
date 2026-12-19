@@ -1,5 +1,6 @@
 #Requires AutoHotkey v2.0
 #SingleInstance Off
+#NoTrayIcon
 #Warn All, StdOut
 #Warn LocalSameAsGlobal, Off
 #Include OverviewProcessPipe.ahk

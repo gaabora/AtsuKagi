@@ -1,5 +1,6 @@
 #Requires AutoHotkey v2.0
 #SingleInstance Off
+#NoTrayIcon
 
 if (A_Args.Length != 3)
   ExitApp(2)
