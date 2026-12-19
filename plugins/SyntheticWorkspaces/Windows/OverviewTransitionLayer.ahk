@@ -122,21 +122,9 @@ class WindowsSyntheticWorkspaceOverviewTransitionLayer {
         }
         if (!IsObject(source))
           return false
-        if (!window.HasOwnProp("Screen") || !window.Screen) {
-          ComCall(8, this._device, "UInt", area["width"], "UInt", area["height"], "UInt", 87, "UInt", 3, "Ptr*", &surface := 0) ; BGRA8, ignore alpha.
-          this._refs.Push(surface)
-          window.Screen := surface
-        }
-        this._copyOutput(source.Output, window.Screen)
+        this._copyOutput(source.Output, this._screenSurface(window))
       }
-      matrix := Buffer(24, 0)
-      NumPut("Float", 1, matrix, 0), NumPut("Float", 1, matrix, 12)
-      for window in this._windows {
-        ComCall(8, window.Visual, "Ptr", matrix)
-        ComCall(11, window.Visual, "UInt", 0)
-        ComCall(15, window.Visual, "Ptr", window.Screen)
-      }
-      ComCall(3, this._device)
+      this._useScreens()
       return true
     } catch Any {
       return false
@@ -144,6 +132,36 @@ class WindowsSyntheticWorkspaceOverviewTransitionLayer {
       for output in outputs
         ObjRelease(output.Output)
     }
+  }
+
+  ; The same as CaptureScreen, with pixels from memory. readPixels(bounds) returns the BGRA pixels of one monitor, top row first: a Buffer or an address that stays valid until the next call.
+  LoadScreen(readPixels) {
+    if (!this._device || this._shown)
+      return false
+    try {
+      for window in this._windows
+        this._fillSurface(this._screenSurface(window), readPixels(window.Bounds), window.Bounds["width"], window.Bounds["height"])
+      this._useScreens()
+      return true
+    } catch Any
+      return false
+  }
+
+  _screenSurface(window) {
+    if (!window.HasOwnProp("Screen") || !window.Screen)
+      window.Screen := this._createSurface(window.Bounds["width"], window.Bounds["height"])
+    return window.Screen
+  }
+
+  _useScreens() {
+    matrix := Buffer(24, 0)
+    NumPut("Float", 1, matrix, 0), NumPut("Float", 1, matrix, 12)
+    for window in this._windows {
+      ComCall(8, window.Visual, "Ptr", matrix)
+      ComCall(11, window.Visual, "UInt", 0)
+      ComCall(15, window.Visual, "Ptr", window.Screen)
+    }
+    ComCall(3, this._device)
   }
 
   ; The outputs of the adapter of the device: {Output (IDXGIOutput1, the caller releases it), Left, Top, Width, Height}. Only outputs without rotation.
@@ -346,9 +364,15 @@ class WindowsSyntheticWorkspaceOverviewTransitionLayer {
     this._solidSurfaces := Map()
   }
 
-  _uploadSurface(pixels, width, height) {
+  _createSurface(width, height) {
     ComCall(8, this._device, "UInt", width, "UInt", height, "UInt", 87, "UInt", 3, "Ptr*", &surface := 0) ; BGRA8, ignore alpha.
     this._refs.Push(surface)
+    return surface
+  }
+
+  _uploadSurface(pixels, width, height) => this._fillSurface(this._createSurface(width, height), pixels, width, height)
+
+  _fillSurface(surface, pixels, width, height) {
     offset := Buffer(8)
     surfaceId := this._guid("{CAFCB56C-6AC3-4889-BF47-9E23BBD260EC}")
     ComCall(3, surface, "Ptr", 0, "Ptr", surfaceId, "Ptr*", &drawSurface := 0, "Ptr", offset)
@@ -367,10 +391,6 @@ class WindowsSyntheticWorkspaceOverviewTransitionLayer {
   }
 
   _mapSurface(bounds) {
-    ; A full copy of the monitor (the switch cover): BGRA, one pixel for each screen pixel.
-    screenPixels := bounds.Get("screenPixels", 0)
-    if (screenPixels is Buffer && screenPixels.Size = 4 * bounds["width"] * bounds["height"])
-      return {Surface: this._uploadSurface(screenPixels, bounds["width"], bounds["height"]), Width: bounds["width"], Height: bounds["height"]}
     encoded := bounds.Get("zoomFrame", "")
     if (StrLen(encoded) <= 409616 && RegExMatch(encoded, "^([1-9][0-9]{0,2})x([1-9][0-9]{0,2}):([A-Za-z0-9+/]+={0,2})$", &frame)) {
       width := Integer(frame[1]), height := Integer(frame[2])
@@ -398,10 +418,8 @@ class WindowsSyntheticWorkspaceOverviewTransitionLayer {
       throw ValueError("The transition needs valid monitor bounds")
     layer := Gui("-Caption -DPIScale +ToolWindow +E0x08280020", "Haribol! - Workspace transition")
     region := bounds.Clone()
-    for pictureKey in ["zoomFrame", "screenPixels"] {
-      if (region.Has(pictureKey))
-        region.Delete(pictureKey)
-    }
+    if (region.Has("zoomFrame"))
+      region.Delete("zoomFrame")
     this._windows.Push({Gui: layer, Bounds: region})
     ; Only the composition curve should animate. Older Windows versions have no corner preference.
     DllCall("Dwmapi\DwmSetWindowAttribute", "Ptr", layer.Hwnd, "UInt", 3, "UInt*", &disabled := 1, "UInt", 4, "Int")

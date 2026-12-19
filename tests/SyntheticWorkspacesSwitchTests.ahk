@@ -736,6 +736,39 @@ class SyntheticWorkspacesSwitchTests {
       runtime.Stop()
    }
 
+   ; Putting the cover on the screen takes time, and timers run meanwhile. Nothing may start a second switch inside the first one: it doubled the time and showed the old windows again.
+   T01f_NothingStartsASecondSwitchWhileTheCoverGoesUp() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      east := model.GetWorkspaceIdForSlot("e"), west := model.GetWorkspaceIdForSlot("w"), north := model.GetActiveWorkspaceId()
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(103), CreateSyntheticWorkspaceSwitchSnapshot(104)]), 0, 0, placement)
+      covers := 0
+      duringCover := 0
+      begin(self, monitors) {
+         covers += 1
+         Yunit.Assert(runtime.IsBusy(), "the runtime is busy while the cover goes up")
+         if (IsObject(duringCover))
+            duringCover()
+         return true
+      }
+      runtime.SwitchCover := {Begin: begin, Reveal: (*) => true, LastError: ""}
+      runtime.Start()
+      runtime.Cache.GetByHwnd(103).AssignWorkspace(east)
+      runtime.Cache.GetByHwnd(104).AssignWorkspace(west)
+      placement.ForegroundHwnd := 103
+      applied := placement.ApplyCount
+      duringCover := (*) => runtime.Reconcile()
+      Yunit.Assert(runtime.SwitchWorkspace(east) && covers = 1 && placement.ApplyCount = applied + 1 && model.GetActiveWorkspaceId() = east, "a reconciliation during the cover starts no switch of its own")
+      Yunit.Assert(!runtime.IsBusy() && !runtime._coverPreparing, "the switch releases the busy state")
+      duringCover := (*) => runtime.SwitchWorkspace(west)
+      Yunit.Assert(runtime.SwitchWorkspace(north) && covers = 2 && placement.ApplyCount = applied + 2 && model.GetActiveWorkspaceId() = west, "a newer request during the cover changes the destination of the same switch")
+      placement.ForegroundHwnd := 103
+      duringCover := (*) => runtime._handleNativeWindowEvent(Map("type", "activate", "hwnd", 103))
+      Yunit.Assert(runtime.SwitchWorkspace(north) && covers = 3 && placement.ApplyCount = applied + 3 && model.GetActiveWorkspaceId() = east, "a window activated during the cover changes the destination too")
+      Yunit.Assert(!runtime._stackRepairRequested, "no repair follows")
+      runtime.Stop()
+   }
+
    ; The reveal starts as soon as verify finds the windows in place. The read-back, commit, cleanup and save come after it.
    T01b_PresentVerifiedDesktopBeforeReadBackAndSave() {
       model := CreateSyntheticWorkspaceSwitchModel()

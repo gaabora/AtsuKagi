@@ -85,6 +85,10 @@ class SyntheticWorkspaceRuntime {
     this._activitySequence := 0
     this._activityAttempt := 0
     this._preparingOperation := false
+    ; True while SwitchWorkspace puts its cover on the screen. A newer switch request then only changes _coverDestination, the workspace that this switch goes to.
+    this._coverPreparing := false
+    this._coverDestination := ""
+    this._activationEventTime := -1
     this._finishingTransaction := false
     this._overviewCommandDepth := 0
     this._overviewTransitionPending := false
@@ -636,6 +640,12 @@ class SyntheticWorkspaceRuntime {
   }
 
   SwitchWorkspace(workspaceId, diagnosticContext:=0, onPlacementCommitted:=0) {
+    if (this._coverPreparing && !IsObject(onPlacementCommitted)) {
+      this.Model.GetWorkspace(workspaceId)
+      this._coverDestination := workspaceId
+      return true
+    }
+    preparationStarted := false
     details := this._operationDetails(diagnosticContext, "SwitchWorkspace", "", this.Model.GetActiveWorkspaceId(), workspaceId)
     startedAt := this._diagnosticNow()
     succeeded := false
@@ -648,12 +658,20 @@ class SyntheticWorkspaceRuntime {
       ; A switch without the overview cross-fades: a copy of the screen covers the window moves and fades out when the windows are in place.
       if (!IsObject(onPlacementCommitted) && IsObject(this.SwitchCover) && workspaceId != this.Model.GetActiveWorkspaceId()) {
         coverStartedAt := this._diagnosticNow()
-        coverDetails := details.Clone()
+        ; The cover takes 0.1 to 0.6 s, and timers and events run meanwhile. Without this busy state a reconciliation started a second switch inside this one: the switch took twice as long, and the old copy of the screen came back after it.
+        this._preparingOperation := true
+        preparationStarted := true
+        this._coverPreparing := true
+        this._coverDestination := workspaceId
+        this._publishActivity()
         try {
           monitors := this._monitors.Length ? this._monitors : (IsObject(this.MonitorBackend) ? this.MonitorBackend.ReadMonitors() : [])
           if (this.SwitchCover.Begin(monitors))
             cover := this.SwitchCover
-        }
+        } finally this._coverPreparing := false
+        workspaceId := this._coverDestination
+        details["destinationWorkspaceId"] := workspaceId
+        coverDetails := details.Clone()
         coverDetails["result"] := IsObject(cover) ? "ready" : "unavailable"
         if (this.SwitchCover.HasProp("LastCopy"))
           coverDetails["reasonCode"] := "copy-" this.SwitchCover.LastCopy
@@ -672,6 +690,8 @@ class SyntheticWorkspaceRuntime {
       ; Also after a failure: the copy must never stay on the screen.
       if (IsObject(cover))
         try cover.Reveal()
+      if (preparationStarted)
+        this._endPreparation()
       this._finishDiagnosticOperation(details, startedAt, succeeded, reason)
     }
   }
@@ -2663,7 +2683,7 @@ class SyntheticWorkspaceRuntime {
       this._requestStackRepair(true, "inactive-window-activated")
       return
     }
-    this._trace("switch.follow-activation", Map("command", "SwitchWorkspace", "destinationWorkspaceId", record.WorkspaceId, "runtimeRecordId", record.RuntimeRecordId, "appName", record.ExecutableName, "result", "after-event"))
+    this._trace("switch.follow-activation", Map("command", "SwitchWorkspace", "destinationWorkspaceId", record.WorkspaceId, "runtimeRecordId", record.RuntimeRecordId, "appName", record.ExecutableName, "result", "after-event"), this._activationEventTime) ; The elapsed time is the delay since Windows reported the activation.
     ; The switch plans every window. The repair that the busy path requested for this activation is not needed after it.
     if (this._stackRepairTrigger = "inactive-window-activated") {
       this._stackRepairRequested := false
@@ -2906,8 +2926,11 @@ class SyntheticWorkspaceRuntime {
       this._recordFocus(record, eventData.Get("eventTime", 0))
       if (IsObject(this.PlacementBackend) && this.IsSwitchingEnabled() && !this._overviewOpen && record.WorkspaceId != "" && record.WorkspaceId != this.Model.GetActiveWorkspaceId() && this._skipMinimizeActivation(record)) {
       } else if (IsObject(this.PlacementBackend) && this.IsSwitchingEnabled() && !this._overviewOpen && record.WorkspaceId != "" && record.WorkspaceId != this.Model.GetActiveWorkspaceId()) {
+        this._activationEventTime := eventData.Get("eventTime", -1)
         ; A switch cannot start inside event delivery or another transaction. Remember the window, so the next repair switches to its workspace instead of hiding it again (Alt+Tab).
-        if (this.IsBusy() || this.IsBackgroundWorkPaused()) {
+        if (this._coverPreparing)
+          this._coverDestination := record.WorkspaceId
+        else if (this.IsBusy() || this.IsBackgroundWorkPaused()) {
           ; The repair is the safe path. The timer below can switch sooner, when the running operation ends.
           this._activationFollowHwnd := windowHwnd
           this._requestStackRepair(true, "inactive-window-activated")

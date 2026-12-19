@@ -4,7 +4,7 @@
 ; Begin copies each monitor and shows the copy on top: nothing changes on the screen. The switch moves the windows below the copy.
 ; Reveal fades the copy out, so the old desktop fades into the new one.
 ; The cover keeps one layer (device, windows, GPU pictures) between switches, and Prepare makes it before the first switch. A switch then only copies the screen on the GPU (DXGI desktop duplication, about 10 to 50 ms).
-; When the GPU copy is not possible, a switch reads the screen into memory (BitBlt) and makes a layer only for that switch.
+; When the GPU copy is not possible (a remote desktop session has none), a switch reads the screen into memory (BitBlt, about 60 ms for 3440 x 1440) and uploads it to the same layer.
 ; The copy is the screen of this moment only. Nothing is written to disk.
 class WindowsSyntheticWorkspaceSwitchCover {
   __New(revealMs:=180) {
@@ -19,6 +19,8 @@ class WindowsSyntheticWorkspaceSwitchCover {
     this._shownLayer := 0
     this._fading := []
     this._hwnds := Map()
+    ; The memory bitmaps of the BitBlt copy, by size. A kept bitmap saves about 40 ms for each switch. They exist only after a GPU copy failed.
+    this._bitmaps := Map()
   }
 
   ; Makes the layer before the first switch. monitors: maps with left, top, right and bottom (the monitor backend gives them).
@@ -40,22 +42,12 @@ class WindowsSyntheticWorkspaceSwitchCover {
       if (this.FollowSystemMotion && !(DllCall("SystemParametersInfoW", "UInt", 0x1042, "UInt", 0, "Int*", &animations := 0, "UInt", 0) && animations))
         throw Error("Windows animations are off")
       bounds := WindowsSyntheticWorkspaceSwitchCover._bounds(monitors)
-      layer := 0
-      try {
-        layer := this._readyLayer(bounds)
-        if (!layer.CaptureScreen())
-          layer := 0
-      }
-      if (IsObject(layer))
+      layer := this._readyLayer(bounds)
+      if (layer.CaptureScreen())
         this.LastCopy := "gpu"
-      else {
-        for area in bounds
-          area["screenPixels"] := WindowsSyntheticWorkspaceSwitchCover._copyScreen(area["left"], area["top"], area["width"], area["height"])
-        layer := WindowsSyntheticWorkspaceOverviewTransitionLayer(bounds)
-        for windowHwnd in layer.GetHwnds()
-          this._hwnds[windowHwnd] := true
+      else if (layer.LoadScreen(ObjBindMethod(this, "_copyScreen")))
         this.LastCopy := "memory"
-      }
+      else throw Error("The screen could not be copied")
       this._shownLayer := layer
       if (!layer.Show() || !layer.Animate(255, 255, 0))
         throw Error("Windows could not show the switch cover")
@@ -101,6 +93,12 @@ class WindowsSyntheticWorkspaceSwitchCover {
       this._closeLayer(this._layer)
     this._layer := 0
     this._layerKey := ""
+    for key, entry in this._bitmaps {
+      DllCall("SelectObject", "Ptr", entry.Memory, "Ptr", entry.Previous, "Ptr")
+      DllCall("DeleteObject", "Ptr", entry.Bitmap)
+      DllCall("DeleteDC", "Ptr", entry.Memory)
+    }
+    this._bitmaps := Map()
   }
 
   IsInternalWindow(windowHwnd) => this._hwnds.Has(windowHwnd)
@@ -167,29 +165,29 @@ class WindowsSyntheticWorkspaceSwitchCover {
     }
     return bounds
   }
-  ; BGRA pixels of a screen rectangle, top row first. The alpha byte is not used.
-  static _copyScreen(left, top, width, height) {
-    screen := DllCall("GetDC", "Ptr", 0, "Ptr")
-    memory := DllCall("CreateCompatibleDC", "Ptr", screen, "Ptr")
-    info := Buffer(40, 0)
-    NumPut("UInt", 40, "Int", width, "Int", -height, "UShort", 1, "UShort", 32, info)
-    bitmap := DllCall("CreateDIBSection", "Ptr", memory, "Ptr", info, "UInt", 0, "Ptr*", &bits := 0, "Ptr", 0, "UInt", 0, "Ptr")
-    previous := bitmap ? DllCall("SelectObject", "Ptr", memory, "Ptr", bitmap, "Ptr") : 0
-    try {
-      if (!bitmap || !bits)
+
+  ; The address of the BGRA pixels of a screen rectangle, top row first. The alpha byte is not used. The next copy of the same size replaces the pixels.
+  _copyScreen(area) {
+    width := area["width"], height := area["height"]
+    key := width "x" height
+    if (!this._bitmaps.Has(key)) {
+      memory := DllCall("CreateCompatibleDC", "Ptr", 0, "Ptr")
+      info := Buffer(40, 0)
+      NumPut("UInt", 40, "Int", width, "Int", -height, "UShort", 1, "UShort", 32, info)
+      bitmap := DllCall("CreateDIBSection", "Ptr", memory, "Ptr", info, "UInt", 0, "Ptr*", &bits := 0, "Ptr", 0, "UInt", 0, "Ptr")
+      if (!bitmap || !bits) {
+        DllCall("DeleteDC", "Ptr", memory)
         throw Error("The screen copy has no memory")
-      if (!DllCall("BitBlt", "Ptr", memory, "Int", 0, "Int", 0, "Int", width, "Int", height, "Ptr", screen, "Int", left, "Int", top, "UInt", 0x00CC0020))
-        throw Error("The screen could not be copied")
-      pixels := Buffer(4 * width * height)
-      DllCall("RtlMoveMemory", "Ptr", pixels, "Ptr", bits, "UPtr", pixels.Size)
-      return pixels
-    } finally {
-      if (previous)
-        DllCall("SelectObject", "Ptr", memory, "Ptr", previous, "Ptr")
-      if (bitmap)
-        DllCall("DeleteObject", "Ptr", bitmap)
-      DllCall("DeleteDC", "Ptr", memory)
-      DllCall("ReleaseDC", "Ptr", 0, "Ptr", screen)
+      }
+      this._bitmaps[key] := {Memory: memory, Bitmap: bitmap, Bits: bits, Previous: DllCall("SelectObject", "Ptr", memory, "Ptr", bitmap, "Ptr")}
     }
+    entry := this._bitmaps[key]
+    screen := DllCall("GetDC", "Ptr", 0, "Ptr")
+    try {
+      if (!DllCall("BitBlt", "Ptr", entry.Memory, "Int", 0, "Int", 0, "Int", width, "Int", height, "Ptr", screen, "Int", area["left"], "Int", area["top"], "UInt", 0x00CC0020))
+        throw Error("The screen could not be copied")
+      DllCall("GdiFlush")
+    } finally DllCall("ReleaseDC", "Ptr", 0, "Ptr", screen)
+    return entry.Bits
   }
 }
