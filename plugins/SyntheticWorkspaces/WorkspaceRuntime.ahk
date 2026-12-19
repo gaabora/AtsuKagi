@@ -36,6 +36,8 @@ class SyntheticWorkspaceRuntime {
     this.PlacementBackend := placementBackend
     ; Optional. Shows the picture of the active workspace on the desktop: Apply(path, knownPictures) and Close().
     this.WallpaperBackend := 0
+    ; Colors the desktop with the color of the workspace (setting DesktopTint). 0 when the setting is off.
+    this.DesktopTint := 0
     ; Optional cross-fade for a switch without the overview (Windows\SwitchCover.ahk). Begin(monitors) -> bool, Reveal().
     this.SwitchCover := 0
     ; True for a reload of Haribol: Stop leaves the windows of other workspaces outside the monitors and keeps the wallpaper, and the next start hides them there again. So a reload does not show every window for a moment.
@@ -200,6 +202,8 @@ class SyntheticWorkspaceRuntime {
     this._isRunning := false
     if (IsObject(this.WallpaperBackend) && !keepHidden)
       try this.WallpaperBackend.Close()
+    if (IsObject(this.DesktopTint))
+      try this.DesktopTint.Close()
     stopError := 0
     if (IsObject(this.WindowEventService)) {
       try this.WindowEventService.Stop()
@@ -998,6 +1002,7 @@ class SyntheticWorkspaceRuntime {
     this._trace("transaction.start", traceDetails)
     ; Windows draws a new wallpaper about one second after the call. Start it now, while the overview still covers the desktop. A failed switch puts the active picture back through _notifyStateChanged.
     this._syncWallpaper(destinationWorkspaceId)
+    this._syncDesktopTint(destinationWorkspaceId)
     plan := 0
     drop := 0
     overviewBatch := 0
@@ -3360,6 +3365,7 @@ class SyntheticWorkspaceRuntime {
       return
     this._syncCoverColor()
     this._syncWallpaper()
+    this._syncDesktopTint()
     if (IsObject(this.OnChanged))
       try this.OnChanged.Call()
     for listener in this._changeListeners.Clone()
@@ -3476,12 +3482,25 @@ class SyntheticWorkspaceRuntime {
   _syncCoverColor() {
     if (!IsObject(this.PlacementBackend) || !HasMethod(this.PlacementBackend, "SetCoverColor"))
       return
+    try this.PlacementBackend.SetCoverColor(this._workspaceColor(this.Model.GetActiveWorkspaceId()))
+  }
+
+  ; The color of a workspace as RRGGBB: its own color, else the color of its direction.
+  _workspaceColor(workspaceId) {
     static slotInfo := SyntheticWorkspaceSettingsDescriptor.GetSlotInfo()
-    workspaceId := this.Model.GetActiveWorkspaceId()
     color := this.Model.GetWorkspace(workspaceId).CustomColor
-    if (color = "")
-      color := SubStr(slotInfo[this.Model.GetSlotForWorkspace(workspaceId)]["color"], 2)
-    try this.PlacementBackend.SetCoverColor(color)
+    return color != "" ? LTrim(color, "#") : SubStr(slotInfo[this.Model.GetSlotForWorkspace(workspaceId)]["color"], 2)
+  }
+
+  ; A workspace with its own picture has no tint.
+  _syncDesktopTint(workspaceId:="") {
+    if (!IsObject(this.DesktopTint))
+      return
+    if (workspaceId = "")
+      workspaceId := this.Model.GetActiveWorkspaceId()
+    try this.DesktopTint.Show(this.Model.GetWorkspace(workspaceId).Wallpaper != "" ? "" : this._workspaceColor(workspaceId))
+    catch Error as tintError
+      this._trace("desktop-tint.failed", Map(), -1, "warning", Map("reason", SyntheticWorkspaceDiagnostics.SafeText(tintError.Message)))
   }
 
   _diagnosticNow() {

@@ -765,6 +765,28 @@ class SyntheticWorkspacesSwitchTests {
    }
 
    ; A switch without the overview cross-fades: the cover is up before any window moves, and it fades out after verify. The overview brings its own cover.
+   T01e_DesktopColorFollowsTheWorkspaceButNotAWorkspaceWithAPicture() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      custom := model.GetWorkspaceIdForSlot("e")
+      pictured := model.GetWorkspaceIdForSlot("w")
+      model.GetWorkspace(custom).CustomColor := "112233"
+      model.GetWorkspace(pictured).Wallpaper := "C:\Pictures\west.png"
+      runtime := SyntheticWorkspaceRuntime(model, SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(104)]), 0, 0, SyntheticWorkspacePlacementBackendTestDouble())
+      colors := []
+      runtime.DesktopTint := {Show: (self, color) => colors.Push(color), Close: (*) => colors.Push("closed")}
+      runtime.Start()
+      colors.Length := 0
+      atReveal := ""
+      runtime.SwitchWorkspace(custom, 0, (*) => atReveal := colors[colors.Length])
+      Yunit.Assert(atReveal = "112233", "the new color is there before the reveal: " atReveal)
+      runtime.SwitchWorkspace(pictured)
+      Yunit.Assert(colors[colors.Length] = "", "the picture stays without a color")
+      runtime.SwitchWorkspace(model.GetWorkspaceIdForSlot("s"))
+      Yunit.Assert(colors[colors.Length] = "C84C61", "the color of the direction: " colors[colors.Length])
+      runtime.Stop()
+      Yunit.Assert(colors[colors.Length] = "closed")
+   }
+
    T01d_APartialPassRevealsBeforeTheReadBack() {
       model := CreateSyntheticWorkspaceSwitchModel()
       snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(101)])

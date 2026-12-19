@@ -4,6 +4,7 @@
 #Include SyntheticWorkspaces\Windows\WindowEventService.ahk
 #Include SyntheticWorkspaces\Windows\WorkspacePlacementBackend.ahk
 #Include SyntheticWorkspaces\Windows\WallpaperBackend.ahk
+#Include SyntheticWorkspaces\Windows\DesktopTint.ahk
 #Include SyntheticWorkspaces\Windows\SwitchCover.ahk
 #Include SyntheticWorkspaces\InputBindings.ahk
 #Include SyntheticWorkspaces\Windows\InputBackend.ahk
@@ -131,6 +132,10 @@ class SyntheticWorkspaces extends AKPlugin {
     this._switchMonitors := monitorBackend
     this._configureSwitchCover()
     workspaceRuntime.WallpaperBackend := WindowsSyntheticWorkspaceWallpaperBackend((configDirectory != "" ? configDirectory : A_ScriptDir) "\synthetic-workspaces.wallpaper.ini", A_AppData "\Haribol\Wallpapers")
+    tintPercent := WindowsSyntheticWorkspaceDesktopTint.ParseOpacity(this.Config.Has("DesktopTint") ? this.Config["DesktopTint"] : 0)
+    ; The color covers already paint the desktop.
+    if (tintPercent && handlingValue != "cover")
+      this._desktopTint := workspaceRuntime.DesktopTint := WindowsSyntheticWorkspaceDesktopTint(tintPercent)
     workspaceRuntime.StartupProgress := this._reportStartupStage.Bind(this)
     workspaceRuntime.OnFailure := this._reportRuntimeFailure.Bind(this)
     workspaceRuntime.InternalWindowCallback := this._isInternalWorkspaceWindow.Bind(this)
@@ -805,6 +810,7 @@ class SyntheticWorkspaces extends AKPlugin {
       || (IsObject(this._panelHost) && this._panelHost.IsInternalWindow(windowHwnd))
       || (IsObject(this._panelTrayHost) && this._panelTrayHost.Hwnd = windowHwnd)
       || (IsObject(this._noticeHost) && this._noticeHost.Hwnd = windowHwnd)
+      || (this.HasOwnProp("_desktopTint") && IsObject(this._desktopTint) && this._desktopTint.IsInternalWindow(windowHwnd))
       || (IsObject(this._winDragSnapProvider) && HasMethod(this._winDragSnapProvider, "IsSnapGuideWindow") && this._winDragSnapProvider.IsSnapGuideWindow(windowHwnd))
   }
 

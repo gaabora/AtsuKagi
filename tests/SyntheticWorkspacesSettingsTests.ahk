@@ -255,7 +255,7 @@ class SyntheticWorkspacesSettingsTests {
 
   T02_DescriptorKeepsDocumentedDefaultsAndNineActions() {
     descriptor := SyntheticWorkspaceSettingsDescriptor.Describe()
-    Yunit.Assert(descriptor["plugin"]["id"] = "SyntheticWorkspaces" && descriptor["config"].Length = 32 && descriptor["actions"].Length = 9, "descriptor must keep the documented settings and public actions")
+    Yunit.Assert(descriptor["plugin"]["id"] = "SyntheticWorkspaces" && descriptor["config"].Length = 33 && descriptor["config"][4]["key"] = "InactiveWindowHandling" && descriptor["config"][5]["key"] = "DesktopTint" && descriptor["config"][5]["default"] = 0 && descriptor["actions"].Length = 9, "descriptor must keep the documented settings and public actions")
     defaults := Map()
     for setting in descriptor["config"] {
       defaults[setting["key"]] := setting["default"]
