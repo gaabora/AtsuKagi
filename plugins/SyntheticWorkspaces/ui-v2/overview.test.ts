@@ -206,6 +206,37 @@ test('a drag, a drop and a click during a short action wait for it instead of be
   }
 });
 
+test('A busy host is asked less often each time, and Escape takes the click back', async () => {
+  const globals = { document: { activeElement: null }, HTMLButtonElement: class MockButton {}, requestAnimationFrame: () => 1 };
+  const previous = Object.entries(globals).map(([field]) => [field, Object.getOwnPropertyDescriptor(globalThis, field)] as const);
+  for (const [field, value] of Object.entries(globals)) Object.defineProperty(globalThis, field, { value, configurable: true, writable: true });
+  try {
+    const raw = state(1, ['one', 'two']);
+    const sent: Command[] = [];
+    const controller = new Controller(async command => {
+      sent.push(command);
+      return { requestId: command.payload.requestId, modelRevision: raw.modelRevision, ok: false, error: { code: 'workspace-busy', message: 'Wait' } };
+    });
+    controller.receiveState(raw);
+    controller.receiveActivity({ sequence: 1, busy: 0, switchingEnabled: 1 });
+    controller.focusWindow('one');
+    await new Promise(resolve => setTimeout(resolve, 900));
+    // Attempts at about 0, 100, 300 and 700 ms. The old fixed pause made 9.
+    expect(sent.length).toBeGreaterThanOrEqual(3);
+    expect(sent.length).toBeLessThanOrEqual(4);
+    const before = sent.length;
+    controller.close();
+    expect(sent[before].name).toBe('CloseWorkspaceOverview');
+    await new Promise(resolve => setTimeout(resolve, 900));
+    expect(sent.slice(before).every(command => command.name === 'CloseWorkspaceOverview')).toBe(true);
+  } finally {
+    for (const [field, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, field, descriptor);
+      else Reflect.deleteProperty(globalThis, field);
+    }
+  }
+});
+
 test('WASD selects a window, Alt+WASD a workspace, Shift+WASD moves it, Shift+Alt+WASD sends it to the next workspace', async () => {
   const globals = { document: { activeElement: null }, HTMLButtonElement: class MockButton {}, requestAnimationFrame: () => 1 };
   const previous = Object.entries(globals).map(([field]) => [field, Object.getOwnPropertyDescriptor(globalThis, field)] as const);

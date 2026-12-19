@@ -614,6 +614,40 @@ class SyntheticWorkspacesSwitchTests {
       } finally runtime.Stop()
    }
 
+   T_RepairReadsOnlyManagedWindowsAndAPartialPassEndsTheRequest() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      snapshots := SyntheticWorkspaceBatchSnapshotBackend([CreateSyntheticWorkspaceSwitchSnapshot(101), CreateSyntheticWorkspaceSwitchSnapshot(102)])
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      events := SyntheticWorkspaceQueuedSwitchEventService()
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, events, placement)
+      runtime.Start()
+      try {
+         runtime.SwitchWorkspace(model.GetWorkspaceIdForSlot("e"))
+         applies := placement.ApplyCount
+         placement.StackValid := false
+         runtime._requestStackRepair(true, "reconcile-role-changed")
+         ; A window that keeps its own size fails the check after each pass.
+         placement.VerifyResults := [false]
+         placement.VerifyErrors := ["property=geometry runtime=runtime-1"]
+         runtime._repairWorkspaceStack()
+         Yunit.assert(placement.ApplyCount = applies + 1 && snapshots.FullReadCount = 1, "a background repair reads only the managed windows; fullReads=" snapshots.FullReadCount)
+         Yunit.assert(!runtime._stackRepairRequested, "the partial pass planned every window, so the request is done")
+      } finally runtime.Stop()
+   }
+
+   T_ActivationOfAWindowOnTheOpenWorkspaceNeedsNoRepair() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      runtime := SyntheticWorkspaceRuntime(model, SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(101)]), 0, 0, placement)
+      runtime.Start()
+      try {
+         runtime._stackRepairRequested := false
+         runtime._activationFollowHwnd := 101
+         runtime._followActivation()
+         Yunit.assert(!runtime._stackRepairRequested && !runtime._activationFollowHwnd, "another switch already opened its workspace")
+      } finally runtime.Stop()
+   }
+
    T_CachedSwitchDeliversQueuedEventsInsteadOfAFullScan() {
       model := CreateSyntheticWorkspaceSwitchModel()
       snapshots := SyntheticWorkspaceBatchSnapshotBackend([CreateSyntheticWorkspaceSwitchSnapshot(101), CreateSyntheticWorkspaceSwitchSnapshot(102)])

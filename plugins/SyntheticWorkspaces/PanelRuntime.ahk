@@ -168,6 +168,9 @@ class SyntheticWorkspacePanelRuntime {
     this.TrayHost := 0
     this._running := false
     this._changeCallback := this._onChanged.Bind(this)
+    this._waitingSwitch := 0
+    this._waitingSwitchSince := 0
+    this._waitingSwitchCallback := this._runWaitingSwitch.Bind(this)
     this._pushScheduled := false
     this._pushCallback := this._push.Bind(this)
     this._revision := 0
@@ -190,6 +193,7 @@ class SyntheticWorkspacePanelRuntime {
     if (!this._running)
       return false
     this._running := false
+    this._waitingSwitch := 0
     this.Runtime.RemoveChangeListener(this._changeCallback)
     if (IsObject(this.Tray))
       this.Tray.OnChanged := 0
@@ -418,6 +422,40 @@ class SyntheticWorkspacePanelRuntime {
     return record
   }
 
+  ; A click can come while a switch or a background repair still runs. Then it waits for the end, up to 8 s, and only the latest click counts.
+  _runOrWait(switchAction) {
+    if (!this._mustWaitForAction()) {
+      this._waitingSwitch := 0
+      return switchAction.Call()
+    }
+    isScheduled := IsObject(this._waitingSwitch)
+    this._waitingSwitch := switchAction
+    this._waitingSwitchSince := A_TickCount
+    if (!isScheduled)
+      this.Host.Schedule(this._waitingSwitchCallback, 25)
+    return true
+  }
+
+  _mustWaitForAction() => HasMethod(this.Runtime, "IsBusy") && this.Runtime.IsBusy() && this.Runtime.IsSwitchingEnabled()
+
+  _runWaitingSwitch() {
+    switchAction := this._waitingSwitch
+    if (!this._running || !IsObject(switchAction))
+      return
+    expired := A_TickCount - this._waitingSwitchSince > 8000
+    if (!expired && this._mustWaitForAction()) {
+      this.Host.Schedule(this._waitingSwitchCallback, 25)
+      return
+    }
+    this._waitingSwitch := 0
+    try switchAction.Call()
+    catch Error as switchError {
+      this.LastError := switchError.Message
+      if (HasProp(this, "OnCommandFailed") && IsObject(this.OnCommandFailed))
+        try this.OnCommandFailed.Call("WaitingPanelSwitch", switchError)
+    }
+  }
+
   ; A click on a window button: activate the window. On the window that is already active, minimize it. A window on another workspace switches to that workspace.
   ActivateWindow(runtimeRecordId) {
     record := this._requireRecord(runtimeRecordId)
@@ -427,19 +465,29 @@ class SyntheticWorkspacePanelRuntime {
       this.Host.WindowCommand(record.Hwnd, "minimize")
       return true
     }
-    return this.Runtime.FocusWorkspaceWindow(runtimeRecordId, Map("command", "PanelActivate"))
+    return this._focusWindow(runtimeRecordId)
   }
+
+  _focusWindow(runtimeRecordId) => this._runOrWait(() => this.Runtime.FocusWorkspaceWindow(runtimeRecordId, Map("command", "PanelActivate")))
 
   SwitchWorkspace(workspaceId) {
     this.Runtime.Model.GetWorkspace(workspaceId)
-    return this.Runtime.SwitchWorkspace(workspaceId, Map("command", "PanelSwitch"))
+    return this._runOrWait(() => this._switchNow(workspaceId))
+  }
+
+  ; The browser delivers repeated clicks one after another when a slow switch ends. Do not run the same switch again for them.
+  _switchNow(workspaceId) {
+    if (workspaceId = this.Runtime.Model.GetActiveWorkspaceId() && this.HasOwnProp("_lastSwitchEndedAt") && A_TickCount - this._lastSwitchEndedAt < 1000)
+      return true
+    try return this.Runtime.SwitchWorkspace(workspaceId, Map("command", "PanelSwitch"))
+    finally this._lastSwitchEndedAt := A_TickCount
   }
 
   WindowAction(runtimeRecordId, action, workspaceId:="") {
     record := this._requireRecord(runtimeRecordId)
     switch action {
       case "activate":
-        return this.Runtime.FocusWorkspaceWindow(runtimeRecordId, Map("command", "PanelActivate"))
+        return this._focusWindow(runtimeRecordId)
       case "minimize", "maximize", "restore", "close":
         if ((action = "minimize" || action = "close") && record.WorkspaceId = this.Runtime.Model.GetActiveWorkspaceId() && HasMethod(this.Runtime, "ExpectMinimize"))
           this.Runtime.ExpectMinimize()

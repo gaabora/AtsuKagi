@@ -359,6 +359,9 @@ export class Controller {
   private envelope() { return { requestId: this.prefix + '-' + ++this.sequence, basedOnRevision: this.state?.commandRevision ?? 0 }; }
   start() { void this.send({ name: 'GetWorkspaceOverviewState', payload: { requestId: this.envelope().requestId } }); }
 
+  // True between two attempts of a request that the host refused as busy.
+  private repeating = false;
+
   private async send(request: Command) {
     const read = request.name === 'GetWorkspaceOverviewState';
     const staging = request.name === 'MoveWorkspaceWindow' || request.name === 'ResizeWorkspaceWindow' || request.name === 'StageWorkspaceLayout';
@@ -367,6 +370,7 @@ export class Controller {
       if (this.request) return;
       if (this.drop && !this.dropIsPending()) this.clearDrop();
       this.request = request;
+      this.repeating = false;
       this.localError = '';
     }
     const started = performance.now();
@@ -374,13 +378,17 @@ export class Controller {
     let response: Reply;
     try {
       const session = this.state?.session;
-      for (;;) {
+      for (let pause = 4 * busyPollMs; ; pause = Math.min(2 * pause, 800)) {
         const reply = parseReply(await this.transport(request), request);
         if (!reply) throw new Error('Invalid response');
         response = reply;
         // The host did nothing yet: it was still busy. Ask again with the same request ID.
         if (read || reply.ok || !reply.busy || this.request !== request || this.state?.session !== session || performance.now() - started > busyWaitMs) break;
-        await new Promise(resolve => setTimeout(resolve, 4 * busyPollMs));
+        // Ask less often each time, so that the requests do not take the time that the host needs.
+        this.repeating = true;
+        await new Promise(resolve => setTimeout(resolve, pause));
+        if (this.request !== request) break;
+        this.repeating = false;
       }
     } catch {
       response = { requestId: request.payload.requestId, modelRevision: this.state?.modelRevision ?? 0, ok: false, state: null, error: 'The overview command failed. Open the Journal for details.' };
@@ -415,6 +423,8 @@ export class Controller {
   };
 
   close = () => {
+    // Escape takes back a click that still waits for the host.
+    if (this.repeating && this.request) { this.request = null; this.clearDrop(); }
     if (!this.state?.open || this.request || this.dropIsPending()) return;
     this.cancel();
     void this.send({ name: 'CloseWorkspaceOverview', payload: this.envelope() });

@@ -85,6 +85,7 @@ class SyntheticWorkspaceOverviewRuntime {
     this.Runtime.OnActivityChanged := this._activityCallback
     this.Host.OnCommandStarted := this._beginCommandScope.Bind(this)
     this.Host.OnCommandFinished := this._endCommandScope.Bind(this)
+    this.Host.CanRunCommand := this._canRunViewCommand.Bind(this)
     this._running := true
     return true
   }
@@ -137,6 +138,7 @@ class SyntheticWorkspaceOverviewRuntime {
       return true
     host.OnCommandStarted := this._beginCommandScope.Bind(this)
     host.OnCommandFinished := this._endCommandScope.Bind(this)
+    host.CanRunCommand := this._canRunViewCommand.Bind(this)
     this.Host := host
     return true
   }
@@ -208,6 +210,24 @@ class SyntheticWorkspaceOverviewRuntime {
     }
     this._cancelWaitingToggle()
     return this._open ? this.ApplyAndHide() : this.Show()
+  }
+
+  ; False while another thread is inside the engine. A view command interrupts that thread, so it cannot wait here; the view asks again.
+  _canRunViewCommand() {
+    if (this._handlingCommand || this._buildingState || this._runtimeIsBusy())
+      return false
+    return !HasMethod(this.Runtime, "IsDeliveringWindowEvents") || !this.Runtime.IsDeliveringWindowEvents()
+  }
+
+  ; Many window events can wait on a loaded computer. Deliver them for a short time.
+  _settleWindowEvents() {
+    startedAt := A_TickCount
+    loop {
+      if (this.Runtime.DrainPendingWindowEvents())
+        return true
+      if (A_TickCount - startedAt >= 300)
+        return false
+    }
   }
 
   _mustWaitForAction() => this._commandScopeDepth || this._handlingCommand || this._buildingState || this._runtimeIsBusy()
@@ -470,7 +490,8 @@ class SyntheticWorkspaceOverviewRuntime {
       if (commandName != "CloseWorkspaceOverview") {
         if (!this.Runtime.IsSwitchingEnabled() && commandName != "SetWorkspaceAppearance")
           return this._rememberReply(requestId, requestFingerprint, this._reply(false, requestId, "workspace-stopped", this._stoppedMessage()))
-        if (commandName != "SetWorkspaceAppearance" && !this.Runtime.DrainPendingWindowEvents())
+        ; Under the cover, events that still wait after a short time do not stop the exit: the switch reads its windows again, and a refusal only shows the overview again.
+        if (commandName != "SetWorkspaceAppearance" && !(IsObject(transition) ? this._settleWindowEvents() || true : this.Runtime.DrainPendingWindowEvents()))
           return this._reply(false, requestId, "workspace-busy", "Wait for the workspace window updates to finish")
         if (!this.Runtime.IsSwitchingEnabled() && commandName != "SetWorkspaceAppearance")
           return this._rememberReply(requestId, requestFingerprint, this._reply(false, requestId, "workspace-stopped", this._stoppedMessage()))

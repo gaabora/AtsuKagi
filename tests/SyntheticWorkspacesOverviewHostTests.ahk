@@ -1324,6 +1324,24 @@ class SyntheticWorkspacesOverviewHostTests {
     Yunit.assert(!host._latestActivity.Count && !host._scheduledActivityCallback, "close clears activity payloads and timers")
   }
 
+  T30_BusyEngineGetsACheapRefusalWithoutAScope() {
+    view := SyntheticOverviewHostWebViewDouble()
+    host := SyntheticOverviewHostScopeAdapter(view)
+    try {
+      host.Open(host.HandleCommand.Bind(host), Map("modelRevision", 7), false)
+      host._renderer := "v2"
+      calls := Map("scope", 0, "command", 0)
+      host.OnCommandStarted := () => calls["scope"] += 1
+      host._commandCallback := (*) => (calls["command"] += 1, Map("ok", true))
+      host.CanRunCommand := () => false
+      reply := jsongo.Parse(host._dispatchCommand("FocusWorkspaceWindow", view, '{"requestId":"busy"}'))
+      Yunit.assert(!reply["ok"] && reply["requestId"] = "busy" && reply["error"]["code"] = "workspace-busy" && !reply.Has("state"), "a busy engine refuses without a state")
+      Yunit.assert(!calls["scope"] && !calls["command"], "the refusal starts no scope, so the repeated requests schedule no work")
+      host.CanRunCommand := () => true
+      Yunit.assert(jsongo.Parse(host._dispatchCommand("FocusWorkspaceWindow", view, '{"requestId":"busy"}'))["ok"] && calls["command"] = 1, "the same request runs when the engine is free")
+    } finally host.Close()
+  }
+
   T29_CommandScopeCoversReplyJsonAndAlwaysEnds() {
     view := SyntheticOverviewHostWebViewDouble()
     host := SyntheticOverviewHostScopeAdapter(view)

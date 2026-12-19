@@ -1198,6 +1198,29 @@ class SyntheticWorkspacesGeometryRuntimeTests {
       } finally fixture.Stop()
    }
 
+   T50b_PanelClickWaitsForARunningActionAndTheLatestClickWins() {
+      fixture := SyntheticGeometryRuntimeFixture()
+      try {
+         host := SyntheticPanelHostDouble()
+         panel := SyntheticWorkspacePanelRuntime(fixture.Runtime, host)
+         panel.Start()
+         destination := fixture.DestinationWorkspaceId
+         fixture.Runtime._preparingOperation := true
+         scheduled := host.Scheduled.Length
+         Yunit.assert(panel.HandleCommand("ActivatePanelWindow", Map("runtimeRecordId", fixture.DestinationRecord.RuntimeRecordId))["ok"], "a click during a repair is not refused")
+         Yunit.assert(panel.HandleCommand("SwitchWorkspace", Map("workspaceId", destination))["ok"] && host.Scheduled.Length = scheduled + 1, "one timer waits for the latest click")
+         panel._runWaitingSwitch()
+         Yunit.assert(fixture.Model.GetActiveWorkspaceId() != destination, "nothing runs while the action lasts")
+         fixture.Runtime._preparingOperation := false
+         applies := fixture.Placement.ApplyCount
+         panel._runWaitingSwitch()
+         Yunit.assert(fixture.Model.GetActiveWorkspaceId() = destination && fixture.Placement.ApplyCount = applies + 1, "the latest click runs once")
+         panel.HandleCommand("SwitchWorkspace", Map("workspaceId", destination))
+         Yunit.assert(fixture.Placement.ApplyCount = applies + 1, "a repeated click does not run the same switch again")
+         panel.Stop()
+      } finally fixture.Stop()
+   }
+
    T51_PanelMenusListWindowsAndMoveTargets() {
       fixture := SyntheticGeometryRuntimeFixture()
       try {

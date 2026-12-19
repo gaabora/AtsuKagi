@@ -251,6 +251,8 @@ class SyntheticWorkspaceRuntime {
     return this._transactionGuard || this._preparingOperation || this._finishingTransaction || this._overviewTransitionPending
   }
 
+  IsDeliveringWindowEvents() => this._flushingEventUpdates || (IsObject(this.WindowEventService) && HasMethod(this.WindowEventService, "IsDeliveringEvent") && this.WindowEventService.IsDeliveringEvent())
+
   SetOverviewTransitionPending(pending) {
     this._overviewTransitionPending := pending
   }
@@ -1664,8 +1666,13 @@ class SyntheticWorkspaceRuntime {
     this._lastCommittedPlan := plan
     this._trace("placement.partial", traceDetails, -1, "warning", Map("reason", SyntheticWorkspaceDiagnostics.SafeText(reason), "committed", true, "activeWorkspaceId", this.Model.GetActiveWorkspaceId(), "unsafeStack", !!unsafeStack))
     ; One stack repair puts the shell band and covers back in order. It does not touch assignments.
-    if (unsafeStack)
+    if (unsafeStack) {
       try this._requestStackRepair(true, "partial-placement")
+    } else {
+      ; Every window was planned, so an older repair request is done. A window that keeps its own size makes every pass partial; without this, each switch was followed by one more repair.
+      this._stackRepairRequested := false
+      this._stackRepairTrigger := ""
+    }
     if (!IsObject(plan["resizeWindow"]))
       try this._syncCoverColor()
   }
@@ -1721,7 +1728,7 @@ class SyntheticWorkspaceRuntime {
   ; Return "" when the targeted refresh worked, or the reason for a full scan.
   _cachedRefreshMiss(diagnosticContext) {
     events := this.WindowEventService
-    if (this._starting || this._repairingWorkspaceStack || this._windowEventDeliveryFailed
+    if (this._starting || this._windowEventDeliveryFailed
       || !IsObject(events) || !HasProp(events, "OnBatchCompleted") || !HasMethod(events, "IsQueueSettled")
       || !HasMethod(this.WindowBackend, "ReadWindowSnapshots"))
       return "unsupported"
@@ -2679,6 +2686,9 @@ class SyntheticWorkspaceRuntime {
     }
     this._activationFollowHwnd := 0
     record := this.Cache.GetByHwnd(windowHwnd)
+    ; Another switch already opened the workspace of this window.
+    if (IsObject(record) && record.WorkspaceId != "" && record.WorkspaceId = this.Model.GetActiveWorkspaceId())
+      return
     if (!IsObject(record) || this._getForegroundHwnd() != windowHwnd || !this._isManageableRecord(record) || !this.IsSwitchingEnabled() || this._overviewOpen
       || record.WorkspaceId = "" || record.WorkspaceId = this.Model.GetActiveWorkspaceId() || this._skipMinimizeActivation(record)) {
       this._requestStackRepair(true, "inactive-window-activated")

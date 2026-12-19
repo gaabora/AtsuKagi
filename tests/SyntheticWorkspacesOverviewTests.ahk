@@ -1460,6 +1460,11 @@ class SyntheticWorkspacesOverviewTests {
       reply := fixture.Request("FocusWorkspaceWindow", Map("runtimeRecordId", fixture.Runtime.ForegroundId), "under-black-accepted")
       Yunit.Assert(reply["ok"] && !fixture.Overview.IsOpen() && fixture.Host.RevealCount = 1)
       fixture.Overview.Show()
+      fixture.Runtime.DrainSettled := false
+      reply := fixture.Request("FocusWorkspaceWindow", Map("runtimeRecordId", fixture.Runtime.ForegroundId), "under-black-events")
+      Yunit.Assert(reply["ok"] && !fixture.Overview.IsOpen() && fixture.Host.RevealCount = 2, "window events that keep coming do not refuse the exit")
+      fixture.Runtime.DrainSettled := true
+      fixture.Overview.Show()
       fixture.Host.TransitionAllowed := false
       reply := fixture.Request("CloseWorkspaceOverview", 0, "safe-close-no-layer")
       Yunit.Assert(reply["ok"] && !fixture.Overview.IsOpen() && fixture.Runtime.RestoreCount = 1 && !fixture.Host.Black, "a clean close needs no cover, so it hides and restores focus even when a cover is unavailable")

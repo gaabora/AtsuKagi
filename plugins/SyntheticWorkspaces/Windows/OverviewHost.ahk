@@ -37,6 +37,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
     this._commandCallback := 0
     this.OnCommandStarted := 0
     this.OnCommandFinished := 0
+    this.CanRunCommand := 0
     this._latestState := Map()
     this._previewMonitor := 0
     this._viewMonitorKey := ""
@@ -160,6 +161,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
     peer := this._peerHosts[monitorKey]
     peer.OnCommandStarted := this.OnCommandStarted
     peer.OnCommandFinished := this.OnCommandFinished
+    peer.CanRunCommand := this.CanRunCommand
     peer.Diagnostics := this.Diagnostics
     peer._openGroup := this._openGroup
     peer._ownsThumbnailCache := false
@@ -1122,6 +1124,9 @@ class WindowsSyntheticWorkspaceOverviewHost {
       if (commandName = "ReportOverviewRefusal")
         return this._reportRefusal(request)
       isDraftEdit := this._renderer = "v2" && (commandName = "MoveWorkspaceWindow" || commandName = "ResizeWorkspaceWindow" || commandName = "StageWorkspaceLayout")
+      ; Refuse a command while the engine works, before the command scope starts. The scope end schedules a new state, and a state in this reply takes 100 ms or more. With both, the repeated requests of the view kept the engine busy by themselves.
+      if (this._renderer = "v2" && commandName != "GetWorkspaceOverviewState" && IsObject(this.CanRunCommand) && !this.CanRunCommand.Call())
+        return this._stringify(Map("ok", false, "requestId", requestId, "modelRevision", this._latestState.Get("modelRevision", 0), "error", Map("code", "workspace-busy", "message", "Wait for the current workspace action to finish")))
       if (commandName != "GetWorkspaceOverviewState" && !isDraftEdit && IsObject(this.OnCommandStarted)) {
         this.OnCommandStarted.Call()
         scopeStarted := true
