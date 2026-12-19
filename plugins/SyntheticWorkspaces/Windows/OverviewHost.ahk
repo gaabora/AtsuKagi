@@ -468,6 +468,7 @@ class WindowsSyntheticWorkspaceOverviewHost {
   ; Opacity of the view window from 0 to 255 over the first part of the opening zoom. The window stays layered after it: a change of the style would repaint the view.
   _prepareOpenFade(zoomMs) {
     this._stopOpenFade()
+    this._openFadeStartedAt := 0
     this._openFadeMs := zoomMs > 0 ? Max(60, Round(zoomMs * 0.6)) : 0
     this._setViewAlpha(this._openFadeMs ? 0 : 255)
   }
@@ -475,9 +476,9 @@ class WindowsSyntheticWorkspaceOverviewHost {
   ; The view reports when its zoom starts (ReportEntryMotion), and the fade starts then: else the view fades in as it was and zooms later.
   ; Without the report (an old page, a lost frame) the fade starts after 400 ms.
   _startOpenFade() {
-    if (!this._openFadeMs)
+    ; The report can come first, while the open still runs. Then the fade already has its timer. A second timer here left the first one without an owner, and it ran on after the fade ended.
+    if (!this._openFadeMs || IsObject(this._openFadeTimer))
       return
-    this._openFadeStartedAt := 0
     this._openFadeTimer := this._beginOpenFade.Bind(this)
     SetTimer(this._openFadeTimer, -400)
   }
@@ -494,9 +495,15 @@ class WindowsSyntheticWorkspaceOverviewHost {
   }
 
   _stepOpenFade() {
+    ; Another thread can end the fade at any time, so read the duration once.
+    fadeMs := this._openFadeMs
+    if (!fadeMs) {
+      try SetTimer(, 0)
+      return
+    }
     if (!this._openFadeStartedAt)
       this._openFadeStartedAt := A_TickCount - 1
-    progress := Min(1, (A_TickCount - this._openFadeStartedAt) / this._openFadeMs)
+    progress := Min(1, (A_TickCount - this._openFadeStartedAt) / fadeMs)
     this._setViewAlpha(Round(255 * progress))
     if (progress >= 1)
       this._stopOpenFade()

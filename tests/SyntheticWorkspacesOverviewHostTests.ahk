@@ -1324,6 +1324,21 @@ class SyntheticWorkspacesOverviewHostTests {
     Yunit.assert(!host._latestActivity.Count && !host._scheduledActivityCallback, "close clears activity payloads and timers")
   }
 
+  T31_AnEarlyEntryReportLeavesNoFadeTimerBehind() {
+    host := SyntheticOverviewHostScopeAdapter(SyntheticOverviewHostWebViewDouble())
+    try {
+      host._prepareOpenFade(100)
+      host._beginOpenFade()
+      stepTimer := host._openFadeTimer
+      host._startOpenFade()
+      Yunit.assert(IsObject(stepTimer) && host._openFadeTimer = stepTimer, "a report before the open ends keeps the one fade timer")
+      host._stopOpenFade()
+      Yunit.assert(!host._openFadeTimer && !host._openFadeMs)
+      host._stepOpenFade()
+      Yunit.assert(!host._openFadeMs, "a late step after the fade ended does nothing")
+    } finally host.Close()
+  }
+
   T30_BusyEngineGetsACheapRefusalWithoutAScope() {
     view := SyntheticOverviewHostWebViewDouble()
     host := SyntheticOverviewHostScopeAdapter(view)
