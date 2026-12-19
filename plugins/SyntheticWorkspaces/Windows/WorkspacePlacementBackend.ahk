@@ -34,6 +34,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
     this.LastVerificationError := ""
     this.ReadTransitionAnchor := 0
     this.RepairTransitionAfterFocus := 0
+    this.DescribeTransitionBlocker := 0
     this._coversByMonitor := Map()
     this._coverColor := "101820"
     this._temporaryTopmostByHwnd := Map()
@@ -80,8 +81,6 @@ class WindowsSyntheticWorkspacePlacementBackend {
     this._requirePlan(plan)
     if (!this._isStarted)
       throw Error("Synthetic workspace placement backend is not started")
-    if (this._readTransitionAnchor() < 0)
-      return Map("success", false, "unsafeStack", false, "reason", "the desktop transition no longer covers the desktop")
     this._currentTransactionId := plan.Get("transactionId", "")
     if (IsObject(plan.Get("resizeWindow", 0)))
       return this._applyResize(plan)
@@ -117,8 +116,8 @@ class WindowsSyntheticWorkspacePlacementBackend {
           this._setUnsupportedDiagnostic(windowPlan["record"], "offscreen helper attempt started; covers remain in place")
       }
     }
-    if (!this._applyStack(plan))
-      return Map("success", false, "unsafeStack", true, "reason", "z-order band placement failed")
+    ; The focus moves also after a failed z-order. Without this, the focus stays on a hidden window of the old workspace, and the next reconciliation follows it back there.
+    stackPlaced := this._applyStack(plan)
     focusHwnd := plan.Get("focusHwnd", 0)
     if (!this._applyFocus(plan)) {
       expectedFocus := focusHwnd ? this._describePlanWindow(plan, focusHwnd) : "active-or-shell-window"
@@ -134,6 +133,8 @@ class WindowsSyntheticWorkspacePlacementBackend {
       if (!plan["pendingFocusShellRaise"] && !this._raiseShellAfterFocus(plan))
         plan["shellRaiseFailed"] := true
     }
+    if (!stackPlaced)
+      return Map("success", false, "unsafeStack", true, "reason", "z-order band placement failed")
     return this._windowFailureResult(plan)
   }
 
@@ -905,8 +906,11 @@ class WindowsSyntheticWorkspacePlacementBackend {
 
   _applyStack(plan) {
     transitionAnchor := this._readTransitionAnchor()
-    if (transitionAnchor < 0)
-      return false
+    if (transitionAnchor < 0) {
+      ; Another window is above the transition cover. The cover only hides the window moves, so the placement goes on without it. One stack repair runs later.
+      transitionAnchor := 0
+      plan["unsafeStack"] := true
+    }
     shellHwnds := []
     this._appendVisibleHwnds(shellHwnds, plan.Get("shellHwnds", []))
     for shellHwnd in shellHwnds {
@@ -1011,7 +1015,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
 
   _raiseShellBand(shellHwnds, transitionAnchor?) {
     anchor := transitionAnchor ?? this._readTransitionAnchor()
-    return anchor >= 0 && this._placeBandBottomUp(shellHwnds, anchor > 0 ? anchor : WindowsSyntheticWorkspacePlacementBackend.HWND_TOPMOST)
+    return this._placeBandBottomUp(shellHwnds, anchor > 0 ? anchor : WindowsSyntheticWorkspacePlacementBackend.HWND_TOPMOST)
   }
 
   _readStackRanks() {
@@ -1028,7 +1032,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
     transitionAnchor := this._readTransitionAnchor()
     ranksByHwnd := this._readStackRanks()
     if (transitionAnchor < 0 || (transitionAnchor && !ranksByHwnd.Has(transitionAnchor)))
-      return this._verificationFailed("property=stack expected=visible-transition-cover actual=missing-cover")
+      return this._verificationFailed("property=stack expected=visible-transition-cover actual=missing-cover" (IsObject(this.DescribeTransitionBlocker) ? " blocker=" this.DescribeTransitionBlocker.Call() : ""))
     usesCovers := this._usesCovers()
     coverRanks := []
     for monitorNumber, coverRecord in this._coversByMonitor {

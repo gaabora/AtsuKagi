@@ -110,6 +110,7 @@ class SyntheticWorkspaces extends AKPlugin {
     if (this._useOverviewV2) {
       ; The active host owns the transition: the local WebView or the separate overview process.
       placementBackend.ReadTransitionAnchor := (*) => this._activeOverviewHost().GetTransitionAnchor()
+      placementBackend.DescribeTransitionBlocker := (*) => WindowsSyntheticWorkspaceOverviewTransitionLayer.DescribeBlocker()
       placementBackend.RepairTransitionAfterFocus := (focusHwnd) => this._activeOverviewHost().RepairTransitionAfterFocus(focusHwnd)
       this._configureOverviewTransition()
     }

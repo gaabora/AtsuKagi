@@ -247,7 +247,7 @@ class SyntheticWorkspaceContractStackBackend extends WindowsSyntheticWorkspacePl
         return false
       this.LocalRaiseCount += 1
       this._applyPosition(windowHwnd, insertAfter)
-      if (this.CloseAnchorOnRaise && windowHwnd = 401)
+      if (this.CloseAnchorOnRaise && windowHwnd = 401 && this.Live.Has(402))
         this.Live.Delete(402)
     }
     return true
@@ -736,7 +736,15 @@ class SyntheticWorkspacesWindowsContractTests {
     for request in backend.Deferred
       Yunit.Assert(request[2] = transitionHwnd, "without a shell the black cover still bounds foreign topmost")
     backend.Live.Delete(transitionHwnd)
-    Yunit.Assert(!backend.ApplyPlan(Map("windows", []))["success"] && !backend.FocusCount, "a missing layer must block new placement")
+    plan := Map("windows", [], "shellHwnds", [401, 402], "specialTopmostGroups", [[201, 202]], "focusHwnd", 201)
+    Yunit.Assert(backend.ApplyPlan(plan)["success"] && backend.ForegroundHwnd = 201 && plan["unsafeStack"], "a lost cover does not stop the placement or the focus, and asks for one stack repair")
+  }
+
+  T47_FailedStackStillMovesTheFocus() {
+    backend := SyntheticWorkspaceContractStackBackend()
+    backend.CloseAnchorOnRaise := true
+    result := backend.ApplyPlan(Map("windows", [], "shellHwnds", [401, 402], "specialTopmostGroups", [[201, 202]], "focusHwnd", 201))
+    Yunit.Assert(!result["success"] && result["unsafeStack"] && backend.FocusCount = 1 && backend.ForegroundHwnd = 201, "the focus must not stay on the old workspace, or the next reconciliation switches back")
   }
 
   T46_TransitionCoverRepairRequiresTheExactForegroundAndProcess() {

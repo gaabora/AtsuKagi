@@ -277,9 +277,21 @@ class WindowsSyntheticWorkspaceOverviewTransitionLayer {
     return WindowsSyntheticWorkspaceOverviewTransitionLayer.FindStackAnchor(windows, DllCall("GetCurrentProcessId", "UInt"), allowedFocusHwnd)
   }
 
+  ; The window that covered the cover in the last FindStackAnchor call, for the log: the program and the window class, never the title.
+  static LastBlockerHwnd := 0
+  static DescribeBlocker() {
+    windowHwnd := WindowsSyntheticWorkspaceOverviewTransitionLayer.LastBlockerHwnd
+    if (!windowHwnd)
+      return "none"
+    try return "app=" WinGetProcessName(windowHwnd) " windowClass=" WinGetClass(windowHwnd)
+    catch Any
+      return "closed-window"
+  }
+
   ; Verify the visible group in desktop stack order: the cover windows (entries {Hwnd, Bounds}, top first) of ownerPid are on top and nothing else covers them. Return the lowest cover window, or 0.
   ; Haribol also calls this for the cover of the separate overview process.
   static FindStackAnchor(windows, ownPid, allowedFocusHwnd:=0) {
+    WindowsSyntheticWorkspaceOverviewTransitionLayer.LastBlockerHwnd := 0
     if (!(windows is Array) || !windows.Length || !ownPid)
       return 0
     expected := 1
@@ -308,8 +320,10 @@ class WindowsSyntheticWorkspaceOverviewTransitionLayer {
           } else if (windowHwnd != allowedFocusHwnd || expected != 1 || !(DllCall("GetWindowLongW", "Ptr", windowHwnd, "Int", -20, "UInt") & 8)) {
             for entry in windows {
               area := entry.Bounds
-              if (Max(left, area["left"]) < Min(right, area["left"] + area["width"]) && Max(top, area["top"]) < Min(bottom, area["top"] + area["height"]))
+              if (Max(left, area["left"]) < Min(right, area["left"] + area["width"]) && Max(top, area["top"]) < Min(bottom, area["top"] + area["height"])) {
+                WindowsSyntheticWorkspaceOverviewTransitionLayer.LastBlockerHwnd := windowHwnd
                 return 0
+              }
             }
           }
         }
