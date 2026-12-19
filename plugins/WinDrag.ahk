@@ -242,7 +242,10 @@ class WinDrag extends AKPlugin {
     ctx := {}
     if (!this._initDragSession(&ctx, A_ThisFunc))
       return
+    this._runDrag(this._quickPositionWindow.Bind(this, ctx))
+  }
 
+  _quickPositionWindow(ctx) {
     if (!this.Config.ShowWindowContentOnQuickPosition)
       this._createOverlay()
 
@@ -280,8 +283,15 @@ class WinDrag extends AKPlugin {
     if (!this._initDragSession(&ctx, A_ThisFunc))
       return
 
-    try this._moveWindow(ctx)
+    try this._runDrag(this._moveWindow.Bind(this, ctx))
     finally this._destroyMoveGuides()
+  }
+
+  ; The drag loop and all timers of Haribol share one thread. A timer that runs during a drag stops the window until it ends, and a window check of Synthetic Workspaces can take 0.5 s or more. Critical holds the timers back until the drag ends.
+  _runDrag(dragLoop) {
+    previousCritical := Critical("On")
+    try dragLoop.Call()
+    finally Critical(previousCritical)
   }
 
   _moveWindow(ctx) {
@@ -495,12 +505,15 @@ class WinDrag extends AKPlugin {
   }
 
   EnterWindowResizingMode() { ;;;
-    RestoreOnResize := 1
-    Use9WindowAreasToResize := 0
-
     ctx := {}
     if (!this._initDragSession(&ctx, A_ThisFunc))
       return
+    this._runDrag(this._resizeWindow.Bind(this, ctx))
+  }
+
+  _resizeWindow(ctx) {
+    RestoreOnResize := 1
+    Use9WindowAreasToResize := 0
 
     ; ; Check window has sizing border 
     ; style := WinGetStyle("ahk_id " ctx.hwnd)
@@ -1548,17 +1561,15 @@ class WinDrag extends AKPlugin {
 
   initEscapeHook() {
     doNothingFn := this.doNothing
-    Hotkey("!Escape", doNothingFn)
-    Hotkey("Escape", doNothingFn)
+    ; With any modifier: the drag keys themselves (Alt+Shift by default) are still down when the user presses Escape.
+    Hotkey("*Escape", doNothingFn)
   }
 
   enableEscapeHook() {
-    Hotkey("!Escape", "On")
-    Hotkey("Escape", "On")
+    Hotkey("*Escape", "On")
   }
   disableEscapeHook() {
-    Hotkey("!Escape", "Off")
-    Hotkey("Escape", "Off")
+    Hotkey("*Escape", "Off")
   }
 
   doNothing(*) {

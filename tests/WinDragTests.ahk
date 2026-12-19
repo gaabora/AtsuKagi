@@ -4,6 +4,13 @@
 #Include Yunit\Stdout.ahk
 #Include DescriptorTestHelpers.ahk
 #Include ..\lib\WindowEdgeSnap.ahk
+#Include ..\lib\helpers.ahk
+#Include ..\includes\WindowsConstants.ahk
+#Include ..\plugins\WinDrag.ahk
+
+; The plugin base of the real program. The drag code needs nothing from it here.
+class AKPlugin {
+}
 
 
 if (A_Args.Length && A_Args[1] = "--cli")
@@ -13,6 +20,30 @@ else
 
 
 class WinDragTests {
+   T06_TimersWaitUntilTheDragEnds() {
+      runs := Map("count", 0)
+      timer := () => runs["count"] += 1
+      drag := {base: WinDrag.Prototype}
+      during := -1
+      SetTimer(timer, 10)
+      try {
+         loopBody() {
+            startedAt := A_TickCount
+            while (A_TickCount - startedAt < 200)
+               drag._pauseDragPoll()
+            during := runs["count"]
+         }
+         runs["count"] := 0
+         drag._runDrag(loopBody)
+         Yunit.Assert(during = 0, "a timer ran during the drag: " during)
+         Yunit.Assert(!A_IsCritical, "the thread is as before after the drag")
+         Sleep(60)
+         Yunit.Assert(runs["count"] > 0, "the timers run again after the drag")
+         try drag._runDrag((*) => Integer("failed drag"))
+         Yunit.Assert(!A_IsCritical, "also after an error")
+      } finally SetTimer(timer, 0)
+   }
+
    T01_PluginDescriptorContract() {
       AssertPluginSourceContract("WinDrag", [
          "EnterWindowMovingMode",

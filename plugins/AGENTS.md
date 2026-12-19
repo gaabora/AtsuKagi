@@ -30,6 +30,7 @@
 - Any plugin that applies a temporary border through `SetWindowBorderColor` must reset it through the same action so the Windows 10 fallback is cleaned up.
 - `WindowManager.ToggleWindowOnTop` must refuse enabling top-most state for maximized or fullscreen windows, while still allowing an existing top-most state to be disabled.
 - Mouse-driven plugins must extract the base key from `A_ThisHotkey` before calling key-state APIs.
+- WinDrag drag loops run under `Critical` (`_runDrag`), so no timer (a window check, a stack repair) stops the window during a drag. Start each new drag loop through `_runDrag`.
 - WinDrag drag loops write the window only when the pointer or a modifier key changes, and pause 1 to 2 ms between reads. Do not use AHK `Sleep` there: it takes about 15 ms and makes a drag less smooth.
 - WinDrag moves use the nearest screen or neighbor guide on each axis in visible-frame pixels. Only take neighbor edges on the pointer's monitor; use the optional Synthetic Workspaces eligibility check to omit other workspaces. While a guide is selected, draw a click-through, non-activating line and remove it when the drag ends. Keep resize gestures and existing snap zone actions separate.
 - `VirtualDesktopManager` selects its versioned accessor DLL through shared `GetWindowsRelease()` detection.
