@@ -1443,6 +1443,21 @@ class SyntheticWorkspacesOverviewTests {
     } finally fixture.Stop()
   }
 
+  T67a_AnExitReadsTheRevisionWithoutAFullSnapshot() {
+    fixture := SyntheticOverviewFixture()
+    try {
+      fixture.Overview.UseOverviewV2 := true
+      fixture.Overview.Show()
+      overview := fixture.Overview
+      full := overview.GetState()
+      lastState := overview._lastState
+      light := overview.GetState(false, true)
+      Yunit.Assert(light["commandRevision"] = full["commandRevision"] && overview._lastState = lastState, "the same state has the same revision, and the light read replaces nothing")
+      overview._draftRevision += 1
+      Yunit.Assert(overview.GetState(false, true)["commandRevision"] = full["commandRevision"] + 1, "a change still makes an old request stale")
+    } finally fixture.Stop()
+  }
+
   T67_V2ExitWaitsForBlackBeforeDrainAndClosesOnlyAfterCommit() {
     fixture := SyntheticOverviewFixture()
     try {

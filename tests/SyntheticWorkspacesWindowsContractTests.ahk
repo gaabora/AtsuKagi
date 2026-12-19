@@ -449,6 +449,14 @@ class SyntheticWorkspacesWindowsContractTests {
     elapsed := A_TickCount - startedAt
     Yunit.Assert(backend.Rects[1]["left"] = 5001 && backend.Rects[2]["left"] = 5002, "the wait ends only after the moves arrived")
     Yunit.Assert(elapsed >= 140 && elapsed < 600, "a window that refuses a size holds the switch for a short time only: " elapsed)
+    again := Map("windows", [Map("hwnd", 3)])
+    backend._writeQueuedFrames([Map("plan", again["windows"][1], "frame", makeRect(900, 489))])
+    startedAt := A_TickCount
+    backend._waitForFrames(again)
+    Yunit.Assert(backend.Order.Length = 4 && A_TickCount - startedAt < 100, "the same refused size is sent again, but the next switch does not wait for it")
+    other := Map("windows", [Map("hwnd", 3)])
+    backend._writeQueuedFrames([Map("plan", other["windows"][1], "frame", makeRect(900, 480))])
+    Yunit.Assert(other["windows"][1].Has("queuedFrame"), "a new size gets its own wait")
   }
 
   T_OffscreenStackNeedsNoCoversAndIgnoresHiddenWindowOrder() {

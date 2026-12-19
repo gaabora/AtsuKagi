@@ -1016,6 +1016,7 @@ class SyntheticWorkspaceRuntime {
     checkingSelection := false
     lastFailureReason := "workspace switch verification failed"
     nativeApplyAttempted := false
+    placementPresented := false
     try {
       this.SetReconciliationPaused(true)
       if (!this._tryRefreshCachedSwitchWindows(traceDetails))
@@ -1143,6 +1144,12 @@ class SyntheticWorkspaceRuntime {
         checkingSelection := true
         throw ValueError(lastFailureReason)
       }
+      ; The windows are in place. Start the reveal now: the check below and the read-back only read the windows, and a slow program makes them take half a second. A focus request that is still in progress can bring its window up late, so that case waits for the check.
+      if (applySucceeded && IsObject(onPlacementCommitted) && !plan.Get("pendingFocusShellRaise", false) && !IsObject(plan["resizeWindow"]) && !this._windowEventDeliveryFailed && this.IsRunning() && this.IsSwitchingEnabled()) {
+        this._waitForWallpaper(traceDetails)
+        placementPresented := true
+        try onPlacementCommitted.Call()
+      }
       verified := false
       if (applySucceeded) {
         this._setTransactionPhase("verify")
@@ -1165,8 +1172,7 @@ class SyntheticWorkspaceRuntime {
       if (!this._transactionGuard || this._activePlan != plan || !this.IsRunning())
         throw Error("Synthetic workspace switch was stopped during placement")
       if (applySucceeded && verified && this.IsSwitchingEnabled()) {
-        ; The windows are in place. Start the overview reveal now: the read-back only reads the windows and can take half a second.
-        if (IsObject(onPlacementCommitted)) {
+        if (IsObject(onPlacementCommitted) && !placementPresented) {
           this._waitForWallpaper(traceDetails)
           placementPresented := true
           try onPlacementCommitted.Call()
@@ -1197,7 +1203,7 @@ class SyntheticWorkspaceRuntime {
         return true
       }
       ; This pass is partial, but the catch below still commits it. The windows do not move any more, so do not hold the cover for the read-back.
-      if (IsObject(onPlacementCommitted) && !plan.Get("resizeRestored", false)) {
+      if (IsObject(onPlacementCommitted) && !placementPresented && !plan.Get("resizeRestored", false)) {
         this._waitForWallpaper(traceDetails)
         placementPresented := true
         try onPlacementCommitted.Call()
@@ -1279,7 +1285,7 @@ class SyntheticWorkspaceRuntime {
             this.PlacementBackend.CompleteTransaction(plan["transactionId"])
         } finally this.SetReconciliationPaused(false)
         if (committed) {
-          if (IsObject(onPlacementCommitted) && !(IsSet(placementPresented) && placementPresented)) {
+          if (IsObject(onPlacementCommitted) && !placementPresented) {
             this._waitForWallpaper(traceDetails)
             try onPlacementCommitted.Call()
           }

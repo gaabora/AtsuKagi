@@ -342,6 +342,9 @@ class SyntheticWorkspaces extends AKPlugin {
 
   _init() {
     this._reportStartupStage("Preparing overview input settings")
+    ; An attached debugger makes script code 4 to 5 times slower, so the times in this log are not the normal ones.
+    if (RegExMatch(DllCall("GetCommandLineW", "WStr"), "i)\s/Debug(=|\s)") && IsObject(this._diagnostics))
+      this._diagnostics.Write("startup.debugger", Map("result", "attached", "reason", "Script code runs 4 to 5 times slower"), -1, "warning")
     this._configureOverviewOptions()
     if (this._stateLoadWarning)
       this.outputDebugLine(SyntheticWorkspaces.LOG_WARNING, "Workspace state could not be loaded. The saved file was not changed and automatic saves are blocked.", Map("source", "SyntheticWorkspaces"))

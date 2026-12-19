@@ -778,7 +778,7 @@ class SyntheticWorkspacesSwitchTests {
       placement.OnVerify := (*) => events.Push("verify")
       events.Length := 0
       Yunit.Assert(runtime.SwitchWorkspace(destination, 0, (*) => events.Push("present")), "the switch should commit")
-      Yunit.Assert(events.Length >= 3 && events[1] = "wallpaper:C:\Pictures\east.png" && events[2] = "verify" && events[3] = "present", "the picture changes before placement and the reveal")
+      Yunit.Assert(events.Length >= 3 && events[1] = "wallpaper:C:\Pictures\east.png" && events[2] = "present" && events[3] = "verify", "the picture changes before placement and the reveal")
       Yunit.Assert(known.Count = 2 && known.Has("c:\pictures\west.png"), "the backend knows the pictures of all workspaces")
       runtime.Stop()
       Yunit.Assert(events[events.Length] = "restore", "stop puts the Windows wallpaper back")
@@ -836,7 +836,7 @@ class SyntheticWorkspacesSwitchTests {
       placement.OnVerify := (*) => events.Push("verify")
       events.Length := 0
       Yunit.Assert(runtime.SwitchWorkspace(destination), "the switch should commit")
-      Yunit.Assert(events.Length >= 3 && events[1] = "cover" && events[2] = "verify" && events[3] = "reveal", "cover, then the windows, then the fade")
+      Yunit.Assert(events.Length >= 3 && events[1] = "cover" && events[2] = "reveal" && events[3] = "verify", "cover, then the windows, then the fade, then the check")
       reveals := 0
       for eventName in events
         reveals += eventName = "reveal"
@@ -885,8 +885,8 @@ class SyntheticWorkspacesSwitchTests {
       runtime.Stop()
    }
 
-   ; The reveal starts as soon as verify finds the windows in place. The read-back, commit, cleanup and save come after it.
-   T01b_PresentVerifiedDesktopBeforeReadBackAndSave() {
+   ; The reveal starts as soon as the windows are placed. The check, read-back, commit, cleanup and save come after it. Only a focus request that is still in progress holds the reveal until the check.
+   T01b_PresentPlacedDesktopBeforeCheckReadBackAndSave() {
       model := CreateSyntheticWorkspaceSwitchModel()
       destination := model.GetWorkspaceIdForSlot("e")
       snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(103)])
@@ -904,8 +904,8 @@ class SyntheticWorkspacesSwitchTests {
          throw Error("test presentation failure")
       }
       Yunit.Assert(runtime.FocusWorkspaceWindow(record.RuntimeRecordId, 0, present), "a visual callback error must not fail the verified selection")
-      Yunit.Assert(events.Length = 4 && events[1] = "verify" && InStr(events[2], "present:") = 1 && events[3] = "cleanup:1" && events[4] = "save:0:1",
-         "verify, present, then commit, clear pending state, and schedule the save while still busy")
+      Yunit.Assert(events.Length = 4 && InStr(events[1], "present:") = 1 && events[2] = "verify" && events[3] = "cleanup:1" && events[4] = "save:0:1",
+         "present, verify, then commit, clear pending state, and schedule the save while still busy")
       Yunit.Assert(model.GetActiveWorkspaceId() = destination, "the switch still commits after the early present")
       Yunit.Assert(!runtime.IsBusy() && runtime.IsSwitchingEnabled() && snapshots.SingleReadCount > 0)
       events.Length := 0
@@ -913,7 +913,11 @@ class SyntheticWorkspacesSwitchTests {
       north := model.GetWorkspaceIdForSlot("n")
       Yunit.Assert(runtime.SwitchWorkspace(north, 0, present), "an unconfirmed placement is accepted, not refused")
       Yunit.Assert(model.GetActiveWorkspaceId() = north && runtime.IsSwitchingEnabled() && !placement.RollbackCount)
-      Yunit.Assert(events.Length >= 4 && events[1] = "verify" && InStr(events[events.Length], "save:"), "an accepted partial placement still presents and saves")
+      Yunit.Assert(events.Length >= 4 && InStr(events[1], "present:") = 1 && events[2] = "verify" && InStr(events[events.Length], "save:"), "an accepted partial placement presents once and saves")
+      events.Length := 0
+      placement.VerifyResults := []
+      placement.OnApply := (plan, backend) => plan["pendingFocusShellRaise"] := true
+      Yunit.Assert(runtime.SwitchWorkspace(destination, 0, present) && events[1] = "verify" && InStr(events[2], "present:") = 1, "a late focus change is hidden until the check")
       runtime.Stop()
    }
 

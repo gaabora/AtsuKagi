@@ -319,7 +319,7 @@ class SyntheticWorkspaceOverviewRuntime {
 
   GetSelfTestState() => this._lastState is Map ? this._clone(this._lastState) : 0
 
-  GetState(profile:=false) {
+  GetState(profile:=false, revisionOnly:=false) {
     if (this._runtimeIsBusy() || this._buildingState) {
       if (IsObject(this._lastState))
         return this._clone(this._lastState)
@@ -329,7 +329,7 @@ class SyntheticWorkspaceOverviewRuntime {
     pausesBackground := HasMethod(this.Runtime, "BeginOverviewCommand")
     if (pausesBackground)
       this.Runtime.BeginOverviewCommand()
-    try return this._buildState(profile)
+    try return this._buildState(profile, revisionOnly)
     finally {
       this._buildingState := false
       if (pausesBackground)
@@ -337,7 +337,7 @@ class SyntheticWorkspaceOverviewRuntime {
     }
   }
 
-  _buildState(profile) {
+  _buildState(profile, revisionOnly:=false) {
     startedAt := profile ? this._diagnosticNow() : -1
     state := this._projectState()
     if (this.UseOverviewV2) {
@@ -346,10 +346,10 @@ class SyntheticWorkspaceOverviewRuntime {
     }
     if (profile)
       this._trace("overview.project", Map("count", this.Runtime.Cache.Count()), startedAt)
-    return this._publishSnapshot(state, profile)
+    return this._publishSnapshot(state, profile, revisionOnly)
   }
 
-  _publishSnapshot(state, profile) {
+  _publishSnapshot(state, profile, revisionOnly:=false) {
     startedAt := profile ? this._diagnosticNow() : -1
     commandFingerprint := this._commandFingerprint(state)
     if (commandFingerprint != this._lastCommandFingerprint) {
@@ -357,6 +357,11 @@ class SyntheticWorkspaceOverviewRuntime {
       this._lastCommandFingerprint := commandFingerprint
     }
     state["commandRevision"] := this._commandRevision
+    if (revisionOnly) {
+      if (profile)
+        this._trace("overview.revision", Map("currentRevision", this._commandRevision), startedAt)
+      return state
+    }
     fingerprint := this._json(state) "|" this.Runtime.Model.GetRevision()
     if (fingerprint != this._lastFingerprint) {
       this._revision := Max(this._revision + 1, this.Runtime.Model.GetRevision())
@@ -495,11 +500,12 @@ class SyntheticWorkspaceOverviewRuntime {
           return this._reply(false, requestId, "workspace-busy", "Wait for the workspace window updates to finish")
         if (!this.Runtime.IsSwitchingEnabled() && commandName != "SetWorkspaceAppearance")
           return this._rememberReply(requestId, requestFingerprint, this._reply(false, requestId, "workspace-stopped", this._stoppedMessage()))
-        state := this.GetState(commandName != "SetWorkspaceAppearance")
+        ; An exit needs only the command revision. The full snapshot is the slowest script work before a switch.
+        state := this.GetState(commandName != "SetWorkspaceAppearance", IsObject(transition))
         if (payload["basedOnRevision"] != state["commandRevision"])
           return this._rememberReply(requestId, requestFingerprint, this._reply(false, requestId, "stale-revision", "The workspace state changed. Select the item again"))
       }
-      if (this.UseOverviewV2 && commandName = "CloseWorkspaceOverview" && this.Runtime.IsSwitchingEnabled() && payload["basedOnRevision"] != this.GetState()["commandRevision"])
+      if (this.UseOverviewV2 && commandName = "CloseWorkspaceOverview" && this.Runtime.IsSwitchingEnabled() && payload["basedOnRevision"] != this.GetState(false, IsObject(transition))["commandRevision"])
         return this._reply(false, requestId, "stale-revision", "The workspace state changed. Try again")
       switch commandName {
         case "SwitchWorkspace":

@@ -35,6 +35,8 @@ class WindowsSyntheticWorkspacePlacementBackend {
     this.InactiveWindowHandling := inactiveWindowHandling
     this._hiddenByHwnd := Map()
     this._hungMoveTargets := Map()
+    ; The last size request that each window refused, so a switch waits for it only once.
+    this._refusedFrames := Map()
     this.LastVerificationError := ""
     this.ReadTransitionAnchor := 0
     this.RepairTransitionAfterFocus := 0
@@ -828,10 +830,21 @@ class WindowsSyntheticWorkspacePlacementBackend {
         failed.Push(entry)
         continue
       }
-      if (before.Count && !this._rectsMatch(before, entry["frame"], 0))
-        entry["plan"]["queuedFrame"] := {Before: before, Target: entry["frame"]}
+      if (before.Count && !this._rectsMatch(before, entry["frame"], 0)) {
+        queued := {Before: before, Target: entry["frame"], Key: this._frameRequestKey(before, entry["frame"])}
+        ; The window refused exactly this change the last time, for example a size below its minimum. The request is sent again, but nothing waits for it.
+        if (this._refusedFrames.Get(entry["plan"]["hwnd"], "") != queued.Key)
+          entry["plan"]["queuedFrame"] := queued
+      }
     }
     return failed
+  }
+
+  _frameRequestKey(before, target) {
+    key := ""
+    for rect in [before, target]
+      key .= rect["left"] "," rect["top"] "," rect["width"] "," rect["height"] ";"
+    return key
   }
 
   ; Wait until each queued move took effect. A window can choose another size than the plan asks, so any change of its rectangle counts. A window that stays in its place can refuse the size without any change; it gets a short wait only.
@@ -851,8 +864,12 @@ class WindowsSyntheticWorkspacePlacementBackend {
         if (!current.Count || !this._rectsMatch(current, queued.Before, 0))
           continue
         samePlace := queued.Before["left"] = queued.Target["left"] && queued.Before["top"] = queued.Target["top"]
-        if (elapsed >= (samePlace ? WindowsSyntheticWorkspacePlacementBackend.RefusedSizeSettleMs : WindowsSyntheticWorkspacePlacementBackend.FrameSettleMs) || !this._isResponsiveWindow(windowPlan["hwnd"]))
+        if (elapsed >= (samePlace ? WindowsSyntheticWorkspacePlacementBackend.RefusedSizeSettleMs : WindowsSyntheticWorkspacePlacementBackend.FrameSettleMs) || !this._isResponsiveWindow(windowPlan["hwnd"])) {
+          ; Only a size can be refused for good. A window that did not move yet can still move.
+          if (samePlace && elapsed >= WindowsSyntheticWorkspacePlacementBackend.RefusedSizeSettleMs && this._isResponsiveWindow(windowPlan["hwnd"]))
+            this._refusedFrames[windowPlan["hwnd"]] := queued.Key
           continue
+        }
         remaining.Push(windowPlan)
       }
       waiting := remaining
