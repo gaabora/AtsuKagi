@@ -33,6 +33,11 @@ class WindowsSyntheticOverviewProcessProxy {
     this._pollTimer := 0
     this._pumping := false
     this._transition := 0
+    ; The monitors of the overview that opens now, until the worker reports them. Without them Haribol sends no window pictures after an open, and the map and its zoom show only colors.
+    this._openingMonitors := []
+    this._warmReader := 0
+    ; The answer of a started cover, when the poll timer read it before AwaitDesktopTransition.
+    this._coverReply := 0
     this._held := []
     this._waitingThumbnails := Map()
     this.LastPacketAt := 0
@@ -69,14 +74,37 @@ class WindowsSyntheticOverviewProcessProxy {
       throw TypeError("The overview command callback is required")
     this._commandCallback := commandCallback
     payload := Map("state", state, "dimOtherMonitors", !!dimOtherMonitors, "showOnAllMonitors", !!showOnAllMonitors,
-      "transitionMode", this.DesktopTransitionMode, "motionMode", this.MotionMode, "revealMs", Max(0, Integer(this.RevealDesktopMs)))
+      "transitionMode", this.DesktopTransitionMode, "motionMode", this.MotionMode, "revealMs", Max(0, Integer(this.RevealDesktopMs)), "warm", this._readWarmGenerations(state))
     ; Haribol has the foreground after the hotkey. Let the worker take it, so its overview gets the keyboard.
     this._allowForeground()
     if (!this._send("open", payload))
       throw Error(this.LastError)
     this._isOpen := true
+    this._report["previewMonitors"] := []
+    this._openingMonitors := []
+    if (IsObject(this._iconHost) && HasMethod(this._iconHost, "GetOpeningMonitors"))
+      try this._openingMonitors := this._iconHost.GetOpeningMonitors(showOnAllMonitors)
     this.LastError := ""
     return true
+  }
+
+  ; The page of the worker keeps the pictures of the last overview. Name the ones that are still current, so they show in the first frame and their data does not cross the channel again.
+  _readWarmGenerations(state) {
+    warm := Map()
+    reader := this._warmReader
+    this._warmReader := 0
+    if (!IsObject(reader))
+      return warm
+    for workspace in state.Get("workspaces", []) {
+      for card in workspace.Get("windows", []) {
+        runtimeRecordId := card.Get("runtimeRecordId", "")
+        try {
+          if (runtimeRecordId != "" && (generation := reader.Call(runtimeRecordId)))
+            warm[runtimeRecordId] := generation
+        }
+      }
+    }
+    return warm
   }
 
   Hide(keepTransition:=false) {
@@ -167,13 +195,17 @@ class WindowsSyntheticOverviewProcessProxy {
   ForgetThumbnail(runtimeRecordId, generation) => this._sendWhileOpen("forget-thumbnail", Map("runtimeRecordId", runtimeRecordId, "generation", generation))
 
   SetWarmThumbnailReader(reader) {
+    this._warmReader := reader
   }
 
   ; Icons are read from native windows, so Haribol reads them and puts them in the state.
   ResolveIcon(record) => IsObject(this._iconHost) ? this._iconHost.ResolveIcon(record) : ""
 
   ; The worker covers the desktop with its own topmost windows and names them. Haribol waits here, as with the local overview, and then checks the window stack itself.
-  BeginDesktopTransition(workspaceId:="", readWarmFrame:=0) {
+  BeginDesktopTransition(workspaceId:="", readWarmFrame:=0) => this.StartDesktopTransition(workspaceId) && this.AwaitDesktopTransition()
+
+  ; Start the motion and the cover in the worker and return at once, so Haribol prepares the switch at the same time. AwaitDesktopTransition must return true before a window moves.
+  StartDesktopTransition(workspaceId:="") {
     if (!this._isOpen || this.Broken || IsObject(this._transition)) {
       this.LastError := "The overview is not ready for a desktop transition"
       return false
@@ -181,7 +213,25 @@ class WindowsSyntheticOverviewProcessProxy {
     fadeMs := Max(0, Integer(this.FadeToBlackMs))
     if (!this._send("transition-begin", Map("workspaceId", workspaceId, "fadeMs", fadeMs, "revealMs", Max(0, Integer(this.RevealDesktopMs)), "mode", this.DesktopTransitionMode, "motionMode", this.MotionMode)))
       return false
-    ready := this._waitForPacket("transition-ready", fadeMs + WindowsSyntheticOverviewProcessProxy.TRANSITION_EXTRA_MS)
+    this._coverReply := 0
+    this._transition := {Windows: [], Phase: "pending", Deadline: A_TickCount + fadeMs + WindowsSyntheticOverviewProcessProxy.TRANSITION_EXTRA_MS}
+    if (this._flush())
+      return true
+    this._transition := 0
+    return false
+  }
+
+  AwaitDesktopTransition() {
+    if (!IsObject(this._transition))
+      return false
+    if (this._transition.Phase != "pending")
+      return true
+    deadline := this._transition.Deadline
+    this._transition.Phase := "waiting"
+    ; The preparation can take longer than the cover. Always read the channel once more.
+    ready := this._waitForPacket("transition-ready", Max(50, deadline - A_TickCount))
+    this._transition := 0
+    this._coverReply := 0
     windows := IsObject(ready) && ready.Get("ok", false) ? this._readTransitionWindows(ready.Get("windows", [])) : []
     if (!windows.Length) {
       this.LastError := IsObject(ready) ? "The overview process could not cover the desktop: " ready.Get("error", "") : "The overview process did not cover the desktop in time"
@@ -202,6 +252,9 @@ class WindowsSyntheticOverviewProcessProxy {
   }
 
   FinishDesktopTransition(success) {
+    ; The answer of a started cover must not stay in the channel for the next transition.
+    if (IsObject(this._transition) && this._transition.Phase = "pending")
+      this.AwaitDesktopTransition()
     transition := this._transition
     this._transition := 0
     if (!IsObject(transition) || this.Broken)
@@ -215,6 +268,8 @@ class WindowsSyntheticOverviewProcessProxy {
   GetTransitionAnchor() {
     if (!IsObject(this._transition))
       return 0
+    if (this._transition.Phase = "pending" && !this.AwaitDesktopTransition())
+      return -1
     anchor := this._findAnchor()
     return anchor ? anchor : -1
   }
@@ -259,6 +314,8 @@ class WindowsSyntheticOverviewProcessProxy {
     loop {
       if (!this._flush())
         return 0
+      if (kind = "transition-ready" && IsObject(this._coverReply))
+        return this._coverReply
       for index, packet in this._held {
         if (packet["kind"] = kind) {
           this._held.RemoveAt(index)
@@ -276,7 +333,7 @@ class WindowsSyntheticOverviewProcessProxy {
   GetVisiblePreviewMonitors() {
     monitors := []
     if (this._isOpen) {
-      for monitor in this._report["previewMonitors"]
+      for monitor in (this._report["previewMonitors"].Length ? this._report["previewMonitors"] : this._openingMonitors)
         monitors.Push(monitor)
     }
     return monitors
@@ -339,7 +396,9 @@ class WindowsSyntheticOverviewProcessProxy {
           if (IsObject(this.OnReady))
             try this.OnReady.Call()
         case "opened", "alive", "pong", "transition-ready":
-          ; transition-ready here is late: BeginDesktopTransition already gave up and asked the worker to reveal.
+          if (packet["kind"] = "transition-ready" && IsObject(this._transition) && (this._transition.Phase = "pending" || this._transition.Phase = "waiting"))
+            this._coverReply := payload
+          ; Any other transition-ready here is late: BeginDesktopTransition already gave up and asked the worker to reveal.
           ; Only proof that the worker still runs; LastPacketAt is set above.
           handled += 0
         default:

@@ -560,6 +560,15 @@ class WindowsSyntheticWorkspaceOverviewHost {
     }
   }
 
+  ; The monitors that an overview would use if it opened now.
+  GetOpeningMonitors(showOnAllMonitors:=false) {
+    monitors := this._monitorBackend.ReadMonitors()
+    opening := []
+    for monitor in (showOnAllMonitors ? monitors : [this._selectMonitor(monitors)])
+      opening.Push(this._monitorRectangle(monitor))
+    return opening
+  }
+
   GetVisiblePreviewMonitors() {
     monitors := []
     if (!this._isOpen)

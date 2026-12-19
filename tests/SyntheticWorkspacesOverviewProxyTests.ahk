@@ -216,6 +216,39 @@ class SyntheticWorkspacesOverviewProxyTests {
     Yunit.assert(this.Proxy.GetTransitionAnchor() = 0 && !this.Proxy.FinishDesktopTransition(true), "the transition ends once")
   }
 
+  T08c_HaribolPreparesTheSwitchWhileTheWorkerCovers() {
+    this.Proxy.Open(this.Callback, Map())
+    Yunit.assert(this.Proxy.StartDesktopTransition("workspace-2") && this.Channel.Last()["kind"] = "transition-begin", "the start does not wait for the cover")
+    cover := [Map("hwnd", 901, "left", 0, "top", 0, "width", 1920, "height", 1080)]
+    this.Channel.Receive("transition-ready", Map("ok", true, "error", "", "windows", cover))
+    Yunit.assert(this.Proxy.AwaitDesktopTransition() && this.Proxy.GetTransitionAnchor() = 901)
+    Yunit.assert(this.Proxy.FinishDesktopTransition(true))
+    Yunit.assert(this.Proxy.StartDesktopTransition("workspace-2"))
+    this.Channel.Receive("transition-ready", Map("ok", true, "error", "", "windows", cover))
+    Yunit.assert(this.Proxy.FinishDesktopTransition(false) && !this.Channel.Last()["payload"]["success"], "a switch that stops early reveals the overview")
+    Yunit.assert(!this.Proxy._held.Length && !this.Proxy.AwaitDesktopTransition(), "no old answer stays for the next transition")
+    Yunit.assert(this.Proxy.StartDesktopTransition("workspace-2"))
+    this.Channel.Receive("transition-ready", Map("ok", true, "error", "", "windows", cover))
+    this.Proxy.Pump()
+    Yunit.assert(this.Proxy.AwaitDesktopTransition() && this.Proxy.GetTransitionAnchor() = 901, "the poll timer can read the answer first, for example after an exit with a key")
+  }
+
+  ; Without the monitors at once, Haribol sent no pictures after an open, and the map and its zoom were only colors.
+  T08d_TheOpenKnowsItsMonitorsAndItsCurrentPicturesAtOnce() {
+    monitor := Map("key", "one", "left", 0, "top", 0, "width", 1920, "height", 1080)
+    this.Proxy._iconHost := {GetOpeningMonitors: (owner, showOnAll) => [monitor]}
+    this.Proxy.SetWarmThumbnailReader((runtimeRecordId) => runtimeRecordId = "runtime-1" ? 7 : 0)
+    state := Map("workspaces", [Map("windows", [Map("runtimeRecordId", "runtime-1"), Map("runtimeRecordId", "runtime-2")])])
+    this.Proxy.Open(this.Callback, state)
+    warm := this.Channel.Last()["payload"]["warm"]
+    Yunit.assert(warm.Count = 1 && warm["runtime-1"] = 7, "only a current picture is named")
+    this.Channel.Receive("report", Map("hwnds", [], "foregroundHwnd", 0, "editorFocused", false, "previewMonitors", []))
+    this.Proxy.Pump()
+    Yunit.assert(this.Proxy.GetVisiblePreviewMonitors().Length = 1, "a late report of the last close does not hide the pictures")
+    this.Proxy.Hide()
+    Yunit.assert(!this.Proxy.GetVisiblePreviewMonitors().Length)
+  }
+
   T08b_ARefusedOrLateCoverIsRevealedAndTheSwitchStops() {
     this.Proxy.Open(this.Callback, Map())
     this.Channel.Receive("transition-ready", Map("ok", false, "error", "The overview no longer has focus", "windows", []))

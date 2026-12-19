@@ -115,6 +115,8 @@ class WindowsSyntheticOverviewProcessWorker {
           this.SetMotionMode(payload)
           ; The opening zoom uses the reveal time.
           this.Host.RevealDesktopMs := Max(0, Min(500, Integer(payload.Get("revealMs", this.Host.RevealDesktopMs))))
+          warm := payload.Get("warm", 0)
+          this.Host.SetWarmThumbnailReader((runtimeRecordId) => warm is Map ? warm.Get(runtimeRecordId, 0) : 0)
           this.Host.Open(this.HandleCommand.Bind(this), state, !!payload.Get("dimOtherMonitors", true), !!payload.Get("showOnAllMonitors", false))
           this.Pipe.Send("opened", Map("hwnd", this.Host.GetHostHwnd(), "session", state.Get("overviewSessionId", 0)))
           this.LastReport := ""

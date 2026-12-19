@@ -506,6 +506,26 @@ class SyntheticWorkspacesSwitchTests {
          Yunit.assert(placement.ApplyCount = applies + 1 && model.GetActiveWorkspaceId() = destination && runtime.IsSwitchingEnabled() && !placement.RollbackCount, "one apply, no retry, no rollback")
       } finally runtime.Stop()
    }
+   T02a_NoWindowMovesBeforeTheCoverIsReady() {
+      model := CreateSyntheticWorkspaceSwitchModel()
+      placement := SyntheticWorkspacePlacementBackendTestDouble()
+      snapshots := SyntheticWorkspaceSwitchSnapshotBackendTestDouble([CreateSyntheticWorkspaceSwitchSnapshot(1503)])
+      runtime := SyntheticWorkspaceRuntime(model, snapshots, 0, 0, placement)
+      runtime.Start()
+      try {
+         applies := placement.ApplyCount
+         source := model.GetActiveWorkspaceId()
+         destination := model.GetWorkspaceIdForSlot("e")
+         runtime.AwaitCover := () => false
+         refused := ""
+         try runtime.SwitchWorkspace(destination)
+         catch Error as switchError
+            refused := switchError.Message
+         Yunit.assert(InStr(refused, "could not start") && placement.ApplyCount = applies && model.GetActiveWorkspaceId() = source && runtime.IsSwitchingEnabled(), "a missing cover stops only this switch: " refused)
+         runtime.AwaitCover := () => placement.ApplyCount = applies
+         Yunit.assert(runtime.SwitchWorkspace(destination) && placement.ApplyCount = applies + 1 && model.GetActiveWorkspaceId() = destination)
+      } finally runtime.Stop()
+   }
    T02_UnconfirmedPlacementCommitsTheDestinationAndLogsIt() {
       model := CreateSyntheticWorkspaceSwitchModel()
       placement := SyntheticWorkspacePlacementBackendTestDouble()

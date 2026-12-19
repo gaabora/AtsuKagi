@@ -94,6 +94,8 @@ class SyntheticWorkspaceRuntime {
     this._finishingTransaction := false
     this._overviewCommandDepth := 0
     this._overviewTransitionPending := false
+    ; Set while the cover of an overview exit still goes up. A switch calls it before it moves the first window.
+    this.AwaitCover := 0
     ; True while the overview is open or closing. Background stack repair waits until it closes, then runs once.
     this._overviewOpen := false
     this._eventUpdatesPending := false
@@ -1100,6 +1102,10 @@ class SyntheticWorkspaceRuntime {
       if (traceDestination) {
         plan["captureDestinationBands"] := true
         this._traceDestinationWindows(plan, traceDetails, false, priorCoverSample)
+      }
+      if (IsObject(this.AwaitCover) && !this.AwaitCover.Call()) {
+        checkingSelection := true
+        throw ValueError("The desktop transition could not start. The workspace was not changed.")
       }
       this._markPlanPending(plan)
       this._activePlan := plan

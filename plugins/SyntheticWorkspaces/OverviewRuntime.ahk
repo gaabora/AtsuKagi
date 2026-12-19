@@ -666,6 +666,13 @@ class SyntheticWorkspaceOverviewRuntime {
       return 0
     sessionId := this._overviewSessionId
     startedAt := this._diagnosticNow()
+    if (HasMethod(this.Host, "StartDesktopTransition") && this.Runtime.HasProp("AwaitCover")) {
+      if (!this.Host.StartDesktopTransition(workspaceId))
+        throw Error("The desktop transition could not start. The workspace was not changed.")
+      transition := {Context: context, BlackAt: startedAt, Finished: false, Pending: true, StartedAt: startedAt, SessionId: sessionId}
+      this.Runtime.AwaitCover := this._awaitDesktopTransition.Bind(this, transition)
+      return transition
+    }
     ready := false
     canGuard := HasMethod(this.Runtime, "SetOverviewTransitionPending")
     if (canGuard)
@@ -690,13 +697,31 @@ class SyntheticWorkspaceOverviewRuntime {
         return 0
       throw Error("The desktop transition could not start. The workspace was not changed.")
     }
-    return {Context: context, BlackAt: this._diagnosticNow(), Finished: false}
+    return {Context: context, BlackAt: this._diagnosticNow(), Finished: false, Pending: false}
+  }
+
+  ; The switch calls this after its preparation and before it moves a window. False: the desktop is not covered, and no window may move.
+  _awaitDesktopTransition(transition) {
+    if (!transition.Pending)
+      return true
+    transition.Pending := false
+    ready := false
+    try ready := this.Host.AwaitDesktopTransition()
+    details := transition.Context.Clone()
+    details["result"] := ready ? "ready" : "unavailable"
+    if (!ready && this.Host.HasProp("LastError"))
+      details["reason"] := SyntheticWorkspaceDiagnostics.SafeText(this.Host.LastError)
+    this._trace("overview.transition.cover", details, transition.StartedAt, ready ? "debug" : "error")
+    transition.BlackAt := this._diagnosticNow()
+    return ready && this._open && this._running && transition.SessionId = this._overviewSessionId
   }
 
   _finishDesktopTransition(transition, success) {
     if (!IsObject(transition) || transition.Finished)
       return
     transition.Finished := true
+    if (this.Runtime.HasProp("AwaitCover"))
+      this.Runtime.AwaitCover := 0
     revealed := false
     try revealed := this.Host.FinishDesktopTransition(success)
     details := transition.Context.Clone()
