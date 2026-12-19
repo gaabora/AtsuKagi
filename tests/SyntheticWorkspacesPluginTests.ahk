@@ -402,6 +402,30 @@ class SyntheticWorkspacesPluginTests {
       } finally plugin._shutdown()
    }
 
+   T15a_ABrokenOverviewProcessStartsAgainButNotForever() {
+      plugin := SyntheticWorkspaces(Map(), SyntheticWorkspaceService(0, SyntheticWorkspaceRuntimeTestDouble(), SyntheticWorkspaceOverviewTestDouble()))
+      try {
+         plugin._init()
+         stop := () => (IsObject(plugin._overviewProcessRestartTimer) ? SetTimer(plugin._overviewProcessRestartTimer, 0) : 0)
+         loop 3 {
+            plugin._overviewProcess := {Ready: true, Close: (*) => true}
+            plugin._dropOverviewProcess("test")
+            Yunit.assert(IsObject(plugin._overviewProcessRestartTimer) && plugin._overviewProcessRestarts.Length = A_Index)
+            stop()
+            plugin._overviewProcessRestartTimer := 0
+         }
+         plugin._overviewProcess := {Ready: true, Close: (*) => true}
+         plugin._dropOverviewProcess("test")
+         Yunit.assert(!plugin._overviewProcessRestartTimer, "three restarts in ten minutes at most")
+         plugin._overviewProcessRestarts := []
+         plugin._overviewProcess := {Ready: false, Close: (*) => true}
+         plugin._dropOverviewProcess("The overview process did not start in time")
+         plugin._overviewProcess := {Ready: true, Close: (*) => true}
+         plugin._dropOverviewProcess("Haribol is closing")
+         Yunit.assert(!plugin._overviewProcessRestarts.Length, "a process that never started, and a normal exit, need no restart")
+      } finally plugin._shutdown()
+   }
+
    T16_StopDuringRuntimeStartupCleansUpAndCancelsPublication() {
       workspaceRuntime := SyntheticWorkspaceCancellingRuntimeTestDouble()
       overviewRuntime := SyntheticWorkspaceOverviewTestDouble()

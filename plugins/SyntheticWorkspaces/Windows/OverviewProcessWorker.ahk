@@ -62,6 +62,7 @@ class WindowsSyntheticOverviewProcessWorker {
     if (!this.Pipe.CheckPeer())
       throw Error("Overview parent could not be checked")
     this.HiddenTest := hiddenTest
+    this.ParentPid := parentPid
     this.Host := WindowsSyntheticOverviewWorkerHost()
     this.Host.HiddenTest := hiddenTest
     this.State := Map()
@@ -145,6 +146,7 @@ class WindowsSyntheticOverviewProcessWorker {
           if (Type(requestId) = "String" && requestId != "" && this.Replies.Has(requestId))
             this.Replies[requestId] := payload.Get("response", Map("ok", false))
         case "hide":
+          DllCall("AllowSetForegroundWindow", "UInt", this.ParentPid)
           this.Host.Hide(!!payload.Get("keepTransition", false))
           this.LastReport := ""
         case "transition-begin":
@@ -154,6 +156,8 @@ class WindowsSyntheticOverviewProcessWorker {
           this.SetMotionMode(payload)
           workspaceId := payload.Get("workspaceId", "")
           ok := this.Host.BeginDesktopTransition(Type(workspaceId) = "String" ? workspaceId : "", 0)
+          ; The worker has the foreground now. Without this permission Windows can refuse the focus change that Haribol makes next, and the chosen window gets no keyboard.
+          DllCall("AllowSetForegroundWindow", "UInt", this.ParentPid)
           this.Pipe.Send("transition-ready", Map("ok", !!ok, "error", ok ? "" : this.Host.LastError, "windows", ok ? this.Host.TransitionWindows() : []))
         case "transition-finish":
           this.Host.FinishDesktopTransition(!!payload.Get("success", false))

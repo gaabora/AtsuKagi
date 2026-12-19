@@ -888,6 +888,28 @@ class SyntheticWorkspaces extends AKPlugin {
       try ProcessClose(this._overviewProcessPid)
     this._overviewProcessPid := 0
     try this._diagnostics.Write("overview.process", Map("result", "dropped", "reason", reason), -1, "warning")
+    if (IsObject(proxy) && proxy.Ready && reason != "Haribol is closing")
+      this._scheduleOverviewProcessRestart()
+  }
+
+  ; The local overview is slower, so one broken process must not decide for the whole run. Three restarts in ten minutes at most.
+  _scheduleOverviewProcessRestart() {
+    if (!this.HasOwnProp("_overviewProcessRestarts"))
+      this._overviewProcessRestarts := []
+    while (this._overviewProcessRestarts.Length && A_TickCount - this._overviewProcessRestarts[1] > 600000)
+      this._overviewProcessRestarts.RemoveAt(1)
+    if (this._overviewProcessRestarts.Length >= 3)
+      return false
+    this._overviewProcessRestarts.Push(A_TickCount)
+    this._overviewProcessRestartTimer := this._restartOverviewProcess.Bind(this)
+    SetTimer(this._overviewProcessRestartTimer, -2000)
+    return true
+  }
+
+  _restartOverviewProcess() {
+    this._overviewProcessRestartTimer := 0
+    if (this._exitRegistered && this._service.IsRunning())
+      this._startOverviewProcess()
   }
 
   ; Give the overview back to the local WebView. A running command keeps the host, so try again after it.
@@ -989,6 +1011,8 @@ class SyntheticWorkspaces extends AKPlugin {
     if (IsObject(this._prewarmTimer))
       SetTimer(this._prewarmTimer, 0)
     this._prewarmTimer := 0
+    if (this.HasOwnProp("_overviewProcessRestartTimer") && IsObject(this._overviewProcessRestartTimer))
+      SetTimer(this._overviewProcessRestartTimer, 0)
     if (IsObject(this._overviewProcess))
       try this._dropOverviewProcess("Haribol is closing")
     this._unregisterExitCallback()

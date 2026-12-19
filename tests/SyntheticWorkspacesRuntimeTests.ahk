@@ -164,7 +164,34 @@ class SyntheticWindowAppDataBackendDouble extends WindowsSyntheticWorkspaceWindo
    _readCachedIcon(executablePath) => 0
 }
 
+class SyntheticWindowFrameReaderDouble extends WindowsSyntheticWorkspaceFrameReader {
+   static FullReads := 0
+   static ReadVisibleFrame(windowHwnd) {
+      this.FullReads += 1
+      return super.ReadVisibleFrame(windowHwnd)
+   }
+}
+
 class SyntheticWorkspacesRuntimeTests {
+   T18a_ASettledFrameIsReadAgainOnlyAfterAMove() {
+      reader := SyntheticWindowFrameReaderDouble
+      probe := Gui("+ToolWindow")
+      probe.Show("NA Hide x40 y40 w300 h200")
+      try {
+         first := reader.ReadSettledFrame(probe.Hwnd)
+         reader.ReadSettledFrame(probe.Hwnd)
+         Yunit.assert(reader.FullReads = 2, "a frame right after a move can be old, so it is read again")
+         Sleep(WindowsSyntheticWorkspaceFrameReader.SETTLE_MS + 40)
+         reader.ReadSettledFrame(probe.Hwnd)
+         count := reader.FullReads
+         settled := reader.ReadSettledFrame(probe.Hwnd)
+         Yunit.assert(reader.FullReads = count && settled["left"] = first["left"] && settled["width"] = first["width"], "a settled frame needs no question to DWM")
+         probe.Move(90, 40)
+         moved := reader.ReadSettledFrame(probe.Hwnd)
+         Yunit.assert(reader.FullReads = count + 1 && moved["left"] = first["left"] + 50, "a moved window is read again")
+      } finally probe.Destroy()
+   }
+
    T19_ABatchReadReusesTheProgramDataOfTheSameWindowOnly() {
       backend := SyntheticWindowAppDataBackendDouble(0, 0, 900)
       probe := Gui("+ToolWindow")

@@ -3,6 +3,10 @@
 class WindowsSyntheticOverviewProcessPipe {
   static MaxBytes := 1048576
   static MaxQueued := 16
+  ; Only the newest of these packets matters. A newer one takes the place of one that still waits.
+  static NEWEST_ONLY := Map("state", true, "activity", true, "diagnostics", true, "report", true)
+  ; A newer packet may pass only these. A command, a reply, an open or a hide keeps its place between the packets around it.
+  static PASSABLE := Map("thumbnail", true, "ping", true, "pong", true, "alive", true)
 
   __New(pipeName, server, expectedPid:=0) {
     if (!RegExMatch(pipeName, "^HaribolOverview[0-9A-Fa-f-]{36}$"))
@@ -55,7 +59,9 @@ class WindowsSyntheticOverviewProcessPipe {
   }
 
   Send(kind, payload) {
-    if (!this.Handle || !RegExMatch(kind, "^[a-z-]{1,32}$") || !(payload is Map) || this.Queue.Length >= WindowsSyntheticOverviewProcessPipe.MaxQueued)
+    if (!this.Handle || !RegExMatch(kind, "^[a-z-]{1,32}$") || !(payload is Map))
+      return false
+    if (this.Queue.Length >= WindowsSyntheticOverviewProcessPipe.MaxQueued && !this._findReplaceable(kind))
       return false
     packet := jsongo.Stringify(Map("version", 1, "kind", kind, "payload", payload))
     bytes := StrPut(packet, "UTF-8") - 1
@@ -63,8 +69,30 @@ class WindowsSyntheticOverviewProcessPipe {
       return false
     packetBuffer := Buffer(bytes + 1)
     StrPut(packet, packetBuffer, "UTF-8")
-    this.Queue.Push({Data: packetBuffer, Bytes: bytes})
+    ; A timer must not write or change the queue between these lines.
+    previousCritical := Critical("On")
+    try {
+      if (replaced := this._findReplaceable(kind))
+        this.Queue.RemoveAt(replaced)
+      this.Queue.Push({Kind: kind, Data: packetBuffer, Bytes: bytes})
+    } finally Critical(previousCritical)
     return true
+  }
+
+  ; The waiting packet that a new packet of this kind makes useless, or 0. A packet before a command, a reply, an open or a hide keeps its place.
+  _findReplaceable(kind) {
+    if (!WindowsSyntheticOverviewProcessPipe.NEWEST_ONLY.Has(kind))
+      return 0
+    idx := this.Queue.Length
+    while (idx >= 1) {
+      waitingKind := this.Queue[idx].Kind
+      if (waitingKind = kind)
+        return idx
+      if (!WindowsSyntheticOverviewProcessPipe.NEWEST_ONLY.Has(waitingKind) && !WindowsSyntheticOverviewProcessPipe.PASSABLE.Has(waitingKind))
+        return 0
+      idx -= 1
+    }
+    return 0
   }
 
   Poll() {
@@ -72,6 +100,13 @@ class WindowsSyntheticOverviewProcessPipe {
     if (!this.CheckPeer())
       return packets
     ; Message mode and NOWAIT prevent either side from waiting for the other process.
+    previousCritical := Critical("On")
+    try this._writeQueued()
+    finally Critical(previousCritical)
+    return this._readPackets(packets)
+  }
+
+  _writeQueued() {
     loop 4 {
       if (!this.Queue.Length)
         break
@@ -89,6 +124,9 @@ class WindowsSyntheticOverviewProcessPipe {
       }
       this.Queue.RemoveAt(1)
     }
+  }
+
+  _readPackets(packets) {
     loop 4 {
       available := 0, messageBytes := 0
       if (!DllCall("PeekNamedPipe", "Ptr", this.Handle, "Ptr", 0, "UInt", 0, "Ptr", 0, "UInt*", &available, "UInt*", &messageBytes)) {

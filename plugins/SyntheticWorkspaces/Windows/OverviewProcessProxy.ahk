@@ -17,6 +17,9 @@ class WindowsSyntheticOverviewProcessProxy {
   static COMMAND_TIMEOUT_MS := 1500
   ; The worker closes itself after 10 s without a parent message, so the proxy pings it.
   static PING_MS := 2000
+  ; The worker sends a packet every 500 ms.
+  static SILENT_MS := 3000
+  static FULL_QUEUE_WAIT_MS := 1000
   ; The worker covers the desktop in FadeToBlackMs; this is the extra time for the packets.
   static TRANSITION_EXTRA_MS := 1200
 
@@ -459,8 +462,10 @@ class WindowsSyntheticOverviewProcessProxy {
     if (this.Broken)
       return false
     try {
-      for packet in this.Channel.Poll()
+      for packet in this.Channel.Poll() {
+        this.LastPacketAt := A_TickCount
         this._held.Push(packet)
+      }
     } catch Error as channelError
       return this._fail("The overview process channel failed: " channelError.Message)
     return true
@@ -502,11 +507,24 @@ class WindowsSyntheticOverviewProcessProxy {
     try sent := this.Channel.Send(kind, payload)
     catch Error as sendError
       return this._fail("The overview process channel failed: " sendError.Message)
-    if (!sent) {
-      ; A full queue means the worker stopped reading. The old overview takes over.
-      return this._fail("The overview process does not read its channel")
+    if (sent)
+      return true
+    ; The queue also gets full when Haribol itself was busy and wrote nothing. Write now, and wait a short time while the worker is alive.
+    startedAt := A_TickCount
+    loop {
+      if (!this._flush())
+        return false
+      try sent := this.Channel.Send(kind, payload)
+      catch Error as sendError
+        return this._fail("The overview process channel failed: " sendError.Message)
+      if (sent)
+        return true
+      if (!this.LastPacketAt || A_TickCount - this.LastPacketAt > WindowsSyntheticOverviewProcessProxy.SILENT_MS || A_TickCount - startedAt > WindowsSyntheticOverviewProcessProxy.FULL_QUEUE_WAIT_MS)
+        break
+      Sleep(5)
     }
-    return true
+    ; The worker stopped reading. The old overview takes over.
+    return this._fail("The overview process does not read its channel")
   }
 
   _fail(reason) {

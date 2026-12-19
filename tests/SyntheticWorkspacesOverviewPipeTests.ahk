@@ -34,6 +34,14 @@ try {
   AssertOverviewPipe(client.Poll()[1]["kind"] = "reply", "The client reads an independent reply")
   Loop WindowsSyntheticOverviewProcessPipe.MaxQueued
     AssertOverviewPipe(client.Send("ping", Map("sequence", A_Index)), "Bounded queue accepts packet " A_Index)
+  client.Queue := []
+  client.Send("state", Map("revision", 1)), client.Send("ping", Map()), client.Send("state", Map("revision", 2))
+  AssertOverviewPipe(client.Queue.Length = 2 && client.Queue[2].Kind = "state", "A newer state takes the place of one that still waits")
+  client.Send("reply", Map()), client.Send("state", Map("revision", 3))
+  AssertOverviewPipe(client.Queue.Length = 4 && client.Queue[4].Kind = "state", "A state does not pass a reply")
+  client.Queue := []
+  Loop WindowsSyntheticOverviewProcessPipe.MaxQueued
+    client.Send("ping", Map("sequence", A_Index))
   AssertOverviewPipe(!client.Send("ping", Map()), "A full queue refuses more work without dropping an old command")
   AssertOverviewPipe(!server.Send("invalid.command", Map()), "Transport refuses an invalid message kind")
   server.ExpectedPid := ProcessExist() + 1

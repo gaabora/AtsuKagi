@@ -28,6 +28,8 @@ class WindowsSyntheticWorkspaceWindowBackend {
     this._iconHandlesByPath := Map()
     ; The program data of each window from its last full read (see _readWindowAppMetadata).
     this._appDataByHwnd := Map()
+    this._classesByHwnd := Map()
+    this._hungByThread := 0
     this._iconSize := iconSize = 48 ? 48 : 0
     this._hostElevated := !!A_IsAdmin
     this.BlocklistRules := []
@@ -196,6 +198,7 @@ class WindowsSyntheticWorkspaceWindowBackend {
     DetectHiddenWindows(true)
     try {
       this._monitors := this._monitorBackend.ReadMonitors()
+      this._hungByThread := Map()
       ranks := this._readStackRanks()
       snapshots := Map()
       for windowHwnd in windowHwnds {
@@ -215,7 +218,10 @@ class WindowsSyntheticWorkspaceWindowBackend {
         snapshots[windowHwnd] := snapshot
       }
       return snapshots
-    } finally DetectHiddenWindows(previousDetectHiddenWindows)
+    } finally {
+      this._hungByThread := 0
+      DetectHiddenWindows(previousDetectHiddenWindows)
+    }
   }
 
   ReadReconciliationWindowSnapshots() {
@@ -311,6 +317,10 @@ class WindowsSyntheticWorkspaceWindowBackend {
       snapshot["appUserModelIdReason"] := "AppUserModelID is not read for a child window"
       return snapshot
     }
+    ; Each call that goes into the Windows kernel costs about 0.2 ms, and several times more while the overview zooms. Ask only what can change. A window without an owner is its own root owner.
+    ownerHwnd := DllCall("GetWindow", "Ptr", windowHwnd, "UInt", WindowsSyntheticWorkspaceWindowBackend.GW_OWNER, "Ptr")
+    windowPid := 0
+    threadId := DllCall("GetWindowThreadProcessId", "Ptr", windowHwnd, "UInt*", &windowPid, "UInt")
     snapshot := Map(
       "hwnd", windowHwnd,
       "pid", 0,
@@ -324,14 +334,14 @@ class WindowsSyntheticWorkspaceWindowBackend {
       "appUserModelId", "",
       "appUserModelIdAvailable", false,
       "appUserModelIdReason", "AppUserModelID capability is not implemented yet",
-      "ownerHwnd", DllCall("GetWindow", "Ptr", windowHwnd, "UInt", WindowsSyntheticWorkspaceWindowBackend.GW_OWNER, "Ptr"),
-      "rootOwnerHwnd", DllCall("GetAncestor", "Ptr", windowHwnd, "UInt", WindowsSyntheticWorkspaceWindowBackend.GA_ROOTOWNER, "Ptr"),
+      "ownerHwnd", ownerHwnd,
+      "rootOwnerHwnd", ownerHwnd ? DllCall("GetAncestor", "Ptr", windowHwnd, "UInt", WindowsSyntheticWorkspaceWindowBackend.GA_ROOTOWNER, "Ptr") : windowHwnd,
       "popupHwnd", DllCall("GetLastActivePopup", "Ptr", windowHwnd, "Ptr"),
       "visible", !!DllCall("IsWindowVisible", "Ptr", windowHwnd),
       "minimized", !!DllCall("IsIconic", "Ptr", windowHwnd),
       "maximized", !!DllCall("IsZoomed", "Ptr", windowHwnd),
       "resizable", !!(style & WindowsSyntheticWorkspaceWindowBackend.WS_THICKFRAME),
-      "responsive", !DllCall("IsHungAppWindow", "Ptr", windowHwnd),
+      "responsive", !this._isHungWindow(windowHwnd, threadId),
       "stackIndex", stackIndex,
       "snapshotFailed", false,
       "metadataReadable", true,
@@ -346,12 +356,11 @@ class WindowsSyntheticWorkspaceWindowBackend {
       "colorPreset", ""
     )
     ; Direct calls: WinGetPID, WinGetClass, WinGetTitle and WinGetExStyle together took about 1 ms for each window.
-    DllCall("GetWindowThreadProcessId", "Ptr", windowHwnd, "UInt*", &windowPid := 0, "UInt")
     snapshot["pid"] := windowPid
     if (!windowPid)
       snapshot["metadataReadable"] := false
     snapshot["isHaribolShell"] := snapshot["pid"] = this._shellProcessId
-    snapshot["windowClass"] := this._readWindowClass(windowHwnd)
+    snapshot["windowClass"] := reuseAppData ? this._readKnownWindowClass(windowHwnd, threadId) : this._readWindowClass(windowHwnd)
     if (snapshot["windowClass"] = "")
       snapshot["metadataReadable"] := false
     snapshot["title"] := this._readWindowTitle(windowHwnd)
@@ -361,7 +370,7 @@ class WindowsSyntheticWorkspaceWindowBackend {
     snapshot["toolWindow"] := (extendedStyle & WindowsSyntheticWorkspaceWindowBackend.WS_EX_TOOLWINDOW) != 0
     snapshot["ownerDecoration"] := this._isOwnerDecoration(snapshot, extendedStyle)
     snapshot["cloaked"] := this._isWindowCloaked(windowHwnd)
-    snapshot["geometry"] := this._readWorkspaceFrame(windowHwnd, snapshot["minimized"])
+    snapshot["geometry"] := this._readWorkspaceFrame(windowHwnd, snapshot["minimized"], reuseAppData)
     snapshot["monitor"] := this._readMonitor(windowHwnd)
     if (snapshot["maximized"])
       snapshot["normalGeometry"] := this._readNormalFrame(windowHwnd, snapshot["monitor"], snapshot["toolWindow"])
@@ -486,6 +495,30 @@ class WindowsSyntheticWorkspaceWindowBackend {
     )
   }
 
+  ; The class of a window never changes. The thread ID shows that the handle still belongs to the same window.
+  _readKnownWindowClass(windowHwnd, threadId) {
+    known := this._classesByHwnd.Get(windowHwnd, 0)
+    if (IsObject(known) && known.ThreadId = threadId)
+      return known.WindowClass
+    windowClass := this._readWindowClass(windowHwnd)
+    if (this._classesByHwnd.Count >= 512)
+      this._classesByHwnd.Clear()
+    if (threadId && windowClass != "")
+      this._classesByHwnd[windowHwnd] := {ThreadId: threadId, WindowClass: windowClass}
+    return windowClass
+  }
+
+  ; Windows stops to answer per thread, so one batch read asks once for all windows of a thread.
+  _isHungWindow(windowHwnd, threadId) {
+    ; A timer can run another batch read meanwhile and clear the property.
+    hungByThread := this._hungByThread
+    if (!IsObject(hungByThread) || !threadId)
+      return !!DllCall("IsHungAppWindow", "Ptr", windowHwnd)
+    if (!hungByThread.Has(threadId))
+      hungByThread[threadId] := !!DllCall("IsHungAppWindow", "Ptr", windowHwnd)
+    return hungByThread[threadId]
+  }
+
   _readWindowClass(windowHwnd) {
     nameBuffer := Buffer(514, 0)
     length := DllCall("GetClassNameW", "Ptr", windowHwnd, "Ptr", nameBuffer, "Int", 257, "Int")
@@ -536,8 +569,8 @@ class WindowsSyntheticWorkspaceWindowBackend {
     return frame
   }
 
-  _readWorkspaceFrame(windowHwnd, minimized) {
-    frame := this._readVisibleFrame(windowHwnd)
+  _readWorkspaceFrame(windowHwnd, minimized, reuseSettled:=false) {
+    frame := reuseSettled ? WindowsSyntheticWorkspaceFrameReader.ReadSettledFrame(windowHwnd) : this._readVisibleFrame(windowHwnd)
     if (!minimized || this._hasUsableFrame(frame))
       return frame
     placement := Buffer(44, 0)

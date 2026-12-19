@@ -7,6 +7,11 @@ class WindowsSyntheticWorkspaceFrameReader {
   static WS_THICKFRAME := 0x40000
   static MAX_REMEMBERED := 4096
   static _borders := Map()
+  ; DWM can report the old frame for a short time after a move. A frame is settled when two reads this far apart gave the same answer for the same window rectangle.
+  static SETTLE_MS := 300
+  ; The theme and the DPI can change the border of a window that did not move.
+  static SETTLED_MAX_AGE_MS := 600000
+  static _settled := Map()
 
   static ReadVisibleFrame(windowHwnd) {
     windowBuffer := Buffer(16, 0)
@@ -38,7 +43,28 @@ class WindowsSyntheticWorkspaceFrameReader {
       "width", windowRect["width"] - known["width"], "height", windowRect["height"] - known["height"])
   }
 
+  ; The visible frame without a question to DWM when the window rectangle and the style are the same as in an older, settled read. The DWM question is the slowest part of a window read, and DWM is busy while the overview zooms.
+  static ReadSettledFrame(windowHwnd) {
+    windowBuffer := Buffer(16, 0)
+    if (!DllCall("GetWindowRect", "Ptr", windowHwnd, "Ptr", windowBuffer))
+      return Map()
+    placeText := NumGet(windowBuffer, 0, "Int64") "|" NumGet(windowBuffer, 8, "Int64") "|" DllCall(A_PtrSize = 8 ? "GetWindowLongPtrW" : "GetWindowLongW", "Ptr", windowHwnd, "Int", -16, "Ptr")
+    known := this._settled.Get(windowHwnd, 0)
+    samePlace := IsObject(known) && known.PlaceText = placeText
+    if (samePlace && known.IsSettled && A_TickCount - known.ReadAt < this.SETTLED_MAX_AGE_MS)
+      return known.Frame.Clone()
+    frame := this.ReadVisibleFrame(windowHwnd)
+    sameFrame := samePlace && known.Frame.Count = frame.Count && frame.Count && known.Frame["left"] = frame["left"] && known.Frame["top"] = frame["top"] && known.Frame["width"] = frame["width"] && known.Frame["height"] = frame["height"]
+    if (this._settled.Count >= this.MAX_REMEMBERED && !this._settled.Has(windowHwnd))
+      this._settled.Clear()
+    firstReadAt := sameFrame ? known.FirstReadAt : A_TickCount
+    this._settled[windowHwnd] := {PlaceText: placeText, Frame: frame.Clone(), FirstReadAt: firstReadAt, ReadAt: A_TickCount, IsSettled: sameFrame && A_TickCount - firstReadAt >= this.SETTLE_MS}
+    return frame
+  }
+
   static Forget(windowHwnd) {
+    if (this._settled.Has(windowHwnd))
+      this._settled.Delete(windowHwnd)
     if (this._borders.Has(windowHwnd))
       this._borders.Delete(windowHwnd)
   }

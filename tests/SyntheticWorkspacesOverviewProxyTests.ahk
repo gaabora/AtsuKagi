@@ -16,6 +16,7 @@ class SyntheticOverviewProxyChannelDouble {
     this.Incoming := []
     this.Full := false
     this.FailPoll := false
+    this.FullPolls := 0
     this.Closed := false
     ; Packets that the real pipe has not written yet.
     this.Queue := []
@@ -31,6 +32,8 @@ class SyntheticOverviewProxyChannelDouble {
   Poll() {
     if (this.FailPoll)
       throw Error("Overview pipe disconnected")
+    if (this.FullPolls && --this.FullPolls = 0)
+      this.Full := false
     packets := this.Incoming
     this.Incoming := []
     return packets
@@ -144,6 +147,18 @@ class SyntheticWorkspacesOverviewProxyTests {
     this.Channel.Receive("command", Map("requestId", "late", "name", "SwitchWorkspace", "request", Map()))
     this.Proxy.Pump()
     Yunit.assert(!this.Calls.Length && !this.Channel.Last()["payload"]["response"]["ok"], "a command after the close does not run")
+  }
+
+  T06a_AFullQueueIsWrittenBeforeTheProcessIsGivenUp() {
+    this.Proxy.Open(this.Callback, Map())
+    this.Channel.Receive("alive", Map())
+    this.Proxy.Pump()
+    this.Channel.Full := true
+    this.Channel.FullPolls := 3
+    Yunit.assert(this.Proxy.SendState(Map("modelRevision", 7)) && !this.Proxy.Broken && this.Channel.Last()["payload"]["state"]["modelRevision"] = 7, "a queue that fills while Haribol is busy must not end the overview process")
+    this.Channel.Full := true
+    this.Proxy.LastPacketAt := A_TickCount - WindowsSyntheticOverviewProcessProxy.SILENT_MS - 1000
+    Yunit.assert(!this.Proxy.SendState(Map()) && this.Proxy.Broken, "a silent worker is still given up at once")
   }
 
   T06_ABlockedOrBrokenChannelHandsOverToTheOldOverview() {
