@@ -12,7 +12,6 @@ class WindowManager extends AKPlugin {
   _pinnedBorderTimer := ""
   _pinnedBorderIntervalMs := 2000
   _pinnedHwnds := Map()
-  _dirtyBorderHwnds := Map()
   _borderUpdateTimer := ""
   _borderUpdatePending := false
   _activeBorderDirty := false
@@ -64,6 +63,11 @@ class WindowManager extends AKPlugin {
           "key", "ActiveWindowBorderColor", "label", "Custom active border color",
           "description", "Used when Use Windows accent color is off",
           "type", "color", "control", "color", "default", "0x0078D7", "section", "Window highlights"
+        ),
+        Map(
+          "key", "WindowBorderRadius", "label", "Border corner radius",
+          "description", "Round corners for all window borders. The border is then around the window. Zero draws it square, on the edges of the window",
+          "type", "integer", "control", "range", "default", 8, "validation", Map("min", 0, "max", 10, "step", 1), "section", "Window highlights"
         ),
         Map(
           "key", "WindowTitlebarAreaHeight",
@@ -125,6 +129,11 @@ class WindowManager extends AKPlugin {
     else if (key = "WindowOnTopBorderColor") {
       for hwnd in this._pinnedHwnds
         this.SetWindowBorderColor(value, hwnd)
+    } else if (key = "WindowBorderRadius") {
+      for hwnd, state in this._fallbackBorders {
+        state.frame := ""
+        this._updateFallbackBorder(hwnd, state)
+      }
     }
   }
 
@@ -748,12 +757,6 @@ class WindowManager extends AKPlugin {
       this._activeBorderDirty := false
       this._updateActiveWindowBorder()
     }
-    dirtyHwnds := this._dirtyBorderHwnds
-    this._dirtyBorderHwnds := Map()
-    for hwnd in dirtyHwnds {
-      if (this._fallbackBorders.Has(hwnd))
-        this._updateFallbackBorder(hwnd, this._fallbackBorders[hwnd])
-    }
   }
 
   _disposeWindowBorders(*) {
@@ -774,7 +777,6 @@ class WindowManager extends AKPlugin {
       try state.gui.Destroy()
     this._fallbackBorders.Clear()
     this._windowBorderColors.Clear()
-    this._dirtyBorderHwnds.Clear()
     this._activeBorderHwnd := 0
     this._borderUpdatePending := false
   }
@@ -807,6 +809,7 @@ class WindowManager extends AKPlugin {
     this._fallbackBorders[hwnd] := {
       gui: borderGui,
       frame: "",
+      shape: "",
       visible: false,
       foregroundOnly: foregroundOnly
     }
@@ -885,8 +888,8 @@ class WindowManager extends AKPlugin {
         || idChild != WinEventConstants.CHILDID_SELF
         || !this._fallbackBorders.Has(hwnd))
       return
-    this._dirtyBorderHwnds[hwnd] := true
-    this._queueBorderUpdate()
+    ; At once, not with a timer: a timer comes one or two frames later, and WinDrag holds all timers back until the drag ends.
+    this._updateFallbackBorder(hwnd, this._fallbackBorders[hwnd])
   }
 
   _updateFallbackBorders() {
@@ -931,7 +934,9 @@ class WindowManager extends AKPlugin {
         || state.frame.x != frame.x || state.frame.y != frame.y
         || state.frame.w != frame.w || state.frame.h != frame.h
     ) {
-      sizeChanged := !IsObject(state.frame) || state.frame.w != frame.w || state.frame.h != frame.h
+      ring := this._ringOf(frame)
+      shape := ring.w " " ring.h " " ring.squareSides
+      sizeChanged := !IsObject(state.frame) || state.shape != shape
       flags := WindowFlags.SWP_NOZORDER | WindowFlags.SWP_NOACTIVATE | WindowFlags.SWP_NOOWNERZORDER | WindowFlags.SWP_NOSENDCHANGING
       if (!sizeChanged)
         flags |= WindowFlags.SWP_NOSIZE
@@ -939,15 +944,15 @@ class WindowManager extends AKPlugin {
         "SetWindowPos",
         "Ptr", state.gui.Hwnd,
         "Ptr", 0,
-        "Int", Round(frame.x),
-        "Int", Round(frame.y),
-        "Int", Round(frame.w),
-        "Int", Round(frame.h),
+        "Int", Round(ring.x),
+        "Int", Round(ring.y),
+        "Int", Round(ring.w),
+        "Int", Round(ring.h),
         "UInt", flags
       )
       if (sizeChanged)
-        this._setFallbackBorderRegion(state.gui.Hwnd, frame.w, frame.h)
-      state.frame := frame
+        this._setFallbackBorderRegion(state.gui.Hwnd, ring.w, ring.h, ring.squareSides)
+      state.frame := frame, state.shape := shape
     }
     if (!state.visible) {
       state.gui.Show("NoActivate")
@@ -981,11 +986,36 @@ class WindowManager extends AKPlugin {
     return false
   }
 
-  _setFallbackBorderRegion(guiHwnd, width, height) {
+  ; The place of the border. Windows 10 cannot round a window itself, so a round border goes around the window and fills its corners. At the edge of a monitor there is no room, so that side (left 1, top 2, right 4, bottom 8) goes inside and has square corners.
+  _ringOf(frame) {
+    if (!this.Config.WindowBorderRadius)
+      return {x: frame.x, y: frame.y, w: frame.w, h: frame.h, squareSides: 15}
+    thickness := this._fallbackBorderThickness, right := frame.x + frame.w, bottom := frame.y + frame.h
+    sides := 0
+    loop MonitorGetCount() {
+      MonitorGet(A_Index, &monitorLeft, &monitorTop, &monitorRight, &monitorBottom)
+      if (frame.x >= monitorRight || right <= monitorLeft || frame.y >= monitorBottom || bottom <= monitorTop)
+        continue
+      sides |= (Abs(frame.x - monitorLeft) < thickness) | (Abs(frame.y - monitorTop) < thickness) << 1 | (Abs(right - monitorRight) < thickness) << 2 | (Abs(bottom - monitorBottom) < thickness) << 3
+    }
+    left := frame.x - (sides & 1 ? 0 : thickness), top := frame.y - (sides & 2 ? 0 : thickness)
+    return {x: left, y: top, w: right + (sides & 4 ? 0 : thickness) - left, h: bottom + (sides & 8 ? 0 : thickness) - top, squareSides: sides}
+  }
+
+  _setFallbackBorderRegion(guiHwnd, width, height, squareSides:=15) {
     width := Max(1, Round(width))
     height := Max(1, Round(height))
     thickness := Min(this._fallbackBorderThickness, Floor(Min(width, height) / 2))
-    outerRegion := DllCall("CreateRectRgn", "Int", 0, "Int", 0, "Int", width, "Int", height, "Ptr")
+    radius := squareSides = 15 ? 0 : this.Config.WindowBorderRadius
+    outerRegion := radius ? DllCall("CreateRoundRectRgn", "Int", 0, "Int", 0, "Int", width + 1, "Int", height + 1, "Int", radius * 2, "Int", radius * 2, "Ptr") : DllCall("CreateRectRgn", "Int", 0, "Int", 0, "Int", width, "Int", height, "Ptr")
+    ; RGN_OR: a strip along a square side fills its two corners.
+    for side, strip in Map(1, [0, 0, radius, height], 2, [0, 0, width, radius], 4, [width - radius, 0, width, height], 8, [0, height - radius, width, height]) {
+      if (radius && squareSides & side) {
+        stripRegion := DllCall("CreateRectRgn", "Int", strip[1], "Int", strip[2], "Int", strip[3], "Int", strip[4], "Ptr")
+        DllCall("CombineRgn", "Ptr", outerRegion, "Ptr", outerRegion, "Ptr", stripRegion, "Int", 2)
+        DllCall("DeleteObject", "Ptr", stripRegion)
+      }
+    }
 
     if (thickness > 0 && width > thickness * 2 && height > thickness * 2) {
       innerRegion := DllCall("CreateRectRgn", "Int", thickness, "Int", thickness, "Int", width - thickness, "Int", height - thickness, "Ptr")

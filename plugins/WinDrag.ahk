@@ -862,6 +862,8 @@ class WinDrag extends AKPlugin {
         }
         return pollStatus
       }
+      ; The kernel pause below takes no messages. The border of Window Manager follows the window with one.
+      Sleep(-1)
       this._pauseDragPoll()
     }
   }

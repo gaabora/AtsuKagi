@@ -54,6 +54,7 @@ class WindowManagerTests {
          "ActiveWindowBorderEnabled",
          "ActiveWindowBorderUseAccent",
          "ActiveWindowBorderColor",
+         "WindowBorderRadius",
          "WindowTitlebarAreaHeight"
       ])
    }
@@ -105,26 +106,28 @@ class WindowManagerTests {
       Yunit.assert(manager.applied[101] = 0x60CDFF, "Invalid input must fall back to the accent without a timer error")
    }
 
-   T06_LocationEventsAreCoalesced() {
+   T06_BorderFollowsWithoutTimers() {
       manager := WindowManagerTestDouble()
       manager._fallbackBorders[101] := {}
       previousCritical := A_IsCritical
+      ; WinDrag holds all timers back like this during a drag.
       Critical("On")
       try {
-         Loop 80
-            manager._onFallbackBorderWinEvent(0, WinEventConstants.EVENT_OBJECT_LOCATIONCHANGE, 101, 0, 0, 0, 0)
-         Yunit.assert(manager.updates = 0, "WinEvent callbacks must not move an overlay")
-         Yunit.assert(manager._dirtyBorderHwnds.Count = 1, "Repeated events must keep only the latest window update")
-         SetTimer(manager._borderUpdateTimer, 0)
-         manager._flushBorderUpdates()
-         Yunit.assert(manager.updates = 1, "One frame must update the window once")
-      } finally {
-         if (IsObject(manager._borderUpdateTimer))
-            SetTimer(manager._borderUpdateTimer, 0)
-         Critical(previousCritical)
-      }
+         manager._onFallbackBorderWinEvent(0, WinEventConstants.EVENT_OBJECT_LOCATIONCHANGE, 101, 0, 0, 0, 0)
+         manager._onFallbackBorderWinEvent(0, WinEventConstants.EVENT_OBJECT_LOCATIONCHANGE, 102, 0, 0, 0, 0)
+         Yunit.assert(manager.updates = 1, "A moved window must take its border along at once, and only its own")
+      } finally Critical(previousCritical)
    }
 
+   T10_RoundBorderGoesAround() {
+      manager := WindowManagerOverlayTest()
+      manager.Config.WindowBorderRadius := 8
+      MonitorGet(1, &left, &top)
+      ring := manager._ringOf({x: left + 100, y: top + 100, w: 300, h: 200})
+      Yunit.assert(ring.x = left + 97 && ring.y = top + 97 && ring.w = 306 && ring.h = 206 && !ring.squareSides, "A round border goes around the window")
+      ring := manager._ringOf({x: left, y: top, w: 300, h: 200})
+      Yunit.assert(ring.x = left && ring.y = top && ring.w = 303 && ring.h = 203 && ring.squareSides = 3, "At the edge of the monitor the border stays visible inside")
+   }
    T07_OverlayMoveDoesNotRebuildRegion() {
       manager := WindowManagerOverlayTest()
       owner := Gui("-Caption +ToolWindow")
@@ -237,16 +240,16 @@ class WindowManagerTestDouble extends WindowManager {
 
 class WindowManagerOverlayTest extends WindowManager {
    __New() {
-      this.Config := {ActiveWindowBorderEnabled: false}
+      this.Config := {ActiveWindowBorderEnabled: false, WindowBorderRadius: 0}
       this.regionUpdates := 0
    }
    _getVisibleWindowFrame(hwnd) {
       WinGetPos(&posX, &posY, &width, &height, "ahk_id " hwnd)
       return {x: posX, y: posY, w: width, h: height}
    }
-   _setFallbackBorderRegion(hwnd, width, height) {
+   _setFallbackBorderRegion(hwnd, width, height, squareSides:=15) {
       this.regionUpdates += 1
-      super._setFallbackBorderRegion(hwnd, width, height)
+      super._setFallbackBorderRegion(hwnd, width, height, squareSides)
    }
 }
 
