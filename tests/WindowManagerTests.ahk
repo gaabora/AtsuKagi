@@ -194,11 +194,28 @@ class WindowManagerTests {
          Critical(previousCritical)
       }
    }
+
+   T09_PinnedByAnotherProgram() {
+      manager := WindowManagerTestDouble()
+      owner := Gui("-Caption +ToolWindow")
+      try {
+         manager.pinned := [owner.Hwnd]
+         manager._syncPinnedBorders()
+         Yunit.assert(manager.applied[owner.Hwnd] = 0xAACCFF, "A window that another program pinned must get the border")
+         manager._windowBorderColors[owner.Hwnd] := 0xFF9900, manager.applied[owner.Hwnd] := 0
+         manager._syncPinnedBorders()
+         Yunit.assert(manager.applied[owner.Hwnd] = 0, "The next look must keep the border as it is")
+         manager.pinned := []
+         manager._syncPinnedBorders()
+         Yunit.assert(manager.applied[owner.Hwnd] = -1 && !manager._windowBorderColors.Has(owner.Hwnd), "A window that is not on top any more must lose the border")
+      } finally owner.Destroy()
+   }
 }
 
 class WindowManagerTestDouble extends WindowManager {
    __New() {
-      this.Config := {ActiveWindowBorderEnabled: true, ActiveWindowBorderUseAccent: true, ActiveWindowBorderColor: "0x0078D7"}
+      this.Config := {ActiveWindowBorderEnabled: true, ActiveWindowBorderUseAccent: true, ActiveWindowBorderColor: "0x0078D7", WindowOnTopBorderColor: "0xAACCFF"}
+      this.pinned := []
       this.target := 0
       this.applied := Map()
       this.restored := Map()
@@ -206,6 +223,7 @@ class WindowManagerTestDouble extends WindowManager {
    }
    _getActiveBorderTarget() => this.Config.ActiveWindowBorderEnabled ? this.target : 0
    _checkHwnd(&hwnd, fnName) => true
+   _findPinnedWindows() => this.pinned
    _getThemeAccentColor() => 0x60CDFF
    _getNativeBorderColor(hwnd) => 0x112233
    _setNativeBorderColor(hwnd, colorRef) => this.restored[hwnd] := colorRef

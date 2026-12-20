@@ -134,10 +134,14 @@
   {#if item.title}<span class="title">{item.title}</span>{/if}
 {/snippet}
 
+{#snippet ring(rect: Rect, width: number)}
+  <rect stroke-width={width} x={rect.left + width / 2} y={rect.top + width / 2} width={Math.max(0, rect.width - width)} height={Math.max(0, rect.height - width)} rx={frameRadius - width / 2} />
+{/snippet}
+
 <svelte:window onpointermove={move} onpointerdown={press} onkeydown={key} onkeyup={modifiers} oncontextmenu={event => event.preventDefault()} />
 
 {#if map}
-  <main class:shown style:--frame={`${frameWidth}px`} style:--radius={`${frameRadius}px`} style:--guide={map.settings.color}>
+  <main class:shown style:--frame={`${frameWidth}px`} style:--radius={`${frameRadius}px`} style:--guide={map.settings.color} style:--pinned={map.settings.pinned}>
     {#each map.cells as cell (cell.workspace)}
       <section data-workspace={cell.workspace} class:active={cell.active} class:hovered={target.workspace === cell.workspace} style={box(cell.rect)} style:--color={cell.color ? `#${cell.color}` : undefined}>
         <span class="name">{cell.workspace}{cell.name ? `  ${cell.name}` : ""}</span>
@@ -157,10 +161,13 @@
           {/if}
         {/each}
       </defs>
-      {#each frames as { id, workspace, rect, above } (id)}
+      {#each frames as { id, workspace, rect, pinned, above } (id)}
         <g clip-path={id === drag?.id ? undefined : `url(#cell-${workspace})`}>
-          <rect class="frame" class:last={active.has(id)} class:lit={target.workspace === workspace} mask={above.length ? `url(#window-${id})` : undefined}
-            x={rect.left + frameWidth / 2} y={rect.top + frameWidth / 2} width={Math.max(0, rect.width - frameWidth)} height={Math.max(0, rect.height - frameWidth)} rx={frameRadius - frameWidth / 2} />
+          <g class="frame" class:pinned class:last={active.has(id)} class:lit={target.workspace === workspace} mask={above.length ? `url(#window-${id})` : undefined}>
+            {@render ring(rect, frameWidth)}
+            <!-- A pinned window that is also the last active one shows both colors. -->
+            {#if pinned && active.has(id)}<g class="mark">{@render ring(rect, frameWidth / 2)}</g>{/if}
+          </g>
         </g>
       {/each}
     </svg>
@@ -185,7 +192,7 @@
     </aside>
     {#if lifted && liftedRect}
       <div class="label" class:icon-only={isBare} class:minimized={lifted.minimized} style:left="0" style:top={`${map.height}px`}>{@render labelContent(lifted)}</div>
-      <div class="lifted-frame" style={box({ left: 0, top: map.height + labelRoom, width: liftedRect.width, height: liftedRect.height })} class:last={active.has(lifted.id)}></div>
+      <div class="lifted-frame" style={box({ left: 0, top: map.height + labelRoom, width: liftedRect.width, height: liftedRect.height })} class:bare={!lifted.framed} class:pinned={lifted.pinned} class:last={active.has(lifted.id)}></div>
     {/if}
     {#if drag}
       {#each drag.guides as guide}<div class="guide" style={box(guide)}></div>{/each}
@@ -203,14 +210,19 @@
   main { position: fixed; inset: 0; opacity: 0; }
   main.shown { opacity: 1; transition: opacity 90ms ease-out; }
   main > * { position: absolute; }
-  section { --color: var(--theme-workbench-border); border-radius: calc(var(--radius) - var(--frame)); box-shadow: 0 0 0 var(--frame) var(--color); background: rgb(0 0 0 / 38%); transition: background-color 80ms; }
+  /* Only the current workspace and one with a color have an outline. */
+  section { border-radius: calc(var(--radius) - var(--frame)); box-shadow: 0 0 0 var(--frame) var(--color, transparent); background: rgb(0 0 0 / 38%); transition: background-color 80ms; }
+  /* Without an outline the square corners of the live pictures are still covered, in the black of the map. */
+  section::before { --size: calc(var(--radius) - var(--frame)); --corner: transparent calc(var(--size) - .5px), var(--color, #000) var(--size); position: absolute; inset: 0; content: ""; pointer-events: none;
+    background: radial-gradient(circle at 100% 100%, var(--corner)) 0 0, radial-gradient(circle at 0 100%, var(--corner)) 100% 0, radial-gradient(circle at 100% 0, var(--corner)) 0 100%, radial-gradient(circle at 0 0, var(--corner)) 100% 100%; background-repeat: no-repeat; background-size: var(--size) var(--size); }
   section.active { --color: var(--theme-workbench-accent); }
   section:is(.active, .hovered) { background: transparent; }
-  .name { position: absolute; z-index: 1; top: 0; left: 50%; max-width: 80%; padding: 0 12px 4px; overflow: hidden; border-radius: 0 0 8px 8px; background: var(--color); color: #fff; text-overflow: ellipsis; white-space: pre; transform: translateX(-50%); }
+  .name { position: absolute; z-index: 1; top: 0; left: 50%; max-width: 80%; padding: 0 12px 4px; overflow: hidden; border-radius: 0 0 8px 8px; background: var(--color, var(--theme-workbench-border)); color: #fff; text-overflow: ellipsis; white-space: pre; transform: translateX(-50%); }
   .frames { inset: 0; width: 100%; height: 100%; pointer-events: none; }
-  .frame { fill: none; stroke: #181818; stroke-width: var(--frame); }
-  .frame.last { stroke: #aaa; }
-  .frame.last.lit { stroke: #fff; }
+  .frame { --mark: #aaa; fill: none; stroke: #181818; }
+  .frame.lit { --mark: #fff; }
+  .frame.last, .mark { stroke: var(--mark); }
+  .frame.pinned { stroke: var(--pinned); }
   .label { z-index: 1000; display: grid; justify-items: center; gap: 3px; width: max-content; max-width: 150px; }
   .icon { width: 32px; height: 32px; }
   .icon img { width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 1px 2px rgb(0 0 0 / 60%)); }
@@ -221,8 +233,11 @@
   .away { visibility: hidden; }
   .lifted-frame { border: var(--frame) solid #181818; border-radius: var(--radius); }
   .lifted-frame.last { border-color: #fff; }
+  .lifted-frame.pinned { border-color: var(--pinned); }
+  .lifted-frame.pinned.last { outline: calc(var(--frame) / 2) solid #fff; outline-offset: calc(var(--frame) / -2); }
+  .lifted-frame.bare { border-color: transparent; }
   .guide { z-index: 1000; min-width: 2px; min-height: 2px; background: var(--guide); pointer-events: none; }
-  aside { display: grid; grid-template-rows: 1fr auto 20px 1fr; justify-items: center; padding: 14px 18px; border-radius: calc(var(--radius) - var(--frame)); box-shadow: 0 0 0 var(--frame) var(--theme-workbench-border); background: var(--theme-workbench-surface); text-align: center; }
+  aside { display: grid; grid-template-rows: 1fr auto 20px 1fr; justify-items: center; padding: 14px 18px; border-radius: calc(var(--radius) - var(--frame)); background: var(--theme-workbench-surface); text-align: center; }
   h1 { grid-row: 2; max-height: 2.6em; margin: 0; overflow: hidden; font-size: 20px; font-weight: var(--ui-weight-strong); line-height: 1.3; overflow-wrap: anywhere; }
   p { grid-row: 3; margin: 4px 0 0; color: var(--theme-workbench-muted); }
   footer { grid-row: 4; align-self: end; }

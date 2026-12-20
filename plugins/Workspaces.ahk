@@ -93,6 +93,8 @@ class Workspaces extends AKPlugin {
   _readOverviewSettings() {
     section := this.App.Config.Has("WinDrag") ? this.App.Config["WinDrag"] : Map()
     read(key, fallback) => section.Has(key) ? section[key] : fallback
+    ; Windows that are always on top have the border color of WindowManager.
+    borders := this.App.Config.Has("WindowManager") ? this.App.Config["WindowManager"] : Map()
     return {
       Screen: read("EnableSnapping", 1) ? read("SnappingDistance", 10) : 0,
       Windows: read("SnapToWindows", 1) ? read("SnapToWindowsDistance", 20) : 0,
@@ -100,6 +102,7 @@ class Workspaces extends AKPlugin {
       QuickKey: ResolveHotkeyStateKeyName(read("QuickPositionHotkey", "LCtrl")),
       StickyKey: ResolveHotkeyStateKeyName(read("StickyResizeModifier", "LShift")),
       Color: read("OverlayColor", "2080DD"),
+      Pinned: Format("{:06X}", Integer(StrReplace(borders.Has("WindowOnTopBorderColor") ? borders["WindowOnTopBorderColor"] : "0xAACCFF", "#", "0x")) & 0xFFFFFF),
       Middle: this.Config["MiddleClickAction"],
       ShiftMiddle: this.Config["ShiftMiddleClickAction"]
     }

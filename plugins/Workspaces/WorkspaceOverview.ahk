@@ -50,7 +50,7 @@ class WorkspaceOverview {
       this._screen := this._windows.Screen()
       this._settings := this.ReadSettings.Call()
       this._gui := Gui("+AlwaysOnTop -Caption +ToolWindow -DPIScale", "Haribol workspaces")
-      this._gui.BackColor := "15181E"
+      this._gui.BackColor := "000000"
       this._loadItems()
       this._draw(this._cameraOf(this._switcher.Active))
       this._gui.Show("NA x" this._screen.Left " y" this._screen.Top " w" this._screen.Width " h" this._screen.Height)
@@ -122,7 +122,9 @@ class WorkspaceOverview {
       title := ""
       try title := WinGetTitle(window.Hwnd)
       ; An owned window without a title is a shadow or a tool part of its owner, not a window for the user.
-      this._addItem({Hwnd: window.Hwnd, Source: window.Hwnd, Workspace: window.Workspace, Frame: frame, Window: window, Title: title, Labelled: title != "" || window.Root = window.Hwnd})
+      isLabelled := title != "" || window.Root = window.Hwnd, isFull := this._windows.IsFull(window), isPinned := this._windows.IsPinned(window.Hwnd)
+      ; A window that fills its monitor has a frame only when it is always on top.
+      this._addItem({Hwnd: window.Hwnd, Source: window.Hwnd, Workspace: window.Workspace, Frame: frame, Window: window, Title: title, Labelled: isLabelled, Full: isFull, Pinned: isPinned, Framed: isLabelled && (!isFull || isPinned)})
     }
     for workspace, cell in WorkspaceOverview.CELLS
       this._addItem({Hwnd: 0, Source: taskbarHwnd, Workspace: workspace, Frame: taskbarFrame})
@@ -174,9 +176,9 @@ class WorkspaceOverview {
       item := this._items[this._items.Length - A_Index + 1]
       if (!item.Hwnd)
         continue
-      items.Push(Map("id", item.Hwnd, "workspace", item.Workspace, "rect", this._pageRect(this._toScreen(camera, this._itemRect(item))), "title", item.Title, "minimized", item.Window.Minimized, "pinned", this._windows.IsPinned(item.Hwnd), "focused", item.Hwnd = this._switcher.LastFocusOf(item.Workspace), "labelled", item.Labelled))
+      items.Push(Map("id", item.Hwnd, "workspace", item.Workspace, "rect", this._pageRect(this._toScreen(camera, this._itemRect(item))), "title", item.Title, "minimized", item.Window.Minimized, "pinned", item.Pinned, "full", item.Full, "framed", item.Framed, "focused", item.Hwnd = this._switcher.LastFocusOf(item.Workspace), "labelled", item.Labelled))
     }
-    settings := Map("middle", this._settings.Middle, "shiftMiddle", this._settings.ShiftMiddle, "quickKey", this._settings.QuickKey, "stickyKey", this._settings.StickyKey, "color", "#" this._settings.Color)
+    settings := Map("middle", this._settings.Middle, "shiftMiddle", this._settings.ShiftMiddle, "quickKey", this._settings.QuickKey, "stickyKey", this._settings.StickyKey, "color", "#" this._settings.Color, "pinned", "#" this._settings.Pinned)
     this._view.Post("state", "state", Map("cells", cells, "height", this._screen.Height, "center", this._pageRect(this._toScreen(camera, this._planeRect(1, 1))), "items", items, "settings", settings))
   }
 
@@ -234,7 +236,7 @@ class WorkspaceOverview {
   _place(item, rect, frame, clip:=0) {
     if (!item.Thumbnail)
       return
-    if (item.Hwnd && item.Labelled)
+    if (item.Hwnd && item.Framed)
       rect := {Left: rect.Left + Round(frame), Top: rect.Top + Round(frame), Width: Max(1, rect.Width - 2 * Round(frame)), Height: Max(1, rect.Height - 2 * Round(frame))}
     left := rect.Left, top := rect.Top, right := left + rect.Width, bottom := top + rect.Height
     if (clip)

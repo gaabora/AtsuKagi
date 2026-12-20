@@ -82,12 +82,22 @@ class WorkspaceWindows {
   }
 
   ; The part of the monitor without the taskbar.
-  WorkAreaAt(pointerX, pointerY) {
+  WorkAreaAt(pointerX, pointerY) => this._monitorRect(pointerX, pointerY, 20)
+
+  ; Maximized or fullscreen: the window fills its monitor.
+  IsFull(window) {
+    frame := window.Frame, right := frame.Left + frame.Width, bottom := frame.Top + frame.Height
+    monitor := this._monitorRect(frame.Left + frame.Width // 2, frame.Top + frame.Height // 2, 4)
+    return window.Maximized || (frame.Left <= monitor.left && frame.Top <= monitor.top && right >= monitor.right && bottom >= monitor.bottom)
+  }
+
+  ; MONITORINFO has the whole monitor at 4 and the work area at 20.
+  _monitorRect(pointerX, pointerY, offset) {
     info := Buffer(40, 0)
     NumPut("UInt", 40, info)
     monitor := DllCall("MonitorFromPoint", "Int64", pointerX & 0xFFFFFFFF | pointerY << 32, "UInt", 2, "Ptr")
     DllCall("GetMonitorInfoW", "Ptr", monitor, "Ptr", info)
-    return {left: NumGet(info, 20, "Int"), top: NumGet(info, 24, "Int"), right: NumGet(info, 28, "Int"), bottom: NumGet(info, 32, "Int")}
+    return {left: NumGet(info, offset, "Int"), top: NumGet(info, offset + 4, "Int"), right: NumGet(info, offset + 8, "Int"), bottom: NumGet(info, offset + 12, "Int")}
   }
 
   ; The icon of the window, else the icon of its class. 0 when it has none.

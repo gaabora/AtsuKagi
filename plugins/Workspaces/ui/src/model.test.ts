@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { activeWindows, findPlace, followDrag, framesOf, hintsFor, placeLabels, type Item, type Settings } from "./model.ts";
 
 const cell = { workspace: 1, rect: { left: 0, top: 0, width: 400, height: 240 }, name: "", color: "", active: true };
-const item = (id: number, left: number, width: number, more: Partial<Item> = {}): Item => ({ id, workspace: 1, title: "Title", rect: { left, top: 0, width, height: 200 }, minimized: false, pinned: false, focused: false, labelled: true, ...more });
-const settings: Settings = { middle: "close", shiftMiddle: "pin", quickKey: "LControl", stickyKey: "LShift", color: "#fff" };
+const item = (id: number, left: number, width: number, more: Partial<Item> = {}): Item => ({ id, workspace: 1, title: "Title", rect: { left, top: 0, width, height: 200 }, minimized: false, pinned: false, full: false, framed: true, focused: false, labelled: true, ...more });
+const settings: Settings = { middle: "close", shiftMiddle: "pin", quickKey: "LControl", stickyKey: "LShift", color: "#fff", pinned: "#acf" };
 const free = { ctrl: false, shift: false, alt: false, meta: false };
 const onWindow = { kind: "window", id: 1, workspace: 1 } as const;
 const texts = (...parameters: Parameters<typeof hintsFor>) => hintsFor(...parameters).map(hint => hint.text);
@@ -39,6 +39,7 @@ test("a frame leaves out the higher windows of its workspace", () => {
 
 test("the outline is on the last active window, else on the top one", () => {
   expect([...activeWindows([item(1, 0, 10), item(2, 0, 10, { focused: true }), item(3, 0, 10, { workspace: 2 }), item(4, 0, 10, { workspace: 2 })])]).toEqual([2, 3]);
+  expect(activeWindows([item(1, 0, 10, { full: true, focused: true }), item(2, 0, 10)]).size).toBe(0);
 });
 
 test("the hints follow the held keys and the settings", () => {

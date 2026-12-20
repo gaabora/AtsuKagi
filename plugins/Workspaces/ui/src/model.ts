@@ -2,10 +2,10 @@
 export type Rect = { left: number; top: number; width: number; height: number };
 export type Size = { width: number; height: number };
 export type Cell = { workspace: number; rect: Rect; name: string; color: string; active: boolean };
-/** Items come in stacking order, the top window first. An item without a label is a shadow or a tool part of another window. */
-export type Item = { id: number; workspace: number; rect: Rect; title: string; minimized: boolean; pinned: boolean; focused: boolean; labelled: boolean };
+/** Items come in stacking order, the top window first. An item without a label is a shadow or a tool part of another window. full: maximized or fullscreen. framed: it has a frame, so its picture is smaller by the frame. */
+export type Item = { id: number; workspace: number; rect: Rect; title: string; minimized: boolean; pinned: boolean; full: boolean; framed: boolean; focused: boolean; labelled: boolean };
 export type MiddleAction = "none" | "close" | "minimize" | "pin";
-export type Settings = { middle: MiddleAction; shiftMiddle: MiddleAction; quickKey: string; stickyKey: string; color: string };
+export type Settings = { middle: MiddleAction; shiftMiddle: MiddleAction; quickKey: string; stickyKey: string; color: string; pinned: string };
 export type MapState = { height: number; cells: Cell[]; center: Rect; items: Item[]; settings: Settings };
 export type Drag = { id: number; resize: boolean; left: number; top: number; size: string; guides: Rect[]; rects: Record<string, Rect> };
 export type Modifiers = { ctrl: boolean; shift: boolean; alt: boolean; meta: boolean };
@@ -68,21 +68,21 @@ export function followDrag(item: Item, place: Place, drag?: Drag): Place {
   return rect ? { ...place, left: place.left + rect.left - item.rect.left + (rect.width - item.rect.width) / 2, top: place.top + rect.top - item.rect.top + (rect.height - item.rect.height) / 2 } : place;
 }
 
-export type Frame = { id: number; workspace: number; rect: Rect; above: Rect[] };
+export type Frame = { id: number; workspace: number; rect: Rect; pinned: boolean; above: Rect[] };
 
 /** The page lies above all pictures, so a window frame must leave out the higher windows itself. A dragged window is above all others. */
 export function framesOf(items: Item[], drag?: Drag): Frame[] {
-  const windows = items.filter(item => !item.minimized && item.labelled).map(({ id, workspace, rect }) => ({ id, workspace, rect: drag?.rects[id] ?? rect }));
-  return windows.map((frame, idx) => ({ ...frame, above: frame.id === drag?.id ? [] : windows.filter((other, otherIdx) => (other.id === drag?.id || otherIdx < idx && other.workspace === frame.workspace) && touches(other.rect, frame.rect)).map(other => other.rect) }));
+  const windows = items.filter(item => !item.minimized && item.labelled).map(({ id, workspace, rect, pinned, framed }) => ({ id, workspace, pinned, framed, rect: drag?.rects[id] ?? rect }));
+  return windows.map((frame, idx) => ({ ...frame, above: frame.id === drag?.id ? [] : windows.filter((other, otherIdx) => (other.id === drag?.id || otherIdx < idx && other.workspace === frame.workspace) && touches(other.rect, frame.rect)).map(other => other.rect) })).filter(frame => frame.framed);
 }
 
-/** The last active window of each workspace, else its top one. */
+/** The last active window of each workspace, else its top one. A window that fills the screen needs no mark. */
 export function activeWindows(items: Item[]): Set<number> {
   const found = new Map<number, Item>();
   for (const item of items) {
     if (!item.minimized && item.labelled && (item.focused || !found.has(item.workspace))) found.set(item.workspace, item);
   }
-  return new Set([...found.values()].map(item => item.id));
+  return new Set([...found.values()].filter(item => !item.full).map(item => item.id));
 }
 
 const middleTexts: Record<Exclude<MiddleAction, "none">, string> = { close: "Close", minimize: "Minimize", pin: "Keep on top" };

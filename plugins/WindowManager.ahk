@@ -9,6 +9,9 @@ class WindowManager extends AKPlugin {
   _fallbackBorderEventHook := 0
   _fallbackBorderThickness := 3
   _windowBorderColors := Map()
+  _pinnedBorderTimer := ""
+  _pinnedBorderIntervalMs := 2000
+  _pinnedHwnds := Map()
   _dirtyBorderHwnds := Map()
   _borderUpdateTimer := ""
   _borderUpdatePending := false
@@ -112,11 +115,17 @@ class WindowManager extends AKPlugin {
     this._borderExitHandler := ObjBindMethod(this, "_disposeWindowBorders")
     OnExit(this._borderExitHandler)
     this._configureActiveBorder()
+    this._pinnedBorderTimer := ObjBindMethod(this, "_syncPinnedBorders")
+    SetTimer(this._pinnedBorderTimer, this._pinnedBorderIntervalMs)
   }
 
   OnConfigChanged(key, value) {
     if (key = "ActiveWindowBorderEnabled" || key = "ActiveWindowBorderUseAccent" || key = "ActiveWindowBorderColor")
       this._configureActiveBorder()
+    else if (key = "WindowOnTopBorderColor") {
+      for hwnd in this._pinnedHwnds
+        this.SetWindowBorderColor(value, hwnd)
+    }
   }
 
   BeforeAppSuspend() {
@@ -681,6 +690,39 @@ class WindowManager extends AKPlugin {
       this._applyWindowBorderColor(color, hwnd)
   }
 
+  ; Other programs and the workspace overview can also keep a window on top, and Windows sends no event for that. So look now and then: such a window gets the same border, and loses it when it is not on top any more.
+  _syncPinnedBorders() {
+    if (this._borderSuspended)
+      return
+    previous := this._pinnedHwnds
+    this._pinnedHwnds := Map()
+    for hwnd in this._findPinnedWindows() {
+      this._pinnedHwnds[hwnd] := true
+      if (!this._windowBorderColors.Has(hwnd))
+        this.SetWindowBorderColor(this.Config.WindowOnTopBorderColor, hwnd)
+    }
+    for hwnd in previous {
+      if (!this._pinnedHwnds.Has(hwnd) && DllCall("IsWindow", "Ptr", hwnd, "Int"))
+        this.SetWindowBorderColor(-1, hwnd)
+    }
+  }
+
+  ; Only windows that a user can pin: with a title, without an owner, not maximized or fullscreen. Tool windows and overlays that let clicks through are on top by design.
+  _findPinnedWindows() {
+    found := []
+    ownProcess := ProcessExist()
+    for hwnd in WinGetList() {
+      ; A window can close at any moment.
+      try {
+        ; WS_EX_TOPMOST, without WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW and WS_EX_TRANSPARENT.
+        if ((WinGetExStyle(hwnd) & 0x080000A8) = 0x8 && WinGetTitle(hwnd) != "" && WinGetPID(hwnd) != ownProcess && !DllCall("GetWindow", "Ptr", hwnd, "UInt", 4, "Ptr")
+            && WinGetMinMax(hwnd) != 1 && !WindowInfo.IsCloaked(hwnd) && !this._isWindowFullscreen(hwnd) && !this.IsWindowBlocklisted(hwnd, "WindowManager.Prototype.SetWindowBorderColor"))
+          found.Push(hwnd)
+      }
+    }
+    return found
+  }
+
   _refreshBorderMaintenance() {
     if (!IsObject(this._fallbackBorderTimer))
       this._fallbackBorderTimer := ObjBindMethod(this, "_updateFallbackBorders")
@@ -719,6 +761,8 @@ class WindowManager extends AKPlugin {
       SetTimer(this._fallbackBorderTimer, 0)
     if (IsObject(this._borderUpdateTimer))
       SetTimer(this._borderUpdateTimer, 0)
+    if (IsObject(this._pinnedBorderTimer))
+      SetTimer(this._pinnedBorderTimer, 0)
     if (this._activeBorderHwnd && !this._windowBorderColors.Has(this._activeBorderHwnd))
       this._setNativeBorderColor(this._activeBorderHwnd, this._activeBorderOriginalNative)
     for hwnd in this._windowBorderColors
