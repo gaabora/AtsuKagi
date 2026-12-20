@@ -18,7 +18,7 @@ function example(): FromHost[] {
   });
   document.body.style.background = "linear-gradient(120deg, #46566e, #6b5a4a)";
   return [
-    { type: "state", state: { height: innerHeight, center: cell(1, 1), items, cells: spots.map((spot, idx) => ({ workspace: idx + 1, rect: cell(...spot), name: { 1: "Почта и чаты", 4: "Код" }[idx] ?? "", color: { 1: "49A84A", 4: "E0903A" }[idx] ?? "", active: idx === 0 })), settings: { middle: "close", shiftMiddle: "pin", quickKey: "LControl", stickyKey: "LShift", color: "#2080dd", pinned: "#aaccff" } } },
+    { type: "state", state: { height: innerHeight, center: cell(1, 1), items, cells: spots.map((spot, idx) => ({ workspace: idx + 1, rect: cell(...spot), name: { 1: "Почта и чаты", 4: "Код" }[idx] ?? "", color: { 1: "49A84A", 4: "E0903A" }[idx] ?? "", active: idx === 0 })), settings: { middle: "close", shiftMiddle: "pin", quickKey: "LControl", stickyKey: "LShift", color: "#2080dd", pinned: "#aaccff", outline: true } } },
     ...items.map(({ id }): FromHost => ({ type: "icon", id, url: `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect x="2" y="2" width="28" height="28" rx="7" fill="hsl(${id * 40} 70% 50%)"/></svg>`)}` })),
     { type: "show" },
   ];

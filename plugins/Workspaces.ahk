@@ -21,6 +21,7 @@ class Workspaces extends AKPlugin {
       "config", [
         Map("key", "SwitchModifier", "label", "Switch keys", "description", "Hold these keys and press W, A, S, D, or two of them for a corner. Alt is !, Ctrl is ^, Shift is +, Win is #", "type", "string", "default", "!+", "section", "Workspaces"),
         Map("key", "OverviewAnimationMs", "label", "Overview zoom (ms)", "description", "Zero opens and closes the overview at once", "type", "integer", "control", "range", "default", 150, "validation", Map("min", 0, "max", 500, "step", 10), "section", "Workspaces"),
+        Map("key", "OutlineActiveWindow", "label", "Outline the active window", "description", "In the overview: white under the pointer, grey on the other workspaces", "type", "boolean", "control", "checkbox", "default", true, "section", "Workspaces"),
         Map("key", "MiddleClickAction", "label", "Middle click on a window", "description", "In the overview", "type", "string", "control", "select", "options", middleActions, "default", "close", "section", "Workspaces"),
         Map("key", "ShiftMiddleClickAction", "label", "Shift and middle click on a window", "description", "In the overview", "type", "string", "control", "select", "options", middleActions, "default", "pin", "section", "Workspaces")
       ],
@@ -103,6 +104,7 @@ class Workspaces extends AKPlugin {
       StickyKey: ResolveHotkeyStateKeyName(read("StickyResizeModifier", "LShift")),
       Color: read("OverlayColor", "2080DD"),
       Pinned: Format("{:06X}", Integer(StrReplace(borders.Has("WindowOnTopBorderColor") ? borders["WindowOnTopBorderColor"] : "0xAACCFF", "#", "0x")) & 0xFFFFFF),
+      Outline: this.Config["OutlineActiveWindow"],
       Middle: this.Config["MiddleClickAction"],
       ShiftMiddle: this.Config["ShiftMiddleClickAction"]
     }

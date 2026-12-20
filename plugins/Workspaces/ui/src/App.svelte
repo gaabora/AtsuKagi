@@ -23,7 +23,7 @@
   const labelRoom = 90;
   const icons = $state<Record<number, string>>({});
   const labels: Record<number, HTMLElement | null> = {};
-  const active = $derived(activeWindows(map?.items ?? []));
+  const active = $derived(map?.settings.outline ? activeWindows(map.items) : new Set<number>());
   const frames = $derived(framesOf(map?.items ?? [], drag).filter(({ id }) => !isLifted || id !== lifted?.id));
   const liftedRect = $derived(lifted && (drag?.rects[lifted.id] ?? lifted.rect));
   const isBare = $derived(lifted && (lifted.minimized || places.get(lifted.id)?.iconOnly));

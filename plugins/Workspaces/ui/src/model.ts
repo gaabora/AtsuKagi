@@ -5,7 +5,7 @@ export type Cell = { workspace: number; rect: Rect; name: string; color: string;
 /** Items come in stacking order, the top window first. An item without a label is a shadow or a tool part of another window. full: maximized or fullscreen. framed: it has a frame, so its picture is smaller by the frame. */
 export type Item = { id: number; workspace: number; rect: Rect; title: string; minimized: boolean; pinned: boolean; full: boolean; framed: boolean; focused: boolean; labelled: boolean };
 export type MiddleAction = "none" | "close" | "minimize" | "pin";
-export type Settings = { middle: MiddleAction; shiftMiddle: MiddleAction; quickKey: string; stickyKey: string; color: string; pinned: string };
+export type Settings = { middle: MiddleAction; shiftMiddle: MiddleAction; quickKey: string; stickyKey: string; color: string; pinned: string; outline: boolean };
 export type MapState = { height: number; cells: Cell[]; center: Rect; items: Item[]; settings: Settings };
 export type Drag = { id: number; resize: boolean; left: number; top: number; size: string; guides: Rect[]; rects: Record<string, Rect> };
 export type Modifiers = { ctrl: boolean; shift: boolean; alt: boolean; meta: boolean };
