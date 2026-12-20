@@ -10,8 +10,8 @@ const windows: [number, string, number, number, number, number, string?][] = [
 ];
 
 function example(): FromHost[] {
-  const gap = 0.08, size = 3 + 4 * gap;
-  const cell = (column: number, row: number): Rect => ({ left: (column * (1 + gap) + gap) * innerWidth / size, top: (row * (1 + gap) + gap) * innerHeight / size, width: innerWidth / size, height: innerHeight / size });
+  const gap = 10, width = (innerWidth - 4 * gap) / 3, height = (innerHeight - 4 * gap) / 3;
+  const cell = (column: number, row: number): Rect => ({ left: column * (width + gap) + gap, top: row * (height + gap) + gap, width, height });
   const items = windows.map(([workspace, title, left, top, width, height, flag], idx): Item => {
     const origin = cell(...spots[workspace - 1]!);
     return { id: idx + 1, workspace, title, rect: { left: origin.left + left * origin.width, top: origin.top + top * origin.height, width: width * origin.width, height: height * origin.height }, minimized: flag === "minimized", pinned: flag === "pinned", focused: flag === "focused", labelled: true };

@@ -2,7 +2,10 @@
 ; The map is one big plane: each workspace is a full-size screen on it. A camera looks at the plane. Open and close only move the camera, so the end of a zoom is exactly the real desktop.
 class WorkspaceOverview {
   static CELLS := [[1, 0], [2, 0], [2, 1], [2, 2], [1, 2], [0, 2], [0, 1], [0, 0]]
-  static GAP := 0.08
+  ; Between the workspaces, in pixels of the map. Two frames fit there.
+  static GAP := 10
+  ; The frame of a window is inside its rectangle, so its picture is smaller by this much. `frameWidth` in ui/src/model.ts must be the same.
+  static FRAME := 4
   static DRAG_START := 6
   ; While the user drags an edge, the real window gets its new size this often.
   static RESIZE_MS := 40
@@ -114,7 +117,10 @@ class WorkspaceOverview {
       window := list[list.Length - A_Index + 1]
       window.Insets := this._windows.InsetsOf(window)
       frame := {Left: window.Frame.Left + window.Insets.Left, Top: window.Frame.Top + window.Insets.Top, Width: window.Frame.Width + window.Insets.Width, Height: window.Frame.Height + window.Insets.Height}
-      this._addItem({Hwnd: window.Hwnd, Source: window.Hwnd, Workspace: window.Workspace, Frame: frame, Window: window})
+      title := ""
+      try title := WinGetTitle(window.Hwnd)
+      ; An owned window without a title is a shadow or a tool part of its owner, not a window for the user.
+      this._addItem({Hwnd: window.Hwnd, Source: window.Hwnd, Workspace: window.Workspace, Frame: frame, Window: window, Title: title, Labelled: title != "" || window.Root = window.Hwnd})
     }
     for workspace, cell in WorkspaceOverview.CELLS
       this._addItem({Hwnd: 0, Source: taskbarHwnd, Workspace: workspace, Frame: taskbarFrame})
@@ -166,11 +172,7 @@ class WorkspaceOverview {
       item := this._items[this._items.Length - A_Index + 1]
       if (!item.Hwnd)
         continue
-      title := ""
-      try title := WinGetTitle(item.Hwnd)
-      ; An owned window without a title is a shadow or a tool part of its owner, not a window for the user.
-      item.Labelled := title != "" || item.Window.Root = item.Hwnd
-      items.Push(Map("id", item.Hwnd, "workspace", item.Workspace, "rect", this._pageRect(this._toScreen(camera, this._itemRect(item))), "title", title, "minimized", item.Window.Minimized, "pinned", this._windows.IsPinned(item.Hwnd), "focused", item.Hwnd = this._switcher.LastFocusOf(item.Workspace), "labelled", item.Labelled))
+      items.Push(Map("id", item.Hwnd, "workspace", item.Workspace, "rect", this._pageRect(this._toScreen(camera, this._itemRect(item))), "title", item.Title, "minimized", item.Window.Minimized, "pinned", this._windows.IsPinned(item.Hwnd), "focused", item.Hwnd = this._switcher.LastFocusOf(item.Workspace), "labelled", item.Labelled))
     }
     settings := Map("middle", this._settings.Middle, "shiftMiddle", this._settings.ShiftMiddle, "quickKey", this._settings.QuickKey, "stickyKey", this._settings.StickyKey, "color", "#" this._settings.Color)
     this._view.Post("state", "state", Map("cells", cells, "center", this._pageRect(this._toScreen(camera, this._planeRect(1, 1))), "items", items, "settings", settings))
@@ -190,8 +192,8 @@ class WorkspaceOverview {
 
   ; The place of a screen on the plane, by column and row.
   _planeRect(column, row) {
-    step := 1 + WorkspaceOverview.GAP
-    return {Left: column * this._screen.Width * step, Top: row * this._screen.Height * step, Width: this._screen.Width, Height: this._screen.Height}
+    gap := WorkspaceOverview.GAP / this._mapZoom()
+    return {Left: column * (this._screen.Width + gap), Top: row * (this._screen.Height + gap), Width: this._screen.Width, Height: this._screen.Height}
   }
 
   _cellRect(workspace) => this._planeRect(WorkspaceOverview.CELLS[workspace]*)
@@ -207,9 +209,11 @@ class WorkspaceOverview {
     return {Left: cell.Left, Top: cell.Top, Width: cell.Width}
   }
 
+  ; The map is in the middle of the screen.
   _mapCamera() {
-    size := 3 + 4 * WorkspaceOverview.GAP
-    return {Left: -WorkspaceOverview.GAP * this._screen.Width, Top: -WorkspaceOverview.GAP * this._screen.Height, Width: size * this._screen.Width}
+    last := this._planeRect(2, 2), zoom := this._mapZoom()
+    width := this._screen.Width / zoom, height := this._screen.Height / zoom
+    return {Left: (last.Left + last.Width - width) / 2, Top: (last.Top + last.Height - height) / 2, Width: width}
   }
 
   _toScreen(camera, rect) {
@@ -218,16 +222,36 @@ class WorkspaceOverview {
   }
 
   _draw(camera) {
+    ; The frames grow with the zoom, so an opened workspace is exactly the desktop.
+    frame := WorkspaceOverview.FRAME * (camera.Width - this._screen.Width) / (this._screen.Width / this._mapZoom() - this._screen.Width)
     for item in this._items
-      this._place(item, this._toScreen(camera, this._itemRect(item)))
+      this._place(item, this._toScreen(camera, this._itemRect(item)), frame, this._toScreen(camera, this._cellRect(item.Workspace)))
   }
 
-  _place(item, rect) {
+  ; clip is the workspace on the map: a window that hangs over the edge of the screen must not cover the next workspace. 0 for a window that the user drags.
+  _place(item, rect, frame, clip:=0) {
     if (!item.Thumbnail)
       return
-    ; DWM_THUMBNAIL_PROPERTIES, packed. Flags: destination 1, visible 8.
+    if (item.Hwnd && item.Labelled)
+      rect := {Left: rect.Left + Round(frame), Top: rect.Top + Round(frame), Width: Max(1, rect.Width - 2 * Round(frame)), Height: Max(1, rect.Height - 2 * Round(frame))}
+    left := rect.Left, top := rect.Top, right := left + rect.Width, bottom := top + rect.Height
+    if (clip)
+      left := Max(left, clip.Left), top := Max(top, clip.Top), right := Min(right, clip.Left + clip.Width), bottom := Min(bottom, clip.Top + clip.Height)
+    ; DWM_THUMBNAIL_PROPERTIES, packed. Flags: destination 1, source 2, visible 8.
     properties := Buffer(45, 0)
-    NumPut("UInt", 9, "Int", rect.Left, "Int", rect.Top, "Int", rect.Left + rect.Width, "Int", rect.Top + rect.Height, properties)
+    NumPut("UInt", 9, "Int", left, "Int", top, "Int", right, "Int", bottom, properties)
+    if (left != rect.Left || top != rect.Top || right != rect.Left + rect.Width || bottom != rect.Top + rect.Height) {
+      if (right <= left || bottom <= top) {
+        ; Nothing of it is on the screen.
+        NumPut("UInt", 8, properties)
+        DllCall("dwmapi\DwmUpdateThumbnailProperties", "Ptr", item.Thumbnail, "Ptr", properties)
+        return
+      }
+      DllCall("dwmapi\DwmQueryThumbnailSourceSize", "Ptr", item.Thumbnail, "Int64*", &size := 0)
+      scaleX := (size & 0xFFFFFFFF) / rect.Width, scaleY := (size >> 32) / rect.Height
+      NumPut("UInt", 11, properties)
+      NumPut("Int", Round((left - rect.Left) * scaleX), "Int", Round((top - rect.Top) * scaleY), "Int", Round((right - rect.Left) * scaleX), "Int", Round((bottom - rect.Top) * scaleY), properties, 20)
+    }
     NumPut("Int", 1, properties, 37)
     DllCall("dwmapi\DwmUpdateThumbnailProperties", "Ptr", item.Thumbnail, "Ptr", properties)
   }
@@ -474,7 +498,7 @@ class WorkspaceOverview {
     }
     drag.Shapes := shapes, drag.Place := base
     for other, rect in shapes
-      this._place(other, this._onMap(other = item ? base : other.Workspace, rect))
+      this._place(other, this._onMap(other = item ? base : other.Workspace, rect), WorkspaceOverview.FRAME, other = item ? 0 : this._toScreen(this._mapCamera(), this._cellRect(other.Workspace)))
     if (A_TickCount - drag.ResizedAt >= WorkspaceOverview.RESIZE_MS) {
       drag.ResizedAt := A_TickCount
       for other, rect in shapes {
@@ -621,7 +645,8 @@ class WorkspaceOverview {
 
   _edges(rect) => {left: rect.Left, top: rect.Top, right: rect.Left + rect.Width, bottom: rect.Top + rect.Height}
 
-  _mapZoom() => this._screen.Width / this._mapCamera().Width
+  ; As large as three screens and four gaps allow.
+  _mapZoom() => Min((this._screen.Width - 4 * WorkspaceOverview.GAP) / (3 * this._screen.Width), (this._screen.Height - 4 * WorkspaceOverview.GAP) / (3 * this._screen.Height))
 
   ; From the map to the desktop of a workspace.
   _toDesktop(workspace, pointerX, pointerY) {

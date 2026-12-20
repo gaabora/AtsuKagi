@@ -20,6 +20,7 @@ Eight workspaces and an overview, without a panel, tray, tiles or wallpaper. It 
 - The page gets all pointer and key events. For a drag it only tells that a button went down; then AutoHotkey reads the pointer itself, so a drag does not wait for messages.
 - The quick position key sets place and size. With the sticky key too, the windows at that place make room. There is no tile mode and nothing is stored: tiles are windows that touch.
 - A new mouse or key action needs its hint in `hintsFor`.
+- Windows cannot round a live picture. The 4 px frame of the page covers its square corners, so the picture of a window is 4 px smaller on each side, and the frame leaves out the higher windows itself (`framesOf`). During the zoom this inset goes to zero.
 - A label never lies on a higher window. A minimized or fully covered window has its icon in the row at the bottom of its workspace. An owned window without a title gets no label: it is a shadow.
 - Names and colors of workspaces are `look` lines in the state file.
 - The only event is the change of the active window. Ignore it when that window no longer has the focus, else the old workspace comes back.

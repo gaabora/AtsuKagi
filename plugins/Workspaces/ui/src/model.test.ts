@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { activeWindows, findPlace, followDrag, hintsFor, placeLabels, type Item, type Settings } from "./model.ts";
+import { activeWindows, findPlace, followDrag, framesOf, hintsFor, placeLabels, type Item, type Settings } from "./model.ts";
 
 const cell = { workspace: 1, rect: { left: 0, top: 0, width: 400, height: 240 }, name: "", color: "", active: true };
 const item = (id: number, left: number, width: number, more: Partial<Item> = {}): Item => ({ id, workspace: 1, title: "Title", rect: { left, top: 0, width, height: 200 }, minimized: false, pinned: false, focused: false, labelled: true, ...more });
@@ -30,6 +30,13 @@ test("a label moves with its window during a drag", () => {
   expect(followDrag(item(1, 0, 200), { left: 8, top: 196, iconOnly: true }, drag)).toEqual({ left: 184, top: 134, iconOnly: true });
   expect(followDrag(item(2, 0, 200), { left: 40, top: 80, iconOnly: false }, drag)).toEqual({ left: 40, top: 80, iconOnly: false });
   expect(followDrag(item(1, 0, 200, { minimized: true }), { left: 8, top: 196, iconOnly: true }, { ...drag, rects: {} })).toEqual({ left: 484, top: 484, iconOnly: true });
+});
+
+test("a frame leaves out the higher windows of its workspace", () => {
+  const items = [item(1, 0, 100), item(2, 50, 100), item(3, 60, 100, { workspace: 2 }), item(4, 300, 100)];
+  expect(framesOf(items).map(frame => frame.above.length)).toEqual([0, 1, 0, 0]);
+  const drag = { id: 4, resize: false, left: 0, top: 0, size: "", guides: [], rects: { 4: items[0]!.rect } };
+  expect(framesOf(items, drag).map(frame => frame.above.length)).toEqual([1, 2, 1, 0]);
 });
 
 test("the outline is on the last active window, else on the top one", () => {

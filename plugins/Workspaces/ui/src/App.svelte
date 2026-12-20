@@ -4,7 +4,7 @@
   import Hints from "./Hints.svelte";
   import MapMenu from "./MapMenu.svelte";
   import { listen, send, type FromHost, type Menu } from "./host.ts";
-  import { activeWindows, followDrag, hintsFor, placeLabels, type Drag, type MapState, type Modifiers, type Place, type Rect, type Target } from "./model.ts";
+  import { activeWindows, followDrag, frameRadius, framesOf, frameWidth, hintsFor, placeLabels, type Drag, type MapState, type Modifiers, type Place, type Rect, type Target } from "./model.ts";
 
   provideKomandirUiHost({});
   const directions: Record<string, number> = { KeyW: 1, ArrowUp: 1, KeyD: 2, ArrowRight: 2, KeyS: 4, ArrowDown: 4, KeyA: 8, ArrowLeft: 8 };
@@ -18,6 +18,7 @@
   const icons = $state<Record<number, string>>({});
   const labels: Record<number, HTMLElement | null> = {};
   const active = $derived(activeWindows(map?.items ?? []));
+  const frames = $derived(framesOf(map?.items ?? [], drag));
   const hovered = $derived(map?.items.find(item => item.id === target.id));
   const hoveredCell = $derived(map?.cells.find(cell => cell.workspace === target.workspace));
   const hints = $derived(map ? hintsFor(target, held, map.settings, drag) : []);
@@ -83,16 +84,37 @@
 <svelte:window onpointermove={move} onpointerdown={press} onkeydown={key} onkeyup={modifiers} oncontextmenu={event => event.preventDefault()} />
 
 {#if map}
-  <main class:shown style:--guide={map.settings.color}>
+  <main class:shown style:--frame={`${frameWidth}px`} style:--radius={`${frameRadius}px`} style:--guide={map.settings.color}>
     {#each map.cells as cell (cell.workspace)}
       <section data-workspace={cell.workspace} class:active={cell.active} class:hovered={target.workspace === cell.workspace} style={box(cell.rect)} style:--color={cell.color ? `#${cell.color}` : undefined}>
         <span class="name">{cell.workspace}{cell.name ? `  ${cell.name}` : ""}</span>
       </section>
     {/each}
+    <svg class="frames" aria-hidden="true">
+      <defs>
+        {#each map.cells as { workspace, rect } (workspace)}
+          <clipPath id={`cell-${workspace}`}><rect x={rect.left} y={rect.top} width={rect.width} height={rect.height} rx={frameRadius - frameWidth} /></clipPath>
+        {/each}
+        {#each frames as { id, rect, above } (id)}
+          {#if above.length}
+            <mask id={`window-${id}`} maskUnits="userSpaceOnUse" x={rect.left} y={rect.top} width={rect.width} height={rect.height}>
+              <rect x={rect.left} y={rect.top} width={rect.width} height={rect.height} fill="#fff" />
+              {#each above as other}<rect x={other.left} y={other.top} width={other.width} height={other.height} rx={frameRadius} fill="#000" />{/each}
+            </mask>
+          {/if}
+        {/each}
+      </defs>
+      {#each frames as { id, workspace, rect, above } (id)}
+        <g clip-path={id === drag?.id ? undefined : `url(#cell-${workspace})`}>
+          <rect class="frame" class:last={active.has(id)} class:lit={target.workspace === workspace} mask={above.length ? `url(#window-${id})` : undefined}
+            x={rect.left + frameWidth / 2} y={rect.top + frameWidth / 2} width={Math.max(0, rect.width - frameWidth)} height={Math.max(0, rect.height - frameWidth)} rx={frameRadius - frameWidth / 2} />
+        </g>
+      {/each}
+    </svg>
     <!-- The first item is the top window. -->
     {#each map.items as item, idx (item.id)}
       {#if !item.minimized}
-        <div class="window" class:last={active.has(item.id)} class:lit={target.workspace === item.workspace} data-workspace={item.workspace} data-id={item.labelled ? item.id : undefined} style={box(drag?.rects[item.id] ?? item.rect)} style:z-index={item.id === drag?.id ? 999 : map.items.length - idx}></div>
+        <div class="window" data-workspace={item.workspace} data-id={item.labelled ? item.id : undefined} style={box(drag?.rects[item.id] ?? item.rect)} style:z-index={item.id === drag?.id ? 999 : map.items.length - idx}></div>
       {/if}
     {/each}
     {#each map.items as item (item.id)}
@@ -125,12 +147,14 @@
   main { position: fixed; inset: 0; opacity: 0; }
   main.shown { opacity: 1; transition: opacity 90ms ease-out; }
   main > * { position: absolute; }
-  section { --color: var(--theme-workbench-border); box-shadow: 0 0 0 1px var(--color); background: rgb(0 0 0 / 38%); transition: background-color 80ms; }
-  section.active { --color: var(--theme-workbench-accent); box-shadow: 0 0 0 3px var(--color); }
+  section { --color: var(--theme-workbench-border); border-radius: calc(var(--radius) - var(--frame)); box-shadow: 0 0 0 var(--frame) var(--color); background: rgb(0 0 0 / 38%); transition: background-color 80ms; }
+  section.active { --color: var(--theme-workbench-accent); }
   section:is(.active, .hovered) { background: transparent; }
-  .name { position: absolute; bottom: calc(100% + 5px); left: 50%; max-width: 80%; padding: 1px 10px; overflow: hidden; border-radius: 6px; background: color-mix(in srgb, var(--color), #000 25%); color: #fff; text-overflow: ellipsis; white-space: pre; transform: translateX(-50%); }
-  .window.last { outline: 2px solid rgb(170 170 170 / 75%); outline-offset: -1px; }
-  .window.last.lit { outline-color: #fff; }
+  .name { position: absolute; z-index: 1; top: 0; left: 50%; max-width: 80%; padding: 0 12px 4px; overflow: hidden; border-radius: 0 0 8px 8px; background: var(--color); color: #fff; text-overflow: ellipsis; white-space: pre; transform: translateX(-50%); }
+  .frames { inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .frame { fill: none; stroke: #181818; stroke-width: var(--frame); }
+  .frame.last { stroke: #aaa; }
+  .frame.last.lit { stroke: #fff; }
   .label { z-index: 1000; display: grid; justify-items: center; gap: 3px; width: max-content; max-width: 150px; }
   .icon { width: 32px; height: 32px; }
   .icon img { width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 1px 2px rgb(0 0 0 / 60%)); }
@@ -139,7 +163,7 @@
   .minimized { opacity: .65; }
   .dragged { z-index: 1001; }
   .guide { z-index: 1000; min-width: 2px; min-height: 2px; background: var(--guide); pointer-events: none; }
-  aside { display: grid; grid-template-rows: 1fr auto 20px 1fr; justify-items: center; padding: 14px 18px; border-radius: 10px; background: var(--theme-workbench-surface); text-align: center; }
+  aside { display: grid; grid-template-rows: 1fr auto 20px 1fr; justify-items: center; padding: 14px 18px; border-radius: calc(var(--radius) - var(--frame)); box-shadow: 0 0 0 var(--frame) var(--theme-workbench-border); background: var(--theme-workbench-surface); text-align: center; }
   h1 { grid-row: 2; max-height: 2.6em; margin: 0; overflow: hidden; font-size: 20px; font-weight: var(--ui-weight-strong); line-height: 1.3; overflow-wrap: anywhere; }
   p { grid-row: 3; margin: 4px 0 0; color: var(--theme-workbench-muted); }
   footer { grid-row: 4; align-self: end; }

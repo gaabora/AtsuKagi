@@ -16,6 +16,11 @@ export type Hint = { text: string; key?: string; mouse?: "left" | "middle" | "ri
 /** The strip at the bottom of a workspace for the icons of minimized and fully covered windows. */
 export const rowHeight = 44;
 export const iconSize = 32;
+/** Frames of workspaces and windows. With this radius a frame covers the square corner of a live picture. */
+export const frameWidth = 4;
+export const frameRadius = 12;
+/** The number and name of a workspace hang from the middle of its top edge. */
+const nameSize: Size = { width: 160, height: 24 };
 
 const touches = (first: Rect, second: Rect) => first.left < second.left + second.width && second.left < first.left + first.width && first.top < second.top + second.height && second.top < first.top + first.height;
 
@@ -38,7 +43,7 @@ export function placeLabels(cells: Cell[], items: Item[], sizeOf: (id: number) =
   const places = new Map<number, Place>();
   for (const { workspace, rect: cell } of cells) {
     const rowTop = cell.top + cell.height - rowHeight;
-    const blocked: Rect[] = [{ left: cell.left, top: rowTop, width: cell.width, height: rowHeight }];
+    const blocked: Rect[] = [{ left: cell.left, top: rowTop, width: cell.width, height: rowHeight }, { left: cell.left + (cell.width - nameSize.width) / 2, top: cell.top, ...nameSize }];
     const row: number[] = [];
     for (const item of items.filter(entry => entry.workspace === workspace)) {
       if (item.labelled) {
@@ -63,6 +68,14 @@ export function followDrag(item: Item, place: Place, drag?: Drag): Place {
   if (rect && place.iconOnly && drag.id === item.id) return { left: rect.left + (rect.width - iconSize) / 2, top: rect.top + (rect.height - iconSize) / 2, iconOnly: true };
   if (rect) return { ...place, left: place.left + rect.left - item.rect.left + (rect.width - item.rect.width) / 2, top: place.top + rect.top - item.rect.top + (rect.height - item.rect.height) / 2 };
   return drag?.id === item.id ? { left: drag.left - iconSize / 2, top: drag.top - iconSize / 2, iconOnly: true } : place;
+}
+
+export type Frame = { id: number; workspace: number; rect: Rect; above: Rect[] };
+
+/** The page lies above all pictures, so a window frame must leave out the higher windows itself. A dragged window is above all others. */
+export function framesOf(items: Item[], drag?: Drag): Frame[] {
+  const windows = items.filter(item => !item.minimized && item.labelled).map(({ id, workspace, rect }) => ({ id, workspace, rect: drag?.rects[id] ?? rect }));
+  return windows.map((frame, idx) => ({ ...frame, above: frame.id === drag?.id ? [] : windows.filter((other, otherIdx) => (other.id === drag?.id || otherIdx < idx && other.workspace === frame.workspace) && touches(other.rect, frame.rect)).map(other => other.rect) }));
 }
 
 /** The last active window of each workspace, else its top one. */
