@@ -13,6 +13,8 @@ export type Drag = { id: number; resize: boolean; left: number; top: number; siz
 export type Modifiers = { ctrl: boolean; shift: boolean; alt: boolean; meta: boolean };
 export type Target = { kind: "window" | "workspace" | "none"; workspace?: number; id?: number };
 export type Place = { left: number; top: number; iconOnly: boolean };
+/** Windows that overlap share one plate with their icons in the row, the top window first. icons has the windows whose label is at another place: the page draws these here a second time. */
+export type Group = { workspace: number; rect: Rect; ids: number[]; icons: { id: number; left: number }[] };
 export type Hint = { text: string; key?: string; mouse?: "left" | "middle" | "right"; drag?: boolean };
 
 /** The strip at the bottom of a workspace for the icons of minimized and fully covered windows. */
@@ -25,6 +27,18 @@ export const frameRadius = 12;
 const nameSize: Size = { width: 160, height: 24 };
 
 export const touches = (first: Rect, second: Rect) => first.left < second.left + second.width && second.left < first.left + first.width && first.top < second.top + second.height && second.top < first.top + first.height;
+
+/** The sets of windows that overlap, directly or through others. Windows that only touch, as tiles do, are not a set. */
+export function overlapsOf(items: Item[]): Item[][] {
+  const edge = 4;
+  let sets: Item[][] = [];
+  for (const item of items.filter(entry => entry.labelled && !entry.minimized)) {
+    const inner = { left: item.rect.left + edge, top: item.rect.top + edge, width: item.rect.width - 2 * edge, height: item.rect.height - 2 * edge };
+    const joined = sets.filter(set => set.some(other => touches(inner, other.rect)));
+    sets = [...sets.filter(set => !joined.includes(set)), [...joined.flat(), item]];
+  }
+  return sets.filter(set => set.length > 1).map(set => items.filter(item => set.includes(item)));
+}
 
 /** The free place in a window picture that is nearest to its middle. */
 export function findPlace(rect: Rect, size: Size, blocked: Rect[]): Rect | undefined {
@@ -40,28 +54,48 @@ export function findPlace(rect: Rect, size: Size, blocked: Rect[]): Rect | undef
   return best;
 }
 
-/** A label never lies on a higher window. When the name does not fit, only the icon stays. A window without a free place, or a minimized one, has its icon in the row. */
-export function placeLabels(cells: Cell[], items: Item[], sizeOf: (id: number) => Size): Map<number, Place> {
+/** A label never lies on a higher window. When the name does not fit, only the icon stays. A window without a free place, or a minimized one, has its icon in the row. After these come the groups, each as near to the middle of its windows as possible. */
+export function placeLabels(cells: Cell[], items: Item[], sizeOf: (id: number) => Size): { places: Map<number, Place>; groups: Group[] } {
   const places = new Map<number, Place>();
+  const groups: Group[] = [];
   for (const { workspace, rect: cell } of cells) {
     const rowTop = cell.top + cell.height - rowHeight;
     const blocked: Rect[] = [{ left: cell.left, top: rowTop, width: cell.width, height: rowHeight }, { left: cell.left + (cell.width - nameSize.width) / 2, top: cell.top, ...nameSize }];
     const row: number[] = [];
-    for (const item of items.filter(entry => entry.workspace === workspace)) {
+    const own = items.filter(entry => entry.workspace === workspace);
+    const middleOf = (set: Item[]) => (Math.min(...set.map(item => item.rect.left)) + Math.max(...set.map(item => item.rect.left + item.rect.width))) / 2;
+    const sets = overlapsOf(own).sort((first, second) => middleOf(first) - middleOf(second));
+    for (const item of own) {
       if (item.labelled) {
         const full = item.minimized ? undefined : findPlace(item.rect, sizeOf(item.id), blocked);
         const place = full ?? (item.minimized ? undefined : findPlace(item.rect, { width: iconSize, height: iconSize }, blocked));
         if (place) {
           blocked.push(place);
           places.set(item.id, { left: place.left, top: place.top, iconOnly: !full });
-        } else row.push(item.id);
+        } else if (!sets.some(set => set.includes(item))) row.push(item.id);
       }
       if (!item.minimized) blocked.push(item.rect);
     }
-    const step = Math.min(iconSize + 6, (cell.width - 16) / row.length);
-    row.forEach((id, idx) => places.set(id, { left: Math.round(cell.left + 8 + idx * step), top: rowTop, iconOnly: true }));
+    const gap = 8;
+    const step = Math.min(iconSize + 6, (cell.width - 2 * gap - 2 * gap * sets.length) / (row.length + sets.flat().length));
+    row.forEach((id, idx) => places.set(id, { left: Math.round(cell.left + gap + idx * step), top: rowTop, iconOnly: true }));
+    let start = cell.left + gap + row.length * step;
+    let rest = sets.reduce((sum, set) => sum + set.length * step + gap, 0);
+    for (const set of sets) {
+      const width = set.length * step + gap;
+      const left = Math.round(Math.max(start, Math.min(middleOf(set) - width / 2, cell.left + cell.width - rest)));
+      const group: Group = { workspace, rect: { left, top: rowTop - 4, width: width - 2, height: iconSize + 8 }, ids: set.map(item => item.id), icons: [] };
+      group.ids.forEach((id, idx) => {
+        const iconLeft = Math.round(left + gap / 2 + 2 + idx * step);
+        if (places.has(id)) group.icons.push({ id, left: iconLeft });
+        else places.set(id, { left: iconLeft, top: rowTop, iconOnly: true });
+      });
+      groups.push(group);
+      start = left + width + gap;
+      rest -= width;
+    }
   }
-  return places;
+  return { places, groups };
 }
 
 /** While a drag changes a window, its label keeps its place in the picture. */

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { findPlace, findWindows, followDrag, framesOf, hintsFor, lastWindow, placeLabels, type Item, type Settings } from "./model.ts";
+import { findPlace, findWindows, followDrag, framesOf, hintsFor, lastWindow, overlapsOf, placeLabels, type Item, type Settings } from "./model.ts";
 
 const cell = { workspace: 1, rect: { left: 0, top: 0, width: 400, height: 240 }, name: "", color: "", active: true };
 const item = (id: number, left: number, width: number, more: Partial<Item> = {}): Item => ({ id, workspace: 1, title: "Title", rect: { left, top: 0, width, height: 200 }, minimized: false, pinned: false, full: false, framed: true, focused: false, labelled: true, covered: false, app: "", ...more });
@@ -15,13 +15,31 @@ test("a label goes to the free place nearest to the middle", () => {
   expect(findPlace(rect, { width: 100, height: 40 }, [rect])).toBeUndefined();
 });
 
-test("covered and minimized windows have their icon in the row", () => {
-  const places = placeLabels([cell], [item(1, 0, 350), item(2, 100, 200), item(3, 300, 100), item(4, 0, 100, { minimized: true })], () => ({ width: 120, height: 60 }));
+test("covered and minimized windows have their icon in the row, and windows that overlap share a plate", () => {
+  const { places, groups } = placeLabels([cell], [item(1, 0, 350), item(2, 100, 200), item(3, 300, 100), item(4, 0, 100, { minimized: true })], () => ({ width: 120, height: 60 }));
   expect(places.get(1)?.iconOnly).toBe(false);
-  expect(places.get(2)).toEqual({ left: 8, top: 196, iconOnly: true });
+  expect(groups).toHaveLength(1);
+  expect(groups[0]).toMatchObject({ ids: [1, 2, 3], rect: { left: 139 }, icons: [{ id: 1, left: 145 }, { id: 3, left: 221 }] });
+  expect(places.get(2)).toEqual({ left: 183, top: 196, iconOnly: true });
   expect(places.get(3)?.iconOnly).toBe(true);
   expect(places.get(3)!.top).toBeLessThan(196);
-  expect(places.get(4)).toEqual({ left: 46, top: 196, iconOnly: true });
+  expect(places.get(4)).toEqual({ left: 8, top: 196, iconOnly: true });
+});
+
+test("plates stay in the workspace and do not cover each other", () => {
+  const items = [item(1, 0, 60), item(2, 10, 60), item(3, 80, 60), item(4, 90, 60), item(5, 330, 70), item(6, 340, 60)];
+  const { groups } = placeLabels([cell], items, () => ({ width: 120, height: 60 }));
+  const rects = groups.map(group => group.rect);
+  expect(groups.map(group => group.ids)).toEqual([[1, 2], [3, 4], [5, 6]]);
+  expect(rects[0]!.left).toBeGreaterThanOrEqual(0);
+  expect(rects[1]!.left).toBeGreaterThan(rects[0]!.left + rects[0]!.width);
+  expect(rects[2]!.left).toBeGreaterThan(rects[1]!.left + rects[1]!.width);
+  expect(rects[2]!.left + rects[2]!.width).toBeLessThanOrEqual(400);
+});
+
+test("tiles do not overlap, and a window can join two sets", () => {
+  expect(overlapsOf([item(1, 0, 101), item(2, 100, 100)])).toEqual([]);
+  expect(overlapsOf([item(1, 0, 100), item(2, 150, 100), item(3, 80, 100), item(4, 300, 50)]).map(set => set.map(entry => entry.id))).toEqual([[1, 2, 3]]);
 });
 
 test("a label moves with its window during a drag", () => {

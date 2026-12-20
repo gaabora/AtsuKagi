@@ -4,7 +4,7 @@
   import Center from "./Center.svelte";
   import MapMenu from "./MapMenu.svelte";
   import { listen, rectToScreen, send, toScreen, type FromHost, type Menu } from "./host.ts";
-  import { findWindows, followDrag, frameRadius, framesOf, frameWidth, hintsFor, iconSize, lastWindow, placeLabels, touches, type Drag, type Item, type MapState, type Modifiers, type Place, type Rect, type Size, type Target } from "./model.ts";
+  import { findWindows, followDrag, frameRadius, framesOf, frameWidth, hintsFor, iconSize, lastWindow, placeLabels, touches, type Drag, type Group, type Item, type MapState, type Modifiers, type Place, type Rect, type Size, type Target } from "./model.ts";
 
   provideKomandirUiHost({});
   const directions: Record<string, number> = { KeyW: 1, ArrowUp: 1, KeyD: 2, ArrowRight: 2, KeyS: 4, ArrowDown: 4, KeyA: 8, ArrowLeft: 8 };
@@ -15,6 +15,7 @@
   let target = $state.raw<Target>({ kind: "none" });
   let held = $state.raw<Modifiers>({ ctrl: false, shift: false, alt: false, meta: false });
   let places = $state.raw(new Map<number, Place>());
+  let groups = $state.raw<Group[]>([]);
   let sizes = new Map<number, Size>();
   // The dragged window. Its name and frame are drawn in the strip below the screen, and Haribol! shows them above the picture. isLifted: they are there, so the page leaves them out at their own place.
   let lifted = $state.raw<Item>();
@@ -34,7 +35,9 @@
   const isOut = (id: number) => Boolean(query.trim()) && !results.some(item => item.id === id);
   /** A click or Enter opens this window: the one under the pointer, else the last active one of the workspace, else the search result. */
   const goal = $derived(drag?.id ?? (target.id || (target.workspace ? lastWindow(map?.items ?? [], target.workspace) : chosen)?.id));
-  const frames = $derived(framesOf(map?.items ?? [], drag).filter(({ id, framed }) => (framed || id === goal || query.trim()) && (!isLifted || id !== lifted?.id)));
+  const frames = $derived(framesOf(map?.items ?? [], drag).filter(({ id, framed }) => (framed || id === goal || query.trim()) && (!isLifted || id !== lifted?.id))
+    // The whole frame of the goal is visible, also where higher windows cover it.
+    .map(frame => frame.id === goal ? { ...frame, above: [] } : frame).sort((first, second) => Number(first.id === goal) - Number(second.id === goal)));
   const liftedRect = $derived(lifted && (drag?.rects[lifted.id] ?? lifted.rect));
   const isBare = $derived(lifted && (lifted.minimized || places.get(lifted.id)?.iconOnly));
   const hovered = $derived(map?.items.find(item => item.id === target.id));
@@ -76,7 +79,7 @@
       await tick();
       // The page measures the names, then each label goes to a free place.
       sizes = new Map(map.items.map(item => [item.id, { width: labels[item.id]?.offsetWidth ?? 0, height: labels[item.id]?.offsetHeight ?? 0 }]));
-      places = placeLabels(map.cells, map.items, id => sizes.get(id)!);
+      ({ places, groups } = placeLabels(map.cells, map.items, id => sizes.get(id)!));
       if (!lifted || drag) return;
       isLifted = false;
       await painted();
@@ -181,7 +184,7 @@
       </defs>
       {#each frames as { id, workspace, rect, pinned, framed, above } (id)}
         <g clip-path={id === drag?.id ? undefined : `url(#cell-${workspace})`}>
-          <g class="frame" class:pinned class:last={active.has(id)} class:lit={target.workspace === workspace} class:goal={id === goal} class:bare={!framed} class:out={isOut(id)} mask={above.length ? `url(#window-${id})` : undefined}>
+          <g class="frame" class:pinned class:last={active.has(id)} class:lit={target.workspace === workspace} class:goal={id === goal} class:bare={!framed} class:out={id !== goal && isOut(id)} mask={above.length ? `url(#window-${id})` : undefined}>
             {@render ring(rect, frameWidth)}
             <!-- A pinned window that is also the last active one shows both colors. -->
             {#if pinned && active.has(id) && id !== goal}<g class="mark">{@render ring(rect, frameWidth / 2)}</g>{/if}
@@ -194,6 +197,12 @@
       {#if !item.minimized}
         <div class="window" data-workspace={item.workspace} data-id={item.labelled ? item.id : undefined} style={box(drag?.rects[item.id] ?? item.rect)} style:z-index={item.id === drag?.id ? 999 : map.items.length - idx}></div>
       {/if}
+    {/each}
+    {#each drag ? [] : groups as { workspace, rect, ids, icons: copies } (ids[0])}
+      <div class="group" data-workspace={workspace} style={box(rect)}></div>
+      {#each copies as { id, left } (id)}
+        <div class="label icon-only" class:goal={id === goal} class:out={isOut(id)} data-workspace={workspace} data-id={id} style:left={`${left}px`} style:top={`${rect.top + 4}px`}><span class="icon"><img src={icons[id]} alt="" draggable="false" /></span></div>
+      {/each}
     {/each}
     {#each map.items as item (item.id)}
       {#if item.labelled}
@@ -251,6 +260,7 @@
   .title { display: -webkit-box; max-width: 100%; overflow: hidden; border: solid transparent; border-width: 2px 8px 3px; border-radius: 8px; background: color-mix(in srgb, var(--theme-workbench-background) 88%, transparent) border-box; font-size: var(--ui-font-small); line-height: 1.25; text-align: center; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
   .icon-only .title { display: none; }
   .icon-only.goal .icon { border-radius: 6px; outline: 2px solid var(--theme-workbench-accent); outline-offset: 2px; }
+  .group { z-index: 1000; border-radius: 8px; background: color-mix(in srgb, var(--theme-workbench-background) 88%, transparent); }
   .minimized { opacity: .65; }
   .dragged { z-index: 1001; }
   .away { visibility: hidden; }
