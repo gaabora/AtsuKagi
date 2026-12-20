@@ -12,15 +12,17 @@ class WorkspaceOverview {
   ; A program needs some time to close or minimize its window.
   static REFRESH_MS := 250
   static BUTTONS := ["LButton", "MButton", "RButton"]
-  ; The menu "Place": left, top, right, bottom as parts of the screen.
-  static PLACES := Map("left", [0, 0, 1/2, 1], "right", [1/2, 0, 1, 1], "top", [0, 0, 1, 1/2], "bottom", [0, 1/2, 1, 1], "top-left", [0, 0, 1/2, 1/2], "top-right", [1/2, 0, 1, 1/2], "bottom-left", [0, 1/2, 1/2, 1], "bottom-right", [1/2, 1/2, 1, 1], "center", [1/6, 1/8, 5/6, 7/8], "full", [0, 0, 1, 1])
 
   IsOpen := false
   AnimationMs := 150
   ; Called with a direction bit for each direction key.
   OnDirection := 0
-  ; Returns {Screen, Windows, Resistance, QuickKey, StickyKey, Color} of WinDrag and {Middle, ShiftMiddle}.
+  ; Returns {Screen, Windows, Resistance, QuickKey, StickyKey, Color} of WinDrag and {Middle, ShiftMiddle, Outline, Options}.
   ReadSettings := 0
+  ; Called with a plugin, a key and the new value when the user changes a setting in the middle of the map.
+  OnSetting := 0
+  ; Called when the user wants the settings window.
+  OnAllSettings := 0
 
   __New(switcher, windows) {
     this._switcher := switcher
@@ -76,6 +78,8 @@ class WorkspaceOverview {
     this._busy := true
     try {
       this._drag := 0
+      if (item := this._itemOf(windowHwnd))
+        item.DeleteProp("Covered")
       this._view.Post("hide")
       this._switcher.Switch(workspace ? workspace : this._switcher.Active, windowHwnd)
       this._animate(this._mapCamera(), this._cameraOf(this._switcher.Active))
@@ -114,20 +118,40 @@ class WorkspaceOverview {
     taskbarFrame := this._windows.FrameOf(taskbarHwnd)
     for workspace, cell in WorkspaceOverview.CELLS
       this._addItem({Hwnd: 0, Source: desktopHwnd, Workspace: workspace, Frame: this._screen})
-    list := this._switcher.Read()
+    list := this._switcher.Read(), items := []
     loop list.Length {
       window := list[list.Length - A_Index + 1]
       window.Insets := this._windows.InsetsOf(window)
       frame := {Left: window.Frame.Left + window.Insets.Left, Top: window.Frame.Top + window.Insets.Top, Width: window.Frame.Width + window.Insets.Width, Height: window.Frame.Height + window.Insets.Height}
-      title := ""
-      try title := WinGetTitle(window.Hwnd)
+      title := "", app := ""
+      try title := WinGetTitle(window.Hwnd), app := WinGetProcessName(window.Hwnd)
       ; An owned window without a title is a shadow or a tool part of its owner, not a window for the user.
       isLabelled := title != "" || window.Root = window.Hwnd, isFull := this._windows.IsFull(window), isPinned := this._windows.IsPinned(window.Hwnd)
       ; A window that fills its monitor has a frame only when it is always on top.
-      this._addItem({Hwnd: window.Hwnd, Source: window.Hwnd, Workspace: window.Workspace, Frame: frame, Window: window, Title: title, Labelled: isLabelled, Full: isFull, Pinned: isPinned, Framed: isLabelled && (!isFull || isPinned)})
+      items.Push({Hwnd: window.Hwnd, Source: window.Hwnd, Workspace: window.Workspace, Frame: frame, Window: window, Title: title, App: app, Labelled: isLabelled, Full: isFull, Pinned: isPinned, Framed: isLabelled && (!isFull || isPinned)})
     }
+    this._liftCovered(items)
+    for item in items
+      this._addItem(item)
     for workspace, cell in WorkspaceOverview.CELLS
       this._addItem({Hwnd: 0, Source: taskbarHwnd, Workspace: workspace, Frame: taskbarFrame})
+  }
+
+  ; A window that is wholly behind a larger one comes directly above it, so the user can take it. Only on the map: the desktop does not change, and _place fades the window out with the zoom.
+  _liftCovered(items) {
+    loop items.Length {
+      idx := items.Length - A_Index + 1, item := items[idx], place := 0
+      loop items.Length - idx {
+        other := items[idx + A_Index]
+        if (item.Labelled && other.Labelled && other.Workspace = item.Workspace && !item.Window.Minimized && !other.Window.Minimized && WindowShape.IsBehind(this._edges(item.Frame), this._edges(other.Frame), this._edges(this._screen)))
+          place := idx + A_Index
+      }
+      if (place) {
+        items.RemoveAt(idx)
+        items.InsertAt(place, item)
+        item.Covered := true
+      }
+    }
   }
 
   ; Windows has no picture of a minimized window, only a white card. Such a window has only its icon.
@@ -176,9 +200,9 @@ class WorkspaceOverview {
       item := this._items[this._items.Length - A_Index + 1]
       if (!item.Hwnd)
         continue
-      items.Push(Map("id", item.Hwnd, "workspace", item.Workspace, "rect", this._pageRect(this._toScreen(camera, this._itemRect(item))), "title", item.Title, "minimized", item.Window.Minimized, "pinned", item.Pinned, "full", item.Full, "framed", item.Framed, "focused", item.Hwnd = this._switcher.LastFocusOf(item.Workspace), "labelled", item.Labelled))
+      items.Push(Map("id", item.Hwnd, "workspace", item.Workspace, "rect", this._pageRect(this._toScreen(camera, this._itemRect(item))), "title", item.Title, "minimized", item.Window.Minimized, "pinned", item.Pinned, "full", item.Full, "framed", item.Framed, "focused", item.Hwnd = this._switcher.LastFocusOf(item.Workspace), "labelled", item.Labelled, "covered", item.HasOwnProp("Covered"), "app", item.App))
     }
-    settings := Map("middle", this._settings.Middle, "shiftMiddle", this._settings.ShiftMiddle, "quickKey", this._settings.QuickKey, "stickyKey", this._settings.StickyKey, "color", "#" this._settings.Color, "pinned", "#" this._settings.Pinned, "outline", this._settings.Outline ? 1 : 0)
+    settings := Map("middle", this._settings.Middle, "shiftMiddle", this._settings.ShiftMiddle, "quickKey", this._settings.QuickKey, "stickyKey", this._settings.StickyKey, "color", "#" this._settings.Color, "pinned", "#" this._settings.Pinned, "outline", this._settings.Outline ? 1 : 0, "options", this._settings.Options)
     this._view.Post("state", "state", Map("cells", cells, "height", this._screen.Height, "center", this._pageRect(this._toScreen(camera, this._planeRect(1, 1))), "items", items, "settings", settings))
   }
 
@@ -238,6 +262,7 @@ class WorkspaceOverview {
       return
     if (item.Hwnd && item.Framed)
       rect := {Left: rect.Left + Round(frame), Top: rect.Top + Round(frame), Width: Max(1, rect.Width - 2 * Round(frame)), Height: Max(1, rect.Height - 2 * Round(frame))}
+    opacity := item.HasOwnProp("Covered") ? Min(1, frame / WorkspaceOverview.FRAME) : 1
     left := rect.Left, top := rect.Top, right := left + rect.Width, bottom := top + rect.Height
     if (clip)
       left := Max(left, clip.Left), top := Max(top, clip.Top), right := Min(right, clip.Left + clip.Width), bottom := Min(bottom, clip.Top + clip.Height)
@@ -249,19 +274,19 @@ class WorkspaceOverview {
       }
       DllCall("dwmapi\DwmQueryThumbnailSourceSize", "Ptr", item.Thumbnail, "Int64*", &size := 0)
       scaleX := (size & 0xFFFFFFFF) / rect.Width, scaleY := (size >> 32) / rect.Height
-      this._show(item.Thumbnail, left, top, right, bottom, true, {Left: Round((left - rect.Left) * scaleX), Top: Round((top - rect.Top) * scaleY), Width: Round((right - left) * scaleX), Height: Round((bottom - top) * scaleY)})
+      this._show(item.Thumbnail, left, top, right, bottom, true, {Left: Round((left - rect.Left) * scaleX), Top: Round((top - rect.Top) * scaleY), Width: Round((right - left) * scaleX), Height: Round((bottom - top) * scaleY)}, opacity)
     } else
-      this._show(item.Thumbnail, left, top, right, bottom)
+      this._show(item.Thumbnail, left, top, right, bottom, true, 0, opacity)
   }
 
   ; source is the part of the window that the picture shows, 0 for all of it.
-  _show(thumbnail, left, top, right, bottom, isVisible:=true, source:=0) {
-    ; DWM_THUMBNAIL_PROPERTIES, packed. Flags: destination 1, source 2, visible 8.
+  _show(thumbnail, left, top, right, bottom, isVisible:=true, source:=0, opacity:=1) {
+    ; DWM_THUMBNAIL_PROPERTIES, packed. Flags: destination 1, source 2, opacity 4, visible 8.
     properties := Buffer(45, 0)
-    NumPut("UInt", source ? 11 : 9, "Int", left, "Int", top, "Int", right, "Int", bottom, properties)
+    NumPut("UInt", source ? 15 : 13, "Int", left, "Int", top, "Int", right, "Int", bottom, properties)
     if (source)
       NumPut("Int", source.Left, "Int", source.Top, "Int", source.Left + source.Width, "Int", source.Top + source.Height, properties, 20)
-    NumPut("Int", isVisible, properties, 37)
+    NumPut("UChar", Round(255 * opacity), "Int", isVisible, properties, 36)
     DllCall("dwmapi\DwmUpdateThumbnailProperties", "Ptr", thumbnail, "Ptr", properties)
   }
 
@@ -336,13 +361,19 @@ class WorkspaceOverview {
         ; The page shows the name at its new place.
         if (!this._drag)
           this._dropSprites()
+      case "setting":
+        this.OnSetting.Call(message["plugin"], message["key"], message["value"])
+        this._settings := this.ReadSettings.Call()
+        this._postState()
+      case "settings":
+        this.Close()
+        this.OnAllSettings.Call()
       case "command": this._run(message["name"], this._itemOf(message.Get("id", 0)), message["workspace"], message.Get("value", ""), message.Get("color", ""))
     }
   }
 
   _run(command, item, workspace, value, color) {
     switch command {
-      case "go": this.Close(workspace)
       case "look":
         this._switcher.SetLook(workspace, value, color)
         this._postState()
@@ -369,7 +400,7 @@ class WorkspaceOverview {
       case "open":
         this.Close(item.Workspace, item.Hwnd)
         return
-      case "place": this._drop(item, item.Workspace, WindowShape.Part(this._areaOf(item), WorkspaceOverview.PLACES[value]*))
+      case "place": this._drop(item, item.Workspace, WindowShape.Part(this._areaOf(item), value*))
       case "move": this._drop(item, value)
       case "pin":
         this._windows.SetPinned(item.Hwnd, !this._windows.IsPinned(item.Hwnd))
@@ -640,9 +671,11 @@ class WorkspaceOverview {
       this._drop(item, workspace)
     else {
       for other, rect in drag.Shapes {
-        if (other = item)
+        if (other = item) {
           this._drop(item, workspace, drag.Resize || drag.Quick ? rect : this._keepInside(rect))
-        else
+          ; The map shows it above the others, so the desktop must too.
+          this._windows.Raise(item.Hwnd)
+        } else
           this._drop(other, other.Workspace, rect)
       }
     }
@@ -686,6 +719,7 @@ class WorkspaceOverview {
       }
     }
     DllCall("dwmapi\DwmUnregisterThumbnail", "Ptr", item.Thumbnail)
+    item.DeleteProp("Covered")
     this._addItem(item)
   }
 

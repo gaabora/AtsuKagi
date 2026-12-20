@@ -2,10 +2,12 @@
 export type Rect = { left: number; top: number; width: number; height: number };
 export type Size = { width: number; height: number };
 export type Cell = { workspace: number; rect: Rect; name: string; color: string; active: boolean };
-/** Items come in stacking order, the top window first. An item without a label is a shadow or a tool part of another window. full: maximized or fullscreen. framed: it has a frame, so its picture is smaller by the frame. */
-export type Item = { id: number; workspace: number; rect: Rect; title: string; minimized: boolean; pinned: boolean; full: boolean; framed: boolean; focused: boolean; labelled: boolean };
+/** Items come in stacking order, the top window first. An item without a label is a shadow or a tool part of another window. full: maximized or fullscreen. framed: it has a frame, so its picture is smaller by the frame. covered: on the desktop it is wholly behind a larger window, the map shows it above. app: the program file. */
+export type Item = { id: number; workspace: number; rect: Rect; title: string; minimized: boolean; pinned: boolean; full: boolean; framed: boolean; focused: boolean; labelled: boolean; covered: boolean; app: string };
 export type MiddleAction = "none" | "close" | "minimize" | "pin";
-export type Settings = { middle: MiddleAction; shiftMiddle: MiddleAction; quickKey: string; stickyKey: string; color: string; pinned: string; outline: boolean };
+/** A setting of a plugin, as its descriptor has it, with the value of now. */
+export type Option = { plugin: string; key: string; label: string; description?: string; type: string; value: string | number; options?: { value: string; label: string }[]; validation?: { min?: number; max?: number; step?: number } };
+export type Settings = { middle: MiddleAction; shiftMiddle: MiddleAction; quickKey: string; stickyKey: string; color: string; pinned: string; outline: boolean; options: Option[] };
 export type MapState = { height: number; cells: Cell[]; center: Rect; items: Item[]; settings: Settings };
 export type Drag = { id: number; resize: boolean; left: number; top: number; size: string; guides: Rect[]; rects: Record<string, Rect> };
 export type Modifiers = { ctrl: boolean; shift: boolean; alt: boolean; meta: boolean };
@@ -79,11 +81,20 @@ export function framesOf(items: Item[], drag?: Drag): Frame[] {
 /** The window that gets the focus when the user goes to a workspace: the last active one, else the top one. The same rule as WorkspaceSwitcher._focus. */
 export function lastWindow(items: Item[], workspace?: number): Item | undefined {
   const own = items.filter(item => item.workspace === workspace && item.labelled);
-  return own.find(item => item.focused) ?? own.find(item => !item.minimized);
+  return own.find(item => item.focused) ?? own.find(item => !item.minimized && !item.covered);
+}
+
+/** The windows whose title, program or workspace name has all words of the query. */
+export function findWindows(items: Item[], cells: Cell[], query: string): Item[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const textOf = (item: Item) => `${item.title} ${item.app} ${cells.find(cell => cell.workspace === item.workspace)?.name}`.toLowerCase();
+  return words.length ? items.filter(item => item.labelled && words.every(word => textOf(item).includes(word))) : [];
 }
 
 const middleTexts: Record<Exclude<MiddleAction, "none">, string> = { close: "Close", minimize: "Minimize", pin: "Keep on top" };
 const modifierKeys: [RegExp, keyof Modifiers, string][] = [[/ctrl|control/i, "ctrl", "Ctrl"], [/shift/i, "shift", "Shift"], [/alt/i, "alt", "Alt"], [/win/i, "meta", "Win"]];
+
+export const searchHints: Hint[] = [{ key: "↑↓", text: "Choose" }, { key: "Enter", text: "Open" }, { key: "Esc", text: "Leave the search" }];
 
 /** What the mouse and the keys do right now. Held keys change the list, and the list names the keys that would change it. */
 export function hintsFor(target: Target, held: Modifiers, settings: Settings, drag?: Drag): Hint[] {
@@ -113,5 +124,5 @@ export function hintsFor(target: Target, held: Modifiers, settings: Settings, dr
     return hints;
   }
   const hints: Hint[] = target.kind === "workspace" ? [{ mouse: "left", text: "Go to the workspace" }, { mouse: "right", text: "Menu" }] : [];
-  return [...hints, { key: "WASD", text: "Go" }, { key: "Esc", text: "Close" }];
+  return [...hints, { key: "WASD", text: "Go" }, { key: "F", text: "Find a window" }, { key: "Esc", text: "Close" }];
 }

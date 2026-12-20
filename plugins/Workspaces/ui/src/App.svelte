@@ -1,10 +1,10 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { provideKomandirUiHost } from "@karatala/ui/host.ts";
-  import Hints from "./Hints.svelte";
+  import Center from "./Center.svelte";
   import MapMenu from "./MapMenu.svelte";
   import { listen, rectToScreen, send, toScreen, type FromHost, type Menu } from "./host.ts";
-  import { followDrag, frameRadius, framesOf, frameWidth, hintsFor, iconSize, lastWindow, placeLabels, touches, type Drag, type Item, type MapState, type Modifiers, type Place, type Rect, type Size, type Target } from "./model.ts";
+  import { findWindows, followDrag, frameRadius, framesOf, frameWidth, hintsFor, iconSize, lastWindow, placeLabels, touches, type Drag, type Item, type MapState, type Modifiers, type Place, type Rect, type Size, type Target } from "./model.ts";
 
   provideKomandirUiHost({});
   const directions: Record<string, number> = { KeyW: 1, ArrowUp: 1, KeyD: 2, ArrowRight: 2, KeyS: 4, ArrowDown: 4, KeyA: 8, ArrowLeft: 8 };
@@ -20,14 +20,21 @@
   let lifted = $state.raw<Item>();
   let isLifted = $state(false);
   let isReporting = false;
+  let query = $state("");
+  let isSettings = $state(false);
+  let center = $state<Center>();
   const labelRoom = 90;
   const icons = $state<Record<number, string>>({});
   const labels: Record<number, HTMLElement | null> = {};
   // A window that fills the screen needs no mark.
   const active = $derived(new Set(map?.settings.outline ? map.cells.map(cell => lastWindow(map!.items, cell.workspace)).filter(item => item && !item.full).map(item => item!.id) : []));
-  /** A click here opens this window: the one under the pointer, else the last active one of the workspace. */
-  const goal = $derived(drag?.id ?? (target.id || lastWindow(map?.items ?? [], target.workspace)?.id));
-  const frames = $derived(framesOf(map?.items ?? [], drag).filter(({ id, framed }) => (framed || id === goal) && (!isLifted || id !== lifted?.id)));
+  const results = $derived(findWindows(map?.items ?? [], map?.cells ?? [], query));
+  /** The search result that Enter opens. The pointer and the arrow keys change it. */
+  const chosen = $derived(results.find(item => item.id === target.id) ?? results[0]);
+  const isOut = (id: number) => Boolean(query.trim()) && !results.some(item => item.id === id);
+  /** A click or Enter opens this window: the one under the pointer, else the last active one of the workspace, else the search result. */
+  const goal = $derived(drag?.id ?? (target.id || (target.workspace ? lastWindow(map?.items ?? [], target.workspace) : chosen)?.id));
+  const frames = $derived(framesOf(map?.items ?? [], drag).filter(({ id, framed }) => (framed || id === goal || query.trim()) && (!isLifted || id !== lifted?.id)));
   const liftedRect = $derived(lifted && (drag?.rects[lifted.id] ?? lifted.rect));
   const isBare = $derived(lifted && (lifted.minimized || places.get(lifted.id)?.iconOnly));
   const hovered = $derived(map?.items.find(item => item.id === target.id));
@@ -88,6 +95,9 @@
       menu = drag = undefined;
       lifted = undefined;
       isLifted = false;
+      query = "";
+      isSettings = false;
+      (document.activeElement as HTMLElement | null)?.blur();
       if (!shown) target = { kind: "none" };
     }
   }
@@ -107,12 +117,14 @@
 
   // Haribol! follows the pointer itself until the button is up, so a drag does not wait for messages. It answers a right click with "menu".
   function press(event: PointerEvent): void {
-    if ((event.target as Element).closest(".ui-context-surface")) return;
-    event.preventDefault();
+    if ((event.target as Element).closest(".ui-context-surface, [data-ui-overlay]")) return;
     if (menu) {
+      event.preventDefault();
       menu = undefined;
       return;
     }
+    if ((event.target as Element).closest("aside")) return;
+    event.preventDefault();
     move(event);
     if (target.workspace) send({ type: "press", button: event.button, id: target.id ?? 0, workspace: target.workspace });
   }
@@ -120,7 +132,10 @@
   function key(event: KeyboardEvent): void {
     modifiers(event);
     if (menu || drag || event.repeat || event.defaultPrevented) return;
-    if (event.code === "Escape" || event.code === "KeyQ") send({ type: "close" });
+    if (event.code === "Escape" && isSettings) isSettings = false;
+    else if ((event.target as Element).closest("input")) return;
+    else if (event.code === "KeyF") center?.focusSearch();
+    else if (event.code === "Escape" || event.code === "KeyQ") send({ type: "close" });
     else if (directions[event.code]) send({ type: "direction", bit: directions[event.code]! });
     else return;
     event.preventDefault();
@@ -164,9 +179,9 @@
           {/if}
         {/each}
       </defs>
-      {#each frames as { id, workspace, rect, pinned, above } (id)}
+      {#each frames as { id, workspace, rect, pinned, framed, above } (id)}
         <g clip-path={id === drag?.id ? undefined : `url(#cell-${workspace})`}>
-          <g class="frame" class:pinned class:last={active.has(id)} class:lit={target.workspace === workspace} class:goal={id === goal} mask={above.length ? `url(#window-${id})` : undefined}>
+          <g class="frame" class:pinned class:last={active.has(id)} class:lit={target.workspace === workspace} class:goal={id === goal} class:bare={!framed} class:out={isOut(id)} mask={above.length ? `url(#window-${id})` : undefined}>
             {@render ring(rect, frameWidth)}
             <!-- A pinned window that is also the last active one shows both colors. -->
             {#if pinned && active.has(id) && id !== goal}<g class="mark">{@render ring(rect, frameWidth / 2)}</g>{/if}
@@ -183,15 +198,14 @@
     {#each map.items as item (item.id)}
       {#if item.labelled}
         {@const place = followDrag(item, places.get(item.id) ?? { left: 0, top: 0, iconOnly: false }, drag)}
-        <div class="label" class:icon-only={place.iconOnly} class:minimized={item.minimized} class:dragged={item.id === drag?.id} class:goal={item.id === goal} class:away={isLifted && item.id === lifted?.id || isUnder(item, place)} bind:this={labels[item.id]} data-workspace={item.workspace} data-id={item.id} style:left={`${place.left}px`} style:top={`${place.top}px`}>
+        <div class="label" class:icon-only={place.iconOnly} class:minimized={item.minimized} class:dragged={item.id === drag?.id} class:goal={item.id === goal} class:out={isOut(item.id)} class:away={isLifted && item.id === lifted?.id || isUnder(item, place)} bind:this={labels[item.id]} data-workspace={item.workspace} data-id={item.id} style:left={`${place.left}px`} style:top={`${place.top}px`}>
           {@render labelContent(item)}
         </div>
       {/if}
     {/each}
     <aside style={box(map.center)}>
-      <h1>{drag ? drag.size : hovered?.title || (hoveredCell ? hoveredCell.name || `Workspace ${hoveredCell.workspace}` : "Workspaces")}</h1>
-      <p>{status}</p>
-      <footer><Hints {hints} /></footer>
+      <Center bind:this={center} bind:query bind:isSettings title={drag ? drag.size : hovered?.title || (hoveredCell ? hoveredCell.name || `Workspace ${hoveredCell.workspace}` : "Workspaces")} {status} {hints} options={map.settings.options} {icons} {results} {chosen}
+        onChoose={item => { target = item ? { kind: "window", id: item.id, workspace: item.workspace } : { kind: "none" }; }} onOpen={item => send({ type: "command", name: "open", id: item.id, workspace: item.workspace })} />
     </aside>
     {#if lifted && liftedRect}
       <div class="label" class:icon-only={isBare} class:minimized={lifted.minimized} style:left="0" style:top={`${map.height}px`}>{@render labelContent(lifted)}</div>
@@ -226,7 +240,11 @@
   .frame.lit { --mark: #fff; }
   .frame.last, .mark { stroke: var(--mark); }
   .frame.pinned { stroke: var(--pinned); }
+  .frame.bare { stroke: none; }
   .frame.goal { stroke: var(--theme-workbench-accent); }
+  /* The search leaves these out. */
+  .frame.out { fill: rgb(0 0 0 / 70%); }
+  .label.out { opacity: .2; }
   .label { z-index: 1000; display: grid; justify-items: center; gap: 3px; width: max-content; max-width: 150px; }
   .icon { width: 32px; height: 32px; }
   .icon img { width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 1px 2px rgb(0 0 0 / 60%)); }
@@ -238,8 +256,5 @@
   .away { visibility: hidden; }
   .lifted-frame { border: var(--frame) solid var(--theme-workbench-accent); border-radius: var(--radius); }
   .guide { z-index: 1000; min-width: 2px; min-height: 2px; background: var(--guide); pointer-events: none; }
-  aside { display: grid; grid-template-rows: 1fr auto 20px 1fr; justify-items: center; padding: 14px 18px; border-radius: calc(var(--radius) - var(--frame)); background: var(--theme-workbench-surface); text-align: center; }
-  h1 { grid-row: 2; max-height: 2.6em; margin: 0; overflow: hidden; font-size: 20px; font-weight: var(--ui-weight-strong); line-height: 1.3; overflow-wrap: anywhere; }
-  p { grid-row: 3; margin: 4px 0 0; color: var(--theme-workbench-muted); }
-  footer { grid-row: 4; align-self: end; }
+  aside { display: grid; grid-template-rows: auto 1fr auto; gap: 10px; justify-items: center; padding: 14px 18px; border-radius: calc(var(--radius) - var(--frame)); background: var(--theme-workbench-surface); text-align: center; }
 </style>

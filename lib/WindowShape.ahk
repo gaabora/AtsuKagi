@@ -125,6 +125,11 @@ class WindowShape {
     return moved
   }
 
+  ; The part of `rect` on the screen is wholly behind `other`, which is larger. With nearly the same size (90 %) the two would only change places.
+  static IsBehind(rect, other, screen) {
+    return (rect.right - rect.left) * (rect.bottom - rect.top) < 0.9 * (other.right - other.left) * (other.bottom - other.top) && Max(rect.left, screen.left) >= other.left && Max(rect.top, screen.top) >= other.top && Min(rect.right, screen.right) <= other.right && Min(rect.bottom, screen.bottom) <= other.bottom
+  }
+
   ; A part of the area: {left, top, right, bottom} from 0 to 1.
   static Part(area, left, top, right, bottom) {
     width := area.right - area.left, height := area.bottom - area.top

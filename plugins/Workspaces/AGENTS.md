@@ -6,7 +6,7 @@ Eight workspaces and an overview, without a panel, tray, tiles or wallpaper. It 
 - `WorkspaceWindows.ahk`: the Windows part. Another system needs a class with the same methods.
 - `WorkspaceOverview.ahk`: the map, the drags and the commands of the menus. Windows draws the live pictures (DWM thumbnails).
 - `WorkspaceView.ahk`: the transparent web window above the pictures, its messages and the window icons.
-- `ui/`: the page of that window, made of `@karatala/ui` with the KoMandir theme: names, icons, outlines, dimming, menus and the hint line. `ui/src/model.ts` has the logic without DOM, `ui/src/host.ts` the list of messages. `ui/dist` is in Git: run `bun run build` in `ui/` after a change.
+- `ui/`: the page of that window, made of `@karatala/ui` with the KoMandir theme: names, icons, outlines, dimming, menus, the search, the settings and the hint line. `ui/src/Center.svelte` is the control center in the middle of the map, `ui/src/model.ts` has the logic without DOM, `ui/src/host.ts` the list of messages. `ui/dist` is in Git: run `bun run build` in `ui/` after a change.
 - The geometry of a drag is in `lib/WindowShape.ahk`. Its settings are the ones of WinDrag, read at each open of the overview.
 
 ## Rules
@@ -19,6 +19,10 @@ Eight workspaces and an overview, without a panel, tray, tiles or wallpaper. It 
 - A drag changes only the size of the real window. `MoveWindow` sets its place at the end.
 - The page gets all pointer and key events. For a drag it only tells that a button went down; then AutoHotkey reads the pointer itself, so a drag does not wait for messages.
 - The quick position key sets place and size. With the sticky key too, the windows at that place make room. There is no tile mode and nothing is stored: tiles are windows that touch.
+- A window that is wholly behind a larger one comes above it on the map (`_liftCovered`), so the user can take it. The desktop does not change: the picture fades with the zoom. A window that the user drags goes to the top on the desktop too (`Raise`).
+- The search (`F`) looks in title, program file and workspace name. The results are in stacking order, and the map dims the other windows.
+- The settings of the control center come from the plugin descriptors (`_readOptions`): all settings of Workspaces with a `control`, and the snapping of WinDrag. A new setting needs no code in the page.
+- The menu has no command for a thing that a click does. The place icons are drawn from the same numbers that Haribol! gets.
 - A new mouse or key action needs its hint in `hintsFor`.
 - Windows cannot round a live picture. The 4 px frame of the page covers its square corners, so the picture of a window is 4 px smaller on each side, and the frame leaves out the higher windows itself (`framesOf`). During the zoom this inset goes to zero.
 - Frames: white or grey for the last active window, the border color of WindowManager for a window that is always on top, both for both, dark for the others. The accent color marks the window that a click opens (`goal`): the one under the pointer, else the last active one of that workspace. A maximized or fullscreen window has no frame and no inset, unless it is always on top or the goal. Only the current workspace and one with a color have an outline.

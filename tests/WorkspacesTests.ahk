@@ -266,6 +266,15 @@ class WorkspacesTests {
   }
 
   ; Real windows from here on, made outside the monitors and never active, so the desktop does not change.
+  T18_ASmallWindowBehindALargeOneIsFound() {
+    screen := {left: 0, top: 0, right: 1000, bottom: 600}
+    large := {left: 0, top: 0, right: 1000, bottom: 560}
+    Yunit.assert(WindowShape.IsBehind({left: 100, top: 100, right: 400, bottom: 300}, large, screen))
+    Yunit.assert(WindowShape.IsBehind({left: -200, top: 100, right: 400, bottom: 300}, large, screen), "Only the part on the screen counts")
+    Yunit.assert(!WindowShape.IsBehind({left: 100, top: 100, right: 400, bottom: 580}, large, screen), "A part is free")
+    Yunit.assert(!WindowShape.IsBehind({left: 10, top: 0, right: 1000, bottom: 560}, large, screen), "Nearly the same size")
+  }
+
   T16_ARealWindowGivesItsMinimumAndTakesANewSize() {
     windows := WorkspaceWindows()
     sample := Gui("+ToolWindow +Resize -DPIScale +MinSize240x160", "Haribol workspaces test")

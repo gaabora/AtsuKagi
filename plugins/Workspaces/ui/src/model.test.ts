@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { findPlace, followDrag, framesOf, hintsFor, lastWindow, placeLabels, type Item, type Settings } from "./model.ts";
+import { findPlace, findWindows, followDrag, framesOf, hintsFor, lastWindow, placeLabels, type Item, type Settings } from "./model.ts";
 
 const cell = { workspace: 1, rect: { left: 0, top: 0, width: 400, height: 240 }, name: "", color: "", active: true };
-const item = (id: number, left: number, width: number, more: Partial<Item> = {}): Item => ({ id, workspace: 1, title: "Title", rect: { left, top: 0, width, height: 200 }, minimized: false, pinned: false, full: false, framed: true, focused: false, labelled: true, ...more });
-const settings: Settings = { middle: "close", shiftMiddle: "pin", quickKey: "LControl", stickyKey: "LShift", color: "#fff", pinned: "#acf", outline: true };
+const item = (id: number, left: number, width: number, more: Partial<Item> = {}): Item => ({ id, workspace: 1, title: "Title", rect: { left, top: 0, width, height: 200 }, minimized: false, pinned: false, full: false, framed: true, focused: false, labelled: true, covered: false, app: "", ...more });
+const settings: Settings = { middle: "close", shiftMiddle: "pin", quickKey: "LControl", stickyKey: "LShift", color: "#fff", pinned: "#acf", outline: true, options: [] };
 const free = { ctrl: false, shift: false, alt: false, meta: false };
 const onWindow = { kind: "window", id: 1, workspace: 1 } as const;
 const texts = (...parameters: Parameters<typeof hintsFor>) => hintsFor(...parameters).map(hint => hint.text);
@@ -42,6 +42,17 @@ test("a workspace opens with its last active window, else with the top one", () 
   expect(lastWindow(items, 1)?.id).toBe(2);
   expect(lastWindow(items, 2)?.id).toBe(4);
   expect(lastWindow(items, 3)).toBeUndefined();
+});
+
+test("a covered window that the map shows on top is not the one that gets the focus", () => expect(lastWindow([item(1, 0, 10, { covered: true }), item(2, 0, 10)], 1)?.id).toBe(2));
+
+test("the search needs all words, in the title, the program or the name of the workspace", () => {
+  const items = [item(1, 0, 10, { title: "Docs", app: "chrome.exe" }), item(2, 0, 10, { title: "Почта", app: "chrome.exe" }), item(3, 0, 10, { title: "docs part", labelled: false })];
+  const found = (query: string) => findWindows(items, [{ ...cell, name: "Work" }], query).map(entry => entry.id);
+  expect(found("chrome")).toEqual([1, 2]);
+  expect(found("work ПОЧ")).toEqual([2]);
+  expect(found("docs")).toEqual([1]);
+  expect(found("  ")).toEqual([]);
 });
 
 test("the hints follow the held keys and the settings", () => {

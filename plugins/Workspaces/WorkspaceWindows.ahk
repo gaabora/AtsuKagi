@@ -112,6 +112,9 @@ class WorkspaceWindows {
   ; Always on top, or not any more. NOSIZE | NOMOVE | NOACTIVATE.
   SetPinned(windowHwnd, isPinned) => DllCall("SetWindowPos", "Ptr", windowHwnd, "Ptr", isPinned ? -1 : -2, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)
 
+  ; Above the other windows, without a focus change. NOSIZE | NOMOVE | NOACTIVATE | ASYNCWINDOWPOS.
+  Raise(windowHwnd) => DllCall("SetWindowPos", "Ptr", windowHwnd, "Ptr", 0, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x4013)
+
   ; Without a focus change, so the overview stays active.
   Minimize(windowHwnd) => DllCall("ShowWindowAsync", "Ptr", windowHwnd, "Int", 7)
   Restore(windowHwnd) => DllCall("ShowWindowAsync", "Ptr", windowHwnd, "Int", 4)

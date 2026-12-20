@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { mdiArrowRight, mdiClose, mdiPin, mdiPinOff, mdiViewGridOutline, mdiWindowMinimize, mdiWindowRestore } from "@mdi/js";
+  import { mdiClose, mdiPin, mdiPinOff, mdiViewGridOutline, mdiWindowMinimize, mdiWindowRestore } from "@mdi/js";
   import UiButton from "@karatala/ui/UiButton.svelte";
   import UiContextAction from "@karatala/ui/UiContextAction.svelte";
   import UiContextMenu from "@karatala/ui/UiContextMenu.svelte";
@@ -11,19 +11,30 @@
   // The menu of a window together with its workspace, or of a workspace alone.
   let { item, cell, cells, left, top, onClose }: { item?: Item; cell: Cell; cells: Cell[]; left: number; top: number; onClose(): void } = $props();
   const colors = ["", "E05A5A", "E0903A", "C9A92C", "49A84A", "2FA3A0", "4C8DFF", "8A6BE8", "D15FA8"];
-  const places: [string, string][] = [["left", "Left half"], ["right", "Right half"], ["top", "Top half"], ["bottom", "Bottom half"], ["top-left", "Top left"], ["top-right", "Top right"], ["bottom-left", "Bottom left"], ["bottom-right", "Bottom right"], ["center", "Center"], ["full", "Whole screen"]];
+  /** Left, top, right and bottom as parts of the screen. Three in a row: first as the places lie on the screen, then columns. */
+  const places: [string, number[]][] = [
+    ["Top left", [0, 0, 1 / 2, 1 / 2]], ["Top half", [0, 0, 1, 1 / 2]], ["Top right", [1 / 2, 0, 1, 1 / 2]],
+    ["Left half", [0, 0, 1 / 2, 1]], ["Center", [1 / 6, 1 / 8, 5 / 6, 7 / 8]], ["Right half", [1 / 2, 0, 1, 1]],
+    ["Bottom left", [0, 1 / 2, 1 / 2, 1]], ["Bottom half", [0, 1 / 2, 1, 1]], ["Bottom right", [1 / 2, 1 / 2, 1, 1]],
+    ["Left third", [0, 0, 1 / 3, 1]], ["Middle third", [1 / 3, 0, 2 / 3, 1]], ["Right third", [2 / 3, 0, 1, 1]],
+    ["Left two thirds", [0, 0, 2 / 3, 1]], ["Whole screen", [0, 0, 1, 1]], ["Right two thirds", [1 / 3, 0, 1, 1]],
+  ];
+  // As the workspaces lie on the map. The middle is the control center.
+  const grid = [8, 1, 2, 7, 0, 3, 6, 5, 4].map(workspace => cells.find(target => target.workspace === workspace));
   const titleOf = (target: Cell) => target.name ? `${target.workspace}  ${target.name}` : `Workspace ${target.workspace}`;
   // Each change is saved at once, so the menu closes without a question.
   const look = (name: string, color: string) => send({ type: "command", name: "look", workspace: cell.workspace, value: name, color });
-  const run = (name: string, value?: string | number) => () => { send({ type: "command", name, id: item?.id ?? 0, workspace: cell.workspace, value: value ?? "" }); onClose(); };
+  const run = (name: string, value?: string | number | number[]) => () => { send({ type: "command", name, id: item?.id ?? 0, workspace: cell.workspace, value: value ?? "" }); onClose(); };
 </script>
 
 {#snippet workspaceList(command: string)}
-  {#each cells as target (target.workspace)}
-    <UiButton role="menuitem" disabled={target.workspace === cell.workspace} onclick={run(command, target.workspace)}>
-      <span class="dot" style:background={target.color ? `#${target.color}` : undefined}></span><span class="ui-menu-caption">{titleOf(target)}</span>
-    </UiButton>
-  {/each}
+  <div class="choices">
+    {#each grid as target}
+      {#if target}
+        <UiButton role="menuitem" class="workspace" label={titleOf(target)} style={target.color ? `--workspace:#${target.color}` : ""} disabled={target.workspace === cell.workspace} onclick={run(command, target.workspace)}><b>{target.workspace}</b>{#if target.name}<span class="ui-menu-caption">{target.name}</span>{/if}</UiButton>
+      {:else}<span></span>{/if}
+    {/each}
+  </div>
 {/snippet}
 
 {#snippet workspaceCommands()}
@@ -37,7 +48,6 @@
     </div>
   </div>
   <div class="ui-context-separator" role="separator"></div>
-  <UiButton role="menuitem" onclick={run("go")}><UiIcon path={mdiArrowRight} size={16} /><span class="ui-menu-caption">Go to the workspace</span></UiButton>
   <UiButton role="menuitem" onclick={run("tile")}><UiIcon path={mdiViewGridOutline} size={16} /><span class="ui-menu-caption">Tile windows</span></UiButton>
   <UiButton role="menuitem" onclick={run("minimize-all")}><UiIcon path={mdiWindowMinimize} size={16} /><span class="ui-menu-caption">Minimize all windows</span></UiButton>
   <UiButton role="menuitem" onclick={run("restore-all")}><UiIcon path={mdiWindowRestore} size={16} /><span class="ui-menu-caption">Restore all windows</span></UiButton>
@@ -47,7 +57,6 @@
   <div class="ui-context-heading">{item?.title || titleOf(cell)}</div>
   {#if item}
     <div class="ui-context-action-group" role="group" aria-label="Window">
-      <UiContextAction label="Open" onclick={run("open")}><UiIcon path={mdiArrowRight} size={16} /></UiContextAction>
       <UiContextAction label={item.minimized ? "Restore" : "Minimize"} onclick={run(item.minimized ? "restore" : "minimize")}><UiIcon path={item.minimized ? mdiWindowRestore : mdiWindowMinimize} size={16} /></UiContextAction>
       <UiContextAction label={item.pinned ? "Do not keep on top" : "Keep on top"} caption={item.pinned ? "Unpin" : "Pin"} onclick={run("pin")}><UiIcon path={item.pinned ? mdiPinOff : mdiPin} size={16} /></UiContextAction>
       <UiContextAction label="Close" tone="danger" onclick={run("close")}><UiIcon path={mdiClose} size={16} /></UiContextAction>
@@ -55,7 +64,14 @@
     <div class="ui-context-separator" role="separator"></div>
     {#if !item.minimized}
       <UiContextSubmenu label="Place">
-        {#each places as [place, label] (place)}<UiButton role="menuitem" onclick={run("place", place)}><span class="ui-menu-caption">{label}</span></UiButton>{/each}
+        <div class="choices">
+          {#each places as [label, part] (label)}
+            {@const [left, top, right, bottom] = part as [number, number, number, number]}
+            <UiButton role="menuitem" class="place" {label} onclick={run("place", part)}>
+              <svg viewBox="0 0 36 24" width="36" height="24" aria-hidden="true"><rect x="1" y="1" width="34" height="22" rx="3" /><rect class="part" x={3 + left * 30} y={3 + top * 18} width={(right - left) * 30} height={(bottom - top) * 18} rx="1.5" /></svg>
+            </UiButton>
+          {/each}
+        </div>
       </UiContextSubmenu>
     {/if}
     <UiContextSubmenu label="Move to">{@render workspaceList("move")}</UiContextSubmenu>
@@ -69,7 +85,12 @@
 <style>
   :global(.ui-context-menu .ui-context-action-group) { grid-auto-columns: auto; }
   :global(.ui-context-menu .ui-context-action-group .ui-button.ui-button.ui-button) { gap: 4px; padding: 0 6px; }
-  .dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--theme-workbench-border); }
+  .choices { display: grid; grid-template-columns: repeat(3, auto); gap: 4px; }
+  .choices :global(.ui-button.ui-button.ui-button.ui-button) { justify-content: center; height: auto; padding: 5px; }
+  .choices :global(.workspace.ui-button.ui-button.ui-button) { flex-direction: column; gap: 0; width: 72px; height: 42px; background: color-mix(in srgb, var(--workspace, var(--theme-workbench-foreground)) 22%, transparent); }
+  .choices :global(.workspace .ui-menu-caption) { max-width: 100%; font-size: var(--ui-font-small); }
+  .choices svg { fill: none; stroke: currentColor; stroke-width: 1.4; }
+  .choices .part { fill: var(--theme-workbench-accent); stroke: none; }
   .look { display: grid; gap: 8px; padding: 6px 8px; }
   input { width: 100%; height: 27px; padding: 0 8px; border: 0; border-radius: var(--karatala-radius-field, 6px); outline: none; background: var(--theme-workbench-input); color: inherit; }
   input:focus { box-shadow: inset 0 -2px 0 var(--theme-workbench-accent); }

@@ -12,6 +12,8 @@ class Workspaces extends AKPlugin {
   static SAVE_DELAY_MS := 60000
   ; The page of the overview starts this long after Haribol!, so it does not slow down the start.
   static PREPARE_DELAY_MS := 3000
+  ; The settings of WinDrag that also count in the overview and are useful there.
+  static DRAG_SETTINGS := ["EnableSnapping", "SnappingDistance", "SnapToWindows", "SnapToWindowsDistance"]
 
   __DescribePlugin() {
     middleActions := [Map("value", "none", "label", "Nothing"), Map("value", "close", "label", "Close the window"), Map("value", "minimize", "label", "Minimize or restore"), Map("value", "pin", "label", "Keep on top, or not")]
@@ -42,6 +44,8 @@ class Workspaces extends AKPlugin {
     this._overview := WorkspaceOverview(this._switcher, this._windows)
     this._overview.OnDirection := ObjBindMethod(this, "_onDirection")
     this._overview.ReadSettings := ObjBindMethod(this, "_readOverviewSettings")
+    this._overview.OnSetting := (pluginId, key, value) => this.App.SavePluginSetting(pluginId, key, jsongo.Stringify(value))
+    this._overview.OnAllSettings := () => this.App.GUI.ShowSettings("plugin-Workspaces")
     this._overview.AnimationMs := this.Config["OverviewAnimationMs"]
     this._directions := 0
     this._goTimer := ObjBindMethod(this, "_go")
@@ -90,6 +94,24 @@ class Workspaces extends AKPlugin {
     this.App.outputDebugLine(AKApp.LOG_DEBUG, "Switch to workspace " workspace ": " A_TickCount - startedAt " ms", Map("source", "Workspaces"))
   }
 
+  ; The settings in the middle of the overview, from the descriptors: the ones of this plugin that have a control there, and the snapping of WinDrag when it runs.
+  _readOptions() {
+    options := []
+    for pluginId in ["Workspaces", "WinDrag"] {
+      plugin := this.App._findPluginInstanceById(pluginId)
+      if (!plugin)
+        continue
+      for field in plugin.__DescribePlugin()["config"] {
+        if (plugin = this ? !field.Has("control") : !ArrayContains(Workspaces.DRAG_SETTINGS, field["key"]))
+          continue
+        option := field.Clone()
+        option["plugin"] := pluginId, option["value"] := plugin.Config[field["key"]]
+        options.Push(option)
+      }
+    }
+    return options
+  }
+
   ; The overview drags windows with the settings of WinDrag. When that plugin never ran, its defaults count.
   _readOverviewSettings() {
     section := this.App.Config.Has("WinDrag") ? this.App.Config["WinDrag"] : Map()
@@ -105,6 +127,7 @@ class Workspaces extends AKPlugin {
       Color: read("OverlayColor", "2080DD"),
       Pinned: Format("{:06X}", Integer(StrReplace(borders.Has("WindowOnTopBorderColor") ? borders["WindowOnTopBorderColor"] : "0xAACCFF", "#", "0x")) & 0xFFFFFF),
       Outline: this.Config["OutlineActiveWindow"],
+      Options: this._readOptions(),
       Middle: this.Config["MiddleClickAction"],
       ShiftMiddle: this.Config["ShiftMiddleClickAction"]
     }

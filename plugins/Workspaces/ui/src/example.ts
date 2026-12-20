@@ -14,11 +14,15 @@ function example(): FromHost[] {
   const cell = (column: number, row: number): Rect => ({ left: column * (width + gap) + gap, top: row * (height + gap) + gap, width, height });
   const items = windows.map(([workspace, title, left, top, width, height, flag], idx): Item => {
     const origin = cell(...spots[workspace - 1]!);
-    return { id: idx + 1, workspace, title, rect: { left: origin.left + left * origin.width, top: origin.top + top * origin.height, width: width * origin.width, height: height * origin.height }, minimized: flag === "minimized", pinned: flag === "pinned", full: width === 1, framed: width < 1, focused: flag === "focused", labelled: true };
+    return { id: idx + 1, workspace, title, rect: { left: origin.left + left * origin.width, top: origin.top + top * origin.height, width: width * origin.width, height: height * origin.height }, minimized: flag === "minimized", pinned: flag === "pinned", full: width === 1, framed: width < 1, focused: flag === "focused", labelled: true, covered: false, app: "" };
   });
   document.body.style.background = "linear-gradient(120deg, #46566e, #6b5a4a)";
   return [
-    { type: "state", state: { height: innerHeight, center: cell(1, 1), items, cells: spots.map((spot, idx) => ({ workspace: idx + 1, rect: cell(...spot), name: { 1: "Почта и чаты", 4: "Код" }[idx] ?? "", color: { 1: "49A84A", 4: "E0903A" }[idx] ?? "", active: idx === 0 })), settings: { middle: "close", shiftMiddle: "pin", quickKey: "LControl", stickyKey: "LShift", color: "#2080dd", pinned: "#aaccff", outline: true } } },
+    { type: "state", state: { height: innerHeight, center: cell(1, 1), items, cells: spots.map((spot, idx) => ({ workspace: idx + 1, rect: cell(...spot), name: { 1: "Почта и чаты", 4: "Код" }[idx] ?? "", color: { 1: "49A84A", 4: "E0903A" }[idx] ?? "", active: idx === 0 })), settings: { middle: "close", shiftMiddle: "pin", quickKey: "LControl", stickyKey: "LShift", color: "#2080dd", pinned: "#aaccff", outline: true, options: [
+      { plugin: "Workspaces", key: "OverviewAnimationMs", label: "Overview zoom (ms)", type: "integer", value: 150, validation: { min: 0, max: 500, step: 10 } },
+      { plugin: "Workspaces", key: "OutlineActiveWindow", label: "Outline the active window", type: "boolean", value: 1 },
+      { plugin: "Workspaces", key: "MiddleClickAction", label: "Middle click on a window", type: "string", value: "close", options: [{ value: "none", label: "Nothing" }, { value: "close", label: "Close the window" }] },
+    ] } } },
     ...items.map(({ id }): FromHost => ({ type: "icon", id, url: `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect x="2" y="2" width="28" height="28" rx="7" fill="hsl(${id * 40} 70% 50%)"/></svg>`)}` })),
     { type: "show" },
   ];
