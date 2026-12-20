@@ -28,7 +28,8 @@ class WorkspaceView {
 
   Hwnd => this._gui.Hwnd
 
-  Show(screen) => this._gui.Show("NA x" screen.Left " y" screen.Top " w" screen.Width " h" screen.Height)
+  ; Below the screen is a strip that nobody sees, unless a monitor is there. There the page draws the name and the frame of a dragged window (WorkspaceOverview._takeSprites).
+  Show(screen) => this._gui.Show("NA x" screen.Left " y" screen.Top " w" screen.Width " h" screen.Height * 3 // 2)
 
   Hide() => this._gui.Hide()
 

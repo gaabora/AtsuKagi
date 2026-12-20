@@ -3,8 +3,8 @@
   import { provideKomandirUiHost } from "@karatala/ui/host.ts";
   import Hints from "./Hints.svelte";
   import MapMenu from "./MapMenu.svelte";
-  import { listen, send, type FromHost, type Menu } from "./host.ts";
-  import { activeWindows, followDrag, frameRadius, framesOf, frameWidth, hintsFor, placeLabels, type Drag, type MapState, type Modifiers, type Place, type Rect, type Target } from "./model.ts";
+  import { listen, rectToScreen, send, toScreen, type FromHost, type Menu } from "./host.ts";
+  import { activeWindows, followDrag, frameRadius, framesOf, frameWidth, hintsFor, iconSize, placeLabels, touches, type Drag, type Item, type MapState, type Modifiers, type Place, type Rect, type Size, type Target } from "./model.ts";
 
   provideKomandirUiHost({});
   const directions: Record<string, number> = { KeyW: 1, ArrowUp: 1, KeyD: 2, ArrowRight: 2, KeyS: 4, ArrowDown: 4, KeyA: 8, ArrowLeft: 8 };
@@ -15,15 +15,49 @@
   let target = $state.raw<Target>({ kind: "none" });
   let held = $state.raw<Modifiers>({ ctrl: false, shift: false, alt: false, meta: false });
   let places = $state.raw(new Map<number, Place>());
+  let sizes = new Map<number, Size>();
+  // The dragged window. Its name and frame are drawn in the strip below the screen, and Haribol! shows them above the picture. isLifted: they are there, so the page leaves them out at their own place.
+  let lifted = $state.raw<Item>();
+  let isLifted = $state(false);
+  let isReporting = false;
+  const labelRoom = 90;
   const icons = $state<Record<number, string>>({});
   const labels: Record<number, HTMLElement | null> = {};
   const active = $derived(activeWindows(map?.items ?? []));
-  const frames = $derived(framesOf(map?.items ?? [], drag));
+  const frames = $derived(framesOf(map?.items ?? [], drag).filter(({ id }) => !isLifted || id !== lifted?.id));
+  const liftedRect = $derived(lifted && (drag?.rects[lifted.id] ?? lifted.rect));
+  const isBare = $derived(lifted && (lifted.minimized || places.get(lifted.id)?.iconOnly));
   const hovered = $derived(map?.items.find(item => item.id === target.id));
   const hoveredCell = $derived(map?.cells.find(cell => cell.workspace === target.workspace));
   const hints = $derived(map ? hintsFor(target, held, map.settings, drag) : []);
   const status = $derived(hovered && !drag ? [hovered.minimized && "Minimized", hovered.pinned && "Always on top"].filter(Boolean).join(", ") : "");
-  const box = (rect: Rect) => `left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px`;
+  const painted = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  /** The dragged window is above the labels of the others. */
+  const isUnder = (item: Item, place: Place) => {
+    const rect = drag?.rects[drag.id];
+    return Boolean(rect && item.id !== drag?.id && touches(rect, { ...place, ...(place.iconOnly ? { width: iconSize, height: iconSize } : sizes.get(item.id) ?? { width: 0, height: 0 }) }));
+  };
+  const box =(rect: Rect) => `left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px`;
+
+  // Haribol! cuts the pictures out of the strip, so it may use a new size only after the page has drawn it.
+  async function reportLifted(): Promise<void> {
+    if (isReporting) return;
+    isReporting = true;
+    let reported = "";
+    while (drag && lifted && map) {
+      const { width, height } = drag.rects[lifted.id] ?? lifted.rect;
+      if (reported === `${width} ${height}`) break;
+      reported = `${width} ${height}`;
+      await painted();
+      if (!drag || !lifted) break;
+      const place = places.get(lifted.id);
+      const size = isBare ? { width: iconSize, height: iconSize } : sizes.get(lifted.id)!;
+      const { rect } = lifted;
+      send({ type: "sprites", id: lifted.id, frame: rectToScreen({ left: 0, top: map.height + labelRoom, width, height }), label: rectToScreen({ left: 0, top: map.height, ...size }), offsetX: isBare || !place ? 0 : toScreen(place.left + size.width / 2 - rect.left - rect.width / 2), offsetY: isBare || !place ? 0 : toScreen(place.top + size.height / 2 - rect.top - rect.height / 2) });
+      isLifted = true;
+    }
+    isReporting = false;
+  }
 
   async function receive(message: FromHost): Promise<void> {
     if (message.type === "state") {
@@ -31,14 +65,26 @@
       places = new Map();
       await tick();
       // The page measures the names, then each label goes to a free place.
-      const sizes = new Map(map.items.map(item => [item.id, { width: labels[item.id]?.offsetWidth ?? 0, height: labels[item.id]?.offsetHeight ?? 0 }]));
+      sizes = new Map(map.items.map(item => [item.id, { width: labels[item.id]?.offsetWidth ?? 0, height: labels[item.id]?.offsetHeight ?? 0 }]));
       places = placeLabels(map.cells, map.items, id => sizes.get(id)!);
+      if (!lifted || drag) return;
+      isLifted = false;
+      await painted();
+      if (drag) return;
+      lifted = undefined;
+      send({ type: "settled" });
     } else if (message.type === "icon") icons[message.id] = message.url;
-    else if (message.type === "drag") drag = message.drag || undefined;
+    else if (message.type === "drag") {
+      drag = message.drag || undefined;
+      if (drag && drag.id !== lifted?.id) [lifted, isLifted] = [map?.items.find(item => item.id === drag?.id), false];
+      void reportLifted();
+    }
     else if (message.type === "menu") menu = message;
     else {
       shown = message.type === "show";
       menu = drag = undefined;
+      lifted = undefined;
+      isLifted = false;
       if (!shown) target = { kind: "none" };
     }
   }
@@ -77,9 +123,16 @@
     event.preventDefault();
   }
 
+  // The menus must stay on the screen, not in the strip below it.
+  if (window.visualViewport) Object.defineProperty(window.visualViewport, "height", { get: () => map?.height ?? innerHeight });
   listen(message => void receive(message));
   send({ type: "ready" });
 </script>
+
+{#snippet labelContent(item: Item)}
+  <span class="icon">{#if icons[item.id]}<img src={icons[item.id]} alt="" draggable="false" />{/if}</span>
+  {#if item.title}<span class="title">{item.title}</span>{/if}
+{/snippet}
 
 <svelte:window onpointermove={move} onpointerdown={press} onkeydown={key} onkeyup={modifiers} oncontextmenu={event => event.preventDefault()} />
 
@@ -120,9 +173,8 @@
     {#each map.items as item (item.id)}
       {#if item.labelled}
         {@const place = followDrag(item, places.get(item.id) ?? { left: 0, top: 0, iconOnly: false }, drag)}
-        <div class="label" class:icon-only={place.iconOnly} class:minimized={item.minimized} class:dragged={item.id === drag?.id} bind:this={labels[item.id]} data-workspace={item.workspace} data-id={item.id} style:left={`${place.left}px`} style:top={`${place.top}px`}>
-          <span class="icon">{#if icons[item.id]}<img src={icons[item.id]} alt="" draggable="false" />{/if}</span>
-          {#if item.title}<span class="title">{item.title}</span>{/if}
+        <div class="label" class:icon-only={place.iconOnly} class:minimized={item.minimized} class:dragged={item.id === drag?.id} class:away={isLifted && item.id === lifted?.id || isUnder(item, place)} bind:this={labels[item.id]} data-workspace={item.workspace} data-id={item.id} style:left={`${place.left}px`} style:top={`${place.top}px`}>
+          {@render labelContent(item)}
         </div>
       {/if}
     {/each}
@@ -131,6 +183,10 @@
       <p>{status}</p>
       <footer><Hints {hints} /></footer>
     </aside>
+    {#if lifted && liftedRect}
+      <div class="label" class:icon-only={isBare} class:minimized={lifted.minimized} style:left="0" style:top={`${map.height}px`}>{@render labelContent(lifted)}</div>
+      <div class="lifted-frame" style={box({ left: 0, top: map.height + labelRoom, width: liftedRect.width, height: liftedRect.height })} class:last={active.has(lifted.id)}></div>
+    {/if}
     {#if drag}
       {#each drag.guides as guide}<div class="guide" style={box(guide)}></div>{/each}
     {/if}
@@ -162,6 +218,9 @@
   .icon-only .title { display: none; }
   .minimized { opacity: .65; }
   .dragged { z-index: 1001; }
+  .away { visibility: hidden; }
+  .lifted-frame { border: var(--frame) solid #181818; border-radius: var(--radius); }
+  .lifted-frame.last { border-color: #fff; }
   .guide { z-index: 1000; min-width: 2px; min-height: 2px; background: var(--guide); pointer-events: none; }
   aside { display: grid; grid-template-rows: 1fr auto 20px 1fr; justify-items: center; padding: 14px 18px; border-radius: calc(var(--radius) - var(--frame)); box-shadow: 0 0 0 var(--frame) var(--theme-workbench-border); background: var(--theme-workbench-surface); text-align: center; }
   h1 { grid-row: 2; max-height: 2.6em; margin: 0; overflow: hidden; font-size: 20px; font-weight: var(--ui-weight-strong); line-height: 1.3; overflow-wrap: anywhere; }

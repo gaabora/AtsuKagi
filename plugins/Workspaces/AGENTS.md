@@ -21,6 +21,7 @@ Eight workspaces and an overview, without a panel, tray, tiles or wallpaper. It 
 - The quick position key sets place and size. With the sticky key too, the windows at that place make room. There is no tile mode and nothing is stored: tiles are windows that touch.
 - A new mouse or key action needs its hint in `hintsFor`.
 - Windows cannot round a live picture. The 4 px frame of the page covers its square corners, so the picture of a window is 4 px smaller on each side, and the frame leaves out the higher windows itself (`framesOf`). During the zoom this inset goes to zero.
+- The page draws two or three frames later than Windows moves a live picture. So the name and frame of a dragged window are live pictures too: the page draws them in a strip below the screen, and `_placeSprites` moves them in the same step as the window. The web window is therefore higher than the screen. With a second monitor below, that strip would be visible there.
 - A label never lies on a higher window. A minimized or fully covered window has its icon in the row at the bottom of its workspace. An owned window without a title gets no label: it is a shadow.
 - Names and colors of workspaces are `look` lines in the state file.
 - The only event is the change of the active window. Ignore it when that window no longer has the focus, else the old workspace comes back.

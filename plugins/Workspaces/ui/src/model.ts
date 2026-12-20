@@ -6,7 +6,7 @@ export type Cell = { workspace: number; rect: Rect; name: string; color: string;
 export type Item = { id: number; workspace: number; rect: Rect; title: string; minimized: boolean; pinned: boolean; focused: boolean; labelled: boolean };
 export type MiddleAction = "none" | "close" | "minimize" | "pin";
 export type Settings = { middle: MiddleAction; shiftMiddle: MiddleAction; quickKey: string; stickyKey: string; color: string };
-export type MapState = { cells: Cell[]; center: Rect; items: Item[]; settings: Settings };
+export type MapState = { height: number; cells: Cell[]; center: Rect; items: Item[]; settings: Settings };
 export type Drag = { id: number; resize: boolean; left: number; top: number; size: string; guides: Rect[]; rects: Record<string, Rect> };
 export type Modifiers = { ctrl: boolean; shift: boolean; alt: boolean; meta: boolean };
 export type Target = { kind: "window" | "workspace" | "none"; workspace?: number; id?: number };
@@ -22,7 +22,7 @@ export const frameRadius = 12;
 /** The number and name of a workspace hang from the middle of its top edge. */
 const nameSize: Size = { width: 160, height: 24 };
 
-const touches = (first: Rect, second: Rect) => first.left < second.left + second.width && second.left < first.left + first.width && first.top < second.top + second.height && second.top < first.top + first.height;
+export const touches = (first: Rect, second: Rect) => first.left < second.left + second.width && second.left < first.left + first.width && first.top < second.top + second.height && second.top < first.top + first.height;
 
 /** The free place in a window picture that is nearest to its middle. */
 export function findPlace(rect: Rect, size: Size, blocked: Rect[]): Rect | undefined {
@@ -62,12 +62,10 @@ export function placeLabels(cells: Cell[], items: Item[], sizeOf: (id: number) =
   return places;
 }
 
-/** While a drag changes a window, its label keeps its place in the picture. A window that had only its icon in the row gets it in the middle. A minimized window hangs at the pointer. */
+/** While a drag changes a window, its label keeps its place in the picture. */
 export function followDrag(item: Item, place: Place, drag?: Drag): Place {
   const rect = drag?.rects[item.id];
-  if (rect && place.iconOnly && drag.id === item.id) return { left: rect.left + (rect.width - iconSize) / 2, top: rect.top + (rect.height - iconSize) / 2, iconOnly: true };
-  if (rect) return { ...place, left: place.left + rect.left - item.rect.left + (rect.width - item.rect.width) / 2, top: place.top + rect.top - item.rect.top + (rect.height - item.rect.height) / 2 };
-  return drag?.id === item.id ? { left: drag.left - iconSize / 2, top: drag.top - iconSize / 2, iconOnly: true } : place;
+  return rect ? { ...place, left: place.left + rect.left - item.rect.left + (rect.width - item.rect.width) / 2, top: place.top + rect.top - item.rect.top + (rect.height - item.rect.height) / 2 } : place;
 }
 
 export type Frame = { id: number; workspace: number; rect: Rect; above: Rect[] };

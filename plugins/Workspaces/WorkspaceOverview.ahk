@@ -27,6 +27,7 @@ class WorkspaceOverview {
     this._windows := windows
     this._items := []
     this._drag := 0
+    this._sprites := 0
     this._busy := false
     this._gui := 0
     this._view := 0
@@ -88,6 +89,7 @@ class WorkspaceOverview {
     SetTimer(this._refreshTimer, 0)
     if (this._view)
       this._view.Hide()
+    this._dropSprites()
     this._releaseItems(this._items)
     this._items := []
     if (this._gui)
@@ -175,7 +177,7 @@ class WorkspaceOverview {
       items.Push(Map("id", item.Hwnd, "workspace", item.Workspace, "rect", this._pageRect(this._toScreen(camera, this._itemRect(item))), "title", item.Title, "minimized", item.Window.Minimized, "pinned", this._windows.IsPinned(item.Hwnd), "focused", item.Hwnd = this._switcher.LastFocusOf(item.Workspace), "labelled", item.Labelled))
     }
     settings := Map("middle", this._settings.Middle, "shiftMiddle", this._settings.ShiftMiddle, "quickKey", this._settings.QuickKey, "stickyKey", this._settings.StickyKey, "color", "#" this._settings.Color)
-    this._view.Post("state", "state", Map("cells", cells, "center", this._pageRect(this._toScreen(camera, this._planeRect(1, 1))), "items", items, "settings", settings))
+    this._view.Post("state", "state", Map("cells", cells, "height", this._screen.Height, "center", this._pageRect(this._toScreen(camera, this._planeRect(1, 1))), "items", items, "settings", settings))
   }
 
   _pageRect(rect) => Map("left", rect.Left, "top", rect.Top, "width", rect.Width, "height", rect.Height)
@@ -237,23 +239,67 @@ class WorkspaceOverview {
     left := rect.Left, top := rect.Top, right := left + rect.Width, bottom := top + rect.Height
     if (clip)
       left := Max(left, clip.Left), top := Max(top, clip.Top), right := Min(right, clip.Left + clip.Width), bottom := Min(bottom, clip.Top + clip.Height)
-    ; DWM_THUMBNAIL_PROPERTIES, packed. Flags: destination 1, source 2, visible 8.
-    properties := Buffer(45, 0)
-    NumPut("UInt", 9, "Int", left, "Int", top, "Int", right, "Int", bottom, properties)
     if (left != rect.Left || top != rect.Top || right != rect.Left + rect.Width || bottom != rect.Top + rect.Height) {
       if (right <= left || bottom <= top) {
         ; Nothing of it is on the screen.
-        NumPut("UInt", 8, properties)
-        DllCall("dwmapi\DwmUpdateThumbnailProperties", "Ptr", item.Thumbnail, "Ptr", properties)
+        this._show(item.Thumbnail, 0, 0, 0, 0, false)
         return
       }
       DllCall("dwmapi\DwmQueryThumbnailSourceSize", "Ptr", item.Thumbnail, "Int64*", &size := 0)
       scaleX := (size & 0xFFFFFFFF) / rect.Width, scaleY := (size >> 32) / rect.Height
-      NumPut("UInt", 11, properties)
-      NumPut("Int", Round((left - rect.Left) * scaleX), "Int", Round((top - rect.Top) * scaleY), "Int", Round((right - rect.Left) * scaleX), "Int", Round((bottom - rect.Top) * scaleY), properties, 20)
+      this._show(item.Thumbnail, left, top, right, bottom, true, {Left: Round((left - rect.Left) * scaleX), Top: Round((top - rect.Top) * scaleY), Width: Round((right - left) * scaleX), Height: Round((bottom - top) * scaleY)})
+    } else
+      this._show(item.Thumbnail, left, top, right, bottom)
+  }
+
+  ; source is the part of the window that the picture shows, 0 for all of it.
+  _show(thumbnail, left, top, right, bottom, isVisible:=true, source:=0) {
+    ; DWM_THUMBNAIL_PROPERTIES, packed. Flags: destination 1, source 2, visible 8.
+    properties := Buffer(45, 0)
+    NumPut("UInt", source ? 11 : 9, "Int", left, "Int", top, "Int", right, "Int", bottom, properties)
+    if (source)
+      NumPut("Int", source.Left, "Int", source.Top, "Int", source.Left + source.Width, "Int", source.Top + source.Height, properties, 20)
+    NumPut("Int", isVisible, properties, 37)
+    DllCall("dwmapi\DwmUpdateThumbnailProperties", "Ptr", thumbnail, "Ptr", properties)
+  }
+
+  ; The page draws two or three frames later than Windows moves a picture. So in a drag the name and the frame are pictures too: parts of the page itself, from its strip below the screen. Windows moves them together with the window.
+  _takeSprites(message) {
+    drag := this._drag
+    if (!drag || !drag.Moved || drag.Item.Hwnd != message["id"])
+      return
+    if (!this._sprites)
+      this._sprites := {Frame: this._register(this._view.Hwnd), Label: this._register(this._view.Hwnd)}
+    this._sprites.FrameSource := this._sourceRect(message["frame"])
+    this._sprites.LabelSource := this._sourceRect(message["label"])
+    this._sprites.X := message["offsetX"], this._sprites.Y := message["offsetY"]
+    this._placeSprites(drag)
+  }
+
+  _sourceRect(rect) => {Left: rect["left"], Top: rect["top"], Width: rect["width"], Height: rect["height"]}
+
+  ; A minimized window has no picture, so its icon is at the pointer.
+  _placeSprites(drag) {
+    sprites := this._sprites
+    if (!sprites)
+      return
+    isMinimized := drag.Item.Window.Minimized
+    if (isMinimized)
+      rect := {Left: drag.PointerX, Top: drag.PointerY, Width: 0, Height: 0}
+    else
+      rect := this._drag ? this._onMap(drag.Place, drag.Shapes[drag.Item]) : this._toScreen(this._mapCamera(), this._itemRect(drag.Item))
+    this._show(sprites.Frame, rect.Left, rect.Top, rect.Left + rect.Width, rect.Top + rect.Height, !isMinimized, sprites.FrameSource)
+    label := sprites.LabelSource
+    left := Round(rect.Left + rect.Width / 2 + sprites.X - label.Width / 2), top := Round(rect.Top + rect.Height / 2 + sprites.Y - label.Height / 2)
+    this._show(sprites.Label, left, top, left + label.Width, top + label.Height, true, label)
+  }
+
+  _dropSprites() {
+    if (this._sprites) {
+      DllCall("dwmapi\DwmUnregisterThumbnail", "Ptr", this._sprites.Frame)
+      DllCall("dwmapi\DwmUnregisterThumbnail", "Ptr", this._sprites.Label)
     }
-    NumPut("Int", 1, properties, 37)
-    DllCall("dwmapi\DwmUpdateThumbnailProperties", "Ptr", item.Thumbnail, "Ptr", properties)
+    this._sprites := 0
   }
 
   _animate(fromCamera, toCamera) {
@@ -283,6 +329,11 @@ class WorkspaceOverview {
           this.Close()
       case "direction": this.OnDirection.Call(message["bit"])
       case "press": this._onPress(message["button"], this._itemOf(message["id"]), message["workspace"])
+      case "sprites": this._takeSprites(message)
+      case "settled":
+        ; The page shows the name at its new place.
+        if (!this._drag)
+          this._dropSprites()
       case "command": this._run(message["name"], this._itemOf(message.Get("id", 0)), message["workspace"], message.Get("value", ""), message.Get("color", ""))
     }
   }
@@ -415,8 +466,10 @@ class WorkspaceOverview {
     if (!drag.Moved) {
       drag.Moved := true
       drag.Source := this._edges(this._itemRect(drag.Item))
+      this._dropSprites()
       this._raise(drag.Item)
     }
+    drag.PointerX := pointer.X, drag.PointerY := pointer.Y
     size := "", rects := Map()
     if (!drag.Item.Window.Minimized) {
       this._dragTo(drag, pointer.X, pointer.Y)
@@ -426,6 +479,7 @@ class WorkspaceOverview {
       for item, itemRect in drag.Shapes
         rects[String(item.Hwnd)] := this._pageRect(this._onMap(item = drag.Item ? drag.Place : item.Workspace, itemRect))
     }
+    this._placeSprites(drag)
     this._view.Post("drag", "drag", Map("id", drag.Item.Hwnd, "resize", drag.Resize, "left", pointer.X, "top", pointer.Y, "size", size, "guides", drag.Guides, "rects", rects))
   }
 
@@ -591,6 +645,7 @@ class WorkspaceOverview {
       }
     }
     this._draw(this._mapCamera())
+    this._placeSprites(drag)
     this._view.Post("drag", "drag", 0)
     this._postState()
   }

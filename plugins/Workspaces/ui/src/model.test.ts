@@ -27,9 +27,7 @@ test("covered and minimized windows have their icon in the row", () => {
 test("a label moves with its window during a drag", () => {
   const drag = { id: 1, resize: false, left: 500, top: 500, size: "", guides: [], rects: { 1: { left: 100, top: 50, width: 200, height: 200 } } };
   expect(followDrag(item(1, 0, 200), { left: 40, top: 80, iconOnly: false }, drag)).toEqual({ left: 140, top: 130, iconOnly: false });
-  expect(followDrag(item(1, 0, 200), { left: 8, top: 196, iconOnly: true }, drag)).toEqual({ left: 184, top: 134, iconOnly: true });
   expect(followDrag(item(2, 0, 200), { left: 40, top: 80, iconOnly: false }, drag)).toEqual({ left: 40, top: 80, iconOnly: false });
-  expect(followDrag(item(1, 0, 200, { minimized: true }), { left: 8, top: 196, iconOnly: true }, { ...drag, rects: {} })).toEqual({ left: 484, top: 484, iconOnly: true });
 });
 
 test("a frame leaves out the higher windows of its workspace", () => {
