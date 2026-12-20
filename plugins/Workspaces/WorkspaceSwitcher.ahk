@@ -48,6 +48,26 @@ class WorkspaceSwitcher {
     this._changed()
   }
 
+  ; A window got another frame from Windows, for example when it was maximized. Forget the old one.
+  Refit(windowHwnd) {
+    if (this._hidden.Has(windowHwnd))
+      this._hidden.Delete(windowHwnd)
+    this.Arrange()
+  }
+
+  ; Two workspaces change places, with their windows, names and colors. The user stays with the windows of the active one, so no window moves.
+  Swap(first, second) {
+    this.Read()
+    other := Map(first, second, second, first)
+    for root, workspace in this._homes.Clone()
+      this._homes[root] := other.Get(workspace, workspace)
+    look := this.LookOf(first), focus := this.LastFocusOf(first)
+    this._looks[first] := this.LookOf(second), this._lastFocus[first] := this.LastFocusOf(second)
+    this._looks[second] := look, this._lastFocus[second] := focus
+    this.Active := other.Get(this.Active, this.Active)
+    this._changed()
+  }
+
   ; The user chose a window with the taskbar or Alt+Tab: go to its workspace.
   OnForeground(windowHwnd) {
     ; An old event: something else has the focus now. To follow it would jump back to the old workspace.

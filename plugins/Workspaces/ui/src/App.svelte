@@ -3,8 +3,9 @@
   import { provideKomandirUiHost } from "@karatala/ui/host.ts";
   import Center from "./Center.svelte";
   import MapMenu from "./MapMenu.svelte";
+  import Tools from "./Tools.svelte";
   import { listen, rectToScreen, send, toScreen, type FromHost, type Menu } from "./host.ts";
-  import { findWindows, followDrag, frameRadius, framesOf, frameWidth, hintsFor, iconSize, lastWindow, placeLabels, touches, type Drag, type Group, type Item, type MapState, type Modifiers, type Place, type Rect, type Size, type Target } from "./model.ts";
+  import { findWindows, followDrag, frameRadius, framesOf, frameWidth, hintsFor, iconSize, lastWindow, placeLabels, titleOf, touches, windowTools, workspaceTools, type Drag, type Group, type Item, type MapState, type Modifiers, type Place, type Rect, type Size, type Target } from "./model.ts";
 
   provideKomandirUiHost({});
   const directions: Record<string, number> = { KeyW: 1, ArrowUp: 1, KeyD: 2, ArrowRight: 2, KeyS: 4, ArrowDown: 4, KeyA: 8, ArrowLeft: 8 };
@@ -13,6 +14,8 @@
   let drag = $state.raw<Drag>();
   let menu = $state.raw<Menu>();
   let target = $state.raw<Target>({ kind: "none" });
+  /** The user drags the handle of a workspace to another one. */
+  let swap = $state.raw<{ from: number; to?: number }>();
   let held = $state.raw<Modifiers>({ ctrl: false, shift: false, alt: false, meta: false });
   let places = $state.raw(new Map<number, Place>());
   let groups = $state.raw<Group[]>([]);
@@ -42,7 +45,8 @@
   const isBare = $derived(lifted && (lifted.minimized || places.get(lifted.id)?.iconOnly));
   const hovered = $derived(map?.items.find(item => item.id === target.id));
   const hoveredCell = $derived(map?.cells.find(cell => cell.workspace === target.workspace));
-  const hints = $derived(map ? hintsFor(target, held, map.settings, drag) : []);
+  const hints = $derived(swap ? [{ key: "Esc", text: "Cancel" }] : map ? hintsFor({ ...target, minimized: hovered?.minimized }, held, map.settings, drag) : []);
+  const title = $derived(swap ? swap.to && swap.to !== swap.from ? `Swap ${swap.from} and ${swap.to}` : "Drag to another workspace" : drag ? drag.size : hovered?.title || (hoveredCell ? titleOf(hoveredCell) : "Workspaces"));
   const status = $derived(hovered && !drag ? [hovered.minimized && "Minimized", hovered.pinned && "Always on top"].filter(Boolean).join(", ") : "");
   const painted = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   /** The dragged window is above the labels of the others. */
@@ -95,7 +99,7 @@
     else if (message.type === "menu") menu = message;
     else {
       shown = message.type === "show";
-      menu = drag = undefined;
+      menu = drag = swap = undefined;
       lifted = undefined;
       isLifted = false;
       query = "";
@@ -111,6 +115,11 @@
 
   function move(event: PointerEvent): void {
     modifiers(event);
+    if (swap) {
+      const { clientX, clientY } = event;
+      swap = { from: swap.from, to: map?.cells.find(({ rect }) => clientX >= rect.left && clientX < rect.left + rect.width && clientY >= rect.top && clientY < rect.top + rect.height)?.workspace };
+      return;
+    }
     if (menu || drag) return;
     const data = (event.target as Element).closest<HTMLElement>("[data-workspace]")?.dataset;
     const workspace = Number(data?.workspace ?? 0);
@@ -120,7 +129,7 @@
 
   // Haribol! follows the pointer itself until the button is up, so a drag does not wait for messages. It answers a right click with "menu".
   function press(event: PointerEvent): void {
-    if ((event.target as Element).closest(".ui-context-surface, [data-ui-overlay]")) return;
+    if ((event.target as Element).closest(".tools, .ui-context-surface, [data-ui-overlay]")) return;
     if (menu) {
       event.preventDefault();
       menu = undefined;
@@ -132,10 +141,17 @@
     if (target.workspace) send({ type: "press", button: event.button, id: target.id ?? 0, workspace: target.workspace });
   }
 
+  function release(): void {
+    if (swap?.to && swap.to !== swap.from) send({ type: "command", name: "swap", workspace: swap.from, value: swap.to });
+    swap = undefined;
+  }
+
   function key(event: KeyboardEvent): void {
     modifiers(event);
     if (menu || drag || event.repeat || event.defaultPrevented) return;
-    if (event.code === "Escape" && isSettings) isSettings = false;
+    if (swap) {
+      if (event.code === "Escape") swap = undefined;
+    } else if (event.code === "Escape" && isSettings) isSettings = false;
     else if ((event.target as Element).closest("input")) return;
     else if (event.code === "KeyF") center?.focusSearch();
     else if (event.code === "Escape" || event.code === "KeyQ") send({ type: "close" });
@@ -159,12 +175,12 @@
   <rect stroke-width={width} x={rect.left + width / 2} y={rect.top + width / 2} width={Math.max(0, rect.width - width)} height={Math.max(0, rect.height - width)} rx={frameRadius - width / 2} />
 {/snippet}
 
-<svelte:window onpointermove={move} onpointerdown={press} onkeydown={key} onkeyup={modifiers} oncontextmenu={event => event.preventDefault()} />
+<svelte:window onpointermove={move} onpointerdown={press} onpointerup={release} onkeydown={key} onkeyup={modifiers} oncontextmenu={event => event.preventDefault()} />
 
 {#if map}
-  <main class:shown style:--frame={`${frameWidth}px`} style:--radius={`${frameRadius}px`} style:--guide={map.settings.color} style:--pinned={map.settings.pinned}>
+  <main class:shown class:swaps={swap} style:--frame={`${frameWidth}px`} style:--radius={`${frameRadius}px`} style:--guide={map.settings.color} style:--pinned={map.settings.pinned}>
     {#each map.cells as cell (cell.workspace)}
-      <section data-workspace={cell.workspace} class:active={cell.active} class:hovered={target.workspace === cell.workspace} style={box(cell.rect)} style:--color={cell.color ? `#${cell.color}` : undefined}>
+      <section data-workspace={cell.workspace} class:active={cell.active} class:hovered={target.workspace === cell.workspace} class:swapped={swap && (swap.from === cell.workspace || swap.to === cell.workspace)} style={box(cell.rect)} style:--color={cell.color ? `#${cell.color}` : undefined}>
         <span class="name">{cell.workspace}{cell.name ? `  ${cell.name}` : ""}</span>
       </section>
     {/each}
@@ -213,9 +229,18 @@
       {/if}
     {/each}
     <aside style={box(map.center)}>
-      <Center bind:this={center} bind:query bind:isSettings title={drag ? drag.size : hovered?.title || (hoveredCell ? hoveredCell.name || `Workspace ${hoveredCell.workspace}` : "Workspaces")} {status} {hints} options={map.settings.options} {icons} {results} {chosen}
+      <Center bind:this={center} bind:query bind:isSettings {title} {status} {hints} options={map.settings.options} {icons} {results} {chosen}
         onChoose={item => { target = item ? { kind: "window", id: item.id, workspace: item.workspace } : { kind: "none" }; }} onOpen={item => send({ type: "command", name: "open", id: item.id, workspace: item.workspace })} />
     </aside>
+    {#if hoveredCell && !drag && !menu && !swap}
+      {@const { rect } = hoveredCell}
+      <Tools cell={hoveredCell} cells={map.cells} isUp rect={{ left: rect.left + rect.width - workspaceTools.width - 4, top: rect.top + rect.height - workspaceTools.height - 4, ...workspaceTools }} onSwap={() => { swap = { from: hoveredCell.workspace }; }} />
+      {#if hovered && !hovered.minimized && map.settings.buttons.length}
+        {@const tools = windowTools(hovered, rect, map.settings.buttons.length)}
+        <!-- The choices need about 240 px. -->
+        <Tools item={hovered} cell={hoveredCell} cells={map.cells} buttons={map.settings.buttons} rect={tools} isUp={tools.top + 240 > map.height} isLeft={tools.left + tools.width < 240} />
+      {/if}
+    {/if}
     {#if lifted && liftedRect}
       <div class="label" class:icon-only={isBare} class:minimized={lifted.minimized} style:left="0" style:top={`${map.height}px`}>{@render labelContent(lifted)}</div>
       <div class="lifted-frame" style={box({ left: 0, top: map.height + labelRoom, width: liftedRect.width, height: liftedRect.height })}></div>
@@ -243,6 +268,8 @@
     background: radial-gradient(circle at 100% 100%, var(--corner)) 0 0, radial-gradient(circle at 0 100%, var(--corner)) 100% 0, radial-gradient(circle at 100% 0, var(--corner)) 0 100%, radial-gradient(circle at 0 0, var(--corner)) 100% 100%; background-repeat: no-repeat; background-size: var(--size) var(--size); }
   section.active { --color: var(--theme-workbench-accent); }
   section:is(.active, .hovered) { background: transparent; }
+  main.swaps { cursor: grabbing; }
+  section.swapped { --color: var(--theme-workbench-accent); background: color-mix(in srgb, var(--theme-workbench-accent) 25%, transparent); }
   .name { position: absolute; z-index: 1; top: 0; left: 50%; max-width: 80%; padding: 0 12px 4px; overflow: hidden; border-radius: 0 0 8px 8px; background: var(--color, var(--theme-workbench-border)); color: #fff; text-overflow: ellipsis; white-space: pre; transform: translateX(-50%); }
   .frames { inset: 0; width: 100%; height: 100%; pointer-events: none; }
   .frame { --mark: #aaa; fill: none; stroke: #181818; }

@@ -3,15 +3,15 @@ export type Rect = { left: number; top: number; width: number; height: number };
 export type Size = { width: number; height: number };
 export type Cell = { workspace: number; rect: Rect; name: string; color: string; active: boolean };
 /** Items come in stacking order, the top window first. An item without a label is a shadow or a tool part of another window. full: maximized or fullscreen. framed: it has a frame, so its picture is smaller by the frame. covered: on the desktop it is wholly behind a larger window, the map shows it above. app: the program file. */
-export type Item = { id: number; workspace: number; rect: Rect; title: string; minimized: boolean; pinned: boolean; full: boolean; framed: boolean; focused: boolean; labelled: boolean; covered: boolean; app: string };
+export type Item = { id: number; workspace: number; rect: Rect; title: string; minimized: boolean; pinned: boolean; full: boolean; framed: boolean; focused: boolean; labelled: boolean; covered: boolean; maximized: boolean; app: string };
 export type MiddleAction = "none" | "close" | "minimize" | "pin";
 /** A setting of a plugin, as its descriptor has it, with the value of now. */
 export type Option = { plugin: string; key: string; label: string; description?: string; type: string; value: string | number; options?: { value: string; label: string }[]; validation?: { min?: number; max?: number; step?: number } };
-export type Settings = { middle: MiddleAction; shiftMiddle: MiddleAction; quickKey: string; stickyKey: string; color: string; pinned: string; outline: boolean; options: Option[] };
+export type Settings = { middle: MiddleAction; shiftMiddle: MiddleAction; quickKey: string; stickyKey: string; color: string; pinned: string; outline: boolean; buttons: string[]; options: Option[] };
 export type MapState = { height: number; cells: Cell[]; center: Rect; items: Item[]; settings: Settings };
 export type Drag = { id: number; resize: boolean; left: number; top: number; size: string; guides: Rect[]; rects: Record<string, Rect> };
 export type Modifiers = { ctrl: boolean; shift: boolean; alt: boolean; meta: boolean };
-export type Target = { kind: "window" | "workspace" | "none"; workspace?: number; id?: number };
+export type Target = { kind: "window" | "workspace" | "none"; workspace?: number; id?: number; minimized?: boolean };
 export type Place = { left: number; top: number; iconOnly: boolean };
 /** Windows that overlap share one plate with their icons in the row, the top window first. icons has the windows whose label is at another place: the page draws these here a second time. */
 export type Group = { workspace: number; rect: Rect; ids: number[]; icons: { id: number; left: number }[] };
@@ -19,12 +19,16 @@ export type Hint = { text: string; key?: string; mouse?: "left" | "middle" | "ri
 
 /** The strip at the bottom of a workspace for the icons of minimized and fully covered windows. */
 export const rowHeight = 44;
+/** The toolbar of a workspace is at the right end of that strip. */
+export const workspaceTools: Size = { width: 184, height: 36 };
 export const iconSize = 32;
 /** Frames of workspaces and windows. With this radius a frame covers the square corner of a live picture. */
 export const frameWidth = 4;
 export const frameRadius = 12;
 /** The number and name of a workspace hang from the middle of its top edge. */
 const nameSize: Size = { width: 160, height: 24 };
+
+export const titleOf = ({ workspace, name }: Cell) => name ? `${workspace}  ${name}` : `Workspace ${workspace}`;
 
 export const touches = (first: Rect, second: Rect) => first.left < second.left + second.width && second.left < first.left + first.width && first.top < second.top + second.height && second.top < first.top + first.height;
 
@@ -77,13 +81,13 @@ export function placeLabels(cells: Cell[], items: Item[], sizeOf: (id: number) =
       if (!item.minimized) blocked.push(item.rect);
     }
     const gap = 8;
-    const step = Math.min(iconSize + 6, (cell.width - 2 * gap - 2 * gap * sets.length) / (row.length + sets.flat().length));
+    const step = Math.min(iconSize + 6, (cell.width - workspaceTools.width - 2 * gap - 2 * gap * sets.length) / (row.length + sets.flat().length));
     row.forEach((id, idx) => places.set(id, { left: Math.round(cell.left + gap + idx * step), top: rowTop, iconOnly: true }));
     let start = cell.left + gap + row.length * step;
     let rest = sets.reduce((sum, set) => sum + set.length * step + gap, 0);
     for (const set of sets) {
       const width = set.length * step + gap;
-      const left = Math.round(Math.max(start, Math.min(middleOf(set) - width / 2, cell.left + cell.width - rest)));
+      const left = Math.round(Math.max(start, Math.min(middleOf(set) - width / 2, cell.left + cell.width - workspaceTools.width - rest)));
       const group: Group = { workspace, rect: { left, top: rowTop - 4, width: width - 2, height: iconSize + 8 }, ids: set.map(item => item.id), icons: [] };
       group.ids.forEach((id, idx) => {
         const iconLeft = Math.round(left + gap / 2 + 2 + idx * step);
@@ -96,6 +100,17 @@ export function placeLabels(cells: Cell[], items: Item[], sizeOf: (id: number) =
     }
   }
   return { places, groups };
+}
+
+/** The buttons of a window are in its top right corner, or below it when they would cover most of it. */
+export function windowTools({ rect }: Item, cell: Rect, count: number): Rect {
+  const width = count * 28 + 8;
+  const height = 34;
+  const inset = frameWidth + 2;
+  const isSmall = rect.width < width + 60 || rect.height < 90;
+  const left = Math.min(rect.left + rect.width, cell.left + cell.width) - width - inset;
+  const top = isSmall ? rect.top + rect.height : rect.top + inset;
+  return { left: Math.max(left, cell.left + inset), top: Math.max(cell.top + inset, Math.min(top, cell.top + cell.height - height)), width, height };
 }
 
 /** While a drag changes a window, its label keeps its place in the picture. */
@@ -151,6 +166,7 @@ export function hintsFor(target: Target, held: Modifiers, settings: Settings, dr
     const middle = held.shift ? settings.shiftMiddle : settings.middle;
     const hints: Hint[] = quick.down
       ? [{ mouse: "left", drag: true, text: sticky.down ? "Place, others make room" : "Quick position" }]
+      : target.minimized ? [{ mouse: "left", text: "Restore" }, { mouse: "left", drag: true, text: "Move" }]
       : [{ mouse: "left", text: "Open" }, { mouse: "left", drag: true, text: "Move" }, { mouse: "right", drag: true, text: sticky.down ? "Resize with neighbors" : "Resize" }];
     if (middle !== "none") hints.push({ mouse: "middle", text: middleTexts[middle] });
     hints.push({ mouse: "right", text: "Menu" });

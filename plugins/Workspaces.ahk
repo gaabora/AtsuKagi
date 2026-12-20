@@ -9,6 +9,8 @@ class Workspaces extends AKPlugin {
   static DIRECTION_KEYS := Map("sc011", 1, "sc020", 2, "sc01F", 4, "sc01E", 8)
   ; Two direction keys name a corner. Wait this long for the second one.
   static CHORD_MS := 70
+  ; The buttons on the window under the pointer, from left to right. Each one has a setting "WindowButton" name.
+  static WINDOW_BUTTONS := ["Move", "Pin", "Minimize", "Maximize", "Close"]
   static SAVE_DELAY_MS := 60000
   ; The page of the overview starts this long after Haribol!, so it does not slow down the start.
   static PREPARE_DELAY_MS := 3000
@@ -17,6 +19,7 @@ class Workspaces extends AKPlugin {
 
   __DescribePlugin() {
     middleActions := [Map("value", "none", "label", "Nothing"), Map("value", "close", "label", "Close the window"), Map("value", "minimize", "label", "Minimize or restore"), Map("value", "pin", "label", "Keep on top, or not")]
+    button(name, label) => Map("key", "WindowButton" name, "label", "Window button: " label, "description", "In the overview, on the window under the pointer", "type", "boolean", "control", "checkbox", "default", true, "section", "Window buttons")
     return Map(
       "plugin", Map("id", "Workspaces", "title", "Workspaces", "description", "Eight workspaces and an overview. Turn off Synthetic Workspaces first", "category", "Windows"),
       "page", Map("description", "Workspace switching and the overview", "icon", "icons10-copy"),
@@ -25,7 +28,8 @@ class Workspaces extends AKPlugin {
         Map("key", "OverviewAnimationMs", "label", "Overview zoom (ms)", "description", "Zero opens and closes the overview at once", "type", "integer", "control", "range", "default", 150, "validation", Map("min", 0, "max", 500, "step", 10), "section", "Workspaces"),
         Map("key", "OutlineActiveWindow", "label", "Outline the active window", "description", "In the overview: white under the pointer, grey on the other workspaces", "type", "boolean", "control", "checkbox", "default", true, "section", "Workspaces"),
         Map("key", "MiddleClickAction", "label", "Middle click on a window", "description", "In the overview", "type", "string", "control", "select", "options", middleActions, "default", "close", "section", "Workspaces"),
-        Map("key", "ShiftMiddleClickAction", "label", "Shift and middle click on a window", "description", "In the overview", "type", "string", "control", "select", "options", middleActions, "default", "pin", "section", "Workspaces")
+        Map("key", "ShiftMiddleClickAction", "label", "Shift and middle click on a window", "description", "In the overview", "type", "string", "control", "select", "options", middleActions, "default", "pin", "section", "Workspaces"),
+        button("Move", "move to a workspace"), button("Pin", "keep on top"), button("Minimize", "minimize"), button("Maximize", "maximize and places"), button("Close", "close")
       ],
       "actions", [
         Map("action", "ToggleWorkspaceOverview", "label", "Open or close the workspace overview", "description", "Click a window or a workspace to go there. Drag a window to move it, or with the right button to resize it. Snapping, the quick position key and the sticky key are the ones of WinDrag; with both keys the other windows make room. A right click opens the menu of the window and its workspace", "params", []),
@@ -118,6 +122,11 @@ class Workspaces extends AKPlugin {
     read(key, fallback) => section.Has(key) ? section[key] : fallback
     ; Windows that are always on top have the border color of WindowManager.
     borders := this.App.Config.Has("WindowManager") ? this.App.Config["WindowManager"] : Map()
+    buttons := []
+    for name in Workspaces.WINDOW_BUTTONS {
+      if (this.Config["WindowButton" name])
+        buttons.Push(StrLower(name))
+    }
     return {
       Screen: read("EnableSnapping", 1) ? read("SnappingDistance", 10) : 0,
       Windows: read("SnapToWindows", 1) ? read("SnapToWindowsDistance", 20) : 0,
@@ -127,6 +136,7 @@ class Workspaces extends AKPlugin {
       Color: read("OverlayColor", "2080DD"),
       Pinned: Format("{:06X}", Integer(StrReplace(borders.Has("WindowOnTopBorderColor") ? borders["WindowOnTopBorderColor"] : "0xAACCFF", "#", "0x")) & 0xFFFFFF),
       Outline: this.Config["OutlineActiveWindow"],
+      Buttons: buttons,
       Options: this._readOptions(),
       Middle: this.Config["MiddleClickAction"],
       ShiftMiddle: this.Config["ShiftMiddleClickAction"]

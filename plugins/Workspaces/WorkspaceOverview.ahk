@@ -17,7 +17,7 @@ class WorkspaceOverview {
   AnimationMs := 150
   ; Called with a direction bit for each direction key.
   OnDirection := 0
-  ; Returns {Screen, Windows, Resistance, QuickKey, StickyKey, Color} of WinDrag and {Middle, ShiftMiddle, Outline, Options}.
+  ; Returns {Screen, Windows, Resistance, QuickKey, StickyKey, Color} of WinDrag and {Middle, ShiftMiddle, Outline, Buttons, Options}.
   ReadSettings := 0
   ; Called with a plugin, a key and the new value when the user changes a setting in the middle of the map.
   OnSetting := 0
@@ -200,9 +200,9 @@ class WorkspaceOverview {
       item := this._items[this._items.Length - A_Index + 1]
       if (!item.Hwnd)
         continue
-      items.Push(Map("id", item.Hwnd, "workspace", item.Workspace, "rect", this._pageRect(this._toScreen(camera, this._itemRect(item))), "title", item.Title, "minimized", item.Window.Minimized, "pinned", item.Pinned, "full", item.Full, "framed", item.Framed, "focused", item.Hwnd = this._switcher.LastFocusOf(item.Workspace), "labelled", item.Labelled, "covered", item.HasOwnProp("Covered"), "app", item.App))
+      items.Push(Map("id", item.Hwnd, "workspace", item.Workspace, "rect", this._pageRect(this._toScreen(camera, this._itemRect(item))), "title", item.Title, "minimized", item.Window.Minimized, "pinned", item.Pinned, "full", item.Full, "framed", item.Framed, "focused", item.Hwnd = this._switcher.LastFocusOf(item.Workspace), "labelled", item.Labelled, "covered", item.HasOwnProp("Covered"), "maximized", item.Window.Maximized, "app", item.App))
     }
-    settings := Map("middle", this._settings.Middle, "shiftMiddle", this._settings.ShiftMiddle, "quickKey", this._settings.QuickKey, "stickyKey", this._settings.StickyKey, "color", "#" this._settings.Color, "pinned", "#" this._settings.Pinned, "outline", this._settings.Outline ? 1 : 0, "options", this._settings.Options)
+    settings := Map("middle", this._settings.Middle, "shiftMiddle", this._settings.ShiftMiddle, "quickKey", this._settings.QuickKey, "stickyKey", this._settings.StickyKey, "color", "#" this._settings.Color, "pinned", "#" this._settings.Pinned, "outline", this._settings.Outline ? 1 : 0, "buttons", this._settings.Buttons, "options", this._settings.Options)
     this._view.Post("state", "state", Map("cells", cells, "height", this._screen.Height, "center", this._pageRect(this._toScreen(camera, this._planeRect(1, 1))), "items", items, "settings", settings))
   }
 
@@ -377,6 +377,9 @@ class WorkspaceOverview {
       case "look":
         this._switcher.SetLook(workspace, value, color)
         this._postState()
+      case "swap":
+        this._switcher.Swap(workspace, value)
+        this._refresh()
       case "tile": this._tile(workspace)
       case "move-all", "minimize-all", "restore-all":
         for other in this._windowsOf(workspace) {
@@ -405,6 +408,11 @@ class WorkspaceOverview {
       case "pin":
         this._windows.SetPinned(item.Hwnd, !this._windows.IsPinned(item.Hwnd))
         ; The window must not stay above the map.
+        this._takeFocus()
+      case "maximize":
+        this._windows.SetMaximized(item.Hwnd, !item.Window.Maximized)
+        this._switcher.Refit(item.Hwnd)
+        ; Windows activates a maximized window.
         this._takeFocus()
       case "close": this._windows.Close(item.Hwnd)
       case "minimize", "restore":
@@ -524,6 +532,8 @@ class WorkspaceOverview {
     this._drag := 0
     if (drag.Resize)
       this._view.Post("menu", "left", pointer.X, "top", pointer.Y, "id", drag.Item ? drag.Item.Hwnd : 0, "workspace", drag.Workspace)
+    else if (drag.Item && drag.Item.Window.Minimized)
+      this._runOnWindow("restore", drag.Item)
     else if (drag.Item)
       this.Close(drag.Item.Workspace, drag.Item.Hwnd)
     else

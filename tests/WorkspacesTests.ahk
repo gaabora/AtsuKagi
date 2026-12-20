@@ -185,6 +185,32 @@ class WorkspacesTests {
     Yunit.Assert(next.LookOf(3).Name = "Mail   chat" && next.LookOf(3).Color = "49A84A" && next.LookOf(4).Color = "" && next.LookOf(5).Name = "")
   }
 
+  T19_TwoWorkspacesChangePlaces() {
+    windows := FakeWindows(1, 2)
+    switcher := WorkspaceSwitcher(windows)
+    switcher.MoveWindow(1, 3), switcher.SetLook(3, "Mail", "49A84A")
+    switcher.Swap(1, 3)
+    Yunit.Assert(switcher.Active = 3 && windows.OnScreen() = "2", "the user stays with the same windows")
+    Yunit.Assert(switcher.LookOf(1).Name = "Mail" && switcher.LookOf(3).Name = "")
+    switcher.Switch(1)
+    Yunit.Assert(windows.OnScreen() = "1")
+    switcher.Swap(3, 5)
+    Yunit.Assert(switcher.Active = 1 && windows.OnScreen() = "1")
+    switcher.Switch(5)
+    Yunit.Assert(windows.OnScreen() = "2")
+  }
+
+  T20_AMaximizedWindowForgetsItsOldFrame() {
+    windows := FakeWindows(1)
+    switcher := WorkspaceSwitcher(windows)
+    switcher.MoveWindow(1, 3)
+    windows.Find(1).Away := false, windows.Find(1).Left := 0
+    switcher.Refit(1)
+    Yunit.Assert(windows.OnScreen() = "", "it goes away again")
+    switcher.Switch(3)
+    Yunit.Assert(windows.OnScreen() = "1" && windows.Find(1).Left = 0)
+  }
+
   static AREA := {left: 0, top: 0, right: 1600, bottom: 800}
   static Text(rect) => Round(rect.left) " " Round(rect.top) " " Round(rect.right) " " Round(rect.bottom)
 

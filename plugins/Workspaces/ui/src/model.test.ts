@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { findPlace, findWindows, followDrag, framesOf, hintsFor, lastWindow, overlapsOf, placeLabels, type Item, type Settings } from "./model.ts";
+import { findPlace, findWindows, followDrag, framesOf, hintsFor, lastWindow, overlapsOf, placeLabels, windowTools, type Item, type Settings } from "./model.ts";
 
-const cell = { workspace: 1, rect: { left: 0, top: 0, width: 400, height: 240 }, name: "", color: "", active: true };
-const item = (id: number, left: number, width: number, more: Partial<Item> = {}): Item => ({ id, workspace: 1, title: "Title", rect: { left, top: 0, width, height: 200 }, minimized: false, pinned: false, full: false, framed: true, focused: false, labelled: true, covered: false, app: "", ...more });
-const settings: Settings = { middle: "close", shiftMiddle: "pin", quickKey: "LControl", stickyKey: "LShift", color: "#fff", pinned: "#acf", outline: true, options: [] };
+const cell = { workspace: 1, rect: { left: 0, top: 0, width: 584, height: 240 }, name: "", color: "", active: true };
+const item = (id: number, left: number, width: number, more: Partial<Item> = {}): Item => ({ id, workspace: 1, title: "Title", rect: { left, top: 0, width, height: 200 }, minimized: false, pinned: false, full: false, framed: true, focused: false, labelled: true, covered: false, maximized: false, app: "", ...more });
+const settings: Settings = { middle: "close", shiftMiddle: "pin", quickKey: "LControl", stickyKey: "LShift", color: "#fff", pinned: "#acf", outline: true, buttons: [], options: [] };
 const free = { ctrl: false, shift: false, alt: false, meta: false };
 const onWindow = { kind: "window", id: 1, workspace: 1 } as const;
 const texts = (...parameters: Parameters<typeof hintsFor>) => hintsFor(...parameters).map(hint => hint.text);
@@ -73,8 +73,15 @@ test("the search needs all words, in the title, the program or the name of the w
   expect(found("  ")).toEqual([]);
 });
 
+test("the buttons of a window stay in the workspace and leave a small window free", () => {
+  expect(windowTools(item(1, 0, 400), cell.rect, 5)).toMatchObject({ left: 246, top: 6 });
+  expect(windowTools(item(1, 400, 400), cell.rect, 5).left).toBe(430);
+  expect(windowTools(item(1, 0, 100), cell.rect, 5)).toMatchObject({ left: 6, top: 200 });
+});
+
 test("the hints follow the held keys and the settings", () => {
   expect(texts(onWindow, free, settings)).toContain("Close");
+  expect(texts({ ...onWindow, minimized: true }, free, settings)[0]).toBe("Restore");
   expect(texts(onWindow, { ...free, shift: true }, settings)).toEqual(expect.arrayContaining(["Keep on top", "Resize with neighbors"]));
   expect(texts(onWindow, { ...free, ctrl: true, shift: true }, settings)).toContain("Place, others make room");
   expect(texts(onWindow, free, { ...settings, middle: "none" })).not.toContain("Close");

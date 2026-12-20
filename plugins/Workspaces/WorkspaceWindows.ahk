@@ -71,6 +71,9 @@ class WorkspaceWindows {
     window.Insets := this.InsetsOf(window)
   }
 
+  ; The call waits, because the frame must be right after it. A hidden window comes to the screen.
+  SetMaximized(windowHwnd, isMaximized) => DllCall("ShowWindow", "Ptr", windowHwnd, "Int", isMaximized ? 3 : 4)
+
   ; The smallest frame that the program allows, without the invisible border. A program that does not answer gets the default of Windows.
   MinimumOf(window) {
     ; The default values, because some programs change only the fields that they need.
