@@ -7,7 +7,6 @@ class WindowManager extends AKPlugin {
   _fallbackBorderEventHandler := ""
   _fallbackBorderEventCallback := 0
   _fallbackBorderEventHook := 0
-  _fallbackBorderThickness := 3
   _windowBorderColors := Map()
   _movedBorderTimer := ""
   _movedBorderDelayMs := 150
@@ -72,8 +71,18 @@ class WindowManager extends AKPlugin {
           "type", "boolean", "control", "checkbox", "default", true, "section", "Window highlights"
         ),
         Map(
+          "key", "WindowBorderThickness", "label", "Border thickness",
+          "description", "In pixels, for all window borders",
+          "type", "integer", "control", "range", "default", 2, "validation", Map("min", 1, "max", 10, "step", 1), "section", "Window highlights"
+        ),
+        Map(
+          "key", "WindowBorderOpacity", "label", "Border opacity (%)",
+          "description", "For all window borders. 100 is a solid color",
+          "type", "integer", "control", "range", "default", 60, "validation", Map("min", 10, "max", 100, "step", 5), "section", "Window highlights"
+        ),
+        Map(
           "key", "WindowBorderRadius", "label", "Border corner radius",
-          "description", "Round corners for all window borders. The border is then around the window. Zero draws it square, on the edges of the window",
+          "description", "Round corners for all window borders. The border is then around the window. A thin border allows only a small radius: about 3 for each pixel of thickness. Zero draws it square, on the edges of the window",
           "type", "integer", "control", "range", "default", 8, "validation", Map("min", 0, "max", 10, "step", 1), "section", "Window highlights"
         ),
         Map(
@@ -136,8 +145,9 @@ class WindowManager extends AKPlugin {
     else if (key = "WindowOnTopBorderColor") {
       for hwnd in this._pinnedHwnds
         this.SetWindowBorderColor(value, hwnd)
-    } else if (key = "WindowBorderRadius") {
+    } else if (key = "WindowBorderRadius" || key = "WindowBorderThickness" || key = "WindowBorderOpacity") {
       for hwnd, state in this._fallbackBorders {
+        this._setBorderOpacity(state.gui)
         state.frame := ""
         this._updateFallbackBorder(hwnd, state)
       }
@@ -814,6 +824,7 @@ class WindowManager extends AKPlugin {
         return false
     }
     borderGui.BackColor := Format("{:06X}", color & 0xFFFFFF)
+    this._setBorderOpacity(borderGui)
     borderGui.Show("Hide NoActivate")
     this._fallbackBorders[hwnd] := {
       gui: borderGui,
@@ -836,17 +847,23 @@ class WindowManager extends AKPlugin {
   _getForegroundWindow() => DllCall("GetForegroundWindow", "Ptr")
 
   _createFallbackBorderGui(ownerHwnd := 0) {
-    options := "-Caption +ToolWindow +E0x20 +E0x08000000"
+    ; WS_EX_LAYERED lets WS_EX_TRANSPARENT pass clicks to other apps, and the border can be transparent.
+    options := "-Caption +ToolWindow +E0x20 +E0x08000000 +E0x80000"
     if (ownerHwnd)
       return Gui(options " +Owner" ownerHwnd)
 
-    ; WS_EX_LAYERED lets WS_EX_TRANSPARENT pass clicks to other apps.
-    borderGui := Gui(options " +AlwaysOnTop +E0x80000")
+    borderGui := Gui(options " +AlwaysOnTop")
     if (DllCall("SetLayeredWindowAttributes", "Ptr", borderGui.Hwnd, "UInt", 0, "UChar", 255, "UInt", 0x2, "Int"))
       return borderGui
     borderGui.Destroy()
     return false
   }
+
+  ; LWA_ALPHA.
+  _setBorderOpacity(borderGui) => DllCall("SetLayeredWindowAttributes", "Ptr", borderGui.Hwnd, "UInt", 0, "UChar", Round(this.Config.WindowBorderOpacity * 2.55), "UInt", 0x2)
+
+  ; A larger radius would leave the square corner of the window outside the border.
+  _borderRadius() => Min(this.Config.WindowBorderRadius, Floor(this.Config.WindowBorderThickness * 3.4))
 
   _removeFallbackBorder(hwnd) {
     if (!this._fallbackBorders.Has(hwnd))
@@ -1035,7 +1052,7 @@ class WindowManager extends AKPlugin {
   _ringOf(frame) {
     if (!this.Config.WindowBorderRadius)
       return {x: frame.x, y: frame.y, w: frame.w, h: frame.h, squareSides: 15}
-    thickness := this._fallbackBorderThickness, right := frame.x + frame.w, bottom := frame.y + frame.h
+    thickness := this.Config.WindowBorderThickness, right := frame.x + frame.w, bottom := frame.y + frame.h
     sides := 0
     loop MonitorGetCount() {
       MonitorGet(A_Index, &monitorLeft, &monitorTop, &monitorRight, &monitorBottom)
@@ -1050,8 +1067,8 @@ class WindowManager extends AKPlugin {
   _setFallbackBorderRegion(guiHwnd, width, height, squareSides:=15) {
     width := Max(1, Round(width))
     height := Max(1, Round(height))
-    thickness := Min(this._fallbackBorderThickness, Floor(Min(width, height) / 2))
-    radius := squareSides = 15 ? 0 : this.Config.WindowBorderRadius
+    thickness := Min(this.Config.WindowBorderThickness, Floor(Min(width, height) / 2))
+    radius := squareSides = 15 ? 0 : this._borderRadius()
     outerRegion := radius ? DllCall("CreateRoundRectRgn", "Int", 0, "Int", 0, "Int", width + 1, "Int", height + 1, "Int", radius * 2, "Int", radius * 2, "Ptr") : DllCall("CreateRectRgn", "Int", 0, "Int", 0, "Int", width, "Int", height, "Ptr")
     ; RGN_OR: a strip along a square side fills its two corners.
     for side, strip in Map(1, [0, 0, radius, height], 2, [0, 0, width, radius], 4, [width - radius, 0, width, height], 8, [0, height - radius, width, height]) {

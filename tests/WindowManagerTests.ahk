@@ -55,6 +55,8 @@ class WindowManagerTests {
          "ActiveWindowBorderUseAccent",
          "ActiveWindowBorderColor",
          "HideBorderWhileMoving",
+         "WindowBorderThickness",
+         "WindowBorderOpacity",
          "WindowBorderRadius",
          "WindowTitlebarAreaHeight"
       ])
@@ -159,6 +161,9 @@ class WindowManagerTests {
       MonitorGet(1, &left, &top)
       ring := manager._ringOf({x: left + 100, y: top + 100, w: 300, h: 200})
       Yunit.assert(ring.x = left + 97 && ring.y = top + 97 && ring.w = 306 && ring.h = 206 && !ring.squareSides, "A round border goes around the window")
+      manager.Config.WindowBorderThickness := 2
+      Yunit.assert(manager._borderRadius() = 6, "A thin border must still cover the corners of the window")
+      manager.Config.WindowBorderThickness := 3
       ring := manager._ringOf({x: left, y: top, w: 300, h: 200})
       Yunit.assert(ring.x = left && ring.y = top && ring.w = 303 && ring.h = 203 && ring.squareSides = 3, "At the edge of the monitor the border stays visible inside")
    }
@@ -179,6 +184,8 @@ class WindowManagerTests {
             manager._updateFallbackBorder(owner.Hwnd, manager._fallbackBorders[owner.Hwnd])
          }
          elapsed := A_TickCount - started
+         DllCall("GetLayeredWindowAttributes", "Ptr", overlayHwnd, "UInt*", 0, "UChar*", &alpha := 0, "UInt*", 0)
+         Yunit.assert(alpha = 153, "The border must have the opacity of the setting")
          Yunit.assert(manager.regionUpdates = 1, "Moving must keep the existing border region")
          Yunit.assert(elapsed < 1000, "Moving overlays must not add a window delay for each frame")
          manager._setFallbackBorder(owner.Hwnd, 0xFF9900)
@@ -274,7 +281,7 @@ class WindowManagerTestDouble extends WindowManager {
 
 class WindowManagerOverlayTest extends WindowManager {
    __New() {
-      this.Config := {ActiveWindowBorderEnabled: false, WindowBorderRadius: 0, HideBorderWhileMoving: false}
+      this.Config := {ActiveWindowBorderEnabled: false, WindowBorderRadius: 0, WindowBorderThickness: 3, WindowBorderOpacity: 60, HideBorderWhileMoving: false}
       this.regionUpdates := 0
       this.isButtonDown := false
    }
