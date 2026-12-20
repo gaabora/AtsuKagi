@@ -68,21 +68,18 @@ export function followDrag(item: Item, place: Place, drag?: Drag): Place {
   return rect ? { ...place, left: place.left + rect.left - item.rect.left + (rect.width - item.rect.width) / 2, top: place.top + rect.top - item.rect.top + (rect.height - item.rect.height) / 2 } : place;
 }
 
-export type Frame = { id: number; workspace: number; rect: Rect; pinned: boolean; above: Rect[] };
+export type Frame = { id: number; workspace: number; rect: Rect; pinned: boolean; framed: boolean; above: Rect[] };
 
 /** The page lies above all pictures, so a window frame must leave out the higher windows itself. A dragged window is above all others. */
 export function framesOf(items: Item[], drag?: Drag): Frame[] {
   const windows = items.filter(item => !item.minimized && item.labelled).map(({ id, workspace, rect, pinned, framed }) => ({ id, workspace, pinned, framed, rect: drag?.rects[id] ?? rect }));
-  return windows.map((frame, idx) => ({ ...frame, above: frame.id === drag?.id ? [] : windows.filter((other, otherIdx) => (other.id === drag?.id || otherIdx < idx && other.workspace === frame.workspace) && touches(other.rect, frame.rect)).map(other => other.rect) })).filter(frame => frame.framed);
+  return windows.map((frame, idx) => ({ ...frame, above: frame.id === drag?.id ? [] : windows.filter((other, otherIdx) => (other.id === drag?.id || otherIdx < idx && other.workspace === frame.workspace) && touches(other.rect, frame.rect)).map(other => other.rect) }));
 }
 
-/** The last active window of each workspace, else its top one. A window that fills the screen needs no mark. */
-export function activeWindows(items: Item[]): Set<number> {
-  const found = new Map<number, Item>();
-  for (const item of items) {
-    if (!item.minimized && item.labelled && (item.focused || !found.has(item.workspace))) found.set(item.workspace, item);
-  }
-  return new Set([...found.values()].filter(item => !item.full).map(item => item.id));
+/** The window that gets the focus when the user goes to a workspace: the last active one, else the top one. The same rule as WorkspaceSwitcher._focus. */
+export function lastWindow(items: Item[], workspace?: number): Item | undefined {
+  const own = items.filter(item => item.workspace === workspace && item.labelled);
+  return own.find(item => item.focused) ?? own.find(item => !item.minimized);
 }
 
 const middleTexts: Record<Exclude<MiddleAction, "none">, string> = { close: "Close", minimize: "Minimize", pin: "Keep on top" };

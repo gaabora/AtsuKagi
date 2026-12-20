@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { activeWindows, findPlace, followDrag, framesOf, hintsFor, placeLabels, type Item, type Settings } from "./model.ts";
+import { findPlace, followDrag, framesOf, hintsFor, lastWindow, placeLabels, type Item, type Settings } from "./model.ts";
 
 const cell = { workspace: 1, rect: { left: 0, top: 0, width: 400, height: 240 }, name: "", color: "", active: true };
 const item = (id: number, left: number, width: number, more: Partial<Item> = {}): Item => ({ id, workspace: 1, title: "Title", rect: { left, top: 0, width, height: 200 }, minimized: false, pinned: false, full: false, framed: true, focused: false, labelled: true, ...more });
@@ -37,9 +37,11 @@ test("a frame leaves out the higher windows of its workspace", () => {
   expect(framesOf(items, drag).map(frame => frame.above.length)).toEqual([1, 2, 1, 0]);
 });
 
-test("the outline is on the last active window, else on the top one", () => {
-  expect([...activeWindows([item(1, 0, 10), item(2, 0, 10, { focused: true }), item(3, 0, 10, { workspace: 2 }), item(4, 0, 10, { workspace: 2 })])]).toEqual([2, 3]);
-  expect(activeWindows([item(1, 0, 10, { full: true, focused: true }), item(2, 0, 10)]).size).toBe(0);
+test("a workspace opens with its last active window, else with the top one", () => {
+  const items = [item(1, 0, 10), item(2, 0, 10, { focused: true, minimized: true }), item(3, 0, 10, { workspace: 2, minimized: true }), item(4, 0, 10, { workspace: 2 })];
+  expect(lastWindow(items, 1)?.id).toBe(2);
+  expect(lastWindow(items, 2)?.id).toBe(4);
+  expect(lastWindow(items, 3)).toBeUndefined();
 });
 
 test("the hints follow the held keys and the settings", () => {

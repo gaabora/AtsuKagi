@@ -52,7 +52,7 @@ class WindowManager extends AKPlugin {
         ),
         Map(
           "key", "ActiveWindowBorderEnabled", "label", "Highlight active window",
-          "description", "Draw a border around the active window. Its previous border returns when focus changes",
+          "description", "Draw a border around the active window, except a maximized or fullscreen one. Its previous border returns when focus changes",
           "type", "boolean", "control", "checkbox", "default", true, "section", "Window highlights"
         ),
         Map(
@@ -653,6 +653,9 @@ class WindowManager extends AKPlugin {
     try {
       windowClass := WinGetClass("ahk_id " hwnd)
       if (windowClass = "Progman" || windowClass = "WorkerW" || windowClass = "Shell_TrayWnd" || windowClass = "Shell_SecondaryTrayWnd" || windowClass = "#32768")
+        return 0
+      ; A maximized or fullscreen window has no visible edges. WS_EX_TOOLWINDOW: menus, palettes and the workspace overview.
+      if (WinGetMinMax("ahk_id " hwnd) = 1 || this._isWindowFullscreen(hwnd) || WinGetExStyle("ahk_id " hwnd) & 0x80)
         return 0
       if (this.IsWindowBlocklisted(hwnd, "WindowManager.HighlightActiveWindow"))
         return 0

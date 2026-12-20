@@ -4,7 +4,7 @@
   import Hints from "./Hints.svelte";
   import MapMenu from "./MapMenu.svelte";
   import { listen, rectToScreen, send, toScreen, type FromHost, type Menu } from "./host.ts";
-  import { activeWindows, followDrag, frameRadius, framesOf, frameWidth, hintsFor, iconSize, placeLabels, touches, type Drag, type Item, type MapState, type Modifiers, type Place, type Rect, type Size, type Target } from "./model.ts";
+  import { followDrag, frameRadius, framesOf, frameWidth, hintsFor, iconSize, lastWindow, placeLabels, touches, type Drag, type Item, type MapState, type Modifiers, type Place, type Rect, type Size, type Target } from "./model.ts";
 
   provideKomandirUiHost({});
   const directions: Record<string, number> = { KeyW: 1, ArrowUp: 1, KeyD: 2, ArrowRight: 2, KeyS: 4, ArrowDown: 4, KeyA: 8, ArrowLeft: 8 };
@@ -23,8 +23,11 @@
   const labelRoom = 90;
   const icons = $state<Record<number, string>>({});
   const labels: Record<number, HTMLElement | null> = {};
-  const active = $derived(map?.settings.outline ? activeWindows(map.items) : new Set<number>());
-  const frames = $derived(framesOf(map?.items ?? [], drag).filter(({ id }) => !isLifted || id !== lifted?.id));
+  // A window that fills the screen needs no mark.
+  const active = $derived(new Set(map?.settings.outline ? map.cells.map(cell => lastWindow(map!.items, cell.workspace)).filter(item => item && !item.full).map(item => item!.id) : []));
+  /** A click here opens this window: the one under the pointer, else the last active one of the workspace. */
+  const goal = $derived(drag?.id ?? (target.id || lastWindow(map?.items ?? [], target.workspace)?.id));
+  const frames = $derived(framesOf(map?.items ?? [], drag).filter(({ id, framed }) => (framed || id === goal) && (!isLifted || id !== lifted?.id)));
   const liftedRect = $derived(lifted && (drag?.rects[lifted.id] ?? lifted.rect));
   const isBare = $derived(lifted && (lifted.minimized || places.get(lifted.id)?.iconOnly));
   const hovered = $derived(map?.items.find(item => item.id === target.id));
@@ -163,10 +166,10 @@
       </defs>
       {#each frames as { id, workspace, rect, pinned, above } (id)}
         <g clip-path={id === drag?.id ? undefined : `url(#cell-${workspace})`}>
-          <g class="frame" class:pinned class:last={active.has(id)} class:lit={target.workspace === workspace} mask={above.length ? `url(#window-${id})` : undefined}>
+          <g class="frame" class:pinned class:last={active.has(id)} class:lit={target.workspace === workspace} class:goal={id === goal} mask={above.length ? `url(#window-${id})` : undefined}>
             {@render ring(rect, frameWidth)}
             <!-- A pinned window that is also the last active one shows both colors. -->
-            {#if pinned && active.has(id)}<g class="mark">{@render ring(rect, frameWidth / 2)}</g>{/if}
+            {#if pinned && active.has(id) && id !== goal}<g class="mark">{@render ring(rect, frameWidth / 2)}</g>{/if}
           </g>
         </g>
       {/each}
@@ -180,7 +183,7 @@
     {#each map.items as item (item.id)}
       {#if item.labelled}
         {@const place = followDrag(item, places.get(item.id) ?? { left: 0, top: 0, iconOnly: false }, drag)}
-        <div class="label" class:icon-only={place.iconOnly} class:minimized={item.minimized} class:dragged={item.id === drag?.id} class:away={isLifted && item.id === lifted?.id || isUnder(item, place)} bind:this={labels[item.id]} data-workspace={item.workspace} data-id={item.id} style:left={`${place.left}px`} style:top={`${place.top}px`}>
+        <div class="label" class:icon-only={place.iconOnly} class:minimized={item.minimized} class:dragged={item.id === drag?.id} class:goal={item.id === goal} class:away={isLifted && item.id === lifted?.id || isUnder(item, place)} bind:this={labels[item.id]} data-workspace={item.workspace} data-id={item.id} style:left={`${place.left}px`} style:top={`${place.top}px`}>
           {@render labelContent(item)}
         </div>
       {/if}
@@ -192,7 +195,7 @@
     </aside>
     {#if lifted && liftedRect}
       <div class="label" class:icon-only={isBare} class:minimized={lifted.minimized} style:left="0" style:top={`${map.height}px`}>{@render labelContent(lifted)}</div>
-      <div class="lifted-frame" style={box({ left: 0, top: map.height + labelRoom, width: liftedRect.width, height: liftedRect.height })} class:bare={!lifted.framed} class:pinned={lifted.pinned} class:last={active.has(lifted.id)}></div>
+      <div class="lifted-frame" style={box({ left: 0, top: map.height + labelRoom, width: liftedRect.width, height: liftedRect.height })}></div>
     {/if}
     {#if drag}
       {#each drag.guides as guide}<div class="guide" style={box(guide)}></div>{/each}
@@ -223,19 +226,17 @@
   .frame.lit { --mark: #fff; }
   .frame.last, .mark { stroke: var(--mark); }
   .frame.pinned { stroke: var(--pinned); }
+  .frame.goal { stroke: var(--theme-workbench-accent); }
   .label { z-index: 1000; display: grid; justify-items: center; gap: 3px; width: max-content; max-width: 150px; }
   .icon { width: 32px; height: 32px; }
   .icon img { width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 1px 2px rgb(0 0 0 / 60%)); }
   .title { display: -webkit-box; max-width: 100%; overflow: hidden; border: solid transparent; border-width: 2px 8px 3px; border-radius: 8px; background: color-mix(in srgb, var(--theme-workbench-background) 88%, transparent) border-box; font-size: var(--ui-font-small); line-height: 1.25; text-align: center; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
   .icon-only .title { display: none; }
+  .icon-only.goal .icon { border-radius: 6px; outline: 2px solid var(--theme-workbench-accent); outline-offset: 2px; }
   .minimized { opacity: .65; }
   .dragged { z-index: 1001; }
   .away { visibility: hidden; }
-  .lifted-frame { border: var(--frame) solid #181818; border-radius: var(--radius); }
-  .lifted-frame.last { border-color: #fff; }
-  .lifted-frame.pinned { border-color: var(--pinned); }
-  .lifted-frame.pinned.last { outline: calc(var(--frame) / 2) solid #fff; outline-offset: calc(var(--frame) / -2); }
-  .lifted-frame.bare { border-color: transparent; }
+  .lifted-frame { border: var(--frame) solid var(--theme-workbench-accent); border-radius: var(--radius); }
   .guide { z-index: 1000; min-width: 2px; min-height: 2px; background: var(--guide); pointer-events: none; }
   aside { display: grid; grid-template-rows: 1fr auto 20px 1fr; justify-items: center; padding: 14px 18px; border-radius: calc(var(--radius) - var(--frame)); background: var(--theme-workbench-surface); text-align: center; }
   h1 { grid-row: 2; max-height: 2.6em; margin: 0; overflow: hidden; font-size: 20px; font-weight: var(--ui-weight-strong); line-height: 1.3; overflow-wrap: anywhere; }
