@@ -4,6 +4,7 @@
 #Include Yunit\Stdout.ahk
 #Include ..\plugins\Workspaces\WorkspaceSwitcher.ahk
 #Include ..\plugins\Workspaces\WorkspaceWindows.ahk
+#Include ..\lib\WindowShape.ahk
 
 if (A_Args.Length && A_Args[1] = "--cli")
   Yunit.Use(YunitStdOut).Test(WorkspacesTests)
@@ -175,7 +176,112 @@ class WorkspacesTests {
     Yunit.Assert(windows.Focused = 1)
   }
 
-  ; A real window, made outside the monitors and never active, so the desktop does not change.
+  T11_ARestartKeepsNamesAndColors() {
+    switcher := WorkspaceSwitcher(FakeWindows())
+    switcher.SetLook(3, "Mail | chat", "49A84A")
+    switcher.SetLook(4, "", "")
+    next := WorkspaceSwitcher(FakeWindows())
+    next.Restore(switcher.Serialize())
+    Yunit.Assert(next.LookOf(3).Name = "Mail   chat" && next.LookOf(3).Color = "49A84A" && next.LookOf(4).Color = "" && next.LookOf(5).Name = "")
+  }
+
+  static AREA := {left: 0, top: 0, right: 1600, bottom: 800}
+  static Text(rect) => Round(rect.left) " " Round(rect.top) " " Round(rect.right) " " Round(rect.bottom)
+
+  ; magnet 10, resistance 50, and the minimum 200x100.
+  static Resize(rect, frames, pointerX, pointerY, steps*) {
+    area := WorkspacesTests.AREA, edges := WindowEdgeSnap.VisibleEdges(frames, area)
+    grab := WindowShape.Grab(rect, pointerX, pointerY, area, edges)
+    limits := {X: WindowShape.Limits(rect, grab.X, {width: 200, height: 100}, area, []), Y: WindowShape.Limits(rect, grab.Y, {width: 200, height: 100}, area, [])}
+    for step in steps
+      result := WindowShape.Resize(rect, grab, step[1], step[2], 50, area, edges, {screen: 10, windows: 10}, limits)
+    return WorkspacesTests.Text(result.Rect)
+  }
+
+  T12_AResizeSnapsAndKeepsTheOtherDirectionUntilItIsMeant() {
+    rect := {left: 300, top: 200, right: 700, bottom: 500}
+    other := {left: 900, top: 0, right: 1200, bottom: 800}
+    Yunit.Assert(WorkspacesTests.Resize(rect, [other], 690, 490, [100, 30]) = "300 200 800 500", "30 px down is not meant")
+    Yunit.Assert(WorkspacesTests.Resize(rect, [other], 690, 490, [100, 60]) = "300 200 800 560")
+    Yunit.Assert(WorkspacesTests.Resize(rect, [other], 690, 490, [60, 55], [20, 55]) = "300 200 720 555", "an open direction stays open")
+    Yunit.Assert(WorkspacesTests.Resize(rect, [other], 690, 490, [194, 0]) = "300 200 900 500", "the window edge at 900 attracts")
+    Yunit.Assert(WorkspacesTests.Resize(rect, [other], 310, 210, [-294, 0]) = "0 200 700 500", "the screen edge attracts")
+    Yunit.Assert(WorkspacesTests.Resize(rect, [], 310, 210, [350, 0]) = "500 200 700 500", "the minimum size holds and the other edge stays")
+    Yunit.Assert(WorkspacesTests.Resize(rect, [], 690, 490, [2000, 0]) = "300 200 1600 500", "the edge stops at the screen")
+  }
+
+  T13_TheWholeLineOfAGridMovesWithTheStickyKey() {
+    source := {left: 0, top: 0, right: 800, bottom: 400}
+    right := {Rect: {left: 800, top: 0, right: 1600, bottom: 400}}
+    below := {Rect: {left: 0, top: 400, right: 800, bottom: 800}}
+    diagonal := {Rect: {left: 800, top: 400, right: 1600, bottom: 800}}
+    behind := {Rect: {left: 0, top: 0, right: 800, bottom: 400}}
+    links := WindowShape.Links(source, "right", [behind, diagonal, right, below])
+    found := ""
+    for link in links {
+      link.Minimum := {width: 300, height: 100}
+      found .= link.Rect.left "," link.Rect.top ":" link.Edge " "
+    }
+    Yunit.Assert(links.Length = 3 && InStr(found, "800,400:left") && InStr(found, "800,0:left") && InStr(found, "0,400:right"), found)
+    limit := WindowShape.Limits(source, "right", {width: 200, height: 100}, WorkspacesTests.AREA, links)
+    Yunit.Assert(limit.from = 300 && limit.to = 1300, "every window of the line keeps its minimum: " limit.from "-" limit.to)
+  }
+
+  T14_QuickPositionAndMove() {
+    area := WorkspacesTests.AREA
+    quick(pointerX, pointerY) => WorkspacesTests.Text(WindowShape.QuickPosition(pointerX, pointerY, area))
+    Yunit.Assert(quick(350, 750) = "0 600 800 800", quick(350, 750))
+    Yunit.Assert(quick(1599, 399) = "1200 0 1600 800", quick(1599, 399))
+    Yunit.Assert(quick(700, 1) = "0 0 1200 200" || quick(790, 1) = "0 0 1600 200", quick(700, 1))
+    Yunit.Assert(quick(800, 400) = "528 264 1072 536", quick(800, 400))
+    moved := WindowShape.Move({left: 494, top: 100, right: 894, bottom: 400}, area, WindowEdgeSnap.VisibleEdges([{left: 900, top: 0, right: 1200, bottom: 800}], area), {screen: 10, windows: 10})
+    Yunit.Assert(WorkspacesTests.Text(moved.Rect) = "500 100 900 400" && moved.SnapX.guide = 900 && !moved.SnapY)
+  }
+
+  T15_WindowsMakeRoomForADraggedOne() {
+    minimum := {width: 200, height: 100}
+    full := {Rect: {left: 0, top: 0, right: 1600, bottom: 800}, Minimum: minimum}
+    away := {Rect: {left: 1000, top: 0, right: 1600, bottom: 800}, Minimum: minimum}
+    same := {Rect: {left: 0, top: 0, right: 800, bottom: 800}, Minimum: minimum}
+    narrow := {Rect: {left: 600, top: 300, right: 900, bottom: 500}, Minimum: minimum}
+    moved := WindowShape.MakeRoom({left: 0, top: 0, right: 800, bottom: 800}, [full, away, same, narrow], {left: 800, top: 0, right: 1600, bottom: 800})
+    Yunit.Assert(WorkspacesTests.Text(moved[full]) = "800 0 1600 800", "it keeps the free half")
+    Yunit.Assert(!moved.Has(away), "a window that is not in the way does not change")
+    Yunit.Assert(WorkspacesTests.Text(moved[same]) = "800 0 1600 800", "a fully covered window takes the old place of the dragged one")
+    Yunit.Assert(!moved.Has(narrow), "100 px are less than its minimum, and the old place is taken")
+    moved := WindowShape.MakeRoom({left: 0, top: 0, right: 800, bottom: 400}, [same])
+    Yunit.Assert(WorkspacesTests.Text(moved[same]) = "0 400 800 800")
+  }
+
+  T17_TilesFillTheScreen() {
+    text(count) {
+      line := ""
+      for rect in WindowShape.Tile(count, WorkspacesTests.AREA)
+        line .= WorkspacesTests.Text(rect) "|"
+      return line
+    }
+    Yunit.Assert(text(1) = "0 0 1600 800|", text(1))
+    Yunit.Assert(text(3) = "0 0 800 800|800 0 1600 400|800 400 1600 800|", text(3))
+    Yunit.Assert(WindowShape.Tile(7, WorkspacesTests.AREA).Length = 7 && !WindowShape.Tile(0, WorkspacesTests.AREA).Length)
+  }
+
+  ; Real windows from here on, made outside the monitors and never active, so the desktop does not change.
+  T16_ARealWindowGivesItsMinimumAndTakesANewSize() {
+    windows := WorkspaceWindows()
+    sample := Gui("+ToolWindow +Resize -DPIScale +MinSize240x160", "Haribol workspaces test")
+    sample.Show("NA x-9000 y50 w300 h200")
+    window := windows._read(sample.Hwnd, sample.Hwnd)
+    window.Insets := windows.InsetsOf(window)
+    minimum := windows.MinimumOf(window)
+    windows.Resize(sample.Hwnd, 500, 400)
+    Sleep(30)
+    resized := windows.FrameOf(sample.Hwnd)
+    icon := windows.IconOf(sample.Hwnd)
+    sample.Destroy()
+    Yunit.Assert(minimum.width >= 240 && minimum.width < 270 && minimum.height >= 160, minimum.width "x" minimum.height)
+    Yunit.Assert(resized.Width = 500 && resized.Height = 400 && resized.Left = window.Frame.Left && icon)
+  }
+
   T10_RealWindowGoesAwayAndReturnsWithTheSameFrame() {
     windows := WorkspaceWindows()
     sample := Gui("+ToolWindow +Resize -DPIScale", "Haribol workspaces test")

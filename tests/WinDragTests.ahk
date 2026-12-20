@@ -25,13 +25,13 @@ class WinDragTests {
       front := {left: 100, top: 100, right: 900, bottom: 700}
       hidden := {left: 300, top: 200, right: 800, bottom: 600}
       partial := {left: 500, top: 400, right: 1000, bottom: 900}
-      axes := drag._neighborAxes([front, hidden, partial], {left: 0, top: 0, right: 2000, bottom: 1000})
+      axes := WindowEdgeSnap.VisibleEdges([front, hidden, partial], {left: 0, top: 0, right: 2000, bottom: 1000})
       found := ""
       for edge in axes["x"]
         found .= edge.position ":" edge.start "-" edge.end " "
       Yunit.Assert(found = "100:100-700 900:100-700 500:700-900 1000:400-900 ", found)
-      Yunit.Assert(drag._nearEdges(axes["x"], 720, 850, 20).Length = 4, "the edges of both windows are near")
-      near := drag._nearEdges(axes["x"], 750, 850, 20)
+      Yunit.Assert(WindowEdgeSnap.NearEdges(axes["x"], 720, 850, 20).Length = 4, "the edges of both windows are near")
+      near := WindowEdgeSnap.NearEdges(axes["x"], 750, 850, 20)
       Yunit.Assert(near.Length = 2 && near[1] = 500 && near[2] = 1000, "the front window ends 50 px above")
    }
 
@@ -40,9 +40,9 @@ class WinDragTests {
       work := {left: 0, top: 0, right: 2000, bottom: 1000}
       moving := {left: 1010, top: 500, right: 1400, bottom: 800}
       edges := [{position: 1000, start: 400, end: 700}, {position: 1000, start: 0, end: 100}]
-      area := drag._guideArea("x", {offset: -10, guide: 1000, screen: false}, moving, edges, 20, work)
+      area := WindowEdgeSnap.GuideArea("x", {offset: -10, guide: 1000, screen: false}, moving, edges, 20, work)
       Yunit.Assert(area.top = 400 && area.bottom = 800, area.top "-" area.bottom)
-      screen := drag._guideArea("y", {offset: 5, guide: 1000, screen: true}, moving, [], 20, work)
+      screen := WindowEdgeSnap.GuideArea("y", {offset: 5, guide: 1000, screen: true}, moving, [], 20, work)
       Yunit.Assert(screen.left = 1010 && screen.right = 1400)
    }
 

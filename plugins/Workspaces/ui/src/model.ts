@@ -1,0 +1,109 @@
+// The state from Haribol!, the places of the window labels and the hint line. No DOM here, so tests can run it.
+export type Rect = { left: number; top: number; width: number; height: number };
+export type Size = { width: number; height: number };
+export type Cell = { workspace: number; rect: Rect; name: string; color: string; active: boolean };
+/** Items come in stacking order, the top window first. An item without a label is a shadow or a tool part of another window. */
+export type Item = { id: number; workspace: number; rect: Rect; title: string; minimized: boolean; pinned: boolean; focused: boolean; labelled: boolean };
+export type MiddleAction = "none" | "close" | "minimize" | "pin";
+export type Settings = { middle: MiddleAction; shiftMiddle: MiddleAction; quickKey: string; stickyKey: string; color: string };
+export type MapState = { cells: Cell[]; center: Rect; items: Item[]; settings: Settings };
+export type Drag = { id: number; resize: boolean; left: number; top: number; size: string; guides: Rect[]; rects: Record<string, Rect> };
+export type Modifiers = { ctrl: boolean; shift: boolean; alt: boolean; meta: boolean };
+export type Target = { kind: "window" | "workspace" | "none"; workspace?: number; id?: number };
+export type Place = { left: number; top: number; iconOnly: boolean };
+export type Hint = { text: string; key?: string; mouse?: "left" | "middle" | "right"; drag?: boolean };
+
+/** The strip at the bottom of a workspace for the icons of minimized and fully covered windows. */
+export const rowHeight = 44;
+export const iconSize = 32;
+
+const touches = (first: Rect, second: Rect) => first.left < second.left + second.width && second.left < first.left + first.width && first.top < second.top + second.height && second.top < first.top + first.height;
+
+/** The free place in a window picture that is nearest to its middle. */
+export function findPlace(rect: Rect, size: Size, blocked: Rect[]): Rect | undefined {
+  let best: Rect | undefined;
+  let bestDistance = Infinity;
+  for (let row = 0; row < 5; row++) {
+    for (let column = 0; column < 5; column++) {
+      const distance = Math.abs(column - 2) + Math.abs(row - 2);
+      const place = { left: Math.round(rect.left + (rect.width - size.width) * column / 4), top: Math.round(rect.top + (rect.height - size.height) * row / 4), width: size.width, height: size.height };
+      if (distance < bestDistance && !blocked.some(other => touches(place, other))) [best, bestDistance] = [place, distance];
+    }
+  }
+  return best;
+}
+
+/** A label never lies on a higher window. When the name does not fit, only the icon stays. A window without a free place, or a minimized one, has its icon in the row. */
+export function placeLabels(cells: Cell[], items: Item[], sizeOf: (id: number) => Size): Map<number, Place> {
+  const places = new Map<number, Place>();
+  for (const { workspace, rect: cell } of cells) {
+    const rowTop = cell.top + cell.height - rowHeight;
+    const blocked: Rect[] = [{ left: cell.left, top: rowTop, width: cell.width, height: rowHeight }];
+    const row: number[] = [];
+    for (const item of items.filter(entry => entry.workspace === workspace)) {
+      if (item.labelled) {
+        const full = item.minimized ? undefined : findPlace(item.rect, sizeOf(item.id), blocked);
+        const place = full ?? (item.minimized ? undefined : findPlace(item.rect, { width: iconSize, height: iconSize }, blocked));
+        if (place) {
+          blocked.push(place);
+          places.set(item.id, { left: place.left, top: place.top, iconOnly: !full });
+        } else row.push(item.id);
+      }
+      if (!item.minimized) blocked.push(item.rect);
+    }
+    const step = Math.min(iconSize + 6, (cell.width - 16) / row.length);
+    row.forEach((id, idx) => places.set(id, { left: Math.round(cell.left + 8 + idx * step), top: rowTop, iconOnly: true }));
+  }
+  return places;
+}
+
+/** While a drag changes a window, its label keeps its place in the picture. A window that had only its icon in the row gets it in the middle. A minimized window hangs at the pointer. */
+export function followDrag(item: Item, place: Place, drag?: Drag): Place {
+  const rect = drag?.rects[item.id];
+  if (rect && place.iconOnly && drag.id === item.id) return { left: rect.left + (rect.width - iconSize) / 2, top: rect.top + (rect.height - iconSize) / 2, iconOnly: true };
+  if (rect) return { ...place, left: place.left + rect.left - item.rect.left + (rect.width - item.rect.width) / 2, top: place.top + rect.top - item.rect.top + (rect.height - item.rect.height) / 2 };
+  return drag?.id === item.id ? { left: drag.left - iconSize / 2, top: drag.top - iconSize / 2, iconOnly: true } : place;
+}
+
+/** The last active window of each workspace, else its top one. */
+export function activeWindows(items: Item[]): Set<number> {
+  const found = new Map<number, Item>();
+  for (const item of items) {
+    if (!item.minimized && item.labelled && (item.focused || !found.has(item.workspace))) found.set(item.workspace, item);
+  }
+  return new Set([...found.values()].map(item => item.id));
+}
+
+const middleTexts: Record<Exclude<MiddleAction, "none">, string> = { close: "Close", minimize: "Minimize", pin: "Keep on top" };
+const modifierKeys: [RegExp, keyof Modifiers, string][] = [[/ctrl|control/i, "ctrl", "Ctrl"], [/shift/i, "shift", "Shift"], [/alt/i, "alt", "Alt"], [/win/i, "meta", "Win"]];
+
+/** What the mouse and the keys do right now. Held keys change the list, and the list names the keys that would change it. */
+export function hintsFor(target: Target, held: Modifiers, settings: Settings, drag?: Drag): Hint[] {
+  const named = (key: string) => {
+    const [, modifier, name] = modifierKeys.find(([pattern]) => pattern.test(key)) ?? [];
+    return { name: name ?? key, down: modifier ? held[modifier] : false };
+  };
+  const quick = named(settings.quickKey);
+  const sticky = named(settings.stickyKey);
+  if (drag) {
+    const hints: Hint[] = [];
+    if (quick.down) hints.push({ text: "The pointer sets place and size" }, sticky.down ? { text: "Others make room" } : { key: sticky.name, text: "Others make room" });
+    else {
+      hints.push({ key: quick.name, text: "Quick position" });
+      if (drag.resize) hints.push(sticky.down ? { text: "Neighbors resize too" } : { key: sticky.name, text: "Resize neighbors too" });
+    }
+    return [...hints, { key: "Esc", text: "Cancel" }];
+  }
+  if (target.kind === "window") {
+    const middle = held.shift ? settings.shiftMiddle : settings.middle;
+    const hints: Hint[] = quick.down
+      ? [{ mouse: "left", drag: true, text: sticky.down ? "Place, others make room" : "Quick position" }]
+      : [{ mouse: "left", text: "Open" }, { mouse: "left", drag: true, text: "Move" }, { mouse: "right", drag: true, text: sticky.down ? "Resize with neighbors" : "Resize" }];
+    if (middle !== "none") hints.push({ mouse: "middle", text: middleTexts[middle] });
+    hints.push({ mouse: "right", text: "Menu" });
+    if (!quick.down && !sticky.down) hints.push({ key: quick.name, text: "Quick position" }, { key: sticky.name, text: "More" });
+    return hints;
+  }
+  const hints: Hint[] = target.kind === "workspace" ? [{ mouse: "left", text: "Go to the workspace" }, { mouse: "right", text: "Menu" }] : [];
+  return [...hints, { key: "WASD", text: "Go" }, { key: "Esc", text: "Close" }];
+}

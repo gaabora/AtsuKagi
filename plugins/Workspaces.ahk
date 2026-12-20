@@ -1,6 +1,8 @@
 #Include Workspaces\WorkspaceSwitcher.ahk
 #Include Workspaces\WorkspaceWindows.ahk
 #Include Workspaces\WorkspaceOverview.ahk
+#Include Workspaces\WorkspaceView.ahk
+#Include ..\lib\WindowShape.ahk
 
 ; Eight workspaces around the middle of a 3x3 map, and an overview of them. It replaces SyntheticWorkspaces: only one of the two can run.
 class Workspaces extends AKPlugin {
@@ -8,17 +10,22 @@ class Workspaces extends AKPlugin {
   ; Two direction keys name a corner. Wait this long for the second one.
   static CHORD_MS := 70
   static SAVE_DELAY_MS := 60000
+  ; The page of the overview starts this long after Haribol!, so it does not slow down the start.
+  static PREPARE_DELAY_MS := 3000
 
   __DescribePlugin() {
+    middleActions := [Map("value", "none", "label", "Nothing"), Map("value", "close", "label", "Close the window"), Map("value", "minimize", "label", "Minimize or restore"), Map("value", "pin", "label", "Keep on top, or not")]
     return Map(
       "plugin", Map("id", "Workspaces", "title", "Workspaces", "description", "Eight workspaces and an overview. Turn off Synthetic Workspaces first", "category", "Windows"),
       "page", Map("description", "Workspace switching and the overview", "icon", "icons10-copy"),
       "config", [
         Map("key", "SwitchModifier", "label", "Switch keys", "description", "Hold these keys and press W, A, S, D, or two of them for a corner. Alt is !, Ctrl is ^, Shift is +, Win is #", "type", "string", "default", "!+", "section", "Workspaces"),
-        Map("key", "OverviewAnimationMs", "label", "Overview zoom (ms)", "description", "Zero opens and closes the overview at once", "type", "integer", "control", "range", "default", 150, "validation", Map("min", 0, "max", 500, "step", 10), "section", "Workspaces")
+        Map("key", "OverviewAnimationMs", "label", "Overview zoom (ms)", "description", "Zero opens and closes the overview at once", "type", "integer", "control", "range", "default", 150, "validation", Map("min", 0, "max", 500, "step", 10), "section", "Workspaces"),
+        Map("key", "MiddleClickAction", "label", "Middle click on a window", "description", "In the overview", "type", "string", "control", "select", "options", middleActions, "default", "close", "section", "Workspaces"),
+        Map("key", "ShiftMiddleClickAction", "label", "Shift and middle click on a window", "description", "In the overview", "type", "string", "control", "select", "options", middleActions, "default", "pin", "section", "Workspaces")
       ],
       "actions", [
-        Map("action", "ToggleWorkspaceOverview", "label", "Open or close the workspace overview", "description", "Click a window or a workspace to go there. Drag a window to move it", "params", []),
+        Map("action", "ToggleWorkspaceOverview", "label", "Open or close the workspace overview", "description", "Click a window or a workspace to go there. Drag a window to move it, or with the right button to resize it. Snapping, the quick position key and the sticky key are the ones of WinDrag; with both keys the other windows make room. A right click opens the menu of the window and its workspace", "params", []),
         Map("action", "SwitchWorkspace", "label", "Switch workspace", "description", "1 is the top one, then clockwise to 8", "params", [Map("name", "workspace", "type", "integer", "default", 1)])
       ]
     )
@@ -33,6 +40,7 @@ class Workspaces extends AKPlugin {
     this._switcher := WorkspaceSwitcher(this._windows)
     this._overview := WorkspaceOverview(this._switcher, this._windows)
     this._overview.OnDirection := ObjBindMethod(this, "_onDirection")
+    this._overview.ReadSettings := ObjBindMethod(this, "_readOverviewSettings")
     this._overview.AnimationMs := this.Config["OverviewAnimationMs"]
     this._directions := 0
     this._goTimer := ObjBindMethod(this, "_go")
@@ -49,6 +57,7 @@ class Workspaces extends AKPlugin {
     OnMessage(0x7E, (*) => SetTimer(this._arrangeTimer, -1500))
     OnExit(ObjBindMethod(this, "_onExit"))
     this._bindKeys("On")
+    SetTimer(ObjBindMethod(this._overview, "Prepare"), -Workspaces.PREPARE_DELAY_MS)
   }
 
   OnConfigChanged(key, value) {
@@ -78,6 +87,22 @@ class Workspaces extends AKPlugin {
     startedAt := A_TickCount
     this._switcher.Switch(workspace)
     this.App.outputDebugLine(AKApp.LOG_DEBUG, "Switch to workspace " workspace ": " A_TickCount - startedAt " ms", Map("source", "Workspaces"))
+  }
+
+  ; The overview drags windows with the settings of WinDrag. When that plugin never ran, its defaults count.
+  _readOverviewSettings() {
+    section := this.App.Config.Has("WinDrag") ? this.App.Config["WinDrag"] : Map()
+    read(key, fallback) => section.Has(key) ? section[key] : fallback
+    return {
+      Screen: read("EnableSnapping", 1) ? read("SnappingDistance", 10) : 0,
+      Windows: read("SnapToWindows", 1) ? read("SnapToWindowsDistance", 20) : 0,
+      Resistance: read("ResizeAxisThreshold", 50),
+      QuickKey: ResolveHotkeyStateKeyName(read("QuickPositionHotkey", "LCtrl")),
+      StickyKey: ResolveHotkeyStateKeyName(read("StickyResizeModifier", "LShift")),
+      Color: read("OverlayColor", "2080DD"),
+      Middle: this.Config["MiddleClickAction"],
+      ShiftMiddle: this.Config["ShiftMiddleClickAction"]
+    }
   }
 
   _bindKeys(state) {

@@ -9,6 +9,7 @@ class WorkspaceSwitcher {
     this._homes := Map()       ; root window -> workspace
     this._hidden := Map()      ; window that this class moved away -> the frame to return to
     this._lastFocus := Map()   ; workspace -> window
+    this._looks := Map()       ; workspace -> {Name, Color}
     this._foreground := 0
     this.OnChanged := 0
   }
@@ -77,8 +78,18 @@ class WorkspaceSwitcher {
   ; Put every window where its workspace needs it. Also corrects windows that Windows moved, for example after a display change.
   Arrange() => this._arrange(this.Read())
 
+  ; The name and the color (RRGGBB) that the user gave. Both can be empty.
+  LookOf(workspace) => this._looks.Get(workspace, {Name: "", Color: ""})
+
+  SetLook(workspace, name, color) {
+    this._looks[workspace] := {Name: Trim(RegExReplace(name, "[|\r\n]", " ")), Color: color}
+    this._changed()
+  }
+
   Serialize() {
     text := "active|" this.Active "`n"
+    for workspace, look in this._looks
+      text .= "look|" workspace "|" look.Color "|" look.Name "`n"
     for windowHwnd, workspace in this._homes {
       if (processId := this._windows.ProcessOf(windowHwnd))
         text .= "home|" windowHwnd "|" processId "|" workspace "`n"
@@ -96,6 +107,8 @@ class WorkspaceSwitcher {
       part := StrSplit(A_LoopField, "|")
       if (part.Length = 2 && part[1] = "active")
         this.Active := Min(8, Max(1, Integer(part[2])))
+      else if (part.Length = 4 && part[1] = "look")
+        this._looks[Integer(part[2])] := {Name: part[4], Color: part[3]}
       else if (part.Length >= 4 && this._windows.ProcessOf(Integer(part[2])) = Integer(part[3])) {
         if (part[1] = "home")
           this._homes[Integer(part[2])] := Min(8, Max(1, Integer(part[4])))
@@ -132,6 +145,9 @@ class WorkspaceSwitcher {
     for windowHwnd in closed
       entries.Delete(windowHwnd)
   }
+
+  ; The window that was active when the user left the workspace, 0 when not known.
+  LastFocusOf(workspace) => this._lastFocus.Get(workspace, 0)
 
   RememberFocus() {
     windowHwnd := this._windows.Foreground()

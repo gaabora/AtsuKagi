@@ -1,16 +1,23 @@
-; The map of the eight workspaces. Windows itself draws the live pictures of the windows (DWM thumbnails), so there is no web page, no capture and no image cache.
+; The map of the eight workspaces. Windows itself draws the live pictures of the windows (DWM thumbnails), so there is no capture and no image cache. A web page above them shows names, icons and menus (WorkspaceView.ahk).
 ; The map is one big plane: each workspace is a full-size screen on it. A camera looks at the plane. Open and close only move the camera, so the end of a zoom is exactly the real desktop.
 class WorkspaceOverview {
   static CELLS := [[1, 0], [2, 0], [2, 1], [2, 2], [1, 2], [0, 2], [0, 1], [0, 0]]
-  static SCAN_DIRECTIONS := Map(0x11, 1, 0x20, 2, 0x1F, 4, 0x1E, 8, 0x148, 1, 0x14D, 2, 0x150, 4, 0x14B, 8)
   static GAP := 0.08
   static DRAG_START := 6
-  static MESSAGES := [0x100, 0x104, 0x200, 0x201, 0x202, 0x204]
+  ; While the user drags an edge, the real window gets its new size this often.
+  static RESIZE_MS := 40
+  ; A program needs some time to close or minimize its window.
+  static REFRESH_MS := 250
+  static BUTTONS := ["LButton", "MButton", "RButton"]
+  ; The menu "Place": left, top, right, bottom as parts of the screen.
+  static PLACES := Map("left", [0, 0, 1/2, 1], "right", [1/2, 0, 1, 1], "top", [0, 0, 1, 1/2], "bottom", [0, 1/2, 1, 1], "top-left", [0, 0, 1/2, 1/2], "top-right", [1/2, 0, 1, 1/2], "bottom-left", [0, 1/2, 1/2, 1], "bottom-right", [1/2, 1/2, 1, 1], "center", [1/6, 1/8, 5/6, 7/8], "full", [0, 0, 1, 1])
 
   IsOpen := false
   AnimationMs := 150
   ; Called with a direction bit for each direction key.
   OnDirection := 0
+  ; Returns {Screen, Windows, Resistance, QuickKey, StickyKey, Color} of WinDrag and {Middle, ShiftMiddle}.
+  ReadSettings := 0
 
   __New(switcher, windows) {
     this._switcher := switcher
@@ -19,8 +26,15 @@ class WorkspaceOverview {
     this._drag := 0
     this._busy := false
     this._gui := 0
-    this._onMessage := ObjBindMethod(this, "_handleMessage")
+    this._view := 0
+    this._refreshTimer := ObjBindMethod(this, "_refresh")
     DllCall("LoadLibrary", "Str", "dwmapi.dll")
+  }
+
+  ; Start the page before the first open, because it takes about 0.6 s.
+  Prepare() {
+    if (!this._view)
+      this._view := WorkspaceView(ObjBindMethod(this, "_onPageMessage"))
   }
 
   Open() {
@@ -30,19 +44,25 @@ class WorkspaceOverview {
     try {
       this._switcher.RememberFocus()
       this._screen := this._windows.Screen()
-      this._createGui()
+      this._settings := this.ReadSettings.Call()
+      this._gui := Gui("+AlwaysOnTop -Caption +ToolWindow -DPIScale", "Haribol workspaces")
+      this._gui.BackColor := "15181E"
       this._loadItems()
       this._draw(this._cameraOf(this._switcher.Active))
       this._gui.Show("NA x" this._screen.Left " y" this._screen.Top " w" this._screen.Width " h" this._screen.Height)
-      this._windows.Focus(this._gui.Hwnd)
-      for messageId in WorkspaceOverview.MESSAGES
-        OnMessage(messageId, this._onMessage)
+      this.Prepare()
+      this._view.Show(this._screen)
+      this._takeFocus()
       this.IsOpen := true
+      ; The page places the labels while the map still zooms.
+      this._postState()
       this._animate(this._cameraOf(this._switcher.Active), this._mapCamera())
+      this._view.Post("show")
     } catch Error as openError {
       this._destroy()
       throw openError
     } finally this._busy := false
+    this._postIcons()
   }
 
   ; Close, and go to a workspace when one is given. The windows move behind the map while it zooms.
@@ -51,6 +71,8 @@ class WorkspaceOverview {
       return
     this._busy := true
     try {
+      this._drag := 0
+      this._view.Post("hide")
       this._switcher.Switch(workspace ? workspace : this._switcher.Active, windowHwnd)
       this._animate(this._mapCamera(), this._cameraOf(this._switcher.Active))
     } finally {
@@ -59,30 +81,25 @@ class WorkspaceOverview {
     }
   }
 
-  _createGui() {
-    this._gui := Gui("+AlwaysOnTop -Caption +ToolWindow -DPIScale", "Haribol workspaces")
-    this._gui.BackColor := "15181E"
-    this._gui.MarginX := 0, this._gui.MarginY := 0
-    camera := this._mapCamera()
-    for workspace, cell in WorkspaceOverview.CELLS {
-      rect := this._toScreen(camera, this._cellRect(workspace))
-      border := workspace = this._switcher.Active ? 4 : 1
-      this._gui.AddText("x" rect.Left - border " y" rect.Top - border " w" rect.Width + 2 * border " h" rect.Height + 2 * border " Background" (workspace = this._switcher.Active ? "4C8DFF" : "3A4150"))
-    }
-    middle := this._toScreen(camera, this._planeRect(1, 1))
-    this._gui.SetFont("s16 cDDE3EE", "Segoe UI")
-    this._title := this._gui.AddText("x" middle.Left + 20 " y" middle.Top + middle.Height // 3 " w" middle.Width - 40 " h" middle.Height // 3 " Center BackgroundTrans")
-  }
-
   _destroy() {
-    for messageId in WorkspaceOverview.MESSAGES
-      OnMessage(messageId, this._onMessage, 0)
-    this._releaseItems()
+    SetTimer(this._refreshTimer, 0)
+    if (this._view)
+      this._view.Hide()
+    this._releaseItems(this._items)
+    this._items := []
     if (this._gui)
       this._gui.Destroy()
     this._gui := 0
     this._drag := 0
     this.IsOpen := false
+  }
+
+  ; Both windows of the map go above all others, the page on top.
+  _takeFocus() {
+    this._windows.SetPinned(this._gui.Hwnd, true)
+    this._windows.SetPinned(this._view.Hwnd, true)
+    this._windows.Focus(this._view.Hwnd)
+    this._view.FocusPage()
   }
 
   ; The list goes from the bottom to the top, as Windows draws the pictures.
@@ -93,25 +110,19 @@ class WorkspaceOverview {
     for workspace, cell in WorkspaceOverview.CELLS
       this._addItem({Hwnd: 0, Source: desktopHwnd, Workspace: workspace, Frame: this._screen})
     list := this._switcher.Read()
-    minimizedCounts := Map()
     loop list.Length {
       window := list[list.Length - A_Index + 1]
       window.Insets := this._windows.InsetsOf(window)
       frame := {Left: window.Frame.Left + window.Insets.Left, Top: window.Frame.Top + window.Insets.Top, Width: window.Frame.Width + window.Insets.Width, Height: window.Frame.Height + window.Insets.Height}
-      if (window.Minimized) {
-        ; Windows has only a small picture of a minimized window. Put them in a row at the bottom.
-        position := minimizedCounts.Get(window.Workspace, 0)
-        minimizedCounts[window.Workspace] := position + 1
-        frame := {Left: this._screen.Left + 24 + position * 226, Top: this._screen.Top + this._screen.Height - 200, Width: 202, Height: 137}
-      }
       this._addItem({Hwnd: window.Hwnd, Source: window.Hwnd, Workspace: window.Workspace, Frame: frame, Window: window})
     }
     for workspace, cell in WorkspaceOverview.CELLS
       this._addItem({Hwnd: 0, Source: taskbarHwnd, Workspace: workspace, Frame: taskbarFrame})
   }
 
+  ; Windows has no picture of a minimized window, only a white card. Such a window has only its icon.
   _addItem(item) {
-    item.Thumbnail := this._register(item.Source)
+    item.Thumbnail := item.Hwnd && item.Window.Minimized ? 0 : this._register(item.Source)
     this._items.Push(item)
   }
 
@@ -120,10 +131,61 @@ class WorkspaceOverview {
     return thumbnail
   }
 
-  _releaseItems() {
-    for item in this._items
+  _releaseItems(items) {
+    for item in items
       DllCall("dwmapi\DwmUnregisterThumbnail", "Ptr", item.Thumbnail)
-    this._items := []
+  }
+
+  ; Read all windows again after a command. The new pictures come before the old ones go, so nothing blinks.
+  _refresh() {
+    if (!this.IsOpen || this._busy)
+      return
+    if (this._drag) {
+      SetTimer(this._refreshTimer, -WorkspaceOverview.REFRESH_MS)
+      return
+    }
+    ; A restored window of another workspace came to the screen.
+    this._switcher.Arrange()
+    oldItems := this._items, this._items := []
+    this._loadItems()
+    this._draw(this._mapCamera())
+    this._releaseItems(oldItems)
+    this._takeFocus()
+    this._postState()
+    this._postIcons()
+  }
+
+  ; The page gets all places in pixels of the map, the top window first.
+  _postState() {
+    camera := this._mapCamera(), cells := [], items := []
+    for workspace, cell in WorkspaceOverview.CELLS {
+      look := this._switcher.LookOf(workspace)
+      cells.Push(Map("workspace", workspace, "rect", this._pageRect(this._toScreen(camera, this._cellRect(workspace))), "name", look.Name, "color", look.Color, "active", workspace = this._switcher.Active))
+    }
+    loop this._items.Length {
+      item := this._items[this._items.Length - A_Index + 1]
+      if (!item.Hwnd)
+        continue
+      title := ""
+      try title := WinGetTitle(item.Hwnd)
+      ; An owned window without a title is a shadow or a tool part of its owner, not a window for the user.
+      item.Labelled := title != "" || item.Window.Root = item.Hwnd
+      items.Push(Map("id", item.Hwnd, "workspace", item.Workspace, "rect", this._pageRect(this._toScreen(camera, this._itemRect(item))), "title", title, "minimized", item.Window.Minimized, "pinned", this._windows.IsPinned(item.Hwnd), "focused", item.Hwnd = this._switcher.LastFocusOf(item.Workspace), "labelled", item.Labelled))
+    }
+    settings := Map("middle", this._settings.Middle, "shiftMiddle", this._settings.ShiftMiddle, "quickKey", this._settings.QuickKey, "stickyKey", this._settings.StickyKey, "color", "#" this._settings.Color)
+    this._view.Post("state", "state", Map("cells", cells, "center", this._pageRect(this._toScreen(camera, this._planeRect(1, 1))), "items", items, "settings", settings))
+  }
+
+  _pageRect(rect) => Map("left", rect.Left, "top", rect.Top, "width", rect.Width, "height", rect.Height)
+
+  _postIcons() {
+    handles := []
+    for item in this._items {
+      if (item.Hwnd && item.Labelled)
+        handles.Push(item.Hwnd)
+    }
+    this._view.ForgetIcons(handles)
+    this._view.PostIcons(handles, (windowHwnd) => this._windows.IconOf(windowHwnd))
   }
 
   ; The place of a screen on the plane, by column and row.
@@ -161,6 +223,8 @@ class WorkspaceOverview {
   }
 
   _place(item, rect) {
+    if (!item.Thumbnail)
+      return
     ; DWM_THUMBNAIL_PROPERTIES, packed. Flags: destination 1, visible 8.
     properties := Buffer(45, 0)
     NumPut("UInt", 9, "Int", rect.Left, "Int", rect.Top, "Int", rect.Left + rect.Width, "Int", rect.Top + rect.Height, properties)
@@ -185,96 +249,341 @@ class WorkspaceOverview {
     return counter * 1000 / frequency
   }
 
-  _handleMessage(wParam, lParam, messageId, windowHwnd) {
-    if (!this._gui || DllCall("GetAncestor", "Ptr", windowHwnd, "UInt", 2, "Ptr") != this._gui.Hwnd)
+  _onPageMessage(message) {
+    if (!this.IsOpen || this._busy)
       return
-    if (this._busy)
-      return 0
-    if (messageId = 0x100 || messageId = 0x104)
-      return this._onKey(wParam, (lParam >> 16) & 0x1FF)
-    if (messageId = 0x204) {
-      this.Close()
-      return 0
+    switch message["type"] {
+      case "close":
+        ; Esc during a drag only stops the drag (_onPress).
+        if (!this._drag)
+          this.Close()
+      case "direction": this.OnDirection.Call(message["bit"])
+      case "press": this._onPress(message["button"], this._itemOf(message["id"]), message["workspace"])
+      case "command": this._run(message["name"], this._itemOf(message.Get("id", 0)), message["workspace"], message.Get("value", ""), message.Get("color", ""))
     }
-    ; The pointer, not lParam: a click on a text control has its own coordinates.
-    DllCall("GetCursorPos", "Int64*", &point := 0)
-    pointerX := (point << 32 >> 32) - this._screen.Left, pointerY := (point >> 32) - this._screen.Top
-    switch messageId {
-      case 0x201: this._onDown(pointerX, pointerY)
-      case 0x200: this._onMove(pointerX, pointerY)
-      case 0x202: this._onUp(pointerX, pointerY)
+  }
+
+  _run(command, item, workspace, value, color) {
+    switch command {
+      case "go": this.Close(workspace)
+      case "look":
+        this._switcher.SetLook(workspace, value, color)
+        this._postState()
+      case "tile": this._tile(workspace)
+      case "move-all", "minimize-all", "restore-all":
+        for other in this._windowsOf(workspace) {
+          if (command = "move-all")
+            this._drop(other, value)
+          else if (command = "minimize-all")
+            this._windows.Minimize(other.Hwnd)
+          else if (other.Window.Minimized)
+            this._windows.Restore(other.Hwnd)
+        }
+        this._refreshSoon()
+      default:
+        if (item)
+          this._runOnWindow(command, item, value)
+    }
+  }
+
+  _runOnWindow(command, item, value:="") {
+    switch command {
+      case "none": return
+      case "open":
+        this.Close(item.Workspace, item.Hwnd)
+        return
+      case "place": this._drop(item, item.Workspace, WindowShape.Part(this._areaOf(item), WorkspaceOverview.PLACES[value]*))
+      case "move": this._drop(item, value)
+      case "pin":
+        this._windows.SetPinned(item.Hwnd, !this._windows.IsPinned(item.Hwnd))
+        ; The window must not stay above the map.
+        this._takeFocus()
+      case "close": this._windows.Close(item.Hwnd)
+      case "minimize", "restore":
+        if (item.Window.Minimized)
+          this._windows.Restore(item.Hwnd)
+        else
+          this._windows.Minimize(item.Hwnd)
+    }
+    this._refreshSoon()
+  }
+
+  _refreshSoon() => SetTimer(this._refreshTimer, -WorkspaceOverview.REFRESH_MS)
+
+  ; Windows on the same monitor share it.
+  _tile(workspace) {
+    groups := Map()
+    for item in this._windowsOf(workspace) {
+      if (item.Window.Minimized)
+        continue
+      area := this._areaOf(item), key := area.left "," area.top
+      if (!groups.Has(key))
+        groups[key] := {Area: area, Items: []}
+      groups[key].Items.Push(item)
+    }
+    for key, group in groups {
+      for idx, rect in WindowShape.Tile(group.Items.Length, group.Area)
+        this._drop(group.Items[idx], workspace, rect)
+    }
+    this._refreshSoon()
+  }
+
+  ; The main windows of a workspace, the top one first. Dialogs follow their owner.
+  _windowsOf(workspace) {
+    found := []
+    loop this._items.Length {
+      item := this._items[this._items.Length - A_Index + 1]
+      if (item.Hwnd && item.Workspace = workspace && item.Window.Root = item.Hwnd)
+        found.Push(item)
+    }
+    return found
+  }
+
+  _itemOf(windowHwnd) {
+    for item in this._items {
+      if (item.Hwnd && item.Hwnd = windowHwnd)
+        return item
     }
     return 0
   }
 
-  ; Esc and Q close. A direction key, or two together, goes to that workspace. Scan codes, so the keyboard layout does not matter.
-  _onKey(virtualKey, scanCode) {
-    if (virtualKey = 0x1B || scanCode = 0x10)
-      this.Close()
-    else if (WorkspaceOverview.SCAN_DIRECTIONS.Has(scanCode))
-      this.OnDirection.Call(WorkspaceOverview.SCAN_DIRECTIONS[scanCode])
-    else
+  _areaOf(item) => this._windows.WorkAreaAt(item.Frame.Left + item.Frame.Width // 2, item.Frame.Top + item.Frame.Height // 2)
+
+  ; The left button moves a window, the right button resizes it. The page only tells that a button went down: from there the pointer is read here for each picture of the screen.
+  _onPress(button, item, workspace) {
+    if (this._drag || button > 2)
       return
-    return 0
-  }
-
-  _onDown(pointerX, pointerY) {
-    this._drag := {X: pointerX, Y: pointerY, Item: this._itemAt(pointerX, pointerY), Moved: false}
-    DllCall("SetCapture", "Ptr", this._gui.Hwnd)
-  }
-
-  _onMove(pointerX, pointerY) {
-    drag := this._drag
-    if (!drag) {
-      item := this._itemAt(pointerX, pointerY)
-      title := ""
+    if (button = 1) {
       if (item)
-        try title := WinGetTitle(item.Hwnd)
-      if (this._title.Value != title)
-        this._title.Value := title
+        this._runOnWindow(GetKeyState("Shift") ? this._settings.ShiftMiddle : this._settings.Middle, item)
       return
     }
-    if (!drag.Item || (!drag.Moved && Max(Abs(pointerX - drag.X), Abs(pointerY - drag.Y)) < WorkspaceOverview.DRAG_START))
+    pointer := this._pointer()
+    drag := this._drag := {X: pointer.X, Y: pointer.Y, Item: item, Workspace: workspace, Moved: false, Resize: button = 2, Quick: false, Grab: 0, Nearby: Map(), Shapes: Map(), Guides: [], ResizedAt: 0}
+    seen := ""
+    while (this._drag = drag) {
+      pointer := this._pointer()
+      if (GetKeyState("Escape")) {
+        this._endDrag(true)
+        return
+      }
+      if (!GetKeyState(WorkspaceOverview.BUTTONS[button + 1])) {
+        this._onRelease(drag, pointer)
+        return
+      }
+      ; The keys change the mode of a drag, also while the pointer rests.
+      now := pointer.X "," pointer.Y "," GetKeyState(this._settings.QuickKey) GetKeyState(this._settings.StickyKey)
+      if (now != seen)
+        this._onMove(drag, pointer)
+      seen := now
+      DllCall("dwmapi\DwmFlush")
+    }
+  }
+
+  _pointer() {
+    DllCall("GetCursorPos", "Int64*", &point := 0)
+    return {X: (point << 32 >> 32) - this._screen.Left, Y: (point >> 32) - this._screen.Top}
+  }
+
+  _onMove(drag, pointer) {
+    if (!drag.Item || (!drag.Moved && Max(Abs(pointer.X - drag.X), Abs(pointer.Y - drag.Y)) < WorkspaceOverview.DRAG_START))
       return
     if (!drag.Moved) {
       drag.Moved := true
+      drag.Source := this._edges(this._itemRect(drag.Item))
       this._raise(drag.Item)
     }
-    rect := this._toScreen(this._mapCamera(), this._itemRect(drag.Item))
-    rect.Left += pointerX - drag.X, rect.Top += pointerY - drag.Y
-    this._place(drag.Item, rect)
+    size := "", rects := Map()
+    if (!drag.Item.Window.Minimized) {
+      this._dragTo(drag, pointer.X, pointer.Y)
+      rect := drag.Shapes[drag.Item]
+      size := Round(rect.right - rect.left) " × " Round(rect.bottom - rect.top)
+      ; The names move with the pictures.
+      for item, itemRect in drag.Shapes
+        rects[String(item.Hwnd)] := this._pageRect(this._onMap(item = drag.Item ? drag.Place : item.Workspace, itemRect))
+    }
+    this._view.Post("drag", "drag", Map("id", drag.Item.Hwnd, "resize", drag.Resize, "left", pointer.X, "top", pointer.Y, "size", size, "guides", drag.Guides, "rects", rects))
   }
 
-  _onUp(pointerX, pointerY) {
-    drag := this._drag
+  _onRelease(drag, pointer) {
+    if (drag.Moved) {
+      this._endDrag(false, this._workspaceAt(pointer.X, pointer.Y))
+      return
+    }
     this._drag := 0
-    DllCall("ReleaseCapture")
-    if (!drag)
-      return
-    workspace := this._workspaceAt(pointerX, pointerY)
-    if (!drag.Moved) {
-      if (drag.Item)
-        this.Close(drag.Item.Workspace, drag.Item.Hwnd)
-      else if (workspace)
-        this.Close(workspace)
-      return
-    }
-    if (workspace)
-      this._drop(drag, workspace, pointerX, pointerY)
-    this._draw(this._mapCamera())
+    if (drag.Resize)
+      this._view.Post("menu", "left", pointer.X, "top", pointer.Y, "id", drag.Item ? drag.Item.Hwnd : 0, "workspace", drag.Workspace)
+    else if (drag.Item)
+      this.Close(drag.Item.Workspace, drag.Item.Hwnd)
+    else
+      this.Close(drag.Workspace)
   }
 
-  _drop(drag, workspace, pointerX, pointerY) {
-    item := drag.Item, window := item.Window, frame := 0
-    if (!window.Minimized && !window.Maximized) {
-      zoom := this._screen.Width / this._mapCamera().Width
-      before := this._cellRect(item.Workspace), after := this._cellRect(workspace)
-      frame := window.Frame.Clone()
-      frame.Left := this._keepInside(frame.Left + Round((pointerX - drag.X) / zoom + before.Left - after.Left), frame.Width, this._screen.Left, this._screen.Width)
-      frame.Top := this._keepInside(frame.Top + Round((pointerY - drag.Y) / zoom + before.Top - after.Top), frame.Height, this._screen.Top, this._screen.Height)
-      item.Frame := {Left: frame.Left + window.Insets.Left, Top: frame.Top + window.Insets.Top, Width: item.Frame.Width, Height: item.Frame.Height}
-      window.Frame := frame
+  ; The new rectangles of the dragged window and of the neighbors that change with it: {left, top, right, bottom} on the desktop of one workspace.
+  _dragTo(drag, pointerX, pointerY) {
+    item := drag.Item, shapes := Map(), drag.Guides := []
+    workspace := drag.Resize ? item.Workspace : this._workspaceAt(pointerX, pointerY)
+    base := workspace ? workspace : item.Workspace
+    pointer := this._toDesktop(base, pointerX, pointerY)
+    area := this._windows.WorkAreaAt(Round(pointer.X), Round(pointer.Y))
+    if (!drag.Nearby.Has(base))
+      drag.Nearby[base] := this._readNearby(item, base, area)
+    nearby := drag.Nearby[base]
+    if (workspace && GetKeyState(this._settings.QuickKey)) {
+      drag.Quick := true
+      shapes[item] := WindowShape.QuickPosition(pointer.X, pointer.Y, area)
+      if (GetKeyState(this._settings.StickyKey)) {
+        for other in nearby.Items
+          other.Minimum := this._minimumOf(other.Item)
+        for other, rect in WindowShape.MakeRoom(shapes[item], nearby.Items, base = item.Workspace ? this._edges(item.Frame) : 0)
+          shapes[other.Item] := rect
+      }
+    } else {
+      if (drag.Quick) {
+        ; The key is up again: go on from the quick position.
+        drag.Quick := false, drag.X := pointerX, drag.Y := pointerY, drag.Grab := 0
+        drag.Source := this._toPlane(drag.Place, drag.Shapes[item])
+      }
+      zoom := this._mapZoom()
+      deltaX := (pointerX - drag.X) / zoom, deltaY := (pointerY - drag.Y) / zoom
+      ; The hand works on the small map, so the magnet is as wide there as WinDrag has it on the desktop.
+      magnet := {screen: this._settings.Screen / zoom, windows: this._settings.Windows / zoom}
+      source := this._fromPlane(base, drag.Source)
+      if (drag.Resize)
+        result := this._resizeTo(drag, source, deltaX, deltaY, area, nearby, magnet, shapes)
+      else {
+        moved := WindowShape.Shift(source, deltaX, deltaY)
+        result := workspace ? WindowShape.Move(moved, area, nearby.Edges, magnet) : {Rect: moved, SnapX: 0, SnapY: 0}
+      }
+      shapes[item] := result.Rect
+      for axis, snap in Map("x", result.SnapX, "y", result.SnapY) {
+        if (snap) {
+          line := WindowEdgeSnap.GuideArea(axis, snap, result.Rect, nearby.Edges[axis], magnet.windows, area)
+          if (axis = "x")
+            line.left := line.right := snap.guide
+          else
+            line.top := line.bottom := snap.guide
+          drag.Guides.Push(this._pageRect(this._onMap(base, line)))
+        }
+      }
     }
+    ; A neighbor that does not change any more goes back.
+    for other, rect in drag.Shapes {
+      if (!shapes.Has(other))
+        shapes[other] := this._edges(other.Frame)
+    }
+    drag.Shapes := shapes, drag.Place := base
+    for other, rect in shapes
+      this._place(other, this._onMap(other = item ? base : other.Workspace, rect))
+    if (A_TickCount - drag.ResizedAt >= WorkspaceOverview.RESIZE_MS) {
+      drag.ResizedAt := A_TickCount
+      for other, rect in shapes {
+        ; A maximized neighbor changes only at the end, because Esc could not maximize it again.
+        if (other = item || !other.Window.Maximized)
+          this._resizeWindow(other, rect)
+      }
+    }
+  }
+
+  ; With the sticky key, the neighbors on the same line move with the edge.
+  _resizeTo(drag, source, deltaX, deltaY, area, nearby, magnet, shapes) {
+    if (!drag.Grab) {
+      pointer := this._toDesktop(drag.Item.Workspace, drag.X, drag.Y)
+      drag.Grab := WindowShape.Grab(source, pointer.X, pointer.Y, area, nearby.Edges)
+    }
+    isSticky := GetKeyState(this._settings.StickyKey), limits := {}, links := {}
+    for axis in ["X", "Y"] {
+      edge := drag.Grab.%axis%
+      links.%axis% := isSticky ? WindowShape.Links(source, edge, nearby.Sizable) : []
+      for link in links.%axis%
+        link.Minimum := this._minimumOf(link.Item.Item)
+      limits.%axis% := WindowShape.Limits(source, edge, this._minimumOf(drag.Item), area, links.%axis%)
+    }
+    result := WindowShape.Resize(source, drag.Grab, deltaX, deltaY, this._settings.Resistance, area, nearby.Edges, magnet, limits)
+    for axis in ["X", "Y"] {
+      edge := drag.Grab.%axis%
+      for link in links.%axis% {
+        linked := link.Item.Item
+        if (!shapes.Has(linked))
+          shapes[linked] := link.Rect.Clone()
+        shapes[linked].%link.Edge% += result.Rect.%edge% - source.%edge%
+      }
+    }
+    return result
+  }
+
+  ; The other windows of a workspace, the top one first: their visible edges, all of them, and the ones that can resize together with the dragged window.
+  _readNearby(dragged, workspace, area) {
+    frames := [], items := [], sizable := []
+    loop this._items.Length {
+      other := this._items[this._items.Length - A_Index + 1]
+      if (!other.Hwnd || other = dragged || other.Workspace != workspace || other.Window.Minimized)
+        continue
+      frame := this._edges(other.Frame)
+      frames.Push(frame)
+      items.Push({Item: other, Rect: frame})
+      if (!other.Window.Maximized)
+        sizable.Push(items[items.Length])
+    }
+    return {Edges: WindowEdgeSnap.VisibleEdges(frames, area), Items: items, Sizable: sizable}
+  }
+
+  _minimumOf(item) => item.HasOwnProp("Minimum") ? item.Minimum : item.Minimum := this._windows.MinimumOf(item.Window)
+
+  ; Give the real window the new size at once, so its live picture is right. A window that only moves keeps its size, so nothing happens.
+  _resizeWindow(item, rect) {
+    window := item.Window
+    width := Round(rect.right - rect.left) - window.Insets.Width, height := Round(rect.bottom - rect.top) - window.Insets.Height
+    if (item.HasOwnProp("Size") ? item.Size = width "x" height : width = window.Frame.Width && height = window.Frame.Height)
+      return
+    if (window.Maximized) {
+      this._windows.Unmaximize(window)
+      width := Round(rect.right - rect.left) - window.Insets.Width, height := Round(rect.bottom - rect.top) - window.Insets.Height
+    }
+    item.Size := width "x" height
+    this._windows.Resize(item.Hwnd, width, height)
+  }
+
+  _endDrag(isCancelled, workspace:=0) {
+    drag := this._drag, item := drag.Item
+    this._drag := 0
+    if (!drag.Moved)
+      return
+    if (drag.Resize)
+      workspace := item.Workspace
+    if (isCancelled || !workspace) {
+      for other, rect in drag.Shapes {
+        if (other.HasOwnProp("Size"))
+          this._drop(other, other.Workspace, this._edges(other.Frame))
+      }
+    } else if (item.Window.Minimized)
+      this._drop(item, workspace)
+    else {
+      for other, rect in drag.Shapes {
+        if (other = item)
+          this._drop(item, workspace, drag.Resize || drag.Quick ? rect : this._keepInside(rect))
+        else
+          this._drop(other, other.Workspace, rect)
+      }
+    }
+    this._draw(this._mapCamera())
+    this._view.Post("drag", "drag", 0)
+    this._postState()
+  }
+
+  ; Put the real window where its picture is. A maximized window that only changes the workspace stays maximized.
+  _drop(item, workspace, rect:=0) {
+    window := item.Window, frame := 0
+    if (rect) {
+      this._resizeWindow(item, rect)
+      if (!window.Maximized) {
+        item.Frame := {Left: Round(rect.left), Top: Round(rect.top), Width: Round(rect.right - rect.left), Height: Round(rect.bottom - rect.top)}
+        frame := {Left: item.Frame.Left - window.Insets.Left, Top: item.Frame.Top - window.Insets.Top, Width: item.Frame.Width - window.Insets.Width, Height: item.Frame.Height - window.Insets.Height}
+        window.Frame := frame
+      }
+    }
+    if (item.HasOwnProp("Size"))
+      item.DeleteProp("Size")
     this._switcher.MoveWindow(item.Hwnd, workspace, frame)
     for other in this._items {
       if (other.Hwnd && other.Window.Root = window.Root)
@@ -282,7 +591,10 @@ class WorkspaceOverview {
     }
   }
 
-  _keepInside(position, size, screenStart, screenSize) => Max(screenStart, Min(position, screenStart + screenSize - Min(size, screenSize)))
+  _keepInside(rect) {
+    screen := this._edges(this._screen)
+    return WindowShape.Shift(rect, Max(screen.left - rect.left, Min(0, screen.right - rect.right)), Max(screen.top - rect.top, Min(0, screen.bottom - rect.bottom)))
+  }
 
   ; Windows draws a new picture above the others.
   _raise(item) {
@@ -296,16 +608,6 @@ class WorkspaceOverview {
     this._addItem(item)
   }
 
-  _itemAt(pointerX, pointerY) {
-    camera := this._mapCamera()
-    loop this._items.Length {
-      item := this._items[this._items.Length - A_Index + 1]
-      if (item.Hwnd && this._contains(this._toScreen(camera, this._itemRect(item)), pointerX, pointerY))
-        return item
-    }
-    return 0
-  }
-
   _workspaceAt(pointerX, pointerY) {
     camera := this._mapCamera()
     for workspace, cell in WorkspaceOverview.CELLS {
@@ -316,4 +618,29 @@ class WorkspaceOverview {
   }
 
   _contains(rect, pointerX, pointerY) => pointerX >= rect.Left && pointerX < rect.Left + rect.Width && pointerY >= rect.Top && pointerY < rect.Top + rect.Height
+
+  _edges(rect) => {left: rect.Left, top: rect.Top, right: rect.Left + rect.Width, bottom: rect.Top + rect.Height}
+
+  _mapZoom() => this._screen.Width / this._mapCamera().Width
+
+  ; From the map to the desktop of a workspace.
+  _toDesktop(workspace, pointerX, pointerY) {
+    camera := this._mapCamera(), cell := this._cellRect(workspace), zoom := this._mapZoom()
+    return {X: camera.Left + pointerX / zoom - cell.Left + this._screen.Left, Y: camera.Top + pointerY / zoom - cell.Top + this._screen.Top}
+  }
+
+  _toPlane(workspace, rect) {
+    cell := this._cellRect(workspace)
+    return WindowShape.Shift(rect, cell.Left - this._screen.Left, cell.Top - this._screen.Top)
+  }
+
+  _fromPlane(workspace, rect) {
+    cell := this._cellRect(workspace)
+    return WindowShape.Shift(rect, this._screen.Left - cell.Left, this._screen.Top - cell.Top)
+  }
+
+  _onMap(workspace, rect) {
+    rect := this._toPlane(workspace, rect)
+    return this._toScreen(this._mapCamera(), {Left: rect.left, Top: rect.top, Width: rect.right - rect.left, Height: rect.bottom - rect.top})
+  }
 }

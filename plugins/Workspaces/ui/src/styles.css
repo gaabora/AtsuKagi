@@ -1,0 +1,12 @@
+/* Controls read these through the KoMandir roles in ui/src/theme.ts. The page is a transparent layer above the live pictures. */
+:root {
+  --ui-font-family: "Segoe UI", Tahoma, sans-serif;
+  --ui-font-normal: 13px;
+  --ui-font-small: 12px;
+  --ui-weight-normal: 400;
+  --ui-weight-strong: 600;
+  font: var(--ui-font-normal)/1.35 var(--ui-font-family);
+}
+:root :is(button, input) { font: inherit; }
+* { box-sizing: border-box; user-select: none; }
+html, body { height: 100%; margin: 0; overflow: hidden; background: transparent; color: var(--theme-workbench-foreground); }

@@ -4,7 +4,10 @@ Eight workspaces and an overview, without a panel, tray, tiles or wallpaper. It 
 
 - `WorkspaceSwitcher.ahk`: which window belongs to which workspace, and the switch. No operating system call.
 - `WorkspaceWindows.ahk`: the Windows part. Another system needs a class with the same methods.
-- `WorkspaceOverview.ahk`: the map. Windows draws live pictures (DWM thumbnails).
+- `WorkspaceOverview.ahk`: the map, the drags and the commands of the menus. Windows draws the live pictures (DWM thumbnails).
+- `WorkspaceView.ahk`: the transparent web window above the pictures, its messages and the window icons.
+- `ui/`: the page of that window, made of `@karatala/ui` with the KoMandir theme: names, icons, outlines, dimming, menus and the hint line. `ui/src/model.ts` has the logic without DOM, `ui/src/host.ts` the list of messages. `ui/dist` is in Git: run `bun run build` in `ui/` after a change.
+- The geometry of a drag is in `lib/WindowShape.ahk`. Its settings are the ones of WinDrag, read at each open of the overview.
 
 ## Rules
 
@@ -12,9 +15,17 @@ Eight workspaces and an overview, without a panel, tray, tiles or wallpaper. It 
 - No window cache and no regular check. `Read` lists the visible windows at each switch, which took 24 ms for 33 windows (2026-12-19). A window that is not known yet belongs to the active workspace.
 - A hidden window moves right by `AWAY` and keeps its size. The stacking order never changes, so nothing restacks windows.
 - Moves use SWP_ASYNCWINDOWPOS: a slow program never holds the switch. The plan after a move uses `_hidden`, not the position that Windows reports, because the move can still be on its way.
+- The snap distance is in pixels of the map, because the hand works on the map. The resize resistance is in pixels of the desktop.
+- A drag changes only the size of the real window. `MoveWindow` sets its place at the end.
+- The page gets all pointer and key events. For a drag it only tells that a button went down; then AutoHotkey reads the pointer itself, so a drag does not wait for messages.
+- The quick position key sets place and size. With the sticky key too, the windows at that place make room. There is no tile mode and nothing is stored: tiles are windows that touch.
+- A new mouse or key action needs its hint in `hintsFor`.
+- A label never lies on a higher window. A minimized or fully covered window has its icon in the row at the bottom of its workspace. An owned window without a title gets no label: it is a shadow.
+- Names and colors of workspaces are `look` lines in the state file.
 - The only event is the change of the active window. Ignore it when that window no longer has the focus, else the old workspace comes back.
 - The state file is written at most once a minute and at exit. After a crash, windows that are outside the screen and not in the file come back on the active workspace.
 
 ## Verification
 
+- `bun run check` and `bun test` in `ui/`. `bun build.ts --example <folder>` builds the page with an example map for a normal browser.
 - `tests/WorkspacesTests.ahk --cli` uses a desktop in memory, and one real window outside the monitors. The look of the overview and the focus need a live check.

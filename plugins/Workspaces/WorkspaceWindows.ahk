@@ -61,6 +61,54 @@ class WorkspaceWindows {
       try WinActivate(target)
   }
 
+  ; Only the size, while the user drags an edge in the overview. The place follows at the end of the drag.
+  Resize(windowHwnd, width, height) => this._move(windowHwnd, {Left: 0, Top: 0, Width: width, Height: height}, 0, 2)
+
+  ; A maximized window must become a normal one before it can get another size. It does not become active.
+  Unmaximize(window) {
+    DllCall("ShowWindow", "Ptr", window.Hwnd, "Int", 4)
+    window.Maximized := false, window.Away := false
+    window.Insets := this.InsetsOf(window)
+  }
+
+  ; The smallest frame that the program allows, without the invisible border. A program that does not answer gets the default of Windows.
+  MinimumOf(window) {
+    ; The default values, because some programs change only the fields that they need.
+    info := Buffer(40, 0)
+    NumPut("Int", SysGet(34), "Int", SysGet(35), info, 24)
+    ; WM_GETMINMAXINFO, SMTO_ABORTIFHUNG.
+    DllCall("SendMessageTimeoutW", "Ptr", window.Hwnd, "UInt", 0x24, "Ptr", 0, "Ptr", info, "UInt", 2, "UInt", 50, "Ptr*", 0)
+    return {width: Max(80, NumGet(info, 24, "Int") + window.Insets.Width), height: Max(30, NumGet(info, 28, "Int") + window.Insets.Height)}
+  }
+
+  ; The part of the monitor without the taskbar.
+  WorkAreaAt(pointerX, pointerY) {
+    info := Buffer(40, 0)
+    NumPut("UInt", 40, info)
+    monitor := DllCall("MonitorFromPoint", "Int64", pointerX & 0xFFFFFFFF | pointerY << 32, "UInt", 2, "Ptr")
+    DllCall("GetMonitorInfoW", "Ptr", monitor, "Ptr", info)
+    return {left: NumGet(info, 20, "Int"), top: NumGet(info, 24, "Int"), right: NumGet(info, 28, "Int"), bottom: NumGet(info, 32, "Int")}
+  }
+
+  ; The icon of the window, else the icon of its class. 0 when it has none.
+  IconOf(windowHwnd) {
+    ; WM_GETICON, large. SMTO_ABORTIFHUNG.
+    DllCall("SendMessageTimeoutW", "Ptr", windowHwnd, "UInt", 0x7F, "Ptr", 1, "Ptr", 0, "UInt", 2, "UInt", 30, "Ptr*", &icon := 0)
+    return icon ? icon : DllCall("GetClassLongPtrW", "Ptr", windowHwnd, "Int", -14, "Ptr")
+  }
+
+  IsPinned(windowHwnd) => !!(DllCall("GetWindowLongW", "Ptr", windowHwnd, "Int", -20) & 8)
+
+  ; Always on top, or not any more. NOSIZE | NOMOVE | NOACTIVATE.
+  SetPinned(windowHwnd, isPinned) => DllCall("SetWindowPos", "Ptr", windowHwnd, "Ptr", isPinned ? -1 : -2, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)
+
+  ; Without a focus change, so the overview stays active.
+  Minimize(windowHwnd) => DllCall("ShowWindowAsync", "Ptr", windowHwnd, "Int", 7)
+  Restore(windowHwnd) => DllCall("ShowWindowAsync", "Ptr", windowHwnd, "Int", 4)
+
+  ; WM_SYSCOMMAND, SC_CLOSE: as a click on the close button, so the program can ask about unsaved work.
+  Close(windowHwnd) => DllCall("PostMessageW", "Ptr", windowHwnd, "UInt", 0x112, "Ptr", 0xF060, "Ptr", 0)
+
   Foreground() => DllCall("GetForegroundWindow", "Ptr")
 
   ; The difference between the frame and the part that the user sees (without the invisible resize border).

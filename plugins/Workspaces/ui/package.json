@@ -1,0 +1,22 @@
+{
+  "name": "haribol-workspaces-overview",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build.ts",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@karatala/karatala-ts": "file:../../../vendor/shared/packages/karatala-ts",
+    "@karatala/ui": "file:../../../vendor/shared/packages/ui",
+    "@karatala/ui-theme": "file:../../../vendor/shared/packages/ui-theme",
+    "@mdi/js": "7.4.47",
+    "svelte": "5.57.3"
+  },
+  "devDependencies": {
+    "@types/bun": "1.3.5",
+    "svelte-check": "4.7.8",
+    "typescript": "6.0.3"
+  }
+}
