@@ -54,6 +54,7 @@ class WindowManagerTests {
          "ActiveWindowBorderEnabled",
          "ActiveWindowBorderUseAccent",
          "ActiveWindowBorderColor",
+         "HideBorderWhileMoving",
          "WindowBorderRadius",
          "WindowTitlebarAreaHeight"
       ])
@@ -117,6 +118,39 @@ class WindowManagerTests {
          manager._onFallbackBorderWinEvent(0, WinEventConstants.EVENT_OBJECT_LOCATIONCHANGE, 102, 0, 0, 0, 0)
          Yunit.assert(manager.updates = 1, "A moved window must take its border along at once, and only its own")
       } finally Critical(previousCritical)
+   }
+
+   T11_BorderHidesWhileMoving() {
+      manager := WindowManagerOverlayTest()
+      manager.Config.HideBorderWhileMoving := true
+      owner := Gui("-Caption +ToolWindow")
+      previousCritical := A_IsCritical
+      Critical("On")
+      try {
+         owner.Show("NoActivate x20 y20 w240 h140")
+         manager._setFallbackBorder(owner.Hwnd, 0x60CDFF)
+         manager._stopFallbackBorderTracking()
+         state := manager._fallbackBorders[owner.Hwnd]
+         isShown() => !!DllCall("IsWindowVisible", "Ptr", state.gui.Hwnd)
+         notify() => manager._onFallbackBorderWinEvent(0, WinEventConstants.EVENT_OBJECT_LOCATIONCHANGE, owner.Hwnd, 0, 0, 0, 0)
+         notify()
+         Yunit.assert(isShown(), "An event without a move must not hide the border")
+         owner.Move(60, 50)
+         notify()
+         manager._updateFallbackBorders()
+         Yunit.assert(!isShown(), "The border must stay hidden while the window moves")
+         manager.isButtonDown := true
+         manager._showMovedBorders()
+         Yunit.assert(!isShown(), "A still pointer with the button down must keep the border hidden")
+         manager.isButtonDown := false
+         manager._showMovedBorders()
+         WinGetPos(&left, &top,,, state.gui.Hwnd)
+         Yunit.assert(isShown() && left = 60 && top = 50, "The border must come back at the new place")
+      } finally {
+         manager._disposeWindowBorders()
+         owner.Destroy()
+         Critical(previousCritical)
+      }
    }
 
    T10_RoundBorderGoesAround() {
@@ -217,7 +251,7 @@ class WindowManagerTests {
 
 class WindowManagerTestDouble extends WindowManager {
    __New() {
-      this.Config := {ActiveWindowBorderEnabled: true, ActiveWindowBorderUseAccent: true, ActiveWindowBorderColor: "0x0078D7", WindowOnTopBorderColor: "0xAACCFF"}
+      this.Config := {ActiveWindowBorderEnabled: true, ActiveWindowBorderUseAccent: true, ActiveWindowBorderColor: "0x0078D7", WindowOnTopBorderColor: "0xAACCFF", HideBorderWhileMoving: false}
       this.pinned := []
       this.target := 0
       this.applied := Map()
@@ -240,9 +274,11 @@ class WindowManagerTestDouble extends WindowManager {
 
 class WindowManagerOverlayTest extends WindowManager {
    __New() {
-      this.Config := {ActiveWindowBorderEnabled: false, WindowBorderRadius: 0}
+      this.Config := {ActiveWindowBorderEnabled: false, WindowBorderRadius: 0, HideBorderWhileMoving: false}
       this.regionUpdates := 0
+      this.isButtonDown := false
    }
+   _isMouseButtonDown() => this.isButtonDown
    _getVisibleWindowFrame(hwnd) {
       WinGetPos(&posX, &posY, &width, &height, "ahk_id " hwnd)
       return {x: posX, y: posY, w: width, h: height}

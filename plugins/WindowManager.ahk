@@ -9,6 +9,8 @@ class WindowManager extends AKPlugin {
   _fallbackBorderEventHook := 0
   _fallbackBorderThickness := 3
   _windowBorderColors := Map()
+  _movedBorderTimer := ""
+  _movedBorderDelayMs := 150
   _pinnedBorderTimer := ""
   _pinnedBorderIntervalMs := 2000
   _pinnedHwnds := Map()
@@ -63,6 +65,11 @@ class WindowManager extends AKPlugin {
           "key", "ActiveWindowBorderColor", "label", "Custom active border color",
           "description", "Used when Use Windows accent color is off",
           "type", "color", "control", "color", "default", "0x0078D7", "section", "Window highlights"
+        ),
+        Map(
+          "key", "HideBorderWhileMoving", "label", "Hide borders while a window moves",
+          "description", "A border is a separate window and can be one frame late. With this option it comes back when the window rests",
+          "type", "boolean", "control", "checkbox", "default", true, "section", "Window highlights"
         ),
         Map(
           "key", "WindowBorderRadius", "label", "Border corner radius",
@@ -767,8 +774,10 @@ class WindowManager extends AKPlugin {
       SetTimer(this._fallbackBorderTimer, 0)
     if (IsObject(this._borderUpdateTimer))
       SetTimer(this._borderUpdateTimer, 0)
-    if (IsObject(this._pinnedBorderTimer))
-      SetTimer(this._pinnedBorderTimer, 0)
+    for borderTimer in [this._pinnedBorderTimer, this._movedBorderTimer] {
+      if (IsObject(borderTimer))
+        SetTimer(borderTimer, 0)
+    }
     if (this._activeBorderHwnd && !this._windowBorderColors.Has(this._activeBorderHwnd))
       this._setNativeBorderColor(this._activeBorderHwnd, this._activeBorderOriginalNative)
     for hwnd in this._windowBorderColors
@@ -810,6 +819,7 @@ class WindowManager extends AKPlugin {
       gui: borderGui,
       frame: "",
       shape: "",
+      isMoving: false,
       visible: false,
       foregroundOnly: foregroundOnly
     }
@@ -889,8 +899,41 @@ class WindowManager extends AKPlugin {
         || !this._fallbackBorders.Has(hwnd))
       return
     ; At once, not with a timer: a timer comes one or two frames later, and WinDrag holds all timers back until the drag ends.
-    this._updateFallbackBorder(hwnd, this._fallbackBorders[hwnd])
+    state := this._fallbackBorders[hwnd]
+    if (this.Config.HideBorderWhileMoving)
+      this._hideMovedBorder(hwnd, state)
+    else
+      this._updateFallbackBorder(hwnd, state)
   }
+
+  ; Each move starts the wait again. A WinDrag drag holds the timer back until it ends.
+  _hideMovedBorder(hwnd, state) {
+    frame := this._getVisibleWindowFrame(hwnd)
+    if (!state.isMoving && (!state.visible || !IsObject(frame) || (frame.x = state.frame.x && frame.y = state.frame.y && frame.w = state.frame.w && frame.h = state.frame.h)))
+      return
+    if (state.visible)
+      try state.gui.Hide()
+    state.visible := false, state.isMoving := true
+    if (!IsObject(this._movedBorderTimer))
+      this._movedBorderTimer := ObjBindMethod(this, "_showMovedBorders")
+    SetTimer(this._movedBorderTimer, -this._movedBorderDelayMs)
+  }
+
+  _showMovedBorders() {
+    ; The user holds the window still, but the drag goes on.
+    if (this._isMouseButtonDown()) {
+      SetTimer(this._movedBorderTimer, -this._movedBorderDelayMs)
+      return
+    }
+    for hwnd, state in this._fallbackBorders {
+      if (state.isMoving) {
+        state.isMoving := false
+        this._updateFallbackBorder(hwnd, state)
+      }
+    }
+  }
+
+  _isMouseButtonDown() => GetKeyState("LButton", "P") || GetKeyState("RButton", "P")
 
   _updateFallbackBorders() {
     this._updateActiveWindowBorder()
@@ -914,6 +957,8 @@ class WindowManager extends AKPlugin {
   _updateFallbackBorder(hwnd, state) {
     if (!DllCall("IsWindow", "Ptr", hwnd, "Int"))
       return false
+    if (state.isMoving)
+      return true
 
     if ((state.foregroundOnly && hwnd != this._getForegroundWindow()) || !this._isWindowVisibleForBorder(hwnd)) {
       if (state.visible)
