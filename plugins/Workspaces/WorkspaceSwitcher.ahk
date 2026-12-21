@@ -6,7 +6,7 @@ class WorkspaceSwitcher {
   __New(windows) {
     this._windows := windows
     this.Active := 1
-    this._homes := Map()       ; root window -> workspace
+    this._homes := Map()       ; root window -> workspace, 0 for all workspaces
     this._hidden := Map()      ; window that this class moved away -> the frame to return to
     this._lastFocus := Map()   ; workspace -> window
     this._looks := Map()       ; workspace -> {Name, Color}
@@ -15,7 +15,7 @@ class WorkspaceSwitcher {
     this.OnChanged := 0
   }
 
-  ; All windows, the top one first, each with its workspace and the frame the user knows. A new window belongs to the active workspace.
+  ; All windows, the top one first, each with its workspace and the frame the user knows. A new window belongs to the active workspace. A window on all workspaces has the active one and Everywhere.
   Read() {
     this._forgetClosed(this._homes)
     this._forgetClosed(this._hidden)
@@ -23,7 +23,8 @@ class WorkspaceSwitcher {
     for window in list {
       if (!this._homes.Has(window.Root))
         this._homes[window.Root] := this.Active
-      window.Workspace := this._homes[window.Root]
+      window.Everywhere := !this._homes[window.Root]
+      window.Workspace := window.Everywhere ? this.Active : this._homes[window.Root]
       if (this._hidden.Has(window.Hwnd))
         window.Frame := this._hidden[window.Hwnd]
     }
@@ -46,6 +47,12 @@ class WorkspaceSwitcher {
     if (IsObject(frame))
       this._hidden[windowHwnd] := frame
     this._arrange(this.Read())
+    this._changed()
+  }
+
+  ; On all workspaces, or only on the active one again.
+  SetEverywhere(windowHwnd, isEverywhere) {
+    this._homes[this._windows.RootOf(windowHwnd)] := isEverywhere ? 0 : this.Active
     this._changed()
   }
 
@@ -84,7 +91,7 @@ class WorkspaceSwitcher {
     if (this._windows.IsTaskbar(previousHwnd))
       previousHwnd := this._beforeTaskbar
     workspace := this._homes.Get(this._windows.RootOf(windowHwnd), this.Active)
-    if (workspace = this.Active)
+    if (workspace = this.Active || !workspace)
       return
     ; When a window closes or minimizes, Windows itself picks the next one, also from another workspace. That is not a choice of the user.
     if (previousHwnd && !this._windows.IsShown(previousHwnd)) {
@@ -139,7 +146,7 @@ class WorkspaceSwitcher {
         this._looks[Integer(part[2])] := {Name: part[4], Color: part[3]}
       else if (part.Length >= 4 && this._windows.ProcessOf(Integer(part[2])) = Integer(part[3])) {
         if (part[1] = "home")
-          this._homes[Integer(part[2])] := Min(8, Max(1, Integer(part[4])))
+          this._homes[Integer(part[2])] := Min(8, Max(0, Integer(part[4])))
         else if (part.Length = 7)
           this._hidden[Integer(part[2])] := {Left: Integer(part[4]), Top: Integer(part[5]), Width: Integer(part[6]), Height: Integer(part[7])}
       }
@@ -149,6 +156,9 @@ class WorkspaceSwitcher {
   _arrange(list) {
     ; First show, then hide: the user never sees an empty desktop between them. The order of the windows does not change, so nothing has to restack them.
     for window in list {
+      ; The list can be from before the switch.
+      if (window.Everywhere)
+        window.Workspace := this.Active
       if (window.Workspace = this.Active && (window.Away || this._hidden.Has(window.Hwnd))) {
         this._windows.Show(window)
         if (this._hidden.Has(window.Hwnd))
@@ -179,7 +189,7 @@ class WorkspaceSwitcher {
 
   RememberFocus() {
     windowHwnd := this._windows.Foreground()
-    if (this._homes.Get(this._windows.RootOf(windowHwnd), 0) = this.Active)
+    if (this._homes.Get(this._windows.RootOf(windowHwnd), -1) = this.Active)
       this._lastFocus[this.Active] := windowHwnd
   }
 

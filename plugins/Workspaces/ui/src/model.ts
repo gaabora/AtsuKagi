@@ -2,8 +2,8 @@
 export type Rect = { left: number; top: number; width: number; height: number };
 export type Size = { width: number; height: number };
 export type Cell = { workspace: number; rect: Rect; name: string; color: string; active: boolean };
-/** Items come in stacking order, the top window first. An item without a label is a shadow or a tool part of another window. full: maximized or fullscreen. framed: it has a frame, so its picture is smaller by the frame. covered: on the desktop it is wholly behind a larger window, the map shows it above. app: the program file. */
-export type Item = { id: number; workspace: number; rect: Rect; title: string; minimized: boolean; pinned: boolean; full: boolean; framed: boolean; focused: boolean; labelled: boolean; covered: boolean; maximized: boolean; app: string };
+/** Items come in stacking order, the top window first. An item without a label is a shadow or a tool part of another window. full: maximized or fullscreen. framed: it has a frame, so its picture is smaller by the frame. covered: on the desktop it is wholly behind a larger window, the map shows it above. everywhere: on all workspaces, the map shows it on the active one. app: the program file. */
+export type Item = { id: number; workspace: number; rect: Rect; title: string; minimized: boolean; pinned: boolean; full: boolean; framed: boolean; focused: boolean; labelled: boolean; covered: boolean; maximized: boolean; everywhere: boolean; app: string };
 export type MiddleAction = "none" | "close" | "minimize" | "pin";
 /** A setting of a plugin, as its descriptor has it, with the value of now. */
 export type Option = { plugin: string; key: string; label: string; description?: string; type: string; value: string | number; options?: { value: string; label: string }[]; validation?: { min?: number; max?: number; step?: number } };
@@ -102,15 +102,16 @@ export function placeLabels(cells: Cell[], items: Item[], sizeOf: (id: number) =
   return { places, groups };
 }
 
-/** The buttons of a window are in its top right corner, or below it when they would cover most of it. */
-export function windowTools({ rect }: Item, cell: Rect, count: number): Rect {
-  const width = count * 28 + 8;
-  const height = 34;
+/** The buttons of a window are in its top right corner, or below it when they would cover most of it. A narrow, high window has them in a column. */
+export function windowTools({ rect }: Item, cell: Rect, count: number): Rect & { vertical: boolean } {
+  const length = count * 28 + 8;
   const inset = frameWidth + 2;
-  const isSmall = rect.width < width + 60 || rect.height < 90;
+  const vertical = rect.width < length + 60 && rect.height >= length + 60;
+  const [width, height] = vertical ? [34, length] : [length, 34];
+  const isSmall = rect.width < width + 60 || rect.height < height + 56;
   const left = Math.min(rect.left + rect.width, cell.left + cell.width) - width - inset;
   const top = isSmall ? rect.top + rect.height : rect.top + inset;
-  return { left: Math.max(left, cell.left + inset), top: Math.max(cell.top + inset, Math.min(top, cell.top + cell.height - height)), width, height };
+  return { left: Math.max(left, cell.left + inset), top: Math.max(cell.top + inset, Math.min(top, cell.top + cell.height - height)), width, height, vertical };
 }
 
 /** While a drag changes a window, its label keeps its place in the picture. */

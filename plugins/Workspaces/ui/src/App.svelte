@@ -238,7 +238,7 @@
       {#if hovered && !hovered.minimized && map.settings.buttons.length}
         {@const tools = windowTools(hovered, rect, map.settings.buttons.length)}
         <!-- The choices need about 240 px. -->
-        <Tools item={hovered} cell={hoveredCell} cells={map.cells} buttons={map.settings.buttons} rect={tools} isUp={tools.top + 240 > map.height} isLeft={tools.left + tools.width < 240} />
+        <Tools item={hovered} cell={hoveredCell} cells={map.cells} buttons={map.settings.buttons} rect={tools} isVertical={tools.vertical} isUp={tools.top + 240 > map.height} isLeft={tools.left + tools.width < 240} />
       {/if}
     {/if}
     {#if lifted && liftedRect}

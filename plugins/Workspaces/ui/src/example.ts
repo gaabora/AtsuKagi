@@ -14,7 +14,7 @@ function example(): FromHost[] {
   const cell = (column: number, row: number): Rect => ({ left: column * (width + gap) + gap, top: row * (height + gap) + gap, width, height });
   const items = windows.map(([workspace, title, left, top, width, height, flag], idx): Item => {
     const origin = cell(...spots[workspace - 1]!);
-    return { id: idx + 1, workspace, title, rect: { left: origin.left + left * origin.width, top: origin.top + top * origin.height, width: width * origin.width, height: height * origin.height }, minimized: flag === "minimized", pinned: flag === "pinned", full: width === 1, framed: width < 1, focused: flag === "focused", labelled: true, covered: false, maximized: false, app: "" };
+    return { id: idx + 1, workspace, title, rect: { left: origin.left + left * origin.width, top: origin.top + top * origin.height, width: width * origin.width, height: height * origin.height }, minimized: flag === "minimized", pinned: flag === "pinned", full: width === 1, framed: width < 1, focused: flag === "focused", labelled: true, covered: false, maximized: false, everywhere: false, app: "" };
   });
   document.body.style.background = "linear-gradient(120deg, #46566e, #6b5a4a)";
   return [

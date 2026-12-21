@@ -211,7 +211,7 @@ class WorkspaceOverview {
       item := this._items[this._items.Length - A_Index + 1]
       if (!item.Hwnd)
         continue
-      items.Push(Map("id", item.Hwnd, "workspace", item.Workspace, "rect", this._pageRect(this._toScreen(camera, this._itemRect(item))), "title", item.Title, "minimized", item.Window.Minimized, "pinned", item.Pinned, "full", item.Full, "framed", item.Framed, "focused", item.Hwnd = this._switcher.LastFocusOf(item.Workspace), "labelled", item.Labelled, "covered", item.HasOwnProp("Covered"), "maximized", item.Window.Maximized, "app", item.App))
+      items.Push(Map("id", item.Hwnd, "workspace", item.Workspace, "rect", this._pageRect(this._toScreen(camera, this._itemRect(item))), "title", item.Title, "minimized", item.Window.Minimized, "pinned", item.Pinned, "full", item.Full, "framed", item.Framed, "focused", item.Hwnd = this._switcher.LastFocusOf(item.Workspace), "labelled", item.Labelled, "covered", item.HasOwnProp("Covered"), "maximized", item.Window.Maximized, "everywhere", item.Window.Everywhere, "app", item.App))
     }
     settings := Map("middle", this._settings.Middle, "shiftMiddle", this._settings.ShiftMiddle, "quickKey", this._settings.QuickKey, "stickyKey", this._settings.StickyKey, "color", "#" this._settings.Color, "pinned", "#" this._settings.Pinned, "outline", this._settings.Outline ? 1 : 0, "buttons", this._settings.Buttons, "options", this._settings.Options)
     this._view.Post("state", "state", Map("cells", cells, "height", this._screen.Height, "center", this._pageRect(this._toScreen(camera, this._planeRect(1, 1))), "items", items, "settings", settings))
@@ -420,6 +420,7 @@ class WorkspaceOverview {
         this._windows.SetPinned(item.Hwnd, !this._windows.IsPinned(item.Hwnd))
         ; The window must not stay above the map.
         this._takeFocus()
+      case "everywhere": this._switcher.SetEverywhere(item.Hwnd, !item.Window.Everywhere)
       case "maximize":
         this._windows.SetMaximized(item.Hwnd, !item.Window.Maximized)
         this._switcher.Refit(item.Hwnd)

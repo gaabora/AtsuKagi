@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { mdiArrowAll, mdiClose, mdiDockWindow, mdiExportVariant, mdiPaletteOutline, mdiPin, mdiPinOff, mdiViewGridOutline, mdiWindowMaximize, mdiWindowMinimize, mdiWindowRestore } from "@mdi/js";
+  import { mdiArrowAll, mdiClose, mdiDockWindow, mdiEarth, mdiEarthOff, mdiExportVariant, mdiPaletteOutline, mdiPin, mdiPinOff, mdiViewGridOutline, mdiWindowMaximize, mdiWindowMinimize, mdiWindowRestore } from "@mdi/js";
   import type { Snippet } from "svelte";
   import UiButton from "@karatala/ui/UiButton.svelte";
   import PlaceGrid from "./PlaceGrid.svelte";
@@ -9,7 +9,7 @@
   import type { Cell, Item, Rect } from "./model.ts";
 
   // The buttons of the window under the pointer, or of its workspace. A button with more choices shows them under the pointer.
-  let { item, cell, cells, buttons = [], rect, isUp = false, isLeft = false, onSwap }: { item?: Item; cell: Cell; cells: Cell[]; buttons?: string[]; rect: Rect; isUp?: boolean; isLeft?: boolean; onSwap?(): void } = $props();
+  let { item, cell, cells, buttons = [], rect, isUp = false, isLeft = false, isVertical = false, onSwap }: { item?: Item; cell: Cell; cells: Cell[]; buttons?: string[]; rect: Rect; isUp?: boolean; isLeft?: boolean; isVertical?: boolean; onSwap?(): void } = $props();
   const run = (name: string, value: string | number | number[] = "") => send({ type: "command", name, id: item?.id ?? 0, workspace: cell.workspace, value });
 </script>
 
@@ -23,9 +23,10 @@
   </div>
 {/snippet}
 
-<div class="tools" class:up={isUp} class:left={isLeft} role="toolbar" aria-label={item ? "Window" : "Workspace"} data-id={item?.id} data-workspace={cell.workspace} style:left={`${rect.left}px`} style:top={`${rect.top}px`} style:width={`${rect.width}px`} style:height={`${rect.height}px`}>
+<div class="tools" class:up={isUp} class:left={isLeft} class:vertical={isVertical} role="toolbar" aria-orientation={isVertical ? "vertical" : "horizontal"} aria-label={item ? "Window" : "Workspace"} data-id={item?.id} data-workspace={cell.workspace} style:left={`${rect.left}px`} style:top={`${rect.top}px`} style:width={`${rect.width}px`} style:height={`${rect.height}px`}>
   {#if item}
     {#if buttons.includes("move")}{@render tool("Move to a workspace", mdiExportVariant, undefined, targets)}{/if}
+    {#if buttons.includes("everywhere")}{@render tool(item.everywhere ? "Only on this workspace" : "Show on all workspaces", item.everywhere ? mdiEarthOff : mdiEarth, () => run("everywhere"))}{/if}
     {#if buttons.includes("pin")}{@render tool(item.pinned ? "Do not keep on top" : "Keep on top", item.pinned ? mdiPinOff : mdiPin, () => run("pin"))}{/if}
     {#if buttons.includes("minimize")}{@render tool("Minimize", mdiWindowMinimize, () => run("minimize"))}{/if}
     {#if buttons.includes("maximize")}{@render tool(item.maximized ? "Restore" : "Maximize", item.maximized ? mdiWindowRestore : mdiWindowMaximize, () => run("maximize"), places)}{/if}
@@ -48,5 +49,10 @@
   .tools .choices { position: absolute; top: 100%; right: 0; display: none; max-width: none; }
   .tools.up .choices { top: auto; bottom: 100%; }
   .tools.left .choices { right: auto; left: 0; }
+  .tools.vertical { flex-direction: column; }
+  /* In a column the choices open beside the button. */
+  .tools.vertical .choices { top: 0; right: 100%; }
+  .tools.vertical.up .choices { top: auto; bottom: 0; }
+  .tools.vertical.left .choices { right: auto; left: 100%; }
   .tools .tool:hover > .choices, .tools .choices:has(:global(input:focus)) { display: block; }
 </style>

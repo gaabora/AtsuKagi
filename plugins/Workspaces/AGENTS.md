@@ -31,6 +31,8 @@ Eight workspaces and an overview, without a panel, tray, tiles or wallpaper. It 
 - `Tools.svelte` has the buttons of the window under the pointer and of its workspace. The set of window buttons is a setting (`WINDOW_BUTTONS`). The workspace toolbar has a place of its own in the row (`workspaceTools`), because between the workspaces are only 10 px.
 - A swap of two workspaces changes only the numbers: the user stays with the same windows, so no window moves.
 - A click on a minimized window restores it and stays in the overview.
+- A window on all workspaces has the home 0. `Read` gives it the active workspace and `Everywhere`, so all other code treats it as a window of the active workspace. Its focus never switches.
+- A narrow, high window has its buttons in a column (`windowTools`).
 - A label never lies on a higher window. A minimized or fully covered window has its icon in the row at the bottom of its workspace. An owned window without a title gets no label: it is a shadow.
 - Names and colors of workspaces are `look` lines in the state file.
 - The only event is the change of the active window. Ignore it when that window no longer has the focus, else the old workspace comes back. Every event still becomes the last known focus, in order, and the hook also gets windows of Haribol (its tray menu, its settings): a window that Windows picks itself after a hidden, minimized, closed, or cloaked window had the focus is not a choice of the user, so the focus goes back to the active workspace. After the taskbar (`Shell_TrayWnd`, `Shell_SecondaryTrayWnd`) the window before it counts, so minimizing with a taskbar button does not switch.

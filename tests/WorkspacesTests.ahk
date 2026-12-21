@@ -250,6 +250,25 @@ class WorkspacesTests {
     Yunit.Assert(windows.OnScreen() = "1" && windows.Find(1).Left = 0)
   }
 
+  T23_AWindowOnAllWorkspacesStays() {
+    windows := FakeWindows(1, 2)
+    switcher := WorkspaceSwitcher(windows)
+    switcher.Read()
+    switcher.SetEverywhere(1, true)
+    switcher.Switch(4)
+    Yunit.Assert(windows.OnScreen() = "1", "it stays when the workspace changes")
+    windows.Focused := 1
+    switcher.OnForeground(1)
+    Yunit.Assert(switcher.Active = 4, "its focus does not switch")
+    next := WorkspaceSwitcher(windows)
+    next.Restore(switcher.Serialize())
+    next.Switch(6)
+    Yunit.Assert(windows.OnScreen() = "1", "a restart keeps it on all workspaces")
+    next.SetEverywhere(1, false)
+    next.Switch(2)
+    Yunit.Assert(windows.OnScreen() = "", "then it belongs to workspace 6 only")
+  }
+
   static AREA := {left: 0, top: 0, right: 1600, bottom: 800}
   static Text(rect) => Round(rect.left) " " Round(rect.top) " " Round(rect.right) " " Round(rect.bottom)
 

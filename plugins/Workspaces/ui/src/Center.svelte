@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { mdiCogOutline, mdiMagnify } from "@mdi/js";
+  import { mdiClose, mdiCogOutline, mdiMagnify } from "@mdi/js";
   import UiButton from "@karatala/ui/UiButton.svelte";
   import UiDropdown from "@karatala/ui/UiDropdown.svelte";
   import UiIcon from "@karatala/ui/UiIcon.svelte";
@@ -50,6 +50,7 @@
   </label>
   <UiButton class="ui-icon-button" variant="icon" label="Settings" aria-pressed={isSettings} onclick={() => { isSettings = !isSettings; query = ""; }}><UiIcon path={mdiCogOutline} size={18} /></UiButton>
 </header>
+<div class="close"><UiButton class="ui-icon-button" variant="icon" label="Close the overview" onclick={() => send({ type: "close" })}><UiIcon path={mdiClose} size={18} /></UiButton></div>
 <div class="body">
   {#if isSettings}
     <div class="settings">
@@ -84,6 +85,7 @@
 <footer><Hints hints={isFocused ? searchHints : hints} /></footer>
 
 <style>
+  .close { position: absolute; top: 8px; right: 8px; }
   header { display: flex; align-items: center; gap: 6px; width: min(520px, 100%); }
   .search { display: flex; flex: 1; align-items: center; gap: 8px; height: 34px; padding: 0 8px 0 10px; border-radius: 8px; background: var(--theme-workbench-input); color: var(--theme-workbench-muted); }
   .search:focus-within { outline: 1px solid var(--theme-workbench-accent); }
