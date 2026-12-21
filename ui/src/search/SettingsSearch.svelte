@@ -2,6 +2,7 @@
   // Global search in the title bar. Ctrl+K focuses it, arrows choose, Enter opens, Escape closes.
   // Results are text only and make no host changes.
   import { onMount } from "svelte";
+  import Button from "@karatala/ui/UiButton.svelte";
   import { searchEntries, searchSettings, type SearchResult } from "./search";
   import { humanizeHotkey } from "../settings/hotkeys";
   import type { SettingsStore } from "../settings/store.svelte";
@@ -88,12 +89,12 @@
     <div class="search-popup">
       <div id={`${ids}-list`} role="listbox" aria-label="Search results">
         {#each results as result, idx (`${result.page}|${result.key ?? ""}|${result.action ?? ""}|${result.hotkey ?? ""}`)}
-          <button type="button" role="option" tabindex="-1" id={`${ids}-option-${idx}`} class="search-result" aria-selected={idx === active} onpointermove={() => active = idx} onclick={() => choose(idx)}>
+          <Button variant="row" role="option" tabindex={-1} id={`${ids}-option-${idx}`} class="search-result" aria-selected={idx === active} onpointermove={() => active = idx} onclick={() => choose(idx)}>
             <span class="result-title">{result.title}</span>
             <span class="result-path">{result.path}</span>
             {#if result.keys.length}<span class="result-keys">{result.keys.map(hotkey => humanizeHotkey(hotkey)).join(" / ")}</span>{/if}
             {#if result.description}<span class="result-description">{result.description}</span>{/if}
-          </button>
+          </Button>
         {/each}
       </div>
       <p role="status">{statusText}</p>
@@ -105,8 +106,8 @@
   .settings-search { position: relative; width: 100%; -webkit-app-region: no-drag; }
   input { width: 100%; }
   .search-popup { position: absolute; top: calc(100% + 4px); right: 0; left: 0; z-index: 1200; min-width: 300px; max-height: min(420px, 70vh); overflow: auto; padding: 4px; border-radius: var(--karatala-radius-popup, 6px); background: var(--theme-workbench-surface); box-shadow: var(--ui-popup-shadow, 0 6px 24px rgb(0 0 0 / 35%)); }
-  .search-result { display: grid; width: 100%; gap: 1px; padding: 6px 8px; border: 0; border-radius: var(--karatala-radius-option, 2px); color: var(--theme-workbench-foreground); background: transparent; text-align: left; cursor: pointer; font: inherit; }
-  .search-result[aria-selected="true"] { color: var(--karatala-color-on-accent, #fff); background: var(--theme-workbench-accent); }
+  .search-popup :global(.search-result) { display: grid; width: 100%; gap: 1px; padding: 6px 8px; border-radius: var(--karatala-radius-option, 2px); color: var(--theme-workbench-foreground); background: transparent; text-align: left; }
+  .search-popup :global(.search-result[aria-selected="true"]) { color: var(--karatala-color-on-accent, #fff); background: var(--theme-workbench-accent); }
   .result-title { font-weight: var(--ui-weight-strong); }
   .result-path, .result-description, .result-keys { font-size: var(--ui-font-small); opacity: 0.8; }
   .result-keys { font-weight: var(--ui-weight-strong); }

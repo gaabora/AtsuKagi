@@ -1,57 +1,89 @@
 <script lang="ts">
   // Hotkey recorder window: Auto Detect through AHK, Manual Setup in the page, and an optional action command.
+  // Layout of the old window (includes/ui/settings.html): keys on top, command, mode, options, status line, actions at the bottom.
+  import { untrack } from "svelte";
   import WindowDialog from "@karatala/ui/UiWindowDialog.svelte";
   import Button from "@karatala/ui/UiButton.svelte";
-  import IconButton from "@karatala/ui/UiButton.svelte";
   import Icon from "@karatala/ui/UiIcon.svelte";
   import CheckButton from "@karatala/ui/UiCheckButton.svelte";
   import SegmentedControl from "@karatala/ui/UiSegmentedControl.svelte";
-  import Dropdown from "@karatala/ui/UiDropdown.svelte";
+  import Dropdown from "../controls/Dropdown.svelte";
   import Keycap from "@karatala/ui/UiKeycap.svelte";
+  import HotkeyHint from "@karatala/ui/UiHotkeyHint.svelte";
   import MessageBar from "@karatala/ui/UiMessageBar.svelte";
+  import HelpButton from "@karatala/ui/UiHelpButton.svelte";
   import { GENERIC_MODIFIERS, SIDE_MODIFIERS, filterKeys, hotkeyKeycaps, type ModifierName } from "../settings/hotkeys";
   import { confirmation } from "../overlays/confirm.svelte";
   import type { HotkeyRecorderModel } from "./recorder.svelte";
 
   let { model }: { model: HotkeyRecorderModel } = $props();
-  const ids = $props.id();
+
+  const MODES_HELP = "Left/right modifiers: Left Ctrl and Right Ctrl are different keys. Custom modifier: hold any key, then press a second key, for example CapsLock & W.";
+  const MORE_HELP = "Mouse and Gamepad: recording also takes mouse buttons and gamepad buttons. Passthrough (~): the active app also gets the key. Wildcard (*): the hotkey also works while other modifiers are down. Modifiers only: the hotkey is a modifier alone, for example Ctrl. Allow risky keys: lets you use Esc, Enter, Mouse Left or Mouse Right alone.";
 
   const request = $derived(model.request);
   const keycaps = $derived(model.partialDisplay ? [] : hotkeyKeycaps(model.pendingRaw));
-  const keyChoices = $derived(filterKeys(model.keyFilter, model.key));
-  const prefixChoices = $derived(filterKeys(model.prefixFilter, model.prefixKey));
+  const keyOptions = $derived(filterKeys("", model.key).map(choice => ({ value: choice.value, label: choice.label })));
+  const prefixOptions = $derived(filterKeys("", model.prefixKey).map(choice => ({ value: choice.value, label: choice.label })));
   const modifierChoices = $derived<ModifierName[]>(model.options.sideModifiers ? SIDE_MODIFIERS : GENERIC_MODIFIERS);
   const canRemove = $derived(Boolean(request?.remove && request.hotkey));
+  const conflict = $derived(model.conflict);
+  let showMore = $state(false);
+
+  // Focus goes back to the button that opened the window. When that button is gone (its hotkey was removed), the first hotkey button of the same row takes focus.
+  let returnTarget: HTMLElement | null = null;
+  let returnRow: HTMLElement | null = null;
+  $effect.pre(() => {
+    const trigger = model.request?.trigger ?? null;
+    if (!trigger) return;
+    returnTarget = trigger;
+    returnRow = trigger.closest<HTMLElement>(".setting-row");
+    showMore = untrack(() => model.options.passthrough || model.options.wildcard);
+  });
+
+  function focusBack(): void {
+    if (returnTarget?.isConnected) returnTarget.focus();
+    else if (returnRow?.isConnected) returnRow.querySelector<HTMLElement>(".hotkey-assign")?.focus();
+  }
+
+  // The first Escape cancels recording; the next one reaches the window and closes it.
+  function onKeydown(event: KeyboardEvent): void {
+    if (event.key !== "Escape" || !model.request || confirmation.current || !model.takeEscape()) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }
 
   async function save(): Promise<void> {
     if (await model.apply()) model.close();
   }
-
-  function remove(trigger: HTMLElement): void {
-    request?.remove?.(trigger);
-  }
 </script>
 
+<svelte:window onkeydowncapture={onKeydown} />
+
 {#if request}
-  <WindowDialog title={request.title} initialSize={{ width: 560, height: 640 }} blocked={Boolean(confirmation.current)} onClose={() => model.close()} onFocusReturn={() => { if (request.trigger?.isConnected) request.trigger.focus(); }}>
+  <WindowDialog title={request.title} autoHeight initialSize={{ width: 560 }} blocked={Boolean(confirmation.current)} onClose={() => model.close()} onFocusReturn={focusBack}>
     <div class="recorder">
       <div class="recorder-body">
-        <section class="recorder-display" aria-live="polite">
-          <span class="display-label">Set a global shortcut for this action</span>
+        <section class="recorder-display" class:recording={model.recording} data-shortcut-recording={model.recording ? "" : undefined} aria-live="polite">
           <span class="display-keys" aria-label={`Hotkey: ${model.readable}`}>
             {#if keycaps.length}
-              {#each keycaps as key, idx (idx)}{#if key === "&"}<span class="joiner">&amp;</span>{:else}<Keycap text={key} />{/if}{/each}
+              {#each keycaps as key, idx (idx)}{#if key === "&"}<span class="joiner">&amp;</span>{:else}<Keycap text={key} large pulsing={model.recording} />{/if}{/each}
             {:else}
-              <span class="display-text">{model.readable}</span>
+              <span class="display-text">{model.recording ? "Press keys" : model.readable}</span>
             {/if}
           </span>
+          {#if model.recording}
+            <span class="display-hint"><HotkeyHint bindings={[{ key: "Escape" }]} /> cancels · {model.secondsLeft} s left</span>
+          {/if}
         </section>
 
         {#if model.choice && request.action}
           <div class="recorder-field">
-            <span class="field-label" id={`${ids}-command`}>Action command</span>
-            <Dropdown label="Action command" placeholder="Choose a command" value={model.choiceValue} options={model.choice.choices.map(value => ({ value, label: value }))} onChange={value => { model.choiceValue = value; model.error = ""; }} />
-            {#if request.action.help}<small class="help">{request.action.help}</small>{/if}
+            <span class="field-label">Command</span>
+            <div class="field-row">
+              <Dropdown label="Command" placeholder="Choose a command" value={model.choiceValue} options={model.choice.choices.map(value => ({ value, label: value }))} onChange={value => { model.choiceValue = value; model.error = ""; }} />
+              {#if request.action.help}<HelpButton message={request.action.help} />{/if}
+            </div>
           </div>
         {/if}
 
@@ -59,94 +91,105 @@
 
         {#if model.tab === "auto"}
           <section class="recorder-auto" aria-label="Auto Detect">
-            <Button tone={model.recording ? "danger" : "primary"} onclick={() => model.toggleRecording()}>
-              {model.recording ? `Stop in ${model.secondsLeft} second${model.secondsLeft === 1 ? "" : "s"}` : "Record"}
-            </Button>
-            <p class="help" role="status">{model.status}</p>
+            <Button tone={model.recording ? "danger" : "primary"} disabled={!model.canRecord} onclick={() => model.toggleRecording()}>{model.recording ? "Stop" : "Record"}</Button>
+            {#if !model.canRecord}<span class="help">Recording works only in the app. Use Manual Setup here.</span>{/if}
           </section>
         {:else}
           <section class="recorder-manual" aria-label="Manual Setup">
-            <fieldset>
-              <legend>{model.options.customModifier ? "Custom modifier key" : "Modifiers"}</legend>
+            <div class="recorder-field">
+              <span class="field-label">{model.options.customModifier ? "Custom modifier" : "Modifiers"}</span>
               {#if model.options.customModifier}
-                <input type="search" aria-label="Filter custom modifier keys" placeholder="Search key" bind:value={model.prefixFilter} />
-                <select size="6" aria-label="Custom modifier key" value={model.prefixKey} onchange={event => model.choosePrefixKey(event.currentTarget.value)}>
-                  {#each prefixChoices as choice (choice.value)}<option value={choice.value}>{choice.label}</option>{/each}
-                </select>
+                <Dropdown label="Custom modifier" placeholder="Choose a key" value={model.prefixKey} options={prefixOptions} onChange={value => model.choosePrefixKey(value)} />
               {:else}
-                <div class="modifier-grid" class:side={model.options.sideModifiers}>
+                <div class="modifier-grid">
                   {#each modifierChoices as name (name)}
-                    <CheckButton label={name} checked={model.modifiers.includes(name)} onChange={() => model.toggleModifier(name)} />
+                    <CheckButton label={name} dense fill checked={model.modifiers.includes(name)} onChange={() => model.toggleModifier(name)} />
                   {/each}
                 </div>
               {/if}
-            </fieldset>
+            </div>
             {#if !model.options.modifiersOnly}
-              <fieldset>
-                <legend>Main key</legend>
-                <input type="search" aria-label="Filter keys" placeholder="Search key" bind:value={model.keyFilter} />
-                <select size="8" aria-label="Main key" value={model.key} onchange={event => model.chooseKey(event.currentTarget.value)} ondblclick={() => model.useManualHotkey()}>
-                  {#each keyChoices as choice (choice.value)}<option value={choice.value}>{choice.label}</option>{/each}
-                </select>
-              </fieldset>
+              <div class="recorder-field">
+                <span class="field-label">Key</span>
+                <Dropdown label="Key" placeholder="Choose a key" value={model.key} options={keyOptions} onChange={value => model.chooseKey(value)} />
+              </div>
             {/if}
           </section>
         {/if}
 
         <div class="recorder-options">
-          <CheckButton label="Distinguish left and right modifiers" checked={model.options.sideModifiers} onChange={value => model.setOption("sideModifiers", value)} />
-          <CheckButton label="Use a custom modifier key" checked={model.options.customModifier} onChange={value => model.setOption("customModifier", value)} />
+          <CheckButton label="Left/right modifiers" dense checked={model.options.sideModifiers} onChange={value => model.setOption("sideModifiers", value)} />
+          <CheckButton label="Custom modifier" dense checked={model.options.customModifier} onChange={value => model.setOption("customModifier", value)} />
+          <HelpButton message={MODES_HELP} />
         </div>
-        <details class="recorder-advanced">
-          <summary>Advanced options</summary>
+        <div class="recorder-more">
           <div class="recorder-options">
-            <CheckButton label="Capture mouse" checked={model.options.mouse} onChange={value => model.setOption("mouse", value)} />
-            <CheckButton label="Capture gamepad" checked={model.options.gamepad} onChange={value => model.setOption("gamepad", value)} />
-            <CheckButton label="Passthrough (~)" checked={model.options.passthrough} onChange={value => model.setOption("passthrough", value)} />
-            <CheckButton label="Wildcard (*)" checked={model.options.wildcard} onChange={value => model.setOption("wildcard", value)} />
-            <CheckButton label="Modifiers-only key" checked={model.options.modifiersOnly} onChange={value => model.setOption("modifiersOnly", value)} />
-            <CheckButton label="Allow risky hotkeys" checked={model.options.allowRisky} onChange={value => model.setOption("allowRisky", value)} />
+            <Button variant="text" filled={false} aria-expanded={showMore} onclick={() => { showMore = !showMore; }}>{showMore ? "Fewer options" : "More options"}</Button>
+            <HelpButton message={MORE_HELP} />
           </div>
-        </details>
+          {#if showMore}
+            <div class="recorder-options">
+              <CheckButton label="Mouse" dense checked={model.options.mouse} onChange={value => model.setOption("mouse", value)} />
+              <CheckButton label="Gamepad" dense checked={model.options.gamepad} onChange={value => model.setOption("gamepad", value)} />
+              <CheckButton label="Passthrough (~)" dense checked={model.options.passthrough} onChange={value => model.setOption("passthrough", value)} />
+              <CheckButton label="Wildcard (*)" dense checked={model.options.wildcard} onChange={value => model.setOption("wildcard", value)} />
+              <CheckButton label="Modifiers only" dense checked={model.options.modifiersOnly} onChange={value => model.setOption("modifiersOnly", value)} />
+              <CheckButton label="Allow risky keys" dense checked={model.options.allowRisky} onChange={value => model.setOption("allowRisky", value)} />
+            </div>
+          {/if}
+        </div>
       </div>
 
-      {#if model.error}<MessageBar class="recorder-error" role="alert" message={model.error} />{/if}
+      <!-- Reserved status line: messages replace each other here and do not move the content above. -->
+      <div class="recorder-status">
+        {#if model.error}
+          <MessageBar class="status-bar error" role="alert" message={model.error} />
+        {:else if conflict}
+          <MessageBar class="status-bar conflict" role="status" message={`${model.readable} is used by ${conflict.owner}. Replace removes it there. To keep it there, record a different key or press Cancel.`} />
+        {:else}
+          <MessageBar class="status-bar" role="status" message={model.status} />
+        {/if}
+      </div>
 
       <footer class="recorder-footer">
         {#if canRemove}
-          <IconButton variant="icon" label="Remove hotkey" title="Remove hotkey" onclick={event => remove(event.currentTarget)}><Icon name="sharedControls.remove" size={16} /></IconButton>
+          <Button variant="icon" label="Remove hotkey" title="Remove hotkey" onclick={event => request.remove?.(event.currentTarget)}><Icon name="sharedControls.remove" size={16} /></Button>
         {/if}
-        <IconButton variant="icon" label="Reset to the default hotkey" title="Reset to the default hotkey" disabled={!request.defaultHotkey} onclick={() => model.reset()}><Icon name="navigation.reload" size={16} /></IconButton>
+        <Button variant="icon" label="Reset to the default hotkey" title="Reset to the default hotkey" disabled={!request.defaultHotkey} onclick={() => model.reset()}><Icon name="navigation.reload" size={16} /></Button>
         <span class="spacer"></span>
         <Button onclick={() => model.close()}>Cancel</Button>
-        <Button tone="primary" disabled={model.recording || model.saving} onclick={save}>Save Hotkey</Button>
+        <Button tone={conflict ? "danger" : "primary"} disabled={model.recording || model.saving} onclick={save}>{conflict ? "Replace" : "Save"}</Button>
       </footer>
     </div>
   </WindowDialog>
 {/if}
 
 <style>
-  .recorder { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-  .recorder-body { flex: 1; min-height: 0; overflow: auto; display: grid; align-content: start; gap: 14px; padding: 12px 16px; }
-  .recorder-display { display: grid; gap: 8px; justify-items: center; padding: 14px; border-radius: 8px; background: var(--theme-workbench-surface); }
-  .display-label, .help { color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
-  .display-keys { display: inline-flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px; min-height: 22px; font-size: 15px; }
-  .display-text { font-weight: var(--ui-weight-strong); }
+  .recorder { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
+  .recorder-body { flex: 1 1 auto; min-height: 0; overflow: auto; display: grid; align-content: start; gap: 14px; padding: 12px 16px 6px; }
+  .recorder-display { display: grid; gap: 10px; justify-items: center; padding: 16px 14px 18px; border-radius: var(--karatala-radius-control, 5px); background: var(--theme-workbench-surface); }
+  .recorder-display.recording { background: color-mix(in srgb, var(--theme-workbench-accent) 16%, var(--theme-workbench-surface)); }
+  .display-keys { display: inline-flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; min-height: 26px; }
+  .display-text { font-size: 15px; font-weight: var(--ui-weight-strong); }
+  .recording .display-text { color: var(--theme-workbench-accent); }
+  .display-hint { display: inline-flex; align-items: center; gap: 6px; color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
   .joiner { color: var(--theme-workbench-muted); }
-  .recorder-field { display: grid; gap: 4px; }
+  .recorder-field { display: grid; align-content: start; gap: 6px; min-width: 0; }
+  .field-row { display: flex; align-items: center; gap: 6px; }
+  .field-row > :global(.ui-dropdown) { flex: 1; min-width: 0; }
   .field-label { font-weight: var(--ui-weight-strong); }
-  .recorder-auto { display: grid; justify-items: center; gap: 8px; }
-  .recorder-auto p { margin: 0; text-align: center; }
+  .recorder-auto { display: grid; justify-items: center; gap: 6px; }
+  .help { color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
   .recorder-manual { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  fieldset { display: grid; align-content: start; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
-  legend { margin-bottom: 6px; padding: 0; font-weight: var(--ui-weight-strong); }
-  .modifier-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-  .modifier-grid.side { grid-template-columns: repeat(2, 1fr); }
-  select { width: 100%; min-height: 120px; }
-  .recorder-options { display: flex; flex-wrap: wrap; gap: 6px; }
-  .recorder-advanced summary { cursor: pointer; color: var(--theme-workbench-muted); margin-bottom: 8px; }
-  .recorder :global(.recorder-error) { margin: 0 16px; padding: 8px 10px; border-radius: 6px; color: var(--delete); background: color-mix(in srgb, var(--delete) 12%, transparent); }
-  .recorder-footer { display: flex; align-items: center; gap: 6px; padding: 10px 16px 12px; }
+  .modifier-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(68px, 1fr)); gap: 6px; }
+  .recorder-options { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .recorder-more { display: grid; gap: 6px; }
+  .recorder-status { display: flex; align-items: center; min-height: 48px; padding: 0 16px; }
+  .recorder-status :global(.status-bar) { flex: 1; color: var(--theme-workbench-muted); font-size: var(--ui-font-small); line-height: 1.4; }
+  .recorder-status :global(.status-bar.error), .recorder-status :global(.status-bar.conflict) { padding: 6px 10px; border-radius: var(--karatala-radius-control, 5px); font-size: inherit; }
+  .recorder-status :global(.status-bar.error) { color: var(--delete); background: color-mix(in srgb, var(--delete) 12%, transparent); }
+  .recorder-status :global(.status-bar.conflict) { color: var(--theme-status-changed); background: color-mix(in srgb, var(--theme-status-changed) 12%, transparent); }
+  .recorder-footer { display: flex; align-items: center; gap: 6px; padding: 6px 16px 12px; }
   .spacer { flex: 1; }
   @media (max-width: 520px) { .recorder-manual { grid-template-columns: 1fr; } }
 </style>

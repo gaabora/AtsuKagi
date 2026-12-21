@@ -223,6 +223,17 @@ export class BrowserMockBridge implements HostBridge {
     return this.change(data => { data.state.hotkeys = (data.state.hotkeys ?? []).filter(entry => entry.hotKey !== hotKey); });
   }
 
+  async replaceHotkey(oldHotKey: string, hotKey: string, action: string, takeFromHotKey: string): Promise<HostResult> {
+    const failure = this.saveError("The hotkey was not moved.");
+    if (failure) return failure;
+    return this.change(data => {
+      data.state.hotkeys = (data.state.hotkeys ?? []).filter(entry => entry.hotKey !== oldHotKey && entry.hotKey !== takeFromHotKey && entry.hotKey !== hotKey);
+      data.state.hotkeys.push({ hotKey, action });
+    });
+  }
+
+  async setCloseGuard() {}
+
   async startHotkeyRecording() { return { ok: false, success: false, error: "Key recording is available in the application. Use Manual Setup in the browser preview." }; }
   async stopHotkeyRecording() { return { ok: true }; }
   async clearLogs() { this.change(data => { data.state.logs = []; }); }

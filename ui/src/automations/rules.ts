@@ -5,16 +5,21 @@ import type { Automation, Condition, ScheduleFields, Trigger } from "./types";
 export interface CronField { values: Set<number>; restricted: boolean }
 export interface ParsedCron { expression: string; fields: [CronField, CronField, CronField, CronField, CronField] }
 
+// Labels have no unit: the number field shows it after the value.
 export const CONDITION_TYPES = [
-  { value: "idle", label: "No input for at least, seconds" },
+  { value: "idle", label: "No input for at least" },
   { value: "window-exists", label: "Window exists" },
   { value: "window-active", label: "Window is active" },
   { value: "window-topmost", label: "Window is topmost" },
   { value: "power-source", label: "Power source" },
-  { value: "battery-percent-at-most", label: "Battery percent at most" },
-  { value: "battery-minutes-at-most", label: "Battery minutes at most" },
+  { value: "battery-percent-at-most", label: "Battery level at most" },
+  { value: "battery-minutes-at-most", label: "Battery time at most" },
   { value: "charging", label: "Charging" },
 ] as const;
+
+/** One problem in a draft. field names the control that shows it; required marks an empty value, shown only after a save attempt. */
+export interface Issue { field: string; text: string; required?: boolean }
+export const WINDOW_EXAMPLE = "ahk_exe notepad.exe";
 
 export const SIMPLE_ACTIONS = ["PreventSleep", "ShowLowBatteryOsd", "ShowTimeUntilSleep", "StartFakeScreensaver", "StopFakeScreensaver"];
 const BUILTIN_LABELS: Record<string, string> = { PreventSleep: "Keep the computer awake", ShowLowBatteryOsd: "Show battery information", ShowTimeUntilSleep: "Show time until sleep", StartFakeScreensaver: "Start the black screensaver", StopFakeScreensaver: "Stop the screensaver", DismissMatchingWindows: "Dismiss matching windows" };
@@ -99,22 +104,22 @@ export function parseCronField(text: string, minimum: number, maximum: number, n
   const values = new Set<number>();
   for (const itemText of `${text}`.split(",")) {
     const parts = itemText.trim().split("/");
-    if (!parts[0] || parts.length > 2) throw new Error(`invalid cron item ${itemText}`);
+    if (!parts[0] || parts.length > 2) throw new Error(`"${itemText}" is not a valid part`);
     const step = parts.length === 2 ? Number(parts[1]) : 1;
-    if (!Number.isInteger(step) || step <= 0) throw new Error(`invalid cron step ${itemText}`);
+    if (!Number.isInteger(step) || step <= 0) throw new Error(`the step in "${itemText}" is not valid`);
     let start: number;
     let end: number;
     if (parts[0] === "*") { start = minimum; end = maximum; }
     else if (parts[0].includes("-")) {
       const range = parts[0].split("-");
-      if (range.length !== 2) throw new Error(`invalid cron range ${itemText}`);
+      if (range.length !== 2) throw new Error(`the range "${itemText}" is not valid`);
       start = Number(range[0]);
       end = Number(range[1]);
     } else {
       start = Number(parts[0]);
       end = parts.length === 2 ? maximum : start;
     }
-    if (!Number.isInteger(start) || !Number.isInteger(end) || start < minimum || end > maximum || start > end) throw new Error(`cron value is outside ${minimum}-${maximum}`);
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < minimum || end > maximum || start > end) throw new Error(`"${itemText}" is outside ${minimum}-${maximum}`);
     for (let current = start; current <= end; current += step) values.add(normalizeSunday && current === 7 ? 0 : current);
   }
   return { values, restricted: text !== "*" };
@@ -122,7 +127,7 @@ export function parseCronField(text: string, minimum: number, maximum: number, n
 
 export function parseCron(expression: string): ParsedCron {
   const fields = `${expression ?? ""}`.trim().split(/\s+/);
-  if (fields.length !== 5) throw new Error("cron schedule must contain five fields");
+  if (fields.length !== 5) throw new Error("it must have five fields");
   return { expression, fields: [parseCronField(fields[0], 0, 59), parseCronField(fields[1], 0, 23), parseCronField(fields[2], 1, 31), parseCronField(fields[3], 1, 12), parseCronField(fields[4], 0, 7, true)] };
 }
 
@@ -170,14 +175,16 @@ export function cronPreview(expression: string): string {
     const dayText = domText && weekdayText ? `on ${domText} or ${weekdayText}` : domText ? `on ${domText}` : weekdayText ? `on ${weekdayText}` : "every day";
     const monthText = months.restricted ? ` in month ${compactNumbers([...months.values])}` : "";
     return `${minuteText}, ${hourText}, ${dayText}${monthText}`;
-  } catch (error) {
-    return (error as Error).message;
+  } catch {
+    return `Not a valid schedule: "${expression}"`;
   }
 }
 
+const validInterval = (value: unknown) => Number.isInteger(Number(value)) && Number(value) >= 1000 && Number(value) < 60000;
+
 export function intervalPreview(value: unknown): string {
   const interval = Number(value);
-  return Number.isInteger(interval) && interval >= 1000 && interval < 60000 ? `Every ${interval / 1000} ${interval === 1000 ? "second" : "seconds"}` : "Use an interval from 1 to 59.999 seconds";
+  return validInterval(value) ? `Every ${interval / 1000} ${interval === 1000 ? "second" : "seconds"}` : `Not a valid interval: ${value} ms`;
 }
 
 export const localDateText = (date: Date) => `${date.getFullYear()}-${`${date.getMonth() + 1}`.padStart(2, "0")}-${`${date.getDate()}`.padStart(2, "0")}`;
@@ -188,14 +195,19 @@ export function validDate(value: unknown): boolean {
   return !Number.isNaN(parsed.getTime()) && localDateText(parsed) === value;
 }
 
-export function triggerError(trigger: Trigger): string {
-  if (trigger.expires && !validDate(trigger.expires)) return "Choose a valid stop date.";
+/** The problem of one trigger, or "". Each text says what is wrong, shows the value, gives a valid example and tells how to fix it. */
+export function triggerIssue(trigger: Trigger): string {
+  if (trigger.expires && !validDate(trigger.expires)) return `Stop date "${trigger.expires}" is not a valid date. Pick a date in the calendar, for example 2026-12-31, or clear the field.`;
   if (trigger.type === "interval") {
-    const interval = Number(trigger.value);
-    return Number.isInteger(interval) && interval >= 1000 && interval < 60000 ? "" : "Use an interval from 1 to 59.999 seconds.";
+    return validInterval(trigger.value) ? "" : `Interval ${Number(trigger.value) / 1000} s is out of range. Use 1 to 59.999 s, for example 5 s. For longer waits, use "At a time" or "Every minute in hours".`;
   }
+  if (trigger.type !== "schedule") return `Trigger type "${trigger.type}" is not supported. Choose a type in the list.`;
+  const schedule = trigger._schedule;
+  if (schedule?.days?.length === 0) return "No day is selected. Select at least one day, for example Mon to Fri.";
+  if (schedule?.mode === "time" && !/^\d{1,2}:\d{2}$/.test(schedule.time ?? "")) return "Time is empty. Type a time, for example 09:00.";
+  if (schedule?.mode === "hours" && Number(schedule.start) > Number(schedule.end)) return `Hours ${schedule.start} to ${schedule.end} are not valid: the first hour is after the last hour. Change them, for example to 8 to 17.`;
   try { parseCron(`${trigger.value}`); }
-  catch (error) { return trigger._schedule?.days?.length === 0 ? "Select at least one day." : (error as Error).message; }
+  catch (error) { return `Schedule "${trigger.value}" is not valid: ${(error as Error).message}. Use five parts (minute hour day month weekday), for example "0 9 * * 1-5" for 09:00 from Mon to Fri.`; }
   return "";
 }
 
@@ -258,52 +270,67 @@ export function nextRunPreview(automation: Automation, now = new Date()): string
   return nextDate ? `Next schedule match: ${nextDate.toLocaleString()}.` : "No upcoming check with the current triggers.";
 }
 
-function validateCondition(condition: Condition | null | undefined, depth: number, path: string, errors: string[]): void {
-  if (!condition || typeof condition !== "object") { errors.push(`${path} must be an object.`); return; }
-  if (depth > 3) errors.push(`${path} exceeds nesting depth 3.`);
-  if (condition.type === "or") {
-    const children = condition.value as Condition[];
-    if (!Array.isArray(children) || !children.length) errors.push(`${path} OR group needs a condition.`);
-    (children ?? []).forEach((child, idx) => validateCondition(child, depth + 1, `${path}.OR ${idx + 1}`, errors));
-    return;
-  }
-  if (condition.type === "not") { validateCondition(condition.value as Condition, depth + 1, `${path}.NOT`, errors); return; }
-  if (!CONDITION_TYPES.some(entry => entry.value === condition.type)) errors.push(`${path} has unsupported type.`);
-  if (["window-exists", "window-active", "window-topmost"].includes(condition.type) && !`${condition.value ?? ""}`.trim()) errors.push(`${path} window selector cannot be empty.`);
-  if (condition.type === "power-source" && !["ac", "battery"].includes(`${condition.value}`)) errors.push(`${path} power source must be AC or battery.`);
-  const ranges: Record<string, [number, number]> = { idle: [0, 2147483647], "battery-percent-at-most": [0, 100], "battery-minutes-at-most": [0, 10080] };
-  const range = ranges[condition.type];
-  if (range) {
-    const numeric = Number(condition.value);
-    if (!Number.isInteger(numeric) || numeric < range[0] || numeric > range[1]) errors.push(`${path} value must be ${range[0]}-${range[1]}.`);
-  }
+const NUMBER_RANGES: Record<string, { min: number; max: number; scale: number; name: string; unit: string; example: number }> = {
+  idle: { min: 0, max: 2147483647, scale: 1000, name: "Time", unit: "s", example: 10 },
+  "battery-percent-at-most": { min: 0, max: 100, scale: 1, name: "Battery level", unit: "%", example: 15 },
+  "battery-minutes-at-most": { min: 0, max: 10080, scale: 1, name: "Battery time", unit: "min", example: 30 },
+};
+
+/** The problem of one plain condition (not a group), or "". Empty window selectors are marked as required. */
+export function conditionIssue(condition: Condition): Issue | null {
+  const field = `condition:${condition._uiId ?? ""}`;
+  if (!CONDITION_TYPES.some(entry => entry.value === condition.type)) return { field, text: `Condition type "${condition.type}" is not supported. Choose a type in the list.` };
+  if (["window-exists", "window-active", "window-topmost"].includes(condition.type) && !`${condition.value ?? ""}`.trim()) return { field, required: true, text: `Window selector is empty. Type a title or a selector, for example "${WINDOW_EXAMPLE}".` };
+  if (condition.type === "power-source" && !["ac", "battery"].includes(`${condition.value}`)) return { field, text: `Power source "${condition.value}" is not valid. Choose "On battery" or "Plugged in".` };
+  const range = NUMBER_RANGES[condition.type];
+  const numeric = Number(condition.value);
+  if (range && (!Number.isInteger(numeric) || numeric < range.min || numeric > range.max)) return { field, text: `${range.name} ${numeric / range.scale} ${range.unit} is out of range. Use ${range.min} to ${Math.floor(range.max / range.scale)} ${range.unit}, for example ${range.example} ${range.unit}.` };
+  return null;
 }
 
-/** The same checks as the current page. availableActions is empty when the host did not send the list. */
-export function validateAutomation(automation: Automation, context: { availableActions: string[]; existing: Automation[]; adding: boolean }): string[] {
-  const errors: string[] = [];
-  if (!`${automation.id ?? ""}`.trim()) errors.push("ID cannot be empty.");
-  if (!`${automation.name ?? ""}`.trim()) errors.push("Name cannot be empty.");
+function validateCondition(condition: Condition | null | undefined, depth: number, path: string, issues: Issue[]): void {
+  if (!condition || typeof condition !== "object") { issues.push({ field: `condition:${path}`, text: `${path} is damaged. Remove it and add it again.` }); return; }
+  const field = `condition:${condition._uiId ?? path}`;
+  if (depth > 3) issues.push({ field, text: "This group is too deep. Use at most 3 levels of groups. Remove a group or move its conditions up." });
+  if (condition.type === "or") {
+    const children = condition.value as Condition[];
+    if (!Array.isArray(children) || !children.length) issues.push({ field, text: `This "any of" group is empty. Add a condition to it, or remove the group.` });
+    (children ?? []).forEach((child, idx) => validateCondition(child, depth + 1, `${path}.${idx + 1}`, issues));
+    return;
+  }
+  if (condition.type === "not") { validateCondition(condition.value as Condition, depth + 1, `${path}.1`, issues); return; }
+  const issue = conditionIssue(condition);
+  if (issue) issues.push({ ...issue, field });
+}
+
+export interface ValidationContext { availableActions: string[]; existing: Automation[]; adding: boolean }
+
+/** All problems of a draft, each linked to its field. Fields: id, name, action, dismiss-selector, dismiss-key, triggers, trigger:<index>, condition:<ui id>, conditionMode. */
+export function automationIssues(automation: Automation, context: ValidationContext): Issue[] {
+  const issues: Issue[] = [];
+  if (!`${automation.id ?? ""}`.trim()) issues.push({ field: "id", text: "This rule has no ID. Close the editor and create the rule again." });
+  if (!`${automation.name ?? ""}`.trim()) issues.push({ field: "name", required: true, text: `Name is empty. Type a short name, for example "Keep awake at work".` });
   const name = actionName(automation.action);
-  if (!`${automation.action ?? ""}`.trim()) errors.push("Action cannot be empty.");
-  else if (context.availableActions.length && !context.availableActions.includes(name)) errors.push(`Unknown action: ${name || automation.action}.`);
+  if (!`${automation.action ?? ""}`.trim()) issues.push({ field: "action", required: true, text: `No action is chosen. Choose an action in the list, for example "Keep the computer awake".` });
+  else if (!name) issues.push({ field: "action", text: `Command "${automation.action}" is not valid. Write it as Name(arguments), for example PreventSleep().` });
+  else if (context.availableActions.length && !context.availableActions.includes(name)) issues.push({ field: "action", text: `Action "${name}" is not available. Turn on the plugin that has it, or choose another action.` });
   const args = dismissArguments(automation.action);
-  if (args && !args[0]) errors.push("Window selector cannot be empty.");
-  if (args && !args[1]) errors.push("Choose a key to send to the matching windows.");
-  if (!Array.isArray(automation.triggers) || !automation.triggers.length) errors.push("At least one trigger is required.");
+  if (args && !args[0]) issues.push({ field: "dismiss-selector", required: true, text: `Window selector is empty. Type a selector, for example "${WINDOW_EXAMPLE}".` });
+  if (args && !args[1]) issues.push({ field: "dismiss-key", required: true, text: "Key is empty. Type the key to send, for example {Escape}." });
+  if (!Array.isArray(automation.triggers) || !automation.triggers.length) issues.push({ field: "triggers", text: `There is no trigger, so the rule never runs. Add a trigger, for example "At a time".` });
   (automation.triggers ?? []).forEach((trigger, idx) => {
-    if (trigger.type === "interval") {
-      const interval = Number(trigger.value);
-      if (!Number.isInteger(interval) || interval < 1000 || interval >= 60000) errors.push(`Trigger ${idx + 1}: interval must be 1000-59999 ms.`);
-    } else if (trigger.type === "schedule") {
-      try { parseCron(`${trigger.value ?? ""}`); } catch (error) { errors.push(`Trigger ${idx + 1}: ${(error as Error).message}.`); }
-      if (trigger.expires && !validDate(trigger.expires)) errors.push(`Trigger ${idx + 1}: expiry date is invalid.`);
-    } else errors.push(`Trigger ${idx + 1}: unsupported type.`);
+    const text = triggerIssue(trigger);
+    if (text) issues.push({ field: `trigger:${idx}`, text });
   });
-  (automation.conditions ?? []).forEach((condition, idx) => validateCondition(condition, 1, `Condition ${idx + 1}`, errors));
-  if (automation.options?.conditionMode === "on-enter" && !(automation.conditions ?? []).length) errors.push("Only when conditions become true requires a condition.");
-  if (context.adding && context.existing.some(entry => entry.id === automation.id && entry !== automation)) errors.push("Automation ID must be unique.");
-  return errors;
+  (automation.conditions ?? []).forEach((condition, idx) => validateCondition(condition, 1, `Condition ${idx + 1}`, issues));
+  if (automation.options?.conditionMode === "on-enter" && !(automation.conditions ?? []).length) issues.push({ field: "conditionMode", text: `"Run once" needs at least one condition. Add a condition, or choose "Run at every match".` });
+  if (context.adding && context.existing.some(entry => entry.id === automation.id && entry !== automation)) issues.push({ field: "id", text: "A rule with this ID already exists. Close the editor and create the rule again." });
+  return issues;
+}
+
+/** The texts of automationIssues, in the same order. */
+export function validateAutomation(automation: Automation, context: ValidationContext): string[] {
+  return automationIssues(automation, context).map(issue => issue.text);
 }
 
 // Weekly timetable: rows are Monday..Sunday, columns are hours 0..23.

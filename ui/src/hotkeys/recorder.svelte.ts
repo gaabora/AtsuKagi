@@ -1,11 +1,15 @@
 // Hotkey recorder state. Port of includes/ui/classes/HotkeyRecorderController.js without DOM access.
 // Auto Detect asks AHK to record through StartHotkeyRecording; AHK reports keys through window._onAhkHotkeyRecorded.
+// Escape order: the first Escape cancels recording, the next one closes the window.
 import type { HostBridge } from "../host/HostBridge";
 import type { SaveResult } from "../settings/store.svelte";
 import {
   actionChoiceFor, composeManualHotkey, handlerWithChoice, humanizeHotkey, humanizeKeyName, isRiskyHotkey, modifiersOf, parseHotkey, withHotkeyFlags,
   type ActionChoice, type ModifierName,
 } from "../settings/hotkeys";
+
+/** Another command that uses the hotkey. replace removes the hotkey there. takeFrom is set when the owner is a hotkey entry that save can take over in one step. */
+export interface HotkeyConflict { owner: string; replace(): Promise<SaveResult>; takeFrom?: string }
 
 export interface RecorderRequest {
   title: string;
@@ -14,14 +18,21 @@ export interface RecorderRequest {
   trigger: HTMLElement | null;
   /** Action hotkeys pass the action name, its saved handler and its firstArgChoices. */
   action?: { name: string; handler: string; choices: string[]; help: string };
-  save(hotkey: string, allowRisky: boolean, handler: string): Promise<SaveResult>;
-  /** Asks to remove the current assignment. Returns true when removal finished. */
+  save(hotkey: string, allowRisky: boolean, handler: string, takeFrom?: string): Promise<SaveResult>;
+  /** save can take a hotkey from another entry in one host call (ReplaceHotkey). */
+  canTake?: boolean;
+  /** Asks to remove the current assignment. */
   remove?(trigger: HTMLElement | null): void;
+  /** Finds another command that uses the hotkey. */
+  findConflict?(hotkey: string): HotkeyConflict | null;
 }
 
 export interface RecordedKey { raw?: string; display?: string }
 
 export const RECORD_SECONDS = 5;
+
+/** One key press can reach the page and AHK. An Escape in the page this soon after a cancel belongs to the same press. */
+export const ESCAPE_GRACE_MS = 500;
 
 export interface RecorderOptions {
   sideModifiers: boolean;
@@ -39,6 +50,8 @@ const defaultOptions = (hotkey: string): RecorderOptions => ({
   passthrough: hotkey.includes("~"), wildcard: hotkey.includes("*"), modifiersOnly: false, allowRisky: false,
 });
 
+const EXAMPLE = "for example Ctrl + Alt + K";
+
 export class HotkeyRecorderModel {
   request = $state<RecorderRequest | null>(null);
   tab = $state<"auto" | "manual">("auto");
@@ -46,8 +59,6 @@ export class HotkeyRecorderModel {
   modifiers = $state<ModifierName[]>([]);
   key = $state("");
   prefixKey = $state("");
-  keyFilter = $state("");
-  prefixFilter = $state("");
   pendingRaw = $state("");
   /** Text shown in the readable display while a custom combination waits for its second key. */
   partialDisplay = $state("");
@@ -60,6 +71,8 @@ export class HotkeyRecorderModel {
   saving = $state(false);
 
   readable = $derived(this.partialDisplay || (this.pendingRaw ? humanizeHotkey(this.pendingRaw) : "(none)"));
+  /** Another command that uses the pending hotkey. */
+  conflict = $derived(this.pendingRaw && !this.partialDisplay ? this.request?.findConflict?.(this.pendingRaw) ?? null : null);
 
   private deadline = 0;
   private tickTimer: ReturnType<typeof setInterval> | null = null;
@@ -67,8 +80,13 @@ export class HotkeyRecorderModel {
   private captured = false;
   private customStep = 0;
   private pendingPrefix = "";
+  private beforeRecording = "";
+  private cancelledAt = 0;
 
-  constructor(private readonly bridge: Pick<HostBridge, "startHotkeyRecording" | "stopHotkeyRecording">) {}
+  constructor(private readonly bridge: Pick<HostBridge, "kind" | "startHotkeyRecording" | "stopHotkeyRecording">) {}
+
+  /** The browser preview cannot record keys, so it opens on Manual Setup. */
+  get canRecord(): boolean { return this.bridge.kind !== "browser"; }
 
   open(request: RecorderRequest): void {
     this.clearTimers();
@@ -76,17 +94,16 @@ export class HotkeyRecorderModel {
     this.request = request;
     this.pendingRaw = `${request.hotkey ?? ""}`.trim();
     this.options = defaultOptions(this.pendingRaw);
-    this.tab = "auto";
-    this.keyFilter = "";
-    this.prefixFilter = "";
+    this.tab = this.canRecord ? "auto" : "manual";
     this.partialDisplay = "";
     this.captured = false;
     this.customStep = 0;
     this.pendingPrefix = "";
+    this.cancelledAt = 0;
     this.saving = false;
     this.setManualFromRaw(this.pendingRaw, true);
     this.error = "";
-    this.status = "Ready to record. Press Record to capture a hotkey.";
+    this.status = this.canRecord ? "Press Record, then press the keys." : "Choose modifiers and a key.";
     this.choice = request.action ? actionChoiceFor(request.action.name, request.action.handler, request.action.choices) : null;
     this.choiceValue = this.choice?.selected ?? "";
   }
@@ -127,13 +144,6 @@ export class HotkeyRecorderModel {
   chooseKey(value: string): void { this.key = value; this.updateManual(); }
   choosePrefixKey(value: string): void { this.prefixKey = value; this.updateManual(); }
 
-  /** Double click on a key in the list: take the composed hotkey as the captured value. */
-  useManualHotkey(): void {
-    const raw = this.composeManual();
-    if (!raw) return;
-    this.setCaptured(raw, humanizeHotkey(raw), "Composed manually. Press Save Hotkey to use it, or keep editing.");
-  }
-
   setTab(tab: "auto" | "manual"): void {
     this.tab = tab;
     this.error = "";
@@ -160,14 +170,16 @@ export class HotkeyRecorderModel {
   async toggleRecording(): Promise<void> {
     if (this.recording) { this.stopRecording(); return; }
     this.clearTimers();
+    this.beforeRecording = this.pendingRaw;
     await this.startHost();
     if (!this.recording) return;
     this.captured = false;
     this.customStep = 0;
     this.pendingPrefix = "";
+    this.cancelledAt = 0;
     this.deadline = Date.now() + RECORD_SECONDS * 1000;
     this.secondsLeft = RECORD_SECONDS;
-    this.status = "Recording started. Press your hotkey now.";
+    this.status = "Recording. Press the keys now.";
     this.tickTimer = setInterval(() => { this.secondsLeft = this.remainingSeconds(); }, 250);
     this.stopTimer = setTimeout(() => this.stopRecording(), RECORD_SECONDS * 1000);
   }
@@ -180,14 +192,15 @@ export class HotkeyRecorderModel {
     if (this.tab === "manual") { this.recording = false; return; }
     await this.stopHost();
     const options = { keyboard: true, mouse: this.options.mouse, joystick: this.options.gamepad, lrModifiers: this.options.sideModifiers, markOnly: this.options.modifiersOnly };
+    const fallback = `Could not start key recording. Use Manual Setup instead: choose modifiers and a key, ${EXAMPLE}.`;
     try {
       const result = await this.bridge.startHotkeyRecording(options);
       this.recording = result?.success === true || result?.success === 1;
-      this.error = this.recording ? "" : `${result?.error || "Could not start recording. Try Manual Setup."}`;
+      this.error = this.recording ? "" : `${result?.error || fallback}`;
     } catch (error) {
       console.error("Failed to start AHK hotkey recording", error);
       this.recording = false;
-      this.error = "Could not start recording. Try Manual Setup.";
+      this.error = fallback;
     }
   }
 
@@ -204,11 +217,41 @@ export class HotkeyRecorderModel {
     const wasRecording = this.recording;
     const captured = this.captured;
     void this.stopHost();
+    this.recording = false;
     this.customStep = 0;
     this.pendingPrefix = "";
     this.clearTimers();
     this.captured = false;
-    if (!wasRecording && !captured) this.status = "Press Record to capture a hotkey.";
+    if (captured) this.status = "Captured. Press Save, or Record to try again.";
+    else if (wasRecording) this.status = "No key captured. Press Record to try again.";
+  }
+
+  /** Stops recording and keeps the hotkey from before the recording. */
+  cancelRecording(): void {
+    if (!this.recording) return;
+    this.captured = false;
+    this.stopRecording();
+    this.pendingRaw = this.beforeRecording;
+    this.partialDisplay = "";
+    this.setManualFromRaw(this.pendingRaw, true);
+    this.error = "";
+    this.status = "Recording cancelled. Press Escape again to close the window.";
+    this.cancelledAt = Date.now();
+  }
+
+  /**
+   * Escape pressed in the page. Returns true when the recorder used it, so the window stays open:
+   * while recording it cancels the recording, and an Escape right after a cancel is the same key press.
+   * With risky keys allowed, Escape while recording is a key to capture, so AHK records it.
+   */
+  takeEscape(now = Date.now()): boolean {
+    if (this.recording) {
+      if (!this.options.allowRisky) this.cancelRecording();
+      return true;
+    }
+    const sameKeyPress = this.cancelledAt > 0 && now - this.cancelledAt < ESCAPE_GRACE_MS;
+    this.cancelledAt = 0;
+    return sameKeyPress;
   }
 
   private clearTimers(): void {
@@ -220,16 +263,16 @@ export class HotkeyRecorderModel {
     this.secondsLeft = 0;
   }
 
-  /** Key reported by AHK while recording. A plain Escape closes the recorder unless risky hotkeys are allowed. */
+  /** Key reported by AHK while recording. A plain Escape cancels the recording unless risky hotkeys are allowed. */
   onRecorded(data: RecordedKey): void {
     if (!this.recording || !this.request) return;
     const raw = `${data?.raw ?? ""}`.trim();
     if (!raw) return;
-    if (/^(Esc|Escape)$/i.test(raw) && !this.options.allowRisky) { this.close(); return; }
+    if (/^(Esc|Escape)$/i.test(raw) && !this.options.allowRisky) { this.cancelRecording(); return; }
     if (this.options.customModifier) { this.captureCustom(raw); return; }
     this.captured = true;
     const seconds = this.remainingSeconds();
-    this.setCaptured(raw, data.display || humanizeHotkey(raw), this.tab === "auto" && seconds > 0 ? `Captured. ${seconds} s left in the recording window.` : "Captured. Press Save Hotkey to use it or Record to try again.");
+    this.setCaptured(raw, data.display || humanizeHotkey(raw), this.tab === "auto" && seconds > 0 ? "Captured. Keep pressing to change it, or wait." : "Captured. Press Save, or Record to try again.");
   }
 
   private captureCustom(raw: string): void {
@@ -239,18 +282,19 @@ export class HotkeyRecorderModel {
       this.pendingPrefix = key;
       this.customStep = 1;
       this.deadline = Date.now() + RECORD_SECONDS * 1000;
-      this.status = `Custom modifier captured: ${humanizeKeyName(key)}. Now press another key.`;
+      this.status = `Custom modifier: ${humanizeKeyName(key)}. Now press the second key.`;
       this.partialDisplay = `${humanizeKeyName(key)} & ...`;
       return;
     }
     if (key.toLowerCase() === this.pendingPrefix.toLowerCase()) {
-      this.error = "The second key must differ from the modifier key. Press a different key.";
+      this.error = `The second key cannot be the custom modifier "${humanizeKeyName(key)}". Press a different key, for example ${humanizeKeyName(this.pendingPrefix)} & W.`;
       return;
     }
     const composed = `${this.pendingPrefix} & ${key}`;
     this.customStep = 0;
     this.pendingPrefix = "";
-    this.setCaptured(composed, humanizeHotkey(composed), "Custom combination captured. Press Save Hotkey to use it or Record to try again.");
+    this.captured = true;
+    this.setCaptured(composed, humanizeHotkey(composed), "");
     this.stopRecording();
   }
 
@@ -269,48 +313,64 @@ export class HotkeyRecorderModel {
     this.partialDisplay = "";
     this.setManualFromRaw(this.pendingRaw, true);
     this.error = "";
-    this.status = this.pendingRaw ? "Reset to the default hotkey. Press Save Hotkey to use it." : "This setting has no default hotkey.";
+    this.status = this.pendingRaw ? "Default hotkey restored. Press Save to use it." : "This setting has no default hotkey.";
   }
 
-  /** Validates and saves. Returns true when the recorder can close. */
+  /** Validates and saves. A conflicting entry is taken over in one host call when the request can; otherwise it is removed first. Returns true when the recorder can close. */
   async apply(): Promise<boolean> {
     const request = this.request;
     if (!request || this.saving) return false;
     if (this.recording) {
-      this.error = "Recording is active. Wait for the countdown to finish or press Stop.";
+      this.error = "Cannot save while recording. Press Stop or Escape first, then save.";
       return false;
     }
     const hotkey = withHotkeyFlags(this.pendingRaw, this.options.wildcard, this.options.passthrough);
     if (!hotkey) {
-      this.error = "No hotkey selected. Record or compose one first.";
+      this.error = `No hotkey to save. Record one, or choose modifiers and a key in Manual Setup, ${EXAMPLE}.`;
       return false;
     }
+    const readable = humanizeHotkey(hotkey);
     if (!this.options.allowRisky && isRiskyHotkey(hotkey)) {
-      this.error = "This hotkey is risky (Esc, Enter, Mouse Left or Mouse Right). Turn on Allow risky hotkeys to use it.";
+      this.error = `"${readable}" alone is a risky hotkey: you need this key in other apps. Add a modifier, for example Ctrl + ${readable}, or turn on Allow risky keys in More options.`;
       return false;
     }
     let handler = request.action ? request.action.handler || request.action.name : "";
     if (request.action && this.choice) {
       if (!this.choiceValue) {
-        this.error = "Choose an action command before saving the hotkey.";
+        this.error = `No command chosen. Choose one in Command, for example "${this.choice.choices[0]}", then save.`;
         return false;
       }
       handler = handlerWithChoice(request.action.name, this.choiceValue, this.choice.suffix);
     }
     this.error = "";
     this.saving = true;
-    let result: SaveResult;
-    try {
-      result = await request.save(hotkey, this.options.allowRisky, handler);
-    } catch (error) {
-      result = { ok: false, error: (error as Error).message };
+    const conflict = request.findConflict?.(hotkey) ?? null;
+    const takeFrom = conflict?.takeFrom && request.canTake ? conflict.takeFrom : "";
+    if (conflict && !takeFrom) {
+      const removed = await this.run(() => conflict.replace());
+      if (this.request !== request) return false;
+      if (!removed.ok) {
+        this.saving = false;
+        this.error = `Could not remove ${readable} from ${conflict.owner}: ${removed.error || "the host did not accept the change"}. Try again, or record a different key.`;
+        return false;
+      }
     }
+    const result = await this.run(() => request.save(hotkey, this.options.allowRisky, handler, takeFrom || undefined));
     this.saving = false;
     if (this.request !== request) return false;
     if (!result.ok) {
-      this.error = result.error || "Failed to save hotkey.";
+      const error = result.error || "Failed to save hotkey.";
+      this.error = conflict && !takeFrom ? `${error} ${readable} was already removed from ${conflict.owner}. Assign it there again if you need it.` : error;
       return false;
     }
     return true;
+  }
+
+  private async run(call: () => Promise<SaveResult>): Promise<SaveResult> {
+    try {
+      return await call();
+    } catch (error) {
+      return { ok: false, error: (error as Error).message };
+    }
   }
 }

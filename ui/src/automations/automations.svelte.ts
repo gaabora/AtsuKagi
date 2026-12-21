@@ -5,15 +5,14 @@ import type { SaveResult } from "../settings/store.svelte";
 import type { SettingsState } from "../settings/types";
 import type { Automation, AutomationPageRequest, AutomationRuntime, AutomationsResult, Condition, Trigger, TriggerMode } from "./types";
 import {
-  actionName, clone, cronToSelection, defaultConditionValue, emptyAutomation, emptyTimetable, ensureConditionUiIds, exampleAutomation,
+  actionName, automationIssues, clone, cronToSelection, defaultConditionValue, emptyAutomation, emptyTimetable, ensureConditionUiIds, exampleAutomation,
   localDateText, newAutomationId, newLeafCondition, newNotCondition, newOrCondition, newUiId, selectionToCron, stripUiFields, validDate,
-  validateAutomation, withDefaultOptions, type Timetable,
+  withDefaultOptions, type Issue, type Timetable,
 } from "./rules";
 
 export type MessageKind = "info" | "success" | "error";
-export interface TimetableState { mode: "edit" | "extend"; triggerIndex: number; selection: Timetable; expiry: string }
-
-const CHECK_MESSAGE = "Check the rule below before saving.";
+/** error and errorField show a problem next to the grid or the stop date. */
+export interface TimetableState { mode: "edit" | "extend"; triggerIndex: number; selection: Timetable; expiry: string; error: string; errorField: "" | "grid" | "expiry" }
 
 function failureText(result: HostResult | null | undefined, fallback: string): string {
   const problems = Array.isArray(result?.problems) ? (result!.problems as { errors?: string[] }[]).flatMap(problem => problem.errors ?? []).join("; ") : "";
@@ -41,12 +40,20 @@ export class AutomationsModel {
 
   get dirty(): boolean { return Boolean(this.draft) && this.initialDraft !== JSON.stringify(stripUiFields(this.draft)); }
 
-  get errors(): string[] {
-    return this.draft ? validateAutomation(this.draft, { availableActions: this.availableActions, existing: this.automations, adding: this.editorMode === "add" }) : [];
+  /** All problems of the draft, linked to their fields. */
+  get issues(): Issue[] {
+    return this.draft ? automationIssues(this.draft, { availableActions: this.availableActions, existing: this.automations, adding: this.editorMode === "add" }) : [];
   }
 
-  get actionError(): string {
-    return this.showErrors ? this.errors.find(text => /^(Action|Unknown action|Window selector|Choose a key)/.test(text)) ?? "" : "";
+  /** Problems the editor shows now. An empty required value shows only after a save attempt, so a new rule does not start with errors. */
+  get visibleIssues(): Issue[] { return this.issues.filter(issue => this.showErrors || !issue.required); }
+
+  /** The first visible problem of one field, or "". */
+  issueFor(field: string): string { return this.visibleIssues.find(issue => issue.field === field)?.text ?? ""; }
+
+  /** Problems with no control of their own in the editor: a missing ID, or a damaged condition that has no UI id. */
+  get otherIssues(): string[] {
+    return this.visibleIssues.filter(issue => issue.field === "id" || issue.field.startsWith("condition:Condition ")).map(issue => issue.text);
   }
 
   setMessage(message: string, kind: MessageKind = "info"): void { this.message = message; this.messageKind = kind; }
@@ -112,7 +119,8 @@ export class AutomationsModel {
     this.draft = draft;
     this.editorMode = mode;
     this.initialDraft = JSON.stringify(stripUiFields(draft));
-    this.showErrors = false;
+    // A saved rule with host problems shows them at once, so the user sees what to fix.
+    this.showErrors = Boolean(automation.validationErrors?.length);
     this.timetable = null;
     this.clearMessage();
   }
@@ -132,23 +140,17 @@ export class AutomationsModel {
     this.clearMessage();
   }
 
-  /** Validates and saves the draft. Returns false and shows the errors when the rule is not valid. */
+  /** Validates and saves the draft. With problems it sends nothing, shows every problem next to its field and returns false. */
   async saveEditor(): Promise<boolean> {
     if (!this.draft) return false;
-    if (this.errors.length) {
+    if (this.issues.length) {
       this.showErrors = true;
-      this.setMessage(CHECK_MESSAGE, "error");
       return false;
     }
     const saved = stripUiFields(this.draft);
     const automations = this.automations.map(entry => entry.id === saved.id ? saved : entry);
     if (!automations.some(entry => entry.id === saved.id)) automations.push(saved);
     return (await this.saveCollection(automations, "Automation saved.")).ok;
-  }
-
-  /** Clears the "check the rule" message once the draft is valid. Call after every draft change. */
-  touch(): void {
-    if (this.message === CHECK_MESSAGE && !this.errors.length) this.clearMessage();
   }
 
   async duplicate(automationId: string): Promise<SaveResult> {
@@ -324,23 +326,38 @@ export class AutomationsModel {
       expiry = trigger?.expires ?? "";
       cronToSelection(`${trigger?.value ?? ""}`, selection);
     }
-    this.timetable = { mode, triggerIndex, selection, expiry };
+    this.timetable = { mode, triggerIndex, selection, expiry, error: "", errorField: "" };
   }
 
   closeTimetable(): void { this.timetable = null; }
-  clearTimetable(): void { if (this.timetable) this.timetable.selection = emptyTimetable(); }
+  clearTimetable(): void { if (this.timetable) { this.timetable.selection = emptyTimetable(); this.clearTimetableError("grid"); } }
+  private clearTimetableError(field: "grid" | "expiry"): void {
+    if (this.timetable?.errorField === field) { this.timetable.error = ""; this.timetable.errorField = ""; }
+  }
   paint(day: number, hour: number, on: boolean): void {
-    if (this.timetable && day >= 0 && day <= 6 && hour >= 0 && hour <= 23) this.timetable.selection[day][hour] = on;
+    if (!this.timetable || day < 0 || day > 6 || hour < 0 || hour > 23) return;
+    this.timetable.selection[day][hour] = on;
+    if (on) this.clearTimetableError("grid");
   }
   toggleDay(day: number): void {
     const row = this.timetable?.selection[day];
-    if (row) row.fill(row.some(on => !on));
+    if (row) { row.fill(row.some(on => !on)); this.clearTimetableError("grid"); }
   }
   toggleHour(hour: number): void {
     const selection = this.timetable?.selection;
     if (!selection) return;
     const on = selection.some(day => !day[hour]);
     selection.forEach(day => { day[hour] = on; });
+    this.clearTimetableError("grid");
+  }
+  /** Selects the hours from firstHour to lastHour (included) on the given grid rows (0 is Monday). */
+  fillTimetable(rows: number[], firstHour: number, lastHour: number): void {
+    for (const row of rows) for (let hour = firstHour; hour <= lastHour; hour += 1) this.paint(row, hour, true);
+  }
+  setTimetableExpiry(expiry: string): void {
+    if (!this.timetable) return;
+    this.timetable.expiry = expiry;
+    this.clearTimetableError("expiry");
   }
 
   /** Replaces the edited trigger, or adds triggers for Extend. Extend needs a stop date from today on. */
@@ -348,9 +365,12 @@ export class AutomationsModel {
     const table = this.timetable;
     if (!table || !this.draft) return false;
     const expressions = selectionToCron(table.selection);
-    if (!expressions.length) { this.setMessage("Select at least one timetable cell.", "error"); return false; }
-    if (table.mode === "extend" && !validDate(table.expiry)) { this.setMessage("A valid expiry date is required for Extend.", "error"); return false; }
-    if (table.mode === "extend" && table.expiry < localDateText(now)) { this.setMessage("Extend expiry cannot be before today.", "error"); return false; }
+    const fail = (errorField: "grid" | "expiry", error: string) => { table.error = error; table.errorField = errorField; return false; };
+    const today = localDateText(now);
+    if (!expressions.length) return fail("grid", "No hour is selected. Click or drag over the hours when the rule may run, for example Mon to Fri from 9 to 17.");
+    if (table.expiry && !validDate(table.expiry)) return fail("expiry", `Stop date "${table.expiry}" is not a valid date. Pick a date in the calendar, for example ${today}.`);
+    if (table.mode === "extend" && !table.expiry) return fail("expiry", `Extend needs a stop date. Pick the last day of the extra hours, for example ${today}.`);
+    if (table.mode === "extend" && table.expiry < today) return fail("expiry", `Stop date ${table.expiry} is in the past. Pick today (${today}) or a later day.`);
     const triggers: Trigger[] = expressions.map(value => ({ type: "schedule", value, ...(table.expiry ? { expires: table.expiry } : {}) }));
     if (table.mode === "extend") this.draft.triggers.push(...triggers);
     else this.draft.triggers.splice(table.triggerIndex, 1, ...triggers);

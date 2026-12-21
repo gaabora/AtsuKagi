@@ -4,10 +4,11 @@
   "type": "module",
   "scripts": {
     "setup": "bun scripts/setup.ts && bun run build",
-    "dev": "vite --host 127.0.0.1 --port 3220 --strictPort",
-    "build": "vite build",
+    "dev": "bun scripts/dev.ts",
+    "build": "bun scripts/build.ts",
     "check": "svelte-check --tsconfig ./tsconfig.json",
-    "test": "bun test"
+    "test": "bun test",
+    "test:e2e": "bun scripts/e2e.ts"
   },
   "dependencies": {
     "@karatala/karatala-ts": "file:../vendor/shared/packages/karatala-ts",
@@ -16,8 +17,6 @@
     "svelte": "5.57.3"
   },
   "devDependencies": {
-    "vite": "8.3.0",
-    "@sveltejs/vite-plugin-svelte": "7.3.1",
     "svelte-check": "4.7.8",
     "typescript": "6.0.3"
   }

@@ -1,34 +1,38 @@
-// KoMandir palette roles for the settings window: Commander for dark mode and KoMandir Light for light mode.
-// Sources: vendor/shared/demo/src/palettes.json and the raised/hover derivation in KomandirTheme.svelte.
-// The host decides light or dark through state.theme; this file only maps that choice to CSS roles.
+// KoMandir palettes for the settings window, applied the same way as KoMandir does it.
+// Dark is the KoMandir default "commander" palette; light is "commander" with the KoMandir "light" palette over it.
+// Sources (copied unchanged into src/presets/) and logic: KoMandir src/presets/palette-commander.json (72ce479), palette-light.json (41c3517),
+// resolveAppearance and appearanceVariable in src/appearance.ts, and applyAppearance in src/web/appearance.ts (KoMandir 9624864).
+// komandir.css maps these --theme-* colors to the --karatala-* roles that the shared components read.
+import commanderColors from "./presets/palette-commander.json";
+import lightColors from "./presets/palette-light.json";
 
 export type ThemeMode = "dark" | "light";
 
-type Source = { background: string; surface: string; foreground: string; muted: string; border: string; accent: string; input: string; selection: string; onSelection: string; danger: string; warning: string; success: string };
-
-const sources: Record<ThemeMode, Source> = {
-  // KoMandir Commander.
-  dark: { background: "#181818", surface: "#222222", foreground: "#ffffff", muted: "#aaaaaa", border: "#555555", accent: "#f74a2b", input: "#080808", selection: "#ffb22e", onSelection: "#000000", danger: "#ef7272", warning: "#ff8a2b", success: "#62dc91" },
-  // KoMandir Light.
-  light: { background: "#e8e8e8", surface: "#f4f4f4", foreground: "#202020", muted: "#656565", border: "#b6b6b6", accent: "#006e87", input: "#ffffff", selection: "#c9dfff", onSelection: "#102b50", danger: "#b62020", warning: "#a74a00", success: "#23793f" },
-};
-
-const mix = (base: string, other: string, percent: number) => `color-mix(in srgb, ${base}, ${other} ${percent}%)`;
+/** "workbench.activeBackground" becomes "--theme-workbench-active-background", as appearanceVariable in KoMandir. */
+export function themeVariable(key: string): string {
+  return `--theme-${key.replace(/[A-Z]/g, character => `-${character.toLowerCase()}`).replaceAll(".", "-")}`;
+}
 
 export function paletteFor(mode: ThemeMode): Record<string, string> {
-  const s = sources[mode];
-  const light = mode === "light";
-  return {
-    "--theme-workbench-background": s.background, "--theme-workbench-surface": s.surface,
-    "--theme-workbench-raised": mix(s.surface, s.foreground, light ? 16 : 12),
-    "--theme-workbench-hover": mix(s.surface, s.foreground, light ? 24 : 18),
-    "--theme-workbench-foreground": s.foreground, "--theme-workbench-muted": s.muted,
-    "--theme-workbench-input": s.input, "--theme-workbench-border": s.border, "--theme-workbench-accent": s.accent,
-    "--theme-list-selectionBackground": s.selection, "--theme-list-selectionForeground": s.onSelection,
-    "--theme-status-delete": s.danger, "--delete": s.danger, "--theme-status-changed": s.warning, "--theme-status-newer": s.success,
-    // Dark KoMandir keeps white text on the accent and the input color for fields in popups, as in the shared demo.
-    ...(light ? {} : { "--karatala-color-popup-field": s.input, "--karatala-color-on-accent": "#ffffff" }),
-  };
+  const colors: Record<string, string> = { ...commanderColors, ...(mode === "light" ? lightColors : {}) };
+  colors["list.cursorForeground"] = colors["list.foreground"] ?? "";
+  const variables = Object.fromEntries(Object.entries(colors).map(([key, color]) => [themeVariable(key), color]));
+  // Older Haribol styles read --delete for error text.
+  return { ...variables, "--delete": colors["status.delete"] ?? "", "--ui-row-height": "26px" };
+}
+
+/**
+ * The theme to show. The General setting DarkTheme is -1 (follow Windows), 0 (Light) or 1 (Dark), as in includes/AKGui.ahk.
+ * For -1 the page follows prefers-color-scheme, which WebView2 takes from the Windows app mode, so a change in Windows applies at once.
+ * Without the setting the page uses the theme that AHK sent.
+ */
+export function resolveThemeMode(setting: unknown, hostTheme: unknown, systemDark: boolean): ThemeMode {
+  const known = setting !== undefined && setting !== null && `${setting}`.trim() !== "";
+  const value = Number(setting);
+  if (known && value === 1) return "dark";
+  if (known && value === 0) return "light";
+  if (known && value === -1) return systemDark ? "dark" : "light";
+  return hostTheme === "dark" ? "dark" : "light";
 }
 
 const appliedProperties = new Set<string>();
@@ -38,6 +42,7 @@ export function applyTheme(mode: ThemeMode): void {
   for (const name of appliedProperties) root.style.removeProperty(name);
   appliedProperties.clear();
   for (const [name, value] of Object.entries(paletteFor(mode))) { root.style.setProperty(name, value); appliedProperties.add(name); }
+  root.dataset.karatalaTheme = "komandir";
   root.dataset.uiTheme = mode;
   root.style.colorScheme = mode;
 }

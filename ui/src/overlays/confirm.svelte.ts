@@ -17,8 +17,37 @@ export interface ConfirmRequest {
 
 interface OpenConfirm extends ConfirmRequest { left: number; top: number; pending: boolean; error: string }
 
+/** The answer to an unsaved changes prompt. */
+export type LeaveChoice = "save" | "discard" | "cancel";
+
+/** An unsaved changes prompt with Save, Discard and Cancel, as in KoMandir. save returns true when the changes were saved. */
+export interface LeaveRequest { label: string; message: string; trigger: HTMLElement | null; save(): Promise<boolean> }
+interface OpenLeave extends LeaveRequest { id: number; pending: boolean; resolve(choice: LeaveChoice): void }
+
 class ConfirmState {
   current = $state<OpenConfirm | null>(null);
+  leave = $state<OpenLeave | null>(null);
+  private leaveCount = 0;
+
+  /** Asks what to do with unsaved changes. Resolves "save" only after save() succeeded; a failed save keeps the prompt closed and returns "cancel", so the user sees the errors. */
+  chooseLeave(request: LeaveRequest): Promise<LeaveChoice> {
+    this.leave?.resolve("cancel");
+    return new Promise(resolve => {
+      const id = ++this.leaveCount;
+      this.leave = { ...request, id, pending: false, resolve: choice => { if (this.leave?.id === id) this.leave = null; resolve(choice); } };
+    });
+  }
+
+  async answerLeave(choice: LeaveChoice): Promise<void> {
+    const open = this.leave;
+    if (!open || open.pending) return;
+    if (choice !== "save") { open.resolve(choice); return; }
+    open.pending = true;
+    let saved = false;
+    try { saved = await open.save(); } catch { saved = false; }
+    open.pending = false;
+    open.resolve(saved ? "save" : "cancel");
+  }
 
   ask(request: ConfirmRequest): void {
     const replaced = this.current;

@@ -208,16 +208,18 @@ export class SettingsStore {
   /**
    * Saves an action hotkey through the host, then updates the local list.
    * A replaced hotkey uses SaveHotkey; an action with an existing hotkey replaces that one; otherwise AddHotkey.
+   * takeFrom is another action entry that has the hotkey now: ReplaceHotkey moves it in one step, or changes nothing.
    */
-  async applyActionHotkey(actionName: string, hotkey: string, replaceHotkey: string, allowRisky: boolean, handler: string): Promise<SaveResult> {
+  async applyActionHotkey(actionName: string, hotkey: string, replaceHotkey: string, allowRisky: boolean, handler: string, takeFrom = ""): Promise<SaveResult> {
     const newRaw = `${hotkey ?? ""}`.trim();
     const replaceRaw = `${replaceHotkey ?? ""}`.trim();
     const action = `${handler || actionName || ""}`.trim();
     if (!newRaw) return { ok: false, error: "Hotkey cannot be empty." };
+    const takeRaw = `${takeFrom ?? ""}`.trim();
     const existing = replaceRaw ? "" : this.hotkeyEntries.find(entry => actionNameOf(entry.action) === actionName)?.hotKey ?? "";
     let result: HostResult;
     try {
-      result = replaceRaw || existing ? await this.bridge.saveHotkey(replaceRaw || existing, newRaw, action, allowRisky) : await this.bridge.addHotkey(newRaw, action, allowRisky);
+      result = takeRaw ? await this.bridge.replaceHotkey(replaceRaw || existing, newRaw, action, takeRaw, allowRisky) : replaceRaw || existing ? await this.bridge.saveHotkey(replaceRaw || existing, newRaw, action, allowRisky) : await this.bridge.addHotkey(newRaw, action, allowRisky);
     } catch (error) {
       result = { ok: false, error: (error as Error).message };
     }
@@ -227,7 +229,7 @@ export class SettingsStore {
       return { ok: false, error };
     }
     const oldRaw = replaceRaw || existing;
-    const entries = (this.state?.hotkeys ?? []).filter(entry => `${entry.hotKey}`.trim() !== newRaw);
+    const entries = (this.state?.hotkeys ?? []).filter(entry => `${entry.hotKey}`.trim() !== newRaw && (!takeRaw || `${entry.hotKey}`.trim() !== takeRaw));
     const idx = oldRaw ? entries.findIndex(entry => `${entry.hotKey}`.trim() === oldRaw) : -1;
     if (idx >= 0) entries[idx] = { hotKey: newRaw, action };
     else entries.push({ hotKey: newRaw, action });
@@ -250,7 +252,11 @@ export class SettingsStore {
     return { ok: true };
   }
 
-  closeSettings() { return this.bridge.closeSettings(); }
+  /** Closes the window after the leave guard agrees, so an unsaved draft is not lost. */
+  async closeSettings(): Promise<void> {
+    if (this.leaveGuard && !(await this.leaveGuard({ page: this.page }))) return;
+    await this.bridge.closeSettings();
+  }
   minimize() { return this.bridge.minimize(); }
 }
 

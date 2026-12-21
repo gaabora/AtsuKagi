@@ -1,0 +1,236 @@
+// End-to-end check of the settings page in Microsoft Edge, the engine of WebView2. No extra package: it drives Edge through the DevTools protocol.
+// It starts the preview server and a headless Edge with an empty temporary profile, then uses real mouse and key events (Input.dispatch*).
+// Checks: every dropdown on every page opens with a mouse click and takes a value, a number field changes with the arrow keys,
+// a hotkey is recorded through Manual Setup and saved, and the console has no errors. Run: bun run test:e2e
+import { spawn, type Subprocess } from "bun";
+import { mkdtempSync, rmSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { root } from "./bundle.ts";
+
+const PORT = Number(process.env.HARIBOL_UI_E2E_PORT || 3231);
+const DEBUG_PORT = Number(process.env.HARIBOL_UI_E2E_DEBUG_PORT || 9341);
+const EDGE = [process.env.HARIBOL_UI_E2E_EDGE, "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Microsoft/Edge/Application/msedge.exe"].find(path => path && existsSync(path));
+const ZOOM = Number(process.env.HARIBOL_UI_E2E_ZOOM || 1);
+
+const failures: string[] = [];
+const consoleErrors: string[] = [];
+let passed = 0;
+
+function check(ok: unknown, what: string): void {
+  if (ok) { passed += 1; return; }
+  failures.push(what);
+  console.log(`FAIL: ${what}`);
+}
+
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+async function waitFor<T>(read: () => Promise<T>, what: string, timeoutMs = 5000): Promise<T> {
+  const until = Date.now() + timeoutMs;
+  let last: T;
+  do {
+    last = await read();
+    if (last) return last;
+    await sleep(50);
+  } while (Date.now() < until);
+  throw new Error(`Timed out: ${what}`);
+}
+
+class Page {
+  private socket!: WebSocket;
+  private nextId = 1;
+  private pending = new Map<number, { resolve(value: any): void; reject(error: Error): void }>();
+
+  async connect(url: string): Promise<void> {
+    this.socket = new WebSocket(url);
+    await new Promise((resolve, reject) => { this.socket.onopen = resolve; this.socket.onerror = reject; });
+    this.socket.onmessage = event => {
+      const message = JSON.parse(`${event.data}`);
+      if (message.id && this.pending.has(message.id)) {
+        const waiter = this.pending.get(message.id)!;
+        this.pending.delete(message.id);
+        if (message.error) waiter.reject(new Error(message.error.message));
+        else waiter.resolve(message.result);
+      } else if (message.method === "Runtime.consoleAPICalled" && (message.params.type === "error" || message.params.type === "assert")) {
+        consoleErrors.push(message.params.args.map((arg: any) => arg.value ?? arg.description ?? "").join(" "));
+      } else if (message.method === "Runtime.exceptionThrown") {
+        consoleErrors.push(message.params.exceptionDetails.exception?.description ?? message.params.exceptionDetails.text);
+      } else if (message.method === "Log.entryAdded" && message.params.entry.level === "error" && !/\/favicon\.ico$/.test(message.params.entry.url ?? "")) {
+        // The browser asks for /favicon.ico by itself; WebView2 in Haribol does not, so that 404 does not count.
+        consoleErrors.push(`${message.params.entry.text} ${message.params.entry.url ?? ""}`);
+      }
+    };
+  }
+
+  send(method: string, params: Record<string, unknown> = {}): Promise<any> {
+    const id = this.nextId++;
+    this.socket.send(JSON.stringify({ id, method, params }));
+    return new Promise((resolve, reject) => this.pending.set(id, { resolve, reject }));
+  }
+
+  async eval<T = any>(expression: string): Promise<T> {
+    const result = await this.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
+    return result.result.value as T;
+  }
+
+  /** The center of an element in viewport pixels, after it is scrolled into view. Edge returns boxes with the CSS zoom of the root already applied. */
+  async center(selector: string): Promise<{ x: number; y: number } | null> {
+    return this.eval(`(() => { const node = ${selector}; if (!node) return null; node.scrollIntoView({ block: "center", inline: "nearest" }); const box = node.getBoundingClientRect(); return box.width && box.height ? { x: box.left + box.width / 2, y: box.top + box.height / 2 } : null; })()`);
+  }
+
+  async click(selector: string, what: string): Promise<boolean> {
+    const point = await this.center(selector);
+    if (!point) { check(false, `${what}: not found or not visible`); return false; }
+    await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y });
+    await this.send("Input.dispatchMouseEvent", { type: "mousePressed", x: point.x, y: point.y, button: "left", clickCount: 1 });
+    await this.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: point.x, y: point.y, button: "left", clickCount: 1 });
+    await sleep(120);
+    return true;
+  }
+
+  async key(key: string, code = key, keyCode = 0): Promise<void> {
+    await this.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key, code, windowsVirtualKeyCode: keyCode });
+    await this.send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: keyCode });
+    await sleep(60);
+  }
+}
+
+const KEYS = { ArrowUp: ["ArrowUp", 38], ArrowDown: ["ArrowDown", 40], Tab: ["Tab", 9], Escape: ["Escape", 27], Enter: ["Enter", 13] } as const;
+const press = (page: Page, name: keyof typeof KEYS) => page.key(name, name, KEYS[name][1]);
+
+/** Opens every visible dropdown of the current page with a mouse click and chooses another option. */
+async function checkDropdowns(page: Page, where: string): Promise<void> {
+  const count = await page.eval<number>(`document.querySelectorAll("main .ui-dropdown:not(:disabled), .settings-content .ui-dropdown:not(:disabled)").length || document.querySelectorAll(".ui-dropdown:not(:disabled)").length`);
+  for (let idx = 0; idx < Math.min(count, 12); idx += 1) {
+    const selector = `document.querySelectorAll(".ui-dropdown:not(:disabled)")[${idx}]`;
+    const label = await page.eval<string>(`${selector}?.getAttribute("aria-label") ?? ""`);
+    if (!(await page.click(selector, `${where}: dropdown ${label}`))) continue;
+    const open = await page.eval<boolean>(`${selector}?.getAttribute("aria-expanded") === "true" && !!document.querySelector('[role="listbox"]')`);
+    // The list must stay open after the click (a blur after pointer up closed it before).
+    await sleep(150);
+    const stillOpen = await page.eval<boolean>(`!!document.querySelector('[role="listbox"]')`);
+    check(open && stillOpen, `${where}: dropdown "${label}" opens with a click and stays open`);
+    if (!stillOpen) continue;
+    const before = await page.eval<string>(`${selector}?.textContent?.trim() ?? ""`);
+    const target = `[...document.querySelectorAll('[role="listbox"] [role="option"]:not([aria-disabled="true"])')].find(option => option.getAttribute("aria-selected") !== "true")`;
+    const hasOther = await page.eval<boolean>(`!!${target}`);
+    if (!hasOther) { await press(page, "Escape"); continue; }
+    const wanted = await page.eval<string>(`${target}.textContent.replace("✓", "").trim()`);
+    await page.click(target, `${where}: option of ${label}`);
+    await sleep(200);
+    const after = await page.eval<string>(`${selector}?.textContent?.trim() ?? ""`);
+    const closed = await page.eval<boolean>(`!document.querySelector('[role="listbox"]')`);
+    check(closed && after === wanted && after !== before, `${where}: dropdown "${label}" takes "${wanted}" (shows "${after}")`);
+  }
+}
+
+async function openPage(page: Page, name: string): Promise<boolean> {
+  const selector = `[...document.querySelectorAll(".nav-item")].find(item => item.textContent.trim() === ${JSON.stringify(name)})`;
+  if (!(await page.click(selector, `navigation ${name}`))) return false;
+  await sleep(250);
+  return true;
+}
+
+async function main(): Promise<void> {
+  if (!EDGE) throw new Error("Microsoft Edge was not found. Set HARIBOL_UI_E2E_EDGE to msedge.exe.");
+  const processes: Subprocess[] = [];
+  const profile = mkdtempSync(join(tmpdir(), "haribol-ui-e2e-"));
+  try {
+    processes.push(spawn(["bun", "scripts/dev.ts"], { cwd: root, env: { ...process.env, HARIBOL_UI_DEV_PORT: `${PORT}` }, stdout: "ignore", stderr: "inherit" }));
+    await waitFor(async () => (await fetch(`http://127.0.0.1:${PORT}/`).catch(() => null))?.ok, "preview server", 20000);
+    processes.push(spawn([EDGE, "--headless=new", `--remote-debugging-port=${DEBUG_PORT}`, `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--window-size=1100,800", "about:blank"], { stdout: "ignore", stderr: "ignore" }));
+    const targets = await waitFor(async () => (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json/list`).catch(() => null))?.json(), "Edge DevTools", 20000) as { type: string; webSocketDebuggerUrl: string }[];
+    const pageTarget = targets.find(target => target.type === "page")!;
+    const page = new Page();
+    await page.connect(pageTarget.webSocketDebuggerUrl);
+    await page.send("Runtime.enable");
+    await page.send("Log.enable");
+    await page.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 800, deviceScaleFactor: 1, mobile: false });
+    await page.send("Page.enable");
+    // A fresh preview: the example data of the mock bridge, no stored changes.
+    await page.send("Page.navigate", { url: `http://127.0.0.1:${PORT}/` });
+    await waitFor(() => page.eval<boolean>(`document.querySelectorAll(".nav-item").length > 3`), "settings page");
+    await page.eval(`Object.keys(localStorage).filter(key => key.startsWith("haribol.ui.preview")).forEach(key => localStorage.removeItem(key)); location.reload()`).catch(() => undefined);
+    await waitFor(() => page.eval<boolean>(`document.querySelectorAll(".nav-item").length > 3`), "settings page after reset");
+    if (ZOOM !== 1) {
+      // UI Scale on the General page, as the user sets it.
+      await page.click(`document.querySelector('.ui-dropdown[aria-label="UI Scale"]')`, "UI Scale");
+      await page.click(`[...document.querySelectorAll('[role="listbox"] [role="option"]')].find(option => option.textContent.replace("✓", "").trim() === "${Math.round(ZOOM * 100)}%")`, `UI Scale ${Math.round(ZOOM * 100)}%`);
+      await sleep(300);
+      check(await page.eval<string>(`document.documentElement.style.zoom`) === `${ZOOM}`, `UI Scale ${ZOOM} is applied`);
+    }
+
+    const pages = await page.eval<string[]>(`[...document.querySelectorAll(".nav-item")].map(item => item.textContent.trim())`);
+    for (const name of pages) {
+      if (!(await openPage(page, name))) continue;
+      const heading = await page.eval<string>(`document.querySelector("h1, h2")?.textContent?.trim() ?? ""`);
+      check(heading.length > 0, `${name}: the page shows a heading`);
+      await checkDropdowns(page, name);
+      const icon = await page.eval<{ width: number; height: number } | null>(`(() => { const node = [...document.querySelectorAll(".nav-item")].find(item => item.textContent.trim() === ${JSON.stringify(name)})?.querySelector(".settings-icon"); if (!node) return null; const box = node.getBoundingClientRect(); return { width: box.width, height: box.height }; })()`);
+      if (icon) {
+        const devicePixels = icon.width; // Edge gives the box with the zoom applied, and the test runs at device scale 1.
+        check(Math.abs(devicePixels - Math.round(devicePixels)) < 0.01, `${name}: the navigation icon has whole device pixels (${devicePixels.toFixed(2)})`);
+      }
+    }
+
+    // Numbers: General has number fields with a unit. ArrowUp adds one step, the value is saved after Tab.
+    await openPage(page, "General");
+    const stepper = `document.querySelector(".ui-number-stepper input")`;
+    const sliders = await page.eval<number>(`document.querySelectorAll('input[type="range"]').length`);
+    check(sliders === 0, `General: no sliders (${sliders})`);
+    const startValue = await page.eval<string>(`${stepper}?.value ?? ""`);
+    if (await page.click(stepper, "General: number field")) {
+      await press(page, "ArrowUp");
+      await press(page, "Tab");
+      await sleep(400);
+      const nextValue = await page.eval<string>(`${stepper}?.value ?? ""`);
+      check(nextValue !== startValue, `General: ArrowUp changes the number ("${startValue}" to "${nextValue}")`);
+    }
+
+    // Hotkeys: assign a key to an action through Manual Setup, then remove it.
+    await openPage(page, "Synthetic Workspaces");
+    const assign = `document.querySelector(".hotkey-control .hotkey-assign")`;
+    if (await page.click(assign, "Synthetic Workspaces: hotkey button")) {
+      await waitFor(() => page.eval<boolean>(`!!document.querySelector(".recorder")`), "hotkey recorder").catch(() => undefined);
+      check(await page.eval<boolean>(`!!document.querySelector(".recorder")`), "hotkey recorder opens");
+      await page.click(`[...document.querySelectorAll(".recorder button")].find(button => button.textContent.trim() === "Manual Setup")`, "Manual Setup tab");
+      // Set the modifiers to exactly Ctrl + Alt. The action may already have a hotkey, so a modifier can be on.
+      for (const name of ["Shift", "Ctrl", "Win", "Alt"]) {
+        const button = `[...document.querySelectorAll(".recorder-manual button")].find(button => button.textContent.trim() === "${name}")`;
+        const on = await page.eval<boolean>(`${button}?.getAttribute("aria-pressed") === "true" || ${button}?.getAttribute("aria-checked") === "true"`);
+        if (on !== (name === "Ctrl" || name === "Alt")) await page.click(button, `${name} modifier`);
+      }
+      await page.click(`document.querySelector('.recorder-manual .ui-dropdown[aria-label="Key"]')`, "Key dropdown");
+      const optionK = `[...document.querySelectorAll('[role="listbox"] [role="option"]')].find(option => option.textContent.replace("✓", "").trim() === "K")`;
+      check(await page.eval<boolean>(`!!${optionK}`), "Key dropdown lists K");
+      await page.click(optionK, "key K");
+      const shown = await page.eval<string>(`document.querySelector(".display-keys")?.getAttribute("aria-label") ?? ""`);
+      check(/Ctrl/.test(shown) && /Alt/.test(shown) && /K/.test(shown), `recorder shows Ctrl + Alt + K ("${shown}")`);
+      await page.click(`[...document.querySelectorAll("button")].find(button => /^(Save|Replace)$/.test(button.textContent.trim()))`, "Save in the recorder");
+      await sleep(400);
+      check(await page.eval<boolean>(`!document.querySelector(".recorder")`), "the recorder closes after Save");
+      const saved = await page.eval<string[]>(`[...document.querySelectorAll(".hotkey-control .hotkey-assign")].map(button => button.getAttribute("aria-label") ?? "")`);
+      check(saved.some(text => /Ctrl/.test(text) && /Alt/.test(text) && /\bK\b/.test(text)), `the action shows Ctrl + Alt + K (${saved.join(" | ")})`);
+    }
+
+    // Search: Ctrl+K focuses the search box.
+    await page.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "k", code: "KeyK", windowsVirtualKeyCode: 75, modifiers: 2 });
+    await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "k", code: "KeyK", windowsVirtualKeyCode: 75, modifiers: 2 });
+    await sleep(150);
+    check(await page.eval<boolean>(`document.activeElement?.matches("input") && /search/i.test(document.activeElement.getAttribute("placeholder") ?? document.activeElement.getAttribute("aria-label") ?? "")`), "Ctrl+K focuses the search box");
+    await press(page, "Escape");
+
+    const fill = await page.eval<{ window: number; viewport: number }>(`({ window: document.querySelector(".settings-window").getBoundingClientRect().height, viewport: innerHeight })`);
+    check(Math.abs(fill.window - fill.viewport) < 2, `the window fills the WebView height (${fill.window.toFixed(1)} of ${fill.viewport})`);
+    check(consoleErrors.length === 0, `no console errors (${consoleErrors.length}): ${consoleErrors.slice(0, 5).join(" | ")}`);
+  } finally {
+    for (const child of processes.reverse()) child.kill();
+    await sleep(300);
+    try { rmSync(profile, { recursive: true, force: true }); } catch { /* Edge may still hold a file for a moment. */ }
+  }
+  console.log(`${passed} passed, ${failures.length} failed`);
+  if (failures.length) process.exit(1);
+}
+
+main().catch(error => { console.error(error); process.exit(1); });

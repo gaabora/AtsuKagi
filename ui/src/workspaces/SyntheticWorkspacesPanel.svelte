@@ -103,14 +103,14 @@
   .sw-toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; }
   .workspaces-panel { container-type: inline-size; }
   .sw-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; max-width: 720px; margin: 12px 0; }
-  .sw-cell { display: grid; align-content: start; gap: 5px; min-width: 0; padding: 6px; border-radius: 6px; background: var(--theme-workbench-raised); }
+  .sw-cell { display: grid; align-content: start; gap: 5px; min-width: 0; padding: 6px; border-radius: var(--karatala-radius-control, 5px); background: var(--theme-workbench-raised); }
   .sw-cell input { width: 100%; min-width: 0; box-sizing: border-box; }
-  .sw-preview { position: relative; height: 22px; border-radius: 4px; background: var(--sw-color); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--theme-workbench-border) 60%, transparent); }
+  .sw-preview { position: relative; height: 22px; border-radius: var(--karatala-radius-mark, 4px); background: var(--sw-color); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--theme-workbench-border) 60%, transparent); }
   .sw-badge { position: absolute; left: 4px; top: 50%; translate: 0 -50%; font-size: 13px; line-height: 1; }
   .sw-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-height: 24px; }
   .sw-label { overflow: hidden; font-size: var(--ui-font-small); font-weight: var(--ui-weight-strong); text-overflow: ellipsis; white-space: nowrap; }
   .sw-color { display: flex; align-items: center; gap: 4px; min-width: 0; }
-  .sw-center { display: grid; place-items: center; min-height: 64px; background: transparent; border: 1px dashed var(--theme-workbench-border); color: var(--theme-workbench-muted); font-size: var(--ui-font-small); text-align: center; }
+  .sw-center { display: grid; place-items: center; min-height: 64px; background: transparent; color: var(--theme-workbench-muted); font-size: var(--ui-font-small); text-align: center; }
   /* A narrow window: one column in the order of the map, without the middle cell. */
   @container (max-width: 460px) {
     .sw-grid { grid-template-columns: minmax(0, 1fr); }

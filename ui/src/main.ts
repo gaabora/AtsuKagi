@@ -13,6 +13,8 @@ export interface SettingsPageBridgeApi {
   applyState(state: SettingsState, options?: ApplyStateOptions): void;
   refresh(): void;
   appendLogs(entries: LogEntry[]): void;
+  /** AKGui calls it on Alt+F4 or a tray close while the page has unsaved changes (SetCloseGuard). The page asks, then closes or stays. */
+  requestClose(): void;
 }
 declare global {
   interface Window { SettingsPageBridge?: SettingsPageBridgeApi }
@@ -28,6 +30,7 @@ window.SettingsPageBridge = {
   applyState: (state, options) => store.applyState(state, options),
   refresh: () => store.ensureVisiblePage(),
   appendLogs: entries => store.appendLogs(entries),
+  requestClose: () => { void store.closeSettings(); },
 };
 
 const target = document.getElementById("root");

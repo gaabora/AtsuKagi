@@ -1,12 +1,13 @@
 // Opens the recorder or the remove confirmation for hotkey fields and plugin actions.
 // Removal changes the host first; the field or assignment is cleared only after success.
 import type { SettingsStore } from "../settings/store.svelte";
-import type { FieldDescriptor, PluginAction } from "../settings/types";
+import type { PluginAction } from "../settings/types";
 import { humanizeHotkey } from "../settings/hotkeys";
 import { confirmation } from "../overlays/confirm.svelte";
-import type { HotkeyRecorderModel } from "./recorder.svelte";
+import { findHotkeyOwner, type FieldTarget, type HotkeySelf } from "./conflicts";
+import type { HotkeyConflict, HotkeyRecorderModel } from "./recorder.svelte";
 
-export interface FieldTarget { scope: "general" | "plugin"; pluginId?: string; field: FieldDescriptor }
+export type { FieldTarget } from "./conflicts";
 
 function saveField(store: SettingsStore, target: FieldTarget, value: string) {
   return target.scope === "general" ? store.saveGeneralFieldResult(target.field, value) : store.savePluginFieldResult(target.pluginId ?? "", target.field, value);
@@ -14,6 +15,16 @@ function saveField(store: SettingsStore, target: FieldTarget, value: string) {
 
 function fieldLabel(target: FieldTarget): string {
   return `${target.field.label || target.field.key}`;
+}
+
+/** Finds another assignment of a hotkey. Replace removes it there: a field gets an empty value, an action entry is removed through the host. An action entry can also be taken over in one step (takeFrom). */
+function conflictFinder(store: SettingsStore, self: HotkeySelf): (hotkey: string) => HotkeyConflict | null {
+  return hotkey => {
+    const owner = findHotkeyOwner({ entries: store.hotkeyEntries, generalPage: store.state?.generalPage, pluginPages: store.visiblePluginPages }, hotkey, self);
+    if (!owner) return null;
+    const field = owner.field;
+    return { owner: owner.label, replace: () => field ? saveField(store, field, "") : store.removeHotkey(owner.hotkey), takeFrom: field ? undefined : owner.hotkey };
+  };
 }
 
 export function askRemoveFieldHotkey(store: SettingsStore, target: FieldTarget, trigger: HTMLElement | null, after?: () => void): void {
@@ -37,6 +48,7 @@ export function openFieldRecorder(store: SettingsStore, recorder: HotkeyRecorder
     trigger,
     save: hotkey => saveField(store, target, hotkey),
     remove: removeTrigger => askRemoveFieldHotkey(store, target, removeTrigger, () => recorder.close()),
+    findConflict: conflictFinder(store, { field: target.field }),
   });
 }
 
@@ -61,7 +73,9 @@ export function openActionRecorder(store: SettingsStore, recorder: HotkeyRecorde
     defaultHotkey: store.defaultHotkeyForAction(name),
     trigger,
     action: { name, handler: (hotkey && store.handlerForHotkey(hotkey)) || name, choices: action.firstArgChoices ?? [], help: `${action.description ?? ""}` },
-    save: (next, allowRisky, handler) => store.applyActionHotkey(name, next, hotkey, allowRisky, handler || name),
+    save: (next, allowRisky, handler, takeFrom) => store.applyActionHotkey(name, next, hotkey, allowRisky, handler || name, takeFrom),
+    canTake: true,
     remove: hotkey ? removeTrigger => askRemoveActionHotkey(store, action, hotkey, removeTrigger, () => recorder.close()) : undefined,
+    findConflict: conflictFinder(store, { hotkey }),
   });
 }

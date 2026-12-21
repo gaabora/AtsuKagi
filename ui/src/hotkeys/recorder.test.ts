@@ -1,6 +1,8 @@
 // Port of includes/ui/dev/browser.test.js "action recorder repairs a bare navigation shortcut".
 import { expect, test } from "bun:test";
-import { HotkeyRecorderModel, type RecorderRequest } from "./recorder.svelte";
+import { ESCAPE_GRACE_MS, HotkeyRecorderModel, type RecorderRequest } from "./recorder.svelte";
+import { findHotkeyOwner, hotkeyIdentity } from "./conflicts";
+import type { FieldDescriptor, SettingsPageDescriptor } from "../settings/types";
 import { actionChoiceFor, composeManualHotkey, humanizeHotkey, isRiskyHotkey, withHotkeyFlags } from "../settings/hotkeys";
 import { createFakeBridge } from "../../test/fake-bridge";
 
@@ -76,4 +78,93 @@ test("hotkey helpers keep the AHK format", () => {
   expect(composeManualHotkey({ modifiers: ["Ctrl", "Shift"], sideSpecific: false, key: "F9", prefixKey: "", useCustomModifier: false, modifiersOnly: false })).toBe("+^F9");
   expect(actionChoiceFor(NAV, `${NAV}(west)`, CHOICES)).toEqual({ choices: CHOICES, selected: "west", suffix: "" });
   expect(actionChoiceFor(NAV, NAV, [])).toBeNull();
+});
+
+test("Escape first cancels recording and keeps the old hotkey, then the next Escape closes the window", async () => {
+  const recorder = new HotkeyRecorderModel(createFakeBridge({ kind: "ahk", startHotkeyRecording: async () => ({ success: true }) }));
+  recorder.open({ title: "Assign", hotkey: "^F2", defaultHotkey: "", trigger: null, save: async () => ({ ok: true }) });
+  expect(recorder.tab).toBe("auto");
+  await recorder.toggleRecording();
+  expect(recorder.recording).toBe(true);
+  recorder.onRecorded({ raw: "!F3", display: "Alt + F3" });
+  expect(recorder.pendingRaw).toBe("!F3");
+
+  // AHK reports the Escape: recording stops, the old value returns and the window stays open.
+  recorder.onRecorded({ raw: "Escape" });
+  expect(recorder.recording).toBe(false);
+  expect(recorder.pendingRaw).toBe("^F2");
+  expect(recorder.request).not.toBeNull();
+  // The same key press also reaches the page: the window keeps it.
+  expect(recorder.takeEscape()).toBe(true);
+  // A later Escape is for the window.
+  expect(recorder.takeEscape()).toBe(false);
+
+  // Escape in the page while recording cancels too, and a late one after the grace time goes to the window.
+  await recorder.toggleRecording();
+  expect(recorder.takeEscape()).toBe(true);
+  expect(recorder.recording).toBe(false);
+  expect(recorder.takeEscape(Date.now() + ESCAPE_GRACE_MS + 1)).toBe(false);
+  recorder.close();
+});
+
+test("the browser preview opens on Manual Setup", () => {
+  const recorder = new HotkeyRecorderModel(createFakeBridge());
+  recorder.open({ title: "Assign", hotkey: "", defaultHotkey: "", trigger: null, save: async () => ({ ok: true }) });
+  expect(recorder.canRecord).toBe(false);
+  expect(recorder.tab).toBe("manual");
+});
+
+test("hotkey identity ignores flags, case and modifier order", () => {
+  expect(hotkeyIdentity("~*!^w")).toBe(hotkeyIdentity("^!W"));
+  expect(hotkeyIdentity("CapsLock & w")).toBe(hotkeyIdentity("capslock & W"));
+  expect(hotkeyIdentity("#Escape")).toBe(hotkeyIdentity("#Esc"));
+  expect(hotkeyIdentity("#Left")).not.toBe(hotkeyIdentity("#!Left"));
+  expect(hotkeyIdentity("")).toBe("");
+});
+
+test("a conflict names the other action or field and skips the edited assignment", () => {
+  const field: FieldDescriptor = { key: "ToggleKey", label: "Toggle", control: "hotkey", value: "#F5" };
+  const pages: SettingsPageDescriptor[] = [{ id: "Workspaces", title: "Workspaces", actions: [{ action: "Move", label: "Move window" }], sections: [{ fields: [field] }] }];
+  const sources = { entries: [{ hotKey: "^!Left", action: "Move(west)" }], pluginPages: pages };
+  expect(findHotkeyOwner(sources, "!^left")).toEqual({ label: "Workspaces: Move window (west)", hotkey: "^!Left" });
+  expect(findHotkeyOwner(sources, "^!Left", { hotkey: "^!Left" })).toBeNull();
+  expect(findHotkeyOwner(sources, "~#F5")?.field).toEqual({ scope: "plugin", pluginId: "Workspaces", field });
+  expect(findHotkeyOwner(sources, "#F5", { field })).toBeNull();
+  expect(findHotkeyOwner(sources, "F7")).toBeNull();
+});
+
+test("Replace removes the other assignment first and stops when that fails", async () => {
+  const recorder = new HotkeyRecorderModel(createFakeBridge());
+  const steps: string[] = [];
+  let removeResult = { ok: false, error: "Hotkey to remove was not found: ^w" };
+  recorder.open({
+    title: "Assign", hotkey: "", defaultHotkey: "", trigger: null,
+    save: async hotkey => { steps.push(`save ${hotkey}`); return { ok: true }; },
+    findConflict: hotkey => hotkeyIdentity(hotkey) === hotkeyIdentity("^w") ? { owner: "Workspaces: Close", replace: async () => { steps.push("remove"); return removeResult; } } : null,
+  });
+  recorder.chooseKey("W");
+  recorder.toggleModifier("Ctrl");
+  expect(recorder.conflict?.owner).toBe("Workspaces: Close");
+  expect(await recorder.apply()).toBe(false);
+  expect(steps).toEqual(["remove"]);
+  expect(recorder.error).toContain("Could not remove Ctrl + W from Workspaces: Close");
+
+  removeResult = { ok: true, error: "" };
+  expect(await recorder.apply()).toBe(true);
+  expect(steps).toEqual(["remove", "remove", "save ^W"]);
+});
+
+test("Replace of another action entry is one save call that takes the hotkey (ReplaceHotkey)", async () => {
+  const recorder = new HotkeyRecorderModel(createFakeBridge());
+  const steps: string[] = [];
+  recorder.open({
+    title: "Assign", hotkey: "", defaultHotkey: "", trigger: null, canTake: true,
+    save: async (hotkey, _allowRisky, _handler, takeFrom) => { steps.push(`save ${hotkey} from ${takeFrom}`); return { ok: false, error: "Hotkey bind failed" }; },
+    findConflict: hotkey => hotkeyIdentity(hotkey) === hotkeyIdentity("^w") ? { owner: "Workspaces: Close", takeFrom: "^w", replace: async () => { steps.push("remove"); return { ok: true }; } } : null,
+  });
+  recorder.chooseKey("W");
+  recorder.toggleModifier("Ctrl");
+  expect(await recorder.apply()).toBe(false);
+  expect(steps).toEqual(["save ^W from ^w"]);
+  expect(recorder.error).toBe("Hotkey bind failed");
 });

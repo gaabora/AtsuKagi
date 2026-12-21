@@ -1,7 +1,7 @@
 <script lang="ts">
   // Plugin enable switches and per-plugin log levels. Enable changes need an app reload; log levels apply at once.
   import Switch from "@karatala/ui/UiSwitch.svelte";
-  import Dropdown from "@karatala/ui/UiDropdown.svelte";
+  import Dropdown from "../controls/Dropdown.svelte";
   import { LOG_LEVELS } from "../settings/types";
   import type { SettingsStore } from "../settings/store.svelte";
 
@@ -52,7 +52,7 @@
 </section>
 
 <style>
-  .plugin-list { padding: 4px 16px; border-radius: 8px; background: var(--theme-workbench-surface); }
+  .plugin-list { padding: 4px 16px; border-radius: var(--karatala-radius-control, 5px); background: var(--theme-workbench-surface); }
   .plugin-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(180px, 240px); align-items: center; gap: 4px 20px; padding: 10px 0; }
   .plugin-row + .plugin-row { border-top: 1px solid color-mix(in srgb, var(--theme-workbench-border) 45%, transparent); }
   .plugin-name { display: grid; gap: 2px; min-width: 0; }

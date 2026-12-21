@@ -3,6 +3,8 @@
   import HotkeyControl from "../hotkeys/HotkeyControl.svelte";
   import { useAppContext } from "../context";
   import { askRemoveActionHotkey, openActionRecorder } from "../hotkeys/assign";
+  import SettingsIcon from "../SettingsIcon.svelte";
+  import { categoryIcon } from "../icons";
   import type { PluginAction } from "../settings/types";
 
   let { pluginId, actions }: { pluginId: string; actions: PluginAction[] } = $props();
@@ -22,7 +24,10 @@
   <h2 id={`${pluginId}-actions-title`}>Actions</h2>
   {#each groups as [category, items] (category)}
     <div class="action-category">
-      {#if groups.length > 1 || category !== "Actions"}<h3>{category}</h3>{/if}
+      {#if groups.length > 1 || category !== "Actions"}
+        {@const icon = categoryIcon(category)}
+        <h3>{#if icon}<SettingsIcon {icon} />{/if}<span>{category}</span></h3>
+      {/if}
       {#each items as action (action.action)}
         {@const hotkeys = store.hotkeysForAction(action.action)}
         {@const label = action.label || action.action}
@@ -43,7 +48,7 @@
 </section>
 
 <style>
-  .plugin-actions h3 { margin: 10px 0 0; font-size: var(--ui-font-small); font-weight: var(--ui-weight-strong); color: var(--theme-workbench-muted); text-transform: uppercase; letter-spacing: 0.03em; }
+  .plugin-actions h3 { display: flex; align-items: center; gap: 6px; margin: 10px 0 0; font-size: var(--ui-font-small); font-weight: var(--ui-weight-strong); color: var(--theme-workbench-muted); text-transform: uppercase; letter-spacing: 0.03em; }
   .action-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 24px; padding: 10px 0; }
   .action-row + .action-row { border-top: 1px solid color-mix(in srgb, var(--theme-workbench-border) 45%, transparent); }
   .action-meta { display: grid; gap: 3px; min-width: 0; }
