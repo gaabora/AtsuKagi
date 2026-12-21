@@ -61,7 +61,7 @@
 ## Candidates for karatala-ts
 
 - `UiHotkeyEditor` does not fit Haribol hotkeys: it records in the page by `KeyboardEvent.code` and saves on key release, but Haribol needs AHK hotkey strings recorded globally by AHK (`CapsLock & w`, `#!Left`, Win combinations, mouse and gamepad buttons, `~` and `*` flags), so `src/hotkeys/` keeps its own recorder.
-- `UiButton` blurs itself one frame after a pointer up (`releasePointerFocus`), and `UiDropdown` closes its list on blur, so a mouse click opens the list and closes it at once (KoMandir has the same code). `src/controls/Dropdown.svelte` stops the pointer up of the trigger before UiButton gets it. Fix it in karatala-ts (UiDropdown should not close on its own trigger blur after a pointer open), then remove the wrapper.
+- `UiButton` blurs itself one frame after a pointer up (`releasePointerFocus`), and `UiDropdown` closes its list on blur, so a mouse click opens the list and closes it at once (KoMandir has the same code). `src/controls/Dropdown.svelte` stops the pointer up of the trigger before UiButton gets it. It is fixed in karatala-ts commit 380fb14 on dev (2026-12-21, local, not pushed yet). Remove the wrapper after that commit is on origin/dev and the vendor/shared pin moves to it.
 - An unsaved changes prompt with three answers (Save, Discard, Cancel; Save waits for the save and stays open on failure). `UiConfirmPopover` has only two buttons, so `src/overlays/ConfirmLayer.svelte` builds it from `UiMiniPopup` and `UiButton`. A shared `UiUnsavedChangesPopover` would fit KoMandir and Haribol.
 
 ## Child DOX Index
