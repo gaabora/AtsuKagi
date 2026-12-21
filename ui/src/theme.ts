@@ -3,6 +3,7 @@
 // Sources (copied unchanged into src/presets/) and logic: KoMandir src/presets/palette-commander.json (72ce479), palette-light.json (41c3517),
 // resolveAppearance and appearanceVariable in src/appearance.ts, and applyAppearance in src/web/appearance.ts (KoMandir 9624864).
 // komandir.css maps these --theme-* colors to the --karatala-* roles that the shared components read.
+import { SHARED_THEME_COLORS } from "@karatala/karatala-ts/app-theme";
 import commanderColors from "./presets/palette-commander.json";
 import lightColors from "./presets/palette-light.json";
 
@@ -14,7 +15,10 @@ export function themeVariable(key: string): string {
 }
 
 export function paletteFor(mode: ThemeMode): Record<string, string> {
-  const colors: Record<string, string> = { ...commanderColors, ...(mode === "light" ? lightColors : {}) };
+  // Light takes its main colors from the shared Light theme of all applications, as KoMandir resolveAppearance does.
+  const shared = SHARED_THEME_COLORS.light;
+  const sharedLight = { "workbench.background": shared.background, "workbench.surface": shared.popup, "workbench.foreground": shared.text, "workbench.accent": shared.accent, "workbench.input": shared.field };
+  const colors: Record<string, string> = { ...commanderColors, ...(mode === "light" ? { ...lightColors, ...sharedLight } : {}) };
   colors["list.cursorForeground"] = colors["list.foreground"] ?? "";
   const variables = Object.fromEntries(Object.entries(colors).map(([key, color]) => [themeVariable(key), color]));
   // Older Haribol styles read --delete for error text.

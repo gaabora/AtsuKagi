@@ -159,7 +159,7 @@
               <span role="cell" class={`log-level level-${line.level}`}>{levelName(line.level)}</span>
               <span role="cell" class="log-source" title={line.source}>{line.source ?? ""}</span>
               <span role="cell" class={`log-text level-${line.level}`}>
-                <Button variant="row" class="log-message" title={expanded[line.key] ? undefined : line.text} aria-expanded={Boolean(expanded[line.key])} data-key={line.key} tabindex={line.key === tabKey ? 0 : -1} onclick={() => toggle(line)} onkeydown={event => onRowKey(event, line)}>{line.text}</Button>
+                <Button variant="row" class="log-message" title={expanded[line.key] ? undefined : line.text} aria-expanded={Boolean(expanded[line.key])} data-key={line.key} tabindex={line.key === tabKey ? 0 : -1} onclick={() => toggle(line)} onkeydown={event => onRowKey(event, line)}><span class="log-message-text">{line.text}</span></Button>
               </span>
               <span role="cell" class="log-actions">
                 {#if line.settingRef}
@@ -227,7 +227,9 @@
   .logs-scroller :global(.log-row:is(:hover, :focus-within) .log-copy) { opacity: 1; }
   .logs-scroller :global(.log-row.expanded) { height: auto; align-items: start; }
   .logs-scroller :global(.log-row.expanded > span) { height: auto; min-height: var(--ui-row-height); }
-  .logs-scroller :global(.log-row.expanded .log-message) { padding: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+  /* The first line keeps the place it has in a closed row. Only the message text keeps its own spaces and line breaks; the spaces between the button parts stay collapsed, so the text does not move to the right. */
+  .logs-scroller :global(.log-row.expanded .log-message) { padding-block: calc((var(--ui-row-height) - 1lh) / 2); white-space: normal; overflow-wrap: anywhere; user-select: text; }
+  .logs-scroller :global(.log-row.expanded .log-message-text) { white-space: pre-wrap; }
   .level-0 { color: var(--theme-status-delete); }
   .level-1 { color: var(--theme-status-changed); }
   .log-level.level-2 { color: var(--karatala-color-accent); }
