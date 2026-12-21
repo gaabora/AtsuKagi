@@ -125,6 +125,38 @@ async function checkDropdowns(page: Page, where: string): Promise<void> {
   }
 }
 
+/** In the open recorder: Manual Setup, exactly these modifiers, then the key from the Key dropdown, then Save. */
+async function recordManual(page: Page, modifiers: string[], key: string, where: string): Promise<void> {
+  await waitFor(() => page.eval<boolean>(`!!document.querySelector(".recorder")`), "hotkey recorder").catch(() => undefined);
+  check(await page.eval<boolean>(`!!document.querySelector(".recorder")`), `${where}: hotkey recorder opens`);
+  await page.click(`[...document.querySelectorAll(".recorder button")].find(button => button.textContent.trim() === "Manual Setup")`, `${where}: Manual Setup tab`);
+  // The action may already have a hotkey, so a modifier can be on.
+  for (const name of ["Shift", "Ctrl", "Win", "Alt"]) {
+    const button = `[...document.querySelectorAll(".recorder-manual button")].find(button => button.textContent.trim() === "${name}")`;
+    const on = await page.eval<boolean>(`${button}?.getAttribute("aria-pressed") === "true" || ${button}?.getAttribute("aria-checked") === "true"`);
+    if (on !== modifiers.includes(name)) await page.click(button, `${where}: ${name} modifier`);
+  }
+  await page.click(`document.querySelector('.recorder-manual .ui-dropdown[aria-label="Key"]')`, `${where}: Key dropdown`);
+  const option = `[...document.querySelectorAll('[role="listbox"] [role="option"]')].find(option => option.textContent.replace("✓", "").trim() === "${key}")`;
+  check(await page.eval<boolean>(`!!${option}`), `${where}: Key dropdown lists ${key}`);
+  await page.click(option, `${where}: key ${key}`);
+  const shown = await page.eval<string>(`document.querySelector(".display-keys")?.getAttribute("aria-label") ?? ""`);
+  check([...modifiers, key].every(part => new RegExp(`\\b${part}\\b`).test(shown)), `${where}: recorder shows ${[...modifiers, key].join(" + ")} ("${shown}")`);
+  await page.click(`[...document.querySelectorAll(".recorder button")].find(button => /^(Save|Replace)$/.test(button.textContent.trim()))`, `${where}: Save in the recorder`);
+  await sleep(400);
+  check(await page.eval<boolean>(`!document.querySelector(".recorder")`), `${where}: the recorder closes after Save`);
+}
+
+/** Chooses an option of the open dropdown list: the first one whose text passes the test, else the first one not selected. */
+async function chooseOption(page: Page, pattern: string, where: string): Promise<string> {
+  const option = `(() => { const options = [...document.querySelectorAll('[role="listbox"] [role="option"]:not([aria-disabled="true"])')]; return options.find(option => new RegExp(${JSON.stringify(pattern)}).test(option.textContent)) ?? options.find(option => option.getAttribute("aria-selected") !== "true"); })()`;
+  const text = await page.eval<string>(`${option}?.textContent.replace("✓", "").trim() ?? ""`);
+  if (text) await page.click(option, `${where}: option ${text}`);
+  else check(false, `${where}: the list has an option`);
+  await sleep(150);
+  return text;
+}
+
 async function openPage(page: Page, name: string): Promise<boolean> {
   const selector = `[...document.querySelectorAll(".nav-item")].find(item => item.textContent.trim() === ${JSON.stringify(name)})`;
   if (!(await page.click(selector, `navigation ${name}`))) return false;
@@ -192,27 +224,50 @@ async function main(): Promise<void> {
     await openPage(page, "Synthetic Workspaces");
     const assign = `document.querySelector(".hotkey-control .hotkey-assign")`;
     if (await page.click(assign, "Synthetic Workspaces: hotkey button")) {
-      await waitFor(() => page.eval<boolean>(`!!document.querySelector(".recorder")`), "hotkey recorder").catch(() => undefined);
-      check(await page.eval<boolean>(`!!document.querySelector(".recorder")`), "hotkey recorder opens");
-      await page.click(`[...document.querySelectorAll(".recorder button")].find(button => button.textContent.trim() === "Manual Setup")`, "Manual Setup tab");
-      // Set the modifiers to exactly Ctrl + Alt. The action may already have a hotkey, so a modifier can be on.
-      for (const name of ["Shift", "Ctrl", "Win", "Alt"]) {
-        const button = `[...document.querySelectorAll(".recorder-manual button")].find(button => button.textContent.trim() === "${name}")`;
-        const on = await page.eval<boolean>(`${button}?.getAttribute("aria-pressed") === "true" || ${button}?.getAttribute("aria-checked") === "true"`);
-        if (on !== (name === "Ctrl" || name === "Alt")) await page.click(button, `${name} modifier`);
-      }
-      await page.click(`document.querySelector('.recorder-manual .ui-dropdown[aria-label="Key"]')`, "Key dropdown");
-      const optionK = `[...document.querySelectorAll('[role="listbox"] [role="option"]')].find(option => option.textContent.replace("✓", "").trim() === "K")`;
-      check(await page.eval<boolean>(`!!${optionK}`), "Key dropdown lists K");
-      await page.click(optionK, "key K");
-      const shown = await page.eval<string>(`document.querySelector(".display-keys")?.getAttribute("aria-label") ?? ""`);
-      check(/Ctrl/.test(shown) && /Alt/.test(shown) && /K/.test(shown), `recorder shows Ctrl + Alt + K ("${shown}")`);
-      await page.click(`[...document.querySelectorAll("button")].find(button => /^(Save|Replace)$/.test(button.textContent.trim()))`, "Save in the recorder");
-      await sleep(400);
-      check(await page.eval<boolean>(`!document.querySelector(".recorder")`), "the recorder closes after Save");
+      await recordManual(page, ["Ctrl", "Alt"], "K", "Synthetic Workspaces");
       const saved = await page.eval<string[]>(`[...document.querySelectorAll(".hotkey-control .hotkey-assign")].map(button => button.getAttribute("aria-label") ?? "")`);
       check(saved.some(text => /Ctrl/.test(text) && /Alt/.test(text) && /\bK\b/.test(text)), `the action shows Ctrl + Alt + K (${saved.join(" | ")})`);
     }
+
+    // Hotkeys page: change the action of a binding, remove a binding, add a new one, and the top stays in place while the list scrolls.
+    await openPage(page, "Hotkeys");
+    const row = (hotkey: string) => `document.querySelector('.shortcut-row[data-hotkey="${hotkey}"]')`;
+    const target = "#!Up";
+    const actionBefore = await page.eval<string>(`${row(target)}?.dataset.actionName ?? ""`);
+    if (await page.click(`${row(target)}?.querySelector(".shortcut-change-action")`, "Hotkeys: pencil of Win+Alt+Up")) {
+      await page.click(`${row(target)}?.querySelector(".ui-dropdown")`, "Hotkeys: action dropdown");
+      const chosen = await chooseOption(page, "Restore all", "Hotkeys: action");
+      if (await page.eval<boolean>(`!!${row(target)}?.querySelector('.ui-dropdown[aria-label="Command"]')`)) {
+        await page.click(`${row(target)}?.querySelector('.ui-dropdown[aria-label="Command"]')`, "Hotkeys: command dropdown");
+        await chooseOption(page, ".", "Hotkeys: command");
+      }
+      await page.click(`[...${row(target)}?.querySelectorAll("button") ?? []].find(button => button.textContent.trim() === "Save")`, "Hotkeys: Save action");
+      await sleep(400);
+      const actionAfter = await page.eval<string>(`${row(target)}?.dataset.actionName ?? ""`);
+      check(actionAfter && actionAfter !== actionBefore && !(await page.eval<boolean>(`!!document.querySelector(".shortcut-row.is-editing")`)), `Hotkeys: Win+Alt+Up gets another action (${actionBefore} to ${actionAfter}, chosen "${chosen}")`);
+    }
+    const removed = "^!+F12";
+    if (await page.click(`${row(removed)}?.querySelector(".hotkey-remove")`, "Hotkeys: remove Ctrl+Alt+Shift+F12")) {
+      await page.click(`[...document.querySelectorAll("button")].find(button => button.textContent.trim() === "Remove hotkey")`, "Hotkeys: confirm removal");
+      await sleep(400);
+      check(await page.eval<boolean>(`!${row(removed)}`), "Hotkeys: the removed binding leaves the list");
+    }
+    const countBefore = await page.eval<number>(`document.querySelectorAll(".shortcut-row").length`);
+    if (await page.click(`[...document.querySelectorAll(".hotkeys-toolbar button")].find(button => button.textContent.trim() === "Add hotkey")`, "Hotkeys: Add hotkey")) {
+      await page.click(`document.querySelector(".hotkeys-new .ui-dropdown")`, "Hotkeys: action for the new hotkey");
+      await chooseOption(page, "Toggle always on top", "Hotkeys: new action");
+      await recordManual(page, ["Ctrl", "Shift"], "J", "Hotkeys: new hotkey");
+      const added = await page.eval<number>(`document.querySelectorAll(".shortcut-row").length`);
+      check(added === countBefore + 1 && await page.eval<boolean>(`[...document.querySelectorAll(".shortcut-row")].some(row => /^[\\^+]{2}j$/i.test(row.dataset.hotkey ?? "") && row.dataset.actionName === "ToggleWindowOnTop")`), `Hotkeys: Add hotkey adds one binding (${countBefore} to ${added})`);
+    }
+    // A short window, so the list scrolls under the fixed top.
+    await page.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 320, deviceScaleFactor: 1, mobile: false });
+    await sleep(200);
+    const pinned = await page.eval<{ scrolled: number; top: number; content: number }>(`(() => { const content = document.querySelector(".settings-content"); content.scrollTop = content.scrollHeight; const top = document.querySelector(".hotkeys-top").getBoundingClientRect().top; return { scrolled: content.scrollTop, top, content: content.getBoundingClientRect().top }; })()`);
+    check(pinned.scrolled > 0 && Math.abs(pinned.top - pinned.content) < 2, `Hotkeys: the top stays in place while the list scrolls (scrolled ${pinned.scrolled}, top ${pinned.top.toFixed(1)}, content ${pinned.content.toFixed(1)})`);
+    await page.eval(`document.querySelector(".settings-content").scrollTop = 0`);
+    await page.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 800, deviceScaleFactor: 1, mobile: false });
+    await sleep(200);
 
     // Search: Ctrl+K focuses the search box.
     await page.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "k", code: "KeyK", windowsVirtualKeyCode: 75, modifiers: 2 });

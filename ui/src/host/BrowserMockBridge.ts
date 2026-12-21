@@ -210,8 +210,13 @@ export class BrowserMockBridge implements HostBridge {
     const failure = this.saveError("The hotkey was not saved.");
     if (failure) return failure;
     return this.change(data => {
-      data.state.hotkeys = (data.state.hotkeys ?? []).filter(entry => entry.hotKey !== oldHotKey && entry.hotKey !== hotKey);
-      data.state.hotkeys.push({ hotKey, action });
+      // A changed entry keeps its place in the list, as SaveHotkey in AKApp.ahk.
+      const list = data.state.hotkeys ?? [];
+      const idx = oldHotKey ? list.findIndex(entry => entry.hotKey === oldHotKey) : -1;
+      const kept = list.filter((entry, at) => at === idx || entry.hotKey !== hotKey);
+      const place = idx >= 0 ? kept.findIndex(entry => entry.hotKey === oldHotKey) : -1;
+      if (place >= 0) kept[place] = { hotKey, action }; else kept.push({ hotKey, action });
+      data.state.hotkeys = kept;
     });
   }
 

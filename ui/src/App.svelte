@@ -145,7 +145,7 @@
     {:else if store.page === PLUGINS_PAGE}
       <PluginsPage {store} />
     {:else if store.page === HOTKEYS_PAGE}
-      <HotkeysPage {store} />
+      <HotkeysPage />
     {:else if store.page === LOGS_PAGE}
       <LogsPage {store} />
     {:else if currentPluginPage}

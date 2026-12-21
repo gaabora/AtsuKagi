@@ -64,8 +64,8 @@ export function askRemoveActionHotkey(store: SettingsStore, action: PluginAction
   });
 }
 
-/** hotkey is the assignment to change, or "" for a new one. */
-export function openActionRecorder(store: SettingsStore, recorder: HotkeyRecorderModel, action: PluginAction, hotkey: string, trigger: HTMLElement | null): void {
+/** hotkey is the assignment to change, or "" for a new one. addNew keeps the other hotkeys of the action (the Hotkeys page adds one more). */
+export function openActionRecorder(store: SettingsStore, recorder: HotkeyRecorderModel, action: PluginAction, hotkey: string, trigger: HTMLElement | null, addNew = false): void {
   const name = `${action.action ?? ""}`.trim();
   recorder.open({
     title: `Assign ${action.label || name}`,
@@ -73,7 +73,7 @@ export function openActionRecorder(store: SettingsStore, recorder: HotkeyRecorde
     defaultHotkey: store.defaultHotkeyForAction(name),
     trigger,
     action: { name, handler: (hotkey && store.handlerForHotkey(hotkey)) || name, choices: action.firstArgChoices ?? [], help: `${action.description ?? ""}` },
-    save: (next, allowRisky, handler, takeFrom) => store.applyActionHotkey(name, next, hotkey, allowRisky, handler || name, takeFrom),
+    save: (next, allowRisky, handler, takeFrom) => store.applyActionHotkey(name, next, hotkey, allowRisky, handler || name, takeFrom, addNew),
     canTake: true,
     remove: hotkey ? removeTrigger => askRemoveActionHotkey(store, action, hotkey, removeTrigger, () => recorder.close()) : undefined,
     findConflict: conflictFinder(store, { hotkey }),

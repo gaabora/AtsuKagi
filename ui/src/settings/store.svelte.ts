@@ -209,14 +209,15 @@ export class SettingsStore {
    * Saves an action hotkey through the host, then updates the local list.
    * A replaced hotkey uses SaveHotkey; an action with an existing hotkey replaces that one; otherwise AddHotkey.
    * takeFrom is another action entry that has the hotkey now: ReplaceHotkey moves it in one step, or changes nothing.
+   * addNew adds one more entry for the action and keeps the hotkeys it has.
    */
-  async applyActionHotkey(actionName: string, hotkey: string, replaceHotkey: string, allowRisky: boolean, handler: string, takeFrom = ""): Promise<SaveResult> {
+  async applyActionHotkey(actionName: string, hotkey: string, replaceHotkey: string, allowRisky: boolean, handler: string, takeFrom = "", addNew = false): Promise<SaveResult> {
     const newRaw = `${hotkey ?? ""}`.trim();
     const replaceRaw = `${replaceHotkey ?? ""}`.trim();
     const action = `${handler || actionName || ""}`.trim();
     if (!newRaw) return { ok: false, error: "Hotkey cannot be empty." };
     const takeRaw = `${takeFrom ?? ""}`.trim();
-    const existing = replaceRaw ? "" : this.hotkeyEntries.find(entry => actionNameOf(entry.action) === actionName)?.hotKey ?? "";
+    const existing = replaceRaw || addNew ? "" : this.hotkeyEntries.find(entry => actionNameOf(entry.action) === actionName)?.hotKey ?? "";
     let result: HostResult;
     try {
       result = takeRaw ? await this.bridge.replaceHotkey(replaceRaw || existing, newRaw, action, takeRaw, allowRisky) : replaceRaw || existing ? await this.bridge.saveHotkey(replaceRaw || existing, newRaw, action, allowRisky) : await this.bridge.addHotkey(newRaw, action, allowRisky);
@@ -237,8 +238,23 @@ export class SettingsStore {
     return { ok: true };
   }
 
-  /** Removes an assigned hotkey through the host first; the local list changes only after success. */
-  async removeHotkey(hotkey: string): Promise<SaveResult> {
+  /** Gives an assigned hotkey another action (SaveHotkey with the same key). The list changes only after the host agrees. */
+  async changeHotkeyAction(hotkey: string, handler: string): Promise<SaveResult> {
+    const raw = `${hotkey ?? ""}`.trim();
+    const action = `${handler ?? ""}`.trim();
+    if (!raw || !action) return { ok: false, error: "Choose an action." };
+    let result: HostResult;
+    try {
+      result = await this.bridge.saveHotkey(raw, raw, action, true);
+    } catch (error) {
+      result = { ok: false, error: (error as Error).message };
+    }
+    if (!isOk(result)) return { ok: false, error: hostError(result, "Could not change the action. Try again.") };
+    if (this.state) this.state.hotkeys = (this.state.hotkeys ?? []).map(entry => `${entry.hotKey}`.trim() === raw ? { hotKey: entry.hotKey, action } : entry);
+    return { ok: true };
+  }
+
+  /** Removes an assigned hotkey through the host first; the local list changes only after success. */  async removeHotkey(hotkey: string): Promise<SaveResult> {
     const raw = `${hotkey ?? ""}`.trim();
     if (!raw) return { ok: false, error: "No hotkey to remove." };
     let result: HostResult;
