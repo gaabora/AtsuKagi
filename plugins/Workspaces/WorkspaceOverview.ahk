@@ -30,6 +30,7 @@ class WorkspaceOverview {
     this._items := []
     this._drag := 0
     this._sprites := 0
+    this._lift := 0
     this._busy := false
     this._gui := 0
     this._view := 0
@@ -108,6 +109,7 @@ class WorkspaceOverview {
     if (this._view)
       this._view.Hide()
     this._dropSprites()
+    this._dropLift()
     this._releaseItems(this._items)
     this._items := []
     if (this._gui)
@@ -174,9 +176,24 @@ class WorkspaceOverview {
     this._items.Push(item)
   }
 
-  _register(sourceHwnd) {
-    DllCall("dwmapi\DwmRegisterThumbnail", "Ptr", this._gui.Hwnd, "Ptr", sourceHwnd, "Ptr*", &thumbnail := 0)
+  _register(sourceHwnd, targetHwnd:=0) {
+    DllCall("dwmapi\DwmRegisterThumbnail", "Ptr", targetHwnd ? targetHwnd : this._gui.Hwnd, "Ptr", sourceHwnd, "Ptr*", &thumbnail := 0)
     return thumbnail
+  }
+
+  ; In a drag the picture of the window, its frame and its name are in this window above the page, so the outlines, names and dimming of the page do not cover them. WS_EX_NOREDIRECTIONBITMAP: it is transparent. It takes the pointer, so it is there only while a drag needs it: Haribol! itself follows the pointer then.
+  _liftHwnd() {
+    if (!this._lift) {
+      this._lift := Gui("+AlwaysOnTop -Caption +ToolWindow -DPIScale +E0x08200000 +Owner" this._view.Hwnd)
+      this._lift.Show("NA x" this._screen.Left " y" this._screen.Top " w" this._screen.Width " h" this._screen.Height)
+    }
+    return this._lift.Hwnd
+  }
+
+  _dropLift() {
+    if (this._lift)
+      this._lift.Destroy()
+    this._lift := 0
   }
 
   _releaseItems(items) {
@@ -310,7 +327,7 @@ class WorkspaceOverview {
     if (!drag || !drag.Moved || drag.Item.Hwnd != message["id"])
       return
     if (!this._sprites)
-      this._sprites := {Frame: this._register(this._view.Hwnd), Label: this._register(this._view.Hwnd)}
+      this._sprites := {Frame: this._register(this._view.Hwnd, this._liftHwnd()), Label: this._register(this._view.Hwnd, this._liftHwnd())}
     this._sprites.FrameSource := this._sourceRect(message["frame"])
     this._sprites.LabelSource := this._sourceRect(message["label"])
     this._sprites.X := message["offsetX"], this._sprites.Y := message["offsetY"]
@@ -341,6 +358,8 @@ class WorkspaceOverview {
       DllCall("dwmapi\DwmUnregisterThumbnail", "Ptr", this._sprites.Label)
     }
     this._sprites := 0
+    if (!this._drag)
+      this._dropLift()
   }
 
   _animate(fromCamera, toCamera) {
@@ -523,7 +542,7 @@ class WorkspaceOverview {
       drag.Moved := true
       drag.Source := this._edges(this._itemRect(drag.Item))
       this._dropSprites()
-      this._raise(drag.Item)
+      this._raise(drag.Item, true)
     }
     drag.PointerX := pointer.X, drag.PointerY := pointer.Y
     size := "", rects := Map()
@@ -704,6 +723,10 @@ class WorkspaceOverview {
           this._drop(other, other.Workspace, rect)
       }
     }
+    ; The picture goes below the page again, so the page shows the name and the outline above it. The sprites stay above until the page has them.
+    this._raise(item)
+    if (!this._sprites)
+      this._dropLift()
     this._draw(this._mapCamera())
     this._placeSprites(drag)
     this._view.Post("drag", "drag", 0)
@@ -735,8 +758,8 @@ class WorkspaceOverview {
     return WindowShape.Shift(rect, Max(screen.left - rect.left, Min(0, screen.right - rect.right)), Max(screen.top - rect.top, Min(0, screen.bottom - rect.bottom)))
   }
 
-  ; Windows draws a new picture above the others.
-  _raise(item) {
+  ; Windows draws a new picture above the others. isLifted: above the page too, for a drag.
+  _raise(item, isLifted:=false) {
     for idx, other in this._items {
       if (other = item) {
         this._items.RemoveAt(idx)
@@ -745,7 +768,8 @@ class WorkspaceOverview {
     }
     DllCall("dwmapi\DwmUnregisterThumbnail", "Ptr", item.Thumbnail)
     item.DeleteProp("Covered")
-    this._addItem(item)
+    item.Thumbnail := item.Window.Minimized ? 0 : this._register(item.Source, isLifted ? this._liftHwnd() : 0)
+    this._items.Push(item)
   }
 
   _workspaceAt(pointerX, pointerY) {
