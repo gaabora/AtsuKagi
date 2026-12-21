@@ -45,7 +45,7 @@
   const isBare = $derived(lifted && (lifted.minimized || places.get(lifted.id)?.iconOnly));
   const hovered = $derived(map?.items.find(item => item.id === target.id));
   const hoveredCell = $derived(map?.cells.find(cell => cell.workspace === target.workspace));
-  /** The pointer is on an icon in the row at the bottom of a workspace. Such a window gets no buttons there: they would lie on other icons. Its name is above the row, in the middle of its group. */
+  /** The pointer is on an icon in the row at the bottom of a workspace. Such a window gets no buttons there: they would lie on other icons. Its name is above the row, in the middle of its group, and the other icons of that workspace go away, so the name is free. */
   let isInRow = $state(false);
   const rowTitle = $derived.by(() => {
     if (!isInRow || !hovered || !hoveredCell) return undefined;
@@ -236,7 +236,7 @@
     {#each map.items as item (item.id)}
       {#if item.labelled}
         {@const place = followDrag(item, places.get(item.id) ?? { left: 0, top: 0, iconOnly: false }, drag)}
-        <div class="label" class:icon-only={place.iconOnly} class:minimized={item.minimized} class:dragged={item.id === drag?.id} class:goal={item.id === goal} class:out={isOut(item.id)} class:away={isLifted && item.id === lifted?.id || isUnder(item, place)} bind:this={labels[item.id]} data-workspace={item.workspace} data-id={item.id} data-row={place.inRow || undefined} style:left={`${place.left}px`} style:top={`${place.top}px`}>
+        <div class="label" class:icon-only={place.iconOnly} class:minimized={item.minimized} class:dragged={item.id === drag?.id} class:goal={item.id === goal} class:out={isOut(item.id)} class:away={isLifted && item.id === lifted?.id || isUnder(item, place) || Boolean(rowTitle) && item.workspace === hovered?.workspace && !place.inRow} bind:this={labels[item.id]} data-workspace={item.workspace} data-id={item.id} data-row={place.inRow || undefined} style:left={`${place.left}px`} style:top={`${place.top}px`}>
           {@render labelContent(item)}
         </div>
       {/if}
