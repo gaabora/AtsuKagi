@@ -11,6 +11,7 @@ class WorkspaceSwitcher {
     this._lastFocus := Map()   ; workspace -> window
     this._looks := Map()       ; workspace -> {Name, Color}
     this._foreground := 0
+    this._beforeTaskbar := 0  ; the window that had the focus before the taskbar got it
     this.OnChanged := 0
   }
 
@@ -70,11 +71,18 @@ class WorkspaceSwitcher {
 
   ; The user chose a window with the taskbar or Alt+Tab: go to its workspace.
   OnForeground(windowHwnd) {
+    ; Keep the order of the events, also of old ones: the next event must know which window had the focus before it.
+    ; Example: after a click in the tray, the hidden window of a tray menu has the focus. When the menu closes, Windows picks the next window itself.
+    previousHwnd := this._foreground
+    if (this._windows.IsTaskbar(windowHwnd) && !this._windows.IsTaskbar(previousHwnd))
+      this._beforeTaskbar := previousHwnd
+    this._foreground := windowHwnd
     ; An old event: something else has the focus now. To follow it would jump back to the old workspace.
     if (this._windows.Foreground() != windowHwnd)
       return
-    previousHwnd := this._foreground
-    this._foreground := windowHwnd
+    ; A click on the taskbar gives it the focus first. What counts is the window before it: a click on the button of the active window minimizes it, and Windows then picks the next window itself.
+    if (this._windows.IsTaskbar(previousHwnd))
+      previousHwnd := this._beforeTaskbar
     workspace := this._homes.Get(this._windows.RootOf(windowHwnd), this.Active)
     if (workspace = this.Active)
       return

@@ -59,8 +59,8 @@ class Workspaces extends AKPlugin {
       this._switcher.Restore(FileRead(this._statePath, "UTF-8"))
     this._switcher.Arrange()
     this._eventCallback := CallbackCreate(ObjBindMethod(this, "_onForegroundEvent"), , 7)
-    ; Only the change of the active window, from other processes. No other event is needed.
-    this._eventHook := DllCall("SetWinEventHook", "UInt", 3, "UInt", 3, "Ptr", 0, "Ptr", this._eventCallback, "UInt", 0, "UInt", 0, "UInt", 2, "Ptr")
+    ; Only the change of the active window. No other event is needed. Windows of Haribol count too (no WINEVENT_SKIPOWNPROCESS): its tray menu and settings window take the focus, and the window that Windows picks after them is not a choice of the user.
+    this._eventHook := DllCall("SetWinEventHook", "UInt", 3, "UInt", 3, "Ptr", 0, "Ptr", this._eventCallback, "UInt", 0, "UInt", 0, "UInt", 0, "Ptr")
     ; Windows moves windows when a monitor changes. Put them back when it is done.
     this._arrangeTimer := ObjBindMethod(this._switcher, "Arrange")
     OnMessage(0x7E, (*) => SetTimer(this._arrangeTimer, -1500))

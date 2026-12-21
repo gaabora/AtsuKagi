@@ -64,6 +64,8 @@ class FakeWindows {
   Foreground() => this.Focused
   RootOf(windowHwnd) => (window := this.Find(windowHwnd)) ? window.Root : windowHwnd
   IsShown(windowHwnd) => (window := this.Find(windowHwnd)) ? !window.Minimized : false
+  ; 900 is the taskbar, 901 a hidden window of Haribol (its tray menu). Neither is in List().
+  IsTaskbar(windowHwnd) => windowHwnd = 900
   Exists(windowHwnd) => !!this.Find(windowHwnd)
   ProcessOf(windowHwnd) => this.Find(windowHwnd) ? 500 : 0
 
@@ -144,6 +146,43 @@ class WorkspacesTests {
     windows.Focused := 1
     switcher.OnForeground(1)
     Yunit.Assert(switcher.Active = 2 && windows.Focused = 0)
+  }
+
+  T21_MinimizingWithTheTaskbarStaysOnTheWorkspace() {
+    windows := FakeWindows(1)
+    switcher := WorkspaceSwitcher(windows)
+    switcher.Switch(2)
+    windows.Open(2)
+    switcher.Read()
+    switcher.OnForeground(2)
+    windows.Focused := 900
+    switcher.OnForeground(900)
+    windows.Find(2).Minimized := true
+    windows.Focused := 1
+    switcher.OnForeground(1)
+    Yunit.Assert(switcher.Active = 2, "Windows picked window 1 after the minimize")
+    windows.Find(2).Minimized := false
+    windows.Focused := 2
+    switcher.OnForeground(2)
+    windows.Focused := 900
+    switcher.OnForeground(900)
+    windows.Focused := 1
+    switcher.OnForeground(1)
+    Yunit.Assert(switcher.Active = 1, "a click on the button of window 1 still goes to its workspace")
+  }
+
+  T22_TheTrayMenuOfHaribolDoesNotSwitch() {
+    windows := FakeWindows(1)
+    switcher := WorkspaceSwitcher(windows)
+    switcher.Switch(2)
+    windows.Open(2)
+    switcher.Read()
+    switcher.OnForeground(2)
+    switcher.OnForeground(900)  ; old events: the menu has the focus now
+    switcher.OnForeground(901)
+    windows.Focused := 1
+    switcher.OnForeground(1)
+    Yunit.Assert(switcher.Active = 2 && windows.Focused = 2, "after the menu Windows picked window 1; the focus goes back to the workspace")
   }
 
   T07_ARestartKeepsTheWorkspaces() {
