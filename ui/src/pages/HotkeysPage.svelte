@@ -10,6 +10,7 @@
   import { actionChoiceFor, actionNameOf, handlerWithChoice, humanizeHotkey, humanizeLabel } from "../settings/hotkeys";
   import type { PluginAction } from "../settings/types";
   import { useAppContext } from "../context";
+  import { tick } from "svelte";
 
   const { store, recorder } = useAppContext();
   const PENCIL = "M3 17.25V21h3.75L17.81 9.94l-3.75-3.75zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75z";
@@ -92,6 +93,18 @@
     cancelEdit();
   }
 
+  /** Removes after a confirmation. Then the focus goes to the next row, else the row before, else Add hotkey. */
+  function askRemove(row: Row, trigger: HTMLElement): void {
+    const order = groups.flatMap(group => group.rows.map(item => item.hotkey));
+    const at = order.indexOf(row.hotkey);
+    const neighbor = order[at + 1] ?? order[at - 1] ?? "";
+    askRemoveActionHotkey(store, { ...row.action, label: row.label }, row.hotkey, trigger, async () => {
+      await tick();
+      const next = neighbor ? document.querySelector<HTMLElement>(`.shortcut-row[data-hotkey="${CSS.escape(neighbor)}"] .hotkey-assign`) : null;
+      (next ?? addButton?.querySelector<HTMLElement>("button"))?.focus();
+    });
+  }
+
   // --- Adding a binding: choose the action, then the recorder takes the keys and the command ---
   let adding = $state(false);
   let addButton = $state<HTMLElement | null>(null);
@@ -154,7 +167,7 @@
                   {#if row.detail}<small>{row.detail}</small>{/if}
                 </span>
                 <div class="shortcut-controls">
-                  <HotkeyControl hotkey={row.hotkey} label={row.label} onAssign={trigger => openActionRecorder(store, recorder, row.action, row.hotkey, trigger)} onRemove={trigger => askRemoveActionHotkey(store, { ...row.action, label: row.label }, row.hotkey, trigger)} />
+                  <HotkeyControl hotkey={row.hotkey} label={row.label} onAssign={trigger => openActionRecorder(store, recorder, row.action, row.hotkey, trigger)} onRemove={trigger => askRemove(row, trigger)} />
                   <Button variant="icon" filled={false} path={PENCIL} class="shortcut-change-action" label={`Change action of ${humanizeHotkey(row.hotkey)}`} onclick={() => startEdit(row)} />
                 </div>
               {/if}

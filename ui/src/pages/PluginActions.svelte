@@ -1,7 +1,8 @@
 <script lang="ts">
-  // Plugin actions grouped by category. Each action shows its hotkeys, or one empty Assign hotkey control.
+  // Plugin actions grouped by category. Each action shows its hotkeys and one "+ hotkey" control that adds one more (addNew keeps the others).
   import HotkeyControl from "../hotkeys/HotkeyControl.svelte";
   import { useAppContext } from "../context";
+  import { tick } from "svelte";
   import { askRemoveActionHotkey, openActionRecorder } from "../hotkeys/assign";
   import SettingsIcon from "../SettingsIcon.svelte";
   import { categoryIcon } from "../icons";
@@ -9,6 +10,12 @@
 
   let { pluginId, actions }: { pluginId: string; actions: PluginAction[] } = $props();
   const { store, recorder } = useAppContext();
+
+  /** After a removal the focus goes to the first key button of the same action, which is "+ hotkey" when none is left. */
+  async function focusAction(name: string): Promise<void> {
+    await tick();
+    document.querySelector<HTMLElement>(`.action-row[data-action-name="${CSS.escape(name)}"] .hotkey-assign`)?.focus();
+  }
 
   const groups = $derived.by(() => {
     const grouped = new Map<string, PluginAction[]>();
@@ -37,8 +44,8 @@
             {#if action.description}<small>{action.description}</small>{/if}
           </div>
           <div class="action-hotkeys">
-            {#each hotkeys.length ? hotkeys : [""] as hotkey (hotkey)}
-              <HotkeyControl {hotkey} {label} onAssign={trigger => openActionRecorder(store, recorder, action, hotkey, trigger)} onRemove={trigger => askRemoveActionHotkey(store, action, hotkey, trigger)} />
+            {#each [...hotkeys, ""] as hotkey (hotkey)}
+              <HotkeyControl {hotkey} {label} onAssign={trigger => openActionRecorder(store, recorder, action, hotkey, trigger, !hotkey && hotkeys.length > 0)} onRemove={trigger => askRemoveActionHotkey(store, action, hotkey, trigger, () => focusAction(action.action))} />
             {/each}
           </div>
         </div>
