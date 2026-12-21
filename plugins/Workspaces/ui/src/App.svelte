@@ -199,11 +199,13 @@
         {/each}
       </defs>
       {#each frames as { id, workspace, rect, pinned, framed, above } (id)}
+        <!-- Thin in a workspace that is neither the current one nor under the pointer. -->
+        {@const width = id === goal || id === drag?.id || target.workspace === workspace || map.cells.some(cell => cell.active && cell.workspace === workspace) ? frameWidth : 2}
         <g clip-path={id === drag?.id ? undefined : `url(#cell-${workspace})`}>
           <g class="frame" class:pinned class:last={active.has(id)} class:lit={target.workspace === workspace} class:goal={id === goal} class:bare={!framed} class:out={id !== goal && isOut(id)} mask={above.length ? `url(#window-${id})` : undefined}>
-            {@render ring(rect, frameWidth)}
+            {@render ring(rect, width)}
             <!-- A pinned window that is also the last active one shows both colors. -->
-            {#if pinned && active.has(id) && id !== goal}<g class="mark">{@render ring(rect, frameWidth / 2)}</g>{/if}
+            {#if pinned && active.has(id) && id !== goal}<g class="mark">{@render ring(rect, width / 2)}</g>{/if}
           </g>
         </g>
       {/each}
