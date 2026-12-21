@@ -251,6 +251,7 @@ async function main(): Promise<void> {
       await page.click(`[...document.querySelectorAll("button")].find(button => button.textContent.trim() === "Remove hotkey")`, "Hotkeys: confirm removal");
       await sleep(400);
       check(await page.eval<boolean>(`!${row(removed)}`), "Hotkeys: the removed binding leaves the list");
+      check(await page.eval<boolean>(`!!document.activeElement?.matches(".shortcut-row .hotkey-assign")`), `Hotkeys: after a removal the focus is on a neighbor row (${await page.eval<string>(`document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName`)})`);
     }
     const countBefore = await page.eval<number>(`document.querySelectorAll(".shortcut-row").length`);
     if (await page.click(`[...document.querySelectorAll(".hotkeys-toolbar button")].find(button => button.textContent.trim() === "Add hotkey")`, "Hotkeys: Add hotkey")) {
@@ -260,6 +261,32 @@ async function main(): Promise<void> {
       const added = await page.eval<number>(`document.querySelectorAll(".shortcut-row").length`);
       check(added === countBefore + 1 && await page.eval<boolean>(`[...document.querySelectorAll(".shortcut-row")].some(row => /^[\\^+]{2}j$/i.test(row.dataset.hotkey ?? "") && row.dataset.actionName === "ToggleWindowOnTop")`), `Hotkeys: Add hotkey adds one binding (${countBefore} to ${added})`);
     }
+    // Plugin page: "+ hotkey" after the hotkeys of an action adds one more and keeps the others; after a removal the focus stays on that action.
+    await openPage(page, "Window Manager");
+    const actionRow = `document.querySelector('.action-row[data-action-name="ToggleWindowOnTop"]')`;
+    const keysOf = () => page.eval<string[]>(`[...${actionRow}?.querySelectorAll(".hotkey-control[data-hotkey]") ?? []].map(control => control.dataset.hotkey)`);
+    const keysBefore = await keysOf();
+    if (await page.click(`[...${actionRow}?.querySelectorAll(".hotkey-control:not([data-hotkey]) .hotkey-assign") ?? []].at(-1)`, "Window Manager: + hotkey")) {
+      await recordManual(page, ["Ctrl", "Shift"], "L", "Window Manager: another hotkey");
+      const keysAfter = await keysOf();
+      check(keysAfter.length === keysBefore.length + 1 && keysBefore.every(key => keysAfter.includes(key)), `Window Manager: + hotkey adds one and keeps the others (${keysBefore.join(", ")} to ${keysAfter.join(", ")})`);
+      const added = keysAfter.find(key => !keysBefore.includes(key)) ?? "";
+      if (added && await page.click(`${actionRow}?.querySelector('.hotkey-control[data-hotkey="${added}"] .hotkey-remove')`, "Window Manager: remove the added hotkey")) {
+        await page.click(`[...document.querySelectorAll("button")].find(button => button.textContent.trim() === "Remove hotkey")`, "Window Manager: confirm removal");
+        await sleep(400);
+        check(await page.eval<boolean>(`!!document.activeElement?.closest('.action-row[data-action-name="ToggleWindowOnTop"]')`), "Window Manager: after a removal the focus stays on the action");
+      }
+    }
+    // A long page in a short window: the page title stays at the top.
+    await openPage(page, "General");
+    await page.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 320, deviceScaleFactor: 1, mobile: false });
+    await sleep(200);
+    const title = await page.eval<{ scrolled: number; top: number; content: number }>(`(() => { const content = document.querySelector(".settings-content"); content.scrollTop = content.scrollHeight; const top = content.querySelector(":scope > .page-header").getBoundingClientRect().top; return { scrolled: content.scrollTop, top, content: content.getBoundingClientRect().top }; })()`);
+    check(title.scrolled > 0 && Math.abs(title.top - title.content) < 2, `General: the page title stays at the top while the page scrolls (scrolled ${title.scrolled}, top ${title.top.toFixed(1)}, content ${title.content.toFixed(1)})`);
+    await page.eval(`document.querySelector(".settings-content").scrollTop = 0`);
+    await page.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 800, deviceScaleFactor: 1, mobile: false });
+    await openPage(page, "Hotkeys");
+
     // A short window, so the list scrolls under the fixed top.
     await page.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 320, deviceScaleFactor: 1, mobile: false });
     await sleep(200);
