@@ -10,6 +10,8 @@ class AKGui extends AKBase {
   _hotkeyRecorder := unset
   _recordingSuspendedByRecorder := false
   _settingsOpenPage := ""
+  ; True while the new settings page (ui/) has unsaved changes. Only that page sets it, through SetCloseGuard.
+  _settingsCloseGuard := false
   _settingsPageRequest := 0
   _settingsRequestSequence := 0
   _workspaceActionRequest := 0
@@ -105,6 +107,10 @@ class AKGui extends AKBase {
     nw.AddCallbackToScript("SaveHotkey", (wv, oldHotKey:="", hotKey:="", action:="", allowRiskyHotkeys:=0) => this._saveHotkey(oldHotKey, hotKey, action, allowRiskyHotkeys))
     nw.AddCallbackToScript("RemoveHotkey", (wv, hotKey:="") => this._removeHotkey(hotKey))
     nw.AddCallbackToScript("AddHotkey", (wv, hotKey:="", action:="", allowRiskyHotkeys:=0) => this._addHotkey(hotKey, action, allowRiskyHotkeys))
+    ; New settings page (ui/): moves a hotkey from another action in one step. The legacy page does not use it.
+    nw.AddCallbackToScript("ReplaceHotkey", (wv, oldHotKey:="", hotKey:="", action:="", takeFromHotKey:="", allowRiskyHotkeys:=0) => this.App.ReplaceHotkey(oldHotKey, hotKey, action, takeFromHotKey, allowRiskyHotkeys))
+    ; New settings page (ui/): the page says when it has unsaved changes, so closing the window asks the page first.
+    nw.AddCallbackToScript("SetCloseGuard", (wv, active:=0) => this._setSettingsCloseGuard(active))
     nw.AddCallbackToScript("StartHotkeyRecording", (wv, optionsJson:="") => this._startHotkeyRecording(nw, optionsJson))
     nw.AddCallbackToScript("StopHotkeyRecording", (wv, *) => this._stopHotkeyRecording())
     nw.AddCallbackToScript("TogglePlugin", (wv, pluginId:="", enabled:=1) => this._togglePlugin(pluginId, enabled))
@@ -120,7 +126,7 @@ class AKGui extends AKBase {
     ; Populate form after page finishes loading
     nw.DOMContentLoaded((ICoreWebView2, Args) => this._onSettingsDocumentReady(nw))
 
-    nw.OnEvent("Close", (*) => this._closeSettings(nw))
+    nw.OnEvent("Close", (*) => this._onSettingsWindowClose(nw))
     this._traceSettingsStartup("Navigate begin")
     nw.Navigate(this._settingsPagePath())
     this._traceSettingsStartup("Navigate end")
@@ -602,10 +608,28 @@ class AKGui extends AKBase {
     return selectedPath
   }
 
+  _setSettingsCloseGuard(active) {
+    activeText := StrLower(Trim("" active))
+    this._settingsCloseGuard := active = true || activeText = "1" || activeText = "true"
+    return true
+  }
+
+  ; Alt+F4 and other window closes. With unsaved changes the new page asks the user first and then calls CloseSettings itself.
+  _onSettingsWindowClose(view) {
+    if (this._settingsCloseGuard && IsObject(this._settingsGui) && this._settingsGui = view) {
+      try {
+        view.ExecuteScriptAsync("window.SettingsPageBridge && window.SettingsPageBridge.requestClose && window.SettingsPageBridge.requestClose()")
+        return true
+      }
+    }
+    return this._closeSettings(view)
+  }
+
   _closeSettings(view:=0) {
     if (!IsObject(this._settingsGui) || (IsObject(view) && this._settingsGui != view))
       return true
     view := this._settingsGui
+    this._settingsCloseGuard := false
     try this._saveSettingsWindowBounds()
     this._stopSettingsBoundsTracking()
     this._cancelPendingWorkspaceSettingsAction()

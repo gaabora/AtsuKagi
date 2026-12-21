@@ -4,6 +4,8 @@
 
 - Own the HTML, CSS, and JavaScript settings interface hosted by `AKGui.ahk`.
 
+- This old settings UI and its code in `AKGui.ahk` (`SettingsUi=legacy`) stay. Do not delete it, move it to `.deleted/`, or change it. The new Svelte UI is in `ui/`.
+
 ## Ownership
 
 - `settings.html` and `settings.css` own the page shell and styling.

@@ -2113,6 +2113,60 @@ class AKApp extends AKBase {
     return this._jsonAtomicResult(true, "", Map("problems", []))
   }
 
+  ; Moves a hotkey from another action to this action in one step: the other entry loses the hotkey and this action gets it, or nothing changes.
+  ; oldHotKey is the current hotkey of this action ("" for a new entry). takeFromHotKey is the entry that has the hotkey now.
+  ReplaceHotkey(oldHotKey, hotKey, action, takeFromHotKey, allowRiskyHotkeys := false) {
+    entries := this._hotkeyEntriesFromConfig()
+    oldHotKeyText := Trim("" oldHotKey)
+    takeFromText := Trim("" takeFromHotKey)
+    takeIdx := this._findHotkeyEntryIndex(entries, takeFromText)
+    if (takeFromText = "" || takeIdx < 0 || takeIdx >= entries.Length)
+      return this._jsonAtomicResult(false, takeFromText ? "Hotkey to take was not found: " takeFromText : "Missing hotkey to take")
+    oldIdx := oldHotKeyText = "" ? -1 : this._findHotkeyEntryIndex(entries, oldHotKeyText)
+    if (oldHotKeyText != "" && (oldIdx < 0 || oldIdx >= entries.Length))
+      return this._jsonAtomicResult(false, "Hotkey to replace was not found: " oldHotKeyText)
+
+    takenEntry := entries[takeIdx + 1]
+    oldEntry := oldIdx >= 0 ? entries[oldIdx + 1] : 0
+    candidate := []
+    candidateOldIdx := -1
+    for idx, entry in entries {
+      if (idx - 1 = takeIdx)
+        continue
+      if (idx - 1 = oldIdx)
+        candidateOldIdx := candidate.Length
+      candidate.Push(entry)
+    }
+    problems := this._validateHotkeyEntry(hotKey, action, candidate, candidateOldIdx, allowRiskyHotkeys)
+    if (problems.Length > 0)
+      return this._jsonAtomicResult(false, "Hotkey validation failed", Map("problems", problems))
+
+    runHotkeyActionFn := this._runHotkeyAction.bind(this)
+    this._unbindAssignedHotkeyByRaw(takenEntry["hotKey"])
+    if (IsObject(oldEntry))
+      this._unbindAssignedHotkeyByRaw(oldEntry["hotKey"])
+    bindResult := this.BindHotkey(hotKey, runHotkeyActionFn, action)
+    if (bindResult != 0) {
+      ; Restore both previous bindings, so nothing changes.
+      for restoreEntry in [takenEntry, oldEntry] {
+        if (IsObject(restoreEntry) && restoreEntry.Has("hotKey") && restoreEntry.Has("action") && restoreEntry["hotKey"] != "" && restoreEntry["action"] != "")
+          this.BindHotkey(restoreEntry["hotKey"], runHotkeyActionFn, restoreEntry["action"])
+      }
+      return this._jsonAtomicResult(false, "Hotkey bind failed", Map("problems", ["" bindResult]))
+    }
+
+    newEntry := Map("hotKey", "" hotKey, "action", "" action)
+    if (candidateOldIdx >= 0)
+      candidate[candidateOldIdx + 1] := newEntry
+    else
+      candidate.Push(newEntry)
+    this._saveHotkeyEntries(candidate)
+    this.Config.Save()
+    this.outputDebugLine(AKApp.LOG_DEBUG, "Config written to disk", Map("source", "core"))
+    this.outputDebugLine(AKApp.LOG_DEBUG, "Hotkey moved: " takeFromText " (" takenEntry["action"] ") -> " hotKey " -> " action, Map("source", "hotkeys", "settingRef", Map("page", "hotkeys", "hotKey", hotKey)))
+    return this._jsonAtomicResult(true, "", Map("problems", []))
+  }
+
   TogglePlugin(pluginId, enabled) {
     pluginIdText := Trim("" pluginId)
     if (pluginIdText = "")
