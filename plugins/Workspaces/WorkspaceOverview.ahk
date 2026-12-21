@@ -82,8 +82,8 @@ class WorkspaceOverview {
     this._postIcons()
   }
 
-  ; Close, and go to a workspace when one is given. The windows move behind the map while it zooms.
-  Close(workspace:=0, windowHwnd:=0) {
+  ; Close, and go to a workspace when one is given. The windows move behind the map while it zooms. With isFocusKept the window that has the focus keeps it.
+  Close(workspace:=0, windowHwnd:=0, isFocusKept:=false) {
     if (!this.IsOpen || this._busy)
       return
     this._busy := true
@@ -92,7 +92,10 @@ class WorkspaceOverview {
       if (item := this._itemOf(windowHwnd))
         item.DeleteProp("Covered")
       this._view.Post("hide")
-      this._switcher.Switch(workspace ? workspace : this._switcher.Active, windowHwnd)
+      if (isFocusKept)
+        this._switcher.Arrange()
+      else
+        this._switcher.Switch(workspace ? workspace : this._switcher.Active, windowHwnd)
       this._animate(this._mapCamera(), this._cameraOf(this._switcher.Active))
     } finally {
       this._destroy()

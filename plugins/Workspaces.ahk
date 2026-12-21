@@ -182,6 +182,9 @@ class Workspaces extends AKPlugin {
   _followForeground(windowHwnd) {
     if (!this._overview.IsOpen)
       this._switcher.OnForeground(windowHwnd)
+    ; Another program took the focus, for example the task manager. The overview is above all windows, so it goes away, and that program keeps the focus.
+    else if (this._windows.Foreground() = windowHwnd && this._windows.ProcessOf(windowHwnd) != ProcessExist())
+      this._overview.Close(0, 0, true)
   }
 
   _save() {

@@ -38,6 +38,7 @@ Eight workspaces and an overview, without a panel, tray, tiles or wallpaper. It 
 - An icon in the row at the bottom of a workspace (`Place.inRow`) gets no window buttons, because they would lie on other icons. Its name is above the row, in the middle of its group.
 - A label never lies on a higher window. A minimized or fully covered window has its icon in the row at the bottom of its workspace. An owned window without a title gets no label: it is a shadow.
 - Names and colors of workspaces are `look` lines in the state file.
+- When a window of another program gets the focus while the overview is open (the task manager, Alt+Tab, the taskbar), the overview closes and does not change the focus (`Close(0, 0, true)`), because it is above all windows.
 - The only event is the change of the active window. Ignore it when that window no longer has the focus, else the old workspace comes back. Every event still becomes the last known focus, in order, and the hook also gets windows of Haribol (its tray menu, its settings): a window that Windows picks itself after a hidden, minimized, closed, or cloaked window had the focus is not a choice of the user, so the focus goes back to the active workspace. After the taskbar (`Shell_TrayWnd`, `Shell_SecondaryTrayWnd`) the window before it counts, so minimizing with a taskbar button does not switch.
 - The state file is written at most once a minute and at exit. After a crash, windows that are outside the screen and not in the file come back on the active workspace.
 
