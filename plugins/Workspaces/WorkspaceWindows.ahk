@@ -87,6 +87,21 @@ class WorkspaceWindows {
   ; The part of the monitor without the taskbar.
   WorkAreaAt(pointerX, pointerY) => this._monitorRect(pointerX, pointerY, 20)
 
+  ; Each monitor: its name, its whole rectangle as text (Bounds) and its work area.
+  Monitors() {
+    monitors := []
+    loop MonitorGetCount() {
+      MonitorGet(A_Index, &left, &top, &right, &bottom)
+      bounds := left "," top "," right "," bottom
+      MonitorGetWorkArea(A_Index, &left, &top, &right, &bottom)
+      monitors.Push({Name: MonitorGetName(A_Index), Bounds: bounds, Left: left, Top: top, Width: right - left, Height: bottom - top, Primary: A_Index = MonitorGetPrimary()})
+    }
+    return monitors
+  }
+
+  ; A new place and size for a window on the screen.
+  Place(windowHwnd, frame) => this._move(windowHwnd, frame, 0)
+
   ; Maximized or fullscreen: the window fills its monitor.
   IsFull(window) {
     frame := window.Frame, right := frame.Left + frame.Width, bottom := frame.Top + frame.Height

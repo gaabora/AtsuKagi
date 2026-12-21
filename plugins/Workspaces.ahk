@@ -12,6 +12,7 @@ class Workspaces extends AKPlugin {
   ; The buttons on the window under the pointer, from left to right. Each one has a setting "WindowButton" name.
   static WINDOW_BUTTONS := ["Move", "Everywhere", "Pin", "Minimize", "Maximize", "Close"]
   static SAVE_DELAY_MS := 60000
+  static SNAPSHOT_MS := 5000
   ; The page of the overview starts this long after Haribol!, so it does not slow down the start.
   static PREPARE_DELAY_MS := 3000
   ; The settings of WinDrag that also count in the overview and are useful there.
@@ -58,13 +59,16 @@ class Workspaces extends AKPlugin {
     this._switcher.OnChanged := () => SetTimer(this._saveTimer, -Workspaces.SAVE_DELAY_MS)
     if (FileExist(this._statePath))
       this._switcher.Restore(FileRead(this._statePath, "UTF-8"))
-    this._switcher.Arrange()
+    ; The monitors can differ from the last run.
+    this._switcher.Relayout()
     this._eventCallback := CallbackCreate(ObjBindMethod(this, "_onForegroundEvent"), , 7)
     ; Only the change of the active window. No other event is needed. Windows of Haribol count too (no WINEVENT_SKIPOWNPROCESS): its tray menu and settings window take the focus, and the window that Windows picks after them is not a choice of the user.
     this._eventHook := DllCall("SetWinEventHook", "UInt", 3, "UInt", 3, "Ptr", 0, "Ptr", this._eventCallback, "UInt", 0, "UInt", 0, "UInt", 0, "Ptr")
-    ; Windows moves windows when a monitor changes. Put them back when it is done.
-    this._arrangeTimer := ObjBindMethod(this._switcher, "Arrange")
-    OnMessage(0x7E, (*) => SetTimer(this._arrangeTimer, -1500))
+    ; Windows moves windows when a monitor changes. Put them back when it is done, in the layout of the new monitors.
+    this._relayoutTimer := ObjBindMethod(this._switcher, "Relayout")
+    OnMessage(0x7E, (*) => SetTimer(this._relayoutTimer, -1500))
+    ; Windows can move in many ways (WinDrag, the overview, the programs), and only the place before a change of the monitors counts. So look now and then.
+    SetTimer(ObjBindMethod(this._switcher, "Snapshot"), Workspaces.SNAPSHOT_MS)
     OnExit(ObjBindMethod(this, "_onExit"))
     this._bindKeys("On")
     SetTimer(ObjBindMethod(this._overview, "Prepare"), -Workspaces.PREPARE_DELAY_MS)

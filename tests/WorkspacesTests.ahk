@@ -16,12 +16,13 @@ class FakeWindows {
   __New(handles*) {
     this.All := []
     this.Focused := 0
+    this.Screens := [{Name: "One", Bounds: "0,0,2000,1000", Left: 0, Top: 0, Width: 2000, Height: 1000, Primary: true}]
     for windowHwnd in handles
       this.Open(windowHwnd)
   }
 
   Open(windowHwnd, root:=0) {
-    this.All.InsertAt(1, {Hwnd: windowHwnd, Root: root ? root : windowHwnd, Left: windowHwnd * 10, Minimized: false, Maximized: false, Away: false})
+    this.All.InsertAt(1, {Hwnd: windowHwnd, Root: root ? root : windowHwnd, Left: windowHwnd * 10, Width: 100, Minimized: false, Maximized: false, Away: false})
     this.Focused := windowHwnd
   }
 
@@ -46,7 +47,7 @@ class FakeWindows {
     list := []
     for window in this.All {
       copy := window.Clone()
-      copy.Frame := {Left: window.Left, Top: 0, Width: 100, Height: 100}
+      copy.Frame := {Left: window.Left, Top: 0, Width: window.Width, Height: 100}
       list.Push(copy)
     }
     return list
@@ -57,8 +58,15 @@ class FakeWindows {
   Show(window, async:=true) {
     target := this.Find(window.Hwnd)
     target.Away := false
-    target.Left := window.Frame.Left
+    target.Left := window.Frame.Left, target.Width := window.Frame.Width
   }
+
+  Place(windowHwnd, frame) {
+    target := this.Find(windowHwnd)
+    target.Left := frame.Left, target.Width := frame.Width
+  }
+
+  Monitors() => this.Screens
 
   Focus(windowHwnd) => this.Focused := windowHwnd
   Foreground() => this.Focused
@@ -267,6 +275,40 @@ class WorkspacesTests {
     next.SetEverywhere(1, false)
     next.Switch(2)
     Yunit.Assert(windows.OnScreen() = "", "then it belongs to workspace 6 only")
+  }
+
+  T24_EachSetOfMonitorsHasItsLayout() {
+    windows := FakeWindows(1, 2)
+    windows.Find(1).Left := 1000, windows.Find(1).Width := 1000
+    switcher := WorkspaceSwitcher(windows)
+    switcher.Relayout()
+    switcher.MoveWindow(2, 3)
+    switcher.Snapshot()
+    ; Windows moves the windows when the monitor gets smaller. The snapshot waits for Relayout.
+    windows.Screens := [{Name: "One", Bounds: "0,0,1000,500", Left: 0, Top: 0, Width: 1000, Height: 500, Primary: true}]
+    windows.Find(1).Left := 0
+    switcher.Snapshot()
+    switcher.Relayout()
+    Yunit.Assert(windows.Find(1).Left = 500 && windows.Find(1).Width = 500, "the right half stays the right half: " windows.Find(1).Left " " windows.Find(1).Width)
+    switcher.Switch(3)
+    Yunit.Assert(windows.Find(2).Left = 10 && windows.Find(2).Width = 50, "a hidden window gets the same shares: " windows.Find(2).Left " " windows.Find(2).Width)
+    switcher.Switch(1)
+    ; On the small monitor the user moves the window. Back on the large one, the old layout returns exactly.
+    windows.Find(1).Left := 100
+    switcher.Snapshot()
+    windows.Screens := [{Name: "One", Bounds: "0,0,2000,1000", Left: 0, Top: 0, Width: 2000, Height: 1000, Primary: true}]
+    next := WorkspaceSwitcher(windows)
+    next.Restore(switcher.Serialize())
+    next.Relayout()
+    Yunit.Assert(windows.Find(1).Left = 1000 && windows.Find(1).Width = 1000, "a restart on the large monitor: " windows.Find(1).Left " " windows.Find(1).Width)
+    windows.Screens := [{Name: "One", Bounds: "0,0,1000,500", Left: 0, Top: 0, Width: 1000, Height: 500, Primary: true}]
+    next.Relayout()
+    Yunit.Assert(windows.Find(1).Left = 100, "and the small one keeps its own")
+    ; A window from before the layouts, outside the monitor: it comes to the nearest edge.
+    windows.Open(3), windows.Find(3).Left := 1300
+    fresh := WorkspaceSwitcher(windows)
+    fresh.Relayout()
+    Yunit.Assert(windows.Find(3).Left = 908, "no window stays outside: " windows.Find(3).Left)
   }
 
   static AREA := {left: 0, top: 0, right: 1600, bottom: 800}

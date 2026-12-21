@@ -10,6 +10,8 @@ class WorkspaceSwitcher {
     this._hidden := Map()      ; window that this class moved away -> the frame to return to
     this._lastFocus := Map()   ; workspace -> window
     this._looks := Map()       ; workspace -> {Name, Color}
+    this._layouts := Map()     ; set of monitors -> Map(window -> "monitor|left|top|width|height" in shares of the work area)
+    this._monitorsKey := ""    ; the set of monitors of the last snapshot
     this._foreground := 0
     this._beforeTaskbar := 0  ; the window that had the focus before the taskbar got it
     this.OnChanged := 0
@@ -133,7 +135,107 @@ class WorkspaceSwitcher {
       if (processId := this._windows.ProcessOf(windowHwnd))
         text .= "hidden|" windowHwnd "|" processId "|" frame.Left "|" frame.Top "|" frame.Width "|" frame.Height "`n"
     }
+    text .= "monitors|" this._monitorsKey "`n"
+    for key, layout in this._layouts {
+      for windowHwnd, share in layout {
+        if (processId := this._windows.ProcessOf(windowHwnd))
+          text .= "layout|" key "|" windowHwnd "|" processId "|" share "`n"
+      }
+    }
     return text
+  }
+
+  ; Remember where each window is, in shares of the work area of its monitor, for this set of monitors. A minimized or maximized window keeps its last entry.
+  ; Not after a change of the monitors: Windows has moved the windows then, and Relayout must first put them back.
+  Snapshot() {
+    monitors := this._windows.Monitors()
+    key := WorkspaceSwitcher.KeyOf(monitors)
+    if (this._monitorsKey = "")
+      this._monitorsKey := key
+    if (key != this._monitorsKey)
+      return
+    for , layout in this._layouts
+      this._forgetClosed(layout)
+    layout := this._layouts.Has(key) ? this._layouts[key] : this._layouts[key] := Map()
+    isChanged := false
+    for window in this.Read() {
+      if (window.Minimized || window.Maximized)
+        continue
+      share := WorkspaceSwitcher.ShareOf(window.Frame, monitors)
+      if (layout.Get(window.Hwnd, "") != share)
+        layout[window.Hwnd] := share, isChanged := true
+    }
+    if (isChanged)
+      this._changed()
+  }
+
+  ; The monitors changed. A set of monitors that was seen before gets its own layout back. A new set gets the layout of the old one, in the same shares of each monitor.
+  ; A window without a layout that is outside every monitor comes back to the nearest edge of one.
+  Relayout() {
+    monitors := this._windows.Monitors()
+    key := WorkspaceSwitcher.KeyOf(monitors)
+    isNew := this._monitorsKey != "" && key != this._monitorsKey
+    saved := isNew ? this._layouts.Get(key, Map()) : Map(), previous := isNew ? this._layouts.Get(this._monitorsKey, Map()) : Map()
+    for window in this.Read() {
+      share := saved.Get(window.Hwnd, previous.Get(window.Hwnd, ""))
+      if (share = "" && !WorkspaceSwitcher.IsOnMonitor(window.Frame, monitors))
+        share := WorkspaceSwitcher.ShareOf(window.Frame, monitors)
+      if (share = "" || window.Minimized || window.Maximized)
+        continue
+      frame := WorkspaceSwitcher.FrameOf(share, monitors)
+      if (window.Away || window.Workspace != this.Active)
+        this._hidden[window.Hwnd] := frame
+      else
+        this._windows.Place(window.Hwnd, frame)
+      this._changed()
+    }
+    this._monitorsKey := key
+    this.Arrange()
+    this.Snapshot()
+  }
+
+  static KeyOf(monitors) {
+    text := ""
+    for monitor in monitors
+      text .= monitor.Name "=" monitor.Bounds ";"
+    return Sort(RTrim(text, ";"), "D;")
+  }
+
+  static IsOnMonitor(frame, monitors) {
+    centerX := frame.Left + frame.Width // 2, centerY := frame.Top + frame.Height // 2
+    for monitor in monitors {
+      if (centerX >= monitor.Left && centerX < monitor.Left + monitor.Width && centerY >= monitor.Top && centerY < monitor.Top + monitor.Height)
+        return true
+    }
+    return false
+  }
+
+  ; The monitor with the middle of the frame, else the primary one.
+  static MonitorOf(frame, monitors, name:="") {
+    found := monitors[1]
+    for monitor in monitors {
+      if (monitor.Primary)
+        found := monitor
+    }
+    for monitor in monitors {
+      if (name != "" ? monitor.Name = name : WorkspaceSwitcher.IsOnMonitor(frame, [monitor]))
+        return monitor
+    }
+    return found
+  }
+
+  static ShareOf(frame, monitors) {
+    monitor := WorkspaceSwitcher.MonitorOf(frame, monitors)
+    return monitor.Name "|" Round((frame.Left - monitor.Left) / monitor.Width, 5) "|" Round((frame.Top - monitor.Top) / monitor.Height, 5) "|" Round(frame.Width / monitor.Width, 5) "|" Round(frame.Height / monitor.Height, 5)
+  }
+
+  ; The frame stays inside the work area, except the invisible resize border of Windows (up to 8 px on each side).
+  static FrameOf(share, monitors) {
+    part := StrSplit(share, "|"), monitor := WorkspaceSwitcher.MonitorOf({Left: 0, Top: 0, Width: 0, Height: 0}, monitors, part[1])
+    width := Min(Round(part[4] * monitor.Width), monitor.Width + 16), height := Min(Round(part[5] * monitor.Height), monitor.Height + 16)
+    left := Max(monitor.Left - 8, Min(monitor.Left + Round(part[2] * monitor.Width), monitor.Left + monitor.Width - width + 8))
+    top := Max(monitor.Top - 8, Min(monitor.Top + Round(part[3] * monitor.Height), monitor.Top + monitor.Height - height + 8))
+    return {Left: left, Top: top, Width: width, Height: height}
   }
 
   ; A window handle is valid only while the same process owns it.
@@ -144,6 +246,12 @@ class WorkspaceSwitcher {
         this.Active := Min(8, Max(1, Integer(part[2])))
       else if (part.Length = 4 && part[1] = "look")
         this._looks[Integer(part[2])] := {Name: part[4], Color: part[3]}
+      else if (part.Length = 2 && part[1] = "monitors")
+        this._monitorsKey := part[2]
+      else if (part.Length = 9 && part[1] = "layout") {
+        if (this._windows.ProcessOf(Integer(part[3])) = Integer(part[4]))
+          (this._layouts.Has(part[2]) ? this._layouts[part[2]] : this._layouts[part[2]] := Map())[Integer(part[3])] := part[5] "|" part[6] "|" part[7] "|" part[8] "|" part[9]
+      }
       else if (part.Length >= 4 && this._windows.ProcessOf(Integer(part[2])) = Integer(part[3])) {
         if (part[1] = "home")
           this._homes[Integer(part[2])] := Min(8, Max(0, Integer(part[4])))
