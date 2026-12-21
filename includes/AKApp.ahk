@@ -1025,8 +1025,8 @@ class AKApp extends AKBase {
       actionName := match[1]
     }
 
-    ; Check the legacy global blocklist
-    isBlocklisted := (InStr(this.Config.GENERAL.BlocklistGlobalWindowClasses, windowClass, false) != 0)
+    ; Check the legacy global blocklist. A window that closes at this moment has an empty class, and InStr does not accept an empty string.
+    isBlocklisted := windowClass != "" && (InStr(this.Config.GENERAL.BlocklistGlobalWindowClasses, windowClass, false) != 0)
 
     ; Also check the named "Global" blocklist
     if (!isBlocklisted)
