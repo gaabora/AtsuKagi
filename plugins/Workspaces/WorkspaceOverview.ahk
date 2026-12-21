@@ -35,6 +35,17 @@ class WorkspaceOverview {
     this._view := 0
     this._refreshTimer := ObjBindMethod(this, "_refresh")
     DllCall("LoadLibrary", "Str", "dwmapi.dll")
+    OnError(ObjBindMethod(this, "_onError"), -1)
+  }
+
+  ; The map is above all windows. The message box of an error would be below it and stop the script, so nothing could close the map. Write the error down and take the map away first.
+  _onError(thrown, *) {
+    if (!this._gui)
+      return 0
+    try FileAppend(FormatTime(, "yyyy-MM-dd HH:mm:ss") " " thrown.Message " | " thrown.What " | " thrown.File ":" thrown.Line "`n" thrown.Stack "`n", A_ScriptDir "\logs\workspaces-errors.log", "UTF-8")
+    try this._destroy()
+    this._busy := false
+    return 0
   }
 
   ; Start the page before the first open, because it takes about 0.6 s.
