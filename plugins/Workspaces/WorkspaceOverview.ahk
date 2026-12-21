@@ -38,11 +38,11 @@ class WorkspaceOverview {
     OnError(ObjBindMethod(this, "_onError"), -1)
   }
 
-  ; The map is above all windows. The message box of an error would be below it and stop the script, so nothing could close the map. Write the error down and take the map away first.
+  ; The map is above all windows. The message box of an error would be below it and stop the script, so nothing could close the map. Take the map away first. Every error is written down, also without the map: a stop of the script must leave a trace.
   _onError(thrown, *) {
+    try FileAppend(FormatTime(, "yyyy-MM-dd HH:mm:ss") " " thrown.Message " | " thrown.What " | " thrown.File ":" thrown.Line "`n" thrown.Stack "`n", A_ScriptDir "\logs\workspaces-errors.log", "UTF-8")
     if (!this._gui)
       return 0
-    try FileAppend(FormatTime(, "yyyy-MM-dd HH:mm:ss") " " thrown.Message " | " thrown.What " | " thrown.File ":" thrown.Line "`n" thrown.Stack "`n", A_ScriptDir "\logs\workspaces-errors.log", "UTF-8")
     try this._destroy()
     this._busy := false
     return 0
