@@ -47,6 +47,8 @@
   const hoveredCell = $derived(map?.cells.find(cell => cell.workspace === target.workspace));
   /** The pointer is on an icon in the row at the bottom of a workspace. Such a window gets no buttons there: they would lie on other icons. Its name is above the row, in the middle of its group, and the other icons of that workspace go away, so the name is free. */
   let isInRow = $state(false);
+  /** The workspace whose row the pointer is on, also between its icons, so the icons on its windows do not blink. */
+  let dock = $state(0);
   const rowTitle = $derived.by(() => {
     if (!isInRow || !hovered || !hoveredCell) return undefined;
     const group = groups.find(entry => entry.workspace === hovered.workspace && entry.ids.includes(hovered.id));
@@ -134,7 +136,9 @@
     const data = (event.target as Element).closest<HTMLElement>("[data-workspace]")?.dataset;
     const workspace = Number(data?.workspace ?? 0);
     const id = Number(data?.id ?? 0);
-    isInRow = Boolean((event.target as Element).closest("[data-row]"));
+    const row = (event.target as Element).closest<HTMLElement>("[data-row]");
+    isInRow = Boolean(row?.dataset.id);
+    dock = row ? workspace : 0;
     if (id !== (target.id ?? 0) || workspace !== (target.workspace ?? 0)) target = { kind: id ? "window" : workspace ? "workspace" : "none", id, workspace };
   }
 
@@ -228,7 +232,7 @@
       {/if}
     {/each}
     {#each drag ? [] : groups as { workspace, rect, ids, icons: copies } (ids[0])}
-      <div class="group" data-workspace={workspace} style={box(rect)}></div>
+      <div class="group" data-workspace={workspace} data-row style={box(rect)}></div>
       {#each copies as { id, left } (id)}
         <div class="label icon-only" class:goal={id === goal} class:out={isOut(id)} data-workspace={workspace} data-id={id} data-row style:left={`${left}px`} style:top={`${rect.top + 4}px`}><span class="icon"><img src={icons[id]} alt="" draggable="false" /></span></div>
       {/each}
@@ -236,7 +240,7 @@
     {#each map.items as item (item.id)}
       {#if item.labelled}
         {@const place = followDrag(item, places.get(item.id) ?? { left: 0, top: 0, iconOnly: false }, drag)}
-        <div class="label" class:icon-only={place.iconOnly} class:minimized={item.minimized} class:dragged={item.id === drag?.id} class:goal={item.id === goal} class:out={isOut(item.id)} class:away={isLifted && item.id === lifted?.id || isUnder(item, place) || Boolean(rowTitle) && item.workspace === hovered?.workspace && !place.inRow} bind:this={labels[item.id]} data-workspace={item.workspace} data-id={item.id} data-row={place.inRow || undefined} style:left={`${place.left}px`} style:top={`${place.top}px`}>
+        <div class="label" class:icon-only={place.iconOnly} class:minimized={item.minimized} class:dragged={item.id === drag?.id} class:goal={item.id === goal} class:out={isOut(item.id)} class:away={isLifted && item.id === lifted?.id || isUnder(item, place)} class:hush={dock === item.workspace && !place.inRow && item.id !== hovered?.id} bind:this={labels[item.id]} data-workspace={item.workspace} data-id={item.id} data-row={place.inRow || undefined} style:left={`${place.left}px`} style:top={`${place.top}px`}>
           {@render labelContent(item)}
         </div>
       {/if}
@@ -308,6 +312,10 @@
   .minimized { opacity: .65; }
   .dragged { z-index: 1001; }
   .away { visibility: hidden; }
+  /* The pointer is on the row of the workspace. The icons fade out at once and come back a moment later, so a short way off the row does not blink. */
+  .label > * { transition: opacity 120ms 150ms; }
+  .label.hush { pointer-events: none; }
+  .label.hush > * { opacity: 0; transition-delay: 0s; }
   .lifted-frame { border: var(--frame) solid var(--theme-workbench-accent); border-radius: var(--radius); }
   .guide { z-index: 1000; min-width: 2px; min-height: 2px; background: var(--guide); pointer-events: none; }
   aside { display: grid; grid-template-rows: auto 1fr auto; gap: 10px; justify-items: center; padding: 14px 18px; border-radius: calc(var(--radius) - var(--frame)); background: var(--theme-workbench-surface); text-align: center; }
