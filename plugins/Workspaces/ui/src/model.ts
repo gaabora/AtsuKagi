@@ -12,7 +12,8 @@ export type MapState = { height: number; cells: Cell[]; center: Rect; items: Ite
 export type Drag = { id: number; resize: boolean; left: number; top: number; size: string; guides: Rect[]; rects: Record<string, Rect> };
 export type Modifiers = { ctrl: boolean; shift: boolean; alt: boolean; meta: boolean };
 export type Target = { kind: "window" | "workspace" | "none"; workspace?: number; id?: number; minimized?: boolean };
-export type Place = { left: number; top: number; iconOnly: boolean };
+/** inRow: the icon is in the row at the bottom of the workspace. */
+export type Place = { left: number; top: number; iconOnly: boolean; inRow?: boolean };
 /** Windows that overlap share one plate with their icons in the row, the top window first. icons has the windows whose label is at another place: the page draws these here a second time. */
 export type Group = { workspace: number; rect: Rect; ids: number[]; icons: { id: number; left: number }[] };
 export type Hint = { text: string; key?: string; mouse?: "left" | "middle" | "right"; drag?: boolean };
@@ -82,7 +83,7 @@ export function placeLabels(cells: Cell[], items: Item[], sizeOf: (id: number) =
     }
     const gap = 8;
     const step = Math.min(iconSize + 6, (cell.width - workspaceTools.width - 2 * gap - 2 * gap * sets.length) / (row.length + sets.flat().length));
-    row.forEach((id, idx) => places.set(id, { left: Math.round(cell.left + gap + idx * step), top: rowTop, iconOnly: true }));
+    row.forEach((id, idx) => places.set(id, { left: Math.round(cell.left + gap + idx * step), top: rowTop, iconOnly: true, inRow: true }));
     let start = cell.left + gap + row.length * step;
     let rest = sets.reduce((sum, set) => sum + set.length * step + gap, 0);
     for (const set of sets) {
@@ -92,7 +93,7 @@ export function placeLabels(cells: Cell[], items: Item[], sizeOf: (id: number) =
       group.ids.forEach((id, idx) => {
         const iconLeft = Math.round(left + gap / 2 + 2 + idx * step);
         if (places.has(id)) group.icons.push({ id, left: iconLeft });
-        else places.set(id, { left: iconLeft, top: rowTop, iconOnly: true });
+        else places.set(id, { left: iconLeft, top: rowTop, iconOnly: true, inRow: true });
       });
       groups.push(group);
       start = left + width + gap;
@@ -105,7 +106,7 @@ export function placeLabels(cells: Cell[], items: Item[], sizeOf: (id: number) =
 /** The buttons on a window, in their order. The pins are in the "more" menu; a pin that is on, or one that the settings ask for, also has its own button. */
 export function windowButtons(item: Item, wanted: string[]): string[] {
   const isOn: Record<string, boolean> = { everywhere: item.everywhere, pin: item.pinned };
-  return [...["move", "everywhere", "pin", "minimize", "maximize", "close"].filter(name => wanted.includes(name) || isOn[name]), "more"];
+  return ["more", ...["move", "everywhere", "pin", "minimize", "maximize", "close"].filter(name => wanted.includes(name) || isOn[name])];
 }
 
 /** The buttons of a window are in its top right corner, or below it when they would cover most of it. A narrow, high window has them in a column. */

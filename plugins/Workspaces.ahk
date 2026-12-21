@@ -20,8 +20,8 @@ class Workspaces extends AKPlugin {
 
   __DescribePlugin() {
     middleActions := [Map("value", "none", "label", "Nothing"), Map("value", "close", "label", "Close the window"), Map("value", "minimize", "label", "Minimize or restore"), Map("value", "pin", "label", "Keep on top, or not")]
-    ; The pins are in the menu of the window. A pin that is on always has its own button.
-    button(name, label, isDefault := true) => Map("key", "WindowButton" name, "label", "Window button: " label, "description", isDefault ? "In the overview, on the window under the pointer" : "Else it is in the ... menu of the window, and has its own button only while it is on", "type", "boolean", "control", "checkbox", "default", isDefault, "section", "Window buttons")
+    ; The pins and the move to another workspace are in the menu of the window. A pin that is on always has its own button.
+    button(name, label, isDefault := true) => Map("key", "WindowButton" name, "label", "Window button: " label, "description", isDefault ? "In the overview, on the window under the pointer" : "Else it is only in the ... menu of the window. A pin that is on always has its own button", "type", "boolean", "control", "checkbox", "default", isDefault, "section", "Window buttons")
     return Map(
       "plugin", Map("id", "Workspaces", "title", "Workspaces", "description", "Eight workspaces and an overview. Turn off Synthetic Workspaces first", "category", "Windows"),
       "page", Map("description", "Workspace switching and the overview", "icon", "icons10-copy"),
@@ -31,7 +31,7 @@ class Workspaces extends AKPlugin {
         Map("key", "OutlineActiveWindow", "label", "Outline the active window", "description", "In the overview: white under the pointer, grey on the other workspaces", "type", "boolean", "control", "checkbox", "default", true, "section", "Workspaces"),
         Map("key", "MiddleClickAction", "label", "Middle click on a window", "description", "In the overview", "type", "string", "control", "select", "options", middleActions, "default", "close", "section", "Workspaces"),
         Map("key", "ShiftMiddleClickAction", "label", "Shift and middle click on a window", "description", "In the overview", "type", "string", "control", "select", "options", middleActions, "default", "pin", "section", "Workspaces"),
-        button("Move", "send to a workspace"), button("Everywhere", "show on all workspaces", false), button("Pin", "keep on top", false), button("Minimize", "minimize"), button("Maximize", "maximize and places"), button("Close", "close")
+        button("Move", "send to a workspace", false), button("Everywhere", "show on all workspaces", false), button("Pin", "keep on top", false), button("Minimize", "minimize"), button("Maximize", "maximize and places"), button("Close", "close")
       ],
       "actions", [
         Map("action", "ToggleWorkspaceOverview", "label", "Open or close the workspace overview", "description", "Click a window or a workspace to go there. Drag a window to move it, or with the right button to resize it. Snapping, the quick position key and the sticky key are the ones of WinDrag; with both keys the other windows make room. A right click opens the menu of the window and its workspace", "params", []),

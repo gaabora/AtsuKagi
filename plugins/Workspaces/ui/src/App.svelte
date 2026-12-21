@@ -45,6 +45,16 @@
   const isBare = $derived(lifted && (lifted.minimized || places.get(lifted.id)?.iconOnly));
   const hovered = $derived(map?.items.find(item => item.id === target.id));
   const hoveredCell = $derived(map?.cells.find(cell => cell.workspace === target.workspace));
+  /** The pointer is on an icon in the row at the bottom of a workspace. Such a window gets no buttons there: they would lie on other icons. Its name is above the row, in the middle of its group. */
+  let isInRow = $state(false);
+  const rowTitle = $derived.by(() => {
+    if (!isInRow || !hovered || !hoveredCell) return undefined;
+    const group = groups.find(entry => entry.workspace === hovered.workspace && entry.ids.includes(hovered.id));
+    const place = places.get(hovered.id);
+    const middle = group ? group.rect.left + group.rect.width / 2 : (place?.left ?? 0) + iconSize / 2;
+    const { left, width } = hoveredCell.rect;
+    return { left: Math.min(Math.max(middle, left + 130), left + width - 130), top: group ? group.rect.top : place?.top ?? 0 };
+  });
   const hints = $derived(swap ? [{ key: "Esc", text: "Cancel" }] : map ? hintsFor({ ...target, minimized: hovered?.minimized }, held, map.settings, drag) : []);
   const title = $derived(swap ? swap.to && swap.to !== swap.from ? `Swap ${swap.from} and ${swap.to}` : "Drag to another workspace" : drag ? drag.size : hovered?.title || (hoveredCell ? titleOf(hoveredCell) : "Workspaces"));
   const status = $derived(hovered && !drag ? [hovered.minimized && "Minimized", hovered.pinned && "Always on top"].filter(Boolean).join(", ") : "");
@@ -124,6 +134,7 @@
     const data = (event.target as Element).closest<HTMLElement>("[data-workspace]")?.dataset;
     const workspace = Number(data?.workspace ?? 0);
     const id = Number(data?.id ?? 0);
+    isInRow = Boolean((event.target as Element).closest("[data-row]"));
     if (id !== (target.id ?? 0) || workspace !== (target.workspace ?? 0)) target = { kind: id ? "window" : workspace ? "workspace" : "none", id, workspace };
   }
 
@@ -219,13 +230,13 @@
     {#each drag ? [] : groups as { workspace, rect, ids, icons: copies } (ids[0])}
       <div class="group" data-workspace={workspace} style={box(rect)}></div>
       {#each copies as { id, left } (id)}
-        <div class="label icon-only" class:goal={id === goal} class:out={isOut(id)} data-workspace={workspace} data-id={id} style:left={`${left}px`} style:top={`${rect.top + 4}px`}><span class="icon"><img src={icons[id]} alt="" draggable="false" /></span></div>
+        <div class="label icon-only" class:goal={id === goal} class:out={isOut(id)} data-workspace={workspace} data-id={id} data-row style:left={`${left}px`} style:top={`${rect.top + 4}px`}><span class="icon"><img src={icons[id]} alt="" draggable="false" /></span></div>
       {/each}
     {/each}
     {#each map.items as item (item.id)}
       {#if item.labelled}
         {@const place = followDrag(item, places.get(item.id) ?? { left: 0, top: 0, iconOnly: false }, drag)}
-        <div class="label" class:icon-only={place.iconOnly} class:minimized={item.minimized} class:dragged={item.id === drag?.id} class:goal={item.id === goal} class:out={isOut(item.id)} class:away={isLifted && item.id === lifted?.id || isUnder(item, place)} bind:this={labels[item.id]} data-workspace={item.workspace} data-id={item.id} style:left={`${place.left}px`} style:top={`${place.top}px`}>
+        <div class="label" class:icon-only={place.iconOnly} class:minimized={item.minimized} class:dragged={item.id === drag?.id} class:goal={item.id === goal} class:out={isOut(item.id)} class:away={isLifted && item.id === lifted?.id || isUnder(item, place)} bind:this={labels[item.id]} data-workspace={item.workspace} data-id={item.id} data-row={place.inRow || undefined} style:left={`${place.left}px`} style:top={`${place.top}px`}>
           {@render labelContent(item)}
         </div>
       {/if}
@@ -237,7 +248,9 @@
     {#if hoveredCell && !drag && !menu && !swap}
       {@const { rect } = hoveredCell}
       <Tools cell={hoveredCell} cells={map.cells} isUp rect={{ left: rect.left + rect.width - workspaceTools.width - 4, top: rect.top + rect.height - workspaceTools.height - 4, ...workspaceTools }} onSwap={() => { swap = { from: hoveredCell.workspace }; }} />
-      {#if hovered && !hovered.minimized}
+      {#if rowTitle && hovered}
+        <div class="row-title" style:left={`${rowTitle.left}px`} style:top={`${rowTitle.top}px`}><span class="title">{hovered.title}</span></div>
+      {:else if hovered && !hovered.minimized}
         {@const buttons = windowButtons(hovered, map.settings.buttons)}
         {@const tools = windowTools(hovered, rect, buttons.length)}
         <!-- The choices need about 240 px. -->
@@ -290,6 +303,7 @@
   .title { display: -webkit-box; max-width: 100%; overflow: hidden; border: solid transparent; border-width: 2px 8px 3px; border-radius: 8px; background: color-mix(in srgb, var(--theme-workbench-background) 88%, transparent) border-box; font-size: var(--ui-font-small); line-height: 1.25; text-align: center; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
   .icon-only .title { display: none; }
   .icon-only.goal .icon { border-radius: 6px; outline: 2px solid var(--theme-workbench-accent); outline-offset: 2px; }
+  .row-title { z-index: 1003; display: grid; justify-items: center; width: 260px; transform: translate(-50%, calc(-100% - 6px)); pointer-events: none; }
   .group { z-index: 1000; border-radius: 8px; background: color-mix(in srgb, var(--theme-workbench-background) 88%, transparent); }
   .minimized { opacity: .65; }
   .dragged { z-index: 1001; }

@@ -27,6 +27,7 @@
   {#if item}
     {@render toggle("Keep on top", mdiPin, item.pinned, "pin")}
     {@render toggle("Show on all workspaces", mdiEarth, item.everywhere, "everywhere")}
+    {@render targets()}
   {/if}
 {/snippet}
 {#snippet tool(label: string, path: string, onclick?: () => void, choices?: Snippet, isOn = false)}
@@ -38,7 +39,8 @@
 
 <div class="tools" class:up={isUp} class:left={isLeft} class:vertical={isVertical} role="toolbar" aria-orientation={isVertical ? "vertical" : "horizontal"} aria-label={item ? "Window" : "Workspace"} data-id={item?.id} data-workspace={cell.workspace} style:left={`${rect.left}px`} style:top={`${rect.top}px`} style:width={`${rect.width}px`} style:height={`${rect.height}px`}>
   {#if item}
-    {#each buttons as name (name)}
+    <!-- "More" is the first button, in a column the last one. -->
+    {#each isVertical ? [...buttons.filter(name => name !== "more"), "more"] : buttons as name (name)}
       {#if name === "move"}{@render tool("Send to a workspace", mdiApplicationExport, undefined, targets)}
       {:else if name === "everywhere"}{@render tool(item.everywhere ? "On all workspaces: click for this one only" : "Show on all workspaces", mdiEarth, () => run("everywhere"), undefined, item.everywhere)}
       {:else if name === "pin"}{@render tool(item.pinned ? "Kept on top: click to stop" : "Keep on top", mdiPin, () => run("pin"), undefined, item.pinned)}

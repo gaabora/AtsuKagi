@@ -20,10 +20,10 @@ test("covered and minimized windows have their icon in the row, and windows that
   expect(places.get(1)?.iconOnly).toBe(false);
   expect(groups).toHaveLength(1);
   expect(groups[0]).toMatchObject({ ids: [1, 2, 3], rect: { left: 139 }, icons: [{ id: 1, left: 145 }, { id: 3, left: 221 }] });
-  expect(places.get(2)).toEqual({ left: 183, top: 196, iconOnly: true });
+  expect(places.get(2)).toEqual({ left: 183, top: 196, iconOnly: true, inRow: true });
   expect(places.get(3)?.iconOnly).toBe(true);
   expect(places.get(3)!.top).toBeLessThan(196);
-  expect(places.get(4)).toEqual({ left: 8, top: 196, iconOnly: true });
+  expect(places.get(4)).toEqual({ left: 8, top: 196, iconOnly: true, inRow: true });
 });
 
 test("plates stay in the workspace and do not cover each other", () => {
@@ -82,9 +82,9 @@ test("the buttons of a window stay in the workspace and leave a small window fre
 });
 
 test("a pin has its own button only when it is on or the settings ask for it", () => {
-  const wanted = ["close", "move", "minimize", "maximize"];
-  expect(windowButtons(item(1, 0, 400), wanted)).toEqual(["move", "minimize", "maximize", "close", "more"]);
-  expect(windowButtons(item(1, 0, 400, { pinned: true }), wanted)).toEqual(["move", "pin", "minimize", "maximize", "close", "more"]);
+  const wanted = ["close", "minimize", "maximize"];
+  expect(windowButtons(item(1, 0, 400), wanted)).toEqual(["more", "minimize", "maximize", "close"]);
+  expect(windowButtons(item(1, 0, 400, { pinned: true }), wanted)).toEqual(["more", "pin", "minimize", "maximize", "close"]);
   expect(windowButtons(item(1, 0, 400), [...wanted, "everywhere"])).toContain("everywhere");
 });
 
