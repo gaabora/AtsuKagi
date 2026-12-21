@@ -40,7 +40,8 @@ class WorkspaceWindows {
 
   Hide(window) {
     this.InsetsOf(window)
-    this._move(window.Hwnd, window.Frame, WorkspaceWindows.AWAY)
+    ; To the bottom: after a click on the taskbar or the tray Windows activates the top window, and that must be one of the active workspace. A window on top would lose its pin there.
+    this._move(window.Hwnd, window.Frame, WorkspaceWindows.AWAY, 0, true, !this.IsPinned(window.Hwnd))
   }
 
   ; With async the call returns at once. FRAME_CHANGED: a Chromium window loses its resize border outside the monitors.
@@ -175,9 +176,10 @@ class WorkspaceWindows {
     return {Left: left, Top: top, Width: NumGet(rect, offset + 8, "Int") - left, Height: NumGet(rect, offset + 12, "Int") - top}
   }
 
-  _move(windowHwnd, frame, shift, moreFlags:=0, async:=true) {
-    flags := (WorkspaceWindows.MOVE_FLAGS | moreFlags) & (async ? 0xFFFF : 0xBFFF)
-    DllCall("SetWindowPos", "Ptr", windowHwnd, "Ptr", 0, "Int", frame.Left + shift, "Int", frame.Top, "Int", frame.Width, "Int", frame.Height, "UInt", flags)
+  ; toBottom: HWND_BOTTOM, so NOZORDER (4) goes.
+  _move(windowHwnd, frame, shift, moreFlags:=0, async:=true, toBottom:=false) {
+    flags := (WorkspaceWindows.MOVE_FLAGS | moreFlags) & (async ? 0xFFFF : 0xBFFF) & (toBottom ? ~4 : -1)
+    DllCall("SetWindowPos", "Ptr", windowHwnd, "Ptr", toBottom,"Int", frame.Left + shift, "Int", frame.Top, "Int", frame.Width, "Int", frame.Height, "UInt", flags)
   }
 
   _readPlacement(windowHwnd) {
