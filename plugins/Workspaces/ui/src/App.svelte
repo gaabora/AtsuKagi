@@ -64,6 +64,13 @@
     const rect = drag?.rects[drag.id];
     return Boolean(rect && item.id !== drag?.id && touches(rect, { ...place, ...(place.iconOnly ? { width: iconSize, height: iconSize } : sizes.get(item.id) ?? { width: 0, height: 0 }) }));
   };
+  /** The dimming of a workspace has a hole for the dragged window, so that window is never dimmed in parts. */
+  const holeOf = (cell: Rect) => {
+    const rect = drag?.rects[drag.id];
+    if (!rect) return undefined;
+    const left = rect.left - cell.left, top = rect.top - cell.top, right = left + rect.width, bottom = top + rect.height;
+    return `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${left}px ${top}px, ${right}px ${top}px, ${right}px ${bottom}px, ${left}px ${bottom}px, ${left}px ${top}px)`;
+  };
   const box =(rect: Rect) => `left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px`;
 
   // Haribol! cuts the pictures out of the strip, so it may use a new size only after the page has drawn it.
@@ -192,6 +199,7 @@
   <main class:shown class:swaps={swap} style:--frame={`${frameWidth}px`} style:--radius={`${frameRadius}px`} style:--guide={map.settings.color} style:--pinned={map.settings.pinned}>
     {#each map.cells as cell (cell.workspace)}
       <section data-workspace={cell.workspace} class:active={cell.active} class:hovered={target.workspace === cell.workspace} class:swapped={swap && (swap.from === cell.workspace || swap.to === cell.workspace)} style={box(cell.rect)} style:--color={cell.color ? `#${cell.color}` : undefined}>
+        <div class="dim" style:clip-path={holeOf(cell.rect)}></div>
         <span class="name">{cell.workspace}{cell.name ? `  ${cell.name}` : ""}</span>
       </section>
     {/each}
@@ -278,14 +286,16 @@
   main.shown { opacity: 1; transition: opacity 90ms ease-out; }
   main > * { position: absolute; }
   /* Only the current workspace and one with a color have an outline. */
-  section { border-radius: calc(var(--radius) - var(--frame)); box-shadow: 0 0 0 var(--frame) var(--color, transparent); background: rgb(0 0 0 / 38%); transition: background-color 80ms; }
+  section { border-radius: calc(var(--radius) - var(--frame)); box-shadow: 0 0 0 var(--frame) var(--color, transparent); }
+  .dim { position: absolute; inset: 0; border-radius: inherit; background: rgb(0 0 0 / 38%); transition: background-color 80ms; }
   /* Without an outline the square corners of the live pictures are still covered, in the black of the map. */
   section::before { --size: calc(var(--radius) - var(--frame)); --corner: transparent calc(var(--size) - .5px), var(--color, #000) var(--size); position: absolute; inset: 0; content: ""; pointer-events: none;
     background: radial-gradient(circle at 100% 100%, var(--corner)) 0 0, radial-gradient(circle at 0 100%, var(--corner)) 100% 0, radial-gradient(circle at 100% 0, var(--corner)) 0 100%, radial-gradient(circle at 0 0, var(--corner)) 100% 100%; background-repeat: no-repeat; background-size: var(--size) var(--size); }
   section.active { --color: var(--theme-workbench-accent); }
-  section:is(.active, .hovered) { background: transparent; }
+  section:is(.active, .hovered) .dim { background: transparent; }
   main.swaps { cursor: grabbing; }
-  section.swapped { --color: var(--theme-workbench-accent); background: color-mix(in srgb, var(--theme-workbench-accent) 25%, transparent); }
+  section.swapped { --color: var(--theme-workbench-accent); }
+  section.swapped .dim { background: color-mix(in srgb, var(--theme-workbench-accent) 25%, transparent); }
   .name { position: absolute; z-index: 1; top: 0; left: 50%; max-width: 80%; padding: 0 12px 4px; overflow: hidden; border-radius: 0 0 8px 8px; background: var(--color, var(--theme-workbench-border)); color: #fff; text-overflow: ellipsis; white-space: pre; transform: translateX(-50%); }
   .frames { inset: 0; width: 100%; height: 100%; pointer-events: none; }
   .frame { --mark: #aaa; fill: none; stroke: #181818; }
