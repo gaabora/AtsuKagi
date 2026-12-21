@@ -12,6 +12,8 @@
 
 {#if open}
   {#key open}
+    <!-- The trigger is kept here: after close, open is null when the focus comes back. -->
+    {@const trigger = open.trigger}
     <ConfirmPopover
       label={open.label}
       message={open.message}
@@ -24,7 +26,7 @@
       error={open.error}
       onConfirm={() => confirmation.confirm()}
       onClose={() => confirmation.close()}
-      onFocusReturn={() => { if (open.trigger?.isConnected) open.trigger.focus(); }} />
+      onFocusReturn={() => { if (trigger?.isConnected) trigger.focus(); }} />
   {/key}
 {/if}
 
