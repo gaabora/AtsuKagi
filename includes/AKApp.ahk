@@ -69,8 +69,9 @@ class AKApp extends AKBase {
 
     this._bindControlHotkeys()
 
-    ; #HotkeyInterval this.Config.GENERAL.HotkeyInterval
-    ; #MaxHotkeysPerInterval this.Config.GENERAL.MaxHotkeysPerInterval
+    ; Without this, AutoHotkey allows only 70 hotkeys in 2 seconds (a held key, a fast wheel). Then it asks in a dialog, which is often behind other windows, and no hotkey works until the user answers.
+    A_HotkeyInterval := Integer(this.Config.GENERAL.HotkeyInterval)
+    A_MaxHotkeysPerInterval := Integer(this.Config.GENERAL.MaxHotkeysPerInterval)
 
     this._setTimer("_toolTipOff", 100)
   }
