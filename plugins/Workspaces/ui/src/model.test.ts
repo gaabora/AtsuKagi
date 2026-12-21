@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { findPlace, findWindows, followDrag, framesOf, hintsFor, lastWindow, overlapsOf, placeLabels, windowTools, type Item, type Settings } from "./model.ts";
+import { findPlace, findWindows, followDrag, framesOf, hintsFor, lastWindow, overlapsOf, placeLabels, windowButtons, windowTools, type Item, type Settings } from "./model.ts";
 
 const cell = { workspace: 1, rect: { left: 0, top: 0, width: 584, height: 240 }, name: "", color: "", active: true };
 const item = (id: number, left: number, width: number, more: Partial<Item> = {}): Item => ({ id, workspace: 1, title: "Title", rect: { left, top: 0, width, height: 200 }, minimized: false, pinned: false, full: false, framed: true, focused: false, labelled: true, covered: false, maximized: false, everywhere: false, app: "", ...more });
@@ -79,6 +79,13 @@ test("the buttons of a window stay in the workspace and leave a small window fre
   expect(windowTools(item(1, 0, 100), cell.rect, 5)).toMatchObject({ left: 6, top: 200 });
   // Narrow and high: a column in the top right corner.
   expect(windowTools(item(1, 0, 120, { rect: { left: 0, top: 0, width: 120, height: 230 } }), cell.rect, 5)).toMatchObject({ left: 80, top: 6, width: 34, height: 148, vertical: true });
+});
+
+test("a pin has its own button only when it is on or the settings ask for it", () => {
+  const wanted = ["close", "move", "minimize", "maximize"];
+  expect(windowButtons(item(1, 0, 400), wanted)).toEqual(["move", "minimize", "maximize", "close", "more"]);
+  expect(windowButtons(item(1, 0, 400, { pinned: true }), wanted)).toEqual(["move", "pin", "minimize", "maximize", "close", "more"]);
+  expect(windowButtons(item(1, 0, 400), [...wanted, "everywhere"])).toContain("everywhere");
 });
 
 test("the hints follow the held keys and the settings", () => {

@@ -5,7 +5,7 @@
   import MapMenu from "./MapMenu.svelte";
   import Tools from "./Tools.svelte";
   import { listen, rectToScreen, send, toScreen, type FromHost, type Menu } from "./host.ts";
-  import { findWindows, followDrag, frameRadius, framesOf, frameWidth, hintsFor, iconSize, lastWindow, placeLabels, titleOf, touches, windowTools, workspaceTools, type Drag, type Group, type Item, type MapState, type Modifiers, type Place, type Rect, type Size, type Target } from "./model.ts";
+  import { findWindows, followDrag, frameRadius, framesOf, frameWidth, hintsFor, iconSize, lastWindow, placeLabels, titleOf, touches, windowButtons, windowTools, workspaceTools, type Drag, type Group, type Item, type MapState, type Modifiers, type Place, type Rect, type Size, type Target } from "./model.ts";
 
   provideKomandirUiHost({});
   const directions: Record<string, number> = { KeyW: 1, ArrowUp: 1, KeyD: 2, ArrowRight: 2, KeyS: 4, ArrowDown: 4, KeyA: 8, ArrowLeft: 8 };
@@ -235,10 +235,11 @@
     {#if hoveredCell && !drag && !menu && !swap}
       {@const { rect } = hoveredCell}
       <Tools cell={hoveredCell} cells={map.cells} isUp rect={{ left: rect.left + rect.width - workspaceTools.width - 4, top: rect.top + rect.height - workspaceTools.height - 4, ...workspaceTools }} onSwap={() => { swap = { from: hoveredCell.workspace }; }} />
-      {#if hovered && !hovered.minimized && map.settings.buttons.length}
-        {@const tools = windowTools(hovered, rect, map.settings.buttons.length)}
+      {#if hovered && !hovered.minimized}
+        {@const buttons = windowButtons(hovered, map.settings.buttons)}
+        {@const tools = windowTools(hovered, rect, buttons.length)}
         <!-- The choices need about 240 px. -->
-        <Tools item={hovered} cell={hoveredCell} cells={map.cells} buttons={map.settings.buttons} rect={tools} isVertical={tools.vertical} isUp={tools.top + 240 > map.height} isLeft={tools.left + tools.width < 240} />
+        <Tools item={hovered} cell={hoveredCell} cells={map.cells} {buttons} rect={tools} isVertical={tools.vertical} isUp={tools.top + 240 > map.height} isLeft={tools.left + tools.width < 240} />
       {/if}
     {/if}
     {#if lifted && liftedRect}

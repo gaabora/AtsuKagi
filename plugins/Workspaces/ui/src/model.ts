@@ -102,6 +102,12 @@ export function placeLabels(cells: Cell[], items: Item[], sizeOf: (id: number) =
   return { places, groups };
 }
 
+/** The buttons on a window, in their order. The pins are in the "more" menu; a pin that is on, or one that the settings ask for, also has its own button. */
+export function windowButtons(item: Item, wanted: string[]): string[] {
+  const isOn: Record<string, boolean> = { everywhere: item.everywhere, pin: item.pinned };
+  return [...["move", "everywhere", "pin", "minimize", "maximize", "close"].filter(name => wanted.includes(name) || isOn[name]), "more"];
+}
+
 /** The buttons of a window are in its top right corner, or below it when they would cover most of it. A narrow, high window has them in a column. */
 export function windowTools({ rect }: Item, cell: Rect, count: number): Rect & { vertical: boolean } {
   const length = count * 28 + 8;

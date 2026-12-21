@@ -166,6 +166,12 @@ class WindowManagerTests {
       manager.Config.WindowBorderThickness := 3
       ring := manager._ringOf({x: left, y: top, w: 300, h: 200})
       Yunit.assert(ring.x = left && ring.y = top && ring.w = 303 && ring.h = 203 && ring.squareSides = 3, "At the edge of the monitor the border stays visible inside")
+      rings := manager._ringsOf(ring)
+      Yunit.assert(rings[1].radii[1] = 0 && rings[1].radii[3] = 8 && rings[1].holeRadii[3] = 5, "Corners at the edge stay square, the others are round inside too")
+      manager.Config.WindowBorderStyle := "glow"
+      ring := manager._ringOf({x: left, y: top, w: 300, h: 200})
+      rings := manager._ringsOf(ring)
+      Yunit.assert(ring.x = left - 15 && ring.margin = 15 && rings.Length = 15 && rings[1].alpha > rings[8].alpha && rings[8].alpha > rings[15].alpha, "A glow fades out on all sides")
    }
    T07_OverlayMoveDoesNotRebuildRegion() {
       manager := WindowManagerOverlayTest()
@@ -184,15 +190,13 @@ class WindowManagerTests {
             manager._updateFallbackBorder(owner.Hwnd, manager._fallbackBorders[owner.Hwnd])
          }
          elapsed := A_TickCount - started
-         DllCall("GetLayeredWindowAttributes", "Ptr", overlayHwnd, "UInt*", 0, "UChar*", &alpha := 0, "UInt*", 0)
-         Yunit.assert(alpha = 153, "The border must have the opacity of the setting")
-         Yunit.assert(manager.regionUpdates = 1, "Moving must keep the existing border region")
+         Yunit.assert(manager.regionUpdates = 1, "Moving must keep the painted border")
          Yunit.assert(elapsed < 1000, "Moving overlays must not add a window delay for each frame")
          manager._setFallbackBorder(owner.Hwnd, 0xFF9900)
-         Yunit.assert(manager._fallbackBorders[owner.Hwnd].gui.Hwnd = overlayHwnd, "Color changes must reuse the overlay")
+         Yunit.assert(manager._fallbackBorders[owner.Hwnd].gui.Hwnd = overlayHwnd && manager.regionUpdates = 2, "A new color paints the same overlay again")
          DllCall("SetWindowPos", "Ptr", owner.Hwnd, "Ptr", 0, "Int", 100, "Int", 30, "Int", 260, "Int", 160, "UInt", WindowFlags.SWP_NOZORDER | WindowFlags.SWP_NOACTIVATE)
          manager._updateFallbackBorder(owner.Hwnd, manager._fallbackBorders[owner.Hwnd])
-         Yunit.assert(manager.regionUpdates = 2, "Resizing must update the border region")
+         Yunit.assert(manager.regionUpdates = 3, "Resizing must paint the border again")
          manager._disposeWindowBorders()
          Yunit.assert(!DllCall("IsWindow", "Ptr", overlayHwnd), "Cleanup must destroy the overlay")
          if (A_Args.Length && A_Args[1] = "--cli")
@@ -281,7 +285,7 @@ class WindowManagerTestDouble extends WindowManager {
 
 class WindowManagerOverlayTest extends WindowManager {
    __New() {
-      this.Config := {ActiveWindowBorderEnabled: false, WindowBorderRadius: 0, WindowBorderThickness: 3, WindowBorderOpacity: 60, HideBorderWhileMoving: false}
+      this.Config := {ActiveWindowBorderEnabled: false, WindowBorderRadius: 0, WindowBorderThickness: 3, WindowBorderOpacity: 60, WindowBorderStyle: "outline", HideBorderWhileMoving: false}
       this.regionUpdates := 0
       this.isButtonDown := false
    }
@@ -290,9 +294,9 @@ class WindowManagerOverlayTest extends WindowManager {
       WinGetPos(&posX, &posY, &width, &height, "ahk_id " hwnd)
       return {x: posX, y: posY, w: width, h: height}
    }
-   _setFallbackBorderRegion(hwnd, width, height, squareSides:=15) {
+   _paintBorder(state, ring) {
       this.regionUpdates += 1
-      super._setFallbackBorderRegion(hwnd, width, height, squareSides)
+      super._paintBorder(state, ring)
    }
 }
 

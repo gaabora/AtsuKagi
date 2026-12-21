@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { mdiClose, mdiPin, mdiPinOff, mdiViewGridOutline, mdiWindowMinimize, mdiWindowRestore } from "@mdi/js";
+  import { mdiClose, mdiEarth, mdiEarthOff, mdiPin, mdiPinOff, mdiViewGridOutline, mdiWindowMinimize, mdiWindowRestore } from "@mdi/js";
   import UiButton from "@karatala/ui/UiButton.svelte";
   import UiContextAction from "@karatala/ui/UiContextAction.svelte";
   import UiContextMenu from "@karatala/ui/UiContextMenu.svelte";
@@ -30,6 +30,7 @@
     <div class="ui-context-action-group" role="group" aria-label="Window">
       <UiContextAction label={item.minimized ? "Restore" : "Minimize"} onclick={run(item.minimized ? "restore" : "minimize")}><UiIcon path={item.minimized ? mdiWindowRestore : mdiWindowMinimize} size={16} /></UiContextAction>
       <UiContextAction label={item.pinned ? "Do not keep on top" : "Keep on top"} caption={item.pinned ? "Unpin" : "Pin"} onclick={run("pin")}><UiIcon path={item.pinned ? mdiPinOff : mdiPin} size={16} /></UiContextAction>
+      <UiContextAction label={item.everywhere ? "Only on this workspace" : "Show on all workspaces"} caption={item.everywhere ? "Here only" : "Everywhere"} onclick={run("everywhere")}><UiIcon path={item.everywhere ? mdiEarthOff : mdiEarth} size={16} /></UiContextAction>
       <UiContextAction label="Close" tone="danger" onclick={run("close")}><UiIcon path={mdiClose} size={16} /></UiContextAction>
     </div>
     <div class="ui-context-separator" role="separator"></div>
@@ -38,7 +39,7 @@
         <PlaceGrid onChoose={part => run("place", part)()} />
       </UiContextSubmenu>
     {/if}
-    <UiContextSubmenu label="Move to"><WorkspaceGrid {cells} current={cell.workspace} onChoose={workspace => run("move", workspace)()} /></UiContextSubmenu>
+    <UiContextSubmenu label="Send to"><WorkspaceGrid {cells} current={cell.workspace} onChoose={workspace => run("move", workspace)()} /></UiContextSubmenu>
     <div class="ui-context-separator" role="separator"></div>
     <div class="ui-context-heading">{titleOf(cell)}</div>
   {/if}

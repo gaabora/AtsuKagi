@@ -86,6 +86,11 @@ class WindowManager extends AKPlugin {
           "type", "integer", "control", "range", "default", 8, "validation", Map("min", 0, "max", 10, "step", 1), "section", "Window highlights"
         ),
         Map(
+          "key", "WindowBorderStyle", "label", "Border style",
+          "description", "A line around the window, a glow in the border color that fades out, or a dark shadow",
+          "type", "string", "control", "select", "options", [Map("value", "outline", "label", "Outline"), Map("value", "glow", "label", "Glow"), Map("value", "shadow", "label", "Shadow")], "default", "outline", "section", "Window highlights"
+        ),
+        Map(
           "key", "WindowTitlebarAreaHeight",
           "label", "Titlebar area height",
           "description", "Height in pixels used to detect titlebar hover area",
@@ -145,9 +150,8 @@ class WindowManager extends AKPlugin {
     else if (key = "WindowOnTopBorderColor") {
       for hwnd in this._pinnedHwnds
         this.SetWindowBorderColor(value, hwnd)
-    } else if (key = "WindowBorderRadius" || key = "WindowBorderThickness" || key = "WindowBorderOpacity") {
+    } else if (key = "WindowBorderRadius" || key = "WindowBorderThickness" || key = "WindowBorderOpacity" || key = "WindowBorderStyle") {
       for hwnd, state in this._fallbackBorders {
-        this._setBorderOpacity(state.gui)
         state.frame := ""
         this._updateFallbackBorder(hwnd, state)
       }
@@ -807,7 +811,11 @@ class WindowManager extends AKPlugin {
         this._removeFallbackBorder(hwnd)
         return false
       }
-      state.gui.BackColor := Format("{:06X}", color & 0xFFFFFF)
+      if (state.color != color) {
+        ; Paint again with the new color.
+        state.color := color, state.frame := ""
+        this._updateFallbackBorder(hwnd, state)
+      }
       return true
     }
 
@@ -823,11 +831,10 @@ class WindowManager extends AKPlugin {
       if (!IsObject(borderGui))
         return false
     }
-    borderGui.BackColor := Format("{:06X}", color & 0xFFFFFF)
-    this._setBorderOpacity(borderGui)
     borderGui.Show("Hide NoActivate")
     this._fallbackBorders[hwnd] := {
       gui: borderGui,
+      color: color,
       frame: "",
       shape: "",
       isMoving: false,
@@ -852,15 +859,8 @@ class WindowManager extends AKPlugin {
     if (ownerHwnd)
       return Gui(options " +Owner" ownerHwnd)
 
-    borderGui := Gui(options " +AlwaysOnTop")
-    if (DllCall("SetLayeredWindowAttributes", "Ptr", borderGui.Hwnd, "UInt", 0, "UChar", 255, "UInt", 0x2, "Int"))
-      return borderGui
-    borderGui.Destroy()
-    return false
+    return Gui(options " +AlwaysOnTop")
   }
-
-  ; LWA_ALPHA.
-  _setBorderOpacity(borderGui) => DllCall("SetLayeredWindowAttributes", "Ptr", borderGui.Hwnd, "UInt", 0, "UChar", Round(this.Config.WindowBorderOpacity * 2.55), "UInt", 0x2)
 
   ; A larger radius would leave the square corner of the window outside the border.
   _borderRadius() => Min(this.Config.WindowBorderRadius, Floor(this.Config.WindowBorderThickness * 3.4))
@@ -997,7 +997,7 @@ class WindowManager extends AKPlugin {
         || state.frame.w != frame.w || state.frame.h != frame.h
     ) {
       ring := this._ringOf(frame)
-      shape := ring.w " " ring.h " " ring.squareSides
+      shape := ring.w " " ring.h " " ring.squareSides " " ring.margin
       sizeChanged := !IsObject(state.frame) || state.shape != shape
       flags := WindowFlags.SWP_NOZORDER | WindowFlags.SWP_NOACTIVATE | WindowFlags.SWP_NOOWNERZORDER | WindowFlags.SWP_NOSENDCHANGING
       if (!sizeChanged)
@@ -1013,7 +1013,7 @@ class WindowManager extends AKPlugin {
         "UInt", flags
       )
       if (sizeChanged)
-        this._setFallbackBorderRegion(state.gui.Hwnd, ring.w, ring.h, ring.squareSides)
+        this._paintBorder(state, ring)
       state.frame := frame, state.shape := shape
     }
     if (!state.visible) {
@@ -1049,9 +1049,14 @@ class WindowManager extends AKPlugin {
   }
 
   ; The place of the border. Windows 10 cannot round a window itself, so a round border goes around the window and fills its corners. At the edge of a monitor there is no room, so that side (left 1, top 2, right 4, bottom 8) goes inside and has square corners.
+  ; A glow or a shadow fades out around the window on all sides; outside a monitor nobody sees it.
   _ringOf(frame) {
+    if (this.Config.WindowBorderStyle != "outline") {
+      margin := this._glowSize()
+      return {x: frame.x - margin, y: frame.y - margin, w: frame.w + 2 * margin, h: frame.h + 2 * margin, squareSides: 0, margin: margin}
+    }
     if (!this.Config.WindowBorderRadius)
-      return {x: frame.x, y: frame.y, w: frame.w, h: frame.h, squareSides: 15}
+      return {x: frame.x, y: frame.y, w: frame.w, h: frame.h, squareSides: 15, margin: 0}
     thickness := this.Config.WindowBorderThickness, right := frame.x + frame.w, bottom := frame.y + frame.h
     sides := 0
     loop MonitorGetCount() {
@@ -1061,32 +1066,84 @@ class WindowManager extends AKPlugin {
       sides |= (Abs(frame.x - monitorLeft) < thickness) | (Abs(frame.y - monitorTop) < thickness) << 1 | (Abs(right - monitorRight) < thickness) << 2 | (Abs(bottom - monitorBottom) < thickness) << 3
     }
     left := frame.x - (sides & 1 ? 0 : thickness), top := frame.y - (sides & 2 ? 0 : thickness)
-    return {x: left, y: top, w: right + (sides & 4 ? 0 : thickness) - left, h: bottom + (sides & 8 ? 0 : thickness) - top, squareSides: sides}
+    return {x: left, y: top, w: right + (sides & 4 ? 0 : thickness) - left, h: bottom + (sides & 8 ? 0 : thickness) - top, squareSides: sides, margin: thickness}
   }
 
-  _setFallbackBorderRegion(guiHwnd, width, height, squareSides:=15) {
-    width := Max(1, Round(width))
-    height := Max(1, Round(height))
-    thickness := Min(this.Config.WindowBorderThickness, Floor(Min(width, height) / 2))
-    radius := squareSides = 15 ? 0 : this._borderRadius()
-    outerRegion := radius ? DllCall("CreateRoundRectRgn", "Int", 0, "Int", 0, "Int", width + 1, "Int", height + 1, "Int", radius * 2, "Int", radius * 2, "Ptr") : DllCall("CreateRectRgn", "Int", 0, "Int", 0, "Int", width, "Int", height, "Ptr")
-    ; RGN_OR: a strip along a square side fills its two corners.
-    for side, strip in Map(1, [0, 0, radius, height], 2, [0, 0, width, radius], 4, [width - radius, 0, width, height], 8, [0, height - radius, width, height]) {
-      if (radius && squareSides & side) {
-        stripRegion := DllCall("CreateRectRgn", "Int", strip[1], "Int", strip[2], "Int", strip[3], "Int", strip[4], "Ptr")
-        DllCall("CombineRgn", "Ptr", outerRegion, "Ptr", outerRegion, "Ptr", stripRegion, "Int", 2)
-        DllCall("DeleteObject", "Ptr", stripRegion)
-      }
-    }
+  _glowSize() => 6 + 3 * this.Config.WindowBorderThickness
 
-    if (thickness > 0 && width > thickness * 2 && height > thickness * 2) {
-      innerRegion := DllCall("CreateRectRgn", "Int", thickness, "Int", thickness, "Int", width - thickness, "Int", height - thickness, "Ptr")
-      DllCall("CombineRgn", "Ptr", outerRegion, "Ptr", outerRegion, "Ptr", innerRegion, "Int", 4)
-      DllCall("DeleteObject", "Ptr", innerRegion)
+  ; The rings of a border, each {box, radii, hole, holeRadii, alpha}; a box is [left, top, right, bottom] in the border window, radii go clockwise from the top left corner.
+  _ringsOf(ring) {
+    width := Max(1, Round(ring.w)), height := Max(1, Round(ring.h))
+    if (this.Config.WindowBorderStyle = "outline") {
+      thickness := Min(this.Config.WindowBorderThickness, Floor(Min(width, height) / 2))
+      radius := ring.squareSides = 15 ? 0 : this._borderRadius(), sides := ring.squareSides
+      ; A corner at a square side stays square. The hole is round too: the border lies on the square corner of the window, so the window looks round.
+      radii := [sides & 3 ? 0 : radius, sides & 6 ? 0 : radius, sides & 12 ? 0 : radius, sides & 9 ? 0 : radius]
+      holeRadii := [Max(0, radii[1] - thickness), Max(0, radii[2] - thickness), Max(0, radii[3] - thickness), Max(0, radii[4] - thickness)]
+      return [{box: [0, 0, width, height], radii: radii, hole: [thickness, thickness, width - thickness, height - thickness], holeRadii: holeRadii, alpha: 255}]
     }
+    ; Each ring one pixel wide, fainter outward. The first hole is the square window itself.
+    rings := [], margin := ring.margin
+    loop margin {
+      step := A_Index - 1, fade := 1 - step / margin
+      rings.Push({box: [margin - step - 1, margin - step - 1, width - margin + step + 1, height - margin + step + 1], radii: [step + 1, step + 1, step + 1, step + 1], hole: [margin - step, margin - step, width - margin + step, height - margin + step], holeRadii: [step, step, step, step], alpha: Round(230 * fade * fade)})
+    }
+    return rings
+  }
 
-    if (!DllCall("SetWindowRgn", "Ptr", guiHwnd, "Ptr", outerRegion, "Int", true))
-      DllCall("DeleteObject", "Ptr", outerRegion)
+  ; Antialiased, with an alpha for each pixel (UpdateLayeredWindow): round corners have no steps, and a glow can fade. Only a new size or color paints again; a move only moves the window.
+  _paintBorder(state, ring) {
+    static token := (DllCall("LoadLibrary", "Str", "gdiplus.dll"), NumPut("UInt", 1, startup := Buffer(24, 0)), DllCall("gdiplus\GdiplusStartup", "Ptr*", &started := 0, "Ptr", startup, "Ptr", 0), started)
+    width := Max(1, Round(ring.w)), height := Max(1, Round(ring.h))
+    info := Buffer(40, 0)
+    NumPut("UInt", 40, "Int", width, "Int", -height, "UShort", 1, "UShort", 32, info)
+    screenDc := DllCall("GetDC", "Ptr", 0, "Ptr")
+    memoryDc := DllCall("CreateCompatibleDC", "Ptr", screenDc, "Ptr")
+    picture := DllCall("CreateDIBSection", "Ptr", memoryDc, "Ptr", info, "UInt", 0, "Ptr*", &bits := 0, "Ptr", 0, "UInt", 0, "Ptr")
+    previous := DllCall("SelectObject", "Ptr", memoryDc, "Ptr", picture, "Ptr")
+    ; PixelFormat32bppPARGB, on the memory of the picture. SmoothingModeAntiAlias.
+    DllCall("gdiplus\GdipCreateBitmapFromScan0", "Int", width, "Int", height, "Int", width * 4, "Int", 0xE200B, "Ptr", bits, "Ptr*", &image := 0)
+    DllCall("gdiplus\GdipGetImageGraphicsContext", "Ptr", image, "Ptr*", &graphics := 0)
+    DllCall("gdiplus\GdipSetSmoothingMode", "Ptr", graphics, "Int", 4)
+    color := this.Config.WindowBorderStyle = "shadow" ? 0 : state.color & 0xFFFFFF
+    for each in this._ringsOf(ring) {
+      ; FillModeAlternate: the hole stays empty.
+      DllCall("gdiplus\GdipCreatePath", "Int", 0, "Ptr*", &path := 0)
+      this._addRoundBox(path, each.box, each.radii)
+      this._addRoundBox(path, each.hole, each.holeRadii)
+      DllCall("gdiplus\GdipCreateSolidFill", "UInt", each.alpha << 24 | color, "Ptr*", &brush := 0)
+      DllCall("gdiplus\GdipFillPath", "Ptr", graphics, "Ptr", brush, "Ptr", path)
+      DllCall("gdiplus\GdipDeleteBrush", "Ptr", brush)
+      DllCall("gdiplus\GdipDeletePath", "Ptr", path)
+    }
+    DllCall("gdiplus\GdipDeleteGraphics", "Ptr", graphics)
+    DllCall("gdiplus\GdipDisposeImage", "Ptr", image)
+    size := Buffer(8), NumPut("Int", width, "Int", height, size)
+    ; AC_SRC_OVER with the opacity of the setting and AC_SRC_ALPHA. ULW_ALPHA. No place: the window keeps its own.
+    blend := Round(this.Config.WindowBorderOpacity * 2.55) << 16 | 1 << 24
+    DllCall("UpdateLayeredWindow", "Ptr", state.gui.Hwnd, "Ptr", screenDc, "Ptr", 0, "Ptr", size, "Ptr", memoryDc, "Int64*", 0, "UInt", 0, "UInt*", blend, "UInt", 2)
+    DllCall("SelectObject", "Ptr", memoryDc, "Ptr", previous)
+    DllCall("DeleteObject", "Ptr", picture)
+    DllCall("DeleteDC", "Ptr", memoryDc)
+    DllCall("ReleaseDC", "Ptr", 0, "Ptr", screenDc)
+  }
+
+  _addRoundBox(path, box, radii) {
+    left := box[1], top := box[2], right := box[3], bottom := box[4]
+    if (right <= left || bottom <= top)
+      return
+    corners := [[left, top, 180], [right, top, 270], [right, bottom, 0], [left, bottom, 90]]
+    for corner in corners {
+      radius := Min(radii[A_Index], (right - left) / 2, (bottom - top) / 2)
+      ; The circle of the corner lies inside the box.
+      cornerLeft := A_Index = 2 || A_Index = 3 ? corner[1] - 2 * radius : corner[1]
+      cornerTop := A_Index >= 3 ? corner[2] - 2 * radius : corner[2]
+      if (radius > 0)
+        DllCall("gdiplus\GdipAddPathArc", "Ptr", path, "Float", cornerLeft, "Float", cornerTop, "Float", 2 * radius, "Float", 2 * radius, "Float", corner[3], "Float", 90)
+      else
+        DllCall("gdiplus\GdipAddPathLine", "Ptr", path, "Float", corner[1], "Float", corner[2], "Float", corner[1], "Float", corner[2])
+    }
+    DllCall("gdiplus\GdipClosePathFigure", "Ptr", path)
   }
 
   _setWindowCloaked(hwnd, cloaked) {
