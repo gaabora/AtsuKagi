@@ -2,7 +2,7 @@
   // One trigger: a set time, every minute in an hour range, a short interval, or a cron expression.
   import Button from "@karatala/ui/UiButton.svelte";
   import CheckButton from "@karatala/ui/UiCheckButton.svelte";
-  import Dropdown from "../controls/Dropdown.svelte";
+  import Dropdown from "@karatala/ui/UiDropdown.svelte";
   import HelpButton from "@karatala/ui/UiHelpButton.svelte";
   import Icon from "@karatala/ui/UiIcon.svelte";
   import NumberStepper from "@karatala/ui/UiNumberStepper.svelte";

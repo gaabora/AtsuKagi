@@ -3,7 +3,7 @@
   import { onMount, tick, untrack } from "svelte";
   import Button from "@karatala/ui/UiButton.svelte";
   import ContextMenu from "@karatala/ui/UiContextMenu.svelte";
-  import Dropdown from "../controls/Dropdown.svelte";
+  import Dropdown from "@karatala/ui/UiDropdown.svelte";
   import HelpButton from "@karatala/ui/UiHelpButton.svelte";
   import Icon from "@karatala/ui/UiIcon.svelte";
   import Notification from "@karatala/ui/UiNotification.svelte";

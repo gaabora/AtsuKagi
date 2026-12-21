@@ -1,7 +1,7 @@
 <script lang="ts">
   // Plugin enable switches and per-plugin log levels. Enable changes need an app reload; log levels apply at once.
   import Switch from "@karatala/ui/UiSwitch.svelte";
-  import Dropdown from "../controls/Dropdown.svelte";
+  import Dropdown from "@karatala/ui/UiDropdown.svelte";
   import { LOG_LEVELS } from "../settings/types";
   import type { SettingsStore } from "../settings/store.svelte";
 

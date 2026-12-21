@@ -1,7 +1,7 @@
 <script lang="ts">
   // Renders one settings field descriptor, as SettingsFormRenderer.renderField does in the current WebView.
   import Switch from "@karatala/ui/UiSwitch.svelte";
-  import Dropdown from "../controls/Dropdown.svelte";
+  import Dropdown from "@karatala/ui/UiDropdown.svelte";
   import ColorPicker from "@karatala/ui/UiColorPicker.svelte";
   import Button from "@karatala/ui/UiButton.svelte";
   import NumberStepper from "@karatala/ui/UiNumberStepper.svelte";

@@ -7,7 +7,7 @@
   import Icon from "@karatala/ui/UiIcon.svelte";
   import CheckButton from "@karatala/ui/UiCheckButton.svelte";
   import SegmentedControl from "@karatala/ui/UiSegmentedControl.svelte";
-  import Dropdown from "../controls/Dropdown.svelte";
+  import Dropdown from "@karatala/ui/UiDropdown.svelte";
   import Keycap from "@karatala/ui/UiKeycap.svelte";
   import HotkeyHint from "@karatala/ui/UiHotkeyHint.svelte";
   import MessageBar from "@karatala/ui/UiMessageBar.svelte";

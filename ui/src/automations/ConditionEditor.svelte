@@ -1,7 +1,7 @@
 <script lang="ts">
   // One condition row, or an "any of" or "not" group with its children.
   import Button from "@karatala/ui/UiButton.svelte";
-  import Dropdown from "../controls/Dropdown.svelte";
+  import Dropdown from "@karatala/ui/UiDropdown.svelte";
   import Icon from "@karatala/ui/UiIcon.svelte";
   import NumberStepper from "@karatala/ui/UiNumberStepper.svelte";
   import Self from "./ConditionEditor.svelte";
