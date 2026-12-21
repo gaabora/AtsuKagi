@@ -79,6 +79,9 @@ Default section order:
 When the user requests a durable behavior change, record it here or in the relevant child AGENTS.md
 
 - For a reported bug with a clear, local fix, state the scope and continue without a separate approval. This exception to the edit approval rule does not allow changes to the working desktop or work outside the request.
+- Commit finished work locally without asking: separate commits by meaning, with explicit paths, and no changes of another session or thread. Push only when the user asks.
+- Fix obvious UI and UX gaps without asking: copy how the same thing works in the user's other projects (KoMandir first), then report what changed.
+- Keep one copy of each license text in the root folder `LICENSES/`, one file per license (for example `GPL-3.0.txt`, `ISC.txt`, `MIT.txt`, `Apache-2.0.txt`). List every third-party file or folder in `LICENSES/THIRD-PARTY.md`: project path, source project, version or commit, license and author line. Do not put license copies next to assets or packages. The root `LICENSE` of the project stays. Do not change submodules such as `vendor/shared`.
 
 ## Child DOX Index
 
@@ -90,5 +93,5 @@ When the user requests a durable behavior change, record it here or in the relev
 - [`lib/AGENTS.md`](lib/AGENTS.md): shared AHK libraries and vendored runtime dependencies.
 - [`plugins/AGENTS.md`](plugins/AGENTS.md): dynamically loaded feature plugins and action contracts.
 - [`tests/AGENTS.md`](tests/AGENTS.md): legacy test sources and test support code.
-- [`ui/AGENTS.md`](ui/AGENTS.md): new Svelte settings frontend with KoMandir controls from `vendor/shared`; `[GENERAL] SettingsUi=svelte` opens its build, while `includes/ui/` stays the default.
+- [`ui/AGENTS.md`](ui/AGENTS.md): new Svelte settings frontend, built with Bun only, with KoMandir controls from `vendor/shared`; `[GENERAL] SettingsUi=svelte` opens its build, while `includes/ui/` stays the default.
 - `vendor/shared`: Git submodule of [karatala-ts](https://github.com/karatala/karatala-ts) on branch `dev`, owned by that repository; its own `AGENTS.md` and `docs/` apply. Do not edit it here. The Synthetic Workspaces overview builders still pin karatala-ts `da0fd4b` (see `plugins/SyntheticWorkspaces/ui/OVERVIEW_BUILD.md`); point `HARIBOL_KARATALA_DIR` to a checkout at that commit to rebuild the overview.

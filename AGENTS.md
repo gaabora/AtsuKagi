@@ -79,7 +79,7 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 - Do not build until asked. The user allows automated tests that do not change the working app, user windows, input, or config. Ask before a test that can change the working desktop.
 - no need for backward compatibility, app is not yet released
 - when implementing tasks from md todo/fixme/plan document, mark completed sections or steps with ✅ emoji, and when the entire doc is completed, make its main header start with "# ✅ COMPLETED: "
-- do not do staging-unstaging/commiting until asked, user manages git himself. never push changes
+- Commit finished work locally without asking (2026-12-21): one commit per meaning, explicit paths only, never staged work of another session. Never push unless the user asks.
 - The user allows a commit of the device input work after its UI cleanup is done. Keep unrelated staged work out of that commit.
 - never hard-wrap text at a fixed line width
 - never delete in code todo/fixme comments until they were implemented/fixed
