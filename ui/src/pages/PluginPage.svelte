@@ -6,6 +6,7 @@
   import PluginActions from "./PluginActions.svelte";
   import SyntheticWorkspacesPanel from "../workspaces/SyntheticWorkspacesPanel.svelte";
   import AutomationsPanel from "../automations/AutomationsPanel.svelte";
+  import MetricsPanel from "../metrics/MetricsPanel.svelte";
   import { confirmation } from "../overlays/confirm.svelte";
   import type { SettingsStore } from "../settings/store.svelte";
   import type { SettingsPageDescriptor } from "../settings/types";
@@ -43,7 +44,8 @@
     <SettingsSections sections={page.sections ?? []} scope="plugin" pluginId={page.id} errorFor={field => store.errors[`plugin:${page.id}:${field.key}`]} onSave={(field, value) => store.savePluginField(page.id, field, value)} />
   {/if}
   {#if actions.length}<PluginActions pluginId={page.id} {actions} />{/if}
-  {#if !hasFields && !actions.length}<p class="empty-page">This plugin has no configurable settings.</p>{/if}
+  {#if !hasFields && !actions.length && page.id !== "MetricsLogger"}<p class="empty-page">This plugin has no configurable settings.</p>{/if}
+  {#if page.id === "MetricsLogger"}<MetricsPanel {store} />{/if}
 {/if}
 
 {#if hasFields && !isAutomations}

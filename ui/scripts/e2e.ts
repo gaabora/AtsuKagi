@@ -364,6 +364,62 @@ async function main(): Promise<void> {
       check(await page.eval<boolean>(`!document.querySelector("[data-key-search]") && /Synthetic Workspaces/.test(document.querySelector(".settings-content h1")?.textContent ?? "")`), "Search by key: a click on a result closes the popup and opens its page");
     }
 
+    // Metrics history on the Metrics Logger page, with the example history of src/metrics/examples.ts (a 10 hour gap 20 to 30 hours ago).
+    if (await openPage(page, "Metrics Logger")) {
+      await waitFor(() => page.eval<boolean>(`document.querySelectorAll(".metrics-panel .metrics-chart").length === 2 && !document.querySelector(".metrics-panel [aria-busy=true]")`), "metrics overview charts");
+      check(await page.eval<boolean>(`document.querySelector('.metrics-panel [role="tab"][aria-selected="true"]')?.textContent.trim() === "Overview"`), "Metrics: Overview is the first tab");
+      check(await page.eval<boolean>(`[...document.querySelectorAll(".period-step button")].at(-1).disabled`), "Metrics: Next is off for the current day");
+      const topWriter = await page.eval<string>(`document.querySelectorAll(".top-list")[1]?.querySelector(".app-link")?.textContent.trim() ?? ""`);
+      check(topWriter === "backup-agent.exe", `Metrics: the program that writes most is first in Most written (${topWriter})`);
+      // Gaps: an hour without data is a break in the line, never a point at zero.
+      const today = await page.eval<string>(`document.querySelector(".chart-summary").textContent`);
+      await page.click(`document.querySelector('.period-step button[aria-label="Previous day"]')`, "Metrics: Previous day");
+      await waitFor(() => page.eval<boolean>(`!document.querySelector(".metrics-panel [aria-busy=true]")`), "metrics of the previous day");
+      const yesterday = await page.eval<string>(`document.querySelector(".chart-summary").textContent`);
+      const hoursOf = (text: string) => (/(\d+) of (\d+) hours have data/.exec(text) ?? []).slice(1).map(Number);
+      const [todayKnown = 0] = hoursOf(today);
+      const [yesterdayKnown = 0, yesterdayAll = 0] = hoursOf(yesterday);
+      const hoursSinceMidnight = new Date().getHours() + 1;
+      check(todayKnown < hoursSinceMidnight || yesterdayKnown < yesterdayAll, `Metrics: the hours of the gap have no data (today ${today}; yesterday ${yesterday})`);
+      const zeroPoints = await page.eval<number>(`(() => { const svg = document.querySelector(".metrics-chart svg"); const base = Number(svg.querySelector("line.grid").getAttribute("y1")); return [...svg.querySelectorAll("path.line")].flatMap(path => [...(path.getAttribute("d") ?? "").matchAll(/[ML][0-9.]+,([0-9.]+)/g)]).filter(match => Math.abs(Number(match[1]) - base) < 0.5).length; })()`);
+      check(zeroPoints === 0, `Metrics: no line drops to zero in a gap (${zeroPoints})`);
+      check(await page.eval<boolean>(`[...document.querySelectorAll(".period-step button")].some(button => button.textContent.trim() === "Today")`), "Metrics: Today shows after Previous");
+      await page.click(`[...document.querySelectorAll(".period-step button")].find(button => button.textContent.trim() === "Today")`, "Metrics: Today");
+      // The hour cursor from the keyboard: the status line reads the values of the hour.
+      await page.eval(`document.querySelector(".metrics-chart svg").focus()`);
+      await page.key("End", "End", 35);
+      const tip = await page.eval<string>(`document.querySelector(".chart-summary").textContent`);
+      check(/Average/.test(tip) && /Peak/.test(tip) && !!(await page.eval<boolean>(`!!document.querySelector(".chart-tip")`)), `Metrics: End moves the hour cursor and shows the values (${tip})`);
+      await page.key("Escape", "Escape", 27);
+      // Programs: sort, filter, and the history of one program.
+      await page.click(`[...document.querySelectorAll('.metrics-panel [role="tab"]')].find(tab => tab.textContent.trim() === "Programs")`, "Metrics: Programs tab");
+      await waitFor(() => page.eval<boolean>(`document.querySelectorAll(".programs-table .ui-table-row").length === 5`), "programs table rows");
+      await page.click(`[...document.querySelectorAll(".programs-table .ui-table-header button")].find(button => /Write I\\/O/.test(button.textContent))`, "Metrics: sort by Write I/O");
+      await sleep(400);
+      const firstProgram = await page.eval<string>(`document.querySelector(".programs-table .ui-table-row .app-link")?.textContent.trim() ?? ""`);
+      check(firstProgram === "backup-agent.exe", `Metrics: sorting by Write I/O puts the biggest writer first (${firstProgram})`);
+      await page.click(`document.querySelector(".program-search")`, "Metrics: program filter");
+      await page.send("Input.insertText", { text: "edge" });
+      await sleep(200);
+      const filtered = await page.eval<string[]>(`[...document.querySelectorAll(".programs-table .ui-table-row .app-link")].map(link => link.textContent.trim())`);
+      check(filtered.length === 1 && filtered[0] === "msedge.exe", `Metrics: the filter matches the path (${filtered.join(", ")})`);
+      await page.click(`document.querySelector(".programs-table .ui-table-row .app-link")`, "Metrics: open msedge.exe");
+      await waitFor(() => page.eval<boolean>(`document.querySelectorAll(".metrics-panel .metrics-chart").length === 3 && /msedge\\.exe$/.test(document.querySelector(".app-title")?.textContent ?? "")`), "program history charts");
+      check(await page.eval<boolean>(`/written in this period/.test(document.querySelectorAll(".chart-summary")[2].textContent)`), "Metrics: the program history shows its writes");
+      await page.click(`[...document.querySelectorAll(".app-head button")].find(button => /All programs/.test(button.textContent))`, "Metrics: back to all programs");
+      // Drives: one card per drive with wear, spare, temperature and writes.
+      await page.click(`[...document.querySelectorAll('.metrics-panel [role="tab"]')].find(tab => tab.textContent.trim() === "Drives")`, "Metrics: Drives tab");
+      await waitFor(() => page.eval<boolean>(`document.querySelectorAll(".drive-card").length === 2`), "drive cards");
+      const drive = await page.eval<Record<string, string>>(`Object.fromEntries([...document.querySelector(".drive-card").querySelectorAll("dl > div")].map(row => [row.querySelector("dt").textContent, row.querySelector("dd").textContent]))`);
+      check(drive["Wear"] === "3 % used" && drive["Spare"] === "99 % left" && drive["Written per day"] !== "-" && /TB/.test(drive["Written in total"] ?? ""), `Metrics: a drive card shows wear, spare and writes (${JSON.stringify(drive)})`);
+      // The tabs work from the keyboard.
+      await page.eval(`document.querySelector('.metrics-panel [role="tab"][aria-selected="true"]').focus()`);
+      await page.key("ArrowRight", "ArrowRight", 39);
+      check(await page.eval<boolean>(`document.activeElement?.getAttribute("role") === "tab" && document.activeElement.textContent.trim() === "Overview" && document.activeElement.getAttribute("aria-selected") === "true"`), "Metrics: ArrowRight on the last tab goes to Overview");
+      const overflow = await page.eval<number>(`document.querySelector(".metrics-panel").scrollWidth - document.querySelector(".metrics-panel").clientWidth`);
+      check(overflow <= 1, `Metrics: the panel fits the window width (overflow ${overflow}px)`);
+    }
+
     // Search: Ctrl+K focuses the search box.
     await page.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "k", code: "KeyK", windowsVirtualKeyCode: 75, modifiers: 2 });
     await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "k", code: "KeyK", windowsVirtualKeyCode: 75, modifiers: 2 });
