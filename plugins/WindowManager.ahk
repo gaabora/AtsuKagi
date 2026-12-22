@@ -1025,7 +1025,10 @@ class WindowManager extends AKPlugin {
       state.frame := frame, state.shape := shape
     }
     if (!state.visible) {
-      state.gui.Show("NoActivate")
+      ; The window can close between the check above and here, and Windows destroys the border with it.
+      try state.gui.Show("NoActivate")
+      catch
+        return false
       state.visible := true
     }
     return true
