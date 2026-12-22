@@ -43,6 +43,8 @@ function generalPage(): SettingsPageDescriptor {
         field("ReloadAppHotkey", "Reload App", "hotkey", "hotkey", "^#!Backspace", { description: "Global hotkey to reload the app" }),
         field("SuspendAppHotkey", "Suspend App", "hotkey", "hotkey", "", { description: "Global hotkey to suspend all hotkeys" }),
       ] },
+      { id: "Tray icon", title: "Tray icon", fields: ["", "Ctrl", "Shift", "Alt", "Win"].flatMap(modifier => ([["Click", "Click", "overview"], ["DoubleClick", "Double click", "settings"], ["MiddleClick", "Middle click", "none"], ["WheelUp", "Wheel up", "none"], ["WheelDown", "Wheel down", "none"]] as const)
+        .map(([gesture, label, action]) => field(`Tray${modifier}${gesture}`, modifier ? `${modifier} + ${label.toLowerCase()}` : label, "string", "tray-action", modifier ? "none" : action))) },
     ],
   };
 }

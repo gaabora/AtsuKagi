@@ -1,3 +1,4 @@
+#Include TrayIconActions.ahk
 #Include ..\plugins\SyntheticWorkspaces\SettingsDescriptor.ahk
 #Include ..\plugins\SyntheticWorkspaces\SettingsService.ahk
 #Include ..\plugins\SyntheticWorkspaces\Windows\StateFileBackend.ahk
@@ -42,6 +43,7 @@ class AKApp extends AKBase {
   _trayMenuExtensionHandles := Map()
   _trayMenuOpenFn := 0
   _trayMenuReady := false
+  _trayIconActions := 0
   _generalTypeIndex := 0
   _pluginTypeIndex := 0
   _syntheticWorkspaceSettings := 0
@@ -67,6 +69,8 @@ class AKApp extends AKBase {
     this._initGUI()
     this._initPlugins()
     this._initTrayMenu()
+    this._trayIconActions := TrayIconActions(this)
+    this._trayIconActions.Start()
     ; this._initLaunchMenu()
 
     this._bindControlHotkeys()
@@ -298,7 +302,8 @@ class AKApp extends AKBase {
         Map("key", "NotificationCornerRadius", "label", "Corner radius (px)", "description", "Rounded corner radius in pixels", "type", "integer", "control", "range", "default", 10, "section", "Notifications", "validation", Map("min", 0, "max", 24, "step", 1)),
         Map("key", "NotificationShowBorder", "label", "Border", "description", "Draw a thin border around notification cards", "type", "boolean", "control", "switch", "default", 1, "section", "Notifications"),
         Map("key", "ReloadAppHotkey", "label", "Reload App", "description", "Global hotkey to reload the app", "type", "hotkey", "control", "hotkey", "default", "^#!Backspace", "section", "App Hotkeys"),
-        Map("key", "SuspendAppHotkey", "label", "Suspend App", "description", "Global hotkey to suspend the app", "type", "hotkey", "control", "hotkey", "default", "^#!Esc", "section", "App Hotkeys")
+        Map("key", "SuspendAppHotkey", "label", "Suspend App", "description", "Global hotkey to suspend the app", "type", "hotkey", "control", "hotkey", "default", "^#!Esc", "section", "App Hotkeys"),
+        TrayIconActions.DescribeFields()*
       ]
     )
   }
@@ -1925,6 +1930,8 @@ class AKApp extends AKBase {
       rawValue := this._parseAtomicValue(valuePayload)
       valueType := typeIndex[keyText]
       coercedValue := this._coerceConfigValue(rawValue, valueType, true)
+      if (TrayIconActions.IsKey(keyText) && (problem := this._trayIconActions.Problem(coercedValue)) != "")
+        return this._jsonAtomicResult(false, problem)
       this.Config.GENERAL.%keyText% := coercedValue
       this.Config.Save()
       this.outputDebugLine(AKApp.LOG_DEBUG, "Config written to disk", Map("source", "core"))
