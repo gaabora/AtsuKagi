@@ -28,10 +28,15 @@
   const control = $derived(`${field.control || "text"}`.trim().toLowerCase());
   // A unit at the end of a label, such as "Duration (ms)", moves into the number control after the number: "2500 ms".
   const unitMatch = $derived(/^(.*\S)\s*\((ms|s|sec|min|px|%|percent|dB|Hz)\)$/i.exec(`${field.label || field.key}`));
-  const unit = $derived(control === "number" || control === "range" ? unitMatch?.[2]?.replace(/^percent$/i, "%") : undefined);
-  const label = $derived(unit && unitMatch ? unitMatch[1] : `${field.label || field.key}`);
+  // With no unit in the label, a description that starts with the unit ("Milliseconds to hold...", "In pixels, for...") gives it.
+  const unitWords = $derived(`${field.label ?? ""}\n${field.description ?? ""}`);
+  const describedUnit = $derived(/(^|\n)milliseconds\b|\bin milliseconds\b/i.test(unitWords) ? "ms" : /(^|\n)pixels\b|\bin pixels\b/i.test(unitWords) ? "px" : undefined);
+  const unit = $derived(control === "number" || control === "range" ? unitMatch?.[2]?.replace(/^percent$/i, "%") ?? describedUnit : undefined);
+  const label = $derived(unit && unitMatch ? unitMatch[1] : unit ? `${field.label || field.key}`.replace(/\s+in (milliseconds|pixels)$/i, "") : `${field.label || field.key}`);
   const suffix = $derived(unit ? (unit === "%" ? " %" : ` ${unit}`) : undefined);
   const textValue = $derived(`${field.value ?? ""}`);
+  // A text field that holds a file path gets the wide path column too, as in KoMandir, though it has no Browse button.
+  const layout = $derived(control === "text" && (/\bpath\b/i.test(`${field.label ?? ""}`) || /^([a-z]:)?[\\/]|\.(exe|wav|mp3|txt|json|ini|log)$/i.test(textValue)) ? "path" : control);
   const checked = $derived(field.value === true || field.value === 1 || field.value === "1" || field.value === "true");
   const min = $derived(Number.isFinite(Number(field.validation?.min)) && field.validation?.min !== undefined ? Number(field.validation.min) : undefined);
   const max = $derived(Number.isFinite(Number(field.validation?.max)) && field.validation?.max !== undefined ? Number(field.validation.max) : undefined);
@@ -100,6 +105,13 @@
     if (!ok) input.value = textValue;
   }
 
+  /** A long path shows its end, the file name, when it does not fit. Typing still starts where the user clicks. */
+  function showEnd(input: HTMLInputElement, value: string): { update(next: string): void } {
+    const scroll = () => { if (document.activeElement !== input) input.scrollLeft = input.scrollWidth; };
+    requestAnimationFrame(scroll);
+    return { update: () => requestAnimationFrame(scroll) };
+  }
+
   let browsing = $state(false);
   async function browse(): Promise<void> {
     if (!onBrowse || browsing) return;
@@ -116,7 +128,7 @@
   }
 </script>
 
-<div class="setting-row" data-field-key={field.key}>
+<div class="setting-row" data-field-key={field.key} data-control={layout}>
   <div class="setting-meta">
     {#if control === "switch" || control === "checkbox" || control === "select" || control === "color" || control === "hotkey"}
       <span class="setting-label" id={`${inputId}-label`}>{label}</span>
@@ -132,7 +144,7 @@
       <Dropdown {label} value={textValue} options={selectOptions} placeholder={textValue} onChange={next => onSave(next)} />
     {:else if control === "color"}
       <div class="color-control">
-        <input type="text" class="color-text" value={textValue} placeholder={`${field.default ?? ""}`} spellcheck="false" aria-labelledby={`${inputId}-label`} aria-describedby={describedBy} aria-invalid={localError ? "true" : undefined} onchange={event => commitColor(event.currentTarget)} />
+        <input type="text" class="color-text" value={textValue} placeholder={`${field.default ?? ""}`} spellcheck="false" aria-labelledby={`${inputId}-label`} aria-describedby={describedBy} aria-invalid={shownError ? "true" : undefined} onchange={event => commitColor(event.currentTarget)} />
         <ColorPicker {label} value={cssColor} {colorSampler} onChange={next => onSave(toStoredColor(next, field.value, field.default))} />
       </div>
     {:else if control === "number"}
@@ -144,11 +156,15 @@
       <HotkeyControl hotkey={textValue} {label} disabled={!onAssignHotkey} onAssign={trigger => onAssignHotkey?.(trigger)} onRemove={trigger => onRemoveHotkey?.(trigger)} />
     {:else if control === "path" && onBrowse}
       <div class="path-control">
-        <input id={inputId} type="text" value={textValue} title={textValue} aria-describedby={describedBy} required={field.validation?.required} spellcheck="false" onchange={event => commitText(event.currentTarget)} />
+        <input id={inputId} type="text" value={textValue} title={textValue} use:showEnd={textValue} aria-describedby={describedBy} aria-invalid={shownError ? "true" : undefined} required={field.validation?.required} spellcheck="false" onblur={event => showEnd(event.currentTarget, textValue)} onchange={event => commitText(event.currentTarget)} />
         <Button disabled={browsing} onclick={browse}>Browse</Button>
       </div>
     {:else}
-      <input id={inputId} type="text" value={textValue} aria-describedby={describedBy} required={field.validation?.required} spellcheck="false" onchange={event => commitText(event.currentTarget)} />
+      {#if layout === "path"}
+        <input id={inputId} type="text" value={textValue} title={textValue} use:showEnd={textValue} aria-describedby={describedBy} aria-invalid={shownError ? "true" : undefined} required={field.validation?.required} spellcheck="false" onblur={event => showEnd(event.currentTarget, textValue)} onchange={event => commitText(event.currentTarget)} />
+      {:else}
+        <input id={inputId} type="text" value={textValue} aria-describedby={describedBy} aria-invalid={shownError ? "true" : undefined} required={field.validation?.required} spellcheck="false" onchange={event => commitText(event.currentTarget)} />
+      {/if}
     {/if}
   </div>
   {#if shownError}<p class="setting-error" role="alert">{shownError}</p>{/if}
@@ -160,13 +176,18 @@
   .setting-label { color: var(--theme-workbench-foreground); }
   .setting-description { color: var(--theme-workbench-muted); font-size: var(--ui-font-small); line-height: 1.4; }
   .setting-control { display: flex; justify-content: flex-end; min-width: 0; }
+  /* Paths are long: their control column is wider than the 280 px of other fields. */
+  .setting-row[data-control="path"] { grid-template-columns: minmax(0, 1fr) minmax(220px, 440px); }
+  /* One height for every control in a row: text fields match the dropdowns and number steppers (26 px). */
+  .setting-control input[type="text"] { height: 26px; }
+  .setting-control input[aria-invalid="true"] { box-shadow: inset 0 0 0 1px var(--delete); }
   .setting-control > input { width: 100%; }
   .setting-control :global(.ui-dropdown) { width: 100%; }
   .path-control { display: flex; gap: 6px; width: 100%; }
   .path-control input { flex: 1; min-width: 0; }
   .color-control { display: flex; align-items: center; gap: 8px; }
   .color-control { width: 100%; justify-content: flex-end; }
-  .color-text { flex: 1; min-width: 0; max-width: 160px; font-variant-numeric: tabular-nums; }
+  .color-text { flex: 1; min-width: 0; max-width: 120px; font-variant-numeric: tabular-nums; }
   .number-control { width: 100%; max-width: 160px; }
   .number-control :global(.ui-number-stepper) { width: 100%; }
   .setting-error { grid-column: 1 / -1; margin: 0; color: var(--delete); font-size: var(--ui-font-small); }
