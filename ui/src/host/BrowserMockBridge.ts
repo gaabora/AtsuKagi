@@ -26,7 +26,7 @@ export class BrowserMockBridge implements HostBridge {
     this.scenario = scenario;
     this.storageKey = `haribol.ui.preview.v2.${scenario}`;
     this.readOnly = !!snapshot;
-    // _debug.js holds no automations and no runtime, so the snapshot shows none and no battery.
+    // _debug.js holds no automations and no runtime: getAutomations reads the rules from automations.json, and there is no runtime and no battery.
     this.store = snapshot ? { state: snapshot, automations: [], runtime: { running: false, automations: {} }, logId: 1_000_000 } : this.readStorage() ?? { state: createSettingsDevData(scenario), automations: exampleAutomations(scenario), runtime: exampleRuntime(), logId: 100 };
     this.applyReload();
   }
@@ -208,6 +208,16 @@ export class BrowserMockBridge implements HostBridge {
   }
 
   async getAutomations(): Promise<HostResult> {
+    // The snapshot preview shows the real rules from automations.json, read only; the run times are not known there.
+    if (this.readOnly) {
+      try {
+        const reply = await fetch("/__dev/automations", { cache: "no-store" }).then(response => response.json()) as { ok: boolean; automations?: Automation[]; error?: string };
+        if (reply.ok) this.store.automations = reply.automations ?? [];
+        else return { ok: false, error: `The rules of the app could not be read: ${reply.error ?? "no reply"}` };
+      } catch (error) {
+        return { ok: false, error: `The rules of the app could not be read: ${(error as Error).message}` };
+      }
+    }
     return structuredClone({ ok: true, schemaVersion: 1, automations: this.store.automations, availableActions: EXAMPLE_ACTIONS, runtime: this.store.runtime });
   }
 

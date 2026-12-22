@@ -55,6 +55,17 @@ async function readSnapshot(): Promise<Response> {
   }
 }
 
+/** The automation rules of the running app for the snapshot preview: automations.json at the repository root (Automations plugin), read only. */
+async function readAutomations(): Promise<Response> {
+  const headers = { "Cache-Control": "no-store" };
+  try {
+    const data = JSON.parse(await Bun.file(join(root, "..", "automations.json")).text()) as { automations?: unknown };
+    return Response.json({ ok: true, automations: Array.isArray(data.automations) ? data.automations : [] }, { headers });
+  } catch (error) {
+    return Response.json({ ok: false, error: error instanceof Error ? error.message : "Could not read automations.json." }, { status: 400, headers });
+  }
+}
+
 /**
  * Metrics history for the snapshot preview: the same read-only queries as the Metrics Logger plugin (src/metrics/history.ts), on metrics-history.sqlite3
  * at the repository root. The database is opened read only, values are bound, and the server listens on 127.0.0.1 only.
@@ -125,6 +136,7 @@ await rebuild();const server = Bun.serve({
     if (pathname === "/__dev/state") return readSnapshot();
     if (pathname === "/__dev/metrics") return readMetrics(url.searchParams.get("request") ?? "");
     if (pathname === "/__dev/drives") return readDrives();
+    if (pathname === "/__dev/automations") return readAutomations();
     if (pathname === "/assets/settings.js") return reply(assets.js, "text/javascript");
     if (pathname === "/assets/settings.css") return reply(assets.css, "text/css");
     return new Response("Not found", { status: 404 });
