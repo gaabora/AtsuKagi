@@ -26,8 +26,8 @@ class Workspaces extends AKPlugin {
       "plugin", Map("id", "Workspaces", "title", "Workspaces", "description", "Eight workspaces and an overview. Turn off Synthetic Workspaces first", "category", "Windows"),
       "page", Map("description", "Workspace switching and the overview", "icon", "icons10-copy"),
       "config", [
-        Map("key", "SwitchModifier", "label", "Switch keys", "description", "Hold these keys and press W, A, S, D, or two of them for a corner. Alt is !, Ctrl is ^, Shift is +, Win is #", "type", "string", "default", "!+", "section", "Workspaces"),
-        Map("key", "OverviewAnimationMs", "label", "Overview zoom (ms)", "description", "Zero opens and closes the overview at once", "type", "integer", "control", "range", "default", 150, "validation", Map("min", 0, "max", 500, "step", 10), "section", "Workspaces"),
+        Map("key", "SwitchModifier", "label", "Switch keys", "description", "Hold these keys and press W, A, S, D, or two of them for a corner", "type", "string", "keyKind", "modifiers", "default", "!+", "section", "Workspaces"),
+        Map("key", "OverviewAnimationMs", "label", "Overview open and close time (ms)", "description", "How long the overview zooms in and out. Zero opens and closes it at once", "type", "integer", "control", "range", "default", 150, "validation", Map("min", 0, "max", 500, "step", 10), "section", "Workspaces"),
         Map("key", "OutlineActiveWindow", "label", "Outline the active window", "description", "In the overview: white under the pointer, grey on the other workspaces", "type", "boolean", "control", "checkbox", "default", true, "section", "Workspaces"),
         Map("key", "MiddleClickAction", "label", "Middle click on a window", "description", "In the overview", "type", "string", "control", "select", "options", middleActions, "default", "close", "section", "Workspaces"),
         Map("key", "ShiftMiddleClickAction", "label", "Shift and middle click on a window", "description", "In the overview", "type", "string", "control", "select", "options", middleActions, "default", "pin", "section", "Workspaces"),
