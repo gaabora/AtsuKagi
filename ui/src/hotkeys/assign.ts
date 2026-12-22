@@ -13,6 +13,11 @@ function saveField(store: SettingsStore, target: FieldTarget, value: string) {
   return target.scope === "general" ? store.saveGeneralFieldResult(target.field, value) : store.savePluginFieldResult(target.pluginId ?? "", target.field, value);
 }
 
+/** A field whose value is AHK modifier symbols only, such as "!+" for Alt + Shift. */
+export function isModifiersField(field: { control?: string }): boolean {
+  return `${field.control ?? ""}`.trim().toLowerCase() === "modifiers";
+}
+
 function fieldLabel(target: FieldTarget): string {
   return `${target.field.label || target.field.key}`;
 }
@@ -41,6 +46,11 @@ export function askRemoveFieldHotkey(store: SettingsStore, target: FieldTarget, 
 }
 
 export function openFieldRecorder(store: SettingsStore, recorder: HotkeyRecorderModel, target: FieldTarget, trigger: HTMLElement | null): void {
+  // A field of modifier keys only ("!+") is not a hotkey: no conflicts, nothing to remove.
+  if (isModifiersField(target.field)) {
+    recorder.open({ title: `Choose ${fieldLabel(target)}`, hotkey: `${target.field.value ?? ""}`, defaultHotkey: `${target.field.default ?? ""}`, trigger, kind: "modifiers", save: value => saveField(store, target, value) });
+    return;
+  }
   recorder.open({
     title: `Assign ${fieldLabel(target)}`,
     hotkey: `${target.field.value ?? ""}`,

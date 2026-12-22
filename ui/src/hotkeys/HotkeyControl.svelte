@@ -7,7 +7,7 @@
   import { hotkeyKeycaps, humanizeHotkey } from "../settings/hotkeys";
 
   // editing: the red cross shows (in a row with a pencil, as in Rachana, it shows only after the pencil). short: the empty control is a small "+" after other hotkeys.
-  let { hotkey, label, disabled = false, editing = true, short = false, onAssign, onRemove }: { hotkey: string; label: string; disabled?: boolean; editing?: boolean; short?: boolean; onAssign(trigger: HTMLElement): void; onRemove(trigger: HTMLElement): void } = $props();
+  let { hotkey, label, disabled = false, editing = true, short = false, emptyText = "+ hotkey", onAssign, onRemove }: { hotkey: string; label: string; disabled?: boolean; editing?: boolean; short?: boolean; emptyText?: string; onAssign(trigger: HTMLElement): void; onRemove(trigger: HTMLElement): void } = $props();
 
   // The AHK flags * and ~ are not keys: they show as small tags before the keys, with the full name in the tooltip (as in Rachana).
   const FLAGS: Record<string, { text: string; title: string }> = {
@@ -36,7 +36,7 @@
       </IconButton>{/if}
     </span>
   {:else}
-    <button type="button" class="hotkey-key-button hotkey-assign" {disabled} aria-label={`Assign hotkey to ${label}`} onclick={event => onAssign(event.currentTarget)}><Keycap text={short ? "+" : "+ hotkey"} /></button>
+    <button type="button" class="hotkey-key-button hotkey-assign" {disabled} aria-label={`Assign hotkey to ${label}`} onclick={event => onAssign(event.currentTarget)}><Keycap text={short ? "+" : emptyText} /></button>
   {/if}
 </span>
 

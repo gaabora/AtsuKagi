@@ -22,6 +22,8 @@
   const MODES_HELP = "Left/right modifiers: Left Ctrl and Right Ctrl are different keys. Custom modifier: hold any key, then press a second key, for example CapsLock & W.";
   const MORE_HELP = "Mouse and Gamepad: recording also takes mouse buttons and gamepad buttons. Passthrough (~): the active app also gets the key. Wildcard (*): the hotkey also works while other modifiers are down. Modifiers only: the hotkey is a modifier alone, for example Ctrl. Allow risky keys: lets you save a key that people need alone, such as the left or right mouse button, Space, Enter, Esc, letters or arrows. Mouse buttons 4 and 5, the middle button, F keys and any key with Ctrl, Alt or Win need no option.";
 
+  const MODIFIERS_HELP = "This setting holds modifier keys only: Ctrl, Alt, Shift and Win, one or more. Left/right modifiers: Left Alt and Right Alt are different keys.";
+
   const request = $derived(model.request);
   const keycaps = $derived(model.partialDisplay ? [] : hotkeyKeycaps(model.pendingRaw));
   const modifierChoices = $derived<ModifierName[]>(model.options.sideModifiers ? SIDE_MODIFIERS : GENERIC_MODIFIERS);
@@ -113,10 +115,10 @@
 
         <div class="recorder-options">
           <CheckButton label="Left/right modifiers" dense checked={model.options.sideModifiers} onChange={value => model.setOption("sideModifiers", value)} />
-          <CheckButton label="Custom modifier" dense checked={model.options.customModifier} onChange={value => model.setOption("customModifier", value)} />
-          <HelpButton message={MODES_HELP} />
+          {#if !model.modifiersKind}<CheckButton label="Custom modifier" dense checked={model.options.customModifier} onChange={value => model.setOption("customModifier", value)} />{/if}
+          <HelpButton message={model.modifiersKind ? MODIFIERS_HELP : MODES_HELP} />
         </div>
-        <div class="recorder-more">
+        {#if !model.modifiersKind}<div class="recorder-more">
           <div class="recorder-options">
             <Button variant="text" filled={false} aria-expanded={showMore} onclick={() => { showMore = !showMore; }}>{showMore ? "Fewer options" : "More options"}</Button>
             <HelpButton message={MORE_HELP} />
@@ -131,7 +133,7 @@
               <CheckButton label="Allow risky keys" dense checked={model.options.allowRisky} onChange={value => model.setOption("allowRisky", value)} />
             </div>
           {/if}
-        </div>
+        </div>{/if}
       </div>
 
       <!-- Reserved status line: messages replace each other here and do not move the content above. -->

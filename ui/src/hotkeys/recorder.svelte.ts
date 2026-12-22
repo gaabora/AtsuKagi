@@ -25,6 +25,8 @@ export interface RecorderRequest {
   remove?(trigger: HTMLElement | null): void;
   /** Finds another command that uses the hotkey. */
   findConflict?(hotkey: string): HotkeyConflict | null;
+  /** "modifiers": a setting that holds only modifier keys, such as "!+" for Alt + Shift. It is not a hotkey, so it has no conflicts and no risky check. */
+  kind?: "hotkey" | "modifiers";
 }
 
 export interface RecordedKey { raw?: string; display?: string }
@@ -85,6 +87,8 @@ export class HotkeyRecorderModel {
 
   constructor(private readonly bridge: Pick<HostBridge, "kind" | "startHotkeyRecording" | "stopHotkeyRecording">) {}
 
+  get modifiersKind(): boolean { return this.request?.kind === "modifiers"; }
+
   /** The browser preview cannot record keys, so it opens on Manual Setup. */
   get canRecord(): boolean { return this.bridge.kind !== "browser"; }
 
@@ -94,6 +98,7 @@ export class HotkeyRecorderModel {
     this.request = request;
     this.pendingRaw = `${request.hotkey ?? ""}`.trim();
     this.options = defaultOptions(this.pendingRaw);
+    if (this.modifiersKind) this.options = { ...this.options, modifiersOnly: true, sideModifiers: /[<>]/.test(this.pendingRaw) };
     this.tab = this.canRecord ? "auto" : "manual";
     this.partialDisplay = "";
     this.captured = false;
@@ -103,7 +108,7 @@ export class HotkeyRecorderModel {
     this.saving = false;
     this.setManualFromRaw(this.pendingRaw, true);
     this.error = "";
-    this.status = this.canRecord ? "Press Record, then press the keys." : "Choose modifiers and a key.";
+    this.status = this.modifiersKind ? (this.canRecord ? "Press Record, then hold the modifier keys." : "Choose the modifier keys.") : this.canRecord ? "Press Record, then press the keys." : "Choose modifiers and a key.";
     this.choice = request.action ? actionChoiceFor(request.action.name, request.action.handler, request.action.choices) : null;
     this.choiceValue = this.choice?.selected ?? "";
   }
@@ -324,6 +329,7 @@ export class HotkeyRecorderModel {
       this.error = "Cannot save while recording. Press Stop or Escape first, then save.";
       return false;
     }
+    if (request.kind === "modifiers") return this.applyModifiers(request);
     const hotkey = withHotkeyFlags(this.pendingRaw, this.options.wildcard, this.options.passthrough);
     if (!hotkey) {
       this.error = `No hotkey to save. Record one, or choose modifiers and a key in Manual Setup, ${EXAMPLE}.`;
@@ -363,6 +369,25 @@ export class HotkeyRecorderModel {
     if (!result.ok) {
       const error = result.error || "Failed to save hotkey.";
       this.error = conflict && !takeFrom ? `${error} ${readable} was already removed from ${conflict.owner}. Assign it there again if you need it.` : error;
+      return false;
+    }
+    return true;
+  }
+
+  /** Saves only the modifier tokens, for example "!+". At least one modifier is needed. */
+  private async applyModifiers(request: RecorderRequest): Promise<boolean> {
+    const value = parseHotkey(this.pendingRaw).modifiers.join("");
+    if (!value) {
+      this.error = "No modifier keys chosen. Choose one or more, for example Alt + Shift.";
+      return false;
+    }
+    this.error = "";
+    this.saving = true;
+    const result = await this.run(() => request.save(value, false, ""));
+    this.saving = false;
+    if (this.request !== request) return false;
+    if (!result.ok) {
+      this.error = result.error || "Failed to save the keys.";
       return false;
     }
     return true;

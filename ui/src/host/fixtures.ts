@@ -56,6 +56,11 @@ function generalPage(): SettingsPageDescriptor {
  */
 function pluginPages(workspacesEnabled: boolean): SettingsPageDescriptor[] {
   const pages = structuredClone(PLUGIN_EXAMPLES.pages) as unknown as SettingsPageDescriptor[];
+  // The Workspaces switch keys are modifier keys only. Its descriptor asks for them as text ("!+") until it declares control "modifiers";
+  // the examples show the control it gets then. Remove this when plugins/Workspaces.ahk has it.
+  for (const field of pages.find(page => page.id === "Workspaces")?.sections?.flatMap(section => section.fields ?? []) ?? []) {
+    if (field.key === "SwitchModifier" && field.control === "text") Object.assign(field, { control: "modifiers", description: "Hold these keys and press W, A, S, D, or two of them for a corner" });
+  }
   return [
     ...pages,
     { id: "SyntheticWorkspaces", title: "Synthetic Workspaces", description: "Manage eight directional workspaces without changing Windows virtual desktops", enabled: workspacesEnabled, sections: [

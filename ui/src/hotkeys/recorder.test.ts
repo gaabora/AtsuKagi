@@ -220,3 +220,20 @@ test("an old risky hotkey can keep its key; a new one needs the option", async (
   recorder.open({ title: "Assign", hotkey: "RButton", defaultHotkey: "", trigger: null, save: async () => ({ ok: true }) });
   expect(await recorder.apply()).toBe(true);
 });
+
+test("a modifiers setting saves only modifier keys, with no risky check and no conflicts", async () => {
+  const recorder = new HotkeyRecorderModel(createFakeBridge());
+  const saved: string[] = [];
+  recorder.open({ title: "Choose Switch keys", hotkey: "!+", defaultHotkey: "!+", trigger: null, kind: "modifiers", save: async value => { saved.push(value); return { ok: true }; } });
+  expect(recorder.options.modifiersOnly).toBe(true);
+  expect(recorder.modifiers).toEqual(["Alt", "Shift"]);
+  recorder.toggleModifier("Alt");
+  recorder.toggleModifier("Ctrl");
+  expect(await recorder.apply()).toBe(true);
+  expect(saved.pop()).toBe("+^");
+  recorder.open({ title: "Choose", hotkey: "^", defaultHotkey: "", trigger: null, kind: "modifiers", save: async value => { saved.push(value); return { ok: true }; } });
+  recorder.toggleModifier("Ctrl");
+  expect(await recorder.apply()).toBe(false);
+  expect(recorder.error).toMatch(/No modifier keys/);
+  expect(saved.length).toBe(0);
+});

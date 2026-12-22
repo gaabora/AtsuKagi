@@ -237,7 +237,22 @@ async function main(): Promise<void> {
 
     // Hotkeys: assign a key to an action through Manual Setup, then remove it.
     await openPage(page, "Workspaces");
-    const assign = `document.querySelector(".hotkey-control .hotkey-assign")`;
+    // Switch keys hold modifier keys only: keycaps open the recorder without the key choice, and Save stores "!+" style text.
+    const switchKeys = `document.querySelector('.setting-row[data-field-key="SwitchModifier"] .hotkey-assign')`;
+    const switchShown = await page.eval<string>(`${switchKeys}?.getAttribute("aria-label") ?? ""`);
+    check(/Alt/.test(switchShown) && /Shift/.test(switchShown) && !(await page.eval<boolean>(`!!document.querySelector('.setting-row[data-field-key="SwitchModifier"] input')`)), `Workspaces: Switch keys are keycaps, not a text field (${switchShown})`);
+    if (await page.click(switchKeys, "Workspaces: Switch keys")) {
+      await waitFor(() => page.eval<boolean>(`!!document.querySelector(".recorder")`), "recorder for Switch keys");
+      await page.click(`[...document.querySelectorAll(".recorder button")].find(button => button.textContent.trim() === "Manual Setup")`, "Switch keys: Manual Setup tab");
+      check(await page.eval<boolean>(`![...document.querySelectorAll(".recorder button")].some(button => /More options|Custom modifier/.test(button.textContent))`), "Switch keys: the recorder has no hotkey options");
+      await page.click(`[...document.querySelectorAll(".recorder-manual button")].find(button => button.textContent.trim() === "Shift")`, "Switch keys: Shift off");
+      await page.click(`[...document.querySelectorAll(".recorder-manual button")].find(button => button.textContent.trim() === "Ctrl")`, "Switch keys: Ctrl on");
+      await page.click(`[...document.querySelectorAll(".recorder button")].find(button => button.textContent.trim() === "Save")`, "Switch keys: Save");
+      await sleep(400);
+      const value = await page.eval<string>(`document.querySelector('.setting-row[data-field-key="SwitchModifier"] .hotkey-control')?.dataset.hotkey ?? ""`);
+      check(value === "^!" && await page.eval<boolean>(`!document.querySelector(".recorder")`), `Switch keys: Ctrl + Alt is saved as "^!" (${value})`);
+    }
+    const assign = `document.querySelector(".action-row .hotkey-control .hotkey-assign")`;
     if (await page.click(assign, "Workspaces: hotkey button")) {
       await recordManual(page, ["Ctrl", "Alt"], "K", "Workspaces");
       const saved = await page.eval<string[]>(`[...document.querySelectorAll(".hotkey-control .hotkey-assign")].map(button => button.getAttribute("aria-label") ?? "")`);
@@ -440,8 +455,12 @@ async function main(): Promise<void> {
       // The hour cursor from the keyboard: the status line reads the values of the hour.
       await page.eval(`document.querySelector(".metrics-chart svg").focus()`);
       await page.key("End", "End", 35);
-      const tip = await page.eval<string>(`document.querySelector(".chart-summary").textContent`);
-      check(/Average/.test(tip) && /Peak/.test(tip) && !!(await page.eval<boolean>(`!!document.querySelector(".chart-tip")`)), `Metrics: End moves the hour cursor and shows the values (${tip})`);
+      // The values go to the tooltip, one line each, and to the hidden status line; the summary under the chart stays.
+      const tip = await page.eval<string>(`document.querySelector(".metrics-chart .hidden-live").textContent`);
+      const tipLines = await page.eval<number>(`document.querySelectorAll(".chart-tip .tip-row").length`);
+      const summaryNow = await page.eval<string>(`document.querySelector(".chart-summary").textContent`);
+      check(/Average/.test(tip) && /Peak/.test(tip) && tipLines === 2 && summaryNow === today && !/Peak/.test(summaryNow), `Metrics: End moves the hour cursor and shows the values in the tooltip only (${tip}; ${tipLines} lines)`);
+      check(await page.eval<boolean>(`document.querySelectorAll(".chart-summary b").length >= 2`), "Metrics: the values in the summary are bold");
       await page.key("Escape", "Escape", 27);
       // Programs: sort, filter, and the history of one program.
       await page.click(`[...document.querySelectorAll('.metrics-panel [role="tab"]')].find(tab => tab.textContent.trim() === "Programs")`, "Metrics: Programs tab");

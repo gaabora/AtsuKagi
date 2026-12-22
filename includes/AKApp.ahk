@@ -501,6 +501,8 @@ class AKApp extends AKBase {
             fieldControl := "number"
           else if (fieldType = "hotkey")
             fieldControl := "hotkey"
+          else if (fieldType = "modifiers")
+            fieldControl := "modifiers"
           else if (fieldType = "color")
             fieldControl := "color"
           else

@@ -130,7 +130,7 @@
 
 <div class="setting-row" data-field-key={field.key} data-control={layout}>
   <div class="setting-meta">
-    {#if control === "switch" || control === "checkbox" || control === "select" || control === "color" || control === "hotkey"}
+    {#if control === "switch" || control === "checkbox" || control === "select" || control === "color" || control === "hotkey" || control === "modifiers"}
       <span class="setting-label" id={`${inputId}-label`}>{label}</span>
     {:else}
       <label class="setting-label" for={inputId}>{label}</label>
@@ -154,6 +154,9 @@
       <div class="number-control"><NumberStepper {label} value={Number(rangeShown)} min={rangeMin} max={max ?? 100} {step} largeStep={step * 10} decimalPlaces={decimals} allowFractionalInput={decimals > 0} {suffix} onchange={next => commitRange(`${next}`)} /></div>
     {:else if control === "hotkey"}
       <HotkeyControl hotkey={textValue} {label} disabled={!onAssignHotkey} onAssign={trigger => onAssignHotkey?.(trigger)} onRemove={trigger => onRemoveHotkey?.(trigger)} />
+    {:else if control === "modifiers"}
+      <!-- Modifier keys only ("!+" is Alt + Shift): keycaps that open the recorder in its modifiers mode. There is always at least one key, so nothing to remove. -->
+      <HotkeyControl hotkey={textValue} {label} editing={false} emptyText="+ keys" disabled={!onAssignHotkey} onAssign={trigger => onAssignHotkey?.(trigger)} onRemove={() => {}} />
     {:else if control === "path" && onBrowse}
       <div class="path-control">
         <input id={inputId} type="text" value={textValue} title={textValue} use:showEnd={textValue} aria-describedby={describedBy} aria-invalid={shownError ? "true" : undefined} required={field.validation?.required} spellcheck="false" onblur={event => showEnd(event.currentTarget, textValue)} onchange={event => commitText(event.currentTarget)} />
@@ -171,7 +174,7 @@
 </div>
 
 <style>
-  .setting-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, 280px); align-items: center; gap: 4px 24px; padding: 10px 0; }
+  .setting-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, 280px); align-items: center; gap: 4px 24px; min-height: 36px; padding: 5px 8px; }
   .setting-meta { display: grid; gap: 3px; min-width: 0; }
   .setting-label { color: var(--theme-workbench-foreground); }
   .setting-description { color: var(--theme-workbench-muted); font-size: var(--ui-font-small); line-height: 1.4; }
