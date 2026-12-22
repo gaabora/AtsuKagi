@@ -364,6 +364,39 @@ async function main(): Promise<void> {
       check(await page.eval<boolean>(`!document.querySelector("[data-key-search]") && /Synthetic Workspaces/.test(document.querySelector(".settings-content h1")?.textContent ?? "")`), "Search by key: a click on a result closes the popup and opens its page");
     }
 
+    // Swap Buttons Handler rules: a preset, a rule from the mini keyboard, an error that blocks Save, the left/right preset behind a confirmation, and Save.
+    if (await openPage(page, "Swap Buttons Handler")) {
+      const rows = `document.querySelectorAll(".swap-rule")`;
+      const tool = (pattern: string) => `[...document.querySelectorAll(".swap-tools button")].find(button => /${pattern}/.test(button.textContent))`;
+      await waitFor(() => page.eval<boolean>(`!!document.querySelector(".swap-panel") && !document.querySelector(".swap-panel[aria-busy=true]")`), "swap rules panel");
+      check(await page.eval<boolean>(`/No rules/.test(document.querySelector(".swap-panel .empty")?.textContent ?? "")`), "Swap rules: no rules by default");
+      await page.click(tool("4 and 5"), "Swap rules: preset buttons 4 and 5");
+      check(await page.eval<string>(`[...document.querySelectorAll(".swap-rule .key-button")].map(button => button.textContent.trim()).join(" ")`) === "Mouse Button 4 Mouse Button 5", "Swap rules: the preset swaps mouse buttons 4 and 5");
+      await page.click(tool("Add rule"), "Swap rules: add a rule");
+      check(await page.eval<boolean>(`!!document.querySelector('.swap-rule[data-rule="1"] [data-key-picker]')`), "Swap rules: a new rule opens the mini keyboard for its first key");
+      const pickSwapKey = async (key: string, group: string) => {
+        await page.click(`[...document.querySelectorAll('.swap-rule [data-key-picker] button')].find(button => button.textContent.trim() === "${group}" && !button.dataset.key)`, `Swap rules: key group ${group}`);
+        await page.click(`document.querySelector('.swap-rule [data-key-picker] button[data-key="${key}"]')`, `Swap rules: key ${key}`);
+        await sleep(150);
+      };
+      await pickSwapKey("XButton1", "Mouse");
+      check(await page.eval<boolean>(`/Choose what the key sends/.test(document.querySelector('.swap-rule[data-rule="1"]')?.textContent ?? "")`), "Swap rules: a rule without its second key says what is missing");
+      await pickSwapKey("F13", "F1-F24");
+      check(await page.eval<boolean>(`!document.querySelector('.swap-rule[data-rule="1"] [data-key-picker]')`), "Swap rules: the keyboard closes after the second key");
+      check(await page.eval<boolean>(`/already changed by rule 1/.test(document.querySelector('.swap-rule[data-rule="1"]')?.textContent ?? "")`), "Swap rules: a second rule on button 4 shows a conflict");
+      await page.click(`document.querySelector(".swap-footer .save-button")`, "Swap rules: Save with a conflict");
+      await sleep(200);
+      check(await page.eval<boolean>(`/Nothing was saved/.test(document.querySelector(".swap-message")?.textContent ?? "")`), "Swap rules: Save with an error saves nothing and says why");
+      await page.click(`document.querySelector('[aria-label="Remove rule 2"]')`, "Swap rules: remove the conflicting rule");
+      await page.click(tool("left and right"), "Swap rules: preset left and right");
+      check(await page.eval<number>(`${rows}.length`) === 1, "Swap rules: the left/right preset waits for the confirmation");
+      await page.click(`[...document.querySelectorAll("button")].find(button => button.textContent.trim() === "Cancel" && !button.closest(".swap-panel"))`, "Swap rules: cancel the left/right confirmation");
+      await sleep(150);
+      check(await page.eval<number>(`${rows}.length`) === 1, "Swap rules: Cancel adds no left/right rule");
+      await page.click(`document.querySelector(".swap-footer .save-button")`, "Swap rules: Save");
+      await waitFor(() => page.eval<boolean>(`/Rules saved/.test(document.querySelector(".swap-message")?.textContent ?? "")`), "swap rules saved");
+      check(await page.eval<boolean>(`document.querySelector(".swap-footer .save-button")?.disabled === true`), "Swap rules: Save is off after a save without changes");
+    }
     // Metrics history on the Metrics Logger page, with the example history of src/metrics/examples.ts (a 10 hour gap 20 to 30 hours ago).
     if (await openPage(page, "Metrics Logger")) {
       await waitFor(() => page.eval<boolean>(`document.querySelectorAll(".metrics-panel .metrics-chart").length === 2 && !document.querySelector(".metrics-panel [aria-busy=true]")`), "metrics overview charts");

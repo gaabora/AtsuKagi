@@ -43,9 +43,6 @@ function generalPage(): SettingsPageDescriptor {
         field("ReloadAppHotkey", "Reload App", "hotkey", "hotkey", "^#!Backspace", { description: "Global hotkey to reload the app" }),
         field("SuspendAppHotkey", "Suspend App", "hotkey", "hotkey", "", { description: "Global hotkey to suspend all hotkeys" }),
       ] },
-      { id: "Misc", title: "Misc", fields: [
-        field("SwapMouseXButtons", "Swap Mouse XButtons", "boolean", "switch", 0, { description: "Swap XButton1 and XButton2 behavior" }),
-      ] },
     ],
   };
 }
@@ -99,6 +96,7 @@ function pluginPages(workspacesEnabled: boolean): SettingsPageDescriptor[] {
       { id: "voice", title: "Voice", fields: [field("Rate", "Speech rate", "integer", "number", 0, { validation: { min: -10, max: 10 } })] },
     ], actions: [] },
     { id: "MetricsLogger", title: "Metrics Logger", description: "Write simple usage metrics", enabled: true, sections: [], actions: [] },
+    { id: "SwapButtonsHandler", title: "Swap Buttons Handler", description: "Rules that swap or change keys and mouse buttons", enabled: true, sections: [], actions: [{ action: "ToggleSwapRules", label: "Turn key rules on or off", description: "Turn all Swap Buttons Handler rules off, or on again" }] },
   ];
 }
 

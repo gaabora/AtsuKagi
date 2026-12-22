@@ -2,6 +2,7 @@
 // Host method names must stay equal to the callbacks that includes/AKGui.ahk registers with AddCallbackToScript.
 
 import type { MetricsReply, MetricsRequest } from "../metrics/history";
+import type { SwapRule, SwapRulesReply } from "../swap/rules";
 
 export interface HostResult { ok?: boolean | number; success?: boolean | number; error?: string; [key: string]: unknown }
 
@@ -16,6 +17,10 @@ export interface HostBridge {
   getAutomations(): Promise<HostResult>;
   /** Reads the Metrics Logger history (read only, one period of at most 32 days). */
   getMetricsHistory(request: MetricsRequest): Promise<MetricsReply>;
+  /** Swap Buttons Handler rules with their errors and warnings. */
+  getSwapRules(): Promise<SwapRulesReply>;
+  /** Saves the rules only when all are valid; otherwise ok is false and each rule carries its errors. */
+  saveSwapRules(rules: SwapRule[]): Promise<SwapRulesReply>;
   saveAutomations(automationData: unknown): Promise<HostResult>;
   runAutomation(automationId: string): Promise<HostResult>;
   testAutomationAction(automationId: string): Promise<HostResult>;
@@ -130,6 +135,8 @@ export class AhkHostBridge implements HostBridge {
   setPluginDebugLevel(pluginId: string, level: number) { return this.callParsed("SetPluginDebugLevel", `${pluginId || ""}`, JSON.stringify(Number(level))); }
   getAutomations() { return this.callParsed("GetAutomations"); }
   async getMetricsHistory(request: MetricsRequest): Promise<MetricsReply> { return await this.callParsed("GetMetricsHistory", JSON.stringify(request)) as MetricsReply; }
+  async getSwapRules(): Promise<SwapRulesReply> { return await this.callParsed("GetSwapRules") as SwapRulesReply; }
+  async saveSwapRules(rules: SwapRule[]): Promise<SwapRulesReply> { return await this.callParsed("SaveSwapRules", JSON.stringify({ rules })) as SwapRulesReply; }
   saveAutomations(automationData: unknown) { return this.callParsed("SaveAutomations", JSON.stringify(automationData)); }
   runAutomation(automationId: string) { return this.callParsed("RunAutomation", `${automationId || ""}`); }
   testAutomationAction(automationId: string) { return this.callParsed("TestAutomationAction", `${automationId || ""}`); }

@@ -6,10 +6,11 @@ import type { FieldDescriptor, SettingsState } from "../settings/types";
 import type { Automation, AutomationRuntime } from "../automations/types";
 import type { MetricsReply, MetricsRequest } from "../metrics/history";
 import { exampleMetrics } from "../metrics/examples";
+import { checkRules, rulesValid, type SwapRule, type SwapRulesReply } from "../swap/rules";
 
 export const READ_ONLY = "This is a read-only snapshot of the running app (_debug.js). Nothing is saved. Change settings in the app window.";
 
-interface PreviewData { state: SettingsState; automations: Automation[]; runtime: AutomationRuntime; logId: number; pluginReloadPending?: boolean }
+interface PreviewData { state: SettingsState; automations: Automation[]; runtime: AutomationRuntime; logId: number; pluginReloadPending?: boolean; swapRules?: SwapRule[] }
 
 export class BrowserMockBridge implements HostBridge {
   readonly kind = "browser";
@@ -176,6 +177,23 @@ export class BrowserMockBridge implements HostBridge {
     } catch (error) {
       return { ok: false, error: `The preview server did not return the metrics history: ${(error as Error).message}` };
     }
+  }
+
+  private suspendHotkey(): string { return `${this.findGeneralField("SuspendAppHotkey")?.value ?? ""}`; }
+
+  private checkedSwapRules(rules: SwapRule[]) { return checkRules(rules, (this.store.state.hotkeys ?? []).map(entry => ({ hotKey: entry.hotKey, action: entry.action })), this.suspendHotkey()); }
+
+  async getSwapRules(): Promise<SwapRulesReply> {
+    return structuredClone({ ok: true, rules: this.checkedSwapRules(this.store.swapRules ?? []), paused: false, suspendHotkey: this.suspendHotkey() });
+  }
+
+  async saveSwapRules(rules: SwapRule[]): Promise<SwapRulesReply> {
+    if (this.readOnly) return { ok: false, error: READ_ONLY };
+    const checked = this.checkedSwapRules(rules);
+    if (!rulesValid(checked)) return { ok: false, error: "Nothing was saved. Fix the rules marked in red.", rules: checked, paused: false, suspendHotkey: this.suspendHotkey() };
+    const result = this.change(data => { data.swapRules = checked.map(({ errors, warnings, ...rule }) => rule); });
+    if (!result.ok) return { ok: false, error: result.error ?? "The rules were not saved." };
+    return { ok: true, rules: checked, paused: false, suspendHotkey: this.suspendHotkey() };
   }
 
   async getAutomations(): Promise<HostResult> {
