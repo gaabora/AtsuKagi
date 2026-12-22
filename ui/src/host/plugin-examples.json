@@ -734,7 +734,8 @@
        "scope": "plugin",
        "type": "hotkey",
        "validation": {},
-       "value": "LShift"
+       "value": "LShift",
+       "keyKind": "key"
       },
       {
        "control": "switch",
@@ -766,7 +767,8 @@
        "scope": "plugin",
        "type": "hotkey",
        "validation": {},
-       "value": "LCtrl"
+       "value": "LCtrl",
+       "keyKind": "key"
       }
      ],
      "id": "Movement",
@@ -2143,7 +2145,7 @@
       {
        "control": "text",
        "default": "!+",
-       "description": "Hold these keys and press W, A, S, D, or two of them for a corner. Alt is !, Ctrl is ^, Shift is +, Win is #",
+       "description": "Hold these keys and press W, A, S, D, or two of them for a corner",
        "key": "SwitchModifier",
        "label": "Switch keys",
        "options": [],
@@ -2151,7 +2153,8 @@
        "scope": "plugin",
        "type": "string",
        "validation": {},
-       "value": "!+"
+       "value": "!+",
+       "keyKind": "modifiers"
       },
       {
        "control": "range",
