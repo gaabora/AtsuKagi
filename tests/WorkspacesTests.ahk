@@ -79,8 +79,8 @@ class FakeWindows {
   Foreground() => this.Focused
   RootOf(windowHwnd) => (window := this.Find(windowHwnd)) ? window.Root : windowHwnd
   IsShown(windowHwnd) => (window := this.Find(windowHwnd)) ? !window.Minimized : false
-  ; 900 is the taskbar, 901 a hidden window of Haribol (its tray menu), 902 the switcher of Alt+Tab. None is in List().
-  IsShell(windowHwnd) => windowHwnd = 900 || windowHwnd = 902
+  ; 900 is the taskbar, 901 a hidden window of Haribol (its tray menu), 902 the switcher of Alt+Tab, 903 the empty ForegroundStaging window of Windows. None is in List().
+  IsShell(windowHwnd) => windowHwnd = 900 || windowHwnd = 902 || windowHwnd = 903
   Exists(windowHwnd) => windowHwnd = 900 || !!this.Find(windowHwnd)
   ProcessOf(windowHwnd) => (window := this.Find(windowHwnd)) ? window.ProcessId : 0
   AppOf(windowHwnd) => (window := this.Find(windowHwnd)) ? window.App : ""
@@ -355,9 +355,11 @@ class WorkspacesTests {
     switcher.MoveWindow(2, 4)
     windows.Focused := 1
     switcher.OnForeground(1)
-    ; The switcher of Alt+Tab has the focus while Alt is down, and it is hidden when the chosen window gets the focus.
-    windows.Focused := 902
-    switcher.OnForeground(902)
+    ; The switcher of Alt+Tab has the focus while Alt is down, and it is hidden when the chosen window gets the focus. Windows 10 puts ForegroundStaging before and after it.
+    for shellHwnd in [903, 902, 903] {
+      windows.Focused := shellHwnd
+      switcher.OnForeground(shellHwnd)
+    }
     windows.Focused := 2
     switcher.OnForeground(2)
     Yunit.Assert(switcher.Active = 4 && windows.Focused = 2 && windows.OnScreen() = "2")

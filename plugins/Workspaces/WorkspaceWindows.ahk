@@ -160,14 +160,14 @@ class WorkspaceWindows {
 
   Exists(windowHwnd) => DllCall("IsWindow", "Ptr", windowHwnd)
 
-  ; The taskbar and the window switcher of Alt+Tab (Windows 10, Windows 11, the old one). They are on all workspaces.
+  ; The taskbar and the window switcher of Alt+Tab (Windows 10, Windows 11, the old one). They are on all workspaces. Before and after the switcher, an empty ForegroundStaging window of Windows has the focus for a moment.
   IsShell(windowHwnd) {
     if (!windowHwnd)
       return false
     try windowClass := WinGetClass(windowHwnd)
     catch
       return false
-    return windowClass = "Shell_TrayWnd" || windowClass = "Shell_SecondaryTrayWnd" || windowClass = "MultitaskingViewFrame" || windowClass = "XamlExplorerHostIslandWindow" || windowClass = "TaskSwitcherWnd"
+    return windowClass = "Shell_TrayWnd" || windowClass = "Shell_SecondaryTrayWnd" || windowClass = "MultitaskingViewFrame" || windowClass = "XamlExplorerHostIslandWindow" || windowClass = "TaskSwitcherWnd" || windowClass = "ForegroundStaging"
   }
 
   ; A closed tray flyout of Windows is often only cloaked (DWMWA_CLOAKED 14): it still counts as visible, but the user cannot see it.
