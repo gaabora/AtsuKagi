@@ -5,6 +5,8 @@ import { EXAMPLE_ACTIONS, createSettingsDevData, exampleAutomations, exampleRunt
 import type { FieldDescriptor, SettingsState } from "../settings/types";
 import type { Automation, AutomationRuntime } from "../automations/types";
 
+export const READ_ONLY = "This is a read-only snapshot of the running app (_debug.js). Nothing is saved. Change settings in the app window.";
+
 interface PreviewData { state: SettingsState; automations: Automation[]; runtime: AutomationRuntime; logId: number; pluginReloadPending?: boolean }
 
 export class BrowserMockBridge implements HostBridge {
@@ -12,11 +14,14 @@ export class BrowserMockBridge implements HostBridge {
   readonly scenario: BrowserScenario;
   private readonly storageKey: string;
   private store: PreviewData;
+  /** A snapshot of the running app (_debug.js, ?source=debug). It shows the real data and saves nothing. */
+  readonly readOnly: boolean;
 
-  constructor(scenario: BrowserScenario) {
+  constructor(scenario: BrowserScenario, snapshot?: SettingsState) {
     this.scenario = scenario;
     this.storageKey = `haribol.ui.preview.v2.${scenario}`;
-    this.store = this.readStorage() ?? { state: createSettingsDevData(scenario), automations: exampleAutomations(scenario), runtime: exampleRuntime(), logId: 100 };
+    this.readOnly = !!snapshot;
+    this.store = snapshot ? { state: snapshot, automations: [], runtime: exampleRuntime(), logId: 1_000_000 } : this.readStorage() ?? { state: createSettingsDevData(scenario), automations: exampleAutomations(scenario), runtime: exampleRuntime(), logId: 100 };
     this.applyReload();
   }
 
@@ -61,6 +66,8 @@ export class BrowserMockBridge implements HostBridge {
   }
 
   private persist(): HostResult {
+    // A snapshot never goes to localStorage, so the examples stay as they were.
+    if (this.readOnly) return { ok: true };
     try {
       localStorage.setItem(this.storageKey, JSON.stringify(this.store));
       return { ok: true };
@@ -71,6 +78,7 @@ export class BrowserMockBridge implements HostBridge {
 
   /** Runs a change on a copy and keeps it only when it was saved. */
   private change(mutate: (data: PreviewData) => HostResult | void): HostResult {
+    if (this.readOnly) return { ok: false, error: READ_ONLY };
     const previous = structuredClone(this.store);
     const failure = mutate(this.store);
     if (failure && !failure.ok) { this.store = previous; return failure; }
@@ -80,6 +88,7 @@ export class BrowserMockBridge implements HostBridge {
   }
 
   private saveError(text = "The value was not saved."): HostResult | null {
+    if (this.readOnly) return { ok: false, error: READ_ONLY };
     return this.scenario === "save-error" ? { ok: false, error: `Example save failure. ${text}` } : null;
   }
 

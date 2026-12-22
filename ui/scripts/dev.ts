@@ -37,6 +37,22 @@ function reply(text: string, type: string): Response {
   return new Response(text, { headers: { "Content-Type": `${type}; charset=utf-8`, "Cache-Control": "no-store" } });
 }
 
+/**
+ * The settings the running app last sent to its page, for ?source=debug. AKGui writes them to _debug.js at the repository root (debug builds).
+ * The file is read as text and only the JSON after "const state =" is parsed; it is never run. The page shows it read only.
+ */
+async function readSnapshot(): Promise<Response> {
+  const path = join(root, "..", "_debug.js");
+  try {
+    const file = Bun.file(path);
+    const match = /const state = ([\s\S]*?);\s*\r?\n/.exec(await file.text());
+    if (!match) throw new Error("No settings snapshot was found in _debug.js.");
+    return Response.json({ ok: true, state: JSON.parse(match[1]!), snapshotModifiedAt: new Date(file.lastModified).toISOString() }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    return Response.json({ ok: false, error: error instanceof Error ? error.message : "Could not read _debug.js." }, { status: 400, headers: { "Cache-Control": "no-store" } });
+  }
+}
+
 await rebuild();
 const server = Bun.serve({
   hostname: "127.0.0.1",
@@ -56,6 +72,7 @@ const server = Bun.serve({
       if (failure) return reply(`<!doctype html><title>Build failed</title><pre>${Bun.escapeHTML(failure)}</pre>${RELOAD}`, "text/html");
       return reply((await Bun.file(join(root, "index.html")).text()).replace("</head>", `${RELOAD}</head>`), "text/html");
     }
+    if (pathname === "/__dev/state") return readSnapshot();
     if (pathname === "/assets/settings.js") return reply(assets.js, "text/javascript");
     if (pathname === "/assets/settings.css") return reply(assets.css, "text/css");
     return new Response("Not found", { status: 404 });
@@ -70,3 +87,4 @@ function changed(): void {
 watch(join(root, "src"), { recursive: true }, changed);
 watch(root, (_event, name) => { if (name === "index.html") changed(); });
 console.log(`Settings preview: ${server.url.href}`);
+console.log(`Real settings, read only (from _debug.js): ${server.url.href}?source=debug`);

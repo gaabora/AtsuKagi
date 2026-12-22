@@ -20,23 +20,44 @@ declare global {
   interface Window { SettingsPageBridge?: SettingsPageBridgeApi }
 }
 
-const requestedScenario = new URLSearchParams(location.search).get("scenario");
-const mock = hasWebViewHost() ? null : new BrowserMockBridge(isBrowserScenario(requestedScenario) ? requestedScenario : "default");
-const bridge: HostBridge = mock ?? new AhkHostBridge();
-const store = new SettingsStore(bridge);
+const params = new URLSearchParams(location.search);
+const requestedScenario = params.get("scenario");
 
-// Install the bridge before mount, so a state push that comes early is kept in the store.
-window.SettingsPageBridge = {
-  applyState: (state, options) => store.applyState(state, options),
-  refresh: () => store.ensureVisiblePage(),
-  appendLogs: entries => store.appendLogs(entries),
-  requestClose: () => { void store.closeSettings(); },
-};
+/** ?source=debug in the browser preview: the real settings from the snapshot that the app writes to _debug.js, read only (scripts/dev.ts serves it). */
+async function readSnapshot(): Promise<SettingsState | undefined> {
+  if (hasWebViewHost() || params.get("source") !== "debug") return undefined;
+  try {
+    const reply = await fetch("/__dev/state", { cache: "no-store" }).then(response => response.json()) as { ok: boolean; state?: SettingsState; error?: string };
+    if (reply.ok && reply.state) return reply.state;
+    console.warn(`No app snapshot: ${reply.error ?? "unknown error"}. The examples are shown.`);
+  } catch (error) {
+    console.warn("No app snapshot. The examples are shown.", error);
+  }
+  return undefined;
+}
 
-const target = document.getElementById("root");
-if (!target) throw new Error("The settings window could not start. Reload the window.");
-const resetPreview = mock ? () => { mock.resetExamples(); location.reload(); } : undefined;
-mount(App, { target, props: { store, onResetPreview: resetPreview } });
+function start(snapshot?: SettingsState): void {
+  const mock = hasWebViewHost() ? null : new BrowserMockBridge(isBrowserScenario(requestedScenario) ? requestedScenario : "default", snapshot);
+  const bridge: HostBridge = mock ?? new AhkHostBridge();
+  const store = new SettingsStore(bridge);
 
-// The browser preview plays the part of AKGui._populateSettingsPage.
-if (mock) window.SettingsPageBridge.applyState(structuredClone(mock.data));
+  // Install the bridge before mount, so a state push that comes early is kept in the store.
+  window.SettingsPageBridge = {
+    applyState: (state, options) => store.applyState(state, options),
+    refresh: () => store.ensureVisiblePage(),
+    appendLogs: entries => store.appendLogs(entries),
+    requestClose: () => { void store.closeSettings(); },
+  };
+
+  const target = document.getElementById("root");
+  if (!target) throw new Error("The settings window could not start. Reload the window.");
+  const resetPreview = mock && !mock.readOnly ? () => { mock.resetExamples(); location.reload(); } : undefined;
+  mount(App, { target, props: { store, onResetPreview: resetPreview, previewNote: mock?.readOnly ? "Snapshot of the app, read only" : undefined } });
+
+  // The browser preview plays the part of AKGui._populateSettingsPage.
+  if (mock) window.SettingsPageBridge.applyState(structuredClone(mock.data));
+}
+
+// In WebView2 the page starts at once, so an early applyState from AHK is never lost. Only the debug preview waits for the snapshot.
+if (!hasWebViewHost() && params.get("source") === "debug") void readSnapshot().then(start);
+else start();

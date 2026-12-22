@@ -23,7 +23,7 @@
   import { GENERAL_PAGE, HOTKEYS_PAGE, LOGS_PAGE, PLUGINS_PAGE, pluginPageKey, type SettingRef, type SettingsStore } from "./settings/store.svelte";
   import { applyTheme, resolveThemeMode } from "./theme";
 
-  let { store, onResetPreview }: { store: SettingsStore; onResetPreview?: () => void } = $props();
+  let { store, onResetPreview, previewNote }: { store: SettingsStore; onResetPreview?: () => void; previewNote?: string } = $props();
 
   provideKomandirUiHost({});
   // App is mounted once per store, so the first value is the only one.
@@ -122,6 +122,7 @@
       {#snippet heading()}<span class="window-title">{store.state?.title || "Haribol! Settings"}</span>{/snippet}
       {#snippet center()}<SettingsSearch {store} onNavigate={result => store.goTo(result)} />{/snippet}
       {#snippet actions()}
+        {#if previewNote}<span class="preview-note" role="note">{previewNote}</span>{/if}
         {#if onResetPreview}<Button class="preview-reset" onclick={onResetPreview}>Reset examples</Button>{/if}
       {/snippet}
       <IconButton variant="icon" filled={false} label="Minimize" onclick={() => store.minimize()}>
@@ -165,6 +166,7 @@
   /* The AHK window has no native caption (-Caption), so the title bar is the drag area. */
   .title-bar :global(.window-heading) { -webkit-app-region: drag; }
   .title-bar :global(.window-heading button), .title-bar :global(.window-heading input) { -webkit-app-region: no-drag; }
+  .preview-note { padding: 2px 8px; border-radius: var(--karatala-radius-control, 5px); color: var(--theme-workbench-muted); font-size: var(--ui-font-small); white-space: nowrap; background: color-mix(in srgb, var(--theme-workbench-foreground) 7%, transparent); }
   .window-title { flex: 1; min-width: 0; padding-left: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--ui-weight-strong); }
   .title-bar :global(.window-heading-actions) { display: flex; align-items: center; }
   .title-bar :global(.preview-reset) { white-space: nowrap; }
