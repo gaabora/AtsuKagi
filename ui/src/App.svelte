@@ -121,9 +121,8 @@
   <div class="title-bar">
     <WindowTitleBar>
       {#snippet heading()}<span class="window-title">{store.state?.title || "Haribol! Settings"}</span>{/snippet}
-      {#snippet center()}<SettingsSearch {store} onNavigate={result => store.goTo(result)} />{/snippet}
+      {#snippet center()}<div class="title-search"><SettingsSearch {store} onNavigate={result => store.goTo(result)} /><KeySearch {store} onNavigate={result => store.goTo(result)} /></div>{/snippet}
       {#snippet actions()}
-        <KeySearch {store} onNavigate={result => store.goTo(result)} />
         {#if previewNote}<span class="preview-note" role="note">{previewNote}</span>{/if}
         {#if onResetPreview}<Button class="preview-reset" onclick={onResetPreview}>Reset examples</Button>{/if}
       {/snippet}
@@ -168,6 +167,8 @@
   /* The AHK window has no native caption (-Caption), so the title bar is the drag area. */
   .title-bar :global(.window-heading) { -webkit-app-region: drag; }
   .title-bar :global(.window-heading button), .title-bar :global(.window-heading input) { -webkit-app-region: no-drag; }
+  /* The key search button sits right after the search box, as one group. */
+  .title-search { display: flex; align-items: center; gap: 4px; width: 100%; }
   .preview-note { padding: 2px 8px; border-radius: var(--karatala-radius-control, 5px); color: var(--theme-workbench-muted); font-size: var(--ui-font-small); white-space: nowrap; background: color-mix(in srgb, var(--theme-workbench-foreground) 7%, transparent); }
   .window-title { flex: 1; min-width: 0; padding-left: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--ui-weight-strong); }
   .title-bar :global(.window-heading-actions) { display: flex; align-items: center; }
