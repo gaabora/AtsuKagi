@@ -63,6 +63,9 @@ class HotkeyRecorder {
     static WM_MBUTTONDOWN := 0x207
     static WM_MBUTTONUP := 0x208
     static WM_MOUSEWHEEL := 0x20A
+    static WM_XBUTTONDOWN := 0x20B
+    static WM_XBUTTONUP := 0x20C
+    static WM_MOUSEHWHEEL := 0x20E
     
     static KBDLLHOOKSTRUCT_SIZE := 16
     static MSLLHOOKSTRUCT_SIZE := 20
@@ -209,7 +212,8 @@ class HotkeyRecorder {
         if (nCode >= 0) {
             ; Extract VK and SC from KBDLLHOOKSTRUCT
             vkCode := Format("vk{:X}", NumGet(lParam, 0, "UInt"))
-            scanCode := Format("sc{:X}", NumGet(lParam, 4, "UInt"))
+            ; LLKHF_EXTENDED (bit 0 of flags) tells Enter from NumpadEnter and Insert from NumpadIns.
+            scanCode := Format("sc{:03X}", NumGet(lParam, 4, "UInt") | ((NumGet(lParam, 8, "UInt") & 1) ? 0x100 : 0))
             
             ; Process key immediately (synchronously)
             isKeyDown := (wParam = HotkeyRecorder.WM_KEYDOWN || wParam = HotkeyRecorder.WM_SYSKEYDOWN)
@@ -251,6 +255,18 @@ class HotkeyRecorder {
                     delta -= 0x10000
                 mouseButton := (delta > 0) ? "WheelUp" : "WheelDown"
                 isMouseDown := true
+            } else if (wParam = HotkeyRecorder.WM_MOUSEHWHEEL) {
+                mouseData := NumGet(lParam, 8, "UInt")
+                delta := (mouseData >> 16) & 0xFFFF
+                if (delta >= 0x8000)
+                    delta -= 0x10000
+                mouseButton := (delta > 0) ? "WheelRight" : "WheelLeft"
+                isMouseDown := true
+            } else if (wParam = HotkeyRecorder.WM_XBUTTONDOWN || wParam = HotkeyRecorder.WM_XBUTTONUP) {
+                ; The high word of mouseData is 1 for XButton1 and 2 for XButton2.
+                xButton := (NumGet(lParam, 8, "UInt") >> 16) & 0xFFFF
+                mouseButton := xButton = 1 ? "XButton1" : xButton = 2 ? "XButton2" : ""
+                isMouseDown := wParam = HotkeyRecorder.WM_XBUTTONDOWN
             }
             
             if (mouseButton) {
@@ -400,7 +416,8 @@ class HotkeyRecorder {
         }
         
         ; Use GetKeyName for standard keys (handles A-Z, function keys, navigation, etc.)
-        keyName := GetKeyName(vk)
+        ; Enter and the navigation keys share a VK with the NumPad keys: the scan code with the extended bit names the right one (NumpadEnter, NumpadIns, NumpadEnd...).
+        keyName := RegExMatch(vk, "i)^vk(0D|0C|2[1-8]|2D|2E)$") && sc != "sc000" ? GetKeyName(vk . sc) : GetKeyName(vk)
         
         if (!keyName) {
             ; Fallback: try scan code format
