@@ -125,7 +125,7 @@ async function checkDropdowns(page: Page, where: string): Promise<void> {
   }
 }
 
-/** In the open recorder: Manual Setup, exactly these modifiers, then the key from the Key dropdown, then Save. */
+/** In the open recorder: Manual Setup, exactly these modifiers, then the key on the mini keyboard, then Save. */
 async function recordManual(page: Page, modifiers: string[], key: string, where: string): Promise<void> {
   await waitFor(() => page.eval<boolean>(`!!document.querySelector(".recorder")`), "hotkey recorder").catch(() => undefined);
   check(await page.eval<boolean>(`!!document.querySelector(".recorder")`), `${where}: hotkey recorder opens`);
@@ -136,17 +136,31 @@ async function recordManual(page: Page, modifiers: string[], key: string, where:
     const on = await page.eval<boolean>(`${button}?.getAttribute("aria-pressed") === "true" || ${button}?.getAttribute("aria-checked") === "true"`);
     if (on !== modifiers.includes(name)) await page.click(button, `${where}: ${name} modifier`);
   }
-  await page.click(`document.querySelector('.recorder-manual .ui-dropdown[aria-label="Key"]')`, `${where}: Key dropdown`);
-  const option = `[...document.querySelectorAll('[role="listbox"] [role="option"]')].find(option => option.textContent.replace("✓", "").trim() === "${key}")`;
-  check(await page.eval<boolean>(`!!${option}`), `${where}: Key dropdown lists ${key}`);
-  await page.click(option, `${where}: key ${key}`);
+  const keyName = await pickKey(page, key, where);
   const shown = await page.eval<string>(`document.querySelector(".display-keys")?.getAttribute("aria-label") ?? ""`);
-  check([...modifiers, key].every(part => new RegExp(`\\b${part}\\b`).test(shown)), `${where}: recorder shows ${[...modifiers, key].join(" + ")} ("${shown}")`);
+  check(modifiers.every(part => shown.includes(part)) && (shown.includes(key) || (!!keyName && shown.includes(keyName))), `${where}: recorder shows ${[...modifiers, keyName || key].join(" + ")} ("${shown}")`);
   await page.click(`[...document.querySelectorAll(".recorder button")].find(button => /^(Save|Replace)$/.test(button.textContent.trim()))`, `${where}: Save in the recorder`);
   await sleep(400);
   check(await page.eval<boolean>(`!document.querySelector(".recorder")`), `${where}: the recorder closes after Save`);
 }
 
+/** On the mini keyboard of Manual Setup: opens the key group that holds the key, then clicks the key. */
+async function pickKey(page: Page, key: string, where: string, expectPressed = true): Promise<string> {
+  const keyButton = `document.querySelector('.recorder-manual [data-key-picker] button[data-key="${key}"]')`;
+  if (!(await page.eval<boolean>(`!!${keyButton}`))) {
+    const groups = ["Keys", "F1-F24", "Navigation", "NumPad", "Media", "Mouse"];
+    for (const group of groups) {
+      await page.click(`[...document.querySelectorAll('.recorder-manual [data-key-picker] button')].find(button => button.textContent.trim() === "${group}" && !button.dataset.key)`, `${where}: key group ${group}`);
+      if (await page.eval<boolean>(`!!${keyButton}`)) break;
+    }
+  }
+  check(await page.eval<boolean>(`!!${keyButton}`), `${where}: the mini keyboard has ${key}`);
+  const name = await page.eval<string>(`${keyButton}?.getAttribute("aria-label") ?? ""`);
+  await page.click(keyButton, `${where}: key ${key}`);
+  // After the held key of a custom combination the keyboard goes on to the second key, so that key is not shown as pressed.
+  if (expectPressed) check(await page.eval<boolean>(`${keyButton}?.getAttribute("aria-pressed") === "true"`), `${where}: ${key} is pressed on the mini keyboard`);
+  return name;
+}
 /** Chooses an option of the open dropdown list: the first one whose text passes the test, else the first one not selected. */
 async function chooseOption(page: Page, pattern: string, where: string): Promise<string> {
   const option = `(() => { const options = [...document.querySelectorAll('[role="listbox"] [role="option"]:not([aria-disabled="true"])')]; return options.find(option => new RegExp(${JSON.stringify(pattern)}).test(option.textContent)) ?? options.find(option => option.getAttribute("aria-selected") !== "true"); })()`;
@@ -298,6 +312,37 @@ async function main(): Promise<void> {
     await page.eval(`document.querySelector(".settings-content").scrollTop = 0`);
     await page.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 800, deviceScaleFactor: 1, mobile: false });
     await sleep(200);
+
+    // Mini keyboard in Manual Setup: mouse buttons 4 and 5, F24 and NumPad keys with NumLock off; arrow keys move between keys; a custom combination.
+    await openPage(page, "Window Manager");
+    const pickerRow = `document.querySelector(".action-row")`;
+    const addOn = `[...${pickerRow}?.querySelectorAll(".hotkey-control:not([data-hotkey]) .hotkey-assign") ?? []].at(-1)`;
+    for (const [modifiers, key, expected] of [[["Ctrl"], "XButton1", "^XButton1"], [[], "XButton2", "XButton2"], [["Shift"], "F24", "+F24"], [[], "NumpadEnd", "NumpadEnd"]] as [string[], string, string][]) {
+      if (!(await page.click(addOn, `Mini keyboard: + hotkey for ${expected}`))) continue;
+      await recordManual(page, modifiers, key, `Mini keyboard ${expected}`);
+      check(await page.eval<boolean>(`!!${pickerRow}?.querySelector('.hotkey-control[data-hotkey="${expected}"]')`), `Mini keyboard: ${expected} is saved on the action`);
+    }
+    if (await page.click(addOn, "Mini keyboard: + hotkey for keyboard checks")) {
+      await waitFor(() => page.eval<boolean>(`!!document.querySelector(".recorder")`), "hotkey recorder").catch(() => undefined);
+      await page.click(`[...document.querySelectorAll(".recorder button")].find(button => button.textContent.trim() === "Manual Setup")`, "Mini keyboard: Manual Setup tab");
+      await pickKey(page, "G", "Mini keyboard arrows");
+      for (const [arrow, code, expected] of [["ArrowRight", 39, "H"], ["ArrowUp", 38, "Y"], ["ArrowLeft", 37, "T"], ["ArrowDown", 40, "G"]] as [string, number, string][]) {
+        await page.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: arrow, code: arrow, windowsVirtualKeyCode: code });
+        await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: arrow, code: arrow, windowsVirtualKeyCode: code });
+        await sleep(80);
+        const focused = await page.eval<string>(`document.activeElement?.dataset?.key ?? ""`);
+        check(focused === expected, `Mini keyboard: ${arrow} moves to ${expected} (${focused})`);
+      }
+      const label = await page.eval<string>(`document.querySelector('[data-key-picker] button[data-key="XButton1"]')?.getAttribute("aria-label") ?? (document.querySelector('[data-key-picker] button[data-key="G"]')?.getAttribute("aria-label") ?? "")`);
+      check(label !== "", `Mini keyboard: keys have names for screen readers (${label})`);
+      await page.click(`[...document.querySelectorAll(".recorder button")].find(button => button.textContent.trim() === "Custom modifier")`, "Mini keyboard: Custom modifier");
+      await pickKey(page, "CapsLock", "Mini keyboard held key", false);
+      await pickKey(page, "W", "Mini keyboard second key");
+      const shown = await page.eval<string>(`document.querySelector(".display-keys")?.getAttribute("aria-label") ?? ""`);
+      check(/Caps\s?Lock & W/i.test(shown), `Mini keyboard: a custom combination shows CapsLock & W ("${shown}")`);
+      await page.click(`[...document.querySelectorAll(".recorder button")].find(button => button.textContent.trim() === "Cancel")`, "Mini keyboard: Cancel");
+      await sleep(300);
+    }
 
     // Search by key: the title bar button reads a combination; the exact one comes first, then the same key with other modifiers.
     const pressF24 = async (modifiers: number) => {

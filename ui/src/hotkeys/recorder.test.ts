@@ -168,3 +168,26 @@ test("Replace of another action entry is one save call that takes the hotkey (Re
   expect(steps).toEqual(["save ^W from ^w"]);
   expect(recorder.error).toBe("Hotkey bind failed");
 });
+test("keys that AHK reports while recording are kept as they are: mouse buttons 4 and 5, the wheel, F24, NumPad keys and media keys", async () => {
+  const saved: string[] = [];
+  const recorder = new HotkeyRecorderModel(createFakeBridge({ kind: "ahk", startHotkeyRecording: async () => ({ success: true }) }));
+  recorder.open({ title: "Assign", hotkey: "", defaultHotkey: "", trigger: null, save: async next => { saved.push(next); return { ok: true }; } });
+  for (const raw of ["XButton1", "^XButton2", "WheelLeft", "+WheelRight", "F24", "NumpadEnd", "NumpadEnter", "Media_Play_Pause", "Browser_Back", "AppsKey", "PrintScreen", "<^>!K"]) {
+    await recorder.toggleRecording();
+    recorder.onRecorded({ raw });
+    recorder.stopRecording();
+    expect(recorder.pendingRaw).toBe(raw);
+    expect(await recorder.apply()).toBe(true);
+    expect(saved.pop()).toBe(raw);
+  }
+});
+
+test("a custom combination is recorded as held key & key", async () => {
+  const recorder = new HotkeyRecorderModel(createFakeBridge({ kind: "ahk", startHotkeyRecording: async () => ({ success: true }) }));
+  recorder.open({ title: "Assign", hotkey: "", defaultHotkey: "", trigger: null, save: async () => ({ ok: true }) });
+  recorder.setOption("customModifier", true);
+  await recorder.toggleRecording();
+  recorder.onRecorded({ raw: "CapsLock" });
+  recorder.onRecorded({ raw: "XButton1" });
+  expect(recorder.pendingRaw).toBe("CapsLock & XButton1");
+});

@@ -8,11 +8,12 @@
   import CheckButton from "@karatala/ui/UiCheckButton.svelte";
   import SegmentedControl from "@karatala/ui/UiSegmentedControl.svelte";
   import Dropdown from "@karatala/ui/UiDropdown.svelte";
+  import KeyPicker from "./KeyPicker.svelte";
   import Keycap from "@karatala/ui/UiKeycap.svelte";
   import HotkeyHint from "@karatala/ui/UiHotkeyHint.svelte";
   import MessageBar from "@karatala/ui/UiMessageBar.svelte";
   import HelpButton from "@karatala/ui/UiHelpButton.svelte";
-  import { GENERIC_MODIFIERS, SIDE_MODIFIERS, filterKeys, hotkeyKeycaps, type ModifierName } from "../settings/hotkeys";
+  import { GENERIC_MODIFIERS, SIDE_MODIFIERS, hotkeyKeycaps, humanizeKeyName, type ModifierName } from "../settings/hotkeys";
   import { confirmation } from "../overlays/confirm.svelte";
   import type { HotkeyRecorderModel } from "./recorder.svelte";
 
@@ -23,12 +24,12 @@
 
   const request = $derived(model.request);
   const keycaps = $derived(model.partialDisplay ? [] : hotkeyKeycaps(model.pendingRaw));
-  const keyOptions = $derived(filterKeys("", model.key).map(choice => ({ value: choice.value, label: choice.label })));
-  const prefixOptions = $derived(filterKeys("", model.prefixKey).map(choice => ({ value: choice.value, label: choice.label })));
   const modifierChoices = $derived<ModifierName[]>(model.options.sideModifiers ? SIDE_MODIFIERS : GENERIC_MODIFIERS);
   const canRemove = $derived(Boolean(request?.remove && request.hotkey));
   const conflict = $derived(model.conflict);
   let showMore = $state(false);
+  /** In custom modifier mode the keyboard chooses the held key first, then the key. */
+  let customTarget = $state<"prefix" | "key">("prefix");
 
   // Focus goes back to the button that opened the window. When that button is gone (its hotkey was removed), the first hotkey button of the same row takes focus.
   let returnTarget: HTMLElement | null = null;
@@ -96,23 +97,16 @@
           </section>
         {:else}
           <section class="recorder-manual" aria-label="Manual Setup">
-            <div class="recorder-field">
-              <span class="field-label">{model.options.customModifier ? "Custom modifier" : "Modifiers"}</span>
-              {#if model.options.customModifier}
-                <Dropdown label="Custom modifier" placeholder="Choose a key" value={model.prefixKey} options={prefixOptions} onChange={value => model.choosePrefixKey(value)} />
+            {#if model.options.customModifier}
+              <!-- "CapsLock & W": the held key first, then the key. One keyboard chooses either of them. -->
+              <SegmentedControl label="Key to choose" value={customTarget} options={[{ value: "prefix", label: `Held key: ${model.prefixKey ? humanizeKeyName(model.prefixKey) : "none"}` }, { value: "key", label: `Key: ${model.key ? humanizeKeyName(model.key) : "none"}` }]} onChange={next => { customTarget = next; }} />
+              {#if customTarget === "prefix"}
+                <KeyPicker label="Held key" value={model.prefixKey} onKey={value => { model.choosePrefixKey(value); customTarget = "key"; }} />
               {:else}
-                <div class="modifier-grid">
-                  {#each modifierChoices as name (name)}
-                    <CheckButton label={name} dense fill checked={model.modifiers.includes(name)} onChange={() => model.toggleModifier(name)} />
-                  {/each}
-                </div>
+                <KeyPicker label="Key" value={model.key} onKey={value => model.chooseKey(value)} />
               {/if}
-            </div>
-            {#if !model.options.modifiersOnly}
-              <div class="recorder-field">
-                <span class="field-label">Key</span>
-                <Dropdown label="Key" placeholder="Choose a key" value={model.key} options={keyOptions} onChange={value => model.chooseKey(value)} />
-              </div>
+            {:else}
+              <KeyPicker label="Key" value={model.key} modifiers={model.modifiers} {modifierChoices} keysDisabled={model.options.modifiersOnly} onKey={value => model.chooseKey(value)} onToggleModifier={name => model.toggleModifier(name)} />
             {/if}
           </section>
         {/if}
@@ -180,8 +174,7 @@
   .field-label { font-weight: var(--ui-weight-strong); }
   .recorder-auto { display: grid; justify-items: center; gap: 6px; }
   .help { color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
-  .recorder-manual { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  .modifier-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(68px, 1fr)); gap: 6px; }
+  .recorder-manual { display: grid; gap: 8px; min-width: 0; }
   .recorder-options { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .recorder-more { display: grid; gap: 6px; }
   .recorder-status { display: flex; align-items: center; min-height: 48px; padding: 0 16px; }
@@ -191,5 +184,4 @@
   .recorder-status :global(.status-bar.conflict) { color: var(--theme-status-changed); background: color-mix(in srgb, var(--theme-status-changed) 12%, transparent); }
   .recorder-footer { display: flex; align-items: center; gap: 6px; padding: 6px 16px 12px; }
   .spacer { flex: 1; }
-  @media (max-width: 520px) { .recorder-manual { grid-template-columns: 1fr; } }
 </style>
