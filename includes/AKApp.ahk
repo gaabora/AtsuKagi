@@ -30,6 +30,8 @@ class AKApp extends AKBase {
   _inputBindingOwner := 0
   _inputBindingsRefresh := 0
   _inputRecording := false
+  _keyLayout := 0
+  _translatedRuns := Map()
   
   ; Plugin metadata registries
   _pluginRegistry := Map()        ; pluginId -> descriptor
@@ -296,8 +298,7 @@ class AKApp extends AKBase {
         Map("key", "NotificationCornerRadius", "label", "Corner radius (px)", "description", "Rounded corner radius in pixels", "type", "integer", "control", "range", "default", 10, "section", "Notifications", "validation", Map("min", 0, "max", 24, "step", 1)),
         Map("key", "NotificationShowBorder", "label", "Border", "description", "Draw a thin border around notification cards", "type", "boolean", "control", "switch", "default", 1, "section", "Notifications"),
         Map("key", "ReloadAppHotkey", "label", "Reload App", "description", "Global hotkey to reload the app", "type", "hotkey", "control", "hotkey", "default", "^#!Backspace", "section", "App Hotkeys"),
-        Map("key", "SuspendAppHotkey", "label", "Suspend App", "description", "Global hotkey to suspend the app", "type", "hotkey", "control", "hotkey", "default", "^#!Esc", "section", "App Hotkeys"),
-        Map("key", "SwapMouseXButtons", "label", "Swap Mouse XButtons", "description", "Swap XButton1 and XButton2 behavior", "type", "boolean", "control", "switch", "default", 0, "section", "Misc")
+        Map("key", "SuspendAppHotkey", "label", "Suspend App", "description", "Global hotkey to suspend the app", "type", "hotkey", "control", "hotkey", "default", "^#!Esc", "section", "App Hotkeys")
       ]
     )
   }
@@ -896,6 +897,10 @@ class AKApp extends AKBase {
     } 
 
     overviewContext := this._overviewRightButtonHotIf(KeyCombination)
+    ; A key layout (Swap Buttons Handler) may move the hotkey to the physical keys that now send its key. The overview gesture keeps its own condition.
+    variants := (!IsObject(overviewContext) && IsObject(this._keyLayout)) ? this._keyLayoutVariants(hkDef['universal']) : 0
+    if (IsObject(variants))
+      return this._bindHotkeyVariants(hkDef, variants, HandlerFn, Options, debugText)
     try {
       if (IsObject(overviewContext)) {
         HotIf(overviewContext)
@@ -915,6 +920,98 @@ class AKApp extends AKBase {
     this._assignedHotkeys[hkDef['universal']] := hkDef
     this.outputDebugLine(AKApp.LOG_DEBUG, debugText " OK")
     return 0
+  }
+
+  ; --- Key layout: hotkeys follow keys that a plugin changed ---
+  ; The provider has IsKeyLayoutActive(), NativeVariants(universalHotkey), ReleaseVariants(variants), OnTranslatedHotkey(variant)
+  ; and LogicalHotkey(recordedHotkey). Register it before hotkeys are bound; it calls RebindAllHotkeys after its rules change.
+  RegisterKeyLayout(provider) {
+    if (IsObject(this._keyLayout) && this._keyLayout != provider)
+      throw Error("The app already has a key layout")
+    this._keyLayout := provider
+    return true
+  }
+
+  UnregisterKeyLayout(provider) {
+    if (!IsObject(this._keyLayout) || this._keyLayout != provider)
+      return false
+    this._keyLayout := 0
+    return true
+  }
+
+  ; The hotkey as the user recorded it, in logical keys: on swapped buttons the physical XButton1 records as XButton2.
+  LogicalHotkeyForRecording(hotkeyText) {
+    if (!IsObject(this._keyLayout))
+      return hotkeyText
+    try return this._keyLayout.LogicalHotkey(hotkeyText)
+    return hotkeyText
+  }
+
+  _keyLayoutVariants(universalHotkey) {
+    try {
+      if (!this._keyLayout.IsKeyLayoutActive())
+        return 0
+      return this._keyLayout.NativeVariants(universalHotkey)
+    } catch Error as layoutError {
+      this.outputDebugLine(AKApp.LOG_ERROR, "Key layout failed for " universalHotkey ", the hotkey stays on its own key: " layoutError.Message, Map("source", "hotkeys"))
+      return 0
+    }
+  }
+
+  ; Registers one native hotkey per variant, each in its own HotIf condition. All or nothing: a failure turns the others off again.
+  _bindHotkeyVariants(hkDef, variants, HandlerFn, Options, debugText) {
+    bound := []
+    for variant in variants {
+      condition := variant.Get("condition", 0)
+      handler := ObjBindMethod(this, "_runTranslatedHotkey", hkDef['universal'], HandlerFn, variant)
+      try {
+        if (IsObject(condition))
+          HotIf(condition)
+        else HotIf()
+        try Hotkey(variant["name"], handler, Options)
+        finally HotIf()
+        bound.Push(variant)
+      } catch Error as err {
+        for done in bound
+          this._turnOffNativeVariant(done)
+        try this._keyLayout.ReleaseVariants(variants)
+        errorText := "ERROR: " debugText " as " variant["name"] " FAILED: " err.Message
+        this.outputDebugLine(AKApp.LOG_ERROR, errorText, Map("source", "hotkeys", "settingRef", Map("page", "hotkeys")))
+        return errorText
+      }
+    }
+    hkDef['variants'] := variants
+    this._assignedHotkeys[hkDef['universal']] := hkDef
+    names := ""
+    for variant in variants
+      names .= (names = "" ? "" : ", ") variant["name"]
+    this.outputDebugLine(AKApp.LOG_DEBUG, debugText " OK on " names)
+    return 0
+  }
+
+  _turnOffNativeVariant(variant) {
+    condition := variant.Get("condition", 0)
+    if (IsObject(condition))
+      HotIf(condition)
+    else HotIf()
+    try Hotkey(variant["name"], "Off")
+    finally HotIf()
+  }
+
+  ; Runs the action of a moved hotkey. A_ThisHotkey is the physical name; _translatedRuns gives the configured hotkey back while it runs.
+  _runTranslatedHotkey(universalHotkey, handlerFn, variant, params*) {
+    try this._keyLayout.OnTranslatedHotkey(variant)
+    catch Error as layoutError
+      this.outputDebugLine(AKApp.LOG_ERROR, "Key layout failed before " universalHotkey ": " layoutError.Message, Map("source", "hotkeys"))
+    native := A_ThisHotkey
+    previous := this._translatedRuns.Get(native, "")
+    this._translatedRuns[native] := universalHotkey
+    try return handlerFn(params*)
+    finally {
+      if (previous = "")
+        this._translatedRuns.Delete(native)
+      else this._translatedRuns[native] := previous
+    }
   }
 
   _overviewRightButtonHotIf(hotkeyText) {
@@ -1600,6 +1697,25 @@ class AKApp extends AKBase {
     return pluginInstance.GetAutomationsJson()
   }
 
+  ; Swap Buttons Handler rules for the settings page. Both return JSON with ok, rules (with errors and warnings per rule), and paused.
+  GetSwapRulesForSettings() {
+    pluginInstance := this._findPluginInstanceById("SwapButtonsHandler")
+    if (!pluginInstance || !HasMethod(pluginInstance, "GetRulesJson"))
+      return this._jsonAtomicResult(false, "Swap Buttons Handler plugin is not loaded")
+    return pluginInstance.GetRulesJson()
+  }
+
+  SaveSwapRulesFromSettings(payload) {
+    pluginInstance := this._findPluginInstanceById("SwapButtonsHandler")
+    if (!pluginInstance || !HasMethod(pluginInstance, "SaveRulesJson"))
+      return this._jsonAtomicResult(false, "Swap Buttons Handler plugin is not loaded")
+    try return pluginInstance.SaveRulesJson(payload)
+    catch Error as saveError {
+      this.outputDebugLine(AKApp.LOG_ERROR, "Saving swap rules failed: " saveError.Message, Map("source", "SwapButtonsHandler", "settingRef", Map("page", "plugin-SwapButtonsHandler")))
+      return this._jsonAtomicResult(false, saveError.Message)
+    }
+  }
+
   ; Read-only metrics history for the settings page. Works while collection is off, as long as the history file exists.
   GetMetricsHistoryForSettings(requestText) {
     pluginInstance := this._findPluginInstanceById("MetricsLogger")
@@ -1916,6 +2032,23 @@ class AKApp extends AKBase {
     hotkeyText := Trim("" hotkeyName)
     if (!hotkeyText)
       return
+    if (this._assignedHotkeys.Has(hotkeyText) && this._assignedHotkeys[hotkeyText].Has("variants")) {
+      variants := this._assignedHotkeys[hotkeyText]["variants"]
+      failed := ""
+      for variant in variants {
+        try this._turnOffNativeVariant(variant)
+        catch Error as err
+          failed .= variant["name"] ": " err.Message " "
+      }
+      if (failed != "") {
+        this.outputDebugLine(AKApp.LOG_DEBUG, "Failed to unbind hotkey " hotkeyText ": " failed, Map("source", "hotkeys"))
+        return
+      }
+      if (IsObject(this._keyLayout))
+        try this._keyLayout.ReleaseVariants(variants)
+      this._assignedHotkeys.Delete(hotkeyText)
+      return
+    }
     overviewContext := this._assignedHotkeys.Has(hotkeyText) ? this._assignedHotkeys[hotkeyText].Get("hotIf", 0) : 0
     try {
       if (IsObject(overviewContext))
@@ -2692,12 +2825,13 @@ class AKApp extends AKBase {
   ; }
 
   _runHotkeyAction(some*) {
-    if (!this._assignedHotkeys.Has(A_ThisHotkey)) {
+    hotkeyName := this._translatedRuns.Get(A_ThisHotkey, A_ThisHotkey)
+    if (!this._assignedHotkeys.Has(hotkeyName)) {
       this.outputDebugLine(AKApp.LOG_DEBUG, "Hotkey " A_ThisHotkey " was changed to some other, skipping") ; this is maybe implicit fail but since looks like ahk2 dont have yet proper way to unbind hotkey so
       return
     }
     ; this._maybeSuppressStartMenuForHotkey(A_ThisHotkey) ; buggy, dont work.
-    hkDef := this._assignedHotkeys[A_ThisHotKey]
+    hkDef := this._assignedHotkeys[hotkeyName]
     ; TODO: HotkeyThrottlingBlocklist?
     if (A_PriorHotkey = A_ThisHotkey && A_TimeSincePriorHotkey < this.HotkeyThrottlingTimeout) {
       this.outputDebugLine(AKApp.LOG_DEBUG, "Hotkey " hkDef['readable'] " throttled")
@@ -2779,6 +2913,8 @@ class AKApp extends AKBase {
   }
 
   _getCurrentHotkeyLabel() {
+    if (this._translatedRuns.Has(A_ThisHotkey) && this._assignedHotkeys.Has(this._translatedRuns[A_ThisHotkey]))
+      return this._assignedHotkeys[this._translatedRuns[A_ThisHotkey]]["readable"]
     if (A_ThisHotkey = "")
       return ""
     if (this._assignedHotkeys.Has(A_ThisHotkey))

@@ -100,8 +100,7 @@ class AKAppTests {
          '"key", "NotificationCornerRadius"',
          '"key", "NotificationShowBorder"',
          '"key", "ReloadAppHotkey"',
-         '"key", "SuspendAppHotkey"',
-         '"key", "SwapMouseXButtons"'
+         '"key", "SuspendAppHotkey"'
       ], "General settings descriptor field")
    }
 
@@ -640,6 +639,24 @@ class AKAppTests {
       }
    }
 
+   T52_MovedHotkeyBindsEveryVariantAndTurnsThemAllOff() {
+      ; A key layout (Swap Buttons Handler) moves the hotkey F21 to F22 in one condition and to F23 everywhere. The test uses "Off", so no key is taken.
+      app := AKAppKeyLayoutAppFake()
+      layout := AKAppKeyLayoutFake()
+      app.RegisterKeyLayout(layout)
+      Yunit.assert(app.BindHotkey("F21", ObjBindMethod(app, "TranslatedTarget"), "", "Off") = 0, "the moved hotkey binds")
+      definition := app._assignedHotkeys["F21"]
+      Yunit.assert(definition["variants"].Length = 2 && definition["variants"][1]["name"] = "F22", "the configured name stays the key of the binding, with its native variants")
+      app._translatedRuns["F22"] := "F21"
+      Yunit.assert(app._translatedRuns.Get("F22", "F22") = "F21", "a running moved hotkey finds its configured name")
+      app._translatedRuns.Delete("F22")
+      app._turnOffHotkey("F21")
+      Yunit.assert(!app._assignedHotkeys.Has("F21") && layout.Released.Length = 2, "turning it off turns off every variant and tells the layout")
+      Yunit.assert(app.LogicalHotkeyForRecording("F22") = "F21", "a recorded physical key becomes the logical key")
+      layout.Active := false
+      Yunit.assert(app.BindHotkey("F21", ObjBindMethod(app, "TranslatedTarget"), "", "Off") = 0 && !app._assignedHotkeys["F21"].Has("variants"), "an inactive layout leaves hotkeys on their own key")
+      app._turnOffHotkey("F21")
+   }
    T36_FailedNativeDisableKeepsTheAssignedHotkey() {
       app := AKAppStartupAppFake()
       keyName := "InvalidHotkeyForAKAppTest"
@@ -698,7 +715,9 @@ class AKAppTests {
       Yunit.assert(!jsongo.Parse(gui._queueSyntheticWorkspaceSettingsAction(previousView, "overview", "stale-view"))["ok"])
       source := ReadRepoFile("includes\AKGui.ahk")
       AssertSourceContains(source, 'nw.AddCallbackToScript("CloseSettings", (wv, *) => this._closeSettings(nw))', "the WebView close must use the shared cleanup")
-      AssertSourceContains(source, 'nw.OnEvent("Close", (*) => this._closeSettings(nw))', "native close must use the same cleanup")
+      ; A native close first asks the page when it has unsaved changes (SetCloseGuard); otherwise it uses the same cleanup.
+      AssertSourceContains(source, 'nw.OnEvent("Close", (*) => this._onSettingsWindowClose(nw))', "native close must go through the close guard")
+      AssertSourceContains(source, 'return this._closeSettings(view)', "native close without unsaved changes must use the same cleanup")
    }
 
    T40_DeferredWorkspaceActionRechecksAvailability() {
@@ -1286,4 +1305,28 @@ class Notify {
    static Destroy(*) {
       throw Error("Startup tests must not use native notifications")
    }
+}
+
+class AKAppKeyLayoutAppFake extends AKApp {
+   __New() {
+      this.Config := Map("GENERAL", {DebugLevel: AKApp.LOG_DEBUG}, "HOTKEYS", Map())
+      this.Logs := []
+   }
+   outputDebugLine(level, text, meta := 0) => this.Logs.Push({level: level, text: text, meta: meta})
+   TranslatedTarget(*) => 0
+}
+
+class AKAppKeyLayoutFake {
+   Active := true
+   Released := []
+   neverActive := (*) => false
+   IsKeyLayoutActive() => this.Active
+   NativeVariants(hotkeyText) => hotkeyText = "F21" ? [Map("name", "F22", "condition", this.neverActive), Map("name", "F23", "condition", 0)] : 0
+   ReleaseVariants(variants) {
+      for variant in variants
+         this.Released.Push(variant)
+   }
+   OnTranslatedHotkey(variant) {
+   }
+   LogicalHotkey(hotkeyText) => hotkeyText = "F22" ? "F21" : hotkeyText
 }

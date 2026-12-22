@@ -46,6 +46,7 @@
 - `Automations` stores user records in `automations.json` beside the active config, stores battery samples in `automation-history.sqlite3`, and keeps interval values in milliseconds with a first-release minimum of `1000 ms`.
 - `DeviceInput` opens grouped device controls through `ShowDeviceInput` and stops every session through `PauseDeviceInput`. Its shared tray extension is registered in `OnPluginsReady`; callbacks use central action dispatch. Create the input backend only when opened. App suspend stops all input and actions; resume needs Start. Profiles, parallel sessions, binding policy, primary-keyboard proof, and native windows remain in `includes/`. Ordinary key suppression remains unavailable until its driver and recovery helper are verified.
 - `MetricsLogger` collects local system, app, and drive metrics only when enabled. Its tray action opens the local history report.
+- `SwapButtonsHandler` swaps or changes keys and mouse buttons by rules; it has no rules by default.
 - Use AutoHotkey v2 syntax and existing plugin naming conventions.
 
 ## Work Guidance
@@ -63,5 +64,6 @@
 
 - [`Automations/AGENTS.md`](Automations/AGENTS.md): automation validation, scheduling, persistence, battery monitoring, and Windows system adapters.
 - [`MetricsLogger/AGENTS.md`](MetricsLogger/AGENTS.md): metrics sources, local history, and reports.
+- [`SwapButtonsHandler/AGENTS.md`](SwapButtonsHandler/AGENTS.md): key and button rules, hotkeys that follow them, and input safety.
 - [`Workspaces/AGENTS.md`](Workspaces/AGENTS.md): the small workspace plugin with switching and the overview, which replaces Synthetic Workspaces.
 - [`SyntheticWorkspaces/AGENTS.md`](SyntheticWorkspaces/AGENTS.md): Synthetic Workspaces portable engine, persistence, input, overview control and frontend, and child platform backends.

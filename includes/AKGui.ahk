@@ -97,6 +97,8 @@ class AKGui extends AKBase {
     nw.AddCallbackToScript("RunSyntheticWorkspaceSettingsAction", (wv, command:="", requestId:="") => this._queueSyntheticWorkspaceSettingsAction(nw, command, requestId))
     nw.AddCallbackToScript("GetAutomations", (wv, *) => this.App.GetAutomationsForSettings())
     nw.AddCallbackToScript("GetMetricsHistory", (wv, requestJson:="") => this.App.GetMetricsHistoryForSettings(requestJson))
+    nw.AddCallbackToScript("GetSwapRules", (wv, *) => this.App.GetSwapRulesForSettings())
+    nw.AddCallbackToScript("SaveSwapRules", (wv, payload:="") => this.App.SaveSwapRulesFromSettings(payload))
     nw.AddCallbackToScript("SaveAutomations", (wv, payload:="") => this.App.SaveAutomationsFromSettings(payload))
     nw.AddCallbackToScript("RunAutomation", (wv, automationId:="") => this.App.RunAutomationFromSettings(automationId))
     nw.AddCallbackToScript("TestAutomationAction", (wv, automationId:="") => this.App.TestAutomationActionFromSettings(automationId))
@@ -535,6 +537,13 @@ class AKGui extends AKBase {
   _pushHotkeyUpdate(nw, rawHotkey, displayString) {
     if (this._settingsGui = 0)
       return
+
+    ; Swapped keys record as the key they now send.
+    logicalHotkey := this.App.LogicalHotkeyForRecording(rawHotkey)
+    if (logicalHotkey != rawHotkey) {
+      rawHotkey := logicalHotkey
+      try displayString := convertToReadableHotkey(rawHotkey)
+    }
 
     ; Build JSON payload
     payload := jsongo.Stringify(Map(

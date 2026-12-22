@@ -30,7 +30,6 @@ ProcessGeneralConfigSection(configSection) { ;TODO: obsolete, need to check is i
   SetPropIfNotExist(configSection, "DarkTheme"                    , -1)
   SetPropIfNotExist(configSection, "UIScalingPercent"             , 100)
   SetPropIfNotExist(configSection, "SettingsUi"                   , "legacy")
-  SetPropIfNotExist(configSection, "SwapMouseXButtons"            , 0)
   SetPropIfNotExist(configSection, "ModifierHotkeysHint"          , "Alt=!, Ctrl=^, Shift=+, LWin=#, AltGr=<^>!")
   SetPropIfNotExist(configSection, "DisabledPlugins"              , "ShellMessageHook,RDPWindowHandler")
 }
