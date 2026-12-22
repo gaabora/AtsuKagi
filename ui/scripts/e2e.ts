@@ -279,7 +279,7 @@ async function main(): Promise<void> {
     }
     // A long page in a short window: the page title stays at the top.
     await openPage(page, "General");
-    await page.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 320, deviceScaleFactor: 1, mobile: false });
+    await page.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 240, deviceScaleFactor: 1, mobile: false });
     await sleep(200);
     const title = await page.eval<{ scrolled: number; top: number; content: number }>(`(() => { const content = document.querySelector(".settings-content"); content.scrollTop = content.scrollHeight; const top = content.querySelector(":scope > .page-header").getBoundingClientRect().top; return { scrolled: content.scrollTop, top, content: content.getBoundingClientRect().top }; })()`);
     check(title.scrolled > 0 && Math.abs(title.top - title.content) < 2, `General: the page title stays at the top while the page scrolls (scrolled ${title.scrolled}, top ${title.top.toFixed(1)}, content ${title.content.toFixed(1)})`);
@@ -288,7 +288,7 @@ async function main(): Promise<void> {
     await openPage(page, "Hotkeys");
 
     // A short window, so the list scrolls under the fixed top.
-    await page.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 320, deviceScaleFactor: 1, mobile: false });
+    await page.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 240, deviceScaleFactor: 1, mobile: false });
     await sleep(200);
     const pinned = await page.eval<{ scrolled: number; top: number; content: number }>(`(() => { const content = document.querySelector(".settings-content"); content.scrollTop = content.scrollHeight; const top = document.querySelector(".hotkeys-top").getBoundingClientRect().top; return { scrolled: content.scrollTop, top, content: content.getBoundingClientRect().top }; })()`);
     check(pinned.scrolled > 0 && Math.abs(pinned.top - pinned.content) < 2, `Hotkeys: the top stays in place while the list scrolls (scrolled ${pinned.scrolled}, top ${pinned.top.toFixed(1)}, content ${pinned.content.toFixed(1)})`);

@@ -184,7 +184,7 @@
 <style>
   /* The top stays in place over the scrolling list; it covers the top padding of .settings-content. */
   .hotkeys-top { position: sticky; top: -8px; z-index: 5; margin: -8px 0 0; padding: 8px 0 8px; background: var(--theme-workbench-background); }
-  .hotkeys-top .page-header p { margin-bottom: 10px; }
+  .hotkeys-top .page-header { padding-bottom: 8px; }
   .hotkeys-toolbar { display: flex; align-items: center; gap: 8px; }
   .hotkeys-filter { flex: 1 1 auto; min-width: 120px; max-width: 360px; }
   .hotkeys-count { flex: 1 1 auto; color: var(--theme-workbench-muted); font-size: var(--ui-font-small); white-space: nowrap; }
