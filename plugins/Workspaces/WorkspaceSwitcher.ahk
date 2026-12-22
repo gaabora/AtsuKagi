@@ -88,6 +88,9 @@ class WorkspaceSwitcher {
     if (this._windows.IsTaskbar(windowHwnd) && !this._windows.IsTaskbar(previousHwnd))
       this._beforeTaskbar := previousHwnd
     this._foreground := windowHwnd
+    ; The taskbar itself is on all workspaces, also when an older Read gave it a home through one of its tooltips.
+    if (this._windows.IsTaskbar(windowHwnd))
+      return
     ; An old event: something else has the focus now. To follow it would jump back to the old workspace.
     if (this._windows.Foreground() != windowHwnd)
       return

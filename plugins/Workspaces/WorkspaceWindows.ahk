@@ -31,6 +31,9 @@ class WorkspaceWindows {
         continue
       if (WorkspaceWindows.SKIPPED_CLASSES.Has(windowClass))
         continue
+      ; A tooltip or thumbnail of the taskbar is owned by the taskbar, which belongs to no workspace.
+      if (root != windowHwnd && this.IsTaskbar(root))
+        continue
       window := this._read(windowHwnd, root)
       if (window.Frame.Width > 0 && window.Frame.Height > 0)
         list.Push(window)

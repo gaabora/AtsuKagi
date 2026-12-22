@@ -74,7 +74,7 @@ class FakeWindows {
   IsShown(windowHwnd) => (window := this.Find(windowHwnd)) ? !window.Minimized : false
   ; 900 is the taskbar, 901 a hidden window of Haribol (its tray menu). Neither is in List().
   IsTaskbar(windowHwnd) => windowHwnd = 900
-  Exists(windowHwnd) => !!this.Find(windowHwnd)
+  Exists(windowHwnd) => windowHwnd = 900 || !!this.Find(windowHwnd)
   ProcessOf(windowHwnd) => (window := this.Find(windowHwnd)) ? window.ProcessId : 0
   AppOf(windowHwnd) => (window := this.Find(windowHwnd)) ? window.App : ""
 
@@ -316,6 +316,19 @@ class WorkspacesTests {
     windows.Focused := 8
     switcher.OnForeground(8)
     Yunit.Assert(switcher.Active = 3 && windows.OnScreen() = "8", "an old window that gets the focus brings the user to its workspace")
+  }
+
+  T26_TheTaskbarNeverSwitches() {
+    windows := FakeWindows(1)
+    switcher := WorkspaceSwitcher(windows)
+    ; An old Read gave the taskbar a home through one of its tooltips, on workspace 7.
+    switcher.MoveWindow(900, 7)
+    switcher.Switch(3)
+    windows.Open(2)
+    switcher.OnForeground(2)
+    windows.Focused := 900
+    switcher.OnForeground(900)
+    Yunit.Assert(switcher.Active = 3 && windows.OnScreen() = "2", "a right click in the tray gives the focus to the taskbar first")
   }
 
   T24_EachSetOfMonitorsHasItsLayout() {
