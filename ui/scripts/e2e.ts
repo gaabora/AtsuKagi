@@ -271,6 +271,9 @@ async function main(): Promise<void> {
       const keysAfter = await keysOf();
       check(keysAfter.length === keysBefore.length + 1 && keysBefore.every(key => keysAfter.includes(key)), `Window Manager: + hotkey adds one and keeps the others (${keysBefore.join(", ")} to ${keysAfter.join(", ")})`);
       const added = keysAfter.find(key => !keysBefore.includes(key)) ?? "";
+      // As in Rachana, the crosses show after the pencil of the action.
+      check(!(await page.eval<boolean>(`!!${actionRow}?.querySelector(".hotkey-remove")`)), "Window Manager: the remove crosses are hidden until the pencil is pressed");
+      await page.click(`${actionRow}?.querySelector(".action-edit")`, "Window Manager: pencil");
       if (added && await page.click(`${actionRow}?.querySelector('.hotkey-control[data-hotkey="${added}"] .hotkey-remove')`, "Window Manager: remove the added hotkey")) {
         await page.click(`[...document.querySelectorAll("button")].find(button => button.textContent.trim() === "Remove hotkey")`, "Window Manager: confirm removal");
         await sleep(400);

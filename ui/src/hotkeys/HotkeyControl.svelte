@@ -6,7 +6,8 @@
   import Keycap from "@karatala/ui/UiKeycap.svelte";
   import { hotkeyKeycaps, humanizeHotkey } from "../settings/hotkeys";
 
-  let { hotkey, label, disabled = false, onAssign, onRemove }: { hotkey: string; label: string; disabled?: boolean; onAssign(trigger: HTMLElement): void; onRemove(trigger: HTMLElement): void } = $props();
+  // editing: the red cross shows (in a row with a pencil, as in Rachana, it shows only after the pencil). short: the empty control is a small "+" after other hotkeys.
+  let { hotkey, label, disabled = false, editing = true, short = false, onAssign, onRemove }: { hotkey: string; label: string; disabled?: boolean; editing?: boolean; short?: boolean; onAssign(trigger: HTMLElement): void; onRemove(trigger: HTMLElement): void } = $props();
 
   // The AHK flags * and ~ are not keys: they show as small tags before the keys, with the full name in the tooltip (as in Rachana).
   const FLAGS: Record<string, { text: string; title: string }> = {
@@ -22,7 +23,7 @@
 
 <span class="hotkey-control" role="group" aria-label={label} data-hotkey={hotkey || undefined}>
   {#if allKeys.length}
-    <span class="hotkey-binding">
+    <span class="hotkey-binding" class:is-editing={editing}>
       <button type="button" class="hotkey-key-button hotkey-assign" {disabled} aria-label={`${label}: ${readable}. Change hotkey`} title={hotkey} onclick={event => onAssign(event.currentTarget)}>
         {#each flags as flag (flag)}<span class="hotkey-flag" title={FLAGS[flag]!.title}>{FLAGS[flag]!.text}</span>{/each}
         {#each keys as key, idx (idx)}
@@ -30,19 +31,20 @@
           {#if key === "&"}<span class="hotkey-plus" aria-hidden="true">&amp;</span>{:else}<Keycap text={key} tone="light" />{/if}
         {/each}
       </button>
-      <IconButton variant="icon" filled={false} class="hotkey-action hotkey-remove" label={`Remove ${readable} from ${label}`} {disabled} onclick={event => onRemove(event.currentTarget)}>
+      {#if editing}<IconButton variant="icon" filled={false} class="hotkey-action hotkey-remove" label={`Remove ${readable} from ${label}`} {disabled} onclick={event => onRemove(event.currentTarget)}>
         <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="currentColor"><path d={CLOSE} /></svg>
-      </IconButton>
+      </IconButton>{/if}
     </span>
   {:else}
-    <button type="button" class="hotkey-key-button hotkey-assign" {disabled} aria-label={`Assign hotkey to ${label}`} onclick={event => onAssign(event.currentTarget)}><Keycap text="+ hotkey" /></button>
+    <button type="button" class="hotkey-key-button hotkey-assign" {disabled} aria-label={`Assign hotkey to ${label}`} onclick={event => onAssign(event.currentTarget)}><Keycap text={short ? "+" : "+ hotkey"} /></button>
   {/if}
 </span>
 
 <style>
   /* The same look as UiHotkeyEditor (vendor/shared/packages/ui/src/UiHotkeyEditor.svelte). */
   .hotkey-control { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
-  .hotkey-binding { position: relative; isolation: isolate; display: inline-flex; align-items: center; gap: 3px; padding: 0 1px 6px 4px; }
+  .hotkey-binding { position: relative; isolation: isolate; display: inline-flex; align-items: center; gap: 3px; padding: 0 4px 6px; }
+  .hotkey-binding.is-editing { padding-inline-end: 1px; }
   .hotkey-binding::before { position: absolute; inset: 4px 0 0; z-index: -1; border-radius: var(--karatala-radius-control, 4px); background: color-mix(in srgb, currentColor 9%, transparent); content: ""; }
   .hotkey-flag { align-self: center; margin-right: 2px; padding: 0 4px; border-radius: 3px; color: var(--karatala-color-muted, var(--theme-workbench-muted)); font-size: 10px; line-height: 15px; white-space: nowrap; background: color-mix(in srgb, currentColor 14%, transparent); }
   .hotkey-plus { color: var(--karatala-color-muted, var(--theme-workbench-muted)); font-size: var(--ui-font-small, 11px); }
