@@ -8,15 +8,23 @@
 
   let { hotkey, label, disabled = false, onAssign, onRemove }: { hotkey: string; label: string; disabled?: boolean; onAssign(trigger: HTMLElement): void; onRemove(trigger: HTMLElement): void } = $props();
 
-  const keys = $derived(hotkeyKeycaps(hotkey));
+  // The AHK flags * and ~ are not keys: they show as small tags before the keys, with the full name in the tooltip (as in Rachana).
+  const FLAGS: Record<string, { text: string; title: string }> = {
+    Wildcard: { text: "any mods", title: "Wildcard (*): the hotkey also works while other modifiers are down" },
+    Passthrough: { text: "pass", title: "Passthrough (~): the active app also gets the key" },
+  };
+  const allKeys = $derived(hotkeyKeycaps(hotkey));
+  const flags = $derived(allKeys.filter(key => key in FLAGS));
+  const keys = $derived(allKeys.filter(key => !(key in FLAGS)));
   const readable = $derived(humanizeHotkey(hotkey));
   const CLOSE = "M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z";
 </script>
 
 <span class="hotkey-control" role="group" aria-label={label} data-hotkey={hotkey || undefined}>
-  {#if keys.length}
+  {#if allKeys.length}
     <span class="hotkey-binding">
       <button type="button" class="hotkey-key-button hotkey-assign" {disabled} aria-label={`${label}: ${readable}. Change hotkey`} title={hotkey} onclick={event => onAssign(event.currentTarget)}>
+        {#each flags as flag (flag)}<span class="hotkey-flag" title={FLAGS[flag]!.title}>{FLAGS[flag]!.text}</span>{/each}
         {#each keys as key, idx (idx)}
           {#if idx && key !== "&" && keys[idx - 1] !== "&"}<span class="hotkey-plus" aria-hidden="true">+</span>{/if}
           {#if key === "&"}<span class="hotkey-plus" aria-hidden="true">&amp;</span>{:else}<Keycap text={key} tone="light" />{/if}
@@ -36,6 +44,7 @@
   .hotkey-control { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
   .hotkey-binding { position: relative; isolation: isolate; display: inline-flex; align-items: center; gap: 3px; padding: 0 1px 6px 4px; }
   .hotkey-binding::before { position: absolute; inset: 4px 0 0; z-index: -1; border-radius: var(--karatala-radius-control, 4px); background: color-mix(in srgb, currentColor 9%, transparent); content: ""; }
+  .hotkey-flag { align-self: center; margin-right: 2px; padding: 0 4px; border-radius: 3px; color: var(--karatala-color-muted, var(--theme-workbench-muted)); font-size: 10px; line-height: 15px; white-space: nowrap; background: color-mix(in srgb, currentColor 14%, transparent); }
   .hotkey-plus { color: var(--karatala-color-muted, var(--theme-workbench-muted)); font-size: var(--ui-font-small, 11px); }
   .hotkey-key-button { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px; min-width: 0; padding: 0 0 4px; border: none; color: inherit; background: transparent; cursor: pointer; }
   .hotkey-binding .hotkey-key-button { padding: 0; }
