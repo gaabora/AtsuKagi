@@ -119,8 +119,46 @@ export function withHotkeyFlags(hotkey: string, wildcard: boolean, passthrough: 
   return result.trim();
 }
 
-export const RISKY_HOTKEYS = new Set(["ESC", "ENTER", "LBUTTON", "RBUTTON"]);
-export const isRiskyHotkey = (hotkey: string) => RISKY_HOTKEYS.has(`${hotkey ?? ""}`.trim().toUpperCase());
+/**
+ * Keys that people need alone, with the reason. The host list is AKApp.RISKY_KEYS in includes/AKApp.ahk: the host blocks a risky hotkey on save,
+ * and this copy only lets the page say so before the host call and lets the browser preview behave the same. A test keeps both lists equal.
+ */
+export const RISKY_KEYS: Record<string, string> = {
+  lbutton: "the left mouse button clicks", rbutton: "the right mouse button opens menus", wheelup: "the mouse wheel scrolls", wheeldown: "the mouse wheel scrolls",
+  space: "you type with it", enter: "it confirms and starts new lines", numpadenter: "it confirms and starts new lines", escape: "it closes and cancels", tab: "it moves between fields",
+  backspace: "you delete text with it", delete: "you delete text with it", up: "you move with it", down: "you move with it", left: "you move with it", right: "you move with it",
+  ctrl: "every shortcut uses it", lctrl: "every shortcut uses it", rctrl: "every shortcut uses it", control: "every shortcut uses it", lcontrol: "every shortcut uses it", rcontrol: "every shortcut uses it",
+  shift: "every shortcut uses it", lshift: "every shortcut uses it", rshift: "every shortcut uses it", alt: "every shortcut uses it", lalt: "every shortcut uses it", ralt: "every shortcut uses it",
+  lwin: "every shortcut uses it", rwin: "every shortcut uses it",
+};
+/** Shift with these keys is normal typing and text selection (AKApp.SHIFT_RISKY_KEYS). */
+export const SHIFT_RISKY_KEYS = new Set(["space", "enter", "tab", "backspace", "delete", "up", "down", "left", "right", "home", "end"]);
+const KEY_ALIASES: Record<string, string> = { esc: "escape", bs: "backspace", del: "delete", ins: "insert", return: "enter" };
+
+/** Why a hotkey is risky, or "" (as AKApp.RiskyHotkeyReason). Only a key alone, or Shift with a typing key; "~" and "A & B" are never risky. */
+export function riskyHotkeyReason(hotkey: string): string {
+  const text = `${hotkey ?? ""}`.trim().replace(/\s+up$/i, "");
+  if (!text || /\S\s*&\s*\S/.test(text)) return "";
+  const match = /^([*~$<>^!+#]*)(.+)$/.exec(text);
+  if (!match || match[1]!.includes("~")) return "";
+  const modifiers = match[1]!.replace(/[*$<>]/g, "");
+  if (modifiers.replace(/\+/g, "")) return "";
+  let keyName = match[2]!;
+  const code = /^vk([0-9a-f]{2})$/i.exec(keyName);
+  if (code) {
+    const value = parseInt(code[1]!, 16);
+    if ((value >= 0x30 && value <= 0x39) || (value >= 0x41 && value <= 0x5a)) keyName = String.fromCharCode(value).toLowerCase();
+  }
+  const key = KEY_ALIASES[keyName.toLowerCase()] ?? keyName.toLowerCase();
+  const typing = keyName.length === 1 || /^numpad[0-9]$/.test(key) || key === "numpaddot";
+  const label = keyName.length === 1 ? keyName.toUpperCase() : keyName;
+  if (modifiers) return typing || SHIFT_RISKY_KEYS.has(key) ? `Shift+${label} is normal typing or text selection` : "";
+  if (typing) return `${label} alone is a key you type with`;
+  return RISKY_KEYS[key] ? `${label} alone is needed in every program: ${RISKY_KEYS[key]}` : "";
+}
+export const isRiskyHotkey = (hotkey: string) => riskyHotkeyReason(hotkey) !== "";
+/** The message of a blocked hotkey, the same as the host's. */
+export const riskyHotkeyMessage = (reason: string) => `Risky hotkey blocked: ${reason}. Add a modifier such as Ctrl, turn on Passthrough (~) so programs still get the key, or turn on Allow risky keys in More options to save it anyway.`;
 
 export interface KeyChoice { value: string; label: string; search: string }
 

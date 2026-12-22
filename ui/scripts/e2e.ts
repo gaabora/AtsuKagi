@@ -242,6 +242,23 @@ async function main(): Promise<void> {
       const saved = await page.eval<string[]>(`[...document.querySelectorAll(".hotkey-control .hotkey-assign")].map(button => button.getAttribute("aria-label") ?? "")`);
       check(saved.some(text => /Ctrl/.test(text) && /Alt/.test(text) && /\bK\b/.test(text)), `the action shows Ctrl + Alt + K (${saved.join(" | ")})`);
     }
+    // Risky keys: the left button alone is blocked with the reason. Mouse buttons 4 and 5 alone save without Allow risky keys in the mini keyboard checks below.
+    if (await page.click(assign, "Risky keys: hotkey button for LButton")) {
+      await waitFor(() => page.eval<boolean>(`!!document.querySelector(".recorder")`), "hotkey recorder");
+      await page.click(`[...document.querySelectorAll(".recorder button")].find(button => button.textContent.trim() === "Manual Setup")`, "Risky keys: Manual Setup tab");
+      // The action already has Ctrl + Alt + K, so its modifiers are on: turn them off for the key alone.
+      for (const name of ["Shift", "Ctrl", "Win", "Alt"]) {
+        const button = `[...document.querySelectorAll(".recorder-manual button")].find(button => button.textContent.trim() === "${name}")`;
+        if (await page.eval<boolean>(`${button}?.getAttribute("aria-pressed") === "true" || ${button}?.getAttribute("aria-checked") === "true"`)) await page.click(button, `Risky keys: ${name} off`);
+      }
+      await pickKey(page, "LButton", "Risky keys");
+      await page.click(`[...document.querySelectorAll(".recorder button")].find(button => /^(Save|Replace)$/.test(button.textContent.trim()))`, "Risky keys: Save LButton");
+      await sleep(300);
+      const error = await page.eval<string>(`document.querySelector(".recorder")?.textContent ?? ""`);
+      check(/Risky hotkey blocked: LButton alone/.test(error), "Risky keys: the left button alone is blocked and the recorder says why");
+      await page.click(`[...document.querySelectorAll(".recorder button")].find(button => button.textContent.trim() === "Cancel")`, "Risky keys: Cancel");
+      await sleep(200);
+    }
 
     // Hotkeys page: change the action of a binding, remove a binding, add a new one, and the top stays in place while the list scrolls.
     await openPage(page, "Hotkeys");
@@ -317,7 +334,7 @@ async function main(): Promise<void> {
     await openPage(page, "Window Manager");
     const pickerRow = `document.querySelector(".action-row")`;
     const addOn = `[...${pickerRow}?.querySelectorAll(".hotkey-control:not([data-hotkey]) .hotkey-assign") ?? []].at(-1)`;
-    for (const [modifiers, key, expected] of [[["Ctrl"], "XButton1", "^XButton1"], [[], "XButton2", "XButton2"], [["Shift"], "F24", "+F24"], [[], "NumpadEnd", "NumpadEnd"]] as [string[], string, string][]) {
+    for (const [modifiers, key, expected] of [[["Ctrl"], "XButton1", "^XButton1"], [[], "XButton2", "XButton2"], [["Shift"], "F24", "+F24"], [[], "NumpadEnd", "NumpadEnd"], [[], "XButton1", "XButton1"]] as [string[], string, string][]) {
       if (!(await page.click(addOn, `Mini keyboard: + hotkey for ${expected}`))) continue;
       await recordManual(page, modifiers, key, `Mini keyboard ${expected}`);
       check(await page.eval<boolean>(`!!${pickerRow}?.querySelector('.hotkey-control[data-hotkey="${expected}"]')`), `Mini keyboard: ${expected} is saved on the action`);

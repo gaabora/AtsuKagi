@@ -20,7 +20,7 @@
   let { model }: { model: HotkeyRecorderModel } = $props();
 
   const MODES_HELP = "Left/right modifiers: Left Ctrl and Right Ctrl are different keys. Custom modifier: hold any key, then press a second key, for example CapsLock & W.";
-  const MORE_HELP = "Mouse and Gamepad: recording also takes mouse buttons and gamepad buttons. Passthrough (~): the active app also gets the key. Wildcard (*): the hotkey also works while other modifiers are down. Modifiers only: the hotkey is a modifier alone, for example Ctrl. Allow risky keys: lets you use Esc, Enter, Mouse Left or Mouse Right alone.";
+  const MORE_HELP = "Mouse and Gamepad: recording also takes mouse buttons and gamepad buttons. Passthrough (~): the active app also gets the key. Wildcard (*): the hotkey also works while other modifiers are down. Modifiers only: the hotkey is a modifier alone, for example Ctrl. Allow risky keys: lets you save a key that people need alone, such as the left or right mouse button, Space, Enter, Esc, letters or arrows. Mouse buttons 4 and 5, the middle button, F keys and any key with Ctrl, Alt or Win need no option.";
 
   const request = $derived(model.request);
   const keycaps = $derived(model.partialDisplay ? [] : hotkeyKeycaps(model.pendingRaw));

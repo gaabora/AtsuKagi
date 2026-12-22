@@ -4,7 +4,7 @@
 import type { HostBridge } from "../host/HostBridge";
 import type { SaveResult } from "../settings/store.svelte";
 import {
-  actionChoiceFor, composeManualHotkey, handlerWithChoice, humanizeHotkey, humanizeKeyName, isRiskyHotkey, modifiersOf, parseHotkey, withHotkeyFlags,
+  actionChoiceFor, composeManualHotkey, handlerWithChoice, humanizeHotkey, humanizeKeyName, riskyHotkeyMessage, riskyHotkeyReason, modifiersOf, parseHotkey, withHotkeyFlags,
   type ActionChoice, type ModifierName,
 } from "../settings/hotkeys";
 
@@ -330,8 +330,10 @@ export class HotkeyRecorderModel {
       return false;
     }
     const readable = humanizeHotkey(hotkey);
-    if (!this.options.allowRisky && isRiskyHotkey(hotkey)) {
-      this.error = `"${readable}" alone is a risky hotkey: you need this key in other apps. Add a modifier, for example Ctrl + ${readable}, or turn on Allow risky keys in More options.`;
+    // A hotkey that was already saved stays allowed, so an old risky hotkey can get a new action. The host checks the same way.
+    const reason = this.options.allowRisky || `${request.hotkey ?? ""}`.trim().toLowerCase() === hotkey.toLowerCase() ? "" : riskyHotkeyReason(hotkey);
+    if (reason) {
+      this.error = riskyHotkeyMessage(reason);
       return false;
     }
     let handler = request.action ? request.action.handler || request.action.name : "";

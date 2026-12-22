@@ -6,6 +6,7 @@ import type { FieldDescriptor, SettingsState } from "../settings/types";
 import type { Automation, AutomationRuntime } from "../automations/types";
 import type { MetricsReply, MetricsRequest } from "../metrics/history";
 import { exampleMetrics } from "../metrics/examples";
+import { riskyHotkeyMessage, riskyHotkeyReason } from "../settings/hotkeys";
 import { checkRules, rulesValid, type SwapRule, type SwapRulesReply } from "../swap/rules";
 
 export const READ_ONLY = "This is a read-only snapshot of the running app (_debug.js). Nothing is saved. Change settings in the app window.";
@@ -246,8 +247,14 @@ export class BrowserMockBridge implements HostBridge {
     return this.simulate(command === "overview" ? "Open workspace overview" : "Restore all workspace windows");
   }
 
-  async saveHotkey(oldHotKey: string, hotKey: string, action: string): Promise<HostResult> {
-    const failure = this.saveError("The hotkey was not saved.");
+  /** Blocks a new risky hotkey as AKApp._validateHotkeyEntry does. Keeping a hotkey that was already saved is never blocked. */
+  private riskyFailure(hotKey: string, allowRisky: boolean | undefined, ...kept: string[]): HostResult | null {
+    const reason = allowRisky || kept.some(entry => entry && entry.toLowerCase() === hotKey.toLowerCase()) ? "" : riskyHotkeyReason(hotKey);
+    return reason ? { ok: false, error: "Hotkey validation failed", problems: [riskyHotkeyMessage(reason)] } : null;
+  }
+
+  async saveHotkey(oldHotKey: string, hotKey: string, action: string, allowRiskyHotkeys?: boolean): Promise<HostResult> {
+    const failure = this.saveError("The hotkey was not saved.") ?? this.riskyFailure(hotKey, allowRiskyHotkeys, oldHotKey);
     if (failure) return failure;
     return this.change(data => {
       // A changed entry keeps its place in the list, as SaveHotkey in AKApp.ahk.
@@ -260,7 +267,7 @@ export class BrowserMockBridge implements HostBridge {
     });
   }
 
-  async addHotkey(hotKey: string, action: string) { return this.saveHotkey("", hotKey, action); }
+  async addHotkey(hotKey: string, action: string, allowRiskyHotkeys?: boolean) { return this.saveHotkey("", hotKey, action, allowRiskyHotkeys); }
 
   async removeHotkey(hotKey: string): Promise<HostResult> {
     const failure = this.saveError("The hotkey was not removed.");
@@ -268,8 +275,8 @@ export class BrowserMockBridge implements HostBridge {
     return this.change(data => { data.state.hotkeys = (data.state.hotkeys ?? []).filter(entry => entry.hotKey !== hotKey); });
   }
 
-  async replaceHotkey(oldHotKey: string, hotKey: string, action: string, takeFromHotKey: string): Promise<HostResult> {
-    const failure = this.saveError("The hotkey was not moved.");
+  async replaceHotkey(oldHotKey: string, hotKey: string, action: string, takeFromHotKey: string, allowRiskyHotkeys?: boolean): Promise<HostResult> {
+    const failure = this.saveError("The hotkey was not moved.") ?? this.riskyFailure(hotKey, allowRiskyHotkeys, oldHotKey, takeFromHotKey);
     if (failure) return failure;
     return this.change(data => {
       data.state.hotkeys = (data.state.hotkeys ?? []).filter(entry => entry.hotKey !== oldHotKey && entry.hotKey !== takeFromHotKey && entry.hotKey !== hotKey);

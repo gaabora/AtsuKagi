@@ -657,6 +657,23 @@ class AKAppTests {
       Yunit.assert(app.BindHotkey("F21", ObjBindMethod(app, "TranslatedTarget"), "", "Off") = 0 && !app._assignedHotkeys["F21"].Has("variants"), "an inactive layout leaves hotkeys on their own key")
       app._turnOffHotkey("F21")
    }
+   T53_RiskyHotkeysAreKeysThatPeopleNeedAlone() {
+      for hotkeyText in ["LButton", "RButton", "Space", "Enter", "NumpadEnter", "Esc", "Escape", "Tab", "BS", "Delete", "Up", "WheelDown", "a", "vk41", "1", "/", "Numpad5", "LCtrl", "Shift", "LWin", "*Space", "+a", "+Left", "$Enter up"]
+         Yunit.assert(AKApp.RiskyHotkeyReason(hotkeyText) != "", hotkeyText " must be risky")
+      for hotkeyText in ["XButton1", "XButton2", "MButton", "WheelLeft", "WheelRight", "F1", "F24", "Media_Play_Pause", "Browser_Back", "Launch_App2", "CapsLock", "PrintScreen", "Pause", "ScrollLock", "AppsKey", "NumpadAdd", "^a", "#Space", "!Esc", "^+a", "CapsLock & w", "~Space", "~*RButton", "+F1", ""]
+         Yunit.assert(AKApp.RiskyHotkeyReason(hotkeyText) = "", hotkeyText " must not be risky")
+      Yunit.assert(InStr(AKApp.RiskyHotkeyReason("Space"), "Space alone"), "the reason names the key")
+   }
+   T54_SavingBlocksOnlyNewRiskyHotkeys() {
+      app := AKAppStartupAppFake()
+      app.AvailableActions["StartupLaterAction"] := Map("handlerFn", (*) => 0)
+      entries := [Map("hotKey", "RButton", "action", "StartupLaterAction()")]
+      blocked := app._validateHotkeyEntry("LButton", "StartupLaterAction()", entries)
+      Yunit.assert(blocked.Length = 1 && InStr(blocked[1], "Risky hotkey blocked: LButton alone"), "a new left button hotkey is blocked")
+      Yunit.assert(app._validateHotkeyEntry("XButton2", "StartupLaterAction()", entries).Length = 0, "button 5 is not risky")
+      Yunit.assert(app._validateHotkeyEntry("LButton", "StartupLaterAction()", entries, -1, true).Length = 0, "Allow risky keys saves it")
+      Yunit.assert(app._validateHotkeyEntry("RButton", "StartupLaterAction()", entries, 0, false, "RButton").Length = 0, "an old risky hotkey keeps working when its action changes")
+   }
    T36_FailedNativeDisableKeepsTheAssignedHotkey() {
       app := AKAppStartupAppFake()
       keyName := "InvalidHotkeyForAKAppTest"

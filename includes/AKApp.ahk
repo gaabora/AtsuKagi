@@ -2095,58 +2095,50 @@ class AKApp extends AKBase {
       this._turnOffHotkey(hotKeyText)
   }
 
-  _isDangerousMouseOnlyHotkey(hotKey) {
-    hk := Trim("" hotKey)
-    if (!hk)
-      return false
+  ; Keys that people need alone for normal work. A hotkey on one of them alone (or Shift with a typing key) takes the key away from every program.
+  ; This is the one list of the app: the settings page shows the host's answer, and ui/src/host/riskyHotkeys.ts copies it only for the browser preview.
+  static RISKY_KEYS := Map("lbutton", "the left mouse button clicks", "rbutton", "the right mouse button opens menus", "wheelup", "the mouse wheel scrolls", "wheeldown", "the mouse wheel scrolls",
+    "space", "you type with it", "enter", "it confirms and starts new lines", "numpadenter", "it confirms and starts new lines", "escape", "it closes and cancels", "tab", "it moves between fields",
+    "backspace", "you delete text with it", "delete", "you delete text with it", "up", "you move with it", "down", "you move with it", "left", "you move with it", "right", "you move with it",
+    "ctrl", "every shortcut uses it", "lctrl", "every shortcut uses it", "rctrl", "every shortcut uses it", "control", "every shortcut uses it", "lcontrol", "every shortcut uses it", "rcontrol", "every shortcut uses it",
+    "shift", "every shortcut uses it", "lshift", "every shortcut uses it", "rshift", "every shortcut uses it", "alt", "every shortcut uses it", "lalt", "every shortcut uses it", "ralt", "every shortcut uses it",
+    "lwin", "every shortcut uses it", "rwin", "every shortcut uses it")
+  ; Shift with these keys is normal typing and text selection.
+  static SHIFT_RISKY_KEYS := Map("space", true, "enter", true, "tab", true, "backspace", true, "delete", true, "up", true, "down", true, "left", true, "right", true, "home", true, "end", true)
 
-    normalized := RegExReplace(hk, "\s+", "")
-
-    while (RegExMatch(normalized, "^[*~$]")) {
-      normalized := SubStr(normalized, 2)
+  ; Returns why a hotkey is risky, or "" when it is not. Only a key alone is risky, or Shift with a typing key: any other modifier and any "A & B" combination
+  ; are safe. A pass-through hotkey (~) is safe, because the program still gets the key. Letters, digits, punctuation and NumPad digits are typing keys.
+  static RiskyHotkeyReason(hotKey) {
+    text := Trim("" hotKey)
+    text := RegExReplace(text, "i)\s+up$")
+    if (text = "" || InStr(text, "&") && RegExMatch(text, "\S\s*&\s*\S"))
+      return ""
+    if (!RegExMatch(text, "^([*~$<>^!+#]*)(.+)$", &parts) || InStr(parts[1], "~"))
+      return ""
+    modifiers := RegExReplace(parts[1], "[*$<>]")
+    keyText := parts[2]
+    if (modifiers != "" && RegExReplace(modifiers, "\+") != "")
+      return ""
+    keyName := ""
+    try keyName := GetKeyName(keyText)
+    if (keyName = "")
+      keyName := keyText
+    key := StrLower(keyName)
+    typing := StrLen(keyName) = 1 || RegExMatch(key, "^numpad[0-9]$") || key = "numpaddot"
+    label := StrLen(keyName) = 1 ? StrUpper(keyName) : keyName
+    if (modifiers != "") {
+      if (typing || AKApp.SHIFT_RISKY_KEYS.Has(key))
+        return "Shift+" label " is normal typing or text selection"
+      return ""
     }
-
-    hasModifier := false
-    loop {
-      if (RegExMatch(normalized, "^(<\^|>\^|<!|>!|<\+|>\+|<#|>#)", &m)) {
-        hasModifier := true
-        normalized := SubStr(normalized, StrLen(m[1]) + 1)
-        continue
-      }
-      if (RegExMatch(normalized, "^[\^!+#]")) {
-        hasModifier := true
-        normalized := SubStr(normalized, 2)
-        continue
-      }
-      break
-    }
-
-    if (hasModifier)
-      return false
-
-    if (InStr(normalized, "&"))
-      return false
-
-    keyName := StrUpper(Trim(normalized))
-    if (!keyName)
-      return false
-
-    dangerous := Map(
-      "LBUTTON", true,
-      "RBUTTON", true,
-      "MBUTTON", true,
-      "XBUTTON1", true,
-      "XBUTTON2", true,
-      "WHEELUP", true,
-      "WHEELDOWN", true,
-      "WHEELLEFT", true,
-      "WHEELRIGHT", true
-    )
-
-    return dangerous.Has(keyName)
+    if (typing)
+      return label " alone is a key you type with"
+    if (AKApp.RISKY_KEYS.Has(key))
+      return label " alone is needed in every program: " AKApp.RISKY_KEYS[key]
+    return ""
   }
-
-  _validateHotkeyEntry(hotKey, actionText, entries, ignoreIndex := -1, allowRiskyHotkeys := false) {
+  ; keptHotkey: a hotkey that was already saved (the one being edited or taken). Keeping it is never blocked as risky, so old hotkeys keep working.
+  _validateHotkeyEntry(hotKey, actionText, entries, ignoreIndex := -1, allowRiskyHotkeys := false, keptHotkeys := "") {
     problems := []
     hk := Trim("" hotKey)
     actionStr := Trim("" actionText)
@@ -2186,8 +2178,12 @@ class AKApp extends AKBase {
       }
     }
 
-    if (hk && this._isDangerousMouseOnlyHotkey(hk) && !allowDangerous) {
-      problems.Push("Risky hotkey blocked: " hk ". Enable 'Allow risky hotkeys' in Manual mode to save it")
+    if (hk && !allowDangerous && (reason := AKApp.RiskyHotkeyReason(hk))) {
+      kept := false
+      for keptHotkey in StrSplit(keptHotkeys, "`n")
+        kept := kept || (Trim(keptHotkey) != "" && convertToUniversalVkHotkey(Trim(keptHotkey)) = convertToUniversalVkHotkey(hk))
+      if (!kept)
+        problems.Push("Risky hotkey blocked: " reason ". Add a modifier such as Ctrl, turn on Passthrough (~) so programs still get the key, or turn on Allow risky keys in More options to save it anyway.")
     }
 
     return problems
@@ -2200,7 +2196,7 @@ class AKApp extends AKBase {
     if (idx < 0 || idx >= entries.Length)
       return this._jsonAtomicResult(false, oldHotKeyText ? "Hotkey to replace was not found: " oldHotKeyText : "Missing hotkey to replace")
 
-    problems := this._validateHotkeyEntry(hotKey, action, entries, idx, allowRiskyHotkeys)
+    problems := this._validateHotkeyEntry(hotKey, action, entries, idx, allowRiskyHotkeys, oldHotKeyText)
     if (problems.Length > 0)
       return this._jsonAtomicResult(false, "Hotkey validation failed", Map("problems", problems))
 
@@ -2286,7 +2282,7 @@ class AKApp extends AKBase {
         candidateOldIdx := candidate.Length
       candidate.Push(entry)
     }
-    problems := this._validateHotkeyEntry(hotKey, action, candidate, candidateOldIdx, allowRiskyHotkeys)
+    problems := this._validateHotkeyEntry(hotKey, action, candidate, candidateOldIdx, allowRiskyHotkeys, oldHotKeyText "`n" takeFromText)
     if (problems.Length > 0)
       return this._jsonAtomicResult(false, "Hotkey validation failed", Map("problems", problems))
 

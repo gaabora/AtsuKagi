@@ -3,7 +3,8 @@ import { expect, test } from "bun:test";
 import { ESCAPE_GRACE_MS, HotkeyRecorderModel, type RecorderRequest } from "./recorder.svelte";
 import { findHotkeyOwner, hotkeyIdentity } from "./conflicts";
 import type { FieldDescriptor, SettingsPageDescriptor } from "../settings/types";
-import { actionChoiceFor, composeManualHotkey, humanizeHotkey, isRiskyHotkey, withHotkeyFlags } from "../settings/hotkeys";
+import { readFileSync } from "node:fs";
+import { RISKY_KEYS, SHIFT_RISKY_KEYS, actionChoiceFor, composeManualHotkey, humanizeHotkey, isRiskyHotkey, riskyHotkeyReason, withHotkeyFlags } from "../settings/hotkeys";
 import { createFakeBridge } from "../../test/fake-bridge";
 
 const NAV = "NavigateSyntheticWorkspaceOverview";
@@ -51,8 +52,11 @@ test("an action without choices saves its own handler", async () => {
 test("risky keys need the explicit option, and keys outside recording are ignored", async () => {
   const recorder = new HotkeyRecorderModel(createFakeBridge());
   const calls: unknown[][] = [];
-  open(recorder, "Esc", "ToggleSyntheticWorkspaceOverview", [], calls);
+  // A new Esc hotkey: the action had F2 before.
+  open(recorder, "F2", "ToggleSyntheticWorkspaceOverview", [], calls);
+  recorder.pendingRaw = "Esc";
   expect(await recorder.apply()).toBe(false);
+  expect(recorder.error).toContain("Risky hotkey blocked: Esc alone");
   expect(calls.length).toBe(0);
   recorder.setOption("allowRisky", true);
   expect(await recorder.apply()).toBe(true);
@@ -74,6 +78,7 @@ test("a failed host save keeps the recorder open with the error", async () => {
 test("hotkey helpers keep the AHK format", () => {
   expect(humanizeHotkey("^#!Backspace")).toBe("Ctrl + Win + Alt + Backspace");
   expect(isRiskyHotkey("enter")).toBe(true);
+  expect(isRiskyHotkey("XButton2")).toBe(false);
   expect(withHotkeyFlags("^F1", true, true)).toBe("~*^F1");
   expect(composeManualHotkey({ modifiers: ["Ctrl", "Shift"], sideSpecific: false, key: "F9", prefixKey: "", useCustomModifier: false, modifiersOnly: false })).toBe("+^F9");
   expect(actionChoiceFor(NAV, `${NAV}(west)`, CHOICES)).toEqual({ choices: CHOICES, selected: "west", suffix: "" });
@@ -172,7 +177,7 @@ test("keys that AHK reports while recording are kept as they are: mouse buttons 
   const saved: string[] = [];
   const recorder = new HotkeyRecorderModel(createFakeBridge({ kind: "ahk", startHotkeyRecording: async () => ({ success: true }) }));
   recorder.open({ title: "Assign", hotkey: "", defaultHotkey: "", trigger: null, save: async next => { saved.push(next); return { ok: true }; } });
-  for (const raw of ["XButton1", "^XButton2", "WheelLeft", "+WheelRight", "F24", "NumpadEnd", "NumpadEnter", "Media_Play_Pause", "Browser_Back", "AppsKey", "PrintScreen", "<^>!K"]) {
+  for (const raw of ["XButton1", "^XButton2", "WheelLeft", "+WheelRight", "F24", "NumpadEnd", "^NumpadEnter", "Media_Play_Pause", "Browser_Back", "AppsKey", "PrintScreen", "<^>!K"]) {
     await recorder.toggleRecording();
     recorder.onRecorded({ raw });
     recorder.stopRecording();
@@ -190,4 +195,28 @@ test("a custom combination is recorded as held key & key", async () => {
   recorder.onRecorded({ raw: "CapsLock" });
   recorder.onRecorded({ raw: "XButton1" });
   expect(recorder.pendingRaw).toBe("CapsLock & XButton1");
+});
+
+test("risky hotkeys: keys people need alone, the same list as the host", () => {
+  for (const hotkey of ["LButton", "RButton", "Space", "Enter", "NumpadEnter", "Esc", "Tab", "BS", "Delete", "Up", "WheelDown", "a", "vk41", "1", "/", "Numpad5", "LCtrl", "Shift", "LWin", "*Space", "+a", "+Left", "$Enter up"]) expect({ hotkey, risky: isRiskyHotkey(hotkey) }).toEqual({ hotkey, risky: true });
+  for (const hotkey of ["XButton1", "XButton2", "MButton", "WheelLeft", "WheelRight", "F1", "F24", "Media_Play_Pause", "Browser_Back", "Launch_App2", "CapsLock", "PrintScreen", "Pause", "ScrollLock", "AppsKey", "NumpadAdd", "^a", "#Space", "!Esc", "^+a", "CapsLock & w", "~Space", "~*RButton", "+F1", ""]) expect({ hotkey, risky: isRiskyHotkey(hotkey) }).toEqual({ hotkey, risky: false });
+  expect(riskyHotkeyReason("Space")).toContain("Space alone");
+  // The host list in includes/AKApp.ahk and this copy must match, with the same reasons.
+  const source = readFileSync(new URL("../../../includes/AKApp.ahk", import.meta.url), "utf8");
+  const maps = new Map([...source.matchAll(/static (\w+) := Map\(([\s\S]*?)\)\r?\n/g)].map(match => [match[1]!, match[2]!]));
+  const pairs = (text: string) => [...text.matchAll(/"([^"]+)",\s*(?:"([^"]*)"|true)/g)].map(match => [match[1]!, match[2] ?? true] as const);
+  expect(Object.fromEntries(pairs(maps.get("RISKY_KEYS") ?? ""))).toEqual(RISKY_KEYS);
+  expect(pairs(maps.get("SHIFT_RISKY_KEYS") ?? "").map(([key]) => key).sort()).toEqual([...SHIFT_RISKY_KEYS].sort());
+});
+
+test("an old risky hotkey can keep its key; a new one needs the option", async () => {
+  const recorder = new HotkeyRecorderModel(createFakeBridge());
+  const calls: unknown[][] = [];
+  open(recorder, "XButton2", "ToggleSyntheticWorkspaceOverview", [], calls);
+  expect(await recorder.apply()).toBe(true);
+  recorder.open({ title: "Assign", hotkey: "", defaultHotkey: "", trigger: null, save: async () => ({ ok: true }) });
+  recorder.pendingRaw = "RButton";
+  expect(await recorder.apply()).toBe(false);
+  recorder.open({ title: "Assign", hotkey: "RButton", defaultHotkey: "", trigger: null, save: async () => ({ ok: true }) });
+  expect(await recorder.apply()).toBe(true);
 });
