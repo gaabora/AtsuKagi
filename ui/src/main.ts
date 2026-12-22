@@ -22,22 +22,38 @@ declare global {
 
 const params = new URLSearchParams(location.search);
 const requestedScenario = params.get("scenario");
+/**
+ * The browser preview shows the real settings of the running app by default: the snapshot that AKGui writes to _debug.js, read only
+ * (scripts/dev.ts serves it). The examples show only with ?source=examples or ?scenario=..., so they are never taken for real data.
+ * The mode is in the address, so a reload keeps it. Without a snapshot the examples show, and the title bar says so.
+ */
+const wantsExamples = params.get("source") === "examples" || requestedScenario !== null;
 
-/** ?source=debug in the browser preview: the real settings from the snapshot that the app writes to _debug.js, read only (scripts/dev.ts serves it). */
-async function readSnapshot(): Promise<SettingsState | undefined> {
-  if (hasWebViewHost() || params.get("source") !== "debug") return undefined;
+interface Snapshot { state: SettingsState; modifiedAt: string }
+let snapshotProblem = "";
+async function readSnapshot(): Promise<Snapshot | undefined> {
+  if (hasWebViewHost() || wantsExamples) return undefined;
   try {
-    const reply = await fetch("/__dev/state", { cache: "no-store" }).then(response => response.json()) as { ok: boolean; state?: SettingsState; error?: string };
-    if (reply.ok && reply.state) return reply.state;
-    console.warn(`No app snapshot: ${reply.error ?? "unknown error"}. The examples are shown.`);
+    const reply = await fetch("/__dev/state", { cache: "no-store" }).then(response => response.json()) as { ok: boolean; state?: SettingsState; snapshotModifiedAt?: string; error?: string };
+    if (reply.ok && reply.state) return { state: reply.state, modifiedAt: reply.snapshotModifiedAt ?? "" };
+    snapshotProblem = reply.error ?? "unknown error";
   } catch (error) {
-    console.warn("No app snapshot. The examples are shown.", error);
+    snapshotProblem = (error as Error).message;
   }
+  console.warn(`No app snapshot: ${snapshotProblem}. The examples are shown.`);
   return undefined;
 }
 
-function start(snapshot?: SettingsState): void {
-  const mock = hasWebViewHost() ? null : new BrowserMockBridge(isBrowserScenario(requestedScenario) ? requestedScenario : "default", snapshot);
+/** "Snapshot of the app from 12:51, read only", with the day when it is not today. */
+function snapshotNote(modifiedAt: string): string {
+  const date = new Date(modifiedAt);
+  if (Number.isNaN(date.getTime())) return "Snapshot of the app, read only";
+  const today = date.toDateString() === new Date().toDateString();
+  const time = new Intl.DateTimeFormat(undefined, today ? { hour: "2-digit", minute: "2-digit" } : { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(date);
+  return `Snapshot of the app from ${time}, read only`;
+}
+function start(snapshot?: Snapshot): void {
+  const mock = hasWebViewHost() ? null : new BrowserMockBridge(isBrowserScenario(requestedScenario) ? requestedScenario : "default", snapshot?.state);
   const bridge: HostBridge = mock ?? new AhkHostBridge();
   const store = new SettingsStore(bridge);
 
@@ -52,12 +68,12 @@ function start(snapshot?: SettingsState): void {
   const target = document.getElementById("root");
   if (!target) throw new Error("The settings window could not start. Reload the window.");
   const resetPreview = mock && !mock.readOnly ? () => { mock.resetExamples(); location.reload(); } : undefined;
-  mount(App, { target, props: { store, onResetPreview: resetPreview, previewNote: mock?.readOnly ? "Snapshot of the app, read only" : undefined } });
+  mount(App, { target, props: { store, onResetPreview: resetPreview, previewNote: !mock ? undefined : snapshot ? snapshotNote(snapshot.modifiedAt) : wantsExamples ? "Examples" : "Examples: no app snapshot (_debug.js)" } });
 
   // The browser preview plays the part of AKGui._populateSettingsPage.
   if (mock) window.SettingsPageBridge.applyState(structuredClone(mock.data));
 }
 
-// In WebView2 the page starts at once, so an early applyState from AHK is never lost. Only the debug preview waits for the snapshot.
-if (!hasWebViewHost() && params.get("source") === "debug") void readSnapshot().then(start);
+// In WebView2 the page starts at once, so an early applyState from AHK is never lost. Only the snapshot preview waits for the snapshot.
+if (!hasWebViewHost() && !wantsExamples) void readSnapshot().then(start);
 else start();

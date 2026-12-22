@@ -1,5 +1,6 @@
 // Browser preview examples. They follow includes/ui/dev/fixtures.js and the General schema in includes/AKApp.ahk.
 // These are UI examples only, not a second host validation implementation.
+import PLUGIN_EXAMPLES from "./plugin-examples.json";
 import type { FieldDescriptor, SettingsPageDescriptor, SettingsState, WorkspaceSettings } from "../settings/types";
 import type { Automation, AutomationRuntime } from "../automations/types";
 
@@ -49,17 +50,14 @@ function generalPage(): SettingsPageDescriptor {
   };
 }
 
+/**
+ * The plugin pages of the examples are the real descriptors from scripts/update-examples.ts (plugin-examples.json, values are defaults).
+ * The old Synthetic Workspaces plugin is disabled in the app; its page stays for the workspaces-* scenarios of its panel.
+ */
 function pluginPages(workspacesEnabled: boolean): SettingsPageDescriptor[] {
+  const pages = structuredClone(PLUGIN_EXAMPLES.pages) as unknown as SettingsPageDescriptor[];
   return [
-    { id: "Automations", title: "Automations", description: "Run actions on a schedule or when conditions match.", enabled: true, sections: [
-      { id: "scheduler", title: "Scheduler", fields: [
-        field("SchedulerEnabled", "Enable scheduler", "boolean", "switch", true),
-        field("PollingIntervalMs", "Polling interval, ms", "integer", "number", 1000, { description: "Milliseconds between scheduler checks", validation: { min: 1000, max: 60000 } }),
-      ] },
-    ], actions: [
-      { action: "PreventSleep", label: "Prevent sleep", description: "Keep the computer awake until the next check", category: "Power" },
-      { action: "ShowTimeUntilSleep", label: "Show time until sleep", description: "Show how long until Windows sleeps", category: "Power" },
-    ] },
+    ...pages,
     { id: "SyntheticWorkspaces", title: "Synthetic Workspaces", description: "Manage eight directional workspaces without changing Windows virtual desktops", enabled: workspacesEnabled, sections: [
       { id: "keyboard", title: "Keyboard", fields: [
         field("WorkspaceInputEnabled", "CapsLock workspace input", "boolean", "switch", true, { description: "Use CapsLock with physical WASD keys for workspaces." }),
@@ -75,33 +73,8 @@ function pluginPages(workspacesEnabled: boolean): SettingsPageDescriptor[] {
       { action: "NavigateSyntheticWorkspaceOverview", label: "Navigate workspace overview", description: "Navigate inside an open overview. To open or close it, use Toggle synthetic workspace overview.", category: "Workspace Overview", firstArgChoices: ["north", "south", "west", "east", "confirm", "back"] },
       { action: "RestoreAllSyntheticWorkspaceWindows", label: "Restore all synthetic workspace windows", description: "Discard any open draft, restore window access, and stop workspace switching. Also available in the tray", category: "Recovery" },
     ] },
-    { id: "WindowManager", title: "Window Manager", description: "Configure window-management behavior and action-related settings", enabled: true, sections: [
-      { id: "window-highlights", title: "Window highlights", fields: [
-        field("ActiveWindowBorderEnabled", "Highlight active window", "boolean", "checkbox", "1", { description: "Draw a border around the active window. Its previous border returns when focus changes" }),
-        field("ActiveWindowBorderUseAccent", "Use Windows accent color", "boolean", "switch", true, { description: "Use the current Windows theme accent for the active window border" }),
-        field("ActiveWindowBorderColor", "Custom active border color", "color", "color", "0x0078D7", { description: "Used when Use Windows accent color is off" }),
-        field("WindowOnTopBorderColor", "On-Top Border Color", "color", "color", "0xAACCFF", { description: "Border color for always-on-top window highlight" }),
-      ] },
-      { id: "keys", title: "Keys", fields: [
-        field("PinWindowHotkey", "Pin window key", "hotkey", "hotkey", "#!t", { description: "Plugin hotkey field example" }),
-      ] },
-    ], actions: [
-      { action: "ToggleWindowOnTop", label: "Toggle always on top", description: "Keep the active window above other windows", category: "Windows" },
-      { action: "CenterActiveWindow", label: "Center active window", description: "Move the active window to the center of its monitor", category: "Windows" },
-    ] },
-    { id: "WinDrag", title: "Win Drag", description: "Move and resize windows with a modifier key", enabled: true, sections: [
-      { id: "overlay", title: "Overlay", fields: [
-        field("OverlayColor", "Overlay color", "color", "color", "2080DD", { description: "Hex color for the drag frame overlay" }),
-      ] },
-    ], actions: [] },
-    { id: "TextToSpeech", title: "Text To Speech", description: "Read selected text aloud", enabled: true, sections: [
-      { id: "voice", title: "Voice", fields: [field("Rate", "Speech rate", "integer", "number", 0, { validation: { min: -10, max: 10 } })] },
-    ], actions: [] },
-    { id: "MetricsLogger", title: "Metrics Logger", description: "Write simple usage metrics", enabled: true, sections: [], actions: [] },
-    { id: "SwapButtonsHandler", title: "Swap Buttons Handler", description: "Rules that swap or change keys and mouse buttons", enabled: true, sections: [], actions: [{ action: "ToggleSwapRules", label: "Turn key rules on or off", description: "Turn all Swap Buttons Handler rules off, or on again" }] },
   ];
 }
-
 const WORKSPACE_DEFAULTS: [string, string, string, string][] = [
   ["n", "⬆️", "Top", "#49A84A"], ["ne", "↗️", "Top Right", "#8DA63E"],
   ["e", "➡️", "Right", "#D48A33"], ["se", "↘️", "Bottom Right", "#D25B42"],
@@ -158,22 +131,23 @@ export function exampleRuntime(): AutomationRuntime {
 }
 
 export function createSettingsDevData(scenario: BrowserScenario): SettingsState {
-  const workspacesEnabled = scenario !== "workspaces-disabled";
+  // As in the app, the old Synthetic Workspaces plugin is off; the workspaces-* scenarios turn it on to show its panel.
+  const workspacesEnabled = scenario.startsWith("workspaces-") && scenario !== "workspaces-disabled";
   const pages = pluginPages(workspacesEnabled);
   const time = (seconds: number) => new Date(Date.UTC(2026, 11, 16, 9, 0, seconds)).toISOString().slice(11, 19);
   return {
     title: scenario === "save-error" ? "Haribol! - Browser preview (save errors)" : "Haribol! - Browser preview",
     theme: "light",
     generalPage: generalPage(),
-    plugins: { available: pages.map(page => page.id), disabled: workspacesEnabled ? ["TextToSpeech"] : ["TextToSpeech", "SyntheticWorkspaces"], pages, debugLevels: { WindowManager: 4 }, globalDebugLevel: 3 },
+    plugins: { available: PLUGIN_EXAMPLES.available, disabled: PLUGIN_EXAMPLES.disabled.filter(id => !(workspacesEnabled && id === "SyntheticWorkspaces")), pages, debugLevels: { WindowManager: 4 }, globalDebugLevel: 3 },
     hotkeys: [
       { hotKey: "^#!Backspace", action: "ReloadApp()" },
-      { hotKey: "^CapsLock", action: "ToggleSyntheticWorkspaceOverview()" },
-      { hotKey: "F24", action: "NavigateSyntheticWorkspaceOverview(back,q)" },
+      { hotKey: "!CapsLock", action: "ToggleWorkspaceOverview()" },
+      { hotKey: "F24", action: "SwitchWorkspace(1)" },
       { hotKey: "#!Up", action: "ToggleWindowOnTop()" },
       { hotKey: "^!+F12", action: "ShowAppInfo()" },
     ],
-    defaultActionHotkeys: { ToggleSyntheticWorkspaceOverview: ["^CapsLock"], ToggleWindowOnTop: ["#!Up"] },
+    defaultActionHotkeys: { ToggleWorkspaceOverview: ["!CapsLock"], ToggleWindowOnTop: ["#!Up"] },
     logs: [
       { id: 1, level: 3, time: time(0), text: "Haribol! started", source: "core" },
       { id: 2, level: 1, time: time(1), text: "Hotkey ^!+F12 has no plugin page; it stays on the Hotkeys page.", settingRef: { page: "hotkeys", hotKey: "^!+F12" } },

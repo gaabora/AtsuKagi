@@ -1,0 +1,2254 @@
+{
+ "available": [
+  "Automations",
+  "DeviceInput",
+  "MetricsLogger",
+  "RDPWindowHandler",
+  "ShellMessageHook",
+  "SwapButtonsHandler",
+  "SyntheticWorkspaces",
+  "TextLocaleManager",
+  "TextToSpeech",
+  "TouchGesturesSimulator",
+  "VirtualDesktopManager",
+  "WindowManager",
+  "WindowResizeDialog",
+  "WindowStash",
+  "WinDrag",
+  "Workspaces"
+ ],
+ "disabled": [
+  "KDEMoverSizer",
+  "RDPWindowHandler",
+  "ShellMessageHook",
+  "SyntheticWorkspaces"
+ ],
+ "pages": [
+  {
+   "actions": [
+    {
+     "action": "RunAutomation",
+     "category": "Automations",
+     "description": "Run an automation now by stable ID; ignore triggers and expiry but check its conditions",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Run automation"
+    },
+    {
+     "action": "TestAutomationAction",
+     "category": "Automations",
+     "description": "Run only the stored action by stable ID without checking triggers, expiry, or conditions",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Test automation action"
+    },
+    {
+     "action": "EnableAutomation",
+     "category": "Automations",
+     "description": "Enable an automation by its stable ID",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Enable automation"
+    },
+    {
+     "action": "DisableAutomation",
+     "category": "Automations",
+     "description": "Disable an automation by its stable ID",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Disable automation"
+    },
+    {
+     "action": "ToggleAutomation",
+     "category": "Automations",
+     "description": "Toggle an automation by its stable ID",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Toggle automation"
+    },
+    {
+     "action": "PreventSleep",
+     "category": "Automations",
+     "description": "Send a small configured key pulse to keep Windows awake",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Prevent sleep"
+    },
+    {
+     "action": "ShowLowBatteryOsd",
+     "category": "Automations",
+     "description": "Show battery state and Windows low and critical battery policy",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Show battery OSD"
+    },
+    {
+     "action": "ShowTimeUntilSleep",
+     "category": "Automations",
+     "description": "Show the earliest known App automation or Windows sleep countdown",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Show time until sleep"
+    },
+    {
+     "action": "StartFakeScreensaver",
+     "category": "Automations",
+     "description": "Cover configured monitors with a black overlay; this does not lock or secure the computer",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Start fake screensaver"
+    },
+    {
+     "action": "StopFakeScreensaver",
+     "category": "Automations",
+     "description": "Close every fake screensaver overlay and stop its timers",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Stop fake screensaver"
+    },
+    {
+     "action": "NormalizeMatchingWindows",
+     "category": "Automations",
+     "description": "Apply only the requested remove-topmost, lower, minimize, or close operations to matching windows",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Normalize matching windows"
+    },
+    {
+     "action": "DismissMatchingWindows",
+     "category": "Automations",
+     "description": "Send a configured key to matching windows without activating or closing them directly",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Dismiss matching windows"
+    }
+   ],
+   "description": "Build scheduled and conditional actions, and configure scheduler and battery monitoring",
+   "enabled": 1,
+   "icon": "icons10-clock",
+   "id": "Automations",
+   "navOrder": 100,
+   "sections": [
+    {
+     "fields": [
+      {
+       "control": "number",
+       "default": 30000,
+       "description": "Milliseconds between battery samples",
+       "key": "BatterySampleIntervalMs",
+       "label": "Battery sample interval",
+       "options": [],
+       "pluginId": "Automations",
+       "scope": "plugin",
+       "type": "integer",
+       "validation": {
+        "max": 3600000,
+        "min": 1000
+       },
+       "value": 30000
+      },
+      {
+       "control": "number",
+       "default": 30,
+       "description": "Days to keep battery trend samples",
+       "key": "BatteryHistoryRetentionDays",
+       "label": "Battery history retention",
+       "options": [],
+       "pluginId": "Automations",
+       "scope": "plugin",
+       "type": "integer",
+       "validation": {
+        "max": 365,
+        "min": 1
+       },
+       "value": 30
+      }
+     ],
+     "id": "Battery",
+     "title": "Battery"
+    },
+    {
+     "fields": [
+      {
+       "control": "text",
+       "default": "",
+       "description": "Comma-separated monitor numbers, or empty for all monitors",
+       "key": "FakeScreensaverMonitors",
+       "label": "Fake screensaver monitors",
+       "options": [],
+       "pluginId": "Automations",
+       "scope": "plugin",
+       "type": "string",
+       "validation": {},
+       "value": ""
+      }
+     ],
+     "id": "Fake screensaver",
+     "title": "Fake screensaver"
+    },
+    {
+     "fields": [
+      {
+       "control": "switch",
+       "default": 1,
+       "description": "Run enabled automations when their triggers and conditions match",
+       "key": "SchedulerEnabled",
+       "label": "Enable scheduler",
+       "options": [],
+       "pluginId": "Automations",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 1
+      },
+      {
+       "control": "number",
+       "default": 1000,
+       "description": "Milliseconds between scheduler checks",
+       "key": "PollingIntervalMs",
+       "label": "Polling interval",
+       "options": [],
+       "pluginId": "Automations",
+       "scope": "plugin",
+       "type": "integer",
+       "validation": {
+        "max": 60000,
+        "min": 1000
+       },
+       "value": 1000
+      },
+      {
+       "control": "number",
+       "default": 24,
+       "description": "Maximum hours for running the latest missed schedule after startup or resume",
+       "key": "CatchUpMaximumHours",
+       "label": "Maximum catch-up lateness",
+       "options": [],
+       "pluginId": "Automations",
+       "scope": "plugin",
+       "type": "integer",
+       "validation": {
+        "max": 24,
+        "min": 1
+       },
+       "value": 24
+      }
+     ],
+     "id": "Scheduler",
+     "title": "Scheduler"
+    }
+   ],
+   "title": "Automations"
+  },
+  {
+   "actions": [
+    {
+     "action": "ShowMetricsReport",
+     "category": "",
+     "description": "Show local metrics by hour, day, or month",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Show metrics report"
+    }
+   ],
+   "description": "Record Windows metrics and optional SMART data",
+   "enabled": 1,
+   "icon": "icons10-clock",
+   "id": "MetricsLogger",
+   "navOrder": 100,
+   "sections": [
+    {
+     "fields": [
+      {
+       "control": "switch",
+       "default": 0,
+       "description": "Record Windows metrics every minute while Haribol runs",
+       "key": "CollectMetrics",
+       "label": "Collect metrics",
+       "options": [],
+       "pluginId": "MetricsLogger",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 0
+      },
+      {
+       "control": "text",
+       "default": "",
+       "description": "Full path to smartctl.exe. Leave empty to skip SMART collection.",
+       "key": "SmartctlPath",
+       "label": "Path to smartctl.exe",
+       "options": [],
+       "pluginId": "MetricsLogger",
+       "scope": "plugin",
+       "type": "string",
+       "validation": {},
+       "value": ""
+      }
+     ],
+     "id": "Collection",
+     "title": "Collection"
+    }
+   ],
+   "title": "Metrics Logger"
+  },
+  {
+   "actions": [
+    {
+     "action": "ToggleSwapRules",
+     "category": "",
+     "description": "Turn all Swap Buttons Handler rules off, or on again",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Turn key rules on or off"
+    }
+   ],
+   "description": "Rules that swap or change keys and mouse buttons",
+   "enabled": 1,
+   "icon": "icons10-mouse",
+   "id": "SwapButtonsHandler",
+   "navOrder": 100,
+   "sections": [],
+   "title": "Swap Buttons Handler"
+  },
+  {
+   "actions": [
+    {
+     "action": "ShowCurrentKeyboardLayout",
+     "category": "Layout Management",
+     "description": "Display the name of the currently active keyboard layout",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Show current keyboard layout"
+    },
+    {
+     "action": "ShowUsersKeyboardLayouts",
+     "category": "Layout Management",
+     "description": "Display all keyboard layouts installed for the current user",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Show user's keyboard layouts"
+    },
+    {
+     "action": "GetCurrentKeyboardLayoutName",
+     "category": "Layout Management",
+     "description": "Return the name of the currently active keyboard layout",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Get current keyboard layout name"
+    },
+    {
+     "action": "SwitchKeyboardLayout",
+     "category": "Layout Management",
+     "description": "Switch to a specified keyboard layout by name or ID",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Switch keyboard layout"
+    },
+    {
+     "action": "SwapTextLayout",
+     "category": "Text Conversion",
+     "description": "Convert text from one keyboard layout to another (e.g., EN to RU)",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Swap text layout"
+    },
+    {
+     "action": "SwitchSelectedTextLayout",
+     "category": "Text Conversion",
+     "description": "Fix mistyped selected text by converting between two keyboard layouts",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Switch selected text layout"
+    },
+    {
+     "action": "SwitchSelectedTextCase",
+     "category": "Text Conversion",
+     "description": "Change case of selected text (uppercase, lowercase, title case, etc.)",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Switch selected text case"
+    }
+   ],
+   "description": "Configure keyboard layout switching and text conversion",
+   "enabled": 1,
+   "icon": "icons10-translation",
+   "id": "TextLocaleManager",
+   "navOrder": 100,
+   "sections": [],
+   "title": "Text Locale Manager"
+  },
+  {
+   "actions": [],
+   "description": "Configure text-to-speech service and voice settings",
+   "enabled": 1,
+   "icon": "icons10-messages",
+   "id": "TextToSpeech",
+   "navOrder": 100,
+   "sections": [],
+   "title": "Text-to-Speech"
+  },
+  {
+   "actions": [
+    {
+     "action": "EnterGestureMode",
+     "category": "Touch Gestures",
+     "description": "Simulate multitouch input with mouse. Drag to simulate touch points",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Enter gesture mode"
+    },
+    {
+     "action": "SetPrecisionTouchpadRegistryConfig",
+     "category": "Touch Configuration",
+     "description": "Configure Windows precision touchpad settings (ThreeFingerSlideEnabled, ThreeFingerTapEnabled, FourFingerSlideEnabled, FourFingerTapEnabled)",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Set precision touchpad config"
+    }
+   ],
+   "description": "Configure touch input injection and gesture parameters",
+   "enabled": 1,
+   "icon": "icons10-touch",
+   "id": "TouchGesturesSimulator",
+   "navOrder": 100,
+   "sections": [
+    {
+     "fields": [
+      {
+       "control": "number",
+       "default": 5,
+       "description": "Radius of each simulated touch point",
+       "key": "TouchRadiusInPixels",
+       "label": "Touch radius in pixels",
+       "options": [],
+       "pluginId": "TouchGesturesSimulator",
+       "scope": "plugin",
+       "type": "integer",
+       "validation": {},
+       "value": 5
+      },
+      {
+       "control": "number",
+       "default": 10,
+       "description": "Maximum number of simultaneous touch points",
+       "key": "MaxTouchPoints",
+       "label": "Max touch points",
+       "options": [],
+       "pluginId": "TouchGesturesSimulator",
+       "scope": "plugin",
+       "type": "integer",
+       "validation": {},
+       "value": 10
+      }
+     ],
+     "id": "Touch Input",
+     "title": "Touch Input"
+    }
+   ],
+   "title": "Touch Gestures Simulator"
+  },
+  {
+   "actions": [
+    {
+     "action": "GetDesktopName",
+     "category": "Desktop Info",
+     "description": "Get the name of a specified desktop",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Get desktop name"
+    },
+    {
+     "action": "SetDesktopName",
+     "category": "Desktop Management",
+     "description": "Set the name of a specified desktop",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Set desktop name"
+    },
+    {
+     "action": "CreateDesktop",
+     "category": "Desktop Management",
+     "description": "Create a new virtual desktop",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Create desktop"
+    },
+    {
+     "action": "RemoveDesktop",
+     "category": "Desktop Management",
+     "description": "Remove a virtual desktop",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Remove desktop"
+    },
+    {
+     "action": "GetCurrentDesktopNumber",
+     "category": "Desktop Info",
+     "description": "Get the index of the currently active desktop",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Get current desktop number"
+    },
+    {
+     "action": "GetDesktopCount",
+     "category": "Desktop Info",
+     "description": "Get the total number of virtual desktops",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Get desktop count"
+    },
+    {
+     "action": "GetPrevDesktopNumber",
+     "category": "Desktop Navigation",
+     "description": "Get the index of the previous desktop",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Get previous desktop number"
+    },
+    {
+     "action": "GetNextDesktopNumber",
+     "category": "Desktop Navigation",
+     "description": "Get the index of the next desktop",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Get next desktop number"
+    },
+    {
+     "action": "GoToDesktop",
+     "category": "Desktop Navigation",
+     "description": "Switch to a specified desktop",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Go to desktop"
+    },
+    {
+     "action": "GoToRecentDesktop",
+     "category": "Desktop Navigation",
+     "description": "Switch to the most recently used desktop",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Go to recent desktop"
+    },
+    {
+     "action": "GoToPrevDesktop",
+     "category": "Desktop Navigation",
+     "description": "Switch to the previous desktop",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Go to previous desktop"
+    },
+    {
+     "action": "GoToNextDesktop",
+     "category": "Desktop Navigation",
+     "description": "Switch to the next desktop",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Go to next desktop"
+    },
+    {
+     "action": "MoveWindowToDesktop",
+     "category": "Window Management",
+     "description": "Move a window to a specified desktop",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Move window to desktop"
+    },
+    {
+     "action": "MoveWindowToPrevDesktop",
+     "category": "Window Management",
+     "description": "Move the current window to the previous desktop",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Move window to previous desktop"
+    },
+    {
+     "action": "MoveWindowToNextDesktop",
+     "category": "Window Management",
+     "description": "Move the current window to the next desktop",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Move window to next desktop"
+    },
+    {
+     "action": "MoveHoveredWindowToDesktop",
+     "category": "Window Management",
+     "description": "Move the window at cursor to a specified desktop",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Move hovered window to desktop"
+    },
+    {
+     "action": "MoveHoveredWindowToPrevDesktop",
+     "category": "Window Management",
+     "description": "Move the window at cursor to the previous desktop",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Move hovered window to previous desktop"
+    },
+    {
+     "action": "MoveHoveredWindowToNextDesktop",
+     "category": "Window Management",
+     "description": "Move the window at cursor to the next desktop",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Move hovered window to next desktop"
+    },
+    {
+     "action": "GoWithWindowToDesktop",
+     "category": "Window Management",
+     "description": "Move a window to a desktop and switch to it",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Go with window to desktop"
+    },
+    {
+     "action": "GoWithWindowToPrevDesktop",
+     "category": "Window Management",
+     "description": "Move current window to previous desktop and switch to it",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Go with window to previous desktop"
+    },
+    {
+     "action": "GoWithWindowToNextDesktop",
+     "category": "Window Management",
+     "description": "Move current window to next desktop and switch to it",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Go with window to next desktop"
+    },
+    {
+     "action": "GoWithHoveredWindowToDesktop",
+     "category": "Window Management",
+     "description": "Move hovered window to a desktop and switch to it",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Go with hovered window to desktop"
+    },
+    {
+     "action": "GoWithHoveredWindowToPrevDesktop",
+     "category": "Window Management",
+     "description": "Move hovered window to previous desktop and switch to it",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Go with hovered window to previous desktop"
+    },
+    {
+     "action": "GoWithHoveredWindowToNextDesktop",
+     "category": "Window Management",
+     "description": "Move hovered window to next desktop and switch to it",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Go with hovered window to next desktop"
+    }
+   ],
+   "description": "Configure virtual desktop management and navigation",
+   "enabled": 1,
+   "icon": "icons10-grid-2",
+   "id": "VirtualDesktopManager",
+   "navOrder": 100,
+   "sections": [
+    {
+     "fields": [
+      {
+       "control": "switch",
+       "default": 1,
+       "description": "Wrap navigation from the last desktop to the first and from the first desktop to the last",
+       "key": "LoopFirstAndLast",
+       "label": "Loop first and last desktops",
+       "options": [],
+       "pluginId": "VirtualDesktopManager",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 1
+      }
+     ],
+     "id": "Navigation",
+     "title": "Navigation"
+    }
+   ],
+   "title": "Virtual Desktop Manager"
+  },
+  {
+   "actions": [
+    {
+     "action": "EnterWindowMovingMode",
+     "category": "Window Movement",
+     "description": "Move a window by dragging from anywhere on it",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Move window"
+    },
+    {
+     "action": "EnterWindowResizingMode",
+     "category": "Window Movement",
+     "description": "Resize a window by dragging from anywhere on it",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Resize window"
+    },
+    {
+     "action": "EnterWindowQuickPositioningMode",
+     "category": "Window Movement",
+     "description": "Instantly snap the window under the cursor to a grid zone based on cursor position",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Quick position window"
+    }
+   ],
+   "description": "Configure drag-anywhere movement, resizing, snapping, and preview behavior",
+   "enabled": 1,
+   "icon": "icons10-resize-four-directions",
+   "id": "WinDrag",
+   "navOrder": 100,
+   "sections": [
+    {
+     "fields": [
+      {
+       "control": "range",
+       "default": 50,
+       "description": "Secondary axis is suppressed during resize until mouse moves this many pixels. Doubled when the edge is docked to a screen or window edge",
+       "key": "ResizeAxisThreshold",
+       "label": "Resize axis resistance (px)",
+       "options": [],
+       "pluginId": "WinDrag",
+       "scope": "plugin",
+       "type": "integer",
+       "validation": {
+        "max": 500,
+        "min": 10,
+        "step": 10
+       },
+       "value": 50
+      },
+      {
+       "control": "hotkey",
+       "default": "LShift",
+       "description": "Hold this key during resize to also resize neighboring windows that share an edge",
+       "key": "StickyResizeModifier",
+       "label": "Sticky resize modifier",
+       "options": [],
+       "pluginId": "WinDrag",
+       "scope": "plugin",
+       "type": "hotkey",
+       "validation": {},
+       "value": "LShift"
+      },
+      {
+       "control": "switch",
+       "default": 0,
+       "description": "Activate the target window when move or resize mode begins",
+       "key": "BringToFront",
+       "label": "Bring window to front",
+       "options": [],
+       "pluginId": "WinDrag",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 0
+      }
+     ],
+     "id": "Behavior",
+     "title": "Behavior"
+    },
+    {
+     "fields": [
+      {
+       "control": "hotkey",
+       "default": "LCtrl",
+       "description": "Hold to snap the window into quick-position regions",
+       "key": "QuickPositionHotkey",
+       "label": "Quick position hotkey",
+       "options": [],
+       "pluginId": "WinDrag",
+       "scope": "plugin",
+       "type": "hotkey",
+       "validation": {},
+       "value": "LCtrl"
+      }
+     ],
+     "id": "Movement",
+     "title": "Movement"
+    },
+    {
+     "fields": [
+      {
+       "control": "switch",
+       "default": 1,
+       "description": "Use the native SetWindowPos API during live move and resize updates",
+       "key": "UseSetWindowPos",
+       "label": "Use SetWindowPos for dragging",
+       "options": [],
+       "pluginId": "WinDrag",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 1
+      },
+      {
+       "control": "switch",
+       "default": 0,
+       "description": "Write each step of a drag with its time to logs\\windrag-<date>.log. It has program names and window positions, but no window titles. Use it only to find a problem",
+       "key": "DebugLog",
+       "label": "Write a drag log",
+       "options": [],
+       "pluginId": "WinDrag",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 0
+      }
+     ],
+     "id": "Performance",
+     "title": "Performance"
+    },
+    {
+     "fields": [
+      {
+       "control": "switch",
+       "default": 1,
+       "description": "Snap dragged or resized windows to monitor edges",
+       "key": "EnableSnapping",
+       "label": "Enable snapping",
+       "options": [],
+       "pluginId": "WinDrag",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 1
+      },
+      {
+       "control": "range",
+       "default": 10,
+       "description": "Pixel distance threshold for magnetic edge snapping during drag",
+       "key": "SnappingDistance",
+       "label": "Magnetic snap distance (px)",
+       "options": [],
+       "pluginId": "WinDrag",
+       "scope": "plugin",
+       "type": "integer",
+       "validation": {
+        "max": 100,
+        "min": 10,
+        "step": 2
+       },
+       "value": 10
+      },
+      {
+       "control": "switch",
+       "default": 1,
+       "description": "Use visible window bounds so edge snapping lands flush on screen edges",
+       "key": "CompensateInvisibleBorders",
+       "label": "Compensate invisible DWM borders",
+       "options": [],
+       "pluginId": "WinDrag",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 1
+      },
+      {
+       "control": "switch",
+       "default": 1,
+       "description": "Show edge snap targets while dragging and apply them when mouse is released",
+       "key": "SnapOnRelease",
+       "label": "Edge snap on release",
+       "options": [],
+       "pluginId": "WinDrag",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 1
+      },
+      {
+       "control": "range",
+       "default": 50,
+       "description": "How close cursor must be to a screen edge to trigger edge snap preview",
+       "key": "SnapEdgeThreshold",
+       "label": "Edge snap threshold (px)",
+       "options": [],
+       "pluginId": "WinDrag",
+       "scope": "plugin",
+       "type": "integer",
+       "validation": {
+        "max": 100,
+        "min": 10,
+        "step": 2
+       },
+       "value": 50
+      },
+      {
+       "control": "switch",
+       "default": 1,
+       "description": "Enable half-screen edge snap targets",
+       "key": "SnapHalfScreen",
+       "label": "Snap to left/right half",
+       "options": [],
+       "pluginId": "WinDrag",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 1
+      },
+      {
+       "control": "switch",
+       "default": 1,
+       "description": "Enable maximize target at the top screen edge",
+       "key": "SnapMaximizeOnTop",
+       "label": "Maximize on top edge snap",
+       "options": [],
+       "pluginId": "WinDrag",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 1
+      },
+      {
+       "control": "switch",
+       "default": 0,
+       "description": "Enable minimize target at the bottom screen edge",
+       "key": "SnapMinimizeOnBottom",
+       "label": "Minimize on bottom edge snap",
+       "options": [],
+       "pluginId": "WinDrag",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 0
+      },
+      {
+       "control": "switch",
+       "default": 0,
+       "description": "Reserved for expanded edge tile layouts",
+       "key": "SnapLeftRightTiles",
+       "label": "Enable left/right tile snap",
+       "options": [],
+       "pluginId": "WinDrag",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 0
+      },
+      {
+       "control": "switch",
+       "default": 1,
+       "description": "Enable quarter-screen snap targets in all four corners",
+       "key": "SnapQuarterCorners",
+       "label": "Snap quarter corners",
+       "options": [],
+       "pluginId": "WinDrag",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 1
+      },
+      {
+       "control": "switch",
+       "default": 1,
+       "description": "Magnetically snap to edges of other visible windows during move and resize",
+       "key": "SnapToWindows",
+       "label": "Snap to other windows",
+       "options": [],
+       "pluginId": "WinDrag",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 1
+      },
+      {
+       "control": "range",
+       "default": 20,
+       "description": "Pixel threshold for snapping to other window edges. Larger values = stronger pull",
+       "key": "SnapToWindowsDistance",
+       "label": "Window snap distance (px)",
+       "options": [],
+       "pluginId": "WinDrag",
+       "scope": "plugin",
+       "type": "integer",
+       "validation": {
+        "max": 100,
+        "min": 10,
+        "step": 2
+       },
+       "value": 20
+      }
+     ],
+     "id": "Snapping",
+     "title": "Snapping"
+    },
+    {
+     "fields": [
+      {
+       "control": "switch",
+       "default": 1,
+       "description": "When disabled, show only a frame preview instead of moving the live window",
+       "key": "ShowWindowContentOnMove",
+       "label": "Show window content while moving",
+       "options": [],
+       "pluginId": "WinDrag",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 1
+      },
+      {
+       "control": "switch",
+       "default": 1,
+       "description": "When disabled, show only a frame preview instead of resizing the live window",
+       "key": "ShowWindowContentOnResize",
+       "label": "Show window content while resizing",
+       "options": [],
+       "pluginId": "WinDrag",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 1
+      },
+      {
+       "control": "switch",
+       "default": 1,
+       "description": "When disabled, show only a frame preview when using quick position snap",
+       "key": "ShowWindowContentOnQuickPosition",
+       "label": "Show window content on quick position",
+       "options": [],
+       "pluginId": "WinDrag",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 1
+      },
+      {
+       "control": "switch",
+       "default": 1,
+       "description": "Display a tooltip with window position and size during move and resize",
+       "key": "ShowGeometryTooltip",
+       "label": "Show geometry tooltip",
+       "options": [],
+       "pluginId": "WinDrag",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 1
+      },
+      {
+       "control": "color",
+       "default": "2080DD",
+       "description": "Hex color for the drag frame overlay",
+       "key": "OverlayColor",
+       "label": "Overlay color",
+       "options": [],
+       "pluginId": "WinDrag",
+       "scope": "plugin",
+       "type": "color",
+       "validation": {},
+       "value": "2080DD"
+      },
+      {
+       "control": "range",
+       "default": 80,
+       "description": "Transparency level for the drag frame overlay",
+       "key": "OverlayOpacity",
+       "label": "Overlay opacity",
+       "options": [],
+       "pluginId": "WinDrag",
+       "scope": "plugin",
+       "type": "integer",
+       "validation": {
+        "max": 250,
+        "min": 10,
+        "step": 10
+       },
+       "value": 80
+      }
+     ],
+     "id": "Visuals",
+     "title": "Visuals"
+    }
+   ],
+   "title": "WinDrag"
+  },
+  {
+   "actions": [
+    {
+     "action": "ShowWindowList",
+     "category": "Info",
+     "description": "List current windows with class and state",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Show window list"
+    },
+    {
+     "action": "ShowHoveredWindowInfo",
+     "category": "Info",
+     "description": "Show diagnostics for the window under cursor",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Show hovered window info"
+    },
+    {
+     "action": "ShowWindowInfo",
+     "category": "Info",
+     "description": "Show diagnostics for a specific or active window",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Show active window info"
+    },
+    {
+     "action": "MinimizeWindow",
+     "category": "State",
+     "description": "Minimize a specific or active window",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Minimize window"
+    },
+    {
+     "action": "MinimizeHoveredWindow",
+     "category": "State",
+     "description": "Minimize the window currently under cursor",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Minimize hovered window"
+    },
+    {
+     "action": "CloseWindow",
+     "category": "State",
+     "description": "Close a specific or active window",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Close window"
+    },
+    {
+     "action": "CloseHoveredWindow",
+     "category": "State",
+     "description": "Close the window currently under cursor",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Close hovered window"
+    },
+    {
+     "action": "ToggleWindowMaximized",
+     "category": "State",
+     "description": "Toggle maximized state for a specific or active window",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Toggle maximize"
+    },
+    {
+     "action": "ToggleHoveredWindowMaximized",
+     "category": "State",
+     "description": "Toggle maximized state for hovered window",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Toggle maximize (hovered)"
+    },
+    {
+     "action": "ToggleHoveredWindowOnTop",
+     "category": "On Top",
+     "description": "Toggle top-most state for a hovered non-maximized, non-fullscreen window",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Toggle always on top (hovered)"
+    },
+    {
+     "action": "ToggleWindowOnTop",
+     "category": "On Top",
+     "description": "Toggle top-most state for a non-maximized, non-fullscreen specific or active window",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Toggle always on top"
+    },
+    {
+     "action": "ToggleWindowFullScreen",
+     "category": "State",
+     "description": "Toggle fullscreen mode for a specific or active window",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Toggle fullscreen"
+    },
+    {
+     "action": "ToggleHoveredWindowFullScreen",
+     "category": "State",
+     "description": "Toggle fullscreen mode for hovered window",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Toggle fullscreen (hovered)"
+    },
+    {
+     "action": "ToggleWindowFrame",
+     "category": "Frame",
+     "description": "Toggle window frame for a specific or active window",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Toggle frame"
+    },
+    {
+     "action": "ToggleHoveredWindowFrame",
+     "category": "Frame",
+     "description": "Toggle window frame for hovered window",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Toggle frame (hovered)"
+    },
+    {
+     "action": "ToggleWindowTransparency",
+     "category": "Transparency",
+     "description": "Toggle transparency for a specific or active window",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Toggle transparency"
+    },
+    {
+     "action": "ToggleHoveredWindowTransparency",
+     "category": "Transparency",
+     "description": "Toggle transparency for hovered window",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Toggle transparency (hovered)"
+    },
+    {
+     "action": "IncreaseWindowTransparency",
+     "category": "Transparency",
+     "description": "Increase transparency level for a specific or active window",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Increase transparency"
+    },
+    {
+     "action": "IncreaseHoveredWindowTransparency",
+     "category": "Transparency",
+     "description": "Increase transparency level for hovered window",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Increase transparency (hovered)"
+    },
+    {
+     "action": "DecreaseWindowTransparency",
+     "category": "Transparency",
+     "description": "Decrease transparency level for a specific or active window",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Decrease transparency"
+    },
+    {
+     "action": "DecreaseHoveredWindowTransparency",
+     "category": "Transparency",
+     "description": "Decrease transparency level for hovered window",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Decrease transparency (hovered)"
+    },
+    {
+     "action": "SetWindowBorderColor",
+     "category": "Frame",
+     "description": "Apply border color to a specific or active window",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Set border color"
+    },
+    {
+     "action": "ToggleTaskView",
+     "category": "System",
+     "description": "Open or close Windows Task View",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Toggle task view"
+    },
+    {
+     "action": "IsMouseOverTaskbar",
+     "category": "Detection",
+     "description": "Check whether cursor is over taskbar region",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Is mouse over taskbar"
+    },
+    {
+     "action": "IsMouseOverWindowTitlebar",
+     "category": "Detection",
+     "description": "Check whether cursor is over a window titlebar region",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Is mouse over titlebar"
+    },
+    {
+     "action": "IsMouseOverWindowAnyBorder",
+     "category": "Detection",
+     "description": "Check whether cursor is over any window border",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Is mouse over any border"
+    },
+    {
+     "action": "IsMouseOverWindowResizableBorder",
+     "category": "Detection",
+     "description": "Check whether cursor is over a resizable border region",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Is mouse over resizable border"
+    }
+   ],
+   "description": "Configure window-management behavior and action-related settings",
+   "enabled": 1,
+   "icon": "icons10-window",
+   "id": "WindowManager",
+   "navOrder": 100,
+   "sections": [
+    {
+     "fields": [
+      {
+       "control": "range",
+       "default": 120,
+       "description": "Transparency for on-top overlays",
+       "key": "WindowTransparencyValue",
+       "label": "Window Transparency",
+       "options": [],
+       "pluginId": "WindowManager",
+       "scope": "plugin",
+       "type": "integer",
+       "validation": {
+        "max": 250,
+        "min": 10,
+        "step": 10
+       },
+       "value": 120
+      }
+     ],
+     "id": "General",
+     "title": "General"
+    },
+    {
+     "fields": [
+      {
+       "control": "color",
+       "default": "0xAACCFF",
+       "description": "Border color for always-on-top window highlight",
+       "key": "WindowOnTopBorderColor",
+       "label": "On-Top Border Color",
+       "options": [],
+       "pluginId": "WindowManager",
+       "scope": "plugin",
+       "type": "color",
+       "validation": {},
+       "value": "0xAACCFF"
+      },
+      {
+       "control": "checkbox",
+       "default": 1,
+       "description": "Draw a border around the active window, except a maximized or fullscreen one. Its previous border returns when focus changes",
+       "key": "ActiveWindowBorderEnabled",
+       "label": "Highlight active window",
+       "options": [],
+       "pluginId": "WindowManager",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 1
+      },
+      {
+       "control": "checkbox",
+       "default": 1,
+       "description": "Use the current Windows theme accent for the active window border",
+       "key": "ActiveWindowBorderUseAccent",
+       "label": "Use Windows accent color",
+       "options": [],
+       "pluginId": "WindowManager",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 1
+      },
+      {
+       "control": "color",
+       "default": "0x0078D7",
+       "description": "Used when Use Windows accent color is off",
+       "key": "ActiveWindowBorderColor",
+       "label": "Custom active border color",
+       "options": [],
+       "pluginId": "WindowManager",
+       "scope": "plugin",
+       "type": "color",
+       "validation": {},
+       "value": "0x0078D7"
+      },
+      {
+       "control": "checkbox",
+       "default": 1,
+       "description": "A border is a separate window and can be one frame late. With this option it comes back when the window rests",
+       "key": "HideBorderWhileMoving",
+       "label": "Hide borders while a window moves",
+       "options": [],
+       "pluginId": "WindowManager",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 1
+      },
+      {
+       "control": "range",
+       "default": 2,
+       "description": "In pixels, for all window borders",
+       "key": "WindowBorderThickness",
+       "label": "Border thickness",
+       "options": [],
+       "pluginId": "WindowManager",
+       "scope": "plugin",
+       "type": "integer",
+       "validation": {
+        "max": 10,
+        "min": 1,
+        "step": 1
+       },
+       "value": 2
+      },
+      {
+       "control": "range",
+       "default": 60,
+       "description": "For all window borders. 100 is a solid color",
+       "key": "WindowBorderOpacity",
+       "label": "Border opacity (%)",
+       "options": [],
+       "pluginId": "WindowManager",
+       "scope": "plugin",
+       "type": "integer",
+       "validation": {
+        "max": 100,
+        "min": 10,
+        "step": 5
+       },
+       "value": 60
+      },
+      {
+       "control": "range",
+       "default": 8,
+       "description": "Round corners in pixels for all window borders. The border is then around the window. A thin border allows only a small radius: about 3 for each pixel of thickness. Zero draws it square, on the edges of the window",
+       "key": "WindowBorderRadius",
+       "label": "Border corner radius",
+       "options": [],
+       "pluginId": "WindowManager",
+       "scope": "plugin",
+       "type": "integer",
+       "validation": {
+        "max": 10,
+        "min": 0,
+        "step": 1
+       },
+       "value": 8
+      },
+      {
+       "control": "select",
+       "default": "outline",
+       "description": "A line around the window, a glow in the border color that fades out, or a dark shadow",
+       "key": "WindowBorderStyle",
+       "label": "Border style",
+       "options": [
+        {
+         "label": "Outline",
+         "value": "outline"
+        },
+        {
+         "label": "Glow",
+         "value": "glow"
+        },
+        {
+         "label": "Shadow",
+         "value": "shadow"
+        }
+       ],
+       "pluginId": "WindowManager",
+       "scope": "plugin",
+       "type": "string",
+       "validation": {},
+       "value": "outline"
+      }
+     ],
+     "id": "Window highlights",
+     "title": "Window highlights"
+    }
+   ],
+   "title": "Window Manager"
+  },
+  {
+   "actions": [
+    {
+     "action": "ShowResizeWindowDialog",
+     "category": "Resize",
+     "description": "Open the interactive resize and position dialog for a specific or active window",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Open resize dialog"
+    }
+   ],
+   "description": "Configure the resize dialog keyboard layout, modifiers, and pixel step sizes",
+   "enabled": 1,
+   "icon": "icons10-resize-four-directions",
+   "id": "WindowResizeDialog",
+   "navOrder": 100,
+   "sections": [
+    {
+     "fields": [
+      {
+       "control": "select",
+       "default": "WASD",
+       "description": "Key layout used for resize and move directions",
+       "key": "KeyLayout",
+       "label": "Directional keys",
+       "options": [
+        {
+         "label": "WASD",
+         "value": "WASD"
+        },
+        {
+         "label": "Arrow keys",
+         "value": "Arrows"
+        },
+        {
+         "label": "HJKL",
+         "value": "HJKL"
+        }
+       ],
+       "pluginId": "WindowResizeDialog",
+       "scope": "plugin",
+       "type": "string",
+       "validation": {},
+       "value": "WASD"
+      },
+      {
+       "control": "select",
+       "default": "Alt",
+       "description": "Hold this modifier with the directional keys to move instead of resize",
+       "key": "MoveModifier",
+       "label": "Move modifier",
+       "options": [
+        {
+         "label": "Alt",
+         "value": "Alt"
+        },
+        {
+         "label": "Ctrl",
+         "value": "Ctrl"
+        },
+        {
+         "label": "Shift",
+         "value": "Shift"
+        },
+        {
+         "label": "Win",
+         "value": "Win"
+        }
+       ],
+       "pluginId": "WindowResizeDialog",
+       "scope": "plugin",
+       "type": "string",
+       "validation": {},
+       "value": "Alt"
+      },
+      {
+       "control": "select",
+       "default": "Shift",
+       "description": "Hold this modifier to use the alternate precise/normal step size",
+       "key": "StepModifier",
+       "label": "Step modifier",
+       "options": [
+        {
+         "label": "Alt",
+         "value": "Alt"
+        },
+        {
+         "label": "Ctrl",
+         "value": "Ctrl"
+        },
+        {
+         "label": "Shift",
+         "value": "Shift"
+        },
+        {
+         "label": "Win",
+         "value": "Win"
+        }
+       ],
+       "pluginId": "WindowResizeDialog",
+       "scope": "plugin",
+       "type": "string",
+       "validation": {},
+       "value": "Shift"
+      }
+     ],
+     "id": "Keyboard",
+     "title": "Keyboard"
+    },
+    {
+     "fields": [
+      {
+       "control": "switch",
+       "default": 0,
+       "description": "Use the precise step without the step modifier; otherwise the normal step is the default",
+       "key": "UsePreciseModeByDefault",
+       "label": "Use precise mode by default",
+       "options": [],
+       "pluginId": "WindowResizeDialog",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 0
+      },
+      {
+       "control": "number",
+       "default": 1,
+       "description": "Pixels changed in precise mode",
+       "key": "PreciseStepSize",
+       "label": "Precise step size",
+       "options": [],
+       "pluginId": "WindowResizeDialog",
+       "scope": "plugin",
+       "type": "integer",
+       "validation": {
+        "max": 100,
+        "min": 1
+       },
+       "value": 1
+      },
+      {
+       "control": "number",
+       "default": 10,
+       "description": "Pixels changed in normal mode",
+       "key": "NormalStepSize",
+       "label": "Normal step size",
+       "options": [],
+       "pluginId": "WindowResizeDialog",
+       "scope": "plugin",
+       "type": "integer",
+       "validation": {
+        "max": 1000,
+        "min": 1
+       },
+       "value": 10
+      }
+     ],
+     "id": "Steps",
+     "title": "Steps"
+    },
+    {
+     "fields": [
+      {
+       "control": "number",
+       "default": 250,
+       "description": "Milliseconds to hold a direction before continuous movement begins",
+       "key": "RepeatDelayMs",
+       "label": "Repeat delay",
+       "options": [],
+       "pluginId": "WindowResizeDialog",
+       "scope": "plugin",
+       "type": "integer",
+       "validation": {
+        "max": 2000,
+        "min": 0
+       },
+       "value": 250
+      },
+      {
+       "control": "number",
+       "default": 30,
+       "description": "Milliseconds between repeated movement steps while directions are held",
+       "key": "PollingIntervalMs",
+       "label": "Polling interval",
+       "options": [],
+       "pluginId": "WindowResizeDialog",
+       "scope": "plugin",
+       "type": "integer",
+       "validation": {
+        "max": 1000,
+        "min": 10
+       },
+       "value": 30
+      }
+     ],
+     "id": "Timing",
+     "title": "Timing"
+    }
+   ],
+   "title": "Window Resize Dialog"
+  },
+  {
+   "actions": [
+    {
+     "action": "StashWindowLeft",
+     "category": "Stash",
+     "description": "Stash a specific or active window at the left screen edge",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Stash window left"
+    },
+    {
+     "action": "StashWindowRight",
+     "category": "Stash",
+     "description": "Stash a specific or active window at the right screen edge",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Stash window right"
+    },
+    {
+     "action": "StashWindowTop",
+     "category": "Stash",
+     "description": "Stash a specific or active window at the top screen edge",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Stash window top"
+    },
+    {
+     "action": "StashWindowBottom",
+     "category": "Stash",
+     "description": "Stash a specific or active window at the bottom screen edge",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Stash window bottom"
+    },
+    {
+     "action": "UnstashWindow",
+     "category": "Stash",
+     "description": "Restore a specific or active stashed window",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Unstash window"
+    },
+    {
+     "action": "UnstashHoveredWindow",
+     "category": "Stash",
+     "description": "Restore the stashed window under the pointer",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Unstash hovered window"
+    },
+    {
+     "action": "RestoreAllStashedWindows",
+     "category": "Stash",
+     "description": "Restore every window managed by Window Stash",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Restore all stashed windows"
+    }
+   ],
+   "description": "Configure edge-stashed window behavior",
+   "enabled": 1,
+   "icon": "icons10-window",
+   "id": "WindowStash",
+   "navOrder": 100,
+   "sections": [
+    {
+     "fields": [
+      {
+       "control": "range",
+       "default": 15,
+       "description": "Extra space in pixels around a revealed window before it hides",
+       "key": "HoverTolerance",
+       "label": "Hide tolerance",
+       "options": [],
+       "pluginId": "WindowStash",
+       "scope": "plugin",
+       "type": "integer",
+       "validation": {
+        "max": 64,
+        "min": 0,
+        "step": 1
+       },
+       "value": 15
+      },
+      {
+       "control": "range",
+       "default": 50,
+       "description": "Milliseconds between pointer and active-window checks",
+       "key": "PollInterval",
+       "label": "Polling interval",
+       "options": [],
+       "pluginId": "WindowStash",
+       "scope": "plugin",
+       "type": "integer",
+       "validation": {
+        "max": 250,
+        "min": 20,
+        "step": 10
+       },
+       "value": 50
+      },
+      {
+       "control": "switch",
+       "default": 1,
+       "description": "Focus another window when the active window is hidden",
+       "key": "ShiftFocusWhenStashed",
+       "label": "Shift focus",
+       "options": [],
+       "pluginId": "WindowStash",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 1
+      },
+      {
+       "control": "switch",
+       "default": 0,
+       "description": "Return the window to its position from before it was stashed",
+       "key": "RestorePositionOnUnstash",
+       "label": "Restore position on unstash",
+       "options": [],
+       "pluginId": "WindowStash",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 0
+      },
+      {
+       "control": "range",
+       "default": 0,
+       "description": "Gap in pixels between a revealed stashed window and its screen edge",
+       "key": "WindowEdgeOffset",
+       "label": "Window edge offset",
+       "options": [],
+       "pluginId": "WindowStash",
+       "scope": "plugin",
+       "type": "integer",
+       "validation": {
+        "max": 200,
+        "min": 0,
+        "step": 1
+       },
+       "value": 0
+      }
+     ],
+     "id": "Behavior",
+     "title": "Behavior"
+    },
+    {
+     "fields": [
+      {
+       "control": "color",
+       "default": "FF2D55",
+       "description": "Color of the stash handle",
+       "key": "HandleColor",
+       "label": "Handle color",
+       "options": [],
+       "pluginId": "WindowStash",
+       "scope": "plugin",
+       "type": "color",
+       "validation": {},
+       "value": "FF2D55"
+      },
+      {
+       "control": "color",
+       "default": "202020",
+       "description": "Color of the smaller grip line inside the handle",
+       "key": "HandleGripColor",
+       "label": "Handle grip color",
+       "options": [],
+       "pluginId": "WindowStash",
+       "scope": "plugin",
+       "type": "color",
+       "validation": {},
+       "value": "202020"
+      },
+      {
+       "control": "range",
+       "default": 245,
+       "description": "Opacity of the stash handle",
+       "key": "HandleOpacity",
+       "label": "Handle opacity",
+       "options": [],
+       "pluginId": "WindowStash",
+       "scope": "plugin",
+       "type": "integer",
+       "validation": {
+        "max": 255,
+        "min": 40,
+        "step": 5
+       },
+       "value": 245
+      },
+      {
+       "control": "range",
+       "default": 14,
+       "description": "Visible thickness of the tab in pixels; a deeper part stays beyond the screen edge for pulling",
+       "key": "HandleThickness",
+       "label": "Visible handle thickness",
+       "options": [],
+       "pluginId": "WindowStash",
+       "scope": "plugin",
+       "type": "integer",
+       "validation": {
+        "max": 40,
+        "min": 6,
+        "step": 1
+       },
+       "value": 14
+      },
+      {
+       "control": "range",
+       "default": 72,
+       "description": "Length of the handle along the screen edge, in pixels",
+       "key": "HandleLength",
+       "label": "Handle length",
+       "options": [],
+       "pluginId": "WindowStash",
+       "scope": "plugin",
+       "type": "integer",
+       "validation": {
+        "max": 240,
+        "min": 24,
+        "step": 4
+       },
+       "value": 72
+      },
+      {
+       "control": "range",
+       "default": 120,
+       "description": "How far the handle must be pulled inward to unstash the window, in pixels",
+       "key": "HandleDragDistance",
+       "label": "Unstash drag distance",
+       "options": [],
+       "pluginId": "WindowStash",
+       "scope": "plugin",
+       "type": "integer",
+       "validation": {
+        "max": 400,
+        "min": 40,
+        "step": 10
+       },
+       "value": 120
+      },
+      {
+       "control": "switch",
+       "default": 0,
+       "description": "Choose either repositioning or inward pulling for each handle drag",
+       "key": "LockHandleDragAxis",
+       "label": "Lock handle drag axis",
+       "options": [],
+       "pluginId": "WindowStash",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 0
+      }
+     ],
+     "id": "Handle",
+     "title": "Handle"
+    },
+    {
+     "fields": [
+      {
+       "control": "switch",
+       "default": 1,
+       "description": "Animate windows while stashing, revealing, and restoring",
+       "key": "AnimateTransitions",
+       "label": "Animate transitions",
+       "options": [],
+       "pluginId": "WindowStash",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 1
+      },
+      {
+       "control": "range",
+       "default": 180,
+       "description": "Duration of stash transitions in milliseconds",
+       "key": "AnimationDuration",
+       "label": "Animation duration",
+       "options": [],
+       "pluginId": "WindowStash",
+       "scope": "plugin",
+       "type": "integer",
+       "validation": {
+        "max": 500,
+        "min": 50,
+        "step": 10
+       },
+       "value": 180
+      },
+      {
+       "control": "range",
+       "default": 200,
+       "description": "Wait in milliseconds before showing or minimizing a stashed window, to reduce blinking",
+       "key": "RestoreSettleDelay",
+       "label": "Window settle delay",
+       "options": [],
+       "pluginId": "WindowStash",
+       "scope": "plugin",
+       "type": "integer",
+       "validation": {
+        "max": 1000,
+        "min": 0,
+        "step": 10
+       },
+       "value": 200
+      },
+      {
+       "control": "switch",
+       "default": 1,
+       "description": "Animate the live window; when disabled, animate a colored rectangle and move the window at the end",
+       "key": "ShowWindowContent",
+       "label": "Show window content",
+       "options": [],
+       "pluginId": "WindowStash",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 1
+      },
+      {
+       "control": "color",
+       "default": "6B8AFD",
+       "description": "Color of the animated rectangle shown instead of window content",
+       "key": "OverlayColor",
+       "label": "Ghost color",
+       "options": [],
+       "pluginId": "WindowStash",
+       "scope": "plugin",
+       "type": "color",
+       "validation": {},
+       "value": "6B8AFD"
+      },
+      {
+       "control": "range",
+       "default": 210,
+       "description": "Opacity of the animated rectangle",
+       "key": "OverlayOpacity",
+       "label": "Ghost opacity",
+       "options": [],
+       "pluginId": "WindowStash",
+       "scope": "plugin",
+       "type": "integer",
+       "validation": {
+        "max": 255,
+        "min": 20,
+        "step": 5
+       },
+       "value": 210
+      }
+     ],
+     "id": "Visuals",
+     "title": "Visuals"
+    }
+   ],
+   "title": "Window Stash"
+  },
+  {
+   "actions": [
+    {
+     "action": "ToggleWorkspaceOverview",
+     "category": "",
+     "description": "Click a window or a workspace to go there. Drag a window to move it, or with the right button to resize it. Snapping, the quick position key and the sticky key are the ones of WinDrag; with both keys the other windows make room. A right click opens the menu of the window and its workspace",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Open or close the workspace overview"
+    },
+    {
+     "action": "SwitchWorkspace",
+     "category": "",
+     "description": "1 is the top one, then clockwise to 8",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Switch workspace"
+    }
+   ],
+   "description": "Workspace switching and the overview",
+   "enabled": 1,
+   "icon": "icons10-copy",
+   "id": "Workspaces",
+   "navOrder": 100,
+   "sections": [
+    {
+     "fields": [
+      {
+       "control": "checkbox",
+       "default": 0,
+       "description": "Else it is only in the ... menu of the window. A pin that is on always has its own button",
+       "key": "WindowButtonMove",
+       "label": "Window button: send to a workspace",
+       "options": [],
+       "pluginId": "Workspaces",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 0
+      },
+      {
+       "control": "checkbox",
+       "default": 0,
+       "description": "Else it is only in the ... menu of the window. A pin that is on always has its own button",
+       "key": "WindowButtonEverywhere",
+       "label": "Window button: show on all workspaces",
+       "options": [],
+       "pluginId": "Workspaces",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 0
+      },
+      {
+       "control": "checkbox",
+       "default": 0,
+       "description": "Else it is only in the ... menu of the window. A pin that is on always has its own button",
+       "key": "WindowButtonPin",
+       "label": "Window button: keep on top",
+       "options": [],
+       "pluginId": "Workspaces",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 0
+      },
+      {
+       "control": "checkbox",
+       "default": 1,
+       "description": "In the overview, on the window under the pointer",
+       "key": "WindowButtonMinimize",
+       "label": "Window button: minimize",
+       "options": [],
+       "pluginId": "Workspaces",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 1
+      },
+      {
+       "control": "checkbox",
+       "default": 1,
+       "description": "In the overview, on the window under the pointer",
+       "key": "WindowButtonMaximize",
+       "label": "Window button: maximize and places",
+       "options": [],
+       "pluginId": "Workspaces",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 1
+      },
+      {
+       "control": "checkbox",
+       "default": 1,
+       "description": "In the overview, on the window under the pointer",
+       "key": "WindowButtonClose",
+       "label": "Window button: close",
+       "options": [],
+       "pluginId": "Workspaces",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 1
+      }
+     ],
+     "id": "Window buttons",
+     "title": "Window buttons"
+    },
+    {
+     "fields": [
+      {
+       "control": "text",
+       "default": "!+",
+       "description": "Hold these keys and press W, A, S, D, or two of them for a corner. Alt is !, Ctrl is ^, Shift is +, Win is #",
+       "key": "SwitchModifier",
+       "label": "Switch keys",
+       "options": [],
+       "pluginId": "Workspaces",
+       "scope": "plugin",
+       "type": "string",
+       "validation": {},
+       "value": "!+"
+      },
+      {
+       "control": "range",
+       "default": 150,
+       "description": "Zero opens and closes the overview at once",
+       "key": "OverviewAnimationMs",
+       "label": "Overview zoom (ms)",
+       "options": [],
+       "pluginId": "Workspaces",
+       "scope": "plugin",
+       "type": "integer",
+       "validation": {
+        "max": 500,
+        "min": 0,
+        "step": 10
+       },
+       "value": 150
+      },
+      {
+       "control": "checkbox",
+       "default": 1,
+       "description": "In the overview: white under the pointer, grey on the other workspaces",
+       "key": "OutlineActiveWindow",
+       "label": "Outline the active window",
+       "options": [],
+       "pluginId": "Workspaces",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 1
+      },
+      {
+       "control": "select",
+       "default": "close",
+       "description": "In the overview",
+       "key": "MiddleClickAction",
+       "label": "Middle click on a window",
+       "options": [
+        {
+         "label": "Nothing",
+         "value": "none"
+        },
+        {
+         "label": "Close the window",
+         "value": "close"
+        },
+        {
+         "label": "Minimize or restore",
+         "value": "minimize"
+        },
+        {
+         "label": "Keep on top, or not",
+         "value": "pin"
+        }
+       ],
+       "pluginId": "Workspaces",
+       "scope": "plugin",
+       "type": "string",
+       "validation": {},
+       "value": "close"
+      },
+      {
+       "control": "select",
+       "default": "pin",
+       "description": "In the overview",
+       "key": "ShiftMiddleClickAction",
+       "label": "Shift and middle click on a window",
+       "options": [
+        {
+         "label": "Nothing",
+         "value": "none"
+        },
+        {
+         "label": "Close the window",
+         "value": "close"
+        },
+        {
+         "label": "Minimize or restore",
+         "value": "minimize"
+        },
+        {
+         "label": "Keep on top, or not",
+         "value": "pin"
+        }
+       ],
+       "pluginId": "Workspaces",
+       "scope": "plugin",
+       "type": "string",
+       "validation": {},
+       "value": "pin"
+      }
+     ],
+     "id": "Workspaces",
+     "title": "Workspaces"
+    }
+   ],
+   "title": "Workspaces"
+  }
+ ]
+}
