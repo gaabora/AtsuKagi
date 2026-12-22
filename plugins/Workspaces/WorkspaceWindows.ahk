@@ -31,8 +31,8 @@ class WorkspaceWindows {
         continue
       if (WorkspaceWindows.SKIPPED_CLASSES.Has(windowClass))
         continue
-      ; A tooltip or thumbnail of the taskbar is owned by the taskbar, which belongs to no workspace.
-      if (root != windowHwnd && this.IsTaskbar(root))
+      ; The taskbar, Alt+Tab, and a tooltip or thumbnail that the taskbar owns belong to no workspace.
+      if (this.IsShell(root))
         continue
       window := this._read(windowHwnd, root)
       if (window.Frame.Width > 0 && window.Frame.Height > 0)
@@ -133,8 +133,8 @@ class WorkspaceWindows {
   ; Always on top, or not any more. NOSIZE | NOMOVE | NOACTIVATE.
   SetPinned(windowHwnd, isPinned) => DllCall("SetWindowPos", "Ptr", windowHwnd, "Ptr", isPinned ? -1 : -2, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)
 
-  ; Above the other windows, without a focus change. NOSIZE | NOMOVE | NOACTIVATE | ASYNCWINDOWPOS.
-  Raise(windowHwnd) => DllCall("SetWindowPos", "Ptr", windowHwnd, "Ptr", 0, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x4013)
+  ; Above the other windows, without a focus change. NOSIZE | NOMOVE | NOACTIVATE, and ASYNCWINDOWPOS unless the order of many calls counts. A program that does not answer is never waited for.
+  Raise(windowHwnd, async:=true) => DllCall("SetWindowPos", "Ptr", windowHwnd, "Ptr", 0, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", async || DllCall("IsHungAppWindow", "Ptr", windowHwnd) ? 0x4013 : 0x13)
 
   ; Without a focus change, so the overview stays active.
   Minimize(windowHwnd) => DllCall("ShowWindowAsync", "Ptr", windowHwnd, "Int", 7)
@@ -160,13 +160,14 @@ class WorkspaceWindows {
 
   Exists(windowHwnd) => DllCall("IsWindow", "Ptr", windowHwnd)
 
-  IsTaskbar(windowHwnd) {
+  ; The taskbar and the window switcher of Alt+Tab (Windows 10, Windows 11, the old one). They are on all workspaces.
+  IsShell(windowHwnd) {
     if (!windowHwnd)
       return false
     try windowClass := WinGetClass(windowHwnd)
     catch
       return false
-    return windowClass = "Shell_TrayWnd" || windowClass = "Shell_SecondaryTrayWnd"
+    return windowClass = "Shell_TrayWnd" || windowClass = "Shell_SecondaryTrayWnd" || windowClass = "MultitaskingViewFrame" || windowClass = "XamlExplorerHostIslandWindow" || windowClass = "TaskSwitcherWnd"
   }
 
   ; A closed tray flyout of Windows is often only cloaked (DWMWA_CLOAKED 14): it still counts as visible, but the user cannot see it.

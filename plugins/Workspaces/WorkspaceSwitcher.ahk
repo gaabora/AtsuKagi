@@ -17,7 +17,7 @@ class WorkspaceSwitcher {
     this._layouts := Map()     ; set of monitors -> Map(window -> "monitor|left|top|width|height" in shares of the work area)
     this._monitorsKey := ""    ; the set of monitors of the last snapshot
     this._foreground := 0
-    this._beforeTaskbar := 0  ; the window that had the focus before the taskbar got it
+    this._beforeShell := 0  ; the window that had the focus before the taskbar or Alt+Tab got it
     this.OnChanged := 0
   }
 
@@ -85,18 +85,18 @@ class WorkspaceSwitcher {
     ; Keep the order of the events, also of old ones: the next event must know which window had the focus before it.
     ; Example: after a click in the tray, the hidden window of a tray menu has the focus. When the menu closes, Windows picks the next window itself.
     previousHwnd := this._foreground
-    if (this._windows.IsTaskbar(windowHwnd) && !this._windows.IsTaskbar(previousHwnd))
-      this._beforeTaskbar := previousHwnd
+    if (this._windows.IsShell(windowHwnd) && !this._windows.IsShell(previousHwnd))
+      this._beforeShell := previousHwnd
     this._foreground := windowHwnd
-    ; The taskbar itself is on all workspaces, also when an older Read gave it a home through one of its tooltips.
-    if (this._windows.IsTaskbar(windowHwnd))
+    ; The taskbar and Alt+Tab are on all workspaces, also when an older Read gave the taskbar a home through one of its tooltips.
+    if (this._windows.IsShell(windowHwnd))
       return
     ; An old event: something else has the focus now. To follow it would jump back to the old workspace.
     if (this._windows.Foreground() != windowHwnd)
       return
-    ; A click on the taskbar gives it the focus first. What counts is the window before it: a click on the button of the active window minimizes it, and Windows then picks the next window itself.
-    if (this._windows.IsTaskbar(previousHwnd))
-      previousHwnd := this._beforeTaskbar
+    ; A click on the taskbar, or Alt+Tab, gives it the focus first. What counts is the window before it. After Alt+Tab that window is still shown, so the chosen window switches to its workspace. On the taskbar a click on the button of the active window minimizes it, and Windows then picks the next window itself.
+    if (this._windows.IsShell(previousHwnd))
+      previousHwnd := this._beforeShell
     root := this._windows.RootOf(windowHwnd)
     ; A new window: it can be an old one of a program that started again. Read gives a home only to windows of programs, not to the taskbar.
     isNew := !this._homes.Has(root)
@@ -119,12 +119,21 @@ class WorkspaceSwitcher {
   }
 
   ; Bring every window back to the screen, for an exit. The workspaces stay known for the next start.
+  ; The windows of the active workspace stay above the others in their order, but not always on top, and its last active window keeps the focus.
   ShowAll() {
-    for window in this.Read() {
+    this.RememberFocus()
+    list := this.Read()
+    for window in list {
       if (this._hidden.Has(window.Hwnd) || window.Away)
         this._windows.Show(window, false)
     }
     this._hidden := Map()
+    loop list.Length {
+      window := list[list.Length - A_Index + 1]
+      if (window.Workspace = this.Active || window.Everywhere)
+        this._windows.Raise(window.Hwnd, false)
+    }
+    this._focus(list, this.LastFocusOf(this.Active))
   }
 
   ; Put every window where its workspace needs it. Also corrects windows that Windows moved, for example after a display change.

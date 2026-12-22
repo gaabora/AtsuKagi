@@ -68,12 +68,19 @@ class FakeWindows {
 
   Monitors() => this.Screens
 
+  Raise(windowHwnd, async:=true) {
+    for idx, window in this.All {
+      if (window.Hwnd = windowHwnd)
+        return this.All.InsertAt(1, this.All.RemoveAt(idx))
+    }
+  }
+
   Focus(windowHwnd) => this.Focused := windowHwnd
   Foreground() => this.Focused
   RootOf(windowHwnd) => (window := this.Find(windowHwnd)) ? window.Root : windowHwnd
   IsShown(windowHwnd) => (window := this.Find(windowHwnd)) ? !window.Minimized : false
-  ; 900 is the taskbar, 901 a hidden window of Haribol (its tray menu). Neither is in List().
-  IsTaskbar(windowHwnd) => windowHwnd = 900
+  ; 900 is the taskbar, 901 a hidden window of Haribol (its tray menu), 902 the switcher of Alt+Tab. None is in List().
+  IsShell(windowHwnd) => windowHwnd = 900 || windowHwnd = 902
   Exists(windowHwnd) => windowHwnd = 900 || !!this.Find(windowHwnd)
   ProcessOf(windowHwnd) => (window := this.Find(windowHwnd)) ? window.ProcessId : 0
   AppOf(windowHwnd) => (window := this.Find(windowHwnd)) ? window.App : ""
@@ -205,7 +212,7 @@ class WorkspacesTests {
     next.Switch(6)
     Yunit.Assert(windows.OnScreen() = "1" && windows.Find(1).Left = 10)
     next.ShowAll()
-    Yunit.Assert(windows.OnScreen() = "2 1", "an exit brings every window back")
+    Yunit.Assert(windows.OnScreen() = "1 2", "an exit brings every window back, the active workspace in front")
   }
 
   T08_AWindowWithoutASavedPlaceComesBack() {
@@ -329,6 +336,31 @@ class WorkspacesTests {
     windows.Focused := 900
     switcher.OnForeground(900)
     Yunit.Assert(switcher.Active = 3 && windows.OnScreen() = "2", "a right click in the tray gives the focus to the taskbar first")
+  }
+
+  T27_AnExitKeepsTheActiveWorkspaceInFront() {
+    windows := FakeWindows(1, 2, 3)
+    switcher := WorkspaceSwitcher(windows)
+    ; Window 3 of workspace 2 is the top one, also while it is hidden.
+    switcher.MoveWindow(3, 2)
+    windows.Focused := 1
+    switcher.ShowAll()
+    Yunit.Assert(windows.OnScreen() = "2 1 3", "the windows of the active workspace come above the others in their order")
+    Yunit.Assert(windows.Focused = 1, "the last active window keeps the focus")
+  }
+
+  T28_AltTabGoesToTheWorkspaceOfTheChosenWindow() {
+    windows := FakeWindows(1, 2)
+    switcher := WorkspaceSwitcher(windows)
+    switcher.MoveWindow(2, 4)
+    windows.Focused := 1
+    switcher.OnForeground(1)
+    ; The switcher of Alt+Tab has the focus while Alt is down, and it is hidden when the chosen window gets the focus.
+    windows.Focused := 902
+    switcher.OnForeground(902)
+    windows.Focused := 2
+    switcher.OnForeground(2)
+    Yunit.Assert(switcher.Active = 4 && windows.Focused = 2 && windows.OnScreen() = "2")
   }
 
   T24_EachSetOfMonitorsHasItsLayout() {
