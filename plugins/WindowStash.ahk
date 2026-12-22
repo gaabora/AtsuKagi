@@ -34,7 +34,7 @@ class WindowStash extends AKPlugin {
         Map(
           "key", "HoverTolerance",
           "label", "Hide tolerance",
-          "description", "Extra pixels around a revealed window before it hides",
+          "description", "Extra space in pixels around a revealed window before it hides",
           "type", "integer", "control", "range", "default", 15, "section", "Behavior",
           "validation", Map("min", 0, "max", 64, "step", 1)
         ),
@@ -80,7 +80,7 @@ class WindowStash extends AKPlugin {
         Map(
           "key", "RestoreSettleDelay",
           "label", "Window settle delay",
-          "description", "Wait before showing or minimizing a stashed window to reduce blinking",
+          "description", "Wait in milliseconds before showing or minimizing a stashed window, to reduce blinking",
           "type", "integer", "control", "range", "default", 200, "section", "Visuals",
           "validation", Map("min", 0, "max", 1000, "step", 10)
         ),
@@ -125,21 +125,21 @@ class WindowStash extends AKPlugin {
         Map(
           "key", "HandleThickness",
           "label", "Visible handle thickness",
-          "description", "Visible thickness of the tab; a deeper portion remains beyond the screen edge for pulling",
+          "description", "Visible thickness of the tab in pixels; a deeper part stays beyond the screen edge for pulling",
           "type", "integer", "control", "range", "default", 14, "section", "Handle",
           "validation", Map("min", 6, "max", 40, "step", 1)
         ),
         Map(
           "key", "HandleLength",
           "label", "Handle length",
-          "description", "Length of the handle along the screen edge",
+          "description", "Length of the handle along the screen edge, in pixels",
           "type", "integer", "control", "range", "default", 72, "section", "Handle",
           "validation", Map("min", 24, "max", 240, "step", 4)
         ),
         Map(
           "key", "HandleDragDistance",
           "label", "Unstash drag distance",
-          "description", "How far the handle must be pulled inward to unstash the window",
+          "description", "How far the handle must be pulled inward to unstash the window, in pixels",
           "type", "integer", "control", "range", "default", 120, "section", "Handle",
           "validation", Map("min", 40, "max", 400, "step", 10)
         ),

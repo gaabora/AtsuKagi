@@ -82,7 +82,7 @@ class WindowManager extends AKPlugin {
         ),
         Map(
           "key", "WindowBorderRadius", "label", "Border corner radius",
-          "description", "Round corners for all window borders. The border is then around the window. A thin border allows only a small radius: about 3 for each pixel of thickness. Zero draws it square, on the edges of the window",
+          "description", "Round corners in pixels for all window borders. The border is then around the window. A thin border allows only a small radius: about 3 for each pixel of thickness. Zero draws it square, on the edges of the window",
           "type", "integer", "control", "range", "default", 8, "validation", Map("min", 0, "max", 10, "step", 1), "section", "Window highlights"
         ),
         Map(
