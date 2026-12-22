@@ -21,7 +21,8 @@ export class BrowserMockBridge implements HostBridge {
     this.scenario = scenario;
     this.storageKey = `haribol.ui.preview.v2.${scenario}`;
     this.readOnly = !!snapshot;
-    this.store = snapshot ? { state: snapshot, automations: [], runtime: exampleRuntime(), logId: 1_000_000 } : this.readStorage() ?? { state: createSettingsDevData(scenario), automations: exampleAutomations(scenario), runtime: exampleRuntime(), logId: 100 };
+    // _debug.js holds no automations and no runtime, so the snapshot shows none and no battery.
+    this.store = snapshot ? { state: snapshot, automations: [], runtime: { running: false, automations: {} }, logId: 1_000_000 } : this.readStorage() ?? { state: createSettingsDevData(scenario), automations: exampleAutomations(scenario), runtime: exampleRuntime(), logId: 100 };
     this.applyReload();
   }
 
