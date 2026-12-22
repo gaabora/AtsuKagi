@@ -869,9 +869,9 @@ class WindowManager extends AKPlugin {
     if (!this._fallbackBorders.Has(hwnd))
       return
 
-    state := this._fallbackBorders[hwnd]
+    ; Out of the map before Destroy: Destroy lets a timer run, and that timer can remove the same border.
+    state := this._fallbackBorders.Delete(hwnd)
     try state.gui.Destroy()
-    this._fallbackBorders.Delete(hwnd)
     if (this._fallbackBorders.Count = 0) {
       this._stopFallbackBorderTracking()
     }
