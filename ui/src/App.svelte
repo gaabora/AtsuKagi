@@ -4,6 +4,7 @@
   import { installHoverInput } from "@karatala/karatala-ts/dom-input/hover-input";
   import { provideKomandirUiHost } from "@karatala/ui/host.ts";
   import WindowTitleBar from "@karatala/ui/UiWindowTitleBar.svelte";
+  import KeySearch from "./search/KeySearch.svelte";
   import IconButton from "@karatala/ui/UiButton.svelte";
   import Button from "@karatala/ui/UiButton.svelte";
   import Icon from "@karatala/ui/UiIcon.svelte";
@@ -122,6 +123,7 @@
       {#snippet heading()}<span class="window-title">{store.state?.title || "Haribol! Settings"}</span>{/snippet}
       {#snippet center()}<SettingsSearch {store} onNavigate={result => store.goTo(result)} />{/snippet}
       {#snippet actions()}
+        <KeySearch {store} onNavigate={result => store.goTo(result)} />
         {#if previewNote}<span class="preview-note" role="note">{previewNote}</span>{/if}
         {#if onResetPreview}<Button class="preview-reset" onclick={onResetPreview}>Reset examples</Button>{/if}
       {/snippet}

@@ -296,6 +296,26 @@ async function main(): Promise<void> {
     await page.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 800, deviceScaleFactor: 1, mobile: false });
     await sleep(200);
 
+    // Search by key: the title bar button reads a combination; the exact one comes first, then the same key with other modifiers.
+    const pressF24 = async (modifiers: number) => {
+      await page.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "F24", code: "F24", windowsVirtualKeyCode: 135, modifiers });
+      await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "F24", code: "F24", windowsVirtualKeyCode: 135, modifiers });
+      await sleep(200);
+    };
+    if (await page.click(`document.querySelector('button[aria-label="Search by key"]')`, "Search by key button")) {
+      check(await page.eval<boolean>(`!!document.querySelector("[data-key-search]")`), "Search by key: the popup opens and waits for keys");
+      await pressF24(0);
+      const first = await page.eval<{ match: string; text: string } | null>(`(() => { const row = document.querySelector(".key-search-result"); return row ? { match: row.dataset.match, text: row.textContent } : null; })()`);
+      check(first?.match === "3" && /Navigate/i.test(first.text), `Search by key: F24 lists the exact binding first (${JSON.stringify(first)})`);
+      await page.click(`[...document.querySelectorAll("[data-key-search] button")].find(button => button.textContent.trim() === "Press other keys")`, "Search by key: Press other keys");
+      await pressF24(2);
+      const other = await page.eval<string>(`document.querySelector(".key-search-result")?.dataset.match ?? ""`);
+      check(other === "2", `Search by key: Ctrl+F24 finds F24 as the same key with other modifiers (match ${other})`);
+      await page.click(`document.querySelector(".key-search-result")`, "Search by key: open the result");
+      await sleep(300);
+      check(await page.eval<boolean>(`!document.querySelector("[data-key-search]") && /Synthetic Workspaces/.test(document.querySelector(".settings-content h1")?.textContent ?? "")`), "Search by key: a click on a result closes the popup and opens its page");
+    }
+
     // Search: Ctrl+K focuses the search box.
     await page.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "k", code: "KeyK", windowsVirtualKeyCode: 75, modifiers: 2 });
     await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "k", code: "KeyK", windowsVirtualKeyCode: 75, modifiers: 2 });
