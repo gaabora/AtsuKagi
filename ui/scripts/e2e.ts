@@ -195,7 +195,8 @@ async function main(): Promise<void> {
     await page.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 800, deviceScaleFactor: 1, mobile: false });
     await page.send("Page.enable");
     // A fresh preview: the example data of the mock bridge, no stored changes.
-    await page.send("Page.navigate", { url: `http://127.0.0.1:${PORT}/` });
+    // The examples, not the snapshot of the running app: the checks need the same data on every machine.
+    await page.send("Page.navigate", { url: `http://127.0.0.1:${PORT}/?source=examples` });
     await waitFor(() => page.eval<boolean>(`document.querySelectorAll(".nav-item").length > 3`), "settings page");
     await page.eval(`Object.keys(localStorage).filter(key => key.startsWith("haribol.ui.preview")).forEach(key => localStorage.removeItem(key)); location.reload()`).catch(() => undefined);
     await waitFor(() => page.eval<boolean>(`document.querySelectorAll(".nav-item").length > 3`), "settings page after reset");
@@ -235,10 +236,10 @@ async function main(): Promise<void> {
     }
 
     // Hotkeys: assign a key to an action through Manual Setup, then remove it.
-    await openPage(page, "Synthetic Workspaces");
+    await openPage(page, "Workspaces");
     const assign = `document.querySelector(".hotkey-control .hotkey-assign")`;
-    if (await page.click(assign, "Synthetic Workspaces: hotkey button")) {
-      await recordManual(page, ["Ctrl", "Alt"], "K", "Synthetic Workspaces");
+    if (await page.click(assign, "Workspaces: hotkey button")) {
+      await recordManual(page, ["Ctrl", "Alt"], "K", "Workspaces");
       const saved = await page.eval<string[]>(`[...document.querySelectorAll(".hotkey-control .hotkey-assign")].map(button => button.getAttribute("aria-label") ?? "")`);
       check(saved.some(text => /Ctrl/.test(text) && /Alt/.test(text) && /\bK\b/.test(text)), `the action shows Ctrl + Alt + K (${saved.join(" | ")})`);
     }
@@ -287,7 +288,7 @@ async function main(): Promise<void> {
     const countBefore = await page.eval<number>(`document.querySelectorAll(".shortcut-row").length`);
     if (await page.click(`[...document.querySelectorAll(".hotkeys-toolbar button")].find(button => button.textContent.trim() === "Add hotkey")`, "Hotkeys: Add hotkey")) {
       await page.click(`document.querySelector(".hotkeys-new .ui-dropdown")`, "Hotkeys: action for the new hotkey");
-      await chooseOption(page, "Toggle always on top", "Hotkeys: new action");
+      await chooseOption(page, "Toggle always on top\\s*$", "Hotkeys: new action");
       await recordManual(page, ["Ctrl", "Shift"], "J", "Hotkeys: new hotkey");
       const added = await page.eval<number>(`document.querySelectorAll(".shortcut-row").length`);
       check(added === countBefore + 1 && await page.eval<boolean>(`[...document.querySelectorAll(".shortcut-row")].some(row => /^[\\^+]{2}j$/i.test(row.dataset.hotkey ?? "") && row.dataset.actionName === "ToggleWindowOnTop")`), `Hotkeys: Add hotkey adds one binding (${countBefore} to ${added})`);
@@ -371,14 +372,15 @@ async function main(): Promise<void> {
       check(await page.eval<boolean>(`!!document.querySelector("[data-key-search]")`), "Search by key: the popup opens and waits for keys");
       await pressF24(0);
       const first = await page.eval<{ match: string; text: string } | null>(`(() => { const row = document.querySelector(".key-search-result"); return row ? { match: row.dataset.match, text: row.textContent } : null; })()`);
-      check(first?.match === "3" && /Navigate/i.test(first.text), `Search by key: F24 lists the exact binding first (${JSON.stringify(first)})`);
+      check(first?.match === "3" && /Switch workspace/i.test(first.text), `Search by key: F24 lists the exact binding first (${JSON.stringify(first)})`);
       await page.click(`[...document.querySelectorAll("[data-key-search] button")].find(button => button.textContent.trim() === "Press other keys")`, "Search by key: Press other keys");
       await pressF24(2);
       const other = await page.eval<string>(`document.querySelector(".key-search-result")?.dataset.match ?? ""`);
       check(other === "2", `Search by key: Ctrl+F24 finds F24 as the same key with other modifiers (match ${other})`);
+      const resultText = await page.eval<string>(`document.querySelector(".key-search-result")?.textContent ?? ""`);
       await page.click(`document.querySelector(".key-search-result")`, "Search by key: open the result");
       await sleep(300);
-      check(await page.eval<boolean>(`!document.querySelector("[data-key-search]") && /Synthetic Workspaces/.test(document.querySelector(".settings-content h1")?.textContent ?? "")`), "Search by key: a click on a result closes the popup and opens its page");
+      check(await page.eval<boolean>(`!document.querySelector("[data-key-search]") && !!document.querySelector(".settings-content h1")?.textContent?.trim() && ${JSON.stringify(resultText)}.includes(document.querySelector(".settings-content h1").textContent.trim())`), "Search by key: a click on a result closes the popup and opens its page");
     }
 
     // Swap Buttons Handler rules: a preset, a rule from the mini keyboard, an error that blocks Save, the left/right preset behind a confirmation, and Save.
@@ -459,7 +461,14 @@ async function main(): Promise<void> {
       await page.click(`[...document.querySelectorAll(".app-head button")].find(button => /All programs/.test(button.textContent))`, "Metrics: back to all programs");
       // Drives: one card per drive with wear, spare, temperature and writes.
       await page.click(`[...document.querySelectorAll('.metrics-panel [role="tab"]')].find(tab => tab.textContent.trim() === "Drives")`, "Metrics: Drives tab");
-      await waitFor(() => page.eval<boolean>(`document.querySelectorAll(".drive-card").length === 2`), "drive cards");
+      // Two drives with history and the USB stick of src/metrics/examples.ts that has none; the volumes come by serial number.
+      await waitFor(() => page.eval<boolean>(`document.querySelectorAll(".drive-card").length === 3 && !!document.querySelector(".drive-card .volume")`), "drive cards");
+      const titles = await page.eval<string[]>(`[...document.querySelectorAll(".drive-card .drive-title")].map(title => title.textContent.trim())`);
+      check(titles[0] === "C:" && titles[1] === "D:  E:" && titles[2] === "F:" && /System/.test(await page.eval<string>(`document.querySelector(".drive-card .volume-label")?.textContent ?? ""`)), `Metrics: drive cards are named by their volumes (${titles.join(" | ")})`);
+      const volume = await page.eval<string>(`document.querySelector(".drive-card .volume-numbers")?.textContent ?? ""`);
+      check(volume === "312 GB free of 999 GB", `Metrics: a volume shows free and total space (${volume})`);
+      check(await page.eval<boolean>(`document.querySelector(".drive-card .volume-bar")?.getAttribute("aria-valuenow") === "69" && /Disk 1 TB · NVMe · Example NVMe 1TB · EX0001/.test(document.querySelector(".drive-card .drive-line")?.textContent ?? "")`), "Metrics: the used bar and the disk line with size, bus, model and serial");
+      check(await page.eval<boolean>(`/partition without a letter/.test(document.querySelector(".drive-card").textContent) && /No SMART history/.test(document.querySelectorAll(".drive-card")[2].textContent) && /G:/.test(document.querySelector(".program-volumes")?.textContent ?? "")`), "Metrics: hidden partitions, a disk without history and drives of programs are shown");
       const drive = await page.eval<Record<string, string>>(`Object.fromEntries([...document.querySelector(".drive-card").querySelectorAll("dl > div")].map(row => [row.querySelector("dt").textContent, row.querySelector("dd").textContent]))`);
       check(drive["Wear"] === "3 % used" && drive["Spare"] === "99 % left" && drive["Written per day"] !== "-" && /TB/.test(drive["Written in total"] ?? ""), `Metrics: a drive card shows wear, spare and writes (${JSON.stringify(drive)})`);
       // The tabs work from the keyboard.

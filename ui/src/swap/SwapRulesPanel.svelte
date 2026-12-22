@@ -192,7 +192,7 @@
   .swap-rule { display: grid; gap: 4px; padding: 6px 8px; border-radius: 4px; }
   .swap-rule:nth-child(odd) { background: color-mix(in srgb, var(--karatala-color-text) 5%, transparent); }
   .swap-rule.off .rule-row > :not(:first-child) { opacity: 0.6; }
-  .swap-rule.invalid { box-shadow: inset 3px 0 0 var(--karatala-color-danger); }
+  .swap-rule.invalid { box-shadow: inset 3px 0 0 var(--theme-status-delete); }
   .rule-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
   .key-button { display: inline-flex; min-width: 70px; padding: 0; border: none; background: none; cursor: pointer; }
   .key-button:focus-visible { outline: 2px solid var(--karatala-color-accent); outline-offset: 2px; border-radius: 4px; }
@@ -201,11 +201,11 @@
   /* A narrow window scrolls the mini keyboard sideways instead of cutting its last keys. */
   .rule-picker { min-width: 0; padding: 6px 0 4px; overflow-x: auto; }
   .rule-error, .rule-warning { margin: 0; font-size: var(--ui-font-small); }
-  .rule-error { color: var(--karatala-color-danger); }
+  .rule-error { color: var(--theme-status-delete); }
   .rule-warning { color: var(--karatala-color-muted); }
   .rule-warning::before { content: "⚠ "; }
   .swap-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 10px; }
   .swap-message { flex: 1 1 200px; margin: 0; }
-  .swap-message.error { color: var(--karatala-color-danger); }
+  .swap-message.error { color: var(--theme-status-delete); }
   .swap-message.ok { color: var(--karatala-color-muted); }
 </style>

@@ -1729,6 +1729,13 @@ class AKApp extends AKBase {
     return pluginInstance.GetHistoryJson(requestText)
   }
 
+  GetDriveVolumesForSettings() {
+    pluginInstance := this._findPluginInstanceById("MetricsLogger")
+    if (!pluginInstance || !HasMethod(pluginInstance, "GetDriveVolumesJson"))
+      return this._jsonAtomicResult(false, "Metrics Logger plugin is not loaded")
+    return pluginInstance.GetDriveVolumesJson()
+  }
+
   GetSyntheticWorkspaceSettingsService() {
     if (!IsObject(this._syntheticWorkspaceSettings)) {
       SplitPath(this.GetConfigFilePath(), , &configDirectory)

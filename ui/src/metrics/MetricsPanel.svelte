@@ -8,6 +8,7 @@
   import TabSurface from "@karatala/ui/UiTabSurface.svelte";
   import TableRow from "@karatala/ui/UiTableRow.svelte";
   import MetricsChart, { type ChartSeries } from "./MetricsChart.svelte";
+  import { driveCards, otherVolumes, statusText, type DriveCard, type DriveVolumesReply, type VolumeView } from "./drives";
   import { appStats, driveName, pathHints, driveStats, hourSeries, hourValues, periodOf, sumTotals, writtenPerDay, type AppStats, type DriveStats, type MetricsKind, type MetricsReply, type PeriodKind, type SeriesPoint } from "./history";
   import { formatAxisSize, formatHour, formatNumber, formatSize, seriesSummary, tickHoursOf, tickLabelOf } from "./format";
   import type { SettingsStore } from "../settings/store.svelte";
@@ -105,6 +106,18 @@
 
   // --- Drives ---
   const drives = $derived(driveStats(replies.drives ?? [], replies.driveState ?? []));
+  const historyByName = $derived(new Map(drives.map(drive => [drive.name, drive])));
+  let volumesReply = $state.raw<DriveVolumesReply | null>(null);
+  // Disks and volumes are the state now, read when the Drives tab opens. The host keeps a reply 30 seconds, so switching tabs is cheap.
+  $effect(() => {
+    if (tab !== "drives") return;
+    let current = true;
+    store.host.getDriveVolumes().catch((failure: Error): DriveVolumesReply => ({ ok: false, error: failure.message })).then(reply => { if (current) volumesReply = reply; });
+    return () => { current = false; };
+  });
+  const cards = $derived(driveCards(drives.map(drive => drive.name), volumesReply));
+  const programVolumes = $derived(otherVolumes(volumesReply));
+  const diskLine = (card: DriveCard) => [card.disk ? `Disk ${formatSize(card.disk.size)}` : "", card.disk?.bus ?? "", card.model, card.serial].filter(Boolean).join(" · ");
   const stateOf = (drive: DriveStats, metric: string) => drive.state.get(metric)?.value ?? null;
 
   function driveProblems(drive: DriveStats): string {
@@ -222,18 +235,36 @@
         {#if !loading && !apps.length}<p class="empty">No programs in this period.</p>{/if}
       {/if}
     {:else}
-      {#if !loading && !drives.length}<p class="empty">No drive data yet. Drives are read every 5 minutes while SMART reading works.</p>{/if}
+      {#if !loading && !cards.length}<p class="empty">No drive data yet. Drives are read every 5 minutes while SMART reading works.</p>{/if}
+      {#if volumesReply && !volumesReply.ok}<p class="metrics-error" role="alert">{volumesReply.error || "The disks could not be read."}</p>{/if}
       <div class="drive-grid">
-        {#each drives as drive (drive.name)}
-          {@const label = driveName(drive.name)}
-          {@const temperature = hourSeries(drive.temperature, period.startHour, period.endHour)}
-          {@const problems = driveProblems(drive)}
-          <article class="drive-card" aria-label={`Drive ${label.model}`}>
+        {#each cards as card (card.historyName || `disk-${card.disk?.number}`)}
+          {@const drive = historyByName.get(card.historyName)}
+          {@const problems = drive ? driveProblems(drive) : ""}
+          <article class="drive-card" class:offline={card.status !== "connected"} aria-label={`Drive ${card.volumes.map(volume => volume.name).join(" ") || card.model}`}>
             <header>
-              <h3>{label.model}</h3>
-              {#if label.serial}<span class="hint">{label.serial}</span>{/if}
-              <span class={["drive-health", problems ? "bad" : "good"]}>{problems ? `Problem: ${problems}` : "No SMART errors or warnings"}</span>
+              <h3 class="drive-title">{card.volumes.length ? card.volumes.map(volume => volume.name).join("  ") : card.model}</h3>
+              <span class="drive-line">{diskLine(card)}</span>
             </header>
+            {#each card.volumes as volume (volume.name)}
+              <div class="volume">
+                <div class="volume-head">
+                  {#if card.volumes.length > 1}<span class="volume-name">{volume.name}</span>{/if}
+                  {#if volume.label}<span class="volume-label">{volume.label}</span>{/if}
+                  <span class="volume-numbers">{formatSize(volume.free)} free of {formatSize(volume.size)}</span>
+                </div>
+                <div class="volume-bar" role="meter" aria-label={`${volume.name} used`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(volume.usedShare * 100)} aria-valuetext={`${formatSize(volume.used)} used of ${formatSize(volume.size)}`}>
+                  <span class:full={volume.usedShare >= 0.9} style:width={`${(volume.usedShare * 100).toFixed(1)}%`}></span>
+                </div>
+                <span class="volume-detail">{formatSize(volume.used)} used · {volume.fileSystem}{volume.otherDisks.length ? ` · also on disk ${volume.otherDisks.join(", ")}` : ""}</span>
+              </div>
+            {/each}
+            {#if card.hidden.length}<span class="volume-detail">{card.hidden.length} {card.hidden.length === 1 ? "partition" : "partitions"} without a letter, {formatSize(card.hidden.reduce((sum, volume) => sum + volume.size, 0))}</span>{/if}
+            {#if card.status === "connected" && !card.volumes.length && !card.hidden.length}<span class="volume-detail">No volumes that Windows can read.</span>{/if}
+            {#if statusText(card)}<p class="drive-status">{statusText(card)}</p>{/if}
+            {#if drive}
+            {@const temperature = hourSeries(drive.temperature, period.startHour, period.endHour)}
+            <span class={["drive-health", problems ? "bad" : "good"]}>{problems ? `Problem: ${problems}` : "No SMART errors or warnings"}</span>
             <dl>
               <div><dt>Wear</dt><dd>{stateOf(drive, "Endurance used") === null ? "-" : `${formatNumber(stateOf(drive, "Endurance used"))} % used`}</dd></div>
               <div><dt>Spare</dt><dd>{stateOf(drive, "Spare available") === null ? "-" : `${formatNumber(stateOf(drive, "Spare available"))} % left`}</dd></div>
@@ -243,9 +274,19 @@
               <div><dt>Written in total</dt><dd>{formatSize(stateOf(drive, "Lifetime host writes"))}</dd></div>
             </dl>
             <MetricsChart title="Temperature" {hours} series={chartSeries(temperature)} format={temperatureFormat} tickHours={ticks} {tickLabel} {hourLabel} summary={seriesSummary(temperature, temperatureFormat)} height={120} />
+            {:else}
+            <p class="drive-status">No SMART history for this disk yet.</p>
+            {/if}
           </article>
         {/each}
       </div>
+      {#if programVolumes.length}
+        <div class="program-volumes">
+          <h3>Drives of programs</h3>
+          <p class="hint">These letters belong to programs (for example a cloud drive), not to a disk.</p>
+          {#each programVolumes as volume (volume.name)}<p class="volume-detail"><span class="volume-name small">{volume.name}</span> {volume.label} · {formatSize(volume.free)} free of {formatSize(volume.size)}</p>{/each}
+        </div>
+      {/if}
     {/if}
   </div>
 </section>
@@ -259,7 +300,7 @@
   .chevron { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   .period-label { min-width: 150px; text-align: center; font-weight: var(--ui-weight-strong); font-variant-numeric: tabular-nums; }
   .period-note, .hint, .table-count, .empty { color: var(--karatala-color-muted); font-size: var(--ui-font-small); font-weight: normal; }
-  .metrics-error { margin: 0; color: var(--karatala-color-danger); }
+  .metrics-error { margin: 0; color: var(--theme-status-delete); }
   .chart-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px; }
   .top-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 16px; }
   .top-list h3, .drive-card h3 { margin: 0 0 4px; font-size: var(--ui-font-normal); }
@@ -281,10 +322,24 @@
   .table-scroller :global(.ui-table-row) { min-height: 24px; }
   .drive-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 16px; }
   .drive-card { display: grid; gap: 8px; min-width: 0; padding: 10px; border: 1px solid var(--karatala-color-edge); border-radius: 6px; }
-  .drive-card header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
-  .drive-health { flex-basis: 100%; font-size: var(--ui-font-small); }
+  .drive-card.offline { border-style: dashed; }
+  .drive-card header { display: grid; gap: 2px; }
+  .drive-title { font-size: 18px !important; font-weight: var(--ui-weight-strong); white-space: pre; }
+  .drive-line, .volume-detail, .drive-status { margin: 0; color: var(--karatala-color-muted); font-size: var(--ui-font-small); overflow-wrap: anywhere; }
+  .volume { display: grid; gap: 3px; }
+  .volume-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+  .volume-name { font-size: 15px; font-weight: var(--ui-weight-strong); }
+  .volume-name.small { font-size: inherit; }
+  .volume-label { min-width: 0; overflow: hidden; font-weight: var(--ui-weight-strong); text-overflow: ellipsis; white-space: nowrap; }
+  .volume-numbers { margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .volume-bar { height: 8px; overflow: hidden; border-radius: 4px; background: color-mix(in srgb, var(--karatala-color-text) 12%, transparent); }
+  /* Used space in the text color, as a calm gray; a volume that is 90 % full turns red. */
+  .volume-bar span { display: block; height: 100%; border-radius: 4px; background: color-mix(in srgb, var(--karatala-color-text) 60%, transparent); }
+  .volume-bar span.full { background: var(--theme-status-delete); }
+  .program-volumes { display: grid; gap: 4px; }
+  .program-volumes h3 { margin: 0; font-size: var(--ui-font-normal); }  .drive-health { flex-basis: 100%; font-size: var(--ui-font-small); }
   .drive-health.good { color: var(--karatala-color-muted); }
-  .drive-health.bad { color: var(--karatala-color-danger); font-weight: var(--ui-weight-strong); }
+  .drive-health.bad { color: var(--theme-status-delete); font-weight: var(--ui-weight-strong); }
   dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 6px 12px; margin: 0; }
   dt { color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
   dd { margin: 0; font-variant-numeric: tabular-nums; }

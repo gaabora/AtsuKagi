@@ -2,6 +2,7 @@
 #Include MetricsLogger\WindowsMetricsCommand.ahk
 #Include MetricsLogger\WindowsMetricsHistory.ahk
 #Include MetricsLogger\MetricsSmartData.ahk
+#Include MetricsLogger\WindowsDriveVolumes.ahk
 
 class MetricsLogger extends AKPlugin {
   __DescribePlugin() {
@@ -83,6 +84,19 @@ class MetricsLogger extends AKPlugin {
     return jsongo.Stringify(Map("ok", true, "rows", rows))
   }
 
+  ; Disks and volumes now, for the drive cards (WindowsDriveVolumes). The read takes a few milliseconds; a reply is kept 30 seconds, so a
+  ; page that asks again does not read the devices again. It works when collection is off too: it reads no history and writes nothing.
+  static DRIVE_CACHE_MS := 30000
+  _driveReply := 0
+  GetDriveVolumesJson() {
+    if (IsObject(this._driveReply) && A_TickCount - this._driveReply.at < MetricsLogger.DRIVE_CACHE_MS)
+      return this._driveReply.text
+    try text := jsongo.Stringify(WindowsDriveVolumes.ReplyMap(WindowsDriveVolumes.Read(), FormatTime(A_NowUTC, "yyyy-MM-ddTHH:mm:ssZ")))
+    catch Error as failure
+      return MetricsLogger._historyReply("The disks could not be read: " failure.Message)
+    this._driveReply := {at: A_TickCount, text: text}
+    return text
+  }
   static _historyReply(error) => jsongo.Stringify(Map("ok", false, "error", error))
 
   ShowMetricsReport() {

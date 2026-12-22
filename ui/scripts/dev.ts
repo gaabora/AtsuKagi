@@ -40,7 +40,7 @@ function reply(text: string, type: string): Response {
 }
 
 /**
- * The settings the running app last sent to its page, for ?source=debug. AKGui writes them to _debug.js at the repository root (debug builds).
+ * The settings the running app last sent to its page, for the default preview. AKGui writes them to _debug.js at the repository root (debug builds).
  * The file is read as text and only the JSON after "const state =" is parsed; it is never run. The page shows it read only.
  */
 async function readSnapshot(): Promise<Response> {
@@ -56,7 +56,7 @@ async function readSnapshot(): Promise<Response> {
 }
 
 /**
- * Metrics history for ?source=debug: the same read-only queries as the Metrics Logger plugin (src/metrics/history.ts), on metrics-history.sqlite3
+ * Metrics history for the snapshot preview: the same read-only queries as the Metrics Logger plugin (src/metrics/history.ts), on metrics-history.sqlite3
  * at the repository root. The database is opened read only, values are bound, and the server listens on 127.0.0.1 only.
  */
 function readMetrics(text: string): Response {
@@ -80,8 +80,30 @@ function readMetrics(text: string): Response {
   }
 }
 
-await rebuild();
-const server = Bun.serve({
+/**
+ * Disks and volumes now for the snapshot preview: scripts/drives.ahk runs the same reader as the GetDriveVolumes host call (read only, no
+ * administrator rights). AutoHotkey comes from HARIBOL_AHK or "haribol.paths.ahkRuntime" in .vscode/settings.json. A reply is kept 30 seconds.
+ */
+let drivesCache: { at: number; text: string } | null = null;
+async function readDrives(): Promise<Response> {
+  const headers = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" };
+  if (drivesCache && Date.now() - drivesCache.at < 30_000) return new Response(drivesCache.text, { headers });
+  let runtime = process.env.HARIBOL_AHK ?? "";
+  if (!runtime) {
+    const settings = Bun.file(join(root, "..", ".vscode", "settings.json"));
+    if (await settings.exists()) runtime = /"haribol\.paths\.ahkRuntime"\s*:\s*"([^"]+)"/.exec(await settings.text())?.[1] ?? "";
+  }
+  if (!runtime || !existsSync(runtime)) return Response.json({ ok: false, error: "AutoHotkey was not found. Set HARIBOL_AHK to AutoHotkey64.exe to see the disks in the preview." }, { headers });
+  const child = Bun.spawn([runtime, "/ErrorStdOut=UTF-8", join(root, "scripts", "drives.ahk")], { stdout: "pipe", stderr: "pipe" });
+  const timer = setTimeout(() => child.kill(), 10_000);
+  const text = await new Response(child.stdout).text();
+  clearTimeout(timer);
+  if ((await child.exited) !== 0 || !text.startsWith("{")) return Response.json({ ok: false, error: "The disks could not be read." }, { headers });
+  drivesCache = { at: Date.now(), text };
+  return new Response(text, { headers });
+}
+
+await rebuild();const server = Bun.serve({
   hostname: "127.0.0.1",
   port,
   async fetch(request, current) {
@@ -102,6 +124,7 @@ const server = Bun.serve({
     }
     if (pathname === "/__dev/state") return readSnapshot();
     if (pathname === "/__dev/metrics") return readMetrics(url.searchParams.get("request") ?? "");
+    if (pathname === "/__dev/drives") return readDrives();
     if (pathname === "/assets/settings.js") return reply(assets.js, "text/javascript");
     if (pathname === "/assets/settings.css") return reply(assets.css, "text/css");
     return new Response("Not found", { status: 404 });
@@ -115,5 +138,5 @@ function changed(): void {
 }
 watch(join(root, "src"), { recursive: true }, changed);
 watch(root, (_event, name) => { if (name === "index.html") changed(); });
-console.log(`Settings preview: ${server.url.href}`);
-console.log(`Real settings, read only (from _debug.js): ${server.url.href}?source=debug`);
+console.log(`Settings preview, real settings read only (from _debug.js): ${server.url.href}`);
+console.log(`Examples that can be changed: ${server.url.href}?source=examples`);

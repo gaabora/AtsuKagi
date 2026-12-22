@@ -5,7 +5,8 @@ import { EXAMPLE_ACTIONS, createSettingsDevData, exampleAutomations, exampleRunt
 import type { FieldDescriptor, SettingsState } from "../settings/types";
 import type { Automation, AutomationRuntime } from "../automations/types";
 import type { MetricsReply, MetricsRequest } from "../metrics/history";
-import { exampleMetrics } from "../metrics/examples";
+import { exampleDriveVolumes, exampleMetrics } from "../metrics/examples";
+import type { DriveVolumesReply } from "../metrics/drives";
 import { riskyHotkeyMessage, riskyHotkeyReason } from "../settings/hotkeys";
 import { checkRules, rulesValid, type SwapRule, type SwapRulesReply } from "../swap/rules";
 
@@ -171,6 +172,15 @@ export class BrowserMockBridge implements HostBridge {
   }
 
   /** The snapshot preview reads the real history through scripts/dev.ts; the examples make their own. */
+  async getDriveVolumes(): Promise<DriveVolumesReply> {
+    if (!this.readOnly) return exampleDriveVolumes();
+    try {
+      return await fetch("/__dev/drives", { cache: "no-store" }).then(response => response.json()) as DriveVolumesReply;
+    } catch (error) {
+      return { ok: false, error: `The preview server did not return the disks: ${(error as Error).message}` };
+    }
+  }
+
   async getMetricsHistory(request: MetricsRequest): Promise<MetricsReply> {
     if (!this.readOnly) return exampleMetrics(request);
     try {

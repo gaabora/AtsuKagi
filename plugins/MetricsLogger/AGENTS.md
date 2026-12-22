@@ -25,6 +25,7 @@
 
 - Use **Metrics Report** in the tray menu. Select Hour, Day, or Month, and use Previous and Next to change the period.
 - The settings page (ui/src/metrics) shows Overview, Programs, and Drives. It reads the history through `GetHistoryJson`: a new read-only connection, fixed queries with bound values, at most 32 days and 20000 rows. Keep `HISTORY_SQL` equal to `METRICS_SQL` in ui/src/metrics/history.ts.
+- The drive cards show the volumes of each disk now through `GetDriveVolumesJson` (`WindowsDriveVolumes.ahk`): DeviceIoControl only, no WMI and no administrator rights; network and CD drives are not read; a reply is kept 30 seconds. NVMe serial numbers come from the controller data, so they match the SMART names. A history drive gets volumes only by serial number (`ui/src/metrics/drives.ts`). Volumes of programs (not `\Device\HarddiskVolumeN`) belong to no disk. Sizes are never written to the history.
 
 ## Verification
 

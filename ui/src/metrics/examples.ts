@@ -1,5 +1,6 @@
 // Example metrics history for the browser preview and e2e: the shape of metrics-history.sqlite3, made from the hour number, so every run is the same.
 // Data exists for the last 9 days up to now, with a gap of 10 hours (Haribol not running) that starts 30 hours ago.
+import type { DriveVolumesReply } from "./drives";
 import { METRICS_SQL, hourKey, requestError, type MetricsReply, type MetricsRequest } from "./history";
 
 const GB = 1_000_000_000;
@@ -65,3 +66,26 @@ export function exampleMetrics(request: MetricsRequest, now = hourKey(new Date()
 
 /** Keeps the SQL in view for readers of this file: the examples follow the columns of these queries. */
 export const EXAMPLE_COLUMNS = METRICS_SQL;
+
+/**
+ * Example disks and volumes now: the NVMe drive holds C: and a boot partition without a letter, the SATA drive holds D: and E:,
+ * one more connected disk has no history, and an example program drive has a letter but no disk.
+ */
+export function exampleDriveVolumes(): DriveVolumesReply {
+  return {
+    ok: true, readAt: new Date().toISOString(),
+    disks: [
+      { number: 0, model: "Example NVMe 1TB", serial: "EX0001", bus: "NVMe", size: 1000.2 * GB, removable: false },
+      { number: 1, model: "Example SATA 2TB", serial: "EX0002", bus: "SATA", size: 2000.4 * GB, removable: false },
+      { number: 2, model: "Example USB Stick", serial: "EX0003", bus: "USB", size: 64.1 * GB, removable: true },
+    ],
+    volumes: [
+      { letters: ["C:\\"], label: "System", fileSystem: "NTFS", size: 999 * GB, free: 312.4 * GB, disks: [0], virtual: false },
+      { letters: [], label: "", fileSystem: "FAT32", size: 0.1 * GB, free: 0.07 * GB, disks: [0], virtual: false },
+      { letters: ["D:\\"], label: "Games", fileSystem: "NTFS", size: 1500 * GB, free: 96.2 * GB, disks: [1], virtual: false },
+      { letters: ["E:\\"], label: "Backup", fileSystem: "NTFS", size: 500.3 * GB, free: 410 * GB, disks: [1], virtual: false },
+      { letters: ["F:\\"], label: "STICK", fileSystem: "exFAT", size: 64 * GB, free: 51 * GB, disks: [2], virtual: false },
+      { letters: ["G:\\"], label: "Example Cloud", fileSystem: "FAT32", size: 16 * GB, free: 9 * GB, disks: [], virtual: true },
+    ],
+  };
+}

@@ -2,6 +2,7 @@
 // Host method names must stay equal to the callbacks that includes/AKGui.ahk registers with AddCallbackToScript.
 
 import type { MetricsReply, MetricsRequest } from "../metrics/history";
+import type { DriveVolumesReply } from "../metrics/drives";
 import type { SwapRule, SwapRulesReply } from "../swap/rules";
 
 export interface HostResult { ok?: boolean | number; success?: boolean | number; error?: string; [key: string]: unknown }
@@ -17,6 +18,8 @@ export interface HostBridge {
   getAutomations(): Promise<HostResult>;
   /** Reads the Metrics Logger history (read only, one period of at most 32 days). */
   getMetricsHistory(request: MetricsRequest): Promise<MetricsReply>;
+  /** Disks and volumes now (Metrics Logger, read only). */
+  getDriveVolumes(): Promise<DriveVolumesReply>;
   /** Swap Buttons Handler rules with their errors and warnings. */
   getSwapRules(): Promise<SwapRulesReply>;
   /** Saves the rules only when all are valid; otherwise ok is false and each rule carries its errors. */
@@ -135,6 +138,7 @@ export class AhkHostBridge implements HostBridge {
   setPluginDebugLevel(pluginId: string, level: number) { return this.callParsed("SetPluginDebugLevel", `${pluginId || ""}`, JSON.stringify(Number(level))); }
   getAutomations() { return this.callParsed("GetAutomations"); }
   async getMetricsHistory(request: MetricsRequest): Promise<MetricsReply> { return await this.callParsed("GetMetricsHistory", JSON.stringify(request)) as MetricsReply; }
+  async getDriveVolumes(): Promise<DriveVolumesReply> { return await this.callParsed("GetDriveVolumes") as DriveVolumesReply; }
   async getSwapRules(): Promise<SwapRulesReply> { return await this.callParsed("GetSwapRules") as SwapRulesReply; }
   async saveSwapRules(rules: SwapRule[]): Promise<SwapRulesReply> { return await this.callParsed("SaveSwapRules", JSON.stringify({ rules })) as SwapRulesReply; }
   saveAutomations(automationData: unknown) { return this.callParsed("SaveAutomations", JSON.stringify(automationData)); }

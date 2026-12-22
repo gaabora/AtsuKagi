@@ -97,6 +97,7 @@ class AKGui extends AKBase {
     nw.AddCallbackToScript("RunSyntheticWorkspaceSettingsAction", (wv, command:="", requestId:="") => this._queueSyntheticWorkspaceSettingsAction(nw, command, requestId))
     nw.AddCallbackToScript("GetAutomations", (wv, *) => this.App.GetAutomationsForSettings())
     nw.AddCallbackToScript("GetMetricsHistory", (wv, requestJson:="") => this.App.GetMetricsHistoryForSettings(requestJson))
+    nw.AddCallbackToScript("GetDriveVolumes", (wv) => this.App.GetDriveVolumesForSettings())
     nw.AddCallbackToScript("GetSwapRules", (wv, *) => this.App.GetSwapRulesForSettings())
     nw.AddCallbackToScript("SaveSwapRules", (wv, payload:="") => this.App.SaveSwapRulesFromSettings(payload))
     nw.AddCallbackToScript("SaveAutomations", (wv, payload:="") => this.App.SaveAutomationsFromSettings(payload))

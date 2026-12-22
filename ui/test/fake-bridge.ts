@@ -10,6 +10,7 @@ export function createFakeBridge(overrides: Partial<HostBridge> = {}): HostBridg
     saveGeneralSetting: ok, savePluginSetting: ok, togglePlugin: ok, setPluginDebugLevel: ok,
     getAutomations: async () => ({ ok: true, automations: [], availableActions: [], runtime: {} }),
     getMetricsHistory: async () => ({ ok: true, rows: [] }),
+    getDriveVolumes: async () => ({ ok: true, disks: [], volumes: [] }),
     getSwapRules: async () => ({ ok: true, rules: [], paused: false, suspendHotkey: "^#!Esc" }),
     saveSwapRules: async rules => ({ ok: true, rules: rules.map(rule => ({ ...rule, errors: [], warnings: [] })) }),
     saveAutomations: ok, runAutomation: ok, testAutomationAction: ok, enableAutomation: ok, disableAutomation: ok, toggleAutomation: ok,
