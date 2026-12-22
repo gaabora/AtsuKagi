@@ -29,4 +29,6 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: var(--theme-
 /* A card of settings rows, used by settings sections, plugin actions and plugin panels. */
 .settings-group { padding: 4px 16px 8px; margin-bottom: 14px; border-radius: var(--karatala-radius-control, 5px); background: var(--theme-workbench-surface); }
 .settings-group > h2 { margin: 10px 0 2px; font-size: 13px; font-weight: var(--ui-weight-strong); color: var(--theme-workbench-muted); }
-.settings-group .setting-row + .setting-row { border-top: 1px solid color-mix(in srgb, var(--theme-workbench-border) 45%, transparent); }
+/* Rows of a card as in the Rachana Keyboard shortcuts: no lines between them, every second row is a little darker. */
+.settings-group .setting-row { margin: 0 -8px; padding: 5px 8px; border-radius: var(--karatala-radius-control, 5px); }
+.settings-group :nth-child(odd of .setting-row) { background: color-mix(in srgb, var(--theme-workbench-foreground) 4%, transparent); }

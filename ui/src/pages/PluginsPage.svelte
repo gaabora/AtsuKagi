@@ -54,8 +54,8 @@
 
 <style>
   .plugin-list { padding: 4px 16px; border-radius: var(--karatala-radius-control, 5px); background: var(--theme-workbench-surface); }
-  .plugin-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(180px, 240px); align-items: center; gap: 4px 20px; padding: 10px 0; }
-  .plugin-row + .plugin-row { border-top: 1px solid color-mix(in srgb, var(--theme-workbench-border) 45%, transparent); }
+  .plugin-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(180px, 240px); align-items: center; gap: 4px 20px; margin: 0 -8px; padding: 5px 8px; border-radius: var(--karatala-radius-control, 5px); }
+  .plugin-row:nth-child(odd) { background: color-mix(in srgb, var(--theme-workbench-foreground) 4%, transparent); }
   .plugin-name { display: grid; gap: 2px; min-width: 0; }
   .plugin-name small { color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
   .plugin-level { display: flex; align-items: center; gap: 8px; min-width: 0; }

@@ -18,7 +18,7 @@
 
   const COPY_ICON = "M16 1H4a2 2 0 0 0-2 2v14h2V3h12V1zm3 4H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 16H8V7h11v14z";
   const DOWN_ICON = "M11 4h2v12l5.5-5.5 1.42 1.42L12 19.84l-7.92-7.92L5.5 10.5 11 16V4z";
-  const HELP = "Each level also shows the more important levels. New lines scroll into view; scroll up to pause, and use Newest to continue. Click a line to show its full text. Right-click a line or press Ctrl+C on it to copy it. Up and Down move between lines.";
+  const HELP = "Each level also shows the more important levels. New lines scroll into view; scroll up to pause, and use Newest to continue. Long lines wrap, and you can select their text. Right-click a line or press Ctrl+C on it to copy it. Up and Down move between lines.";
 
   let levelFilter = $state<LevelFilterValue>("4");
   let source = $state(ALL_SOURCES);
@@ -28,7 +28,6 @@
   let scroller = $state<HTMLDivElement>();
   let follow = $state(true);
   let pausedAfterId = $state(-1);
-  let expanded = $state<Record<string, boolean>>({});
   let focusKey = $state("");
   let menu = $state<{ line: LogLine; left: number; top: number; anchor: HTMLElement | null } | null>(null);
   let menuOrigin: HTMLElement | null = null;
@@ -81,11 +80,6 @@
     if (target) void store.goTo(target);
   }
 
-  function toggle(line: LogLine): void {
-    focusKey = line.key;
-    expanded[line.key] = !expanded[line.key];
-  }
-
   async function copy(text: string, count: number): Promise<void> {
     try {
       await navigator.clipboard.writeText(text);
@@ -96,7 +90,7 @@
     }
   }
 
-  function onRowKey(event: KeyboardEvent & { currentTarget: HTMLButtonElement }, line: LogLine): void {
+  function onRowKey(event: KeyboardEvent & { currentTarget: HTMLElement }, line: LogLine): void {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c") {
       event.preventDefault();
       void copy(formatLogLine(line), 1);
@@ -104,7 +98,7 @@
     }
     if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key) || !scroller) return;
     event.preventDefault();
-    const buttons = [...scroller.querySelectorAll<HTMLButtonElement>(".log-message")];
+    const buttons = [...scroller.querySelectorAll<HTMLElement>(".log-message")];
     const idx = buttons.indexOf(event.currentTarget);
     const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : idx + (event.key === "ArrowUp" ? -1 : 1);
     const button = buttons[Math.max(0, Math.min(buttons.length - 1, next))];
@@ -154,12 +148,14 @@
             <span role="columnheader"><span class="hidden-label">Actions</span></span>
           </div>
           {#each shown as line (line.key)}
-            <TableRow class={`log-row${expanded[line.key] ? " expanded" : ""}`} oncontextmenu={event => openMenu(event, line)}>
+            <TableRow class="log-row" oncontextmenu={event => openMenu(event, line)}>
               <span role="cell" class="log-time" title={line.time}>{shortTime(line.time)}</span>
               <span role="cell" class={`log-level level-${line.level}`}>{levelName(line.level)}</span>
               <span role="cell" class="log-source" title={line.source}>{line.source ?? ""}</span>
               <span role="cell" class={`log-text level-${line.level}`}>
-                <Button variant="row" class="log-message" title={expanded[line.key] ? undefined : line.text} aria-expanded={Boolean(expanded[line.key])} data-key={line.key} tabindex={line.key === tabKey ? 0 : -1} onclick={() => toggle(line)} onkeydown={event => onRowKey(event, line)}><span class="log-message-text">{line.text}</span></Button>
+                <!-- The full text, wrapped, as plain text: a click selects it and changes nothing else. The focus moves with Up and Down. -->
+                <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_static_element_interactions -->
+                <span class="log-message" data-key={line.key} tabindex={line.key === tabKey ? 0 : -1} onfocus={() => focusKey = line.key} onkeydown={event => onRowKey(event, line)}>{line.text}</span>
               </span>
               <span role="cell" class="log-actions">
                 {#if line.settingRef}
@@ -221,15 +217,14 @@
   .log-level { font-weight: var(--ui-weight-strong); }
   .log-source { color: var(--karatala-color-muted); }
   .log-text { padding-right: 0; }
-  .logs-scroller :global(.log-message) { display: block; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: default; }
+  /* Rows grow with their text. The first line of the text stays where it is in a one-line row. */
+  .logs-scroller :global(.log-row) { height: auto; align-items: start; }
+  .logs-scroller :global(.log-row > span) { height: auto; min-height: var(--ui-row-height); }
+  .log-message { display: block; width: 100%; padding-block: calc((var(--ui-row-height) - 1lh) / 2); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; cursor: text; outline: none; }
+  .logs-scroller :global(.log-row:has(.log-message:focus-visible)) { box-shadow: inset 0 0 0 2px var(--karatala-color-accent); }
   .log-actions { justify-content: flex-end; gap: 0; padding: 0 2px; }
   .logs-scroller :global(.log-copy) { opacity: 0; }
   .logs-scroller :global(.log-row:is(:hover, :focus-within) .log-copy) { opacity: 1; }
-  .logs-scroller :global(.log-row.expanded) { height: auto; align-items: start; }
-  .logs-scroller :global(.log-row.expanded > span) { height: auto; min-height: var(--ui-row-height); }
-  /* The first line keeps the place it has in a closed row. Only the message text keeps its own spaces and line breaks; the spaces between the button parts stay collapsed, so the text does not move to the right. */
-  .logs-scroller :global(.log-row.expanded .log-message) { padding-block: calc((var(--ui-row-height) - 1lh) / 2); white-space: normal; overflow-wrap: anywhere; user-select: text; }
-  .logs-scroller :global(.log-row.expanded .log-message-text) { white-space: pre-wrap; }
   .level-0 { color: var(--theme-status-delete); }
   .level-1 { color: var(--theme-status-changed); }
   .log-level.level-2 { color: var(--karatala-color-accent); }

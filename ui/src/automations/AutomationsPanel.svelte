@@ -333,11 +333,12 @@
   .empty { display: grid; justify-items: center; gap: 8px; padding: 28px; border-radius: var(--karatala-radius-popup, 6px); background: var(--theme-workbench-surface); text-align: center; }
   .empty h3 { margin: 0; font-size: 14px; }
   .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
-  .card { display: grid; gap: 6px; padding: 8px 10px; border-radius: var(--karatala-radius-popup, 6px); background: var(--theme-workbench-surface); }
+  /* One background for the whole card, a little darker than the page in both themes; the parts inside have none of their own. */
+  .card { display: grid; gap: 6px; padding: 8px 10px; border-radius: var(--karatala-radius-popup, 6px); background: color-mix(in srgb, var(--theme-workbench-foreground) 6%, var(--theme-workbench-surface)); transition: background-color 0.12s; }
+  .card:has(:global(.card-open:hover)) { background: color-mix(in srgb, var(--theme-workbench-foreground) 9%, var(--theme-workbench-surface)); }
   .card-top, .card-bottom { display: flex; align-items: flex-start; gap: 8px; }
   .card-bottom { align-items: center; }
-  :global(.ui-row-button.card-open) { display: grid; flex: 1; gap: 3px; min-width: 0; padding: 4px 6px; border-radius: var(--karatala-radius-control, 5px); color: inherit; background: transparent; text-align: left; cursor: pointer; }
-  :global(.ui-row-button.card-open:hover) { background: var(--theme-workbench-hover); }
+  :global(.ui-row-button.card-open.card-open) { display: grid; flex: 1; gap: 3px; min-width: 0; padding: 4px 6px; border-radius: var(--karatala-radius-control, 5px); color: inherit; background: transparent; box-shadow: none; text-align: left; cursor: pointer; }
   .card-name { font-size: 14px; overflow-wrap: anywhere; }
   .line { display: grid; grid-template-columns: 56px 1fr; gap: 6px; overflow-wrap: anywhere; }
   .key { color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }

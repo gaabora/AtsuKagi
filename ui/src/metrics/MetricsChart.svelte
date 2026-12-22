@@ -1,6 +1,7 @@
 <script lang="ts">
   // Hour chart in SVG with theme colors: one line per series, a gap where an hour has no data (never a line through it, never a zero).
-  // Hover or the arrow keys show the values of one hour; a text summary under the chart says the same for screen readers.
+  // Hover or the arrow keys show the values of one hour in a tooltip, one line each; a hidden status line reads them to screen readers.
+  // The summary under the chart stays the same: the period, with its values in bold.
   // No chart library: karatala has none, and a line chart of at most 768 hours needs no more than this.
   export interface ChartSeries { label: string; values: (number | null)[]; tone: "accent" | "peak" | "muted"; dashed?: boolean }
 
@@ -88,7 +89,9 @@
   }
 
   const tipText = $derived(cursor === null ? "" : `${hourLabel(hours[cursor]!)}: ${series.map(entry => `${entry.label} ${entry.values[cursor!] === null ? "no data" : format(entry.values[cursor!]!)}`).join(", ")}`);
-  const tipLeft = $derived(cursor === null ? 0 : Math.min(Math.max(xOf(cursor), 90), width - 90));
+  /** Values with a unit ("19 GB", "41 °C", "5 %") are bold in the summary, so they are easy to find. */
+  const summaryParts = $derived(summary.split(/(\d[\d.,]*\s?(?:[KMGTP]i?B|B|°C|%)(?![\w]))/).filter(Boolean).map(text => ({ text, strong: /^\d[\d.,]*\s?(?:[KMGTP]i?B|B|°C|%)$/.test(text) })));
+  const tipLeft =$derived(cursor === null ? 0 : Math.min(Math.max(xOf(cursor), 90), width - 90));
 </script>
 
 <figure class="metrics-chart" bind:clientWidth={width}>
@@ -125,8 +128,18 @@
     {/if}
     {#if !hasData}<text class="empty" x={PAD.left + plotWidth / 2} y={PAD.top + plotHeight / 2} text-anchor="middle">No data for this period</text>{/if}
   </svg>
-  {#if cursor !== null}<div class="chart-tip" style={`left: ${tipLeft}px`}>{tipText}</div>{/if}
-  <p class="chart-summary" id={`${ids}-summary`} role="status">{cursor === null ? summary : tipText}</p>
+  {#if cursor !== null}
+    <div class="chart-tip" style={`left: ${tipLeft}px`} aria-hidden="true">
+      <strong class="tip-hour">{hourLabel(hours[cursor]!)}</strong>
+      {#each series as entry (entry.label)}
+        {@const value = entry.values[cursor]}
+        <span class={`tip-row legend-item tone-${entry.tone}`} class:dashed={entry.dashed}><i></i><span class="tip-label">{entry.label}</span><b class:no-data={value === null}>{value === null ? "no data" : format(value)}</b></span>
+      {/each}
+    </div>
+  {/if}
+  <!-- The hour under the cursor only goes to the tooltip; screen readers get it from this hidden line. The summary below does not change. -->
+  <span class="hidden-live" role="status">{tipText}</span>
+  <p class="chart-summary" id={`${ids}-summary`}>{#each summaryParts as part, idx (idx)}{#if part.strong}<b>{part.text}</b>{:else}{part.text}{/if}{/each}</p>
 </figure>
 
 <style>
@@ -152,5 +165,13 @@
   .legend-item.tone-accent, .legend-item.tone-peak, .legend-item.tone-muted { fill: none; stroke: none; }
   .cursor { stroke: color-mix(in srgb, var(--karatala-color-text) 45%, transparent); stroke-dasharray: 2 2; }
   .chart-tip { position: absolute; top: 22px; z-index: 3; max-width: 260px; padding: 4px 8px; border-radius: var(--karatala-radius-popup, 6px); color: var(--karatala-color-text); background: var(--karatala-color-surface); box-shadow: var(--ui-popup-shadow, 0 4px 16px rgb(0 0 0 / 30%)); font-size: var(--ui-font-small); pointer-events: none; transform: translateX(-50%); }
+  .chart-tip { display: grid; gap: 2px; min-width: 150px; padding: 6px 10px; }
+  .tip-hour { margin-bottom: 2px; font-weight: var(--ui-weight-strong); white-space: nowrap; }
+  .tip-row { display: grid; grid-template-columns: 14px auto 1fr; gap: 6px; fill: none; stroke: none; }
+  .tip-label { color: var(--karatala-color-muted); }
+  .tip-row b { justify-self: end; color: var(--karatala-color-text); font-weight: var(--ui-weight-strong); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .tip-row b.no-data { color: var(--karatala-color-muted); font-weight: var(--ui-weight-normal); }
+  .hidden-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .chart-summary { margin: 0; color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
+  .chart-summary b { color: var(--karatala-color-text); font-weight: var(--ui-weight-strong); font-variant-numeric: tabular-nums; }
 </style>
