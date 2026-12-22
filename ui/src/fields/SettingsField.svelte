@@ -30,7 +30,7 @@
   const unitMatch = $derived(/^(.*\S)\s*\((ms|s|sec|min|px|%|percent|dB|Hz)\)$/i.exec(`${field.label || field.key}`));
   // With no unit in the label, a description that starts with the unit ("Milliseconds to hold...", "In pixels, for...") gives it.
   const unitWords = $derived(`${field.label ?? ""}\n${field.description ?? ""}`);
-  const describedUnit = $derived(/(^|\n)milliseconds\b|\bin milliseconds\b/i.test(unitWords) ? "ms" : /(^|\n)pixels\b|\bin pixels\b/i.test(unitWords) ? "px" : undefined);
+  const describedUnit = $derived(/(^|\n)milliseconds\b|\bin milliseconds\b/i.test(unitWords) ? "ms" : /(^|\n)pixels\b|\bin pixels\b/i.test(unitWords) ? "px" : /\bin points\b/i.test(unitWords) ? "pt" : undefined);
   const unit = $derived(control === "number" || control === "range" ? unitMatch?.[2]?.replace(/^percent$/i, "%") ?? describedUnit : undefined);
   const label = $derived(unit && unitMatch ? unitMatch[1] : unit ? `${field.label || field.key}`.replace(/\s+in (milliseconds|pixels)$/i, "") : `${field.label || field.key}`);
   const suffix = $derived(unit ? (unit === "%" ? " %" : ` ${unit}`) : undefined);
