@@ -1,6 +1,7 @@
 // Finds another command that already uses a hotkey, so the recorder can warn before saving.
 // The host still has the final check (AKApp compares virtual key codes); this one compares AHK text.
 import { actionNameOf, parseHotkey } from "../settings/hotkeys";
+import { fieldControl } from "../settings/keyFields";
 import type { FieldDescriptor, HotkeyEntry, SettingsPageDescriptor } from "../settings/types";
 
 export interface FieldTarget { scope: "general" | "plugin"; pluginId?: string; field: FieldDescriptor }
@@ -36,7 +37,7 @@ function actionLabel(handler: string, pages: readonly SettingsPageDescriptor[]):
 }
 
 function hotkeyFields(page: SettingsPageDescriptor | undefined): FieldDescriptor[] {
-  return (page?.sections ?? []).flatMap(section => section.fields ?? []).filter(field => `${field.control ?? ""}`.trim().toLowerCase() === "hotkey" && `${field.value ?? ""}`.trim());
+  return (page?.sections ?? []).flatMap(section => section.fields ?? []).filter(field => fieldControl(field) === "hotkey" && `${field.value ?? ""}`.trim());
 }
 
 /** The first other assignment of the same hotkey, or null. */

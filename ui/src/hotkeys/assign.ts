@@ -3,6 +3,7 @@
 import type { SettingsStore } from "../settings/store.svelte";
 import type { PluginAction } from "../settings/types";
 import { humanizeHotkey } from "../settings/hotkeys";
+import { fieldControl, keyListOf } from "../settings/keyFields";
 import { confirmation } from "../overlays/confirm.svelte";
 import { findHotkeyOwner, type FieldTarget, type HotkeySelf } from "./conflicts";
 import type { HotkeyConflict, HotkeyRecorderModel } from "./recorder.svelte";
@@ -13,9 +14,9 @@ function saveField(store: SettingsStore, target: FieldTarget, value: string) {
   return target.scope === "general" ? store.saveGeneralFieldResult(target.field, value) : store.savePluginFieldResult(target.pluginId ?? "", target.field, value);
 }
 
-/** A field whose value is AHK modifier symbols only, such as "!+" for Alt + Shift. */
-export function isModifiersField(field: { control?: string }): boolean {
-  return `${field.control ?? ""}`.trim().toLowerCase() === "modifiers";
+/** Removes one key of a "keys" field. An empty list is allowed: the plugin then has only its fixed keys. */
+export function removeListKey(store: SettingsStore, target: FieldTarget, index: number) {
+  return saveField(store, target, keyListOf(target.field.value).filter((_, idx) => idx !== index).join(", "));
 }
 
 function fieldLabel(target: FieldTarget): string {
@@ -45,10 +46,27 @@ export function askRemoveFieldHotkey(store: SettingsStore, target: FieldTarget, 
   });
 }
 
-export function openFieldRecorder(store: SettingsStore, recorder: HotkeyRecorderModel, target: FieldTarget, trigger: HTMLElement | null): void {
-  // A field of modifier keys only ("!+") is not a hotkey: no conflicts, nothing to remove.
-  if (isModifiersField(target.field)) {
-    recorder.open({ title: `Choose ${fieldLabel(target)}`, hotkey: `${target.field.value ?? ""}`, defaultHotkey: `${target.field.default ?? ""}`, trigger, kind: "modifiers", save: value => saveField(store, target, value) });
+/** index: for a list of keys, the key to change, or the list length to add one. */
+export function openFieldRecorder(store: SettingsStore, recorder: HotkeyRecorderModel, target: FieldTarget, trigger: HTMLElement | null, index = 0): void {
+  const control = fieldControl(target.field);
+  // Modifier keys only ("!+") and held keys ("LShift") are not hotkeys: no conflicts, and they cannot be empty.
+  if (control === "modifiers" || control === "key") {
+    recorder.open({ title: `Choose ${fieldLabel(target)}`, hotkey: `${target.field.value ?? ""}`, defaultHotkey: `${target.field.default ?? ""}`, trigger, kind: control, save: value => saveField(store, target, value) });
+    return;
+  }
+  // A list of single keys ("e, f"): the recorder chooses one of them.
+  if (control === "keys") {
+    const keys = keyListOf(target.field.value);
+    const defaults = keyListOf(target.field.default);
+    recorder.open({
+      title: `${index < keys.length ? "Change" : "Add"} a key of ${fieldLabel(target)}`, hotkey: keys[index] ?? "", defaultHotkey: defaults[index] ?? "", trigger, kind: "key",
+      save: async value => {
+        if (keys.some((key, idx) => idx !== index && key.toLowerCase() === value.toLowerCase())) return { ok: false, error: `${value} is already in the list. Choose another key.` };
+        const next = [...keys];
+        next[index] = value;
+        return saveField(store, target, next.join(", "));
+      },
+    });
     return;
   }
   recorder.open({

@@ -252,6 +252,19 @@ async function main(): Promise<void> {
       const value = await page.eval<string>(`document.querySelector('.setting-row[data-field-key="SwitchModifier"] .hotkey-control')?.dataset.hotkey ?? ""`);
       check(value === "^!" && await page.eval<boolean>(`!document.querySelector(".recorder")`), `Switch keys: Ctrl + Alt is saved as "^!" (${value})`);
     }
+    // A held key of WinDrag: one key, a modifier with its side counts, and it saves without the risky check.
+    await openPage(page, "WinDrag");
+    const stickyKey = `document.querySelector('.setting-row[data-field-key="StickyResizeModifier"] .hotkey-assign')`;
+    if (await page.click(stickyKey, "WinDrag: Sticky resize modifier")) {
+      await waitFor(() => page.eval<boolean>(`!!document.querySelector(".recorder")`), "recorder for the held key");
+      await page.click(`[...document.querySelectorAll(".recorder button")].find(button => button.textContent.trim() === "Manual Setup")`, "Held key: Manual Setup tab");
+      await page.click(`[...document.querySelectorAll(".recorder-manual button")].find(button => button.textContent.trim() === "RCtrl")`, "Held key: RCtrl");
+      await page.click(`[...document.querySelectorAll(".recorder button")].find(button => button.textContent.trim() === "Save")`, "Held key: Save");
+      await sleep(400);
+      const value = await page.eval<string>(`document.querySelector('.setting-row[data-field-key="StickyResizeModifier"] .hotkey-control')?.dataset.hotkey ?? ""`);
+      check(value === "RCtrl" && await page.eval<boolean>(`!document.querySelector(".recorder")`), `Held key: Right Ctrl alone is saved as "RCtrl" (${value})`);
+    }
+    await openPage(page, "Workspaces");
     const assign = `document.querySelector(".action-row .hotkey-control .hotkey-assign")`;
     if (await page.click(assign, "Workspaces: hotkey button")) {
       await recordManual(page, ["Ctrl", "Alt"], "K", "Workspaces");

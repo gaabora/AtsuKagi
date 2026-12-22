@@ -10,6 +10,8 @@ export interface FieldDescriptor {
   description?: string;
   type?: string;
   control?: string;
+  /** A key control that the old settings window does not know: "modifiers" ("!+"), "key" (one held key, "LShift") or "keys" ("e, f"). It wins over control here. */
+  keyKind?: string;
   value?: FieldValue;
   default?: FieldValue;
   options?: FieldOption[];

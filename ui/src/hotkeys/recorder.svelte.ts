@@ -25,8 +25,23 @@ export interface RecorderRequest {
   remove?(trigger: HTMLElement | null): void;
   /** Finds another command that uses the hotkey. */
   findConflict?(hotkey: string): HotkeyConflict | null;
-  /** "modifiers": a setting that holds only modifier keys, such as "!+" for Alt + Shift. It is not a hotkey, so it has no conflicts and no risky check. */
-  kind?: "hotkey" | "modifiers";
+  /**
+   * "modifiers": a setting that holds only modifier keys, such as "!+" for Alt + Shift.
+   * "key": a setting that holds one key that is held or pressed alone, such as "LShift" or "e"; a modifier is one of its keys, with its side.
+   * Neither is a hotkey, so they have no conflicts and no risky check.
+   */
+  kind?: "hotkey" | "modifiers" | "key";
+}
+
+const SIDE_TOKEN_NAMES: Record<string, ModifierName> = { "<^": "LCtrl", ">^": "RCtrl", "<!": "LAlt", ">!": "RAlt", "<+": "LShift", ">+": "RShift", "<#": "LWin", ">#": "RWin", "^": "Ctrl", "!": "Alt", "+": "Shift", "#": "Win" };
+const MODIFIER_KEY_NAMES = new Set<string>(Object.values(SIDE_TOKEN_NAMES));
+
+/** One key from recorded or stored text: "<+" (a modifier alone) gives "LShift", "e" gives "e". Two keys or a key with modifiers give "". */
+export function singleKeyOf(raw: string): string {
+  const parsed = parseHotkey(raw);
+  if (parsed.prefixKey) return "";
+  if (!parsed.key) return parsed.modifiers.length === 1 ? SIDE_TOKEN_NAMES[parsed.modifiers[0]!] ?? "" : "";
+  return parsed.modifiers.length ? "" : parsed.key;
 }
 
 export interface RecordedKey { raw?: string; display?: string }
@@ -88,6 +103,7 @@ export class HotkeyRecorderModel {
   constructor(private readonly bridge: Pick<HostBridge, "kind" | "startHotkeyRecording" | "stopHotkeyRecording">) {}
 
   get modifiersKind(): boolean { return this.request?.kind === "modifiers"; }
+  get keyKind(): boolean { return this.request?.kind === "key"; }
 
   /** The browser preview cannot record keys, so it opens on Manual Setup. */
   get canRecord(): boolean { return this.bridge.kind !== "browser"; }
@@ -99,6 +115,7 @@ export class HotkeyRecorderModel {
     this.pendingRaw = `${request.hotkey ?? ""}`.trim();
     this.options = defaultOptions(this.pendingRaw);
     if (this.modifiersKind) this.options = { ...this.options, modifiersOnly: true, sideModifiers: /[<>]/.test(this.pendingRaw) };
+    if (this.keyKind) this.options = { ...this.options, sideModifiers: true };
     this.tab = this.canRecord ? "auto" : "manual";
     this.partialDisplay = "";
     this.captured = false;
@@ -108,7 +125,7 @@ export class HotkeyRecorderModel {
     this.saving = false;
     this.setManualFromRaw(this.pendingRaw, true);
     this.error = "";
-    this.status = this.modifiersKind ? (this.canRecord ? "Press Record, then hold the modifier keys." : "Choose the modifier keys.") : this.canRecord ? "Press Record, then press the keys." : "Choose modifiers and a key.";
+    this.status = this.keyKind ? (this.canRecord ? "Press Record, then press one key. A modifier alone counts, with its side." : "Choose one key: a modifier or another key.") : this.modifiersKind ?(this.canRecord ? "Press Record, then hold the modifier keys." : "Choose the modifier keys.") : this.canRecord ? "Press Record, then press the keys." : "Choose modifiers and a key.";
     this.choice = request.action ? actionChoiceFor(request.action.name, request.action.handler, request.action.choices) : null;
     this.choiceValue = this.choice?.selected ?? "";
   }
@@ -123,6 +140,13 @@ export class HotkeyRecorderModel {
   // --- Manual Setup ---
 
   setManualFromRaw(raw: string, syncCustomModifier = false): void {
+    if (this.keyKind) {
+      const name = MODIFIER_KEY_NAMES.has(raw.trim()) ? raw.trim() : singleKeyOf(raw);
+      this.modifiers = MODIFIER_KEY_NAMES.has(name) ? [name as ModifierName] : [];
+      this.key = MODIFIER_KEY_NAMES.has(name) ? "" : name;
+      this.prefixKey = "";
+      return;
+    }
     const parsed = parseHotkey(raw);
     if (syncCustomModifier) this.options.customModifier = Boolean(parsed.prefixKey);
     this.modifiers = [...modifiersOf(parsed, this.options.sideModifiers)];
@@ -131,6 +155,7 @@ export class HotkeyRecorderModel {
   }
 
   private composeManual(): string {
+    if (this.keyKind) return this.modifiers[0] ?? this.key;
     return composeManualHotkey({ modifiers: this.modifiers, sideSpecific: this.options.sideModifiers, key: this.key, prefixKey: this.prefixKey, useCustomModifier: this.options.customModifier, modifiersOnly: this.options.modifiersOnly });
   }
 
@@ -142,11 +167,13 @@ export class HotkeyRecorderModel {
   }
 
   toggleModifier(name: ModifierName): void {
+    // One key only: a modifier replaces the key, and the key a modifier.
+    if (this.keyKind) { this.modifiers = this.modifiers.includes(name) ? [] : [name]; this.key = ""; this.updateManual(); return; }
     this.modifiers = this.modifiers.includes(name) ? this.modifiers.filter(entry => entry !== name) : [...this.modifiers, name];
     this.updateManual();
   }
 
-  chooseKey(value: string): void { this.key = value; this.updateManual(); }
+  chooseKey(value: string): void { if (this.keyKind) this.modifiers = []; this.key = value; this.updateManual(); }
   choosePrefixKey(value: string): void { this.prefixKey = value; this.updateManual(); }
 
   setTab(tab: "auto" | "manual"): void {
@@ -196,7 +223,8 @@ export class HotkeyRecorderModel {
   private async startHost(): Promise<void> {
     if (this.tab === "manual") { this.recording = false; return; }
     await this.stopHost();
-    const options = { keyboard: true, mouse: this.options.mouse, joystick: this.options.gamepad, lrModifiers: this.options.sideModifiers, markOnly: this.options.modifiersOnly };
+    // A held key may be a modifier alone, so AHK also reports a modifier that is released without another key.
+    const options = { keyboard: true, mouse: this.options.mouse, joystick: this.options.gamepad, lrModifiers: this.options.sideModifiers, markOnly: this.options.modifiersOnly || this.keyKind };
     const fallback = `Could not start key recording. Use Manual Setup instead: choose modifiers and a key, ${EXAMPLE}.`;
     try {
       const result = await this.bridge.startHotkeyRecording(options);
@@ -275,6 +303,13 @@ export class HotkeyRecorderModel {
     if (!raw) return;
     if (/^(Esc|Escape)$/i.test(raw) && !this.options.allowRisky) { this.cancelRecording(); return; }
     if (this.options.customModifier) { this.captureCustom(raw); return; }
+    if (this.keyKind) {
+      const key = singleKeyOf(raw);
+      if (!key) { this.error = `Press one key only, not ${humanizeHotkey(raw)}. A modifier alone counts, for example Left Shift.`; return; }
+      this.captured = true;
+      this.setCaptured(key, humanizeHotkey(key), "Captured. Press Save, or Record to try again.");
+      return;
+    }
     this.captured = true;
     const seconds = this.remainingSeconds();
     this.setCaptured(raw, data.display || humanizeHotkey(raw), this.tab === "auto" && seconds > 0 ? "Captured. Keep pressing to change it, or wait." : "Captured. Press Save, or Record to try again.");
@@ -329,7 +364,9 @@ export class HotkeyRecorderModel {
       this.error = "Cannot save while recording. Press Stop or Escape first, then save.";
       return false;
     }
-    if (request.kind === "modifiers") return this.applyModifiers(request);
+    if (request.kind === "modifiers") return this.applySetting(request, parseHotkey(this.pendingRaw).modifiers.join(""), "No modifier keys chosen. Choose one or more, for example Alt + Shift.");
+    // A letter is stored small, as the plugins write them ("e"); the mini keyboard shows it large.
+    if (request.kind === "key") return this.applySetting(request, this.pendingRaw.trim().replace(/^[A-Z]$/, letter => letter.toLowerCase()), "No key chosen. Choose one, for example Left Shift.");
     const hotkey = withHotkeyFlags(this.pendingRaw, this.options.wildcard, this.options.passthrough);
     if (!hotkey) {
       this.error = `No hotkey to save. Record one, or choose modifiers and a key in Manual Setup, ${EXAMPLE}.`;
@@ -374,11 +411,10 @@ export class HotkeyRecorderModel {
     return true;
   }
 
-  /** Saves only the modifier tokens, for example "!+". At least one modifier is needed. */
-  private async applyModifiers(request: RecorderRequest): Promise<boolean> {
-    const value = parseHotkey(this.pendingRaw).modifiers.join("");
+  /** Saves a key setting that is not a hotkey: modifier tokens ("!+") or one key ("LShift"). It cannot be empty. */
+  private async applySetting(request: RecorderRequest, value: string, emptyError: string): Promise<boolean> {
     if (!value) {
-      this.error = "No modifier keys chosen. Choose one or more, for example Alt + Shift.";
+      this.error = emptyError;
       return false;
     }
     this.error = "";

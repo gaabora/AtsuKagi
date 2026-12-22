@@ -7,6 +7,7 @@
   import NumberStepper from "@karatala/ui/UiNumberStepper.svelte";
   import { browserColorSampler } from "@karatala/ui/color-sampler.ts";
   import HotkeyControl from "../hotkeys/HotkeyControl.svelte";
+  import { fieldControl, keyListOf } from "../settings/keyFields";
   import type { FieldDescriptor, FieldValue } from "../settings/types";
   import { toCssColor, toStoredColor } from "../settings/color";
   import { formatRangeValue, snapRangeValue } from "../settings/range";
@@ -15,8 +16,9 @@
     field: FieldDescriptor;
     error?: string;
     onSave(value: FieldValue): Promise<boolean>;
-    onAssignHotkey?(trigger: HTMLElement): void;
-    onRemoveHotkey?(trigger: HTMLElement): void;
+    /** index is set for a list of keys: the key to change, or the list length to add one. */
+    onAssignHotkey?(trigger: HTMLElement, index?: number): void;
+    onRemoveHotkey?(trigger: HTMLElement, index?: number): void;
     /** Opens a native file dialog and returns the chosen path, or "" when cancelled. */
     onBrowse?(): Promise<string>;
   } = $props();
@@ -25,7 +27,7 @@
   const colorSampler = browserColorSampler();
   let localError = $state("");
 
-  const control = $derived(`${field.control || "text"}`.trim().toLowerCase());
+  const control = $derived(fieldControl(field));
   // A unit at the end of a label, such as "Duration (ms)", moves into the number control after the number: "2500 ms".
   const unitMatch = $derived(/^(.*\S)\s*\((ms|s|sec|min|px|%|percent|dB|Hz)\)$/i.exec(`${field.label || field.key}`));
   // With no unit in the label, a description that starts with the unit ("Milliseconds to hold...", "In pixels, for...") gives it.
@@ -35,6 +37,7 @@
   const label = $derived(unit && unitMatch ? unitMatch[1] : unit ? `${field.label || field.key}`.replace(/\s+in (milliseconds|pixels)$/i, "") : `${field.label || field.key}`);
   const suffix = $derived(unit ? (unit === "%" ? " %" : ` ${unit}`) : undefined);
   const textValue = $derived(`${field.value ?? ""}`);
+  const keyList = $derived(keyListOf(textValue));
   // A text field that holds a file path gets the wide path column too, as in KoMandir, though it has no Browse button.
   const layout = $derived(control === "text" && (/\bpath\b/i.test(`${field.label ?? ""}`) || /^([a-z]:)?[\\/]|\.(exe|wav|mp3|txt|json|ini|log)$/i.test(textValue)) ? "path" : control);
   const checked = $derived(field.value === true || field.value === 1 || field.value === "1" || field.value === "true");
@@ -130,7 +133,7 @@
 
 <div class="setting-row" data-field-key={field.key} data-control={layout}>
   <div class="setting-meta">
-    {#if control === "switch" || control === "checkbox" || control === "select" || control === "color" || control === "hotkey" || control === "modifiers"}
+    {#if ["switch", "checkbox", "select", "color", "hotkey", "modifiers", "key", "keys"].includes(control)}
       <span class="setting-label" id={`${inputId}-label`}>{label}</span>
     {:else}
       <label class="setting-label" for={inputId}>{label}</label>
@@ -154,9 +157,17 @@
       <div class="number-control"><NumberStepper {label} value={Number(rangeShown)} min={rangeMin} max={max ?? 100} {step} largeStep={step * 10} decimalPlaces={decimals} allowFractionalInput={decimals > 0} {suffix} onchange={next => commitRange(`${next}`)} /></div>
     {:else if control === "hotkey"}
       <HotkeyControl hotkey={textValue} {label} disabled={!onAssignHotkey} onAssign={trigger => onAssignHotkey?.(trigger)} onRemove={trigger => onRemoveHotkey?.(trigger)} />
-    {:else if control === "modifiers"}
-      <!-- Modifier keys only ("!+" is Alt + Shift): keycaps that open the recorder in its modifiers mode. There is always at least one key, so nothing to remove. -->
-      <HotkeyControl hotkey={textValue} {label} editing={false} emptyText="+ keys" disabled={!onAssignHotkey} onAssign={trigger => onAssignHotkey?.(trigger)} onRemove={() => {}} />
+    {:else if control === "modifiers" || control === "key"}
+      <!-- Modifier keys only ("!+" is Alt + Shift) or one held key ("LShift"): keycaps that open the recorder in that mode. There is always a key, so nothing to remove. -->
+      <HotkeyControl hotkey={textValue} {label} editing={false} emptyText={control === "key" ? "+ key" : "+ keys"} disabled={!onAssignHotkey} onAssign={trigger => onAssignHotkey?.(trigger)} onRemove={() => {}} />
+    {:else if control === "keys"}
+      <!-- A list of single keys ("e, f"): one keycap each with a cross that removes it, and "+" that adds one. -->
+      <span class="key-list">
+        {#each keyList as key, idx (key)}
+          <HotkeyControl hotkey={key} {label} disabled={!onAssignHotkey} onAssign={trigger => onAssignHotkey?.(trigger, idx)} onRemove={trigger => onRemoveHotkey?.(trigger, idx)} />
+        {/each}
+        <HotkeyControl hotkey="" {label} short={keyList.length > 0} emptyText="+ key" disabled={!onAssignHotkey} onAssign={trigger => onAssignHotkey?.(trigger, keyList.length)} onRemove={() => {}} />
+      </span>
     {:else if control === "path" && onBrowse}
       <div class="path-control">
         <input id={inputId} type="text" value={textValue} title={textValue} use:showEnd={textValue} aria-describedby={describedBy} aria-invalid={shownError ? "true" : undefined} required={field.validation?.required} spellcheck="false" onblur={event => showEnd(event.currentTarget, textValue)} onchange={event => commitText(event.currentTarget)} />
@@ -186,6 +197,7 @@
   .setting-control input[aria-invalid="true"] { box-shadow: inset 0 0 0 1px var(--delete); }
   .setting-control > input { width: 100%; }
   .setting-control :global(.ui-dropdown) { width: 100%; }
+  .key-list { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px 6px; }
   .path-control { display: flex; gap: 6px; width: 100%; }
   .path-control input { flex: 1; min-width: 0; }
   .color-control { display: flex; align-items: center; gap: 8px; }

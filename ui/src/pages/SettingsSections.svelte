@@ -1,7 +1,7 @@
 <script lang="ts">
   import SettingsField from "../fields/SettingsField.svelte";
   import { useAppContext } from "../context";
-  import { askRemoveFieldHotkey, openFieldRecorder, type FieldTarget } from "../hotkeys/assign";
+  import { askRemoveFieldHotkey, openFieldRecorder, removeListKey, type FieldTarget } from "../hotkeys/assign";
   import type { FieldDescriptor, FieldValue, SettingsSection } from "../settings/types";
 
   let { sections, scope, pluginId = "", errorFor, onSave }: { sections: SettingsSection[]; scope: "general" | "plugin"; pluginId?: string; errorFor(field: FieldDescriptor): string | undefined; onSave(field: FieldDescriptor, value: FieldValue): Promise<boolean> } = $props();
@@ -20,8 +20,8 @@
         {field}
         error={errorFor(field)}
         onSave={value => onSave(field, value)}
-        onAssignHotkey={trigger => openFieldRecorder(store, recorder, target(field), trigger)}
-        onRemoveHotkey={trigger => askRemoveFieldHotkey(store, target(field), trigger)}
+        onAssignHotkey={(trigger, index) => openFieldRecorder(store, recorder, target(field), trigger, index)}
+        onRemoveHotkey={(trigger, index) => index === undefined ? askRemoveFieldHotkey(store, target(field), trigger) : void removeListKey(store, target(field), index)}
         onBrowse={scope === "general" && BROWSE_KEYS.has(field.key) ? () => store.host.browseForFile(`${field.value ?? ""}`) : undefined} />
     {/each}
   </section>

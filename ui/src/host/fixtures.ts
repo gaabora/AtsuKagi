@@ -61,6 +61,10 @@ function pluginPages(workspacesEnabled: boolean): SettingsPageDescriptor[] {
   for (const field of pages.find(page => page.id === "Workspaces")?.sections?.flatMap(section => section.fields ?? []) ?? []) {
     if (field.key === "SwitchModifier" && field.control === "text") Object.assign(field, { control: "modifiers", description: "Hold these keys and press W, A, S, D, or two of them for a corner" });
   }
+  // The held keys of WinDrag have keyKind "key" in plugins/WinDrag.ahk; a snapshot from before that change does not have it yet.
+  for (const field of pages.find(page => page.id === "WinDrag")?.sections?.flatMap(section => section.fields ?? []) ?? []) {
+    if (field.key === "QuickPositionHotkey" || field.key === "StickyResizeModifier") field.keyKind = "key";
+  }
   return [
     ...pages,
     { id: "SyntheticWorkspaces", title: "Synthetic Workspaces", description: "Manage eight directional workspaces without changing Windows virtual desktops", enabled: workspacesEnabled, sections: [
@@ -69,8 +73,9 @@ function pluginPages(workspacesEnabled: boolean): SettingsPageDescriptor[] {
         field("WorkspaceSwitchMode", "Workspace switch timing", "string", "select", "while-held", { options: options(["while-held", "After 100 ms"], ["on-release", "On CapsLock release"]) }),
       ] },
       { id: "overview", title: "Overview", fields: [
-        field("OverviewConfirmKeys", "Extra overview confirm keys", "string", "text", "e", { description: "Enter always confirms. Leave empty for Enter only." }),
-        field("OverviewBackKeys", "Extra overview back keys", "string", "text", "q", { description: "Escape always goes back. Do not use WASD or confirm keys." }),
+        // Lists of single keys ("e, f"), shown with keyKind "keys" as its descriptor would ask for them.
+        field("OverviewConfirmKeys", "Extra overview confirm keys", "string", "text", "e", { description: "Enter always confirms. Leave empty for Enter only.", keyKind: "keys" }),
+        field("OverviewBackKeys", "Extra overview back keys", "string", "text", "q", { description: "Escape always goes back. Do not use WASD or confirm keys.", keyKind: "keys" }),
         field("DimOtherMonitorsInOverview", "Dim other monitors in overview", "boolean", "switch", true),
       ] },
     ], actions: [

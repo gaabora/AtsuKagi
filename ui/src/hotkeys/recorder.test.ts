@@ -1,6 +1,7 @@
 // Port of includes/ui/dev/browser.test.js "action recorder repairs a bare navigation shortcut".
 import { expect, test } from "bun:test";
-import { ESCAPE_GRACE_MS, HotkeyRecorderModel, type RecorderRequest } from "./recorder.svelte";
+import { ESCAPE_GRACE_MS, HotkeyRecorderModel, singleKeyOf, type RecorderRequest } from "./recorder.svelte";
+import { fieldControl, keyListOf } from "../settings/keyFields";
 import { findHotkeyOwner, hotkeyIdentity } from "./conflicts";
 import type { FieldDescriptor, SettingsPageDescriptor } from "../settings/types";
 import { readFileSync } from "node:fs";
@@ -236,4 +237,34 @@ test("a modifiers setting saves only modifier keys, with no risky check and no c
   expect(await recorder.apply()).toBe(false);
   expect(recorder.error).toMatch(/No modifier keys/);
   expect(saved.length).toBe(0);
+});
+
+test("a held key setting takes one key, a modifier alone with its side, and no risky check", async () => {
+  const recorder = new HotkeyRecorderModel(createFakeBridge());
+  const saved: string[] = [];
+  recorder.open({ title: "Choose Sticky resize modifier", hotkey: "LShift", defaultHotkey: "LShift", trigger: null, kind: "key", save: async value => { saved.push(value); return { ok: true }; } });
+  expect(recorder.options.sideModifiers).toBe(true);
+  expect(recorder.modifiers).toEqual(["LShift"]);
+  recorder.toggleModifier("RCtrl");
+  expect(recorder.pendingRaw).toBe("RCtrl");
+  expect(await recorder.apply()).toBe(true);
+  expect(saved.pop()).toBe("RCtrl");
+  recorder.open({ title: "Choose", hotkey: "LCtrl", defaultHotkey: "", trigger: null, kind: "key", save: async value => { saved.push(value); return { ok: true }; } });
+  recorder.chooseKey("CapsLock");
+  expect(recorder.modifiers).toEqual([]);
+  expect(await recorder.apply()).toBe(true);
+  expect(saved.pop()).toBe("CapsLock");
+  expect(singleKeyOf("<+")).toBe("LShift");
+  expect(singleKeyOf(">^")).toBe("RCtrl");
+  expect(singleKeyOf("e")).toBe("e");
+  expect(singleKeyOf("^e")).toBe("");
+  expect(singleKeyOf("<+<^")).toBe("");
+});
+
+test("key fields: keyKind wins over control, and a key list splits on commas", () => {
+  expect(fieldControl({ control: "hotkey", keyKind: "key" })).toBe("key");
+  expect(fieldControl({ control: "text", keyKind: "other" })).toBe("text");
+  expect(fieldControl({ control: "Modifiers" })).toBe("modifiers");
+  expect(keyListOf(" e, f,, q ")).toEqual(["e", "f", "q"]);
+  expect(keyListOf("")).toEqual([]);
 });

@@ -522,6 +522,9 @@ class AKApp extends AKBase {
           "validation", fieldDesc.Has("validation") ? fieldDesc["validation"] : {},
           "options", fieldDesc.Has("options") ? fieldDesc["options"] : []
         )
+        ; "keyKind" (modifiers, key or keys) asks the new settings window for a key control and keeps "control" for the old one, which does not know it.
+        if (fieldDesc.Has("keyKind"))
+          field["keyKind"] := fieldDesc["keyKind"]
         section["fields"].Push(field)
       }
       

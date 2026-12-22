@@ -113,6 +113,9 @@
           </section>
         {/if}
 
+        {#if model.keyKind}
+          <p class="help">One key that is held or pressed alone. A modifier counts with its side, for example Left Shift.</p>
+        {:else}
         <div class="recorder-options">
           <CheckButton label="Left/right modifiers" dense checked={model.options.sideModifiers} onChange={value => model.setOption("sideModifiers", value)} />
           {#if !model.modifiersKind}<CheckButton label="Custom modifier" dense checked={model.options.customModifier} onChange={value => model.setOption("customModifier", value)} />{/if}
@@ -134,6 +137,7 @@
             </div>
           {/if}
         </div>{/if}
+        {/if}
       </div>
 
       <!-- Reserved status line: messages replace each other here and do not move the content above. -->
@@ -175,7 +179,7 @@
   .field-row > :global(.ui-dropdown) { flex: 1; min-width: 0; }
   .field-label { font-weight: var(--ui-weight-strong); }
   .recorder-auto { display: grid; justify-items: center; gap: 6px; }
-  .help { color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
+  .help { margin: 0; color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
   .recorder-manual { display: grid; gap: 8px; min-width: 0; }
   .recorder-options { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .recorder-more { display: grid; gap: 6px; }
