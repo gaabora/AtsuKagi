@@ -174,9 +174,9 @@ class WorkspaceWindows {
     return DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", windowHwnd, "UInt", 14, "UInt*", &cloaked, "UInt", 4) != 0 || !cloaked
   }
 
-  ; The program file and the window class: they stay the same when the program starts again. Empty for a closed window.
+  ; The name of the program file and the window class: they stay the same when the program starts again. Not the path: an update can put the program into a new folder, for example Claude into app-1.2.3. Empty for a closed window.
   AppOf(windowHwnd) {
-    try return WinGetProcessPath(windowHwnd) "|" WinGetClass(windowHwnd)
+    try return WinGetProcessName(windowHwnd) "|" WinGetClass(windowHwnd)
     return ""
   }
 
