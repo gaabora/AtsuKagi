@@ -218,7 +218,7 @@ class AKAppTests {
          for field in section["fields"]
             values[field["key"]] := field["value"]
       }
-      Yunit.assert(values.Count = 17)
+      Yunit.assert(values.Count = SyntheticWorkspaceSettingsDescriptor.Describe()["config"].Length)
       Yunit.assert(values["InactiveWindowHandling"] = "offscreen")
       Yunit.assert(values["WorkspaceInputEnabled"] = false)
       Yunit.assert(values["WorkspaceSwitchMode"] = "while-held")
