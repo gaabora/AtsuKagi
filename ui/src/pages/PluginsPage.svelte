@@ -17,7 +17,8 @@
   });
 
   function titleFor(pluginId: string): string {
-    return `${plugins?.pages.find(page => page.id === pluginId)?.title || pluginId}`;
+    // A plugin with no settings page sends no title, so its id is split into words: "RDPWindowHandler" gives "RDP Window Handler", as in its descriptor.
+    return `${plugins?.pages.find(page => page.id === pluginId)?.title || `${pluginId}`.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")}`;
   }
 
   function levelFor(pluginId: string): string {
