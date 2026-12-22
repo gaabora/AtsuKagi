@@ -1,6 +1,8 @@
 // Typed port of includes/ui/classes/AhkHostBridge.js.
 // Host method names must stay equal to the callbacks that includes/AKGui.ahk registers with AddCallbackToScript.
 
+import type { MetricsReply, MetricsRequest } from "../metrics/history";
+
 export interface HostResult { ok?: boolean | number; success?: boolean | number; error?: string; [key: string]: unknown }
 
 export type WorkspaceCommand = "overview" | "restore";
@@ -12,6 +14,8 @@ export interface HostBridge {
   togglePlugin(pluginId: string, enabled: boolean): Promise<HostResult>;
   setPluginDebugLevel(pluginId: string, level: number): Promise<HostResult>;
   getAutomations(): Promise<HostResult>;
+  /** Reads the Metrics Logger history (read only, one period of at most 32 days). */
+  getMetricsHistory(request: MetricsRequest): Promise<MetricsReply>;
   saveAutomations(automationData: unknown): Promise<HostResult>;
   runAutomation(automationId: string): Promise<HostResult>;
   testAutomationAction(automationId: string): Promise<HostResult>;
@@ -125,6 +129,7 @@ export class AhkHostBridge implements HostBridge {
   togglePlugin(pluginId: string, enabled: boolean) { return this.callParsed("TogglePlugin", `${pluginId || ""}`, enabled ? 1 : 0); }
   setPluginDebugLevel(pluginId: string, level: number) { return this.callParsed("SetPluginDebugLevel", `${pluginId || ""}`, JSON.stringify(Number(level))); }
   getAutomations() { return this.callParsed("GetAutomations"); }
+  async getMetricsHistory(request: MetricsRequest): Promise<MetricsReply> { return await this.callParsed("GetMetricsHistory", JSON.stringify(request)) as MetricsReply; }
   saveAutomations(automationData: unknown) { return this.callParsed("SaveAutomations", JSON.stringify(automationData)); }
   runAutomation(automationId: string) { return this.callParsed("RunAutomation", `${automationId || ""}`); }
   testAutomationAction(automationId: string) { return this.callParsed("TestAutomationAction", `${automationId || ""}`); }

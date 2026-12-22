@@ -24,6 +24,7 @@
 ## Work Guidance
 
 - Use **Metrics Report** in the tray menu. Select Hour, Day, or Month, and use Previous and Next to change the period.
+- The settings page (ui/src/metrics) shows Overview, Programs, and Drives. It reads the history through `GetHistoryJson`: a new read-only connection, fixed queries with bound values, at most 32 days and 20000 rows. Keep `HISTORY_SQL` equal to `METRICS_SQL` in ui/src/metrics/history.ts.
 
 ## Verification
 

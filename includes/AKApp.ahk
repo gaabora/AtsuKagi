@@ -1600,6 +1600,14 @@ class AKApp extends AKBase {
     return pluginInstance.GetAutomationsJson()
   }
 
+  ; Read-only metrics history for the settings page. Works while collection is off, as long as the history file exists.
+  GetMetricsHistoryForSettings(requestText) {
+    pluginInstance := this._findPluginInstanceById("MetricsLogger")
+    if (!pluginInstance || !HasMethod(pluginInstance, "GetHistoryJson"))
+      return this._jsonAtomicResult(false, "Metrics Logger plugin is not loaded")
+    return pluginInstance.GetHistoryJson(requestText)
+  }
+
   GetSyntheticWorkspaceSettingsService() {
     if (!IsObject(this._syntheticWorkspaceSettings)) {
       SplitPath(this.GetConfigFilePath(), , &configDirectory)

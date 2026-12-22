@@ -9,6 +9,7 @@ export function createFakeBridge(overrides: Partial<HostBridge> = {}): HostBridg
     kind: "browser",
     saveGeneralSetting: ok, savePluginSetting: ok, togglePlugin: ok, setPluginDebugLevel: ok,
     getAutomations: async () => ({ ok: true, automations: [], availableActions: [], runtime: {} }),
+    getMetricsHistory: async () => ({ ok: true, rows: [] }),
     saveAutomations: ok, runAutomation: ok, testAutomationAction: ok, enableAutomation: ok, disableAutomation: ok, toggleAutomation: ok,
     showLowBatteryOsd: ok, showTimeUntilSleep: ok,
     saveSyntheticWorkspaceAppearance: ok, resetSyntheticWorkspaceAppearance: ok, runSyntheticWorkspaceSettingsAction: ok,

@@ -4,6 +4,8 @@ import type { HostBridge, HostResult, WorkspaceCommand } from "./HostBridge";
 import { EXAMPLE_ACTIONS, createSettingsDevData, exampleAutomations, exampleRuntime, type BrowserScenario } from "./fixtures";
 import type { FieldDescriptor, SettingsState } from "../settings/types";
 import type { Automation, AutomationRuntime } from "../automations/types";
+import type { MetricsReply, MetricsRequest } from "../metrics/history";
+import { exampleMetrics } from "../metrics/examples";
 
 export const READ_ONLY = "This is a read-only snapshot of the running app (_debug.js). Nothing is saved. Change settings in the app window.";
 
@@ -164,6 +166,16 @@ export class BrowserMockBridge implements HostBridge {
       if (level < 0) delete data.state.plugins!.debugLevels[pluginId];
       else data.state.plugins!.debugLevels[pluginId] = level;
     });
+  }
+
+  /** The snapshot preview reads the real history through scripts/dev.ts; the examples make their own. */
+  async getMetricsHistory(request: MetricsRequest): Promise<MetricsReply> {
+    if (!this.readOnly) return exampleMetrics(request);
+    try {
+      return await fetch(`/__dev/metrics?request=${encodeURIComponent(JSON.stringify(request))}`, { cache: "no-store" }).then(response => response.json()) as MetricsReply;
+    } catch (error) {
+      return { ok: false, error: `The preview server did not return the metrics history: ${(error as Error).message}` };
+    }
   }
 
   async getAutomations(): Promise<HostResult> {

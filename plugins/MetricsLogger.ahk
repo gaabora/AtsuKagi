@@ -42,6 +42,49 @@ class MetricsLogger extends AKPlugin {
       this._setCollection()
   }
 
+  ; Read-only history for the settings page (ui/src/metrics). The request is JSON {kind, startHour, endHour, name}.
+  ; Keep these queries equal to METRICS_SQL in ui/src/metrics/history.ts; the browser preview runs that copy.
+  static HISTORY_SQL := Map(
+    "system", "SELECT hour, metric, samples, total, peak, latest FROM metrics_hourly WHERE source = 'System' AND hour >= ?1 AND hour < ?2 ORDER BY hour LIMIT 20000",
+    "apps", "SELECT name, metric, sum(samples), sum(total), max(peak), count(*) FROM metrics_hourly WHERE source = 'App' AND hour >= ?1 AND hour < ?2 GROUP BY name, metric LIMIT 20000",
+    "app", "SELECT hour, metric, samples, total, peak, latest FROM metrics_hourly WHERE source = 'App' AND name = ?3 AND hour >= ?1 AND hour < ?2 ORDER BY hour LIMIT 20000",
+    "drives", "SELECT name, hour, metric, samples, total, peak, latest FROM metrics_hourly WHERE source = 'Drive' AND metric IN ('Temperature', 'Host writes') AND hour >= ?1 AND hour < ?2 ORDER BY hour LIMIT 20000",
+    "driveState", "SELECT name, metric, latest, hour FROM (SELECT name, metric, latest, hour, row_number() OVER (PARTITION BY name, metric ORDER BY hour DESC) AS recent FROM metrics_hourly WHERE source = 'Drive' AND hour < ?2) WHERE recent = 1 LIMIT 20000"
+  )
+  static HISTORY_MAX_HOURS := 32 * 24
+  static HISTORY_MAX_ROWS := 20000
+
+  GetHistoryJson(requestText) {
+    try request := jsongo.Parse(requestText)
+    catch
+      return MetricsLogger._historyReply("The request is not valid JSON.")
+    if !(request is Map)
+      return MetricsLogger._historyReply("The request is not valid JSON.")
+    kind := "" request.Get("kind", "")
+    startHour := request.Get("startHour", "")
+    endHour := request.Get("endHour", "")
+    name := "" request.Get("name", "")
+    if !MetricsLogger.HISTORY_SQL.Has(kind)
+      return MetricsLogger._historyReply("Unknown metrics request.")
+    if (!IsInteger(startHour) || !IsInteger(endHour) || startHour < 0 || endHour <= startHour)
+      return MetricsLogger._historyReply("The period is not valid.")
+    if (endHour - startHour > MetricsLogger.HISTORY_MAX_HOURS)
+      return MetricsLogger._historyReply("The period is longer than 32 days.")
+    if (kind = "app" && Trim(name) = "")
+      return MetricsLogger._historyReply("No app is chosen.")
+    if !FileExist(this._historyPath)
+      return jsongo.Stringify(Map("ok", true, "rows", []))
+    values := [Integer(startHour), Integer(endHour)]
+    if (kind = "app")
+      values.Push(name)
+    try rows := WindowsMetricsHistory.ReadRows(this._historyPath, MetricsLogger.HISTORY_SQL[kind], values, MetricsLogger.HISTORY_MAX_ROWS)
+    catch Error as failure
+      return MetricsLogger._historyReply(failure.Message)
+    return jsongo.Stringify(Map("ok", true, "rows", rows))
+  }
+
+  static _historyReply(error) => jsongo.Stringify(Map("ok", false, "error", error))
+
   ShowMetricsReport() {
     if !this._report {
       report := Gui(, "Metrics Report")

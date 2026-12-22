@@ -44,6 +44,63 @@ class WindowsMetricsHistory {
     return rows
   }
 
+  ; Reads rows with a new read-only connection, so a reader can never change the history or hold the writer's handle.
+  ; values are bound to ?1, ?2, ... in order (Integer or String), never pasted into the SQL text. Returns at most maxRows rows.
+  static ReadRows(path, sql, values, maxRows) {
+    static SQLITE_OPEN_READONLY := 1, SQLITE_ROW := 100, SQLITE_DONE := 101, SQLITE_TRANSIENT := -1
+    library := DllCall("LoadLibraryW", "WStr", A_WinDir "\System32\winsqlite3.dll", "Ptr")
+    if !library
+      throw OSError()
+    handle := 0, statement := 0
+    try {
+      utf8Path := Buffer(StrPut(path, "UTF-8"))
+      StrPut(path, utf8Path, "UTF-8")
+      result := DllCall("winsqlite3\sqlite3_open_v2", "Ptr", utf8Path, "Ptr*", &handle, "Int", SQLITE_OPEN_READONLY, "Ptr", 0, "CDecl Int")
+      if result
+        throw Error("Cannot open metrics history (SQLite " result ")")
+      DllCall("winsqlite3\sqlite3_busy_timeout", "Ptr", handle, "Int", 200, "CDecl Int")
+      if DllCall("winsqlite3\sqlite3_prepare16_v2", "Ptr", handle, "WStr", sql, "Int", -1, "Ptr*", &statement, "Ptr", 0, "CDecl Int")
+        throw Error("Metrics history: " StrGet(DllCall("winsqlite3\sqlite3_errmsg16", "Ptr", handle, "CDecl Ptr"), "UTF-16"))
+      for idx, value in values {
+        if (value is Integer)
+          DllCall("winsqlite3\sqlite3_bind_int64", "Ptr", statement, "Int", idx, "Int64", value, "CDecl Int")
+        else
+          DllCall("winsqlite3\sqlite3_bind_text16", "Ptr", statement, "Int", idx, "WStr", "" value, "Int", -1, "Ptr", SQLITE_TRANSIENT, "CDecl Int")
+      }
+      columns := DllCall("winsqlite3\sqlite3_column_count", "Ptr", statement, "CDecl Int")
+      rows := []
+      while (rows.Length < maxRows) {
+        step := DllCall("winsqlite3\sqlite3_step", "Ptr", statement, "CDecl Int")
+        if (step = SQLITE_DONE)
+          break
+        if (step != SQLITE_ROW)
+          throw Error("Metrics history: " StrGet(DllCall("winsqlite3\sqlite3_errmsg16", "Ptr", handle, "CDecl Ptr"), "UTF-16"))
+        row := []
+        Loop columns
+          row.Push(WindowsMetricsHistory._columnValue(statement, A_Index - 1))
+        rows.Push(row)
+      }
+      return rows
+    } finally {
+      if statement
+        DllCall("winsqlite3\sqlite3_finalize", "Ptr", statement, "CDecl Int")
+      if handle
+        DllCall("winsqlite3\sqlite3_close_v2", "Ptr", handle, "CDecl Int")
+      DllCall("FreeLibrary", "Ptr", library)
+    }
+  }
+
+  static _columnValue(statement, column) {
+    switch DllCall("winsqlite3\sqlite3_column_type", "Ptr", statement, "Int", column, "CDecl Int") {
+      case 1: return DllCall("winsqlite3\sqlite3_column_int64", "Ptr", statement, "Int", column, "CDecl Int64")
+      case 2: return DllCall("winsqlite3\sqlite3_column_double", "Ptr", statement, "Int", column, "CDecl Double")
+      case 5: return ""
+      default:
+        text := DllCall("winsqlite3\sqlite3_column_text16", "Ptr", statement, "Int", column, "CDecl Ptr")
+        return text ? StrGet(text, "UTF-16") : ""
+    }
+  }
+
   Close() {
     if this._handle {
       DllCall("winsqlite3\sqlite3_close_v2", "Ptr", this._handle, "CDecl Int")

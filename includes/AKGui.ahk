@@ -96,6 +96,7 @@ class AKGui extends AKBase {
     nw.AddCallbackToScript("ResetSyntheticWorkspaceAppearance", (wv, workspaceId:="") => this.App.ResetSyntheticWorkspaceAppearance(workspaceId))
     nw.AddCallbackToScript("RunSyntheticWorkspaceSettingsAction", (wv, command:="", requestId:="") => this._queueSyntheticWorkspaceSettingsAction(nw, command, requestId))
     nw.AddCallbackToScript("GetAutomations", (wv, *) => this.App.GetAutomationsForSettings())
+    nw.AddCallbackToScript("GetMetricsHistory", (wv, requestJson:="") => this.App.GetMetricsHistoryForSettings(requestJson))
     nw.AddCallbackToScript("SaveAutomations", (wv, payload:="") => this.App.SaveAutomationsFromSettings(payload))
     nw.AddCallbackToScript("RunAutomation", (wv, automationId:="") => this.App.RunAutomationFromSettings(automationId))
     nw.AddCallbackToScript("TestAutomationAction", (wv, automationId:="") => this.App.TestAutomationActionFromSettings(automationId))
