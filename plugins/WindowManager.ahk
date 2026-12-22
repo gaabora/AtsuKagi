@@ -942,12 +942,16 @@ class WindowManager extends AKPlugin {
       SetTimer(this._movedBorderTimer, -this._movedBorderDelayMs)
       return
     }
+    staleHwnds := []
     for hwnd, state in this._fallbackBorders {
       if (state.isMoving) {
         state.isMoving := false
-        this._updateFallbackBorder(hwnd, state)
+        if (!this._updateFallbackBorder(hwnd, state))
+          staleHwnds.Push(hwnd)
       }
     }
+    for hwnd in staleHwnds
+      this._removeFallbackBorder(hwnd)
   }
 
   _isMouseButtonDown() => GetKeyState("LButton", "P") || GetKeyState("RButton", "P")
@@ -973,6 +977,10 @@ class WindowManager extends AKPlugin {
 
   _updateFallbackBorder(hwnd, state) {
     if (!DllCall("IsWindow", "Ptr", hwnd, "Int"))
+      return false
+    ; Windows destroys the border together with the window that owns it, also when the handle of that window is valid again for a new window.
+    try borderHwnd := state.gui.Hwnd
+    catch
       return false
     if (state.isMoving)
       return true

@@ -155,6 +155,28 @@ class WindowManagerTests {
       }
    }
 
+   T12_BorderDestroyedWithItsOwner() {
+      manager := WindowManagerOverlayTest()
+      owner := Gui("-Caption +ToolWindow")
+      previousCritical := A_IsCritical
+      Critical("On")
+      try {
+         owner.Show("NoActivate x20 y20 w240 h140")
+         manager._setFallbackBorder(owner.Hwnd, 0x60CDFF)
+         manager._stopFallbackBorderTracking()
+         state := manager._fallbackBorders[owner.Hwnd]
+         ; Windows destroys an owned window with its owner. Here the owner stays, as when its handle is valid again for a new window.
+         state.gui.Destroy()
+         state.isMoving := true
+         manager._showMovedBorders()
+         Yunit.assert(!manager._fallbackBorders.Has(owner.Hwnd), "A border without its window must go away without an error")
+      } finally {
+         manager._disposeWindowBorders()
+         owner.Destroy()
+         Critical(previousCritical)
+      }
+   }
+
    T10_RoundBorderGoesAround() {
       manager := WindowManagerOverlayTest()
       manager.Config.WindowBorderRadius := 8
