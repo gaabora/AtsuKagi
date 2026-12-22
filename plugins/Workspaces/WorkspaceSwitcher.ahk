@@ -2,11 +2,15 @@
 class WorkspaceSwitcher {
   ; Directions are bits: up 1, right 2, down 4, left 8. Two of them name a corner.
   static BY_DIRECTION := Map(1, 1, 3, 2, 2, 3, 6, 4, 4, 5, 12, 6, 8, 7, 9, 8)
+  ; How many closed windows keep their workspace for a new start of their program.
+  static GONE_COUNT := 30
 
   __New(windows) {
     this._windows := windows
     this.Active := 1
     this._homes := Map()       ; root window -> workspace, 0 for all workspaces
+    this._apps := Map()        ; root window -> {App, ProcessId}
+    this._gone := []           ; {App, ProcessId, Workspace} of closed windows, the oldest first
     this._hidden := Map()      ; window that this class moved away -> the frame to return to
     this._lastFocus := Map()   ; workspace -> window
     this._looks := Map()       ; workspace -> {Name, Color}
@@ -19,13 +23,11 @@ class WorkspaceSwitcher {
 
   ; All windows, the top one first, each with its workspace and the frame the user knows. A new window belongs to the active workspace. A window on all workspaces has the active one and Everywhere.
   Read() {
-    this._forgetClosed(this._homes)
+    this._forgetClosedHomes()
     this._forgetClosed(this._hidden)
     list := this._windows.List()
     for window in list {
-      if (!this._homes.Has(window.Root))
-        this._homes[window.Root] := this.Active
-      window.Everywhere := !this._homes[window.Root]
+      window.Everywhere := !this._homeOf(window.Root)
       window.Workspace := window.Everywhere ? this.Active : this._homes[window.Root]
       if (this._hidden.Has(window.Hwnd))
         window.Frame := this._hidden[window.Hwnd]
@@ -92,9 +94,19 @@ class WorkspaceSwitcher {
     ; A click on the taskbar gives it the focus first. What counts is the window before it: a click on the button of the active window minimizes it, and Windows then picks the next window itself.
     if (this._windows.IsTaskbar(previousHwnd))
       previousHwnd := this._beforeTaskbar
-    workspace := this._homes.Get(this._windows.RootOf(windowHwnd), this.Active)
+    root := this._windows.RootOf(windowHwnd)
+    ; A new window: it can be an old one of a program that started again. Read gives a home only to windows of programs, not to the taskbar.
+    isNew := !this._homes.Has(root)
+    if (isNew)
+      this.Read()
+    workspace := this._homes.Get(root, this.Active)
     if (workspace = this.Active || !workspace)
       return
+    ; The user started the program, for example from the start menu, whose window is closed now.
+    if (isNew) {
+      this.Switch(workspace, windowHwnd)
+      return
+    }
     ; When a window closes or minimizes, Windows itself picks the next one, also from another workspace. That is not a choice of the user.
     if (previousHwnd && !this._windows.IsShown(previousHwnd)) {
       this._focus(this.Read())
@@ -135,6 +147,8 @@ class WorkspaceSwitcher {
       if (processId := this._windows.ProcessOf(windowHwnd))
         text .= "hidden|" windowHwnd "|" processId "|" frame.Left "|" frame.Top "|" frame.Width "|" frame.Height "`n"
     }
+    for gone in this._gone
+      text .= "gone|" gone.Workspace "|" gone.ProcessId "|" gone.App "`n"
     text .= "monitors|" this._monitorsKey "`n"
     for key, layout in this._layouts {
       for windowHwnd, share in layout {
@@ -246,6 +260,8 @@ class WorkspaceSwitcher {
         this.Active := Min(8, Max(1, Integer(part[2])))
       else if (part.Length = 4 && part[1] = "look")
         this._looks[Integer(part[2])] := {Name: part[4], Color: part[3]}
+      else if (part.Length = 5 && part[1] = "gone")
+        this._gone.Push({Workspace: Min(8, Max(0, Integer(part[2]))), ProcessId: Integer(part[3]), App: part[4] "|" part[5]})
       else if (part.Length = 2 && part[1] = "monitors")
         this._monitorsKey := part[2]
       else if (part.Length = 9 && part[1] = "layout") {
@@ -279,6 +295,44 @@ class WorkspaceSwitcher {
         this._windows.Hide(window)
       }
     }
+  }
+
+  ; A new window belongs to the active workspace. A program that the user closed and started again gets the workspaces of its old windows back, one for each new window: Windows gives the new windows new handles.
+  _homeOf(root) {
+    if (!this._apps.Has(root))
+      this._apps[root] := {App: this._windows.AppOf(root), ProcessId: this._windows.ProcessOf(root)}
+    if (this._homes.Has(root))
+      return this._homes[root]
+    app := this._apps[root], workspace := this.Active
+    ; A new window of the same process is a new window of the user, not an old one again.
+    for idx, gone in this._gone {
+      if (gone.App != "" && gone.App = app.App && gone.ProcessId != app.ProcessId) {
+        workspace := gone.Workspace
+        this._gone.RemoveAt(idx)
+        this._changed()
+        break
+      }
+    }
+    return this._homes[root] := workspace
+  }
+
+  _forgetClosedHomes() {
+    closed := []
+    for root, workspace in this._homes {
+      if (!this._windows.Exists(root))
+        closed.Push(root)
+    }
+    for root in closed {
+      if (this._apps.Has(root)) {
+        this._gone.Push({App: this._apps[root].App, ProcessId: this._apps[root].ProcessId, Workspace: this._homes[root]})
+        if (this._gone.Length > WorkspaceSwitcher.GONE_COUNT)
+          this._gone.RemoveAt(1)
+        this._apps.Delete(root)
+      }
+      this._homes.Delete(root)
+    }
+    if (closed.Length)
+      this._changed()
   }
 
   ; Windows can use the handle of a closed window again for a new one.

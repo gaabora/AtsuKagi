@@ -174,6 +174,12 @@ class WorkspaceWindows {
     return DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", windowHwnd, "UInt", 14, "UInt*", &cloaked, "UInt", 4) != 0 || !cloaked
   }
 
+  ; The program file and the window class: they stay the same when the program starts again. Empty for a closed window.
+  AppOf(windowHwnd) {
+    try return WinGetProcessPath(windowHwnd) "|" WinGetClass(windowHwnd)
+    return ""
+  }
+
   ; 0 for a closed window.
   ProcessOf(windowHwnd) {
     processId := 0

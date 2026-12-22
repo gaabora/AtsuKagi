@@ -21,8 +21,8 @@ class FakeWindows {
       this.Open(windowHwnd)
   }
 
-  Open(windowHwnd, root:=0) {
-    this.All.InsertAt(1, {Hwnd: windowHwnd, Root: root ? root : windowHwnd, Left: windowHwnd * 10, Width: 100, Minimized: false, Maximized: false, Away: false})
+  Open(windowHwnd, root:=0, app:="app", processId:=500) {
+    this.All.InsertAt(1, {Hwnd: windowHwnd, Root: root ? root : windowHwnd, Left: windowHwnd * 10, Width: 100, Minimized: false, Maximized: false, Away: false, App: app, ProcessId: processId})
     this.Focused := windowHwnd
   }
 
@@ -75,7 +75,8 @@ class FakeWindows {
   ; 900 is the taskbar, 901 a hidden window of Haribol (its tray menu). Neither is in List().
   IsTaskbar(windowHwnd) => windowHwnd = 900
   Exists(windowHwnd) => !!this.Find(windowHwnd)
-  ProcessOf(windowHwnd) => this.Find(windowHwnd) ? 500 : 0
+  ProcessOf(windowHwnd) => (window := this.Find(windowHwnd)) ? window.ProcessId : 0
+  AppOf(windowHwnd) => (window := this.Find(windowHwnd)) ? window.App : ""
 
   OnScreen() {
     text := ""
@@ -275,6 +276,46 @@ class WorkspacesTests {
     next.SetEverywhere(1, false)
     next.Switch(2)
     Yunit.Assert(windows.OnScreen() = "", "then it belongs to workspace 6 only")
+  }
+
+  T25_AProgramThatStartsAgainGetsItsWorkspacesBack() {
+    windows := FakeWindows(1)
+    switcher := WorkspaceSwitcher(windows)
+    windows.Open(2, 0, "claude.exe|Chrome", 600)
+    windows.Open(3, 0, "claude.exe|Chrome", 600)
+    switcher.Read()
+    switcher.MoveWindow(2, 3)
+    switcher.MoveWindow(3, 5)
+    windows.Close(2), windows.Close(3)
+    switcher.Read()
+    saved := switcher.Serialize()
+    switcher := WorkspaceSwitcher(windows)
+    switcher.Restore(saved)
+    windows.Open(4, 0, "claude.exe|Chrome", 700)
+    switcher.Read()
+    windows.Open(5, 0, "claude.exe|Chrome", 700)
+    switcher.Read()
+    windows.Open(6, 0, "claude.exe|Chrome", 700)
+    switcher.Read()
+    Yunit.Assert(switcher.Active = 1 && windows.OnScreen() = "6 5 4 1", "nothing moves before a switch")
+    switcher.Switch(3)
+    Yunit.Assert(windows.OnScreen() = "4", "the first new window gets the first old workspace, also after a restart of Haribol!")
+    switcher.Switch(5)
+    Yunit.Assert(windows.OnScreen() = "5", "the second one the second")
+    switcher.Switch(1)
+    Yunit.Assert(windows.OnScreen() = "6 1", "a third new window is new: it belongs to the active workspace")
+    windows.Close(4)
+    switcher.Read()
+    windows.Open(7, 0, "claude.exe|Chrome", 700)
+    windows.Focused := 7
+    switcher.OnForeground(7)
+    Yunit.Assert(switcher.Active = 1, "a new window of the same process is a new window, also when it gets the focus")
+    windows.Close(5), windows.Close(6), windows.Close(7)
+    switcher.Read()
+    windows.Open(8, 0, "claude.exe|Chrome", 800)
+    windows.Focused := 8
+    switcher.OnForeground(8)
+    Yunit.Assert(switcher.Active = 3 && windows.OnScreen() = "8", "an old window that gets the focus brings the user to its workspace")
   }
 
   T24_EachSetOfMonitorsHasItsLayout() {
