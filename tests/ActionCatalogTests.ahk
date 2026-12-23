@@ -4,6 +4,7 @@
 #Include Yunit\Stdout.ahk
 #Include DescriptorTestHelpers.ahk
 #Include ..\scripts\ActionCatalog.ahk
+#Include ..\includes\DeviceInputBindingsWindow.ahk
 
 
 ; The key binding in RDPWindowHandler.ahk would keep this script open, so it ends itself.
@@ -102,6 +103,34 @@ class ActionCatalogTests {
          count += 1
       }
       Yunit.Assert(count > 50)
+   }
+
+   ; The list of the device window must have every value that it can open with, or it would save another one. No window is opened.
+   T08_DeviceWindowKeepsEveryListValue() {
+      checked := 0
+      for entry in DescribedActions() {
+         for field in ActionFormat.Fields(entry.action) {
+            if (!field["options"].Length)
+               continue
+            values := []
+            for option in field["options"]
+               values.Push(option["value"])
+            if (field.Has("default"))
+               values.Push(field["default"])
+            if (field["type"] != "window")
+               values.Push("a saved value")
+            for value in values {
+               choices := DeviceInputBindingsWindow.ChoicesOf(field, value)
+               place := DeviceInputBindingsWindow._choicePlace(choices, value)
+               Yunit.Assert(place && "" choices[place]["value"] = "" value, entry.name "." field["key"] " loses " value)
+               checked += 1
+            }
+            Yunit.Assert(DeviceInputBindingsWindow.ChoicesOf(field, values[1]).Length <= field["options"].Length + 1)
+         }
+      }
+      Yunit.Assert(checked > 20, "only " checked " values were checked")
+      windowField := Map("options", ActionFormat.WINDOW_OPTIONS, "type", "window", "default", "active")
+      Yunit.Assert(DeviceInputBindingsWindow.ChoicesOf(windowField, 0)[1]["value"] = "active", "0 in old assignments is the active window")
    }
 }
 

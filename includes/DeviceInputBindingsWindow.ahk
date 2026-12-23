@@ -68,8 +68,8 @@ class DeviceInputBindingsWindow {
       for idx, parameter in ActionFormat.Fields(definition) {
         defaultValue := parameter.Get("default", "")
         optional := parameter.Has("default")
-        choices := parameter["options"]
         value := values && idx <= values.Length && values.Has(idx) ? values[idx] : defaultValue
+        choices := DeviceInputBindingsWindow.ChoicesOf(parameter, value)
         hasOptions := hasOptions || optional
         input := 0
         if (!optional || this.showOptions) {
@@ -97,17 +97,34 @@ class DeviceInputBindingsWindow {
     this.window.Show("AutoSize")
   }
 
-  ; A value that is not in the list, such as 0 for the active window in old assignments, shows the first choice.
+  ; The list of a value: the default comes first when it is not one of the options, and a saved value that is not in the list stays in it.
+  ; A window that is not in the list, such as 0 for the active window in old assignments, shows the first choice.
+  static ChoicesOf(parameter, value) {
+    choices := parameter["options"].Clone()
+    if (!choices.Length)
+      return choices
+    defaultValue := parameter.Get("default", "")
+    if (parameter.Has("default") && !this._choicePlace(choices, defaultValue))
+      choices.InsertAt(1, Map("value", defaultValue, "label", parameter.Get("defaultLabel", defaultValue = "" ? "Default" : "" defaultValue)))
+    if ("" value != "" && parameter["type"] != "window" && !this._choicePlace(choices, value))
+      choices.Push(Map("value", value, "label", "" value))
+    return choices
+  }
+
+  static _choicePlace(choices, value) {
+    for idx, choice in choices {
+      if ("" choice["value"] = "" value)
+        return idx
+    }
+    return 0
+  }
+
   _addChoices(choices, value) {
     labels := []
-    selected := 1
-    for idx, choice in choices {
+    for choice in choices
       labels.Push(choice["label"])
-      if ("" choice["value"] = "" value)
-        selected := idx
-    }
     input := this.window.Add("DropDownList", "xm w480", labels)
-    input.Choose(selected)
+    input.Choose(DeviceInputBindingsWindow._choicePlace(choices, value) || 1)
     return input
   }
 
