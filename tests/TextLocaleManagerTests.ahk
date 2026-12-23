@@ -249,8 +249,20 @@ class TextLocaleManagerTests {
       defaultConfigSource := ReadRepoFile("includes\defaultConfig.ahk")
       pluginSource := ReadRepoFile("plugins\TextLocaleManager.ahk")
       Yunit.assert(InStr(defaultConfigSource, 'config["^CapsLock"]    := "SwitchSelectedTextLayout()"'), "default binding should use automatic pair selection")
-      Yunit.assert(RegExMatch(pluginSource, 'Map\("name", "layoutA"[^)]*"default", ""\)'), "layoutA descriptor parameter should be optional")
-      Yunit.assert(RegExMatch(pluginSource, 'Map\("name", "layoutB"[^)]*"default", ""\)'), "layoutB descriptor parameter should be optional")
+      Yunit.assert(RegExMatch(pluginSource, 'Map\("name", "layoutA"[^)]*"default", ""[,)]'), "layoutA descriptor parameter should be optional")
+      Yunit.assert(RegExMatch(pluginSource, 'Map\("name", "layoutB"[^)]*"default", ""[,)]'), "layoutB descriptor parameter should be optional")
+   }
+
+   T17_SettingsListInstalledLayouts() {
+      global Yunit
+      plugin := this._newPlugin()
+      Yunit.assert(!TextLocaleManager.Prototype._keyboardLayoutChoices().Length, "no layouts before the start")
+      choices := plugin._keyboardLayoutChoices()
+      Yunit.assert(choices.Length = 2 && choices[1]["value"] = "ENG" && choices[2]["value"] = "RUS" && InStr(choices[1]["label"], "English"))
+      Yunit.assert(plugin._textLayoutChoices().Length = 2 && plugin._textLayoutChoices()[1]["value"] = "EN")
+      plugin.USER_KEYBOARD_LAYOUTS.Push(CreateTextLocaleLayout("00010409", "ENG", 0x00010409, 0))
+      choices := plugin._keyboardLayoutChoices()
+      Yunit.assert(choices[1]["value"] = "0x00000409" && choices[3]["value"] = "0x00010409", "two layouts of one language need their IDs")
    }
 
    T16_SingleExplicitLayoutIsRejected() {

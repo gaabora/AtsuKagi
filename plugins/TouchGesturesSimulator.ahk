@@ -88,9 +88,9 @@ class TouchGesturesSimulator extends AKPlugin {
           "description", "Simulate multitouch input with mouse. Drag to simulate touch points",
           "target", "cursor",
           "params", [
-            Map("name", "fingers", "label", "Fingers", "type", "integer", "default", 1, "validation", Map("min", 1, "max", TouchGesturesSimulator.TOUCH_POINT_LIMIT, "step", 1)),
-            Map("name", "movingThreshold", "label", "Start after (px)", "description", "The gesture starts when the mouse moved this far with the button down. 0 starts it at once", "type", "integer", "default", 0, "validation", Map("min", 0, "step", 1)),
-            Map("name", "runIfNoMove", "label", "Without a move", "description", "Action for a click without a move. Empty sends the usual click", "type", "action", "default", "")
+            Map("name", "fingers", "label", "Fingers", "type", "integer", "default", 1, "validation", Map("min", 1, "max", TouchGesturesSimulator.TOUCH_POINT_LIMIT, "step", 1), "rowText", "{} fingers"),
+            Map("name", "movingThreshold", "label", "Start after (px)", "description", "The gesture starts when the mouse moved this far with the button down. 0 starts it at once", "type", "integer", "default", 0, "validation", Map("min", 0, "step", 1), "rowText", "starts after {} px"),
+            Map("name", "runIfNoMove", "label", "Without a move", "description", "Action for a click without a move. Empty sends the usual click", "type", "action", "default", "", "defaultLabel", "Normal click", "rowText", "a click runs {}")
           ],
           "category", "Touch Gestures"
         ),

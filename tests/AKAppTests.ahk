@@ -97,6 +97,8 @@ class AKAppTests {
          Yunit.Assert(saved["parameterProblems"][1]["path"] = "handler.size" && InStr(saved["problems"][1], "whole number"))
          added := jsongo.Parse(this.app.AddHotkey("^F23", "WindowSample(speed=1)"))
          Yunit.Assert(!added["ok"] && InStr(added["parameterProblems"][1]["message"], "speed"))
+         checked := jsongo.Parse(this.app.CheckActionForSettings("NestedSample(WindowSample(size=big))"))
+         Yunit.Assert(!checked["ok"] && checked["parameterProblems"][1]["path"] = "handler.size" && jsongo.Parse(this.app.CheckActionForSettings("WindowSample(2)"))["ok"])
          result := AKApp.Prototype.BindHotkey.Call(this.app, "^F23", this.app.RunAction.Bind(this.app), "WindowSample(size=big)")
          Yunit.Assert(InStr(result, "size") && this.app.Logs[-1].level = AKApp.LOG_ERROR && this.app.Logs[-1].meta["settingRef"]["hotKey"] = "^F23")
          this.app.Config.HOTKEYS["^F23"] := "WindowSample(size=big)"

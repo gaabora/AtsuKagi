@@ -9,7 +9,7 @@
 ; Values are an Array in the order of the parameters. A skipped value is an unset item, so the action method uses its own default.
 class ActionFormat {
   static QUOTED := '"(?:[^"]|"")*+"'
-  static WINDOW_OPTIONS := [Map("value", "active", "label", "Active window"), Map("value", "cursor", "label", "Window under the cursor")]
+  static WINDOW_OPTIONS := [Map("value", "active", "label", "Active"), Map("value", "cursor", "label", "Under the cursor")]
 
   ; The parameter of actions that change one window. The action method gets a window handle, or no value for the active window.
   static WindowParam() => Map("name", "window", "label", "Window", "description", "The active window, or the window under the cursor", "type", "window", "default", "active")
@@ -213,13 +213,18 @@ class ActionFormat {
     fields := []
     for param in this.Params(definition) || [] {
       type := param.Get("type", "string")
-      options := type = "window" ? this.WINDOW_OPTIONS : param.Get("options", [])
+      ; "choices" are only suggestions: the check accepts other values too.
+      options := type = "window" ? this.WINDOW_OPTIONS : param.Get("options", param.Get("choices", []))
       validation := param.Get("validation", Map()).Clone()
       validation["required"] := !param.Has("default")
       control := type = "boolean" ? "switch" : options.Length ? "select" : type = "integer" || type = "number" ? "number" : type = "color" || type = "action" ? type : "text"
       field := Map("key", param["name"], "label", param.Get("label", param["name"]), "description", param.Get("description", ""), "type", type, "control", param.Get("control", control), "options", options, "validation", validation)
       if (param.Has("default"))
         field["default"] := param["default"]
+      for extraKey in ["defaultLabel", "rowText", "condition"] {
+        if (param.Has(extraKey))
+          field[extraKey] := param[extraKey]
+      }
       fields.Push(field)
     }
     return fields

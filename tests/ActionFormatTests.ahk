@@ -104,6 +104,10 @@ class ActionFormatTests {
       Yunit.Assert(fields[1]["key"] = "value" && fields[1]["control"] = "number" && fields[1]["validation"]["max"] = 255 && !fields[1]["validation"]["required"])
       Yunit.Assert(fields[2]["control"] = "select" && fields[2]["options"].Length = 2 && fields[2]["default"] = "active")
       Yunit.Assert(ActionFormat.Fields(ActionFormatTests.RUN)[1]["validation"]["required"] && !ActionFormat.Fields(ActionFormatTests.RUN)[1].Has("default"))
+      hints := Map("action", "Hints", "params", [Map("name", "layout", "type", "layout", "default", "", "defaultLabel", "Next", "rowText", "to {}", "choices", [Map("value", "ENG")])])
+      hint := ActionFormat.Fields(hints)[1]
+      Yunit.Assert(hint["control"] = "select" && hint["options"].Length = 1 && hint["defaultLabel"] = "Next" && hint["rowText"] = "to {}")
+      Yunit.Assert(!ActionTextProblems(hints, ["RUS"]).Length, "choices are only suggestions")
       command := Map("action", "Command", "params", [Map("name", "command", "options", [Map("value", "up"), Map("value", "down")]), Map("name", "keyId", "default", "")])
       Yunit.Assert(ActionFormat.FirstArgChoices(command).Length = 2 && !ActionFormat.FirstArgChoices(ActionFormatTests.WINDOW).Length)
    }

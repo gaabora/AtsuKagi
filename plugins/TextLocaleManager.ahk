@@ -55,21 +55,21 @@ class TextLocaleManager extends AKPlugin { ; TODO: needs review, maybe some fixe
           "action", "SwitchKeyboardLayout",
           "label", "Switch keyboard layout",
           "description", "Switch to a specified keyboard layout by name or ID",
-          "params", [Map("name", "layoutNameOrId", "label", "Layout", "description", "Name or ID of a keyboard layout. Empty is the next one", "type", "layout", "default", "")],
+          "params", [Map("name", "layoutNameOrId", "label", "Layout", "description", "Name or ID of a keyboard layout. Empty is the next one", "type", "layout", "default", "", "defaultLabel", "Next layout", "choices", this._keyboardLayoutChoices())],
           "category", "Layout Management"
         ),
         Map(
           "action", "SwapTextLayout",
           "label", "Swap text layout",
           "description", "Convert text from one keyboard layout to another (e.g., EN to RU)",
-          "params", [Map("name", "incorrectText", "label", "Text", "type", "string"), Map("name", "layoutA", "label", "First layout", "description", "For example EN", "type", "layout"), Map("name", "layoutB", "label", "Second layout", "description", "For example RU", "type", "layout")],
+          "params", [Map("name", "incorrectText", "label", "Text", "type", "string"), Map("name", "layoutA", "label", "First layout", "description", "For example EN", "type", "layout", "choices", this._textLayoutChoices()), Map("name", "layoutB", "label", "Second layout", "description", "For example RU", "type", "layout", "choices", this._textLayoutChoices())],
           "category", "Text Conversion"
         ),
         Map(
           "action", "SwitchSelectedTextLayout",
           "label", "Switch selected text layout",
           "description", "Fix mistyped selected text by converting between two keyboard layouts",
-          "params", [Map("name", "layoutA", "label", "First layout", "description", "For example EN. Choose both layouts or none", "type", "layout", "default", ""), Map("name", "layoutB", "label", "Second layout", "description", "For example RU. Choose both layouts or none", "type", "layout", "default", "")],
+          "params", [Map("name", "layoutA", "label", "First layout", "description", "For example EN. Choose both layouts or none", "type", "layout", "default", "", "defaultLabel", "Automatic", "choices", this._textLayoutChoices()), Map("name", "layoutB", "label", "Second layout", "description", "For example RU. Choose both layouts or none", "type", "layout", "default", "", "defaultLabel", "Automatic", "choices", this._textLayoutChoices())],
           "category", "Text Conversion"
         ),
         Map(
@@ -293,6 +293,40 @@ class TextLocaleManager extends AKPlugin { ; TODO: needs review, maybe some fixe
       }
       this._putText(changedText)
     }
+  }
+
+  ; Installed keyboard layouts for the settings page. The list is empty until the plugin has started.
+  _keyboardLayoutChoices() {
+    choices := []
+    if (!HasProp(this, "USER_KEYBOARD_LAYOUTS"))
+      return choices
+    languageCounts := Map()
+    for layoutData in this.USER_KEYBOARD_LAYOUTS
+      languageCounts[layoutData.value & 0xFFFF] := languageCounts.Get(layoutData.value & 0xFFFF, 0) + 1
+    for layoutData in this.USER_KEYBOARD_LAYOUTS {
+      ; A short name such as ENG is enough when only one layout has this language.
+      isNamed := INPUT_LOCALES.LAYOUTS.HasOwnProp(layoutData.name) && layoutData.value = INPUT_LOCALES.LAYOUTS.%layoutData.name% && languageCounts[layoutData.value & 0xFFFF] = 1
+      layoutId := isNamed ? layoutData.name : layoutData.alias
+      choices.Push(Map("value", layoutId, "label", this._languageName(layoutData.value & 0xFFFF) " (" layoutId ")"))
+    }
+    return choices
+  }
+
+  ; Layouts that text can be converted between, and that are installed.
+  _textLayoutChoices() {
+    choices := []
+    if (!HasProp(this, "SUPPORTED_USER_LAYOUTS"))
+      return choices
+    for textLayoutName, layoutData in this.SUPPORTED_USER_LAYOUTS
+      choices.Push(Map("value", textLayoutName, "label", this._languageName(layoutData.value & 0xFFFF) " (" textLayoutName ")"))
+    return choices
+  }
+
+  _languageName(languageId) {
+    static LOCALE_SENGLISHLANGUAGENAME := 0x1001
+    nameBuffer := Buffer(256, 0)
+    length := DllCall("Kernel32.dll\GetLocaleInfoW", "UInt", languageId, "UInt", LOCALE_SENGLISHLANGUAGENAME, "Ptr", nameBuffer, "Int", 128, "Int")
+    return length ? StrGet(nameBuffer) : "Layout"
   }
 
   _getSelectedText() {

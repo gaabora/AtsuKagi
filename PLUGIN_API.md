@@ -122,6 +122,13 @@ Returns a descriptor `Map` that defines plugin metadata, config schema, actions,
 - `validation`: `Map("min", ..., "max", ..., "step", ...)`.
 - `default`: the same as in the method. A parameter without `default` is required.
 
+These keys are only hints for the settings page:
+
+- `defaultLabel`: a name for the default value, for example `Normal click` or `From settings`. The form shows it instead of a value such as `-1`.
+- `choices`: a list like `options`, but only suggestions. Other values stay allowed.
+- `rowText`: words for the row of a hotkey, where `{}` is the value, for example `starts after {} px`. Without it the row uses the label.
+- `condition`: true when the action in this parameter gives a yes or no. Its list then starts with the `Is...` actions.
+
 `ActionFormat.WindowParam()` describes a window. The user writes `window=active` or `window=cursor`; `AKApp` finds the window right before the call, and the method gets its handle, or nothing for the active window. Without a window under the cursor the action is not called. Do not add a second action for the window under the cursor. An action that always uses the window under the cursor (a drag, a gesture) has `"target", "cursor"` and no window parameter.
 
 An action without `"params"` gets its values unchecked. Give an action without arguments `"params", []`.

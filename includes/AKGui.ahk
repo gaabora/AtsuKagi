@@ -115,6 +115,7 @@ class AKGui extends AKBase {
     nw.AddCallbackToScript("ReplaceHotkey", (wv, oldHotKey:="", hotKey:="", action:="", takeFromHotKey:="", allowRiskyHotkeys:=0) => this.App.ReplaceHotkey(oldHotKey, hotKey, action, takeFromHotKey, allowRiskyHotkeys))
     ; New settings page (ui/): the page says when it has unsaved changes, so closing the window asks the page first.
     nw.AddCallbackToScript("SetCloseGuard", (wv, active:=0) => this._setSettingsCloseGuard(active))
+    nw.AddCallbackToScript("CheckAction", (wv, action:="") => this.App.CheckActionForSettings(action))
     nw.AddCallbackToScript("StartHotkeyRecording", (wv, optionsJson:="") => this._startHotkeyRecording(nw, optionsJson))
     nw.AddCallbackToScript("StopHotkeyRecording", (wv, *) => this._stopHotkeyRecording())
     nw.AddCallbackToScript("TogglePlugin", (wv, pluginId:="", enabled:=1) => this._togglePlugin(pluginId, enabled))
@@ -123,7 +124,7 @@ class AKGui extends AKBase {
     nw.AddCallbackToScript("GetLogsSince", (wv, lastId:=0) => jsongo.Stringify(AKBase.GetUiLogsSince(Integer(lastId))))
     nw.AddCallbackToScript("ClearLogs", (wv, *) => AKBase.ClearLogs())
     nw.AddCallbackToScript("CloseSettings", (wv, *) => this._closeSettings(nw))
-    nw.AddCallbackToScript("BrowseForFile", (wv, currentPath:="") => this._browseForFile(currentPath))
+    nw.AddCallbackToScript("BrowseForFile", (wv, currentPath:="", kind:="") => kind = "program" ? this._browseForFile(currentPath, "Programs (*.exe; *.lnk; *.bat; *.cmd; *.ahk)") : this._browseForFile(currentPath))
     nw.AddCallbackToScript("OpenDevTools", (wv, *) => this._openDevTools())
     this._traceSettingsStartup("Callback registration end")
 

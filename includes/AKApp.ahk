@@ -2216,6 +2216,12 @@ class AKApp extends AKBase {
     return this._jsonAtomicResult(false, "Hotkey validation failed", Map("problems", problems, "parameterProblems", Trim("" action) = "" ? [] : this.GetActionProblems(Trim("" action))))
   }
 
+  ; Checks an action text for the settings page. It saves and runs nothing.
+  CheckActionForSettings(action) {
+    problems := this.GetActionProblems(Trim("" action))
+    return this._jsonAtomicResult(problems.Length = 0, "", Map("parameterProblems", problems))
+  }
+
   SaveHotkey(oldHotKey, hotKey, action, allowRiskyHotkeys := false) {
     entries := this._hotkeyEntriesFromConfig()
     oldHotKeyText := Trim("" oldHotKey)
