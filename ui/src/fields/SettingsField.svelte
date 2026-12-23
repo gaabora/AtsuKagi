@@ -3,24 +3,32 @@
   import Switch from "@karatala/ui/UiSwitch.svelte";
   import Dropdown from "@karatala/ui/UiDropdown.svelte";
   import ColorPicker from "@karatala/ui/UiColorPicker.svelte";
+  import { tick } from "svelte";
   import Button from "@karatala/ui/UiButton.svelte";
+  import Icon from "@karatala/ui/UiIcon.svelte";
+  import SegmentedControl from "@karatala/ui/UiSegmentedControl.svelte";
   import NumberStepper from "@karatala/ui/UiNumberStepper.svelte";
   import { browserColorSampler } from "@karatala/ui/color-sampler.ts";
   import HotkeyControl from "../hotkeys/HotkeyControl.svelte";
   import { fieldControl, keyListOf } from "../settings/keyFields";
   import type { FieldDescriptor, FieldValue } from "../settings/types";
   import { toCssColor, toStoredColor } from "../settings/color";
+  import { defaultText, fieldUnit } from "../settings/fieldText";
   import { formatRangeValue, snapRangeValue } from "../settings/range";
 
-  let { field, error = "", onSave, onAssignHotkey, onRemoveHotkey, onBrowse }: {
+  let { field, error = "", live = false, onSave, onAssignHotkey, onRemoveHotkey, onBrowse, onReset }: {
     field: FieldDescriptor;
     error?: string;
+    /** Text goes to onSave while the user types, for a form with its own Save. */
+    live?: boolean;
     onSave(value: FieldValue): Promise<boolean>;
     /** index is set for a list of keys: the key to change, or the list length to add one. */
     onAssignHotkey?(trigger: HTMLElement, index?: number): void;
     onRemoveHotkey?(trigger: HTMLElement, index?: number): void;
     /** Opens a native file dialog and returns the chosen path, or "" when cancelled. */
     onBrowse?(): Promise<string>;
+    /** Shows a button that brings back the default value. */
+    onReset?(): void;
   } = $props();
 
   const inputId = $props.id();
@@ -28,13 +36,9 @@
   let localError = $state("");
 
   const control = $derived(fieldControl(field));
-  // A unit at the end of a label, such as "Duration (ms)", moves into the number control after the number: "2500 ms".
-  const unitMatch = $derived(/^(.*\S)\s*\((ms|s|sec|min|px|%|percent|dB|Hz)\)$/i.exec(`${field.label || field.key}`));
-  // With no unit in the label, a description that starts with the unit ("Milliseconds to hold...", "In pixels, for...") gives it.
-  const unitWords = $derived(`${field.label ?? ""}\n${field.description ?? ""}`);
-  const describedUnit = $derived(/(^|\n)milliseconds\b|\bin milliseconds\b/i.test(unitWords) ? "ms" : /(^|\n)pixels\b|\bin pixels\b/i.test(unitWords) ? "px" : /\bin points\b/i.test(unitWords) ? "pt" : undefined);
-  const unit = $derived(control === "number" || control === "range" ? unitMatch?.[2]?.replace(/^percent$/i, "%") ?? describedUnit : undefined);
-  const label = $derived(unit && unitMatch ? unitMatch[1] : unit ? `${field.label || field.key}`.replace(/\s+in (milliseconds|pixels)$/i, "") : `${field.label || field.key}`);
+  const numberText = $derived(control === "number" || control === "range" ? fieldUnit(field) : undefined);
+  const unit = $derived(numberText?.unit);
+  const label = $derived(numberText?.label ?? `${field.label || field.key}`);
   const suffix = $derived(unit ? (unit === "%" ? " %" : ` ${unit}`) : undefined);
   const textValue = $derived(`${field.value ?? ""}`);
   const keyList = $derived(keyListOf(textValue));
@@ -49,6 +53,17 @@
     const list = Array.isArray(field.options) && field.options.length ? field.options : [{ value: field.value ?? field.default ?? "", label: `${field.value ?? field.default ?? ""}` }];
     return list.map(option => ({ value: `${option.value ?? ""}`, label: `${option.label ?? option.value ?? ""}` }));
   });
+  /** The reset button goes away with the changed value, so the focus moves to the control. */
+  async function resetField(button: HTMLElement): Promise<void> {
+    const control = button.closest(".setting-control");
+    onReset?.();
+    await tick();
+    // The input first: a number field also has step buttons.
+    (control?.querySelector<HTMLElement>("input, textarea") ?? control?.querySelector<HTMLElement>("button"))?.focus();
+  }
+
+  /** "From settings" or another name of the default: the color is hidden until the user chooses one. */
+  const namedColor = $derived(control === "color" && !!field.defaultLabel);
   const cssColor = $derived(toCssColor(field.value) ?? toCssColor(field.default) ?? "#000000");
   const shownError = $derived(localError || error);
 
@@ -133,7 +148,7 @@
 
 <div class="setting-row" data-field-key={field.key} data-control={layout}>
   <div class="setting-meta">
-    {#if ["switch", "checkbox", "select", "color", "hotkey", "modifiers", "key", "keys"].includes(control)}
+    {#if ["switch", "checkbox", "select", "segmented", "color", "hotkey", "modifiers", "key", "keys"].includes(control)}
       <span class="setting-label" id={`${inputId}-label`}>{label}</span>
     {:else}
       <label class="setting-label" for={inputId}>{label}</label>
@@ -144,14 +159,17 @@
     {#if control === "switch" || control === "checkbox"}
       <Switch compact {label} {checked} aria-describedby={describedBy} onChange={next => onSave(next)} />
     {:else if control === "select"}
-      <Dropdown {label} value={textValue} options={selectOptions} placeholder={textValue} onChange={next => onSave(next)} />
+      <Dropdown {label} value={textValue} options={selectOptions} placeholder={textValue || "Choose"} onChange={next => onSave(next)} />
+    {:else if control === "segmented"}
+      <SegmentedControl {label} value={textValue} options={selectOptions} onChange={next => onSave(next)} />
     {:else if control === "color"}
       <div class="color-control">
-        <input type="text" class="color-text" value={textValue} placeholder={`${field.default ?? ""}`} spellcheck="false" aria-labelledby={`${inputId}-label`} aria-describedby={describedBy} aria-invalid={shownError ? "true" : undefined} onchange={event => commitColor(event.currentTarget)} />
-        <ColorPicker {label} value={cssColor} {colorSampler} onChange={next => onSave(toStoredColor(next, field.value, field.default))} />
+        {#if namedColor}<SegmentedControl {label} value={textValue ? "color" : ""} options={[{ value: "", label: field.defaultLabel! }, { value: "color", label: "Color" }]} onChange={next => onSave(next ? `${field.default ?? ""}` : "")} />{/if}
+        {#if !namedColor || textValue}<input type="text" class="color-text" value={textValue} placeholder={`${field.default ?? ""}`} spellcheck="false" aria-labelledby={`${inputId}-label`} aria-describedby={describedBy} aria-invalid={shownError ? "true" : undefined} onchange={event => commitColor(event.currentTarget)} />
+        <ColorPicker {label} value={cssColor} {colorSampler} onChange={next => onSave(toStoredColor(next, field.value, field.default))} />{/if}
       </div>
     {:else if control === "number"}
-      <div class="number-control"><NumberStepper {label} value={numberValue} {min} {max} {step} largeStep={step * 10} decimalPlaces={decimals} allowFractionalInput={decimals > 0} {suffix} placeholder={numberValue === undefined ? `${field.default ?? ""}` : undefined} onchange={next => commitNumber(next)} /></div>
+      <div class="number-control"><NumberStepper {label} value={numberValue} {min} {max} {step} largeStep={step * 10} decimalPlaces={decimals} allowFractionalInput={decimals > 0} {suffix} placeholder={numberValue === undefined ? field.defaultLabel ?? `${field.default ?? ""}` : undefined} onchange={next => commitNumber(next)} /></div>
     {:else if control === "range"}
       <!-- A range field is a number field too, as in KoMandir: one number box with the step of the descriptor (for example 10 or 100 ms). Up and Down change it by ten steps. -->
       <div class="number-control"><NumberStepper {label} value={Number(rangeShown)} min={rangeMin} max={max ?? 100} {step} largeStep={step * 10} decimalPlaces={decimals} allowFractionalInput={decimals > 0} {suffix} onchange={next => commitRange(`${next}`)} /></div>
@@ -170,16 +188,17 @@
       </span>
     {:else if control === "path" && onBrowse}
       <div class="path-control">
-        <input id={inputId} type="text" value={textValue} title={textValue} use:showEnd={textValue} aria-describedby={describedBy} aria-invalid={shownError ? "true" : undefined} required={field.validation?.required} spellcheck="false" onblur={event => showEnd(event.currentTarget, textValue)} onchange={event => commitText(event.currentTarget)} />
+        <input id={inputId} type="text" value={textValue} title={textValue} use:showEnd={textValue} aria-describedby={describedBy} aria-invalid={shownError ? "true" : undefined} required={field.validation?.required} spellcheck="false" onblur={event => showEnd(event.currentTarget, textValue)} oninput={event => { if (live) void commitText(event.currentTarget); }} onchange={event => commitText(event.currentTarget)} />
         <Button disabled={browsing} onclick={browse}>Browse</Button>
       </div>
     {:else}
       {#if layout === "path"}
         <input id={inputId} type="text" value={textValue} title={textValue} use:showEnd={textValue} aria-describedby={describedBy} aria-invalid={shownError ? "true" : undefined} required={field.validation?.required} spellcheck="false" onblur={event => showEnd(event.currentTarget, textValue)} onchange={event => commitText(event.currentTarget)} />
       {:else}
-        <input id={inputId} type="text" value={textValue} aria-describedby={describedBy} aria-invalid={shownError ? "true" : undefined} required={field.validation?.required} spellcheck="false" onchange={event => commitText(event.currentTarget)} />
+        <input id={inputId} type="text" value={textValue} aria-describedby={describedBy} aria-invalid={shownError ? "true" : undefined} required={field.validation?.required} spellcheck="false" oninput={event => { if (live) void commitText(event.currentTarget); }} onchange={event => commitText(event.currentTarget)} />
       {/if}
     {/if}
+    {#if onReset}<Button variant="icon" filled={false} class="setting-reset" label={`Reset ${label} to the default: ${defaultText(field)}`} onclick={event => resetField(event.currentTarget)}><Icon name="navigation.reload" size={14} /></Button>{/if}
   </div>
   {#if shownError}<p class="setting-error" role="alert">{shownError}</p>{/if}
 </div>
@@ -189,7 +208,7 @@
   .setting-meta { display: grid; gap: 3px; min-width: 0; }
   .setting-label { color: var(--theme-workbench-foreground); }
   .setting-description { color: var(--theme-workbench-muted); font-size: var(--ui-font-small); line-height: 1.4; }
-  .setting-control { display: flex; justify-content: flex-end; min-width: 0; }
+  .setting-control { display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; }
   /* Paths are long: their control column is wider than the 280 px of other fields. */
   .setting-row[data-control="path"] { grid-template-columns: minmax(0, 1fr) minmax(220px, 440px); }
   /* One height for every control in a row: text fields match the dropdowns and number steppers (26 px). */

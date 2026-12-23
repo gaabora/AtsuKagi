@@ -1,7 +1,8 @@
 // Settings state and atomic saves. Each save changes the shown value first and restores it when the host rejects the change.
 import { isOk, type HostBridge, type HostResult } from "../host/HostBridge";
+import { actionCatalog, catalogLookup } from "../actions/actionForm";
 import { actionNameOf } from "./actionText";
-import type { ApplyStateOptions, FieldDescriptor, FieldValue, HotkeyEntry, LogEntry, SettingsPageDescriptor, SettingsState } from "./types";
+import type { ApplyStateOptions, FieldDescriptor, FieldValue, HotkeyEntry, LogEntry, ParameterProblem, SettingsPageDescriptor, SettingsState } from "./types";
 
 export const GENERAL_PAGE = "general";
 export const PLUGINS_PAGE = "plugins";
@@ -13,7 +14,8 @@ const FIXED_PAGES = new Set([GENERAL_PAGE, PLUGINS_PAGE, HOTKEYS_PAGE, LOGS_PAGE
 /** Most log entries kept in the window, as LogsController.appendLogs does. */
 export const LOG_BUFFER_SIZE = 500;
 
-export interface SaveResult { ok: boolean; error?: string }
+/** problems: what is wrong with the values of an action, for the fields of its form. */
+export interface SaveResult { ok: boolean; error?: string; problems?: ParameterProblem[] }
 
 function isEnabledPage(page: SettingsPageDescriptor, disabled: Set<string>): boolean {
   return Boolean(page?.id) && page.enabled !== false && page.enabled !== 0 && !disabled.has(`${page.id}`.toLowerCase());
@@ -26,6 +28,11 @@ function navOrder(page: SettingsPageDescriptor): number {
 function hostError(result: HostResult | null | undefined, fallback: string): string {
   const problems = Array.isArray(result?.problems) ? (result.problems as unknown[]).map(problem => `${problem ?? ""}`.trim()).filter(Boolean) : [];
   return problems.length ? problems.join("; ") : `${result?.error || fallback}`;
+}
+
+/** The problems of the action values in a host reply. */
+export function parameterProblems(result: HostResult | null | undefined): ParameterProblem[] {
+  return Array.isArray(result?.parameterProblems) ? (result.parameterProblems as ParameterProblem[]).map(problem => ({ parameter: `${problem?.parameter ?? ""}`, path: `${problem?.path ?? ""}`, message: `${problem?.message ?? ""}` })) : [];
 }
 
 export class SettingsStore {
@@ -188,6 +195,20 @@ export class SettingsStore {
 
   // --- Action hotkeys ---
 
+  /** Every action that can be chosen: General first, then the visible plugins in navigation order. */
+  actionCatalog = $derived(actionCatalog(this.state?.generalPage, this.visiblePluginPages));
+  actionLookup = $derived(catalogLookup(this.actionCatalog));
+
+  /** Checks an action text on the host and saves nothing. */
+  async checkAction(text: string): Promise<ParameterProblem[]> {
+    try {
+      const result = await this.bridge.checkAction(text);
+      return isOk(result) ? [] : parameterProblems(result).length ? parameterProblems(result) : [{ parameter: "", path: "", message: hostError(result, "The action could not be checked.") }];
+    } catch (error) {
+      return [{ parameter: "", path: "", message: (error as Error).message }];
+    }
+  }
+
   /** Hotkeys assigned to an action. The action text may carry arguments, for example "Navigate(north)". */
   hotkeysForAction(actionName: string): string[] {
     const wanted = `${actionName ?? ""}`.trim();
@@ -227,7 +248,7 @@ export class SettingsStore {
     if (!isOk(result)) {
       const error = hostError(result, "Failed to save hotkey.");
       console.error("Failed to save action hotkey", { actionName, hotkey: newRaw, error });
-      return { ok: false, error };
+      return { ok: false, error, problems: parameterProblems(result) };
     }
     const oldRaw = replaceRaw || existing;
     const entries = (this.state?.hotkeys ?? []).filter(entry => `${entry.hotKey}`.trim() !== newRaw && (!takeRaw || `${entry.hotKey}`.trim() !== takeRaw));
@@ -249,12 +270,13 @@ export class SettingsStore {
     } catch (error) {
       result = { ok: false, error: (error as Error).message };
     }
-    if (!isOk(result)) return { ok: false, error: hostError(result, "Could not change the action. Try again.") };
+    if (!isOk(result)) return { ok: false, error: hostError(result, "Could not change the action. Try again."), problems: parameterProblems(result) };
     if (this.state) this.state.hotkeys = (this.state.hotkeys ?? []).map(entry => `${entry.hotKey}`.trim() === raw ? { hotKey: entry.hotKey, action } : entry);
     return { ok: true };
   }
 
-  /** Removes an assigned hotkey through the host first; the local list changes only after success. */  async removeHotkey(hotkey: string): Promise<SaveResult> {
+  /** Removes an assigned hotkey through the host first; the local list changes only after success. */
+  async removeHotkey(hotkey: string): Promise<SaveResult> {
     const raw = `${hotkey ?? ""}`.trim();
     if (!raw) return { ok: false, error: "No hotkey to remove." };
     let result: HostResult;

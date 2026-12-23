@@ -33,11 +33,13 @@
    "label": "If then else",
    "params": [
     {
+     "condition": 1,
      "control": "action",
      "description": "This action runs first. Its result chooses the next one",
      "key": "IfActionString",
      "label": "If",
      "options": [],
+     "rowText": "if {}",
      "type": "action",
      "validation": {
       "required": 1
@@ -49,6 +51,7 @@
      "key": "ThenActionString",
      "label": "Then",
      "options": [],
+     "rowText": "then {}",
      "type": "action",
      "validation": {
       "required": 1
@@ -60,6 +63,7 @@
      "key": "ElseActionString",
      "label": "Else",
      "options": [],
+     "rowText": "else {}",
      "type": "action",
      "validation": {
       "required": 1
@@ -100,10 +104,12 @@
     {
      "control": "action",
      "default": "",
+     "defaultLabel": "The original key",
      "description": "Runs when the window is in the list. Without it the window gets the original key",
      "key": "fallbackAction",
      "label": "Else",
      "options": [],
+     "rowText": "else {}",
      "type": "action",
      "validation": {
       "required": 0
@@ -126,6 +132,7 @@
      "key": "Hotkey",
      "label": "Key",
      "options": [],
+     "rowText": "sends {}",
      "type": "key",
      "validation": {
       "required": 1
@@ -176,6 +183,7 @@
     {
      "control": "number",
      "default": -1,
+     "defaultLabel": "From settings",
      "description": "How long it is shown. -1 uses the notification settings",
      "key": "timeout",
      "label": "Time (ms)",
@@ -227,11 +235,12 @@
    "label": "Run command",
    "params": [
     {
-     "control": "text",
+     "control": "path",
      "description": "A program, file, folder or address, with its arguments",
      "key": "cmdLine",
      "label": "Command",
      "options": [],
+     "rowText": "{}",
      "type": "string",
      "validation": {
       "required": 1
@@ -737,12 +746,22 @@
      "label": "Switch keyboard layout",
      "params": [
       {
-       "control": "text",
+       "control": "select",
        "default": "",
+       "defaultLabel": "Next layout",
        "description": "Name or ID of a keyboard layout. Empty is the next one",
        "key": "layoutNameOrId",
        "label": "Layout",
-       "options": [],
+       "options": [
+        {
+         "value": "ENG",
+         "label": "English (ENG)"
+        },
+        {
+         "value": "RUS",
+         "label": "Russian (RUS)"
+        }
+       ],
        "type": "layout",
        "validation": {
         "required": 0
@@ -770,22 +789,40 @@
        }
       },
       {
-       "control": "text",
+       "control": "select",
        "description": "For example EN",
        "key": "layoutA",
        "label": "First layout",
-       "options": [],
+       "options": [
+        {
+         "value": "EN",
+         "label": "English (EN)"
+        },
+        {
+         "value": "RU",
+         "label": "Russian (RU)"
+        }
+       ],
        "type": "layout",
        "validation": {
         "required": 1
        }
       },
       {
-       "control": "text",
+       "control": "select",
        "description": "For example RU",
        "key": "layoutB",
        "label": "Second layout",
-       "options": [],
+       "options": [
+        {
+         "value": "EN",
+         "label": "English (EN)"
+        },
+        {
+         "value": "RU",
+         "label": "Russian (RU)"
+        }
+       ],
        "type": "layout",
        "validation": {
         "required": 1
@@ -802,24 +839,44 @@
      "label": "Switch selected text layout",
      "params": [
       {
-       "control": "text",
+       "control": "select",
        "default": "",
+       "defaultLabel": "Automatic",
        "description": "For example EN. Choose both layouts or none",
        "key": "layoutA",
        "label": "First layout",
-       "options": [],
+       "options": [
+        {
+         "value": "EN",
+         "label": "English (EN)"
+        },
+        {
+         "value": "RU",
+         "label": "Russian (RU)"
+        }
+       ],
        "type": "layout",
        "validation": {
         "required": 0
        }
       },
       {
-       "control": "text",
+       "control": "select",
        "default": "",
+       "defaultLabel": "Automatic",
        "description": "For example RU. Choose both layouts or none",
        "key": "layoutB",
        "label": "Second layout",
-       "options": [],
+       "options": [
+        {
+         "value": "EN",
+         "label": "English (EN)"
+        },
+        {
+         "value": "RU",
+         "label": "Russian (RU)"
+        }
+       ],
        "type": "layout",
        "validation": {
         "required": 0
@@ -872,6 +929,7 @@
        "key": "fingers",
        "label": "Fingers",
        "options": [],
+       "rowText": "{} fingers",
        "type": "integer",
        "validation": {
         "max": 10,
@@ -887,6 +945,7 @@
        "key": "movingThreshold",
        "label": "Start after (px)",
        "options": [],
+       "rowText": "starts after {} px",
        "type": "integer",
        "validation": {
         "min": 0,
@@ -897,10 +956,12 @@
       {
        "control": "action",
        "default": "",
+       "defaultLabel": "Normal click",
        "description": "Action for a click without a move. Empty sends the usual click",
        "key": "runIfNoMove",
        "label": "Without a move",
        "options": [],
+       "rowText": "a click runs {}",
        "type": "action",
        "validation": {
         "required": 0
@@ -972,7 +1033,7 @@
      "fields": [
       {
        "control": "number",
-       "default": 5,
+       "default": 50,
        "description": "Radius of each simulated touch point",
        "key": "TouchRadiusInPixels",
        "label": "Touch radius in pixels",
@@ -985,7 +1046,7 @@
         "min": 1,
         "step": 1
        },
-       "value": 5
+       "value": 50
       },
       {
        "control": "number",
@@ -1231,11 +1292,11 @@
        "label": "Window",
        "options": [
         {
-         "label": "Active window",
+         "label": "Active",
          "value": "active"
         },
         {
-         "label": "Window under the cursor",
+         "label": "Under the cursor",
          "value": "cursor"
         }
        ],
@@ -1262,11 +1323,11 @@
        "label": "Window",
        "options": [
         {
-         "label": "Active window",
+         "label": "Active",
          "value": "active"
         },
         {
-         "label": "Window under the cursor",
+         "label": "Under the cursor",
          "value": "cursor"
         }
        ],
@@ -1293,11 +1354,11 @@
        "label": "Window",
        "options": [
         {
-         "label": "Active window",
+         "label": "Active",
          "value": "active"
         },
         {
-         "label": "Window under the cursor",
+         "label": "Under the cursor",
          "value": "cursor"
         }
        ],
@@ -1337,11 +1398,11 @@
        "label": "Window",
        "options": [
         {
-         "label": "Active window",
+         "label": "Active",
          "value": "active"
         },
         {
-         "label": "Window under the cursor",
+         "label": "Under the cursor",
          "value": "cursor"
         }
        ],
@@ -1368,11 +1429,11 @@
        "label": "Window",
        "options": [
         {
-         "label": "Active window",
+         "label": "Active",
          "value": "active"
         },
         {
-         "label": "Window under the cursor",
+         "label": "Under the cursor",
          "value": "cursor"
         }
        ],
@@ -1399,11 +1460,11 @@
        "label": "Window",
        "options": [
         {
-         "label": "Active window",
+         "label": "Active",
          "value": "active"
         },
         {
-         "label": "Window under the cursor",
+         "label": "Under the cursor",
          "value": "cursor"
         }
        ],
@@ -1876,11 +1937,11 @@
        "label": "Window",
        "options": [
         {
-         "label": "Active window",
+         "label": "Active",
          "value": "active"
         },
         {
-         "label": "Window under the cursor",
+         "label": "Under the cursor",
          "value": "cursor"
         }
        ],
@@ -1907,11 +1968,11 @@
        "label": "Window",
        "options": [
         {
-         "label": "Active window",
+         "label": "Active",
          "value": "active"
         },
         {
-         "label": "Window under the cursor",
+         "label": "Under the cursor",
          "value": "cursor"
         }
        ],
@@ -1938,11 +1999,11 @@
        "label": "Window",
        "options": [
         {
-         "label": "Active window",
+         "label": "Active",
          "value": "active"
         },
         {
-         "label": "Window under the cursor",
+         "label": "Under the cursor",
          "value": "cursor"
         }
        ],
@@ -1969,11 +2030,11 @@
        "label": "Window",
        "options": [
         {
-         "label": "Active window",
+         "label": "Active",
          "value": "active"
         },
         {
-         "label": "Window under the cursor",
+         "label": "Under the cursor",
          "value": "cursor"
         }
        ],
@@ -1995,6 +2056,7 @@
       {
        "control": "color",
        "default": -1,
+       "defaultLabel": "From settings",
        "description": "Color of the border while the window is on top. -1 uses On-Top Border Color of the plugin settings",
        "key": "BorderColor",
        "label": "Border color",
@@ -2012,11 +2074,11 @@
        "label": "Window",
        "options": [
         {
-         "label": "Active window",
+         "label": "Active",
          "value": "active"
         },
         {
-         "label": "Window under the cursor",
+         "label": "Under the cursor",
          "value": "cursor"
         }
        ],
@@ -2043,11 +2105,11 @@
        "label": "Window",
        "options": [
         {
-         "label": "Active window",
+         "label": "Active",
          "value": "active"
         },
         {
-         "label": "Window under the cursor",
+         "label": "Under the cursor",
          "value": "cursor"
         }
        ],
@@ -2074,11 +2136,11 @@
        "label": "Window",
        "options": [
         {
-         "label": "Active window",
+         "label": "Active",
          "value": "active"
         },
         {
-         "label": "Window under the cursor",
+         "label": "Under the cursor",
          "value": "cursor"
         }
        ],
@@ -2100,6 +2162,7 @@
       {
        "control": "number",
        "default": -1,
+       "defaultLabel": "From settings",
        "description": "0 is invisible, 255 is solid. -1 uses Window Transparency of the plugin settings",
        "key": "TransparencyValue",
        "label": "Opacity",
@@ -2120,11 +2183,11 @@
        "label": "Window",
        "options": [
         {
-         "label": "Active window",
+         "label": "Active",
          "value": "active"
         },
         {
-         "label": "Window under the cursor",
+         "label": "Under the cursor",
          "value": "cursor"
         }
        ],
@@ -2166,11 +2229,11 @@
        "label": "Window",
        "options": [
         {
-         "label": "Active window",
+         "label": "Active",
          "value": "active"
         },
         {
-         "label": "Window under the cursor",
+         "label": "Under the cursor",
          "value": "cursor"
         }
        ],
@@ -2212,11 +2275,11 @@
        "label": "Window",
        "options": [
         {
-         "label": "Active window",
+         "label": "Active",
          "value": "active"
         },
         {
-         "label": "Window under the cursor",
+         "label": "Under the cursor",
          "value": "cursor"
         }
        ],
@@ -2238,6 +2301,7 @@
       {
        "control": "color",
        "default": -1,
+       "defaultLabel": "No border",
        "description": "-1 removes the border",
        "key": "color",
        "label": "Color",
@@ -2255,11 +2319,11 @@
        "label": "Window",
        "options": [
         {
-         "label": "Active window",
+         "label": "Active",
          "value": "active"
         },
         {
-         "label": "Window under the cursor",
+         "label": "Under the cursor",
          "value": "cursor"
         }
        ],
@@ -2514,11 +2578,11 @@
        "label": "Window",
        "options": [
         {
-         "label": "Active window",
+         "label": "Active",
          "value": "active"
         },
         {
-         "label": "Window under the cursor",
+         "label": "Under the cursor",
          "value": "cursor"
         }
        ],
@@ -2738,11 +2802,11 @@
        "label": "Window",
        "options": [
         {
-         "label": "Active window",
+         "label": "Active",
          "value": "active"
         },
         {
-         "label": "Window under the cursor",
+         "label": "Under the cursor",
          "value": "cursor"
         }
        ],
@@ -2769,11 +2833,11 @@
        "label": "Window",
        "options": [
         {
-         "label": "Active window",
+         "label": "Active",
          "value": "active"
         },
         {
-         "label": "Window under the cursor",
+         "label": "Under the cursor",
          "value": "cursor"
         }
        ],
@@ -2800,11 +2864,11 @@
        "label": "Window",
        "options": [
         {
-         "label": "Active window",
+         "label": "Active",
          "value": "active"
         },
         {
-         "label": "Window under the cursor",
+         "label": "Under the cursor",
          "value": "cursor"
         }
        ],
@@ -2831,11 +2895,11 @@
        "label": "Window",
        "options": [
         {
-         "label": "Active window",
+         "label": "Active",
          "value": "active"
         },
         {
-         "label": "Window under the cursor",
+         "label": "Under the cursor",
          "value": "cursor"
         }
        ],
@@ -2862,11 +2926,11 @@
        "label": "Window",
        "options": [
         {
-         "label": "Active window",
+         "label": "Active",
          "value": "active"
         },
         {
-         "label": "Window under the cursor",
+         "label": "Under the cursor",
          "value": "cursor"
         }
        ],

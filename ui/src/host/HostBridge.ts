@@ -40,6 +40,8 @@ export interface HostBridge {
   removeHotkey(hotKey: string): Promise<HostResult>;
   /** Moves takeFromHotKey from its action to this action in one step; oldHotKey is this action's hotkey or "". Nothing changes on failure. */
   replaceHotkey(oldHotKey: string, hotKey: string, action: string, takeFromHotKey: string, allowRiskyHotkeys?: boolean): Promise<HostResult>;
+  /** Checks an action text and saves nothing. ok is false when parameterProblems has entries. */
+  checkAction(action: string): Promise<HostResult>;
   startHotkeyRecording(options: unknown): Promise<HostResult>;
   stopHotkeyRecording(): Promise<unknown>;
   clearLogs(): Promise<void>;
@@ -48,7 +50,8 @@ export interface HostBridge {
   /** Tells the host that the page has unsaved changes, so a window close asks the page first. */
   setCloseGuard(active: boolean): Promise<void>;
   minimize(): Promise<void>;
-  browseForFile(currentPath?: string): Promise<string>;
+  /** Opens the file dialog of Windows. kind "program" lists programs, otherwise sound files. Returns "" when cancelled. */
+  browseForFile(currentPath?: string, kind?: "program"): Promise<string>;
   openDevTools(): Promise<boolean>;
 }
 
@@ -155,13 +158,14 @@ export class AhkHostBridge implements HostBridge {
   addHotkey(hotKey: string, action: string, allowRiskyHotkeys = false) { return this.callParsed("AddHotkey", `${hotKey || ""}`, `${action || ""}`, allowRiskyHotkeys ? 1 : 0); }
   removeHotkey(hotKey: string) { return this.callParsed("RemoveHotkey", `${hotKey || ""}`); }
   replaceHotkey(oldHotKey: string, hotKey: string, action: string, takeFromHotKey: string, allowRiskyHotkeys = false) { return this.callParsed("ReplaceHotkey", `${oldHotKey || ""}`, `${hotKey || ""}`, `${action || ""}`, `${takeFromHotKey || ""}`, allowRiskyHotkeys ? 1 : 0); }
+  checkAction(action: string) { return this.callParsed("CheckAction", `${action || ""}`); }
   startHotkeyRecording(options: unknown) { return this.callParsed("StartHotkeyRecording", JSON.stringify(options)); }
   async stopHotkeyRecording() { return this.call("StopHotkeyRecording"); }
   async clearLogs() { this.call("ClearLogs"); }
   async setLogPageActive(active: boolean) { this.call("SetLogPageActive", active ? 1 : 0); }
   async closeSettings() { this.call("CloseSettings"); }
   async setCloseGuard(active: boolean) { this.call("SetCloseGuard", active ? 1 : 0); }
-  async browseForFile(currentPath = "") { return `${this.call("BrowseForFile", currentPath) ?? ""}`; }
+  async browseForFile(currentPath = "", kind = "") { return `${this.call("BrowseForFile", currentPath, kind) ?? ""}`; }
   async openDevTools() { return !!this.call("OpenDevTools"); }
   async minimize() { this.host?.gui?.Minimize?.(); }
 

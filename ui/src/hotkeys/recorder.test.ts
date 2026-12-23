@@ -268,3 +268,21 @@ test("key fields: keyKind wins over control, and a key list splits on commas", (
   expect(keyListOf(" e, f,, q ")).toEqual(["e", "f", "q"]);
   expect(keyListOf("")).toEqual([]);
 });
+
+test("keys for an action without its values are not saved, and the other owner keeps them until the caller saves", async () => {
+  const recorder = new HotkeyRecorderModel(createFakeBridge());
+  const steps: string[] = [];
+  const conflict = { owner: "A field", replace: async () => { steps.push("replace"); return { ok: true }; } };
+  const open = (defers: boolean) => recorder.open({
+    title: "Assign", hotkey: "", defaultHotkey: "", trigger: null, findConflict: () => conflict, defers: () => defers,
+    save: async (hotkey, _risky, _handler, _takeFrom, waiting) => { steps.push(`save ${hotkey} ${waiting ? waiting.owner : "free"}`); return { ok: true }; },
+  });
+  open(true);
+  recorder.pendingRaw = "^F8";
+  expect(await recorder.apply()).toBe(true);
+  expect(steps.splice(0)).toEqual(["save ^F8 A field"]);
+  open(false);
+  recorder.pendingRaw = "^F8";
+  expect(await recorder.apply()).toBe(true);
+  expect(steps).toEqual(["replace", "save ^F8 free"]);
+});

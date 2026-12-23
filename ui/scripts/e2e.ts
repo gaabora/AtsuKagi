@@ -171,6 +171,109 @@ async function chooseOption(page: Page, pattern: string, where: string): Promise
   return text;
 }
 
+/** The action editor of the Hotkeys page: fields and exact saved texts, nested actions, the automatic window, text mode, problems, Escape and the focus. */
+async function checkActionEditor(page: Page, row: (hotkey: string) => string, savedText: (hotkey: string) => Promise<string>, editorAction: string, editorButton: (text: string) => string): Promise<void> {
+  const allTexts = () => page.eval<Record<string, string>>(`Object.fromEntries([...document.querySelectorAll(".shortcut-row")].map(row => [row.dataset.hotkey, row.querySelector(".shortcut-label").title]))`);
+  const pencil = (hotkey: string) => page.click(`${row(hotkey)}?.querySelector(".shortcut-change-action")`, `Editor: pencil of ${hotkey}`);
+  const field = (key: string, rest: string) => `document.querySelector('.shortcut-editor [data-field-key="${key}"] ${rest}')`;
+  const isOpen = () => page.eval<boolean>(`!!document.querySelector(".shortcut-editor")`);
+  const type = async (selector: string, text: string, what: string) => {
+    await page.click(selector, what);
+    await page.eval(`${selector}.select()`);
+    if (text) await page.send("Input.insertText", { text });
+    else await page.key("Backspace", "Backspace", 8);
+    await press(page, "Tab");
+    await sleep(120);
+  };
+  const save = async (what: string) => { await page.click(editorButton("Save"), `Editor: Save ${what}`); await sleep(400); };
+  const answer = async (text: string) => { await page.click(`[...document.querySelectorAll("button")].find(button => button.textContent.trim() === "${text}" && !button.closest(".shortcut-editor, .hotkeys-top"))`, `Editor: answer ${text}`); await sleep(250); };
+  const gesture = "^XButton2";
+  const rowWords = () => page.eval<string>(`${row(gesture)}?.querySelector("small")?.textContent ?? ""`);
+
+  check(await rowWords() === "3 fingers, starts after 4 px", `Editor: the row says the values in words (${await rowWords()})`);
+  const before = await allTexts();
+  await pencil(gesture);
+  await type(field("fingers", "input"), "2", "Editor: fingers");
+  await type(field("movingThreshold", "input"), "12", "Editor: threshold");
+  await save("a gesture");
+  check(await savedText(gesture) === "EnterGestureMode(fingers=2, movingThreshold=12)", `Editor: fingers and threshold give the exact text (${await savedText(gesture)})`);
+  check(await rowWords() === "2 fingers, starts after 12 px", `Editor: the row words follow the values (${await rowWords()})`);
+  check(await page.eval<boolean>(`document.activeElement?.matches('.shortcut-row[data-hotkey="${gesture}"] .shortcut-change-action')`), "Editor: after Save the focus is on the pencil");
+  const after = await allTexts();
+  check(Object.keys(before).every(key => key === gesture || before[key] === after[key]) && Object.keys(before).length === Object.keys(after).length, "Editor: other hotkeys keep their text");
+
+  // Opening the editor changes nothing, and Reset brings back the default.
+  await pencil(gesture);
+  await press(page, "Escape");
+  await sleep(150);
+  check(!(await isOpen()) && await page.eval<boolean>(`document.activeElement?.matches('.shortcut-row[data-hotkey="${gesture}"] .shortcut-change-action')`), "Editor: Escape without changes closes the editor and the focus returns to the pencil");
+  await pencil(gesture);
+  await page.click(field("movingThreshold", ".setting-reset"), "Editor: reset the threshold");
+  check(await page.eval<boolean>(`!${field("movingThreshold", ".setting-reset")}`), "Editor: a default value has no reset button");
+  check(await page.eval<boolean>(`document.activeElement === ${field("movingThreshold", "input")}`), "Editor: after Reset the focus stays in the field");
+  await press(page, "Escape");
+  await sleep(200);
+  check(await isOpen() && await page.eval<boolean>(`/changes that are not saved/.test(document.body.textContent)`), "Editor: Escape with changes asks first");
+  await answer("Cancel");
+  check(await isOpen(), "Editor: Cancel in the question keeps the editor");
+  await openPage(page, "General");
+  await answer("Cancel");
+  check(await isOpen(), "Editor: leaving the page with changes asks, and Cancel stays");
+
+  // A nested action: the empty choice is the normal click; a chosen action gets the window of a mouse hotkey and its own fields.
+  const click = field("runIfNoMove", ".ui-dropdown");
+  check(await page.eval<string>(`${click}?.textContent.trim() ?? ""`) === "Normal click", "Editor: the empty nested action is called Normal click");
+  await page.click(click, "Editor: nested action");
+  await chooseOption(page, "Go to desktop\\s*(\\(|$)|: Go to desktop", "Editor: nested action");
+  await save("a nested action without its value");
+  check(await isOpen() && await page.eval<boolean>(`!!document.querySelector('.action-inner [data-field-key="desktopNumber"] [role="alert"], .action-inner [data-field-key="desktopNumber"] .setting-error')`), "Editor: a missing nested value shows at its field and nothing is saved");
+  await type(`document.querySelector('.action-inner [data-field-key="desktopNumber"] input')`, "3", "Editor: nested desktop number");
+  await save("a nested action");
+  check(await savedText(gesture) === "EnterGestureMode(fingers=2, runIfNoMove=GoToDesktop(desktopNumber=3))", `Editor: a nested action gives the exact text (${await savedText(gesture)})`);
+
+  // Edit as text: a wrong text shows the host answer, a right one goes back to the form.
+  await pencil(gesture);
+  await page.click(editorButton("Edit as text"), "Editor: Edit as text");
+  const area = `document.querySelector(".shortcut-editor textarea")`;
+  check(await page.eval<string>(`${area}?.value ?? ""`) === await savedText(gesture), "Editor: the text mode shows the action text");
+  await type(area, "EnterGestureMode(fingers=99)", "Editor: a finger count over the limit");
+  await waitFor(() => page.eval<boolean>(`/fingers must be at most/.test(document.querySelector(".shortcut-editor .action-problems")?.textContent ?? "")`), "text check").then(() => check(true, ""), () => check(false, "Editor: the text mode shows the problem from the host"));
+  await page.click(editorButton("Back to the form"), "Editor: back to the form");
+  await save("a value over the limit");
+  check(await isOpen() && await page.eval<boolean>(`/at most/.test(document.querySelector('.shortcut-editor [data-field-key="fingers"]')?.textContent ?? "")`), "Editor: a problem from the host shows at its field and the editor stays open");
+  await page.click(editorButton("Edit as text"), "Editor: text again");
+  await type(area, "Broken((", "Editor: a broken text");
+  check(await page.eval<boolean>(`${editorButton("Back to the form")}?.disabled === true`), "Editor: a text that the form cannot show stays in text mode");
+  await page.click(editorButton("Cancel"), "Editor: Cancel");
+  await sleep(150);
+  check(!(await isOpen()) && await savedText(gesture) === "EnterGestureMode(fingers=2, runIfNoMove=GoToDesktop(desktopNumber=3))", "Editor: Cancel drops the changes");
+
+  // The window: a saved one stays, a new action for mouse keys gets the window under the cursor.
+  const mouse = "^!MButton";
+  check(/active window/.test(await page.eval<string>(`${row(mouse)}?.querySelector("small")?.textContent ?? ""`)), "Editor: a mouse hotkey on the active window says so");
+  await pencil(mouse);
+  check(await page.eval<string>(`document.querySelector('.shortcut-editor [data-field-key="window"] [aria-checked="true"], .shortcut-editor [data-field-key="window"] [aria-pressed="true"]')?.textContent.trim() ?? ""`) === "Active", "Editor: opening keeps the saved window");
+  await page.click(editorAction, "Editor: action of a mouse hotkey");
+  await chooseOption(page, "Close window\\s*$", "Editor: another window action");
+  await save("another action for a mouse hotkey");
+  check(await savedText(mouse) === "CloseWindow(window=cursor)", `Editor: another action of a mouse hotkey works under the cursor (${await savedText(mouse)})`);
+  // The keys change from the mouse to the keyboard: the window was the automatic one, so it follows.
+  await page.click(`${row(mouse)}?.querySelector(".hotkey-assign")`, "Editor: keys of the mouse hotkey");
+  await recordManual(page, ["Ctrl", "Alt"], "F9", "Editor: mouse to keyboard");
+  check(await savedText("^!F9") === "CloseWindow()" || await savedText("!^F9") === "CloseWindow()", `Editor: with keyboard keys the action uses the active window (${JSON.stringify(await allTexts())})`);
+
+  // Add hotkey for an action with a required value: the value is asked before the first save.
+  const count = await page.eval<number>(`document.querySelectorAll(".shortcut-row").length`);
+  await page.click(`[...document.querySelectorAll(".hotkeys-toolbar button")].find(button => button.textContent.trim() === "Add hotkey")`, "Editor: Add hotkey");
+  await page.click(`document.querySelector(".hotkeys-new .ui-dropdown")`, "Editor: action for the new hotkey");
+  await chooseOption(page, ": Go to desktop", "Editor: new action with a required value");
+  await recordManual(page, ["Ctrl"], "F8", "Editor: new hotkey with a required value");
+  check(await page.eval<boolean>(`!!document.querySelector(".shortcut-staged .shortcut-editor") && document.querySelectorAll(".shortcut-row").length === ${count}`), "Editor: a new hotkey with a missing value is not saved yet");
+  await type(`document.querySelector('.shortcut-staged [data-field-key="desktopNumber"] input')`, "4", "Editor: the required value");
+  await save("the new hotkey");
+  check(await savedText("^F8") === "GoToDesktop(desktopNumber=4)" && !(await isOpen()), `Editor: the new hotkey is saved with its value (${await savedText("^F8")})`);
+}
+
 async function openPage(page: Page, name: string): Promise<boolean> {
   const selector = `[...document.querySelectorAll(".nav-item")].find(item => item.textContent.trim() === ${JSON.stringify(name)})`;
   if (!(await page.click(selector, `navigation ${name}`))) return false;
@@ -292,20 +395,21 @@ async function main(): Promise<void> {
     // Hotkeys page: change the action of a binding, remove a binding, add a new one, and the top stays in place while the list scrolls.
     await openPage(page, "Hotkeys");
     const row = (hotkey: string) => `document.querySelector('.shortcut-row[data-hotkey="${hotkey}"]')`;
+    const editorAction = `document.querySelector('.shortcut-editor .ui-dropdown[aria-label="Action"]')`;
+    const editorButton = (text: string) => `[...document.querySelectorAll(".shortcut-editor button")].find(button => button.textContent.trim() === "${text}")`;
+    const savedText = (hotkey: string) => page.eval<string>(`${row(hotkey)}?.querySelector(".shortcut-label")?.title ?? ""`);
     const target = "#!Up";
     const actionBefore = await page.eval<string>(`${row(target)}?.dataset.actionName ?? ""`);
     if (await page.click(`${row(target)}?.querySelector(".shortcut-change-action")`, "Hotkeys: pencil of Win+Alt+Up")) {
-      await page.click(`${row(target)}?.querySelector(".ui-dropdown")`, "Hotkeys: action dropdown");
+      check(await page.eval<boolean>(`!!${row(target)}?.querySelector(".hotkey-assign") && !!document.querySelector(".shortcut-item.is-editing .shortcut-editor")`), "Hotkeys: the editor opens under the row and the row stays");
+      await page.click(editorAction, "Hotkeys: action dropdown");
       const chosen = await chooseOption(page, "Restore all", "Hotkeys: action");
-      if (await page.eval<boolean>(`!!${row(target)}?.querySelector('.ui-dropdown[aria-label="Command"]')`)) {
-        await page.click(`${row(target)}?.querySelector('.ui-dropdown[aria-label="Command"]')`, "Hotkeys: command dropdown");
-        await chooseOption(page, ".", "Hotkeys: command");
-      }
-      await page.click(`[...${row(target)}?.querySelectorAll("button") ?? []].find(button => button.textContent.trim() === "Save")`, "Hotkeys: Save action");
+      await page.click(editorButton("Save"), "Hotkeys: Save action");
       await sleep(400);
       const actionAfter = await page.eval<string>(`${row(target)}?.dataset.actionName ?? ""`);
-      check(actionAfter && actionAfter !== actionBefore && !(await page.eval<boolean>(`!!document.querySelector(".shortcut-row.is-editing")`)), `Hotkeys: Win+Alt+Up gets another action (${actionBefore} to ${actionAfter}, chosen "${chosen}")`);
+      check(actionAfter && actionAfter !== actionBefore && !(await page.eval<boolean>(`!!document.querySelector(".shortcut-item.is-editing")`)), `Hotkeys: Win+Alt+Up gets another action (${actionBefore} to ${actionAfter}, chosen "${chosen}")`);
     }
+    await checkActionEditor(page, row, savedText, editorAction, editorButton);
     const removed = "^!+F12";
     if (await page.click(`${row(removed)}?.querySelector(".hotkey-remove")`, "Hotkeys: remove Ctrl+Alt+Shift+F12")) {
       await page.click(`[...document.querySelectorAll("button")].find(button => button.textContent.trim() === "Remove hotkey")`, "Hotkeys: confirm removal");
@@ -318,6 +422,8 @@ async function main(): Promise<void> {
       await page.click(`document.querySelector(".hotkeys-new .ui-dropdown")`, "Hotkeys: action for the new hotkey");
       await chooseOption(page, "Toggle always on top\\s*$", "Hotkeys: new action");
       await recordManual(page, ["Ctrl", "Shift"], "J", "Hotkeys: new hotkey");
+      check(await page.eval<boolean>(`!!document.querySelector(".shortcut-item.is-editing") && !!document.activeElement?.closest(".shortcut-editor")`), "Hotkeys: the editor of the new hotkey opens and takes the focus");
+      await page.click(editorButton("Cancel"), "Hotkeys: close the editor of the new hotkey");
       const added = await page.eval<number>(`document.querySelectorAll(".shortcut-row").length`);
       check(added === countBefore + 1 && await page.eval<boolean>(`[...document.querySelectorAll(".shortcut-row")].some(row => /^[\\^+]{2}j$/i.test(row.dataset.hotkey ?? "") && row.dataset.actionName === "ToggleWindowOnTop")`), `Hotkeys: Add hotkey adds one binding (${countBefore} to ${added})`);
     }

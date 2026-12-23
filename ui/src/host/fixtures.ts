@@ -147,6 +147,8 @@ export function createSettingsDevData(scenario: BrowserScenario): SettingsState 
       { hotKey: "F24", action: "SwitchWorkspace(1)" },
       { hotKey: "#!Up", action: "ToggleWindowOnTop()" },
       { hotKey: "^!+F12", action: "ShowAppInfo()" },
+      { hotKey: "^XButton2", action: "EnterGestureMode(3, 4)" },
+      { hotKey: "^!MButton", action: "MinimizeWindow" },
     ],
     defaultActionHotkeys: { ToggleWorkspaceOverview: ["!CapsLock"], ToggleWindowOnTop: ["#!Up"] },
     logs: [

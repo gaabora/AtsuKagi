@@ -53,7 +53,7 @@
           </div>
           <div class="action-hotkeys">
             {#each [...hotkeys, ""] as hotkey (hotkey)}
-              <HotkeyControl {hotkey} {label} editing={editing.has(action.action) && hotkeys.length > 0} short={!hotkey && hotkeys.length > 0} onAssign={trigger => openActionRecorder(store, recorder, action, hotkey, trigger, !hotkey && hotkeys.length > 0)} onRemove={trigger => askRemoveActionHotkey(store, action, hotkey, trigger, () => focusAction(action.action))} />
+              <HotkeyControl {hotkey} {label} editing={editing.has(action.action) && hotkeys.length > 0} short={!hotkey && hotkeys.length > 0} onAssign={trigger => openActionRecorder(store, recorder, action, hotkey, trigger, { addNew: !hotkey && hotkeys.length > 0 })} onRemove={trigger => askRemoveActionHotkey(store, action, hotkey, trigger, () => focusAction(action.action))} />
             {/each}
             {#if hotkeys.length}
               <IconButton variant="icon" filled={false} class="action-edit" path={PENCIL} label={`Edit hotkeys of ${label}`} aria-pressed={editing.has(action.action)} onclick={() => toggleEditing(action.action)} />

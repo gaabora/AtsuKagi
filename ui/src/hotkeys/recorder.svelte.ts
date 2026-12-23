@@ -18,7 +18,10 @@ export interface RecorderRequest {
   trigger: HTMLElement | null;
   /** Action hotkeys pass the action name, its saved handler, its firstArgChoices and its parameter names. */
   action?: { name: string; handler: string; choices: string[]; parameters?: string[]; help: string };
-  save(hotkey: string, allowRisky: boolean, handler: string, takeFrom?: string): Promise<SaveResult>;
+  /** conflict is set only when "defers" is true: its owner still has the hotkey, and the caller must free it before it saves. */
+  save(hotkey: string, allowRisky: boolean, handler: string, takeFrom?: string, conflict?: HotkeyConflict): Promise<SaveResult>;
+  /** The chosen keys are not saved yet, for example because the action needs values first. */
+  defers?(hotkey: string, handler: string): boolean;
   /** save can take a hotkey from another entry in one host call (ReplaceHotkey). */
   canTake?: boolean;
   /** Asks to remove the current assignment. */
@@ -391,7 +394,8 @@ export class HotkeyRecorderModel {
     this.saving = true;
     const conflict = request.findConflict?.(hotkey) ?? null;
     const takeFrom = conflict?.takeFrom && request.canTake ? conflict.takeFrom : "";
-    if (conflict && !takeFrom) {
+    const deferred = Boolean(request.defers?.(hotkey, handler));
+    if (conflict && !takeFrom && !deferred) {
       const removed = await this.run(() => conflict.replace());
       if (this.request !== request) return false;
       if (!removed.ok) {
@@ -400,7 +404,7 @@ export class HotkeyRecorderModel {
         return false;
       }
     }
-    const result = await this.run(() => request.save(hotkey, this.options.allowRisky, handler, takeFrom || undefined));
+    const result = await this.run(() => request.save(hotkey, this.options.allowRisky, handler, takeFrom || undefined, deferred && conflict && !takeFrom ? conflict : undefined));
     this.saving = false;
     if (this.request !== request) return false;
     if (!result.ok) {

@@ -5,6 +5,8 @@ import type { PluginAction } from "../settings/types";
 import { humanizeHotkey } from "../settings/hotkeys";
 import { fieldControl, keyListOf } from "../settings/keyFields";
 import { confirmation } from "../overlays/confirm.svelte";
+import { missingParameters } from "../actions/actionForm";
+import { actionForKeys } from "./automaticWindow";
 import { findHotkeyOwner, type FieldTarget, type HotkeySelf } from "./conflicts";
 import type { HotkeyConflict, HotkeyRecorderModel } from "./recorder.svelte";
 
@@ -92,16 +94,40 @@ export function askRemoveActionHotkey(store: SettingsStore, action: PluginAction
   });
 }
 
-/** hotkey is the assignment to change, or "" for a new one. addNew keeps the other hotkeys of the action (the Hotkeys page adds one more). */
-export function openActionRecorder(store: SettingsStore, recorder: HotkeyRecorderModel, action: PluginAction, hotkey: string, trigger: HTMLElement | null, addNew = false): void {
+/** Keys for an action that still needs values, so nothing is saved yet. */
+export interface StagedHotkey { hotkey: string; handler: string; allowRisky: boolean; takeFrom: string; conflict?: HotkeyConflict }
+
+export interface ActionRecorderOptions {
+  /** Keeps the other hotkeys of the action (the Hotkeys page adds one more). */
+  addNew?: boolean;
+  /** Takes the keys of an action whose required values are empty. Without it the host refuses such an action. */
+  stage?(staged: StagedHotkey): void;
+  /** Called after the host saved the hotkey. */
+  saved?(hotkey: string, handler: string): void;
+}
+
+/** hotkey is the assignment to change, or "" for a new one. The window of the action follows the keys (automaticWindow.ts). */
+export function openActionRecorder(store: SettingsStore, recorder: HotkeyRecorderModel, action: PluginAction, hotkey: string, trigger: HTMLElement | null, options: ActionRecorderOptions = {}): void {
   const name = `${action.action ?? ""}`.trim();
+  const handlerFor = (next: string, handler: string) => actionForKeys(handler || name, store.actionLookup, hotkey, next);
+  const needsValues = (_: string, handler: string) => !!options.stage && missingParameters(handler || name, store.actionLookup).length > 0;
   recorder.open({
     title: `Assign ${action.label || name}`,
     hotkey,
     defaultHotkey: store.defaultHotkeyForAction(name),
     trigger,
     action: { name, handler: (hotkey && store.handlerForHotkey(hotkey)) || name, choices: action.firstArgChoices ?? [], parameters: (action.params ?? []).map(param => param.key), help: `${action.description ?? ""}` },
-    save: (next, allowRisky, handler, takeFrom) => store.applyActionHotkey(name, next, hotkey, allowRisky, handler || name, takeFrom, addNew),
+    defers: needsValues,
+    save: async (next, allowRisky, handler, takeFrom, conflict) => {
+      const text = handlerFor(next, handler);
+      if (needsValues(next, handler)) {
+        options.stage!({ hotkey: next, handler: text, allowRisky, takeFrom: takeFrom ?? "", conflict });
+        return { ok: true };
+      }
+      const result = await store.applyActionHotkey(name, next, hotkey, allowRisky, text, takeFrom, options.addNew);
+      if (result.ok) options.saved?.(next, text);
+      return result;
+    },
     canTake: true,
     remove: hotkey ? removeTrigger => askRemoveActionHotkey(store, action, hotkey, removeTrigger, () => recorder.close()) : undefined,
     findConflict: conflictFinder(store, { hotkey }),

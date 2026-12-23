@@ -20,6 +20,12 @@ export interface FieldDescriptor {
   section?: string;
   scope?: string;
   pluginId?: string;
+  /** Action parameters: the name of the default value, such as "From settings" or "Normal click". */
+  defaultLabel?: string;
+  /** Action parameters: words for the row of a hotkey, "{}" is the value: "starts after {} px". */
+  rowText?: string;
+  /** Action parameters: the result of this action is a yes or no, so the Is... actions come first in its list. */
+  condition?: boolean | number;
 }
 
 export interface SettingsSection { id?: string; title?: string; fields?: FieldDescriptor[] }

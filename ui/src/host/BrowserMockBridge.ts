@@ -2,6 +2,8 @@
 // Simulated system actions are written to the Logs page through SettingsPageBridge.appendLogs.
 import type { HostBridge, HostResult, WorkspaceCommand } from "./HostBridge";
 import { EXAMPLE_ACTIONS, createSettingsDevData, exampleAutomations, exampleRuntime, type BrowserScenario } from "./fixtures";
+import { exampleActionProblems } from "./actionCheck";
+import { actionCatalog } from "../actions/actionForm";
 import type { FieldDescriptor, SettingsState } from "../settings/types";
 import type { Automation, AutomationRuntime } from "../automations/types";
 import type { MetricsReply, MetricsRequest } from "../metrics/history";
@@ -273,8 +275,21 @@ export class BrowserMockBridge implements HostBridge {
     return reason ? { ok: false, error: "Hotkey validation failed", problems: [riskyHotkeyMessage(reason)] } : null;
   }
 
+  private actionProblems(action: string) { return exampleActionProblems(action, actionCatalog(this.data.generalPage, this.data.plugins?.pages ?? [])); }
+
+  /** Refuses wrong action values in the shape of AKApp._hotkeyProblemsResult. */
+  private actionFailure(action: string): HostResult | null {
+    const parameterProblems = this.actionProblems(action);
+    return parameterProblems.length ? { ok: false, error: "Hotkey validation failed", problems: parameterProblems.map(problem => problem.message), parameterProblems } : null;
+  }
+
+  async checkAction(action: string): Promise<HostResult> {
+    const parameterProblems = this.actionProblems(action);
+    return { ok: !parameterProblems.length, parameterProblems };
+  }
+
   async saveHotkey(oldHotKey: string, hotKey: string, action: string, allowRiskyHotkeys?: boolean): Promise<HostResult> {
-    const failure = this.saveError("The hotkey was not saved.") ?? this.riskyFailure(hotKey, allowRiskyHotkeys, oldHotKey);
+    const failure = this.saveError("The hotkey was not saved.") ?? this.riskyFailure(hotKey, allowRiskyHotkeys, oldHotKey) ?? this.actionFailure(action);
     if (failure) return failure;
     return this.change(data => {
       // A changed entry keeps its place in the list, as SaveHotkey in AKApp.ahk.
@@ -296,7 +311,7 @@ export class BrowserMockBridge implements HostBridge {
   }
 
   async replaceHotkey(oldHotKey: string, hotKey: string, action: string, takeFromHotKey: string, allowRiskyHotkeys?: boolean): Promise<HostResult> {
-    const failure = this.saveError("The hotkey was not moved.") ?? this.riskyFailure(hotKey, allowRiskyHotkeys, oldHotKey, takeFromHotKey);
+    const failure = this.saveError("The hotkey was not moved.") ?? this.riskyFailure(hotKey, allowRiskyHotkeys, oldHotKey, takeFromHotKey) ?? this.actionFailure(action);
     if (failure) return failure;
     return this.change(data => {
       data.state.hotkeys = (data.state.hotkeys ?? []).filter(entry => entry.hotKey !== oldHotKey && entry.hotKey !== takeFromHotKey && entry.hotKey !== hotKey);
