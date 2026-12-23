@@ -16,8 +16,8 @@ export interface RecorderRequest {
   hotkey: string;
   defaultHotkey: string;
   trigger: HTMLElement | null;
-  /** Action hotkeys pass the action name, its saved handler and its firstArgChoices. */
-  action?: { name: string; handler: string; choices: string[]; help: string };
+  /** Action hotkeys pass the action name, its saved handler, its firstArgChoices and its parameter names. */
+  action?: { name: string; handler: string; choices: string[]; parameters?: string[]; help: string };
   save(hotkey: string, allowRisky: boolean, handler: string, takeFrom?: string): Promise<SaveResult>;
   /** save can take a hotkey from another entry in one host call (ReplaceHotkey). */
   canTake?: boolean;
@@ -126,7 +126,7 @@ export class HotkeyRecorderModel {
     this.setManualFromRaw(this.pendingRaw, true);
     this.error = "";
     this.status = this.keyKind ? (this.canRecord ? "Press Record, then press one key. A modifier alone counts, with its side." : "Choose one key: a modifier or another key.") : this.modifiersKind ?(this.canRecord ? "Press Record, then hold the modifier keys." : "Choose the modifier keys.") : this.canRecord ? "Press Record, then press the keys." : "Choose modifiers and a key.";
-    this.choice = request.action ? actionChoiceFor(request.action.name, request.action.handler, request.action.choices) : null;
+    this.choice = request.action ? actionChoiceFor(request.action.name, request.action.handler, request.action.choices, request.action.parameters) : null;
     this.choiceValue = this.choice?.selected ?? "";
   }
 

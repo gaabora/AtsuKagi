@@ -7,7 +7,8 @@
   import Notification from "@karatala/ui/UiNotification.svelte";
   import HotkeyControl from "../hotkeys/HotkeyControl.svelte";
   import { askRemoveActionHotkey, openActionRecorder } from "../hotkeys/assign";
-  import { actionChoiceFor, actionNameOf, handlerWithChoice, humanizeHotkey, humanizeLabel } from "../settings/hotkeys";
+  import { actionArgumentsOf, actionNameOf } from "../settings/actionText";
+  import { actionChoiceFor, handlerWithChoice, humanizeHotkey, humanizeLabel } from "../settings/hotkeys";
   import type { PluginAction } from "../settings/types";
   import { useAppContext } from "../context";
   import { tick } from "svelte";
@@ -38,17 +39,12 @@
 
   interface Row { hotkey: string; handler: string; name: string; label: string; detail: string; group: string; action: PluginAction }
 
-  function argumentsOf(handler: string): string {
-    const match = /^\w+\((.*)\)$/.exec(handler.trim());
-    return match ? match[1].trim() : "";
-  }
-
   let filter = $state("");
   const rows = $derived.by<Row[]>(() => store.hotkeyEntries.map(entry => {
     const name = actionNameOf(entry.action);
     const known = byName.get(name);
-    const args = argumentsOf(entry.action);
-    return { hotkey: entry.hotKey, handler: entry.action.trim(), name, label: known?.label ?? humanizeLabel(name), detail: args ? `${args}` : "", group: known?.group ?? "Other", action: known?.action ?? { action: name } };
+    const args = actionArgumentsOf(entry.action);
+    return { hotkey: entry.hotKey, handler: entry.action.trim(), name, label: known?.label ?? humanizeLabel(name), detail: args, group: known?.group ?? "Other", action: known?.action ?? { action: name } };
   }));
   const shown = $derived.by(() => {
     const words = filter.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -68,18 +64,19 @@
   let saving = $state(false);
   let message = $state("");
   const draftChoices = $derived(byName.get(draftName)?.action.firstArgChoices?.map(choice => `${choice}`.trim()).filter(Boolean) ?? []);
+  const draftParameters = $derived((byName.get(draftName)?.action.params ?? []).map(param => param.key));
 
   function startEdit(row: Row): void {
     editing = row.hotkey;
     draftName = byName.has(row.name) ? row.name : "";
-    draftChoice = draftName ? actionChoiceFor(row.name, row.handler, draftChoices)?.selected ?? "" : "";
+    draftChoice = draftName ? actionChoiceFor(row.name, row.handler, draftChoices, draftParameters)?.selected ?? "" : "";
     message = "";
   }
   function cancelEdit(): void { editing = ""; draftName = ""; draftChoice = ""; }
   /** The handler to save: the chosen action, with its first argument when it has a command list. Other arguments of the old handler stay. */
   function draftHandler(row: Row): string {
     if (!draftChoices.length) return draftName === row.name ? row.handler : draftName;
-    const suffix = draftName === row.name ? actionChoiceFor(row.name, row.handler, draftChoices)?.suffix ?? "" : "";
+    const suffix = draftName === row.name ? actionChoiceFor(row.name, row.handler, draftChoices, draftParameters)?.suffix ?? "" : "";
     return handlerWithChoice(draftName, draftChoice, suffix);
   }
   async function saveEdit(row: Row): Promise<void> {

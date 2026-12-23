@@ -1,6 +1,7 @@
 // Finds another command that already uses a hotkey, so the recorder can warn before saving.
 // The host still has the final check (AKApp compares virtual key codes); this one compares AHK text.
-import { actionNameOf, parseHotkey } from "../settings/hotkeys";
+import { actionArgumentsOf, actionNameOf } from "../settings/actionText";
+import { parseHotkey } from "../settings/hotkeys";
 import { fieldControl } from "../settings/keyFields";
 import type { FieldDescriptor, HotkeyEntry, SettingsPageDescriptor } from "../settings/types";
 
@@ -28,7 +29,7 @@ export function hotkeyIdentity(hotkey: string): string {
 
 function actionLabel(handler: string, pages: readonly SettingsPageDescriptor[]): string {
   const name = actionNameOf(handler);
-  const argument = /\(([^,)]*)/.exec(handler)?.[1]?.trim();
+  const argument = actionArgumentsOf(handler);
   for (const page of pages) {
     const action = (page.actions ?? []).find(entry => entry.action === name);
     if (action) return `${page.title || page.id}: ${action.label || action.action}${argument ? ` (${argument})` : ""}`;
@@ -47,7 +48,7 @@ export function findHotkeyOwner(sources: HotkeySources, hotkey: string, self: Ho
   const ownHotkey = `${self.hotkey ?? ""}`.trim();
   for (const entry of sources.entries) {
     const raw = `${entry.hotKey ?? ""}`.trim();
-    if (raw && raw !== ownHotkey && hotkeyIdentity(raw) === wanted) return { label: actionLabel(`${entry.action ?? ""}`.trim(), sources.pluginPages), hotkey: raw };
+    if (raw && raw !== ownHotkey && hotkeyIdentity(raw) === wanted) return { label: actionLabel(`${entry.action ?? ""}`.trim(), [...(sources.generalPage ? [sources.generalPage] : []), ...sources.pluginPages]), hotkey: raw };
   }
   const pages: { scope: "general" | "plugin"; page?: SettingsPageDescriptor }[] = [{ scope: "general", page: sources.generalPage }, ...sources.pluginPages.map(page => ({ scope: "plugin" as const, page }))];
   for (const { scope, page } of pages) {

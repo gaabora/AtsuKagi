@@ -1,7 +1,7 @@
 // Browser preview examples. They follow includes/ui/dev/fixtures.js and the General schema in includes/AKApp.ahk.
 // These are UI examples only, not a second host validation implementation.
 import PLUGIN_EXAMPLES from "./plugin-examples.json";
-import type { FieldDescriptor, SettingsPageDescriptor, SettingsState, WorkspaceSettings } from "../settings/types";
+import type { FieldDescriptor, PluginAction, SettingsPageDescriptor, SettingsState, WorkspaceSettings } from "../settings/types";
 import type { Automation, AutomationRuntime } from "../automations/types";
 
 type FieldExtra = Partial<FieldDescriptor>;
@@ -21,7 +21,7 @@ export const isBrowserScenario = (value: unknown): value is BrowserScenario => (
 function generalPage(): SettingsPageDescriptor {
   const range = (min: number, max: number, step: number) => ({ validation: { min, max, step } });
   return {
-    id: "general", title: "General", description: "", enabled: true, actions: [],
+    id: "general", title: "General", description: "", enabled: true, actions: structuredClone(PLUGIN_EXAMPLES.generalActions) as unknown as PluginAction[],
     sections: [
       { id: "General", title: "General", fields: [
         field("WelcomeMessage", "Welcome Message", "string", "text", "Haribol!", { description: "Message shown on app startup" }),

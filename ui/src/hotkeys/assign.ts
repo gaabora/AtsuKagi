@@ -100,7 +100,7 @@ export function openActionRecorder(store: SettingsStore, recorder: HotkeyRecorde
     hotkey,
     defaultHotkey: store.defaultHotkeyForAction(name),
     trigger,
-    action: { name, handler: (hotkey && store.handlerForHotkey(hotkey)) || name, choices: action.firstArgChoices ?? [], help: `${action.description ?? ""}` },
+    action: { name, handler: (hotkey && store.handlerForHotkey(hotkey)) || name, choices: action.firstArgChoices ?? [], parameters: (action.params ?? []).map(param => param.key), help: `${action.description ?? ""}` },
     save: (next, allowRisky, handler, takeFrom) => store.applyActionHotkey(name, next, hotkey, allowRisky, handler || name, takeFrom, addNew),
     canTake: true,
     remove: hotkey ? removeTrigger => askRemoveActionHotkey(store, action, hotkey, removeTrigger, () => recorder.close()) : undefined,

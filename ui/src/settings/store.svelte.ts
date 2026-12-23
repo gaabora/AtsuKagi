@@ -1,6 +1,6 @@
 // Settings state and atomic saves. Each save changes the shown value first and restores it when the host rejects the change.
 import { isOk, type HostBridge, type HostResult } from "../host/HostBridge";
-import { actionNameOf } from "./hotkeys";
+import { actionNameOf } from "./actionText";
 import type { ApplyStateOptions, FieldDescriptor, FieldValue, HotkeyEntry, LogEntry, SettingsPageDescriptor, SettingsState } from "./types";
 
 export const GENERAL_PAGE = "general";

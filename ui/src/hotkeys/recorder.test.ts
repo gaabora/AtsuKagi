@@ -38,7 +38,7 @@ test("an action with first-argument choices needs a choice and keeps the other a
   expect(recorder.choiceValue).toBe("back");
   recorder.choiceValue = "north";
   await recorder.apply();
-  expect(calls.pop()![2]).toBe(`${NAV}(north,q)`);
+  expect(calls.pop()![2]).toBe(`${NAV}(north, q)`);
 });
 
 test("an action without choices saves its own handler", async () => {

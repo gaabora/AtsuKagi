@@ -10,14 +10,15 @@ interface Page { id: string; sections?: { fields?: Field[] }[]; actions?: Record
 const text = await Bun.file(join(root, "..", "_debug.js")).text();
 const match = /const state = ([\s\S]*?);\s*\r?\n/.exec(text);
 if (!match) throw new Error("No settings snapshot was found in _debug.js. Open the settings window of Haribol once, then run this again.");
-const state = JSON.parse(match[1]!) as { plugins: { available: string[]; disabled: string[]; pages: Page[] } };
+const state = JSON.parse(match[1]!) as { generalPage?: Page; plugins: { available: string[]; disabled: string[]; pages: Page[] } };
 
+// The hotkeys of this computer stay out: the examples have their own list in fixtures.ts.
+const withoutHotkeys = (page?: Page) => (page?.actions ?? []).map(action => ({ ...action, hotkeys: [] }));
 const pages = state.plugins.pages.map(page => ({
   ...page,
-  // The hotkeys of this computer stay out: the examples have their own list in fixtures.ts.
-  actions: (page.actions ?? []).map(action => ({ ...action, hotkeys: [] })),
+  actions: withoutHotkeys(page),
   sections: (page.sections ?? []).map(section => ({ ...section, fields: (section.fields ?? []).map(field => ({ ...field, value: field.default ?? "" })) })),
 }));
-const examples = { available: state.plugins.available, disabled: state.plugins.disabled, pages };
+const examples = { available: state.plugins.available, disabled: state.plugins.disabled, generalActions: withoutHotkeys(state.generalPage), pages };
 await Bun.write(join(root, "src", "host", "plugin-examples.json"), `${JSON.stringify(examples, null, 1)}\n`);
 console.log(`Wrote ${pages.length} plugin pages and ${examples.available.length} plugins.`);

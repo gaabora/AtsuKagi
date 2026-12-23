@@ -23,6 +23,223 @@
   "ShellMessageHook",
   "SyntheticWorkspaces"
  ],
+ "generalActions": [
+  {
+   "action": "IfThenElse",
+   "category": "Control Flow",
+   "description": "Run ThenActionString when IfActionString is truthy; otherwise run ElseActionString",
+   "firstArgChoices": [],
+   "hotkeys": [],
+   "label": "If then else",
+   "params": [
+    {
+     "control": "action",
+     "description": "This action runs first. Its result chooses the next one",
+     "key": "IfActionString",
+     "label": "If",
+     "options": [],
+     "type": "action",
+     "validation": {
+      "required": 1
+     }
+    },
+    {
+     "control": "action",
+     "description": "Runs when the result is true",
+     "key": "ThenActionString",
+     "label": "Then",
+     "options": [],
+     "type": "action",
+     "validation": {
+      "required": 1
+     }
+    },
+    {
+     "control": "action",
+     "description": "Runs when the result is false or empty",
+     "key": "ElseActionString",
+     "label": "Else",
+     "options": [],
+     "type": "action",
+     "validation": {
+      "required": 1
+     }
+    }
+   ]
+  },
+  {
+   "action": "SkipIfBlocklisted",
+   "category": "Control Flow",
+   "description": "Skip action when hovered window matches named blocklist; optionally run fallback",
+   "firstArgChoices": [],
+   "hotkeys": [],
+   "label": "Skip if blocklisted",
+   "params": [
+    {
+     "control": "text",
+     "description": "Name of a list in the [BLOCKLISTS] section of config.ini",
+     "key": "blocklistName",
+     "label": "Blocklist",
+     "options": [],
+     "type": "string",
+     "validation": {
+      "required": 1
+     }
+    },
+    {
+     "control": "action",
+     "description": "Runs when the window is not in the list",
+     "key": "actionString",
+     "label": "Action",
+     "options": [],
+     "type": "action",
+     "validation": {
+      "required": 1
+     }
+    },
+    {
+     "control": "action",
+     "default": "",
+     "description": "Runs when the window is in the list. Without it the window gets the original key",
+     "key": "fallbackAction",
+     "label": "Else",
+     "options": [],
+     "type": "action",
+     "validation": {
+      "required": 0
+     }
+    }
+   ],
+   "target": "cursor"
+  },
+  {
+   "action": "RemapKeyTo",
+   "category": "Input",
+   "description": "Send the provided key as input",
+   "firstArgChoices": [],
+   "hotkeys": [],
+   "label": "Remap key to",
+   "params": [
+    {
+     "control": "text",
+     "description": "A key name such as Enter, or keys in the format of the AutoHotkey Send command",
+     "key": "Hotkey",
+     "label": "Key",
+     "options": [],
+     "type": "key",
+     "validation": {
+      "required": 1
+     }
+    }
+   ]
+  },
+  {
+   "action": "DoNothing",
+   "category": "Utility",
+   "description": "No-op action",
+   "firstArgChoices": [],
+   "hotkeys": [],
+   "label": "Do nothing",
+   "params": []
+  },
+  {
+   "action": "ShowInfo",
+   "category": "Utility",
+   "description": "Show a styled info, success, warning, or error notification",
+   "firstArgChoices": [],
+   "hotkeys": [],
+   "label": "Show notification",
+   "params": [
+    {
+     "control": "text",
+     "description": "",
+     "key": "text",
+     "label": "Text",
+     "options": [],
+     "type": "string",
+     "validation": {
+      "required": 1
+     }
+    },
+    {
+     "control": "text",
+     "default": "",
+     "description": "",
+     "key": "title",
+     "label": "Title",
+     "options": [],
+     "type": "string",
+     "validation": {
+      "required": 0
+     }
+    },
+    {
+     "control": "number",
+     "default": -1,
+     "description": "How long it is shown. -1 uses the notification settings",
+     "key": "timeout",
+     "label": "Time (ms)",
+     "options": [],
+     "type": "integer",
+     "validation": {
+      "min": 0,
+      "required": 0,
+      "step": 100
+     }
+    },
+    {
+     "control": "select",
+     "default": "info",
+     "description": "",
+     "key": "style",
+     "label": "Style",
+     "options": [
+      {
+       "label": "Info",
+       "value": "info"
+      },
+      {
+       "label": "Success",
+       "value": "success"
+      },
+      {
+       "label": "Warning",
+       "value": "warning"
+      },
+      {
+       "label": "Error",
+       "value": "error"
+      }
+     ],
+     "type": "string",
+     "validation": {
+      "required": 0
+     }
+    }
+   ]
+  },
+  {
+   "action": "Run",
+   "category": "Utility",
+   "description": "Run a command line",
+   "firstArgChoices": [],
+   "hotkeys": [],
+   "label": "Run command",
+   "params": [
+    {
+     "control": "text",
+     "description": "A program, file, folder or address, with its arguments",
+     "key": "cmdLine",
+     "label": "Command",
+     "options": [],
+     "type": "string",
+     "validation": {
+      "required": 1
+     }
+    }
+   ]
+  }
+ ],
  "pages": [
   {
    "actions": [
@@ -32,7 +249,20 @@
      "description": "Run an automation now by stable ID; ignore triggers and expiry but check its conditions",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Run automation"
+     "label": "Run automation",
+     "params": [
+      {
+       "control": "text",
+       "description": "ID of the automation",
+       "key": "automationId",
+       "label": "Automation",
+       "options": [],
+       "type": "string",
+       "validation": {
+        "required": 1
+       }
+      }
+     ]
     },
     {
      "action": "TestAutomationAction",
@@ -40,7 +270,20 @@
      "description": "Run only the stored action by stable ID without checking triggers, expiry, or conditions",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Test automation action"
+     "label": "Test automation action",
+     "params": [
+      {
+       "control": "text",
+       "description": "ID of the automation",
+       "key": "automationId",
+       "label": "Automation",
+       "options": [],
+       "type": "string",
+       "validation": {
+        "required": 1
+       }
+      }
+     ]
     },
     {
      "action": "EnableAutomation",
@@ -48,7 +291,20 @@
      "description": "Enable an automation by its stable ID",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Enable automation"
+     "label": "Enable automation",
+     "params": [
+      {
+       "control": "text",
+       "description": "ID of the automation",
+       "key": "automationId",
+       "label": "Automation",
+       "options": [],
+       "type": "string",
+       "validation": {
+        "required": 1
+       }
+      }
+     ]
     },
     {
      "action": "DisableAutomation",
@@ -56,7 +312,20 @@
      "description": "Disable an automation by its stable ID",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Disable automation"
+     "label": "Disable automation",
+     "params": [
+      {
+       "control": "text",
+       "description": "ID of the automation",
+       "key": "automationId",
+       "label": "Automation",
+       "options": [],
+       "type": "string",
+       "validation": {
+        "required": 1
+       }
+      }
+     ]
     },
     {
      "action": "ToggleAutomation",
@@ -64,7 +333,20 @@
      "description": "Toggle an automation by its stable ID",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Toggle automation"
+     "label": "Toggle automation",
+     "params": [
+      {
+       "control": "text",
+       "description": "ID of the automation",
+       "key": "automationId",
+       "label": "Automation",
+       "options": [],
+       "type": "string",
+       "validation": {
+        "required": 1
+       }
+      }
+     ]
     },
     {
      "action": "PreventSleep",
@@ -72,7 +354,21 @@
      "description": "Send a small configured key pulse to keep Windows awake",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Prevent sleep"
+     "label": "Prevent sleep",
+     "params": [
+      {
+       "control": "text",
+       "default": "RShift",
+       "description": "Key that keeps Windows awake",
+       "key": "hotkey",
+       "label": "Key",
+       "options": [],
+       "type": "key",
+       "validation": {
+        "required": 0
+       }
+      }
+     ]
     },
     {
      "action": "ShowLowBatteryOsd",
@@ -80,7 +376,8 @@
      "description": "Show battery state and Windows low and critical battery policy",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Show battery OSD"
+     "label": "Show battery OSD",
+     "params": []
     },
     {
      "action": "ShowTimeUntilSleep",
@@ -88,7 +385,8 @@
      "description": "Show the earliest known App automation or Windows sleep countdown",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Show time until sleep"
+     "label": "Show time until sleep",
+     "params": []
     },
     {
      "action": "StartFakeScreensaver",
@@ -96,7 +394,45 @@
      "description": "Cover configured monitors with a black overlay; this does not lock or secure the computer",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Start fake screensaver"
+     "label": "Start fake screensaver",
+     "params": [
+      {
+       "control": "text",
+       "default": "Escape",
+       "description": "",
+       "key": "hotkeyToExit",
+       "label": "Exit key",
+       "options": [],
+       "type": "key",
+       "validation": {
+        "required": 0
+       }
+      },
+      {
+       "control": "text",
+       "default": "RShift",
+       "description": "",
+       "key": "hotkeyToKeepAwake",
+       "label": "Keep-awake key",
+       "options": [],
+       "type": "key",
+       "validation": {
+        "required": 0
+       }
+      },
+      {
+       "control": "number",
+       "default": 10,
+       "description": "",
+       "key": "sendHotkeyIntervalSec",
+       "label": "Send it each (s)",
+       "options": [],
+       "type": "integer",
+       "validation": {
+        "required": 0
+       }
+      }
+     ]
     },
     {
      "action": "StopFakeScreensaver",
@@ -104,7 +440,8 @@
      "description": "Close every fake screensaver overlay and stop its timers",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Stop fake screensaver"
+     "label": "Stop fake screensaver",
+     "params": []
     },
     {
      "action": "NormalizeMatchingWindows",
@@ -112,7 +449,31 @@
      "description": "Apply only the requested remove-topmost, lower, minimize, or close operations to matching windows",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Normalize matching windows"
+     "label": "Normalize matching windows",
+     "params": [
+      {
+       "control": "text",
+       "description": "A window title or selector, for example ahk_exe notepad.exe",
+       "key": "windowSelector",
+       "label": "Windows",
+       "options": [],
+       "type": "string",
+       "validation": {
+        "required": 1
+       }
+      },
+      {
+       "control": "text",
+       "description": "One or more of remove-topmost, lower, minimize and close, with + between them",
+       "key": "operations",
+       "label": "Operations",
+       "options": [],
+       "type": "string",
+       "validation": {
+        "required": 1
+       }
+      }
+     ]
     },
     {
      "action": "DismissMatchingWindows",
@@ -120,7 +481,32 @@
      "description": "Send a configured key to matching windows without activating or closing them directly",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Dismiss matching windows"
+     "label": "Dismiss matching windows",
+     "params": [
+      {
+       "control": "text",
+       "description": "A window title or selector, for example ahk_exe notepad.exe",
+       "key": "windowSelector",
+       "label": "Windows",
+       "options": [],
+       "type": "string",
+       "validation": {
+        "required": 1
+       }
+      },
+      {
+       "control": "text",
+       "default": "{Escape}",
+       "description": "Key that the windows get",
+       "key": "hotkey",
+       "label": "Key",
+       "options": [],
+       "type": "key",
+       "validation": {
+        "required": 0
+       }
+      }
+     ]
     }
    ],
    "description": "Build scheduled and conditional actions, and configure scheduler and battery monitoring",
@@ -248,7 +634,8 @@
      "description": "Show local metrics by hour, day, or month",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Show metrics report"
+     "label": "Show metrics report",
+     "params": []
     }
    ],
    "description": "Record Windows metrics and optional SMART data",
@@ -300,7 +687,8 @@
      "description": "Turn all Swap Buttons Handler rules off, or on again",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Turn key rules on or off"
+     "label": "Turn key rules on or off",
+     "params": []
     }
    ],
    "description": "Rules that swap or change keys and mouse buttons",
@@ -319,7 +707,8 @@
      "description": "Display the name of the currently active keyboard layout",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Show current keyboard layout"
+     "label": "Show current keyboard layout",
+     "params": []
     },
     {
      "action": "ShowUsersKeyboardLayouts",
@@ -327,7 +716,8 @@
      "description": "Display all keyboard layouts installed for the current user",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Show user's keyboard layouts"
+     "label": "Show user's keyboard layouts",
+     "params": []
     },
     {
      "action": "GetCurrentKeyboardLayoutName",
@@ -335,7 +725,8 @@
      "description": "Return the name of the currently active keyboard layout",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Get current keyboard layout name"
+     "label": "Get current keyboard layout name",
+     "params": []
     },
     {
      "action": "SwitchKeyboardLayout",
@@ -343,7 +734,21 @@
      "description": "Switch to a specified keyboard layout by name or ID",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Switch keyboard layout"
+     "label": "Switch keyboard layout",
+     "params": [
+      {
+       "control": "text",
+       "default": "",
+       "description": "Name or ID of a keyboard layout. Empty is the next one",
+       "key": "layoutNameOrId",
+       "label": "Layout",
+       "options": [],
+       "type": "layout",
+       "validation": {
+        "required": 0
+       }
+      }
+     ]
     },
     {
      "action": "SwapTextLayout",
@@ -351,7 +756,42 @@
      "description": "Convert text from one keyboard layout to another (e.g., EN to RU)",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Swap text layout"
+     "label": "Swap text layout",
+     "params": [
+      {
+       "control": "text",
+       "description": "",
+       "key": "incorrectText",
+       "label": "Text",
+       "options": [],
+       "type": "string",
+       "validation": {
+        "required": 1
+       }
+      },
+      {
+       "control": "text",
+       "description": "For example EN",
+       "key": "layoutA",
+       "label": "First layout",
+       "options": [],
+       "type": "layout",
+       "validation": {
+        "required": 1
+       }
+      },
+      {
+       "control": "text",
+       "description": "For example RU",
+       "key": "layoutB",
+       "label": "Second layout",
+       "options": [],
+       "type": "layout",
+       "validation": {
+        "required": 1
+       }
+      }
+     ]
     },
     {
      "action": "SwitchSelectedTextLayout",
@@ -359,7 +799,33 @@
      "description": "Fix mistyped selected text by converting between two keyboard layouts",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Switch selected text layout"
+     "label": "Switch selected text layout",
+     "params": [
+      {
+       "control": "text",
+       "default": "",
+       "description": "For example EN. Choose both layouts or none",
+       "key": "layoutA",
+       "label": "First layout",
+       "options": [],
+       "type": "layout",
+       "validation": {
+        "required": 0
+       }
+      },
+      {
+       "control": "text",
+       "default": "",
+       "description": "For example RU. Choose both layouts or none",
+       "key": "layoutB",
+       "label": "Second layout",
+       "options": [],
+       "type": "layout",
+       "validation": {
+        "required": 0
+       }
+      }
+     ]
     },
     {
      "action": "SwitchSelectedTextCase",
@@ -367,7 +833,8 @@
      "description": "Change case of selected text (uppercase, lowercase, title case, etc.)",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Switch selected text case"
+     "label": "Switch selected text case",
+     "params": []
     }
    ],
    "description": "Configure keyboard layout switching and text conversion",
@@ -396,7 +863,51 @@
      "description": "Simulate multitouch input with mouse. Drag to simulate touch points",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Enter gesture mode"
+     "label": "Enter gesture mode",
+     "params": [
+      {
+       "control": "number",
+       "default": 1,
+       "description": "",
+       "key": "fingers",
+       "label": "Fingers",
+       "options": [],
+       "type": "integer",
+       "validation": {
+        "max": 10,
+        "min": 1,
+        "required": 0,
+        "step": 1
+       }
+      },
+      {
+       "control": "number",
+       "default": 0,
+       "description": "The gesture starts when the mouse moved this far with the button down. 0 starts it at once",
+       "key": "movingThreshold",
+       "label": "Start after (px)",
+       "options": [],
+       "type": "integer",
+       "validation": {
+        "min": 0,
+        "required": 0,
+        "step": 1
+       }
+      },
+      {
+       "control": "action",
+       "default": "",
+       "description": "Action for a click without a move. Empty sends the usual click",
+       "key": "runIfNoMove",
+       "label": "Without a move",
+       "options": [],
+       "type": "action",
+       "validation": {
+        "required": 0
+       }
+      }
+     ],
+     "target": "cursor"
     },
     {
      "action": "SetPrecisionTouchpadRegistryConfig",
@@ -404,7 +915,51 @@
      "description": "Configure Windows precision touchpad settings (ThreeFingerSlideEnabled, ThreeFingerTapEnabled, FourFingerSlideEnabled, FourFingerTapEnabled)",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Set precision touchpad config"
+     "label": "Set precision touchpad config",
+     "params": [
+      {
+       "control": "select",
+       "description": "",
+       "key": "key",
+       "label": "Setting",
+       "options": [
+        {
+         "label": "Three-finger slide",
+         "value": "ThreeFingerSlideEnabled"
+        },
+        {
+         "label": "Three-finger tap",
+         "value": "ThreeFingerTapEnabled"
+        },
+        {
+         "label": "Four-finger slide",
+         "value": "FourFingerSlideEnabled"
+        },
+        {
+         "label": "Four-finger tap",
+         "value": "FourFingerTapEnabled"
+        }
+       ],
+       "type": "string",
+       "validation": {
+        "required": 1
+       }
+      },
+      {
+       "control": "number",
+       "description": "Slide: 0 nothing, 1 switch apps, 2 switch desktops, 3 audio and volume. Tap: 0 nothing, 1 search, 2 notifications, 3 play or pause, 4 middle button",
+       "key": "value",
+       "label": "Value",
+       "options": [],
+       "type": "integer",
+       "validation": {
+        "max": 4,
+        "min": 0,
+        "required": 1,
+        "step": 1
+       }
+      }
+     ]
     }
    ],
    "description": "Configure touch input injection and gesture parameters",
@@ -425,7 +980,11 @@
        "pluginId": "TouchGesturesSimulator",
        "scope": "plugin",
        "type": "integer",
-       "validation": {},
+       "validation": {
+        "max": 100,
+        "min": 1,
+        "step": 1
+       },
        "value": 5
       },
       {
@@ -438,7 +997,11 @@
        "pluginId": "TouchGesturesSimulator",
        "scope": "plugin",
        "type": "integer",
-       "validation": {},
+       "validation": {
+        "max": 10,
+        "min": 1,
+        "step": 1
+       },
        "value": 10
       }
      ],
@@ -456,7 +1019,22 @@
      "description": "Get the name of a specified desktop",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Get desktop name"
+     "label": "Get desktop name",
+     "params": [
+      {
+       "control": "number",
+       "description": "1 is the first desktop",
+       "key": "desktopNumber",
+       "label": "Desktop",
+       "options": [],
+       "type": "integer",
+       "validation": {
+        "min": 1,
+        "required": 1,
+        "step": 1
+       }
+      }
+     ]
     },
     {
      "action": "SetDesktopName",
@@ -464,7 +1042,33 @@
      "description": "Set the name of a specified desktop",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Set desktop name"
+     "label": "Set desktop name",
+     "params": [
+      {
+       "control": "number",
+       "description": "1 is the first desktop",
+       "key": "desktopNumber",
+       "label": "Desktop",
+       "options": [],
+       "type": "integer",
+       "validation": {
+        "min": 1,
+        "required": 1,
+        "step": 1
+       }
+      },
+      {
+       "control": "text",
+       "description": "New name of the desktop",
+       "key": "name",
+       "label": "Name",
+       "options": [],
+       "type": "string",
+       "validation": {
+        "required": 1
+       }
+      }
+     ]
     },
     {
      "action": "CreateDesktop",
@@ -472,7 +1076,8 @@
      "description": "Create a new virtual desktop",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Create desktop"
+     "label": "Create desktop",
+     "params": []
     },
     {
      "action": "RemoveDesktop",
@@ -480,7 +1085,36 @@
      "description": "Remove a virtual desktop",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Remove desktop"
+     "label": "Remove desktop",
+     "params": [
+      {
+       "control": "number",
+       "description": "1 is the first desktop",
+       "key": "desktopNumber",
+       "label": "Desktop",
+       "options": [],
+       "type": "integer",
+       "validation": {
+        "min": 1,
+        "required": 1,
+        "step": 1
+       }
+      },
+      {
+       "control": "number",
+       "default": 0,
+       "description": "Number that Windows gets for the desktop that takes the windows of the removed one",
+       "key": "fallbackNumber",
+       "label": "Fallback desktop",
+       "options": [],
+       "type": "integer",
+       "validation": {
+        "min": 0,
+        "required": 0,
+        "step": 1
+       }
+      }
+     ]
     },
     {
      "action": "GetCurrentDesktopNumber",
@@ -488,7 +1122,8 @@
      "description": "Get the index of the currently active desktop",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Get current desktop number"
+     "label": "Get current desktop number",
+     "params": []
     },
     {
      "action": "GetDesktopCount",
@@ -496,7 +1131,8 @@
      "description": "Get the total number of virtual desktops",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Get desktop count"
+     "label": "Get desktop count",
+     "params": []
     },
     {
      "action": "GetPrevDesktopNumber",
@@ -504,7 +1140,8 @@
      "description": "Get the index of the previous desktop",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Get previous desktop number"
+     "label": "Get previous desktop number",
+     "params": []
     },
     {
      "action": "GetNextDesktopNumber",
@@ -512,7 +1149,8 @@
      "description": "Get the index of the next desktop",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Get next desktop number"
+     "label": "Get next desktop number",
+     "params": []
     },
     {
      "action": "GoToDesktop",
@@ -520,7 +1158,22 @@
      "description": "Switch to a specified desktop",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Go to desktop"
+     "label": "Go to desktop",
+     "params": [
+      {
+       "control": "number",
+       "description": "1 is the first desktop",
+       "key": "desktopNumber",
+       "label": "Desktop",
+       "options": [],
+       "type": "integer",
+       "validation": {
+        "min": 1,
+        "required": 1,
+        "step": 1
+       }
+      }
+     ]
     },
     {
      "action": "GoToRecentDesktop",
@@ -528,7 +1181,8 @@
      "description": "Switch to the most recently used desktop",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Go to recent desktop"
+     "label": "Go to recent desktop",
+     "params": []
     },
     {
      "action": "GoToPrevDesktop",
@@ -536,7 +1190,8 @@
      "description": "Switch to the previous desktop",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Go to previous desktop"
+     "label": "Go to previous desktop",
+     "params": []
     },
     {
      "action": "GoToNextDesktop",
@@ -544,7 +1199,8 @@
      "description": "Switch to the next desktop",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Go to next desktop"
+     "label": "Go to next desktop",
+     "params": []
     },
     {
      "action": "MoveWindowToDesktop",
@@ -552,7 +1208,43 @@
      "description": "Move a window to a specified desktop",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Move window to desktop"
+     "label": "Move window to desktop",
+     "params": [
+      {
+       "control": "number",
+       "description": "1 is the first desktop",
+       "key": "desktopNumber",
+       "label": "Desktop",
+       "options": [],
+       "type": "integer",
+       "validation": {
+        "min": 1,
+        "required": 1,
+        "step": 1
+       }
+      },
+      {
+       "control": "select",
+       "default": "active",
+       "description": "The active window, or the window under the cursor",
+       "key": "window",
+       "label": "Window",
+       "options": [
+        {
+         "label": "Active window",
+         "value": "active"
+        },
+        {
+         "label": "Window under the cursor",
+         "value": "cursor"
+        }
+       ],
+       "type": "window",
+       "validation": {
+        "required": 0
+       }
+      }
+     ]
     },
     {
      "action": "MoveWindowToPrevDesktop",
@@ -560,7 +1252,30 @@
      "description": "Move the current window to the previous desktop",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Move window to previous desktop"
+     "label": "Move window to previous desktop",
+     "params": [
+      {
+       "control": "select",
+       "default": "active",
+       "description": "The active window, or the window under the cursor",
+       "key": "window",
+       "label": "Window",
+       "options": [
+        {
+         "label": "Active window",
+         "value": "active"
+        },
+        {
+         "label": "Window under the cursor",
+         "value": "cursor"
+        }
+       ],
+       "type": "window",
+       "validation": {
+        "required": 0
+       }
+      }
+     ]
     },
     {
      "action": "MoveWindowToNextDesktop",
@@ -568,31 +1283,30 @@
      "description": "Move the current window to the next desktop",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Move window to next desktop"
-    },
-    {
-     "action": "MoveHoveredWindowToDesktop",
-     "category": "Window Management",
-     "description": "Move the window at cursor to a specified desktop",
-     "firstArgChoices": [],
-     "hotkeys": [],
-     "label": "Move hovered window to desktop"
-    },
-    {
-     "action": "MoveHoveredWindowToPrevDesktop",
-     "category": "Window Management",
-     "description": "Move the window at cursor to the previous desktop",
-     "firstArgChoices": [],
-     "hotkeys": [],
-     "label": "Move hovered window to previous desktop"
-    },
-    {
-     "action": "MoveHoveredWindowToNextDesktop",
-     "category": "Window Management",
-     "description": "Move the window at cursor to the next desktop",
-     "firstArgChoices": [],
-     "hotkeys": [],
-     "label": "Move hovered window to next desktop"
+     "label": "Move window to next desktop",
+     "params": [
+      {
+       "control": "select",
+       "default": "active",
+       "description": "The active window, or the window under the cursor",
+       "key": "window",
+       "label": "Window",
+       "options": [
+        {
+         "label": "Active window",
+         "value": "active"
+        },
+        {
+         "label": "Window under the cursor",
+         "value": "cursor"
+        }
+       ],
+       "type": "window",
+       "validation": {
+        "required": 0
+       }
+      }
+     ]
     },
     {
      "action": "GoWithWindowToDesktop",
@@ -600,7 +1314,43 @@
      "description": "Move a window to a desktop and switch to it",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Go with window to desktop"
+     "label": "Go with window to desktop",
+     "params": [
+      {
+       "control": "number",
+       "description": "1 is the first desktop",
+       "key": "desktopNumber",
+       "label": "Desktop",
+       "options": [],
+       "type": "integer",
+       "validation": {
+        "min": 1,
+        "required": 1,
+        "step": 1
+       }
+      },
+      {
+       "control": "select",
+       "default": "active",
+       "description": "The active window, or the window under the cursor",
+       "key": "window",
+       "label": "Window",
+       "options": [
+        {
+         "label": "Active window",
+         "value": "active"
+        },
+        {
+         "label": "Window under the cursor",
+         "value": "cursor"
+        }
+       ],
+       "type": "window",
+       "validation": {
+        "required": 0
+       }
+      }
+     ]
     },
     {
      "action": "GoWithWindowToPrevDesktop",
@@ -608,7 +1358,30 @@
      "description": "Move current window to previous desktop and switch to it",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Go with window to previous desktop"
+     "label": "Go with window to previous desktop",
+     "params": [
+      {
+       "control": "select",
+       "default": "active",
+       "description": "The active window, or the window under the cursor",
+       "key": "window",
+       "label": "Window",
+       "options": [
+        {
+         "label": "Active window",
+         "value": "active"
+        },
+        {
+         "label": "Window under the cursor",
+         "value": "cursor"
+        }
+       ],
+       "type": "window",
+       "validation": {
+        "required": 0
+       }
+      }
+     ]
     },
     {
      "action": "GoWithWindowToNextDesktop",
@@ -616,31 +1389,30 @@
      "description": "Move current window to next desktop and switch to it",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Go with window to next desktop"
-    },
-    {
-     "action": "GoWithHoveredWindowToDesktop",
-     "category": "Window Management",
-     "description": "Move hovered window to a desktop and switch to it",
-     "firstArgChoices": [],
-     "hotkeys": [],
-     "label": "Go with hovered window to desktop"
-    },
-    {
-     "action": "GoWithHoveredWindowToPrevDesktop",
-     "category": "Window Management",
-     "description": "Move hovered window to previous desktop and switch to it",
-     "firstArgChoices": [],
-     "hotkeys": [],
-     "label": "Go with hovered window to previous desktop"
-    },
-    {
-     "action": "GoWithHoveredWindowToNextDesktop",
-     "category": "Window Management",
-     "description": "Move hovered window to next desktop and switch to it",
-     "firstArgChoices": [],
-     "hotkeys": [],
-     "label": "Go with hovered window to next desktop"
+     "label": "Go with window to next desktop",
+     "params": [
+      {
+       "control": "select",
+       "default": "active",
+       "description": "The active window, or the window under the cursor",
+       "key": "window",
+       "label": "Window",
+       "options": [
+        {
+         "label": "Active window",
+         "value": "active"
+        },
+        {
+         "label": "Window under the cursor",
+         "value": "cursor"
+        }
+       ],
+       "type": "window",
+       "validation": {
+        "required": 0
+       }
+      }
+     ]
     }
    ],
    "description": "Configure virtual desktop management and navigation",
@@ -679,7 +1451,9 @@
      "description": "Move a window by dragging from anywhere on it",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Move window"
+     "label": "Move window",
+     "params": [],
+     "target": "cursor"
     },
     {
      "action": "EnterWindowResizingMode",
@@ -687,7 +1461,9 @@
      "description": "Resize a window by dragging from anywhere on it",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Resize window"
+     "label": "Resize window",
+     "params": [],
+     "target": "cursor"
     },
     {
      "action": "EnterWindowQuickPositioningMode",
@@ -695,7 +1471,9 @@
      "description": "Instantly snap the window under the cursor to a grid zone based on cursor position",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Quick position window"
+     "label": "Quick position window",
+     "params": [],
+     "target": "cursor"
     }
    ],
    "description": "Configure drag-anywhere movement, resizing, snapping, and preview behavior",
@@ -1079,175 +1857,418 @@
      "description": "List current windows with class and state",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Show window list"
-    },
-    {
-     "action": "ShowHoveredWindowInfo",
-     "category": "Info",
-     "description": "Show diagnostics for the window under cursor",
-     "firstArgChoices": [],
-     "hotkeys": [],
-     "label": "Show hovered window info"
+     "label": "Show window list",
+     "params": []
     },
     {
      "action": "ShowWindowInfo",
      "category": "Info",
-     "description": "Show diagnostics for a specific or active window",
+     "description": "Show diagnostics of a window",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Show active window info"
+     "label": "Show window info",
+     "params": [
+      {
+       "control": "select",
+       "default": "active",
+       "description": "The active window, or the window under the cursor",
+       "key": "window",
+       "label": "Window",
+       "options": [
+        {
+         "label": "Active window",
+         "value": "active"
+        },
+        {
+         "label": "Window under the cursor",
+         "value": "cursor"
+        }
+       ],
+       "type": "window",
+       "validation": {
+        "required": 0
+       }
+      }
+     ]
     },
     {
      "action": "MinimizeWindow",
      "category": "State",
-     "description": "Minimize a specific or active window",
+     "description": "Minimize a window",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Minimize window"
-    },
-    {
-     "action": "MinimizeHoveredWindow",
-     "category": "State",
-     "description": "Minimize the window currently under cursor",
-     "firstArgChoices": [],
-     "hotkeys": [],
-     "label": "Minimize hovered window"
+     "label": "Minimize window",
+     "params": [
+      {
+       "control": "select",
+       "default": "active",
+       "description": "The active window, or the window under the cursor",
+       "key": "window",
+       "label": "Window",
+       "options": [
+        {
+         "label": "Active window",
+         "value": "active"
+        },
+        {
+         "label": "Window under the cursor",
+         "value": "cursor"
+        }
+       ],
+       "type": "window",
+       "validation": {
+        "required": 0
+       }
+      }
+     ]
     },
     {
      "action": "CloseWindow",
      "category": "State",
-     "description": "Close a specific or active window",
+     "description": "Close a window",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Close window"
-    },
-    {
-     "action": "CloseHoveredWindow",
-     "category": "State",
-     "description": "Close the window currently under cursor",
-     "firstArgChoices": [],
-     "hotkeys": [],
-     "label": "Close hovered window"
+     "label": "Close window",
+     "params": [
+      {
+       "control": "select",
+       "default": "active",
+       "description": "The active window, or the window under the cursor",
+       "key": "window",
+       "label": "Window",
+       "options": [
+        {
+         "label": "Active window",
+         "value": "active"
+        },
+        {
+         "label": "Window under the cursor",
+         "value": "cursor"
+        }
+       ],
+       "type": "window",
+       "validation": {
+        "required": 0
+       }
+      }
+     ]
     },
     {
      "action": "ToggleWindowMaximized",
      "category": "State",
-     "description": "Toggle maximized state for a specific or active window",
+     "description": "Maximize a window, or restore it",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Toggle maximize"
-    },
-    {
-     "action": "ToggleHoveredWindowMaximized",
-     "category": "State",
-     "description": "Toggle maximized state for hovered window",
-     "firstArgChoices": [],
-     "hotkeys": [],
-     "label": "Toggle maximize (hovered)"
-    },
-    {
-     "action": "ToggleHoveredWindowOnTop",
-     "category": "On Top",
-     "description": "Toggle top-most state for a hovered non-maximized, non-fullscreen window",
-     "firstArgChoices": [],
-     "hotkeys": [],
-     "label": "Toggle always on top (hovered)"
+     "label": "Toggle maximize",
+     "params": [
+      {
+       "control": "select",
+       "default": "active",
+       "description": "The active window, or the window under the cursor",
+       "key": "window",
+       "label": "Window",
+       "options": [
+        {
+         "label": "Active window",
+         "value": "active"
+        },
+        {
+         "label": "Window under the cursor",
+         "value": "cursor"
+        }
+       ],
+       "type": "window",
+       "validation": {
+        "required": 0
+       }
+      }
+     ]
     },
     {
      "action": "ToggleWindowOnTop",
      "category": "On Top",
-     "description": "Toggle top-most state for a non-maximized, non-fullscreen specific or active window",
+     "description": "Keep a window above the others, or not. It does not work for a maximized or fullscreen window",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Toggle always on top"
+     "label": "Toggle always on top",
+     "params": [
+      {
+       "control": "color",
+       "default": -1,
+       "description": "Color of the border while the window is on top. -1 uses On-Top Border Color of the plugin settings",
+       "key": "BorderColor",
+       "label": "Border color",
+       "options": [],
+       "type": "color",
+       "validation": {
+        "required": 0
+       }
+      },
+      {
+       "control": "select",
+       "default": "active",
+       "description": "The active window, or the window under the cursor",
+       "key": "window",
+       "label": "Window",
+       "options": [
+        {
+         "label": "Active window",
+         "value": "active"
+        },
+        {
+         "label": "Window under the cursor",
+         "value": "cursor"
+        }
+       ],
+       "type": "window",
+       "validation": {
+        "required": 0
+       }
+      }
+     ]
     },
     {
      "action": "ToggleWindowFullScreen",
      "category": "State",
-     "description": "Toggle fullscreen mode for a specific or active window",
+     "description": "Make a window fullscreen, or restore it",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Toggle fullscreen"
-    },
-    {
-     "action": "ToggleHoveredWindowFullScreen",
-     "category": "State",
-     "description": "Toggle fullscreen mode for hovered window",
-     "firstArgChoices": [],
-     "hotkeys": [],
-     "label": "Toggle fullscreen (hovered)"
+     "label": "Toggle fullscreen",
+     "params": [
+      {
+       "control": "select",
+       "default": "active",
+       "description": "The active window, or the window under the cursor",
+       "key": "window",
+       "label": "Window",
+       "options": [
+        {
+         "label": "Active window",
+         "value": "active"
+        },
+        {
+         "label": "Window under the cursor",
+         "value": "cursor"
+        }
+       ],
+       "type": "window",
+       "validation": {
+        "required": 0
+       }
+      }
+     ]
     },
     {
      "action": "ToggleWindowFrame",
      "category": "Frame",
-     "description": "Toggle window frame for a specific or active window",
+     "description": "Hide or show the title bar of a window",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Toggle frame"
-    },
-    {
-     "action": "ToggleHoveredWindowFrame",
-     "category": "Frame",
-     "description": "Toggle window frame for hovered window",
-     "firstArgChoices": [],
-     "hotkeys": [],
-     "label": "Toggle frame (hovered)"
+     "label": "Toggle frame",
+     "params": [
+      {
+       "control": "select",
+       "default": "active",
+       "description": "The active window, or the window under the cursor",
+       "key": "window",
+       "label": "Window",
+       "options": [
+        {
+         "label": "Active window",
+         "value": "active"
+        },
+        {
+         "label": "Window under the cursor",
+         "value": "cursor"
+        }
+       ],
+       "type": "window",
+       "validation": {
+        "required": 0
+       }
+      }
+     ]
     },
     {
      "action": "ToggleWindowTransparency",
      "category": "Transparency",
-     "description": "Toggle transparency for a specific or active window",
+     "description": "Make a window transparent, or solid again",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Toggle transparency"
-    },
-    {
-     "action": "ToggleHoveredWindowTransparency",
-     "category": "Transparency",
-     "description": "Toggle transparency for hovered window",
-     "firstArgChoices": [],
-     "hotkeys": [],
-     "label": "Toggle transparency (hovered)"
+     "label": "Toggle transparency",
+     "params": [
+      {
+       "control": "number",
+       "default": -1,
+       "description": "0 is invisible, 255 is solid. -1 uses Window Transparency of the plugin settings",
+       "key": "TransparencyValue",
+       "label": "Opacity",
+       "options": [],
+       "type": "integer",
+       "validation": {
+        "max": 255,
+        "min": 0,
+        "required": 0,
+        "step": 1
+       }
+      },
+      {
+       "control": "select",
+       "default": "active",
+       "description": "The active window, or the window under the cursor",
+       "key": "window",
+       "label": "Window",
+       "options": [
+        {
+         "label": "Active window",
+         "value": "active"
+        },
+        {
+         "label": "Window under the cursor",
+         "value": "cursor"
+        }
+       ],
+       "type": "window",
+       "validation": {
+        "required": 0
+       }
+      }
+     ]
     },
     {
      "action": "IncreaseWindowTransparency",
      "category": "Transparency",
-     "description": "Increase transparency level for a specific or active window",
+     "description": "Make a transparent window more solid by one step",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Increase transparency"
-    },
-    {
-     "action": "IncreaseHoveredWindowTransparency",
-     "category": "Transparency",
-     "description": "Increase transparency level for hovered window",
-     "firstArgChoices": [],
-     "hotkeys": [],
-     "label": "Increase transparency (hovered)"
+     "label": "Increase transparency",
+     "params": [
+      {
+       "control": "number",
+       "default": 32,
+       "description": "How much the opacity changes. 255 is the full range",
+       "key": "ByValue",
+       "label": "Step",
+       "options": [],
+       "type": "integer",
+       "validation": {
+        "max": 255,
+        "min": 1,
+        "required": 0,
+        "step": 1
+       }
+      },
+      {
+       "control": "select",
+       "default": "active",
+       "description": "The active window, or the window under the cursor",
+       "key": "window",
+       "label": "Window",
+       "options": [
+        {
+         "label": "Active window",
+         "value": "active"
+        },
+        {
+         "label": "Window under the cursor",
+         "value": "cursor"
+        }
+       ],
+       "type": "window",
+       "validation": {
+        "required": 0
+       }
+      }
+     ]
     },
     {
      "action": "DecreaseWindowTransparency",
      "category": "Transparency",
-     "description": "Decrease transparency level for a specific or active window",
+     "description": "Make a window less solid by one step",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Decrease transparency"
-    },
-    {
-     "action": "DecreaseHoveredWindowTransparency",
-     "category": "Transparency",
-     "description": "Decrease transparency level for hovered window",
-     "firstArgChoices": [],
-     "hotkeys": [],
-     "label": "Decrease transparency (hovered)"
+     "label": "Decrease transparency",
+     "params": [
+      {
+       "control": "number",
+       "default": 32,
+       "description": "How much the opacity changes. 255 is the full range. The opacity does not go below this value",
+       "key": "ByValue",
+       "label": "Step",
+       "options": [],
+       "type": "integer",
+       "validation": {
+        "max": 255,
+        "min": 1,
+        "required": 0,
+        "step": 1
+       }
+      },
+      {
+       "control": "select",
+       "default": "active",
+       "description": "The active window, or the window under the cursor",
+       "key": "window",
+       "label": "Window",
+       "options": [
+        {
+         "label": "Active window",
+         "value": "active"
+        },
+        {
+         "label": "Window under the cursor",
+         "value": "cursor"
+        }
+       ],
+       "type": "window",
+       "validation": {
+        "required": 0
+       }
+      }
+     ]
     },
     {
      "action": "SetWindowBorderColor",
      "category": "Frame",
-     "description": "Apply border color to a specific or active window",
+     "description": "Give a window a colored border",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Set border color"
+     "label": "Set border color",
+     "params": [
+      {
+       "control": "color",
+       "default": -1,
+       "description": "-1 removes the border",
+       "key": "color",
+       "label": "Color",
+       "options": [],
+       "type": "color",
+       "validation": {
+        "required": 0
+       }
+      },
+      {
+       "control": "select",
+       "default": "active",
+       "description": "The active window, or the window under the cursor",
+       "key": "window",
+       "label": "Window",
+       "options": [
+        {
+         "label": "Active window",
+         "value": "active"
+        },
+        {
+         "label": "Window under the cursor",
+         "value": "cursor"
+        }
+       ],
+       "type": "window",
+       "validation": {
+        "required": 0
+       }
+      }
+     ]
     },
     {
      "action": "ToggleTaskView",
@@ -1255,7 +2276,8 @@
      "description": "Open or close Windows Task View",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Toggle task view"
+     "label": "Toggle task view",
+     "params": []
     },
     {
      "action": "IsMouseOverTaskbar",
@@ -1263,7 +2285,8 @@
      "description": "Check whether cursor is over taskbar region",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Is mouse over taskbar"
+     "label": "Is mouse over taskbar",
+     "params": []
     },
     {
      "action": "IsMouseOverWindowTitlebar",
@@ -1271,7 +2294,8 @@
      "description": "Check whether cursor is over a window titlebar region",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Is mouse over titlebar"
+     "label": "Is mouse over titlebar",
+     "params": []
     },
     {
      "action": "IsMouseOverWindowAnyBorder",
@@ -1279,7 +2303,8 @@
      "description": "Check whether cursor is over any window border",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Is mouse over any border"
+     "label": "Is mouse over any border",
+     "params": []
     },
     {
      "action": "IsMouseOverWindowResizableBorder",
@@ -1287,7 +2312,8 @@
      "description": "Check whether cursor is over a resizable border region",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Is mouse over resizable border"
+     "label": "Is mouse over resizable border",
+     "params": []
     }
    ],
    "description": "Configure window-management behavior and action-related settings",
@@ -1478,7 +2504,30 @@
      "description": "Open the interactive resize and position dialog for a specific or active window",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Open resize dialog"
+     "label": "Open resize dialog",
+     "params": [
+      {
+       "control": "select",
+       "default": "active",
+       "description": "The active window, or the window under the cursor",
+       "key": "window",
+       "label": "Window",
+       "options": [
+        {
+         "label": "Active window",
+         "value": "active"
+        },
+        {
+         "label": "Window under the cursor",
+         "value": "cursor"
+        }
+       ],
+       "type": "window",
+       "validation": {
+        "required": 0
+       }
+      }
+     ]
     }
    ],
    "description": "Configure the resize dialog keyboard layout, modifiers, and pixel step sizes",
@@ -1679,7 +2728,30 @@
      "description": "Stash a specific or active window at the left screen edge",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Stash window left"
+     "label": "Stash window left",
+     "params": [
+      {
+       "control": "select",
+       "default": "active",
+       "description": "The active window, or the window under the cursor",
+       "key": "window",
+       "label": "Window",
+       "options": [
+        {
+         "label": "Active window",
+         "value": "active"
+        },
+        {
+         "label": "Window under the cursor",
+         "value": "cursor"
+        }
+       ],
+       "type": "window",
+       "validation": {
+        "required": 0
+       }
+      }
+     ]
     },
     {
      "action": "StashWindowRight",
@@ -1687,7 +2759,30 @@
      "description": "Stash a specific or active window at the right screen edge",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Stash window right"
+     "label": "Stash window right",
+     "params": [
+      {
+       "control": "select",
+       "default": "active",
+       "description": "The active window, or the window under the cursor",
+       "key": "window",
+       "label": "Window",
+       "options": [
+        {
+         "label": "Active window",
+         "value": "active"
+        },
+        {
+         "label": "Window under the cursor",
+         "value": "cursor"
+        }
+       ],
+       "type": "window",
+       "validation": {
+        "required": 0
+       }
+      }
+     ]
     },
     {
      "action": "StashWindowTop",
@@ -1695,7 +2790,30 @@
      "description": "Stash a specific or active window at the top screen edge",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Stash window top"
+     "label": "Stash window top",
+     "params": [
+      {
+       "control": "select",
+       "default": "active",
+       "description": "The active window, or the window under the cursor",
+       "key": "window",
+       "label": "Window",
+       "options": [
+        {
+         "label": "Active window",
+         "value": "active"
+        },
+        {
+         "label": "Window under the cursor",
+         "value": "cursor"
+        }
+       ],
+       "type": "window",
+       "validation": {
+        "required": 0
+       }
+      }
+     ]
     },
     {
      "action": "StashWindowBottom",
@@ -1703,7 +2821,30 @@
      "description": "Stash a specific or active window at the bottom screen edge",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Stash window bottom"
+     "label": "Stash window bottom",
+     "params": [
+      {
+       "control": "select",
+       "default": "active",
+       "description": "The active window, or the window under the cursor",
+       "key": "window",
+       "label": "Window",
+       "options": [
+        {
+         "label": "Active window",
+         "value": "active"
+        },
+        {
+         "label": "Window under the cursor",
+         "value": "cursor"
+        }
+       ],
+       "type": "window",
+       "validation": {
+        "required": 0
+       }
+      }
+     ]
     },
     {
      "action": "UnstashWindow",
@@ -1711,7 +2852,30 @@
      "description": "Restore a specific or active stashed window",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Unstash window"
+     "label": "Unstash window",
+     "params": [
+      {
+       "control": "select",
+       "default": "active",
+       "description": "The active window, or the window under the cursor",
+       "key": "window",
+       "label": "Window",
+       "options": [
+        {
+         "label": "Active window",
+         "value": "active"
+        },
+        {
+         "label": "Window under the cursor",
+         "value": "cursor"
+        }
+       ],
+       "type": "window",
+       "validation": {
+        "required": 0
+       }
+      }
+     ]
     },
     {
      "action": "UnstashHoveredWindow",
@@ -1719,7 +2883,9 @@
      "description": "Restore the stashed window under the pointer",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Unstash hovered window"
+     "label": "Unstash hovered window",
+     "params": [],
+     "target": "cursor"
     },
     {
      "action": "RestoreAllStashedWindows",
@@ -1727,7 +2893,8 @@
      "description": "Restore every window managed by Window Stash",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Restore all stashed windows"
+     "label": "Restore all stashed windows",
+     "params": []
     }
    ],
    "description": "Configure edge-stashed window behavior",
@@ -2039,7 +3206,8 @@
      "description": "Click a window or a workspace to go there. Drag a window to move it, or with the right button to resize it. Snapping, the quick position key and the sticky key are the ones of WinDrag; with both keys the other windows make room. A right click opens the menu of the window and its workspace",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Open or close the workspace overview"
+     "label": "Open or close the workspace overview",
+     "params": []
     },
     {
      "action": "SwitchWorkspace",
@@ -2047,7 +3215,24 @@
      "description": "1 is the top one, then clockwise to 8",
      "firstArgChoices": [],
      "hotkeys": [],
-     "label": "Switch workspace"
+     "label": "Switch workspace",
+     "params": [
+      {
+       "control": "number",
+       "default": 1,
+       "description": "1 to 8",
+       "key": "workspace",
+       "label": "Workspace",
+       "options": [],
+       "type": "integer",
+       "validation": {
+        "max": 8,
+        "min": 1,
+        "required": 0,
+        "step": 1
+       }
+      }
+     ]
     }
    ],
    "description": "Workspace switching and the overview",

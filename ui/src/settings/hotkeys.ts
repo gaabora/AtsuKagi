@@ -1,5 +1,6 @@
 // AHK hotkey text: readable labels, parsing and manual composition.
 // Port of includes/ui/classes/hotkeyUtils.js and the parse/compose parts of HotkeyRecorderController.js.
+import { actionArgumentsOf, actionNameOf, readArgument, splitArguments } from "./actionText";
 
 const MOUSE_KEYS: Record<string, string> = {
   LButton: "Mouse Left", RButton: "Mouse Right", MButton: "Mouse Middle",
@@ -195,13 +196,6 @@ export function filterKeys(filter: string, current = ""): KeyChoice[] {
   return list;
 }
 
-/** Name of the action function in an action text: "Navigate(north, q)" gives "Navigate". */
-export function actionNameOf(actionText: string): string {
-  const text = `${actionText ?? ""}`.trim();
-  const idx = text.indexOf("(");
-  return (idx === -1 ? text : text.slice(0, idx)).trim();
-}
-
 /** Readable label from an identifier: "ReloadAppHotkey" gives "Reload App Hotkey". */
 export function humanizeLabel(value: string): string {
   return `${value ?? ""}`.trim().replace(/[_-]+/g, " ").replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/\s+/g, " ").trim().replace(/\b\w/g, character => character.toUpperCase());
@@ -212,13 +206,19 @@ export interface ActionChoice { choices: string[]; selected: string; suffix: str
 /**
  * Command choice for an action with firstArgChoices. It is offered only when the saved handler calls the same action,
  * for example "Navigate" or "Navigate(back,q)". Later arguments (",q") are kept when the command changes.
+ * parameters are the parameter names of the action, for "Navigate(direction=back)". The command is the first one.
  */
-export function actionChoiceFor(actionName: string, fullHandler: string, choices: readonly string[]): ActionChoice | null {
+export function actionChoiceFor(actionName: string, fullHandler: string, choices: readonly string[], parameters: readonly string[] = []): ActionChoice | null {
   const list = choices.map(choice => `${choice}`.trim()).filter(Boolean);
-  const match = /^(\w+)(?:\(([^,)]*)(,.*)?\))?$/.exec(`${fullHandler || actionName}`.trim());
-  if (!list.length || !match || match[1] !== actionName) return null;
-  const current = (match[2] ?? "").trim().toLowerCase();
-  return { choices: list, selected: list.includes(current) ? current : "", suffix: match[3] ?? "" };
+  const text = `${fullHandler || actionName}`.trim();
+  if (!list.length || !/^\w+(?:\([\s\S]*\))?$/.test(text) || actionNameOf(text) !== actionName) return null;
+  const parts = splitArguments(actionArgumentsOf(text));
+  const values = parts.map(part => readArgument(part, parameters));
+  const at = values.findIndex((value, idx) => value.name ? value.name === parameters[0] : idx === 0);
+  const current = values[at]?.value.toLowerCase() ?? "";
+  // The command is written first and without a name, so the others keep their order.
+  const others = parts.filter((_, idx) => idx !== at);
+  return { choices: list, selected: list.includes(current) ? current : "", suffix: others.map(part => `, ${part}`).join("") };
 }
 
 export const handlerWithChoice = (actionName: string, choice: string, suffix: string) => `${actionName}(${choice}${suffix})`;

@@ -1,5 +1,6 @@
 // Pure automation rules: cron parsing, readable previews, validation and the weekly timetable.
 // Port of includes/ui/classes/AutomationsController.js; texts and limits match it.
+import { actionArgumentsOf, readArgument, splitArguments } from "../settings/actionText";
 import type { Automation, Condition, ScheduleFields, Trigger } from "./types";
 
 export interface CronField { values: Set<number>; restricted: boolean }
@@ -95,9 +96,15 @@ export function actionLabel(action: string, labels: Record<string, string> = {})
   return labels[name] || BUILTIN_LABELS[name] || name.replace(/([a-z])([A-Z])/g, "$1 $2") || "Choose an action";
 }
 
+/** Window selector and key of a DismissMatchingWindows action, or null for another action. A key that is left out is {Escape}. */
 export function dismissArguments(action: string): [string, string] | null {
-  const match = `${action}`.match(/^DismissMatchingWindows\(([^,()]*),\s*([^,()]*)\)$/);
-  return match ? [match[1].trim(), match[2].trim()] : null;
+  if (actionName(action) !== "DismissMatchingWindows") return null;
+  const parts = splitArguments(actionArgumentsOf(action));
+  if (!parts.length || parts.length > 2) return null;
+  const names = ["windowSelector", "hotkey"];
+  const result: [string, string] = ["", parts.length === 1 ? "{Escape}" : ""];
+  parts.map(part => readArgument(part, names)).forEach((argument, idx) => { result[argument.name ? names.indexOf(argument.name) : idx] = argument.value; });
+  return result;
 }
 
 export function parseCronField(text: string, minimum: number, maximum: number, normalizeSunday = false): CronField {

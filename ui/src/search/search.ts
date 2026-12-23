@@ -1,6 +1,7 @@
 // Local settings search. Port of includes/ui/classes/SettingsSearchController.js ranking without DOM access.
 // Words and word starts match in any order; readable or raw AHK hotkeys are accepted. Exact key combinations rank first.
-import { actionNameOf, humanizeHotkey } from "../settings/hotkeys";
+import { actionNameOf } from "../settings/actionText";
+import { humanizeHotkey } from "../settings/hotkeys";
 import type { HotkeyEntry, SettingsSection, SettingsState } from "../settings/types";
 
 export interface SearchEntry {

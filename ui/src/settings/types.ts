@@ -35,8 +35,14 @@ export interface SettingsPageDescriptor {
   actions?: PluginAction[];
 }
 
-/** One plugin action that can have hotkeys. firstArgChoices lists commands for its first argument. */
-export interface PluginAction { action: string; label?: string; description?: string; category?: string; firstArgChoices?: string[] }
+/**
+ * One plugin action that can have hotkeys. firstArgChoices lists commands for its first argument. params describe all arguments in their order,
+ * with the keys of config fields; one without "default" is required. target "cursor": the action always uses the window under the cursor.
+ */
+export interface PluginAction { action: string; label?: string; description?: string; category?: string; firstArgChoices?: string[]; params?: FieldDescriptor[]; target?: string }
+
+/** A problem of one argument in a save reply (parameterProblems). path is "outer.inner" in a nested action; parameter is "" for the whole action. */
+export interface ParameterProblem { parameter: string; path: string; message: string }
 
 export interface HotkeyEntry { hotKey: string; action: string }
 

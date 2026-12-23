@@ -1,6 +1,7 @@
 // Automations page state: the saved list, the rule editor draft and the weekly timetable.
 // Port of includes/ui/classes/AutomationsController.js without DOM work; texts match it.
 import type { HostBridge, HostResult } from "../host/HostBridge";
+import { quoteValue } from "../settings/actionText";
 import type { SaveResult } from "../settings/store.svelte";
 import type { SettingsState } from "../settings/types";
 import type { Automation, AutomationPageRequest, AutomationRuntime, AutomationsResult, Condition, Trigger, TriggerMode } from "./types";
@@ -62,7 +63,7 @@ export class AutomationsModel {
   /** Action names and labels from the plugin pages, and an AHK request to open one rule. */
   applyState(state: SettingsState | null): void {
     const pages = state?.plugins?.pages ?? [];
-    this.actionLabels = Object.fromEntries(pages.flatMap(page => (page.actions ?? []).filter(action => action.action && action.label).map(action => [action.action, `${action.label}`])));
+    this.actionLabels = Object.fromEntries([...(state?.generalPage ? [state.generalPage] : []), ...pages].flatMap(page => (page.actions ?? []).filter(action => action.action && action.label).map(action => [action.action, `${action.label}`])));
     if (!this.loaded) this.availableActions = [...new Set(pages.flatMap(page => (page.actions ?? []).map(action => `${action.action ?? ""}`.trim()).filter(Boolean)))].sort((first, second) => first.localeCompare(second));
     const request = state?.pageRequest as AutomationPageRequest | undefined;
     if (request?.kind === "automation" && request.token && request.token !== this.lastRequestToken) this.pendingRequest = { ...request, token: `${request.token}`, mode: `${request.mode ?? ""}`, automationId: `${request.automationId ?? ""}` };
@@ -314,7 +315,7 @@ export class AutomationsModel {
   }
 
   setDismissArguments(selector: string, key: string): void {
-    if (this.draft) this.draft.action = `DismissMatchingWindows(${selector}, ${key})`;
+    if (this.draft) this.draft.action = `DismissMatchingWindows(${[selector, key].map(value => value.trim() && quoteValue(value.trim())).join(", ")})`;
   }
 
   // Weekly timetable.
