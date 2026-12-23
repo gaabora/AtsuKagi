@@ -32,7 +32,8 @@
 
 {#if leave}
   {#key leave.id}
-    <MiniPopup title={leave.label} trigger={leave.trigger?.isConnected ? leave.trigger : null} anchorPoint={leave.trigger?.isConnected ? undefined : { x: window.innerWidth / 2 - 160, y: 80 }} pending={leave.pending} initialFocus="[data-leave-save]" class="leave-prompt" onClose={() => { void confirmation.answerLeave("cancel"); }} onFocusReturn={() => { if (leave.trigger?.isConnected) leave.trigger.focus(); }}>
+    {@const trigger = leave.trigger}
+    <MiniPopup title={leave.label} trigger={leave.trigger?.isConnected ? leave.trigger : null} anchorPoint={leave.trigger?.isConnected ? undefined : { x: window.innerWidth / 2 - 160, y: 80 }} pending={leave.pending} initialFocus="[data-leave-save]" class="leave-prompt" onClose={() => { void confirmation.answerLeave("cancel"); }} onFocusReturn={() => { if (trigger?.isConnected) trigger.focus(); }}>
       <p class="leave-message">{leave.message}</p>
       <div class="leave-buttons">
         <Button disabled={leave.pending} onclick={() => confirmation.answerLeave("cancel")}>Cancel</Button>
