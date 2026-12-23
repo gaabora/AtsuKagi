@@ -25,7 +25,7 @@
   import { applyTheme, themeColors } from "./theme";
   import { THEME_GROUPS, modeForPalette } from "./themes/ownThemes";
 
-  let { store, onResetPreview, previewNote }: { store: SettingsStore; onResetPreview?: () => void; previewNote?: string } = $props();
+  let { store, onResetPreview, resetLabel = "Reset examples", previewNote }: { store: SettingsStore; onResetPreview?: () => void; resetLabel?: string; previewNote?: string } = $props();
 
   provideKomandirUiHost({});
   // App is mounted once per store, so the first value is the only one.
@@ -123,8 +123,8 @@
       {#snippet heading()}<span class="window-title">{store.state?.title || "Haribol! Settings"}</span>{/snippet}
       {#snippet center()}<div class="title-search"><SettingsSearch {store} onNavigate={result => store.goTo(result)} /><KeySearch {store} onNavigate={result => store.goTo(result)} /></div>{/snippet}
       {#snippet actions()}
-        {#if previewNote}<span class="preview-note" role="note">{previewNote}</span>{/if}
-        {#if onResetPreview}<Button class="preview-reset" onclick={onResetPreview}>Reset examples</Button>{/if}
+        {#if previewNote}<span class="preview-note" role="note" title={previewNote}>{previewNote}</span>{/if}
+        {#if onResetPreview}<Button class="preview-reset" onclick={onResetPreview}>{resetLabel}</Button>{/if}
       {/snippet}
       <IconButton variant="icon" filled={false} label="Minimize" onclick={() => store.minimize()}>
         <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5h10" stroke="currentColor" stroke-width="1.2" /></svg>
@@ -174,10 +174,10 @@
   .title-bar :global(.window-heading button), .title-bar :global(.window-heading input) { -webkit-app-region: no-drag; }
   /* The key search button sits right after the search box, as one group. */
   .title-search { display: flex; align-items: center; gap: 4px; width: 100%; }
-  .preview-note { padding: 2px 8px; border-radius: var(--karatala-radius-control, 5px); color: var(--karatala-color-muted); font-size: var(--ui-font-small); white-space: nowrap; background: color-mix(in srgb, var(--karatala-color-text) 7%, transparent); }
+  .preview-note { padding: 2px 8px; border-radius: var(--karatala-radius-control, 5px); color: var(--karatala-color-muted); font-size: var(--ui-font-small); white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; background: color-mix(in srgb, var(--karatala-color-text) 7%, transparent); }
   .window-title { flex: 1; min-width: 0; padding-left: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--ui-weight-strong); }
-  .title-bar :global(.window-heading-actions) { display: flex; align-items: center; }
-  .title-bar :global(.preview-reset) { white-space: nowrap; }
+  .title-bar :global(.window-heading-actions) { display: flex; align-items: center; gap: 4px; min-width: 0; }
+  .title-bar :global(.preview-reset) { flex-shrink: 0; white-space: nowrap; }
   .settings-nav { display: flex; flex-direction: column; gap: 2px; padding: 8px; overflow: auto; }
   /* Navigation rows: UiButton variant="row" has no button look, so the row draws its own surface. Keyboard focus is a bottom line in the edge color, as for other flat buttons. */
   /* Each row has a 16 px icon and a label; a long label is cut with an ellipsis, the icon stays. */

@@ -25,11 +25,14 @@ declare global {
 const params = new URLSearchParams(location.search);
 const requestedScenario = params.get("scenario");
 /**
- * The browser preview shows the real settings of the running app by default: the snapshot that AKGui writes to _debug.js, read only
- * (scripts/dev.ts serves it). The examples show only with ?source=examples or ?scenario=..., so they are never taken for real data.
- * The mode is in the address, so a reload keeps it. Without a snapshot the examples show, and the title bar says so.
+ * The browser preview shows the running app: the snapshot that AKGui writes to _debug.js, with the rules, metrics and disks that
+ * scripts/dev.ts reads from the same folder. Changes work as in the app, but only in this page; a reload reads the snapshot again.
+ * Any address shows it. Invented data shows only with ?scenario=... (tests and error states, labelled "Examples")
+ * or when there is no snapshot, and the title bar says so.
  */
-const wantsExamples = params.get("source") === "examples" || requestedScenario !== null;
+const wantsExamples = requestedScenario !== null;
+// The old ?source=examples and ?source=debug addresses open the same page; the address drops the word.
+if (params.has("source")) { params.delete("source"); history.replaceState(null, "", `${location.pathname}${params.size ? `?${params}` : ""}${location.hash}`); }
 
 interface Snapshot { state: SettingsState; modifiedAt: string }
 let snapshotProblem = "";
@@ -46,13 +49,13 @@ async function readSnapshot(): Promise<Snapshot | undefined> {
   return undefined;
 }
 
-/** "Snapshot of the app from 12:51, read only", with the day when it is not today. */
+/** "App 12:51, not saved", with the day when it is not today. */
 function snapshotNote(modifiedAt: string): string {
   const date = new Date(modifiedAt);
-  if (Number.isNaN(date.getTime())) return "Snapshot of the app, read only";
+  if (Number.isNaN(date.getTime())) return "App, not saved";
   const today = date.toDateString() === new Date().toDateString();
   const time = new Intl.DateTimeFormat(undefined, today ? { hour: "2-digit", minute: "2-digit" } : { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(date);
-  return `Snapshot of the app from ${time}, read only`;
+  return `App ${time}, not saved`;
 }
 function start(snapshot?: Snapshot): void {
   const mock = hasWebViewHost() ? null : new BrowserMockBridge(isBrowserScenario(requestedScenario) ? requestedScenario : "default", snapshot?.state);
@@ -69,8 +72,10 @@ function start(snapshot?: Snapshot): void {
 
   const target = document.getElementById("root");
   if (!target) throw new Error("The settings window could not start. Reload the window.");
-  const resetPreview = mock && !mock.readOnly ? () => { mock.resetExamples(); location.reload(); } : undefined;
-  mount(App, { target, props: { store, onResetPreview: resetPreview, previewNote: !mock ? undefined : snapshot ? snapshotNote(snapshot.modifiedAt) : wantsExamples ? "Examples" : "Examples: no app snapshot (_debug.js)" } });
+  const resetPreview = !mock ? undefined : mock.fromApp ? () => location.reload() : () => { mock.resetExamples(); location.reload(); };
+  const resetLabel = mock?.fromApp ? "Undo changes" : "Reset examples";
+  const previewNote = !mock ? undefined : snapshot ? snapshotNote(snapshot.modifiedAt) : wantsExamples ? "Examples" : `Examples: no app snapshot (${snapshotProblem || "_debug.js"}). Open the settings in Haribol once to write it.`;
+  mount(App, { target, props: { store, onResetPreview: resetPreview, resetLabel, previewNote } });
 
   // The browser preview plays the part of AKGui._populateSettingsPage.
   if (mock) window.SettingsPageBridge.applyState(structuredClone(mock.data));

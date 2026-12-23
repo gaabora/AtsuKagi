@@ -193,5 +193,5 @@ function changed(): void {
 }
 watch(join(root, "src"), { recursive: true }, changed);
 watch(root, (_event, name) => { if (name === "index.html") changed(); });
-console.log(`Settings preview, real settings read only (from _debug.js): ${server.url.href}`);
-console.log(`Examples that can be changed: ${server.url.href}?source=examples`);
+console.log(`Settings preview of the running app (from _debug.js, changes stay in the page): ${server.url.href}`);
+console.log(`Invented examples for tests: ${server.url.href}?scenario=default`);

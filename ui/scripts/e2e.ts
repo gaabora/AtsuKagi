@@ -550,7 +550,7 @@ async function main(): Promise<void> {
     await page.send("Page.enable");
     // A fresh preview: the example data of the mock bridge, no stored changes.
     // The examples, not the snapshot of the running app: the checks need the same data on every machine.
-    await page.send("Page.navigate", { url: `http://127.0.0.1:${PORT}/?source=examples` });
+    await page.send("Page.navigate", { url: `http://127.0.0.1:${PORT}/?scenario=default` });
     await waitFor(() => page.eval<boolean>(`document.querySelectorAll(".nav-item").length > 3`), "settings page");
     await page.eval(`Object.keys(localStorage).filter(key => key.startsWith("haribol.ui.preview")).forEach(key => localStorage.removeItem(key)); location.reload()`).catch(() => undefined);
     await waitFor(() => page.eval<boolean>(`document.querySelectorAll(".nav-item").length > 3`), "settings page after reset");

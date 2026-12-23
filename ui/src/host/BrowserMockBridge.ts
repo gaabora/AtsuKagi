@@ -15,8 +15,6 @@ import type { DriveVolumesReply } from "../metrics/drives";
 import { riskyHotkeyMessage, riskyHotkeyReason } from "../settings/hotkeys";
 import { checkRules, rulesValid, type SwapRule, type SwapRulesReply } from "../swap/rules";
 
-export const READ_ONLY = "This is a read-only snapshot of the running app (_debug.js). Nothing is saved. Change settings in the app window.";
-
 interface PreviewData { state: SettingsState; automations: Automation[]; runtime: AutomationRuntime; logId: number; pluginReloadPending?: boolean; swapRules?: SwapRule[] }
 
 /** Example theme files, one localStorage entry each. */
@@ -27,13 +25,14 @@ export class BrowserMockBridge implements HostBridge {
   readonly scenario: BrowserScenario;
   private readonly storageKey: string;
   private store: PreviewData;
-  /** A snapshot of the running app (_debug.js, ?source=debug). It shows the real data and saves nothing. */
-  readonly readOnly: boolean;
+  /** A copy of the running app (_debug.js and the other read-only sources of scripts/dev.ts). Edits work in memory only: nothing is written. */
+  readonly fromApp: boolean;
+  private appAutomationsRead = false;
 
   constructor(scenario: BrowserScenario, snapshot?: SettingsState) {
     this.scenario = scenario;
     this.storageKey = `haribol.ui.preview.v2.${scenario}`;
-    this.readOnly = !!snapshot;
+    this.fromApp = !!snapshot;
     // _debug.js holds no automations and no runtime: getAutomations reads the rules from automations.json, and there is no runtime and no battery.
     this.store = snapshot ? { state: snapshot, automations: [], runtime: { running: false, automations: {} }, logId: 1_000_000 } : this.readStorage() ?? { state: createSettingsDevData(scenario), automations: exampleAutomations(scenario), runtime: exampleRuntime(), logId: 100 };
     this.applyReload();
@@ -80,8 +79,8 @@ export class BrowserMockBridge implements HostBridge {
   }
 
   private persist(): HostResult {
-    // A snapshot never goes to localStorage, so the examples stay as they were.
-    if (this.readOnly) return { ok: true };
+    // The copy of the app stays in memory: a reload shows the current snapshot again, and the examples stay as they were.
+    if (this.fromApp) return { ok: true };
     try {
       localStorage.setItem(this.storageKey, JSON.stringify(this.store));
       return { ok: true };
@@ -92,7 +91,6 @@ export class BrowserMockBridge implements HostBridge {
 
   /** Runs a change on a copy and keeps it only when it was saved. */
   private change(mutate: (data: PreviewData) => HostResult | void): HostResult {
-    if (this.readOnly) return { ok: false, error: READ_ONLY };
     const previous = structuredClone(this.store);
     const failure = mutate(this.store);
     if (failure && !failure.ok) { this.store = previous; return failure; }
@@ -102,7 +100,6 @@ export class BrowserMockBridge implements HostBridge {
   }
 
   private saveError(text = "The value was not saved."): HostResult | null {
-    if (this.readOnly) return { ok: false, error: READ_ONLY };
     return this.scenario === "save-error" ? { ok: false, error: `Example save failure. ${text}` } : null;
   }
 
@@ -181,7 +178,7 @@ export class BrowserMockBridge implements HostBridge {
 
   /** The snapshot preview reads the real history through scripts/dev.ts; the examples make their own. */
   async getDriveVolumes(): Promise<DriveVolumesReply> {
-    if (!this.readOnly) return exampleDriveVolumes();
+    if (!this.fromApp) return exampleDriveVolumes();
     try {
       return await fetch("/__dev/drives", { cache: "no-store" }).then(response => response.json()) as DriveVolumesReply;
     } catch (error) {
@@ -190,7 +187,7 @@ export class BrowserMockBridge implements HostBridge {
   }
 
   async getMetricsHistory(request: MetricsRequest): Promise<MetricsReply> {
-    if (!this.readOnly) return exampleMetrics(request);
+    if (!this.fromApp) return exampleMetrics(request);
     try {
       return await fetch(`/__dev/metrics?request=${encodeURIComponent(JSON.stringify(request))}`, { cache: "no-store" }).then(response => response.json()) as MetricsReply;
     } catch (error) {
@@ -207,7 +204,6 @@ export class BrowserMockBridge implements HostBridge {
   }
 
   async saveSwapRules(rules: SwapRule[]): Promise<SwapRulesReply> {
-    if (this.readOnly) return { ok: false, error: READ_ONLY };
     const checked = this.checkedSwapRules(rules);
     if (!rulesValid(checked)) return { ok: false, error: "Nothing was saved. Fix the rules marked in red.", rules: checked, paused: false, suspendHotkey: this.suspendHotkey() };
     const result = this.change(data => { data.swapRules = checked.map(({ errors, warnings, ...rule }) => rule); });
@@ -216,11 +212,11 @@ export class BrowserMockBridge implements HostBridge {
   }
 
   async getAutomations(): Promise<HostResult> {
-    // The snapshot preview shows the real rules from automations.json, read only; the run times are not known there.
-    if (this.readOnly) {
+    // The copy of the app reads the real rules from automations.json once; later edits stay in memory. The run times are not known there.
+    if (this.fromApp && !this.appAutomationsRead) {
       try {
         const reply = await fetch("/__dev/automations", { cache: "no-store" }).then(response => response.json()) as { ok: boolean; automations?: Automation[]; error?: string };
-        if (reply.ok) this.store.automations = reply.automations ?? [];
+        if (reply.ok) { this.store.automations = reply.automations ?? []; this.appAutomationsRead = true; }
         else return { ok: false, error: `The rules of the app could not be read: ${reply.error ?? "no reply"}` };
       } catch (error) {
         return { ok: false, error: `The rules of the app could not be read: ${(error as Error).message}` };
@@ -333,7 +329,7 @@ export class BrowserMockBridge implements HostBridge {
 
   private isBuiltInList(name: string): boolean { return !!this.data.windowLists?.some(list => list.builtIn && list.name === name); }
 
-  async getThemeFiles(): Promise<ThemeFilesReply> { return { ok: true, themes: this.readOnly ? [] : await themeFolder.list() }; }
+  async getThemeFiles(): Promise<ThemeFilesReply> { return { ok: true, themes: this.fromApp ? [] : await themeFolder.list() }; }
   async saveThemeFile(name: string, text: string): Promise<HostResult> {
     const failure = this.saveError("The theme was not saved.");
     if (failure) return failure;
