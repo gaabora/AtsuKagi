@@ -50,6 +50,7 @@ class TouchGesturesSimulatorTests {
 
    T03_SettingsLimitFingersAndSetTheRadius() {
       plugin := TouchGesturesFake(false)
+      Yunit.Assert(plugin.__DescribePlugin()["config"][1]["default"] = 50, "the size that gestures always had")
       plugin.Config := {TouchRadiusInPixels: 7, MaxTouchPoints: 4}
       Yunit.Assert(plugin._limitFingers(2) = 2 && plugin._limitFingers(9) = 4 && plugin._limitFingers(0) = 1)
       plugin.Config.MaxTouchPoints := 50

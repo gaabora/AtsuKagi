@@ -67,7 +67,7 @@ class TouchGesturesSimulator extends AKPlugin {
           "label", "Touch radius in pixels",
           "description", "Radius of each simulated touch point",
           "type", "integer",
-          "default", 5,
+          "default", 50,
           "validation", Map("min", 1, "max", 100, "step", 1),
           "section", "Touch Input"
         ),
