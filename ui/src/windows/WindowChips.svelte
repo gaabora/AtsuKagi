@@ -28,7 +28,7 @@
 
 <style>
   .window-chips { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; margin: 0; padding: 0; list-style: none; }
-  .window-chip { display: inline-flex; align-items: center; gap: 2px; min-width: 0; max-width: 100%; padding: 1px 2px 1px 8px; border-radius: var(--karatala-radius-control, 5px); background: color-mix(in srgb, var(--theme-workbench-foreground) 10%, transparent); }
+  .window-chip { display: inline-flex; align-items: center; gap: 2px; min-width: 0; max-width: 100%; padding: 1px 2px 1px 8px; border-radius: var(--karatala-radius-control, 5px); background: color-mix(in srgb, var(--karatala-color-text) 10%, transparent); }
   .window-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .window-chip.has-problem > span { color: var(--delete); }
 </style>

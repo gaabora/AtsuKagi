@@ -107,10 +107,10 @@
   .trigger-row, .inputs { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; }
   .trigger-row:first-child { align-items: center; }
   .spacer { flex: 1; }
-  .field { display: grid; gap: 3px; color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
+  .field { display: grid; gap: 3px; color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
   .field.wide { flex: 1 1 240px; }
-  .field input { color: var(--theme-workbench-foreground); font-size: var(--ui-font-normal); }
+  .field input { color: var(--karatala-color-text); font-size: var(--ui-font-normal); }
   .days { display: flex; flex-wrap: wrap; gap: 4px; }
-  .preview { flex: 1 1 240px; margin: 0; color: var(--theme-workbench-muted); font-size: var(--ui-font-small); align-self: center; }
+  .preview { flex: 1 1 240px; margin: 0; color: var(--karatala-color-muted); font-size: var(--ui-font-small); align-self: center; }
   .preview.error { color: var(--theme-status-delete); }
 </style>

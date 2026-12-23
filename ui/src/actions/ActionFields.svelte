@@ -96,7 +96,7 @@
   .action-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, 280px); align-items: center; gap: 4px 24px; min-height: 36px; padding: 5px 8px; }
   .action-row > :global(.ui-dropdown) { width: 100%; min-width: 0; }
   .action-meta { display: grid; gap: 3px; min-width: 0; }
-  .action-meta small { color: var(--theme-workbench-muted); font-size: var(--ui-font-small); line-height: 1.4; }
+  .action-meta small { color: var(--karatala-color-muted); font-size: var(--ui-font-small); line-height: 1.4; }
   .action-error { grid-column: 1 / -1; margin: 0; color: var(--delete); font-size: var(--ui-font-small); }
   .action-inner { grid-column: 1 / -1; min-width: 0; margin: 2px 0 2px 8px; padding-left: 12px; border-left: 2px solid color-mix(in srgb, var(--theme-workbench-border) 80%, transparent); }
   .nested :global(.setting-row) { padding-right: 0; }

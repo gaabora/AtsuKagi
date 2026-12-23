@@ -53,14 +53,14 @@
 </section>
 
 <style>
-  .plugin-list { padding: 4px 16px; border-radius: var(--karatala-radius-control, 5px); background: var(--theme-workbench-surface); }
+  .plugin-list { padding: 4px 16px; border-radius: var(--karatala-radius-control, 5px); background: var(--karatala-color-popup); }
   .plugin-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(180px, 240px); align-items: center; gap: 4px 20px; margin: 0 -8px; padding: 5px 8px; border-radius: var(--karatala-radius-control, 5px); }
-  .plugin-row:nth-child(odd) { background: color-mix(in srgb, var(--theme-workbench-foreground) 4%, transparent); }
+  .plugin-row:nth-child(odd) { background: color-mix(in srgb, var(--karatala-color-text) 4%, transparent); }
   .plugin-name { display: grid; gap: 2px; min-width: 0; }
-  .plugin-name small { color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
+  .plugin-name small { color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
   .plugin-level { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .plugin-level :global(.ui-dropdown) { flex: 1; min-width: 0; }
-  .level-label { color: var(--theme-workbench-muted); font-size: var(--ui-font-small); white-space: nowrap; }
+  .level-label { color: var(--karatala-color-muted); font-size: var(--ui-font-small); white-space: nowrap; }
   .setting-error { grid-column: 1 / -1; margin: 0; color: var(--delete); font-size: var(--ui-font-small); }
   @media (max-width: 620px) { .plugin-row { grid-template-columns: minmax(0, 1fr) auto; } .plugin-level { grid-column: 1 / -1; } }
 </style>

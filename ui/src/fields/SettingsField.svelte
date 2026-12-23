@@ -206,8 +206,8 @@
 <style>
   .setting-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, 280px); align-items: center; gap: 4px 24px; min-height: 36px; padding: 5px 8px; }
   .setting-meta { display: grid; gap: 3px; min-width: 0; }
-  .setting-label { color: var(--theme-workbench-foreground); }
-  .setting-description { color: var(--theme-workbench-muted); font-size: var(--ui-font-small); line-height: 1.4; }
+  .setting-label { color: var(--karatala-color-text); }
+  .setting-description { color: var(--karatala-color-muted); font-size: var(--ui-font-small); line-height: 1.4; }
   .setting-control { display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; }
   /* Paths are long: their control column is wider than the 280 px of other fields. */
   .setting-row[data-control="path"] { grid-template-columns: minmax(0, 1fr) minmax(220px, 440px); }

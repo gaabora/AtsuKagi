@@ -151,10 +151,10 @@
 
 <style>
   .tray-modifier { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 24px; padding: 10px 0; }
-  .tray-note { margin: 6px 0; color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
+  .tray-note { margin: 6px 0; color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
   /* The pencil has its own column, so the lists of all rows stay in line. The row has the stripe, not the field in it. */
   .tray-row { display: grid; grid-template-columns: minmax(0, 1fr) 28px; align-items: center; margin: 0 -8px; border-radius: var(--karatala-radius-control, 5px); }
-  .tray-row.tray-striped { background: color-mix(in srgb, var(--theme-workbench-foreground) 4%, transparent); }
+  .tray-row.tray-striped { background: color-mix(in srgb, var(--karatala-color-text) 4%, transparent); }
   .tray-row :global(.setting-row.setting-row.setting-row) { margin: 0; background: transparent; }
   .tray-editor { margin: 0 -8px; padding: 4px 0 8px; border-bottom: 1px solid color-mix(in srgb, var(--theme-workbench-border) 50%, transparent); }
   .tray-editor :global(.setting-row.setting-row.setting-row) { margin: 0; background: transparent; }

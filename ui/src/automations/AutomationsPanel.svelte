@@ -309,42 +309,42 @@
 
 <style>
   .automations { display: grid; gap: 12px; }
-  .muted { margin: 0; color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
+  .muted { margin: 0; color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
   .spacer { flex: 1; }
   .issue { margin: 0; color: var(--theme-status-delete); font-size: var(--ui-font-small); }
   .status-bar, .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
   .status { padding: 2px 8px; border-radius: var(--karatala-radius-mark, 4px); background: var(--theme-workbench-raised); font-weight: var(--ui-weight-strong); }
-  .status.on { color: var(--karatala-color-on-accent, #fff); background: var(--theme-workbench-accent); }
-  details > summary { cursor: pointer; color: var(--theme-workbench-muted); }
+  .status.on { color: var(--karatala-color-on-accent); background: var(--karatala-color-accent); }
+  details > summary { cursor: pointer; color: var(--karatala-color-muted); }
   .scheduler-settings[open] { display: grid; gap: 8px; }
-  .empty { display: grid; justify-items: center; gap: 8px; padding: 28px; border-radius: var(--karatala-radius-popup, 6px); background: var(--theme-workbench-surface); text-align: center; }
+  .empty { display: grid; justify-items: center; gap: 8px; padding: 28px; border-radius: var(--karatala-radius-popup, 6px); background: var(--karatala-color-popup); text-align: center; }
   .empty h3 { margin: 0; font-size: 14px; }
   .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
   /* One background for the whole card, a little darker than the page in both themes; the parts inside have none of their own. */
-  .card { display: grid; gap: 6px; padding: 8px 10px; border-radius: var(--karatala-radius-popup, 6px); background: color-mix(in srgb, var(--theme-workbench-foreground) 6%, var(--theme-workbench-surface)); transition: background-color 0.12s; }
-  .card:has(:global(.card-open:hover:where([data-ui-hover="true"] *))) { background: color-mix(in srgb, var(--theme-workbench-foreground) 9%, var(--theme-workbench-surface)); }
+  .card { display: grid; gap: 6px; padding: 8px 10px; border-radius: var(--karatala-radius-popup, 6px); background: color-mix(in srgb, var(--karatala-color-text) 6%, var(--karatala-color-popup)); transition: background-color 0.12s; }
+  .card:has(:global(.card-open:hover:where([data-ui-hover="true"] *))) { background: color-mix(in srgb, var(--karatala-color-text) 9%, var(--karatala-color-popup)); }
   .card-top, .card-bottom { display: flex; align-items: flex-start; gap: 8px; }
   .card-bottom { align-items: center; }
   :global(.ui-row-button.card-open.card-open) { display: grid; flex: 1; gap: 3px; min-width: 0; padding: 4px 6px; border-radius: var(--karatala-radius-control, 5px); color: inherit; background: transparent; box-shadow: none; text-align: left; cursor: pointer; }
   .card-name { font-size: 14px; overflow-wrap: anywhere; }
   .line { display: grid; grid-template-columns: 56px 1fr; gap: 6px; overflow-wrap: anywhere; }
-  .key { color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
+  .key { color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
   .automation-editor { display: grid; gap: 12px; }
   .editor-heading, .section-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .editor-heading h2 { margin: 0; font-size: 18px; }
   .unsaved { color: var(--theme-status-changed); font-size: var(--ui-font-small); font-weight: var(--ui-weight-strong); }
-  .panel { display: grid; gap: 8px; padding: 10px 12px; border-radius: var(--karatala-radius-popup, 6px); background: var(--theme-workbench-surface); }
+  .panel { display: grid; gap: 8px; padding: 10px 12px; border-radius: var(--karatala-radius-popup, 6px); background: var(--karatala-color-popup); }
   .panel h3 { margin: 0; font-size: 14px; }
-  .panel h3 small { color: var(--theme-workbench-muted); font-weight: var(--ui-weight-normal); }
+  .panel h3 small { color: var(--karatala-color-muted); font-weight: var(--ui-weight-normal); }
   .name-panel { grid-template-columns: 1fr auto; align-items: end; }
   .name-panel .issue { grid-column: 1 / -1; }
-  .field { display: grid; gap: 3px; color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
-  .field input { color: var(--theme-workbench-foreground); font-size: var(--ui-font-normal); }
+  .field { display: grid; gap: 3px; color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
+  .field input { color: var(--karatala-color-text); font-size: var(--ui-font-normal); }
   .options { display: grid; gap: 6px; }
-  .preview { display: grid; gap: 4px; padding: 10px 12px; border-radius: var(--karatala-radius-popup, 6px); background: color-mix(in srgb, var(--theme-workbench-accent) 10%, var(--theme-workbench-surface)); }
+  .preview { display: grid; gap: 4px; padding: 10px 12px; border-radius: var(--karatala-radius-popup, 6px); background: color-mix(in srgb, var(--karatala-color-accent) 10%, var(--karatala-color-popup)); }
   .preview p { margin: 0; }
-  .editor-footer { position: sticky; bottom: -24px; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 10px 0; background: var(--theme-workbench-background); }
-  .footer-status { flex: 1; color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
+  .editor-footer { position: sticky; bottom: -24px; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 10px 0; background: var(--karatala-color-background); }
+  .footer-status { flex: 1; color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
   .footer-status.error { color: var(--theme-status-delete); }
   @media (max-width: 620px) { .name-panel { grid-template-columns: 1fr; } }
 </style>

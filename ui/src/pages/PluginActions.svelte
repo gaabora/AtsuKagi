@@ -101,19 +101,19 @@
 </section>
 
 <style>
-  .plugin-actions h3 { display: flex; align-items: center; gap: 6px; margin: 10px 0 4px; font-size: var(--ui-font-small); font-weight: var(--ui-weight-strong); color: var(--theme-workbench-muted); text-transform: uppercase; letter-spacing: 0.03em; }
+  .plugin-actions h3 { display: flex; align-items: center; gap: 6px; margin: 10px 0 4px; font-size: var(--ui-font-small); font-weight: var(--ui-weight-strong); color: var(--karatala-color-muted); text-transform: uppercase; letter-spacing: 0.03em; }
   /* Rachana Keyboard shortcuts: two aligned columns, alternating row backgrounds, keys and wrapped key lines on the right. */
   .action-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto); align-items: center; gap: 4px 16px; margin: 0 -8px; padding: 4px 8px; border-radius: var(--karatala-radius-control, 4px); }
   .action-meta { display: grid; gap: 3px; min-width: 0; }
-  .action-meta small { color: var(--theme-workbench-muted); font-size: var(--ui-font-small); line-height: 1.4; }
+  .action-meta small { color: var(--karatala-color-muted); font-size: var(--ui-font-small); line-height: 1.4; }
   .action-hotkeys { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px 6px; min-width: 0; }
   .action-hotkey { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; }
-  .hotkey-words { max-width: 260px; overflow: hidden; color: var(--theme-workbench-muted); font-size: var(--ui-font-small); text-overflow: ellipsis; white-space: nowrap; }
-  .action-hotkeys :global(.action-edit.action-edit.action-edit) { width: 20px; height: 20px; min-width: 20px; min-height: 20px; padding: 0; color: var(--theme-workbench-muted); }
-  .action-hotkeys :global(.action-edit.action-edit.action-edit[aria-pressed="true"]), .action-hotkeys :global(.action-edit.action-edit.action-edit[aria-expanded="true"]) { color: var(--theme-workbench-accent); }
-  .action-hotkey-editor { margin: 2px -8px 8px; border-radius: var(--karatala-radius-control, 5px); background: color-mix(in srgb, var(--theme-workbench-foreground) 4%, transparent); outline: 1px solid color-mix(in srgb, var(--theme-workbench-border) 70%, transparent); }
+  .hotkey-words { max-width: 260px; overflow: hidden; color: var(--karatala-color-muted); font-size: var(--ui-font-small); text-overflow: ellipsis; white-space: nowrap; }
+  .action-hotkeys :global(.action-edit.action-edit.action-edit) { width: 20px; height: 20px; min-width: 20px; min-height: 20px; padding: 0; color: var(--karatala-color-muted); }
+  .action-hotkeys :global(.action-edit.action-edit.action-edit[aria-pressed="true"]), .action-hotkeys :global(.action-edit.action-edit.action-edit[aria-expanded="true"]) { color: var(--karatala-color-accent); }
+  .action-hotkey-editor { margin: 2px -8px 8px; border-radius: var(--karatala-radius-control, 5px); background: color-mix(in srgb, var(--karatala-color-text) 4%, transparent); outline: 1px solid color-mix(in srgb, var(--theme-workbench-border) 70%, transparent); }
   .action-hotkey-editor :global(.setting-row.setting-row.setting-row) { margin: 0; background: transparent; }
   .editor-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0; padding: 6px 8px; }
-  .editor-title small { color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
+  .editor-title small { color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
   @media (max-width: 560px) { .action-row { grid-template-columns: minmax(0, 1fr); } .action-hotkeys { justify-content: flex-start; } }
 </style>

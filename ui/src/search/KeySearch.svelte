@@ -98,15 +98,15 @@
 <style>
   .key-search { display: contents; -webkit-app-region: no-drag; }
   .key-search-body { display: grid; gap: 8px; min-width: 0; }
-  .key-search-prompt, .key-search-empty { margin: 4px 0; color: var(--theme-workbench-muted); }
+  .key-search-prompt, .key-search-empty { margin: 4px 0; color: var(--karatala-color-muted); }
   .key-search-pressed { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .key-search-keys, .result-keys { display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 2px; padding-bottom: 4px; }
-  .key-plus { color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
+  .key-plus { color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
   .key-search-results { display: grid; max-height: min(360px, 60vh); overflow: auto; }
-  .key-search-results h4 { margin: 6px 0 2px; font-size: 12px; font-weight: 600; color: var(--theme-workbench-muted); }
+  .key-search-results h4 { margin: 6px 0 2px; font-size: 12px; font-weight: 600; color: var(--karatala-color-muted); }
   .key-search-results :global(.key-search-result) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; width: 100%; padding: 4px 6px; border-radius: var(--karatala-radius-option, 2px); text-align: left; }
-  .key-search-results :global(.key-search-result:hover:where([data-ui-hover="true"] *)), .key-search-results :global(.key-search-result:focus-visible) { background: color-mix(in srgb, var(--theme-workbench-foreground) 8%, transparent); }
+  .key-search-results :global(.key-search-result:hover:where([data-ui-hover="true"] *)), .key-search-results :global(.key-search-result:focus-visible) { background: color-mix(in srgb, var(--karatala-color-text) 8%, transparent); }
   .result-text { display: grid; min-width: 0; }
   .result-title, .result-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .result-path { color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
+  .result-path { color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
 </style>

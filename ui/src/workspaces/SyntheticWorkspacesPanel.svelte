@@ -97,7 +97,7 @@
 
 <style>
   .sw-status { margin: 4px 0; font-weight: var(--ui-weight-strong); }
-  .sw-note { margin: 4px 0; color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
+  .sw-note { margin: 4px 0; color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
   .sw-error { margin: 4px 0; color: var(--delete); white-space: pre-line; font-size: var(--ui-font-small); }
   .sw-error:empty { display: none; }
   .sw-toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; }
@@ -110,12 +110,12 @@
   .sw-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-height: 24px; }
   .sw-label { overflow: hidden; font-size: var(--ui-font-small); font-weight: var(--ui-weight-strong); text-overflow: ellipsis; white-space: nowrap; }
   .sw-color { display: flex; align-items: center; gap: 4px; min-width: 0; }
-  .sw-center { display: grid; place-items: center; min-height: 64px; background: transparent; color: var(--theme-workbench-muted); font-size: var(--ui-font-small); text-align: center; }
+  .sw-center { display: grid; place-items: center; min-height: 64px; background: transparent; color: var(--karatala-color-muted); font-size: var(--ui-font-small); text-align: center; }
   /* A narrow window: one column in the order of the map, without the middle cell. */
   @container (max-width: 460px) {
     .sw-grid { grid-template-columns: minmax(0, 1fr); }
     .sw-center { display: none; }
   }
-  .sw-exclusions summary { cursor: pointer; color: var(--theme-workbench-muted); }
+  .sw-exclusions summary { cursor: pointer; color: var(--karatala-color-muted); }
   .sw-exclusions p:last-child { margin: 4px 0 8px; }
 </style>

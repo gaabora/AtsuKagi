@@ -198,23 +198,23 @@
 
 <style>
   /* The top stays in place over the scrolling list; it covers the top padding of .settings-content. */
-  .hotkeys-top { position: sticky; top: -8px; z-index: 5; margin: -8px 0 0; padding: 8px 0 8px; background: var(--theme-workbench-background); }
+  .hotkeys-top { position: sticky; top: -8px; z-index: 5; margin: -8px 0 0; padding: 8px 0 8px; background: var(--karatala-color-background); }
   .hotkeys-top .page-header { padding-bottom: 8px; }
   .hotkeys-tabs { margin-bottom: 8px; }
   .hotkeys-toolbar { display: flex; align-items: center; gap: 8px; }
   .hotkeys-filter { flex: 1 1 auto; min-width: 120px; max-width: 360px; }
-  .hotkeys-count { flex: 1 1 auto; color: var(--theme-workbench-muted); font-size: var(--ui-font-small); white-space: nowrap; }
+  .hotkeys-count { flex: 1 1 auto; color: var(--karatala-color-muted); font-size: var(--ui-font-small); white-space: nowrap; }
   .hotkeys-add { display: contents; }
-  .hotkeys-new { display: grid; grid-template-columns: auto minmax(160px, 360px) auto; justify-content: start; align-items: center; gap: 8px; margin-top: 8px; padding: 6px 8px; border-radius: var(--karatala-radius-control, 5px); background: color-mix(in srgb, var(--theme-workbench-foreground) 6%, transparent); }
-  .hotkeys-new > span { color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
+  .hotkeys-new { display: grid; grid-template-columns: auto minmax(160px, 360px) auto; justify-content: start; align-items: center; gap: 8px; margin-top: 8px; padding: 6px 8px; border-radius: var(--karatala-radius-control, 5px); background: color-mix(in srgb, var(--karatala-color-text) 6%, transparent); }
+  .hotkeys-new > span { color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
 
   /* Rachana shortcut list (themes/dialogs.css): groups with a muted heading, rows in two columns with alternate shading. */
   .shortcut-list { margin: 4px 0 8px; }
   .shortcut-group { margin-bottom: 16px; }
-  .shortcut-group h3 { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--theme-workbench-muted); }
+  .shortcut-group h3 { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--karatala-color-muted); }
   .shortcut-staged { margin: 4px 0 12px; }
   .shortcut-staged-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 6px 8px; }
-  .shortcut-staged-head small { color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
+  .shortcut-staged-head small { color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
   /* The pencil shows on the row under the pointer or with the focus, like the row tools in KoMandir lists. */
   .shortcut-row :global(.shortcut-change-action) { opacity: 0.55; }
   .shortcut-row:hover:where(:global([data-ui-hover="true"] *)) :global(.shortcut-change-action), .shortcut-row:focus-within :global(.shortcut-change-action), .is-editing :global(.shortcut-change-action) { opacity: 1; }

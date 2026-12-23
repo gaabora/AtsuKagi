@@ -52,9 +52,9 @@
 <style>
   .exclusions { display: grid; gap: 4px; min-width: 0; margin-top: 4px; padding: 8px 8px 4px; border-top: 1px solid color-mix(in srgb, var(--theme-workbench-border) 50%, transparent); }
   .exclusions h4 { margin: 0; font-size: inherit; font-weight: 600; }
-  .exclusions-help { margin: 0; color: var(--theme-workbench-muted); font-size: var(--ui-font-small); line-height: 1.4; }
+  .exclusions-help { margin: 0; color: var(--karatala-color-muted); font-size: var(--ui-font-small); line-height: 1.4; }
   .exclusions-grid { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: start; gap: 8px 12px; padding: 4px 0; }
-  .exclusions-grid > span { padding-top: 5px; color: var(--theme-workbench-muted); }
+  .exclusions-grid > span { padding-top: 5px; color: var(--karatala-color-muted); }
   .exclusions-lists { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
   .exclusions-add-list { flex: 0 0 150px; }
   @media (max-width: 560px) { .exclusions-grid { grid-template-columns: minmax(0, 1fr); gap: 4px; } }

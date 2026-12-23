@@ -102,7 +102,7 @@
   /* The same columns as .setting-row in SettingsField. */
   .action-choice { display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, 420px); align-items: center; gap: 4px 24px; min-height: 36px; padding: 5px 8px; }
   .action-choice > :global(.ui-dropdown) { width: 100%; min-width: 0; }
-  .action-note { margin: 0; padding: 0 8px 4px; color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
+  .action-note { margin: 0; padding: 0 8px 4px; color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
   .text-label { padding: 6px 8px 2px; }
   .action-text { box-sizing: border-box; width: calc(100% - 16px); min-height: 44px; margin: 0 8px; font-family: var(--ui-font-mono, Consolas, monospace); resize: vertical; }
   .action-text[aria-invalid="true"] { box-shadow: inset 0 0 0 1px var(--delete); }

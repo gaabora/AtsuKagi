@@ -167,24 +167,24 @@
 <style>
   .recorder { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
   .recorder-body { flex: 1 1 auto; min-height: 0; overflow: auto; display: grid; align-content: start; gap: 14px; padding: 12px 16px 6px; }
-  .recorder-display { display: grid; gap: 10px; justify-items: center; padding: 16px 14px 18px; border-radius: var(--karatala-radius-control, 5px); background: var(--theme-workbench-surface); }
-  .recorder-display.recording { background: color-mix(in srgb, var(--theme-workbench-accent) 16%, var(--theme-workbench-surface)); }
+  .recorder-display { display: grid; gap: 10px; justify-items: center; padding: 16px 14px 18px; border-radius: var(--karatala-radius-control, 5px); background: var(--karatala-color-popup); }
+  .recorder-display.recording { background: color-mix(in srgb, var(--karatala-color-accent) 16%, var(--karatala-color-popup)); }
   .display-keys { display: inline-flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; min-height: 26px; }
   .display-text { font-size: 15px; font-weight: var(--ui-weight-strong); }
-  .recording .display-text { color: var(--theme-workbench-accent); }
-  .display-hint { display: inline-flex; align-items: center; gap: 6px; color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
-  .joiner { color: var(--theme-workbench-muted); }
+  .recording .display-text { color: var(--karatala-color-accent); }
+  .display-hint { display: inline-flex; align-items: center; gap: 6px; color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
+  .joiner { color: var(--karatala-color-muted); }
   .recorder-field { display: grid; align-content: start; gap: 6px; min-width: 0; }
   .field-row { display: flex; align-items: center; gap: 6px; }
   .field-row > :global(.ui-dropdown) { flex: 1; min-width: 0; }
   .field-label { font-weight: var(--ui-weight-strong); }
   .recorder-auto { display: grid; justify-items: center; gap: 6px; }
-  .help { margin: 0; color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
+  .help { margin: 0; color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
   .recorder-manual { display: grid; gap: 8px; min-width: 0; }
   .recorder-options { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .recorder-more { display: grid; gap: 6px; }
   .recorder-status { display: flex; align-items: center; min-height: 48px; padding: 0 16px; }
-  .recorder-status :global(.status-bar) { flex: 1; color: var(--theme-workbench-muted); font-size: var(--ui-font-small); line-height: 1.4; }
+  .recorder-status :global(.status-bar) { flex: 1; color: var(--karatala-color-muted); font-size: var(--ui-font-small); line-height: 1.4; }
   .recorder-status :global(.status-bar.error), .recorder-status :global(.status-bar.conflict) { padding: 6px 10px; border-radius: var(--karatala-radius-control, 5px); font-size: inherit; }
   .recorder-status :global(.status-bar.error) { color: var(--delete); background: color-mix(in srgb, var(--delete) 12%, transparent); }
   .recorder-status :global(.status-bar.conflict) { color: var(--theme-status-changed); background: color-mix(in srgb, var(--theme-status-changed) 12%, transparent); }

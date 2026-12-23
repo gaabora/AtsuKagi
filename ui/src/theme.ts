@@ -11,15 +11,17 @@ export function themeVariable(key: string): string {
   return `--theme-${key.replace(/[A-Z]/g, character => `-${character.toLowerCase()}`).replaceAll(".", "-")}`;
 }
 
+/** The palette files also have these colors, but the styles read the shared tokens instead. */
+const tokenOnlyKeys = new Set(["workbench.background", "workbench.surface", "workbench.foreground", "workbench.muted", "workbench.accent", "workbench.input"]);
 function sharedPalette(mode: ThemeMode): AppThemePalette { return mode === "light" ? "light" : "komandir"; }
 
 export function paletteFor(mode: ThemeMode): Record<string, string> {
   const tokens = completeThemeTokens(THEME_COLORS[sharedPalette(mode)]), popup = tokens.popup!, text = tokens.text!;
   // Raised and hover are the soft surfaces of rows and cards with normal text on them. Buttons use the neutral token.
-  const workbench = { "workbench.background": tokens.background!, "workbench.surface": popup, "workbench.raised": mixThemeColors(popup, text, 8), "workbench.hover": mixThemeColors(popup, text, 14), "workbench.foreground": text, "workbench.muted": tokens.muted!, "workbench.accent": tokens.accent!, "workbench.input": tokens.field! };
+  const workbench = { "workbench.raised": mixThemeColors(popup, text, 8), "workbench.hover": mixThemeColors(popup, text, 14) };
   const colors: Record<string, string> = { ...commanderColors, ...(mode === "light" ? lightColors : {}), ...workbench };
   colors["list.cursorForeground"] = colors["list.foreground"] ?? "";
-  const variables = Object.fromEntries(Object.entries(colors).map(([key, color]) => [themeVariable(key), color]));
+  const variables = Object.fromEntries(Object.entries(colors).filter(([key]) => !tokenOnlyKeys.has(key)).map(([key, color]) => [themeVariable(key), color]));
   // Older Haribol styles read --delete for error text.
   return { ...variables, "--delete": colors["status.delete"] ?? "", "--ui-row-height": "26px" };
 }

@@ -161,14 +161,14 @@
 <style>
   .window-lists { margin: 4px 0 8px; }
   .lists-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
-  .lists-top p { flex: 1 1 260px; margin: 0; color: var(--theme-workbench-muted); }
+  .lists-top p { flex: 1 1 260px; margin: 0; color: var(--karatala-color-muted); }
   .lists-add { display: inline-flex; }
   .list-form { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: start; gap: 8px 12px; padding: 8px 8px 4px; }
-  .list-form > :is(label, span) { padding-top: 5px; color: var(--theme-workbench-muted); }
+  .list-form > :is(label, span) { padding-top: 5px; color: var(--karatala-color-muted); }
   .list-name { display: grid; gap: 3px; min-width: 0; }
   .list-name input { width: 100%; max-width: 320px; }
   .list-name input[aria-invalid="true"] { box-shadow: inset 0 0 0 1px var(--delete); }
-  .list-name small { color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
+  .list-name small { color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
   .list-error { margin: 0; padding: 0 8px; color: var(--delete); font-size: var(--ui-font-small); }
   @media (max-width: 560px) { .list-form { grid-template-columns: minmax(0, 1fr); gap: 4px; } }
 </style>

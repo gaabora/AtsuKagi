@@ -122,23 +122,23 @@
   .timetable { display: flex; flex-direction: column; min-height: 0; flex: 1; }
   .body { display: grid; gap: 10px; flex: 1; min-height: 0; overflow: auto; padding: 10px 16px; }
   .presets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-  .count { margin-left: auto; color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
+  .count { margin-left: auto; color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
   .grid { display: grid; gap: 2px; user-select: none; touch-action: none; }
   .grid-row { display: grid; grid-template-columns: 40px repeat(24, minmax(18px, 1fr)); gap: 2px; }
   .header { display: grid; place-items: center; font-size: 11px; }
   .header.day { justify-items: start; }
-  .cell { height: 22px; border-radius: var(--karatala-radius-option, 2px); background: var(--theme-workbench-input); cursor: pointer; }
+  .cell { height: 22px; border-radius: var(--karatala-radius-option, 2px); background: var(--karatala-color-field); cursor: pointer; }
   .cell:hover:where(:global([data-ui-hover="true"] *)) { background: var(--theme-workbench-hover); }
-  .cell.on { background: var(--theme-workbench-accent); }
-  .cell.on:hover:where(:global([data-ui-hover="true"] *)) { background: color-mix(in srgb, var(--theme-workbench-accent) 80%, var(--theme-workbench-foreground)); }
+  .cell.on { background: var(--karatala-color-accent); }
+  .cell.on:hover:where(:global([data-ui-hover="true"] *)) { background: color-mix(in srgb, var(--karatala-color-accent) 80%, var(--karatala-color-text)); }
   /* Functional keyboard focus: the bottom line used by KoMandir fields. */
-  .cell:focus-visible { outline: none; background-image: linear-gradient(to top, var(--karatala-color-edge, var(--theme-workbench-foreground)) 2px, transparent 2px); }
+  .cell:focus-visible { outline: none; background-image: linear-gradient(to top, var(--karatala-color-edge) 2px, transparent 2px); }
   .summary { display: grid; gap: 2px; font-size: var(--ui-font-small); }
   .summary p { margin: 0; }
-  .summary code { color: var(--theme-workbench-muted); overflow-wrap: anywhere; }
-  .muted { color: var(--theme-workbench-muted); }
-  .field { display: grid; gap: 3px; justify-self: start; color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
-  .field input { color: var(--theme-workbench-foreground); font-size: var(--ui-font-normal); }
+  .summary code { color: var(--karatala-color-muted); overflow-wrap: anywhere; }
+  .muted { color: var(--karatala-color-muted); }
+  .field { display: grid; gap: 3px; justify-self: start; color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
+  .field input { color: var(--karatala-color-text); font-size: var(--ui-font-normal); }
   .error { margin: 0; color: var(--theme-status-delete); font-size: var(--ui-font-small); }
   footer { display: flex; justify-content: flex-end; gap: 6px; padding: 10px 16px 12px; }
 </style>

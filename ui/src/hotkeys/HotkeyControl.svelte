@@ -46,8 +46,8 @@
   .hotkey-binding { position: relative; isolation: isolate; display: inline-flex; align-items: center; gap: 3px; padding: 0 4px 6px; }
   .hotkey-binding.is-editing { padding-inline-end: 1px; }
   .hotkey-binding::before { position: absolute; inset: 4px 0 0; z-index: -1; border-radius: var(--karatala-radius-control, 4px); background: color-mix(in srgb, currentColor 9%, transparent); content: ""; }
-  .hotkey-flag { align-self: center; margin-right: 2px; padding: 0 4px; border-radius: 3px; color: var(--karatala-color-muted, var(--theme-workbench-muted)); font-size: 10px; line-height: 15px; white-space: nowrap; background: color-mix(in srgb, currentColor 14%, transparent); }
-  .hotkey-plus { color: var(--karatala-color-muted, var(--theme-workbench-muted)); font-size: var(--ui-font-small, 11px); }
+  .hotkey-flag { align-self: center; margin-right: 2px; padding: 0 4px; border-radius: 3px; color: var(--karatala-color-muted); font-size: 10px; line-height: 15px; white-space: nowrap; background: color-mix(in srgb, currentColor 14%, transparent); }
+  .hotkey-plus { color: var(--karatala-color-muted); font-size: var(--ui-font-small, 11px); }
   .hotkey-key-button { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px; min-width: 0; padding: 0 0 4px; border: none; color: inherit; background: transparent; cursor: pointer; }
   .hotkey-binding .hotkey-key-button { padding: 0; }
   .hotkey-key-button:disabled { cursor: default; opacity: .5; }
