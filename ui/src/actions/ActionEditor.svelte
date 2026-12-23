@@ -8,7 +8,7 @@
   import ActionFields from "./ActionFields.svelte";
   import { catalogLookup, missingParameters, newActionText, readAction, type CatalogAction, type WindowChoice } from "./actionForm";
 
-  let { text, catalog, window = "active", problems = [], disabled = false, label = "Action", onChange, onCheck, onBrowse }: {
+  let { text, catalog, window = "active", problems = [], disabled = false, fixed = false, label = "Action", onChange, onCheck, onBrowse }: {
     text: string;
     catalog: CatalogAction[];
     /** The window that a newly chosen action gets. */
@@ -16,6 +16,8 @@
     /** Problems of the last save. They show at their fields. */
     problems?: ParameterProblem[];
     disabled?: boolean;
+    /** The page around it shows the action already, so the action list is hidden. */
+    fixed?: boolean;
     label?: string;
     onChange(text: string, missing: ParameterProblem[]): void;
     /** Checks the raw text on the host. */
@@ -75,11 +77,15 @@
     <textarea id={`${ids}-text`} class="action-text" rows="2" spellcheck="false" autocomplete="off" {disabled} value={text} aria-invalid={general.length ? "true" : undefined} aria-describedby={`${ids}-problems`}
       oninput={event => typeText(event.currentTarget.value.replace(/[\r\n]+/g, " "))}></textarea>
   {:else}
-    <div class="action-choice">
-      <span>{label}</span>
-      <Dropdown {label} value={read?.action.action ?? ""} placeholder="Choose an action" options={catalog.map(item => ({ value: item.key, label: `${item.group}: ${item.label}` }))} {disabled}
-        onChange={name => { if (name !== read?.action.action) change(newActionText(name, lookup, window)); }} />
-    </div>
+    {#if !fixed}
+      <div class="action-choice">
+        <span>{label}</span>
+        <Dropdown {label} value={read?.action.action ?? ""} placeholder="Choose an action" options={catalog.map(item => ({ value: item.key, label: `${item.group}: ${item.label}` }))} {disabled}
+          onChange={name => { if (name !== read?.action.action) change(newActionText(name, lookup, window)); }} />
+      </div>
+    {:else if read && !read.params.length}
+      <p class="action-note">This action has no values.</p>
+    {/if}
     {#if read?.action.target === "cursor"}<p class="action-note">Always works with the window under the cursor.</p>{/if}
     <ActionFields {text} {catalog} {lookup} {window} {problems} {disabled} onChange={change} {onBrowse} />
   {/if}

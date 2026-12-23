@@ -77,7 +77,13 @@ export function writeAction(action: PluginAction, values: ReadonlyMap<string, st
   return `${action.action}(${parts.join(", ")})`;
 }
 
-/** The text with another value of one parameter. undefined is the default value. */
+/** One spelling for texts that mean the same, to see whether an edit changed something. */
+export function canonicalAction(text: string, lookup: ActionLookup): string {
+  const read = readAction(text, lookup);
+  return read ? writeAction(read.action, read.values) : text.trim();
+}
+
+/** The text with another value of one parameter.undefined is the default value. */
 export function withValue(text: string, lookup: ActionLookup, key: string, value: string | undefined): string {
   const read = readAction(text, lookup);
   if (!read) return text;
