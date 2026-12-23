@@ -1,7 +1,7 @@
 <script lang="ts">
   // Plugin actions grouped by category, laid out like Keyboard shortcuts in Rachana: two columns, striped rows, keys on the right.
   // Each action shows its hotkeys and one "+" control that adds one more (addNew keeps the others). The pencil shows the red crosses that remove.
-  // The button after the keys opens the editor of this hotkey under the row: its values, its window, and the windows where it is off. The action stays the same here.
+  // The button after the keys opens the editor of this hotkey in a window: its values, its window, and the windows where it is off. The action stays the same here.
   import HotkeyControl from "../hotkeys/HotkeyControl.svelte";
   import IconButton from "@karatala/ui/UiButton.svelte";
   import { SvelteSet } from "svelte/reactivity";
@@ -10,7 +10,7 @@
   import { actionWords } from "../actions/actionForm";
   import { askRemoveActionHotkey, openActionRecorder } from "../hotkeys/assign";
   import { automaticWindow } from "../hotkeys/automaticWindow";
-  import HotkeyEditor from "../hotkeys/HotkeyEditor.svelte";
+  import HotkeyEditorDialog from "../hotkeys/HotkeyEditorDialog.svelte";
   import { HotkeyEditing } from "../hotkeys/hotkeyEditing.svelte";
   import SettingsIcon from "../SettingsIcon.svelte";
   import { categoryIcon } from "../icons";
@@ -75,45 +75,47 @@
             <span class="action-name">{label}</span>
             {#if action.description}<small>{action.description}</small>{/if}
           </div>
-          <div class="action-hotkeys">
-            {#each [...hotkeys, ""] as hotkey (hotkey)}
+          <!-- At most 3 hotkeys a line (fewer in a narrow window), in columns, so the name keeps its width. "+" and the pencil stay at the end. -->
+          <div class="action-hotkeys" data-cols={Math.min(hotkeys.length, 3)}>
+            {#each hotkeys as hotkey (hotkey)}
               {@const words = wordsOf(hotkey)}
-              <span class="action-hotkey" data-edit-hotkey={hotkey || undefined}>
+              <span class="action-hotkey" data-edit-hotkey={hotkey}>
                 {#if words}<small class="hotkey-words" title={words}>{words}</small>{/if}
-                <HotkeyControl {hotkey} {label} editing={removing.has(action.action) && hotkeys.length > 0} short={!hotkey && hotkeys.length > 0} onAssign={trigger => assign(action, hotkey, !hotkey && hotkeys.length > 0, trigger)} onRemove={trigger => askRemoveActionHotkey(store, action, hotkey, trigger, () => focusAction(action.action))} />
-                {#if hotkey}<IconButton variant="icon" filled={false} class="action-edit hotkey-values" path={TUNE} label={`Values and windows of ${humanizeHotkey(hotkey)}`} aria-expanded={!!editing.draftOf(hotkey)} onclick={() => editing.toggle(hotkey)} />{/if}
+                <HotkeyControl {hotkey} {label} editing={removing.has(action.action)} onAssign={trigger => assign(action, hotkey, false, trigger)} onRemove={trigger => askRemoveActionHotkey(store, action, hotkey, trigger, () => focusAction(action.action))} />
+                <IconButton variant="icon" filled={false} class="action-edit hotkey-values" path={TUNE} label={`Values and windows of ${humanizeHotkey(hotkey)}`} aria-expanded={!!editing.draftOf(hotkey)} onclick={() => editing.toggle(hotkey)} />
               </span>
             {/each}
+          </div>
+          <div class="action-tools">
+            <span class="action-hotkey"><HotkeyControl hotkey="" {label} editing={false} short={hotkeys.length > 0} onAssign={trigger => assign(action, "", hotkeys.length > 0, trigger)} onRemove={() => {}} /></span>
             {#if hotkeys.length}
               <IconButton variant="icon" filled={false} class="action-edit action-remove-mode" path={PENCIL} label={`Edit hotkeys of ${label}`} aria-pressed={removing.has(action.action)} onclick={() => toggleRemoving(action.action)} />
             {/if}
           </div>
         </div>
-        {#if editing.draft && editing.actionName === action.action}
-          <div class="action-hotkey-editor">
-            <p class="editor-title"><strong>{humanizeHotkey(editing.hotkey)}</strong>{#if editing.draft.staged}<small>Not saved yet: the action needs a value.</small>{/if}</p>
-            {#key editing.hotkey}<HotkeyEditor {editing} draft={editing.draft} />{/key}
-          </div>
-        {/if}
       {/each}
     </div>
   {/each}
 </section>
+<HotkeyEditorDialog {editing} label={actions.find(item => item.action === editing.actionName)?.label || editing.actionName} />
 
 <style>
   .plugin-actions h3 { display: flex; align-items: center; gap: 6px; margin: 8px 0 4px; font-size: var(--ui-font-small); font-weight: var(--ui-weight-strong); color: var(--karatala-color-muted); text-transform: uppercase; letter-spacing: 0.03em; }
   /* Rachana Keyboard shortcuts: two aligned columns, alternating row backgrounds, keys and wrapped key lines on the right. */
-  .action-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto); align-items: center; gap: 4px 16px; margin: 0 calc(-1 * var(--card-pad, 16px)); padding: 4px var(--card-pad, 16px); }
+  .action-row { container-type: inline-size; display: grid; grid-template-columns: minmax(180px, 1fr) auto auto; align-items: center; gap: 4px 12px; margin: 0 calc(-1 * var(--card-pad, 16px)); padding: 4px var(--card-pad, 16px); }
   .action-meta { display: grid; gap: 3px; min-width: 0; }
   .action-meta small { color: var(--karatala-color-muted); font-size: var(--ui-font-small); line-height: 1.4; }
-  .action-hotkeys { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px 6px; min-width: 0; }
+  .action-hotkeys { --cols: 1; display: grid; grid-template-columns: repeat(var(--cols), max-content); justify-content: end; justify-items: end; align-items: center; gap: 4px 14px; min-width: 0; }
+  .action-hotkeys[data-cols="0"] { display: none; }
+  .action-hotkeys[data-cols="2"] { --cols: 2; }
+  .action-hotkeys[data-cols="3"] { --cols: 3; }
+  .action-tools { display: flex; align-items: center; gap: 4px; align-self: start; min-height: 26px; }
   .action-hotkey { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; }
-  .hotkey-words { max-width: 260px; overflow: hidden; color: var(--karatala-color-muted); font-size: var(--ui-font-small); text-overflow: ellipsis; white-space: nowrap; }
+  .hotkey-words { max-width: 180px; overflow: hidden; color: var(--karatala-color-muted); font-size: var(--ui-font-small); text-overflow: ellipsis; white-space: nowrap; }
   .action-hotkeys :global(.action-edit.action-edit.action-edit) { width: 20px; height: 20px; min-width: 20px; min-height: 20px; padding: 0; color: var(--karatala-color-muted); }
   .action-hotkeys :global(.action-edit.action-edit.action-edit[aria-pressed="true"]), .action-hotkeys :global(.action-edit.action-edit.action-edit[aria-expanded="true"]) { color: var(--karatala-color-accent); }
-  .action-hotkey-editor { margin: 2px calc(-1 * var(--card-pad, 16px)) 8px; border-radius: var(--karatala-radius-control, 5px); background: color-mix(in srgb, var(--karatala-color-text) 4%, transparent); outline: 1px solid color-mix(in srgb, var(--theme-workbench-border) 70%, transparent); }
-  .action-hotkey-editor :global(.setting-row.setting-row.setting-row) { margin: 0; background: transparent; }
-  .editor-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0; padding: 6px var(--card-pad, 16px); }
-  .editor-title small { color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
-  @media (max-width: 560px) { .action-row { grid-template-columns: minmax(0, 1fr); } .action-hotkeys { justify-content: flex-start; } }
+  /* The row is the container, so the layout follows the width of the page and not of the window, at every UI Scale. */
+  @container (max-width: 860px) { .action-hotkeys[data-cols="3"] { --cols: 2; } }
+  @container (max-width: 620px) { .action-hotkeys { --cols: 1 !important; } }
+  @container (max-width: 420px) { .action-row > :global(*) { grid-column: 1 / -1; } .action-hotkeys, .action-tools { justify-content: flex-start; justify-items: start; } }
 </style>

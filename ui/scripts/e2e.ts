@@ -216,9 +216,11 @@ async function checkActionEditor(page: Page, row: (hotkey: string) => string, sa
   check(await isOpen() && await page.eval<boolean>(`/changes that are not saved/.test(document.body.textContent)`), "Editor: Escape with changes asks first");
   await answer("Cancel");
   check(await isOpen(), "Editor: Cancel in the question keeps the editor");
-  await openPage(page, "General");
-  await answer("Cancel");
-  check(await isOpen(), "Editor: leaving the page with changes asks, and Cancel stays");
+  // The editor is a modal window: a click on the navigation does not reach the page, or it asks first; either way the page and the editor stay.
+  await page.click(`[...document.querySelectorAll(".nav-item")].find(node => node.textContent.trim() === "General")`, "Editor: another page");
+  await sleep(200);
+  if (await page.eval<boolean>(`/changes that are not saved/.test(document.body.textContent)`)) await answer("Cancel");
+  check(await isOpen() && await page.eval<boolean>(`document.querySelector(".settings-content h1")?.textContent !== "General"`), "Editor: with changes, the page and the editor stay");
 
   // A nested action: the empty choice is the normal click; a chosen action gets the window of a mouse hotkey and its own fields.
   const click = field("runIfNoMove", ".ui-dropdown");
@@ -268,8 +270,8 @@ async function checkActionEditor(page: Page, row: (hotkey: string) => string, sa
   await page.click(`document.querySelector(".hotkeys-new .ui-dropdown")`, "Editor: action for the new hotkey");
   await chooseOption(page, ": Go to desktop", "Editor: new action with a required value");
   await recordManual(page, ["Ctrl"], "F8", "Editor: new hotkey with a required value");
-  check(await page.eval<boolean>(`!!document.querySelector(".shortcut-staged .shortcut-editor") && document.querySelectorAll(".shortcut-row").length === ${count}`), "Editor: a new hotkey with a missing value is not saved yet");
-  await type(`document.querySelector('.shortcut-staged [data-field-key="desktopNumber"] input')`, "4", "Editor: the required value");
+  check(await page.eval<boolean>(`!!document.querySelector(".hotkey-editor-dialog .staged-note") && !!document.querySelector(".hotkey-editor-dialog .shortcut-editor") && document.querySelectorAll(".shortcut-row").length === ${count}`), "Editor: a new hotkey with a missing value is not saved yet");
+  await type(`document.querySelector('.hotkey-editor-dialog [data-field-key="desktopNumber"] input')`, "4", "Editor: the required value");
   await save("the new hotkey");
   check(await savedText("^F8") === "GoToDesktop(desktopNumber=4)" && !(await isOpen()), `Editor: the new hotkey is saved with its value (${await savedText("^F8")})`);
 }
@@ -299,7 +301,7 @@ function editorTools(page: Page, root: string, where: string) {
 async function checkPluginEditor(page: Page): Promise<void> {
   const where = "Plugin editor";
   if (!(await openPage(page, "Virtual Desktop Manager"))) return;
-  const tools = editorTools(page, ".action-hotkey-editor", where);
+  const tools = editorTools(page, ".hotkey-editor-dialog", where);
   const row = `document.querySelector('.action-row[data-action-name="GoToDesktop"]')`;
   const words = (hotkey: string) => page.eval<string>(`${row}?.querySelector('[data-edit-hotkey="${hotkey}"] .hotkey-words')?.textContent ?? ""`);
   const values = (hotkey: string) => `${row}?.querySelector('[data-edit-hotkey="${hotkey}"] .hotkey-values')`;
@@ -315,22 +317,23 @@ async function checkPluginEditor(page: Page): Promise<void> {
   await add("F7", "6");
   check(/5/.test(await words("^F6")) && /6/.test(await words("^F7")), `${where}: each key shows its own value (${await words("^F6")} | ${await words("^F7")})`);
   await page.click(values("^F6"), `${where}: values of Ctrl+F6`);
-  check(await page.eval<boolean>(`!document.querySelector('.action-hotkey-editor .ui-dropdown[aria-label="Action"]') && !!document.querySelector(".action-hotkey-editor .exclusions")`), `${where}: the action is fixed, and the windows are there`);
+  check(await page.eval<boolean>(`!document.querySelector('.hotkey-editor-dialog .ui-dropdown[aria-label="Action"]') && !!document.querySelector(".hotkey-editor-dialog .exclusions")`), `${where}: the action is fixed, and the windows are there`);
   await tools.type("desktopNumber", "7");
   await page.click(`[...document.querySelectorAll(".nav-item")].find(node => node.textContent.trim() === "General")`, `${where}: another page`);
-  check(await tools.asks(), `${where}: leaving the page with changes asks`);
-  await tools.answer("Cancel");
+  await sleep(200);
+  if (await tools.asks()) await tools.answer("Cancel");
+  check(await tools.isOpen() && await page.eval<boolean>(`document.querySelector(".settings-content h1")?.textContent !== "General"`), `${where}: with changes, the page and the editor stay`);
   await page.click(tools.field("desktopNumber", "input"), `${where}: back in the editor`);
   await press(page, "Escape");
   await sleep(200);
   check(await tools.asks(), `${where}: Escape with changes asks`);
   await tools.answer("Cancel");
   await page.click(tools.button("Edit as text"), `${where}: Edit as text`);
-  const area = `document.querySelector(".action-hotkey-editor textarea")`;
+  const area = `document.querySelector(".hotkey-editor-dialog textarea")`;
   const setText = async (text: string) => { await page.click(area, `${where}: text`); await page.eval(`${area}.select()`); await page.send("Input.insertText", { text }); await sleep(100); };
   await setText("CloseWindow()");
   await tools.save();
-  check(await tools.isOpen() && await page.eval<boolean>(`/Hotkeys page/.test(document.querySelector(".action-hotkey-editor .action-problems")?.textContent ?? "")`), `${where}: another action in the text is not saved and the reason shows`);
+  check(await tools.isOpen() && await page.eval<boolean>(`/Hotkeys page/.test(document.querySelector(".hotkey-editor-dialog .action-problems")?.textContent ?? "")`), `${where}: another action in the text is not saved and the reason shows`);
   await setText("GoToDesktop(desktopNumber=7)");
   await tools.save();
   check(!(await tools.isOpen()) && /7/.test(await words("^F6")) && /6/.test(await words("^F7")), `${where}: only the edited key changes (${await words("^F6")} | ${await words("^F7")})`);
@@ -463,13 +466,13 @@ async function checkExclusions(page: Page, row: (hotkey: string) => string, edit
   await sleep(150);
 }
 
-/** The Window lists tab: add, rename (hotkeys follow), lists of plugins, delete with the names of the hotkeys, unsaved changes, and search from this tab. */
+/** The Exclusions page: add, rename (hotkeys follow), lists of plugins, delete with the names of the hotkeys, unsaved changes, and search from this page. The editor of a list is a window. */
 async function checkWindowLists(page: Page, row: (hotkey: string) => string): Promise<void> {
-  const tab = (name: string) => page.click(`[...document.querySelectorAll(".hotkeys-tabs [role='tab']")].find(item => item.textContent.trim() === "${name}")`, `Lists: tab ${name}`);
+  const tab = (name: string) => openPage(page, name === "Window lists" ? "Exclusions" : name);
   const list = (name: string) => `document.querySelector('.shortcut-row[data-window-list="${name}"]')`;
   const listText = (name: string) => page.eval<string>(`${list(name)}?.textContent ?? ""`);
-  const button = (text: string) => `[...document.querySelectorAll(".window-lists button")].find(button => button.textContent.trim() === "${text}")`;
-  const answer = async (text: string) => { await page.click(`[...document.querySelectorAll("button")].find(button => button.textContent.trim() === "${text}" && !button.closest(".window-lists"))`, `Lists: answer ${text}`); await sleep(300); };
+  const button = (text: string) => `[...document.querySelectorAll(".window-lists button, .list-dialog button")].find(button => button.textContent.trim() === "${text}")`;
+  const answer = async (text: string) => { await page.click(`[...document.querySelectorAll("button")].find(button => button.textContent.trim() === "${text}" && !button.closest(".window-lists, .list-dialog"))`, `Lists: answer ${text}`); await sleep(300); };
   const name = `document.querySelector(".list-name input")`;
   const typeName = async (text: string) => { await page.click(name, "Lists: name"); await page.eval(`${name}.select()`); await page.send("Input.insertText", { text }); await sleep(80); };
   const gesture = "^XButton2";
@@ -478,7 +481,7 @@ async function checkWindowLists(page: Page, row: (hotkey: string) => string): Pr
   check(/Window Stash/.test(await listText("NoMoveResize")) && await page.eval<boolean>(`!${list("NoMoveResize")}.querySelector(".list-delete")`), "Lists: a list of a plugin says what uses it and has no delete button");
   check(/Hotkeys: .*Mouse Button 5/.test(await listText("NoRightClickGesture")), `Lists: a list names its hotkeys (${await listText("NoRightClickGesture")})`);
   await page.click(`${list("NoMoveResize")}?.querySelector(".shortcut-change-action")`, "Lists: edit a list of a plugin");
-  check(await page.eval<boolean>(`${name}?.disabled === true && document.querySelectorAll(".window-lists .window-chip").length === 2`), "Lists: the name of a plugin list stays, its windows can change");
+  check(await page.eval<boolean>(`${name}?.disabled === true && document.querySelectorAll(".list-dialog .window-chip").length === 2`), "Lists: the name of a plugin list stays, its windows can change");
   await press(page, "Escape");
   await sleep(150);
 
@@ -493,7 +496,7 @@ async function checkWindowLists(page: Page, row: (hotkey: string) => string): Pr
   await page.click(button("Save"), "Lists: Save a used name");
   check(await page.eval<boolean>(`/already a list/.test(document.querySelector(".list-error")?.textContent ?? "")`), "Lists: a used name says why");
   await typeName("Games");
-  await page.click(`document.querySelector(".window-lists .program-name")`, "Lists: program");
+  await page.click(`document.querySelector(".list-dialog .program-name")`, "Lists: program");
   await page.send("Input.insertText", { text: "game.exe" });
   await press(page, "Enter");
   await page.click(button("Save"), "Lists: Save a new list");
@@ -503,10 +506,13 @@ async function checkWindowLists(page: Page, row: (hotkey: string) => string): Pr
   await page.click(`${list("NoRightClickGesture")}?.querySelector(".shortcut-change-action")`, "Lists: edit");
   await sleep(150);
   await typeName("Audio programs");
-  await tab("Hotkeys");
-  check(await page.eval<boolean>(`/changes that are not saved/.test(document.body.textContent) && !!document.querySelector(".window-lists")`), "Lists: another tab asks about a changed list");
+  // The editor is a modal window, so the page behind it cannot be used; Escape asks about the changed list.
+  await press(page, "Escape");
+  await sleep(200);
+  check(await page.eval<boolean>(`/changes that are not saved/.test(document.body.textContent) && !!document.querySelector(".list-dialog")`), "Lists: closing the window asks about a changed list");
   await answer("Save");
   await sleep(200);
+  await tab("Hotkeys");
   check(await page.eval<string>(`${row(gesture)}?.querySelector(".shortcut-off")?.textContent ?? ""`) === "Off in: list Audio programs", "Lists: after a rename the hotkey has the new name");
 
   await tab("Window lists");
@@ -652,7 +658,7 @@ async function main(): Promise<void> {
     const target = "#!Up";
     const actionBefore = await page.eval<string>(`${row(target)}?.dataset.actionName ?? ""`);
     if (await page.click(`${row(target)}?.querySelector(".shortcut-change-action")`, "Hotkeys: pencil of Win+Alt+Up")) {
-      check(await page.eval<boolean>(`!!${row(target)}?.querySelector(".hotkey-assign") && !!document.querySelector(".shortcut-item.is-editing .shortcut-editor")`), "Hotkeys: the editor opens under the row and the row stays");
+      check(await page.eval<boolean>(`!!${row(target)}?.querySelector(".hotkey-assign") && !!document.querySelector(".window-content .shortcut-editor")`), "Hotkeys: the editor opens in a window and the row stays");
       await page.click(editorAction, "Hotkeys: action dropdown");
       const chosen = await chooseOption(page, "Restore all", "Hotkeys: action");
       await page.click(editorButton("Save"), "Hotkeys: Save action");

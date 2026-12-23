@@ -1,7 +1,8 @@
 <script lang="ts">
-  // The Window lists tab of the Hotkeys page: named lists of windows that hotkeys and plugins share. Rows and editor look like the hotkey list.
+  // The list of the Exclusions page: named lists of windows that hotkeys and plugins share. Rows look like the hotkey list; the editor of a list opens in a window, like the editor of a hotkey.
   import { onMount, tick, untrack } from "svelte";
   import Button from "@karatala/ui/UiButton.svelte";
+  import WindowDialog from "@karatala/ui/UiWindowDialog.svelte";
   import { useAppContext } from "../context";
   import { confirmation } from "../overlays/confirm.svelte";
   import { humanizeHotkey } from "../settings/hotkeys";
@@ -32,7 +33,6 @@
   async function open(list: WindowList | null): Promise<void> {
     draft = { original: list?.name ?? "", name: list?.name ?? "", windows: [...(list?.windows ?? [])], usedBy: list?.usedBy ?? "", error: "" };
     await tick();
-    editorNode?.scrollIntoView({ block: "nearest" });
     editorNode?.querySelector<HTMLElement>("input:not(:disabled), button")?.focus({ preventScroll: true });
   }
 
@@ -93,7 +93,7 @@
 
   function onKey(event: KeyboardEvent): void {
     if (event.key !== "Escape" || event.defaultPrevented || !draft || saving || confirmation.leave || confirmation.current) return;
-    if (!(event.target instanceof Element) || event.target !== document.body && !event.target.closest(".shortcut-item.is-editing")) return;
+    if (!(event.target instanceof Element) || event.target !== document.body && !editorNode?.parentElement?.contains(event.target)) return;
     event.preventDefault();
     void leave(true);
   }
@@ -129,12 +129,9 @@
 
 <div class="window-lists">
   <div class="lists-top">
-    <p>A list can be used by many hotkeys, in "Off in these windows". A change of the list works for all of them.</p>
+    <p>{rows.length} {rows.length === 1 ? "list" : "lists"}</p>
     <span bind:this={addButton} class="lists-add"><Button text="Add list" path={PLUS} onclick={addList} /></span>
   </div>
-  {#if draft && !draft.original}
-    <section class="shortcut-item is-editing" aria-label="New window list">{@render editor(draft)}</section>
-  {/if}
   {#each rows as { list, users } (list.name)}
     {@const current = draft?.original === list.name ? draft : null}
     {@const hotkeys = [...new Set([...users.off, ...users.inAction])]}
@@ -153,14 +150,20 @@
           </div>
         {/if}
       </div>
-      {#if current}{@render editor(current)}{/if}
     </div>
   {:else}
     <p class="empty-page">No window lists.</p>
   {/each}
 </div>
+{#if draft}
+  <WindowDialog title={draft.original ? `List ${draft.original}` : "New window list"} autoHeight initialSize={{ width: 600 }} blocked={Boolean(confirmation.current || confirmation.leave)} onClose={() => void leave(true)}>
+    <div class="list-dialog">{@render editor(draft)}</div>
+  </WindowDialog>
+{/if}
 
 <style>
+  .list-dialog { padding: 4px 8px 8px; }
+  .list-dialog :global(.shortcut-editor) { border-top: 0; }
   .window-lists { margin: 4px 0 8px; }
   .lists-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
   .lists-top p { flex: 1 1 260px; margin: 0; color: var(--karatala-color-muted); }

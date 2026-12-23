@@ -1,5 +1,6 @@
 <script lang="ts">
   // "Off in these windows" of one hotkey. It saves nothing: the editor of the hotkey owns Save and Cancel.
+  import Button from "@karatala/ui/UiButton.svelte";
   import Dropdown from "@karatala/ui/UiDropdown.svelte";
   import SegmentedControl from "@karatala/ui/UiSegmentedControl.svelte";
   import type { WindowChoice } from "../actions/actionForm";
@@ -8,7 +9,7 @@
   import WindowPicker from "./WindowPicker.svelte";
   import { addText, CHECKS, patternWords, prefixKeyNote, removeText } from "./exclusions";
 
-  let { value, hotkey, auto, lists, routed = false, disabled = false, onChange, onOpenWindows }: {
+  let { value, hotkey, auto, lists, routed = false, disabled = false, onChange, onOpenWindows, onOpenLists }: {
     value: WindowExclusions;
     hotkey: string;
     /** The window that Auto means for this action and these keys. */
@@ -19,6 +20,8 @@
     disabled?: boolean;
     onChange(value: WindowExclusions): void;
     onOpenWindows(): Promise<OpenWindowsReply>;
+    /** Opens the Exclusions page, where the shared lists are made and changed. */
+    onOpenLists?(): void;
   } = $props();
 
   const listOf = (name: string) => lists.find(list => list.name === name);
@@ -37,11 +40,12 @@
       <div><SegmentedControl label="Check" value={value.check} options={CHECKS} onChange={check => onChange({ ...value, check })} /></div>
       <span>Programs</span>
       <WindowPicker windows={value.windows} {onOpenWindows} onChange={windows => onChange({ ...value, windows })} />
-      {#if lists.length || value.lists.length}
+      {#if lists.length || value.lists.length || onOpenLists}
         <span>Shared lists</span>
         <div class="exclusions-lists">
           <WindowChips label="Shared lists" items={value.lists.map(name => ({ value: name, label: name, problem: listOf(name) ? undefined : "this list does not exist" }))} onRemove={name => onChange({ ...value, lists: removeText(value.lists, name) })} />
           {#if listChoices.length}<span class="exclusions-add-list"><Dropdown label="Add list" value="" placeholder="+ Add list" options={listChoices} onChange={name => onChange({ ...value, lists: addText(value.lists, name) })} /></span>{/if}
+          {#if onOpenLists}<Button variant="text" class="exclusions-open-lists" text="Edit lists in Exclusions" onclick={onOpenLists} />{/if}
         </div>
       {/if}
     </div>

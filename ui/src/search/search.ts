@@ -30,7 +30,7 @@ export function normalizeSearchText(value: string): string {
     .trim();
 }
 
-/** Search entries for General, enabled plugin pages, their actions and hotkeys without a page target. */
+/** Search entries for General, enabled plugin pages, their actions, hotkeys without a page target, and the window lists of Exclusions. */
 export function searchEntries(state: SettingsState | null, hotkeys: HotkeyEntry[]): SearchEntry[] {
   const entries: SearchEntry[] = [];
   const used = new Set<string>();
@@ -58,6 +58,8 @@ export function searchEntries(state: SettingsState | null, hotkeys: HotkeyEntry[
   for (const entry of hotkeys) {
     if (!used.has(entry.hotKey)) entries.push({ page: "hotkeys", hotkey: entry.hotKey, title: entry.action, description: "Assigned hotkey", path: "Hotkeys", keys: [entry.hotKey] });
   }
+  entries.push({ page: "exclusions", title: "Exclusions", description: "Window lists: windows where hotkeys are off", path: "Exclusions", keys: [] });
+  for (const list of state?.windowLists ?? []) entries.push({ page: "exclusions", key: list.name, title: list.name, description: `Window list: ${list.windows.join(", ")}`, path: "Exclusions", keys: [] });
   return entries;
 }
 

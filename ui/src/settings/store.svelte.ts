@@ -13,8 +13,10 @@ export const GENERAL_PAGE = "general";
 export const PLUGINS_PAGE = "plugins";
 export const HOTKEYS_PAGE = "hotkeys";
 export const LOGS_PAGE = "logs";
+/** The shared window lists ([BLOCKLISTS]): hotkeys and plugins use them to be off in some windows. */
+export const EXCLUSIONS_PAGE = "exclusions";
 export const pluginPageKey = (pluginId: string) => `plugin-${pluginId}`;
-const FIXED_PAGES = new Set([GENERAL_PAGE, PLUGINS_PAGE, HOTKEYS_PAGE, LOGS_PAGE]);
+const FIXED_PAGES = new Set([GENERAL_PAGE, PLUGINS_PAGE, HOTKEYS_PAGE, EXCLUSIONS_PAGE, LOGS_PAGE]);
 
 /** The General setting with the built-in theme. The own colors over it are in theme.ini (state.ownTheme). */
 export const THEME_FIELD = "DarkTheme";

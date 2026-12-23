@@ -25,6 +25,8 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: var(--karata
 
 /* A confirmation can open above the recorder window (z-index 1800), so it must stack over it. */
 .ui-confirm-popover { z-index: 1900; }
+/* A small popup can open from a window (the open windows of the hotkey editor), so it stacks over the windows too. */
+.ui-mini-popup.ui-mini-popup { z-index: 1850; }
 
 /* A card of settings rows, used by settings sections, plugin actions and plugin panels. */
 .settings-group { --card-pad: 16px; --card-radius: var(--karatala-radius-control, 5px); padding: 0 var(--card-pad) 8px; margin-bottom: 14px; border-radius: var(--karatala-radius-control, 5px); background: var(--karatala-color-surface); }

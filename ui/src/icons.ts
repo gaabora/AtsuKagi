@@ -1,7 +1,7 @@
 // Icons for the settings navigation and the action categories of plugin pages. All icons are 16 px.
 // Papirus "apps" files are colored artwork and keep their colors. Lucide files and the symbolic Papirus file are one-color shapes, drawn in a palette color of theme.ts.
 // The SVG files are imported as text, so the bundle contains them and dist/ needs no extra file. Sources and licenses: LICENSES/THIRD-PARTY.md.
-import { GENERAL_PAGE, HOTKEYS_PAGE, LOGS_PAGE, PLUGINS_PAGE, pluginPageKey } from "./settings/store.svelte";
+import { EXCLUSIONS_PAGE, GENERAL_PAGE, HOTKEYS_PAGE, LOGS_PAGE, PLUGINS_PAGE, pluginPageKey } from "./settings/store.svelte";
 import applicationsOther from "./assets/icons/papirus/apps/applications-other.svg" with { type: "text" };
 import ark from "./assets/icons/papirus/apps/ark.svg" with { type: "text" };
 import gesturesApp from "./assets/icons/papirus/apps/com.gitlab.cunidev.Gestures.svg" with { type: "text" };
@@ -58,6 +58,8 @@ const ICONS = {
   plugins: icon("preferences-plugin", preferencesPlugin),
   hotkeys: icon("preferences-desktop-keyboard-shortcuts", keyboardShortcuts),
   logs: icon("utilities-log-viewer", logViewer),
+  // The Exclusions page: the list shape in orange, apart from the blue list of the Info categories.
+  exclusions: icon("list-exclusions", list, ORANGE),
   otherPlugin: icon("applications-other", applicationsOther),
   schedule: icon("preferences-system-time", systemTime),
   metrics: icon("utilities-system-monitor", systemMonitor),
@@ -138,7 +140,7 @@ const CATEGORY_ICONS: Record<string, SettingsIcon> = {
   "Stash": ICONS.stash,
 };
 
-const PAGE_ICONS: Record<string, SettingsIcon> = { [GENERAL_PAGE]: ICONS.general, [PLUGINS_PAGE]: ICONS.plugins, [HOTKEYS_PAGE]: ICONS.hotkeys, [LOGS_PAGE]: ICONS.logs };
+const PAGE_ICONS: Record<string, SettingsIcon> = { [GENERAL_PAGE]: ICONS.general, [PLUGINS_PAGE]: ICONS.plugins, [HOTKEYS_PAGE]: ICONS.hotkeys, [EXCLUSIONS_PAGE]: ICONS.exclusions, [LOGS_PAGE]: ICONS.logs };
 
 /** The icon of a navigation item. A plugin page that is not known gets the generic icon. */
 export function pageIcon(pageKey: string): SettingsIcon {

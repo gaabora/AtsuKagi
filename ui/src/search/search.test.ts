@@ -35,3 +35,9 @@ test("logs keep levels and setting targets and filter by level and text", () => 
   expect(lines[0].settingRef).toEqual({ page: "general", key: "X" });
   expect(filterLogs(lines, new Set([0, 1, 2, 3, 4]), "DISK").map(line => line.id)).toEqual([1]);
 });
+
+test("the Exclusions page and its window lists can be found", () => {
+  const entries = searchEntries({ ...state, windowLists: [{ name: "NoMoveResize", windows: ["class WorkerW"] }] }, hotkeys);
+  expect(searchSettings("exclusions", entries).results[0]?.page).toBe("exclusions");
+  expect(searchSettings("no move", entries).results[0]?.key).toBe("NoMoveResize");
+});
