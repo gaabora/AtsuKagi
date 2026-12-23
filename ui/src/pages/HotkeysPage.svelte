@@ -217,6 +217,6 @@
   .shortcut-staged-head small { color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
   /* The pencil shows on the row under the pointer or with the focus, like the row tools in KoMandir lists. */
   .shortcut-row :global(.shortcut-change-action) { opacity: 0.55; }
-  .shortcut-row:hover :global(.shortcut-change-action), .shortcut-row:focus-within :global(.shortcut-change-action), .is-editing :global(.shortcut-change-action) { opacity: 1; }
+  .shortcut-row:hover:where(:global([data-ui-hover="true"] *)) :global(.shortcut-change-action), .shortcut-row:focus-within :global(.shortcut-change-action), .is-editing :global(.shortcut-change-action) { opacity: 1; }
   @media (max-width: 560px) { .shortcut-row { grid-template-columns: minmax(0, 1fr); } .shortcut-controls { justify-content: flex-start; } .hotkeys-new { grid-template-columns: minmax(0, 1fr); } }
 </style>

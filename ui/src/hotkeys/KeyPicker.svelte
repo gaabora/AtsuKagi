@@ -122,7 +122,7 @@
   .picker-key { display: inline-flex; flex: 1 1 var(--picker-key); justify-content: center; min-width: var(--picker-key); max-width: calc(var(--picker-key) * 2.4); padding: 0 0 4px; border: none; border-radius: var(--karatala-radius-control, 4px); color: inherit; background: transparent; cursor: pointer; }
   .picker-modifier { flex: 0 0 auto; max-width: none; }
   .picker-key :global(.ui-keycap) { width: 100%; justify-content: center; transition: transform 90ms ease-out, box-shadow 90ms ease-out; }
-  .picker-key:hover:not(:disabled) :global(.ui-keycap), .picker-key:focus-visible :global(.ui-keycap) { transform: translateY(2px); box-shadow: 0 2px 0 var(--keycap-edge); }
+  .picker-key:hover:where(:global([data-ui-hover="true"] *)):not(:disabled) :global(.ui-keycap), .picker-key:focus-visible :global(.ui-keycap) { transform: translateY(2px); box-shadow: 0 2px 0 var(--keycap-edge); }
   .picker-key:focus-visible { outline: 2px solid var(--theme-workbench-accent); outline-offset: 1px; }
   .picker-key[aria-pressed="true"] :global(.ui-keycap) { color: var(--karatala-color-on-accent, #fff); background: var(--theme-workbench-accent); transform: translateY(3px); box-shadow: 0 1px 0 var(--keycap-edge); }
   .picker-key:disabled { cursor: default; opacity: 0.45; }

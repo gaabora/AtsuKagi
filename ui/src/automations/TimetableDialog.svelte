@@ -128,9 +128,9 @@
   .header { display: grid; place-items: center; font-size: 11px; }
   .header.day { justify-items: start; }
   .cell { height: 22px; border-radius: var(--karatala-radius-option, 2px); background: var(--theme-workbench-input); cursor: pointer; }
-  .cell:hover { background: var(--theme-workbench-hover); }
+  .cell:hover:where(:global([data-ui-hover="true"] *)) { background: var(--theme-workbench-hover); }
   .cell.on { background: var(--theme-workbench-accent); }
-  .cell.on:hover { background: color-mix(in srgb, var(--theme-workbench-accent) 80%, var(--theme-workbench-foreground)); }
+  .cell.on:hover:where(:global([data-ui-hover="true"] *)) { background: color-mix(in srgb, var(--theme-workbench-accent) 80%, var(--theme-workbench-foreground)); }
   /* Functional keyboard focus: the bottom line used by KoMandir fields. */
   .cell:focus-visible { outline: none; background-image: linear-gradient(to top, var(--karatala-color-edge, var(--theme-workbench-foreground)) 2px, transparent 2px); }
   .summary { display: grid; gap: 2px; font-size: var(--ui-font-small); }

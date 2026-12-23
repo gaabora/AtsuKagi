@@ -322,7 +322,7 @@
   .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
   /* One background for the whole card, a little darker than the page in both themes; the parts inside have none of their own. */
   .card { display: grid; gap: 6px; padding: 8px 10px; border-radius: var(--karatala-radius-popup, 6px); background: color-mix(in srgb, var(--theme-workbench-foreground) 6%, var(--theme-workbench-surface)); transition: background-color 0.12s; }
-  .card:has(:global(.card-open:hover)) { background: color-mix(in srgb, var(--theme-workbench-foreground) 9%, var(--theme-workbench-surface)); }
+  .card:has(:global(.card-open:hover:where([data-ui-hover="true"] *))) { background: color-mix(in srgb, var(--theme-workbench-foreground) 9%, var(--theme-workbench-surface)); }
   .card-top, .card-bottom { display: flex; align-items: flex-start; gap: 8px; }
   .card-bottom { align-items: center; }
   :global(.ui-row-button.card-open.card-open) { display: grid; flex: 1; gap: 3px; min-width: 0; padding: 4px 6px; border-radius: var(--karatala-radius-control, 5px); color: inherit; background: transparent; box-shadow: none; text-align: left; cursor: pointer; }

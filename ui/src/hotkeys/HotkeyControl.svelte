@@ -53,9 +53,9 @@
   .hotkey-key-button:disabled { cursor: default; opacity: .5; }
   .hotkey-key-button:focus-visible { outline: none; }
   .hotkey-key-button :global(.ui-keycap) { transition: transform 90ms ease-out, box-shadow 90ms ease-out; }
-  .hotkey-key-button:focus-visible :global(.ui-keycap), .hotkey-key-button:hover:not(:disabled) :global(.ui-keycap) { transform: translateY(2px); box-shadow: 0 2px 0 var(--keycap-edge); }
+  .hotkey-key-button:focus-visible :global(.ui-keycap), .hotkey-key-button:hover:where(:global([data-ui-hover="true"] *)):not(:disabled) :global(.ui-keycap) { transform: translateY(2px); box-shadow: 0 2px 0 var(--keycap-edge); }
   .hotkey-key-button:active:not(:disabled) :global(.ui-keycap) { transform: translateY(4px); box-shadow: none; }
   @media (prefers-reduced-motion: reduce) { .hotkey-key-button :global(.ui-keycap) { transition: none; } }
-  .hotkey-control :global(.hotkey-action.hotkey-action.hotkey-action), .hotkey-control :global(.hotkey-action.hotkey-action.hotkey-action:is(:hover, :active, :focus, :disabled)) { position: relative; top: 5px; width: 20px; height: 20px; min-width: 20px; min-height: 20px; padding: 0; background: transparent; box-shadow: none; transform: none; color: var(--delete, #ff3b36); }
-  .hotkey-control :global(.hotkey-action.hotkey-action.hotkey-action:hover:not(:disabled)) { filter: drop-shadow(0 0 4px color-mix(in srgb, currentColor 80%, transparent)); }
+  .hotkey-control :global(.hotkey-action.hotkey-action.hotkey-action), .hotkey-control :global(.hotkey-action.hotkey-action.hotkey-action:is(:hover:where([data-ui-hover="true"] *), :active, :focus, :disabled)) { position: relative; top: 5px; width: 20px; height: 20px; min-width: 20px; min-height: 20px; padding: 0; background: transparent; box-shadow: none; transform: none; color: var(--delete, #ff3b36); }
+  .hotkey-control :global(.hotkey-action.hotkey-action.hotkey-action:hover:where([data-ui-hover="true"] *):not(:disabled)) { filter: drop-shadow(0 0 4px color-mix(in srgb, currentColor 80%, transparent)); }
 </style>

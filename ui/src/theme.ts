@@ -1,9 +1,6 @@
-// KoMandir palettes for the settings window, applied the same way as KoMandir does it.
-// Dark is the KoMandir default "commander" palette; light is "commander" with the KoMandir "light" palette over it.
-// Sources (copied unchanged into src/presets/) and logic: KoMandir src/presets/palette-commander.json (72ce479), palette-light.json (41c3517),
-// resolveAppearance and appearanceVariable in src/appearance.ts, and applyAppearance in src/web/appearance.ts (KoMandir 9624864).
-// komandir.css maps these --theme-* colors to the --karatala-* roles that the shared components read.
-import { APP_THEME_ROLES_ATTRIBUTE, SHARED_THEME_COLORS, appThemeRoles } from "@karatala/karatala-ts/app-theme";
+// Dark is the own KoMandir theme and Light is the shared Light theme. The main colors of both come from the shared module app-theme (theme-colors.json), the same for all applications.
+// The json palettes (copied from KoMandir src/presets/) add the table, tab, editor and status colors. KoMandir src/appearance.ts has the same rules.
+import { THEME_COLORS, applyThemePalette, completeThemeTokens, mixThemeColors, setThemeTokens, type AppThemePalette } from "@karatala/karatala-ts/app-theme";
 import commanderColors from "./presets/palette-commander.json";
 import lightColors from "./presets/palette-light.json";
 
@@ -14,12 +11,13 @@ export function themeVariable(key: string): string {
   return `--theme-${key.replace(/[A-Z]/g, character => `-${character.toLowerCase()}`).replaceAll(".", "-")}`;
 }
 
+function sharedPalette(mode: ThemeMode): AppThemePalette { return mode === "light" ? "light" : "komandir"; }
+
 export function paletteFor(mode: ThemeMode): Record<string, string> {
-  // Light takes its main colors from the shared Light theme of all applications, as KoMandir resolveAppearance does.
-  // The derived control, hover and muted colors come from the shared theme roles, as in KoMandir appearance.ts.
-  const shared = SHARED_THEME_COLORS.light, roles = appThemeRoles(shared, "light");
-  const sharedLight = { "workbench.background": shared.background, "workbench.surface": shared.popup, "workbench.raised": roles["--karatala-color-control"], "workbench.hover": roles["--karatala-color-control-hover"], "workbench.foreground": shared.text, "workbench.muted": roles["--karatala-color-muted"], "workbench.accent": shared.accent, "workbench.input": shared.field };
-  const colors: Record<string, string> = { ...commanderColors, ...(mode === "light" ? { ...lightColors, ...sharedLight } : {}) };
+  const tokens = completeThemeTokens(THEME_COLORS[sharedPalette(mode)]), popup = tokens.popup!, text = tokens.text!;
+  // Raised and hover are the soft surfaces of rows and cards with normal text on them. Buttons use the neutral token.
+  const workbench = { "workbench.background": tokens.background!, "workbench.surface": popup, "workbench.raised": mixThemeColors(popup, text, 8), "workbench.hover": mixThemeColors(popup, text, 14), "workbench.foreground": text, "workbench.muted": tokens.muted!, "workbench.accent": tokens.accent!, "workbench.input": tokens.field! };
+  const colors: Record<string, string> = { ...commanderColors, ...(mode === "light" ? lightColors : {}), ...workbench };
   colors["list.cursorForeground"] = colors["list.foreground"] ?? "";
   const variables = Object.fromEntries(Object.entries(colors).map(([key, color]) => [themeVariable(key), color]));
   // Older Haribol styles read --delete for error text.
@@ -40,17 +38,10 @@ export function resolveThemeMode(setting: unknown, hostTheme: unknown, systemDar
   return hostTheme === "dark" ? "dark" : "light";
 }
 
-const appliedProperties = new Set<string>();
-
 export function applyTheme(mode: ThemeMode): void {
-  const root = document.documentElement;
-  for (const name of appliedProperties) root.style.removeProperty(name);
-  appliedProperties.clear();
-  // Light is the shared Light theme, so it also sets the shared roles directly, as KoMandir does. Dark stays the own KoMandir Commander palette.
-  const roles = mode === "light" ? appThemeRoles(SHARED_THEME_COLORS.light, "light") : {};
-  for (const [name, value] of Object.entries({ ...paletteFor(mode), ...roles })) { root.style.setProperty(name, value); appliedProperties.add(name); }
-  root.toggleAttribute(APP_THEME_ROLES_ATTRIBUTE, mode === "light");
+  const root = document.documentElement, palette = paletteFor(mode);
   root.dataset.karatalaTheme = "komandir";
-  root.dataset.uiTheme = mode;
-  root.style.colorScheme = mode;
+  applyThemePalette(root, sharedPalette(mode));
+  setThemeTokens(root, { selection: palette["--theme-list-selection-background"], "on-selection": palette["--theme-list-selection-foreground"] });
+  for (const [name, value] of Object.entries(palette)) root.style.setProperty(name, value);
 }

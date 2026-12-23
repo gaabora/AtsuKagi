@@ -178,7 +178,7 @@
   /* Each row has a 16 px icon and a label; a long label is cut with an ellipsis, the icon stays. */
   .settings-nav :global(.nav-item) { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; border-radius: var(--karatala-radius-control, 5px); color: var(--theme-workbench-foreground); background: transparent; text-align: left; overflow: hidden; white-space: nowrap; }
   .nav-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .settings-nav :global(.nav-item:hover) { background: var(--theme-workbench-hover); }
+  .settings-nav :global(.nav-item:hover:where([data-ui-hover="true"] *)) { background: var(--theme-workbench-hover); }
   .settings-nav :global(.nav-item[aria-current="page"]) { color: var(--theme-workbench-accent); background: color-mix(in srgb, var(--theme-workbench-accent) 16%, var(--theme-workbench-raised)); }
   .settings-nav :global(.nav-item:focus-visible) { outline: none; box-shadow: inset 0 -2px 0 var(--karatala-color-edge, color-mix(in srgb, currentColor 35%, #808080)); }
   .settings-content { min-width: 0; overflow: auto; padding: 8px 24px 24px; }

@@ -310,7 +310,7 @@
   .value, .number { font-variant-numeric: tabular-nums; white-space: nowrap; }
   .number { justify-content: flex-end; }
   .app-link { min-width: 0; overflow: hidden; padding: 0; border: none; color: var(--karatala-color-accent); background: none; text-align: start; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; font: inherit; }
-  .app-link:hover { text-decoration: underline; }
+  .app-link:hover:where(:global([data-ui-hover="true"] *)) { text-decoration: underline; }
   .path-hint { margin-left: 6px; color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
   .app-link:focus-visible { outline: 2px solid var(--karatala-color-accent); outline-offset: 1px; }
   .app-head { display: flex; align-items: center; gap: 10px; min-width: 0; }

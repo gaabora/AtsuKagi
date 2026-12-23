@@ -37,7 +37,7 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: var(--theme-
 .shortcut-item { border-radius: var(--karatala-radius-control, 5px); }
 .shortcut-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; min-height: 30px; padding: 3px 8px; border-radius: var(--karatala-radius-control, 5px); }
 .shortcut-item:nth-child(even):not(.is-editing) { background: color-mix(in srgb, var(--theme-workbench-foreground) 4%, transparent); }
-.shortcut-item:not(.is-editing):hover, .shortcut-item:not(.is-editing):focus-within { background: color-mix(in srgb, var(--theme-workbench-foreground) 8%, transparent); }
+.shortcut-item:not(.is-editing):hover:where([data-ui-hover="true"] *), .shortcut-item:not(.is-editing):focus-within { background: color-mix(in srgb, var(--theme-workbench-foreground) 8%, transparent); }
 .shortcut-item.is-editing { background: color-mix(in srgb, var(--theme-workbench-foreground) 6%, transparent); outline: 1px solid color-mix(in srgb, var(--theme-workbench-border) 70%, transparent); }
 .shortcut-label { display: grid; min-width: 0; }
 .shortcut-label > span, .shortcut-label > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -224,7 +224,7 @@
   .logs-scroller :global(.log-row:has(.log-message:focus-visible)) { box-shadow: inset 0 0 0 2px var(--karatala-color-accent); }
   .log-actions { justify-content: flex-end; gap: 0; padding: 0 2px; }
   .logs-scroller :global(.log-copy) { opacity: 0; }
-  .logs-scroller :global(.log-row:is(:hover, :focus-within) .log-copy) { opacity: 1; }
+  .logs-scroller :global(.log-row:is(:hover:where([data-ui-hover="true"] *), :focus-within) .log-copy) { opacity: 1; }
   .level-0 { color: var(--theme-status-delete); }
   .level-1 { color: var(--theme-status-changed); }
   .log-level.level-2 { color: var(--karatala-color-accent); }
