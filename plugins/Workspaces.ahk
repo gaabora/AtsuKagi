@@ -180,8 +180,13 @@ class Workspaces extends AKPlugin {
   }
 
   _followForeground(windowHwnd) {
-    if (!this._overview.IsOpen)
+    if (!this._overview.IsOpen) {
+      before := this._switcher.Active
       this._switcher.OnForeground(windowHwnd)
+      ; For the log file: which window made the switch.
+      if (this._switcher.Active != before)
+        this.outputDebugLine(AKPlugin.LOG_INFO, "Workspace " before " -> " this._switcher.Active " after the focus on " windowHwnd " " WindowReader.ClassName(windowHwnd) " " WindowReader.Program(windowHwnd), Map("source", "Workspaces"))
+    }
     ; Another program took the focus, for example the task manager. The overview is above all windows, so it goes away, and that program keeps the focus.
     else if (this._windows.Foreground() = windowHwnd && this._windows.ProcessOf(windowHwnd) != ProcessExist())
       this._overview.Close(0, 0, true)

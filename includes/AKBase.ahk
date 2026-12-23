@@ -21,6 +21,8 @@ class AKBase {
   static _nextLogId := 0
   static _hasBindingProblems := false
   static _logPushHandler := 0
+  static LOG_FILE_RUNS := 3
+  static _logFile := 0
   static _nextNotificationId := 0
   static _notificationConfig := 0
   Debug(level:=0) {
@@ -117,6 +119,41 @@ class AKBase {
     OutputDebug(AKBase._logLevelToString(level) ": " line) ;  "`n"
     AKBase._bufferLogMessage(line, level, meta)
   }
+  ; With isOn the lines of the Logs page also go to a file of this run, folder\haribol-<start time>.log. The files of the last LOG_FILE_RUNS runs stay, older ones are deleted.
+  static SetLogFile(isOn, folder) {
+    if (!isOn) {
+      if (AKBase._logFile)
+        AKBase._logFile.Close()
+      AKBase._logFile := 0
+      return
+    }
+    if (AKBase._logFile)
+      return
+    try {
+      DirCreate(folder)
+      AKBase._logFile := FileOpen(folder "\haribol-" FormatTime(, "yyyy-MM-dd_HH-mm-ss") ".log", "a", "UTF-8")
+    } catch
+      return
+    names := ""
+    loop files folder "\haribol-*.log"
+      names .= A_LoopFileName "`n"
+    ; The start time in the name sorts the files by age.
+    oldNames := StrSplit(Sort(RTrim(names, "`n")), "`n")
+    loop oldNames.Length - AKBase.LOG_FILE_RUNS
+      try FileDelete(folder "\" oldNames[A_Index])
+    ; The lines from before the config was read.
+    for entry in AKBase._uiLogs
+      AKBase._writeLogLine(entry)
+  }
+
+  ; Handle flushes the write buffer, so a crash loses no line.
+  static _writeLogLine(entry) {
+    try {
+      AKBase._logFile.Write(entry["time"] " " AKBase._logLevelToString(entry["level"]) (entry.Has("source") ? " [" entry["source"] "]" : "") " " entry["text"] "`r`n")
+      AKBase._logFile.Handle
+    }
+  }
+
   static SetLogPushHandler(handler := 0) {
     AKBase._logPushHandler := handler
   }
@@ -160,6 +197,8 @@ class AKBase {
     AKBase._uiLogs.Push(logEntry)
     if (AKBase._uiLogs.Length > 500)
       AKBase._uiLogs.RemoveAt(1)
+    if (AKBase._logFile)
+      AKBase._writeLogLine(logEntry)
 
     if (IsObject(AKBase._logPushHandler)) {
       try AKBase._logPushHandler.Call(logEntry)

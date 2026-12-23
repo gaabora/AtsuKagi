@@ -277,6 +277,7 @@ class AKApp extends AKBase {
           Map("value", 4, "label", "4 - Debug"),
           Map("value", 5, "label", "5 - Trace")
         ]),
+        Map("key", "LogToFile", "label", "Log to file", "description", "Also write the log to logs\haribol-<start time>.log. The files of the last 3 runs stay.", "type", "boolean", "control", "switch", "default", 0, "section", "General"),
         Map("key", "ToolTipTimeoutMs", "label", "Tooltip Timeout (ms)", "description", "Timeout for tooltip auto-hide", "type", "integer", "control", "range", "default", 1000, "section", "General", "validation", Map("min", 100, "max", 10000, "step", 100)),
         Map("key", "StartupSound", "label", "Startup Sound", "description", "Sound file played when app starts", "type", "path", "control", "path", "default", "Assets/mixkit-light-button-2580.wav", "section", "Sounds"),
         Map("key", "NotificationSound", "label", "Notification Sound", "description", "Sound file used for notifications", "type", "path", "control", "path", "default", "Assets/mixkit-light-button-2580.wav", "section", "Sounds"),
@@ -1768,6 +1769,7 @@ class AKApp extends AKBase {
       this.Config.GENERAL := {} 
     ProcessGeneralConfigSection(this.Config.GENERAL)
     this.Debug(Integer(this.Config.GENERAL.DebugLevel))
+    AKBase.SetLogFile(this.Config.GENERAL.LogToFile, A_ScriptDir "\logs")
     AKBase.ConfigureNotifications(this.Config.GENERAL)
     
     if (!this.Config.Has("THEME"))
@@ -2135,6 +2137,8 @@ class AKApp extends AKBase {
         for className, libObj in this._addedLibs {
           libObj.Debug(this._getPluginDebugLevel(className))
         }
+      } else if (keyText = "LogToFile") {
+        AKBase.SetLogFile(coercedValue, A_ScriptDir "\logs")
       } else if (keyText = "DarkTheme") {
         this.GUI.ApplyThemeMode()
       } else if (keyText = "UIScalingPercent") {

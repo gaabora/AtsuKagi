@@ -118,6 +118,7 @@ class AKAppTests {
          '"key", "DarkTheme"',
          '"key", "UIScalingPercent"',
          '"key", "DebugLevel"',
+         '"key", "LogToFile"',
          '"key", "ToolTipTimeoutMs"',
          '"key", "StartupSound"',
          '"key", "NotificationSound"',
@@ -533,6 +534,34 @@ class AKAppTests {
       } finally {
          AKBase._uiLogs := previousLogs
          AKBase._nextLogId := previousLogId
+      }
+   }
+
+   T26a_LogFileKeepsTheLastRuns() {
+      folder := A_Temp "\Haribol-log-test-" DllCall("GetCurrentProcessId", "UInt")
+      previousLogs := AKBase._uiLogs
+      try {
+         DirCreate(folder)
+         for name in ["2026-01-01_00-00-01", "2026-01-01_00-00-02", "2026-01-01_00-00-03"]
+            FileAppend("old", folder "\haribol-" name ".log")
+         AKBase._uiLogs := []
+         AKBase._bufferLogMessage("before the file", AKBase.LOG_INFO)
+         AKBase.SetLogFile(true, folder)
+         AKBase._bufferLogMessage("in the file", AKBase.LOG_WARNING, Map("source", "test"))
+         AKBase.SetLogFile(false, folder)
+         AKBase._bufferLogMessage("after the file", AKBase.LOG_INFO)
+         names := []
+         loop files folder "\haribol-*.log"
+            names.Push(A_LoopFileName)
+         Yunit.assert(names.Length = 3 && !FileExist(folder "\haribol-2026-01-01_00-00-01.log"), "the oldest file goes: " names.Length)
+         text := ""
+         loop files folder "\haribol-*.log"
+            text .= FileRead(A_LoopFilePath, "UTF-8")
+         Yunit.assert(InStr(text, "INFO before the file") && InStr(text, "WARNING [test] in the file") && !InStr(text, "after the file"), text)
+      } finally {
+         AKBase.SetLogFile(false, folder)
+         AKBase._uiLogs := previousLogs
+         try DirDelete(folder, true)
       }
    }
 
