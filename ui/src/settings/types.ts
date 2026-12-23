@@ -50,7 +50,18 @@ export interface PluginAction { action: string; label?: string; description?: st
 /** A problem of one argument in a save reply (parameterProblems). path is "outer.inner" in a nested action; parameter is "" for the whole action. */
 export interface ParameterProblem { parameter: string; path: string; message: string }
 
-export interface HotkeyEntry { hotKey: string; action: string }
+/** The windows where a hotkey is off. lists are names of shared window lists, windows are patterns such as "exe:reaper.exe" (includes/HotkeyExclusions.ahk). */
+export interface WindowExclusions { check: "auto" | "cursor" | "active" | "either"; lists: string[]; windows: string[] }
+
+/** routed: an input router owns the keys, so there are no window exclusions. */
+export interface HotkeyEntry { hotKey: string; action: string; exclusions?: WindowExclusions; routed?: boolean | number }
+
+/** A shared window list ([BLOCKLISTS]). */
+export interface WindowList { name: string; windows: string[] }
+
+/** One open program. pattern is ready for a list: "exe:notepad.exe", or "title:..." for a store app. */
+export interface OpenWindow { program: string; title: string; pattern: string }
+export interface OpenWindowsReply { ok?: boolean | number; error?: string; windows?: OpenWindow[] }
 
 export interface PluginsState {
   available: string[];
@@ -68,6 +79,7 @@ export interface SettingsState {
   generalPage?: SettingsPageDescriptor;
   plugins?: PluginsState;
   hotkeys?: HotkeyEntry[];
+  windowLists?: WindowList[];
   defaultActionHotkeys?: Record<string, string[]>;
   logs?: LogEntry[];
   logLevelFilter?: number[];

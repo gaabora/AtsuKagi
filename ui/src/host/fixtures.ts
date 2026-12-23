@@ -1,7 +1,7 @@
 // Browser preview examples. They follow includes/ui/dev/fixtures.js and the General schema in includes/AKApp.ahk.
 // These are UI examples only, not a second host validation implementation.
 import PLUGIN_EXAMPLES from "./plugin-examples.json";
-import type { FieldDescriptor, PluginAction, SettingsPageDescriptor, SettingsState, WorkspaceSettings } from "../settings/types";
+import type { FieldDescriptor, OpenWindow, PluginAction, SettingsPageDescriptor, SettingsState, WorkspaceSettings } from "../settings/types";
 import type { Automation, AutomationRuntime } from "../automations/types";
 
 type FieldExtra = Partial<FieldDescriptor>;
@@ -131,6 +131,15 @@ export function exampleRuntime(): AutomationRuntime {
   return { running: true, battery: { hasBattery: true, percent: 42, charging: false, powerSource: "battery" }, automations: {} };
 }
 
+export function exampleOpenWindows(): OpenWindow[] {
+  return [
+    { program: "notepad.exe", title: "Shopping list - Notepad", pattern: "exe:notepad.exe" },
+    { program: "REAPER.exe", title: "Example song - REAPER", pattern: "exe:REAPER.exe" },
+    { program: "Calculator", title: "Calculator", pattern: "title:Calculator" },
+    { program: "explorer.exe", title: "Documents", pattern: "exe:explorer.exe" },
+  ];
+}
+
 export function createSettingsDevData(scenario: BrowserScenario): SettingsState {
   // As in the app, the old Synthetic Workspaces plugin is off; the workspaces-* scenarios turn it on to show its panel.
   const workspacesEnabled = scenario.startsWith("workspaces-") && scenario !== "workspaces-disabled";
@@ -144,11 +153,17 @@ export function createSettingsDevData(scenario: BrowserScenario): SettingsState 
     hotkeys: [
       { hotKey: "^#!Backspace", action: "ReloadApp()" },
       { hotKey: "!CapsLock", action: "ToggleWorkspaceOverview()" },
-      { hotKey: "F24", action: "SwitchWorkspace(1)" },
+      { hotKey: "F24", action: "SwitchWorkspace(1)", routed: true },
       { hotKey: "#!Up", action: "ToggleWindowOnTop()" },
       { hotKey: "^!+F12", action: "ShowAppInfo()" },
-      { hotKey: "^XButton2", action: "EnterGestureMode(3, 4)" },
+      { hotKey: "^XButton2", action: "EnterGestureMode(3, 4)", exclusions: { check: "auto", lists: ["NoRightClickGesture"], windows: [] } },
+      { hotKey: "CapsLock & F6", action: "ToggleWindowOnTop()" },
       { hotKey: "^!MButton", action: "MinimizeWindow" },
+    ],
+    windowLists: [
+      { name: "NoCtrlCHotkey", windows: ["class:ConsoleWindowClass", "exe:WindowsTerminal.exe"] },
+      { name: "NoMoveResize", windows: ["class:Shell_TrayWnd", "class:Progman"] },
+      { name: "NoRightClickGesture", windows: ["exe:REAPER.exe"] },
     ],
     defaultActionHotkeys: { ToggleWorkspaceOverview: ["!CapsLock"], ToggleWindowOnTop: ["#!Up"] },
     logs: [

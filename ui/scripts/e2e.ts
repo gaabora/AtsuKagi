@@ -274,6 +274,71 @@ async function checkActionEditor(page: Page, row: (hotkey: string) => string, sa
   check(await savedText("^F8") === "GoToDesktop(desktopNumber=4)" && !(await isOpen()), `Editor: the new hotkey is saved with its value (${await savedText("^F8")})`);
 }
 
+/** "Off in these windows" of a hotkey: chips, open windows, typed names, conditions, shared lists, notes, and what is saved. */
+async function checkExclusions(page: Page, row: (hotkey: string) => string, editorButton: (text: string) => string): Promise<void> {
+  const pencil = (hotkey: string) => page.click(`${row(hotkey)}?.querySelector(".shortcut-change-action")`, `Exclusions: pencil of ${hotkey}`);
+  const offWords = (hotkey: string) => page.eval<string>(`${row(hotkey)}?.querySelector(".shortcut-off")?.textContent ?? ""`);
+  const chips = () => page.eval<string[]>(`[...document.querySelectorAll(".exclusions .window-chip")].map(chip => chip.dataset.value)`);
+  const text = () => page.eval<string>(`document.querySelector(".exclusions")?.textContent ?? ""`);
+  const save = async () => { await page.click(editorButton("Save"), "Exclusions: Save"); await sleep(400); };
+  const typeIn = async (selector: string, value: string) => { await page.click(selector, `Exclusions: ${selector}`); await page.send("Input.insertText", { text: value }); await press(page, "Enter"); await sleep(150); };
+  const target = "#!Up";
+
+  check(await offWords("^XButton2") === "Off in: list NoRightClickGesture", `Exclusions: the row names the windows (${await offWords("^XButton2")})`);
+  await pencil("^XButton2");
+  check(/here the window under the cursor/.test(await text()), "Exclusions: Auto of a mouse hotkey is the window under the cursor");
+  await press(page, "Escape");
+  await sleep(150);
+
+  await pencil(target);
+  check((await chips()).length === 0, "Exclusions: a hotkey starts without windows");
+  await page.click(editorButton("+ Add open window"), "Exclusions: Add open window");
+  await waitFor(() => page.eval<boolean>(`document.querySelectorAll(".open-window").length > 2`), "open windows").then(() => check(true, ""), () => check(false, "Exclusions: the open windows are listed"));
+  check(await page.eval<boolean>(`!!document.activeElement?.matches(".open-windows-filter")`), "Exclusions: the filter has the focus");
+  check(await page.eval<boolean>(`(() => { const button = ${editorButton("+ Add open window")}.getBoundingClientRect(), list = document.querySelector(".open-windows").getBoundingClientRect(); return list.left < button.right && list.right > button.left && Math.min(Math.abs(list.top - button.bottom), Math.abs(button.top - list.bottom)) < 40; })()`), "Exclusions: the window list opens at its button");
+  await page.send("Input.insertText", { text: "song" });
+  await sleep(150);
+  check(await page.eval<number>(`document.querySelectorAll(".open-window").length`) === 1, "Exclusions: the filter finds a program by its title");
+  await press(page, "Escape");
+  await sleep(200);
+  check(await page.eval<boolean>(`!document.querySelector(".open-windows-list") && !!document.querySelector(".shortcut-editor")`), "Exclusions: Escape closes only the window list");
+  await page.click(editorButton("+ Add open window"), "Exclusions: Add open window again");
+  await waitFor(() => page.eval<boolean>(`document.querySelectorAll(".open-window").length > 2`), "open windows again").catch(() => undefined);
+  await page.click(`[...document.querySelectorAll(".open-window")].find(item => /REAPER/.test(item.textContent))`, "Exclusions: choose REAPER");
+  await typeIn(`document.querySelector(".program-name")`, "notepad");
+  await typeIn(`document.querySelector(".program-name")`, "NOTEPAD.exe");
+  check((await chips()).join("|") === "exe:REAPER.exe|exe:notepad.exe", `Exclusions: a chosen and a typed program, each once (${await chips()})`);
+  await typeIn(`document.querySelector(".program-name")`, "a*b");
+  check(await page.eval<boolean>(`/cannot have these characters/.test(document.querySelector(".picker-error")?.textContent ?? "")`), "Exclusions: a wrong program name says why");
+  await page.click(editorButton("More conditions"), "Exclusions: More conditions");
+  await typeIn(`document.querySelector(".condition-text")`, "My notes");
+  await page.click(`document.querySelector('.exclusions .ui-dropdown[aria-label="Add list"]')`, "Exclusions: Add list");
+  await chooseOption(page, "^NoMoveResize", "Exclusions: list");
+  await page.click(`[...document.querySelectorAll(".exclusions [role='radio'], .exclusions button")].find(button => button.textContent.trim() === "Either")`, "Exclusions: Either");
+  await page.click(`document.querySelector('.window-chip[data-value="exe:notepad.exe"] button')`, "Exclusions: remove a program");
+  await save();
+  check(await offWords(target) === "Off in: REAPER.exe, title \"My notes\", list NoMoveResize", `Exclusions: the saved row names everything (${await offWords(target)})`);
+  const saved = await page.eval<string>(`(() => { const key = Object.keys(localStorage).find(key => key.startsWith("haribol.ui.preview")); return JSON.stringify(JSON.parse(localStorage.getItem(key)).state.hotkeys.find(entry => entry.hotKey === "${target}").exclusions); })()`);
+  check(saved === JSON.stringify({ check: "either", lists: ["NoMoveResize"], windows: ["exe:REAPER.exe", "title:My notes"] }), `Exclusions: the host gets the check, the lists and the windows (${saved})`);
+
+  await pencil(target);
+  await page.click(`document.querySelector('.window-chip[data-value="NoMoveResize"] button')`, "Exclusions: remove the list");
+  await press(page, "Escape");
+  await sleep(200);
+  check(await page.eval<boolean>(`/changes that are not saved/.test(document.body.textContent)`), "Exclusions: changed windows count as unsaved changes");
+  await page.click(`[...document.querySelectorAll("button")].find(button => button.textContent.trim() === "Discard" && !button.closest(".shortcut-editor"))`, "Exclusions: Discard");
+  await sleep(250);
+  check(/NoMoveResize/.test(await offWords(target)), "Exclusions: Discard keeps the saved windows");
+
+  await pencil("F24");
+  check(/works in every window/.test(await text()) && await page.eval<boolean>(`!document.querySelector(".exclusions .window-picker")`), "Exclusions: a hotkey of the input router says that it has none");
+  await press(page, "Escape");
+  await pencil("CapsLock & F6");
+  check(/first key can stay taken/.test(await text()), "Exclusions: A & B has the note about the first key");
+  await press(page, "Escape");
+  await sleep(150);
+}
+
 async function openPage(page: Page, name: string): Promise<boolean> {
   const selector = `[...document.querySelectorAll(".nav-item")].find(item => item.textContent.trim() === ${JSON.stringify(name)})`;
   if (!(await page.click(selector, `navigation ${name}`))) return false;
@@ -409,6 +474,7 @@ async function main(): Promise<void> {
       const actionAfter = await page.eval<string>(`${row(target)}?.dataset.actionName ?? ""`);
       check(actionAfter && actionAfter !== actionBefore && !(await page.eval<boolean>(`!!document.querySelector(".shortcut-item.is-editing")`)), `Hotkeys: Win+Alt+Up gets another action (${actionBefore} to ${actionAfter}, chosen "${chosen}")`);
     }
+    await checkExclusions(page, row, editorButton);
     await checkActionEditor(page, row, savedText, editorAction, editorButton);
     const removed = "^!+F12";
     if (await page.click(`${row(removed)}?.querySelector(".hotkey-remove")`, "Hotkeys: remove Ctrl+Alt+Shift+F12")) {

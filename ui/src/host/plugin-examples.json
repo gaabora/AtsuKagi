@@ -74,7 +74,7 @@
   {
    "action": "SkipIfBlocklisted",
    "category": "Control Flow",
-   "description": "Skip action when hovered window matches named blocklist; optionally run fallback",
+   "description": "Run another action when the hovered window is in a window list. To only switch a hotkey off in some windows, use Off in these windows of the hotkey",
    "firstArgChoices": [],
    "hotkeys": [],
    "label": "Skip if blocklisted",

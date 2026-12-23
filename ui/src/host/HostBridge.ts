@@ -4,6 +4,7 @@
 import type { MetricsReply, MetricsRequest } from "../metrics/history";
 import type { DriveVolumesReply } from "../metrics/drives";
 import type { SwapRule, SwapRulesReply } from "../swap/rules";
+import type { OpenWindowsReply, WindowExclusions } from "../settings/types";
 
 export interface HostResult { ok?: boolean | number; success?: boolean | number; error?: string; [key: string]: unknown }
 
@@ -35,11 +36,14 @@ export interface HostBridge {
   saveSyntheticWorkspaceAppearance(workspaceId: string, customName: string, customColor: string): Promise<HostResult>;
   resetSyntheticWorkspaceAppearance(workspaceId: string): Promise<HostResult>;
   runSyntheticWorkspaceSettingsAction(command: WorkspaceCommand): Promise<HostResult>;
-  saveHotkey(oldHotKey: string, hotKey: string, action: string, allowRiskyHotkeys?: boolean): Promise<HostResult>;
-  addHotkey(hotKey: string, action: string, allowRiskyHotkeys?: boolean): Promise<HostResult>;
+  /** Without exclusions the hotkey keeps the windows it has. Empty lists remove them. */
+  saveHotkey(oldHotKey: string, hotKey: string, action: string, allowRiskyHotkeys?: boolean, exclusions?: WindowExclusions): Promise<HostResult>;
+  addHotkey(hotKey: string, action: string, allowRiskyHotkeys?: boolean, exclusions?: WindowExclusions): Promise<HostResult>;
   removeHotkey(hotKey: string): Promise<HostResult>;
   /** Moves takeFromHotKey from its action to this action in one step; oldHotKey is this action's hotkey or "". Nothing changes on failure. */
-  replaceHotkey(oldHotKey: string, hotKey: string, action: string, takeFromHotKey: string, allowRiskyHotkeys?: boolean): Promise<HostResult>;
+  replaceHotkey(oldHotKey: string, hotKey: string, action: string, takeFromHotKey: string, allowRiskyHotkeys?: boolean, exclusions?: WindowExclusions): Promise<HostResult>;
+  /** The open programs, one entry for each (read only). */
+  getOpenWindows(): Promise<OpenWindowsReply>;
   /** Checks an action text and saves nothing. ok is false when parameterProblems has entries. */
   checkAction(action: string): Promise<HostResult>;
   startHotkeyRecording(options: unknown): Promise<HostResult>;
@@ -154,10 +158,11 @@ export class AhkHostBridge implements HostBridge {
   showTimeUntilSleep() { return this.callParsed("ShowTimeUntilSleep"); }
   saveSyntheticWorkspaceAppearance(workspaceId: string, customName: string, customColor: string) { return this.callParsed("SaveSyntheticWorkspaceAppearance", JSON.stringify({ workspaceId, customName, customColor })); }
   resetSyntheticWorkspaceAppearance(workspaceId: string) { return this.callParsed("ResetSyntheticWorkspaceAppearance", workspaceId); }
-  saveHotkey(oldHotKey: string, hotKey: string, action: string, allowRiskyHotkeys = false) { return this.callParsed("SaveHotkey", `${oldHotKey || ""}`, `${hotKey || ""}`, `${action || ""}`, allowRiskyHotkeys ? 1 : 0); }
-  addHotkey(hotKey: string, action: string, allowRiskyHotkeys = false) { return this.callParsed("AddHotkey", `${hotKey || ""}`, `${action || ""}`, allowRiskyHotkeys ? 1 : 0); }
+  saveHotkey(oldHotKey: string, hotKey: string, action: string, allowRiskyHotkeys = false, exclusions?: WindowExclusions) { return this.callParsed("SaveHotkey", `${oldHotKey || ""}`, `${hotKey || ""}`, `${action || ""}`, allowRiskyHotkeys ? 1 : 0, exclusions ? JSON.stringify(exclusions) : ""); }
+  addHotkey(hotKey: string, action: string, allowRiskyHotkeys = false, exclusions?: WindowExclusions) { return this.callParsed("AddHotkey", `${hotKey || ""}`, `${action || ""}`, allowRiskyHotkeys ? 1 : 0, exclusions ? JSON.stringify(exclusions) : ""); }
   removeHotkey(hotKey: string) { return this.callParsed("RemoveHotkey", `${hotKey || ""}`); }
-  replaceHotkey(oldHotKey: string, hotKey: string, action: string, takeFromHotKey: string, allowRiskyHotkeys = false) { return this.callParsed("ReplaceHotkey", `${oldHotKey || ""}`, `${hotKey || ""}`, `${action || ""}`, `${takeFromHotKey || ""}`, allowRiskyHotkeys ? 1 : 0); }
+  replaceHotkey(oldHotKey: string, hotKey: string, action: string, takeFromHotKey: string, allowRiskyHotkeys = false, exclusions?: WindowExclusions) { return this.callParsed("ReplaceHotkey", `${oldHotKey || ""}`, `${hotKey || ""}`, `${action || ""}`, `${takeFromHotKey || ""}`, allowRiskyHotkeys ? 1 : 0, exclusions ? JSON.stringify(exclusions) : ""); }
+  async getOpenWindows(): Promise<OpenWindowsReply> { return await this.callParsed("GetOpenWindows") as OpenWindowsReply; }
   checkAction(action: string) { return this.callParsed("CheckAction", `${action || ""}`); }
   startHotkeyRecording(options: unknown) { return this.callParsed("StartHotkeyRecording", JSON.stringify(options)); }
   async stopHotkeyRecording() { return this.call("StopHotkeyRecording"); }

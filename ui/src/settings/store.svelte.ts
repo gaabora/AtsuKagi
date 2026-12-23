@@ -1,8 +1,9 @@
 // Settings state and atomic saves. Each save changes the shown value first and restores it when the host rejects the change.
 import { isOk, type HostBridge, type HostResult } from "../host/HostBridge";
 import { actionCatalog, catalogLookup } from "../actions/actionForm";
+import { hasExclusions, readExclusions } from "../windows/exclusions";
 import { actionNameOf } from "./actionText";
-import type { ApplyStateOptions, FieldDescriptor, FieldValue, HotkeyEntry, LogEntry, ParameterProblem, SettingsPageDescriptor, SettingsState } from "./types";
+import type { ApplyStateOptions, FieldDescriptor, FieldValue, HotkeyEntry, LogEntry, ParameterProblem, SettingsPageDescriptor, SettingsState, WindowExclusions } from "./types";
 
 export const GENERAL_PAGE = "general";
 export const PLUGINS_PAGE = "plugins";
@@ -54,7 +55,7 @@ export class SettingsStore {
   });
 
   /** Assigned hotkeys with both parts present. */
-  hotkeyEntries = $derived<HotkeyEntry[]>((this.state?.hotkeys ?? []).map(entry => ({ hotKey: `${entry?.hotKey ?? ""}`, action: `${entry?.action ?? ""}` })).filter(entry => entry.hotKey && entry.action));
+  hotkeyEntries = $derived<HotkeyEntry[]>((this.state?.hotkeys ?? []).map(entry => ({ hotKey: `${entry?.hotKey ?? ""}`, action: `${entry?.action ?? ""}`, exclusions: readExclusions(entry?.exclusions), routed: !!entry?.routed })).filter(entry => entry.hotKey && entry.action));
 
   constructor(private readonly bridge: HostBridge) {}
 
@@ -231,8 +232,9 @@ export class SettingsStore {
    * A replaced hotkey uses SaveHotkey; an action with an existing hotkey replaces that one; otherwise AddHotkey.
    * takeFrom is another action entry that has the hotkey now: ReplaceHotkey moves it in one step, or changes nothing.
    * addNew adds one more entry for the action and keeps the hotkeys it has.
+   * exclusions are the windows where the hotkey is off; without them it keeps the ones it has.
    */
-  async applyActionHotkey(actionName: string, hotkey: string, replaceHotkey: string, allowRisky: boolean, handler: string, takeFrom = "", addNew = false): Promise<SaveResult> {
+  async applyActionHotkey(actionName: string, hotkey: string, replaceHotkey: string, allowRisky: boolean, handler: string, takeFrom = "", addNew = false, exclusions?: WindowExclusions): Promise<SaveResult> {
     const newRaw = `${hotkey ?? ""}`.trim();
     const replaceRaw = `${replaceHotkey ?? ""}`.trim();
     const action = `${handler || actionName || ""}`.trim();
@@ -241,7 +243,7 @@ export class SettingsStore {
     const existing = replaceRaw || addNew ? "" : this.hotkeyEntries.find(entry => actionNameOf(entry.action) === actionName)?.hotKey ?? "";
     let result: HostResult;
     try {
-      result = takeRaw ? await this.bridge.replaceHotkey(replaceRaw || existing, newRaw, action, takeRaw, allowRisky) : replaceRaw || existing ? await this.bridge.saveHotkey(replaceRaw || existing, newRaw, action, allowRisky) : await this.bridge.addHotkey(newRaw, action, allowRisky);
+      result = takeRaw ? await this.bridge.replaceHotkey(replaceRaw || existing, newRaw, action, takeRaw, allowRisky, exclusions) : replaceRaw || existing ? await this.bridge.saveHotkey(replaceRaw || existing, newRaw, action, allowRisky, exclusions) : await this.bridge.addHotkey(newRaw, action, allowRisky, exclusions);
     } catch (error) {
       result = { ok: false, error: (error as Error).message };
     }
@@ -251,27 +253,33 @@ export class SettingsStore {
       return { ok: false, error, problems: parameterProblems(result) };
     }
     const oldRaw = replaceRaw || existing;
+    const oldEntry = oldRaw ? this.state?.hotkeys?.find(entry => `${entry.hotKey}`.trim() === oldRaw) : undefined;
+    const saved = this.savedEntry(newRaw, action, exclusions ?? oldEntry?.exclusions, result);
     const entries = (this.state?.hotkeys ?? []).filter(entry => `${entry.hotKey}`.trim() !== newRaw && (!takeRaw || `${entry.hotKey}`.trim() !== takeRaw));
     const idx = oldRaw ? entries.findIndex(entry => `${entry.hotKey}`.trim() === oldRaw) : -1;
-    if (idx >= 0) entries[idx] = { hotKey: newRaw, action };
-    else entries.push({ hotKey: newRaw, action });
+    if (idx >= 0) entries[idx] = saved;
+    else entries.push(saved);
     if (this.state) this.state.hotkeys = entries;
     return { ok: true };
   }
 
-  /** Gives an assigned hotkey another action (SaveHotkey with the same key). The list changes only after the host agrees. */
-  async changeHotkeyAction(hotkey: string, handler: string): Promise<SaveResult> {
+  private savedEntry(hotKey: string, action: string, exclusions: WindowExclusions | undefined, result: HostResult): HotkeyEntry {
+    return { hotKey, action, ...(hasExclusions(exclusions) ? { exclusions } : {}), ...(result.routed ? { routed: true } : {}) };
+  }
+
+  /** Gives an assigned hotkey another action or other excluded windows (SaveHotkey with the same key). The list changes only after the host agrees. */
+  async changeHotkeyAction(hotkey: string, handler: string, exclusions?: WindowExclusions): Promise<SaveResult> {
     const raw = `${hotkey ?? ""}`.trim();
     const action = `${handler ?? ""}`.trim();
     if (!raw || !action) return { ok: false, error: "Choose an action." };
     let result: HostResult;
     try {
-      result = await this.bridge.saveHotkey(raw, raw, action, true);
+      result = await this.bridge.saveHotkey(raw, raw, action, true, exclusions);
     } catch (error) {
       result = { ok: false, error: (error as Error).message };
     }
     if (!isOk(result)) return { ok: false, error: hostError(result, "Could not change the action. Try again."), problems: parameterProblems(result) };
-    if (this.state) this.state.hotkeys = (this.state.hotkeys ?? []).map(entry => `${entry.hotKey}`.trim() === raw ? { hotKey: entry.hotKey, action } : entry);
+    if (this.state) this.state.hotkeys = (this.state.hotkeys ?? []).map(entry => `${entry.hotKey}`.trim() === raw ? this.savedEntry(entry.hotKey, action, exclusions ?? entry.exclusions, result) : entry);
     return { ok: true };
   }
 

@@ -14,7 +14,9 @@
   import { actionNameOf } from "../settings/actionText";
   import { humanizeHotkey, humanizeLabel } from "../settings/hotkeys";
   import type { SaveResult } from "../settings/store.svelte";
-  import type { ParameterProblem, PluginAction } from "../settings/types";
+  import type { ParameterProblem, PluginAction, WindowExclusions } from "../settings/types";
+  import { autoCheck, exclusionWords, noExclusions, sameExclusions } from "../windows/exclusions";
+  import ExclusionsEditor from "../windows/ExclusionsEditor.svelte";
   import { useAppContext } from "../context";
 
   const { store, recorder } = useAppContext();
@@ -25,7 +27,7 @@
   const byName = $derived(new Map(catalog.map(item => [item.key, item])));
   const actionOptions = $derived(catalog.map(item => ({ value: item.key, label: `${item.group}: ${item.label}` })));
 
-  interface Row { hotkey: string; handler: string; name: string; label: string; detail: string; group: string; action: PluginAction }
+  interface Row { hotkey: string; handler: string; name: string; label: string; detail: string; off: string; exclusions?: WindowExclusions; routed: boolean; group: string; action: PluginAction }
 
   let filter = $state("");
   const rows = $derived.by<Row[]>(() => store.hotkeyEntries.map(entry => {
@@ -33,12 +35,12 @@
     const known = byName.get(name);
     // Mouse hotkeys usually work under the cursor, so there the active window is worth a word.
     const detail = actionWords(entry.action, store.actionLookup, automaticWindow(entry.hotKey) === "cursor");
-    return { hotkey: entry.hotKey, handler: entry.action.trim(), name, label: known?.label ?? humanizeLabel(name), detail, group: known?.group ?? "Other", action: known?.action ?? { action: name } };
+    return { hotkey: entry.hotKey, handler: entry.action.trim(), name, label: known?.label ?? humanizeLabel(name), detail, off: entry.routed ? "" : exclusionWords(entry.exclusions), exclusions: entry.exclusions, routed: !!entry.routed, group: known?.group ?? "Other", action: known?.action ?? { action: name } };
   }));
   const shown = $derived.by(() => {
     const words = filter.trim().toLowerCase().split(/\s+/).filter(Boolean);
     // The row with the open editor stays, so the filter never hides unsaved values.
-    return rows.filter(row => row.hotkey === draft?.hotkey || words.every(word => `${row.label} ${row.handler} ${row.group} ${row.detail} ${humanizeHotkey(row.hotkey)} ${row.hotkey}`.toLowerCase().includes(word)));
+    return rows.filter(row => row.hotkey === draft?.hotkey || words.every(word => `${row.label} ${row.handler} ${row.group} ${row.detail} ${row.off} ${humanizeHotkey(row.hotkey)} ${row.hotkey}`.toLowerCase().includes(word)));
   });
   const groups = $derived.by(() => {
     const order = [...new Set(["General", ...catalog.map(item => item.group), "Other"])];
@@ -48,19 +50,20 @@
   });
 
   // --- The action editor: under a row, or at the top for new keys whose action still needs values (staged). One at a time. ---
-  interface Draft { hotkey: string; original: string; text: string; problems: ParameterProblem[]; staged?: StagedHotkey }
+  interface Draft { hotkey: string; original: string; text: string; originalExclusions?: WindowExclusions; exclusions: WindowExclusions; routed?: boolean; problems: ParameterProblem[]; staged?: StagedHotkey }
   let draft = $state.raw<Draft | null>(null);
   let saving = $state(false);
   let editorNode = $state<HTMLElement | null>(null);
 
   const canonical = (text: string) => { const read = readAction(text, store.actionLookup); return read ? writeAction(read.action, read.values) : text.trim(); };
-  const dirty = $derived(!!draft && (!!draft.staged || canonical(draft.text) !== canonical(draft.original)));
+  const dirty = $derived(!!draft && (!!draft.staged || canonical(draft.text) !== canonical(draft.original) || !sameExclusions(draft.exclusions, draft.originalExclusions)));
   const focused = () => document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const rowNode = (hotkey: string) => document.querySelector<HTMLElement>(`.shortcut-row[data-hotkey="${CSS.escape(hotkey)}"]`);
 
   function startEdit(hotkey: string, handler: string): void {
     adding = false;
-    draft = { hotkey, original: handler, text: handler, problems: [] };
+    const row = rows.find(entry => entry.hotkey === hotkey);
+    draft = { hotkey, original: handler, text: handler, originalExclusions: row?.exclusions, exclusions: row?.exclusions ?? noExclusions(), routed: row?.routed, problems: [] };
   }
 
   /** Closes the editor without saving. The focus goes back to the pencil of the row, or to Add hotkey for new keys. */
@@ -84,7 +87,7 @@
   }
 
   /** New keys: a hotkey field that has them gives them up only after the host agreed with the action. */
-  async function saveStaged(staged: StagedHotkey, text: string): Promise<SaveResult> {
+  async function saveStaged(staged: StagedHotkey, text: string, exclusions: WindowExclusions): Promise<SaveResult> {
     if (staged.conflict) {
       const problems = await store.checkAction(text);
       if (problems.length) return { ok: false, problems };
@@ -92,7 +95,7 @@
       if (!removed.ok) return { ok: false, error: `Could not remove ${humanizeHotkey(staged.hotkey)} from ${staged.conflict.owner}: ${removed.error || "the host did not accept the change"}.` };
       if (draft) draft = { ...draft, staged: { ...staged, conflict: undefined } };
     }
-    return store.applyActionHotkey(actionNameOf(text), staged.hotkey, "", staged.allowRisky, text, staged.takeFrom, true);
+    return store.applyActionHotkey(actionNameOf(text), staged.hotkey, "", staged.allowRisky, text, staged.takeFrom, true, $state.snapshot(exclusions));
   }
 
   /** Saves the values with one host call. Problems show at their fields, and the editor stays open. */
@@ -103,9 +106,9 @@
     let result: SaveResult = { ok: true };
     const missing = missingParameters(text, store.actionLookup);
     if (missing.length) result = { ok: false, problems: missing };
-    else if (open.staged || text !== open.original) {
+    else if (open.staged || text !== open.original || !sameExclusions(open.exclusions, open.originalExclusions)) {
       saving = true;
-      result = open.staged ? await saveStaged(open.staged, text) : await store.changeHotkeyAction(open.hotkey, text);
+      result = open.staged ? await saveStaged(open.staged, text, open.exclusions) : await store.changeHotkeyAction(open.hotkey, text, open.routed ? undefined : $state.snapshot(open.exclusions));
       saving = false;
     }
     if (result.ok) return true;
@@ -190,7 +193,7 @@
     if (!item) return;
     openActionRecorder(store, recorder, item.action, "", addButton, {
       addNew: true,
-      stage: staged => { draft = { hotkey: "", original: "", text: staged.handler, problems: [], staged }; void showEditor(); },
+      stage: staged => { draft = { hotkey: "", original: "", text: staged.handler, exclusions: noExclusions(), problems: [], staged }; void showEditor(); },
       saved: (hotkey, handler) => { if (item.action.params?.length) { startEdit(hotkey, handler); void showEditor(); } },
     });
   }
@@ -204,6 +207,9 @@
       onChange={text => { if (draft) draft = { ...draft, text, problems: [] }; }}
       onCheck={text => store.checkAction(text)}
       onBrowse={currentPath => store.host.browseForFile(currentPath, "program")} />
+    <ExclusionsEditor value={open.exclusions} {hotkey} auto={autoCheck(hotkey, open.text, store.actionLookup)} lists={store.state?.windowLists ?? []} routed={open.routed} disabled={saving}
+      onChange={exclusions => { if (draft) draft = { ...draft, exclusions }; }}
+      onOpenWindows={() => store.host.getOpenWindows()} />
     <div class="shortcut-editor-footer">
       <Button text="Cancel" disabled={saving} onclick={() => closeEditor()} />
       <Button text="Save" tone="primary" disabled={saving || !open.text.trim()} onclick={saveAndClose} />
@@ -256,6 +262,7 @@
                 <span class="shortcut-label" title={row.handler}>
                   <span>{row.label}</span>
                   {#if row.detail}<small>{row.detail}</small>{/if}
+                  {#if row.off}<small class="shortcut-off" title={row.off}>{row.off}</small>{/if}
                 </span>
                 <div class="shortcut-controls">
                   <HotkeyControl hotkey={row.hotkey} label={row.label} onAssign={trigger => assignKeys(row, trigger)} onRemove={trigger => askRemove(row, trigger)} />

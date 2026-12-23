@@ -1,10 +1,11 @@
 // Browser preview host. It keeps example data in localStorage and never calls AHK or changes real settings.
 // Simulated system actions are written to the Logs page through SettingsPageBridge.appendLogs.
 import type { HostBridge, HostResult, WorkspaceCommand } from "./HostBridge";
-import { EXAMPLE_ACTIONS, createSettingsDevData, exampleAutomations, exampleRuntime, type BrowserScenario } from "./fixtures";
+import { EXAMPLE_ACTIONS, createSettingsDevData, exampleAutomations, exampleOpenWindows, exampleRuntime, type BrowserScenario } from "./fixtures";
 import { exampleActionProblems } from "./actionCheck";
 import { actionCatalog } from "../actions/actionForm";
-import type { FieldDescriptor, SettingsState } from "../settings/types";
+import type { FieldDescriptor, HotkeyEntry, OpenWindowsReply, SettingsState, WindowExclusions } from "../settings/types";
+import { hasExclusions } from "../windows/exclusions";
 import type { Automation, AutomationRuntime } from "../automations/types";
 import type { MetricsReply, MetricsRequest } from "../metrics/history";
 import { exampleDriveVolumes, exampleMetrics } from "../metrics/examples";
@@ -288,7 +289,16 @@ export class BrowserMockBridge implements HostBridge {
     return { ok: !parameterProblems.length, parameterProblems };
   }
 
-  async saveHotkey(oldHotKey: string, hotKey: string, action: string, allowRiskyHotkeys?: boolean): Promise<HostResult> {
+  /** The saved entry: given exclusions win, else the old hotkey keeps its own. */
+  private hotkeyEntry(oldHotKey: string, hotKey: string, action: string, given?: WindowExclusions): HotkeyEntry {
+    const exclusions = given ?? (oldHotKey ? this.data.hotkeys?.find(entry => entry.hotKey === oldHotKey)?.exclusions : undefined);
+    return { hotKey, action, ...(hasExclusions(exclusions) ? { exclusions: structuredClone(exclusions) } : {}) };
+  }
+
+  /** Example windows, also for the snapshot of the running app: the preview never shows the real windows. */
+  async getOpenWindows(): Promise<OpenWindowsReply> { return { ok: true, windows: exampleOpenWindows() }; }
+
+  async saveHotkey(oldHotKey: string, hotKey: string, action: string, allowRiskyHotkeys?: boolean, exclusions?: WindowExclusions): Promise<HostResult> {
     const failure = this.saveError("The hotkey was not saved.") ?? this.riskyFailure(hotKey, allowRiskyHotkeys, oldHotKey) ?? this.actionFailure(action);
     if (failure) return failure;
     return this.change(data => {
@@ -297,12 +307,13 @@ export class BrowserMockBridge implements HostBridge {
       const idx = oldHotKey ? list.findIndex(entry => entry.hotKey === oldHotKey) : -1;
       const kept = list.filter((entry, at) => at === idx || entry.hotKey !== hotKey);
       const place = idx >= 0 ? kept.findIndex(entry => entry.hotKey === oldHotKey) : -1;
-      if (place >= 0) kept[place] = { hotKey, action }; else kept.push({ hotKey, action });
+      const saved = this.hotkeyEntry(oldHotKey, hotKey, action, exclusions);
+      if (place >= 0) kept[place] = saved; else kept.push(saved);
       data.state.hotkeys = kept;
     });
   }
 
-  async addHotkey(hotKey: string, action: string, allowRiskyHotkeys?: boolean) { return this.saveHotkey("", hotKey, action, allowRiskyHotkeys); }
+  async addHotkey(hotKey: string, action: string, allowRiskyHotkeys?: boolean, exclusions?: WindowExclusions) { return this.saveHotkey("", hotKey, action, allowRiskyHotkeys, exclusions); }
 
   async removeHotkey(hotKey: string): Promise<HostResult> {
     const failure = this.saveError("The hotkey was not removed.");
@@ -310,12 +321,13 @@ export class BrowserMockBridge implements HostBridge {
     return this.change(data => { data.state.hotkeys = (data.state.hotkeys ?? []).filter(entry => entry.hotKey !== hotKey); });
   }
 
-  async replaceHotkey(oldHotKey: string, hotKey: string, action: string, takeFromHotKey: string, allowRiskyHotkeys?: boolean): Promise<HostResult> {
+  async replaceHotkey(oldHotKey: string, hotKey: string, action: string, takeFromHotKey: string, allowRiskyHotkeys?: boolean, exclusions?: WindowExclusions): Promise<HostResult> {
     const failure = this.saveError("The hotkey was not moved.") ?? this.riskyFailure(hotKey, allowRiskyHotkeys, oldHotKey, takeFromHotKey) ?? this.actionFailure(action);
     if (failure) return failure;
     return this.change(data => {
+      const saved = this.hotkeyEntry(oldHotKey, hotKey, action, exclusions);
       data.state.hotkeys = (data.state.hotkeys ?? []).filter(entry => entry.hotKey !== oldHotKey && entry.hotKey !== takeFromHotKey && entry.hotKey !== hotKey);
-      data.state.hotkeys.push({ hotKey, action });
+      data.state.hotkeys.push(saved);
     });
   }
 
