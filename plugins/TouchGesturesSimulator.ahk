@@ -5,8 +5,8 @@ class TouchGesturesSimulator extends AKPlugin {
   static CONFIG_TAP_ACTIONS := { 0: "NOTHING", 1: "OPEN_SEARCH", 2: "NOTIFICATION_CENTER", 3: "PLAY_PAUSE", 4: "MIDDLE_MOUSE_BUTTON" }
   ; TwoFingerTapEnabled ; maybe TODO?
 
-  TouchPointRadius := 5
-  MaxTouchPoints := 10
+  ; Most touch points that this plugin asks Windows for. The Max touch points setting can only lower it.
+  static TOUCH_POINT_LIMIT := 10
 
   _injected := false
   _pointerInfo := 0
@@ -68,6 +68,7 @@ class TouchGesturesSimulator extends AKPlugin {
           "description", "Radius of each simulated touch point",
           "type", "integer",
           "default", 5,
+          "validation", Map("min", 1, "max", 100, "step", 1),
           "section", "Touch Input"
         ),
         Map(
@@ -76,6 +77,7 @@ class TouchGesturesSimulator extends AKPlugin {
           "description", "Maximum number of simultaneous touch points",
           "type", "integer",
           "default", 10,
+          "validation", Map("min", 1, "max", TouchGesturesSimulator.TOUCH_POINT_LIMIT, "step", 1),
           "section", "Touch Input"
         )
       ],
@@ -84,14 +86,22 @@ class TouchGesturesSimulator extends AKPlugin {
           "action", "EnterGestureMode",
           "label", "Enter gesture mode",
           "description", "Simulate multitouch input with mouse. Drag to simulate touch points",
-          "params", ["fingers", "movingThreshold", "runIfNoMove"],
+          "target", "cursor",
+          "params", [
+            Map("name", "fingers", "label", "Fingers", "type", "integer", "default", 1, "validation", Map("min", 1, "max", TouchGesturesSimulator.TOUCH_POINT_LIMIT, "step", 1)),
+            Map("name", "movingThreshold", "label", "Start after (px)", "description", "The gesture starts when the mouse moved this far with the button down. 0 starts it at once", "type", "integer", "default", 0, "validation", Map("min", 0, "step", 1)),
+            Map("name", "runIfNoMove", "label", "Without a move", "description", "Action for a click without a move. Empty sends the usual click", "type", "action", "default", "")
+          ],
           "category", "Touch Gestures"
         ),
         Map(
           "action", "SetPrecisionTouchpadRegistryConfig",
           "label", "Set precision touchpad config",
           "description", "Configure Windows precision touchpad settings (ThreeFingerSlideEnabled, ThreeFingerTapEnabled, FourFingerSlideEnabled, FourFingerTapEnabled)",
-          "params", ["key", "value"],
+          "params", [
+            Map("name", "key", "label", "Setting", "type", "string", "options", [Map("value", "ThreeFingerSlideEnabled", "label", "Three-finger slide"), Map("value", "ThreeFingerTapEnabled", "label", "Three-finger tap"), Map("value", "FourFingerSlideEnabled", "label", "Four-finger slide"), Map("value", "FourFingerTapEnabled", "label", "Four-finger tap")]),
+            Map("name", "value", "label", "Value", "description", "Slide: 0 nothing, 1 switch apps, 2 switch desktops, 3 audio and volume. Tap: 0 nothing, 1 search, 2 notifications, 3 play or pause, 4 middle button", "type", "integer", "validation", Map("min", 0, "max", 4, "step", 1))
+          ],
           "category", "Touch Configuration"
         )
       ],
@@ -141,9 +151,9 @@ class TouchGesturesSimulator extends AKPlugin {
         if (!ArrayContains(hotkeyInfo.special, "~"))
           Send("{Blind}{" mouseButton "}")
         return
-      } else {
-        this.RunAction(runIfNoMove)
       }
+      this.RunAction(runIfNoMove)
+      return
     }
     this.outputDebugLine(AKApp.LOG_TRACE, "EnterGestureMode " thisHotkey)
     Critical(16)
@@ -203,10 +213,11 @@ class TouchGesturesSimulator extends AKPlugin {
       return false
 
     feedbackType := TouchInputFlags.TOUCH_FEEDBACK_DEFAULT
+    fingers := this._limitFingers(fingers)
 
     if (!this._injected) {
       loop {
-        this._injected := DllCall("InitializeTouchInjection", "UInt", this.MaxTouchPoints, "UInt", feedbackType)
+        this._injected := DllCall("InitializeTouchInjection", "UInt", TouchGesturesSimulator.TOUCH_POINT_LIMIT, "UInt", feedbackType)
         if (this._injected) {
           break
         } else {
@@ -282,6 +293,8 @@ class TouchGesturesSimulator extends AKPlugin {
     return ok
   }
 
+  _limitFingers(fingers) => Max(1, Min(fingers, this.Config.MaxTouchPoints, TouchGesturesSimulator.TOUCH_POINT_LIMIT))
+
   getDistance(xMouSrc, yMouSrc, xMouDst, yMouDst) {
     if (xMouSrc = xMouDst && yMouSrc = yMouDst)
       return 0
@@ -293,19 +306,18 @@ class TouchGesturesSimulator extends AKPlugin {
     pType := TouchInputFlags.POINTER_INPUT_TYPE_PT_TOUCH
     tMask := TouchInputFlags.TOUCH_MASK_CONTACTAREA | TouchInputFlags.TOUCH_MASK_ORIENTATION | TouchInputFlags.TOUCH_MASK_PRESSURE
     tFlags := TouchInputFlags.TOUCH_FLAG_NONE
-    r := this.TouchPointRadius
+    radius := this.Config.TouchRadiusInPixels
     orientation := 90
     pressure := 250
-    m := 10
     NumPut("UInt", pType,         buf, offset + this._pointerInfo.pointerTypeUInt)
     NumPut("UInt", idx,           buf, offset + this._pointerInfo.pointerIdUInt)
     NumPut("UInt", pFlags,        buf, offset + this._pointerInfo.pointerFlagsUInt)
     NumPut("Int",  x,             buf, offset + this._pointerInfo.ptPixelLocation.xInt)
-    NumPut("Int",  x - r*m,       buf, offset + this.rcContact.leftInt)
-    NumPut("Int",  x + r*m,       buf, offset + this.rcContact.rightInt)
+    NumPut("Int",  x - radius,    buf, offset + this.rcContact.leftInt)
+    NumPut("Int",  x + radius,    buf, offset + this.rcContact.rightInt)
     NumPut("Int",  y,             buf, offset + this._pointerInfo.ptPixelLocation.yInt)
-    NumPut("Int",  y - r*m,       buf, offset + this.rcContact.topInt)    
-    NumPut("Int",  y + r*m,       buf, offset + this.rcContact.bottomInt)
+    NumPut("Int",  y - radius,    buf, offset + this.rcContact.topInt)    
+    NumPut("Int",  y + radius,    buf, offset + this.rcContact.bottomInt)
     NumPut("UInt", tFlags,        buf, offset + this.touchFlagsUInt)
     NumPut("UInt", tMask,         buf, offset + this.touchMaskUInt)
     NumPut("UInt", orientation,   buf, offset + this.orientationUInt)
