@@ -1,0 +1,21 @@
+{
+  "workbench.border": "#45413c",
+  "tabs.background": "#161514",
+  "tabs.activeBackground": "#2e2536",
+  "tabs.activeForeground": "#ffffff",
+  "tabs.foreground": "#b8b2a8",
+  "list.background": "#0d0c0b",
+  "list.alternateBackground": "#161514",
+  "list.foreground": "#e6e1d8",
+  "list.headerBackground": "#242321",
+  "list.headerForeground": "#b8b2a8",
+  "list.grid": "#35322f",
+  "list.cursor": "#8461af",
+  "list.selectionBackground": "#4a3763",
+  "list.selectionForeground": "#ffffff",
+  "list.hoverBackground": "#211f1d",
+  "editor.background": "#0d0c0b",
+  "editor.foreground": "#e6e1d8",
+  "editor.selectionBackground": "#4a3763",
+  "editor.lineHighlightBackground": "#211f1d"
+}

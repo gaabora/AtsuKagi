@@ -27,7 +27,7 @@
     return () => { removeHover?.(); clearInterval(timer); };
   });
 
-  $effect(() => { applyTheme(dark ? "dark" : "light"); localStorage.setItem("haribol.clipboard.prototype.theme", dark ? "dark" : "light"); });
+  $effect(() => { applyTheme(dark ? "komandir" : "light"); localStorage.setItem("haribol.clipboard.prototype.theme", dark ? "dark" : "light"); });
   $effect(() => { history.replaceState(null, "", `?variant=${variant}`); });
 </script>
 

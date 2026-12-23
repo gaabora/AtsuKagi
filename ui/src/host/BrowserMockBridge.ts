@@ -60,7 +60,7 @@ export class BrowserMockBridge implements HostBridge {
 
   private resolveTheme(): "dark" | "light" {
     const value = Number(this.findGeneralField("DarkTheme")?.value ?? -1);
-    if (value === 1) return "dark";
+    if (value > 0) return "dark";
     if (value === 0) return "light";
     return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   }

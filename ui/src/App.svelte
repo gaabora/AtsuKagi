@@ -22,7 +22,7 @@
   import { HotkeyRecorderModel, type RecordedKey } from "./hotkeys/recorder.svelte";
   import { provideAppContext } from "./context";
   import { GENERAL_PAGE, HOTKEYS_PAGE, LOGS_PAGE, PLUGINS_PAGE, pluginPageKey, type SettingRef, type SettingsStore } from "./settings/store.svelte";
-  import { applyTheme, resolveThemeMode } from "./theme";
+  import { applyTheme, resolveTheme } from "./theme";
 
   let { store, onResetPreview, previewNote }: { store: SettingsStore; onResetPreview?: () => void; previewNote?: string } = $props();
 
@@ -50,7 +50,7 @@
     return () => systemDarkQuery.removeEventListener("change", update);
   });
   const themeSetting = $derived(store.state?.generalPage?.sections?.flatMap(section => section.fields ?? []).find(entry => entry.key === "DarkTheme")?.value);
-  $effect(() => applyTheme(resolveThemeMode(themeSetting, store.state?.theme, systemDark)));
+  $effect(() => applyTheme(resolveTheme(themeSetting, store.state?.theme, systemDark)));
   $effect(() => { document.title = store.state?.title || "Haribol! Settings"; });
 
   // UI Scale on the General page scales the whole document, so popups and dialogs follow it.

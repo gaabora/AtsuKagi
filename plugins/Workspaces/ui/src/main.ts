@@ -5,5 +5,5 @@ import "./styles.css";
 import { applyTheme } from "../../../../ui/src/theme.ts";
 import App from "./App.svelte";
 
-applyTheme("dark");
+applyTheme("komandir");
 mount(App, { target: document.getElementById("root")! });

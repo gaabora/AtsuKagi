@@ -252,7 +252,7 @@ class AKApp extends AKBase {
       ),
       "fields", [
         Map("key", "WelcomeMessage", "label", "Welcome Message", "description", "Message shown on app startup", "type", "string", "control", "text", "default", "Haribol!", "section", "General"),
-        Map("key", "DarkTheme", "label", "Theme", "description", "", "type", "integer", "control", "select", "default", -1, "section", "General", "options", [Map("value", -1, "label", "Auto (follow system)"), Map("value", 0, "label", "Light"), Map("value", 1, "label", "Dark")]),
+        Map("key", "DarkTheme", "label", "Theme", "description", "", "type", "integer", "control", "select", "default", -1, "section", "General", "options", [Map("value", -1, "label", "Auto (follow system)"), Map("value", 1, "label", "KoMandir"), Map("value", 2, "label", "Rachana"), Map("value", 3, "label", "Shravanam"), Map("value", 4, "label", "Dark"), Map("value", 0, "label", "Light")]),
         Map("key", "UIScalingPercent", "label", "UI Scale", "description", "Scale the settings UI display", "type", "integer", "control", "select", "default", 75, "section", "General", "options", [
           Map("value", 75, "label", "75%"),
           Map("value", 80, "label", "80%"),

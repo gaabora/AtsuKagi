@@ -25,7 +25,7 @@ function generalPage(): SettingsPageDescriptor {
     sections: [
       { id: "General", title: "General", fields: [
         field("WelcomeMessage", "Welcome Message", "string", "text", "Haribol!", { description: "Message shown on app startup" }),
-        field("DarkTheme", "Theme", "integer", "select", -1, { options: options([-1, "Auto (follow system)"], [0, "Light"], [1, "Dark"]) }),
+        field("DarkTheme", "Theme", "integer", "select", -1, { options: options([-1, "Auto (follow system)"], [1, "KoMandir"], [2, "Rachana"], [3, "Shravanam"], [4, "Dark"], [0, "Light"]) }),
         field("UIScalingPercent", "UI Scale", "integer", "select", 100, { description: "Scale the settings UI display", options: options([75, "75%"], [80, "80%"], [85, "85%"], [90, "90%"], [95, "95%"], [100, "100%"], [110, "110%"], [125, "125%"], [150, "150%"]) }),
       field("SettingsUi", "Settings window", "string", "select", "svelte", { description: "Which settings page opens. The new page needs a build in ui/dist. Applies the next time settings open.", options: options(["legacy", "Classic"], ["svelte", "New (preview)"]) }),
         field("DebugLevel", "Debug Level", "integer", "select", 3, { description: "0 = Error .. 5 = Trace", options: options([0, "0 - Error"], [1, "1 - Warning"], [2, "2 - Notice"], [3, "3 - Info"], [4, "4 - Debug"], [5, "5 - Trace"]) }),
