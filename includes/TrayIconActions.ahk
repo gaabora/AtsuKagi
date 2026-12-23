@@ -11,6 +11,8 @@ class TrayIconActions {
   static WM_MOUSEMOVE := 0x200, WM_LBUTTONDOWN := 0x201, WM_LBUTTONUP := 0x202, WM_LBUTTONDBLCLK := 0x203, WM_MBUTTONUP := 0x208
   static HOVER_CHECK_MS := 100
   static WHEEL_THROTTLE_MS := 50
+  static HOVER_GAP_MS := 2000
+  static TASKBAR_CLASSES := ["Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland"]
 
   __New(App) {
     this.App := App
@@ -19,6 +21,8 @@ class TrayIconActions {
     this._wheelHotkeys := []
     this._iconRect := 0
     this._lastWheelAt := 0
+    this._lastHoverAt := 0
+    this._userWindow := 0
     this._clickTimer := ObjBindMethod(this, "_runPendingClick")
     this._hoverTimer := ObjBindMethod(this, "_checkHover")
     ; One object for the whole run: AutoHotkey finds a hotkey variant again by its condition object.
@@ -76,7 +80,34 @@ class TrayIconActions {
       this.App.ShowInfo("Turn on the Workspaces plugin, or choose another action for the tray icon in Settings.", "No workspace overview", 6000, "warning")
       return
     }
+    this._returnToUserWindow()
     this.App.RunActionWithResult(action)
+  }
+
+  ; A click on the icon can make the taskbar the active window. The pointer comes over the icon before the click, so the window that was active then is known.
+  _rememberUserWindow() {
+    hwnd := this._activeWindow()
+    if (hwnd && !this._isTaskbar(hwnd))
+      this._userWindow := hwnd
+    else if (A_TickCount - this._lastHoverAt > TrayIconActions.HOVER_GAP_MS)
+      this._userWindow := 0
+    this._lastHoverAt := A_TickCount
+  }
+
+  ; An action for the active window must not get the taskbar. Without a known window nothing changes.
+  _returnToUserWindow() {
+    hwnd := this._activeWindow()
+    if ((!hwnd || this._isTaskbar(hwnd)) && this._userWindow && this._isShown(this._userWindow))
+      this._activateWindow(this._userWindow)
+  }
+
+  _isTaskbar(hwnd) {
+    windowClass := this._classOf(hwnd)
+    for taskbarClass in TrayIconActions.TASKBAR_CLASSES {
+      if (windowClass = taskbarClass)
+        return true
+    }
+    return false
   }
 
   ; Windows sends down, up, double click, up. The action runs after the button is up, so the taskbar does not take the focus back.
@@ -145,6 +176,7 @@ class TrayIconActions {
 
   ; Windows sends no wheel messages to a tray icon. The wheel hotkeys are on only while the pointer is over the icon, so scrolling in other places never waits for them.
   _onHover(iconId) {
+    this._rememberUserWindow()
     if (this._wheelHotkeys.Length)
       return
     wanted := []
@@ -197,6 +229,19 @@ class TrayIconActions {
   ; --- Windows calls ---
 
   _setTimer(callback, period) => SetTimer(callback, period)
+
+  _activeWindow() => DllCall("GetForegroundWindow", "Ptr")
+
+  _classOf(hwnd) {
+    try return WinGetClass("ahk_id " hwnd)
+    return ""
+  }
+
+  _isShown(hwnd) => DllCall("IsWindowVisible", "Ptr", hwnd) && !DllCall("IsIconic", "Ptr", hwnd)
+
+  _activateWindow(hwnd) {
+    try WinActivate("ahk_id " hwnd)
+  }
 
   _doubleClickMs() => DllCall("GetDoubleClickTime", "UInt")
 

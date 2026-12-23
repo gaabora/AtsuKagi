@@ -5,7 +5,7 @@
 #Include DescriptorTestHelpers.ahk
 #Include ..\includes\TrayIconActions.ahk
 
-; Fakes for the app, timers, held keys, the pointer and the wheel hotkeys. No tray icon, hotkey or hook is used.
+; Fakes for the app, timers, held keys, the pointer, windows and the wheel hotkeys. No tray icon, hotkey or hook is used.
 class AKApp {
    static LOG_ERROR := 0
 }
@@ -38,6 +38,17 @@ class TestTrayIconActions extends TrayIconActions {
    timers := []
    hotkeys := Map()
    pointer := {x: 5, y: 5}
+   active := 10
+   classes := Map(1, "Shell_TrayWnd", 10, "Notepad", 20, "Chrome")
+   hidden := Map()
+   activated := []
+   _activeWindow() => this.active
+   _classOf(hwnd) => this.classes.Get(hwnd, "")
+   _isShown(hwnd) => this.classes.Has(hwnd) && !this.hidden.Has(hwnd)
+   _activateWindow(hwnd) {
+      this.active := hwnd
+      this.activated.Push(hwnd)
+   }
    _setTimer(callback, period) {
       if (period = 0) {
          for idx, timer in this.timers {
@@ -175,5 +186,42 @@ class TrayIconActionsTests {
       Yunit.assert(point.x is Integer && point.y is Integer)
       Yunit.assert(tray._readIconRect(0x404) = 0, "this test has no tray icon")
       Yunit.assert(!tray._isPointerOverIcon() && tray._doubleClickMs() > 0)
+      Yunit.assert(tray._activeWindow() is Integer && tray._classOf(0) = "" && !tray._isShown(0))
+   }
+
+   T09_ActionsGetTheWindowFromBeforeTheClick() {
+      tray := this._make("TrayClick", "ToggleWindow", "TrayDoubleClick", "none", "TrayMiddleClick", "settings")
+      tray.Send(TrayIconActionsTests.MOVE)
+      tray.active := 1
+      tray.Send(TrayIconActionsTests.MOVE, TrayIconActionsTests.DOWN, TrayIconActionsTests.UP)
+      tray.Wait(10)
+      Yunit.assert(tray.activated.Length = 1 && tray.activated[1] = 10 && this.app.calls.Length = 1, "the taskbar is active after the click")
+      tray.active := 20
+      tray.Send(TrayIconActionsTests.DOWN, TrayIconActionsTests.UP)
+      tray.Wait(10)
+      Yunit.assert(tray.activated.Length = 1 && this.app.calls.Length = 2, "another real window stays active")
+      tray.active := 1
+      tray.Send(TrayIconActionsTests.MIDDLE_UP)
+      tray.Wait(10)
+      Yunit.assert(tray.activated.Length = 1 && this.app.calls[3] = "settings", "Settings opens its own window")
+   }
+
+   T10_AnUnknownOrHiddenWindowIsNotActivated() {
+      tray := this._make("TrayClick", "ToggleWindow", "TrayDoubleClick", "none")
+      tray.active := 1
+      tray.Send(TrayIconActionsTests.MOVE, TrayIconActionsTests.DOWN, TrayIconActionsTests.UP)
+      tray.Wait(10)
+      Yunit.assert(!tray.activated.Length && this.app.calls.Length = 1, "no window is known")
+      tray.active := 10
+      tray.Send(TrayIconActionsTests.MOVE)
+      tray.active := 1
+      tray.hidden[10] := true
+      tray.Run("ToggleWindow")
+      Yunit.assert(!tray.activated.Length, "a minimized window stays minimized")
+      tray.hidden.Delete(10)
+      tray._lastHoverAt := A_TickCount - 10000
+      tray.Send(TrayIconActionsTests.MOVE)
+      tray.Run("ToggleWindow")
+      Yunit.assert(!tray.activated.Length, "a window from an earlier visit is forgotten")
    }
 }
