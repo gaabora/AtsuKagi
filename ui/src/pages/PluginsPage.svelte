@@ -58,7 +58,7 @@
   /* Full width stripes as in the settings cards; the first and last rows take the round corners of the list. */
   .plugin-row:first-child { border-radius: var(--karatala-radius-control, 5px) var(--karatala-radius-control, 5px) 0 0; }
   .plugin-row:last-child { border-radius: 0 0 var(--karatala-radius-control, 5px) var(--karatala-radius-control, 5px); }
-  .plugin-row:nth-child(even) { background: color-mix(in srgb, var(--karatala-color-text) 4%, transparent); }
+  .plugin-row:nth-child(odd) { background: color-mix(in srgb, var(--karatala-color-text) 4%, transparent); }
   .plugin-name { display: grid; gap: 2px; min-width: 0; }
   .plugin-name small { color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
   .plugin-level { display: flex; align-items: center; gap: 8px; min-width: 0; }

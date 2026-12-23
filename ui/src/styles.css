@@ -29,17 +29,17 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: var(--karata
 /* A card of settings rows, used by settings sections, plugin actions and plugin panels. */
 .settings-group { --card-pad: 16px; --card-radius: var(--karatala-radius-control, 5px); padding: 0 var(--card-pad) 8px; margin-bottom: 14px; border-radius: var(--karatala-radius-control, 5px); background: var(--karatala-color-surface); }
 .settings-group > h2 { margin: 0; padding: 8px 0 5px; font-size: 12px; line-height: 16px; font-weight: var(--ui-weight-strong); color: var(--karatala-color-muted); }
-/* Rows of a card as in the Rachana Keyboard shortcuts: no lines between them, full card width, every second row a little darker (a card with one row has no tint).
+/* Rows of a card as in the Rachana Keyboard shortcuts: no lines between them, full card width, the first row and every second row after it a little darker.
    A card that ends with rows has no strip under them, and its last row takes the round bottom corners. The card does not clip, so focus rings and popups are never cut. */
 .settings-group .setting-row { margin: 0 calc(-1 * var(--card-pad)); padding-inline: var(--card-pad); border-radius: 0; }
-.settings-group :nth-child(even of .setting-row) { background: color-mix(in srgb, var(--karatala-color-text) 4%, transparent); }
+.settings-group :nth-child(odd of .setting-row) { background: color-mix(in srgb, var(--karatala-color-text) 4%, transparent); }
 .settings-group:has(> :is(.setting-row, .action-category):last-child) { padding-bottom: 0; }
 .settings-group > .setting-row:last-child, .settings-group > .action-category:last-child > .setting-row:last-child { border-radius: 0 0 var(--card-radius) var(--card-radius); }
 
 /* Rows of the hotkey list and of the window lists, as in the Rachana shortcut list (themes/dialogs.css): two columns, alternate shading, the open editor under its row. */
 .shortcut-item { border-radius: var(--karatala-radius-control, 5px); }
 .shortcut-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; min-height: 30px; padding: 3px 8px; border-radius: var(--karatala-radius-control, 5px); }
-.shortcut-item:nth-child(even):not(.is-editing) { background: color-mix(in srgb, var(--karatala-color-text) 4%, transparent); }
+.shortcut-item:nth-child(odd):not(.is-editing) { background: color-mix(in srgb, var(--karatala-color-text) 4%, transparent); }
 .shortcut-item:not(.is-editing):hover:where([data-ui-hover="true"] *), .shortcut-item:not(.is-editing):focus-within { background: color-mix(in srgb, var(--karatala-color-text) 8%, transparent); }
 .shortcut-item.is-editing { background: color-mix(in srgb, var(--karatala-color-text) 6%, transparent); outline: 1px solid color-mix(in srgb, var(--theme-workbench-border) 70%, transparent); }
 .shortcut-label { display: grid; min-width: 0; }
