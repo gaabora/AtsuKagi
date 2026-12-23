@@ -995,7 +995,7 @@ class AKAppOwnershipRefreshFake extends AKApp {
       this.Disabled.Push(hotkeyText)
       this._assignedHotkeys.Delete(hotkeyText)
    }
-   BindHotkey(hotkeyText, callback, actionText, options:="On") {
+   BindHotkey(hotkeyText, callback, actionText, options:="On", exclusions:="") {
       this.Bound.Push([hotkeyText, actionText, options])
       this._assignedHotkeys[hotkeyText] := true
    }
@@ -1031,14 +1031,14 @@ class AKAppStartupAppFake extends AKApp {
       return []
    }
 
-   BindHotkey(key, handler, action, options := "On") {
+   BindHotkey(key, handler, action, options := "On", exclusions := "") {
       this.Hotkeys.Push({key: key, action: action})
    }
 }
 
 class AKAppHotkeyArgumentsFake extends AKAppStartupAppFake {
    Calls := []
-   BindHotkey(key, handler, action, options := "On") {
+   BindHotkey(key, handler, action, options := "On", exclusions := "") {
       super.BindHotkey(key, handler, action, options)
       return 0
    }

@@ -17,7 +17,7 @@ Core action utilities: conditional execution, blocklist checks, key remapping, a
   - `IfActionString` (action): This action runs first. Its result chooses the next one.
   - `ThenActionString` (action): Runs when the result is true.
   - `ElseActionString` (action): Runs when the result is false or empty.
-- **SkipIfBlocklisted(blocklistName, actionString, fallbackAction="")** - Skip action when hovered window matches named blocklist; optionally run fallback. Always uses the window under the cursor.
+- **SkipIfBlocklisted(blocklistName, actionString, fallbackAction="")** - Run another action when the hovered window is in a window list. To only switch a hotkey off in some windows, use Off in these windows of the hotkey. Always uses the window under the cursor.
   - `blocklistName` (string): Name of a list in the [BLOCKLISTS] section of config.ini.
   - `actionString` (action): Runs when the window is not in the list.
   - `fallbackAction` (action): Runs when the window is in the list. Without it the window gets the original key.

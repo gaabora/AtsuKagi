@@ -1,5 +1,6 @@
 #Include TrayIconActions.ahk
 #Include ActionFormat.ahk
+#Include HotkeyExclusions.ahk
 #Include ..\plugins\SyntheticWorkspaces\SettingsDescriptor.ahk
 #Include ..\plugins\SyntheticWorkspaces\SettingsService.ahk
 #Include ..\plugins\SyntheticWorkspaces\Windows\StateFileBackend.ahk
@@ -34,6 +35,7 @@ class AKApp extends AKBase {
   _inputRecording := false
   _keyLayout := 0
   _translatedRuns := Map()
+  _windows := WindowReader          ; reads windows for exclusions and lists; tests give a fake
   
   ; Plugin metadata registries
   _pluginRegistry := Map()        ; pluginId -> descriptor
@@ -294,8 +296,8 @@ class AKApp extends AKBase {
         Map("key", "NotificationMaxWidth", "label", "Maximum width (px)", "description", "Long messages wrap at this notification width", "type", "integer", "control", "range", "default", 520, "section", "Notifications", "validation", Map("min", 240, "max", 900, "step", 20)),
         Map("key", "NotificationCornerRadius", "label", "Corner radius (px)", "description", "Rounded corner radius in pixels", "type", "integer", "control", "range", "default", 10, "section", "Notifications", "validation", Map("min", 0, "max", 24, "step", 1)),
         Map("key", "NotificationShowBorder", "label", "Border", "description", "Draw a thin border around notification cards", "type", "boolean", "control", "switch", "default", 1, "section", "Notifications"),
-        Map("key", "ReloadAppHotkey", "label", "Reload App", "description", "Global hotkey to reload the app", "type", "hotkey", "control", "hotkey", "default", "^#!Backspace", "section", "App Hotkeys"),
-        Map("key", "SuspendAppHotkey", "label", "Suspend App", "description", "Global hotkey to suspend the app", "type", "hotkey", "control", "hotkey", "default", "^#!Esc", "section", "App Hotkeys"),
+        Map("key", "ReloadAppHotkey", "label", "Reload App", "description", "Global hotkey to reload the app. It works in every window", "type", "hotkey", "control", "hotkey", "default", "^#!Backspace", "section", "App Hotkeys"),
+        Map("key", "SuspendAppHotkey", "label", "Suspend App", "description", "Global hotkey to suspend the app. It works in every window", "type", "hotkey", "control", "hotkey", "default", "^#!Esc", "section", "App Hotkeys"),
         TrayIconActions.DescribeFields()*
       ]
     )
@@ -677,7 +679,7 @@ class AKApp extends AKBase {
 
     if (this.Config.Has("HOTKEYS")) {
       For k, v In this.Config.HOTKEYS {
-        this.BindHotkey(k, runHotkeyActionFn, v)
+        this.BindHotkey(k, runHotkeyActionFn, v, , this._savedExclusions(k))
       }
     }
     if (configProblems.Length = 0)
@@ -726,7 +728,7 @@ class AKApp extends AKBase {
     if (this.Config.Has("HOTKEYS")) {
       callback := this._runHotkeyAction.Bind(this)
       for hotkeyText, actionText in this.Config.HOTKEYS
-        bindings.Push([hotkeyText, callback, actionText, "On"])
+        bindings.Push([hotkeyText, callback, actionText, "On", this._savedExclusions(hotkeyText)])
     }
     for binding in bindings {
       universalHotkey := convertToUniversalVkHotkey(binding[1])
@@ -875,7 +877,8 @@ class AKApp extends AKBase {
     return idx
   }
 
-  BindHotkey(KeyCombination, HandlerFn, ActionName:='', Options:='On') {
+  ; Exclusions is the JSON text of the windows where the hotkey is off (HotkeyExclusions.ahk), or "".
+  BindHotkey(KeyCombination, HandlerFn, ActionName:='', Options:='On', Exclusions:='') {
     if (this.IsHotkeyOwnedByInputRouter(KeyCombination))
       return 0
     handlerFnType := Type(HandlerFn)
@@ -908,18 +911,21 @@ class AKApp extends AKBase {
       return errorText
     }
 
+    exclusionContext := this._exclusionCondition(KeyCombination, actionInfo, Exclusions)
     overviewContext := this._overviewRightButtonHotIf(KeyCombination)
     ; A key layout (Swap Buttons Handler) may move the hotkey to the physical keys that now send its key. The overview gesture keeps its own condition.
     variants := (!IsObject(overviewContext) && IsObject(this._keyLayout)) ? this._keyLayoutVariants(hkDef['universal']) : 0
-    if (IsObject(variants))
+    if (IsObject(variants)) {
+      ; The layout keeps these variant objects for its own rules, so an excluded window also gives the key back to the swap rule.
+      for variant in variants
+        variant["condition"] := HotkeyExclusions.Both(variant.Get("condition", 0), exclusionContext)
       return this._bindHotkeyVariants(hkDef, variants, HandlerFn, Options, debugText)
+    }
+    hotkeyContext := HotkeyExclusions.Both(overviewContext, exclusionContext)
     try {
-      if (IsObject(overviewContext)) {
-        HotIf(overviewContext)
-        hkDef['hotIf'] := overviewContext
-      } else HotIf()
-      try Hotkey(hkDef['universal'], HandlerFn, Options)
-      finally HotIf()
+      if (IsObject(hotkeyContext))
+        hkDef['hotIf'] := hotkeyContext
+      this._nativeHotkey(hotkeyContext, hkDef['universal'], HandlerFn, Options)
     }
     catch Error as err {
       hotkeyError := Format("{1}: {2}.`n`nFile:`t{3}`nLine:`t{4}`nWhat:`t{5}`nStack:`n{6}"
@@ -932,6 +938,69 @@ class AKApp extends AKBase {
     this._assignedHotkeys[hkDef['universal']] := hkDef
     this.outputDebugLine(AKApp.LOG_DEBUG, debugText " OK")
     return 0
+  }
+
+  ; --- Window exclusions of a hotkey ---
+
+  ; The JSON text that is saved for a hotkey, or "".
+  _savedExclusions(hotkeyText) {
+    return this.Config.Has("HOTKEY_EXCLUSIONS") && this.Config["HOTKEY_EXCLUSIONS"].Has(hotkeyText) ? "" this.Config["HOTKEY_EXCLUSIONS"][hotkeyText] : ""
+  }
+
+  ; The HotIf function of a hotkey with exclusions, else 0. The lists are read here, so a key press does no parsing. A wrong text or list name goes to Logs and the hotkey works.
+  _exclusionCondition(hotkeyText, actionInfo, exclusions) {
+    read := HotkeyExclusions.Read(exclusions)
+    logMeta := Map("source", "hotkeys", "settingRef", Map("page", "hotkeys", "hotKey", hotkeyText))
+    if (read.problem != "")
+      this.outputDebugLine(AKApp.LOG_WARNING, "The window exclusions of " hotkeyText " are ignored: " read.problem, logMeta)
+    if (!read.value)
+      return 0
+    patterns := WindowPatterns.Parse(read.value["windows"])
+    for listName in read.value["lists"] {
+      if (this.Config.Has("BLOCKLISTS") && this.Config["BLOCKLISTS"].Has(listName))
+        patterns.Push(WindowPatterns.ParseList(this.Config["BLOCKLISTS"][listName])*)
+      else
+        this.outputDebugLine(AKApp.LOG_WARNING, "The hotkey " hotkeyText " uses a window list that does not exist: " listName, logMeta)
+    }
+    if (!patterns.Length)
+      return 0
+    window := read.value["check"]
+    if (window = "auto")
+      window := HotkeyExclusions.AutoWindow(hotkeyText, this._actionRegistry.Get(actionInfo.fnName, 0), actionInfo.params)
+    return HotkeyExclusions.Condition(window, patterns, this._windows)
+  }
+
+  ; Hotkeys for the settings page. "routed" keys belong to an input router, which has no window exclusions.
+  GetHotkeysForSettings() {
+    hotkeys := []
+    for entry in this._hotkeyEntriesFromConfig() {
+      item := Map("hotKey", entry["hotKey"], "action", entry["action"], "routed", this.IsHotkeyOwnedByInputRouter(entry["hotKey"]))
+      if (value := HotkeyExclusions.Read(entry["exclusions"]).value)
+        item["exclusions"] := value
+      hotkeys.Push(item)
+    }
+    return hotkeys
+  }
+
+  ; Window lists of [BLOCKLISTS] for the settings page: Map("name", "windows").
+  GetWindowListsForSettings() {
+    lists := []
+    if (this.Config.Has("BLOCKLISTS")) {
+      for listName, listText in this.Config["BLOCKLISTS"] {
+        windowTexts := []
+        for pattern in WindowPatterns.ParseList(listText)
+          windowTexts.Push(pattern.kind ":" pattern.text)
+        lists.Push(Map("name", "" listName, "windows", windowTexts))
+      }
+    }
+    return lists
+  }
+
+  ; Open programs for "Add open window". It only reads.
+  GetOpenWindowsForSettings() {
+    try return this._jsonAtomicResult(true, "", Map("windows", WindowPatterns.Programs(this._windows.OpenWindows())))
+    catch Error as readError
+      return this._jsonAtomicResult(false, "The open windows could not be read: " readError.Message)
   }
 
   ; --- Key layout: hotkeys follow keys that a plugin changed ---
@@ -977,11 +1046,7 @@ class AKApp extends AKBase {
       condition := variant.Get("condition", 0)
       handler := ObjBindMethod(this, "_runTranslatedHotkey", hkDef['universal'], HandlerFn, variant)
       try {
-        if (IsObject(condition))
-          HotIf(condition)
-        else HotIf()
-        try Hotkey(variant["name"], handler, Options)
-        finally HotIf()
+        this._nativeHotkey(condition, variant["name"], handler, Options)
         bound.Push(variant)
       } catch Error as err {
         for done in bound
@@ -1001,13 +1066,17 @@ class AKApp extends AKBase {
     return 0
   }
 
-  _turnOffNativeVariant(variant) {
-    condition := variant.Get("condition", 0)
+  ; Calls Hotkey(...) in its own HotIf condition, 0 for every window. Windows finds a hotkey only with the same condition object, also to turn it off.
+  _nativeHotkey(condition, params*) {
     if (IsObject(condition))
       HotIf(condition)
     else HotIf()
-    try Hotkey(variant["name"], "Off")
+    try Hotkey(params*)
     finally HotIf()
+  }
+
+  _turnOffNativeVariant(variant) {
+    this._nativeHotkey(variant.Get("condition", 0), variant["name"], "Off")
   }
 
   ; Runs the action of a moved hotkey. A_ThisHotkey is the physical name; _translatedRuns gives the configured hotkey back while it runs.
@@ -1159,48 +1228,11 @@ class AKApp extends AKBase {
 
   ; Check if a window matches any pattern in a named blocklist.
   ; Blocklists are defined in [BLOCKLISTS] config section.
-  ; Pattern formats: "ClassName", "class:ClassName", "exe:Process.exe", "path:substring"
+  ; Pattern formats: "ClassName", "class:ClassName", "exe:Process.exe", "path:substring", "title:substring" (WindowPatterns.ahk)
   IsInBlocklist(blocklistName, hwnd:=0) {
-    if (hwnd = 0)
-      MouseGetPos(,, &hwnd)
-    if (!this.Config.Has('BLOCKLISTS') || !this.Config.BLOCKLISTS.Has(blocklistName))
+    if (!this.Config.Has('BLOCKLISTS') || !this.Config["BLOCKLISTS"].Has(blocklistName))
       return false
-    
-    blocklistValue := this.Config.BLOCKLISTS.%blocklistName%
-    if (blocklistValue = '')
-      return false
-
-    entries := StrSplit(blocklistValue, ',', ' `t')
-    windowClass := ''
-    processName := ''
-    processPath := ''
-
-    for entry in entries {
-      if (entry = '')
-        continue
-
-      if (RegExMatch(entry, '^exe:(.+)', &m)) {
-        ; Match by process executable name
-        if (processName = '')
-          processName := GetWindowProcessName(hwnd)
-        if (processName != '' && (processName = m[1]))
-          return true
-      } else if (RegExMatch(entry, '^path:(.+)', &m)) {
-        ; Match by process path substring
-        if (processPath = '')
-          processPath := GetWindowProcessPath(hwnd)
-        if (processPath != '' && InStr(processPath, m[1], false))
-          return true
-      } else {
-        ; Match by window class (with optional "class:" prefix)
-        matchValue := RegExMatch(entry, '^class:(.+)', &m) ? m[1] : entry
-        if (windowClass = '')
-          windowClass := GetWindowClass(hwnd)
-        if (windowClass = matchValue)
-          return true
-      }
-    }
-    return false
+    return WindowPatterns.Matches(WindowPatterns.ParseList(this.Config["BLOCKLISTS"][blocklistName]), hwnd ? hwnd : this._windows.UnderCursor(), this._windows)
   }
 
 
@@ -1609,11 +1641,13 @@ class AKApp extends AKBase {
     ProcessThemeConfigSection(this.Config.THEME)
     
     if (!this.Config.Has("BLOCKLISTS"))
-      this.Config.BLOCKLISTS := {}
+      this.Config.BLOCKLISTS := GetDefaultWindowLists()
     ProcessBlocklistsConfigSection(this.Config.BLOCKLISTS)
 
-    if (!this.Config.Has("HOTKEYS"))
+    if (!this.Config.Has("HOTKEYS")) {
       this.Config.HOTKEYS := GetDefaultHotkeysConfig()
+      this._saveExclusions(GetDefaultHotkeyExclusions())
+    }
 
     this.outputDebugLine(AKApp.LOG_INFO, "Config loaded from " ConfigFile, Map("source", "core"))
   }
@@ -2024,7 +2058,7 @@ class AKApp extends AKBase {
       this.Config.HOTKEYS := Map()
 
     for hk, actionText in this.Config.HOTKEYS {
-      entries.Push(Map("hotKey", "" hk, "action", "" actionText))
+      entries.Push(Map("hotKey", "" hk, "action", "" actionText, "exclusions", this._savedExclusions(hk)))
     }
     return entries
   }
@@ -2047,17 +2081,42 @@ class AKApp extends AKBase {
     return defaults
   }
 
+  ; An entry carries its window exclusions, so they move and go away together with the hotkey.
   _saveHotkeyEntries(entries) {
     parsed := Map()
+    exclusions := Map()
     for entry in entries {
       hk := entry.Has("hotKey") ? Trim("" entry["hotKey"]) : ""
       actionText := entry.Has("action") ? Trim("" entry["action"]) : ""
       if (!hk || !actionText)
         continue
       parsed[hk] := actionText
+      exclusions[hk] := entry.Get("exclusions", "")
     }
     this.Config.HOTKEYS := parsed
+    this._saveExclusions(exclusions)
     this._refreshRoutedInputBindings()
+  }
+
+  ; exclusions: hotkey -> JSON text. The section exists only while a hotkey has exclusions.
+  _saveExclusions(exclusions) {
+    used := Map()
+    for hotkeyText, exclusionText in exclusions {
+      if (exclusionText != "")
+        used[hotkeyText] := exclusionText
+    }
+    if (used.Count)
+      this.Config["HOTKEY_EXCLUSIONS"] := used
+    else if (this.Config.Has("HOTKEY_EXCLUSIONS"))
+      this.Config.Delete("HOTKEY_EXCLUSIONS")
+  }
+
+  ; The exclusions of a save from the settings page. "" keeps the saved ones. Returns {text, problem}.
+  _newExclusions(exclusions, savedText) {
+    if (Trim("" exclusions) = "")
+      return {text: savedText, problem: ""}
+    read := HotkeyExclusions.Read(exclusions)
+    return {text: HotkeyExclusions.Write(read.value), problem: read.problem}
   }
 
   _turnOffHotkey(hotkeyName) {
@@ -2081,13 +2140,8 @@ class AKApp extends AKBase {
       this._assignedHotkeys.Delete(hotkeyText)
       return
     }
-    overviewContext := this._assignedHotkeys.Has(hotkeyText) ? this._assignedHotkeys[hotkeyText].Get("hotIf", 0) : 0
     try {
-      if (IsObject(overviewContext))
-        HotIf(overviewContext)
-      else HotIf()
-      try Hotkey(hotkeyText, "Off")
-      finally HotIf()
+      this._nativeHotkey(this._assignedHotkeys.Has(hotkeyText) ? this._assignedHotkeys[hotkeyText].Get("hotIf", 0) : 0, hotkeyText, "Off")
       if (this._assignedHotkeys.Has(hotkeyText))
         this._assignedHotkeys.Delete(hotkeyText)
     }
@@ -2220,7 +2274,8 @@ class AKApp extends AKBase {
     return this._jsonAtomicResult(problems.Length = 0, "", Map("parameterProblems", problems))
   }
 
-  SaveHotkey(oldHotKey, hotKey, action, allowRiskyHotkeys := false) {
+  ; exclusions: JSON text of the windows where the hotkey is off. "" keeps the ones of the old hotkey, empty lists remove them.
+  SaveHotkey(oldHotKey, hotKey, action, allowRiskyHotkeys := false, exclusions := "") {
     entries := this._hotkeyEntriesFromConfig()
     oldHotKeyText := Trim("" oldHotKey)
     idx := this._findHotkeyEntryIndex(entries, oldHotKeyText)
@@ -2232,23 +2287,30 @@ class AKApp extends AKBase {
       return this._hotkeyProblemsResult(problems, action)
 
     oldEntry := entries[idx + 1]
+    newExclusions := this._newExclusions(exclusions, oldEntry["exclusions"])
+    if (newExclusions.problem != "")
+      return this._hotkeyProblemsResult(["Window exclusions: " newExclusions.problem], action)
     runHotkeyActionFn := this._runHotkeyAction.bind(this)
 
     this._unbindAssignedHotkeyByRaw(oldEntry["hotKey"])
-    bindResult := this.BindHotkey(hotKey, runHotkeyActionFn, action)
+    bindResult := this.BindHotkey(hotKey, runHotkeyActionFn, action, , newExclusions.text)
     if (bindResult != 0) {
       ; restore previous binding if replacement failed
       if (oldEntry.Has("hotKey") && oldEntry.Has("action") && oldEntry["hotKey"] != "" && oldEntry["action"] != "")
-        this.BindHotkey(oldEntry["hotKey"], runHotkeyActionFn, oldEntry["action"])
+        this.BindHotkey(oldEntry["hotKey"], runHotkeyActionFn, oldEntry["action"], , oldEntry["exclusions"])
       return this._jsonAtomicResult(false, "Hotkey bind failed", Map("problems", ["" bindResult]))
     }
 
-    entries[idx + 1] := Map("hotKey", "" hotKey, "action", "" action)
+    entries[idx + 1] := Map("hotKey", "" hotKey, "action", "" action, "exclusions", newExclusions.text)
     this._saveHotkeyEntries(entries)
     this.Config.Save()
     this.outputDebugLine(AKApp.LOG_DEBUG, "Config written to disk", Map("source", "core"))
     this.outputDebugLine(AKApp.LOG_DEBUG, "Hotkey updated: " oldHotKeyText " -> " hotKey " -> " action, Map("source", "hotkeys", "settingRef", Map("page", "hotkeys", "hotKey", hotKey)))
-    return this._jsonAtomicResult(true, "", Map("problems", []))
+    return this._hotkeySavedResult(hotKey)
+  }
+
+  _hotkeySavedResult(hotKey) {
+    return this._jsonAtomicResult(true, "", Map("problems", [], "routed", this.IsHotkeyOwnedByInputRouter(hotKey)))
   }
 
   RemoveHotkey(hotKey) {
@@ -2270,28 +2332,33 @@ class AKApp extends AKBase {
     return this._jsonAtomicResult(true, "", Map("problems", []))
   }
 
-  AddHotkey(hotKey, action, allowRiskyHotkeys := false) {
+  AddHotkey(hotKey, action, allowRiskyHotkeys := false, exclusions := "") {
     entries := this._hotkeyEntriesFromConfig()
     problems := this._validateHotkeyEntry(hotKey, action, entries, -1, allowRiskyHotkeys)
     if (problems.Length > 0)
       return this._hotkeyProblemsResult(problems, action)
 
+    newExclusions := this._newExclusions(exclusions, "")
+    if (newExclusions.problem != "")
+      return this._hotkeyProblemsResult(["Window exclusions: " newExclusions.problem], action)
+
     runHotkeyActionFn := this._runHotkeyAction.bind(this)
-    bindResult := this.BindHotkey(hotKey, runHotkeyActionFn, action)
+    bindResult := this.BindHotkey(hotKey, runHotkeyActionFn, action, , newExclusions.text)
     if (bindResult != 0)
       return this._jsonAtomicResult(false, "Hotkey bind failed", Map("problems", ["" bindResult]))
 
-    entries.Push(Map("hotKey", "" hotKey, "action", "" action))
+    entries.Push(Map("hotKey", "" hotKey, "action", "" action, "exclusions", newExclusions.text))
     this._saveHotkeyEntries(entries)
     this.Config.Save()
     this.outputDebugLine(AKApp.LOG_DEBUG, "Config written to disk", Map("source", "core"))
     this.outputDebugLine(AKApp.LOG_DEBUG, "Hotkey added: " hotKey " -> " action, Map("source", "hotkeys", "settingRef", Map("page", "hotkeys", "index", entries.Length - 1)))
-    return this._jsonAtomicResult(true, "", Map("problems", []))
+    return this._hotkeySavedResult(hotKey)
   }
 
   ; Moves a hotkey from another action to this action in one step: the other entry loses the hotkey and this action gets it, or nothing changes.
   ; oldHotKey is the current hotkey of this action ("" for a new entry). takeFromHotKey is the entry that has the hotkey now.
-  ReplaceHotkey(oldHotKey, hotKey, action, takeFromHotKey, allowRiskyHotkeys := false) {
+  ; The window exclusions of this action move with it, the ones of the other entry go away.
+  ReplaceHotkey(oldHotKey, hotKey, action, takeFromHotKey, allowRiskyHotkeys := false, exclusions := "") {
     entries := this._hotkeyEntriesFromConfig()
     oldHotKeyText := Trim("" oldHotKey)
     takeFromText := Trim("" takeFromHotKey)
@@ -2317,21 +2384,25 @@ class AKApp extends AKBase {
     if (problems.Length > 0)
       return this._hotkeyProblemsResult(problems, action)
 
+    newExclusions := this._newExclusions(exclusions, IsObject(oldEntry) ? oldEntry["exclusions"] : "")
+    if (newExclusions.problem != "")
+      return this._hotkeyProblemsResult(["Window exclusions: " newExclusions.problem], action)
+
     runHotkeyActionFn := this._runHotkeyAction.bind(this)
     this._unbindAssignedHotkeyByRaw(takenEntry["hotKey"])
     if (IsObject(oldEntry))
       this._unbindAssignedHotkeyByRaw(oldEntry["hotKey"])
-    bindResult := this.BindHotkey(hotKey, runHotkeyActionFn, action)
+    bindResult := this.BindHotkey(hotKey, runHotkeyActionFn, action, , newExclusions.text)
     if (bindResult != 0) {
       ; Restore both previous bindings, so nothing changes.
       for restoreEntry in [takenEntry, oldEntry] {
         if (IsObject(restoreEntry) && restoreEntry.Has("hotKey") && restoreEntry.Has("action") && restoreEntry["hotKey"] != "" && restoreEntry["action"] != "")
-          this.BindHotkey(restoreEntry["hotKey"], runHotkeyActionFn, restoreEntry["action"])
+          this.BindHotkey(restoreEntry["hotKey"], runHotkeyActionFn, restoreEntry["action"], , restoreEntry["exclusions"])
       }
       return this._jsonAtomicResult(false, "Hotkey bind failed", Map("problems", ["" bindResult]))
     }
 
-    newEntry := Map("hotKey", "" hotKey, "action", "" action)
+    newEntry := Map("hotKey", "" hotKey, "action", "" action, "exclusions", newExclusions.text)
     if (candidateOldIdx >= 0)
       candidate[candidateOldIdx + 1] := newEntry
     else
@@ -2340,7 +2411,7 @@ class AKApp extends AKBase {
     this.Config.Save()
     this.outputDebugLine(AKApp.LOG_DEBUG, "Config written to disk", Map("source", "core"))
     this.outputDebugLine(AKApp.LOG_DEBUG, "Hotkey moved: " takeFromText " (" takenEntry["action"] ") -> " hotKey " -> " action, Map("source", "hotkeys", "settingRef", Map("page", "hotkeys", "hotKey", hotKey)))
-    return this._jsonAtomicResult(true, "", Map("problems", []))
+    return this._hotkeySavedResult(hotKey)
   }
 
   TogglePlugin(pluginId, enabled) {
@@ -2494,7 +2565,11 @@ class AKApp extends AKBase {
         return false
       }
     }
+    exclusions := Map()
+    for hotkey, actionText in parsed
+      exclusions[hotkey] := this._savedExclusions(hotkey)
     this.Config.HOTKEYS := parsed
+    this._saveExclusions(exclusions)
     return true
   }
 

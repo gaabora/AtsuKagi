@@ -13,6 +13,7 @@
 - `SettingsWindowBounds.ahk` owns the settings window bounds file and fits saved bounds into a current monitor work area.
 - `defaultConfig.ahk` owns shipped configuration defaults.
 - `ActionFormat.ahk` owns the action text (`Name(value, name=value)`, quotes, nested actions), the check of values against the parameter descriptions, the `window` parameter, and the parameter fields for the settings pages. Nothing else reads or writes this text; `ui/src/settings/actionText.ts` follows it.
+- `WindowPatterns.ahk` owns the one matcher for windows (`exe:`, `class:`, `path:`, `title:`), used by `IsInBlocklist` and by hotkey exclusions, and `WindowReader`, the read-only window reads that tests replace. `HotkeyExclusions.ahk` owns the text of `[HOTKEY_EXCLUSIONS]`, the window that `auto` means, and the `HotIf` condition. `ui/src/windows/exclusions.ts` follows both.
 - `DeviceInputWindow.ahk` owns the grouped device screen, separate diagnostics and K20 USB return windows, and one input backend per host. Selection does not stop other running devices. It defers device action calls to a timer.
 - `DeviceInputSessions.ahk` owns independent input sessions, profile lifetime, per-source arming, source loss, and control routing.
 - `DeviceInputBindings.ahk` owns checked-device binding rules, target matching, enable state, and the pending action queue without OS calls.
@@ -63,6 +64,8 @@
 - App suspend calls optional `BeforeAppSuspend()` plugin hooks before hotkeys suspend and optional `AfterAppResume()` hooks after hotkeys resume; hook failures are logged and shown without an AutoHotkey error window.
 - `AKApp.RegisterInputRouter` registers one app-owned router and its binding owner. The native binder skips owned bindings, and saved hotkey changes refresh routed action strings.
 - `AKApp.RegisterKeyLayout` registers one key layout (Swap Buttons Handler). While it is active, `BindHotkey` registers a configured hotkey on the physical keys that now send its key, one native variant per `HotIf` condition, and keeps the configured name as the binding key. `_turnOffHotkey` turns off every variant before it removes the binding. A moved hotkey runs its action with `_translatedRuns`, so `A_ThisHotkey` stays the physical name for actions that wait for the physical release. Overview right-button bindings and router-owned keys are not moved. Recorded hotkeys go through `LogicalHotkeyForRecording`.
+- Window exclusions: `[HOTKEY_EXCLUSIONS]` has the key text of `[HOTKEYS]` and a JSON value, and only hotkeys with exclusions have an entry. Hotkey entries carry their exclusions, so adding, changing, taking, removing and restoring a hotkey moves them with one config save. Only such hotkeys get a condition. It is made at bind time with the lists already read; it only reads and compares windows, writes no log and shows no UI, and an error means the hotkey works. It is combined with the overview right-button condition, and with the condition of each key layout variant in the same variant object, because the layout keeps that object for its own rule. After a list changes, bind the hotkeys that use it again. Router-owned keys, Suspend App and Reload App have no exclusions. An unknown list or a wrong text goes to Logs and the hotkey works.
+- `_nativeHotkey` is the only call of `Hotkey` for configured hotkeys: Windows finds a hotkey only with the same condition object, also to turn it off.
 - `AKApp.RefreshInputOwnedHotkeys` changes only native bindings whose router ownership changed, including the two app control keys. It must not reconfigure the router, rebind unchanged keys, rebuild settings, or run startup validation. Full settings changes can still use the full rebind path.
 - Workspace input lets an alternate prefix own only eligible WASD cycles. Normal modifier events still pass through. The native backend tracks missed releases separately from observed releases.
 - `AKApp.SetAppHotkeysSuspended` is the common suspend/resume path for manual suspend and hotkey recording. Recording also calls `SetInputRecording` to block new workspace ownership.
@@ -108,7 +111,7 @@
 - `AKBase.ShowInfo` uses live `[GENERAL]` notification appearance settings; a timeout of `-1` uses `NotificationDurationMs`.
 - The General settings page owns global notification position, typography, padding, width, corner radius, and border controls.
 - `AKApp.ToolTip` owns the shared custom tooltip GUI behavior while preserving the existing text, position, timeout, and forced-ID API.
-- `SkipIfBlocklisted` passthrough must preserve held mouse-button input so blocked applications can keep native drag behavior.
+- `SkipIfBlocklisted` is for a row with another action in the listed windows. To only switch a hotkey off, use its window exclusions. Its passthrough must preserve held mouse-button input so blocked applications can keep native drag behavior.
 - Windows constants should be named and centralized instead of repeated as unexplained literals when broadly reused.
 
 ## Work Guidance

@@ -440,7 +440,7 @@ Haribol!/
 - Run `AutoHotkey64.exe /ErrorStdOut scripts\UpdateActionCatalog.ahk`. It does not start the app. A new plugin file also goes into the list in `scripts/ActionCatalog.ahk`.
 
 **Blocklist not working:**
-- Verify blocklist name matches entries in config.ini under `[Blocklists]` section.
+- Verify blocklist name matches entries in config.ini under `[BLOCKLISTS]` section.
 - Use exact case: "NoMoveResize" not "nomoreresize".
 
 ---

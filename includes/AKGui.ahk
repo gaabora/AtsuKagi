@@ -108,11 +108,12 @@ class AKGui extends AKBase {
     nw.AddCallbackToScript("ToggleAutomation", (wv, automationId:="") => this.App.ToggleAutomationFromSettings(automationId))
     nw.AddCallbackToScript("ShowLowBatteryOsd", (wv, *) => this.App.ShowLowBatteryOsdFromSettings())
     nw.AddCallbackToScript("ShowTimeUntilSleep", (wv, *) => this.App.ShowTimeUntilSleepFromSettings())
-    nw.AddCallbackToScript("SaveHotkey", (wv, oldHotKey:="", hotKey:="", action:="", allowRiskyHotkeys:=0) => this._saveHotkey(oldHotKey, hotKey, action, allowRiskyHotkeys))
+    nw.AddCallbackToScript("SaveHotkey", (wv, oldHotKey:="", hotKey:="", action:="", allowRiskyHotkeys:=0, exclusions:="") => this._saveHotkey(oldHotKey, hotKey, action, allowRiskyHotkeys, exclusions))
     nw.AddCallbackToScript("RemoveHotkey", (wv, hotKey:="") => this._removeHotkey(hotKey))
-    nw.AddCallbackToScript("AddHotkey", (wv, hotKey:="", action:="", allowRiskyHotkeys:=0) => this._addHotkey(hotKey, action, allowRiskyHotkeys))
+    nw.AddCallbackToScript("AddHotkey", (wv, hotKey:="", action:="", allowRiskyHotkeys:=0, exclusions:="") => this._addHotkey(hotKey, action, allowRiskyHotkeys, exclusions))
     ; New settings page (ui/): moves a hotkey from another action in one step. The legacy page does not use it.
-    nw.AddCallbackToScript("ReplaceHotkey", (wv, oldHotKey:="", hotKey:="", action:="", takeFromHotKey:="", allowRiskyHotkeys:=0) => this.App.ReplaceHotkey(oldHotKey, hotKey, action, takeFromHotKey, allowRiskyHotkeys))
+    nw.AddCallbackToScript("ReplaceHotkey", (wv, oldHotKey:="", hotKey:="", action:="", takeFromHotKey:="", allowRiskyHotkeys:=0, exclusions:="") => this.App.ReplaceHotkey(oldHotKey, hotKey, action, takeFromHotKey, allowRiskyHotkeys, exclusions))
+    nw.AddCallbackToScript("GetOpenWindows", (wv, *) => this.App.GetOpenWindowsForSettings())
     ; New settings page (ui/): the page says when it has unsaved changes, so closing the window asks the page first.
     nw.AddCallbackToScript("SetCloseGuard", (wv, active:=0) => this._setSettingsCloseGuard(active))
     nw.AddCallbackToScript("CheckAction", (wv, action:="") => this.App.CheckActionForSettings(action))
@@ -388,13 +389,6 @@ class AKGui extends AKBase {
     disabledPlugins  := this.App._getDisabledPlugins()
     theme := this.IsDarkTheme() ? "dark" : "light"
 
-    hotkeys := []
-    if (cfg.HOTKEYS) {
-      for k, v in cfg.HOTKEYS {
-        hotkeys.Push(Map("hotKey", "" k, "action", "" v))
-      }
-    }
-
     state := Map(
       "generalPage", this.App.GetGeneralSettingsPage(),
       "plugins", Map(
@@ -405,7 +399,8 @@ class AKGui extends AKBase {
         "pages", this.App.GetPluginSettingsPages()
       ),
       "defaultActionHotkeys", this.App.GetDefaultActionHotkeys(),
-      "hotkeys", hotkeys,
+      "hotkeys", this.App.GetHotkeysForSettings(),
+      "windowLists", this.App.GetWindowListsForSettings(),
       "logs", AKBase.GetUiLogs(),
       "syntheticWorkspaces", this.App.GetSyntheticWorkspaceSettingsSnapshot(),
       "theme", theme,
@@ -478,16 +473,16 @@ class AKGui extends AKBase {
     return this.App.SavePluginSetting(pluginId, key, value)
   }
 
-  _saveHotkey(oldHotKey, hotKey, action, allowRiskyHotkeys:=0) {
-    return this.App.SaveHotkey(oldHotKey, hotKey, action, allowRiskyHotkeys)
+  _saveHotkey(oldHotKey, hotKey, action, allowRiskyHotkeys:=0, exclusions:="") {
+    return this.App.SaveHotkey(oldHotKey, hotKey, action, allowRiskyHotkeys, exclusions)
   }
 
   _removeHotkey(hotKey) {
     return this.App.RemoveHotkey(hotKey)
   }
 
-  _addHotkey(hotKey, action, allowRiskyHotkeys:=0) {
-    return this.App.AddHotkey(hotKey, action, allowRiskyHotkeys)
+  _addHotkey(hotKey, action, allowRiskyHotkeys:=0, exclusions:="") {
+    return this.App.AddHotkey(hotKey, action, allowRiskyHotkeys, exclusions)
   }
 
   _startHotkeyRecording(nw, optionsJson:="") {

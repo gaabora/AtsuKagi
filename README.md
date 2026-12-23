@@ -31,7 +31,7 @@ Notes:
 
 - [ACTION_CATALOG.md](ACTION_CATALOG.md): action reference.
 - [PLUGIN_API.md](PLUGIN_API.md): plugin authoring guide.
-- [BLOCKLIST_GUIDE.md](BLOCKLIST_GUIDE.md): how to exclude certain windows from actions.
+- [BLOCKLIST_GUIDE.md](BLOCKLIST_GUIDE.md): how to switch hotkeys and actions off in some windows.
 
 ## Plugin Overview
 
@@ -65,7 +65,7 @@ These examples come from the current default config.
 | `Win+WheelUp` | `IfThenElse(IsMouseOverWindowTitlebar, GoWithWindowToPrevDesktop(window=cursor), GoToPrevDesktop)` | Switch desktop, or move with hovered window |
 | `CapsLock` | `SwitchKeyboardLayout()` | Switch current keyboard layout |
 | `Ctrl+CapsLock` | `SwitchSelectedTextLayout()` | Convert selected text using a supported installed layout pair |
-| `RButton` | `SkipIfBlocklisted(NoRightClickGesture, EnterGestureMode(1, 4))` | Right-button gesture mode unless excluded by blocklist |
+| `RButton` | `EnterGestureMode(fingers=1, movingThreshold=4)` | Right-button gesture mode, off in the windows of the list NoRightClickGesture |
 | `XButton2` | `EnterGestureMode(4, 4, ToggleTaskView)` | Four-finger gesture mode with Task View fallback |
 
 See the full list in [includes/defaultConfig.ahk](includes\defaultConfig.ahk).

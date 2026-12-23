@@ -1,219 +1,87 @@
-# Window Blocklist System
+# Windows where a hotkey or an action is off
 
-## What is a Blocklist?
+Some programs need a key for themselves: a music editor needs the right mouse button, a terminal needs Ctrl+C. There are two ways to leave such windows alone:
 
-A **blocklist** is a list of window classes or titles that a plugin will intentionally exclude from its actions. It's a configuration-driven mechanism to protect specific applications from being affected by Haribol! features.
+- **Off in these windows**: one hotkey is off in the windows you choose. The program gets the key as if there is no hotkey.
+- **Window lists**: named lists of windows that many hotkeys, and some plugins, can share.
 
-**Simple analogy:** Like a firewall blocklist that says "don't apply this rule to these windows."
+## Switch one hotkey off in some windows
 
-## Why Use Blocklists?
+Open Settings > Hotkeys and click the pencil of the hotkey. The part "Off in these windows" has:
 
-Some applications:
-- Have custom window management you don't want to override (games, RDP, full-screen apps)
-- Intercept hotkeys for their own use (IDEs, terminals)
-- Behave unexpectedly when modified (transparency, moving, resizing)
-- Need to preserve native behavior (keyboard layouts, text input)
+- **Check**: which window is compared.
+  - `Auto`: the window the action works on. That is the window of the action (active or under the cursor); a drag or a gesture works under the cursor. An action without a window uses the keys: under the cursor for a mouse button or the wheel, else the active window.
+  - `Under the cursor`, `Active`: always this window.
+  - `Either`: one of the two is enough.
+- **Programs**: "+ Add open window" shows the open programs, or type a name such as `notepad.exe`. "More conditions" adds a part of the title, a window class or a part of the program path.
+- **Shared lists**: names of window lists.
 
-Blocklists let you disable plugin actions for these apps without disabling the entire plugin.
+The row of the hotkey then says for example "Off in: REAPER.exe".
 
-## How to Configure
+Good to know:
 
-Blocklists are defined in your `config.ini` under the `[Blocklists]` section:
+- In such a window the real key goes to the program, with press, release, drag and double click.
+- For `A & B` hotkeys the first key can stay taken, because other combinations can start with it.
+- Hotkeys that Workspaces handles itself, and the Reload App and Suspend App hotkeys, work in every window.
+
+### In config.ini
+
+The section `[HOTKEY_EXCLUSIONS]` has the same keys as `[HOTKEYS]`. The value is JSON in one line. A hotkey without exclusions has no line here.
 
 ```ini
-[Blocklists]
-NoMoveResize=ahk_class Notepad|ahk_class WordPadClass|ahk_class PuTTY
-NoTransparency=ahk_exe game.exe|ahk_class RDPClient
-NoKeyboardSwitch=ahk_class "MSDEV.1"|ahk_class VirtualConsoleClass
+[HOTKEYS]
+RButton=EnterGestureMode(fingers=1, movingThreshold=4)
+
+[HOTKEY_EXCLUSIONS]
+RButton={"check":"auto","lists":["NoRightClickGesture"],"windows":["exe:reaper.exe","title:Notes"]}
 ```
 
-**Format:**
-- One blocklist per line: `BlocklistName=matcher1|matcher2|matcher3`
-- Each matcher is a [WinTitle parameter](https://www.autohotkey.com/docs/v2.0/misc/WinTitle.htm): `ahk_class ClassName`, `ahk_exe ExeName.exe`, `ahk_pid 12345`, or window title text
+`check` is `auto`, `cursor`, `active` or `either`. The app writes letters that are not English as `\u041F`. A wrong text or an unknown list name goes to the Logs page, and the hotkey works.
 
-**Example entries:**
+## Window lists
+
+The lists are in the section `[BLOCKLISTS]`, one list per line, with commas between the windows:
+
+```ini
+[BLOCKLISTS]
+NoMoveResize=Progman, Shell_TrayWnd
+NoRightClickGesture=exe:REAPER.exe
+Games=exe:game.exe, path:\Games\, title:Chess
 ```
-NoMoveResize=ahk_class Notepad|ahk_class WordPadClass|ahk_exe notepad.exe
-NoRightClickGesture=ahk_class ConsoleWindowClass
-NoVirtualDesktopSwitch=ahk_class TscShellContainerClass  ; RDP window
+
+| Entry | A window fits when |
+|---|---|
+| `exe:name.exe` | its program file has this name |
+| `class:Name` or only `Name` | its window class has this name |
+| `path:part` | the full path of its program contains this text |
+| `title:part` | its title contains this text |
+
+Upper and lower case are the same. One entry that fits is enough. An entry cannot contain a comma.
+
+Two lists belong to plugins: `NoMoveResize` (windows that Window Stash leaves alone) and `NoCtrlCHotkey` (windows where Text Locale Manager does not send Ctrl+C). The app adds them again when they are missing. A list with the name `Global` holds windows that no window action changes.
+
+## Run another action in some windows
+
+`SkipIfBlocklisted(list, action, fallback)` runs `fallback` when the window under the cursor is in the list, else `action`. To only switch a hotkey off, use "Off in these windows" instead.
+
+```ini
+#j=SkipIfBlocklisted(Games, GoToNextDesktop, ShowAppInfo)
 ```
 
-## How Plugins Use Blocklists
-
-### For Plugin Developers
-
-In your plugin action, check if the target window is blocklisted:
+## For plugin developers
 
 ```autohotkey
-MyMoveAction(hwnd:=0) {
-  if (hwnd = 0)
-    WinGetActiveTitle(&hwnd)
-  
-  ; Skip if window is in "NoMoveResize" blocklist
-  if (this.IsWindowBlocklisted(hwnd, "NoMoveResize"))
-    return  ; Silently skip
-  
-  ; Proceed with moving the window
-  WinMove(newX, newY, , , "ahk_id " hwnd)
-}
+if (this.IsInBlocklist("NoMoveResize", hwnd))
+  return
 ```
 
-### For Users (In Config)
+Without a window handle `IsInBlocklist` uses the window under the cursor. `includes/WindowPatterns.ahk` is the only code that compares windows with patterns; the exclusions of hotkeys use it too (`includes/HotkeyExclusions.ahk`).
 
-Wrap actions with `SkipIfBlocklisted` to exclude blocklisted windows:
+## When it does not work
 
-```ini
-#j=SkipIfBlocklisted(NoMoveResize, MoveWindowToPrevDesktop())
-#k=SkipIfBlocklisted(NoMoveResize, MoveWindowToNextDesktop())
-^+Up=SkipIfBlocklisted(NoTransparency, IncreaseWindowTransparency(32))
-#Tab=SkipIfBlocklisted(NoVirtualDesktopSwitch, GoToNextDesktop())
-```
+1. Look at the Logs page for a warning about the hotkey or the list name.
+2. `ShowWindowInfo` (default `Win+Alt+I`) shows the class and the program of a window. Compare it with the entry.
+3. Try `Either` for Check: then the active window and the window under the cursor both count.
+4. Changes in the settings window work at once. After you change `config.ini` by hand, reload the app.
 
-This reads as: **"Bind hotkey #J to MoveWindowToPrevDesktop, but skip this action if the window is in the NoMoveResize blocklist."**
-
-## Blocklist Matching Rules
-
-A window matches a blocklist if **any** of its properties match **any** entry in the blocklist.
-
-**Examples:**
-
-Config:
-```ini
-NoMoveResize=ahk_class Notepad|ahk_exe game.exe|Game Title
-```
-
-Matching:
-- ✅ Window with class `Notepad` → matched
-- ✅ Process `game.exe` with any class/title → matched
-- ✅ Window with title "Game Title" (exact or substring) → matched
-- ❌ `Explorer.exe` → not matched
-- ❌ `Notepad` title but different class → depends on class match (if any)
-
-## Common Blocklists
-
-Here are blocklist patterns recommended for different plugins:
-
-### WindowManager Plugin
-```ini
-NoMoveResize=ahk_class Notepad|ahk_class ConsoleWindowClass|ahk_class TscShellContainerClass
-NoTransparency=ahk_exe vlc.exe|ahk_exe foobar2000.exe
-```
-(Don't move/resize terminals, RDP; don't make media players transparent)
-
-### VirtualDesktopManager Plugin
-```ini
-NoVirtualDesktopSwitch=ahk_class TscShellContainerClass|ahk_class "MSDEV.1"|ahk_class AIMP3_RemoteWindow
-```
-(Don't switch desktops while in RDP, IDE fullscreen, or audio player)
-
-### TextLocaleManager Plugin
-```ini
-NoKeyboardSwitch=ahk_class ConsoleWindowClass|ahk_class "PuTTY"|ahk_class MSVS_MainWindow
-```
-(Don't switch layouts in terminals or IDEs with custom input)
-
-### TouchGesturesSimulator Plugin
-```ini
-NoGestureMode=ahk_exe game.exe|ahk_class UnityWndClass|ahk_class "Source 2"
-```
-(Don't simulate touches in games)
-
-## Tips
-
-1. **Start minimal.** Only blocklist windows that actually break. Overly broad blocklists make plugins less useful.
-
-2. **Test carefully.** Add entries one by one and test each plugin action:
-   ```
-   WinActivate("app to exclude")
-   ; Now test the action—it should skip silently
-   ```
-
-3. **Use class names when possible.** More reliable than window titles (titles can change).
-   ```
-   ahk_class ConsoleWindowClass  ← Good, stable
-   Command Prompt              ← Bad, can change if user renames
-   ```
-
-4. **Check class name with debugging.** Hold Alt+F12 in the app and use the Window Spy tool that comes with AutoHotkey to see exact class/process names.
-
-5. **One action, one blocklist.** If plugin has multiple related actions, create separate blocklists if they have different exclusion needs:
-   ```
-   NoMoveResize=...
-   NoTransparency=...
-   NoMinimize=...
-   ```
-   Then each action checks its own blocklist.
-
-## Example Workflow
-
-1. **Configure a hotkey:**
-   ```ini
-   #j=SkipIfBlocklisted(NoMoveResize, IncreaseWindowTransparency(32))
-   ```
-
-2. **Add blocklist matching apps you don't want affected:**
-   ```ini
-   [Blocklists]
-   NoMoveResize=ahk_exe game.exe|ahk_class VLC
-   ```
-
-3. **Test:**
-   - Activate a whitelisted app → press #J → window becomes transparent ✅
-   - Activate game.exe → press #J → nothing happens (blocklisted) ✅
-
-4. **Refine:** If some game still gets affected, add its class to blocklist and test again.
-
-## Debugging Blocklists
-
-If a blocklist isn't working:
-
-1. **Verify syntax in config.ini:**
-   - Check for typos in section header `[Blocklists]`
-   - No leading/trailing spaces around `=` and `|`
-   - Correct `ahk_class`/`ahk_exe` prefix
-
-2. **Check window properties:**
-   - Use AHK Window Spy (Alt+F12) to get exact class/process
-   - Copy-paste exact strings to blocklist config
-
-3. **Verify plugin is using correct blocklist name:**
-   - Config has `NoMoveResize=...`
-   - But action checks `IsWindowBlocklisted(hwnd, "WrongName")` ← typo!
-
-4. **Reload config:**
-   - Close and reopen settings UI
-   - Or re-run script
-
-5. **Enable debug logging:**
-   - Open settings UI → Logs tab
-   - Watch debug output for `IsWindowBlocklisted()` results
-
-Example debug output:
-```
-IsWindowBlocklisted: nopad.exe NOT in NoMoveResize blocklist → allowed
-IsWindowBlocklisted: game.exe in NoMoveResize blocklist → BLOCKED
-```
-
-## Advanced: Programmatic Blocklist Checking
-
-From plugin code:
-
-```autohotkey
-; Check if current window is blocklisted
-if (this.IsWindowBlocklisted(hwnd, "NoMoveResize")) {
-  ; Gracefully handle blocklisted window
-  return this.ShowInfo("This window is protected from moving", "Blocklisted")
-}
-
-; Check if in any specific blocklist
-if (this.IsInBlocklist("NoVirtualDesktopSwitch", hwnd)) {
-  ;Do something else
-}
-```
-
----
-
-**See also:**
-- `ACTION_CATALOG.md` for all available actions
-- `PLUGIN_API.md` for plugin development
-- `config.ini.example` for full configuration reference
+See also `ACTION_CATALOG.md` for the actions and `PLUGIN_API.md` for plugins.

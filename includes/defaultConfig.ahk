@@ -57,15 +57,25 @@ ProcessBlocklistsConfigSection(configSection) {
   ;   class:ClassName    - match by window class (explicit)
   ;   exe:Process.exe    - match by process executable name
   ;   path:substring     - match substring in process full path
+  ;   title:substring    - match substring in window title
   SetPropIfNotExist(configSection, "NoMoveResize"      , "WorkerW, Progman, Shell_TrayWnd, Shell_SecondaryTrayWnd, TscShellContainerClass") ; TODO need to add some prefix symbol for builtin named blocklists and make them readonly for users, so they can be updated with software update, when user trying to edit builtin list, it should create users named blocklist with similar name but without that symbol, and users list should implicitly auto inherit records from builtin blocklist so no duplicated records can be added.
   SetPropIfNotExist(configSection, "NoCtrlCHotkey"     , "class:ConsoleWindowClass, class:PuTTY")
-  SetPropIfNotExist(configSection, "NoRightClickGesture", "exe:REAPER.exe")
+}
+
+; Lists of a new config. The user can rename or delete them, so they do not come back like the ones above, which plugins use.
+GetDefaultWindowLists() {
+  return Map("NoRightClickGesture", "exe:REAPER.exe")
+}
+
+; Windows where a default hotkey is off, as in [HOTKEY_EXCLUSIONS].
+GetDefaultHotkeyExclusions() {
+  return Map("RButton", '{"check":"auto","lists":["NoRightClickGesture"],"windows":[]}')
 }
 
 GetDefaultHotkeysConfig() {
   config := Map()
   config["#Esc"]         := 'Run("scrnsave.scr /s")'
-  config["RButton"]      := "SkipIfBlocklisted(NoRightClickGesture, EnterGestureMode(1, 4))"
+  config["RButton"]      := "EnterGestureMode(fingers=1, movingThreshold=4)"
   config["XButton2"]     := "EnterGestureMode(4, 4, ToggleTaskView)"
 
   config["#!i"]          := "ShowWindowInfo(window=cursor)"
