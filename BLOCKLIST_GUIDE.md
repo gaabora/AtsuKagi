@@ -40,7 +40,14 @@ RButton={"check":"auto","lists":["NoRightClickGesture"],"windows":["exe:reaper.e
 
 ## Window lists
 
-The lists are in the section `[BLOCKLISTS]`, one list per line, with commas between the windows:
+Open Settings > Hotkeys > Window lists to add, rename, edit and delete lists. A row says which hotkeys use the list.
+
+- A change works at once for all hotkeys that use the list.
+- A new name goes to every hotkey that uses the list, also to the text of its action.
+- A deleted list goes out of the hotkeys, so they work in its windows again. The question before it names these hotkeys.
+- Lists that a plugin uses keep their name and cannot be deleted. Their windows can change.
+
+In `config.ini` the lists are in the section `[BLOCKLISTS]`, one list per line, with commas between the windows:
 
 ```ini
 [BLOCKLISTS]

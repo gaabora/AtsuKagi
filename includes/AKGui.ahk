@@ -114,6 +114,8 @@ class AKGui extends AKBase {
     ; New settings page (ui/): moves a hotkey from another action in one step. The legacy page does not use it.
     nw.AddCallbackToScript("ReplaceHotkey", (wv, oldHotKey:="", hotKey:="", action:="", takeFromHotKey:="", allowRiskyHotkeys:=0, exclusions:="") => this.App.ReplaceHotkey(oldHotKey, hotKey, action, takeFromHotKey, allowRiskyHotkeys, exclusions))
     nw.AddCallbackToScript("GetOpenWindows", (wv, *) => this.App.GetOpenWindowsForSettings())
+    nw.AddCallbackToScript("SaveWindowList", (wv, oldName:="", name:="", windowsJson:="[]") => this.App.SaveWindowList(oldName, name, windowsJson))
+    nw.AddCallbackToScript("DeleteWindowList", (wv, name:="") => this.App.DeleteWindowList(name))
     ; New settings page (ui/): the page says when it has unsaved changes, so closing the window asks the page first.
     nw.AddCallbackToScript("SetCloseGuard", (wv, active:=0) => this._setSettingsCloseGuard(active))
     nw.AddCallbackToScript("CheckAction", (wv, action:="") => this.App.CheckActionForSettings(action))

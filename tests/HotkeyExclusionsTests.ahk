@@ -347,4 +347,78 @@ class HotkeyExclusionsTests {
       for hotkeyText in GetDefaultHotkeyExclusions()
          Yunit.Assert(GetDefaultHotkeysConfig().Has(hotkeyText))
    }
+
+   T18_ListNamesAndTexts() {
+      for name in ["Games", "My list 2", "a-b_c.d", "Global"]
+         Yunit.Assert(WindowLists.NameProblem(name, ["Audio"]) = "", name)
+      for name in ["", "a=b", "[x]", "a,b", ";a", "a;b", "audio", "Has", "delete", "ToString", "__Item", "__pIniSection_Data", "global", "nomoveresize", "a`nb", " a"]
+         Yunit.Assert(WindowLists.NameProblem(name, ["Audio"]) != "", "refused: " name)
+      Yunit.Assert(WindowLists.Write(["exe:a.exe", "Notepad", " title: My notes "]).text = "exe:a.exe, class:Notepad, title:My notes")
+      Yunit.Assert(WindowLists.Write([]).problem = "" && WindowLists.Write(["title:a, b"]).problem != "" && WindowLists.Write([Map()]).problem != "")
+      Yunit.Assert(!WindowLists.IsSavable("a" Chr(0x4E2D) Chr(0x0E01) Chr(0x05D0)), "letters of many languages at once do not fit one code page")
+   }
+
+   T19_EditingAListBindsItsHotkeysAgain() {
+      text := Json("active", ["Audio"], [])
+      app := ExclusionAppFake(Map("F24", "Plain", "F23", "Plain"), Map("F24", text))
+      app.Bind("F24", "Plain", text)
+      app.Bind("F23", "Plain")
+      app._windows.activeNow := 2
+      Yunit.Assert(app.Works("F24"))
+      reply := jsongo.Parse(app.SaveWindowList("Audio", "Audio", '["exe:notepad.exe"]'))
+      Yunit.Assert(reply["ok"] && app.Saves = 1 && app.Config["BLOCKLISTS"]["Audio"] = "exe:notepad.exe" && app.SavedExclusion("F24") = text)
+      Yunit.Assert(!app.Works("F24") && app.Works("F23") && app.Native.Count = 2, "the new windows work at once")
+      Yunit.Assert(reply["windowLists"][1]["windows"][1] = "exe:notepad.exe" && reply["hotkeys"].Length = 2)
+      Yunit.Assert(jsongo.Parse(app.SaveWindowList("", "Empty", "[]"))["ok"] && app.Config["BLOCKLISTS"].Has("Empty"))
+   }
+
+   T20_RenameGoesToEveryHotkey() {
+      text := Json("auto", ["Other", "Audio"], ["exe:x.exe"])
+      nested := "Outer(first=SkipIfBlocklisted(Audio, Plain), blocklistText=Audio)"
+      app := ExclusionAppFake(Map("F24", "Plain", "F23", nested, "F22", "Plain", "F21", "SkipIfBlocklisted(Audio, Plain, Drag)"), Map("F24", text, "F22", "{broken Audio"), Map("Audio", "exe:reaper.exe", "Other", "x", "NoMoveResize", "Progman"))
+      app._actionRegistry["SkipIfBlocklisted"] := Map("action", "SkipIfBlocklisted", "params", [Map("name", "blocklistName", "type", "string"), Map("name", "actionString", "type", "action"), Map("name", "fallbackAction", "type", "action", "default", "")])
+      app._actionRegistry["Outer"] := Map("action", "Outer", "params", [Map("name", "first", "type", "action"), Map("name", "blocklistText", "type", "string", "default", "")])
+      for name in ["SkipIfBlocklisted", "Outer"]
+         app.AvailableActions[name] := app.AvailableActions["Plain"]
+      Yunit.Assert(jsongo.Parse(app.SaveWindowList("Audio", "Music", '["exe:reaper.exe"]'))["ok"])
+      Yunit.Assert(app.Saves = 1 && !app.Config["BLOCKLISTS"].Has("Audio") && app.Config["BLOCKLISTS"].Has("Music"))
+      Yunit.Assert(app.SavedExclusion("F24") = Json("auto", ["Other", "Music"], ["exe:x.exe"]) && app.SavedExclusion("F22") = "{broken Audio")
+      Yunit.Assert(app.Config.HOTKEYS["F23"] = "Outer(first=SkipIfBlocklisted(blocklistName=Music, actionString=Plain), blocklistText=Audio)", app.Config.HOTKEYS["F23"])
+      Yunit.Assert(app.Config.HOTKEYS["F21"] = "SkipIfBlocklisted(blocklistName=Music, actionString=Plain, fallbackAction=Drag)", app.Config.HOTKEYS["F21"])
+      Yunit.Assert(app.Config.HOTKEYS["F22"] = "Plain" && app.Native.Count = 3, "only hotkeys that use the list are bound again")
+   }
+
+   T21_DeleteTakesTheListOutOfHotkeys() {
+      only := Json("auto", ["Audio"], [])
+      app := ExclusionAppFake(Map("F24", "Plain", "F23", "Plain"), Map("F24", only, "F23", Json("either", ["Audio"], ["title:x"])))
+      app.Bind("F24", "Plain", only)
+      app._windows.activeNow := 1
+      Yunit.Assert(!app.Works("F24") && jsongo.Parse(app.DeleteWindowList("Audio"))["ok"])
+      Yunit.Assert(app.Works("F24") && app.Conditions("F24") = 0 && app.SavedExclusion("F24") = "" && app.SavedExclusion("F23") = Json("either", [], ["title:x"]) && app.Saves = 1)
+   }
+
+   T22_ListsOfPluginsAndWrongInputStay() {
+      app := ExclusionAppFake(, , Map("NoMoveResize", "Progman", "NoCtrlCHotkey", "", "Audio", "x"))
+      for reply in [app.SaveWindowList("NoMoveResize", "Other", "[]"), app.DeleteWindowList("NoCtrlCHotkey"), app.DeleteWindowList("Missing"), app.SaveWindowList("Missing", "A", "[]")
+         , app.SaveWindowList("", "audio", "[]"), app.SaveWindowList("Audio", "Audio", "wrong"), app.SaveWindowList("Audio", "Audio", '["title:a,b"]')]
+         Yunit.Assert(!jsongo.Parse(reply)["ok"] && jsongo.Parse(reply)["error"] != "", reply)
+      Yunit.Assert(!app.Saves && app.Config["BLOCKLISTS"].Count = 3 && app.Config["BLOCKLISTS"]["Audio"] = "x")
+      Yunit.Assert(jsongo.Parse(app.SaveWindowList("NoMoveResize", "NoMoveResize", '["class:Progman","exe:a.exe"]'))["ok"] && jsongo.Parse(app.SaveWindowList("Audio", "AUDIO", "[]"))["ok"], "the windows of a plugin list and the case of an own name can change")
+      for list in app.GetWindowListsForSettings()
+         Yunit.Assert((list["usedBy"] != "") = (list["name"] = "NoMoveResize" || list["name"] = "NoCtrlCHotkey"))
+   }
+
+   T23_ListsInTheConfigFile() {
+      path := A_Temp "\Haribol-lists-test-" DllCall("GetCurrentProcessId", "UInt") ".ini"
+      try {
+         FileAppend("[BLOCKLISTS]`nAudio=exe:reaper.exe`nOther=x`n[HOTKEYS]`nF24=Plain`n[HOTKEY_EXCLUSIONS]`nF24=" Json("auto", ["Audio"], []) "`n", path)
+         app := ExclusionAppFake()
+         app.Config := IniFile(path)
+         Yunit.Assert(jsongo.Parse(app.SaveWindowList("Audio", "My music", '["exe:reaper.exe","title:a = b; c"]'))["ok"])
+         again := IniFile(path)
+         Yunit.Assert(again["BLOCKLISTS"]["My music"] = "exe:reaper.exe, title:a = b; c" && !again["BLOCKLISTS"].Has("Audio") && again["BLOCKLISTS"]["Other"] = "x")
+         Yunit.Assert(again["HOTKEY_EXCLUSIONS"]["F24"] = Json("auto", ["My music"], []) && again["HOTKEYS"]["F24"] = "Plain")
+      } finally
+         try FileDelete(path)
+   }
 }

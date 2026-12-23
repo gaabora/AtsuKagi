@@ -1,6 +1,7 @@
 #Include TrayIconActions.ahk
 #Include ActionFormat.ahk
 #Include HotkeyExclusions.ahk
+#Include WindowLists.ahk
 #Include ..\plugins\SyntheticWorkspaces\SettingsDescriptor.ahk
 #Include ..\plugins\SyntheticWorkspaces\SettingsService.ahk
 #Include ..\plugins\SyntheticWorkspaces\Windows\StateFileBackend.ahk
@@ -982,7 +983,7 @@ class AKApp extends AKBase {
     return hotkeys
   }
 
-  ; Window lists of [BLOCKLISTS] for the settings page: Map("name", "windows").
+  ; Window lists of [BLOCKLISTS] for the settings page: Map("name", "windows"), and "usedBy" for a list that keeps its name.
   GetWindowListsForSettings() {
     lists := []
     if (this.Config.Has("BLOCKLISTS")) {
@@ -990,10 +991,96 @@ class AKApp extends AKBase {
         windowTexts := []
         for pattern in WindowPatterns.ParseList(listText)
           windowTexts.Push(pattern.kind ":" pattern.text)
-        lists.Push(Map("name", "" listName, "windows", windowTexts))
+        lists.Push(Map("name", "" listName, "windows", windowTexts, "usedBy", WindowLists.FIXED.Get("" listName, "")))
       }
     }
     return lists
+  }
+
+  ; Adds a list (oldName "") or saves another name and other windows. A new name goes to every hotkey that uses the list, in the same save.
+  SaveWindowList(oldName, name, windowsJson) {
+    oldName := Trim("" oldName)
+    name := Trim("" name)
+    lists := this._windowLists()
+    if (oldName != "" && !lists.Has(oldName))
+      return this._jsonAtomicResult(false, "This list does not exist any more: " oldName)
+    if (oldName != "" && WindowLists.FIXED.Has(oldName) && !(name == oldName))
+      return this._jsonAtomicResult(false, "This list keeps its name. " WindowLists.FIXED[oldName])
+    if (oldName != "")
+      lists.Delete(oldName)
+    windowTexts := 0
+    try windowTexts := jsongo.Parse("" windowsJson)
+    written := windowTexts is Array ? WindowLists.Write(windowTexts) : {text: "", problem: "The windows of the list could not be read."}
+    problem := WindowLists.NameProblem(name, lists)
+    if (problem = "")
+      problem := written.problem
+    if (problem != "")
+      return this._jsonAtomicResult(false, problem)
+    lists[name] := written.text
+    return this._saveWindowLists(lists, oldName = "" ? name : oldName, name)
+  }
+
+  ; Deletes a list, also from the exclusions of hotkeys. An action text keeps the name: a list that does not exist has no windows.
+  DeleteWindowList(name) {
+    name := Trim("" name)
+    lists := this._windowLists()
+    if (!lists.Has(name))
+      return this._jsonAtomicResult(false, "This list does not exist any more: " name)
+    if (WindowLists.FIXED.Has(name))
+      return this._jsonAtomicResult(false, "This list cannot be deleted. " WindowLists.FIXED[name])
+    lists.Delete(name)
+    return this._saveWindowLists(lists, name, "")
+  }
+
+  _windowLists() {
+    lists := Map()
+    if (this.Config.Has("BLOCKLISTS")) {
+      for listName, listText in this.Config["BLOCKLISTS"]
+        lists["" listName] := "" listText
+    }
+    return lists
+  }
+
+  ; Saves the lists and the hotkeys that use changedName, which is newName now ("" when it is deleted). Then it binds these hotkeys again, because a condition holds the windows it was made with.
+  _saveWindowLists(lists, changedName, newName) {
+    entries := this._hotkeyEntriesFromConfig()
+    changedEntries := []
+    definitionOf := (actionName) => this._actionRegistry.Get(actionName, 0)
+    for entry in entries {
+      isUsed := false
+      if (value := HotkeyExclusions.Read(entry["exclusions"]).value) {
+        listNames := []
+        for listName in value["lists"] {
+          isUsed := isUsed || listName == changedName
+          if (!(listName == changedName))
+            listNames.Push(listName)
+          else if (newName != "")
+            listNames.Push(newName)
+        }
+        if (isUsed && !(newName == changedName)) {
+          value["lists"] := listNames
+          entry["exclusions"] := HotkeyExclusions.Write(value)
+        }
+      }
+      if (newName != "" && !(newName == changedName)) {
+        actionText := WindowLists.RenameInAction(entry["action"], changedName, newName, definitionOf)
+        isUsed := isUsed || !(actionText == entry["action"])
+        entry["action"] := actionText
+      }
+      if (isUsed)
+        changedEntries.Push(entry)
+    }
+    this.Config["BLOCKLISTS"] := lists
+    if (changedEntries.Length)
+      this._saveHotkeyEntries(entries)
+    this.Config.Save()
+    runHotkeyActionFn := this._runHotkeyAction.Bind(this)
+    for entry in changedEntries {
+      this._unbindAssignedHotkeyByRaw(entry["hotKey"])
+      this.BindHotkey(entry["hotKey"], runHotkeyActionFn, entry["action"], , entry["exclusions"])
+    }
+    this.outputDebugLine(AKApp.LOG_NOTICE, (newName = "" ? "Window list deleted: " : "Window list saved: ") (newName = "" || newName == changedName ? changedName : changedName " -> " newName), Map("source", "hotkeys"))
+    return this._jsonAtomicResult(true, "", Map("windowLists", this.GetWindowListsForSettings(), "hotkeys", this.GetHotkeysForSettings()))
   }
 
   ; Open programs for "Add open window". It only reads.
