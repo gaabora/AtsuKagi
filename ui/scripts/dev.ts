@@ -21,7 +21,7 @@ async function rebuild(): Promise<void> {
     queued = false;
     const started = performance.now();
     try {
-      assets = await bundle(true);
+      assets = await bundle(true).catch(error => /Could not resolve/.test(`${error}`) ? bundleInNewProcess() : Promise.reject(error));
       failure = "";
       console.log(`Built in ${Math.round(performance.now() - started)} ms.`);
     } catch (error) {
@@ -33,6 +33,14 @@ async function rebuild(): Promise<void> {
   for (const client of clients) {
     try { client.enqueue(encoder.encode("data: reload\n\n")); } catch { clients.delete(client); }
   }
+}
+
+/** A build in a new process sees packages that changed after this server started, for example after a vendor/shared update. */
+async function bundleInNewProcess(): Promise<{ js: string; css: string }> {
+  const child = Bun.spawn([process.execPath, join(root, "scripts", "bundle-dev.ts")], { cwd: root, stdout: "pipe", stderr: "pipe" });
+  const [text, errors, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+  if (code !== 0) throw new Error(errors.trim() || "The bundle failed.");
+  return JSON.parse(text);
 }
 
 function reply(text: string, type: string): Response {
@@ -114,35 +122,70 @@ async function readDrives(): Promise<Response> {
   return new Response(text, { headers });
 }
 
-await rebuild();const server = Bun.serve({
-  hostname: "127.0.0.1",
-  port,
-  async fetch(request, current) {
-    const url = new URL(request.url);
-    const { pathname } = url;
-    if (pathname === "/reload") {
-      current.timeout(request, 0);
-      let client: ReadableStreamDefaultController<Uint8Array>;
-      const events = new ReadableStream<Uint8Array>({
-        start(controller) { client = controller; clients.add(client); client.enqueue(encoder.encode(": open\n\n")); },
-        cancel() { clients.delete(client); },
-      });
-      return new Response(events, { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-store" } });
-    }
-    if (pathname === "/" || pathname === "/index.html") {
-      if (failure) return reply(`<!doctype html><title>Build failed</title><pre>${Bun.escapeHTML(failure)}</pre>${RELOAD}`, "text/html");
-      return reply((await Bun.file(join(root, "index.html")).text()).replace("</head>", `${RELOAD}</head>`), "text/html");
-    }
-    if (pathname === "/__dev/state") return readSnapshot();
-    if (pathname === "/__dev/metrics") return readMetrics(url.searchParams.get("request") ?? "");
-    if (pathname === "/__dev/drives") return readDrives();
-    if (pathname === "/__dev/automations") return readAutomations();
-    if (pathname === "/assets/settings.js") return reply(assets.js, "text/javascript");
-    if (pathname === "/assets/settings.css") return reply(assets.css, "text/css");
-    return new Response("Not found", { status: 404 });
-  },
-});
+await rebuild();
 
+function serve(): ReturnType<typeof Bun.serve> {
+  return Bun.serve({
+    hostname: "127.0.0.1",
+    port,
+    async fetch(request, current) {
+      const url = new URL(request.url);
+      const { pathname } = url;
+      if (pathname === "/reload") {
+        current.timeout(request, 0);
+        let client: ReadableStreamDefaultController<Uint8Array>;
+        const events = new ReadableStream<Uint8Array>({
+          start(controller) { client = controller; clients.add(client); client.enqueue(encoder.encode(": open\n\n")); },
+          cancel() { clients.delete(client); },
+        });
+        return new Response(events, { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-store" } });
+      }
+      if (pathname === "/" || pathname === "/index.html") {
+        if (failure) return reply(`<!doctype html><title>Build failed</title><pre>${Bun.escapeHTML(failure)}</pre>${RELOAD}`, "text/html");
+        return reply((await Bun.file(join(root, "index.html")).text()).replace("</head>", `${RELOAD}</head>`), "text/html");
+      }
+      if (pathname === "/__dev/state") return readSnapshot();
+      if (pathname === "/__dev/metrics") return readMetrics(url.searchParams.get("request") ?? "");
+      if (pathname === "/__dev/drives") return readDrives();
+      if (pathname === "/__dev/automations") return readAutomations();
+      if (pathname === "/assets/settings.js") return reply(assets.js, "text/javascript");
+      if (pathname === "/assets/settings.css") return reply(assets.css, "text/css");
+      return new Response("Not found", { status: 404 });
+    },
+  });
+}
+
+/** True when the page on the port is a Haribol preview, started by someone else or by an earlier start. */
+async function previewAnswers(): Promise<boolean> {
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(2000) });
+    return /Haribol/.test(await response.text());
+  } catch { return false; }
+}
+
+/**
+ * A busy port does not stop the start. When a Haribol preview already answers there, that page works the same, so this one waits and takes
+ * the port when the other one stops. Anything else on the port is an error with a clear message.
+ */
+async function listen(): Promise<ReturnType<typeof Bun.serve>> {
+  let told = false;
+  for (;;) {
+    try { return serve(); } catch (error) {
+      if ((error as { code?: string }).code !== "EADDRINUSE") throw error;
+      if (!told) {
+        if (!(await previewAnswers())) {
+          console.error(`Port ${port} is used by another program. Stop it, or set HARIBOL_UI_DEV_PORT to a free port.`);
+          process.exit(1);
+        }
+        console.log(`A Haribol preview already runs at http://127.0.0.1:${port}/ and answers there. This one takes the port when that one stops.`);
+        told = true;
+      }
+      await Bun.sleep(2000);
+    }
+  }
+}
+
+const server = await listen();
 let timer: ReturnType<typeof setTimeout> | undefined;
 function changed(): void {
   clearTimeout(timer);
