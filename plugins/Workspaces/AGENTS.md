@@ -17,6 +17,7 @@ Eight workspaces and an overview, without a panel, tray, tiles or wallpaper. It 
 - Moves use SWP_ASYNCWINDOWPOS: a slow program never holds the switch. The plan after a move uses `_hidden`, not the position that Windows reports, because the move can still be on its way.
 - The snap distance is in pixels of the map, because the hand works on the map. The resize resistance is in pixels of the desktop.
 - A drag changes only the size of the real window. `MoveWindow` sets its place at the end.
+- There is one page window for the whole run (`Prepare`, about 0.6 s, 3 s after the start). Its start waits for messages, so a key can run `Open` in it: `_isPreparing` stops a second page, which the overview would forget on the screen above all windows. `Open` does nothing until the page is made.
 - The page gets all pointer and key events. For a drag it only tells that a button went down; then AutoHotkey reads the pointer itself, so a drag does not wait for messages.
 - The quick position key sets place and size. With the sticky key too, the windows at that place make room. There is no tile mode and nothing is stored: tiles are windows that touch.
 - A window that is wholly behind a larger one comes above it on the map (`_liftCovered`), so the user can take it. The desktop does not change: the picture fades with the zoom. A window that the user drags goes to the top on the desktop too (`Raise`).

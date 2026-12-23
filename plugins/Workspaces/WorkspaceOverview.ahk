@@ -34,6 +34,7 @@ class WorkspaceOverview {
     this._busy := false
     this._gui := 0
     this._view := 0
+    this._isPreparing := false
     this._refreshTimer := ObjBindMethod(this, "_refresh")
     DllCall("LoadLibrary", "Str", "dwmapi.dll")
     OnError(ObjBindMethod(this, "_onError"), -1)
@@ -50,13 +51,18 @@ class WorkspaceOverview {
   }
 
   ; Start the page before the first open, because it takes about 0.6 s.
+  ; The start waits for messages, so the timer of Prepare and a key of Open can run in it. Without the flag both make a page, and the one that the overview forgets stays on the screen.
   Prepare() {
-    if (!this._view)
-      this._view := WorkspaceView(ObjBindMethod(this, "_onPageMessage"))
+    if (this._view || this._isPreparing)
+      return
+    this._isPreparing := true
+    try this._view := WorkspaceView(ObjBindMethod(this, "_onPageMessage"))
+    finally this._isPreparing := false
   }
 
   Open() {
-    if (this.IsOpen || this._busy)
+    ; The page is not ready yet: a second start now would make a second page.
+    if (this.IsOpen || this._busy || this._isPreparing)
       return
     this._busy := true
     try {
