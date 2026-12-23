@@ -10,6 +10,8 @@
 - `Yunit/` is bundled third-party test infrastructure.
 - `RunAllTests.ahk` runs all suites through Yunit stdout mode for CLI/task output.
 - `RunAllTestsGui.ahk` opens each suite in Yunit window mode for manual GUI review.
+- Never use the runners, or a suite that sends real input or shows or focuses windows, while the user works on this desktop. Read a suite first and run suites by name. `SyntheticWorkspacesInputBackendTests.ahk` sends real CapsLock, letter, Enter and Escape keys; `SyntheticWorkspacesPlacementTests.ahk` and `WindowManagerTests.ahk` show windows or take the focus. Both runners include them. Known failure, cause not checked yet: `SyntheticWorkspacesInputBackendTests.T16_RealExtraKeysAndPrimaryKeysShareOneOverviewRoute` (2026-12-23).
+- `HotkeyExclusionsTests.ahk` checks the window matcher, the exclusions of hotkeys, their saves and their binding with fake windows and a fake `Hotkey`/`HotIf`. It sets no hotkey and reads no window.
 - `CliWarnings.ahk` sends default load warnings to stdout without changing the main script path. `RunAllTests.ahk` injects it for validation and execution, and skips a suite if its load check reports a warning or error.
 - Scripts that tests, probes, or Haribol start as their own process use `#NoTrayIcon`. `Yunit.ahk` has it for every suite. A stopped process leaves its icon in the notification area until the pointer goes over it. Only the main program has an icon.
 - `CliWarningsTests.ahk` uses small test-owned scripts to check warning capture and unchanged script paths and arguments.
@@ -36,7 +38,7 @@
 - `SyntheticWorkspacesPerformanceProbe.ahk --cli` measures one cold native scan and three warm scans with aggregate counts and phase times. Its `--cli --logical` mode measures startup, a simulated move, and projection without UI icons, using native reads but fake placement, events, host, timers, and file writes. Both modes use a hidden child and a 30-second parent timeout; neither may change user windows, input, or saved state. Do not compare summary-only timings with per-window progress output from the discovery probe.
 - `SyntheticWorkspacesInputTests.ahk` and `InputRouterTests.ahk` use fake clocks and input to check the portable session and router.
 - `SyntheticWorkspacesInputIntegrationTests.ahk` uses fake app/backend services and an in-memory IniFile section to check binding ownership and cleanup. Its backend double inherits native key-alias reads and release-guard notification logic but never starts native input, hotkeys, or timers.
-- `SyntheticWorkspacesInputBackendTests.ahk` uses real AHK callbacks and its own edit window, with controlled physical snapshots. These checks do not claim to generate hardware key input.
+- `SyntheticWorkspacesInputBackendTests.ahk` uses real AHK callbacks and its own edit window, with controlled physical snapshots. It sends real keys to its own window and takes the focus.
 - `SyntheticWorkspacesFastTapTests.ahk` uses real backend/router methods with prepared physical state. It calls no native Start, hotkey registration, observer, or input injection, and uses no windows. Both default runners include it.
 - `SyntheticWorkspacesIdentityTests.ahk` and `SyntheticWorkspacesStateSchemaTests.ahk` use portable records and validated state maps.
 - `SyntheticWorkspacesStateStoreTests.ahk` uses fake clocks plus native file operations only on its own temporary files. `SyntheticWorkspacesPersistenceTests.ahk` uses fake windows and fresh runtimes, not the user's application session.
