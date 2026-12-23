@@ -44,6 +44,10 @@ export interface HostBridge {
   replaceHotkey(oldHotKey: string, hotKey: string, action: string, takeFromHotKey: string, allowRiskyHotkeys?: boolean, exclusions?: WindowExclusions): Promise<HostResult>;
   /** The open programs, one entry for each (read only). */
   getOpenWindows(): Promise<OpenWindowsReply>;
+  /** Saves a shared window list; oldName "" adds one. A new name goes to every hotkey that uses the list. The reply has the new windowLists and hotkeys. */
+  saveWindowList(oldName: string, name: string, windows: string[]): Promise<HostResult>;
+  /** Deletes a shared window list, also from the hotkeys that use it. The reply is the same. */
+  deleteWindowList(name: string): Promise<HostResult>;
   /** Checks an action text and saves nothing. ok is false when parameterProblems has entries. */
   checkAction(action: string): Promise<HostResult>;
   startHotkeyRecording(options: unknown): Promise<HostResult>;
@@ -163,6 +167,8 @@ export class AhkHostBridge implements HostBridge {
   removeHotkey(hotKey: string) { return this.callParsed("RemoveHotkey", `${hotKey || ""}`); }
   replaceHotkey(oldHotKey: string, hotKey: string, action: string, takeFromHotKey: string, allowRiskyHotkeys = false, exclusions?: WindowExclusions) { return this.callParsed("ReplaceHotkey", `${oldHotKey || ""}`, `${hotKey || ""}`, `${action || ""}`, `${takeFromHotKey || ""}`, allowRiskyHotkeys ? 1 : 0, exclusions ? JSON.stringify(exclusions) : ""); }
   async getOpenWindows(): Promise<OpenWindowsReply> { return await this.callParsed("GetOpenWindows") as OpenWindowsReply; }
+  saveWindowList(oldName: string, name: string, windows: string[]) { return this.callParsed("SaveWindowList", oldName, name, JSON.stringify(windows)); }
+  deleteWindowList(name: string) { return this.callParsed("DeleteWindowList", name); }
   checkAction(action: string) { return this.callParsed("CheckAction", `${action || ""}`); }
   startHotkeyRecording(options: unknown) { return this.callParsed("StartHotkeyRecording", JSON.stringify(options)); }
   async stopHotkeyRecording() { return this.call("StopHotkeyRecording"); }

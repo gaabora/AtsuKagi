@@ -6,6 +6,7 @@ import { exampleActionProblems } from "./actionCheck";
 import { actionCatalog } from "../actions/actionForm";
 import type { FieldDescriptor, HotkeyEntry, OpenWindowsReply, SettingsState, WindowExclusions } from "../settings/types";
 import { hasExclusions } from "../windows/exclusions";
+import { listNameProblem, renameList } from "../windows/lists";
 import type { Automation, AutomationRuntime } from "../automations/types";
 import type { MetricsReply, MetricsRequest } from "../metrics/history";
 import { exampleDriveVolumes, exampleMetrics } from "../metrics/examples";
@@ -297,6 +298,30 @@ export class BrowserMockBridge implements HostBridge {
 
   /** Example windows, also for the snapshot of the running app: the preview never shows the real windows. */
   async getOpenWindows(): Promise<OpenWindowsReply> { return { ok: true, windows: exampleOpenWindows() }; }
+
+  /** Puts the changed lists and the hotkeys that use changedName in one save, as AKApp._saveWindowLists. An action text keeps the old name in the preview. */
+  private changeWindowLists(changedName: string, newName: string, windows: string[] | null): HostResult {
+    const result = this.change(data => {
+      const lists = (data.state.windowLists ?? []).filter(list => list.name !== changedName);
+      if (windows) lists.push({ name: newName, windows: [...windows], usedBy: data.state.windowLists?.find(list => list.name === changedName)?.usedBy ?? "" });
+      data.state.windowLists = lists.sort((first, second) => first.name < second.name ? -1 : 1);
+      for (const entry of data.state.hotkeys ?? []) {
+        if (!entry.exclusions?.lists.includes(changedName)) continue;
+        const exclusions = renameList(entry.exclusions, changedName, newName);
+        if (hasExclusions(exclusions)) entry.exclusions = exclusions; else delete entry.exclusions;
+      }
+    });
+    return result.ok ? structuredClone({ ok: true, windowLists: this.data.windowLists, hotkeys: this.data.hotkeys }) : result;
+  }
+
+  async saveWindowList(oldName: string, name: string, windows: string[]): Promise<HostResult> {
+    const failure = this.saveError("The list was not saved.");
+    if (failure) return failure;
+    const problem = listNameProblem(name, oldName, this.data.windowLists ?? []);
+    return problem ? { ok: false, error: problem } : this.changeWindowLists(oldName || name, name, windows);
+  }
+
+  async deleteWindowList(name: string): Promise<HostResult> { return this.saveError("The list was not deleted.") ?? this.changeWindowLists(name, "", null); }
 
   async saveHotkey(oldHotKey: string, hotKey: string, action: string, allowRiskyHotkeys?: boolean, exclusions?: WindowExclusions): Promise<HostResult> {
     const failure = this.saveError("The hotkey was not saved.") ?? this.riskyFailure(hotKey, allowRiskyHotkeys, oldHotKey) ?? this.actionFailure(action);

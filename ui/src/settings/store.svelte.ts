@@ -3,7 +3,7 @@ import { isOk, type HostBridge, type HostResult } from "../host/HostBridge";
 import { actionCatalog, catalogLookup } from "../actions/actionForm";
 import { hasExclusions, readExclusions } from "../windows/exclusions";
 import { actionNameOf } from "./actionText";
-import type { ApplyStateOptions, FieldDescriptor, FieldValue, HotkeyEntry, LogEntry, ParameterProblem, SettingsPageDescriptor, SettingsState, WindowExclusions } from "./types";
+import type { ApplyStateOptions, FieldDescriptor, FieldValue, HotkeyEntry, LogEntry, ParameterProblem, SettingsPageDescriptor, SettingsState, WindowExclusions, WindowList } from "./types";
 
 export const GENERAL_PAGE = "general";
 export const PLUGINS_PAGE = "plugins";
@@ -297,6 +297,26 @@ export class SettingsStore {
     if (this.state) this.state.hotkeys = (this.state.hotkeys ?? []).filter(entry => `${entry.hotKey}`.trim() !== raw);
     return { ok: true };
   }
+
+  // --- Shared window lists ---
+
+  /** The reply of the host has the lists and the hotkeys after the change. */
+  private async changeLists(call: () => Promise<HostResult>, fallback: string): Promise<SaveResult> {
+    let result: HostResult;
+    try {
+      result = await call();
+    } catch (error) {
+      result = { ok: false, error: (error as Error).message };
+    }
+    if (!isOk(result)) return { ok: false, error: hostError(result, fallback) };
+    if (this.state && Array.isArray(result.windowLists)) this.state.windowLists = result.windowLists as WindowList[];
+    if (this.state && Array.isArray(result.hotkeys)) this.state.hotkeys = result.hotkeys as HotkeyEntry[];
+    return { ok: true };
+  }
+
+  /** oldName "" adds a list. */
+  saveWindowList(oldName: string, name: string, windows: string[]) { return this.changeLists(() => this.bridge.saveWindowList(oldName, name, windows), "The list was not saved. Try again."); }
+  deleteWindowList(name: string) { return this.changeLists(() => this.bridge.deleteWindowList(name), "The list was not deleted. Try again."); }
 
   /** Closes the window after the leave guard agrees, so an unsaved draft is not lost. */
   async closeSettings(): Promise<void> {

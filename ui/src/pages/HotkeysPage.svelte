@@ -5,6 +5,7 @@
   import { onMount, tick, untrack } from "svelte";
   import Button from "@karatala/ui/UiButton.svelte";
   import Dropdown from "@karatala/ui/UiDropdown.svelte";
+  import TabSurface from "@karatala/ui/UiTabSurface.svelte";
   import ActionEditor from "../actions/ActionEditor.svelte";
   import { actionWords, missingParameters, readAction, writeAction } from "../actions/actionForm";
   import HotkeyControl from "../hotkeys/HotkeyControl.svelte";
@@ -13,15 +14,32 @@
   import { confirmation } from "../overlays/confirm.svelte";
   import { actionNameOf } from "../settings/actionText";
   import { humanizeHotkey, humanizeLabel } from "../settings/hotkeys";
-  import type { SaveResult } from "../settings/store.svelte";
+  import { HOTKEYS_PAGE, type SaveResult } from "../settings/store.svelte";
   import type { ParameterProblem, PluginAction, WindowExclusions } from "../settings/types";
   import { autoCheck, exclusionWords, noExclusions, sameExclusions } from "../windows/exclusions";
   import ExclusionsEditor from "../windows/ExclusionsEditor.svelte";
+  import WindowListsPanel from "../windows/WindowListsPanel.svelte";
   import { useAppContext } from "../context";
 
   const { store, recorder } = useAppContext();
+  const ids = $props.id();
   const PENCIL = "M3 17.25V21h3.75L17.81 9.94l-3.75-3.75zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75z";
   const PLUS = "M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z";
+
+  const TABS = [{ value: "keys", label: "Hotkeys" }, { value: "lists", label: "Window lists" }] as const;
+  let tab = $state<typeof TABS[number]["value"]>("keys");
+  // A search or log target is a hotkey, so its tab must be open.
+  $effect(() => { if (store.reveal?.page === HOTKEYS_PAGE) tab = "keys"; });
+
+  /** Each tab has its own editor with a leave guard, which asks before changed values are lost. */
+  async function openTab(next: typeof tab): Promise<void> {
+    if (next === tab || store.leaveGuard && !(await store.leaveGuard({ page: HOTKEYS_PAGE }))) return;
+    adding = false;
+    draft = null;
+    tab = next;
+    await tick();
+    document.getElementById(`${ids}-tab-${next}`)?.focus();
+  }
 
   const catalog = $derived(store.actionCatalog);
   const byName = $derived(new Map(catalog.map(item => [item.key, item])));
@@ -223,6 +241,16 @@
       <h1>Hotkeys</h1>
       <p>All key bindings. Click the keys to change them, the pencil to change the action and its values, the cross to remove the binding.</p>
     </header>
+    <div class="ui-tab-row hotkeys-tabs" role="tablist" aria-label="Hotkeys and window lists">
+      {#each TABS as entry (entry.value)}
+        <TabSurface selected={tab === entry.value}>
+          <button type="button" role="tab" id={`${ids}-tab-${entry.value}`} aria-selected={tab === entry.value} aria-controls={`${ids}-panel`} tabindex={tab === entry.value ? 0 : -1}
+            onclick={() => openTab(entry.value)}
+            onkeydown={event => { if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return; event.preventDefault(); void openTab(tab === "keys" ? "lists" : "keys"); }}>{entry.label}</button>
+        </TabSurface>
+      {/each}
+    </div>
+    {#if tab === "keys"}
     <div class="hotkeys-toolbar">
       <input class="hotkeys-filter" type="search" placeholder="Filter by key or action" aria-label="Filter hotkeys" spellcheck="false" bind:value={filter} onkeydown={event => { if (event.key === "Escape" && filter) { event.preventDefault(); event.stopPropagation(); filter = ""; } }} />
       <span class="hotkeys-count" aria-live="polite">{filter.trim() ? `${shown.length} of ${rows.length}` : `${rows.length} ${rows.length === 1 ? "binding" : "bindings"}`}</span>
@@ -237,7 +265,13 @@
         <Button text="Cancel" onclick={() => adding = false} />
       </div>
     {/if}
+    {/if}
   </div>
+
+  <div role="tabpanel" id={`${ids}-panel`} aria-labelledby={`${ids}-tab-${tab}`}>
+  {#if tab === "lists"}
+    <WindowListsPanel />
+  {:else}
 
   {#if draft?.staged}
     <section class="shortcut-item is-editing shortcut-staged" aria-label="New hotkey">
@@ -276,12 +310,15 @@
       {/each}
     </div>
   {/if}
+  {/if}
+  </div>
 </div>
 
 <style>
   /* The top stays in place over the scrolling list; it covers the top padding of .settings-content. */
   .hotkeys-top { position: sticky; top: -8px; z-index: 5; margin: -8px 0 0; padding: 8px 0 8px; background: var(--theme-workbench-background); }
   .hotkeys-top .page-header { padding-bottom: 8px; }
+  .hotkeys-tabs { margin-bottom: 8px; }
   .hotkeys-toolbar { display: flex; align-items: center; gap: 8px; }
   .hotkeys-filter { flex: 1 1 auto; min-width: 120px; max-width: 360px; }
   .hotkeys-count { flex: 1 1 auto; color: var(--theme-workbench-muted); font-size: var(--ui-font-small); white-space: nowrap; }
@@ -293,17 +330,6 @@
   .shortcut-list { margin: 4px 0 8px; }
   .shortcut-group { margin-bottom: 16px; }
   .shortcut-group h3 { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--theme-workbench-muted); }
-  .shortcut-item { border-radius: var(--karatala-radius-control, 5px); }
-  .shortcut-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; min-height: 30px; padding: 3px 8px; border-radius: var(--karatala-radius-control, 5px); }
-  .shortcut-item:nth-child(even):not(.is-editing) { background: color-mix(in srgb, var(--theme-workbench-foreground) 4%, transparent); }
-  .shortcut-item:not(.is-editing):hover, .shortcut-item:not(.is-editing):focus-within { background: color-mix(in srgb, var(--theme-workbench-foreground) 8%, transparent); }
-  .shortcut-item.is-editing { background: color-mix(in srgb, var(--theme-workbench-foreground) 6%, transparent); outline: 1px solid color-mix(in srgb, var(--theme-workbench-border) 70%, transparent); }
-  .shortcut-label { display: grid; min-width: 0; }
-  .shortcut-label > span, .shortcut-label > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .shortcut-label > small { color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
-  .shortcut-controls { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px; min-width: 0; }
-  .shortcut-editor { padding: 4px 0 8px; border-top: 1px solid color-mix(in srgb, var(--theme-workbench-border) 50%, transparent); }
-  .shortcut-editor-footer { display: flex; justify-content: flex-end; gap: 6px; padding: 4px 8px 0; }
   .shortcut-staged { margin: 4px 0 12px; }
   .shortcut-staged-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 6px 8px; }
   .shortcut-staged-head small { color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }

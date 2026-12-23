@@ -21,8 +21,8 @@
     onOpenWindows(): Promise<OpenWindowsReply>;
   } = $props();
 
-  const listOf = (name: string) => lists.find(list => list.name.toLowerCase() === name.toLowerCase());
-  const listChoices = $derived(lists.filter(list => !value.lists.some(name => name.toLowerCase() === list.name.toLowerCase())).map(list => ({ value: list.name, label: `${list.name}${list.windows.length ? `: ${list.windows.map(patternWords).join(", ")}` : " (empty)"}` })));
+  const listOf = (name: string) => lists.find(list => list.name === name);
+  const listChoices = $derived(lists.filter(list => !value.lists.includes(list.name)).map(list => ({ value: list.name, label: `${list.name}${list.windows.length ? `: ${list.windows.map(patternWords).join(", ")}` : " (empty)"}` })));
   const note = $derived(prefixKeyNote(hotkey));
 </script>
 

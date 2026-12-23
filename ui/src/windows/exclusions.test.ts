@@ -3,6 +3,7 @@ import { catalogLookup, type CatalogAction } from "../actions/actionForm";
 import type { PluginAction, WindowExclusions } from "../settings/types";
 import { SettingsStore } from "../settings/store.svelte";
 import { createFakeBridge, sampleState } from "../../test/fake-bridge";
+import { listNameProblem, listUsers, renameList } from "./lists";
 import { addText, autoCheck, exclusionWords, makePattern, patternWords, prefixKeyNote, readExclusions, readPattern, sameExclusions } from "./exclusions";
 
 const item = (action: PluginAction): CatalogAction => ({ key: action.action, label: action.action, group: "Test", action });
@@ -10,6 +11,7 @@ const lookup = catalogLookup([
   item({ action: "Plain", params: [] }),
   item({ action: "OnWindow", params: [{ key: "window", type: "window", default: "active" }] }),
   item({ action: "Drag", params: [], target: "cursor" }),
+  item({ action: "SkipIfBlocklisted", params: [{ key: "blocklistName", type: "string" }, { key: "actionString", type: "action" }] }),
 ]);
 const off = (windows: string[], lists: string[] = [], check: WindowExclusions["check"] = "auto"): WindowExclusions => ({ check, lists, windows });
 
@@ -67,6 +69,37 @@ describe("exclusions of a hotkey", () => {
     expect(readExclusions(undefined)).toBeUndefined();
     expect(readExclusions({ check: "auto", lists: [], windows: [] })).toBeUndefined();
     expect(readExclusions({ check: "wrong", lists: ["Games"] } as unknown as WindowExclusions)).toEqual(off([], ["Games"]));
+  });
+});
+
+describe("shared lists", () => {
+  test("the users of a list: exclusions and action texts, also nested", () => {
+    const entries = [{ hotKey: "F1", action: "Plain()", exclusions: off([], ["Games"]) }, { hotKey: "F2", action: "SkipIfBlocklisted(Other, SkipIfBlocklisted(blocklistName=Games, actionString=Plain))" }, { hotKey: "F3", action: "Plain()", exclusions: off(["title:Games"]) }];
+    expect(listUsers("Games", entries, lookup)).toEqual({ off: ["F1"], inAction: ["F2"] });
+  });
+
+  test("a name is free, short and simple", () => {
+    const lists = [{ name: "Games", windows: [] }];
+    expect(listNameProblem("My list 2", "", lists)).toBe("");
+    expect(listNameProblem("GAMES", "Games", lists)).toBe("");
+    for (const wrong of ["", "games", "a=b", "a,b", "[x]", "x".repeat(61)]) expect(listNameProblem(wrong, "", lists)).not.toBe("");
+  });
+
+  test("a rename keeps the place, a deleted list goes away", () => {
+    expect(renameList(off(["exe:a.exe"], ["A", "B", "C"]), "B", "New").lists).toEqual(["A", "New", "C"]);
+    expect(renameList(off([], ["A"]), "A", "")).toEqual(off([]));
+  });
+
+  test("the store shows the lists and hotkeys of the reply, and keeps the old ones after a failure", async () => {
+    let reply: Record<string, unknown> = { ok: true, windowLists: [{ name: "New", windows: [] }], hotkeys: [{ hotKey: "F1", action: "FirstAction()", exclusions: off([], ["New"]) }] };
+    const store = new SettingsStore(createFakeBridge({ saveWindowList: async () => reply, deleteWindowList: async () => reply }));
+    store.applyState({ ...sampleState(), windowLists: [{ name: "Old", windows: [] }] });
+    expect((await store.saveWindowList("Old", "New", [])).ok).toBe(true);
+    expect(store.state?.windowLists?.[0]?.name).toBe("New");
+    expect(store.hotkeyEntries[0]?.exclusions?.lists).toEqual(["New"]);
+    reply = { ok: false, error: "no" };
+    expect(await store.deleteWindowList("New")).toEqual({ ok: false, error: "no" });
+    expect(store.state?.windowLists?.length).toBe(1);
   });
 });
 

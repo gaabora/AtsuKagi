@@ -339,6 +339,63 @@ async function checkExclusions(page: Page, row: (hotkey: string) => string, edit
   await sleep(150);
 }
 
+/** The Window lists tab: add, rename (hotkeys follow), lists of plugins, delete with the names of the hotkeys, unsaved changes, and search from this tab. */
+async function checkWindowLists(page: Page, row: (hotkey: string) => string): Promise<void> {
+  const tab = (name: string) => page.click(`[...document.querySelectorAll(".hotkeys-tabs [role='tab']")].find(item => item.textContent.trim() === "${name}")`, `Lists: tab ${name}`);
+  const list = (name: string) => `document.querySelector('.shortcut-row[data-window-list="${name}"]')`;
+  const listText = (name: string) => page.eval<string>(`${list(name)}?.textContent ?? ""`);
+  const button = (text: string) => `[...document.querySelectorAll(".window-lists button")].find(button => button.textContent.trim() === "${text}")`;
+  const answer = async (text: string) => { await page.click(`[...document.querySelectorAll("button")].find(button => button.textContent.trim() === "${text}" && !button.closest(".window-lists"))`, `Lists: answer ${text}`); await sleep(300); };
+  const name = `document.querySelector(".list-name input")`;
+  const typeName = async (text: string) => { await page.click(name, "Lists: name"); await page.eval(`${name}.select()`); await page.send("Input.insertText", { text }); await sleep(80); };
+  const gesture = "^XButton2";
+
+  await tab("Window lists");
+  check(/Window Stash/.test(await listText("NoMoveResize")) && await page.eval<boolean>(`!${list("NoMoveResize")}.querySelector(".list-delete")`), "Lists: a list of a plugin says what uses it and has no delete button");
+  check(/Hotkeys: .*Mouse Button 5/.test(await listText("NoRightClickGesture")), `Lists: a list names its hotkeys (${await listText("NoRightClickGesture")})`);
+  await page.click(`${list("NoMoveResize")}?.querySelector(".shortcut-change-action")`, "Lists: edit a list of a plugin");
+  check(await page.eval<boolean>(`${name}?.disabled === true && document.querySelectorAll(".window-lists .window-chip").length === 2`), "Lists: the name of a plugin list stays, its windows can change");
+  await press(page, "Escape");
+  await sleep(150);
+
+  await page.click(button("Add list"), "Lists: Add list");
+  await sleep(150);
+  await typeName("nomoveresize");
+  await page.click(button("Save"), "Lists: Save a used name");
+  check(await page.eval<boolean>(`/already a list/.test(document.querySelector(".list-error")?.textContent ?? "")`), "Lists: a used name says why");
+  await typeName("Games");
+  await page.click(`document.querySelector(".window-lists .program-name")`, "Lists: program");
+  await page.send("Input.insertText", { text: "game.exe" });
+  await press(page, "Enter");
+  await page.click(button("Save"), "Lists: Save a new list");
+  await sleep(300);
+  check(/game\.exe/.test(await listText("Games")), `Lists: the new list is in the page (${await listText("Games")})`);
+
+  await page.click(`${list("NoRightClickGesture")}?.querySelector(".shortcut-change-action")`, "Lists: edit");
+  await sleep(150);
+  await typeName("Audio programs");
+  await tab("Hotkeys");
+  check(await page.eval<boolean>(`/changes that are not saved/.test(document.body.textContent) && !!document.querySelector(".window-lists")`), "Lists: another tab asks about a changed list");
+  await answer("Save");
+  await sleep(200);
+  check(await page.eval<string>(`${row(gesture)}?.querySelector(".shortcut-off")?.textContent ?? ""`) === "Off in: list Audio programs", "Lists: after a rename the hotkey has the new name");
+
+  await tab("Window lists");
+  await page.click(`${list("Audio programs")}?.querySelector(".list-delete")`, "Lists: delete");
+  await sleep(200);
+  check(await page.eval<boolean>(`/will work there again: .*Mouse Button 5/.test(document.querySelector(".ui-confirm-popover")?.textContent ?? "")`), "Lists: deleting a used list names its hotkeys");
+  await answer("Delete list");
+  check(await page.eval<boolean>(`!${list("Audio programs")}`), "Lists: the deleted list is gone");
+  // A search result that is only on the Hotkeys page opens the hotkeys again and shows its row.
+  await page.click(`document.querySelector('input[type="search"][aria-label^="Search settings"], input[role="combobox"][type="search"]')`, "Lists: search box");
+  await page.send("Input.insertText", { text: "ShowAppInfo" });
+  await sleep(300);
+  await press(page, "Enter");
+  await sleep(400);
+  check(await page.eval<boolean>(`!document.querySelector(".window-lists") && !!document.querySelector('.setting-highlight .shortcut-label, .setting-highlight.shortcut-row, .shortcut-row .setting-highlight, .shortcut-row:has(:focus)')`), "Lists: a search result of a hotkey opens the hotkeys and shows the row");
+  check(await page.eval<string>(`${row(gesture)}?.querySelector(".shortcut-off")?.textContent ?? "none"`) === "none", "Lists: the hotkey of a deleted list works in every window");
+}
+
 async function openPage(page: Page, name: string): Promise<boolean> {
   const selector = `[...document.querySelectorAll(".nav-item")].find(item => item.textContent.trim() === ${JSON.stringify(name)})`;
   if (!(await page.click(selector, `navigation ${name}`))) return false;
@@ -475,6 +532,7 @@ async function main(): Promise<void> {
       check(actionAfter && actionAfter !== actionBefore && !(await page.eval<boolean>(`!!document.querySelector(".shortcut-item.is-editing")`)), `Hotkeys: Win+Alt+Up gets another action (${actionBefore} to ${actionAfter}, chosen "${chosen}")`);
     }
     await checkExclusions(page, row, editorButton);
+    await checkWindowLists(page, row);
     await checkActionEditor(page, row, savedText, editorAction, editorButton);
     const removed = "^!+F12";
     if (await page.click(`${row(removed)}?.querySelector(".hotkey-remove")`, "Hotkeys: remove Ctrl+Alt+Shift+F12")) {

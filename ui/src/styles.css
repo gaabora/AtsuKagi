@@ -32,3 +32,16 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: var(--theme-
 /* Rows of a card as in the Rachana Keyboard shortcuts: no lines between them, every second row is a little darker. */
 .settings-group .setting-row { margin: 0 -8px; padding: 5px 8px; border-radius: var(--karatala-radius-control, 5px); }
 .settings-group :nth-child(odd of .setting-row) { background: color-mix(in srgb, var(--theme-workbench-foreground) 4%, transparent); }
+
+/* Rows of the hotkey list and of the window lists, as in the Rachana shortcut list (themes/dialogs.css): two columns, alternate shading, the open editor under its row. */
+.shortcut-item { border-radius: var(--karatala-radius-control, 5px); }
+.shortcut-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; min-height: 30px; padding: 3px 8px; border-radius: var(--karatala-radius-control, 5px); }
+.shortcut-item:nth-child(even):not(.is-editing) { background: color-mix(in srgb, var(--theme-workbench-foreground) 4%, transparent); }
+.shortcut-item:not(.is-editing):hover, .shortcut-item:not(.is-editing):focus-within { background: color-mix(in srgb, var(--theme-workbench-foreground) 8%, transparent); }
+.shortcut-item.is-editing { background: color-mix(in srgb, var(--theme-workbench-foreground) 6%, transparent); outline: 1px solid color-mix(in srgb, var(--theme-workbench-border) 70%, transparent); }
+.shortcut-label { display: grid; min-width: 0; }
+.shortcut-label > span, .shortcut-label > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shortcut-label > small { color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
+.shortcut-controls { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px; min-width: 0; }
+.shortcut-editor { padding: 4px 0 8px; border-top: 1px solid color-mix(in srgb, var(--theme-workbench-border) 50%, transparent); }
+.shortcut-editor-footer { display: flex; justify-content: flex-end; gap: 6px; padding: 4px 8px 0; }

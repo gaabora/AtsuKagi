@@ -56,8 +56,8 @@ export interface WindowExclusions { check: "auto" | "cursor" | "active" | "eithe
 /** routed: an input router owns the keys, so there are no window exclusions. */
 export interface HotkeyEntry { hotKey: string; action: string; exclusions?: WindowExclusions; routed?: boolean | number }
 
-/** A shared window list ([BLOCKLISTS]). */
-export interface WindowList { name: string; windows: string[] }
+/** A shared window list ([BLOCKLISTS]). usedBy says which part of the app needs the list by its name, so the name stays; "" for the lists of the user. */
+export interface WindowList { name: string; windows: string[]; usedBy?: string }
 
 /** One open program. pattern is ready for a list: "exe:notepad.exe", or "title:..." for a store app. */
 export interface OpenWindow { program: string; title: string; pattern: string }
