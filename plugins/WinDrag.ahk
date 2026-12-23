@@ -1,5 +1,6 @@
 #Include ..\lib\WindowEdgeSnap.ahk
 #Include ..\lib\WindowInfo.ahk
+#Include ..\includes\WindowLists.ahk
 #Include ..\lib\DragTrace.ahk
 
 class WinDrag extends AKPlugin {
@@ -1204,7 +1205,7 @@ class WinDrag extends AKPlugin {
 
     className := ""
     try className := WinGetClass("ahk_id " hwnd)
-    if (WindowInfo.IsShellClass(className) || className = "Button" || className = "SysPager")
+    if (WindowLists.FitsBuiltIn(hwnd) || className = "Button" || className = "SysPager")
       return true
 
     processName := ""

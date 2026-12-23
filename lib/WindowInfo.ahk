@@ -2,27 +2,6 @@
 class WindowInfo {
   static DWMWA_EXTENDED_FRAME_BOUNDS := 9
   static DWMWA_CLOAKED := 14
-  ; Named lists of the window classes of Windows itself. A program cannot move or resize these windows well, and they are on all workspaces. Plugins use these lists and keep no own copies.
-  static SHELL_CLASSES := Map(
-    "Desktop", ["Progman", "WorkerW"],
-    "Taskbar", ["Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland", "TaskListThumbnailWnd"],
-    ; The classic start menu (DV2ControlHost), and the new start menu and search.
-    "StartMenu", ["DV2ControlHost", "Windows.UI.Core.CoreWindow"],
-    ; Alt+Tab of Windows 10, Windows 11 and the old one. Before and after it, an empty ForegroundStaging window has the focus for a moment.
-    "Switcher", ["MultitaskingViewFrame", "XamlExplorerHostIslandWindow", "TaskSwitcherWnd", "ForegroundStaging"])
-
-  ; True when the class is in one of the named lists. Without names, all lists count.
-  static IsShellClass(windowClass, listNames*) {
-    if (!listNames.Length)
-      listNames := ["Desktop", "Taskbar", "StartMenu", "Switcher"]
-    for listName in listNames {
-      for shellClass in this.SHELL_CLASSES[listName] {
-        if (windowClass = shellClass)
-          return true
-      }
-    }
-    return false
-  }
 
   ; True when Windows hides the window without the hidden style. A failed read gives false.
   static IsCloaked(windowHwnd) {

@@ -405,7 +405,23 @@ class HotkeyExclusionsTests {
       Yunit.Assert(!app.Saves && app.Config["BLOCKLISTS"].Count = 3 && app.Config["BLOCKLISTS"]["Audio"] = "x")
       Yunit.Assert(jsongo.Parse(app.SaveWindowList("NoMoveResize", "NoMoveResize", '["class:Progman","exe:a.exe"]'))["ok"] && jsongo.Parse(app.SaveWindowList("Audio", "AUDIO", "[]"))["ok"], "the windows of a plugin list and the case of an own name can change")
       for list in app.GetWindowListsForSettings()
-         Yunit.Assert((list["usedBy"] != "") = (list["name"] = "NoMoveResize" || list["name"] = "NoCtrlCHotkey"))
+         Yunit.Assert((list["usedBy"] != "") = (list["name"] = "NoMoveResize" || list["name"] = "NoCtrlCHotkey" || list.Has("builtIn")))
+   }
+
+   T22a_BuiltInListsCannotChange() {
+      app := ExclusionAppFake()
+      windows := {ClassName: (reader, hwnd) => hwnd = 1 ? "Shell_TrayWnd" : hwnd = 2 ? "DV2ControlHost" : "Notepad"}
+      Yunit.Assert(WindowLists.FitsBuiltIn(1, ["Taskbar"], windows) && !WindowLists.FitsBuiltIn(1, ["StartMenu"], windows) && WindowLists.FitsBuiltIn(2, , windows) && !WindowLists.FitsBuiltIn(3, , windows))
+      for reply in [app.SaveWindowList("Taskbar", "Taskbar", "[]"), app.SaveWindowList("Taskbar", "Mine", "[]"), app.DeleteWindowList("StartMenu"), app.SaveWindowList("", "taskbar", "[]")]
+         Yunit.Assert(!jsongo.Parse(reply)["ok"], reply)
+      Yunit.Assert(!app.Saves && !app.Config["BLOCKLISTS"].Has("Taskbar"))
+      lists := app.GetWindowListsForSettings()
+      Yunit.Assert(lists[1]["name"] = "Audio" && lists[lists.Length]["builtIn"] && lists.Length = 1 + WindowLists.BUILT_IN.Count)
+      other := ExclusionAppFake()
+      other.Bind("F23", "Plain", Json("auto", ["Taskbar"], []))
+      for log in other.Logs
+         Yunit.Assert(!InStr(log.text, "does not exist"), log.text)
+      Yunit.Assert(other.Conditions("F23") = 1, "a hotkey can use a built-in list")
    }
 
    T23_ListsInTheConfigFile() {

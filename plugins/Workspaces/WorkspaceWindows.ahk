@@ -1,4 +1,4 @@
-#Include ..\..\lib\WindowInfo.ahk
+#Include ..\..\includes\WindowLists.ahk
 ; The Windows part: lists, hides, shows and focuses windows. Another operating system needs its own class with the same methods.
 class WorkspaceWindows {
   ; A hidden window keeps its size and height and goes this far to the right, outside every monitor. The place is known from the number alone, so a window is never lost, also after a crash.
@@ -31,7 +31,7 @@ class WorkspaceWindows {
       try windowClass := WinGetClass(windowHwnd)
       catch
         continue
-      if (WorkspaceWindows.SKIPPED_CLASSES.Has(windowClass) || WindowInfo.IsShellClass(windowClass))
+      if (WorkspaceWindows.SKIPPED_CLASSES.Has(windowClass) || WindowLists.FitsBuiltIn(windowHwnd))
         continue
       ; The taskbar, Alt+Tab, and a tooltip or thumbnail that the taskbar owns belong to no workspace.
       if (this.IsShell(root))
@@ -162,15 +162,8 @@ class WorkspaceWindows {
 
   Exists(windowHwnd) => DllCall("IsWindow", "Ptr", windowHwnd)
 
-  ; The taskbar, the start menu and Alt+Tab. They are on all workspaces.
-  IsShell(windowHwnd) {
-    if (!windowHwnd)
-      return false
-    try windowClass := WinGetClass(windowHwnd)
-    catch
-      return false
-    return WindowInfo.IsShellClass(windowClass, "Taskbar", "StartMenu", "Switcher")
-  }
+  ; The taskbar, the tray, the start menu and Alt+Tab (built-in window lists). They are on all workspaces.
+  IsShell(windowHwnd) => WindowLists.FitsBuiltIn(windowHwnd, ["Taskbar", "Tray", "StartMenu", "AltTab"])
 
   ; A closed tray flyout of Windows is often only cloaked (DWMWA_CLOAKED 14): it still counts as visible, but the user cannot see it.
   IsShown(windowHwnd) {

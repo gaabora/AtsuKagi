@@ -1,4 +1,5 @@
 #Include ..\lib\WindowInfo.ahk
+#Include ..\includes\WindowLists.ahk
 #Include ..\includes\ActionFormat.ahk
 
 class WindowManager extends AKPlugin {
@@ -414,8 +415,7 @@ class WindowManager extends AKPlugin {
 
   IsMouseOverTaskbar() { ;;;
     MouseGetPos(, , &hwnd)
-    try return WindowInfo.IsShellClass(WinGetClass(hwnd), "Taskbar")
-    return false
+    return WindowLists.FitsBuiltIn(hwnd, ["Taskbar", "Tray"])
   }
 
   IsMouseOverWindowTitlebar() { ;;;
@@ -623,7 +623,7 @@ class WindowManager extends AKPlugin {
       return 0
     try {
       windowClass := WinGetClass("ahk_id " hwnd)
-      if (WindowInfo.IsShellClass(windowClass) || windowClass = "#32768")
+      if (WindowLists.FitsBuiltIn(hwnd) || windowClass = "#32768")
         return 0
       ; A maximized or fullscreen window has no visible edges. WS_EX_TOOLWINDOW: menus, palettes and the workspace overview.
       if (WinGetMinMax("ahk_id " hwnd) = 1 || this._isWindowFullscreen(hwnd) || WinGetExStyle("ahk_id " hwnd) & 0x80)

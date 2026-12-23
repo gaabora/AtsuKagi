@@ -1,4 +1,6 @@
 #Include WindowPatterns.ahk
+#Include ActionFormat.ahk
+#Include ..\lib\IniFile.ahk
 
 ; Rules for the shared window lists of [BLOCKLISTS] that the user edits on the settings page. AKApp saves them.
 class WindowLists {
@@ -8,6 +10,31 @@ class WindowLists {
     "NoCtrlCHotkey", "Used by Text Locale Manager: it sends no Ctrl+C to these windows.",
     "Global", "Used by all window actions: they change nothing in these windows."
   )
+
+  ; Lists of the windows of Windows itself. They come with the app and are not in the config: the user cannot change, rename or delete them, and an update can change them.
+  ; These windows are on all workspaces, and a program cannot move or resize them well. Code, hotkeys and actions use them by name, as the lists of [BLOCKLISTS].
+  static BUILT_IN := Map(
+    "Desktop", "class:Progman, class:WorkerW",
+    ; The taskbars of all monitors and the previews of their buttons.
+    "Taskbar", "class:Shell_TrayWnd, class:Shell_SecondaryTrayWnd, class:TaskListThumbnailWnd",
+    ; The window of the hidden tray icons, Windows 10 and Windows 11. The visible icons are in the taskbar.
+    "Tray", "class:NotifyIconOverflowWindow, class:TopLevelWindowForOverflowXamlIsland",
+    ; The classic start menu, and the new start menu and search.
+    "StartMenu", "class:DV2ControlHost, class:Windows.UI.Core.CoreWindow",
+    ; Alt+Tab of Windows 10, Windows 11 and the old one. Before and after it, an empty ForegroundStaging window has the focus for a moment.
+    "AltTab", "class:MultitaskingViewFrame, class:XamlExplorerHostIslandWindow, class:TaskSwitcherWnd, class:ForegroundStaging")
+  static _builtInPatterns := Map()
+
+  ; True when the window fits one of these built-in lists, or one of all of them for "". windows reads the window, see WindowReader.
+  static FitsBuiltIn(hwnd, listNames := "", windows := WindowReader) {
+    for listName in IsObject(listNames) ? listNames : [this.BUILT_IN*] {
+      if (!this._builtInPatterns.Has(listName))
+        this._builtInPatterns[listName] := WindowPatterns.ParseList(this.BUILT_IN[listName])
+      if (WindowPatterns.Matches(this._builtInPatterns[listName], hwnd, windows))
+        return true
+    }
+    return false
+  }
 
   ; Why a list cannot have this name, or "". names are the names of the other lists.
   static NameProblem(name, names) {
@@ -21,6 +48,10 @@ class WindowLists {
     for known in names {
       if (StrCompare(known, name, "Locale") = 0)
         return "There is already a list with the name " known "."
+    }
+    for builtInName in this.BUILT_IN {
+      if (builtInName = name)
+        return "A built-in list has this name. Choose another name."
     }
     for fixedName in this.FIXED {
       if (fixedName = name && !(fixedName == name))

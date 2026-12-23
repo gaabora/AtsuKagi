@@ -65,6 +65,8 @@ Games=exe:game.exe, path:\Games\, title:Chess
 
 Upper and lower case are the same. One entry that fits is enough. An entry cannot contain a comma.
 
+Built-in lists come with the app and hold the windows of Windows itself: `Desktop`, `Taskbar` (with the previews of its buttons), `Tray` (the window of the hidden tray icons), `StartMenu` (also search) and `AltTab`. They are not in `config.ini`, you cannot change, rename or delete them, and an update can change them. Hotkeys and actions use them as other lists. A new list cannot have their names.
+
 Two lists belong to plugins: `NoMoveResize` (windows that Window Stash leaves alone) and `NoCtrlCHotkey` (windows where Text Locale Manager does not send Ctrl+C). The app adds them again when they are missing. A list with the name `Global` holds windows that no window action changes.
 
 ## Run another action in some windows

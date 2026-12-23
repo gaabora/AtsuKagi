@@ -1,4 +1,4 @@
-#Include ..\lib\WindowInfo.ahk
+#Include WindowLists.ahk
 ; Actions for clicks and the wheel on the Haribol! tray icon, alone or with one held modifier key.
 ; Each pair of a modifier and a gesture is one [GENERAL] setting, for example TrayDoubleClick or TrayCtrlWheelUp.
 ; A value is "none", "settings", "overview", or an action text as in [HOTKEYS]. The right button always opens the tray menu.
@@ -102,7 +102,7 @@ class TrayIconActions {
   }
 
   _isTaskbar(hwnd) {
-    return WindowInfo.IsShellClass(this._classOf(hwnd), "Taskbar")
+    return WindowLists.FitsBuiltIn(hwnd, ["Taskbar", "Tray"], {ClassName: (reader, windowHwnd) => this._classOf(windowHwnd)})
   }
 
   ; Windows sends down, up, double click, up. The action runs after the button is up, so the taskbar does not take the focus back.

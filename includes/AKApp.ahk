@@ -958,8 +958,8 @@ class AKApp extends AKBase {
       return 0
     patterns := WindowPatterns.Parse(read.value["windows"])
     for listName in read.value["lists"] {
-      if (this.Config.Has("BLOCKLISTS") && this.Config["BLOCKLISTS"].Has(listName))
-        patterns.Push(WindowPatterns.ParseList(this.Config["BLOCKLISTS"][listName])*)
+      if ((listText := this._windowListText(listName)) is String)
+        patterns.Push(WindowPatterns.ParseList(listText)*)
       else
         this.outputDebugLine(AKApp.LOG_WARNING, "The hotkey " hotkeyText " uses a window list that does not exist: " listName, logMeta)
     }
@@ -983,15 +983,19 @@ class AKApp extends AKBase {
     return hotkeys
   }
 
-  ; Window lists of [BLOCKLISTS] for the settings page: Map("name", "windows"), and "usedBy" for a list that keeps its name.
+  ; Window lists for the settings page: Map("name", "windows"), and "usedBy" for a list that keeps its name. The built-in lists come last and have "builtIn".
   GetWindowListsForSettings() {
     lists := []
-    if (this.Config.Has("BLOCKLISTS")) {
-      for listName, listText in this.Config["BLOCKLISTS"] {
+    configLists := this.Config.Has("BLOCKLISTS") ? this.Config["BLOCKLISTS"] : Map()
+    for source in [configLists, WindowLists.BUILT_IN] {
+      for listName, listText in source {
         windowTexts := []
         for pattern in WindowPatterns.ParseList(listText)
           windowTexts.Push(pattern.kind ":" pattern.text)
-        lists.Push(Map("name", "" listName, "windows", windowTexts, "usedBy", WindowLists.FIXED.Get("" listName, "")))
+        list := Map("name", "" listName, "windows", windowTexts, "usedBy", WindowLists.FIXED.Get("" listName, ""))
+        if (source = WindowLists.BUILT_IN)
+          list["usedBy"] := "Built in: windows of Windows itself. They come with the app and cannot change.", list["builtIn"] := true
+        lists.Push(list)
       }
     }
     return lists
@@ -1002,6 +1006,8 @@ class AKApp extends AKBase {
     oldName := Trim("" oldName)
     name := Trim("" name)
     lists := this._windowLists()
+    if (WindowLists.BUILT_IN.Has(oldName))
+      return this._jsonAtomicResult(false, "This list is built in and cannot change.")
     if (oldName != "" && !lists.Has(oldName))
       return this._jsonAtomicResult(false, "This list does not exist any more: " oldName)
     if (oldName != "" && WindowLists.FIXED.Has(oldName) && !(name == oldName))
@@ -1024,6 +1030,8 @@ class AKApp extends AKBase {
   DeleteWindowList(name) {
     name := Trim("" name)
     lists := this._windowLists()
+    if (WindowLists.BUILT_IN.Has(name))
+      return this._jsonAtomicResult(false, "This list is built in and cannot be deleted.")
     if (!lists.Has(name))
       return this._jsonAtomicResult(false, "This list does not exist any more: " name)
     if (WindowLists.FIXED.Has(name))
@@ -1317,9 +1325,16 @@ class AKApp extends AKBase {
   ; Blocklists are defined in [BLOCKLISTS] config section.
   ; Pattern formats: "ClassName", "class:ClassName", "exe:Process.exe", "path:substring", "title:substring" (WindowPatterns.ahk)
   IsInBlocklist(blocklistName, hwnd:=0) {
-    if (!this.Config.Has('BLOCKLISTS') || !this.Config["BLOCKLISTS"].Has(blocklistName))
+    if (!((listText := this._windowListText(blocklistName)) is String))
       return false
-    return WindowPatterns.Matches(WindowPatterns.ParseList(this.Config["BLOCKLISTS"][blocklistName]), hwnd ? hwnd : this._windows.UnderCursor(), this._windows)
+    return WindowPatterns.Matches(WindowPatterns.ParseList(listText), hwnd ? hwnd : this._windows.UnderCursor(), this._windows)
+  }
+
+  ; The windows of a built-in list or of a list of [BLOCKLISTS], or 0 when there is no such list.
+  _windowListText(listName) {
+    if (WindowLists.BUILT_IN.Has(listName))
+      return WindowLists.BUILT_IN[listName]
+    return this.Config.Has("BLOCKLISTS") && this.Config["BLOCKLISTS"].Has(listName) ? "" this.Config["BLOCKLISTS"][listName] : 0
   }
 
 
