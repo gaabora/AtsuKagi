@@ -69,11 +69,40 @@ test("an empty required field shows only after a save attempt, and Save sends no
   expect(model.issueFor("name")).toContain("Name is empty.");
   expect(model.issueFor("action")).toContain("No action is chosen.");
   model.draft!.name = "Awake";
-  model.setAction("PreventSleep");
+  model.draft!.action = "PreventSleep()";
   model.draft!.triggers[0].value = 5000;
   expect(model.issues).toEqual([]);
   expect(await model.saveEditor()).toBe(true);
   expect(saves).toBe(1);
+  expect(model.draft).toBeNull();
+});
+
+test("a required value of the action is a problem at its field, shown after a save attempt", async () => {
+  const actions = { DismissMatchingWindows: { action: "DismissMatchingWindows", params: [{ key: "windowSelector", type: "string" }, { key: "hotkey", type: "key", default: "{Escape}" }] } };
+  const model = new AutomationsModel(createFakeBridge({
+    getAutomations: async () => ({ ok: true, automations: [], availableActions: ["DismissMatchingWindows"], runtime: {} }),
+    saveAutomations: async () => ({ ok: true }),
+  }), name => actions[name as keyof typeof actions]);
+  await model.load();
+  model.fromTemplate("dismiss-popup");
+  expect(model.issues).toEqual([]);
+  model.draft!.action = "DismissMatchingWindows(, {Escape})";
+  expect(model.actionProblems).toEqual([]);
+  expect(await model.saveEditor()).toBe(false);
+  expect(model.actionProblems.map(problem => problem.path)).toEqual(["windowSelector"]);
+  model.draft!.action = "DismissMatchingWindows(windowSelector=ahk_exe a.exe)";
+  expect(await model.saveEditor()).toBe(true);
+});
+
+test("a page request asks first when the list has changed values", async () => {
+  const model = new AutomationsModel(createFakeBridge({
+    getAutomations: async () => ({ ok: true, automations: [{ ...exampleAutomation("keep-awake"), id: "rule-1" }], availableActions: ["PreventSleep"], runtime: {} }),
+  }));
+  await model.load();
+  model.listChanged = () => true;
+  model.confirmDiscard = async () => false;
+  model.applyState({ pageRequest: { kind: "automation", token: "t3", mode: "edit", automationId: "rule-1" } });
+  await new Promise(resolve => setTimeout(resolve, 0));
   expect(model.draft).toBeNull();
 });
 

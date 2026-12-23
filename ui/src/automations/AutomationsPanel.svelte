@@ -10,12 +10,14 @@
   import Switch from "@karatala/ui/UiSwitch.svelte";
   import SettingsSections from "../pages/SettingsSections.svelte";
   import PluginActions from "../pages/PluginActions.svelte";
+  import ActionEditor from "../actions/ActionEditor.svelte";
+  import { actionWords } from "../actions/actionForm";
   import ConditionEditor from "./ConditionEditor.svelte";
   import TriggerEditor from "./TriggerEditor.svelte";
   import TimetableDialog from "./TimetableDialog.svelte";
   import { AutomationsModel } from "./automations.svelte";
   import { ICONS } from "./icons";
-  import { TEMPLATES, WINDOW_EXAMPLE, actionLabel, automationPreview, conditionSummaryList, dismissArguments, formatDuration, formatTimestamp, nextRunPreview, SIMPLE_ACTIONS, triggerSummary } from "./rules";
+  import { TEMPLATES, actionLabel, automationPreview, conditionSummaryList, formatDuration, formatTimestamp, nextRunPreview, triggerSummary } from "./rules";
   import { confirmation } from "../overlays/confirm.svelte";
   import type { SettingsStore } from "../settings/store.svelte";
   import type { SettingsPageDescriptor } from "../settings/types";
@@ -23,7 +25,7 @@
 
   let { store, page }: { store: SettingsStore; page: SettingsPageDescriptor } = $props();
   const ids = $props.id();
-  const model = new AutomationsModel(untrack(() => store.host));
+  const model = new AutomationsModel(untrack(() => store.host), name => store.actionLookup(name));
 
   // Bumped after each draft change, so derived previews read the nested draft again.
   let revision = $state(0);
@@ -56,7 +58,11 @@
     }
     return choice !== "cancel";
   }
-  model.confirmDiscard = () => askLeave(focused());
+  /** In the list the open editor can be the one of a hotkey in Scheduler settings. It has its own question. */
+  const leaveList = async () => !store.leaveGuard || store.leaveGuard({ page: page.id });
+  model.confirmDiscard = () => model.draft ? askLeave(focused()) : leaveList();
+  model.listChanged = () => !!store.leaveGuard;
+  async function openRule(open: () => void): Promise<void> { if (await leaveList()) open(); }
 
   onMount(() => {
     void model.load();
@@ -82,14 +88,8 @@
   const otherIssues = $derived((void revision, model.otherIssues));
   const preview = $derived((void revision, draft ? automationPreview(draft, model.actionLabels) : ""));
   const nextRun = $derived((void revision, draft ? nextRunPreview(draft) : ""));
-  const draftActionName = $derived((void revision, model.actionNameOfDraft));
-  const draftArgs = $derived((void revision, draft ? dismissArguments(draft.action) : null));
-  const isSimpleAction = $derived((void revision, Boolean(draft) && SIMPLE_ACTIONS.includes(draftActionName) && draft!.action === `${draftActionName}()`));
+  const actionProblems = $derived((void revision, model.actionProblems));
   const issue = $derived((void revision, (field: string) => model.issueFor(field)));
-  const actionOptions = $derived([
-    ...(draftActionName && !model.availableActions.includes(draftActionName) ? [{ value: draftActionName, label: `${draftActionName} (not available)` }] : []),
-    ...model.availableActions.map(action => ({ value: action, label: actionLabel(`${action}()`, model.actionLabels) })),
-  ]);
   const saveLabel = $derived(model.editorMode === "add" ? "Create" : "Save");
 
   function lastLabel(automation: Automation): string {
@@ -117,7 +117,7 @@
     const { automation, trigger } = menu;
     menu = null;
     if (action === "duplicate") void model.duplicate(automation.id);
-    else if (action === "extend") { model.edit(automation.id); model.openTimetable(-1, "extend"); }
+    else if (action === "extend") void openRule(() => { model.edit(automation.id); model.openTimetable(-1, "extend"); });
     else if (action === "test") confirmation.ask({ label: "Run the action now?", message: "This runs the action once. Triggers and conditions are not checked.", confirmLabel: "Run action", trigger, run: () => model.runCommand("test", automation.id) });
     else confirmation.ask({ label: `Delete "${automation.name}"?`, message: "The rule is removed. This cannot be undone.", confirmLabel: "Delete", trigger, run: () => model.remove(automation.id) });
   }
@@ -157,26 +157,27 @@
     <p class="muted">Loading automations.</p>
   {:else if !draft}
     <div class="toolbar">
-      <Button tone="primary" onclick={() => model.add()}><Icon path={ICONS.add} size={16} /><span>New automation</span></Button>
+      <Button tone="primary" onclick={() => openRule(() => model.add())}><Icon path={ICONS.add} size={16} /><span>New automation</span></Button>
       <Button aria-haspopup="menu" aria-expanded={menu?.kind === "templates"} onclick={event => { menu = { kind: "templates", trigger: event.currentTarget }; }}>From a template</Button>
     </div>
     {#if !model.automations.length}
       <div class="empty">
         <h3>No automations yet</h3>
         <p class="muted">A rule runs an action at a time you choose, if its conditions are true.</p>
-        <Button onclick={() => model.fromTemplate("keep-awake")}>Try a keep-awake rule</Button>
+        <Button onclick={() => openRule(() => model.fromTemplate("keep-awake"))}>Try a keep-awake rule</Button>
       </div>
     {:else}
       <div class="cards">
         {#each model.automations as automation (automation.id)}
           {@const invalid = automation.validationErrors ?? []}
+          {@const words = actionWords(automation.action, store.actionLookup)}
           <article class="card" data-automation-id={automation.id}>
             <div class="card-top">
-              <Button variant="row" class="card-open" title="Edit" onclick={() => model.edit(automation.id)}>
+              <Button variant="row" class="card-open" title="Edit" onclick={() => openRule(() => model.edit(automation.id))}>
                 <strong class="card-name">{automation.name}</strong>
                 <span class="line"><span class="key">When</span><span>{triggerSummary(automation.triggers ?? [])}</span></span>
                 {#if automation.conditions?.length}<span class="line"><span class="key">Only if</span><span>{conditionSummaryList(automation.conditions)}</span></span>{/if}
-                <span class="line"><span class="key">Do this</span><span>{actionLabel(automation.action, model.actionLabels)}</span></span>
+                <span class="line"><span class="key">Do this</span><span>{actionLabel(automation.action, model.actionLabels)}{words ? `, ${words}` : ""}</span></span>
               </Button>
               <Switch compact checked={automation.enabled} label={`${automation.name} is on`} onChange={value => model.toggle(automation.id, value)} />
             </div>
@@ -241,27 +242,13 @@
         <div class="section-heading">
           <h3 id={`${ids}-do`}>Do this</h3>
         </div>
-        <div class="field">
-          <span>Action</span>
-          <Dropdown label="Action" placeholder="Choose an action" value={draftActionName} options={actionOptions} onChange={value => { model.setAction(value); changed(); }} />
-        </div>
-        {#if draftArgs}
-          <div class="two-columns">
-            <label class="field"><span>Window selector</span><input type="text" spellcheck="false" placeholder={WINDOW_EXAMPLE} value={draftArgs[0]} aria-invalid={issue("dismiss-selector") ? "true" : undefined} oninput={event => { model.setDismissArguments(event.currentTarget.value, draftArgs[1]); changed(); }} /></label>
-            <label class="field"><span>Key to send</span><input type="text" spellcheck="false" placeholder={"{Escape}"} value={draftArgs[1]} aria-invalid={issue("dismiss-key") ? "true" : undefined} oninput={event => { model.setDismissArguments(draftArgs[0], event.currentTarget.value); changed(); }} /></label>
-          </div>
-          {#if issue("dismiss-selector")}<p class="issue">{issue("dismiss-selector")}</p>{/if}
-          {#if issue("dismiss-key")}<p class="issue">{issue("dismiss-key")}</p>{/if}
-          <p class="muted">Sends the key to matching windows. They do not come to the front.</p>
-        {/if}
-        <details class="command" open={Boolean(draft.action) && !isSimpleAction && !draftArgs}>
-          <summary>Command</summary>
-          <label class="field">
-            <span class="label-row">Command <HelpButton message="Actions with arguments use the same command format as hotkeys, for example DismissMatchingWindows(ahk_exe notepad.exe, {'{Escape}'}). A command you typed is kept as it is." /></span>
-            <input type="text" spellcheck="false" placeholder="ActionName()" value={draft.action} aria-invalid={issue("action") ? "true" : undefined} oninput={event => { draft.action = event.currentTarget.value; changed(); }} />
-          </label>
-        </details>
-        {#if issue("action")}<p class="issue">{issue("action")}</p>{/if}
+        {#key draft.id}
+          <ActionEditor text={draft.action} catalog={store.actionCatalog} window="active" problems={actionProblems}
+            onChange={text => { draft.action = text; changed(); }}
+            onCheck={text => store.checkAction(text)}
+            onBrowse={currentPath => store.host.browseForFile(currentPath, "program")} />
+        {/key}
+        <p class="muted">A rule has no key, so there are no windows where it is off. Use Only if to limit it.</p>
       </section>
 
       <section class="panel" aria-labelledby={`${ids}-options`}>
@@ -298,7 +285,7 @@
   {@const trigger = menu.trigger}
   <ContextMenu label="Templates" {trigger} anchor={trigger} onClose={() => { menu = null; }} onFocusReturn={() => trigger.focus()}>
     {#each TEMPLATES as [key, label] (key)}
-      <Button role="menuitem" onclick={() => { menu = null; model.fromTemplate(key); }}><span class="ui-menu-caption">{label}</span></Button>
+      <Button role="menuitem" onclick={() => { menu = null; void openRule(() => model.fromTemplate(key)); }}><span class="ui-menu-caption">{label}</span></Button>
     {/each}
   </ContextMenu>
 {:else if menu?.kind === "more"}
@@ -353,14 +340,11 @@
   .name-panel .issue { grid-column: 1 / -1; }
   .field { display: grid; gap: 3px; color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
   .field input { color: var(--theme-workbench-foreground); font-size: var(--ui-font-normal); }
-  .label-row { display: flex; align-items: center; gap: 4px; }
-  .two-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .command[open] { display: grid; gap: 6px; }
   .options { display: grid; gap: 6px; }
   .preview { display: grid; gap: 4px; padding: 10px 12px; border-radius: var(--karatala-radius-popup, 6px); background: color-mix(in srgb, var(--theme-workbench-accent) 10%, var(--theme-workbench-surface)); }
   .preview p { margin: 0; }
   .editor-footer { position: sticky; bottom: -24px; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 10px 0; background: var(--theme-workbench-background); }
   .footer-status { flex: 1; color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
   .footer-status.error { color: var(--theme-status-delete); }
-  @media (max-width: 620px) { .two-columns, .name-panel { grid-template-columns: 1fr; } }
+  @media (max-width: 620px) { .name-panel { grid-template-columns: 1fr; } }
 </style>

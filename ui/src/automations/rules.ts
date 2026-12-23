@@ -1,6 +1,6 @@
 // Pure automation rules: cron parsing, readable previews, validation and the weekly timetable.
 // Port of includes/ui/classes/AutomationsController.js; texts and limits match it.
-import { actionArgumentsOf, readArgument, splitArguments } from "../settings/actionText";
+import { missingParameters, type ActionLookup } from "../actions/actionForm";
 import type { Automation, Condition, ScheduleFields, Trigger } from "./types";
 
 export interface CronField { values: Set<number>; restricted: boolean }
@@ -18,11 +18,10 @@ export const CONDITION_TYPES = [
   { value: "charging", label: "Charging" },
 ] as const;
 
-/** One problem in a draft. field names the control that shows it; required marks an empty value, shown only after a save attempt. */
-export interface Issue { field: string; text: string; required?: boolean }
+/** One problem in a draft. field names the control that shows it; required marks an empty value, shown only after a save attempt. path is the parameter of the action. */
+export interface Issue { field: string; text: string; required?: boolean; path?: string }
 export const WINDOW_EXAMPLE = "ahk_exe notepad.exe";
 
-export const SIMPLE_ACTIONS = ["PreventSleep", "ShowLowBatteryOsd", "ShowTimeUntilSleep", "StartFakeScreensaver", "StopFakeScreensaver"];
 const BUILTIN_LABELS: Record<string, string> = { PreventSleep: "Keep the computer awake", ShowLowBatteryOsd: "Show battery information", ShowTimeUntilSleep: "Show time until sleep", StartFakeScreensaver: "Start the black screensaver", StopFakeScreensaver: "Stop the screensaver", DismissMatchingWindows: "Dismiss matching windows" };
 const DEFAULT_OPTIONS = { catchUp: false, conditionMode: "each-trigger", logRuns: true, notifyOnError: false, showInTray: false };
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -94,17 +93,6 @@ export function actionName(action: string): string {
 export function actionLabel(action: string, labels: Record<string, string> = {}): string {
   const name = actionName(action);
   return labels[name] || BUILTIN_LABELS[name] || name.replace(/([a-z])([A-Z])/g, "$1 $2") || "Choose an action";
-}
-
-/** Window selector and key of a DismissMatchingWindows action, or null for another action. A key that is left out is {Escape}. */
-export function dismissArguments(action: string): [string, string] | null {
-  if (actionName(action) !== "DismissMatchingWindows") return null;
-  const parts = splitArguments(actionArgumentsOf(action));
-  if (!parts.length || parts.length > 2) return null;
-  const names = ["windowSelector", "hotkey"];
-  const result: [string, string] = ["", parts.length === 1 ? "{Escape}" : ""];
-  parts.map(part => readArgument(part, names)).forEach((argument, idx) => { result[argument.name ? names.indexOf(argument.name) : idx] = argument.value; });
-  return result;
 }
 
 export function parseCronField(text: string, minimum: number, maximum: number, normalizeSunday = false): CronField {
@@ -310,9 +298,10 @@ function validateCondition(condition: Condition | null | undefined, depth: numbe
   if (issue) issues.push({ ...issue, field });
 }
 
-export interface ValidationContext { availableActions: string[]; existing: Automation[]; adding: boolean }
+/** lookup describes the actions. Without it the values of the action are not checked. */
+export interface ValidationContext { availableActions: string[]; existing: Automation[]; adding: boolean; lookup?: ActionLookup }
 
-/** All problems of a draft, each linked to its field. Fields: id, name, action, dismiss-selector, dismiss-key, triggers, trigger:<index>, condition:<ui id>, conditionMode. */
+/** All problems of a draft, each linked to its field. Fields: id, name, action, triggers, trigger:<index>, condition:<ui id>, conditionMode. */
 export function automationIssues(automation: Automation, context: ValidationContext): Issue[] {
   const issues: Issue[] = [];
   if (!`${automation.id ?? ""}`.trim()) issues.push({ field: "id", text: "This rule has no ID. Close the editor and create the rule again." });
@@ -321,9 +310,7 @@ export function automationIssues(automation: Automation, context: ValidationCont
   if (!`${automation.action ?? ""}`.trim()) issues.push({ field: "action", required: true, text: `No action is chosen. Choose an action in the list, for example "Keep the computer awake".` });
   else if (!name) issues.push({ field: "action", text: `Command "${automation.action}" is not valid. Write it as Name(arguments), for example PreventSleep().` });
   else if (context.availableActions.length && !context.availableActions.includes(name)) issues.push({ field: "action", text: `Action "${name}" is not available. Turn on the plugin that has it, or choose another action.` });
-  const args = dismissArguments(automation.action);
-  if (args && !args[0]) issues.push({ field: "dismiss-selector", required: true, text: `Window selector is empty. Type a selector, for example "${WINDOW_EXAMPLE}".` });
-  if (args && !args[1]) issues.push({ field: "dismiss-key", required: true, text: "Key is empty. Type the key to send, for example {Escape}." });
+  else if (context.lookup) issues.push(...missingParameters(automation.action, context.lookup).map(problem => ({ field: "action", required: true, path: problem.path, text: problem.message })));
   if (!Array.isArray(automation.triggers) || !automation.triggers.length) issues.push({ field: "triggers", text: `There is no trigger, so the rule never runs. Add a trigger, for example "At a time".` });
   (automation.triggers ?? []).forEach((trigger, idx) => {
     const text = triggerIssue(trigger);

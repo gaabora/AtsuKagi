@@ -125,8 +125,6 @@ export function exampleAutomations(scenario: BrowserScenario): Automation[] {
   return list;
 }
 
-export const EXAMPLE_ACTIONS = ["PreventSleep", "DismissMatchingWindows", "ShowLowBatteryOsd", "ShowTimeUntilSleep", "StartFakeScreensaver", "StopFakeScreensaver"];
-
 export function exampleRuntime(): AutomationRuntime {
   return { running: true, battery: { hasBattery: true, percent: 42, charging: false, powerSource: "battery" }, automations: {} };
 }

@@ -16,7 +16,10 @@ export function humanizeKeyName(key: string): string {
   const text = `${key ?? ""}`.trim();
   if (!text) return "";
   if (Object.hasOwn(MOUSE_KEYS, text)) return MOUSE_KEYS[text];
-  let match = /^(\d+)Joy(\d+)$/i.exec(text);
+  // A key in Send format, such as {Escape}.
+  let match = /^\{(\w+)\}$/.exec(text);
+  if (match) return humanizeKeyName(match[1]);
+  match = /^(\d+)Joy(\d+)$/i.exec(text);
   if (match) return `Gamepad ${match[1]} Button ${match[2]}`;
   match = /^(\d+)JoyPOV$/i.exec(text);
   if (match) return `Gamepad ${match[1]} D-Pad`;

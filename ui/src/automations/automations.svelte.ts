@@ -1,12 +1,12 @@
 // Automations page state: the saved list, the rule editor draft and the weekly timetable.
 // Port of includes/ui/classes/AutomationsController.js without DOM work; texts match it.
 import type { HostBridge, HostResult } from "../host/HostBridge";
-import { quoteValue } from "../settings/actionText";
+import type { ActionLookup } from "../actions/actionForm";
 import type { SaveResult } from "../settings/store.svelte";
-import type { SettingsState } from "../settings/types";
+import type { ParameterProblem, SettingsState } from "../settings/types";
 import type { Automation, AutomationPageRequest, AutomationRuntime, AutomationsResult, Condition, Trigger, TriggerMode } from "./types";
 import {
-  actionName, automationIssues, clone, cronToSelection, defaultConditionValue, emptyAutomation, emptyTimetable, ensureConditionUiIds, exampleAutomation,
+  automationIssues, clone, cronToSelection, defaultConditionValue, emptyAutomation, emptyTimetable, ensureConditionUiIds, exampleAutomation,
   localDateText, newAutomationId, newLeafCondition, newNotCondition, newOrCondition, newUiId, selectionToCron, stripUiFields, validDate,
   withDefaultOptions, type Issue, type Timetable,
 } from "./rules";
@@ -37,13 +37,14 @@ export class AutomationsModel {
   private lastRequestToken = "";
   private pendingRequest: AutomationPageRequest | null = null;
 
-  constructor(private readonly host: HostBridge) {}
+  /** lookup describes the actions, so a required value that is empty is a problem of the draft. */
+  constructor(private readonly host: HostBridge, private readonly lookup: ActionLookup = () => undefined) {}
 
   get dirty(): boolean { return Boolean(this.draft) && this.initialDraft !== JSON.stringify(stripUiFields(this.draft)); }
 
   /** All problems of the draft, linked to their fields. */
   get issues(): Issue[] {
-    return this.draft ? automationIssues(this.draft, { availableActions: this.availableActions, existing: this.automations, adding: this.editorMode === "add" }) : [];
+    return this.draft ? automationIssues(this.draft, { availableActions: this.availableActions, existing: this.automations, adding: this.editorMode === "add", lookup: this.lookup }) : [];
   }
 
   /** Problems the editor shows now. An empty required value shows only after a save attempt, so a new rule does not start with errors. */
@@ -51,6 +52,11 @@ export class AutomationsModel {
 
   /** The first visible problem of one field, or "". */
   issueFor(field: string): string { return this.visibleIssues.find(issue => issue.field === field)?.text ?? ""; }
+
+  /** The visible problems of the action, for the action editor. A problem of one value has the path of its field. */
+  get actionProblems(): ParameterProblem[] {
+    return this.visibleIssues.filter(issue => issue.field === "action").map(issue => ({ parameter: issue.path ?? "", path: issue.path ?? "", message: issue.text }));
+  }
 
   /** Problems with no control of their own in the editor: a missing ID, or a damaged condition that has no UI id. */
   get otherIssues(): string[] {
@@ -91,6 +97,8 @@ export class AutomationsModel {
 
   /** Opens the rule AHK asked for. A changed draft of another rule asks first through confirmDiscard. */
   confirmDiscard: () => Promise<boolean> = async () => true;
+  /** Whether the list has an editor with changed values. */
+  listChanged: () => boolean = () => false;
 
   private async applyPageRequest(): Promise<void> {
     const request = this.pendingRequest;
@@ -104,7 +112,7 @@ export class AutomationsModel {
       this.setMessage(`Automation was not found: ${request.automationId}`, "error");
       return;
     }
-    if (this.draft && this.draft.id !== request.automationId && this.dirty && !(await this.confirmDiscard())) return;
+    if ((this.draft ? this.draft.id !== request.automationId && this.dirty : this.listChanged()) && !(await this.confirmDiscard())) return;
     if (request.mode === "edit") {
       if (!this.draft || this.draft.id !== request.automationId) this.openEditor(automation, "edit");
       else this.timetable = null;
@@ -309,15 +317,6 @@ export class AutomationsModel {
     condition.value = defaultConditionValue(type);
   }
 
-  setAction(name: string): void {
-    if (!this.draft) return;
-    this.draft.action = name === "DismissMatchingWindows" ? "DismissMatchingWindows(, {Escape})" : name ? `${name}()` : "";
-  }
-
-  setDismissArguments(selector: string, key: string): void {
-    if (this.draft) this.draft.action = `DismissMatchingWindows(${[selector, key].map(value => value.trim() && quoteValue(value.trim())).join(", ")})`;
-  }
-
   // Weekly timetable.
   openTimetable(triggerIndex: number, mode: "edit" | "extend"): void {
     const selection = emptyTimetable();
@@ -379,6 +378,4 @@ export class AutomationsModel {
     this.setMessage("Timetable applied. Save the automation to keep it.", "info");
     return true;
   }
-
-  get actionNameOfDraft(): string { return actionName(this.draft?.action ?? ""); }
 }

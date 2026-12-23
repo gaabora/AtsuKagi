@@ -1,7 +1,7 @@
 // Browser preview host. It keeps example data in localStorage and never calls AHK or changes real settings.
 // Simulated system actions are written to the Logs page through SettingsPageBridge.appendLogs.
 import type { HostBridge, HostResult, WorkspaceCommand } from "./HostBridge";
-import { EXAMPLE_ACTIONS, createSettingsDevData, exampleAutomations, exampleOpenWindows, exampleRuntime, type BrowserScenario } from "./fixtures";
+import { createSettingsDevData, exampleAutomations, exampleOpenWindows, exampleRuntime, type BrowserScenario } from "./fixtures";
 import { exampleActionProblems } from "./actionCheck";
 import { actionCatalog } from "../actions/actionForm";
 import type { FieldDescriptor, HotkeyEntry, OpenWindowsReply, SettingsState, WindowExclusions } from "../settings/types";
@@ -222,7 +222,7 @@ export class BrowserMockBridge implements HostBridge {
         return { ok: false, error: `The rules of the app could not be read: ${(error as Error).message}` };
       }
     }
-    return structuredClone({ ok: true, schemaVersion: 1, automations: this.store.automations, availableActions: EXAMPLE_ACTIONS, runtime: this.store.runtime });
+    return structuredClone({ ok: true, schemaVersion: 1, automations: this.store.automations, availableActions: this.catalog().map(item => item.key), runtime: this.store.runtime });
   }
 
   async saveAutomations(payload: unknown): Promise<HostResult> {
@@ -277,7 +277,8 @@ export class BrowserMockBridge implements HostBridge {
     return reason ? { ok: false, error: "Hotkey validation failed", problems: [riskyHotkeyMessage(reason)] } : null;
   }
 
-  private actionProblems(action: string) { return exampleActionProblems(action, actionCatalog(this.data.generalPage, this.data.plugins?.pages ?? [])); }
+  private catalog() { return actionCatalog(this.data.generalPage, this.data.plugins?.pages ?? []); }
+  private actionProblems(action: string) { return exampleActionProblems(action, this.catalog()); }
 
   /** Refuses wrong action values in the shape of AKApp._hotkeyProblemsResult. */
   private actionFailure(action: string): HostResult | null {

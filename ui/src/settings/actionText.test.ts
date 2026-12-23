@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { actionArgumentsOf, actionNameOf, quoteValue, readArgument, splitArguments } from "./actionText";
 import { actionChoiceFor, handlerWithChoice } from "./hotkeys";
-import { dismissArguments } from "../automations/rules";
 
 test("reads the name and the arguments of nested actions", () => {
   const text = 'IfThenElse(IsMouseOverWindowTitlebar, MinimizeWindow(window=cursor), Run("a, b"))';
@@ -25,12 +24,4 @@ test("a command with a name is found, and the other arguments stay", () => {
   expect(actionChoiceFor("Navigate", "Navigate(key=q)", choices, ["direction", "key"])).toEqual({ choices, selected: "", suffix: ", key=q" });
   const choice = actionChoiceFor("Navigate", 'Navigate(back, "a, b")', choices, ["direction", "key"])!;
   expect(handlerWithChoice("Navigate", "west", choice.suffix)).toBe('Navigate(west, "a, b")');
-});
-
-test("the popup rule reads positions, names and quotes", () => {
-  expect(dismissArguments("DismissMatchingWindows(, {Escape})")).toEqual(["", "{Escape}"]);
-  expect(dismissArguments("DismissMatchingWindows(ahk_exe a.exe, )")).toEqual(["ahk_exe a.exe", ""]);
-  expect(dismissArguments("DismissMatchingWindows(ahk_exe a.exe)")).toEqual(["ahk_exe a.exe", "{Escape}"]);
-  expect(dismissArguments('DismissMatchingWindows(hotkey={Enter}, windowSelector="Save (1), copy")')).toEqual(["Save (1), copy", "{Enter}"]);
-  expect(dismissArguments("PreventSleep()")).toBeNull();
 });
