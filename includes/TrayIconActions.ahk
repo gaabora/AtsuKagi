@@ -57,8 +57,8 @@ class TrayIconActions {
       return ""
     if (!this.App.IsActionAvailable(actionText))
       return "Action not found: " actionText
-    actionInfo := this.App._parseActionInfo(actionText)
-    return this.App._actionArgumentProblem(actionInfo.fnName, actionInfo.params)
+    problems := this.App.GetActionProblems(actionText)
+    return problems.Length ? problems[1]["message"] : ""
   }
 
   Run(action) {

@@ -1,4 +1,6 @@
 #Include TrayIconActions.ahk
+#Include ActionFormat.ahk
+#Include ActionMigration.ahk
 #Include ..\plugins\SyntheticWorkspaces\SettingsDescriptor.ahk
 #Include ..\plugins\SyntheticWorkspaces\SettingsService.ahk
 #Include ..\plugins\SyntheticWorkspaces\Windows\StateFileBackend.ahk
@@ -65,6 +67,7 @@ class AKApp extends AKBase {
     this.ScriptName := SubStr(A_ScriptName, 1, -4)
 
     this._initConfig(this._configFile)
+    ActionMigration.Run(this.Config, this._configFile, (isError, message) => this.outputDebugLine(isError ? AKApp.LOG_ERROR : AKApp.LOG_NOTICE, message, Map("source", "core")))
     
     this._initGUI()
     this._initPlugins()
@@ -94,16 +97,8 @@ class AKApp extends AKBase {
         continue
       }
 
-      actionInfo := this._parseActionInfo(actionText)
-      if (actionInfo.fnName = "") {
-        problems.Push("[HOTKEYS] '" hotkey "' has empty action")
-        continue
-      }
-
-      if (this._getActionHandler(actionInfo.fnName) = -1)
-        problems.Push("[HOTKEYS] '" hotkey "' references unknown action '" actionInfo.fnName "'")
-      else if (argumentProblem := this._actionArgumentProblem(actionInfo.fnName, actionInfo.params))
-        problems.Push("[HOTKEYS] '" hotkey "': " argumentProblem)
+      for actionProblem in this.GetActionProblems(actionText)
+        problems.Push("[HOTKEYS] '" hotkey "' is off: " actionProblem["message"])
 
       if (this.IsHotkeyOwnedByInputRouter(hotkey))
         continue
@@ -357,7 +352,7 @@ class AKApp extends AKBase {
       "enableDynamicRender", pageDesc.Has("enableDynamicRender") ? pageDesc["enableDynamicRender"] : false,
       "enabled", true,
       "sections", this._buildGeneralSections(this.GetGeneralConfigValues()),
-      "actions", []
+      "actions", this._pluginRegistry.Has("GeneralHandlers") ? this._buildPluginActions("GeneralHandlers", this._pluginRegistry["GeneralHandlers"]) : []
     )
 
     return page
@@ -556,9 +551,12 @@ class AKApp extends AKBase {
         "label", actionDesc.Has("label") ? actionDesc["label"] : "",
         "description", actionDesc.Has("description") ? actionDesc["description"] : "",
         "category", actionDesc.Has("category") ? actionDesc["category"] : "",
-        "firstArgChoices", actionDesc.Get("firstArgChoices", []),
+        "firstArgChoices", ActionFormat.FirstArgChoices(actionDesc),
+        "params", ActionFormat.Fields(actionDesc),
         "hotkeys", assignedHotkeys
       )
+      if (actionDesc.Has("target"))
+        action["target"] := actionDesc["target"]
       
       if (action["action"]) {
         actions.Push(action)
@@ -906,6 +904,12 @@ class AKApp extends AKBase {
       return errorText
     } 
 
+    if (hkDef['action'] != '' && (problems := this.GetActionProblems(ActionName)).Length) {
+      errorText := 'ERROR: ' . debugText . ' FAILED: ' . problems[1]["message"]
+      this.outputDebugLine(AKApp.LOG_ERROR, errorText, Map("source", "hotkeys", "settingRef", Map("page", "hotkeys", "hotKey", KeyCombination)))
+      return errorText
+    }
+
     overviewContext := this._overviewRightButtonHotIf(KeyCombination)
     ; A key layout (Swap Buttons Handler) may move the hotkey to the physical keys that now send its key. The overview gesture keeps its own condition.
     variants := (!IsObject(overviewContext) && IsObject(this._keyLayout)) ? this._keyLayoutVariants(hkDef['universal']) : 0
@@ -1100,6 +1104,17 @@ class AKApp extends AKBase {
   IsActionAvailable(ActionString) {
     actionInfo := this._parseActionInfo(ActionString)
     return actionInfo.fnName != "" && this._actionExists(actionInfo.fnName)
+  }
+
+  ; Checks the name, the values and the nested actions of an action text. Each problem is Map("parameter", name or "", "path", "outer.inner", "message").
+  ; parameters are separate values in order, as in RunActionWithResult.
+  GetActionProblems(ActionString, parameters?) {
+    actionInfo := this._parseActionInfo(ActionString)
+    if (actionInfo.fnName = "")
+      return [Map("parameter", "", "path", "", "message", "Action cannot be empty")]
+    if (!this._actionExists(actionInfo.fnName))
+      return [Map("parameter", "", "path", "", "message", "Unknown action: " actionInfo.fnName)]
+    return IsSet(parameters) ? this._actionArgumentProblems(actionInfo.fnName, parameters) : this._actionArgumentProblems(actionInfo.fnName, actionInfo.params, actionInfo.problems)
   }
 
   GetAvailableActionNames() {
@@ -1943,7 +1958,7 @@ class AKApp extends AKBase {
       valueType := typeIndex[keyText]
       coercedValue := this._coerceConfigValue(rawValue, valueType, true)
       if (TrayIconActions.IsKey(keyText) && (problem := this._trayIconActions.Problem(coercedValue)) != "")
-        return this._jsonAtomicResult(false, problem)
+        return this._jsonAtomicResult(false, problem, Map("parameterProblems", this.GetActionProblems(coercedValue)))
       this.Config.GENERAL.%keyText% := coercedValue
       this.Config.Save()
       this.outputDebugLine(AKApp.LOG_DEBUG, "Config written to disk", Map("source", "core"))
@@ -2166,13 +2181,8 @@ class AKApp extends AKBase {
       problems.Push("Action cannot be empty")
 
     if (actionStr) {
-      actionInfo := this._parseActionInfo(actionStr)
-      if (actionInfo.fnName = "") {
-        problems.Push("Action cannot be empty")
-      } else if (!this._actionExists(actionInfo.fnName)) {
-        problems.Push("Unknown action: " actionInfo.fnName)
-      } else if (argumentProblem := this._actionArgumentProblem(actionInfo.fnName, actionInfo.params))
-        problems.Push(argumentProblem)
+      for actionProblem in this.GetActionProblems(actionStr)
+        problems.Push(actionProblem["message"])
     }
 
     if (hk) {
@@ -2201,6 +2211,11 @@ class AKApp extends AKBase {
     return problems
   }
 
+  ; "problems" are the texts to show. "parameterProblems" are the ones about the action, with the parameter names for the form.
+  _hotkeyProblemsResult(problems, action) {
+    return this._jsonAtomicResult(false, "Hotkey validation failed", Map("problems", problems, "parameterProblems", Trim("" action) = "" ? [] : this.GetActionProblems(Trim("" action))))
+  }
+
   SaveHotkey(oldHotKey, hotKey, action, allowRiskyHotkeys := false) {
     entries := this._hotkeyEntriesFromConfig()
     oldHotKeyText := Trim("" oldHotKey)
@@ -2210,7 +2225,7 @@ class AKApp extends AKBase {
 
     problems := this._validateHotkeyEntry(hotKey, action, entries, idx, allowRiskyHotkeys, oldHotKeyText)
     if (problems.Length > 0)
-      return this._jsonAtomicResult(false, "Hotkey validation failed", Map("problems", problems))
+      return this._hotkeyProblemsResult(problems, action)
 
     oldEntry := entries[idx + 1]
     runHotkeyActionFn := this._runHotkeyAction.bind(this)
@@ -2255,7 +2270,7 @@ class AKApp extends AKBase {
     entries := this._hotkeyEntriesFromConfig()
     problems := this._validateHotkeyEntry(hotKey, action, entries, -1, allowRiskyHotkeys)
     if (problems.Length > 0)
-      return this._jsonAtomicResult(false, "Hotkey validation failed", Map("problems", problems))
+      return this._hotkeyProblemsResult(problems, action)
 
     runHotkeyActionFn := this._runHotkeyAction.bind(this)
     bindResult := this.BindHotkey(hotKey, runHotkeyActionFn, action)
@@ -2296,7 +2311,7 @@ class AKApp extends AKBase {
     }
     problems := this._validateHotkeyEntry(hotKey, action, candidate, candidateOldIdx, allowRiskyHotkeys, oldHotKeyText "`n" takeFromText)
     if (problems.Length > 0)
-      return this._jsonAtomicResult(false, "Hotkey validation failed", Map("problems", problems))
+      return this._hotkeyProblemsResult(problems, action)
 
     runHotkeyActionFn := this._runHotkeyAction.bind(this)
     this._unbindAssignedHotkeyByRaw(takenEntry["hotKey"])
@@ -2463,9 +2478,13 @@ class AKApp extends AKBase {
   }
 
   _replaceHotkeysConfig(parsed) {
+    savedHotkeys := this.Config.Has("HOTKEYS") ? this.Config.HOTKEYS : Map()
     for hotkey, actionText in parsed {
+      ; A saved hotkey that is already off must not stop the user from saving other settings.
+      if (savedHotkeys.Has(hotkey) && "" savedHotkeys[hotkey] == actionText)
+        continue
       actionInfo := this._parseActionInfo(actionText)
-      if (argumentProblem := this._actionArgumentProblem(actionInfo.fnName, actionInfo.params)) {
+      if (argumentProblem := this._actionArgumentProblem(actionInfo.fnName, actionInfo.params, actionInfo.problems)) {
         this.outputDebugLine(AKApp.LOG_WARNING, "Hotkeys not saved: " argumentProblem, Map("source", "hotkeys", "settingRef", Map("page", "hotkeys", "hotKey", hotkey)))
         try this.ShowInfo(argumentProblem, "Settings not saved", 6000, "warning")
         return false
@@ -2865,12 +2884,19 @@ class AKApp extends AKBase {
     source := "core"
     if (this.AvailableActions.Has(actionInfo.fnName))
       source := this.AvailableActions[actionInfo.fnName]["className"]
-    if (problem := this._actionArgumentProblem(actionInfo.fnName, paramsArr)) {
+    if (problem := this._actionArgumentProblem(actionInfo.fnName, paramsArr, actionInfo.problems)) {
       this.outputDebugLine(AKApp.LOG_WARNING, problem, Map("source", source, "settingRef", Map("page", "hotkeys")))
       if (notifyOnError)
         try this.ShowInfo(problem, "Check action settings", 6000, "warning")
       return Map("ok", false, "error", problem, "errorType", "ValueError")
     }
+    ; The one place where window=cursor becomes a window handle. It runs right before the action, also for each nested action.
+    resolved := ActionFormat.Resolve(this._actionRegistry.Get(actionInfo.fnName, 0), paramsArr, (*) => this._getWindowUnderCursor())
+    if (resolved.noWindow) {
+      this.outputDebugLine(AKApp.LOG_INFO, "Action skipped, no window is under the cursor: " actionText, Map("source", source))
+      return Map("ok", true, "value", false)
+    }
+    paramsArr := resolved.values
     this.outputDebugLine(AKApp.LOG_DEBUG, "Action started: hotkey=" (hotkeyLabel != "" ? hotkeyLabel : "none") " action=" actionText " " this._getActionWindowContext(), Map("source", source))
 
     try {
@@ -2890,16 +2916,35 @@ class AKApp extends AKBase {
     }
   }
 
-  _actionArgumentProblem(actionName, params) {
+  ; The first problem of the values as text, or "".
+  _actionArgumentProblem(actionName, params, textProblems := []) {
+    problems := this._actionArgumentProblems(actionName, params, textProblems)
+    return problems.Length ? problems[1]["message"] : ""
+  }
+
+  ; textProblems are problems that the parser already found in the action text.
+  _actionArgumentProblems(actionName, params, textProblems := []) {
     registered := this.AvailableActions.Get(actionName, 0)
     if (!(registered is Map))
-      return ""
+      return []
     definition := this._actionRegistry.Get(actionName, 0)
-    choices := definition is Map ? definition.Get("firstArgChoices", 0) : 0
-    if (choices is Array && choices.Length && (!params.Has(1) || Type(params[1]) != "String" || !ArrayContains(choices, StrLower(params[1]))))
-      return actionName ": choose a command: " Join(choices, ", ") ". " definition.Get("description", "")
+    choices := ActionFormat.FirstArgChoices(definition)
+    if (choices.Length && (!params.Length || !params.Has(1) || Type(params[1]) != "String" || !ArrayContains(choices, StrLower(params[1])))) {
+      name := definition["params"][1]["name"]
+      return [Map("parameter", name, "path", name, "message", actionName ": choose a command: " Join(choices, ", ") ". " definition.Get("description", ""))]
+    }
+    problems := textProblems.Clone()
+    problems.Push(ActionFormat.Problems(definition, params, (nestedText) => this.GetActionProblems(nestedText))*)
     minimum := registered.Get("minArgs", 0)
-    return params.Length < minimum ? actionName " needs " minimum " argument(s); got " params.Length "." : ""
+    if (!problems.Length && params.Length < minimum)
+      problems.Push(Map("parameter", "", "path", "", "message", actionName " needs " minimum " argument(s); got " params.Length "."))
+    return problems
+  }
+
+  _getWindowUnderCursor() {
+    hwnd := 0
+    MouseGetPos(,, &hwnd)
+    return hwnd ? hwnd : 0
   }
 
   _handleActionError(err, actionText, source, notifyOnError:=true) {
@@ -2961,14 +3006,10 @@ class AKApp extends AKBase {
   }
 
   _parseActionInfo(actionString) {
-    result := { fnName: '', params: [] }
-    if (RegExMatch(actionString, "(\w+)\((.*)\)", &match)) {
-      result.fnName := this._resolveDeprecatedActionName(match[1])
-      result.params := SplitRespectingParens(match[2])
-    } else {
-      result.fnName := this._resolveDeprecatedActionName(actionString)
-    }
-    return result
+    call := ActionFormat.ParseCall(actionString)
+    fnName := this._resolveDeprecatedActionName(call.name)
+    bound := ActionFormat.Bind(call.arguments, this._actionRegistry.Get(fnName, 0))
+    return { fnName: fnName, params: bound.values, problems: bound.problems }
   }
 
   _resolveDeprecatedActionName(actionName) {

@@ -198,7 +198,7 @@ class DeviceInputRoutingOwnerFake {
       this.currentHomePath := "INPUT-A"
       this.source := Map("path", "INPUT-A")
       this.bindings := DeviceInputRoutingEditorBindingsFake()
-      this.app := {GetAvailableActionDefinitions: (*) => []}
+      this.app := {GetAvailableActionDefinitions: (*) => [], GetActionProblems: (*) => []}
       this.actionsDisabled := false
       this.assignmentsUsed := false
    }

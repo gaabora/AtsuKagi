@@ -227,6 +227,7 @@ class WinDrag extends AKPlugin {
           "label", "Move window",
           "description", "Move a window by dragging from anywhere on it",
           "params", [],
+          "target", "cursor",
           "category", "Window Movement",
           "relatedConfig", ["QuickPositionHotkey", "EnableSnapping", "SnappingDistance", "CompensateInvisibleBorders", "SnapOnRelease", "SnapEdgeThreshold", "SnapHalfScreen", "SnapQuarterCorners", "SnapToWindows", "SnapToWindowsDistance", "SnapMaximizeOnTop", "SnapMinimizeOnBottom", "SnapLeftRightTiles", "ShowWindowContentOnMove", "ShowWindowContentOnQuickPosition", "UseSetWindowPos", "BringToFront", "OverlayColor", "OverlayOpacity"]
         ),
@@ -235,6 +236,7 @@ class WinDrag extends AKPlugin {
           "label", "Resize window",
           "description", "Resize a window by dragging from anywhere on it",
           "params", [],
+          "target", "cursor",
           "category", "Window Movement",
           "relatedConfig", ["QuickPositionHotkey", "EnableSnapping", "SnappingDistance", "CompensateInvisibleBorders", "SnapOnRelease", "SnapEdgeThreshold", "SnapHalfScreen", "SnapQuarterCorners", "SnapToWindows", "SnapToWindowsDistance", "ResizeAxisThreshold", "StickyResizeModifier", "SnapMaximizeOnTop", "SnapMinimizeOnBottom", "SnapLeftRightTiles", "ShowWindowContentOnResize", "ShowWindowContentOnQuickPosition", "UseSetWindowPos", "BringToFront", "OverlayColor", "OverlayOpacity"]
         ),
@@ -243,6 +245,7 @@ class WinDrag extends AKPlugin {
           "label", "Quick position window",
           "description", "Instantly snap the window under the cursor to a grid zone based on cursor position",
           "params", [],
+          "target", "cursor",
           "category", "Window Movement",
           "relatedConfig", ["CompensateInvisibleBorders"]
         )

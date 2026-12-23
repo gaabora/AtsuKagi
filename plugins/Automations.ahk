@@ -48,18 +48,18 @@ class Automations extends AKPlugin {
         Map("key", "FakeScreensaverMonitors", "label", "Fake screensaver monitors", "description", "Comma-separated monitor numbers, or empty for all monitors", "type", "string", "control", "text", "default", "", "section", "Fake screensaver")
       ],
       "actions", [
-        Map("action", "RunAutomation", "label", "Run automation", "description", "Run an automation now by stable ID; ignore triggers and expiry but check its conditions", "params", ["automationId"], "category", "Automations"),
-        Map("action", "TestAutomationAction", "label", "Test automation action", "description", "Run only the stored action by stable ID without checking triggers, expiry, or conditions", "params", ["automationId"], "category", "Automations"),
-        Map("action", "EnableAutomation", "label", "Enable automation", "description", "Enable an automation by its stable ID", "params", ["automationId"], "category", "Automations"),
-        Map("action", "DisableAutomation", "label", "Disable automation", "description", "Disable an automation by its stable ID", "params", ["automationId"], "category", "Automations"),
-        Map("action", "ToggleAutomation", "label", "Toggle automation", "description", "Toggle an automation by its stable ID", "params", ["automationId"], "category", "Automations"),
-        Map("action", "PreventSleep", "label", "Prevent sleep", "description", "Send a small configured key pulse to keep Windows awake", "params", [Map("name", "hotkey", "default", "RShift")], "category", "Automations"),
+        Map("action", "RunAutomation", "label", "Run automation", "description", "Run an automation now by stable ID; ignore triggers and expiry but check its conditions", "params", [Map("name", "automationId", "label", "Automation", "description", "ID of the automation", "type", "string")], "category", "Automations"),
+        Map("action", "TestAutomationAction", "label", "Test automation action", "description", "Run only the stored action by stable ID without checking triggers, expiry, or conditions", "params", [Map("name", "automationId", "label", "Automation", "description", "ID of the automation", "type", "string")], "category", "Automations"),
+        Map("action", "EnableAutomation", "label", "Enable automation", "description", "Enable an automation by its stable ID", "params", [Map("name", "automationId", "label", "Automation", "description", "ID of the automation", "type", "string")], "category", "Automations"),
+        Map("action", "DisableAutomation", "label", "Disable automation", "description", "Disable an automation by its stable ID", "params", [Map("name", "automationId", "label", "Automation", "description", "ID of the automation", "type", "string")], "category", "Automations"),
+        Map("action", "ToggleAutomation", "label", "Toggle automation", "description", "Toggle an automation by its stable ID", "params", [Map("name", "automationId", "label", "Automation", "description", "ID of the automation", "type", "string")], "category", "Automations"),
+        Map("action", "PreventSleep", "label", "Prevent sleep", "description", "Send a small configured key pulse to keep Windows awake", "params", [Map("name", "hotkey", "label", "Key", "description", "Key that keeps Windows awake", "type", "key", "default", "RShift")], "category", "Automations"),
         Map("action", "ShowLowBatteryOsd", "label", "Show battery OSD", "description", "Show battery state and Windows low and critical battery policy", "params", [], "category", "Automations"),
         Map("action", "ShowTimeUntilSleep", "label", "Show time until sleep", "description", "Show the earliest known App automation or Windows sleep countdown", "params", [], "category", "Automations"),
-        Map("action", "StartFakeScreensaver", "label", "Start fake screensaver", "description", "Cover configured monitors with a black overlay; this does not lock or secure the computer", "params", [Map("name", "hotkeyToExit", "default", "Escape"), Map("name", "hotkeyToKeepAwake", "default", "RShift"), Map("name", "sendHotkeyIntervalSec", "default", 10)], "category", "Automations"),
+        Map("action", "StartFakeScreensaver", "label", "Start fake screensaver", "description", "Cover configured monitors with a black overlay; this does not lock or secure the computer", "params", [Map("name", "hotkeyToExit", "label", "Exit key", "type", "key", "default", "Escape"), Map("name", "hotkeyToKeepAwake", "label", "Keep-awake key", "type", "key", "default", "RShift"), Map("name", "sendHotkeyIntervalSec", "label", "Send it each (s)", "type", "integer", "default", 10)], "category", "Automations"),
         Map("action", "StopFakeScreensaver", "label", "Stop fake screensaver", "description", "Close every fake screensaver overlay and stop its timers", "params", [], "category", "Automations"),
-        Map("action", "NormalizeMatchingWindows", "label", "Normalize matching windows", "description", "Apply only the requested remove-topmost, lower, minimize, or close operations to matching windows", "params", ["windowSelector", "operations"], "category", "Automations"),
-        Map("action", "DismissMatchingWindows", "label", "Dismiss matching windows", "description", "Send a configured key to matching windows without activating or closing them directly", "params", [Map("name", "windowSelector"), Map("name", "hotkey", "default", "{Escape}")], "category", "Automations")
+        Map("action", "NormalizeMatchingWindows", "label", "Normalize matching windows", "description", "Apply only the requested remove-topmost, lower, minimize, or close operations to matching windows", "params", [Map("name", "windowSelector", "label", "Windows", "description", "A window title or selector, for example ahk_exe notepad.exe", "type", "string"), Map("name", "operations", "label", "Operations", "description", "One or more of remove-topmost, lower, minimize and close, with + between them", "type", "string")], "category", "Automations"),
+        Map("action", "DismissMatchingWindows", "label", "Dismiss matching windows", "description", "Send a configured key to matching windows without activating or closing them directly", "params", [Map("name", "windowSelector", "label", "Windows", "description", "A window title or selector, for example ahk_exe notepad.exe", "type", "string"), Map("name", "hotkey", "label", "Key", "description", "Key that the windows get", "type", "key", "default", "{Escape}")], "category", "Automations")
       ]
     )
   }
@@ -93,7 +93,7 @@ class Automations extends AKPlugin {
   }
 
   OnPluginsReady() {
-    normalizedResult := this._normalizeCollection(this._loadedRawAutomations, this.App.IsActionAvailable.Bind(this.App))
+    normalizedResult := this._normalizeCollection(this._loadedRawAutomations, this.App.IsActionAvailable.Bind(this.App), this.App.GetActionProblems.Bind(this.App))
     this._automations := normalizedResult["automations"]
     this._scheduler.SetAutomations(this._automations)
     this._applySchedulerConfiguration()
@@ -128,7 +128,7 @@ class Automations extends AKPlugin {
       if (!root.Has("automations") || !(root["automations"] is Array))
         return this._jsonResult(false, "Automation data must contain an automations array")
 
-      normalizedResult := this._normalizeCollection(root["automations"], this.App.IsActionAvailable.Bind(this.App))
+      normalizedResult := this._normalizeCollection(root["automations"], this.App.IsActionAvailable.Bind(this.App), this.App.GetActionProblems.Bind(this.App))
       if (normalizedResult["problems"].Length > 0)
         return this._jsonResult(false, "Automation validation failed", Map("problems", normalizedResult["problems"]))
 
@@ -411,12 +411,12 @@ class Automations extends AKPlugin {
     }
   }
 
-  _normalizeCollection(rawAutomations, actionExistsFn:=0) {
+  _normalizeCollection(rawAutomations, actionExistsFn:=0, actionProblemsFn:=0) {
     automations := []
     problems := []
     seenIds := Map()
     for automationIndex, rawAutomation in rawAutomations {
-      normalizedResult := AutomationDefinition.Normalize(rawAutomation, actionExistsFn)
+      normalizedResult := AutomationDefinition.Normalize(rawAutomation, actionExistsFn, actionProblemsFn)
       automation := normalizedResult["automation"]
       errors := normalizedResult["errors"]
       automationId := automation["id"]
@@ -429,7 +429,7 @@ class Automations extends AKPlugin {
       automation["_validationErrors"] := errors
       automations.Push(automation)
       if (errors.Length > 0) {
-        problems.Push(Map("index", automationIndex - 1, "id", automationId, "errors", errors))
+        problems.Push(Map("index", automationIndex - 1, "id", automationId, "errors", errors, "parameterProblems", normalizedResult["parameterProblems"]))
         this._log(AKBase.LOG_WARNING, "Automation " (automationId != "" ? automationId : "at index " (automationIndex - 1)) " is disabled: " this._joinErrors(errors))
       }
     }

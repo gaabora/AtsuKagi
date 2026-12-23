@@ -52,12 +52,12 @@
 ## Work Guidance
 
 - Keep user actions small and delegate repeated mechanics to private helpers.
-- Preserve hovered-window wrappers as thin calls into the corresponding HWND-aware action.
-- Document new configuration keys and action parameters in the descriptor.
+- One action covers the active window and the window under the cursor: its method takes `hwnd` and its descriptor has `ActionFormat.WindowParam()`. Do not add "Hovered" copies. `AKApp` finds the window; `UnstashHoveredWindow` stays separate because it finds a stashed window in its own way. Drags and gestures always use the window under the cursor and have `"target", "cursor"` instead.
+- Document new configuration keys and action parameters in the descriptor. `"params"` lists every argument of the method in order, with the same defaults (see `PLUGIN_API.md`). Then run `scripts/UpdateActionCatalog.ahk` and `bun scripts/update-examples.ts` in `ui/`.
 
 ## Verification
 
-- Review descriptor/action parity and configured call sites statically.
+- `tests/ActionCatalogTests.ahk` compares every action description with its method and checks that `ACTION_CATALOG.md` is up to date. A new plugin file goes into the list in `scripts/ActionCatalog.ahk`.
 - Run automated checks only when the user authorizes them.
 
 ## Child DOX Index

@@ -55,21 +55,21 @@ class TextLocaleManager extends AKPlugin { ; TODO: needs review, maybe some fixe
           "action", "SwitchKeyboardLayout",
           "label", "Switch keyboard layout",
           "description", "Switch to a specified keyboard layout by name or ID",
-          "params", ["layoutNameOrId"],
+          "params", [Map("name", "layoutNameOrId", "label", "Layout", "description", "Name or ID of a keyboard layout. Empty is the next one", "type", "layout", "default", "")],
           "category", "Layout Management"
         ),
         Map(
           "action", "SwapTextLayout",
           "label", "Swap text layout",
           "description", "Convert text from one keyboard layout to another (e.g., EN to RU)",
-          "params", [Map("name", "incorrectText"), Map("name", "layoutA"), Map("name", "layoutB")],
+          "params", [Map("name", "incorrectText", "label", "Text", "type", "string"), Map("name", "layoutA", "label", "First layout", "description", "For example EN", "type", "layout"), Map("name", "layoutB", "label", "Second layout", "description", "For example RU", "type", "layout")],
           "category", "Text Conversion"
         ),
         Map(
           "action", "SwitchSelectedTextLayout",
           "label", "Switch selected text layout",
           "description", "Fix mistyped selected text by converting between two keyboard layouts",
-          "params", [Map("name", "layoutA", "default", ""), Map("name", "layoutB", "default", "")],
+          "params", [Map("name", "layoutA", "label", "First layout", "description", "For example EN. Choose both layouts or none", "type", "layout", "default", ""), Map("name", "layoutB", "label", "Second layout", "description", "For example RU. Choose both layouts or none", "type", "layout", "default", "")],
           "category", "Text Conversion"
         ),
         Map(

@@ -1,5 +1,8 @@
+#Include ..\..\includes\ActionFormat.ahk
+
 class SyntheticWorkspaceSettingsDescriptor {
   static Describe() {
+    slots := [Map("value", "n", "label", "Top"), Map("value", "ne", "label", "Top Right"), Map("value", "e", "label", "Right"), Map("value", "se", "label", "Bottom Right"), Map("value", "s", "label", "Bottom"), Map("value", "sw", "label", "Bottom Left"), Map("value", "w", "label", "Left"), Map("value", "nw", "label", "Top Left")]
     return Map(
       "plugin", Map(
         "id", "SyntheticWorkspaces",
@@ -49,14 +52,14 @@ class SyntheticWorkspaceSettingsDescriptor {
           "options", [Map("value", "right", "label", "Right mouse button"), Map("value", "alt-right", "label", "Alt + right mouse button"), Map("value", "ctrl-right", "label", "Ctrl + right mouse button"), Map("value", "shift-right", "label", "Shift + right mouse button"), Map("value", "off", "label", "Off")])
       ],
       "actions", [
-        Map("action", "SwitchSyntheticWorkspace", "label", "Switch synthetic workspace", "description", "Switch to a direction slot. If the new overview is open, apply its draft to that workspace first", "params", ["slot"], "category", "Workspace Navigation"),
-        Map("action", "MoveWindowToSyntheticWorkspace", "label", "Move window to synthetic workspace", "description", "Move a specific or active window to the workspace mapped to a direction slot", "params", [Map("name", "slot"), Map("name", "hwnd", "default", 0)], "category", "Window Management"),
-        Map("action", "MoveWindowAndSwitchSyntheticWorkspace", "label", "Move window and switch synthetic workspace", "description", "Move a specific or active window to a direction slot and switch to its workspace", "params", [Map("name", "slot"), Map("name", "hwnd", "default", 0)], "category", "Window Management"),
+        Map("action", "SwitchSyntheticWorkspace", "label", "Switch synthetic workspace", "description", "Switch to a direction slot. If the new overview is open, apply its draft to that workspace first", "params", [Map("name", "slot", "label", "Workspace", "type", "string", "options", slots)], "category", "Workspace Navigation"),
+        Map("action", "MoveWindowToSyntheticWorkspace", "label", "Move window to synthetic workspace", "description", "Move a specific or active window to the workspace mapped to a direction slot", "params", [Map("name", "slot", "label", "Workspace", "type", "string", "options", slots), ActionFormat.WindowParam()], "category", "Window Management"),
+        Map("action", "MoveWindowAndSwitchSyntheticWorkspace", "label", "Move window and switch synthetic workspace", "description", "Move a specific or active window to a direction slot and switch to its workspace", "params", [Map("name", "slot", "label", "Workspace", "type", "string", "options", slots), ActionFormat.WindowParam()], "category", "Window Management"),
         Map("action", "ShowSyntheticWorkspaceOverview", "label", "Show synthetic workspace overview", "description", "Open the synthetic workspace overview", "params", [], "category", "Workspace Overview"),
         Map("action", "HideSyntheticWorkspaceOverview", "label", "Hide synthetic workspace overview", "description", "Close the overview. The new overview applies its draft to the current workspace if switching is on. A refused apply leaves it open", "params", [], "category", "Workspace Overview"),
         Map("action", "ToggleSyntheticWorkspaceOverview", "label", "Toggle synthetic workspace overview", "description", "Open the overview, or close it with the same draft rules as Hide synthetic workspace overview", "params", [], "category", "Workspace Overview"),
         Map("action", "NavigateSyntheticWorkspaceOverview", "label", "Navigate workspace overview", "description", "Navigate inside an open overview. To open or close it, use Toggle synthetic workspace overview.",
-          "params", [Map("name", "action"), Map("name", "keyId", "default", "")], "firstArgChoices", ["north", "south", "west", "east", "confirm", "back"], "category", "Workspace Overview"),
+          "params", [Map("name", "action", "label", "Command", "type", "string", "options", [Map("value", "north", "label", "Up"), Map("value", "south", "label", "Down"), Map("value", "west", "label", "Left"), Map("value", "east", "label", "Right"), Map("value", "confirm", "label", "Confirm"), Map("value", "back", "label", "Back")]), Map("name", "keyId", "label", "Key", "description", "The key that sent the command", "type", "string", "default", "")], "category", "Workspace Overview"),
         Map("action", "DisableSyntheticWorkspaces", "label", "Disable synthetic workspaces", "description", "Stop workspace services and restore window access for this run. This does not turn off the plugin in Settings", "params", [], "category", "Recovery"),
         Map("action", "RestoreAllSyntheticWorkspaceWindows", "label", "Restore all synthetic workspace windows", "description", "Discard any open draft, restore window access, and stop workspace switching. Also available in the tray", "params", [], "category", "Recovery", "trayLabel", "Restore synthetic workspace windows")
       ],

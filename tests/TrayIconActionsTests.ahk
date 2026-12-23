@@ -23,7 +23,10 @@ class FakeTrayApp {
    }
    IsActionAvailable(action) => this.actions.Has(this._parseActionInfo(action).fnName)
    _parseActionInfo(action) => RegExMatch(action, "(\w+)\((.*)\)", &match) ? {fnName: match[1], params: [match[2]]} : {fnName: action, params: []}
-   _actionArgumentProblem(name, params) => params.Length < this.actions[name] ? name " needs arguments" : ""
+   GetActionProblems(action) {
+      actionInfo := this._parseActionInfo(action)
+      return actionInfo.params.Length < this.actions[actionInfo.fnName] ? [Map("parameter", "", "path", "", "message", actionInfo.fnName " needs arguments")] : []
+   }
    RunActionWithResult(action) => this.calls.Push(action)
    ShowInfo(text, *) => this.calls.Push("info")
    outputDebugLine(*) {

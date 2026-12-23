@@ -249,8 +249,8 @@ class TextLocaleManagerTests {
       defaultConfigSource := ReadRepoFile("includes\defaultConfig.ahk")
       pluginSource := ReadRepoFile("plugins\TextLocaleManager.ahk")
       Yunit.assert(InStr(defaultConfigSource, 'config["^CapsLock"]    := "SwitchSelectedTextLayout()"'), "default binding should use automatic pair selection")
-      Yunit.assert(InStr(pluginSource, 'Map("name", "layoutA", "default", "")'), "layoutA descriptor parameter should be optional")
-      Yunit.assert(InStr(pluginSource, 'Map("name", "layoutB", "default", "")'), "layoutB descriptor parameter should be optional")
+      Yunit.assert(RegExMatch(pluginSource, 'Map\("name", "layoutA"[^)]*"default", ""\)'), "layoutA descriptor parameter should be optional")
+      Yunit.assert(RegExMatch(pluginSource, 'Map\("name", "layoutB"[^)]*"default", ""\)'), "layoutB descriptor parameter should be optional")
    }
 
    T16_SingleExplicitLayoutIsRejected() {

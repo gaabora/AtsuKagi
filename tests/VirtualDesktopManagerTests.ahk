@@ -29,15 +29,9 @@ class VirtualDesktopManagerTests {
          "MoveWindowToDesktop",
          "MoveWindowToPrevDesktop",
          "MoveWindowToNextDesktop",
-         "MoveHoveredWindowToDesktop",
-         "MoveHoveredWindowToPrevDesktop",
-         "MoveHoveredWindowToNextDesktop",
          "GoWithWindowToDesktop",
          "GoWithWindowToPrevDesktop",
-         "GoWithWindowToNextDesktop",
-         "GoWithHoveredWindowToDesktop",
-         "GoWithHoveredWindowToPrevDesktop",
-         "GoWithHoveredWindowToNextDesktop"
+         "GoWithWindowToNextDesktop"
       ], [
          "LoopFirstAndLast"
       ])

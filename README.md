@@ -58,11 +58,11 @@ These examples come from the current default config.
 | Hotkey | Action | What it does |
 |---|---|---|
 | `Win+Left Click` | `EnterWindowMovingMode` | Move the window under the cursor |
-| `Win+Right Click` | `IfThenElse(IsMouseOverWindowTitlebar, MinimizeHoveredWindow, EnterWindowResizingMode)` | Minimize from title bar, otherwise resize |
-| `Win+Middle Click` | `IfThenElse(IsMouseOverWindowTitlebar, CloseHoveredWindow, ToggleHoveredWindowMaximized)` | Close or maximize hovered window |
+| `Win+Right Click` | `IfThenElse(IsMouseOverWindowTitlebar, MinimizeWindow(window=cursor), EnterWindowResizingMode)` | Minimize from title bar, otherwise resize |
+| `Win+Middle Click` | `IfThenElse(IsMouseOverWindowTitlebar, CloseWindow(window=cursor), ToggleWindowMaximized(window=cursor))` | Close or maximize hovered window |
 | `Win+Enter` | `ToggleWindowMaximized` | Toggle maximize on the active window |
 | `Ctrl+Win+Alt+Space` | `ToggleWindowTransparency` | Toggle transparency on the active window |
-| `Win+WheelUp` | `IfThenElse(IsMouseOverWindowTitlebar, GoWithHoveredWindowToPrevDesktop, GoToPrevDesktop)` | Switch desktop, or move with hovered window |
+| `Win+WheelUp` | `IfThenElse(IsMouseOverWindowTitlebar, GoWithWindowToPrevDesktop(window=cursor), GoToPrevDesktop)` | Switch desktop, or move with hovered window |
 | `CapsLock` | `SwitchKeyboardLayout()` | Switch current keyboard layout |
 | `Ctrl+CapsLock` | `SwitchSelectedTextLayout()` | Convert selected text using a supported installed layout pair |
 | `RButton` | `SkipIfBlocklisted(NoRightClickGesture, EnterGestureMode(1, 4))` | Right-button gesture mode unless excluded by blocklist |

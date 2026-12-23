@@ -44,7 +44,12 @@ class MyPlugin extends AKPlugin {
         Map(
           "action", "MyActionWithArg",
           "label", "My action with arg",
-          "description", "Does something with params"
+          "description", "Does something with params",
+          "params", [
+            Map("name", "amount", "label", "Amount", "description", "How much to change", "type", "integer", "validation", Map("min", 1, "max", 10)),
+            Map("name", "mode", "label", "Mode", "type", "string", "options", [Map("value", "soft", "label", "Soft"), Map("value", "hard", "label", "Hard")], "default", "soft"),
+            ActionFormat.WindowParam()
+          ]
         )
       ],
       "settingsPage", Map(
@@ -85,8 +90,10 @@ class MyPlugin extends AKPlugin {
   }
   
   ; Action with parameters
-  MyActionWithArg(param1, param2) { ;;;
-    this.ShowInfo("Param1=" param1 ", Param2=" param2)
+  MyActionWithArg(amount, mode := "soft", hwnd := 0) { ;;;
+    if (!hwnd)
+      hwnd := WinExist("A")
+    this.ShowInfo("amount=" amount ", mode=" mode ", window=" WinGetTitle(hwnd))
   }
   
   ; Internal event handler
@@ -102,6 +109,26 @@ class MyPlugin extends AKPlugin {
 Returns a descriptor `Map` that defines plugin metadata, config schema, actions, and settings-page behavior.
 
 **Used for:** Settings UI rendering, hotkey validation, action catalog generation, plugin metadata.
+
+### Action parameters
+
+`"params"` describes every argument of the action method, in the same order. `tests/ActionCatalogTests.ahk` compares it with the method. The settings page, the checks and `ACTION_CATALOG.md` use this one description, with the same key names as config fields:
+
+- `name`: the name in the action text, for example `fingers` in `EnterGestureMode(fingers=1)`.
+- `label`, `description`: texts for the settings page.
+- `type`: `string`, `integer`, `number`, `boolean`, `color`, `key`, `layout`, `action` (another action text) or `window`.
+- `control`: only when the usual control of the type is not right.
+- `options`: list of `Map("value", ..., "label", ...)`. Other values are refused.
+- `validation`: `Map("min", ..., "max", ..., "step", ...)`.
+- `default`: the same as in the method. A parameter without `default` is required.
+
+`ActionFormat.WindowParam()` describes a window. The user writes `window=active` or `window=cursor`; `AKApp` finds the window right before the call, and the method gets its handle, or nothing for the active window. Without a window under the cursor the action is not called. Do not add a second action for the window under the cursor. An action that always uses the window under the cursor (a drag, a gesture) has `"target", "cursor"` and no window parameter.
+
+An action without `"params"` gets its values unchecked. Give an action without arguments `"params", []`.
+
+### Action text
+
+`EnterGestureMode(1, 4)` and `EnterGestureMode(fingers=1, movingThreshold=4)` mean the same. `name=value` counts as a name only when the action has such a parameter; after a named value all values need names. A skipped value means the default. A value with a comma, parenthesis, quote, equals sign or outer spaces goes in quotes, with `""` for a quote inside. `includes/ActionFormat.ahk` is the only place that reads, writes and checks this text; do not split it yourself.
 
 ---
 
@@ -162,7 +189,7 @@ __ActionsHelp() {
 - One action per line in format: `name := "name(params) - description"`
 - Return empty Map() if plugin has no user-callable actions
 
-**Used for:** Hotkey validation, ACTION_CATALOG.md generation, help display.
+**Used for:** Help display. Hotkey validation and ACTION_CATALOG.md use `__DescribePlugin()`.
 
 ---
 
@@ -216,11 +243,11 @@ SetThreshold(ms) { ;;;
 
 ### Action that Uses Window/Mouse Context
 ```autohotkey
-ActionOnHoveredWindow(ByValue:=10) { ;;;
-  MouseGetPos(,, &hwnd)
-  if (hwnd = 0)
-    return this.ShowWarning("No window under cursor")
-  
+; Its descriptor has ActionFormat.WindowParam() as the second parameter, so the user chooses the active window or the one under the cursor.
+ActionOnWindow(ByValue:=10, hwnd:=0) { ;;;
+  if (!hwnd)
+    hwnd := WinExist("A")
+
   if (this.IsWindowBlocklisted(hwnd, A_ThisFunc))
     return this.ShowWarning("Window is blocklisted for this action")
   
@@ -336,7 +363,7 @@ Use these prefixes consistently for clarity:
 
 2. **Validate input early.** return errors with `this.ShowWarning()` if params are invalid.
 
-3. **Handle window context gracefully.** Many actions work on hovered window or active window. Use clear param names: `hwnd:=0` means "0 = active window", not "0 = do nothing".
+3. **Handle window context gracefully.** Take the window as an argument and describe it with `ActionFormat.WindowParam()`; do not look for the window under the cursor in the action. `hwnd:=0` means "0 = active window", not "0 = do nothing".
 
 4. **Document dependencies.** If your plugin requires DLLs, document them in the descriptor and `_init()`.
 
@@ -403,7 +430,7 @@ Haribol!/
 
 **Action not appearing in ACTION_CATALOG.md:**
 - Verify action is listed in `__DescribePlugin()["actions"]` (or legacy `__ActionsHelp()` if still used).
-- Run ACTION_CATALOG generation step (CI/CD task).
+- Run `AutoHotkey64.exe /ErrorStdOut scripts\UpdateActionCatalog.ahk`. It does not start the app. A new plugin file also goes into the list in `scripts/ActionCatalog.ahk`.
 
 **Blocklist not working:**
 - Verify blocklist name matches entries in config.ini under `[Blocklists]` section.

@@ -1,4 +1,5 @@
 #Include ..\lib\WindowInfo.ahk
+#Include ..\includes\ActionFormat.ahk
 
 class WindowManager extends AKPlugin {
   _fullScreenWindowStates := Map()
@@ -98,33 +99,23 @@ class WindowManager extends AKPlugin {
         )
       ],
       "actions", [
-        Map("action", "ShowWindowList", "label", "Show window list", "description", "List current windows with class and state", "category", "Info"),
-        Map("action", "ShowHoveredWindowInfo", "label", "Show hovered window info", "description", "Show diagnostics for the window under cursor", "category", "Info"),
-        Map("action", "ShowWindowInfo", "label", "Show active window info", "description", "Show diagnostics for a specific or active window", "category", "Info", "params", [Map("name", "hwnd", "default", 0)]),
-        Map("action", "MinimizeWindow", "label", "Minimize window", "description", "Minimize a specific or active window", "category", "State", "params", [Map("name", "hwnd", "default", 0)]),
-        Map("action", "MinimizeHoveredWindow", "label", "Minimize hovered window", "description", "Minimize the window currently under cursor", "category", "State"),
-        Map("action", "CloseWindow", "label", "Close window", "description", "Close a specific or active window", "category", "State", "params", [Map("name", "hwnd", "default", 0)]),
-        Map("action", "CloseHoveredWindow", "label", "Close hovered window", "description", "Close the window currently under cursor", "category", "State"),
-        Map("action", "ToggleWindowMaximized", "label", "Toggle maximize", "description", "Toggle maximized state for a specific or active window", "category", "State", "params", [Map("name", "hwnd", "default", 0)]),
-        Map("action", "ToggleHoveredWindowMaximized", "label", "Toggle maximize (hovered)", "description", "Toggle maximized state for hovered window", "category", "State"),
-        Map("action", "ToggleHoveredWindowOnTop", "label", "Toggle always on top (hovered)", "description", "Toggle top-most state for a hovered non-maximized, non-fullscreen window", "category", "On Top", "params", [Map("name", "BorderColor", "default", -1)]),
-        Map("action", "ToggleWindowOnTop", "label", "Toggle always on top", "description", "Toggle top-most state for a non-maximized, non-fullscreen specific or active window", "category", "On Top", "params", [Map("name", "BorderColor", "default", -1), Map("name", "hwnd", "default", 0)]),
-        Map("action", "ToggleWindowFullScreen", "label", "Toggle fullscreen", "description", "Toggle fullscreen mode for a specific or active window", "category", "State", "params", [Map("name", "hwnd", "default", 0)]),
-        Map("action", "ToggleHoveredWindowFullScreen", "label", "Toggle fullscreen (hovered)", "description", "Toggle fullscreen mode for hovered window", "category", "State"),
-        Map("action", "ToggleWindowFrame", "label", "Toggle frame", "description", "Toggle window frame for a specific or active window", "category", "Frame", "params", [Map("name", "hwnd", "default", 0)]),
-        Map("action", "ToggleHoveredWindowFrame", "label", "Toggle frame (hovered)", "description", "Toggle window frame for hovered window", "category", "Frame"),
-        Map("action", "ToggleWindowTransparency", "label", "Toggle transparency", "description", "Toggle transparency for a specific or active window", "category", "Transparency", "params", [Map("name", "TransparencyValue", "default", 128), Map("name", "hwnd", "default", 0)]),
-        Map("action", "ToggleHoveredWindowTransparency", "label", "Toggle transparency (hovered)", "description", "Toggle transparency for hovered window", "category", "Transparency", "params", [Map("name", "TransparencyValue", "default", 128)]),
-        Map("action", "IncreaseWindowTransparency", "label", "Increase transparency", "description", "Increase transparency level for a specific or active window", "category", "Transparency", "params", [Map("name", "ByValue", "default", 32), Map("name", "hwnd", "default", 0)]),
-        Map("action", "IncreaseHoveredWindowTransparency", "label", "Increase transparency (hovered)", "description", "Increase transparency level for hovered window", "category", "Transparency", "params", [Map("name", "ByValue", "default", 32)]),
-        Map("action", "DecreaseWindowTransparency", "label", "Decrease transparency", "description", "Decrease transparency level for a specific or active window", "category", "Transparency", "params", [Map("name", "ByValue", "default", 32), Map("name", "hwnd", "default", 0)]),
-        Map("action", "DecreaseHoveredWindowTransparency", "label", "Decrease transparency (hovered)", "description", "Decrease transparency level for hovered window", "category", "Transparency", "params", [Map("name", "ByValue", "default", 32)]),
-        Map("action", "SetWindowBorderColor", "label", "Set border color", "description", "Apply border color to a specific or active window", "category", "Frame", "params", [Map("name", "color", "default", -1), Map("name", "hwnd", "default", 0)]),
-        Map("action", "ToggleTaskView", "label", "Toggle task view", "description", "Open or close Windows Task View", "category", "System"),
-        Map("action", "IsMouseOverTaskbar", "label", "Is mouse over taskbar", "description", "Check whether cursor is over taskbar region", "category", "Detection"),
-        Map("action", "IsMouseOverWindowTitlebar", "label", "Is mouse over titlebar", "description", "Check whether cursor is over a window titlebar region", "category", "Detection"),
-        Map("action", "IsMouseOverWindowAnyBorder", "label", "Is mouse over any border", "description", "Check whether cursor is over any window border", "category", "Detection"),
-        Map("action", "IsMouseOverWindowResizableBorder", "label", "Is mouse over resizable border", "description", "Check whether cursor is over a resizable border region", "category", "Detection")
+        Map("action", "ShowWindowList", "label", "Show window list", "description", "List current windows with class and state", "category", "Info", "params", []),
+        Map("action", "ShowWindowInfo", "label", "Show window info", "description", "Show diagnostics of a window", "category", "Info", "params", [ActionFormat.WindowParam()]),
+        Map("action", "MinimizeWindow", "label", "Minimize window", "description", "Minimize a window", "category", "State", "params", [ActionFormat.WindowParam()]),
+        Map("action", "CloseWindow", "label", "Close window", "description", "Close a window", "category", "State", "params", [ActionFormat.WindowParam()]),
+        Map("action", "ToggleWindowMaximized", "label", "Toggle maximize", "description", "Maximize a window, or restore it", "category", "State", "params", [ActionFormat.WindowParam()]),
+        Map("action", "ToggleWindowOnTop", "label", "Toggle always on top", "description", "Keep a window above the others, or not. It does not work for a maximized or fullscreen window", "category", "On Top", "params", [Map("name", "BorderColor", "label", "Border color", "description", "Color of the border while the window is on top. -1 uses On-Top Border Color of the plugin settings", "type", "color", "default", -1), ActionFormat.WindowParam()]),
+        Map("action", "ToggleWindowFullScreen", "label", "Toggle fullscreen", "description", "Make a window fullscreen, or restore it", "category", "State", "params", [ActionFormat.WindowParam()]),
+        Map("action", "ToggleWindowFrame", "label", "Toggle frame", "description", "Hide or show the title bar of a window", "category", "Frame", "params", [ActionFormat.WindowParam()]),
+        Map("action", "ToggleWindowTransparency", "label", "Toggle transparency", "description", "Make a window transparent, or solid again", "category", "Transparency", "params", [Map("name", "TransparencyValue", "label", "Opacity", "description", "0 is invisible, 255 is solid. -1 uses Window Transparency of the plugin settings", "type", "integer", "default", -1, "validation", Map("min", 0, "max", 255, "step", 1)), ActionFormat.WindowParam()]),
+        Map("action", "IncreaseWindowTransparency", "label", "Increase transparency", "description", "Make a transparent window more solid by one step", "category", "Transparency", "params", [Map("name", "ByValue", "label", "Step", "description", "How much the opacity changes. 255 is the full range", "type", "integer", "default", 32, "validation", Map("min", 1, "max", 255, "step", 1)), ActionFormat.WindowParam()]),
+        Map("action", "DecreaseWindowTransparency", "label", "Decrease transparency", "description", "Make a window less solid by one step", "category", "Transparency", "params", [Map("name", "ByValue", "label", "Step", "description", "How much the opacity changes. 255 is the full range. The opacity does not go below this value", "type", "integer", "default", 32, "validation", Map("min", 1, "max", 255, "step", 1)), ActionFormat.WindowParam()]),
+        Map("action", "SetWindowBorderColor", "label", "Set border color", "description", "Give a window a colored border", "category", "Frame", "params", [Map("name", "color", "label", "Color", "description", "-1 removes the border", "type", "color", "default", -1), ActionFormat.WindowParam()]),
+        Map("action", "ToggleTaskView", "label", "Toggle task view", "description", "Open or close Windows Task View", "category", "System", "params", []),
+        Map("action", "IsMouseOverTaskbar", "label", "Is mouse over taskbar", "description", "Check whether cursor is over taskbar region", "category", "Detection", "params", []),
+        Map("action", "IsMouseOverWindowTitlebar", "label", "Is mouse over titlebar", "description", "Check whether cursor is over a window titlebar region", "category", "Detection", "params", []),
+        Map("action", "IsMouseOverWindowAnyBorder", "label", "Is mouse over any border", "description", "Check whether cursor is over any window border", "category", "Detection", "params", []),
+        Map("action", "IsMouseOverWindowResizableBorder", "label", "Is mouse over resizable border", "description", "Check whether cursor is over a resizable border region", "category", "Detection", "params", [])
       ],
       "hooks", []
     )
@@ -168,11 +159,6 @@ class WindowManager extends AKPlugin {
     this._configureActiveBorder()
   }
 
-  ShowHoveredWindowInfo() { ;;;
-    MouseGetPos(,, &hwnd)
-    this.ShowWindowInfo(hwnd)
-  }
-
   ShowWindowInfo(hwnd:=0) { ;;;
     if (hwnd=0)
       hwnd := WinGetID("A")
@@ -208,11 +194,6 @@ class WindowManager extends AKPlugin {
     ; WinMinimize, ahk_id %hwnd%
     this.ShowInfo(this._getFunctionExecutedMessage(A_ThisFunc, hwnd))
   }
-
-  MinimizeHoveredWindow() { ;;;
-    MouseGetPos(,, &hwnd)
-    this.MinimizeWindow(hwnd)  
-  }
   
   CloseWindow(hwnd:=0) { ;;;
     if (!this._checkHwnd(&hwnd, A_ThisFunc))
@@ -220,11 +201,6 @@ class WindowManager extends AKPlugin {
 
     this.ShowInfo(this._getFunctionExecutedMessage(A_ThisFunc, hwnd))
     WinClose("ahk_id " hwnd)
-  }
-
-  CloseHoveredWindow() { ;;;
-    MouseGetPos(,, &hwnd)
-    this.CloseWindow(hwnd)  
   }
 
   ToggleWindowMaximized(hwnd:=0) { ;;;
@@ -241,15 +217,6 @@ class WindowManager extends AKPlugin {
     }
   }
 
-  ToggleHoveredWindowMaximized() { ;;;
-    MouseGetPos(,, &hwnd)
-    this.ToggleWindowMaximized(hwnd)  
-  }
-
-  ToggleHoveredWindowOnTop(BorderColor:=-1) { ;;;
-    MouseGetPos(,, &hwnd)
-    this.ToggleWindowOnTop(BorderColor, hwnd)  
-  }
   ToggleWindowOnTop(BorderColor:=-1, hwnd:=0) { ;;;
     HexColor := (BorderColor = -1) ? this.Config.WindowOnTopBorderColor : BorderColor
 
@@ -311,11 +278,6 @@ class WindowManager extends AKPlugin {
     this.ShowInfo(this._getFunctionExecutedMessage(A_ThisFunc, hwnd, "ON"))
   }
 
-  ToggleHoveredWindowFullScreen() { ;;;
-    MouseGetPos(,, &hwnd)
-    this.ToggleWindowFullScreen(hwnd)  
-  }
-
 
   ToggleWindowFrame(hwnd:=0) { ;;;
     if (!this._checkHwnd(&hwnd, A_ThisFunc))
@@ -337,11 +299,6 @@ class WindowManager extends AKPlugin {
     WinMove(Xpos, Ypos, Width, Height, "ahk_id " hwnd)
   }
 
-  ToggleHoveredWindowFrame() { ;;;
-    MouseGetPos(,, &hwnd)
-    this.ToggleWindowFrame(hwnd)  
-  }
-
   ToggleWindowTransparency(TransparencyValue:=-1, hwnd:=0) { ;;;
     if (!this._checkHwnd(&hwnd, A_ThisFunc))
       return
@@ -359,11 +316,6 @@ class WindowManager extends AKPlugin {
     }
   }
 
-  ToggleHoveredWindowTransparency(TransparencyValue:=-1) { ;;;
-    MouseGetPos(,, &hwnd)
-    this.ToggleWindowTransparency(TransparencyValue, hwnd)  
-  }
-
   IncreaseWindowTransparency(ByValue:=32, hwnd:=0) { ;;;
     if (!this._checkHwnd(&hwnd, A_ThisFunc))
       return
@@ -379,11 +331,6 @@ class WindowManager extends AKPlugin {
     WinSetTransparent(Transparency, "ahk_id " . hwnd)
   }
 
-  IncreaseHoveredWindowTransparency(ByValue:=32) { ;;;
-    MouseGetPos(,, &hwnd)
-    this.IncreaseWindowTransparency(ByValue, hwnd)  
-  }
-
   DecreaseWindowTransparency(ByValue:=32, hwnd:=0) { ;;;
     if (!this._checkHwnd(&hwnd, A_ThisFunc))
       return
@@ -397,11 +344,6 @@ class WindowManager extends AKPlugin {
       Transparency := ByValue
     this.ShowInfo(Transparency)
     WinSetTransparent(Transparency, "ahk_id " . hwnd)
-  }
-
-  DecreaseHoveredWindowTransparency(ByValue:=32) { ;;;
-    MouseGetPos(,, &hwnd)
-    this.DecreaseWindowTransparency(ByValue, hwnd)  
   }
 
   SetWindowBorderColor(color:=-1, hwnd:=0) { ;;;

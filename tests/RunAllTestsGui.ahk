@@ -46,7 +46,10 @@ testFiles := [
    "WindowResizeDialogTests.ahk",
    "WindowStashTests.ahk",
    "WinDragTests.ahk",
-   "TrayIconActionsTests.ahk"
+   "TrayIconActionsTests.ahk",
+   "ActionFormatTests.ahk",
+   "ActionMigrationTests.ahk",
+   "ActionCatalogTests.ahk"
 ]
 
 quote := Chr(34)

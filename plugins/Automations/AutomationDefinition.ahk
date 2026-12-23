@@ -1,8 +1,10 @@
 class AutomationDefinition {
-  static Normalize(rawAutomation, actionExistsFn:=0) {
+  ; actionProblemsFn returns the problems of the action values, see AKApp.GetActionProblems.
+  static Normalize(rawAutomation, actionExistsFn:=0, actionProblemsFn:=0) {
     errors := []
+    parameterProblems := []
     if (!(rawAutomation is Map))
-      return Map("automation", this._emptyAutomation(), "errors", ["Automation must be an object"])
+      return Map("automation", this._emptyAutomation(), "errors", ["Automation must be an object"], "parameterProblems", parameterProblems)
 
     automation := this._emptyAutomation()
     automation["id"] := rawAutomation.Has("id") ? Trim("" rawAutomation["id"]) : ""
@@ -18,6 +20,11 @@ class AutomationDefinition {
       errors.Push("Action cannot be empty")
     else if (IsObject(actionExistsFn) && !actionExistsFn.Call(automation["action"]))
       errors.Push("Unknown action: " automation["action"])
+    else if (IsObject(actionProblemsFn)) {
+      parameterProblems := actionProblemsFn.Call(automation["action"])
+      for problem in parameterProblems
+        errors.Push(problem["message"])
+    }
 
     rawTriggers := rawAutomation.Has("triggers") ? rawAutomation["triggers"] : 0
     if (!(rawTriggers is Array) || rawTriggers.Length = 0) {
@@ -62,7 +69,7 @@ class AutomationDefinition {
     if (errors.Length > 0)
       automation["enabled"] := false
     automation["_validationErrors"] := errors
-    return Map("automation", automation, "errors", errors)
+    return Map("automation", automation, "errors", errors, "parameterProblems", parameterProblems)
   }
 
   static ToPersisted(automation) {

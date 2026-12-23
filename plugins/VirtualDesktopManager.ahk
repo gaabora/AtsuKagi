@@ -1,3 +1,5 @@
+#Include ..\includes\ActionFormat.ahk
+
 class VirtualDesktopManager extends AKPlugin {
   dllPathDefault := "\lib"
   recentDesktopNumber := 1
@@ -27,30 +29,24 @@ class VirtualDesktopManager extends AKPlugin {
         )
       ],
       "actions", [
-        Map("action", "GetDesktopName", "label", "Get desktop name", "description", "Get the name of a specified desktop", "params", ["desktopNumber"], "category", "Desktop Info"),
-        Map("action", "SetDesktopName", "label", "Set desktop name", "description", "Set the name of a specified desktop", "params", ["desktopNumber", "name"], "category", "Desktop Management"),
+        Map("action", "GetDesktopName", "label", "Get desktop name", "description", "Get the name of a specified desktop", "params", [Map("name", "desktopNumber", "label", "Desktop", "description", "1 is the first desktop", "type", "integer", "validation", Map("min", 1, "step", 1))], "category", "Desktop Info"),
+        Map("action", "SetDesktopName", "label", "Set desktop name", "description", "Set the name of a specified desktop", "params", [Map("name", "desktopNumber", "label", "Desktop", "description", "1 is the first desktop", "type", "integer", "validation", Map("min", 1, "step", 1)), Map("name", "name", "label", "Name", "description", "New name of the desktop", "type", "string")], "category", "Desktop Management"),
         Map("action", "CreateDesktop", "label", "Create desktop", "description", "Create a new virtual desktop", "params", [], "category", "Desktop Management"),
-        Map("action", "RemoveDesktop", "label", "Remove desktop", "description", "Remove a virtual desktop", "params", ["RemoveDesktopNumber", "FallbackDesktopNumber"], "category", "Desktop Management"),
+        Map("action", "RemoveDesktop", "label", "Remove desktop", "description", "Remove a virtual desktop", "params", [Map("name", "desktopNumber", "label", "Desktop", "description", "1 is the first desktop", "type", "integer", "validation", Map("min", 1, "step", 1)), Map("name", "fallbackNumber", "label", "Fallback desktop", "description", "Number that Windows gets for the desktop that takes the windows of the removed one", "type", "integer", "default", 0, "validation", Map("min", 0, "step", 1))], "category", "Desktop Management"),
         Map("action", "GetCurrentDesktopNumber", "label", "Get current desktop number", "description", "Get the index of the currently active desktop", "params", [], "category", "Desktop Info"),
         Map("action", "GetDesktopCount", "label", "Get desktop count", "description", "Get the total number of virtual desktops", "params", [], "category", "Desktop Info"),
         Map("action", "GetPrevDesktopNumber", "label", "Get previous desktop number", "description", "Get the index of the previous desktop", "params", [], "category", "Desktop Navigation"),
         Map("action", "GetNextDesktopNumber", "label", "Get next desktop number", "description", "Get the index of the next desktop", "params", [], "category", "Desktop Navigation"),
-        Map("action", "GoToDesktop", "label", "Go to desktop", "description", "Switch to a specified desktop", "params", ["desktopNumber"], "category", "Desktop Navigation"),
+        Map("action", "GoToDesktop", "label", "Go to desktop", "description", "Switch to a specified desktop", "params", [Map("name", "desktopNumber", "label", "Desktop", "description", "1 is the first desktop", "type", "integer", "validation", Map("min", 1, "step", 1))], "category", "Desktop Navigation"),
         Map("action", "GoToRecentDesktop", "label", "Go to recent desktop", "description", "Switch to the most recently used desktop", "params", [], "category", "Desktop Navigation"),
         Map("action", "GoToPrevDesktop", "label", "Go to previous desktop", "description", "Switch to the previous desktop", "params", [], "category", "Desktop Navigation"),
         Map("action", "GoToNextDesktop", "label", "Go to next desktop", "description", "Switch to the next desktop", "params", [], "category", "Desktop Navigation"),
-        Map("action", "MoveWindowToDesktop", "label", "Move window to desktop", "description", "Move a window to a specified desktop", "params", ["desktopNumber", "hwnd"], "category", "Window Management"),
-        Map("action", "MoveWindowToPrevDesktop", "label", "Move window to previous desktop", "description", "Move the current window to the previous desktop", "params", ["hwnd"], "category", "Window Management"),
-        Map("action", "MoveWindowToNextDesktop", "label", "Move window to next desktop", "description", "Move the current window to the next desktop", "params", ["hwnd"], "category", "Window Management"),
-        Map("action", "MoveHoveredWindowToDesktop", "label", "Move hovered window to desktop", "description", "Move the window at cursor to a specified desktop", "params", ["desktopNumber"], "category", "Window Management"),
-        Map("action", "MoveHoveredWindowToPrevDesktop", "label", "Move hovered window to previous desktop", "description", "Move the window at cursor to the previous desktop", "params", [], "category", "Window Management"),
-        Map("action", "MoveHoveredWindowToNextDesktop", "label", "Move hovered window to next desktop", "description", "Move the window at cursor to the next desktop", "params", [], "category", "Window Management"),
-        Map("action", "GoWithWindowToDesktop", "label", "Go with window to desktop", "description", "Move a window to a desktop and switch to it", "params", ["desktopNumber", "hwnd"], "category", "Window Management"),
-        Map("action", "GoWithWindowToPrevDesktop", "label", "Go with window to previous desktop", "description", "Move current window to previous desktop and switch to it", "params", [], "category", "Window Management"),
-        Map("action", "GoWithWindowToNextDesktop", "label", "Go with window to next desktop", "description", "Move current window to next desktop and switch to it", "params", [], "category", "Window Management"),
-        Map("action", "GoWithHoveredWindowToDesktop", "label", "Go with hovered window to desktop", "description", "Move hovered window to a desktop and switch to it", "params", ["desktopNumber"], "category", "Window Management"),
-        Map("action", "GoWithHoveredWindowToPrevDesktop", "label", "Go with hovered window to previous desktop", "description", "Move hovered window to previous desktop and switch to it", "params", [], "category", "Window Management"),
-        Map("action", "GoWithHoveredWindowToNextDesktop", "label", "Go with hovered window to next desktop", "description", "Move hovered window to next desktop and switch to it", "params", [], "category", "Window Management")
+        Map("action", "MoveWindowToDesktop", "label", "Move window to desktop", "description", "Move a window to a specified desktop", "params", [Map("name", "desktopNumber", "label", "Desktop", "description", "1 is the first desktop", "type", "integer", "validation", Map("min", 1, "step", 1)), ActionFormat.WindowParam()], "category", "Window Management"),
+        Map("action", "MoveWindowToPrevDesktop", "label", "Move window to previous desktop", "description", "Move the current window to the previous desktop", "params", [ActionFormat.WindowParam()], "category", "Window Management"),
+        Map("action", "MoveWindowToNextDesktop", "label", "Move window to next desktop", "description", "Move the current window to the next desktop", "params", [ActionFormat.WindowParam()], "category", "Window Management"),
+        Map("action", "GoWithWindowToDesktop", "label", "Go with window to desktop", "description", "Move a window to a desktop and switch to it", "params", [Map("name", "desktopNumber", "label", "Desktop", "description", "1 is the first desktop", "type", "integer", "validation", Map("min", 1, "step", 1)), ActionFormat.WindowParam()], "category", "Window Management"),
+        Map("action", "GoWithWindowToPrevDesktop", "label", "Go with window to previous desktop", "description", "Move current window to previous desktop and switch to it", "params", [ActionFormat.WindowParam()], "category", "Window Management"),
+        Map("action", "GoWithWindowToNextDesktop", "label", "Go with window to next desktop", "description", "Move current window to next desktop and switch to it", "params", [ActionFormat.WindowParam()], "category", "Window Management")
       ],
       "hooks", []
     )
@@ -254,21 +250,6 @@ class VirtualDesktopManager extends AKPlugin {
     this.MoveWindowToDesktop(this.GetNextDesktopNumber(), hwnd)
   }
 
-  MoveHoveredWindowToDesktop(desktopNumber) { ;;;
-    MouseGetPos(, , &hwnd)
-    this.MoveWindowToDesktop(desktopNumber, hwnd)
-  }
-
-  MoveHoveredWindowToPrevDesktop() { ;;;
-    MouseGetPos(, , &hwnd)
-    this.MoveWindowToDesktop(this.GetPrevDesktopNumber(), hwnd)
-  }
-
-  MoveHoveredWindowToNextDesktop() { ;;;
-    MouseGetPos(, , &hwnd)
-    this.MoveWindowToDesktop(this.GetNextDesktopNumber(), hwnd)
-  }
-
   GoWithWindowToDesktop(desktopNumber, hwnd:=0) { ;;;
     if (hwnd=0)
       hwnd := WinGetID("A")
@@ -276,28 +257,14 @@ class VirtualDesktopManager extends AKPlugin {
     this.GoToDesktop(desktopNumber)
   }
 
-  GoWithWindowToPrevDesktop() { ;;;
-    this.GoWithWindowToDesktop(this.GetPrevDesktopNumber())
-  }
-
-  GoWithWindowToNextDesktop() { ;;;
-    this.GoWithWindowToDesktop(this.GetNextDesktopNumber())
-  }
-  
-  GoWithHoveredWindowToDesktop(desktopNumber) { ;;;
-    MouseGetPos(, , &hwnd)
-    this.GoWithWindowToDesktop(desktopNumber, hwnd)
-  }
-
-  GoWithHoveredWindowToPrevDesktop() { ;;;
-    MouseGetPos(, , &hwnd)
+  GoWithWindowToPrevDesktop(hwnd:=0) { ;;;
     this.GoWithWindowToDesktop(this.GetPrevDesktopNumber(), hwnd)
   }
 
-  GoWithHoveredWindowToNextDesktop() { ;;;
-    MouseGetPos(, , &hwnd)
+  GoWithWindowToNextDesktop(hwnd:=0) { ;;;
     this.GoWithWindowToDesktop(this.GetNextDesktopNumber(), hwnd)
   }
+
   addDesktopChangedHook() {
     DllCall(this.RegisterPostMessageHookProc, "Ptr", A_ScriptHwnd, "Int", VirtualDesktopMessages.CHANGE_DESKTOP, "Int")
     onChangeDesktopFn := this.onChangeDesktop.bind(this)

@@ -94,4 +94,5 @@ Never try to sound academic or professional. Clarity is more important than prec
 
 - `SYNTHETIC_WORKSPACES_PLAN.md` is the entry point and source-of-truth map for all synthetic workspace planning documents.
 - `DEVICE_INPUT_PLAN.md` owns independent device input, internal controls, HID profiles, capture recovery, and future MIDI work. `DeviceInputPrototype.ahk` is its standalone observer launcher. `plugins/DeviceInput.ahk` hosts the shared device window with per-device assignments for standard input and the K20 profile. Internal Haribol events come before output devices visible to other apps.
+- `scripts/` holds tools for the source, not for the running app. `scripts/UpdateActionCatalog.ahk` writes `ACTION_CATALOG.md` from the plugin descriptions; run it after a change of an action description and do not edit that file by hand.
 - `native/AGENTS.md` owns the first step of the Rust backend: a read-only window module and its speed probe. Haribol does not use it yet.

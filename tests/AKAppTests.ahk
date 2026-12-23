@@ -74,6 +74,36 @@ class AKAppTests {
          Yunit.Assert(this.app._validateHotkeyEntry("F24", "RequiredSample", []).Length = 1)
          Yunit.Assert(this.app.RunActionWithResult("RequiredSample", false, [""])["ok"], "an explicit empty string is still a supplied parameter")
       }
+
+      WindowIsFoundRightBeforeTheAction() {
+         AddWindowSample(this.app)
+         this.app.WindowUnderCursor := 777
+         for text in ["WindowSample(window=cursor)", "WindowSample(2, window=active)", "WindowSample(size=3)", "NestedSample(WindowSample(window=cursor))"]
+            this.app.RunAction(text)
+         this.app.RunActionWithResult("WindowSample", false, [4, 555])
+         Yunit.Assert(this.app.Calls.Length = 5 && this.app.Calls[1][1] = 1 && this.app.Calls[1][2] = 777)
+         Yunit.Assert(this.app.Calls[2][1] = 2 && this.app.Calls[2][2] = 0 && this.app.Calls[3][1] = 3 && this.app.Calls[3][2] = 0)
+         Yunit.Assert(this.app.Calls[4][2] = 777 && this.app.Calls[5][2] = 555, "a window handle from the code goes on unchanged")
+         this.app.WindowUnderCursor := 0
+         this.app.Logs := []
+         Yunit.Assert(this.app.RunActionWithResult("WindowSample(window=cursor)", false)["ok"] && this.app.Calls.Length = 5)
+         Yunit.Assert(InStr(this.app.Logs[1].text, "no window is under the cursor"))
+      }
+
+      InvalidActionIsNotBoundAndNamesItsParameter() {
+         AddWindowSample(this.app)
+         saved := jsongo.Parse(this.app.SaveHotkey("F24", "F24", "NestedSample(WindowSample(size=big))"))
+         Yunit.Assert(!saved["ok"] && saved["problems"].Length = 1 && saved["parameterProblems"].Length = 1)
+         Yunit.Assert(saved["parameterProblems"][1]["path"] = "handler.size" && InStr(saved["problems"][1], "whole number"))
+         added := jsongo.Parse(this.app.AddHotkey("^F23", "WindowSample(speed=1)"))
+         Yunit.Assert(!added["ok"] && InStr(added["parameterProblems"][1]["message"], "speed"))
+         result := AKApp.Prototype.BindHotkey.Call(this.app, "^F23", this.app.RunAction.Bind(this.app), "WindowSample(size=big)")
+         Yunit.Assert(InStr(result, "size") && this.app.Logs[-1].level = AKApp.LOG_ERROR && this.app.Logs[-1].meta["settingRef"]["hotKey"] = "^F23")
+         this.app.Config.HOTKEYS["^F23"] := "WindowSample(size=big)"
+         this.app.Config.HOTKEYS["F24"] := "WindowSample(2)"
+         problems := AKApp.Prototype._validateHotkeysConfig.Call(this.app)
+         Yunit.Assert(problems.Length = 1 && InStr(problems[1], "^F23"), "the valid hotkey stays")
+      }
    }
 
    T01_GeneralSettingsDescriptorContract() {
@@ -1017,6 +1047,18 @@ class AKAppHotkeyArgumentsFake extends AKAppStartupAppFake {
    ToggleSyntheticWorkspaceOverview() => this.Calls.Push([])
    VariadicSample(values*) => this.Calls.Push(values)
    RequiredSample(value, optional*) => this.Calls.Push([value, optional])
+   WindowUnderCursor := 0
+   _getWindowUnderCursor() => this.WindowUnderCursor
+   WindowSample(size := 1, hwnd := 0) => this.Calls.Push([size, hwnd])
+   NestedSample(handler) => this.RunAction(handler)
+}
+
+; An action with a window parameter, and one that runs another action.
+AddWindowSample(app) {
+   app._actionRegistry["WindowSample"] := Map("action", "WindowSample", "params", [Map("name", "size", "type", "integer", "default", 1), ActionFormat.WindowParam()])
+   app._actionRegistry["NestedSample"] := Map("action", "NestedSample", "params", [Map("name", "handler", "type", "action")])
+   for name in ["WindowSample", "NestedSample"]
+      app._registerAction(app, name, "test", "")
 }
 
 class AKAppStartupFailingPluginFake extends AKPlugin {

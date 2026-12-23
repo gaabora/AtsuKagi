@@ -12,6 +12,8 @@
 - `AKGui.ahk` owns the AHK side of the settings WebView.
 - `SettingsWindowBounds.ahk` owns the settings window bounds file and fits saved bounds into a current monitor work area.
 - `defaultConfig.ahk` owns shipped configuration defaults.
+- `ActionFormat.ahk` owns the action text (`Name(value, name=value)`, quotes, nested actions), the check of values against the parameter descriptions, the `window` parameter, and the parameter fields for the settings pages. Nothing else reads or writes this text; `ui/src/settings/actionText.ts` follows it.
+- `ActionMigration.ahk` converts old "Hovered" action names at startup in `[HOTKEYS]`, tray settings, `automations.json` and `device-input-bindings.json`. Before a file changes, its copy goes to `settings-backups/` beside the config. A file that it cannot read stays as it is, and Logs says so.
 - `DeviceInputWindow.ahk` owns the grouped device screen, separate diagnostics and K20 USB return windows, and one input backend per host. Selection does not stop other running devices. It defers device action calls to a timer.
 - `DeviceInputSessions.ahk` owns independent input sessions, profile lifetime, per-source arming, source loss, and control routing.
 - `DeviceInputBindings.ahk` owns checked-device binding rules, target matching, enable state, and the pending action queue without OS calls.
@@ -74,7 +76,9 @@
 - Plugin debug overrides are stored in `[PLUGIN_DEBUG]`; missing plugin entries inherit `[GENERAL].DebugLevel`, and loaded plugins apply level changes without reload.
 - `AKBase.outputDebugLine` applies the instance debug threshold before writing to either `OutputDebug` or the settings log buffer.
 - Central action dispatch logs each action start at debug level with its hotkey plus active and hovered window context.
-- Check required method arguments and any descriptor `firstArgChoices` before saving hotkeys or calling actions. Invalid saved actions must report the problem without calling the handler.
+- `AKApp.GetActionProblems(text)` is the one check of an action: name, unknown or repeated parameter names, types, limits, options, required values, and nested actions. Saving hotkeys, tray settings, automations and device assignments, binding at startup, and each call use it. Save replies keep `error` and `problems` and add `parameterProblems` (`parameter`, `path` such as `handler.size`, `message`). At startup a hotkey with a wrong action is not bound and goes to Logs; the others work. An unchanged wrong hotkey does not stop the user from saving other settings.
+- `_callActionHandlerWithResult` is the one place where `window=cursor` becomes a window handle, right before the action and for each nested action. Without a window there the action is skipped and logged. A handle that code passes in a parameter array goes on unchanged.
+- Settings pages get `params` (keys of config fields), `target` and `firstArgChoices` of each action; `firstArgChoices` comes from the options of a required first parameter. The General page has the actions of `GeneralHandlers`.
 - Central action dispatch catches runtime failures, logs full technical details, and shows a user-readable styled notification instead of allowing an AutoHotkey error window.
 - `AKApp.RunActionWithResult` uses the same central dispatch and returns structured success or failure data while allowing a caller to suppress the visible failure notification.
 - `AKApp.RunActionWithResult` preserves a returned action result map when it contains its own `ok` field.

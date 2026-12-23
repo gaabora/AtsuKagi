@@ -1,4 +1,5 @@
 #Include ../lib/helpers.ahk
+#Include ActionFormat.ahk
 
 class DeviceInputBindingsWindow {
   __New(owner) {
@@ -31,8 +32,8 @@ class DeviceInputBindingsWindow {
         selectedAction := idx
     }
     values := action is Map ? action["params"] : []
-    if (Type(action) = "String" && RegExMatch(action, "\((.*)\)$", &actionMatch))
-      values := SplitRespectingParens(actionMatch[1])
+    if (Type(action) = "String" && selectedAction)
+      values := ActionFormat.Bind(ActionFormat.ParseCall(action).arguments, this.definitions[selectedAction]).values
     this._draw(selectedAction, values)
   }
 
@@ -64,25 +65,25 @@ class DeviceInputBindingsWindow {
       sendsKey := definition["action"] = "RemapKeyTo"
       description := sendsKey ? "Send one key press to the active app. If the device sends its own keyboard input, Windows still receives it." : definition.Get("description", "")
       this.window.Add("Text", "xm w480 r3", description)
-      for idx, parameter in definition.Get("params", []) {
-        name := parameter is Map ? parameter["name"] : parameter
-        defaultValue := parameter is Map ? parameter.Get("default", "") : ""
-        optional := parameter is Map && parameter.Has("default")
-        value := values && idx <= values.Length ? values[idx] : defaultValue
+      for idx, parameter in ActionFormat.Fields(definition) {
+        defaultValue := parameter.Get("default", "")
+        optional := parameter.Has("default")
+        choices := parameter["options"]
+        value := values && idx <= values.Length && values.Has(idx) ? values[idx] : defaultValue
         hasOptions := hasOptions || optional
         input := 0
         if (!optional || this.showOptions) {
-          if (sendsKey && name = "Hotkey") {
+          if (sendsKey && parameter["key"] = "Hotkey") {
             this.window.Add("Text", "xm w480", "Key to send")
             input := this.window.Add("DropDownList", "xm w480 r12", this._keyChoices(value))
             if (value != "")
               input.Text := String(value)
           } else {
-            this.window.Add("Text", "xm w480", RegExReplace(name, "([a-z])([A-Z])", "$1 $2"))
-            input := this.window.Add("Edit", "xm w480", value)
+            this.window.Add("Text", "xm w480", parameter["label"])
+            input := choices.Length ? this._addChoices(choices, value) : this.window.Add("Edit", "xm w480", value)
           }
         }
-        this.parameterInputs.Push({input: input, optional: optional, defaultValue: defaultValue, savedValue: value})
+        this.parameterInputs.Push({input: input, choices: input is Gui.DDL && !sendsKey ? choices : [], optional: optional, defaultValue: defaultValue, savedValue: value})
       }
     }
     if (hasOptions)
@@ -94,6 +95,26 @@ class DeviceInputBindingsWindow {
     this.status := this.window.Add("Text", "xm w480 r2", "Actions are stopped while this window is open.")
     this.visible := true
     this.window.Show("AutoSize")
+  }
+
+  ; A value that is not in the list, such as 0 for the active window in old assignments, shows the first choice.
+  _addChoices(choices, value) {
+    labels := []
+    selected := 1
+    for idx, choice in choices {
+      labels.Push(choice["label"])
+      if ("" choice["value"] = "" value)
+        selected := idx
+    }
+    input := this.window.Add("DropDownList", "xm w480", labels)
+    input.Choose(selected)
+    return input
+  }
+
+  _inputValue(parameter) {
+    if (!parameter.input)
+      return parameter.savedValue
+    return parameter.choices.Length ? parameter.choices[parameter.input.Value]["value"] : parameter.input.Text
   }
 
   _keyChoices(savedValue) {
@@ -123,7 +144,7 @@ class DeviceInputBindingsWindow {
   _toggleOptions(*) {
     values := []
     for parameter in this.parameterInputs
-      values.Push(parameter.input ? parameter.input.Text : parameter.savedValue)
+      values.Push(this._inputValue(parameter))
     this.showOptions := !this.showOptions
     this._draw(this.actionChoice.Value, values)
   }
@@ -182,12 +203,14 @@ class DeviceInputBindingsWindow {
         throw Error("Device input stopped. Close this window and click Start again.")
       values := []
       for parameter in this.parameterInputs {
-        value := parameter.input ? parameter.input.Text : parameter.savedValue
+        value := this._inputValue(parameter)
         if (value = "" && !parameter.optional)
           throw Error("Fill in all action values.")
         values.Push(value = "" && parameter.optional ? parameter.defaultValue : value)
       }
       action := Map("name", this.definitions[this.actionChoice.Value]["action"], "params", values)
+      if ((problems := this.owner.app.GetActionProblems(action["name"], values)).Length)
+        throw Error(problems[1]["message"])
       this.owner.bindings.SaveBinding(this.owner.source, this.selectedKey, action)
       this.Hide()
       this.owner.RefreshAssignments()

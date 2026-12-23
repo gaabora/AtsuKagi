@@ -151,13 +151,13 @@ class WindowStash extends AKPlugin {
         )
       ],
       "actions", [
-        Map("action", "StashWindowLeft", "label", "Stash window left", "description", "Stash a specific or active window at the left screen edge", "category", "Stash", "params", [Map("name", "hwnd", "default", 0)]),
-        Map("action", "StashWindowRight", "label", "Stash window right", "description", "Stash a specific or active window at the right screen edge", "category", "Stash", "params", [Map("name", "hwnd", "default", 0)]),
-        Map("action", "StashWindowTop", "label", "Stash window top", "description", "Stash a specific or active window at the top screen edge", "category", "Stash", "params", [Map("name", "hwnd", "default", 0)]),
-        Map("action", "StashWindowBottom", "label", "Stash window bottom", "description", "Stash a specific or active window at the bottom screen edge", "category", "Stash", "params", [Map("name", "hwnd", "default", 0)]),
-        Map("action", "UnstashWindow", "label", "Unstash window", "description", "Restore a specific or active stashed window", "category", "Stash", "params", [Map("name", "hwnd", "default", 0)]),
-        Map("action", "UnstashHoveredWindow", "label", "Unstash hovered window", "description", "Restore the stashed window under the pointer", "category", "Stash"),
-        Map("action", "RestoreAllStashedWindows", "label", "Restore all stashed windows", "description", "Restore every window managed by Window Stash", "category", "Stash")
+        Map("action", "StashWindowLeft", "label", "Stash window left", "description", "Stash a specific or active window at the left screen edge", "category", "Stash", "params", [ActionFormat.WindowParam()]),
+        Map("action", "StashWindowRight", "label", "Stash window right", "description", "Stash a specific or active window at the right screen edge", "category", "Stash", "params", [ActionFormat.WindowParam()]),
+        Map("action", "StashWindowTop", "label", "Stash window top", "description", "Stash a specific or active window at the top screen edge", "category", "Stash", "params", [ActionFormat.WindowParam()]),
+        Map("action", "StashWindowBottom", "label", "Stash window bottom", "description", "Stash a specific or active window at the bottom screen edge", "category", "Stash", "params", [ActionFormat.WindowParam()]),
+        Map("action", "UnstashWindow", "label", "Unstash window", "description", "Restore a specific or active stashed window", "category", "Stash", "params", [ActionFormat.WindowParam()]),
+        Map("action", "UnstashHoveredWindow", "label", "Unstash hovered window", "description", "Restore the stashed window under the pointer", "category", "Stash", "params", [], "target", "cursor"),
+        Map("action", "RestoreAllStashedWindows", "label", "Restore all stashed windows", "description", "Restore every window managed by Window Stash", "category", "Stash", "params", [])
       ],
       "hooks", []
     )

@@ -35,7 +35,7 @@ class Workspaces extends AKPlugin {
       ],
       "actions", [
         Map("action", "ToggleWorkspaceOverview", "label", "Open or close the workspace overview", "description", "Click a window or a workspace to go there. Drag a window to move it, or with the right button to resize it. Snapping, the quick position key and the sticky key are the ones of WinDrag; with both keys the other windows make room. A right click opens the menu of the window and its workspace", "params", []),
-        Map("action", "SwitchWorkspace", "label", "Switch workspace", "description", "1 is the top one, then clockwise to 8", "params", [Map("name", "workspace", "type", "integer", "default", 1)])
+        Map("action", "SwitchWorkspace", "label", "Switch workspace", "description", "1 is the top one, then clockwise to 8", "params", [Map("name", "workspace", "label", "Workspace", "description", "1 to 8", "type", "integer", "default", 1, "validation", Map("min", 1, "max", 8, "step", 1))])
       ]
     )
   }

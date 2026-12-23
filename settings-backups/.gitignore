@@ -1,0 +1,3 @@
+# Copies of settings files that the app saved before it converted them (includes/ActionMigration.ahk).
+*
+!.gitignore

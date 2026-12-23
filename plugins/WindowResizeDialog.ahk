@@ -101,7 +101,7 @@ class WindowResizeDialog extends AKPlugin {
           "label", "Open resize dialog",
           "description", "Open the interactive resize and position dialog for a specific or active window",
           "category", "Resize",
-          "params", [Map("name", "hwnd", "default", 0)]
+          "params", [ActionFormat.WindowParam()]
         )
       ],
       "hooks", []
