@@ -83,6 +83,8 @@ describe("shared lists", () => {
     expect(listNameProblem("My list 2", "", lists)).toBe("");
     expect(listNameProblem("GAMES", "Games", lists)).toBe("");
     for (const wrong of ["", "games", "a=b", "a,b", "[x]", "x".repeat(61)]) expect(listNameProblem(wrong, "", lists)).not.toBe("");
+    const withBuiltIn = [...lists, { name: "Desktop", windows: [], builtIn: true }];
+    for (const oldName of ["", "Games"]) expect(listNameProblem("desktop", oldName, withBuiltIn)).toBe("A built-in list has this name. Choose another name.");
   });
 
   test("a rename keeps the place, a deleted list goes away", () => {

@@ -436,12 +436,14 @@ async function checkExclusions(page: Page, row: (hotkey: string) => string, edit
   await typeIn(`document.querySelector(".condition-text")`, "My notes");
   await page.click(`document.querySelector('.exclusions .ui-dropdown[aria-label="Add list"]')`, "Exclusions: Add list");
   await chooseOption(page, "^NoMoveResize", "Exclusions: list");
+  await page.click(`document.querySelector('.exclusions .ui-dropdown[aria-label="Add list"]')`, "Exclusions: Add a built-in list");
+  await chooseOption(page, "^Taskbar", "Exclusions: built-in list");
   await page.click(`[...document.querySelectorAll(".exclusions [role='radio'], .exclusions button")].find(button => button.textContent.trim() === "Either")`, "Exclusions: Either");
   await page.click(`document.querySelector('.window-chip[data-value="exe:notepad.exe"] button')`, "Exclusions: remove a program");
   await save();
-  check(await offWords(target) === "Off in: REAPER.exe, title \"My notes\", list NoMoveResize", `Exclusions: the saved row names everything (${await offWords(target)})`);
+  check(await offWords(target) === "Off in: REAPER.exe, title \"My notes\", list NoMoveResize, list Taskbar", `Exclusions: the saved row names everything (${await offWords(target)})`);
   const saved = await page.eval<string>(`(() => { const key = Object.keys(localStorage).find(key => key.startsWith("haribol.ui.preview")); return JSON.stringify(JSON.parse(localStorage.getItem(key)).state.hotkeys.find(entry => entry.hotKey === "${target}").exclusions); })()`);
-  check(saved === JSON.stringify({ check: "either", lists: ["NoMoveResize"], windows: ["exe:REAPER.exe", "title:My notes"] }), `Exclusions: the host gets the check, the lists and the windows (${saved})`);
+  check(saved === JSON.stringify({ check: "either", lists: ["NoMoveResize", "Taskbar"], windows: ["exe:REAPER.exe", "title:My notes"] }), `Exclusions: the host gets the check, the lists and the windows (${saved})`);
 
   await pencil(target);
   await page.click(`document.querySelector('.window-chip[data-value="NoMoveResize"] button')`, "Exclusions: remove the list");
@@ -480,8 +482,13 @@ async function checkWindowLists(page: Page, row: (hotkey: string) => string): Pr
   await press(page, "Escape");
   await sleep(150);
 
+  check(/Built in:/.test(await listText("Taskbar")) && /Hotkeys: .*Up/.test(await listText("Taskbar")) && await page.eval<boolean>(`!${list("Taskbar")}.querySelector("button, input")`), "Lists: a built-in list has its note and hotkeys, and no controls");
+
   await page.click(button("Add list"), "Lists: Add list");
   await sleep(150);
+  await typeName("taskbar");
+  await page.click(button("Save"), "Lists: Save a built-in name");
+  check(await page.eval<boolean>(`/built-in list has this name/.test(document.querySelector(".list-error")?.textContent ?? "")`), "Lists: a built-in name says why");
   await typeName("nomoveresize");
   await page.click(button("Save"), "Lists: Save a used name");
   check(await page.eval<boolean>(`/already a list/.test(document.querySelector(".list-error")?.textContent ?? "")`), "Lists: a used name says why");

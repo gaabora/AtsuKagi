@@ -22,6 +22,7 @@ export function listNameProblem(name: string, oldName: string, lists: readonly W
   if (!text) return "Type a name for the list.";
   if (text.length > 60 || !/^[\p{L}\p{N}_][\p{L}\p{N}_ .-]*$/u.test(text)) return "A list name can have letters, digits, spaces, dots, - and _, up to 60 characters.";
   const known = lists.find(list => list.name !== oldName && list.name.toLowerCase() === text.toLowerCase());
+  if (known?.builtIn) return "A built-in list has this name. Choose another name.";
   return known ? `There is already a list with the name ${known.name}.` : "";
 }
 

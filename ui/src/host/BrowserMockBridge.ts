@@ -305,7 +305,7 @@ export class BrowserMockBridge implements HostBridge {
     const result = this.change(data => {
       const lists = (data.state.windowLists ?? []).filter(list => list.name !== changedName);
       if (windows) lists.push({ name: newName, windows: [...windows], usedBy: data.state.windowLists?.find(list => list.name === changedName)?.usedBy ?? "" });
-      data.state.windowLists = lists.sort((first, second) => first.name < second.name ? -1 : 1);
+      data.state.windowLists = lists.sort((first, second) => Number(!!first.builtIn) - Number(!!second.builtIn) || (first.name < second.name ? -1 : 1));
       for (const entry of data.state.hotkeys ?? []) {
         if (!entry.exclusions?.lists.includes(changedName)) continue;
         const exclusions = renameList(entry.exclusions, changedName, newName);
@@ -318,11 +318,16 @@ export class BrowserMockBridge implements HostBridge {
   async saveWindowList(oldName: string, name: string, windows: string[]): Promise<HostResult> {
     const failure = this.saveError("The list was not saved.");
     if (failure) return failure;
+    if (this.isBuiltInList(oldName)) return { ok: false, error: "This list is built in and cannot change." };
     const problem = listNameProblem(name, oldName, this.data.windowLists ?? []);
     return problem ? { ok: false, error: problem } : this.changeWindowLists(oldName || name, name, windows);
   }
 
-  async deleteWindowList(name: string): Promise<HostResult> { return this.saveError("The list was not deleted.") ?? this.changeWindowLists(name, "", null); }
+  async deleteWindowList(name: string): Promise<HostResult> {
+    return this.saveError("The list was not deleted.") ?? (this.isBuiltInList(name) ? { ok: false, error: "This list is built in and cannot be deleted." } : this.changeWindowLists(name, "", null));
+  }
+
+  private isBuiltInList(name: string): boolean { return !!this.data.windowLists?.some(list => list.builtIn && list.name === name); }
 
   async saveHotkey(oldHotKey: string, hotKey: string, action: string, allowRiskyHotkeys?: boolean, exclusions?: WindowExclusions): Promise<HostResult> {
     const failure = this.saveError("The hotkey was not saved.") ?? this.riskyFailure(hotKey, allowRiskyHotkeys, oldHotKey) ?? this.actionFailure(action);

@@ -146,10 +146,12 @@
           {#if list.usedBy}<small>{list.usedBy}</small>{/if}
           {#if hotkeys.length}<small class="list-hotkeys">Hotkeys: {hotkeys.map(humanizeHotkey).join(", ")}</small>{/if}
         </span>
-        <div class="shortcut-controls">
-          {#if !list.usedBy}<Button variant="icon" filled={false} tone="danger" path={CROSS} class="list-delete" label={`Delete list ${list.name}`} onclick={event => askDelete(list, event.currentTarget)} />{/if}
-          <Button variant="icon" filled={false} path={PENCIL} class="shortcut-change-action" label={`Edit list ${list.name}`} aria-expanded={!!current} onclick={() => toggle(list)} />
-        </div>
+        {#if !list.builtIn}
+          <div class="shortcut-controls">
+            {#if !list.usedBy}<Button variant="icon" filled={false} tone="danger" path={CROSS} class="list-delete" label={`Delete list ${list.name}`} onclick={event => askDelete(list, event.currentTarget)} />{/if}
+            <Button variant="icon" filled={false} path={PENCIL} class="shortcut-change-action" label={`Edit list ${list.name}`} aria-expanded={!!current} onclick={() => toggle(list)} />
+          </div>
+        {/if}
       </div>
       {#if current}{@render editor(current)}{/if}
     </div>

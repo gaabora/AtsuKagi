@@ -162,6 +162,8 @@ export function createSettingsDevData(scenario: BrowserScenario): SettingsState 
       { name: "NoCtrlCHotkey", windows: ["class:ConsoleWindowClass", "exe:WindowsTerminal.exe"], usedBy: "Used by Text Locale Manager: it sends no Ctrl+C to these windows." },
       { name: "NoMoveResize", windows: ["class:Shell_TrayWnd", "class:Progman"], usedBy: "Used by Window Stash: it leaves these windows alone." },
       { name: "NoRightClickGesture", windows: ["exe:REAPER.exe"] },
+      { name: "Desktop", windows: ["class:Progman", "class:WorkerW"], usedBy: "Built in: windows of Windows itself. They come with the app and cannot change.", builtIn: true },
+      { name: "Taskbar", windows: ["class:Shell_TrayWnd", "class:Shell_SecondaryTrayWnd", "class:TaskListThumbnailWnd"], usedBy: "Built in: windows of Windows itself. They come with the app and cannot change.", builtIn: true },
     ],
     defaultActionHotkeys: { ToggleWorkspaceOverview: ["!CapsLock"], ToggleWindowOnTop: ["#!Up"] },
     logs: [
