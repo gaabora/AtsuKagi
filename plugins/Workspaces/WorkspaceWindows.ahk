@@ -162,8 +162,11 @@ class WorkspaceWindows {
 
   Exists(windowHwnd) => DllCall("IsWindow", "Ptr", windowHwnd)
 
-  ; The taskbar, the tray, the start menu and Alt+Tab (built-in window lists). They are on all workspaces.
-  IsShell(windowHwnd) => WindowLists.FitsBuiltIn(windowHwnd, ["Taskbar", "Tray", "StartMenu", "AltTab"])
+  ; The taskbar, the tray, the start menu and Alt+Tab (built-in window lists), with their parts: the Win key gives the focus to the Start button of the taskbar first. They are on all workspaces.
+  IsShell(windowHwnd) {
+    shellLists := ["Taskbar", "Tray", "StartMenu", "AltTab"]
+    return windowHwnd && (WindowLists.FitsBuiltIn(windowHwnd, shellLists) || WindowLists.FitsBuiltIn(this.RootOf(windowHwnd), shellLists))
+  }
 
   ; A closed tray flyout of Windows is often only cloaked (DWMWA_CLOAKED 14): it still counts as visible, but the user cannot see it.
   IsShown(windowHwnd) {

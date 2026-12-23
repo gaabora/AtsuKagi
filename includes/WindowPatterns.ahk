@@ -64,7 +64,7 @@ class WindowPatterns {
   }
 }
 
-; Reads windows of Windows. It only reads. A window that closes at this moment gives "".
+; Reads windows of Windows. It only reads. A window that closes at this moment gives "". A pure handle finds a hidden window too: Windows gives the focus to a window before it is visible, for example the start menu.
 class WindowReader {
   static Active() => WinExist("A")
 
@@ -75,22 +75,22 @@ class WindowReader {
   }
 
   static Program(hwnd) {
-    try return WinGetProcessName("ahk_id " hwnd)
+    try return WinGetProcessName(hwnd)
     return ""
   }
 
   static Path(hwnd) {
-    try return WinGetProcessPath("ahk_id " hwnd)
+    try return WinGetProcessPath(hwnd)
     return ""
   }
 
   static ClassName(hwnd) {
-    try return WinGetClass("ahk_id " hwnd)
+    try return WinGetClass(hwnd)
     return ""
   }
 
   static Title(hwnd) {
-    try return WinGetTitle("ahk_id " hwnd)
+    try return WinGetTitle(hwnd)
     return ""
   }
 
