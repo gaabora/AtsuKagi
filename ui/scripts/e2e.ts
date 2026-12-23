@@ -274,6 +274,128 @@ async function checkActionEditor(page: Page, row: (hotkey: string) => string, sa
   check(await savedText("^F8") === "GoToDesktop(desktopNumber=4)" && !(await isOpen()), `Editor: the new hotkey is saved with its value (${await savedText("^F8")})`);
 }
 
+/** Helpers for one open action editor. root is its CSS selector. */
+function editorTools(page: Page, root: string, where: string) {
+  const button = (text: string) => `[...document.querySelectorAll('${root} button')].find(button => button.textContent.trim() === "${text}")`;
+  const field = (key: string, rest: string) => `document.querySelector('${root} [data-field-key="${key}"] ${rest}')`;
+  return {
+    button, field,
+    isOpen: () => page.eval<boolean>(`!!document.querySelector('${root}')`),
+    save: async () => { await page.click(button("Save"), `${where}: Save`); await sleep(400); },
+    type: async (key: string, text: string) => {
+      await page.click(field(key, "input"), `${where}: ${key}`);
+      await page.eval(`${field(key, "input")}.select()`);
+      await page.send("Input.insertText", { text });
+      await press(page, "Tab");
+      await sleep(120);
+    },
+    answer: async (text: string) => { await page.click(`[...document.querySelectorAll("button")].find(button => button.textContent.trim() === "${text}" && !button.closest('${root}'))`, `${where}: answer ${text}`); await sleep(250); },
+    asks: () => page.eval<boolean>(`/changes that are not saved/.test(document.body.textContent)`),
+    problemAt: (key: string) => page.eval<boolean>(`!!${field(key, '[role="alert"]')} || !!${field(key, ".setting-error")}`),
+  };
+}
+
+/** A plugin page: each hotkey of an action has its own values, and the action stays the same. */
+async function checkPluginEditor(page: Page): Promise<void> {
+  const where = "Plugin editor";
+  if (!(await openPage(page, "Virtual Desktop Manager"))) return;
+  const tools = editorTools(page, ".action-hotkey-editor", where);
+  const row = `document.querySelector('.action-row[data-action-name="GoToDesktop"]')`;
+  const words = (hotkey: string) => page.eval<string>(`${row}?.querySelector('[data-edit-hotkey="${hotkey}"] .hotkey-words')?.textContent ?? ""`);
+  const values = (hotkey: string) => `${row}?.querySelector('[data-edit-hotkey="${hotkey}"] .hotkey-values')`;
+  const add = async (key: string, desktop: string) => {
+    await page.click(`[...${row}?.querySelectorAll(".hotkey-control:not([data-hotkey]) .hotkey-assign") ?? []].at(-1)`, `${where}: + hotkey`);
+    await recordManual(page, ["Ctrl"], key, where);
+    check(await tools.isOpen() && !(await page.eval<boolean>(`!!${row}?.querySelector('[data-edit-hotkey="^${key}"]')`)), `${where}: ^${key} waits for its desktop number and is not saved yet`);
+    if (desktop === "5") { await tools.save(); check(await tools.isOpen() && await tools.problemAt("desktopNumber"), `${where}: a missing value shows at its field`); }
+    await tools.type("desktopNumber", desktop);
+    await tools.save();
+  };
+  await add("F6", "5");
+  await add("F7", "6");
+  check(/5/.test(await words("^F6")) && /6/.test(await words("^F7")), `${where}: each key shows its own value (${await words("^F6")} | ${await words("^F7")})`);
+  await page.click(values("^F6"), `${where}: values of Ctrl+F6`);
+  check(await page.eval<boolean>(`!document.querySelector('.action-hotkey-editor .ui-dropdown[aria-label="Action"]') && !!document.querySelector(".action-hotkey-editor .exclusions")`), `${where}: the action is fixed, and the windows are there`);
+  await tools.type("desktopNumber", "7");
+  await page.click(`[...document.querySelectorAll(".nav-item")].find(node => node.textContent.trim() === "General")`, `${where}: another page`);
+  check(await tools.asks(), `${where}: leaving the page with changes asks`);
+  await tools.answer("Cancel");
+  await page.click(tools.field("desktopNumber", "input"), `${where}: back in the editor`);
+  await press(page, "Escape");
+  await sleep(200);
+  check(await tools.asks(), `${where}: Escape with changes asks`);
+  await tools.answer("Cancel");
+  await page.click(tools.button("Edit as text"), `${where}: Edit as text`);
+  const area = `document.querySelector(".action-hotkey-editor textarea")`;
+  const setText = async (text: string) => { await page.click(area, `${where}: text`); await page.eval(`${area}.select()`); await page.send("Input.insertText", { text }); await sleep(100); };
+  await setText("CloseWindow()");
+  await tools.save();
+  check(await tools.isOpen() && await page.eval<boolean>(`/Hotkeys page/.test(document.querySelector(".action-hotkey-editor .action-problems")?.textContent ?? "")`), `${where}: another action in the text is not saved and the reason shows`);
+  await setText("GoToDesktop(desktopNumber=7)");
+  await tools.save();
+  check(!(await tools.isOpen()) && /7/.test(await words("^F6")) && /6/.test(await words("^F7")), `${where}: only the edited key changes (${await words("^F6")} | ${await words("^F7")})`);
+  check(await page.eval<boolean>(`document.activeElement === ${values("^F6")}`), `${where}: after Save the focus is on the button of the key`);
+}
+
+/** The tray section on General: an action with a required value, its words, the question before changes are lost, and choices without values. */
+async function checkTrayEditor(page: Page): Promise<void> {
+  const where = "Tray";
+  const tools = editorTools(page, ".tray-editor", where);
+  const row = `document.querySelector('.tray-row[data-tray-key="TrayMiddleClick"]')`;
+  const list = `${row}?.querySelector(".ui-dropdown")`;
+  const shown = () => page.eval<string>(`${row}?.textContent ?? ""`);
+  await page.click(list, `${where}: action of the middle click`);
+  await chooseOption(page, ": Go to desktop\\s*$", `${where}: Go to desktop`);
+  check(await tools.isOpen(), `${where}: an action with a required value opens the editor`);
+  check(await page.eval<boolean>(`!document.querySelector(".tray-editor .exclusions")`), `${where}: there are no excluded windows`);
+  await tools.save();
+  check(await tools.isOpen() && await tools.problemAt("desktopNumber"), `${where}: a missing value shows at its field`);
+  await tools.type("desktopNumber", "2");
+  await page.click(`[...document.querySelectorAll(".tray-modifier button")].find(button => button.textContent.trim() === "Ctrl")`, `${where}: another held key`);
+  check(await tools.asks(), `${where}: another held key asks before changes are lost`);
+  await tools.answer("Cancel");
+  await tools.save();
+  check(!(await tools.isOpen()) && /desktop 2/i.test(await shown()), `${where}: the row shows the saved value (${(await shown()).trim().slice(0, 80)})`);
+  await openPage(page, "Hotkeys");
+  await openPage(page, "General");
+  check(/desktop 2/i.test(await shown()), `${where}: the value is still there after another page`);
+  await page.click(`${row}?.querySelector(".tray-edit")`, `${where}: pencil`);
+  check(await page.eval<string>(`${tools.field("desktopNumber", "input")}?.value ?? ""`) === "2", `${where}: the pencil opens the saved value`);
+  await press(page, "Escape");
+  await sleep(200);
+  check(!(await tools.isOpen()), `${where}: Escape without changes closes the editor`);
+  await page.click(list, `${where}: action again`);
+  await chooseOption(page, ": Minimize window\\s*$", `${where}: Minimize window`);
+  check(!(await tools.isOpen()) && await page.eval<boolean>(`!!${row}?.querySelector(".tray-edit")`), `${where}: an action whose values have defaults saves at once and keeps the pencil`);
+  await page.click(list, `${where}: action to Nothing`);
+  await chooseOption(page, "^\\s*Nothing", `${where}: Nothing`);
+  check(await page.eval<boolean>(`!${row}?.querySelector(".tray-edit")`), `${where}: a choice without values has no pencil`);
+}
+
+/** The action of an automation rule: the shared editor with its problems, and a saved rule that is only opened stays the same. */
+async function checkAutomationAction(page: Page): Promise<void> {
+  const where = "Automations";
+  const tools = editorTools(page, ".automation-editor", where);
+  if (!(await openPage(page, where))) return;
+  const card = (id: string) => `document.querySelector('.card[data-automation-id="${id}"]')`;
+  const open = async (id: string) => { await waitFor(() => page.eval<boolean>(`!!${card(id)}`), `rule ${id}`); await page.click(`${card(id)}?.querySelector(".card-open")`, `${where}: open ${id}`); };
+  await open("work-hours");
+  check(await page.eval<boolean>(`!!document.querySelector(".automation-editor .action-editor") && !document.querySelector(".automation-editor .unsaved") && !document.querySelector(".automation-editor .exclusions")`), `${where}: opening a rule changes nothing and shows no excluded windows`);
+  await page.click(tools.button("Close"), `${where}: Close`);
+  await open("battery");
+  await page.click(`document.querySelector('.automation-editor .ui-dropdown[aria-label="Action"]')`, `${where}: action`);
+  await chooseOption(page, ": Dismiss matching windows\\s*$", `${where}: Dismiss matching windows`);
+  check(!(await tools.problemAt("windowSelector")), `${where}: an empty value is no error before Save`);
+  await tools.save();
+  check(await tools.isOpen() && await tools.problemAt("windowSelector"), `${where}: Save shows the missing value at its field`);
+  await tools.type("windowSelector", "ahk_exe notepad.exe");
+  check(!(await tools.problemAt("windowSelector")), `${where}: the problem goes away with a value`);
+  await tools.save();
+  await waitFor(() => page.eval<boolean>(`!!${card("battery")}`), "saved rule");
+  const text = await page.eval<string>(`${card("battery")}?.textContent ?? ""`);
+  check(/Dismiss matching windows/.test(text) && /ahk_exe notepad\.exe/.test(text), `${where}: the card shows the action with its value (${text.replace(/\s+/g, " ").slice(0, 160)})`);
+}
+
 /** "Off in these windows" of a hotkey: chips, open windows, typed names, conditions, shared lists, notes, and what is saved. */
 async function checkExclusions(page: Page, row: (hotkey: string) => string, editorButton: (text: string) => string): Promise<void> {
   const pencil = (hotkey: string) => page.click(`${row(hotkey)}?.querySelector(".shortcut-change-action")`, `Exclusions: pencil of ${hotkey}`);
@@ -563,15 +685,18 @@ async function main(): Promise<void> {
       const added = keysAfter.find(key => !keysBefore.includes(key)) ?? "";
       // As in Rachana, the crosses show after the pencil of the action.
       check(!(await page.eval<boolean>(`!!${actionRow}?.querySelector(".hotkey-remove")`)), "Window Manager: the remove crosses are hidden until the pencil is pressed");
-      await page.click(`${actionRow}?.querySelector(".action-edit")`, "Window Manager: pencil");
+      await page.click(`${actionRow}?.querySelector(".action-remove-mode")`, "Window Manager: pencil");
       if (added && await page.click(`${actionRow}?.querySelector('.hotkey-control[data-hotkey="${added}"] .hotkey-remove')`, "Window Manager: remove the added hotkey")) {
         await page.click(`[...document.querySelectorAll("button")].find(button => button.textContent.trim() === "Remove hotkey")`, "Window Manager: confirm removal");
         await sleep(400);
         check(await page.eval<boolean>(`!!document.activeElement?.closest('.action-row[data-action-name="ToggleWindowOnTop"]')`), "Window Manager: after a removal the focus stays on the action");
       }
     }
+    await checkPluginEditor(page);
+    await checkAutomationAction(page);
     // A long page in a short window: the page title stays at the top.
     await openPage(page, "General");
+    await checkTrayEditor(page);
     await page.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 240, deviceScaleFactor: 1, mobile: false });
     await sleep(200);
     const title = await page.eval<{ scrolled: number; top: number; content: number }>(`(() => { const content = document.querySelector(".settings-content"); content.scrollTop = content.scrollHeight; const top = content.querySelector(":scope > .page-header").getBoundingClientRect().top; return { scrolled: content.scrollTop, top, content: content.getBoundingClientRect().top }; })()`);
