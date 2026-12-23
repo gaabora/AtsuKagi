@@ -1,6 +1,5 @@
 #Include TrayIconActions.ahk
 #Include ActionFormat.ahk
-#Include ActionMigration.ahk
 #Include ..\plugins\SyntheticWorkspaces\SettingsDescriptor.ahk
 #Include ..\plugins\SyntheticWorkspaces\SettingsService.ahk
 #Include ..\plugins\SyntheticWorkspaces\Windows\StateFileBackend.ahk
@@ -67,7 +66,6 @@ class AKApp extends AKBase {
     this.ScriptName := SubStr(A_ScriptName, 1, -4)
 
     this._initConfig(this._configFile)
-    ActionMigration.Run(this.Config, this._configFile, (isError, message) => this.outputDebugLine(isError ? AKApp.LOG_ERROR : AKApp.LOG_NOTICE, message, Map("source", "core")))
     
     this._initGUI()
     this._initPlugins()

@@ -48,7 +48,6 @@ testFiles := [
    "WinDragTests.ahk",
    "TrayIconActionsTests.ahk",
    "ActionFormatTests.ahk",
-   "ActionMigrationTests.ahk",
    "ActionCatalogTests.ahk"
 ]
 

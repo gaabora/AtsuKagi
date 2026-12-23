@@ -13,7 +13,6 @@
 - `SettingsWindowBounds.ahk` owns the settings window bounds file and fits saved bounds into a current monitor work area.
 - `defaultConfig.ahk` owns shipped configuration defaults.
 - `ActionFormat.ahk` owns the action text (`Name(value, name=value)`, quotes, nested actions), the check of values against the parameter descriptions, the `window` parameter, and the parameter fields for the settings pages. Nothing else reads or writes this text; `ui/src/settings/actionText.ts` follows it.
-- `ActionMigration.ahk` converts old "Hovered" action names at startup in `[HOTKEYS]`, tray settings, `automations.json` and `device-input-bindings.json`. Before a file changes, its copy goes to `settings-backups/` beside the config. A file that it cannot read stays as it is, and Logs says so.
 - `DeviceInputWindow.ahk` owns the grouped device screen, separate diagnostics and K20 USB return windows, and one input backend per host. Selection does not stop other running devices. It defers device action calls to a timer.
 - `DeviceInputSessions.ahk` owns independent input sessions, profile lifetime, per-source arming, source loss, and control routing.
 - `DeviceInputBindings.ahk` owns checked-device binding rules, target matching, enable state, and the pending action queue without OS calls.
