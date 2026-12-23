@@ -90,6 +90,9 @@ class WindowsAutomationPlatform {
     hotkeyText := Trim("" hotkey)
     if (hotkeyText = "")
       throw ValueError("Window dismissal hotkey cannot be empty")
+    ; The key list gives a plain name such as Enter. Without braces the window would get its letters.
+    if (StrLen(hotkeyText) > 1 && GetKeyVK(hotkeyText))
+      hotkeyText := "{" hotkeyText "}"
     ControlSend(hotkeyText, , "ahk_id " windowHwnd)
     return true
   }
