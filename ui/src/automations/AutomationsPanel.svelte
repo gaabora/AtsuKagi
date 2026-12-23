@@ -317,12 +317,12 @@
   .status.on { color: var(--karatala-color-on-accent); background: var(--karatala-color-accent); }
   details > summary { cursor: pointer; color: var(--karatala-color-muted); }
   .scheduler-settings[open] { display: grid; gap: 8px; }
-  .empty { display: grid; justify-items: center; gap: 8px; padding: 28px; border-radius: var(--karatala-radius-popup, 6px); background: var(--karatala-color-popup); text-align: center; }
+  .empty { display: grid; justify-items: center; gap: 8px; padding: 28px; border-radius: var(--karatala-radius-popup, 6px); background: var(--karatala-color-surface); text-align: center; }
   .empty h3 { margin: 0; font-size: 14px; }
   .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
   /* One background for the whole card, a little darker than the page in both themes; the parts inside have none of their own. */
-  .card { display: grid; gap: 6px; padding: 8px 10px; border-radius: var(--karatala-radius-popup, 6px); background: color-mix(in srgb, var(--karatala-color-text) 6%, var(--karatala-color-popup)); transition: background-color 0.12s; }
-  .card:has(:global(.card-open:hover:where([data-ui-hover="true"] *))) { background: color-mix(in srgb, var(--karatala-color-text) 9%, var(--karatala-color-popup)); }
+  .card { display: grid; gap: 6px; padding: 8px 10px; border-radius: var(--karatala-radius-popup, 6px); background: color-mix(in srgb, var(--karatala-color-text) 6%, var(--karatala-color-surface)); transition: background-color 0.12s; }
+  .card:has(:global(.card-open:hover:where([data-ui-hover="true"] *))) { background: color-mix(in srgb, var(--karatala-color-text) 9%, var(--karatala-color-surface)); }
   .card-top, .card-bottom { display: flex; align-items: flex-start; gap: 8px; }
   .card-bottom { align-items: center; }
   :global(.ui-row-button.card-open.card-open) { display: grid; flex: 1; gap: 3px; min-width: 0; padding: 4px 6px; border-radius: var(--karatala-radius-control, 5px); color: inherit; background: transparent; box-shadow: none; text-align: left; cursor: pointer; }
@@ -333,7 +333,7 @@
   .editor-heading, .section-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .editor-heading h2 { margin: 0; font-size: 18px; }
   .unsaved { color: var(--theme-status-changed); font-size: var(--ui-font-small); font-weight: var(--ui-weight-strong); }
-  .panel { display: grid; gap: 8px; padding: 10px 12px; border-radius: var(--karatala-radius-popup, 6px); background: var(--karatala-color-popup); }
+  .panel { display: grid; gap: 8px; padding: 10px 12px; border-radius: var(--karatala-radius-popup, 6px); background: var(--karatala-color-surface); }
   .panel h3 { margin: 0; font-size: 14px; }
   .panel h3 small { color: var(--karatala-color-muted); font-weight: var(--ui-weight-normal); }
   .name-panel { grid-template-columns: 1fr auto; align-items: end; }
@@ -341,7 +341,7 @@
   .field { display: grid; gap: 3px; color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
   .field input { color: var(--karatala-color-text); font-size: var(--ui-font-normal); }
   .options { display: grid; gap: 6px; }
-  .preview { display: grid; gap: 4px; padding: 10px 12px; border-radius: var(--karatala-radius-popup, 6px); background: color-mix(in srgb, var(--karatala-color-accent) 10%, var(--karatala-color-popup)); }
+  .preview { display: grid; gap: 4px; padding: 10px 12px; border-radius: var(--karatala-radius-popup, 6px); background: color-mix(in srgb, var(--karatala-color-accent) 10%, var(--karatala-color-surface)); }
   .preview p { margin: 0; }
   .editor-footer { position: sticky; bottom: -24px; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 10px 0; background: var(--karatala-color-background); }
   .footer-status { flex: 1; color: var(--karatala-color-muted); font-size: var(--ui-font-small); }

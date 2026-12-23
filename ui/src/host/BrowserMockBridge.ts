@@ -1,6 +1,7 @@
 // Browser preview host. It keeps example data in localStorage and never calls AHK or changes real settings.
 // Simulated system actions are written to the Logs page through SettingsPageBridge.appendLogs.
-import type { HostBridge, HostResult, WorkspaceCommand } from "./HostBridge";
+import { createStoredThemeFolder } from "@karatala/karatala-ts/app-theme";
+import type { HostBridge, HostResult, ThemeFilesReply, WorkspaceCommand } from "./HostBridge";
 import { createSettingsDevData, exampleAutomations, exampleOpenWindows, exampleRuntime, type BrowserScenario } from "./fixtures";
 import { exampleActionProblems } from "./actionCheck";
 import { actionCatalog } from "../actions/actionForm";
@@ -17,6 +18,9 @@ import { checkRules, rulesValid, type SwapRule, type SwapRulesReply } from "../s
 export const READ_ONLY = "This is a read-only snapshot of the running app (_debug.js). Nothing is saved. Change settings in the app window.";
 
 interface PreviewData { state: SettingsState; automations: Automation[]; runtime: AutomationRuntime; logId: number; pluginReloadPending?: boolean; swapRules?: SwapRule[] }
+
+/** Example theme files, one localStorage entry each. */
+const themeFolder = createStoredThemeFolder({ keys: () => Object.keys(localStorage), getItem: key => localStorage.getItem(key), setItem: (key, value) => localStorage.setItem(key, value), removeItem: key => localStorage.removeItem(key) }, "haribol.ui.preview.theme-file.");
 
 export class BrowserMockBridge implements HostBridge {
   readonly kind = "browser";
@@ -328,6 +332,21 @@ export class BrowserMockBridge implements HostBridge {
   }
 
   private isBuiltInList(name: string): boolean { return !!this.data.windowLists?.some(list => list.builtIn && list.name === name); }
+
+  async getThemeFiles(): Promise<ThemeFilesReply> { return { ok: true, themes: this.readOnly ? [] : await themeFolder.list() }; }
+  async saveThemeFile(name: string, text: string): Promise<HostResult> {
+    const failure = this.saveError("The theme was not saved.");
+    if (failure) return failure;
+    await themeFolder.write(name, text);
+    return { ok: true };
+  }
+  async deleteThemeFile(name: string): Promise<HostResult> {
+    const failure = this.saveError("The theme was not deleted.");
+    if (failure) return failure;
+    await themeFolder.remove(name);
+    return { ok: true };
+  }
+  async saveOwnTheme(text: string): Promise<HostResult> { return this.saveError() ?? this.change(data => { data.state.ownTheme = text; }); }
 
   async saveHotkey(oldHotKey: string, hotKey: string, action: string, allowRiskyHotkeys?: boolean, exclusions?: WindowExclusions): Promise<HostResult> {
     const failure = this.saveError("The hotkey was not saved.") ?? this.riskyFailure(hotKey, allowRiskyHotkeys, oldHotKey) ?? this.actionFailure(action);

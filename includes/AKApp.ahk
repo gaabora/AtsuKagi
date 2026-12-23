@@ -2,6 +2,7 @@
 #Include ActionFormat.ahk
 #Include HotkeyExclusions.ahk
 #Include WindowLists.ahk
+#Include ThemeFiles.ahk
 #Include ..\plugins\SyntheticWorkspaces\SettingsDescriptor.ahk
 #Include ..\plugins\SyntheticWorkspaces\SettingsService.ahk
 #Include ..\plugins\SyntheticWorkspaces\Windows\StateFileBackend.ahk
@@ -981,6 +982,37 @@ class AKApp extends AKBase {
       hotkeys.Push(item)
     }
     return hotkeys
+  }
+
+  _themeFiles() {
+    SplitPath(this.GetConfigFilePath(), , &configDirectory)
+    return ThemeFiles(configDirectory = "" ? A_ScriptDir : configDirectory)
+  }
+
+  ; The text of theme.ini: the colors that the user changed in the theme editor. "" when there are none.
+  GetOwnThemeForSettings() {
+    try return this._themeFiles().ActiveText()
+    catch as err
+      this.outputDebugLine(AKApp.LOG_WARNING, "Cannot read the own theme colors: " err.Message, Map("source", "core"))
+    return ""
+  }
+
+  GetThemeFilesForSettings() {
+    try return this._jsonAtomicResult(true, "", Map("themes", this._themeFiles().List()))
+    catch as err
+      return this._jsonAtomicResult(false, "Cannot read the themes folder: " err.Message)
+  }
+
+  SaveOwnTheme(text) => this._changeThemeFiles(files => files.SaveActive("" text))
+  SaveThemeFile(name, text) => this._changeThemeFiles(files => files.Save("" name, "" text))
+  DeleteThemeFile(name) => this._changeThemeFiles(files => files.Delete("" name))
+
+  _changeThemeFiles(change) {
+    try {
+      change(this._themeFiles())
+      return this._jsonAtomicResult(true)
+    } catch as err
+      return this._jsonAtomicResult(false, err.Message)
   }
 
   ; Window lists for the settings page: Map("name", "windows"), and "usedBy" for a list that keeps its name. The built-in lists come last and have "builtIn".

@@ -5,8 +5,11 @@ import type { MetricsReply, MetricsRequest } from "../metrics/history";
 import type { DriveVolumesReply } from "../metrics/drives";
 import type { SwapRule, SwapRulesReply } from "../swap/rules";
 import type { OpenWindowsReply, WindowExclusions } from "../settings/types";
+import type { ThemeFile } from "@karatala/karatala-ts/app-theme";
 
 export interface HostResult { ok?: boolean | number; success?: boolean | number; error?: string; [key: string]: unknown }
+
+export interface ThemeFilesReply extends HostResult { themes?: ThemeFile[] }
 
 export type WorkspaceCommand = "overview" | "restore";
 
@@ -48,6 +51,12 @@ export interface HostBridge {
   saveWindowList(oldName: string, name: string, windows: string[]): Promise<HostResult>;
   /** Deletes a shared window list, also from the hotkeys that use it. The reply is the same. */
   deleteWindowList(name: string): Promise<HostResult>;
+  /** The own themes: the files themes/<name>.ini beside the app config. */
+  getThemeFiles(): Promise<ThemeFilesReply>;
+  saveThemeFile(name: string, text: string): Promise<HostResult>;
+  deleteThemeFile(name: string): Promise<HostResult>;
+  /** Saves theme.ini, the colors in use. Empty text means no own colors. */
+  saveOwnTheme(text: string): Promise<HostResult>;
   /** Checks an action text and saves nothing. ok is false when parameterProblems has entries. */
   checkAction(action: string): Promise<HostResult>;
   startHotkeyRecording(options: unknown): Promise<HostResult>;
@@ -169,6 +178,10 @@ export class AhkHostBridge implements HostBridge {
   async getOpenWindows(): Promise<OpenWindowsReply> { return await this.callParsed("GetOpenWindows") as OpenWindowsReply; }
   saveWindowList(oldName: string, name: string, windows: string[]) { return this.callParsed("SaveWindowList", oldName, name, JSON.stringify(windows)); }
   deleteWindowList(name: string) { return this.callParsed("DeleteWindowList", name); }
+  async getThemeFiles(): Promise<ThemeFilesReply> { return await this.callParsed("GetThemeFiles") as ThemeFilesReply; }
+  saveThemeFile(name: string, text: string) { return this.callParsed("SaveThemeFile", name, text); }
+  deleteThemeFile(name: string) { return this.callParsed("DeleteThemeFile", name); }
+  saveOwnTheme(text: string) { return this.callParsed("SaveOwnTheme", text); }
   checkAction(action: string) { return this.callParsed("CheckAction", `${action || ""}`); }
   startHotkeyRecording(options: unknown) { return this.callParsed("StartHotkeyRecording", JSON.stringify(options)); }
   async stopHotkeyRecording() { return this.call("StopHotkeyRecording"); }

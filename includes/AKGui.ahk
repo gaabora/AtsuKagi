@@ -116,6 +116,11 @@ class AKGui extends AKBase {
     nw.AddCallbackToScript("GetOpenWindows", (wv, *) => this.App.GetOpenWindowsForSettings())
     nw.AddCallbackToScript("SaveWindowList", (wv, oldName:="", name:="", windowsJson:="[]") => this.App.SaveWindowList(oldName, name, windowsJson))
     nw.AddCallbackToScript("DeleteWindowList", (wv, name:="") => this.App.DeleteWindowList(name))
+    ; New settings page (ui/): the theme editor.
+    nw.AddCallbackToScript("GetThemeFiles", (wv, *) => this.App.GetThemeFilesForSettings())
+    nw.AddCallbackToScript("SaveOwnTheme", (wv, text:="") => this.App.SaveOwnTheme(text))
+    nw.AddCallbackToScript("SaveThemeFile", (wv, name:="", text:="") => this.App.SaveThemeFile(name, text))
+    nw.AddCallbackToScript("DeleteThemeFile", (wv, name:="") => this.App.DeleteThemeFile(name))
     ; New settings page (ui/): the page says when it has unsaved changes, so closing the window asks the page first.
     nw.AddCallbackToScript("SetCloseGuard", (wv, active:=0) => this._setSettingsCloseGuard(active))
     nw.AddCallbackToScript("CheckAction", (wv, action:="") => this.App.CheckActionForSettings(action))
@@ -406,6 +411,7 @@ class AKGui extends AKBase {
       "logs", AKBase.GetUiLogs(),
       "syntheticWorkspaces", this.App.GetSyntheticWorkspaceSettingsSnapshot(),
       "theme", theme,
+      "ownTheme", this.App.GetOwnThemeForSettings(),
       "title", this.App.ScriptName " — Settings"
     )
 

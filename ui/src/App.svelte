@@ -22,7 +22,8 @@
   import { HotkeyRecorderModel, type RecordedKey } from "./hotkeys/recorder.svelte";
   import { provideAppContext } from "./context";
   import { GENERAL_PAGE, HOTKEYS_PAGE, LOGS_PAGE, PLUGINS_PAGE, pluginPageKey, type SettingRef, type SettingsStore } from "./settings/store.svelte";
-  import { applyTheme, resolveTheme } from "./theme";
+  import { applyTheme, themeColors } from "./theme";
+  import { THEME_GROUPS, modeForPalette } from "./themes/ownThemes";
 
   let { store, onResetPreview, previewNote }: { store: SettingsStore; onResetPreview?: () => void; previewNote?: string } = $props();
 
@@ -43,14 +44,13 @@
 
   // The theme follows the General Theme setting at once, and with "Auto" also a change of the Windows app mode.
   const systemDarkQuery = window.matchMedia("(prefers-color-scheme: dark)");
-  let systemDark = $state(systemDarkQuery.matches);
+  appStore.systemDark = systemDarkQuery.matches;
   onMount(() => {
-    const update = (event: MediaQueryListEvent) => { systemDark = event.matches; };
+    const update = (event: MediaQueryListEvent) => { appStore.systemDark = event.matches; };
     systemDarkQuery.addEventListener("change", update);
     return () => systemDarkQuery.removeEventListener("change", update);
   });
-  const themeSetting = $derived(store.state?.generalPage?.sections?.flatMap(section => section.fields ?? []).find(entry => entry.key === "DarkTheme")?.value);
-  $effect(() => applyTheme(resolveTheme(themeSetting, store.state?.theme, systemDark)));
+  $effect(() => { const shown = store.themePreview ?? store.theme; applyTheme(store.themePalette(shown.mode), shown.colors); });
   $effect(() => { document.title = store.state?.title || "Haribol! Settings"; });
 
   // UI Scale on the General page scales the whole document, so popups and dialogs follow it.
@@ -156,6 +156,11 @@
   </main>
 </div>
 
+{#if store.themeEditorOpen}
+  {#await import("@karatala/ui/UiThemeEditor.svelte") then { default: UiThemeEditor }}
+    <UiThemeEditor selection={store.theme} modes={store.themeModes} paletteOf={mode => store.themePalette(mode)} modeFor={modeForPalette} list={store.themeList} groups={THEME_GROUPS} colorsOf={themeColors} onPreview={selection => { store.themePreview = selection; }} onChange={selection => { void store.saveTheme(selection); }} onClose={() => { store.themeEditorOpen = false; }} />
+  {/await}
+{/if}
 <HotkeyRecorder model={recorder} />
 <ConfirmLayer />
 <!-- One tooltip host for the document: button captions and UiHelpButton texts on every page. -->

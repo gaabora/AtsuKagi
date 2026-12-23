@@ -18,6 +18,7 @@ export function createFakeBridge(overrides: Partial<HostBridge> = {}): HostBridg
     saveSyntheticWorkspaceAppearance: ok, resetSyntheticWorkspaceAppearance: ok, runSyntheticWorkspaceSettingsAction: ok,
     saveHotkey: ok, addHotkey: ok, removeHotkey: ok, replaceHotkey: ok, setCloseGuard: async () => {}, checkAction: ok,
     getOpenWindows: async () => ({ ok: true, windows: [] }), saveWindowList: ok, deleteWindowList: ok,
+    getThemeFiles: async () => ({ ok: true, themes: [] }), saveThemeFile: ok, deleteThemeFile: ok, saveOwnTheme: ok,
     startHotkeyRecording: async () => ({ ok: false, success: false, error: "Not in tests." }),
     stopHotkeyRecording: ok,
     clearLogs: async () => {}, setLogPageActive: async () => {}, closeSettings: async () => {}, minimize: async () => {},

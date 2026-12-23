@@ -12,6 +12,7 @@
 - `RunAllTestsGui.ahk` opens each suite in Yunit window mode for manual GUI review.
 - Never use the runners, or a suite that sends real input or shows or focuses windows, while the user works on this desktop. Read a suite first and run suites by name. `SyntheticWorkspacesInputBackendTests.ahk` sends real CapsLock, letter, Enter and Escape keys; `SyntheticWorkspacesPlacementTests.ahk` and `WindowManagerTests.ahk` show windows or take the focus. Both runners include them. Known failure, cause not checked yet: `SyntheticWorkspacesInputBackendTests.T16_RealExtraKeysAndPrimaryKeysShareOneOverviewRoute` (2026-12-23).
 - `HotkeyExclusionsTests.ahk` checks the window matcher, the exclusions of hotkeys, their saves, the shared window lists and the binding with fake windows and a fake `Hotkey`/`HotIf`. It sets no hotkey and reads no window.
+- `ThemeFilesTests.ahk` checks theme names and theme files in its own temp folder.
 - `CliWarnings.ahk` sends default load warnings to stdout without changing the main script path. `RunAllTests.ahk` injects it for validation and execution, and skips a suite if its load check reports a warning or error.
 - Scripts that tests, probes, or Haribol start as their own process use `#NoTrayIcon`. `Yunit.ahk` has it for every suite. A stopped process leaves its icon in the notification area until the pointer goes over it. Only the main program has an icon.
 - `CliWarningsTests.ahk` uses small test-owned scripts to check warning capture and unchanged script paths and arguments.

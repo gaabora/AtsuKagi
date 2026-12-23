@@ -164,7 +164,7 @@
   .line.tone-accent, .line.tone-peak, .line.tone-muted { fill: none; }
   .legend-item.tone-accent, .legend-item.tone-peak, .legend-item.tone-muted { fill: none; stroke: none; }
   .cursor { stroke: color-mix(in srgb, var(--karatala-color-text) 45%, transparent); stroke-dasharray: 2 2; }
-  .chart-tip { position: absolute; top: 22px; z-index: 3; max-width: 260px; padding: 4px 8px; border-radius: var(--karatala-radius-popup, 6px); color: var(--karatala-color-text); background: var(--karatala-color-surface); box-shadow: var(--ui-popup-shadow, 0 4px 16px rgb(0 0 0 / 30%)); font-size: var(--ui-font-small); pointer-events: none; transform: translateX(-50%); }
+  .chart-tip { position: absolute; top: 22px; z-index: 3; max-width: 260px; padding: 4px 8px; border-radius: var(--karatala-radius-popup, 6px); color: var(--karatala-color-text); background: var(--karatala-color-popup); box-shadow: var(--ui-popup-shadow, 0 4px 16px rgb(0 0 0 / 30%)); font-size: var(--ui-font-small); pointer-events: none; transform: translateX(-50%); }
   .chart-tip { display: grid; gap: 2px; min-width: 150px; padding: 6px 10px; }
   .tip-hour { margin-bottom: 2px; font-weight: var(--ui-weight-strong); white-space: nowrap; }
   .tip-row { display: grid; grid-template-columns: 14px auto 1fr; gap: 6px; fill: none; stroke: none; }

@@ -1,5 +1,9 @@
 // Settings state and atomic saves. Each save changes the shown value first and restores it when the host rejects the change.
+import { createThemeList, type ThemeList } from "@karatala/ui/theme-list.ts";
+import type { AppThemePalette } from "@karatala/karatala-ts/app-theme";
 import { isOk, type HostBridge, type HostResult } from "../host/HostBridge";
+import { resolveTheme } from "../theme";
+import { formatOwnTheme, hostThemeFolder, readOwnTheme, type ThemeSelection } from "../themes/ownThemes";
 import { actionCatalog, catalogLookup } from "../actions/actionForm";
 import { hasExclusions, readExclusions } from "../windows/exclusions";
 import { actionNameOf } from "./actionText";
@@ -11,6 +15,9 @@ export const HOTKEYS_PAGE = "hotkeys";
 export const LOGS_PAGE = "logs";
 export const pluginPageKey = (pluginId: string) => `plugin-${pluginId}`;
 const FIXED_PAGES = new Set([GENERAL_PAGE, PLUGINS_PAGE, HOTKEYS_PAGE, LOGS_PAGE]);
+
+/** The General setting with the built-in theme. The own colors over it are in theme.ini (state.ownTheme). */
+export const THEME_FIELD = "DarkTheme";
 
 /** Most log entries kept in the window, as LogsController.appendLogs does. */
 export const LOG_BUFFER_SIZE = 500;
@@ -46,6 +53,16 @@ export class SettingsStore {
   /** A request to show one setting, consumed by the App after the page renders. */
   reveal = $state<SettingRef | null>(null);
 
+  /** The app mode of Windows, for the theme Auto. App.svelte keeps it current. */
+  systemDark = $state(false);
+  themeEditorOpen = $state(false);
+  /** Colors that the theme editor shows before the user chooses them. */
+  themePreview = $state.raw<ThemeSelection | null>(null);
+  readonly themeList: ThemeList;
+  themeField = $derived(this.state?.generalPage?.sections?.flatMap(section => section.fields ?? []).find(entry => entry.key === THEME_FIELD));
+  themeModes = $derived((this.themeField?.options ?? []).map(option => ({ value: `${option.value ?? ""}`, label: `${option.label ?? option.value ?? ""}` })));
+  theme = $derived<ThemeSelection>({ mode: `${this.themeField?.value ?? ""}`, ...readOwnTheme(this.state?.ownTheme) });
+
   /** Plugin pages shown in navigation. Disabled plugins have no page. */
   visiblePluginPages = $derived.by(() => {
     const plugins = this.state?.plugins;
@@ -57,7 +74,19 @@ export class SettingsStore {
   /** Assigned hotkeys with both parts present. */
   hotkeyEntries = $derived<HotkeyEntry[]>((this.state?.hotkeys ?? []).map(entry => ({ hotKey: `${entry?.hotKey ?? ""}`, action: `${entry?.action ?? ""}`, exclusions: readExclusions(entry?.exclusions), routed: !!entry?.routed })).filter(entry => entry.hotKey && entry.action));
 
-  constructor(private readonly bridge: HostBridge) {}
+  constructor(private readonly bridge: HostBridge) { this.themeList = createThemeList(hostThemeFolder(bridge)); }
+
+  themePalette(mode: string): AppThemePalette { return resolveTheme(mode, this.state?.theme, this.systemDark); }
+
+  /** Saves the built-in theme when it changes, then the own colors over it. */
+  async saveTheme(selection: ThemeSelection): Promise<boolean> {
+    const { themeField } = this;
+    if (!themeField) return false;
+    if (selection.mode !== `${themeField.value ?? ""}` && !await this.saveGeneralField(themeField, selection.mode)) return false;
+    // The host can send a new state after the first save, so the state is read here.
+    const state = this.state!, previous = state.ownTheme, next = formatOwnTheme(this.themePalette(selection.mode), selection);
+    return (await this.runSave(`general:${THEME_FIELD}`, () => { state.ownTheme = next; }, () => { state.ownTheme = previous; }, () => this.bridge.saveOwnTheme(next), "The theme colors were not saved.")).ok;
+  }
 
   get hostKind() { return this.bridge.kind; }
   get host() { return this.bridge; }

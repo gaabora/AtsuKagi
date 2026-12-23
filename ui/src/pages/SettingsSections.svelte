@@ -1,5 +1,7 @@
 <script lang="ts">
   import SettingsField from "../fields/SettingsField.svelte";
+  import ThemeField from "../themes/ThemeField.svelte";
+  import { THEME_FIELD } from "../settings/store.svelte";
   import { useAppContext } from "../context";
   import { askRemoveFieldHotkey, openFieldRecorder, removeListKey, type FieldTarget } from "../hotkeys/assign";
   import type { FieldDescriptor, FieldValue, SettingsSection } from "../settings/types";
@@ -16,13 +18,13 @@
   <section class="settings-group" data-section-id={section.id || section.title}>
     <h2>{section.title || section.id}</h2>
     {#each section.fields ?? [] as field, fieldIdx (`${field.key || `field-${fieldIdx}`}`)}
-      <SettingsField
+      {#if scope === "general" && field.key === THEME_FIELD}<ThemeField {store} />{:else}<SettingsField
         {field}
         error={errorFor(field)}
         onSave={value => onSave(field, value)}
         onAssignHotkey={(trigger, index) => openFieldRecorder(store, recorder, target(field), trigger, index)}
         onRemoveHotkey={(trigger, index) => index === undefined ? askRemoveFieldHotkey(store, target(field), trigger) : void removeListKey(store, target(field), index)}
-        onBrowse={scope === "general" && BROWSE_KEYS.has(field.key) ? () => store.host.browseForFile(`${field.value ?? ""}`) : undefined} />
+        onBrowse={scope === "general" && BROWSE_KEYS.has(field.key) ? () => store.host.browseForFile(`${field.value ?? ""}`) : undefined} />{/if}
     {/each}
   </section>
 {/each}

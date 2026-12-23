@@ -27,7 +27,7 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: var(--karata
 .ui-confirm-popover { z-index: 1900; }
 
 /* A card of settings rows, used by settings sections, plugin actions and plugin panels. */
-.settings-group { --card-pad: 16px; --card-radius: var(--karatala-radius-control, 5px); padding: 0 var(--card-pad) 8px; margin-bottom: 14px; border-radius: var(--karatala-radius-control, 5px); background: var(--karatala-color-popup); }
+.settings-group { --card-pad: 16px; --card-radius: var(--karatala-radius-control, 5px); padding: 0 var(--card-pad) 8px; margin-bottom: 14px; border-radius: var(--karatala-radius-control, 5px); background: var(--karatala-color-surface); }
 .settings-group > h2 { margin: 0; padding: 8px 0 5px; font-size: 12px; line-height: 16px; font-weight: var(--ui-weight-strong); color: var(--karatala-color-muted); }
 /* Rows of a card as in the Rachana Keyboard shortcuts: no lines between them, full card width, every second row a little darker (a card with one row has no tint).
    A card that ends with rows has no strip under them, and its last row takes the round bottom corners. The card does not clip, so focus rings and popups are never cut. */

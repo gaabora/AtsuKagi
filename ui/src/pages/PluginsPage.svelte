@@ -53,7 +53,7 @@
 </section>
 
 <style>
-  .plugin-list { padding: 0 16px; border-radius: var(--karatala-radius-control, 5px); background: var(--karatala-color-popup); }
+  .plugin-list { padding: 0 16px; border-radius: var(--karatala-radius-control, 5px); background: var(--karatala-color-surface); }
   .plugin-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(180px, 240px); align-items: center; gap: 4px 20px; margin: 0 -16px; padding: 5px 16px; }
   /* Full width stripes as in the settings cards; the first and last rows take the round corners of the list. */
   .plugin-row:first-child { border-radius: var(--karatala-radius-control, 5px) var(--karatala-radius-control, 5px) 0 0; }

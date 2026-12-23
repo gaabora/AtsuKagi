@@ -77,6 +77,8 @@ export interface LogEntry { id?: number; level?: number; time?: string; text?: s
 export interface SettingsState {
   title?: string;
   theme?: "dark" | "light";
+  /** The text of theme.ini: the colors that the user changed in the theme editor. */
+  ownTheme?: string;
   generalPage?: SettingsPageDescriptor;
   plugins?: PluginsState;
   hotkeys?: HotkeyEntry[];

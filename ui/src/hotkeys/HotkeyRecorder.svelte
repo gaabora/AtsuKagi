@@ -167,8 +167,8 @@
 <style>
   .recorder { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
   .recorder-body { flex: 1 1 auto; min-height: 0; overflow: auto; display: grid; align-content: start; gap: 14px; padding: 12px 16px 6px; }
-  .recorder-display { display: grid; gap: 10px; justify-items: center; padding: 16px 14px 18px; border-radius: var(--karatala-radius-control, 5px); background: var(--karatala-color-popup); }
-  .recorder-display.recording { background: color-mix(in srgb, var(--karatala-color-accent) 16%, var(--karatala-color-popup)); }
+  .recorder-display { display: grid; gap: 10px; justify-items: center; padding: 16px 14px 18px; border-radius: var(--karatala-radius-control, 5px); background: var(--karatala-color-surface); }
+  .recorder-display.recording { background: color-mix(in srgb, var(--karatala-color-accent) 16%, var(--karatala-color-surface)); }
   .display-keys { display: inline-flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; min-height: 26px; }
   .display-text { font-size: 15px; font-weight: var(--ui-weight-strong); }
   .recording .display-text { color: var(--karatala-color-accent); }
