@@ -414,9 +414,8 @@ class WindowManager extends AKPlugin {
 
   IsMouseOverTaskbar() { ;;;
     MouseGetPos(, , &hwnd)
-    hoverTaskbar := WinExist("ahk_class Shell_TrayWnd ahk_id " hwnd)
-    hoverSecondaryTaskbar := WinExist("ahk_class Shell_SecondaryTrayWnd ahk_id " hwnd)
-    return hoverTaskbar || hoverSecondaryTaskbar
+    try return WindowInfo.IsShellClass(WinGetClass(hwnd), "Taskbar")
+    return false
   }
 
   IsMouseOverWindowTitlebar() { ;;;
@@ -624,7 +623,7 @@ class WindowManager extends AKPlugin {
       return 0
     try {
       windowClass := WinGetClass("ahk_id " hwnd)
-      if (windowClass = "Progman" || windowClass = "WorkerW" || windowClass = "Shell_TrayWnd" || windowClass = "Shell_SecondaryTrayWnd" || windowClass = "#32768")
+      if (WindowInfo.IsShellClass(windowClass) || windowClass = "#32768")
         return 0
       ; A maximized or fullscreen window has no visible edges. WS_EX_TOOLWINDOW: menus, palettes and the workspace overview.
       if (WinGetMinMax("ahk_id " hwnd) = 1 || this._isWindowFullscreen(hwnd) || WinGetExStyle("ahk_id " hwnd) & 0x80)

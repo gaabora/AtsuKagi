@@ -1204,7 +1204,7 @@ class WinDrag extends AKPlugin {
 
     className := ""
     try className := WinGetClass("ahk_id " hwnd)
-    if (className = "Shell_TrayWnd" || className = "Shell_SecondaryTrayWnd" || className = "Windows.UI.Core.CoreWindow" || className = "Button" || className = "SysPager" || className = "WorkerW" || className = "Progman")
+    if (WindowInfo.IsShellClass(className) || className = "Button" || className = "SysPager")
       return true
 
     processName := ""

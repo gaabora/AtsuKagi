@@ -1,8 +1,10 @@
+#Include ..\..\lib\WindowInfo.ahk
 ; The Windows part: lists, hides, shows and focuses windows. Another operating system needs its own class with the same methods.
 class WorkspaceWindows {
   ; A hidden window keeps its size and height and goes this far to the right, outside every monitor. The place is known from the number alone, so a window is never lost, also after a crash.
   static AWAY := 20000
-  static SKIPPED_CLASSES := Map("Progman", 1, "WorkerW", 1, "Shell_TrayWnd", 1, "Shell_SecondaryTrayWnd", 1, "Button", 1, "Ghost", 1)
+  ; Ghost: the copy of a hung window that Windows shows.
+  static SKIPPED_CLASSES := Map("Button", 1, "Ghost", 1)
   ; NOZORDER | NOACTIVATE | NOOWNERZORDER | NOSENDCHANGING | ASYNCWINDOWPOS: the call never waits for a slow program.
   static MOVE_FLAGS := 0x4614
   static FRAME_CHANGED := 0x20
@@ -29,7 +31,7 @@ class WorkspaceWindows {
       try windowClass := WinGetClass(windowHwnd)
       catch
         continue
-      if (WorkspaceWindows.SKIPPED_CLASSES.Has(windowClass))
+      if (WorkspaceWindows.SKIPPED_CLASSES.Has(windowClass) || WindowInfo.IsShellClass(windowClass))
         continue
       ; The taskbar, Alt+Tab, and a tooltip or thumbnail that the taskbar owns belong to no workspace.
       if (this.IsShell(root))
@@ -160,14 +162,14 @@ class WorkspaceWindows {
 
   Exists(windowHwnd) => DllCall("IsWindow", "Ptr", windowHwnd)
 
-  ; The taskbar and the window switcher of Alt+Tab (Windows 10, Windows 11, the old one). They are on all workspaces. Before and after the switcher, an empty ForegroundStaging window of Windows has the focus for a moment.
+  ; The taskbar, the start menu and Alt+Tab. They are on all workspaces.
   IsShell(windowHwnd) {
     if (!windowHwnd)
       return false
     try windowClass := WinGetClass(windowHwnd)
     catch
       return false
-    return windowClass = "Shell_TrayWnd" || windowClass = "Shell_SecondaryTrayWnd" || windowClass = "MultitaskingViewFrame" || windowClass = "XamlExplorerHostIslandWindow" || windowClass = "TaskSwitcherWnd" || windowClass = "ForegroundStaging"
+    return WindowInfo.IsShellClass(windowClass, "Taskbar", "StartMenu", "Switcher")
   }
 
   ; A closed tray flyout of Windows is often only cloaked (DWMWA_CLOAKED 14): it still counts as visible, but the user cannot see it.
