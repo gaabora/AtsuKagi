@@ -1,5 +1,6 @@
 import { mount } from "svelte";
 import "@karatala/ui-theme/komandir.css";
+import "@karatala/ui/controls.css";
 import "./styles.css";
 import App from "./App.svelte";
 
