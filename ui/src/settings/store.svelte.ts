@@ -128,7 +128,7 @@ export class SettingsStore {
     const error = hostError(result, fallback);
     this.errors[errorKey] = error;
     console.error("Failed to save setting", { errorKey, error });
-    return { ok: false, error };
+    return { ok: false, error, problems: parameterProblems(result) };
   }
 
   async saveGeneralField(field: FieldDescriptor, value: FieldValue): Promise<boolean> {

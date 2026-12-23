@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test";
-import { trayActionOptions, trayDropdownField, trayModifierOf } from "./trayActions";
+import { actionCatalog, catalogLookup } from "../actions/actionForm";
+import { trayActionOptions, trayChoice, trayModifierOf, trayValue } from "./trayActions";
 
-const pages = [{ id: "WinDrag", title: "Win Drag", actions: [{ action: "ToggleGuides" }, { action: "Navigate", label: "Navigate", firstArgChoices: ["north", "back"] }] }];
+const catalog = actionCatalog(undefined, [{ id: "WindowManager", title: "Window Manager", actions: [
+  { action: "ToggleGuides" },
+  { action: "GoToDesktop", label: "Go to desktop", params: [{ key: "desktopNumber", type: "integer", validation: { required: true } }] },
+] }]);
+const lookup = catalogLookup(catalog);
 
 test("the held key comes from the setting key", () => {
   expect(trayModifierOf("TrayClick")).toBe("");
@@ -9,17 +14,22 @@ test("the held key comes from the setting key", () => {
   expect(trayModifierOf("DarkTheme")).toBeNull();
 });
 
-test("options have fixed choices, plugin actions and one entry for each command", () => {
-  const options = trayActionOptions(pages, "none");
-  expect(options.slice(0, 3).map(option => option.value)).toEqual(["none", "settings", "overview"]);
-  expect(options.slice(-3)).toEqual([
-    { value: "ToggleGuides", label: "Win Drag: Toggle Guides" },
-    { value: "Navigate(north)", label: "Win Drag: Navigate: north" },
-    { value: "Navigate(back)", label: "Win Drag: Navigate: back" },
-  ]);
+test("the list has the fixed choices and every action once", () => {
+  const options = trayActionOptions(catalog, "none");
+  expect(options.slice(0, 5).map(option => option.value)).toEqual(["none", "settings", "overview", "ReloadApp", "ToggleAppSuspend"]);
+  expect(options.slice(5)).toEqual([{ value: "ToggleGuides", label: "Window Manager: Toggle Guides" }, { value: "GoToDesktop", label: "Window Manager: Go to desktop" }]);
 });
 
-test("a saved action with arguments stays, and an empty value is nothing", () => {
-  expect(trayActionOptions(pages, "EnterGestureMode(1, 4)").at(-1)?.value).toBe("EnterGestureMode(1, 4)");
-  expect(trayDropdownField({ key: "TrayClick", value: "", control: "tray-action" }, pages)).toMatchObject({ value: "none", control: "select" });
+test("a saved text finds its entry in the list, with or without values", () => {
+  expect(trayChoice("GoToDesktop(desktopNumber=2)", lookup)).toBe("GoToDesktop");
+  expect(trayChoice("GoToDesktop(2)", lookup)).toBe("GoToDesktop");
+  expect(trayChoice("ToggleGuides", lookup)).toBe("ToggleGuides");
+  expect(trayChoice("ReloadApp()", lookup)).toBe("ReloadApp");
+  expect(trayValue({ key: "TrayClick", value: "" })).toBe("none");
+});
+
+test("a saved text that the form cannot show stays in the list as it is", () => {
+  const choice = trayChoice("Unknown(1, 4)", lookup);
+  expect(choice).toBe("Unknown(1, 4)");
+  expect(trayActionOptions(catalog, choice).at(-1)).toEqual({ value: "Unknown(1, 4)", label: "Unknown(1, 4)" });
 });
