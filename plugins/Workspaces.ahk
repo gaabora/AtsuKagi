@@ -72,6 +72,8 @@ class Workspaces extends AKPlugin {
     OnExit(ObjBindMethod(this, "_onExit"))
     this._bindKeys("On")
     SetTimer(ObjBindMethod(this._overview, "Prepare"), -Workspaces.PREPARE_DELAY_MS)
+    ; The helper for windows of admin programs is ready before the first switch.
+    WorkspaceWindows.StartAdminMover()
   }
 
   OnConfigChanged(key, value) {

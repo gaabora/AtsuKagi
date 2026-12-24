@@ -221,7 +221,36 @@ class WorkspaceWindows {
 
   _move(windowHwnd, frame, shift, moreFlags:=0, async:=true) {
     flags := (WorkspaceWindows.MOVE_FLAGS | moreFlags) & (async ? 0xFFFF : 0xBFFF)
-    DllCall("SetWindowPos", "Ptr", windowHwnd, "Ptr", 0, "Int", frame.Left + shift, "Int", frame.Top, "Int", frame.Width, "Int", frame.Height, "UInt", flags)
+    if (!DllCall("SetWindowPos", "Ptr", windowHwnd, "Ptr", 0, "Int", frame.Left + shift, "Int", frame.Top, "Int", frame.Width, "Int", frame.Height, "UInt", flags) && A_LastError = 5)
+      WorkspaceWindows.MoveAsAdmin(windowHwnd, frame.Left + shift "|" frame.Top "|" frame.Width "|" frame.Height "|" flags)
+  }
+
+  ; A window of a program that runs as administrator: Windows denies the move (error 5), so AdminMover.ahk moves it. It runs through the scheduled task ADMIN_TASK, which the user makes once with admin rights.
+  static ADMIN_TASK := "Haribol admin mover"
+  static _adminStartedAt := 0
+
+  static MoveAsAdmin(windowHwnd, placeText) {
+    if (!(mover := WorkspaceWindows.StartAdminMover()))
+      return
+    text := windowHwnd "|" placeText
+    data := Buffer(3 * A_PtrSize, 0)
+    NumPut("UInt", StrLen(text) * 2, data, A_PtrSize)
+    NumPut("Ptr", StrPtr(text), data, 2 * A_PtrSize)
+    ; SMTO_ABORTIFHUNG, 500 ms: a hung helper never stops Haribol.
+    DllCall("SendMessageTimeoutW", "Ptr", mover, "UInt", 0x4A, "Ptr", 0, "Ptr", data, "UInt", 2, "UInt", 500, "Ptr*", 0)
+  }
+
+  ; The window of the running helper, else 0. Then it runs the task, at most every 30 s: the task needs a moment to start, and it can be missing.
+  static StartAdminMover() {
+    hiddenSetting := A_DetectHiddenWindows
+    DetectHiddenWindows(true)
+    mover := WinExist("Haribol admin mover ahk_class AutoHotkeyGUI")
+    DetectHiddenWindows(hiddenSetting)
+    if (!mover && (!WorkspaceWindows._adminStartedAt || A_TickCount - WorkspaceWindows._adminStartedAt > 30000)) {
+      WorkspaceWindows._adminStartedAt := A_TickCount
+      try Run('schtasks.exe /run /tn "' WorkspaceWindows.ADMIN_TASK '"', , "Hide")
+    }
+    return mover
   }
 
   _readPlacement(windowHwnd) {
