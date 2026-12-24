@@ -84,6 +84,7 @@ class FakeWindows {
   Exists(windowHwnd) => windowHwnd = 900 || !!this.Find(windowHwnd)
   ProcessOf(windowHwnd) => (window := this.Find(windowHwnd)) ? window.ProcessId : 0
   AppOf(windowHwnd) => (window := this.Find(windowHwnd)) ? window.App : ""
+  TitleOf(windowHwnd) => (window := this.Find(windowHwnd)) && window.HasOwnProp("Title") ? window.Title : ""
 
   OnScreen() {
     text := ""
@@ -363,6 +364,30 @@ class WorkspacesTests {
     windows.Focused := 2
     switcher.OnForeground(2)
     Yunit.Assert(switcher.Active = 4 && windows.Focused = 2 && windows.OnScreen() = "2")
+  }
+
+  T29_AfterARebootWindowsGetTheirWorkspacesAndPlacesBack() {
+    windows := FakeWindows()
+    windows.Open(1, 0, "Code.exe|Chrome", 500), windows.Find(1).Title := "Alpha"
+    windows.Open(2, 0, "Code.exe|Chrome", 500), windows.Find(2).Title := "Beta"
+    switcher := WorkspaceSwitcher(windows)
+    switcher.Read()
+    switcher.MoveWindow(1, 3, {Left: 300, Top: 0, Width: 100, Height: 100})
+    switcher.MoveWindow(2, 5)
+    switcher.Snapshot()
+    saved := switcher.Serialize()
+    ; New handles and a new process. The windows open in another order.
+    rebooted := FakeWindows()
+    rebooted.Open(11, 0, "Code.exe|Chrome", 900), rebooted.Find(11).Title := "Beta"
+    rebooted.Open(12, 0, "Code.exe|Chrome", 900), rebooted.Find(12).Title := "Alpha"
+    next := WorkspaceSwitcher(rebooted)
+    next.Restore(saved)
+    next.Arrange()
+    Yunit.Assert(rebooted.OnScreen() = "", "both belong to other workspaces")
+    next.Switch(3)
+    Yunit.Assert(rebooted.OnScreen() = "12" && rebooted.Find(12).Left = 300, "the same title wins, and the place comes back")
+    next.Switch(5)
+    Yunit.Assert(rebooted.OnScreen() = "11")
   }
 
   T24_EachSetOfMonitorsHasItsLayout() {

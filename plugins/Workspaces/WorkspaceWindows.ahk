@@ -182,6 +182,12 @@ class WorkspaceWindows {
     return ""
   }
 
+  ; One line, "" for a closed window.
+  TitleOf(windowHwnd) {
+    try return RegExReplace(WinGetTitle(windowHwnd), "[\r\n]", " ")
+    return ""
+  }
+
   ; 0 for a closed window.
   ProcessOf(windowHwnd) {
     processId := 0

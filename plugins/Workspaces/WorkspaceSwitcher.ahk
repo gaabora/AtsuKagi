@@ -2,15 +2,15 @@
 class WorkspaceSwitcher {
   ; Directions are bits: up 1, right 2, down 4, left 8. Two of them name a corner.
   static BY_DIRECTION := Map(1, 1, 3, 2, 2, 3, 6, 4, 4, 5, 12, 6, 8, 7, 9, 8)
-  ; How many closed windows keep their workspace for a new start of their program.
-  static GONE_COUNT := 30
+  ; How many closed windows keep their workspace for a new start of their program. After a reboot all windows are closed ones.
+  static GONE_COUNT := 100
 
   __New(windows) {
     this._windows := windows
     this.Active := 1
     this._homes := Map()       ; root window -> workspace, 0 for all workspaces
     this._apps := Map()        ; root window -> {App, ProcessId}
-    this._gone := []           ; {App, ProcessId, Workspace} of closed windows, the oldest first
+    this._gone := []           ; {App, ProcessId, Workspace, Share, Title} of closed windows, the oldest first. Share is the place in the layout of the monitors, or "".
     this._hidden := Map()      ; window that this class moved away -> the frame to return to
     this._lastFocus := Map()   ; workspace -> window
     this._looks := Map()       ; workspace -> {Name, Color}
@@ -151,16 +151,22 @@ class WorkspaceSwitcher {
     text := "active|" this.Active "`n"
     for workspace, look in this._looks
       text .= "look|" workspace "|" look.Color "|" look.Name "`n"
+    ; A home has the program, the place and the title too: after a reboot every handle is new, and the window gets its workspace and place back through them.
+    layout := this._layouts.Get(this._monitorsKey, Map())
     for windowHwnd, workspace in this._homes {
-      if (processId := this._windows.ProcessOf(windowHwnd))
-        text .= "home|" windowHwnd "|" processId "|" workspace "`n"
+      if (processId := this._windows.ProcessOf(windowHwnd)) {
+        app := this._windows.AppOf(windowHwnd), title := this._windows.TitleOf(windowHwnd)
+        if (this._apps.Has(windowHwnd))
+          this._apps[windowHwnd].Title := title
+        text .= "home|" windowHwnd "|" processId "|" workspace "|" (InStr(app, "|") ? app : "|") "|" layout.Get(windowHwnd, "||||") "|" title "`n"
+      }
     }
     for windowHwnd, frame in this._hidden {
       if (processId := this._windows.ProcessOf(windowHwnd))
         text .= "hidden|" windowHwnd "|" processId "|" frame.Left "|" frame.Top "|" frame.Width "|" frame.Height "`n"
     }
     for gone in this._gone
-      text .= "gone|" gone.Workspace "|" gone.ProcessId "|" gone.App "`n"
+      text .= "gone|" gone.Workspace "|" gone.ProcessId "|" gone.App "|" (gone.Share != "" ? gone.Share : "||||") "|" gone.Title "`n"
     text .= "monitors|" this._monitorsKey "`n"
     for key, layout in this._layouts {
       for windowHwnd, share in layout {
@@ -180,11 +186,13 @@ class WorkspaceSwitcher {
       this._monitorsKey := key
     if (key != this._monitorsKey)
       return
+    ; Read first: a window that closed takes its place into the list of closed windows.
+    list := this.Read()
     for , layout in this._layouts
       this._forgetClosed(layout)
     layout := this._layouts.Has(key) ? this._layouts[key] : this._layouts[key] := Map()
     isChanged := false
-    for window in this.Read() {
+    for window in list {
       if (window.Minimized || window.Maximized)
         continue
       share := WorkspaceSwitcher.ShareOf(window.Frame, monitors)
@@ -265,15 +273,19 @@ class WorkspaceSwitcher {
   }
 
   ; A window handle is valid only while the same process owns it.
+  ; A home of a window that is closed now, for example after a reboot, goes to the list of closed windows, after the older ones there.
   Restore(text) {
+    closedHomes := []
     loop parse text, "`n", "`r" {
       part := StrSplit(A_LoopField, "|")
       if (part.Length = 2 && part[1] = "active")
         this.Active := Min(8, Max(1, Integer(part[2])))
       else if (part.Length = 4 && part[1] = "look")
         this._looks[Integer(part[2])] := {Name: part[4], Color: part[3]}
-      else if (part.Length = 5 && part[1] = "gone")
-        this._gone.Push({Workspace: Min(8, Max(0, Integer(part[2]))), ProcessId: Integer(part[3]), App: part[4] "|" part[5]})
+      else if (part.Length >= 5 && part[1] = "gone")
+        this._gone.Push(WorkspaceSwitcher._closedWindow(part[2], part[3], part, 4))
+      else if (part.Length >= 11 && part[1] = "home" && this._windows.ProcessOf(Integer(part[2])) != Integer(part[3]))
+        closedHomes.Push(WorkspaceSwitcher._closedWindow(part[4], part[3], part, 5))
       else if (part.Length = 2 && part[1] = "monitors")
         this._monitorsKey := part[2]
       else if (part.Length = 9 && part[1] = "layout") {
@@ -287,6 +299,18 @@ class WorkspaceSwitcher {
           this._hidden[Integer(part[2])] := {Left: Integer(part[4]), Top: Integer(part[5]), Width: Integer(part[6]), Height: Integer(part[7])}
       }
     }
+    this._gone.Push(closedHomes*)
+    while (this._gone.Length > WorkspaceSwitcher.GONE_COUNT)
+      this._gone.RemoveAt(1)
+  }
+
+  ; A closed window from a line of the state file: part[first] and part[first + 1] are the program and the class, then five parts of the place, then the title, which can have "|".
+  static _closedWindow(workspace, processId, part, first) {
+    share := part.Length >= first + 6 && part[first + 2] != "" ? part[first + 2] "|" part[first + 3] "|" part[first + 4] "|" part[first + 5] "|" part[first + 6] : ""
+    title := ""
+    loop part.Length - first - 6
+      title .= (A_Index > 1 ? "|" : "") part[first + 6 + A_Index]
+    return {Workspace: Min(8, Max(0, Integer(workspace))), ProcessId: Integer(processId), App: part[first] "|" part[first + 1], Share: share, Title: title}
   }
 
   _arrange(list) {
@@ -315,15 +339,25 @@ class WorkspaceSwitcher {
       this._apps[root] := {App: this._windows.AppOf(root), ProcessId: this._windows.ProcessOf(root)}
     if (this._homes.Has(root))
       return this._homes[root]
-    app := this._apps[root], workspace := this.Active
-    ; A new window of the same process is a new window of the user, not an old one again.
+    app := this._apps[root], workspace := this.Active, found := 0
+    ; A new window of the same process is a new window of the user, not an old one again. The same title wins: a program such as VS Code has many windows of one class.
+    title := this._windows.TitleOf(root)
     for idx, gone in this._gone {
-      if (gone.App != "" && gone.App = app.App && gone.ProcessId != app.ProcessId) {
-        workspace := gone.Workspace
-        this._gone.RemoveAt(idx)
-        this._changed()
-        break
+      if (gone.App != "" && gone.App = app.App && gone.ProcessId != app.ProcessId && (!found || title != "" && gone.Title == title && this._gone[found].Title !== title))
+        found := idx
+    }
+    if (found) {
+      gone := this._gone.RemoveAt(found)
+      workspace := gone.Workspace
+      ; Its old place. On another workspace the window gets it when that workspace is shown.
+      if (gone.Share != "") {
+        frame := WorkspaceSwitcher.FrameOf(gone.Share, this._windows.Monitors())
+        if (workspace = this.Active || !workspace)
+          this._windows.Place(root, frame)
+        else
+          this._hidden[root] := frame
       }
+      this._changed()
     }
     return this._homes[root] := workspace
   }
@@ -336,7 +370,8 @@ class WorkspaceSwitcher {
     }
     for root in closed {
       if (this._apps.Has(root)) {
-        this._gone.Push({App: this._apps[root].App, ProcessId: this._apps[root].ProcessId, Workspace: this._homes[root]})
+        app := this._apps[root]
+        this._gone.Push({App: app.App, ProcessId: app.ProcessId, Workspace: this._homes[root], Share: this._layouts.Get(this._monitorsKey, Map()).Get(root, ""), Title: app.HasOwnProp("Title") ? app.Title : ""})
         if (this._gone.Length > WorkspaceSwitcher.GONE_COUNT)
           this._gone.RemoveAt(1)
         this._apps.Delete(root)
