@@ -1,3 +1,4 @@
+#Include ..\..\lib\WebViewHost.ahk
 ; The web page above the live pictures: names, icons, outlines, dimming, menus and the hint line (ui/src). Windows draws thumbnails above all controls of their own window, so the page has its own transparent window.
 ; The start of a web view takes about 0.6 s, so one hidden window stays for the whole run.
 class WorkspaceView {
@@ -10,18 +11,11 @@ class WorkspaceView {
     this._isReady := false
     this._waiting := []
     this._icons := Map()
-    settings := {DefaultWidth: 640, DefaultHeight: 480}
-    loader := (A_PtrSize * 8) "bit\WebView2Loader.dll"
-    if (A_IsCompiled) {
-      WebViewCtrl.CreateFileFromResource(loader, WebViewCtrl.TempDir)
-      settings.DllPath := WebViewCtrl.TempDir "\" loader
-    } else
-      settings.DllPath := A_ScriptDir "\lib\WebViewToo-main\Lib\" loader
+    ; The page talks through messages only, so it gets no host function (WebViewHost.Limit).
+    rules := Map("functions", Map(), "allowsPage", WebViewHost.IsProjectPage.Bind(WebViewHost), "featuresOff", ["AreDefaultContextMenusEnabled", "IsStatusBarEnabled", "IsZoomControlEnabled", "AreBrowserAcceleratorKeysEnabled"], "projectFolder", true)
     ; WS_EX_NOREDIRECTIONBITMAP: the window has no surface of its own, so it is transparent where the page is.
-    this._gui := WebViewGui("+AlwaysOnTop -Caption +ToolWindow -DPIScale +E0x200000", "Haribol workspace map",, settings)
+    this._gui := WebViewHost.Create("+AlwaysOnTop -Caption +ToolWindow -DPIScale +E0x200000", "Haribol workspace map", WebViewHost.LoaderSettings(640, 480), rules)
     this._gui.Control.wvc.DefaultBackgroundColor := 0
-    for name in ["AreDefaultContextMenusEnabled", "IsStatusBarEnabled", "IsZoomControlEnabled", "AreBrowserAcceleratorKeysEnabled"]
-      this._gui.Control.wv.Settings.%name% := false
     this._gui.Control.wv.add_WebMessageReceived(ObjBindMethod(this, "_receive"))
     this._gui.Navigate(WorkspaceView.PAGE)
   }

@@ -392,9 +392,9 @@ class AKAppTests {
    T17_WorkspaceCallbacksAndPayloadUseTheNarrowHostMethods() {
       source := ReadRepoFile("includes\AKGui.ahk")
       AssertSourceContains(source, '"syntheticWorkspaces", this.App.GetSyntheticWorkspaceSettingsSnapshot()', "settings must include the workspace snapshot")
-      AssertSourceContains(source, 'nw.AddCallbackToScript("SaveSyntheticWorkspaceAppearance",', "settings must expose appearance saves")
-      AssertSourceContains(source, 'nw.AddCallbackToScript("ResetSyntheticWorkspaceAppearance",', "settings must expose appearance reset")
-      AssertSourceContains(source, 'nw.AddCallbackToScript("RunSyntheticWorkspaceSettingsAction",', "settings must expose bounded workspace commands")
+      AssertSourceContains(source, 'functions["SaveSyntheticWorkspaceAppearance"] :=', "settings must expose appearance saves")
+      AssertSourceContains(source, 'functions["ResetSyntheticWorkspaceAppearance"] :=', "settings must expose appearance reset")
+      AssertSourceContains(source, 'functions["RunSyntheticWorkspaceSettingsAction"] :=', "settings must expose bounded workspace commands")
       AssertSourceContains(source, 'this._queueSyntheticWorkspaceSettingsAction(nw, command, requestId)', "settings callbacks must only queue workspace commands")
       AssertSourceContains(source, 'this.App.RunSyntheticWorkspaceSettingsAction(request["command"])', "deferred commands must use the checked host method")
    }
@@ -810,7 +810,7 @@ class AKAppTests {
       Yunit.assert(app.ActionCalls.Length = 0 && gui.Replies.Length = 0 && !IsObject(gui._workspaceActionRequest))
       Yunit.assert(!jsongo.Parse(gui._queueSyntheticWorkspaceSettingsAction(previousView, "overview", "stale-view"))["ok"])
       source := ReadRepoFile("includes\AKGui.ahk")
-      AssertSourceContains(source, 'nw.AddCallbackToScript("CloseSettings", (wv, *) => this._closeSettings(nw))', "the WebView close must use the shared cleanup")
+      AssertSourceContains(source, 'functions["CloseSettings"] := (wv, *) => this._closeSettings(nw)', "the WebView close must use the shared cleanup")
       ; A native close first asks the page when it has unsaved changes (SetCloseGuard); otherwise it uses the same cleanup.
       AssertSourceContains(source, 'nw.OnEvent("Close", (*) => this._onSettingsWindowClose(nw))', "native close must go through the close guard")
       AssertSourceContains(source, 'return this._closeSettings(view)', "native close without unsaved changes must use the same cleanup")
@@ -1408,6 +1408,9 @@ class WebViewGui {
    __New(*) {
       throw Error("Startup tests must not create a settings window")
    }
+}
+
+class WebViewCtrl {
 }
 
 class Notify {

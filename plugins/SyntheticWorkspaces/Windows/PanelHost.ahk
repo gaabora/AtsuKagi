@@ -2,6 +2,7 @@
 #Include ExeResource.ahk
 #Include ..\..\..\lib\jsongo.ahk
 #Include ..\..\..\lib\WebViewToo-main\Lib\WebViewToo.ahk
+#Include ..\..\..\lib\WebViewHost.ahk
 
 ; The Windows side of the panel: one WebView window on each selected monitor, registered as an app bar so maximized windows do not cover it.
 class WindowsSyntheticWorkspacePanelHost {
@@ -261,32 +262,19 @@ class WindowsSyntheticWorkspacePanelHost {
   }
 
   _createView(monitor) {
-    settings := {DefaultWidth: 640, DefaultHeight: 40}
-    loaderPath := this._projectDirectory "\lib\WebViewToo-main\Lib\" (A_PtrSize * 8) "bit\WebView2Loader.dll"
-    if (A_IsCompiled) {
-      loaderName := (A_PtrSize * 8) "bit\WebView2Loader.dll"
-      WebViewCtrl.CreateFileFromResource(loaderName, WebViewCtrl.TempDir)
-      settings.DllPath := WebViewCtrl.TempDir "\" loaderName
-    } else if (FileExist(loaderPath))
-      settings.DllPath := loaderPath
+    ; The page gets only these commands (WebViewHost.Limit). The view object of a command is ready before the page can call it.
+    view := {MonitorKey: monitor["key"], Monitor: monitor, AppBar: false, Shown: false, Hidden: false, LeftAt: 0, Ready: false, Rect: 0}
+    functions := Map()
+    for commandName in SyntheticWorkspacePanelRuntime.COMMANDS
+      functions[commandName] := this._dispatchCommand.Bind(this, commandName, view)
     ; WS_EX_NOACTIVATE: a click on the panel must not take the focus from the window the user works in.
-    panelGui := WebViewGui("+AlwaysOnTop -Caption -DPIScale +ToolWindow +E0x08000000", "Haribol! - Panel",, settings)
-    view := {Gui: panelGui, Hwnd: panelGui.Hwnd, MonitorKey: monitor["key"], Monitor: monitor, AppBar: false, Shown: false, Hidden: false, LeftAt: 0, Ready: false, Rect: 0}
-    panelGui.RemoveHostObjectFromScript("gui")
-    try panelGui.RemoveHostObjectFromScript("global")
-    try panelGui.Control.wv.ClearVirtualHostNameToFolderMapping("ahk.localhost")
-    for settingName in ["AreDefaultContextMenusEnabled", "IsStatusBarEnabled", "AreDevToolsEnabled", "AreDefaultScriptDialogsEnabled", "IsZoomControlEnabled", "AreBrowserAcceleratorKeysEnabled"]
-      try panelGui.Control.wv.Settings.%settingName% := false
+    panelGui := WebViewHost.Create("+AlwaysOnTop -Caption -DPIScale +ToolWindow +E0x08000000", "Haribol! - Panel", WebViewHost.LoaderSettings(640, 40), Map("functions", functions, "allowsPage", (uri) => StrCompare(uri, WindowsSyntheticWorkspacePanelHost.PAGE_URL, false) = 0))
+    view.Gui := panelGui
+    view.Hwnd := panelGui.Hwnd
     core := panelGui.Control.wv
-    core.add_NavigationStarting(this._onNavigation.Bind(this))
-    core.add_FrameNavigationStarting((sender, args) => args.Cancel := true)
-    core.add_NewWindowRequested((sender, args) => args.Handled := true)
-    core.add_DownloadStarting(this._onDownload.Bind(this))
     core.add_DOMContentLoaded(this._onDocumentReady.Bind(this, view))
     core.add_WebResourceRequested(this._onAssetRequest.Bind(this))
     core.AddWebResourceRequestedFilter(WindowsSyntheticWorkspacePanelHost.ORIGIN "/*", 0)
-    for commandName in SyntheticWorkspacePanelRuntime.COMMANDS
-      panelGui.AddCallbackToScript(commandName, this._dispatchCommand.Bind(this, commandName, view))
     for assetName in WindowsSyntheticWorkspacePanelHost.ASSETS
       panelGui.Control.AddRoute("/" assetName, this._readAsset.Bind(this, assetName), "haribol-panel.invalid")
     panelGui.OnEvent("Close", (*) => true)
@@ -294,17 +282,6 @@ class WindowsSyntheticWorkspacePanelHost {
     return view
   }
 
-  _onNavigation(core, args) {
-    try core.RemoveHostObjectFromScript("global")
-    try core.RemoveHostObjectFromScript("gui")
-    if (StrCompare(args.Uri, WindowsSyntheticWorkspacePanelHost.PAGE_URL, false) != 0)
-      args.Cancel := true
-  }
-
-  _onDownload(core, args) {
-    args.Cancel := true
-    args.Handled := true
-  }
 
   _onDocumentReady(view, core, args) {
     if (StrCompare(core.Source, WindowsSyntheticWorkspacePanelHost.PAGE_URL, false) != 0)

@@ -1,4 +1,5 @@
 #Include SettingsWindowBounds.ahk
+#Include ..\lib\WebViewHost.ahk
 
 class AKGui extends AKBase {
   static PREFERRED_APP_MODE := { Default: 0, AllowDark: 1, ForceDark: 2, ForceLight: 3, Max: 4 }
@@ -75,66 +76,65 @@ class AKGui extends AKBase {
     }
 
     webViewSettings := this._getWebViewSettings()
+    ; JS → AHK callbacks. The settings page gets only these functions (WebViewHost.Limit). nw is the window, made below.
+    this._traceSettingsStartup("Callback registration begin")
+    functions := Map()
+    functions["SaveSettingsJson"] := (wv, payload:="") => this._saveSettingsJson(payload)
+    functions["SaveGeneralSetting"] := (wv, key:="", value:="") => this._saveGeneralSetting(key, value)
+    functions["SavePluginSetting"] := (wv, pluginId:="", key:="", value:="") => this._savePluginSetting(pluginId, key, value)
+    functions["SaveSyntheticWorkspaceAppearance"] := (wv, payload:="") => this.App.SaveSyntheticWorkspaceAppearance(payload)
+    functions["ResetSyntheticWorkspaceAppearance"] := (wv, workspaceId:="") => this.App.ResetSyntheticWorkspaceAppearance(workspaceId)
+    functions["RunSyntheticWorkspaceSettingsAction"] := (wv, command:="", requestId:="") => this._queueSyntheticWorkspaceSettingsAction(nw, command, requestId)
+    functions["GetAutomations"] := (wv, *) => this.App.GetAutomationsForSettings()
+    functions["GetMetricsHistory"] := (wv, requestJson:="") => this.App.GetMetricsHistoryForSettings(requestJson)
+    functions["GetDriveVolumes"] := (wv) => this.App.GetDriveVolumesForSettings()
+    functions["GetSwapRules"] := (wv, *) => this.App.GetSwapRulesForSettings()
+    functions["SaveSwapRules"] := (wv, payload:="") => this.App.SaveSwapRulesFromSettings(payload)
+    functions["SaveAutomations"] := (wv, payload:="") => this.App.SaveAutomationsFromSettings(payload)
+    functions["RunAutomation"] := (wv, automationId:="") => this.App.RunAutomationFromSettings(automationId)
+    functions["TestAutomationAction"] := (wv, automationId:="") => this.App.TestAutomationActionFromSettings(automationId)
+    functions["EnableAutomation"] := (wv, automationId:="") => this.App.EnableAutomationFromSettings(automationId)
+    functions["DisableAutomation"] := (wv, automationId:="") => this.App.DisableAutomationFromSettings(automationId)
+    functions["ToggleAutomation"] := (wv, automationId:="") => this.App.ToggleAutomationFromSettings(automationId)
+    functions["ShowLowBatteryOsd"] := (wv, *) => this.App.ShowLowBatteryOsdFromSettings()
+    functions["ShowTimeUntilSleep"] := (wv, *) => this.App.ShowTimeUntilSleepFromSettings()
+    functions["SaveHotkey"] := (wv, oldHotKey:="", hotKey:="", action:="", allowRiskyHotkeys:=0, exclusions:="") => this._saveHotkey(oldHotKey, hotKey, action, allowRiskyHotkeys, exclusions)
+    functions["RemoveHotkey"] := (wv, hotKey:="") => this._removeHotkey(hotKey)
+    functions["AddHotkey"] := (wv, hotKey:="", action:="", allowRiskyHotkeys:=0, exclusions:="") => this._addHotkey(hotKey, action, allowRiskyHotkeys, exclusions)
+    ; New settings page (ui/): moves a hotkey from another action in one step. The legacy page does not use it.
+    functions["ReplaceHotkey"] := (wv, oldHotKey:="", hotKey:="", action:="", takeFromHotKey:="", allowRiskyHotkeys:=0, exclusions:="") => this.App.ReplaceHotkey(oldHotKey, hotKey, action, takeFromHotKey, allowRiskyHotkeys, exclusions)
+    functions["GetOpenWindows"] := (wv, *) => this.App.GetOpenWindowsForSettings()
+    functions["SaveWindowList"] := (wv, oldName:="", name:="", windowsJson:="[]") => this.App.SaveWindowList(oldName, name, windowsJson)
+    functions["DeleteWindowList"] := (wv, name:="") => this.App.DeleteWindowList(name)
+    ; New settings page (ui/): the theme editor.
+    functions["GetThemeFiles"] := (wv, *) => this.App.GetThemeFilesForSettings()
+    functions["SaveOwnTheme"] := (wv, text:="") => this.App.SaveOwnTheme(text)
+    functions["SaveThemeFile"] := (wv, name:="", text:="") => this.App.SaveThemeFile(name, text)
+    functions["DeleteThemeFile"] := (wv, name:="") => this.App.DeleteThemeFile(name)
+    ; New settings page (ui/): the page says when it has unsaved changes, so closing the window asks the page first.
+    functions["SetCloseGuard"] := (wv, active:=0) => this._setSettingsCloseGuard(active)
+    functions["CheckAction"] := (wv, action:="") => this.App.CheckActionForSettings(action)
+    functions["StartHotkeyRecording"] := (wv, optionsJson:="") => this._startHotkeyRecording(nw, optionsJson)
+    functions["StopHotkeyRecording"] := (wv, *) => this._stopHotkeyRecording()
+    functions["TogglePlugin"] := (wv, pluginId:="", enabled:=1) => this._togglePlugin(pluginId, enabled)
+    functions["SetPluginDebugLevel"] := (wv, pluginId:="", level:="") => this._setPluginDebugLevel(pluginId, level)
+    functions["SetLogPageActive"] := (wv, active:=0) => this._setLogPageActive(active)
+    functions["GetLogsSince"] := (wv, lastId:=0) => jsongo.Stringify(AKBase.GetUiLogsSince(Integer(lastId)))
+    functions["ClearLogs"] := (wv, *) => AKBase.ClearLogs()
+    functions["CloseSettings"] := (wv, *) => this._closeSettings(nw)
+    functions["BrowseForFile"] := (wv, currentPath:="", kind:="") => kind = "program" ? this._browseForFile(currentPath, "Programs (*.exe; *.lnk; *.bat; *.cmd; *.ahk)") : this._browseForFile(currentPath)
+    functions["OpenDevTools"] := (wv, *) => this._openDevTools()
+    ; The page calls host.gui.Minimize() for its minimize button. It gets this one method, not the whole window.
+    hostObjects := Map("gui", {Minimize: (*) => nw.Minimize()})
+    this._traceSettingsStartup("Callback registration end")
     this._traceSettingsStartup("WebView constructor begin")
-    nw := WebViewGui("+Resize -Caption",,, webViewSettings)
+    ; Only the context menu and the status bar are off: the page keeps zoom, browser keys and DevTools.
+    nw := WebViewHost.Create("+Resize -Caption", this.App.ScriptName " — Settings", webViewSettings, Map("functions", functions, "objects", hostObjects, "allowsPage", WebViewHost.IsProjectPage.Bind(WebViewHost), "featuresOff", ["AreDefaultContextMenusEnabled", "IsStatusBarEnabled"], "projectFolder", true))
     this._traceSettingsStartup("WebView constructor end")
-    ; Lock down built-in browser UI chrome for app-like behavior.
-    try nw.AreDefaultContextMenusEnabled := false
-    try nw.IsStatusBarEnabled := false
-    nw.Title := this.App.ScriptName " — Settings"
     this._settingsGui := nw
     this._isLogPageActive := false
     AKBase.SetLogPushHandler(this._pushLogEntry.Bind(this))
     this.outputDebugLine(AKApp.LOG_DEBUG, "Settings window opened", Map("source", "core"))
-
-    ; Register JS → AHK callbacks
-    this._traceSettingsStartup("Callback registration begin")
-    nw.AddCallbackToScript("SaveSettingsJson", (wv, payload:="") => this._saveSettingsJson(payload))
-    nw.AddCallbackToScript("SaveGeneralSetting", (wv, key:="", value:="") => this._saveGeneralSetting(key, value))
-    nw.AddCallbackToScript("SavePluginSetting", (wv, pluginId:="", key:="", value:="") => this._savePluginSetting(pluginId, key, value))
-    nw.AddCallbackToScript("SaveSyntheticWorkspaceAppearance", (wv, payload:="") => this.App.SaveSyntheticWorkspaceAppearance(payload))
-    nw.AddCallbackToScript("ResetSyntheticWorkspaceAppearance", (wv, workspaceId:="") => this.App.ResetSyntheticWorkspaceAppearance(workspaceId))
-    nw.AddCallbackToScript("RunSyntheticWorkspaceSettingsAction", (wv, command:="", requestId:="") => this._queueSyntheticWorkspaceSettingsAction(nw, command, requestId))
-    nw.AddCallbackToScript("GetAutomations", (wv, *) => this.App.GetAutomationsForSettings())
-    nw.AddCallbackToScript("GetMetricsHistory", (wv, requestJson:="") => this.App.GetMetricsHistoryForSettings(requestJson))
-    nw.AddCallbackToScript("GetDriveVolumes", (wv) => this.App.GetDriveVolumesForSettings())
-    nw.AddCallbackToScript("GetSwapRules", (wv, *) => this.App.GetSwapRulesForSettings())
-    nw.AddCallbackToScript("SaveSwapRules", (wv, payload:="") => this.App.SaveSwapRulesFromSettings(payload))
-    nw.AddCallbackToScript("SaveAutomations", (wv, payload:="") => this.App.SaveAutomationsFromSettings(payload))
-    nw.AddCallbackToScript("RunAutomation", (wv, automationId:="") => this.App.RunAutomationFromSettings(automationId))
-    nw.AddCallbackToScript("TestAutomationAction", (wv, automationId:="") => this.App.TestAutomationActionFromSettings(automationId))
-    nw.AddCallbackToScript("EnableAutomation", (wv, automationId:="") => this.App.EnableAutomationFromSettings(automationId))
-    nw.AddCallbackToScript("DisableAutomation", (wv, automationId:="") => this.App.DisableAutomationFromSettings(automationId))
-    nw.AddCallbackToScript("ToggleAutomation", (wv, automationId:="") => this.App.ToggleAutomationFromSettings(automationId))
-    nw.AddCallbackToScript("ShowLowBatteryOsd", (wv, *) => this.App.ShowLowBatteryOsdFromSettings())
-    nw.AddCallbackToScript("ShowTimeUntilSleep", (wv, *) => this.App.ShowTimeUntilSleepFromSettings())
-    nw.AddCallbackToScript("SaveHotkey", (wv, oldHotKey:="", hotKey:="", action:="", allowRiskyHotkeys:=0, exclusions:="") => this._saveHotkey(oldHotKey, hotKey, action, allowRiskyHotkeys, exclusions))
-    nw.AddCallbackToScript("RemoveHotkey", (wv, hotKey:="") => this._removeHotkey(hotKey))
-    nw.AddCallbackToScript("AddHotkey", (wv, hotKey:="", action:="", allowRiskyHotkeys:=0, exclusions:="") => this._addHotkey(hotKey, action, allowRiskyHotkeys, exclusions))
-    ; New settings page (ui/): moves a hotkey from another action in one step. The legacy page does not use it.
-    nw.AddCallbackToScript("ReplaceHotkey", (wv, oldHotKey:="", hotKey:="", action:="", takeFromHotKey:="", allowRiskyHotkeys:=0, exclusions:="") => this.App.ReplaceHotkey(oldHotKey, hotKey, action, takeFromHotKey, allowRiskyHotkeys, exclusions))
-    nw.AddCallbackToScript("GetOpenWindows", (wv, *) => this.App.GetOpenWindowsForSettings())
-    nw.AddCallbackToScript("SaveWindowList", (wv, oldName:="", name:="", windowsJson:="[]") => this.App.SaveWindowList(oldName, name, windowsJson))
-    nw.AddCallbackToScript("DeleteWindowList", (wv, name:="") => this.App.DeleteWindowList(name))
-    ; New settings page (ui/): the theme editor.
-    nw.AddCallbackToScript("GetThemeFiles", (wv, *) => this.App.GetThemeFilesForSettings())
-    nw.AddCallbackToScript("SaveOwnTheme", (wv, text:="") => this.App.SaveOwnTheme(text))
-    nw.AddCallbackToScript("SaveThemeFile", (wv, name:="", text:="") => this.App.SaveThemeFile(name, text))
-    nw.AddCallbackToScript("DeleteThemeFile", (wv, name:="") => this.App.DeleteThemeFile(name))
-    ; New settings page (ui/): the page says when it has unsaved changes, so closing the window asks the page first.
-    nw.AddCallbackToScript("SetCloseGuard", (wv, active:=0) => this._setSettingsCloseGuard(active))
-    nw.AddCallbackToScript("CheckAction", (wv, action:="") => this.App.CheckActionForSettings(action))
-    nw.AddCallbackToScript("StartHotkeyRecording", (wv, optionsJson:="") => this._startHotkeyRecording(nw, optionsJson))
-    nw.AddCallbackToScript("StopHotkeyRecording", (wv, *) => this._stopHotkeyRecording())
-    nw.AddCallbackToScript("TogglePlugin", (wv, pluginId:="", enabled:=1) => this._togglePlugin(pluginId, enabled))
-    nw.AddCallbackToScript("SetPluginDebugLevel", (wv, pluginId:="", level:="") => this._setPluginDebugLevel(pluginId, level))
-    nw.AddCallbackToScript("SetLogPageActive", (wv, active:=0) => this._setLogPageActive(active))
-    nw.AddCallbackToScript("GetLogsSince", (wv, lastId:=0) => jsongo.Stringify(AKBase.GetUiLogsSince(Integer(lastId))))
-    nw.AddCallbackToScript("ClearLogs", (wv, *) => AKBase.ClearLogs())
-    nw.AddCallbackToScript("CloseSettings", (wv, *) => this._closeSettings(nw))
-    nw.AddCallbackToScript("BrowseForFile", (wv, currentPath:="", kind:="") => kind = "program" ? this._browseForFile(currentPath, "Programs (*.exe; *.lnk; *.bat; *.cmd; *.ahk)") : this._browseForFile(currentPath))
-    nw.AddCallbackToScript("OpenDevTools", (wv, *) => this._openDevTools())
-    this._traceSettingsStartup("Callback registration end")
 
     ; Populate form after page finishes loading
     nw.DOMContentLoaded((ICoreWebView2, Args) => this._onSettingsDocumentReady(nw))

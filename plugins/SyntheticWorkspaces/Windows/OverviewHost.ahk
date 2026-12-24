@@ -3,11 +3,14 @@
 #Include OverviewTransitionLayer.ahk
 #Include ..\..\..\lib\jsongo.ahk
 #Include ..\..\..\lib\WebViewToo-main\Lib\WebViewToo.ahk
+#Include ..\..\..\lib\WebViewHost.ahk
 
 class WindowsSyntheticWorkspaceOverviewHost {
   static ORIGIN := "https://workspace-overview.invalid"
   static PAGE_URL := "https://workspace-overview.invalid/overview.html"
   static COMMANDS := ["GetWorkspaceOverviewState", "SwitchWorkspace", "FocusWorkspaceWindow", "MoveWorkspaceWindow", "CloseWorkspaceOverview", "SetWorkspaceThumbnailMode"]
+  ; More commands of the v2 page.
+  static V2_COMMANDS := ["ResizeWorkspaceWindow", "StageWorkspaceLayout", "SetWindowOutlineColor", "SetWorkspaceAppearance", "SetWorkspaceEditorFocus", "ReportOverviewRefusal", "ProvideExitMap", "ReportEntryMotion"]
   static THUMBNAIL_URI_LIMIT := 349551
   static THUMBNAIL_CACHE_BYTES := 8388608
   static THUMBNAIL_CACHE_COUNT := 256
@@ -955,39 +958,24 @@ class WindowsSyntheticWorkspaceOverviewHost {
 
   _createWebViewNow() {
     this._documentReady := false
-    settings := {DefaultWidth: 640, DefaultHeight: 480}
-    loaderPath := this._projectDirectory "\lib\WebViewToo-main\Lib\" (A_PtrSize * 8) "bit\WebView2Loader.dll"
-    if (A_IsCompiled) {
-      loaderName := (A_PtrSize * 8) "bit\WebView2Loader.dll"
-      WebViewCtrl.CreateFileFromResource(loaderName, WebViewCtrl.TempDir)
-      settings.DllPath := WebViewCtrl.TempDir "\" loaderName
-    } else if (FileExist(loaderPath))
-      settings.DllPath := loaderPath
+    settings := WebViewHost.LoaderSettings(640, 480)
     view := IsObject(this._webViewFactory) ? this._webViewFactory.Call(settings) : WebViewGui("+AlwaysOnTop -Caption -DPIScale", "Haribol! - Workspaces",, settings)
     this._webView := view
     this._internalHwnds[view.Hwnd] := true
-    view.RemoveHostObjectFromScript("gui")
-    try view.RemoveHostObjectFromScript("global")
-    try view.Control.wv.ClearVirtualHostNameToFolderMapping("ahk.localhost")
-    for settingName in ["AreDefaultContextMenusEnabled", "IsStatusBarEnabled", "AreDevToolsEnabled", "AreDefaultScriptDialogsEnabled", "IsZoomControlEnabled", "AreBrowserAcceleratorKeysEnabled"]
-      try view.Control.wv.Settings.%settingName% := false
-    this._registerCoreEvent("NavigationStarting", this._onNavigation.Bind(this))
-    this._registerCoreEvent("FrameNavigationStarting", this._onFrameNavigation.Bind(this))
-    this._registerCoreEvent("NewWindowRequested", this._onNewWindow.Bind(this))
-    this._registerCoreEvent("DownloadStarting", this._onDownload.Bind(this))
+    ; The page gets only these commands (WebViewHost.Limit).
+    functions := Map()
+    for commandName in WindowsSyntheticWorkspaceOverviewHost.COMMANDS
+      functions[commandName] := this._dispatchCommand.Bind(this, commandName)
+    if (this._renderer = "v2") {
+      for commandName in WindowsSyntheticWorkspaceOverviewHost.V2_COMMANDS
+        functions[commandName] := this._dispatchCommand.Bind(this, commandName)
+    }
+    this._eventTokens.Push(WebViewHost.Limit(view, Map("functions", functions, "allowsPage", (uri) => StrCompare(uri, WindowsSyntheticWorkspaceOverviewHost.PAGE_URL, false) = 0))*)
+    for commandName in functions
+      this._callbackNames.Push(commandName)
     this._registerCoreEvent("DOMContentLoaded", this._onDocumentReady.Bind(this))
     this._registerCoreEvent("WebResourceRequested", this._onAssetRequest.Bind(this))
     view.Control.wv.AddWebResourceRequestedFilter(WindowsSyntheticWorkspaceOverviewHost.ORIGIN "/*", 0)
-    for commandName in WindowsSyntheticWorkspaceOverviewHost.COMMANDS {
-      view.AddCallbackToScript(commandName, this._dispatchCommand.Bind(this, commandName))
-      this._callbackNames.Push(commandName)
-    }
-    if (this._renderer = "v2") {
-      for commandName in ["ResizeWorkspaceWindow", "StageWorkspaceLayout", "SetWindowOutlineColor", "SetWorkspaceAppearance", "SetWorkspaceEditorFocus", "ReportOverviewRefusal", "ProvideExitMap", "ReportEntryMotion"] {
-        view.AddCallbackToScript(commandName, this._dispatchCommand.Bind(this, commandName))
-        this._callbackNames.Push(commandName)
-      }
-    }
     for assetName in ["overview.html", "overview.css", "overview.js"]
       view.Control.AddRoute("/" assetName, this._readAsset.Bind(this, assetName), "workspace-overview.invalid")
     view.OnEvent("Close", this._onGuiClose.Bind(this))
@@ -1035,25 +1023,6 @@ class WindowsSyntheticWorkspaceOverviewHost {
     return core.Environment.CreateWebResourceResponse(stream, statusCode, statusCode = 200 ? "OK" : "Unavailable", headers)
   }
 
-  _onNavigation(core, args) {
-    try core.RemoveHostObjectFromScript("global")
-    try core.RemoveHostObjectFromScript("gui")
-    if (StrCompare(args.Uri, WindowsSyntheticWorkspaceOverviewHost.PAGE_URL, false) != 0)
-      args.Cancel := true
-  }
-
-  _onFrameNavigation(core, args) {
-    args.Cancel := true
-  }
-
-  _onNewWindow(core, args) {
-    args.Handled := true
-  }
-
-  _onDownload(core, args) {
-    args.Cancel := true
-    args.Handled := true
-  }
 
   _onDocumentReady(core, args) {
     if (StrCompare(core.Source, WindowsSyntheticWorkspaceOverviewHost.PAGE_URL, false) != 0)

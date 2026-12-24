@@ -5,7 +5,7 @@ Eight workspaces and an overview, without a panel, tray, tiles or wallpaper. It 
 - `WorkspaceSwitcher.ahk`: which window belongs to which workspace, and the switch. No operating system call.
 - `WorkspaceWindows.ahk`: the Windows part. Another system needs a class with the same methods.
 - `WorkspaceOverview.ahk`: the map, the drags and the commands of the menus. Windows draws the live pictures (DWM thumbnails).
-- `WorkspaceView.ahk`: the transparent web window above the pictures, its messages and the window icons.
+- `WorkspaceView.ahk`: the transparent web window above the pictures, its messages and the window icons. It makes the window with `lib/WebViewHost.ahk`; the page gets no host function and talks only through messages.
 - `ui/`: the page of that window, made of `@karatala/ui` with the KoMandir theme: names, icons, outlines, dimming, menus, the search, the settings and the hint line. `ui/src/Center.svelte` is the control center in the middle of the map, `ui/src/model.ts` has the logic without DOM, `ui/src/host.ts` the list of messages. `ui/dist` is in Git: run `bun run build` in `ui/` after a change.
 - The geometry of a drag is in `lib/WindowShape.ahk`. Its settings are the ones of WinDrag, read at each open of the overview.
 

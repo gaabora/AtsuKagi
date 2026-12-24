@@ -50,7 +50,8 @@ testFiles := [
    "ThemeFilesTests.ahk",
    "ActionFormatTests.ahk",
    "HotkeyExclusionsTests.ahk",
-   "ActionCatalogTests.ahk"
+   "ActionCatalogTests.ahk",
+   "WebViewHostTests.ahk"
 ]
 
 quote := Chr(34)
