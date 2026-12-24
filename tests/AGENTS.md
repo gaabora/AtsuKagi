@@ -121,6 +121,7 @@
 - Input integration tests keep modified app shortcuts outside overview ownership, even when a bare key cycle still has its release guard. Core tests confirm that native disabling does not inherit the caller's `HotIf` context.
 - `AKAppTests.ahk` checks workspace action deferral, single-request bounds, request IDs, availability rechecks, safe error replies, close cancellation, running-job reentry, and the typed completion envelope with fake WebViews.
 - `AKAppTests.ahk` checks that an action text with the name of a plain function that is not registered does not call the function, is not bound or saved, and gives the unknown-action message.
+- `AKAppTests.ahk` writes the plugin list file in its own temp folder and checks that a write to a file that another program holds keeps the old file, leaves no temporary file, and does not reload.
 
 ## Child DOX Index
 

@@ -126,6 +126,37 @@ class AKAppTests {
       }
    }
 
+   T55_FailedPluginListWriteKeepsTheOldFileAndTheStart() {
+      directory := A_Temp "\Haribol\tests\plugin-list-" DllCall("GetCurrentProcessId") "-" A_TickCount
+      DirCreate(directory)
+      try {
+         app := AKAppStartupAppFake()
+         app.Config.GENERAL.DisabledPlugins := ""
+         app.DynamicPluginsAutogenFilePath := directory "\dynamicPlugins.ahk"
+         reloads := []
+         app.DefineProp("ReloadApp", {Call: (*) => reloads.Push(true)})
+         app.DefineProp("_getAvailablePlugins", {Call: (*) => ["First"]})
+         app._generateDynamicPlugins(["First"])
+         Yunit.assert(Join(app._getDynamicallyEnabledPlugins(), ",") = "First", "the first write makes the file")
+         app._generateDynamicPlugins(["First", "Second"])
+         oldText := FileRead(app.DynamicPluginsAutogenFilePath, "RAW")
+         Yunit.assert(Join(app._getDynamicallyEnabledPlugins(), ",") = "First,Second" && InStr(StrGet(oldText, "UTF-8"), "#Include plugins/Second.ahk"))
+         ; Another program holds the file, so it cannot be replaced.
+         lock := FileOpen(app.DynamicPluginsAutogenFilePath, "r-wd")
+         try app._initPlugins()
+         finally lock.Close()
+         newText := FileRead(app.DynamicPluginsAutogenFilePath, "RAW")
+         Yunit.assert(!reloads.Length && newText.Size = oldText.Size && StrGet(newText, "UTF-8") == StrGet(oldText, "UTF-8"), "a failed write must keep the complete old file and must not reload")
+         Yunit.assert(app.Logs[-1].level = AKApp.LOG_ERROR && InStr(app.Logs[-1].text, "dynamicPlugins.ahk") && app.Notifications.Length = 1 && InStr(app.Notifications[1].text, "read-only"))
+         fileCount := 0
+         Loop Files, directory "\*"
+            fileCount += 1
+         Yunit.assert(fileCount = 1, "a failed write must leave no temporary file")
+         app._initPlugins()
+         Yunit.assert(reloads.Length = 1 && Join(app._getDynamicallyEnabledPlugins(), ",") = "First", "the next start saves the list and reloads")
+      } finally DirDelete(directory, true)
+   }
+
    T01_GeneralSettingsDescriptorContract() {
       source := ReadRepoFile("includes\AKApp.ahk")
       AssertSourceMatches(source, "m)^class\s+AKApp\s+extends\s+AKBase\b", "AKApp class must extend AKBase")

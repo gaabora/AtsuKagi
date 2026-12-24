@@ -182,7 +182,13 @@ class AKApp extends AKBase {
     }
 
     if (Join(requiredPlugins, ',') != Join(dynamicPlugins, ',')) {
-      this._generateDynamicPlugins(requiredPlugins)
+      try this._generateDynamicPlugins(requiredPlugins)
+      catch Error as writeError {
+        ; No reload: the old file is complete, so this run goes on with the plugins of the last start.
+        this.outputDebugLine(AKApp.LOG_ERROR, "The plugin list file " this.DynamicPluginsAutogenFilePath " could not be saved: " writeError.Message, Map("source", "core", "settingRef", Map("page", "plugins")))
+        try this.ShowInfo("The plugin list could not be saved, so a change of the enabled plugins is not applied. Check that the Haribol folder is not read-only, then reload. Open Logs for details.", "Plugins", 8000, "warning")
+        return
+      }
       this.ReloadApp()
     }
   }
@@ -215,8 +221,8 @@ class AKApp extends AKBase {
     for pluginName in pluginsArray {
       fileContent .= "if FileExist('plugins/" pluginName ".ahk') {`n  #Include plugins/" pluginName ".ahk`n  APP.AddPlugin('" pluginName "')`n}`n"
     }
-    FileDelete(outputFile)
-    FileAppend(fileContent, outputFile)
+    ; The script includes this file at each start. A failed write keeps the complete old file, so the application can still start.
+    AtomicFile.WriteText(outputFile, fileContent, "UTF-8-RAW")
   }
 
   _getPluginDebugOverrides() {
