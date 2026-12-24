@@ -25,6 +25,8 @@ class FakeTrayApp {
    _parseActionInfo(action) => RegExMatch(action, "(\w+)\((.*)\)", &match) ? {fnName: match[1], params: [match[2]]} : {fnName: action, params: []}
    GetActionProblems(action) {
       actionInfo := this._parseActionInfo(action)
+      if (!this.actions.Has(actionInfo.fnName))
+         return [Map("parameter", "", "path", "", "message", "Unknown action: " actionInfo.fnName)]
       return actionInfo.params.Length < this.actions[actionInfo.fnName] ? [Map("parameter", "", "path", "", "message", actionInfo.fnName " needs arguments")] : []
    }
    RunActionWithResult(action) => this.calls.Push(action)

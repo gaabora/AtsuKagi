@@ -119,6 +119,7 @@
 - `AKAppTests.ahk` checks native hotkey disabling with a test-owned F24 variant that starts disabled and uses an always-false context. It must not send keys or take focus. A failed disable must keep its bookkeeping entry.
 - Input integration tests keep modified app shortcuts outside overview ownership, even when a bare key cycle still has its release guard. Core tests confirm that native disabling does not inherit the caller's `HotIf` context.
 - `AKAppTests.ahk` checks workspace action deferral, single-request bounds, request IDs, availability rechecks, safe error replies, close cancellation, running-job reentry, and the typed completion envelope with fake WebViews.
+- `AKAppTests.ahk` checks that an action text with the name of a plain function that is not registered does not call the function, is not bound or saved, and gives the unknown-action message.
 
 ## Child DOX Index
 

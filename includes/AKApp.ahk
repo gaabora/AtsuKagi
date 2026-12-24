@@ -902,7 +902,7 @@ class AKApp extends AKBase {
     debugText := 'BindHotkey ' KeyCombination . universalHotkey ' [ ' hkDef['readable'] ' ] ' hkDef['action']
 
     if (hkDef['action'] != '' && !this._actionExists(actionInfo.fnName)) {
-      hotkeyError := 'Action not found'
+      hotkeyError := this._unknownActionMessage(actionInfo.fnName)
       errorText := 'ERROR: ' . debugText . ' FAILED: ' . hotkeyError
       this.outputDebugLine(AKApp.LOG_ERROR, errorText, Map("source", "hotkeys", "settingRef", Map("page", "hotkeys")))
       return errorText
@@ -1284,10 +1284,14 @@ class AKApp extends AKBase {
     actionInfo := this._parseActionInfo(ActionString)
     if (IsSet(parameters))
       actionInfo.params := parameters
-    if (actionInfo.fnName = "" || !this._actionExists(actionInfo.fnName)) {
-      actionError := Error(actionInfo.fnName = "" ? "Action cannot be empty" : "Action not found: " actionInfo.fnName)
+    if (actionInfo.fnName = "") {
+      actionError := Error("Action cannot be empty")
       this._handleActionError(actionError, ActionString, "core", notifyOnError)
       return Map("ok", false, "error", actionError.Message, "errorType", Type(actionError))
+    }
+    if (!this._actionExists(actionInfo.fnName)) {
+      this._reportUnknownAction(actionInfo.fnName, notifyOnError)
+      return Map("ok", false, "error", this._unknownActionMessage(actionInfo.fnName), "errorType", "Error")
     }
     actionHandler := this._getActionHandler(actionInfo.fnName)
     executionResult := this._callActionHandlerWithResult(actionHandler, actionInfo.params, ActionString, this._getCurrentHotkeyLabel(), notifyOnError)
@@ -1308,7 +1312,7 @@ class AKApp extends AKBase {
     if (actionInfo.fnName = "")
       return [Map("parameter", "", "path", "", "message", "Action cannot be empty")]
     if (!this._actionExists(actionInfo.fnName))
-      return [Map("parameter", "", "path", "", "message", "Unknown action: " actionInfo.fnName)]
+      return [Map("parameter", "", "path", "", "message", this._unknownActionMessage(actionInfo.fnName))]
     return IsSet(parameters) ? this._actionArgumentProblems(actionInfo.fnName, parameters) : this._actionArgumentProblems(actionInfo.fnName, actionInfo.params, actionInfo.problems)
   }
 
@@ -3117,15 +3121,8 @@ class AKApp extends AKBase {
     this.outputDebugLine(AKApp.LOG_DEBUG, "Action started: hotkey=" (hotkeyLabel != "" ? hotkeyLabel : "none") " action=" actionText " " this._getActionWindowContext(), Map("source", source))
 
     try {
-      if (paramsArr.Length > 0) {
-        actionResult := (IsObject(actionHandler))
-          ? actionHandler.Call(paramsArr*)
-          : %actionHandler%(paramsArr*)
-      } else {
-        actionResult := (IsObject(actionHandler))
-          ? actionHandler.Call()
-          : %actionHandler%()
-      }
+      ; The handler is always an object from _getActionHandler. A function name as text is not called.
+      actionResult := actionHandler.Call(paramsArr*)
       return Map("ok", true, "value", actionResult)
     } catch Error as err {
       this._handleActionError(err, actionText, source, notifyOnError)
@@ -3253,26 +3250,27 @@ class AKApp extends AKBase {
     this.outputDebugLine(AKApp.LOG_WARNING, "Non-conventional action name '" actionName "' in plugin '" className "'. Use VerbNoun / VerbNounQualifier (PascalCase)")
   }
 
+  ; Only a registered action exists. The name of an AutoHotkey function, such as FileDelete, is not an action.
   _actionExists(actionName) {
-    if (this.AvailableActions.Has(actionName))
-      return true
-    try {
-      return !!(%actionName%)
-    } catch {
-      return false
-    }
+    return this.AvailableActions.Has(actionName)
   }
 
   _getActionHandler(actionName) {
     if (this.AvailableActions.Has(actionName))
       return this.AvailableActions[actionName]['handlerFn']
-    try {
-      if (%actionName%)
-        return %actionName%.bind(A_ThisHotKey)
-    } catch {
-    }
+    return (*) => this._reportUnknownAction(actionName)
+  }
 
-    ; throw Error('Unable to get action handler for ' . actionName)
-    return (*) => this.ShowNotice('Unable to get action handler for ' . actionName)
+  _unknownActionMessage(actionName) {
+    return "Unknown action: " actionName ". Choose an action from the list in Settings > Hotkeys, for example ToggleWindowMaximized. If the action belongs to a plugin, turn on that plugin in Settings > Plugins."
+  }
+
+  ; Tells the user and the log about an action name that is not registered. Returns false, the result of an action that did not run.
+  _reportUnknownAction(actionName, notify:=true) {
+    message := this._unknownActionMessage(actionName)
+    this.outputDebugLine(AKApp.LOG_WARNING, message, Map("source", "core", "settingRef", Map("page", "hotkeys")))
+    if (notify)
+      try this.ShowInfo(message, "Unknown action", 8000, "warning")
+    return false
   }
 }

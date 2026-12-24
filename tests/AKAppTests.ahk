@@ -106,6 +106,24 @@ class AKAppTests {
          problems := AKApp.Prototype._validateHotkeysConfig.Call(this.app)
          Yunit.Assert(problems.Length = 1 && InStr(problems[1], "^F23"), "the valid hotkey stays")
       }
+
+      OnlyRegisteredActionsRun() {
+         global AKAppTestsFunctionCalls := 0
+         name := "AKAppTestsNotAnAction"
+         for text in ["FileDelete", "FileDelete(C:\file.txt)", name, name "(1)"] {
+            Yunit.Assert(!this.app.IsActionAvailable(text), text " is a function name, not a registered action")
+            Yunit.Assert(InStr(this.app.GetActionProblems(text)[1]["message"], "Unknown action: " StrSplit(text, "(")[1] ". Choose an action"))
+         }
+         Yunit.Assert(!this.app.RunAction(name) && !this.app.RunAction(name "(1)") && !AKAppTestsFunctionCalls, "a function that is not registered must not run")
+         Yunit.Assert(this.app.Notifications.Length = 2 && InStr(this.app.Notifications[1].text, name) && InStr(this.app.Notifications[1].text, "Settings > Hotkeys"))
+         result := this.app.RunActionWithResult(name, false)
+         Yunit.Assert(!result["ok"] && InStr(result["error"], "Unknown action: " name) && this.app.Notifications.Length = 2 && !AKAppTestsFunctionCalls)
+         bound := AKApp.Prototype.BindHotkey.Call(this.app, "^F23", this.app.RunAction.Bind(this.app), name)
+         Yunit.Assert(InStr(bound, "Unknown action: " name) && !this.app.Hotkeys.Length)
+         saved := jsongo.Parse(this.app.SaveHotkey("F24", "F24", name))
+         Yunit.Assert(!saved["ok"] && InStr(saved["problems"][1], name) && !AKAppTestsFunctionCalls)
+         Yunit.Assert(!InStr(ReadRepoFile("includes\AKApp.ahk"), "(%actionName%)") && !InStr(ReadRepoFile("includes\AKApp.ahk"), "%actionHandler%"), "AKApp must not call a function by the name in an action text")
+      }
    }
 
    T01_GeneralSettingsDescriptorContract() {
@@ -1084,6 +1102,11 @@ class AKAppHotkeyArgumentsFake extends AKAppStartupAppFake {
    NestedSample(handler) => this.RunAction(handler)
 }
 
+; A plain function with a name that no action has. An action text with this name must not call it.
+AKAppTestsNotAnAction(values*) {
+   global AKAppTestsFunctionCalls
+   AKAppTestsFunctionCalls += 1
+}
 ; An action with a window parameter, and one that runs another action.
 AddWindowSample(app) {
    app._actionRegistry["WindowSample"] := Map("action", "WindowSample", "params", [Map("name", "size", "type", "integer", "default", 1), ActionFormat.WindowParam()])

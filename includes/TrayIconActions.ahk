@@ -59,8 +59,6 @@ class TrayIconActions {
     actionText := Trim("" action)
     if (actionText = "" || actionText = "none" || actionText = "settings" || actionText = "overview")
       return ""
-    if (!this.App.IsActionAvailable(actionText))
-      return "Action not found: " actionText
     problems := this.App.GetActionProblems(actionText)
     return problems.Length ? problems[1]["message"] : ""
   }
