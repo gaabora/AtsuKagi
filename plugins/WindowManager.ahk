@@ -1,4 +1,5 @@
 #Include ..\lib\WindowInfo.ahk
+#Include ..\lib\LayeredPaint.ahk
 #Include ..\includes\WindowLists.ahk
 #Include ..\includes\ActionFormat.ahk
 
@@ -1055,57 +1056,17 @@ class WindowManager extends AKPlugin {
 
   ; Antialiased, with an alpha for each pixel (UpdateLayeredWindow): round corners have no steps, and a glow can fade. Only a new size or color paints again; a move only moves the window.
   _paintBorder(state, ring) {
-    static token := (DllCall("LoadLibrary", "Str", "gdiplus.dll"), NumPut("UInt", 1, startup := Buffer(24, 0)), DllCall("gdiplus\GdiplusStartup", "Ptr*", &started := 0, "Ptr", startup, "Ptr", 0), started)
-    width := Max(1, Round(ring.w)), height := Max(1, Round(ring.h))
-    info := Buffer(40, 0)
-    NumPut("UInt", 40, "Int", width, "Int", -height, "UShort", 1, "UShort", 32, info)
-    screenDc := DllCall("GetDC", "Ptr", 0, "Ptr")
-    memoryDc := DllCall("CreateCompatibleDC", "Ptr", screenDc, "Ptr")
-    picture := DllCall("CreateDIBSection", "Ptr", memoryDc, "Ptr", info, "UInt", 0, "Ptr*", &bits := 0, "Ptr", 0, "UInt", 0, "Ptr")
-    previous := DllCall("SelectObject", "Ptr", memoryDc, "Ptr", picture, "Ptr")
-    ; PixelFormat32bppPARGB, on the memory of the picture. SmoothingModeAntiAlias.
-    DllCall("gdiplus\GdipCreateBitmapFromScan0", "Int", width, "Int", height, "Int", width * 4, "Int", 0xE200B, "Ptr", bits, "Ptr*", &image := 0)
-    DllCall("gdiplus\GdipGetImageGraphicsContext", "Ptr", image, "Ptr*", &graphics := 0)
-    DllCall("gdiplus\GdipSetSmoothingMode", "Ptr", graphics, "Int", 4)
+    canvas := LayeredCanvas(ring.w, ring.h)
     color := this.Config.WindowBorderStyle = "shadow" ? 0 : state.color & 0xFFFFFF
     for each in this._ringsOf(ring) {
-      ; FillModeAlternate: the hole stays empty.
-      DllCall("gdiplus\GdipCreatePath", "Int", 0, "Ptr*", &path := 0)
-      this._addRoundBox(path, each.box, each.radii)
-      this._addRoundBox(path, each.hole, each.holeRadii)
-      DllCall("gdiplus\GdipCreateSolidFill", "UInt", each.alpha << 24 | color, "Ptr*", &brush := 0)
-      DllCall("gdiplus\GdipFillPath", "Ptr", graphics, "Ptr", brush, "Ptr", path)
-      DllCall("gdiplus\GdipDeleteBrush", "Ptr", brush)
-      DllCall("gdiplus\GdipDeletePath", "Ptr", path)
+      path := LayeredPaint.Path()
+      LayeredPaint.AddRoundBox(path, each.box, each.radii)
+      LayeredPaint.AddRoundBox(path, each.hole, each.holeRadii)
+      canvas.FillPath(path, each.alpha << 24 | color)
     }
-    DllCall("gdiplus\GdipDeleteGraphics", "Ptr", graphics)
-    DllCall("gdiplus\GdipDisposeImage", "Ptr", image)
-    size := Buffer(8), NumPut("Int", width, "Int", height, size)
-    ; AC_SRC_OVER with the opacity of the setting and AC_SRC_ALPHA. ULW_ALPHA. No place: the window keeps its own.
-    blend := Round(this.Config.WindowBorderOpacity * 2.55) << 16 | 1 << 24
-    DllCall("UpdateLayeredWindow", "Ptr", state.gui.Hwnd, "Ptr", screenDc, "Ptr", 0, "Ptr", size, "Ptr", memoryDc, "Int64*", 0, "UInt", 0, "UInt*", blend, "UInt", 2)
-    DllCall("SelectObject", "Ptr", memoryDc, "Ptr", previous)
-    DllCall("DeleteObject", "Ptr", picture)
-    DllCall("DeleteDC", "Ptr", memoryDc)
-    DllCall("ReleaseDC", "Ptr", 0, "Ptr", screenDc)
-  }
-
-  _addRoundBox(path, box, radii) {
-    left := box[1], top := box[2], right := box[3], bottom := box[4]
-    if (right <= left || bottom <= top)
-      return
-    corners := [[left, top, 180], [right, top, 270], [right, bottom, 0], [left, bottom, 90]]
-    for corner in corners {
-      radius := Min(radii[A_Index], (right - left) / 2, (bottom - top) / 2)
-      ; The circle of the corner lies inside the box.
-      cornerLeft := A_Index = 2 || A_Index = 3 ? corner[1] - 2 * radius : corner[1]
-      cornerTop := A_Index >= 3 ? corner[2] - 2 * radius : corner[2]
-      if (radius > 0)
-        DllCall("gdiplus\GdipAddPathArc", "Ptr", path, "Float", cornerLeft, "Float", cornerTop, "Float", 2 * radius, "Float", 2 * radius, "Float", corner[3], "Float", 90)
-      else
-        DllCall("gdiplus\GdipAddPathLine", "Ptr", path, "Float", corner[1], "Float", corner[2], "Float", corner[1], "Float", corner[2])
-    }
-    DllCall("gdiplus\GdipClosePathFigure", "Ptr", path)
+    ; The opacity of the setting. No place: the window keeps its own.
+    canvas.Commit(state.gui.Hwnd, , , Round(this.Config.WindowBorderOpacity * 2.55))
+    canvas.Dispose()
   }
 
   _setWindowCloaked(hwnd, cloaked) {
