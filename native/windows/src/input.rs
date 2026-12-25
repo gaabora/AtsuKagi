@@ -1,0 +1,306 @@
+//! Gives the keyboard and mouse events of Windows to the hotkey engine, and sends keys.
+//!
+//! The hooks run in their own thread, which does nothing else: Windows removes a hook that answers too slowly.
+//! The hook only asks the engine and puts the result into a channel. Actions and key sending run in the thread that reads the channel.
+
+use crate::api::Message;
+use crate::input_api::*;
+use crate::key_codes::{code_of, key_from_code, MASK_CODE};
+use haribol_core::general::KeySender;
+use haribol_core::input::{BindingId, KeyEvent};
+use haribol_core::keys::{Key, ModifierKind};
+use haribol_core::runtime::{lock, SharedEngine};
+use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+/// What the hook thread asks the main thread to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputMessage {
+    Fired(BindingId),
+    /// Send the key without meaning, so that the release of Alt or Win opens no menu.
+    Mask,
+    /// Send one press and release of a key that was held back.
+    Replay(Key),
+}
+
+/// Marks the events that Haribol sends. The hooks let them pass and do not give them to the engine. The value is "HARI".
+pub(crate) const SIGNATURE: usize = 0x4841_5249;
+
+/// A lost release is searched only after a pause this long. During fast typing the state that Windows tells can be older than the events.
+const REPAIR_PAUSE: Duration = Duration::from_secs(2);
+
+static SENDING: AtomicBool = AtomicBool::new(false);
+
+struct HookState {
+    engine: SharedEngine,
+    sender: mpsc::Sender<InputMessage>,
+    observe: bool,
+    last_event: Cell<Instant>,
+}
+
+thread_local! {
+    static STATE: RefCell<Option<HookState>> = const { RefCell::new(None) };
+}
+
+fn is_physically_down(key: Key) -> bool {
+    code_of(key).is_some_and(|(code, _)| unsafe { GetAsyncKeyState(code as i32) } < 0)
+}
+
+/// Returns true when the event must not reach the programs.
+fn handle(key: Key, pressed: bool) -> bool {
+    STATE.with(|state| {
+        let state = state.borrow();
+        let Some(state) = state.as_ref() else {
+            return false;
+        };
+        let outcome = {
+            let mut engine = lock(&state.engine);
+            let now = Instant::now();
+            if now.duration_since(state.last_event.replace(now)) >= REPAIR_PAUSE && !SENDING.load(Ordering::Relaxed) {
+                engine.release_missing(&is_physically_down);
+            }
+            engine.on_event(KeyEvent { key, pressed })
+        };
+        for id in &outcome.fired {
+            let _ = state.sender.send(InputMessage::Fired(*id));
+        }
+        if state.observe {
+            return false;
+        }
+        if outcome.mask {
+            let _ = state.sender.send(InputMessage::Mask);
+        }
+        if let Some(key) = outcome.replay {
+            let _ = state.sender.send(InputMessage::Replay(key));
+        }
+        outcome.block
+    })
+}
+
+unsafe extern "system" fn on_keyboard(code: i32, wparam: usize, lparam: isize) -> isize {
+    if code == HC_ACTION {
+        let info = &*(lparam as *const KeyboardHookInfo);
+        if info.extra_info != SIGNATURE {
+            if let Some(key) = key_from_code(info.code as u16, info.flags & LLKHF_EXTENDED != 0) {
+                if handle(key, info.flags & LLKHF_UP == 0) {
+                    return 1;
+                }
+            }
+        }
+    }
+    CallNextHookEx(0, code, wparam, lparam)
+}
+
+/// The key name and the pressed state of a mouse message. A pointer move is None.
+fn mouse_event(message: u32, data: u32) -> Option<(&'static str, bool)> {
+    let high = (data >> 16) as u16;
+    let extra_button = if high == 2 { "XButton2" } else { "XButton1" };
+    match message {
+        WM_LBUTTONDOWN => Some(("LButton", true)),
+        WM_LBUTTONUP => Some(("LButton", false)),
+        WM_RBUTTONDOWN => Some(("RButton", true)),
+        WM_RBUTTONUP => Some(("RButton", false)),
+        WM_MBUTTONDOWN => Some(("MButton", true)),
+        WM_MBUTTONUP => Some(("MButton", false)),
+        WM_XBUTTONDOWN => Some((extra_button, true)),
+        WM_XBUTTONUP => Some((extra_button, false)),
+        WM_MOUSEWHEEL => Some((if (high as i16) > 0 { "WheelUp" } else { "WheelDown" }, true)),
+        WM_MOUSEHWHEEL => Some((if (high as i16) > 0 { "WheelRight" } else { "WheelLeft" }, true)),
+        _ => None,
+    }
+}
+
+unsafe extern "system" fn on_mouse(code: i32, wparam: usize, lparam: isize) -> isize {
+    if code == HC_ACTION {
+        let info = &*(lparam as *const MouseHookInfo);
+        if info.extra_info != SIGNATURE {
+            if let Some((name, pressed)) = mouse_event(wparam as u32, info.data) {
+                if Key::from_name(name).is_some_and(|key| handle(key, pressed)) {
+                    return 1;
+                }
+            }
+        }
+    }
+    CallNextHookEx(0, code, wparam, lparam)
+}
+
+/// The keyboard and mouse hooks. They stop when this value is dropped.
+pub struct InputHooks {
+    thread_id: u32,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl InputHooks {
+    /// Starts the hook thread. With `observe` no event is ever held back and only `Fired` messages are sent.
+    pub fn start(engine: SharedEngine, sender: mpsc::Sender<InputMessage>, observe: bool) -> Result<InputHooks, String> {
+        let (ready_sender, ready) = mpsc::channel::<Result<u32, String>>();
+        let thread = std::thread::Builder::new().name("haribol-input".to_string()).spawn(move || unsafe {
+            STATE.with(|state| *state.borrow_mut() = Some(HookState { engine, sender, observe, last_event: Cell::new(Instant::now()) }));
+            let module = GetModuleHandleW(std::ptr::null());
+            let keyboard = SetWindowsHookExW(WH_KEYBOARD_LL, on_keyboard, module, 0);
+            let mouse = SetWindowsHookExW(WH_MOUSE_LL, on_mouse, module, 0);
+            if keyboard == 0 || mouse == 0 {
+                let _ = ready_sender.send(Err("Windows refused the keyboard or mouse hook".to_string()));
+            } else {
+                let _ = ready_sender.send(Ok(GetCurrentThreadId()));
+                let mut message = Message::default();
+                while GetMessageW(&mut message, 0, 0, 0) > 0 {}
+            }
+            for hook in [keyboard, mouse] {
+                if hook != 0 {
+                    UnhookWindowsHookEx(hook);
+                }
+            }
+            STATE.with(|state| *state.borrow_mut() = None);
+        });
+        let thread = thread.map_err(|error| format!("the input thread did not start: {error}"))?;
+        match ready.recv() {
+            Ok(Ok(thread_id)) => Ok(InputHooks { thread_id, thread: Some(thread) }),
+            Ok(Err(problem)) => Err(problem),
+            Err(_) => Err("the input thread stopped before the hooks were ready".to_string()),
+        }
+    }
+}
+
+impl Drop for InputHooks {
+    fn drop(&mut self) {
+        unsafe { PostThreadMessageW(self.thread_id, WM_QUIT, 0, 0) };
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn keyboard_input(code: u16, extended: bool, pressed: bool) -> Input {
+    let scan = unsafe { MapVirtualKeyW(code as u32, 0) } as u16;
+    let flags = if extended { KEYEVENTF_EXTENDEDKEY } else { 0 } | if pressed { 0 } else { KEYEVENTF_KEYUP };
+    Input { kind: INPUT_KEYBOARD, data: InputData { keyboard: KeyboardInput { code, scan, flags, time: 0, extra_info: SIGNATURE } } }
+}
+
+fn mouse_input(flags: u32, data: i32) -> Input {
+    Input { kind: INPUT_MOUSE, data: InputData { mouse: MouseInput { dx: 0, dy: 0, data: data as u32, flags, time: 0, extra_info: SIGNATURE } } }
+}
+
+/// The input for a press or a release of one key. A wheel step has only a press.
+fn key_input(key: Key, pressed: bool) -> Option<Input> {
+    if let Some((code, extended)) = code_of(key) {
+        return Some(keyboard_input(code, extended, pressed));
+    }
+    let (down, up, data) = match key.name().as_str() {
+        "LButton" => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, 0),
+        "RButton" => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, 0),
+        "MButton" => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, 0),
+        "XButton1" => (MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, 1),
+        "XButton2" => (MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, 2),
+        "WheelUp" => (MOUSEEVENTF_WHEEL, 0, WHEEL_DELTA),
+        "WheelDown" => (MOUSEEVENTF_WHEEL, 0, -WHEEL_DELTA),
+        "WheelRight" => (MOUSEEVENTF_HWHEEL, 0, WHEEL_DELTA),
+        "WheelLeft" => (MOUSEEVENTF_HWHEEL, 0, -WHEEL_DELTA),
+        _ => return None,
+    };
+    let flags = if pressed { down } else { up };
+    (flags != 0).then(|| mouse_input(flags, data))
+}
+
+/// Sends all inputs as one block, so no key of the user comes between them.
+fn send(inputs: &[Input]) -> Result<(), String> {
+    if inputs.is_empty() {
+        return Ok(());
+    }
+    SENDING.store(true, Ordering::Relaxed);
+    let sent = unsafe { SendInput(inputs.len() as u32, inputs.as_ptr(), std::mem::size_of::<Input>() as i32) };
+    SENDING.store(false, Ordering::Relaxed);
+    if sent as usize == inputs.len() {
+        Ok(())
+    } else {
+        Err(format!("Windows took only {sent} of {} input events", inputs.len()))
+    }
+}
+
+fn mask_inputs() -> [Input; 2] {
+    [keyboard_input(MASK_CODE, false, true), keyboard_input(MASK_CODE, false, false)]
+}
+
+/// Sends the key without meaning. See `InputMessage::Mask`.
+pub fn send_mask() -> Result<(), String> {
+    send(&mask_inputs())
+}
+
+/// Sends one press and release of a key, with the modifier keys as they are.
+pub fn tap_key(key: Key) -> Result<(), String> {
+    let inputs: Vec<Input> = [true, false].into_iter().filter_map(|pressed| key_input(key, pressed)).collect();
+    if inputs.is_empty() {
+        return Err(format!("Windows cannot send the key {}", key.name()));
+    }
+    send(&inputs)
+}
+
+/// Sends one press and release of a keyboard key without the mark of Haribol, so the hooks take it as a key of the user. Only the self test uses it.
+pub(crate) fn tap_unmarked(key: Key) -> Result<(), String> {
+    let (code, extended) = code_of(key).ok_or_else(|| format!("{} is not a keyboard key", key.name()))?;
+    let mut inputs = [keyboard_input(code, extended, true), keyboard_input(code, extended, false)];
+    for input in &mut inputs {
+        input.data.keyboard.extra_info = 0;
+    }
+    send(&inputs)
+}
+
+/// The key sender for actions.
+pub struct WindowsKeySender {
+    pub engine: SharedEngine,
+}
+
+impl KeySender for WindowsKeySender {
+    fn tap(&self, key: Key, keep_modifiers: bool) -> Result<(), String> {
+        if keep_modifiers {
+            return tap_key(key);
+        }
+        let held = lock(&self.engine).held_modifiers();
+        let mut inputs = Vec::new();
+        let needs_mask = held.iter().any(|modifier| matches!(modifier.modifier_kind(), Some(ModifierKind::Alt | ModifierKind::Win)));
+        if needs_mask {
+            inputs.extend(mask_inputs());
+        }
+        inputs.extend(held.iter().filter_map(|modifier| key_input(*modifier, false)));
+        let tap: Vec<Input> = [true, false].into_iter().filter_map(|pressed| key_input(key, pressed)).collect();
+        if tap.is_empty() {
+            return Err(format!("Windows cannot send the key {}", key.name()));
+        }
+        inputs.extend(tap);
+        inputs.extend(held.iter().filter_map(|modifier| key_input(*modifier, true)));
+        if needs_mask {
+            // Alt or Win is pressed again here. Without a key after it, its release by the user opens a menu.
+            inputs.extend(mask_inputs());
+        }
+        send(&inputs)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_input_block_has_the_size_that_windows_expects() {
+        let expected = if cfg!(target_pointer_width = "64") { 40 } else { 28 };
+        assert_eq!(std::mem::size_of::<Input>(), expected);
+    }
+
+    #[test]
+    fn mouse_messages_become_key_names() {
+        assert_eq!(mouse_event(WM_XBUTTONDOWN, 2 << 16), Some(("XButton2", true)));
+        assert_eq!(mouse_event(WM_XBUTTONUP, 1 << 16), Some(("XButton1", false)));
+        assert_eq!(mouse_event(WM_MOUSEWHEEL, (120u16 as u32) << 16), Some(("WheelUp", true)));
+        assert_eq!(mouse_event(WM_MOUSEWHEEL, ((-120i16) as u16 as u32) << 16), Some(("WheelDown", true)));
+        assert_eq!(mouse_event(0x0200, 0), None, "a pointer move is not a key");
+    }
+
+    #[test]
+    fn a_wheel_step_has_no_release_input() {
+        let wheel = Key::from_name("WheelUp").unwrap();
+        assert!(key_input(wheel, true).is_some() && key_input(wheel, false).is_none());
+    }
+}

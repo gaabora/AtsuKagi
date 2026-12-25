@@ -1,0 +1,186 @@
+//! Joins the parts: it subscribes hotkeys to the input engine and runs their actions.
+
+use crate::action_text::Param;
+use crate::actions::{Action, ActionRegistry, ActionResult, Module, Trigger};
+use crate::config::Ini;
+use crate::hotkey::Hotkey;
+use crate::input::{BindingId, Condition, InputEngine};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+pub type SharedEngine = Arc<Mutex<InputEngine>>;
+
+/// Locks the engine. A panic in another thread must not stop the keyboard, so a poisoned lock is used as it is.
+pub fn lock(engine: &SharedEngine) -> MutexGuard<'_, InputEngine> {
+    engine.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The actions of the app itself.
+pub struct AppModule {
+    pub engine: SharedEngine,
+}
+
+impl Module for AppModule {
+    fn id(&self) -> &'static str {
+        "App"
+    }
+
+    fn actions(&self) -> Vec<Action> {
+        let engine = self.engine.clone();
+        vec![Action {
+            name: "ToggleAppSuspend",
+            description: "Turn all hotkeys off or on again",
+            params: Vec::<Param>::new(),
+            handler: Box::new(move |_| {
+                let mut engine = lock(&engine);
+                let suspended = !engine.is_suspended();
+                engine.set_suspended(suspended);
+                Ok(suspended)
+            }),
+        }]
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bound {
+    pub hotkey_text: String,
+    pub action_text: String,
+    pub trigger: Trigger,
+}
+
+pub struct Runtime {
+    registry: ActionRegistry,
+    engine: SharedEngine,
+    bound: BTreeMap<BindingId, Bound>,
+}
+
+impl Runtime {
+    pub fn new(registry: ActionRegistry, engine: SharedEngine) -> Runtime {
+        Runtime { registry, engine, bound: BTreeMap::new() }
+    }
+
+    pub fn registry(&self) -> &ActionRegistry {
+        &self.registry
+    }
+
+    /// Subscribes one hotkey to one action. Nothing is subscribed when the hotkey or the action has a problem.
+    pub fn bind(&mut self, hotkey_text: &str, action_text: &str, condition: Option<Condition>, always: bool) -> Result<BindingId, Vec<String>> {
+        let hotkey = Hotkey::parse(hotkey_text).map_err(|problem| vec![problem])?;
+        let problems = self.registry.problems(action_text);
+        if !problems.is_empty() {
+            return Err(problems);
+        }
+        let trigger = Trigger { key: Some(hotkey.key), hotkey_text: hotkey_text.to_string() };
+        let id = lock(&self.engine).subscribe(hotkey, condition, always);
+        self.bound.insert(id, Bound { hotkey_text: hotkey_text.to_string(), action_text: action_text.to_string(), trigger });
+        Ok(id)
+    }
+
+    pub fn unbind(&mut self, id: BindingId) -> bool {
+        lock(&self.engine).unsubscribe(id);
+        self.bound.remove(&id).is_some()
+    }
+
+    /// Subscribes the hotkeys of `[HOTKEYS]` and the suspend hotkey of `[GENERAL]`. Returns one sentence for each line that was skipped.
+    pub fn bind_config(&mut self, ini: &Ini) -> Vec<String> {
+        let mut skipped = Vec::new();
+        let suspend = ini.get("GENERAL", "SuspendAppHotkey").filter(|text| !text.is_empty()).map(|text| (text.to_string(), "ToggleAppSuspend".to_string(), true));
+        let hotkeys = ini.section("HOTKEYS").iter().map(|(hotkey, action)| (hotkey.clone(), action.clone(), false));
+        for (hotkey_text, action_text, always) in suspend.into_iter().chain(hotkeys) {
+            if let Err(problems) = self.bind(&hotkey_text, &action_text, None, always) {
+                skipped.push(format!("{hotkey_text} = {action_text}: {}", problems.join("; ")));
+            }
+        }
+        skipped
+    }
+
+    pub fn bound(&self, id: BindingId) -> Option<&Bound> {
+        self.bound.get(&id)
+    }
+
+    pub fn bound_count(&self) -> usize {
+        self.bound.len()
+    }
+
+    /// Runs the action of a hotkey that fired. None when the hotkey is not subscribed any more.
+    pub fn fire(&self, id: BindingId) -> Option<ActionResult> {
+        let bound = self.bound.get(&id)?;
+        Some(self.registry.run(&bound.action_text, &bound.trigger))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::general::tests::RecordingSender;
+    use crate::general::GeneralModule;
+    use crate::input::KeyEvent;
+    use crate::keys::Key;
+    use std::rc::Rc;
+
+    fn runtime() -> (Runtime, SharedEngine, Rc<RecordingSender>) {
+        let engine = SharedEngine::default();
+        let sender = Rc::new(RecordingSender::default());
+        let mut registry = ActionRegistry::default();
+        registry.add_module(&AppModule { engine: engine.clone() }).unwrap();
+        registry.add_module(&GeneralModule { sender: sender.clone() }).unwrap();
+        (Runtime::new(registry, engine.clone()), engine, sender)
+    }
+
+    fn press(engine: &SharedEngine, name: &str) -> Vec<BindingId> {
+        lock(engine).on_event(KeyEvent::press(Key::from_name(name).unwrap())).fired
+    }
+
+    fn release(engine: &SharedEngine, name: &str) {
+        lock(engine).on_event(KeyEvent::release(Key::from_name(name).unwrap()));
+    }
+
+    #[test]
+    fn the_config_subscribes_what_the_core_knows_and_names_the_rest() {
+        let (mut runtime, engine, sender) = runtime();
+        let ini = Ini::parse("[GENERAL]\nSuspendAppHotkey=^#!Esc\n[HOTKEYS]\n>!J=RemapKeyTo(1)\n#Enter=ToggleWindowMaximized\n+!^LWin=RemapKeyTo({Blind} {vkE8})\nNoSuchKey=DoNothing\nXButton1=RemapKeyTo(Backspace)\n");
+        let skipped = runtime.bind_config(&ini);
+        assert_eq!(runtime.bound_count(), 3);
+        assert_eq!(skipped.len(), 3, "{skipped:?}");
+        assert!(skipped[0].contains("unknown action \"ToggleWindowMaximized\""));
+        assert!(skipped[1].contains("RemapKeyTo: Hotkey: unknown key \"{Blind} {vkE8}\""));
+        assert!(skipped[2].contains("unknown key \"NoSuchKey\""));
+
+        press(&engine, "RAlt");
+        let fired = press(&engine, "J");
+        assert_eq!(fired.len(), 1);
+        assert_eq!(runtime.fire(fired[0]), Some(Ok(true)));
+        assert_eq!(sender.sent.borrow()[0], ("1".to_string(), false));
+        assert_eq!(runtime.bound(fired[0]).unwrap().trigger.key, Key::from_name("J"));
+    }
+
+    #[test]
+    fn hotkeys_are_added_and_removed_at_run_time() {
+        let (mut runtime, engine, sender) = runtime();
+        assert!(press(&engine, "F5").is_empty());
+        release(&engine, "F5");
+        let id = runtime.bind("F5", "RemapKeyTo(F6)", None, false).unwrap();
+        assert_eq!(press(&engine, "F5"), [id]);
+        release(&engine, "F5");
+        assert!(runtime.unbind(id) && !runtime.unbind(id));
+        assert!(press(&engine, "F5").is_empty());
+        assert_eq!(runtime.fire(id), None);
+        assert!(sender.sent.borrow().is_empty());
+        assert!(runtime.bind("F5", "Missing", None, false).is_err());
+        assert!(lock(&engine).is_empty());
+    }
+
+    #[test]
+    fn the_suspend_hotkey_works_while_suspended() {
+        let (mut runtime, engine, _) = runtime();
+        runtime.bind_config(&Ini::parse("[GENERAL]\nSuspendAppHotkey=F12\n[HOTKEYS]\nF1=DoNothing\n"));
+        let suspend = press(&engine, "F12");
+        assert_eq!(runtime.fire(suspend[0]), Some(Ok(true)));
+        release(&engine, "F12");
+        assert!(press(&engine, "F1").is_empty());
+        release(&engine, "F1");
+        let resume = press(&engine, "F12");
+        assert_eq!(runtime.fire(resume[0]), Some(Ok(false)));
+        assert_eq!(press(&engine, "F1").len(), 1);
+    }
+}

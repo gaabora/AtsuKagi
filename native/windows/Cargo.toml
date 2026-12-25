@@ -10,3 +10,11 @@ haribol-core = { path = "../core" }
 [[bin]]
 name = "window-probe"
 path = "src/bin/window_probe.rs"
+
+[[bin]]
+name = "haribol"
+path = "src/bin/haribol.rs"
+
+[[bin]]
+name = "selftest"
+path = "src/bin/selftest.rs"

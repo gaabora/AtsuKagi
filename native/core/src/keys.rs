@@ -1,0 +1,175 @@
+//! The keys, mouse buttons and wheel steps that Haribol knows, by name. The names are the ones of the config file.
+//! The number of a key is only an identity inside Haribol. Each operating system backend has its own table from these names to its codes.
+
+/// The named keys. The place in this list is the number of the key, so add new names at the end of a group only before a release.
+const NAMED: &[&str] = &[
+    "LButton", "RButton", "MButton", "XButton1", "XButton2", "WheelUp", "WheelDown", "WheelLeft", "WheelRight",
+    "LShift", "RShift", "LCtrl", "RCtrl", "LAlt", "RAlt", "LWin", "RWin", "Shift", "Ctrl", "Alt", "Win",
+    "Backspace", "Tab", "Enter", "Esc", "Space", "CapsLock", "ScrollLock", "NumLock", "PrintScreen", "Pause", "Insert", "Delete", "Home", "End", "PgUp", "PgDn", "Up", "Down", "Left", "Right", "AppsKey", "Sleep",
+    "Numpad0", "Numpad1", "Numpad2", "Numpad3", "Numpad4", "Numpad5", "Numpad6", "Numpad7", "Numpad8", "Numpad9", "NumpadDot", "NumpadDiv", "NumpadMult", "NumpadAdd", "NumpadSub", "NumpadEnter",
+    "NumpadIns", "NumpadEnd", "NumpadDown", "NumpadPgDn", "NumpadLeft", "NumpadClear", "NumpadRight", "NumpadHome", "NumpadUp", "NumpadPgUp", "NumpadDel",
+    "Browser_Back", "Browser_Forward", "Browser_Refresh", "Browser_Stop", "Browser_Search", "Browser_Favorites", "Browser_Home", "Volume_Mute", "Volume_Down", "Volume_Up",
+    "Media_Next", "Media_Prev", "Media_Stop", "Media_Play_Pause", "Launch_Mail", "Launch_Media", "Launch_App1", "Launch_App2",
+    ";", "=", ",", "-", ".", "/", "`", "[", "\\", "]", "'",
+];
+
+/// Other names of the same keys.
+const ALIASES: &[(&str, &str)] = &[
+    ("Control", "Ctrl"), ("LControl", "LCtrl"), ("RControl", "RCtrl"), ("Escape", "Esc"), ("Return", "Enter"), ("Ins", "Insert"), ("Del", "Delete"), ("PageUp", "PgUp"), ("PageDown", "PgDn"), ("BS", "Backspace"),
+    ("NumpadPageUp", "NumpadPgUp"), ("NumpadPageDown", "NumpadPgDn"),
+];
+
+const LETTERS: u16 = 300;
+const DIGITS: u16 = 330;
+const FUNCTION_KEYS: u16 = 350;
+
+/// One key, mouse button or wheel step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Key(u16);
+
+/// The four kinds of modifier keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModifierKind {
+    Ctrl,
+    Shift,
+    Alt,
+    Win,
+}
+
+impl Key {
+    /// Finds a key by its name. Upper and lower case are the same.
+    pub fn from_name(name: &str) -> Option<Key> {
+        let name = name.trim();
+        let name = ALIASES.iter().find(|(alias, _)| alias.eq_ignore_ascii_case(name)).map_or(name, |(_, real)| real);
+        if let Some(place) = NAMED.iter().position(|known| known.eq_ignore_ascii_case(name)) {
+            return Some(Key(place as u16));
+        }
+        let bytes = name.as_bytes();
+        if bytes.len() == 1 && bytes[0].is_ascii_alphabetic() {
+            return Some(Key(LETTERS + (bytes[0].to_ascii_uppercase() - b'A') as u16));
+        }
+        if bytes.len() == 1 && bytes[0].is_ascii_digit() {
+            return Some(Key(DIGITS + (bytes[0] - b'0') as u16));
+        }
+        if bytes.len() >= 2 && (bytes[0] == b'F' || bytes[0] == b'f') {
+            if let Ok(number) = name[1..].parse::<u16>() {
+                if (1..=24).contains(&number) {
+                    return Some(Key(FUNCTION_KEYS + number));
+                }
+            }
+        }
+        None
+    }
+
+    /// The name of the key, as the config file writes it.
+    pub fn name(self) -> String {
+        match self.0 {
+            number if (number as usize) < NAMED.len() => NAMED[number as usize].to_string(),
+            number if (LETTERS..LETTERS + 26).contains(&number) => ((b'A' + (number - LETTERS) as u8) as char).to_string(),
+            number if (DIGITS..DIGITS + 10).contains(&number) => ((b'0' + (number - DIGITS) as u8) as char).to_string(),
+            number => format!("F{}", number - FUNCTION_KEYS),
+        }
+    }
+
+    /// A wheel step has no release.
+    pub fn is_wheel(self) -> bool {
+        self.is_one_of(&["WheelUp", "WheelDown", "WheelLeft", "WheelRight"])
+    }
+
+    pub fn is_mouse(self) -> bool {
+        self.is_wheel() || self.is_one_of(&["LButton", "RButton", "MButton", "XButton1", "XButton2"])
+    }
+
+    /// The kind of a modifier key, with or without a side.
+    pub fn modifier_kind(self) -> Option<ModifierKind> {
+        let name = self.name();
+        match name.trim_start_matches(['L', 'R']) {
+            "Ctrl" => Some(ModifierKind::Ctrl),
+            "Shift" => Some(ModifierKind::Shift),
+            "Alt" => Some(ModifierKind::Alt),
+            "Win" => Some(ModifierKind::Win),
+            _ => None,
+        }
+    }
+
+    /// True for LShift, RCtrl and the other modifier keys that a keyboard really has. Shift, Ctrl, Alt and Win without a side are only names for "left or right".
+    pub fn is_sided_modifier(self) -> bool {
+        self.modifier_kind().is_some() && self.without_side() != self
+    }
+
+    /// LShift and RShift become Shift, and so on. Any other key stays the same.
+    pub fn without_side(self) -> Key {
+        if self.modifier_kind().is_none() {
+            return self;
+        }
+        let name = self.name();
+        Key::from_name(name.trim_start_matches(['L', 'R'])).unwrap_or(self)
+    }
+
+    /// The left or right key of one modifier kind.
+    pub fn modifier(kind: ModifierKind, left: bool) -> Key {
+        let name = match kind {
+            ModifierKind::Ctrl => "Ctrl",
+            ModifierKind::Shift => "Shift",
+            ModifierKind::Alt => "Alt",
+            ModifierKind::Win => "Win",
+        };
+        Key::from_name(&format!("{}{name}", if left { "L" } else { "R" })).expect("every modifier has a left and a right key")
+    }
+
+    fn is_one_of(self, names: &[&str]) -> bool {
+        (self.0 as usize) < NAMED.len() && names.contains(&NAMED[self.0 as usize])
+    }
+
+    /// All keys with a name, for the tables of the backends and for tests.
+    pub fn all() -> Vec<Key> {
+        let named = (0..NAMED.len() as u16).map(Key);
+        let letters = (0..26).map(|idx| Key(LETTERS + idx));
+        let digits = (0..10).map(|idx| Key(DIGITS + idx));
+        let function_keys = (1..=24).map(|idx| Key(FUNCTION_KEYS + idx));
+        named.chain(letters).chain(digits).chain(function_keys).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_key_finds_itself_by_its_name() {
+        for key in Key::all() {
+            assert_eq!(Key::from_name(&key.name()), Some(key), "{}", key.name());
+        }
+    }
+
+    #[test]
+    fn names_ignore_case_and_know_aliases() {
+        assert_eq!(Key::from_name("capslock"), Key::from_name("CapsLock"));
+        assert_eq!(Key::from_name("Control"), Key::from_name("Ctrl"));
+        assert_eq!(Key::from_name("x"), Key::from_name("X"));
+        assert_eq!(Key::from_name("f11").map(Key::name).as_deref(), Some("F11"));
+        assert_eq!(Key::from_name("F25"), None);
+        assert_eq!(Key::from_name("NoSuchKey"), None);
+    }
+
+    #[test]
+    fn modifiers_have_a_kind_and_a_side() {
+        let left_shift = Key::from_name("LShift").unwrap();
+        assert_eq!(left_shift.modifier_kind(), Some(ModifierKind::Shift));
+        assert!(left_shift.is_sided_modifier());
+        assert_eq!(left_shift.without_side().name(), "Shift");
+        assert!(!Key::from_name("Shift").unwrap().is_sided_modifier());
+        assert_eq!(Key::modifier(ModifierKind::Win, false).name(), "RWin");
+        assert_eq!(Key::from_name("L").unwrap().modifier_kind(), None);
+        assert_eq!(Key::from_name("Left").unwrap().modifier_kind(), None);
+        assert_eq!(Key::from_name("Right").unwrap().without_side().name(), "Right");
+    }
+
+    #[test]
+    fn the_wheel_is_a_mouse_key_without_release() {
+        assert!(Key::from_name("WheelUp").unwrap().is_wheel());
+        assert!(Key::from_name("XButton1").unwrap().is_mouse());
+        assert!(!Key::from_name("XButton1").unwrap().is_wheel());
+        assert!(!Key::from_name("W").unwrap().is_mouse());
+    }
+}

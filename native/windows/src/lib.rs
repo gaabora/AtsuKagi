@@ -1,6 +1,13 @@
-//! Reads the windows of Windows and receives their events. It never moves, shows or focuses a window.
+//! The Windows backend: it reads the windows and receives their events, runs the input hooks, and sends keys.
+//! `window_control.rs` is the only place that changes a window, and only for an action that the user starts.
 
 mod api;
+pub mod input;
+mod input_api;
+pub mod key_codes;
+pub mod selftest;
+mod window_api;
+pub mod window_control;
 
 use api::*;
 use haribol_core::{Rect, WindowId, WindowReader, WindowState};

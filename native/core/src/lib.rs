@@ -1,4 +1,15 @@
-//! The portable part: what Haribol knows about windows. No operating system call belongs here.
+//! The portable part of Haribol: the windows it knows, the hotkey engine, the action text, the modules and the config text.
+//! No operating system call belongs here.
+
+pub mod action_text;
+pub mod actions;
+pub mod config;
+pub mod general;
+pub mod hotkey;
+pub mod input;
+pub mod keys;
+pub mod runtime;
+pub mod window_actions;
 
 use std::collections::HashMap;
 
