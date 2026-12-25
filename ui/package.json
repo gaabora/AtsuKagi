@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "setup": "bun scripts/setup.ts && bun run build",
+    "lines": "bun scripts/line-limits.ts ..",
     "dev": "bun scripts/dev.ts",
     "build": "bun scripts/build.ts",
     "check": "svelte-check --tsconfig ./tsconfig.json",
