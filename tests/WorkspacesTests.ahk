@@ -89,7 +89,7 @@ class FakeWindows {
   ; For the dock and the requests.
   Hotkey := false
   RecentHotkey() => this.Hotkey
-  IconOf(windowHwnd) => 0
+  IconOf(windowHwnd, large:=false) => 0
   IsFullScreen(windowHwnd) => false
   IsPinned(windowHwnd) => false
   Minimize(windowHwnd) => this.Find(windowHwnd).Minimized := true
@@ -446,8 +446,8 @@ class WorkspacesTests {
       dock.Start()
       Yunit.Assert(!dock._isShown, "the dock waits at the edge")
       dock.Request(3, 4)
-      Yunit.Assert(dock._isShown && dock._rect.Left = 30000 && dock._items.Count = 4 && dock._bouncing.Length = 2, "two windows, and the request with its icon and text, which bounces: " dock._items.Count)
-      for control, entry in dock._items {
+      Yunit.Assert(dock._isShown && dock._rect.Left = 30000 + WorkspaceDock.MARGIN && dock._entries.Length = 3 && dock._entries[3].Request && dock._newestRequestEntry() = dock._entries[3], "two windows, and the request, which bounces and has a label: " dock._entries.Length)
+      for entry in dock._entries {
         if (entry.Request) {
           dock._onClick(entry)
           break

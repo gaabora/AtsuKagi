@@ -34,7 +34,9 @@ class Workspaces extends AKPlugin {
         Map("key", "ShiftMiddleClickAction", "label", "Shift and middle click on a window", "description", "In the overview", "type", "string", "control", "select", "options", middleActions, "default", "pin", "section", "Workspaces"),
         Map("key", "DockEnabled", "label", "Dock", "description", "A small bar at the edge of the screen with the windows of the current workspace", "type", "boolean", "control", "checkbox", "default", true, "section", "Dock"),
         Map("key", "DockEdge", "label", "Dock edge", "description", "The edge of the primary monitor", "type", "string", "control", "select", "options", [Map("value", "left", "label", "Left"), Map("value", "top", "label", "Top"), Map("value", "right", "label", "Right"), Map("value", "bottom", "label", "Bottom")], "default", "left", "section", "Dock"),
-        Map("key", "DockIconSize", "label", "Dock icon size (px)", "type", "integer", "control", "range", "default", 32, "validation", Map("min", 16, "max", 64, "step", 4), "section", "Dock"),
+        Map("key", "DockIconSize", "label", "Dock icon size (px)", "type", "integer", "control", "range", "default", 40, "validation", Map("min", 16, "max", 64, "step", 4), "section", "Dock"),
+        Map("key", "DockMagnify", "label", "Dock magnification (%)", "description", "The size of the icon under the pointer. 100 is off", "type", "integer", "control", "range", "default", 150, "validation", Map("min", 100, "max", 200, "step", 10), "section", "Dock"),
+        Map("key", "DockGlass", "label", "Dock glass", "description", "Blur the windows behind the dock. Not in a remote session", "type", "boolean", "control", "checkbox", "default", true, "section", "Dock"),
         Map("key", "DockAutoHide", "label", "Hide the dock", "description", "It comes when the pointer rests at the edge", "type", "boolean", "control", "checkbox", "default", true, "section", "Dock"),
         Map("key", "FocusRequests", "label", "Ask in the dock before a switch", "description", "When a window of another workspace takes the focus by itself, stay here and show it in the dock. The taskbar, Alt+Tab, the tray and the overview still switch", "type", "boolean", "control", "checkbox", "default", true, "section", "Dock"),
         button("Move", "send to a workspace", false), button("Everywhere", "show on all workspaces", false), button("Pin", "keep on top", false), button("Minimize", "minimize"), button("Maximize", "maximize and places"), button("Close", "close")
@@ -106,7 +108,7 @@ class Workspaces extends AKPlugin {
     this._switcher.OnRequest := 0
     if (!this.Config["DockEnabled"])
       return
-    this._dock.Settings := {Edge: this.Config["DockEdge"], Size: this.Config["DockIconSize"], AutoHide: this.Config["DockAutoHide"]}
+    this._dock.Settings := {Edge: this.Config["DockEdge"], Size: this.Config["DockIconSize"], AutoHide: this.Config["DockAutoHide"], Magnify: this.Config["DockMagnify"], Glass: this.Config["DockGlass"]}
     if (this.Config["FocusRequests"])
       this._switcher.OnRequest := ObjBindMethod(this._dock, "Request")
     this._dock.Start()

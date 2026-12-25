@@ -1,4 +1,5 @@
 #Include ..\..\includes\WindowLists.ahk
+#Include ..\..\lib\WindowLook.ahk
 ; The Windows part: lists, hides, shows and focuses windows. Another operating system needs its own class with the same methods.
 class WorkspaceWindows {
   ; A hidden window keeps its size and height and goes this far to the right, outside every monitor. The place is known from the number alone, so a window is never lost, also after a crash.
@@ -124,12 +125,8 @@ class WorkspaceWindows {
     return {left: NumGet(info, offset, "Int"), top: NumGet(info, offset + 4, "Int"), right: NumGet(info, offset + 8, "Int"), bottom: NumGet(info, offset + 12, "Int")}
   }
 
-  ; The icon of the window, else the icon of its class. 0 when it has none.
-  IconOf(windowHwnd) {
-    ; WM_GETICON, large. SMTO_ABORTIFHUNG.
-    DllCall("SendMessageTimeoutW", "Ptr", windowHwnd, "UInt", 0x7F, "Ptr", 1, "Ptr", 0, "UInt", 2, "UInt", 30, "Ptr*", &icon := 0)
-    return icon ? icon : DllCall("GetClassLongPtrW", "Ptr", windowHwnd, "Int", -14, "Ptr")
-  }
+  ; The icon of the window, else the icon of its class; large: the 48 pixel icon of its program when it has one. 0 when it has none.
+  IconOf(windowHwnd, large:=false) => WindowIcons.Of(windowHwnd, large)
 
   IsPinned(windowHwnd) => !!(DllCall("GetWindowLongW", "Ptr", windowHwnd, "Int", -20) & 8)
 

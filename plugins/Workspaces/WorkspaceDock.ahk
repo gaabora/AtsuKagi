@@ -1,6 +1,10 @@
-; The dock: a small bar at an edge of the primary monitor with the windows of the active workspace, and the requests of windows of other workspaces that wanted the focus.
-; It is a window of Haribol that never takes the focus (WS_EX_NOACTIVATE), so it is in no workspace, and WinDrag and the borders leave it alone (tool window). Windows draws the preview (DWM thumbnail).
-; Its only regular work is a look at the pointer (POLL_MS), because Windows has no event for "the pointer rests at the edge". It reads the windows only when it shows itself.
+#Include ..\..\lib\WindowLook.ahk
+#Include ..\..\lib\Animation.ahk
+
+; The dock: a bar at an edge of the primary monitor with the windows of the active workspace, and the requests of windows of other workspaces that wanted the focus.
+; One layered window draws all of it (LayeredCanvas): a dark glass panel with round corners and a light rim, the icons, which grow under the pointer, a dot of the window color under the active window, a label, and a bounce for a new request. A second window under the panel blurs what is behind it (setting Glass, not in a remote session).
+; The window never takes the focus (WS_EX_NOACTIVATE), so it is in no workspace, and WinDrag and the borders leave it alone (tool window). Windows draws the preview (DWM thumbnail).
+; Its only regular work is a look at the pointer (POLL_MS), because Windows has no event for "the pointer rests at the edge". It reads the windows only when it shows itself. A frame timer runs only while something moves.
 class WorkspaceDock {
   static POLL_MS := 150
   ; The pointer rests this long at the edge before the dock comes, so a quick way to a tab or a menu at the edge does not open it.
@@ -8,63 +12,99 @@ class WorkspaceDock {
   static HIDE_MS := 700
   ; A new request opens the dock this long, also without the pointer, and its icon bounces.
   static REQUEST_MS := 4000
-  static BOUNCE_MS := 2000
-  static BOUNCE := 8
+  static BOUNCE_MS := 1800
   static REQUEST_COUNT := 5
   ; A window that flashes again and again bounces at most this often.
   static REPEAT_MS := 10000
-  static PAD := 6
-  static TEXT_WIDTH := 200
+  static SHOW_MS := 420
+  static HIDE_ANIMATION_MS := 180
+  static FRAME_MS := 10
+  static PREVIEW_DELAY_MS := 450
   static PREVIEW_WIDTH := 320
   static PREVIEW_HEIGHT := 200
+  static LABEL_WIDTH := 300
+  static LABEL_HEIGHT := 26
+  ; The gap between the panel and the edge of the screen.
+  static MARGIN := 4
 
   ; Called with a window and its workspace when the user clicks a request.
   OnOpen := 0
   ; Returns true while the dock must stay away, for example while the overview is open.
   IsBlocked := 0
-  Settings := {Edge: "left", Size: 32, AutoHide: true}
+  ; Magnify: the size of the icon under the pointer, in percent of Size. 100 is off.
+  Settings := {Edge: "left", Size: 40, AutoHide: true, Magnify: 150, Glass: true}
 
   __New(switcher, windows) {
     this._switcher := switcher
     this._windows := windows
     this._gui := 0
-    this._rect := 0
+    this._glass := 0
+    this._glassBox := ""
+    this._canvas := 0
     this._mark := 0
-    this._isMarkShown := false
-    this._preview := 0
-    this._previewEntry := 0
-    this._items := Map()      ; control -> entry {Hwnd, Workspace, Request, Minimized, Focused, Everywhere, Title}
+    this._markKey := ""
+    this._place := 0          ; the window on the screen {X, Y, W, H}
+    this._rect := 0           ; the panel at rest on the screen {Left, Top, Right, Bottom}
+    this._metrics := 0
+    this._rest := []          ; the middle of each icon at rest, along the edge
+    this._panel := 0          ; the panel of the last frame, along the edge {A, Length}
+    this._cells := []         ; the icons of the last frame {Entry, A, Length, Size}
+    this._entries := []       ; {Hwnd, Workspace, Request, Minimized, Focused, Everywhere, Title, Color, Bitmap}
+    this._bitmaps := Map()    ; window -> {Icon, Bitmap}
     this._order := Map()      ; workspace -> windows in the order they came to the dock
     this._requests := []      ; {Hwnd, Workspace, At}, the newest first
-    this._bouncing := []      ; {Control, X, Y} of the newest request
     this._bounceAt := 0
     this._key := ""
+    this._painted := ""
     this._isShown := false
+    this._isTicking := false
+    this._slideFrom := 0, this._slideTo := 0, this._slideStart := 0, this._slideMs := 0, this._slideEase := "Linear"
+    this._hover := 0
+    this._hovered := 0
+    this._hoveredSince := 0
+    this._preview := 0
+    this._previewEntry := 0
     this._isMenuOpen := false
     this._edgeSince := 0
     this._awaySince := 0
     this._openUntil := 0
     this._pollTimer := ObjBindMethod(this, "_poll")
-    this._bounceTimer := ObjBindMethod(this, "_bounce")
+    this._frameTimer := ObjBindMethod(this, "_frame")
     this._refreshTimer := ObjBindMethod(this, "Refresh")
+    this._mouseHandler := ObjBindMethod(this, "_onMouse")
+    this._colorHandler := (*) => this._isShown && this.Refresh()
   }
 
   Start() {
     this._key := ""
+    OnMessage(0x200, this._mouseHandler), OnMessage(0x202, this._mouseHandler), OnMessage(0x205, this._mouseHandler)
+    WindowColors.Listeners.Push(this._colorHandler)
     SetTimer(this._pollTimer, WorkspaceDock.POLL_MS)
     this.Refresh()
   }
 
   Stop() {
     SetTimer(this._pollTimer, 0)
-    SetTimer(this._bounceTimer, 0)
+    SetTimer(this._frameTimer, 0)
+    OnMessage(0x200, this._mouseHandler, 0), OnMessage(0x202, this._mouseHandler, 0), OnMessage(0x205, this._mouseHandler, 0)
+    for idx, listener in WindowColors.Listeners {
+      if (listener = this._colorHandler) {
+        WindowColors.Listeners.RemoveAt(idx)
+        break
+      }
+    }
     this._hidePreview()
-    if (this._gui)
-      this._gui.Destroy()
-    if (this._mark)
-      this._mark.Destroy()
-    this._gui := 0, this._mark := 0, this._rect := 0
-    this._isShown := false, this._isMarkShown := false
+    for each in [this._gui, this._glass, this._mark] {
+      if (each)
+        each.Destroy()
+    }
+    if (this._canvas)
+      this._canvas.Dispose()
+    for windowHwnd, cached in this._bitmaps
+      DllCall("gdiplus\GdipDisposeImage", "Ptr", cached.Bitmap)
+    this._bitmaps := Map()
+    this._gui := 0, this._glass := 0, this._mark := 0, this._canvas := 0, this._rect := 0, this._glassBox := "", this._markKey := ""
+    this._isShown := false, this._isTicking := false
   }
 
   ; A window of another workspace wanted the focus. It comes into the dock, and the dock opens for a moment.
@@ -111,11 +151,11 @@ class WorkspaceDock {
   _poll() {
     Critical
     if (this._isBlocked()) {
-      this._hide()
+      this._hide(true)
       return
     }
     CoordMode("Mouse", "Screen")
-    MouseGetPos(&pointerX, &pointerY, , &controlHwnd, 2)
+    MouseGetPos(&pointerX, &pointerY)
     if (!this._isShown) {
       if (!this.Settings.AutoHide || A_TickCount < this._openUntil) {
         this._show()
@@ -130,9 +170,9 @@ class WorkspaceDock {
         this._show()
       return
     }
-    rect := this._rect, margin := 12
-    isInside := pointerX >= rect.Left - margin && pointerX < rect.Right + margin && pointerY >= rect.Top - margin && pointerY < rect.Bottom + margin
-    this._showPreview(isInside ? controlHwnd : 0)
+    isInside := this._isInside(this._pointOf(pointerX, pointerY))
+    if (isInside)
+      this._tick()
     if (isInside || !this.Settings.AutoHide || this._isMenuOpen || A_TickCount < this._openUntil)
       this._awaySince := 0
     else if (!this._awaySince)
@@ -165,40 +205,108 @@ class WorkspaceDock {
   }
 
   _show() {
-    entries := this._entries()
-    key := this.Settings.Edge this.Settings.Size
+    entries := this._readEntries()
+    key := this.Settings.Edge this.Settings.Size this.Settings.Magnify this.Settings.Glass
     for entry in entries
-      key .= "|" entry.Hwnd (entry.Request ? "r" : entry.Focused ? "f" : entry.Minimized ? "m" : "")
-    if (this._isShown && key = this._key)
-      return
-    ; The new bar comes before the old one goes, so nothing blinks.
-    old := this._gui
-    this._hidePreview()
-    size := this._build(entries)
-    this._key := key
-    place := this._placeOf(size.Width, size.Height)
-    this._rect := {Left: place.X, Top: place.Y, Right: place.X + size.Width, Bottom: place.Y + size.Height}
-    this._gui.Show("NA x" place.X " y" place.Y " w" size.Width " h" size.Height)
-    if (old)
-      old.Destroy()
-    this._isShown := true, this._awaySince := 0
+      key .= "|" entry.Hwnd (entry.Request ? "r" : "")
+    this._entries := entries
+    if (key != this._key || !this._gui)
+      this._key := key, this._layout()
+    this._painted := ""
+    if (!this._isShown) {
+      this._isShown := true, this._awaySince := 0
+      this._startSlide(1)
+    } else
+      this._tick()
     this._updateMark()
-    if (this._bouncing.Length && A_TickCount - this._bounceAt < WorkspaceDock.BOUNCE_MS)
-      SetTimer(this._bounceTimer, 30)
   }
 
-  _hide() {
+  ; immediate: no animation, for a full screen window or the overview.
+  _hide(immediate:=false) {
     if (this._isShown) {
       this._hidePreview()
-      this._gui.Hide()
-      SetTimer(this._bounceTimer, 0)
+      this._isShown := false
+      if (immediate)
+        this._slideMs := 0, this._slideFrom := 0, this._slideTo := 0
+      this._startSlide(0, immediate)
     }
-    this._isShown := false, this._edgeSince := 0, this._awaySince := 0
+    this._edgeSince := 0, this._awaySince := 0
     this._updateMark()
   }
 
-  ; The windows of the active workspace without their dialogs, in the order they came, then the requests.
-  _entries() {
+  _startSlide(target, immediate:=false) {
+    if (!this._gui)
+      return
+    from := this._slideValue(Animation.Now())
+    this._slideFrom := from, this._slideTo := target, this._slideStart := Animation.Now()
+    this._slideMs := immediate || !Animation.Enabled() ? 0 : target ? WorkspaceDock.SHOW_MS : WorkspaceDock.HIDE_ANIMATION_MS
+    this._slideEase := target ? "Spring" : "EaseIn"
+    if (target) {
+      ; The first frame is ready before the window shows, so nothing blinks.
+      this._painted := ""
+      this._frame()
+      DllCall("ShowWindow", "Ptr", this._gui.Hwnd, "Int", 4)
+      if (this._glass)
+        DllCall("ShowWindow", "Ptr", this._glass.Hwnd, "Int", 4)
+    }
+    this._tick()
+    if (!this._slideMs)
+      this._frame()
+  }
+
+  _slideValue(now) {
+    progress := this._slideMs > 0 ? Min(1, (now - this._slideStart) / this._slideMs) : 1
+    return this._slideFrom + (this._slideTo - this._slideFrom) * Animation.%this._slideEase%(progress)
+  }
+
+  _tick() {
+    if (this._isTicking || !this._gui)
+      return
+    this._isTicking := true
+    SetTimer(this._frameTimer, WorkspaceDock.FRAME_MS)
+  }
+
+  _frame() {
+    Critical
+    if (!this._gui) {
+      SetTimer(this._frameTimer, 0), this._isTicking := false
+      return
+    }
+    now := Animation.Now()
+    isSliding := this._slideMs > 0 && now - this._slideStart < this._slideMs
+    slide := this._slideValue(now)
+    if (!isSliding && this._slideTo = 0) {
+      SetTimer(this._frameTimer, 0), this._isTicking := false
+      DllCall("ShowWindow", "Ptr", this._gui.Hwnd, "Int", 0)
+      if (this._glass)
+        DllCall("ShowWindow", "Ptr", this._glass.Hwnd, "Int", 0)
+      this._hover := 0, this._hovered := 0, this._painted := ""
+      return
+    }
+    CoordMode("Mouse", "Screen")
+    MouseGetPos(&pointerX, &pointerY)
+    point := this._pointOf(pointerX, pointerY)
+    isInside := this._isShown && this._isInside(point)
+    target := isInside && this.Settings.Magnify > 100 ? 1 : 0
+    this._hover := Abs(target - this._hover) < 0.03 ? target : this._hover + (target - this._hover) * 0.3
+    elapsed := A_TickCount - this._bounceAt
+    bounce := this._requests.Length && elapsed < WorkspaceDock.BOUNCE_MS && Animation.Enabled() ? Animation.Bounce(elapsed / WorkspaceDock.BOUNCE_MS) : 0
+    hovered := isInside ? this._cellAt(point.Along) : 0
+    if (hovered != this._hovered) {
+      this._hovered := hovered, this._hoveredSince := A_TickCount
+      this._hidePreview()
+    } else if (hovered && !this._previewEntry && !isSliding && A_TickCount - this._hoveredSince >= WorkspaceDock.PREVIEW_DELAY_MS)
+      this._showPreview(hovered)
+    label := hovered && !this._previewEntry ? hovered : this._requests.Length && A_TickCount < this._openUntil && !hovered ? this._newestRequestEntry() : 0
+    key := Round(slide, 3) "|" Round(this._hover, 2) "|" (this._hover ? Round(point.Along) : "") "|" Round(bounce, 2) "|" (label ? label.Hwnd : 0)
+    if (key != this._painted)
+      this._paint(slide, bounce, this._hover ? point.Along : "", label), this._painted := key
+    if (!isSliding && !isInside && this._hover = 0 && !bounce)
+      SetTimer(this._frameTimer, 0), this._isTicking := false
+  }
+
+  ; The windows of the active workspace without their dialogs, in the order they came, then the requests. Each one with its color and its picture.
+  _readEntries() {
     active := this._switcher.Active, foreground := this._windows.Foreground()
     list := [], shown := Map(), known := Map()
     for window in this._switcher.Read() {
@@ -223,61 +331,249 @@ class WorkspaceDock {
     }
     for request in this._requests
       entries.Push({Hwnd: request.Hwnd, Workspace: request.Workspace, Request: true, Minimized: false, Focused: false, Everywhere: false, Title: this._windows.TitleOf(request.Hwnd)})
+    used := Map()
+    for entry in entries {
+      entry.Color := WindowColors.Of(entry.Hwnd)
+      entry.Bitmap := this._bitmapOf(entry.Hwnd)
+      used[entry.Hwnd] := true
+    }
+    for windowHwnd, cached in this._bitmaps.Clone() {
+      if (!used.Has(windowHwnd))
+        DllCall("gdiplus\GdipDisposeImage", "Ptr", cached.Bitmap), this._bitmaps.Delete(windowHwnd)
+    }
     return entries
   }
 
-  ; Makes the bar and returns its size. An icon is the icon of the window, else the first letter of its title. A bar under it: light for the active window, grey for a minimized one.
-  _build(entries) {
-    size := this.Settings.Size, pad := WorkspaceDock.PAD, bounce := WorkspaceDock.BOUNCE, edge := this.Settings.Edge
-    isVertical := edge = "left" || edge = "right"
-    textWidth := 0
-    for entry in entries
-      textWidth := entry.Request ? WorkspaceDock.TEXT_WIDTH : textWidth
-    dock := Gui("+AlwaysOnTop -Caption +ToolWindow -DPIScale +E0x08000000", "Haribol dock")
-    dock.BackColor := "202020"
-    dock.SetFont("s9 cE0E0E0", "Segoe UI")
-    dock.OnEvent("ContextMenu", ObjBindMethod(this, "_onContextMenu"))
-    this._gui := dock, this._items := Map(), this._bouncing := []
-    ; The side away from the edge has room for the bounce.
-    left := pad + (edge = "right" ? bounce : 0), top := pad + (edge = "bottom" ? bounce : 0)
-    x := left, y := top, wasRequest := false
-    for entry in entries {
+  _bitmapOf(windowHwnd) {
+    icon := this._windows.IconOf(windowHwnd, true)
+    cached := this._bitmaps.Get(windowHwnd, 0)
+    if (cached && cached.Icon = icon)
+      return cached.Bitmap
+    if (cached)
+      DllCall("gdiplus\GdipDisposeImage", "Ptr", cached.Bitmap)
+    bitmap := LayeredPaint.IconBitmap(icon)
+    this._bitmaps[windowHwnd] := {Icon: icon, Bitmap: bitmap}
+    return bitmap
+  }
+
+  _newestRequestEntry() {
+    for entry in this._entries {
+      if (entry.Request && entry.Hwnd = this._requests[1].Hwnd)
+        return entry
+    }
+    return 0
+  }
+
+  ; The sizes, the window and the icons at rest. The window has room for the grown icons, the bounce and a label; its empty pixels let the clicks through.
+  _layout() {
+    size := this.Settings.Size, grow := Max(1, this.Settings.Magnify / 100)
+    pad := Round(size * 0.2), gap := Round(size * 0.18), thickness := size + 2 * pad
+    this._metrics := {Size: size, Grow: grow, Pad: pad, Gap: gap, Thickness: thickness, Radius: Round(thickness * 0.3), Separator: 2 * gap + 1}
+    isVertical := this.Settings.Edge = "left" || this.Settings.Edge = "right"
+    this._rest := []
+    cursor := pad, wasRequest := false
+    for entry in this._entries {
+      if (entry.Request && !wasRequest && A_Index > 1)
+        cursor += this._metrics.Separator
+      wasRequest := entry.Request
+      this._rest.Push(cursor + size / 2)
+      cursor += size + gap
+    }
+    restLength := this._entries.Length ? cursor - gap + pad : 2 * pad + 100
+    this._metrics.RestLength := restLength
+    monitor := this._monitor()
+    along := restLength + Round(size * (grow - 1) * 2.6) + (isVertical ? 40 : WorkspaceDock.LABEL_WIDTH)
+    along := Min(along, isVertical ? monitor.Height : monitor.Width)
+    away := WorkspaceDock.MARGIN + thickness + Round(size * (grow - 1)) + Round(size * 0.6) + 12 + (isVertical ? WorkspaceDock.LABEL_WIDTH : WorkspaceDock.LABEL_HEIGHT + 8)
+    this._metrics.Along := along, this._metrics.Away := away
+    width := isVertical ? away : along, height := isVertical ? along : away
+    switch this.Settings.Edge {
+      case "top": this._place := {X: monitor.Left + (monitor.Width - width) // 2, Y: monitor.Top, W: width, H: height}
+      case "bottom": this._place := {X: monitor.Left + (monitor.Width - width) // 2, Y: monitor.Top + monitor.Height - height, W: width, H: height}
+      case "right": this._place := {X: monitor.Left + monitor.Width - width, Y: monitor.Top + (monitor.Height - height) // 2, W: width, H: height}
+      default: this._place := {X: monitor.Left, Y: monitor.Top + (monitor.Height - height) // 2, W: width, H: height}
+    }
+    restStart := (along - restLength) / 2
+    loop this._rest.Length
+      this._rest[A_Index] += restStart
+    box := this._box(restStart, WorkspaceDock.MARGIN, restLength, thickness)
+    this._rect := {Left: this._place.X + box[1], Top: this._place.Y + box[2], Right: this._place.X + box[1] + box[3], Bottom: this._place.Y + box[2] + box[4]}
+    this._panel := {A: restStart, Length: restLength}
+    this._makeWindows()
+    if (!this._canvas || this._canvas.Width != width || this._canvas.Height != height) {
+      if (this._canvas)
+        this._canvas.Dispose()
+      this._canvas := LayeredCanvas(width, height)
+    }
+    if (this._glass)
+      DllCall("SetWindowPos", "Ptr", this._glass.Hwnd, "Ptr", 0, "Int", this._place.X, "Int", this._place.Y, "Int", width, "Int", height, "UInt", 0x14)
+    this._glassBox := ""
+  }
+
+  _makeWindows() {
+    isGlass := this.Settings.Glass && !DllCall("GetSystemMetrics", "Int", 0x1000)
+    if (this._gui && !!this._glass = isGlass)
+      return
+    for each in [this._gui, this._glass] {
+      if (each)
+        each.Destroy()
+    }
+    this._glass := 0
+    owner := ""
+    if (isGlass) {
+      ; Clicks go through it (WS_EX_TRANSPARENT). Its black is the blur of the windows behind it (ACCENT_ENABLE_BLURBEHIND through WCA_ACCENT_POLICY).
+      this._glass := Gui("+AlwaysOnTop -Caption +ToolWindow -DPIScale +E0x08000020", "Haribol dock glass")
+      this._glass.BackColor := "000000"
+      accent := Buffer(16, 0), NumPut("Int", 3, accent)
+      data := Buffer(A_PtrSize * 3, 0)
+      NumPut("Int", 19, data, 0), NumPut("Ptr", accent.Ptr, data, A_PtrSize), NumPut("UPtr", accent.Size, data, A_PtrSize * 2)
+      DllCall("SetWindowCompositionAttribute", "Ptr", this._glass.Hwnd, "Ptr", data)
+      this._glass.Show("Hide NA")
+      ; The dock belongs to the glass window, so it always stays above it.
+      owner := " +Owner" this._glass.Hwnd
+    }
+    ; WS_EX_NOACTIVATE | WS_EX_LAYERED.
+    this._gui := Gui("+AlwaysOnTop -Caption +ToolWindow -DPIScale +E0x08080000" owner, "Haribol dock")
+    this._glassBox := ""
+  }
+
+  ; A box given along the edge (a) and away from it (d), on the canvas.
+  _box(along, away, alongLength, awayLength) {
+    switch this.Settings.Edge {
+      case "top": return [along, away, alongLength, awayLength]
+      case "bottom": return [along, this._metrics.Away - away - awayLength, alongLength, awayLength]
+      case "right": return [this._metrics.Away - away - awayLength, along, awayLength, alongLength]
+      default: return [away, along, awayLength, alongLength]
+    }
+  }
+
+  ; A point of the screen as {Along, Away} on the canvas.
+  _pointOf(screenX, screenY) {
+    if (!this._place)
+      return {Along: -1, Away: -1}
+    x := screenX - this._place.X, y := screenY - this._place.Y
+    switch this.Settings.Edge {
+      case "top": return {Along: x, Away: y}
+      case "bottom": return {Along: x, Away: this._place.H - y}
+      case "right": return {Along: y, Away: this._place.W - x}
+      default: return {Along: y, Away: x}
+    }
+  }
+
+  _isInside(point) {
+    if (!this._panel || !this._metrics)
+      return false
+    metrics := this._metrics
+    return point.Along >= this._panel.A - 10 && point.Along < this._panel.A + this._panel.Length + 10 && point.Away >= -2 && point.Away < WorkspaceDock.MARGIN + metrics.Thickness + metrics.Size * (metrics.Grow - 1) * this._hover + 10
+  }
+
+  _cellAt(along) {
+    for cell in this._cells {
+      if (along >= cell.A && along < cell.A + cell.Length)
+        return cell.Entry
+    }
+    return 0
+  }
+
+  ; One frame. slide: 0 away beyond the edge, 1 in place (a spring goes a little past 1). pointer: the place of the pointer along the edge, or "" when the icons keep their size.
+  _paint(slide, bounce, pointer, label) {
+    metrics := this._metrics, canvas := this._canvas
+    size := metrics.Size, pad := metrics.Pad, gap := metrics.Gap, thickness := metrics.Thickness
+    canvas.Clear()
+    ; Icons near the pointer grow, along a bell curve over about three icons.
+    sizes := [], total := 2 * pad, wasRequest := false
+    for entry in this._entries {
+      grown := pointer = "" ? size : size * (1 + (metrics.Grow - 1) * this._hover * Exp(-((this._rest[A_Index] - pointer) / (size * 1.5)) ** 2))
+      sizes.Push(grown)
+      total += grown + (A_Index > 1 ? gap : 0)
+      if (entry.Request && !wasRequest && A_Index > 1)
+        total += metrics.Separator
+      wasRequest := entry.Request
+    }
+    if (!this._entries.Length)
+      total := metrics.RestLength
+    start := (metrics.Along - total) / 2
+    away := WorkspaceDock.MARGIN - (1 - slide) * (WorkspaceDock.MARGIN + thickness + size * metrics.Grow)
+    this._panel := {A: start, Length: total}
+    panel := this._box(start, away, total, thickness)
+    canvas.Shadow(panel[1], panel[2], panel[3], panel[4], metrics.Radius, 8, 70)
+    canvas.FillRound(panel[1], panel[2], panel[3], panel[4], metrics.Radius, this._glass ? 0xA01C1C22 : 0xEB1C1C22)
+    canvas.StrokeRound(panel[1] + 0.5, panel[2] + 0.5, panel[3] - 1, panel[4] - 1, metrics.Radius, 0x40FFFFFF)
+    this._updateGlass(panel, metrics.Radius)
+    this._cells := []
+    cursor := start + pad, wasRequest := false, labelBox := 0
+    for entry in this._entries {
       if (entry.Request && !wasRequest && A_Index > 1) {
-        ; A line between the windows and the requests.
-        if (isVertical)
-          dock.Add("Text", "x" left " y" y " w" (size + 6 + textWidth) " h1 Background555555"), y += pad + 1
-        else
-          dock.Add("Text", "x" x " y" top " w1 h" size " Background555555"), x += pad + 1
+        line := this._box(cursor + gap, away + pad, 1, thickness - 2 * pad)
+        canvas.FillRound(line[1], line[2], line[3], line[4], 0, 0x50FFFFFF)
+        cursor += metrics.Separator
       }
       wasRequest := entry.Request
-      position := "x" x " y" y " w" size " h" size
-      controls := []
-      icon := this._windows.IconOf(entry.Hwnd)
-      controls.Push(icon ? dock.Add("Picture", position, "HICON:*" icon) : dock.Add("Text", position " Center 0x200 Background3A3A3A", SubStr(entry.Title, 1, 1)))
-      if (entry.Request)
-        controls.Push(dock.Add("Text", "x" (x + size + 6) " y" y " w" textWidth " h" size " 0x4200", this._workspaceName(entry.Workspace) ": " entry.Title))
-      else if (entry.Focused || entry.Minimized)
-        dock.Add("Text", "x" x " y" (y + size + 1) " w" size " h3 Background" (entry.Focused ? "E0E0E0" : "707070"))
-      for control in controls {
-        control.OnEvent("Click", ObjBindMethod(this, "_onClick", entry))
-        this._items[control.Hwnd] := entry
-        if (entry.Request && entry.Hwnd = this._requests[1].Hwnd) {
-          control.GetPos(&controlX, &controlY)
-          this._bouncing.Push({Control: control, X: controlX, Y: controlY})
-        }
+      grown := sizes[A_Index]
+      lift := entry.Request && entry.Hwnd = this._requests[1].Hwnd ? bounce * size * 0.6 : 0
+      icon := this._box(cursor, away + pad + lift, grown, grown)
+      this._drawIcon(entry, icon, grown)
+      if (entry.Focused) {
+        dot := this._box(cursor + grown / 2 - 2.5, away + pad / 2 - 2.5, 5, 5)
+        canvas.FillRound(dot[1], dot[2], 5, 5, 2.5, 0xFF000000 | WorkspaceDock._lighter(entry.Color))
       }
-      if (isVertical)
-        y += size + pad + 4
-      else
-        x += size + pad + (entry.Request ? 6 + textWidth : 0)
+      this._cells.Push({Entry: entry, A: cursor - gap / 2, Length: grown + gap})
+      if (label = entry)
+        labelBox := {Along: cursor + grown / 2, Away: away + pad + lift + grown + 8}
+      cursor += grown + gap
     }
-    if (!entries.Length) {
-      dock.Add("Text", "x" x " y" y " w80 h" size " 0x200", "No windows")
-      isVertical ? (y += size + pad + 4) : (x += 80 + pad)
+    if (!this._entries.Length)
+      canvas.DrawText("No windows", panel[1], panel[2], panel[3], panel[4], 0xC0FFFFFF, 13, 1)
+    if (labelBox)
+      this._drawLabel(label, labelBox)
+    canvas.Commit(this._gui.Hwnd, this._place.X, this._place.Y, Round(255 * Max(0, Min(1, slide * 1.6))))
+  }
+
+  ; The icon, or a tile of the window color with the first letter of the title. A minimized window is pale.
+  _drawIcon(entry, box, grown) {
+    opacity := entry.Minimized ? 0.45 : 1
+    if (entry.Bitmap) {
+      this._canvas.DrawBitmap(entry.Bitmap, box[1], box[2], box[3], box[4], opacity)
+      return
     }
-    if (isVertical)
-      return {Width: left + size + (textWidth ? 6 + textWidth : 0) + pad + (edge = "left" ? bounce : 0), Height: y}
-    return {Width: x, Height: top + size + 4 + pad + (edge = "top" ? bounce : 0)}
+    alpha := Round(255 * opacity) << 24
+    this._canvas.FillRoundGradient(box[1], box[2], box[3], box[4], grown * 0.22, alpha | WorkspaceDock._lighter(entry.Color), alpha | entry.Color)
+    this._canvas.DrawText(SubStr(entry.Title, 1, 1), box[1], box[2], box[3], box[4], alpha | 0xFFFFFF, Round(grown * 0.5), 1, true)
+  }
+
+  ; A round label next to the icon, away from the edge. A request shows the name of its workspace and a dot of its color.
+  _drawLabel(entry, place) {
+    canvas := this._canvas, height := WorkspaceDock.LABEL_HEIGHT
+    text := (entry.Request ? this._workspaceName(entry.Workspace) ": " : "") (entry.Title != "" ? entry.Title : "Window")
+    dotRoom := entry.Request ? 14 : 0
+    width := Min(WorkspaceDock.LABEL_WIDTH, canvas.TextWidth(text, 13) + 22 + dotRoom)
+    isVertical := this.Settings.Edge = "left" || this.Settings.Edge = "right"
+    alongLength := isVertical ? height : width, awayLength := isVertical ? width : height
+    along := Max(2, Min(place.Along - alongLength / 2, this._metrics.Along - alongLength - 2))
+    box := this._box(along, place.Away, alongLength, awayLength)
+    canvas.Shadow(box[1], box[2], box[3], box[4], height / 2, 5, 60)
+    canvas.FillRound(box[1], box[2], box[3], box[4], height / 2, 0xEE26262C)
+    canvas.StrokeRound(box[1] + 0.5, box[2] + 0.5, box[3] - 1, box[4] - 1, height / 2, 0x38FFFFFF)
+    if (entry.Request)
+      canvas.FillRound(box[1] + 11, box[2] + height / 2 - 4, 8, 8, 4, 0xFF000000 | entry.Color)
+    canvas.DrawText(text, box[1] + 11 + dotRoom, box[2], box[3] - 22 - dotRoom, box[4], 0xFFEDEDED, 13)
+  }
+
+  ; The blur window follows the panel, with the same round corners.
+  _updateGlass(panel, radius) {
+    if (!this._glass)
+      return
+    key := Round(panel[1]) "," Round(panel[2]) "," Round(panel[3]) "," Round(panel[4])
+    if (key = this._glassBox)
+      return
+    this._glassBox := key
+    region := DllCall("CreateRoundRectRgn", "Int", Round(panel[1]), "Int", Round(panel[2]), "Int", Round(panel[1] + panel[3]) + 1, "Int", Round(panel[2] + panel[4]) + 1, "Int", radius * 2, "Int", radius * 2, "Ptr")
+    DllCall("SetWindowRgn", "Ptr", this._glass.Hwnd, "Ptr", region, "Int", true)
+  }
+
+  static _lighter(color) {
+    red := (color >> 16) & 0xFF, green := (color >> 8) & 0xFF, blue := color & 0xFF
+    return Round(red + (255 - red) * 0.35) << 16 | Round(green + (255 - green) * 0.35) << 8 | Round(blue + (255 - blue) * 0.35)
   }
 
   ; In the middle of the edge, inside the work area.
@@ -296,53 +592,40 @@ class WorkspaceDock {
     return look.Name != "" ? look.Name : "Workspace " workspace
   }
 
-  ; Three jumps away from the edge, each one lower.
-  _bounce() {
-    elapsed := A_TickCount - this._bounceAt, edge := this.Settings.Edge
-    isDone := !this._isShown || elapsed >= WorkspaceDock.BOUNCE_MS
-    offset := isDone ? 0 : Round(Abs(Sin(elapsed * 3 * 3.14159 / WorkspaceDock.BOUNCE_MS)) * WorkspaceDock.BOUNCE * (1 - elapsed / WorkspaceDock.BOUNCE_MS))
-    stepX := edge = "left" ? 1 : edge = "right" ? -1 : 0, stepY := edge = "top" ? 1 : edge = "bottom" ? -1 : 0
-    for part in this._bouncing
-      try part.Control.Move(part.X + stepX * offset, part.Y + stepY * offset)
-    if (isDone)
-      SetTimer(this._bounceTimer, 0)
-  }
-
-  ; A small strip at the edge while requests wait and the dock is away.
+  ; A small strip of the color of the newest request at the edge while requests wait and the dock is away.
   _updateMark() {
     isWanted := this._requests.Length && !this._isShown && !this._isBlocked()
-    if (isWanted = this._isMarkShown)
+    color := isWanted ? WindowColors.Of(this._requests[1].Hwnd) : 0
+    key := isWanted ? this.Settings.Edge color : ""
+    if (key = this._markKey)
       return
-    this._isMarkShown := isWanted
+    this._markKey := key
     if (!isWanted) {
-      this._mark.Hide()
+      if (this._mark)
+        DllCall("ShowWindow", "Ptr", this._mark.Hwnd, "Int", 0)
       return
     }
-    if (!this._mark) {
-      ; Clicks go through it: WS_EX_LAYERED with WS_EX_TRANSPARENT.
+    ; Clicks go through it: WS_EX_LAYERED with WS_EX_TRANSPARENT.
+    if (!this._mark)
       this._mark := Gui("+AlwaysOnTop -Caption +ToolWindow -DPIScale +E0x08080020", "Haribol dock mark")
-      this._mark.BackColor := "FFA000"
-      DllCall("SetLayeredWindowAttributes", "Ptr", this._mark.Hwnd, "UInt", 0, "UChar", 230, "UInt", 2)
-    }
     isVertical := this.Settings.Edge = "left" || this.Settings.Edge = "right"
-    width := isVertical ? 3 : 80, height := isVertical ? 80 : 3
-    place := this._placeOf(width, height)
-    this._mark.Show("NA x" place.X " y" place.Y " w" width " h" height)
+    width := isVertical ? 5 : 80, height := isVertical ? 80 : 5
+    place := this._placeOf(width, height), canvas := LayeredCanvas(width, height)
+    canvas.FillRound(0, 0, width, height, 2.5, 0xF0000000 | color)
+    canvas.Commit(this._mark.Hwnd, place.X, place.Y)
+    canvas.Dispose()
+    DllCall("ShowWindow", "Ptr", this._mark.Hwnd, "Int", 4)
   }
 
-  _showPreview(controlHwnd) {
-    entry := this._items.Get(controlHwnd, 0)
-    if (entry = this._previewEntry)
-      return
+  ; A card with the title and the picture of the window, next to its icon, beyond the grown icons.
+  _showPreview(entry) {
     this._hidePreview()
-    if (!entry)
-      return
-    width := WorkspaceDock.PREVIEW_WIDTH, inner := width - 16
+    width := WorkspaceDock.PREVIEW_WIDTH, inner := width - 20
     preview := Gui("+AlwaysOnTop -Caption +ToolWindow -DPIScale +E0x08000000 +Owner" this._gui.Hwnd, "Haribol dock preview")
-    preview.BackColor := "202020"
-    preview.SetFont("s9 cE0E0E0", "Segoe UI")
-    preview.Add("Text", "x8 y6 w" inner " h18 0x4000", (entry.Request ? this._workspaceName(entry.Workspace) ": " : "") this._windows.TitleOf(entry.Hwnd))
-    height := 30, thumbnail := 0
+    preview.BackColor := "1C1C22"
+    preview.SetFont("s9 cEDEDED", "Segoe UI")
+    preview.Add("Text", "x10 y8 w" inner " h18 0x4000 BackgroundTrans", (entry.Request ? this._workspaceName(entry.Workspace) ": " : "") this._windows.TitleOf(entry.Hwnd))
+    height := 34, thumbnail := 0
     ; Windows has no picture of a minimized window, only a white card.
     if (!entry.Minimized) {
       DllCall("dwmapi\DwmRegisterThumbnail", "Ptr", preview.Hwnd, "Ptr", entry.Hwnd, "Ptr*", &thumbnail := 0)
@@ -350,27 +633,33 @@ class WorkspaceDock {
       sourceWidth := sourceSize & 0xFFFFFFFF, sourceHeight := sourceSize >> 32
       if (thumbnail && sourceWidth && sourceHeight) {
         pictureHeight := Min(WorkspaceDock.PREVIEW_HEIGHT, Round(inner * sourceHeight / sourceWidth))
-        pictureWidth := Round(pictureHeight * sourceWidth / sourceHeight), pictureLeft := 8 + (inner - pictureWidth) // 2
+        pictureWidth := Round(pictureHeight * sourceWidth / sourceHeight), pictureLeft := 10 + (inner - pictureWidth) // 2
         ; DWM_THUMBNAIL_PROPERTIES, packed. Flags: destination 1, opacity 4, visible 8.
         properties := Buffer(45, 0)
-        NumPut("UInt", 13, "Int", pictureLeft, "Int", 30, "Int", pictureLeft + pictureWidth, "Int", 30 + pictureHeight, properties)
+        NumPut("UInt", 13, "Int", pictureLeft, "Int", 32, "Int", pictureLeft + pictureWidth, "Int", 32 + pictureHeight, properties)
         NumPut("UChar", 255, "Int", 1, properties, 36)
         DllCall("dwmapi\DwmUpdateThumbnailProperties", "Ptr", thumbnail, "Ptr", properties)
-        height += pictureHeight + 8
+        height += pictureHeight + 10
       }
     }
-    ; Next to the icon, on the side away from the edge, inside the monitor.
-    WinGetPos(&controlX, &controlY, &controlWidth, &controlHeight, controlHwnd)
-    rect := this._rect, monitor := this._monitor()
+    metrics := this._metrics, place := this._place
+    along := 0
+    for cell in this._cells
+      along := cell.Entry = entry ? cell.A + cell.Length / 2 : along
+    away := WorkspaceDock.MARGIN + metrics.Thickness + metrics.Size * (metrics.Grow - 1) + 10
     switch this.Settings.Edge {
-      case "top": x := controlX + (controlWidth - width) // 2, y := rect.Bottom + 8
-      case "bottom": x := controlX + (controlWidth - width) // 2, y := rect.Top - 8 - height
-      case "right": x := rect.Left - 8 - width, y := controlY + (controlHeight - height) // 2
-      default: x := rect.Right + 8, y := controlY + (controlHeight - height) // 2
+      case "top": x := place.X + along - width // 2, y := place.Y + away
+      case "bottom": x := place.X + along - width // 2, y := place.Y + place.H - away - height
+      case "right": x := place.X + place.W - away - width, y := place.Y + along - height // 2
+      default: x := place.X + away, y := place.Y + along - height // 2
     }
+    monitor := this._monitor()
     x := Max(monitor.Left, Min(x, monitor.Left + monitor.Width - width)), y := Max(monitor.Top, Min(y, monitor.Top + monitor.Height - height))
-    preview.Show("NA x" x " y" y " w" width " h" height)
+    preview.Show("NA Hide x" x " y" y " w" width " h" height)
+    WinSetRegion("0-0 W" width " H" height " R16-16", preview.Hwnd)
+    preview.Show("NA")
     this._preview := {Gui: preview, Thumbnail: thumbnail}, this._previewEntry := entry
+    this._painted := ""
   }
 
   _hidePreview() {
@@ -378,8 +667,29 @@ class WorkspaceDock {
       if (this._preview.Thumbnail)
         DllCall("dwmapi\DwmUnregisterThumbnail", "Ptr", this._preview.Thumbnail)
       this._preview.Gui.Destroy()
+      this._painted := ""
     }
     this._preview := 0, this._previewEntry := 0
+  }
+
+  ; Moves start the frames; a release of a button on an icon clicks it.
+  _onMouse(wParam, lParam, msg, windowHwnd) {
+    if (!this._gui || windowHwnd != this._gui.Hwnd)
+      return
+    if (msg = 0x200) {
+      this._tick()
+      return
+    }
+    ; The canvas is the client area. Signed, a window can reach beyond a monitor.
+    canvasX := lParam << 48 >> 48, canvasY := lParam << 32 >> 48
+    entry := this._cellAt(this._pointOf(this._place.X + canvasX, this._place.Y + canvasY).Along)
+    if (!entry)
+      return 0
+    if (msg = 0x202)
+      this._onClick(entry)
+    else
+      this._onContextMenu(entry)
+    return 0
   }
 
   ; Like a button of the taskbar: the active window minimizes, another one comes. A request goes to its workspace.
@@ -409,11 +719,8 @@ class WorkspaceDock {
     }
   }
 
-  ; The commands of the overview menu that make sense without the map.
-  _onContextMenu(dock, control, *) {
-    entry := control ? this._items.Get(control.Hwnd, 0) : 0
-    if (!entry)
-      return
+  ; The commands of the overview menu that make sense without the map, and the color of the window.
+  _onContextMenu(entry) {
     windowHwnd := entry.Hwnd, commands := Menu()
     if (entry.Request) {
       commands.Add("Go to " StrReplace(this._workspaceName(entry.Workspace), "&", "&&"), (*) => this._open(entry))
@@ -432,12 +739,16 @@ class WorkspaceDock {
           targets.Add(StrReplace(this._workspaceName(A_Index), "&", "&&"), ((workspace, *) => this._switcher.MoveWindow(windowHwnd, workspace)).Bind(A_Index))
       }
       commands.Add("Move to", targets)
+    }
+    WindowColors.AddMenu(commands, windowHwnd)
+    if (!entry.Request) {
       commands.Add()
       commands.Add("Close", (*) => this._windows.Close(windowHwnd))
     }
     ; A menu needs the focus. Give it back afterwards to the window that had it, when the command left that window on the screen.
     before := this._windows.Foreground()
     this._isMenuOpen := true
+    this._hidePreview()
     try commands.Show()
     finally this._isMenuOpen := false
     if (this._windows.ProcessOf(this._windows.Foreground()) = ProcessExist() && this._windows.IsShown(before))
