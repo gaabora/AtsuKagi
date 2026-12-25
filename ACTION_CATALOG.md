@@ -64,6 +64,12 @@ Run App actions from schedules, intervals, idle state, battery state, power sour
 
 Schedules use five fields: minute, hour, day of month, month, and weekday. Intervals are stored in milliseconds and support `1000-59999 ms`.
 
+## ControlSurface
+
+A picture of a hardware control surface. Its buttons run Haribol actions from a Zone file, with or without the device.
+
+- **ToggleControlSurface()** - Open the on-screen control surface window, or close it when it is open.
+
 ## DeviceInput
 
 Map device keys, buttons, and wheel steps to Haribol actions.

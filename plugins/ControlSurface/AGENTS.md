@@ -1,0 +1,35 @@
+# Control Surface
+
+## Purpose
+
+- Shows an on-screen picture of a hardware control surface, for example PreSonus FaderPort. A press, a turn or a fader move on the picture runs Haribol actions from a Zone file. The device is not necessary.
+
+## Ownership
+
+- `../ControlSurface.ahk` owns the plugin descriptor, the `ToggleControlSurface` action, the tray item and the action dispatch for the page.
+- `ControlSurfaceView.ahk` owns the window: always on top, resizable, and with WS_EX_NOACTIVATE, so a click does not take the focus from the window the user works in and sent keys reach that window.
+- `ControlSurfaceFiles.ahk` reads the user Surface file and the user Zone file or folder (all `.zon` files, also in subfolders; the Zone name is the file name without extension). It returns texts and error texts for the person; it does not parse the format.
+- `ui/` owns the page. `ui/src/files/FaderPortV2.txt` and `ui/src/files/Home.zon` are the built-in texts, compiled into the page script. `FaderPortV2.txt` is a copy of the Surface text of Rachana (`src/app/control-surface-presets.ts`).
+- The Surface and Zone format, Zones, modifiers and gestures (hold 1 s, long hold 2 s, double press) belong to the shared module `@karatala/karatala-ts/control-surface`, and the picture to `UiControlSurface.svelte` of `@karatala/ui`. Change them in the shared repository.
+
+## Local Contracts
+
+- The page and the window talk through JSON messages only: page to host `{type: "ready"}` and `{type: "action", text}`; host to page `{type: "files", surface, zones: [{name, text}], errors}` and `{type: "actionError", text, error}`. The page gets no host function.
+- An empty `surface` or an empty `zones` list means the built-in text.
+- A Zone line for an action is: widget, the word `Haribol`, then the action text as in a hotkey, for example `Play Haribol RachanaCommand(play)`. The action text is one word of the format: put it in quotes when it has a space or a brace, with `\"` for a quote inside, for example `Master Haribol "RemapKeyTo({Volume_Mute})"`. `KeyLabel="..."` sets the button text.
+- `ui/src/haribol-host.ts` is the host of the core. Haribol has no tracks and no transport, so track actions (`TrackVolume`, `Play` and others) are reported as not available, and no button is lit by a command.
+- The plugin runs each action text through `App.RunActionWithResult(text, false)` and sends a failure back to the page, which shows it for 7 seconds.
+- The window is created at the first `ToggleControlSurface` and destroyed at close and at app suspend, so a closed window uses no WebView2 process. A changed file setting goes to the open page at once.
+- `ui/dist` is in Git. After a change in `ui/src` or in the shared packages, run `bun install` and `bun run build` in `ui/`. The three dist files are resources of the compiled program (`Haribol!.ahk`).
+
+## Open Work
+
+- [ ] MIDI input and output of the device. The page now works with the mouse only.
+- [ ] State of actions for button lights, for example Play of Rachana.
+- [ ] Actions for faders and encoders with a value, for example the system volume.
+- [ ] Check the window by eye in the running Haribol.
+
+## Verification
+
+- `bun test` and `bun run check` in `ui/` check the host, the built-in files and the problems list.
+- `tests/ControlSurfaceTests.ahk` checks `ControlSurfaceFiles` in a temp folder.

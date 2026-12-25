@@ -1,0 +1,10 @@
+/* Controls read these through the KoMandir roles in ui/src/theme.ts. */
+:root {
+  --ui-font-family: "Segoe UI", Tahoma, sans-serif;
+  --ui-font-normal: 13px;
+  --ui-font-small: 12px;
+  --ui-weight-normal: 400;
+  --ui-weight-strong: 600;
+  font: var(--ui-font-normal)/1.35 var(--ui-font-family);
+}
+html, body { margin: 0; height: 100%; overflow: hidden; }

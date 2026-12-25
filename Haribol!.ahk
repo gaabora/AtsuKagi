@@ -93,3 +93,6 @@ if (APP.Config.GENERAL.WelcomeMessage) {
 ;@Ahk2Exe-AddResource plugins\Workspaces\ui\dist\index.html, plugins\Workspaces\ui\dist\index.html
 ;@Ahk2Exe-AddResource plugins\Workspaces\ui\dist\overview.js, plugins\Workspaces\ui\dist\overview.js
 ;@Ahk2Exe-AddResource plugins\Workspaces\ui\dist\overview.css, plugins\Workspaces\ui\dist\overview.css
+;@Ahk2Exe-AddResource plugins\ControlSurface\ui\dist\index.html, plugins\ControlSurface\ui\dist\index.html
+;@Ahk2Exe-AddResource plugins\ControlSurface\ui\dist\surface.js, plugins\ControlSurface\ui\dist\surface.js
+;@Ahk2Exe-AddResource plugins\ControlSurface\ui\dist\surface.css, plugins\ControlSurface\ui\dist\surface.css

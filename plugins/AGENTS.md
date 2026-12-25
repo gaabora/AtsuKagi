@@ -47,6 +47,7 @@
 - `TextLocaleManager.SwitchKeyboardLayout()` uses `INPUTLANGCHANGE_FORWARD` for its no-argument next-layout action and the exact resolved active HKL for named switching.
 - `Automations` stores user records in `automations.json` beside the active config, stores battery samples in `automation-history.sqlite3`, and keeps interval values in milliseconds with a first-release minimum of `1000 ms`.
 - `DeviceInput` opens grouped device controls through `ShowDeviceInput` and stops every session through `PauseDeviceInput`. Its shared tray extension is registered in `OnPluginsReady`; callbacks use central action dispatch. Create the input backend only when opened. App suspend stops all input and actions; resume needs Start. Profiles, parallel sessions, binding policy, primary-keyboard proof, and native windows remain in `includes/`. Ordinary key suppression remains unavailable until its driver and recovery helper are verified.
+- `ControlSurface` shows an on-screen picture of a hardware control surface through `ToggleControlSurface` and a tray item. Its page runs the shared control surface core; the plugin only reads the user Surface and Zone files and runs the action texts that the page sends through central action dispatch. It creates the window at the first opening and destroys it at close and at app suspend. See `ControlSurface/AGENTS.md`.
 - `Rachana` sends `RachanaCommand` and `RachanaControl` to the running Rachana score editor: one synchronous POST to its loopback control API with short timeouts. It reads the session token from `<profile>\tmp\open-session.json` (standard folder `%LOCALAPPDATA%\Rachana`, or the `ProfileFolder` setting for a portable Rachana) and reads it again after status 403. After a failed connection it skips requests for 2 seconds and shows the same failure at most one time in 3 seconds. Rachana owns Zones, modifiers and hold rules; the plugin keeps no surface state and never starts Rachana.
 - `MetricsLogger` collects local system, app, and drive metrics only when enabled. Its tray action opens the local history report.
 - `SwapButtonsHandler` swaps or changes keys and mouse buttons by rules; it has no rules by default.
@@ -66,6 +67,7 @@
 ## Child DOX Index
 
 - [`Automations/AGENTS.md`](Automations/AGENTS.md): automation validation, scheduling, persistence, battery monitoring, and Windows system adapters.
+- [`ControlSurface/AGENTS.md`](ControlSurface/AGENTS.md): the on-screen control surface window, its page, Surface and Zone files.
 - [`MetricsLogger/AGENTS.md`](MetricsLogger/AGENTS.md): metrics sources, local history, and reports.
 - [`SwapButtonsHandler/AGENTS.md`](SwapButtonsHandler/AGENTS.md): key and button rules, hotkeys that follow them, and input safety.
 - [`Workspaces/AGENTS.md`](Workspaces/AGENTS.md): the small workspace plugin with switching and the overview, which replaces Synthetic Workspaces.

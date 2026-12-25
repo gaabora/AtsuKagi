@@ -38,6 +38,7 @@ testFiles := [
    "SyntheticWorkspacesOverviewInputTests.ahk",
    "TextToSpeechTests.ahk",
    "AutomationsTests.ahk",
+   "ControlSurfaceTests.ahk",
    "DeviceInputProfileTests.ahk",
    "DeviceInputRoutingTests.ahk",
    "DeviceInputBackendTests.ahk",

@@ -3,6 +3,7 @@
   "Automations",
   "DeviceInput",
   "MetricsLogger",
+  "Rachana",
   "RDPWindowHandler",
   "ShellMessageHook",
   "SwapButtonsHandler",
@@ -691,6 +692,148 @@
   {
    "actions": [
     {
+     "action": "RachanaCommand",
+     "category": "Rachana",
+     "description": "Run a Rachana command. It works also while the control surface of Rachana is off",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Rachana command",
+     "params": [
+      {
+       "control": "select",
+       "description": "The command ID, the same as after the word Rachana in a Zone file",
+       "key": "command",
+       "label": "Command",
+       "options": [
+        {
+         "label": "Play",
+         "value": "play"
+        },
+        {
+         "label": "Stop",
+         "value": "stop"
+        },
+        {
+         "label": "Record",
+         "value": "record-midi"
+        },
+        {
+         "label": "Metronome",
+         "value": "toggle-metronome"
+        },
+        {
+         "label": "Loop",
+         "value": "toggle-loop"
+        },
+        {
+         "label": "Undo",
+         "value": "undo"
+        },
+        {
+         "label": "Redo",
+         "value": "redo"
+        },
+        {
+         "label": "Previous track",
+         "value": "track-previous"
+        },
+        {
+         "label": "Next track",
+         "value": "track-next"
+        },
+        {
+         "label": "On-screen controller",
+         "value": "toggle-control-surface-screen"
+        }
+       ],
+       "rowText": "{}",
+       "type": "string",
+       "validation": {
+        "required": 1
+       }
+      }
+     ]
+    },
+    {
+     "action": "RachanaControl",
+     "category": "Rachana",
+     "description": "Press, turn or set a control of the Rachana control surface, the same as on the device. The Zones and modifiers of Rachana apply. Turn the control surface on in Rachana first; the device is not necessary",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Rachana control",
+     "params": [
+      {
+       "control": "select",
+       "description": "Give press to a key press and release to its release, so a held key works as a held button",
+       "key": "action",
+       "label": "Action",
+       "options": [
+        {
+         "label": "Press and release",
+         "value": "tap"
+        },
+        {
+         "label": "Press",
+         "value": "press"
+        },
+        {
+         "label": "Release",
+         "value": "release"
+        },
+        {
+         "label": "Turn",
+         "value": "turn"
+        },
+        {
+         "label": "Set value",
+         "value": "value"
+        }
+       ],
+       "type": "string",
+       "validation": {
+        "required": 1
+       }
+      },
+      {
+       "control": "text",
+       "description": "The widget name from the device description of Rachana, for example Play, Click, Shift, RotaryBig, Fader",
+       "key": "widget",
+       "label": "Control",
+       "options": [],
+       "rowText": "{}",
+       "type": "string",
+       "validation": {
+        "required": 1
+       }
+      },
+      {
+       "control": "number",
+       "default": 1,
+       "description": "For Turn: the number of steps, negative to the left. For Set value: a number from 0 to 1. Other actions do not use it",
+       "key": "amount",
+       "label": "Amount",
+       "options": [],
+       "type": "number",
+       "validation": {
+        "max": 64,
+        "min": -64,
+        "required": 0
+       }
+      }
+     ]
+    }
+   ],
+   "description": "Connection to the running Rachana",
+   "enabled": 1,
+   "icon": "icons10-puzzle",
+   "id": "Rachana",
+   "navOrder": 100,
+   "sections": [],
+   "title": "Rachana"
+  },
+  {
+   "actions": [
+    {
      "action": "ToggleSwapRules",
      "category": "",
      "description": "Turn all Swap Buttons Handler rules off, or on again",
@@ -754,12 +897,12 @@
        "label": "Layout",
        "options": [
         {
-         "value": "ENG",
-         "label": "English (ENG)"
+         "label": "Russian (RUS)",
+         "value": "RUS"
         },
         {
-         "value": "RUS",
-         "label": "Russian (RUS)"
+         "label": "English (ENG)",
+         "value": "ENG"
         }
        ],
        "type": "layout",
@@ -795,12 +938,12 @@
        "label": "First layout",
        "options": [
         {
-         "value": "EN",
-         "label": "English (EN)"
+         "label": "English (EN)",
+         "value": "EN"
         },
         {
-         "value": "RU",
-         "label": "Russian (RU)"
+         "label": "Russian (RU)",
+         "value": "RU"
         }
        ],
        "type": "layout",
@@ -815,12 +958,12 @@
        "label": "Second layout",
        "options": [
         {
-         "value": "EN",
-         "label": "English (EN)"
+         "label": "English (EN)",
+         "value": "EN"
         },
         {
-         "value": "RU",
-         "label": "Russian (RU)"
+         "label": "Russian (RU)",
+         "value": "RU"
         }
        ],
        "type": "layout",
@@ -847,12 +990,12 @@
        "label": "First layout",
        "options": [
         {
-         "value": "EN",
-         "label": "English (EN)"
+         "label": "English (EN)",
+         "value": "EN"
         },
         {
-         "value": "RU",
-         "label": "Russian (RU)"
+         "label": "Russian (RU)",
+         "value": "RU"
         }
        ],
        "type": "layout",
@@ -869,12 +1012,12 @@
        "label": "Second layout",
        "options": [
         {
-         "value": "EN",
-         "label": "English (EN)"
+         "label": "English (EN)",
+         "value": "EN"
         },
         {
-         "value": "RU",
-         "label": "Russian (RU)"
+         "label": "Russian (RU)",
+         "value": "RU"
         }
        ],
        "type": "layout",
@@ -1567,14 +1710,14 @@
        "default": "LShift",
        "description": "Hold this key during resize to also resize neighboring windows that share an edge",
        "key": "StickyResizeModifier",
+       "keyKind": "key",
        "label": "Sticky resize modifier",
        "options": [],
        "pluginId": "WinDrag",
        "scope": "plugin",
        "type": "hotkey",
        "validation": {},
-       "value": "LShift",
-       "keyKind": "key"
+       "value": "LShift"
       },
       {
        "control": "switch",
@@ -1600,14 +1743,14 @@
        "default": "LCtrl",
        "description": "Hold to snap the window into quick-position regions",
        "key": "QuickPositionHotkey",
+       "keyKind": "key",
        "label": "Quick position hotkey",
        "options": [],
        "pluginId": "WinDrag",
        "scope": "plugin",
        "type": "hotkey",
        "validation": {},
-       "value": "LCtrl",
-       "keyKind": "key"
+       "value": "LCtrl"
       }
      ],
      "id": "Movement",
@@ -3053,9 +3196,31 @@
     {
      "fields": [
       {
+       "control": "select",
+       "default": "window",
+       "description": "Window: the color of the window (auto from its icon, or set with a right click on the handle). Fixed: the colors below",
+       "key": "HandleColorSource",
+       "label": "Handle color source",
+       "options": [
+        {
+         "label": "Window",
+         "value": "window"
+        },
+        {
+         "label": "Fixed",
+         "value": "fixed"
+        }
+       ],
+       "pluginId": "WindowStash",
+       "scope": "plugin",
+       "type": "string",
+       "validation": {},
+       "value": "window"
+      },
+      {
        "control": "color",
        "default": "FF2D55",
-       "description": "Color of the stash handle",
+       "description": "Color of the stash handle, when the color source is Fixed",
        "key": "HandleColor",
        "label": "Handle color",
        "options": [],
@@ -3228,7 +3393,7 @@
       {
        "control": "color",
        "default": "6B8AFD",
-       "description": "Color of the animated rectangle shown instead of window content",
+       "description": "Color of the animated rectangle shown instead of window content, when the handle color source is Fixed",
        "key": "OverlayColor",
        "label": "Ghost color",
        "options": [],
@@ -3305,6 +3470,128 @@
    "id": "Workspaces",
    "navOrder": 100,
    "sections": [
+    {
+     "fields": [
+      {
+       "control": "checkbox",
+       "default": 1,
+       "description": "A small bar at the edge of the screen with the windows of the current workspace",
+       "key": "DockEnabled",
+       "label": "Dock",
+       "options": [],
+       "pluginId": "Workspaces",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 1
+      },
+      {
+       "control": "select",
+       "default": "left",
+       "description": "The edge of the primary monitor",
+       "key": "DockEdge",
+       "label": "Dock edge",
+       "options": [
+        {
+         "label": "Left",
+         "value": "left"
+        },
+        {
+         "label": "Top",
+         "value": "top"
+        },
+        {
+         "label": "Right",
+         "value": "right"
+        },
+        {
+         "label": "Bottom",
+         "value": "bottom"
+        }
+       ],
+       "pluginId": "Workspaces",
+       "scope": "plugin",
+       "type": "string",
+       "validation": {},
+       "value": "left"
+      },
+      {
+       "control": "range",
+       "default": 40,
+       "description": "",
+       "key": "DockIconSize",
+       "label": "Dock icon size (px)",
+       "options": [],
+       "pluginId": "Workspaces",
+       "scope": "plugin",
+       "type": "integer",
+       "validation": {
+        "max": 64,
+        "min": 16,
+        "step": 4
+       },
+       "value": 40
+      },
+      {
+       "control": "range",
+       "default": 150,
+       "description": "The size of the icon under the pointer. 100 is off",
+       "key": "DockMagnify",
+       "label": "Dock magnification (%)",
+       "options": [],
+       "pluginId": "Workspaces",
+       "scope": "plugin",
+       "type": "integer",
+       "validation": {
+        "max": 200,
+        "min": 100,
+        "step": 10
+       },
+       "value": 150
+      },
+      {
+       "control": "checkbox",
+       "default": 1,
+       "description": "Blur the windows behind the dock. Not in a remote session",
+       "key": "DockGlass",
+       "label": "Dock glass",
+       "options": [],
+       "pluginId": "Workspaces",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 1
+      },
+      {
+       "control": "checkbox",
+       "default": 1,
+       "description": "It comes when the pointer rests at the edge",
+       "key": "DockAutoHide",
+       "label": "Hide the dock",
+       "options": [],
+       "pluginId": "Workspaces",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 1
+      },
+      {
+       "control": "checkbox",
+       "default": 1,
+       "description": "When a window of another workspace takes the focus by itself, stay here and show it in the dock. The taskbar, Alt+Tab, the tray and the overview still switch",
+       "key": "FocusRequests",
+       "label": "Ask in the dock before a switch",
+       "options": [],
+       "pluginId": "Workspaces",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 1
+      }
+     ],
+     "id": "Dock",
+     "title": "Dock"
+    },
     {
      "fields": [
       {
@@ -3396,21 +3683,21 @@
        "default": "!+",
        "description": "Hold these keys and press W, A, S, D, or two of them for a corner",
        "key": "SwitchModifier",
+       "keyKind": "modifiers",
        "label": "Switch keys",
        "options": [],
        "pluginId": "Workspaces",
        "scope": "plugin",
        "type": "string",
        "validation": {},
-       "value": "!+",
-       "keyKind": "modifiers"
+       "value": "!+"
       },
       {
        "control": "range",
        "default": 150,
-       "description": "Zero opens and closes the overview at once",
+       "description": "How long the overview zooms in and out. Zero opens and closes it at once",
        "key": "OverviewAnimationMs",
-       "label": "Overview zoom (ms)",
+       "label": "Overview open and close time (ms)",
        "options": [],
        "pluginId": "Workspaces",
        "scope": "plugin",

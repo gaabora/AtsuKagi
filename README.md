@@ -45,6 +45,7 @@ Notes:
 | `TouchGesturesSimulator` | Mouse-driven touch gesture simulation | Stable |
 | `TextLocaleManager` | Keyboard layout switching and text layout conversion | Stable |
 | `Automations` | Scheduled and conditional actions, battery monitoring, OSD tools, and safe window tasks | Available |
+| `ControlSurface` | On-screen picture of a hardware control surface; its buttons run Haribol actions from a Zone file | New; mouse only, no MIDI yet |
 | `TextToSpeech` | Windows SAPI speech support placeholder | Experimental |
 | `SwapButtonsHandler` | Future mouse button remapping | Experimental |
 | `ShellMessageHook` | Low-level shell window event hooks | Experimental |

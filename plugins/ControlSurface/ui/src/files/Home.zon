@@ -1,0 +1,22 @@
+@Zone { Version=2 Role=Home }
+// The built-in Zone of the Haribol control surface window. Copy this file, change it and set its path in the Control Surface settings.
+// A button line is: widget, the word Haribol, then one Haribol action as in a hotkey, for example: Stop Haribol RachanaCommand(stop)
+// Put the action in quotes when it has a space or a brace, with \" for a quote inside: Master Haribol "RemapKeyTo({Volume_Mute})"
+// KeyLabel="..." sets the text on the button. (Hold)+, (DoublePress)+ and [Shift]+ work as in a ReaControlSurface Zone.
+
+Shift Modifier Shift Mode=Momentary
+
+Play Haribol RachanaCommand(play) KeyLabel="Play"
+Stop Haribol RachanaCommand(stop) KeyLabel="Stop"
+Record Haribol RachanaCommand(record-midi) KeyLabel="Record"
+Loop Haribol RachanaCommand(toggle-loop) KeyLabel="Loop"
+Click Haribol RachanaCommand(toggle-metronome) KeyLabel="Metronome"
+
+Prev Haribol RachanaCommand(track-previous) KeyLabel="Track up"
+Next Haribol RachanaCommand(track-next) KeyLabel="Track down"
+[Shift]+Prev Haribol RachanaCommand(undo) KeyLabel="Undo"
+[Shift]+Next Haribol RachanaCommand(redo) KeyLabel="Redo"
+
+Master Haribol "RemapKeyTo({Volume_Mute})" KeyLabel="Mute sound"
+(Decrease)+RotaryBig Haribol "RemapKeyTo({Volume_Down})" KeyLabel="Volume"
+(Increase)+RotaryBig Haribol "RemapKeyTo({Volume_Up})" KeyLabel="Volume"
