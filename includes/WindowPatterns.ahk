@@ -94,7 +94,7 @@ class WindowReader {
     return ""
   }
 
-  ; Visible windows with a title, the front one first, without the windows of this app.
+  ; Visible windows with a title, the front one first, without the windows of this app: {program, title, hwnd}.
   static OpenWindows() {
     found := []
     ownProcess := DllCall("GetCurrentProcessId", "UInt")
@@ -102,7 +102,7 @@ class WindowReader {
       try {
         if (!DllCall("IsWindowVisible", "Ptr", hwnd) || WindowInfo.IsCloaked(hwnd) || WinGetPID("ahk_id " hwnd) = ownProcess || this.ClassName(hwnd) = "Progman")
           continue
-        found.Push({program: this.Program(hwnd), title: this.Title(hwnd)})
+        found.Push({program: this.Program(hwnd), title: this.Title(hwnd), hwnd: hwnd})
       }
     }
     return found

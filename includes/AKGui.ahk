@@ -1,6 +1,7 @@
 #Include SettingsWindowBounds.ahk
 #Include ..\lib\WebViewHost.ahk
 #Include ..\lib\WindowInfo.ahk
+#Include WindowColorSettings.ahk
 
 class AKGui extends AKBase {
   static PREFERRED_APP_MODE := { Default: 0, AllowDark: 1, ForceDark: 2, ForceLight: 3, Max: 4 }
@@ -22,6 +23,7 @@ class AKGui extends AKBase {
   _settingsNormalBounds := 0
   _settingsPositionCallback := 0
   _settingsExitCallback := 0
+  _windowColors := 0
 
   __New(App) {
     this.App := App
@@ -107,6 +109,10 @@ class AKGui extends AKBase {
     functions["GetOpenWindows"] := (wv, *) => this.App.GetOpenWindowsForSettings()
     functions["SaveWindowList"] := (wv, oldName:="", name:="", windowsJson:="[]") => this.App.SaveWindowList(oldName, name, windowsJson)
     functions["DeleteWindowList"] := (wv, name:="") => this.App.DeleteWindowList(name)
+    ; New settings page (ui/): the Window colors page. The colors are in lib/WindowLook.ahk; a change reaches the page by _windowColorsChanged.
+    functions["GetWindowColors"] := (wv, *) => this._windowColorSettings().ListJson()
+    functions["SetWindowColor"] := (wv, program:="", color:="") => this._windowColorSettings().SetJson(program, color)
+    functions["PickWindowColor"] := (wv, program:="") => this._windowColorSettings().PickJson(program)
     ; New settings page (ui/): the theme editor.
     functions["GetThemeFiles"] := (wv, *) => this.App.GetThemeFilesForSettings()
     functions["SaveOwnTheme"] := (wv, text:="") => this.App.SaveOwnTheme(text)
@@ -589,6 +595,21 @@ class AKGui extends AKBase {
     js .= "  }`n"
     js .= "})();`n"
     try this._settingsGui.ExecuteScriptAsync(js)
+  }
+
+  ; Made at the first use. Its listener tells an open settings page about every color change, also one from the dock or the stash.
+  _windowColorSettings() {
+    if (!this._windowColors) {
+      this._windowColors := WindowColorSettings(this.App._windows)
+      WindowColors.Listeners.Push((*) => this._windowColorsChanged())
+    }
+    return this._windowColors
+  }
+
+  _windowColorsChanged() {
+    if (this._settingsGui = 0)
+      return
+    try this._settingsGui.ExecuteScriptAsync("window.SettingsPageBridge && window.SettingsPageBridge.windowColorsChanged && window.SettingsPageBridge.windowColorsChanged()")
   }
 
   _openDevTools() {
