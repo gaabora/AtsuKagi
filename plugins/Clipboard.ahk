@@ -2,10 +2,13 @@
 #Include Clipboard\ClipboardStore.ahk
 #Include Clipboard\ClipboardFiles.ahk
 #Include Clipboard\ClipboardPanel.ahk
+#Include Clipboard\ClipboardImages.ahk
+#Include Clipboard\ImageExports.ahk
+#Include Clipboard\Windows\ClipboardImage.ahk
 #Include Clipboard\Windows\ClipboardSystem.ahk
 #Include Clipboard\Windows\DataProtection.ahk
 
-; The clipboard history: records each copied text and file list, keeps probable secrets in an encrypted file of their own, and pastes an entry from a side panel.
+; The clipboard history: records each copied text, picture and file list, takes screenshots, keeps probable secrets in an encrypted file of their own, and pastes an entry from a side panel.
 class Clipboard extends AKPlugin {
   static SAVE_DELAY_MS := 1500
   static CLEANUP_MS := 60000
@@ -13,31 +16,42 @@ class Clipboard extends AKPlugin {
   static OWN_WRITE_MS := 2000
   ; After a paste the panel that stays open takes the focus again.
   static REFOCUS_MS := 120
+  ; The user has this long to select a region of the screen. A picture on the clipboard in this time is the screenshot.
+  static REGION_MS := 60000
+  static EDIT_CHECK_MS := 2000
+  ; The largest preview in the page, in pixels.
+  static PREVIEW_WIDTH := 1000
+  static PREVIEW_HEIGHT := 1400
   ; How long a secret entry stays, in seconds, for each value of SecretKeep.
   static KEEP_SECONDS := Map("10m", 600, "1h", 3600, "1d", 86400, "7d", 604800, "30d", 2592000)
   ; The settings that the buttons of the panel change.
   static PANEL_SETTINGS := ["OpenAt", "TwoPanes", "Paused"]
   ; These messages of the page read or change a secret, so they need the password when one is set.
-  static SECRET_MESSAGES := ["paste", "copy", "reveal"]
+  static SECRET_MESSAGES := ["paste", "copy", "reveal", "image", "open", "saveAs"]
 
   __DescribePlugin() {
     return Map(
-      "plugin", Map("id", "Clipboard", "title", "Clipboard", "description", "A history of copied texts and files in a side panel, with an encrypted place for passwords", "category", "Utility"),
+      "plugin", Map("id", "Clipboard", "title", "Clipboard", "description", "A history of copied texts, pictures and files in a side panel, screenshots, and an encrypted place for passwords", "category", "Utility"),
       "page", Map("description", "Clipboard history, secrets and the panel", "icon", "icons10-copy"),
       "config", [
         Map("key", "Paused", "label", "Pause recording", "description", "New copies are not recorded. The panel still pastes the old entries", "type", "boolean", "control", "checkbox", "default", false, "section", "History"),
         Map("key", "HistoryLimit", "label", "Entries to keep", "description", "Older entries go away. Favorite and pinned entries always stay and do not count", "type", "integer", "control", "range", "default", 500, "validation", Map("min", 50, "max", 2000, "step", 50), "section", "History"),
+        Map("key", "ImageLimit", "label", "Pictures to keep", "description", "Pictures need more space on the disk, so they have their own limit. Zero records no pictures except your screenshots. Favorite and pinned ones always stay", "type", "integer", "control", "range", "default", 100, "validation", Map("min", 0, "max", 500, "step", 10), "section", "History"),
         Map("key", "ExcludedPrograms", "label", "Programs without recording", "description", "Program file names with commas between them. A copy from these programs is not recorded. Copies that a program marks as private are never recorded", "type", "string", "default", "KeePass.exe, KeePassXC.exe, 1Password.exe, Bitwarden.exe", "section", "History"),
-        Map("key", "EncryptHistory", "label", "Encrypt the history file", "description", "Windows encrypts clipboard-history.json for your account: only you on this computer can read it. Without this the file is plain text", "type", "boolean", "control", "checkbox", "default", false, "section", "History"),
+        Map("key", "EncryptHistory", "label", "Encrypt the history file", "description", "Windows encrypts clipboard-history.json and the pictures for your account: only you on this computer can read them. Without this they are plain files", "type", "boolean", "control", "checkbox", "default", false, "section", "History"),
         Map("key", "DetectSecrets", "label", "Find passwords and keys", "description", "A copy that looks like a password, an access key or a card number becomes a secret entry. The file of the secret entries (clipboard-secrets.json) is always encrypted, and the panel shows such an entry with a lock. You can also mark an entry by hand", "type", "boolean", "control", "checkbox", "default", true, "section", "Secrets"),
         Map("key", "SecretKeep", "label", "Remove secret entries after", "description", "Favorite and pinned entries stay", "type", "string", "control", "select", "options", [Map("value", "10m", "label", "10 minutes"), Map("value", "1h", "label", "1 hour"), Map("value", "1d", "label", "1 day"), Map("value", "7d", "label", "7 days"), Map("value", "30d", "label", "30 days"), Map("value", "never", "label", "Never")], "default", "1d", "section", "Secrets"),
         Map("key", "SecretUnlockMinutes", "label", "Ask for the password again after (minutes)", "description", "Only with a password for the secret entries. Set the password with the lock button of the panel", "type", "integer", "control", "range", "default", 5, "validation", Map("min", 1, "max", 60, "step", 1), "section", "Secrets"),
+        Map("key", "ScreenshotAfter", "label", "After a screenshot", "description", "The picture is in the history and on the clipboard in any case", "type", "string", "control", "select", "options", [Map("value", "menu", "label", "Show a menu at the pointer"), Map("value", "editor", "label", "Open in the first editor"), Map("value", "panel", "label", "Open the clipboard panel"), Map("value", "nothing", "label", "Nothing more")], "default", "menu", "section", "Screenshots"),
+        Map("key", "ImageEditors", "label", "Picture editors", "description", "Name=program with semicolons between them, for example: Paint=mspaint.exe; GIMP=C:\Program Files\GIMP\gimp.exe. An editor gets a copy. When you save there, the changed picture comes back as a new entry", "type", "string", "default", "Paint=mspaint.exe", "section", "Screenshots"),
+        Map("key", "ScreenshotFolder", "label", "Save each screenshot to this folder", "description", "The full path of a folder. Empty: the screenshots are only in the history", "type", "string", "default", "", "section", "Screenshots"),
         Map("key", "OpenAt", "label", "Panel place", "description", "At the right edge of the monitor with the pointer, or next to the pointer", "type", "string", "control", "select", "options", [Map("value", "edge", "label", "Screen edge"), Map("value", "mouse", "label", "Next to the pointer")], "default", "edge", "section", "Panel"),
         Map("key", "TwoPanes", "label", "Two panes", "description", "The list and the details of the selected entry side by side. Ctrl+E in the panel", "type", "boolean", "control", "checkbox", "default", false, "section", "Panel")
       ],
       "actions", [
         Map("action", "ToggleClipboardPanel", "label", "Open or close the clipboard panel", "description", "Enter pastes the selected entry into the window that was active. Ctrl+1 to Ctrl+9 paste by number, Escape closes", "params", []),
-        Map("action", "ToggleClipboardRecording", "label", "Pause or continue clipboard recording", "description", "While paused, new copies are not recorded", "params", [])
+        Map("action", "ToggleClipboardRecording", "label", "Pause or continue clipboard recording", "description", "While paused, new copies are not recorded", "params", []),
+        Map("action", "TakeScreenshot", "label", "Take a screenshot", "description", "The picture goes to the clipboard and its history, also while recording is paused. The setting After a screenshot decides what comes next", "params", [Map("name", "area", "label", "Area", "description", "region: select a part of the screen; window: the active window; monitor: the monitor with the pointer", "type", "string", "control", "select", "options", [Map("value", "region", "label", "Region"), Map("value", "window", "label", "Active window"), Map("value", "monitor", "label", "Monitor")], "default", "region")])
       ]
     )
   }
@@ -48,6 +62,12 @@ class Clipboard extends AKPlugin {
     this._secretsPath := A_ScriptDir "\clipboard-secrets.json"
     this._files := ClipboardFiles(DataProtection)
     this._store := ClipboardStore()
+    this._images := ClipboardImages(A_ScriptDir "\clipboard-images", DataProtection)
+    this._exports := ImageExports(A_Temp "\Haribol\clipboard")
+    this._exports.Clean()
+    this._editTimer := ObjBindMethod(this, "_takeEdited")
+    ; Until this time the next picture on the clipboard is a screenshot of this program.
+    this._regionUntil := 0, this._regionSource := 0
     this._panel := 0
     this._isPreparing := false
     this._ownText := "", this._ownUntil := 0
@@ -59,7 +79,7 @@ class Clipboard extends AKPlugin {
     this._saveTimer := ObjBindMethod(this, "_save")
     this._load(this._historyPath, false)
     this._load(this._secretsPath, true)
-    if (this._store.Trim(this.Config["HistoryLimit"]) + this._expire())
+    if (this._trim() + this._expire())
       this._saveSoon(false), this._saveSoon(true)
     OnClipboardChange(ObjBindMethod(this, "_onClipboardChange"))
     SetTimer(ObjBindMethod(this, "_cleanup"), Clipboard.CLEANUP_MS)
@@ -67,9 +87,10 @@ class Clipboard extends AKPlugin {
   }
 
   OnConfigChanged(key, value) {
-    if (key = "HistoryLimit" && this._store.Trim(value))
-      this._saveSoon(false), this._saveSoon(true)
-    else if (key = "EncryptHistory") {
+    if (key = "HistoryLimit" || key = "ImageLimit") {
+      if (this._trim())
+        this._saveSoon(false), this._saveSoon(true)
+    } else if (key = "EncryptHistory") {
       this._unsaved[false] := true
       this._save()
     } else if (key = "SecretKeep")
@@ -80,6 +101,13 @@ class Clipboard extends AKPlugin {
   }
 
   ToggleClipboardPanel() {
+    if (this._panel && this._panel.IsOpen)
+      this._panel.Close()
+    else
+      this._openPanel()
+  }
+
+  _openPanel(selectId := "") {
     if (this._isPreparing)
       return
     if (!this._panel) {
@@ -87,14 +115,129 @@ class Clipboard extends AKPlugin {
       try this._panel := ClipboardPanel(ObjBindMethod(this, "_onMessage"), () => this._panel.Close(false))
       finally this._isPreparing := false
     }
-    if (this._panel.IsOpen) {
-      this._panel.Close()
-      return
-    }
     this._panel.IsOpen := true
     this._postState()
-    this._panel.Open(this.Config["OpenAt"] = "mouse", this.Config["TwoPanes"])
+    this._panel.Open(this.Config["OpenAt"] = "mouse", this.Config["TwoPanes"], selectId)
   }
+
+  TakeScreenshot(area := "region") {
+    source := ClipboardSystem.Active()
+    if (area = "region") {
+      this._regionUntil := A_TickCount + Clipboard.REGION_MS, this._regionSource := source
+      ClipboardSystem.StartRegionSelection()
+      return
+    }
+    picture := area = "window" ? this._windowPicture() : this._monitorPicture()
+    if (!picture) {
+      this.ShowInfo("The screenshot did not work", "Clipboard", 3000, "warning")
+      return
+    }
+    this._own(picture.Hash)
+    ClipboardImage.ToClipboard(picture.Bytes)
+    this._screenshot(picture, source)
+  }
+
+  _windowPicture() {
+    frame := (activeHwnd := WinExist("A")) ? WindowInfo.ReadDwmFrame(activeHwnd) : 0
+    return frame ? ClipboardImage.FromScreen(frame.left, frame.top, frame.right - frame.left, frame.bottom - frame.top) : 0
+  }
+
+  _monitorPicture() {
+    previousMode := A_CoordModeMouse
+    CoordMode("Mouse", "Screen")
+    MouseGetPos(&pointerX, &pointerY)
+    CoordMode("Mouse", previousMode)
+    monitor := WindowInfo.Monitors()[Max(1, WindowInfo.MonitorAt(pointerX, pointerY))]
+    return ClipboardImage.FromScreen(monitor.left, monitor.top, monitor.right - monitor.left, monitor.bottom - monitor.top)
+  }
+
+  ; Records the screenshot and does what the settings say.
+  _screenshot(picture, source) {
+    clip := this._addPicture(picture, "Screenshot", source)
+    if (!clip)
+      return
+    folder := Trim(this.Config["ScreenshotFolder"])
+    if (folder != "") {
+      try {
+        DirCreate(folder)
+        ImageExports.Write(RTrim(folder, "\") "\Screenshot " FormatTime(, "yyyy-MM-dd HH-mm-ss") ".png", picture.Bytes)
+      } catch Error as writeError
+        this._warn("The screenshot could not be saved to " folder, writeError)
+    }
+    switch this.Config["ScreenshotAfter"] {
+      case "menu": this._showPictureMenu(clip)
+      case "editor": this._openPicture(clip, 1)
+      case "panel": (this._panel && this._panel.IsOpen) ? 0 : this._openPanel(clip["id"])
+    }
+  }
+
+  _showPictureMenu(clip) {
+    commands := Menu()
+    for index, editor in ImageExports.Editors(this.Config["ImageEditors"])
+      commands.Add("Open in " StrReplace(editor.Name, "&", "&&"), this._menuCommand("_openPicture", clip, index))
+    commands.Add("Open in the default program", this._menuCommand("_openPicture", clip, 0))
+    commands.Add("Save as...", this._menuCommand("_savePictureAs", clip))
+    commands.Add()
+    commands.Add("Show in the clipboard panel", (*) => this._openPanel(clip["id"]))
+    commands.Add("Delete", (*) => this._remove([clip["id"]]))
+    commands.Show()
+  }
+
+  _menuCommand(methodName, params*) => (*) => this.%methodName%(params*)
+
+  ; Opens a copy of the picture. editorNumber 0 is the default program of Windows for PNG files.
+  _openPicture(clip, editorNumber) {
+    editors := ImageExports.Editors(this.Config["ImageEditors"])
+    try {
+      path := this._exports.Add(this._images.Read(clip["image"]), "Clipboard " FormatTime(, "yyyy-MM-dd HH-mm-ss"), clip["secret"] != "")
+      if (editorNumber >= 1 && editorNumber <= editors.Length)
+        Run('"' editors[editorNumber].Program '" "' path '"')
+      else
+        Run('"' path '"')
+      SetTimer(this._editTimer, Clipboard.EDIT_CHECK_MS)
+    } catch Error as openError
+      this._warn("The picture could not be opened. Check the setting Picture editors", openError)
+  }
+
+  _savePictureAs(clip) {
+    path := FileSelect("S16", "Picture " FormatTime(, "yyyy-MM-dd HH-mm-ss") ".png", "Save the picture", "PNG (*.png)")
+    if (path = "")
+      return
+    try ImageExports.Write(RegExMatch(path, "i)\.png$") ? path : path ".png", this._images.Read(clip["image"]))
+    catch Error as writeError
+      this._warn("The picture could not be saved", writeError)
+  }
+
+  ; A copy that an editor saved comes back as a new entry.
+  _takeEdited() {
+    for changed in this._exports.TakeChanged() {
+      if (picture := ClipboardImage.FromBytes(changed.Bytes))
+        this._addPicture(picture, "Edited picture", {Name: "", Path: ""}, changed.IsSecret ? "manual" : "")
+    }
+    if (!this._exports.HasWatched)
+      SetTimer(this._editTimer, 0)
+  }
+
+  ; Records a picture. Returns the entry, or 0 when the file could not be written.
+  _addPicture(picture, caption, source, secret := "") {
+    try this._images.Save(picture.Hash, picture.Bytes, secret != "" || this.Config["EncryptHistory"])
+    catch Error as writeError {
+      this._warn("The picture could not be saved in the history", writeError)
+      return 0
+    }
+    clip := this._store.Add("image", caption " " picture.Width " x " picture.Height, source.Name, source.Path, Clipboard.Now(), secret, picture)
+    this._trim()
+    this._changed()
+    return clip
+  }
+
+  _warn(text, thrown) {
+    this.App.outputDebugLine(AKApp.LOG_WARNING, text ": " thrown.Message, Map("source", "Clipboard"))
+    this.ShowInfo(text, "Clipboard", 6000, "warning")
+  }
+
+  ; Returns the number of removed entries.
+  _trim() => this._store.Trim(this.Config["HistoryLimit"]) + this._store.Trim(Max(1, this.Config["ImageLimit"]), "image")
 
   ToggleClipboardRecording() {
     this.App.SavePluginSetting("Clipboard", "Paused", jsongo.Stringify(this.Config["Paused"] ? 0 : 1))
@@ -114,7 +257,11 @@ class Clipboard extends AKPlugin {
   }
 
   _onClipboardChange(dataType) {
-    ; 1: the clipboard has text or files.
+    ; 1: the clipboard has text or files. 2: other data, for example a picture.
+    if (dataType = 2) {
+      this._onPicture()
+      return
+    }
     if (dataType != 1 || this.Config["Paused"])
       return
     captured := ClipboardSystem.Read()
@@ -131,10 +278,31 @@ class Clipboard extends AKPlugin {
     kind := captured.Kind = "file" ? "file" : ClipboardStore.KindOf(captured.Text)
     secret := (kind != "file" && this.Config["DetectSecrets"]) ? SensitiveText.KindOf(captured.Text) : ""
     clip := this._store.Add(kind, captured.Text, source.Name, source.Path, Clipboard.Now(), secret)
-    this._store.Trim(this.Config["HistoryLimit"])
+    this._trim()
     ; The limit can remove an entry of the other file.
     this._saveSoon(false), this._saveSoon(true)
     this._postState()
+  }
+
+  _onPicture() {
+    isScreenshot := A_TickCount < this._regionUntil
+    if (!isScreenshot && (this.Config["Paused"] || !this.Config["ImageLimit"]) || ClipboardSystem.IsPrivate())
+      return
+    source := ClipboardSystem.Source()
+    if (!isScreenshot && ArrayContains(Clipboard.ProgramNames(this.Config["ExcludedPrograms"]), StrLower(source.Name)))
+      return
+    picture := ClipboardImage.FromClipboard()
+    if (!picture)
+      return
+    if (this._ownText == picture.Hash && A_TickCount < this._ownUntil) {
+      this._ownText := ""
+      return
+    }
+    if (isScreenshot) {
+      this._regionUntil := 0
+      this._screenshot(picture, this._regionSource)
+    } else
+      this._addPicture(picture, "Picture", source)
   }
 
   ; Runs each minute: removes old secret entries.
@@ -152,6 +320,11 @@ class Clipboard extends AKPlugin {
       content := this._files.Read(path)
       if (content)
         this._store.Load(content, isSecret)
+      ; An entry without its picture file is of no use.
+      for clip in this._store.Clips.Clone() {
+        if (clip["kind"] = "image" && !this._images.Know(clip["image"]))
+          this._store.Remove(clip["id"])
+      }
     } catch Error as readError {
       asidePath := ""
       try asidePath := ClipboardFiles.SetAside(path)
@@ -180,13 +353,23 @@ class Clipboard extends AKPlugin {
       catch Error as writeError
         this.App.outputDebugLine(AKApp.LOG_ERROR, "The clipboard file " path " could not be saved: " writeError.Message, Map("source", "Clipboard"))
     }
+    wanted := this._store.Images()
+    if (this.Config["EncryptHistory"]) {
+      for hash in wanted
+        wanted[hash] := true
+    }
+    try this._images.Sync(wanted)
+    catch Error as syncError
+      this.App.outputDebugLine(AKApp.LOG_ERROR, "The folder of the clipboard pictures could not be updated: " syncError.Message, Map("source", "Clipboard"))
   }
 
   ; The entries for the page. A secret entry goes without its text.
   _postState() {
     if (!this._panel || !this._panel.IsOpen)
       return
-    clips := [], programs := []
+    clips := [], programs := [], editors := []
+    for editor in ImageExports.Editors(this.Config["ImageEditors"])
+      editors.Push(editor.Name)
     for clip in this._store.Clips {
       shown := clip.Clone()
       if (clip["secret"] != "")
@@ -194,7 +377,7 @@ class Clipboard extends AKPlugin {
       clips.Push(shown)
       programs.Push(clip["program"])
     }
-    settings := Map("openAt", this.Config["OpenAt"], "twoPanes", this.Config["TwoPanes"] ? 1 : 0, "paused", this.Config["Paused"] ? 1 : 0, "keepOpen", this._panel.KeepOpen ? 1 : 0, "hasPassword", this._store.Password ? 1 : 0, "unlocked", this._isUnlocked() ? 1 : 0)
+    settings := Map("openAt", this.Config["OpenAt"], "twoPanes", this.Config["TwoPanes"] ? 1 : 0, "paused", this.Config["Paused"] ? 1 : 0, "keepOpen", this._panel.KeepOpen ? 1 : 0, "hasPassword", this._store.Password ? 1 : 0, "unlocked", this._isUnlocked() ? 1 : 0, "editors", editors)
     this._panel.Post("state", "clips", clips, "groups", this._store.Groups, "settings", settings)
     this._panel.PostIcons(programs)
   }
@@ -213,7 +396,13 @@ class Clipboard extends AKPlugin {
     switch type {
       case "close": this._panel.Close()
       case "paste": clip ? this._paste(clip, message.Get("text", "")) : 0
-      case "copy": clip ? this._write(clip["kind"], clip["text"]) : 0
+      case "copy": clip ? this._write(clip) : 0
+      case "image": clip ? this._postPicture(clip) : 0
+      case "open", "saveAs":
+        if (!clip || clip["kind"] != "image")
+          return
+        this._panel.Close(false)
+        type = "open" ? this._openPicture(clip, message.Get("editor", 0)) : this._savePictureAs(clip)
       case "reveal": clip ? this._panel.Post("secret", "id", id, "text", clip["text"]) : 0
       case "update": this._update(clip, message.Get("fields", 0))
       case "remove": this._remove(message.Get("ids", 0))
@@ -270,15 +459,39 @@ class Clipboard extends AKPlugin {
     this._changed()
   }
 
-  ; Puts the entry on the clipboard. The clipboard event that follows is not a new copy.
-  _write(kind, text) {
-    this._ownText := text, this._ownUntil := A_TickCount + Clipboard.OWN_WRITE_MS
-    ClipboardSystem.Write(kind, text)
+  _postPicture(clip) {
+    if (clip["kind"] != "image")
+      return
+    url := ""
+    try url := ClipboardImage.Preview(this._images.Read(clip["image"]), Clipboard.PREVIEW_WIDTH, Clipboard.PREVIEW_HEIGHT)
+    this._panel.Post("image", "id", clip["id"], "url", url)
+  }
+
+  ; Puts the entry on the clipboard, or the changed text of it. False when it did not work.
+  _write(clip, text := "") {
+    if (clip["kind"] = "image" && text = "") {
+      try {
+        this._own(clip["image"])
+        return ClipboardImage.ToClipboard(this._images.Read(clip["image"]))
+      } catch Error as readError {
+        this._warn("The picture could not be read", readError)
+        return false
+      }
+    }
+    this._own(text != "" ? text : clip["text"])
+    ClipboardSystem.Write(text != "" ? "text" : clip["kind"], text != "" ? text : clip["text"])
+    return true
+  }
+
+  ; The clipboard event with this text, or with the picture of this hash, comes from Haribol: it is not a new copy.
+  _own(content) {
+    this._ownText := content, this._ownUntil := A_TickCount + Clipboard.OWN_WRITE_MS
   }
 
   ; text is the changed text of "Paste as", or "".
   _paste(clip, text) {
-    this._write(text != "" ? "text" : clip["kind"], text != "" ? text : clip["text"])
+    if (!this._write(clip, text))
+      return
     target := this._panel.Target
     if (!this._panel.KeepOpen)
       this._panel.Close(false)

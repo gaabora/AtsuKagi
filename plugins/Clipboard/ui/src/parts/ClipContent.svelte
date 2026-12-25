@@ -9,12 +9,22 @@
   let { clip, model, lines = 3, full = false, imageHeight = 96 }: { clip: Clip; model: ClipboardModel; lines?: number; full?: boolean; imageHeight?: number } = $props();
   const hidden = $derived(model.isHidden(clip));
   const text = $derived(model.textOf(clip));
+
+  // A preview is loaded when the entry comes into view, so a long history opens fast.
+  function whenVisible(node: HTMLElement, id: string) {
+    const observer = new IntersectionObserver(entries => { if (entries.some(entry => entry.isIntersecting)) { model.loadImage(id); observer.disconnect(); } }, { rootMargin: "200px" });
+    observer.observe(node);
+    return { update(nextId: string) { if (nextId !== id) { id = nextId; observer.disconnect(); observer.observe(node); } }, destroy: () => observer.disconnect() };
+  }
 </script>
 
 {#if hidden}
   <span class="masked"><Icon path={icons.lock} size={14} /><span class="dots">{maskedText(clip)}</span><span class="secret-kind">{secretLabels[clip.secret] ?? "Secret"}</span></span>
 {:else if clip.kind === "image"}
-  <img class="image" src={clip.image} alt={clip.text} style:max-height={full ? "none" : `${imageHeight}px`} draggable="false" />
+  <span class="image-place" use:whenVisible={clip.id}>
+    {#if model.images.get(clip.id)}<img class="image" src={model.images.get(clip.id)} alt={text} style:max-height={full ? "none" : `${imageHeight}px`} draggable="false" />
+    {:else}<span class="image-wait" style:height={`${Math.min(imageHeight, clip.height ?? imageHeight)}px`}>{model.images.has(clip.id) ? "The picture could not be read" : ""}</span>{/if}
+  </span>
 {:else if clip.kind === "color"}
   <span class="color"><span class="swatch" style:background={text}></span><code>{text}</code></span>
 {:else if clip.kind === "file"}
@@ -36,6 +46,8 @@
   .masked { display: inline-flex; align-items: center; gap: 6px; color: var(--karatala-color-muted); }
   .dots { letter-spacing: 2px; }
   .secret-kind { font-size: var(--ui-font-small); }
+  .image-place { display: block; }
+  .image-wait { display: grid; place-items: center; border-radius: 4px; background: color-mix(in srgb, var(--karatala-color-text) 6%, transparent); color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
   .image { display: block; max-width: 100%; border-radius: 4px; object-fit: contain; }
   .color { display: inline-flex; align-items: center; gap: 8px; }
   .swatch { width: 22px; height: 22px; border-radius: 5px; box-shadow: inset 0 0 0 1px rgb(127 127 127 / 40%); }

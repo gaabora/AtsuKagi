@@ -11,7 +11,6 @@ export interface Clip {
   text: string;
   /** Number of characters. For a secret entry the page knows only this. */
   length: number;
-  image?: string;
   width?: number;
   height?: number;
   source: SourceApp;
@@ -32,4 +31,4 @@ export interface ClipGroup { id: string; name: string; color: string }
 
 export type KindFilter = "all" | ClipKind;
 
-export interface PanelSettings { openAt: "edge" | "mouse"; twoPanes: boolean; paused: boolean; keepOpen: boolean; hasPassword: boolean; unlocked: boolean }
+export interface PanelSettings { openAt: "edge" | "mouse"; twoPanes: boolean; paused: boolean; keepOpen: boolean; hasPassword: boolean; unlocked: boolean; /** Names of the picture editors in the settings. */ editors: string[] }

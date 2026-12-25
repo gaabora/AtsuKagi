@@ -66,10 +66,12 @@ Schedules use five fields: minute, hour, day of month, month, and weekday. Inter
 
 ## Clipboard
 
-A history of copied texts and files in a side panel, with an encrypted place for passwords.
+A history of copied texts, pictures and files in a side panel, screenshots, and an encrypted place for passwords.
 
 - **ToggleClipboardPanel()** - Enter pastes the selected entry into the window that was active. Ctrl+1 to Ctrl+9 paste by number, Escape closes.
 - **ToggleClipboardRecording()** - While paused, new copies are not recorded.
+- **TakeScreenshot(area=region)** - The picture goes to the clipboard and its history, also while recording is paused. The setting After a screenshot decides what comes next.
+  - `area` (string) `region`, `window`, `monitor`: region: select a part of the screen; window: the active window; monitor: the monitor with the pointer.
 
 ## ControlSurface
 

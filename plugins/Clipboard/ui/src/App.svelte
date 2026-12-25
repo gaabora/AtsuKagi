@@ -36,6 +36,7 @@
     { id: "home", label: "Home", icon: icons.home, collection: "all", kind: "all" },
     { id: "favorites", label: "Favorites", icon: icons.favoriteOff, collection: "favorites", kind: "all" },
     { id: "secrets", label: "Secrets", icon: model.settings.hasPassword && model.settings.unlocked ? icons.lockOpen : icons.lock, collection: "secrets", kind: "all" },
+    { id: "images", label: "Pictures", icon: kindIcons.image, collection: "all", kind: "image" },
     { id: "links", label: "Links", icon: kindIcons.link, collection: "all", kind: "link" },
     { id: "files", label: "Files", icon: kindIcons.file, collection: "all", kind: "file" },
     { id: "code", label: "Code", icon: kindIcons.code, collection: "all", kind: "code" },
@@ -132,6 +133,7 @@
             <span class="meta-right">{relativeTime(clip.copiedAt, model.now)}<SourceBadge source={clip.source} icon={model.icons.get(clip.source.program)} size={16} /></span>
           </div>
           <div class="hover-actions">
+            {#if clip.kind === "image"}<Button variant="icon" filled={false} label={`Open in ${model.settings.editors[0] ?? "the default program"}`} onclick={event => { event.stopPropagation(); model.openImage(clip.id, model.settings.editors.length ? 1 : 0); }}><Icon path={icons.openIn} size={15} /></Button>{/if}
             {#if clip.sensitive}<Button variant="icon" filled={false} label={model.isHidden(clip) ? "Show value" : "Hide value"} onclick={event => { event.stopPropagation(); model.toggleRevealed(clip.id); }}><Icon path={model.isHidden(clip) ? icons.show : icons.hide} size={15} /></Button>{/if}
             <Button variant="icon" filled={false} label={clip.favorite ? "Remove from Favorites" : "Add to Favorites"} onclick={event => { event.stopPropagation(); model.toggleFavorite(clip.id); }}><Icon path={clip.favorite ? icons.favorite : icons.favoriteOff} size={15} /></Button>
             <Button variant="icon" filled={false} label="Copy" onclick={event => { event.stopPropagation(); model.copy(clip.id); }}><Icon path={icons.copy} size={15} /></Button>

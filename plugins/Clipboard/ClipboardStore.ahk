@@ -1,5 +1,5 @@
 ; The entries of the clipboard history in memory and their text for the two files. No operating system call.
-; An entry is a Map: "id", "kind" (text, link, color, code, file), "text", "source" (program name), "program" (path of the program file), "copiedAt" (seconds since 1970, UTC), "copyCount", "favorite", "pinned", "groups" (ids), "note", "secret" ("" or the kind of the secret).
+; An entry is a Map: "id", "kind" (text, link, color, code, file, image), "text", "source" (program name), "program" (path of the program file), "copiedAt" (seconds since 1970, UTC), "copyCount", "favorite", "pinned", "groups" (ids), "note", "secret" ("" or the kind of the secret). An entry of the kind image also has "image" (the hash of its file, see ClipboardImages.ahk), "width" and "height"; its text is only a caption.
 ; Clips has the newest entry first. A favorite or pinned entry is protected: the limit and the cleanup never remove it.
 class ClipboardStore {
   ; The fields of an entry that the user can change.
@@ -31,10 +31,10 @@ class ClipboardStore {
     return "text"
   }
 
-  ; Records a copy. The same text again moves the old entry to the top. secret is "" or the kind of the secret. Returns the entry.
-  Add(kind, text, source, program, now, secret := "") {
+  ; Records a copy. The same text again moves the old entry to the top. secret is "" or the kind of the secret. picture is {Hash, Width, Height} for an image. Returns the entry.
+  Add(kind, text, source, program, now, secret := "", picture := 0) {
     for index, clip in this.Clips {
-      if (clip["text"] == text && clip["kind"] = kind) {
+      if (clip["kind"] = kind && (picture ? clip["image"] = picture.Hash : clip["text"] == text)) {
         this.Clips.RemoveAt(index)
         clip["copiedAt"] := now, clip["copyCount"] += 1, clip["source"] := source, clip["program"] := program
         this.Clips.InsertAt(1, clip)
@@ -42,6 +42,8 @@ class ClipboardStore {
       }
     }
     clip := Map("id", this._newId(), "kind", kind, "text", text, "source", source, "program", program, "copiedAt", now, "copyCount", 1, "favorite", 0, "pinned", 0, "groups", [], "note", "", "secret", secret)
+    if (picture)
+      clip["image"] := picture.Hash, clip["width"] := picture.Width, clip["height"] := picture.Height
     this.Clips.InsertAt(1, clip)
     return clip
   }
@@ -87,12 +89,12 @@ class ClipboardStore {
 
   static IsProtected(clip) => clip["favorite"] || clip["pinned"]
 
-  ; Removes the oldest entries that are not protected, until not more than limit of them stay. Returns the number of removed entries.
-  Trim(limit) {
+  ; Removes the oldest entries that are not protected, until not more than limit of them stay. With a kind it counts and removes only entries of that kind. Returns the number of removed entries.
+  Trim(limit, kind := "") {
     kept := 0, removed := 0, index := 1
     while (index <= this.Clips.Length) {
       clip := this.Clips[index]
-      if (ClipboardStore.IsProtected(clip) || ++kept <= limit) {
+      if (kind != "" && clip["kind"] != kind || ClipboardStore.IsProtected(clip) || ++kept <= limit) {
         index += 1
         continue
       }
@@ -107,6 +109,16 @@ class ClipboardStore {
 
   ; Removes all entries that are not protected.
   ClearUnprotected() => this._removeWhere((clip) => !ClipboardStore.IsProtected(clip))
+
+  ; The pictures of all entries as a Map: hash -> true when the entry is a secret.
+  Images() {
+    images := Map()
+    for clip in this.Clips {
+      if (clip["kind"] = "image")
+        images[clip["image"]] := clip["secret"] != ""
+    }
+    return images
+  }
 
   HasSecrets() {
     for clip in this.Clips {
@@ -150,6 +162,9 @@ class ClipboardStore {
     for saved in clips {
       if (!(saved is Map) || !saved.Has("text") || !saved.Has("kind") || IsObject(saved["text"]))
         continue
+      isImage := saved["kind"] = "image"
+      if (isImage && !(saved.Has("image") && !IsObject(saved["image"]) && IsInteger(saved.Get("width", "")) && IsInteger(saved.Get("height", ""))))
+        continue
       secret := saved.Get("secret", "")
       ; An entry in the wrong file keeps the protection of the file it came from.
       if (isSecret && secret = "")
@@ -158,6 +173,8 @@ class ClipboardStore {
         secret := ""
       copiedAt := saved.Get("copiedAt", 0), copyCount := saved.Get("copyCount", 1), groups := saved.Get("groups", 0)
       this.Clips.Push(Map("id", this._newId(), "kind", "" saved["kind"], "text", "" saved["text"], "source", "" saved.Get("source", ""), "program", "" saved.Get("program", ""), "copiedAt", IsInteger(copiedAt) ? Integer(copiedAt) : 0, "copyCount", IsInteger(copyCount) ? Integer(copyCount) : 1, "favorite", saved.Get("favorite", 0) ? 1 : 0, "pinned", saved.Get("pinned", 0) ? 1 : 0, "groups", groups is Array ? groups : [], "note", "" saved.Get("note", ""), "secret", "" secret))
+      if (isImage)
+        clip := this.Clips[this.Clips.Length], clip["image"] := "" saved["image"], clip["width"] := Integer(saved["width"]), clip["height"] := Integer(saved["height"])
       loaded += 1
     }
     this._sort()

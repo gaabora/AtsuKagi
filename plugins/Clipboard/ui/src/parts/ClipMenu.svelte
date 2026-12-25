@@ -31,6 +31,13 @@
       {/each}
     </ContextSubmenu>
   {/if}
+  {#if clip.kind === "image"}
+    <ContextSubmenu label="Open in">
+      {#each model.settings.editors as editor, idx}<Button role="menuitem" onclick={run(() => model.openImage(clip.id, idx + 1))}><span class="ui-menu-caption">{editor}</span></Button>{/each}
+      <Button role="menuitem" onclick={run(() => model.openImage(clip.id, 0))}><span class="ui-menu-caption">Default program</span></Button>
+    </ContextSubmenu>
+    <Button role="menuitem" onclick={run(() => model.saveImageAs(clip.id))}><Icon path={icons.save} size={16} /><span class="ui-menu-caption">Save as…</span></Button>
+  {/if}
   <ContextSubmenu label="Groups">
     {#each model.groups as group (group.id)}
       <Button role="menuitemcheckbox" aria-checked={clip.groups.includes(group.id)} onclick={run(() => model.toggleGroup(clip.id, group.id))}>

@@ -58,6 +58,14 @@
         {#each textChanges as change (change.id)}<Button flat title={change.example} onclick={() => model.paste(clip.id, change.id)}>{change.label}</Button>{/each}
       </div>
     {/if}
+    {#if clip.kind === "image"}
+      <div class="changes" aria-label="Open in">
+        <span class="changes-label">Open in</span>
+        {#each model.settings.editors as editor, idx}<Button flat onclick={() => model.openImage(clip.id, idx + 1)}>{editor}</Button>{/each}
+        <Button flat onclick={() => model.openImage(clip.id, 0)}>Default program</Button>
+        <Button flat onclick={() => model.saveImageAs(clip.id)}>Save as…</Button>
+      </div>
+    {/if}
     <div class="actions">
       {#if editing}
         <Button onclick={() => editing = false}>Cancel</Button>

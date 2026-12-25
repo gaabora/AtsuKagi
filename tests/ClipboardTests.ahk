@@ -8,6 +8,9 @@
 #Include ..\plugins\Clipboard\ClipboardFiles.ahk
 #Include ..\plugins\Clipboard\ClipboardPanel.ahk
 #Include ..\plugins\Clipboard\Windows\DataProtection.ahk
+#Include ..\plugins\Clipboard\Windows\ClipboardImage.ahk
+#Include ..\plugins\Clipboard\ClipboardImages.ahk
+#Include ..\plugins\Clipboard\ImageExports.ahk
 
 if (A_Args.Length && A_Args[1] = "--cli") {
    Yunit.Use(YunitStdOut).Test(ClipboardTests)
@@ -151,6 +154,70 @@ class ClipboardTests {
       Yunit.assert(place.Left = 1920 - ClipboardPanel.WIDTH && place.Top = 1040 - ClipboardPanel.MOUSE_HEIGHT)
       place := ClipboardPanel.PlaceFor({X: -700, Y: 10}, {left: -800, top: 0, right: 0, bottom: 600}, 1, false, true)
       Yunit.assert(place.Left = -800 && place.Width = 800 && place.Height = 600)
+   }
+
+   PictureEntriesHaveTheirOwnLimit() {
+      loop 3
+         this.store.Add("image", "Picture 10 x 10", "", "", A_Index, "", {Hash: "hash" A_Index, Width: 10, Height: 10})
+      this.store.Add("text", "plain", "", "", 4)
+      again := this.store.Add("image", "Picture 10 x 10", "", "", 5, "", {Hash: "hash1", Width: 10, Height: 10})
+      Yunit.assert(this.store.Clips.Length = 4 && again["copyCount"] = 2)
+      Yunit.assert(this.store.Trim(2, "image") = 1 && this.store.Clips.Length = 3)
+      again["secret"] := "manual"
+      images := this.store.Images()
+      Yunit.assert(images.Count = 2 && images["hash1"] && !images["hash3"])
+      loaded := ClipboardStore()
+      Yunit.assert(loaded.Load(this.store.Content(true), true) = 1 && loaded.Clips[1]["image"] = "hash1" && loaded.Clips[1]["width"] = 10)
+      Yunit.assert(loaded.Load(Map("clips", [Map("kind", "image", "text", "no file")]), false) = 0)
+   }
+
+   PictureFilesFollowTheEntries() {
+      hash := ClipboardTests._testHash("a"), other := ClipboardTests._testHash("b")
+      folder := this.directory "\images", plainPath := folder "\" hash ".png", protectedPath := folder "\" hash ".bin"
+      bytes := Buffer(1000, 7)
+      images := ClipboardImages(folder, DataProtection)
+      images.Save(hash, bytes, false)
+      Yunit.assert(FileExist(plainPath) && !FileExist(protectedPath) && images.Read(hash).Size = 1000)
+      images.Sync(Map(hash, true))
+      Yunit.assert(!FileExist(plainPath) && FileExist(protectedPath) && NumGet(images.Read(hash), 999, "UChar") = 7)
+      FileAppend("x", folder "\" other ".png")
+      ; A picture that no loaded entry named stays.
+      images.Sync(Map())
+      Yunit.assert(!FileExist(protectedPath) && FileExist(folder "\" other ".png"))
+      Yunit.assert(images.Know(other) && !images.Know(hash) && !images.Know("..\" other))
+   }
+
+   static _testHash(digit) {
+      text := ""
+      loop 64
+         text .= digit
+      return text
+   }
+
+   EditedCopiesComeBack() {
+      editors := ImageExports.Editors("Paint=mspaint.exe; `"C:\My Tools\edit.exe`";; Empty=")
+      Yunit.assert(editors.Length = 2 && editors[1].Name = "Paint" && editors[2].Name = "edit" && editors[2].Program = "C:\My Tools\edit.exe")
+      exports := ImageExports(this.directory "\exports")
+      first := exports.Add(Buffer(10, 1), "Picture", true), second := exports.Add(Buffer(10, 1), "Picture", false)
+      Yunit.assert(first != second && exports.TakeChanged().Length = 0)
+      ImageExports.Write(first, Buffer(20, 2))
+      changed := exports.TakeChanged()
+      Yunit.assert(changed.Length = 1 && changed[1].IsSecret && changed[1].Bytes.Size = 20 && exports.TakeChanged().Length = 0)
+      FileDelete(first), FileDelete(second)
+      exports.TakeChanged()
+      Yunit.assert(!exports.HasWatched)
+   }
+
+   PngDataIsRead() {
+      ; A red picture of 1 x 1 pixel, then 4 bytes that do not belong to it.
+      png := DataProtection._fromBase64("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==")
+      longer := Buffer(png.Size + 4, 0)
+      DllCall("RtlMoveMemory", "Ptr", longer, "Ptr", png, "UPtr", png.Size)
+      Yunit.assert(ClipboardImage.PngSize(longer.Ptr, longer.Size) = png.Size && ClipboardImage.PngSize(longer.Ptr, png.Size - 1) = 0)
+      picture := ClipboardImage.FromBytes(png)
+      Yunit.assert(picture.Width = 1 && picture.Height = 1 && ClipboardImages.IsHash(picture.Hash))
+      Yunit.assert(InStr(ClipboardImage.Preview(png, 100, 100), "data:image/png;base64,iVBOR") = 1)
+      Yunit.assert(ClipboardImage.FromBytes(Buffer(50, 1)) = 0 && ClipboardImage.Preview(Buffer(50, 1), 10, 10) = "")
    }
 
    WindowsEncryptsAndHashes() {

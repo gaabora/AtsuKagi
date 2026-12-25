@@ -40,17 +40,24 @@ class ClipboardSystem {
 
   ; The program that copied, as {Name, Path}: the owner of the clipboard, else the active window. Name has no ".exe". Both are "" when Windows does not tell.
   static Source() {
-    for windowHwnd in [DllCall("GetClipboardOwner", "Ptr"), WinExist("A")] {
-      if (!windowHwnd)
-        continue
-      try {
-        path := WinGetProcessPath(windowHwnd)
-        SplitPath(path, , , , &name)
-        return {Name: name, Path: path}
-      }
+    owner := ClipboardSystem._programOf(DllCall("GetClipboardOwner", "Ptr"))
+    return owner.Name != "" ? owner : ClipboardSystem.Active()
+  }
+
+  ; The program of the active window, in the same form.
+  static Active() => ClipboardSystem._programOf(WinExist("A"))
+
+  static _programOf(windowHwnd) {
+    try {
+      path := WinGetProcessPath(windowHwnd)
+      SplitPath(path, , , , &name)
+      return {Name: name, Path: path}
     }
     return {Name: "", Path: ""}
   }
+
+  ; Starts the region selection of Windows. The picture comes to the clipboard when the user is done.
+  static StartRegionSelection() => Run("ms-screenclip:")
 
   ; Puts a text or a list of files (one path in each line) on the clipboard.
   static Write(kind, text) {

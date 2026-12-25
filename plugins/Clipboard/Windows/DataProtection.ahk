@@ -5,26 +5,32 @@ class DataProtection {
 
   ; The encrypted text as Base64.
   static Protect(text) {
-    plain := DataProtection._utf8(text)
+    encrypted := DataProtection.ProtectBytes(DataProtection._utf8(text))
+    return DataProtection._toBase64(encrypted, encrypted.Size)
+  }
+
+  ; The text of Protect. It throws when the data is damaged or belongs to another user or computer.
+  static Unprotect(base64) {
+    plain := DataProtection.UnprotectBytes(DataProtection._fromBase64(base64))
+    return StrGet(plain, plain.Size, "UTF-8")
+  }
+
+  ; The same for a Buffer. The result is a Buffer.
+  static ProtectBytes(plain) {
     DataProtection._blob(source := Buffer(A_PtrSize * 2, 0), plain)
     result := Buffer(A_PtrSize * 2, 0)
     ; CRYPTPROTECT_UI_FORBIDDEN.
     if (!DllCall("crypt32\CryptProtectData", "Ptr", source, "Ptr", 0, "Ptr", 0, "Ptr", 0, "Ptr", 0, "UInt", 1, "Ptr", result, "Int"))
       throw OSError(A_LastError, "CryptProtectData")
-    return DataProtection._takeBase64(result)
+    return DataProtection._takeBytes(result)
   }
 
-  ; The text of Protect. It throws when the data is damaged or belongs to another user or computer.
-  static Unprotect(base64) {
-    encrypted := DataProtection._fromBase64(base64)
+  static UnprotectBytes(encrypted) {
     DataProtection._blob(source := Buffer(A_PtrSize * 2, 0), encrypted)
     result := Buffer(A_PtrSize * 2, 0)
     if (!DllCall("crypt32\CryptUnprotectData", "Ptr", source, "Ptr", 0, "Ptr", 0, "Ptr", 0, "Ptr", 0, "UInt", 1, "Ptr", result, "Int"))
       throw OSError(A_LastError, "CryptUnprotectData")
-    size := NumGet(result, 0, "UInt"), address := NumGet(result, A_PtrSize, "Ptr")
-    text := StrGet(address, size, "UTF-8")
-    DllCall("LocalFree", "Ptr", address)
-    return text
+    return DataProtection._takeBytes(result)
   }
 
   ; 16 random bytes as Base64, for PasswordHash.
@@ -63,11 +69,12 @@ class DataProtection {
   }
 
   ; Reads a DATA_BLOB that Windows made, and frees its memory.
-  static _takeBase64(blob) {
+  static _takeBytes(blob) {
     size := NumGet(blob, 0, "UInt"), address := NumGet(blob, A_PtrSize, "Ptr")
-    text := DataProtection._toBase64(address, size)
+    bytes := Buffer(size)
+    DllCall("RtlMoveMemory", "Ptr", bytes, "Ptr", address, "UPtr", size)
     DllCall("LocalFree", "Ptr", address)
-    return text
+    return bytes
   }
 
   static _toBase64(data, size) {

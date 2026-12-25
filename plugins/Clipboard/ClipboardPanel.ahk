@@ -39,7 +39,8 @@ class ClipboardPanel {
   Hwnd => this._gui.Hwnd
 
   ; Shows the panel at the right edge of the monitor with the pointer, or next to the pointer.
-  Open(atMouse, isWide) {
+  ; The page selects the entry selectId, or the first one.
+  Open(atMouse, isWide, selectId := "") {
     activeHwnd := WinExist("A")
     if (activeHwnd != this._gui.Hwnd)
       this.Target := activeHwnd
@@ -51,7 +52,7 @@ class ClipboardPanel {
     this.IsOpen := true
     this.Place(atMouse, isWide)
     this._gui.Control.wvc.MoveFocus(0)
-    this.Post("show")
+    this.Post("show", "id", selectId)
   }
 
   ; Sets the place and the size again, for example after a change of the settings. The panel must be open.

@@ -19,3 +19,4 @@ native/target/
 workspaces.state
 clipboard-history.json*
 clipboard-secrets.json*
+clipboard-images/

@@ -13,7 +13,7 @@ const groupColors = ["#c86dd7", "#e8a33d", "#2aabee", "#ef7272", "#5fb878", "#9a
 export class ClipboardModel {
   clips = $state<Clip[]>([]);
   groups = $state<ClipGroup[]>([]);
-  settings = $state<PanelSettings>({ openAt: "edge", twoPanes: false, paused: false, keepOpen: false, hasPassword: false, unlocked: true });
+  settings = $state<PanelSettings>({ openAt: "edge", twoPanes: false, paused: false, keepOpen: false, hasPassword: false, unlocked: true, editors: [] });
   query = $state("");
   kind = $state<KindFilter>("all");
   collection = $state<Collection>("all");
@@ -25,6 +25,9 @@ export class ClipboardModel {
   /** The texts of secret entries that the user asked to see. They go away when the panel hides. */
   revealed = $state<Map<string, string>>(new Map());
   icons = $state<Map<string, string>>(new Map());
+  /** Previews of the pictures by entry id. "" when Haribol! could not read the file. */
+  images = $state<Map<string, string>>(new Map());
+  private asked = new Set<string>();
   passwordAsk = $state<PasswordAsk | null>(null);
   now = $state(Date.now());
   /** Goes up at each open of the panel, so the view can take the focus. */
@@ -46,14 +49,16 @@ export class ClipboardModel {
         this.groups = message.groups;
         this.settings = message.settings;
         this.now = Date.now();
-        if (!message.settings.unlocked && this.revealed.size) this.revealed = new Map();
+        if (!message.settings.unlocked) this.hideSecrets();
         if (!this.groups.some(group => group.id === this.collection) && !["all", "favorites", "pinned", "secrets"].includes(this.collection)) this.collection = "all";
       } else if (message.type === "show") {
-        this.query = ""; this.kind = "all"; this.collection = "all"; this.selectedId = null; this.previewOpen = false; this.setSelectionMode(false);
+        this.query = ""; this.kind = "all"; this.collection = "all"; this.selectedId = message.id || null; this.previewOpen = false; this.setSelectionMode(false);
         this.now = Date.now();
         this.shown += 1;
+      } else if (message.type === "image") {
+        this.images = new Map(this.images).set(message.id, message.url);
       } else if (message.type === "hide") {
-        this.revealed = new Map();
+        this.hideSecrets();
         this.passwordAsk = null;
       } else if (message.type === "secret") {
         this.revealed = new Map(this.revealed).set(message.id, message.text);
@@ -66,6 +71,31 @@ export class ClipboardModel {
       }
     });
     send({ type: "ready" });
+  }
+
+  /** Forgets the texts and pictures of the secret entries. */
+  private hideSecrets(): void {
+    if (this.revealed.size) this.revealed = new Map();
+    const secretIds = this.clips.filter(clip => clip.sensitive && this.asked.has(clip.id)).map(clip => clip.id);
+    if (!secretIds.length) return;
+    const images = new Map(this.images);
+    for (const id of secretIds) { images.delete(id); this.asked.delete(id); }
+    this.images = images;
+  }
+
+  /** Asks for the preview of a picture, once for each entry. */
+  loadImage(id: string): void {
+    if (this.asked.has(id)) return;
+    this.asked.add(id);
+    send({ type: "image", id });
+  }
+
+  openImage(id: string, editor: number): void {
+    send({ type: "open", id, editor });
+  }
+
+  saveImageAs(id: string): void {
+    send({ type: "saveAs", id });
   }
 
   private inCollection(clip: Clip, collection: Collection): boolean {
@@ -259,7 +289,7 @@ export class ClipboardModel {
   }
 
   lock(): void {
-    this.revealed = new Map();
+    this.hideSecrets();
     send({ type: "lock" });
   }
 
