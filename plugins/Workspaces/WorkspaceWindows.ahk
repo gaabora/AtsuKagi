@@ -154,8 +154,8 @@ class WorkspaceWindows {
     return frame.Left <= monitor.left && frame.Top <= monitor.top && frame.Left + frame.Width >= monitor.right && frame.Top + frame.Height >= monitor.bottom && !WindowLists.FitsBuiltIn(windowHwnd)
   }
 
-  ; A key of Haribol ran less than a second ago: a window that gets the focus now is a choice of the user.
-  RecentHotkey() => A_TimeSinceThisHotkey >= 0 && A_TimeSinceThisHotkey < 1000
+  ; A key of Haribol ran less than a second ago: a window that gets the focus now is a choice of the user. Before the first key the value is empty.
+  RecentHotkey() => IsNumber(A_TimeSinceThisHotkey) && A_TimeSinceThisHotkey >= 0 && A_TimeSinceThisHotkey < 1000
 
   ; The difference between the frame and the part that the user sees (without the invisible resize border).
   InsetsOf(window) {

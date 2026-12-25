@@ -398,6 +398,11 @@ class WorkspacesTests {
     Yunit.Assert(rebooted.OnScreen() = "11")
   }
 
+  T32_NoKeyOfHaribolYetIsNoRecentKey() {
+    ; Before the first key A_TimeSinceThisHotkey is empty, and a focus change must not throw.
+    Yunit.Assert(WorkspaceWindows().RecentHotkey() = false, "no key yet")
+  }
+
   T30_AWindowThatTakesTheFocusItselfAsksInsteadOfASwitch() {
     windows := FakeWindows(1, 2)
     switcher := WorkspaceSwitcher(windows)
