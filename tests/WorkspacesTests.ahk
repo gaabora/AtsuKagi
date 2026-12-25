@@ -459,10 +459,12 @@ class WorkspacesTests {
         }
       }
       Yunit.Assert(opened.Length = 1 && opened[1] = 3 && !dock._requests.Length && !dock._isShown, "a click on the request opens its window")
+      switcher.MoveWindow(2, 4)
       dock.Request(3, 4)
+      dock.Request(2, 4)
       switcher.Switch(4)
       dock.Refresh()
-      Yunit.Assert(!dock._requests.Length, "a request is done when the user is on its workspace")
+      Yunit.Assert(!dock._requests.Length, "two requests are done when the user is on their workspace")
     } finally dock.Stop()
   }
 

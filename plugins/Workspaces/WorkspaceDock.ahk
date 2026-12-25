@@ -140,8 +140,9 @@ class WorkspaceDock {
 
   ; A request is done when the user is on its workspace, or when its window closed.
   _dropHandled() {
-    loop this._requests.Length {
-      idx := this._requests.Length - A_Index + 1
+    count := this._requests.Length
+    loop count {
+      idx := count - A_Index + 1
       workspace := this._switcher.WorkspaceOf(this._requests[idx].Hwnd)
       if (!this._windows.Exists(this._requests[idx].Hwnd) || workspace = 0 || workspace = this._switcher.Active)
         this._requests.RemoveAt(idx)
