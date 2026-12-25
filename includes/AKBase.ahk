@@ -146,11 +146,11 @@ class AKBase {
       AKBase._writeLogLine(entry)
   }
 
-  ; Handle flushes the write buffer, so a crash loses no line.
+  ; Reading Handle flushes the write buffer, so a crash loses no line (AKAppTests T26a checks it). A bare "file.Handle" would be a method call and throw.
   static _writeLogLine(entry) {
     try {
       AKBase._logFile.Write(entry["time"] " " AKBase._logLevelToString(entry["level"]) (entry.Has("source") ? " [" entry["source"] "]" : "") " " entry["text"] "`r`n")
-      AKBase._logFile.Handle
+      flushed := AKBase._logFile.Handle
     }
   }
 

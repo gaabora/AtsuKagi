@@ -597,6 +597,10 @@ class AKAppTests {
          AKBase._bufferLogMessage("before the file", AKBase.LOG_INFO)
          AKBase.SetLogFile(true, folder)
          AKBase._bufferLogMessage("in the file", AKBase.LOG_WARNING, Map("source", "test"))
+         onDisk := ""
+         loop files folder "\haribol-*.log"
+            onDisk .= FileRead(A_LoopFilePath, "UTF-8")
+         Yunit.assert(InStr(onDisk, "in the file"), "a line is on the disk at once, before the file closes")
          AKBase.SetLogFile(false, folder)
          AKBase._bufferLogMessage("after the file", AKBase.LOG_INFO)
          names := []
