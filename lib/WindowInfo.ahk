@@ -26,4 +26,15 @@ class WindowInfo {
     }
     return 0
   }
+
+  ; Each monitor as {index, left, top, right, bottom, workArea}. workArea is {left, top, right, bottom} of the part without the taskbar.
+  static Monitors() {
+    monitors := []
+    Loop MonitorGetCount() {
+      MonitorGet(A_Index, &left, &top, &right, &bottom)
+      MonitorGetWorkArea(A_Index, &workLeft, &workTop, &workRight, &workBottom)
+      monitors.Push({index: A_Index, left: left, top: top, right: right, bottom: bottom, workArea: {left: workLeft, top: workTop, right: workRight, bottom: workBottom}})
+    }
+    return monitors
+  }
 }

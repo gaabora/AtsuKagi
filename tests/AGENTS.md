@@ -14,6 +14,7 @@
 - `HotkeyExclusionsTests.ahk` checks the window matcher, the exclusions of hotkeys, their saves, the shared window lists and the binding with fake windows and a fake `Hotkey`/`HotIf`. It sets no hotkey and reads no window.
 - `ThemeFilesTests.ahk` checks theme names and theme files in its own temp folder.
 - `WebViewHostTests.ahk` checks the limits of `lib/WebViewHost.ahk` with a fake WebView and no window: only the listed host functions, no open `gui` or `global` object after each navigation, the allowed pages, and no frames, new windows or downloads. It also reads the two settings pages and fails when a page calls a host function that `AKGui` does not list.
+- `WindowInfoTests.ahk` checks `lib/WindowInfo.ahk` on the real monitors and on one hidden window of its own: the monitor list with work areas, the monitor at a point, and the answers for a failed read. It shows no window and sends no input.
 - `CliWarnings.ahk` sends default load warnings to stdout without changing the main script path. `RunAllTests.ahk` injects it for validation and execution, and skips a suite if its load check reports a warning or error.
 - Scripts that tests, probes, or Haribol start as their own process use `#NoTrayIcon`. `Yunit.ahk` has it for every suite. A stopped process leaves its icon in the notification area until the pointer goes over it. Only the main program has an icon.
 - `CliWarningsTests.ahk` uses small test-owned scripts to check warning capture and unchanged script paths and arguments.

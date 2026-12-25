@@ -279,6 +279,7 @@ IsButtonPressed(buttonName) {
   return GetKeyState(buttonName, 'P') == 1
 }
 
+; Not WindowInfo.MonitorAt: this function finds the monitor by its work area and counts the right and bottom edge as inside.
 GetCurrentScreenBorders(&CurrentScreenLeft, &CurrentScreenRight, &CurrentScreenTop, &CurrentScreenBottom) {
   MouseGetPos(&xMouse, &yMouse)
   MonitorCount := MonitorGetCount()

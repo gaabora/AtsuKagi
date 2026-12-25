@@ -1410,15 +1410,7 @@ class AKApp extends AKBase {
   }
 
   _clampToolTipPosition(&x, &y, width, height) {
-    monitorIndex := MonitorGetPrimary()
-    Loop MonitorGetCount() {
-      MonitorGet(A_Index, &left, &top, &right, &bottom)
-      if (x >= left && x < right && y >= top && y < bottom) {
-        monitorIndex := A_Index
-        break
-      }
-    }
-
+    monitorIndex := WindowInfo.MonitorAt(x, y) || MonitorGetPrimary()
     MonitorGetWorkArea(monitorIndex, &left, &top, &right, &bottom)
     x := Max(left, Min(x, right - width))
     y := Max(top, Min(y, bottom - height))

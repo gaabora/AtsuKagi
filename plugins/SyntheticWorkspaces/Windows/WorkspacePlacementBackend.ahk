@@ -615,6 +615,7 @@ class WindowsSyntheticWorkspacePlacementBackend {
       return 0
     cloaked := 0
     try {
+      ; Not WindowInfo.IsCloaked: a failed read must refuse the focus, and not count as a window that is not cloaked.
       if (DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", windowHwnd, "UInt", WindowsSyntheticWorkspacePlacementBackend.DWMWA_CLOAKED, "UInt*", &cloaked, "UInt", 4, "Int") != 0 || cloaked)
         return 0
       actualPid := 0
@@ -679,12 +680,8 @@ class WindowsSyntheticWorkspacePlacementBackend {
 
   _readCoverAreas() {
     coverAreas := []
-    monitorNumber := 1
-    while (monitorNumber <= MonitorGetCount()) {
-      MonitorGetWorkArea(monitorNumber, &workLeft, &workTop, &workRight, &workBottom)
-      coverAreas.Push(Map("left", workLeft, "top", workTop, "width", workRight - workLeft, "height", workBottom - workTop))
-      monitorNumber += 1
-    }
+    for monitor in WindowInfo.Monitors()
+      coverAreas.Push(Map("left", monitor.workArea.left, "top", monitor.workArea.top, "width", monitor.workArea.right - monitor.workArea.left, "height", monitor.workArea.bottom - monitor.workArea.top))
     return coverAreas
   }
 

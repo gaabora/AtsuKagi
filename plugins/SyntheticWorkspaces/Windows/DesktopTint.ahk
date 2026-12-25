@@ -1,3 +1,4 @@
+#Include ..\..\..\lib\WindowInfo.ahk
 ; Colors the desktop with the color of the active workspace.
 ; One translucent window for each monitor lies below all program windows and above the desktop, so the Windows wallpaper stays as it is. Mouse input goes through it to the desktop icons.
 ; A wallpaper change needs 0.7 to 2 seconds in Windows; this color changes at once.
@@ -75,12 +76,6 @@ class WindowsSyntheticWorkspaceDesktopTint {
     return text
   }
 
-  static ReadMonitorAreas() {
-    areas := []
-    loop MonitorGetCount() {
-      MonitorGet(A_Index, &left, &top, &right, &bottom)
-      areas.Push({left: left, top: top, right: right, bottom: bottom})
-    }
-    return areas
-  }
+  ; Each monitor has left, top, right and bottom of its whole area.
+  static ReadMonitorAreas() => WindowInfo.Monitors()
 }

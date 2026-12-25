@@ -9,6 +9,7 @@ class WindowsSyntheticWorkspaceMonitorBackend {
   static DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME := 2
   static MONITOR_DEFAULTTOPRIMARY := 1
 
+  ; Not WindowInfo.Monitors: each monitor also gets a key that stays the same after a restart, its device name and its handle.
   ReadMonitors() {
     devicePathsByName := this._readDevicePaths()
     monitors := []

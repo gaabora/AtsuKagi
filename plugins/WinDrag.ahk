@@ -502,15 +502,7 @@ class WinDrag extends AKPlugin {
     return false
   }
 
-  _readMoveSnapMonitors() {
-    monitors := []
-    Loop MonitorGetCount() {
-      MonitorGet(A_Index, &screenLeft, &screenTop, &screenRight, &screenBottom)
-      MonitorGetWorkArea(A_Index, &workLeft, &workTop, &workRight, &workBottom)
-      monitors.Push({left: screenLeft, top: screenTop, right: screenRight, bottom: screenBottom, workArea: {left: workLeft, top: workTop, right: workRight, bottom: workBottom}})
-    }
-    return monitors
-  }
+  _readMoveSnapMonitors() => WindowInfo.Monitors()
 
   _moveSnapMonitorAt(monitors, pointerX, pointerY) {
     for monitor in monitors {

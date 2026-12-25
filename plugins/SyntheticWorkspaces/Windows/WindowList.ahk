@@ -1,7 +1,7 @@
+#Include ..\..\..\lib\WindowInfo.ahk
 ; List the top-level windows in z-order, top first. It gives the same windows in the same order as WinGetList(), also for the current DetectHiddenWindows setting.
 ; WinGetList() took 25 to 35 ms for 430 windows, and one workspace switch needs the list several times. EnumWindows with a callback takes less than 1 ms.
 class WindowsSyntheticWorkspaceWindowList {
-  static DWMWA_CLOAKED := 14
   static _callback := 0
 
   static Read() {
@@ -16,10 +16,7 @@ class WindowsSyntheticWorkspaceWindowList {
       return handles
     shown := []
     for windowHwnd in handles {
-      if (!DllCall("IsWindowVisible", "Ptr", windowHwnd))
-        continue
-      result := DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", windowHwnd, "UInt", this.DWMWA_CLOAKED, "UInt*", &cloaked := 0, "UInt", 4, "Int")
-      if (result = 0 && cloaked)
+      if (!DllCall("IsWindowVisible", "Ptr", windowHwnd) || WindowInfo.IsCloaked(windowHwnd))
         continue
       shown.Push(windowHwnd)
     }

@@ -303,6 +303,7 @@ class WindowsSyntheticWorkspaceOverviewTransitionLayer {
       if (DllCall("IsWindowVisible", "Ptr", windowHwnd) && !DllCall("IsIconic", "Ptr", windowHwnd)) {
         window := windows[expected]
         ours := windowHwnd = window.Hwnd
+        ; Not WindowInfo.IsCloaked: the check of the own window below also needs to know that the read failed.
         result := DllCall("Dwmapi\DwmGetWindowAttribute", "Ptr", windowHwnd, "UInt", 14, "UInt*", &cloaked := 0, "UInt", 4, "Int")
         if (result < 0 || !cloaked) {
           if (!DllCall("GetWindowRect", "Ptr", windowHwnd, "Ptr", rect))

@@ -1,5 +1,6 @@
 #Include SettingsWindowBounds.ahk
 #Include ..\lib\WebViewHost.ahk
+#Include ..\lib\WindowInfo.ahk
 
 class AKGui extends AKBase {
   static PREFERRED_APP_MODE := { Default: 0, AllowDark: 1, ForceDark: 2, ForceLight: 3, Max: 4 }
@@ -288,20 +289,15 @@ class AKGui extends AKBase {
     workAreas := []
     fallback := 0
     primary := 0
-    Loop MonitorGetCount() {
-      idx := A_Index
-      MonitorGetWorkArea(idx, &left, &top, &right, &bottom)
-      if (right <= left || bottom <= top)
+    for monitor in WindowInfo.Monitors() {
+      area := monitor.workArea
+      if (area.right <= area.left || area.bottom <= area.top)
         continue
-      area := {left: left, top: top, right: right, bottom: bottom}
       workAreas.Push(area)
-      if (idx = primaryIndex)
+      if (monitor.index = primaryIndex)
         primary := area
-      if (hasCursor && !IsObject(fallback)) {
-        MonitorGet(idx, &screenLeft, &screenTop, &screenRight, &screenBottom)
-        if (cursorX >= screenLeft && cursorX < screenRight && cursorY >= screenTop && cursorY < screenBottom)
-          fallback := area
-      }
+      if (hasCursor && !IsObject(fallback) && cursorX >= monitor.left && cursorX < monitor.right && cursorY >= monitor.top && cursorY < monitor.bottom)
+        fallback := area
     }
     if (!IsObject(fallback))
       fallback := IsObject(primary) ? primary : workAreas.Length ? workAreas[1] : 0

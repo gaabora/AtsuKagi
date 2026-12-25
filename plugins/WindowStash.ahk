@@ -672,6 +672,7 @@ class WindowStash extends AKPlugin {
     return first["y"] < second["y"] + second["h"] && second["y"] < first["y"] + first["h"]
   }
 
+  ; Not WindowInfo.MonitorAt: a rectangle outside every monitor gets the monitor with the largest overlap, then the nearest one.
   _getMonitorForRect(x, y, w, h) {
     centerX := x + w / 2
     centerY := y + h / 2

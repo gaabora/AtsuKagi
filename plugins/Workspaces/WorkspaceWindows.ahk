@@ -93,6 +93,7 @@ class WorkspaceWindows {
   WorkAreaAt(pointerX, pointerY) => this._monitorRect(pointerX, pointerY, 20)
 
   ; Each monitor: its name, its whole rectangle as text (Bounds) and its work area.
+  ; Not WindowInfo.Monitors: the workspace state needs the name, the primary mark and the work area as width and height.
   Monitors() {
     monitors := []
     loop MonitorGetCount() {
@@ -151,9 +152,9 @@ class WorkspaceWindows {
   InsetsOf(window) {
     if (window.Minimized || window.Away)
       return this._insets.Get(window.Hwnd, {Left: 0, Top: 0, Width: 0, Height: 0})
-    rect := Buffer(16, 0)
     outer := this.FrameOf(window.Hwnd)
-    inner := DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", window.Hwnd, "UInt", 9, "Ptr", rect, "UInt", 16) ? outer : this._frame(rect)
+    visible := WindowInfo.ReadDwmFrame(window.Hwnd)
+    inner := IsObject(visible) ? {Left: visible.left, Top: visible.top, Width: visible.right - visible.left, Height: visible.bottom - visible.top} : outer
     return this._insets[window.Hwnd] := {Left: inner.Left - outer.Left, Top: inner.Top - outer.Top, Width: inner.Width - outer.Width, Height: inner.Height - outer.Height}
   }
 
@@ -170,10 +171,7 @@ class WorkspaceWindows {
 
   ; A closed tray flyout of Windows is often only cloaked (DWMWA_CLOAKED 14): it still counts as visible, but the user cannot see it.
   IsShown(windowHwnd) {
-    if (!DllCall("IsWindowVisible", "Ptr", windowHwnd) || DllCall("IsIconic", "Ptr", windowHwnd))
-      return false
-    cloaked := 0
-    return DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", windowHwnd, "UInt", 14, "UInt*", &cloaked, "UInt", 4) != 0 || !cloaked
+    return DllCall("IsWindowVisible", "Ptr", windowHwnd) && !DllCall("IsIconic", "Ptr", windowHwnd) && !WindowInfo.IsCloaked(windowHwnd)
   }
 
   ; The name of the program file and the window class: they stay the same when the program starts again. Not the path: an update can put the program into a new folder, for example Claude into app-1.2.3. Empty for a closed window.

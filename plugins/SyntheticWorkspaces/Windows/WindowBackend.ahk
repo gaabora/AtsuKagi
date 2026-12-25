@@ -12,7 +12,6 @@ class WindowsSyntheticWorkspaceWindowBackend {
   static GA_ROOTOWNER := 3
   static MONITOR_DEFAULTTONEAREST := 2
   static DWMWA_EXTENDED_FRAME_BOUNDS := 9
-  static DWMWA_CLOAKED := 14
   static DWMWA_BORDER_COLOR := 34
   static PROCESS_QUERY_LIMITED_INFORMATION := 0x1000
   static TOKEN_QUERY := 0x0008
@@ -108,6 +107,7 @@ class WindowsSyntheticWorkspaceWindowBackend {
       if (visible)
         return 0
     } else {
+      ; Not WindowInfo.IsCloaked: a failed read must end this check, and not count as a window that is not cloaked.
       if (!visible || DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", windowHwnd, "UInt", 14, "UInt*", &cloaked := 0, "UInt", 4, "Int") != 0)
         return 0
       if (expected = "window is DWM cloaked") {
@@ -678,11 +678,7 @@ class WindowsSyntheticWorkspaceWindowBackend {
       && Abs(geometry["top"] + geometry["height"] - monitor["bottom"]) <= tolerance
   }
 
-  _isWindowCloaked(windowHwnd) {
-    cloaked := 0
-    try return DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", windowHwnd, "UInt", WindowsSyntheticWorkspaceWindowBackend.DWMWA_CLOAKED, "UInt*", &cloaked, "UInt", 4, "Int") = 0 && !!cloaked
-    return false
-  }
+  _isWindowCloaked(windowHwnd) => WindowInfo.IsCloaked(windowHwnd)
 
   _readProcessAccess(processId) {
     if (!processId)
