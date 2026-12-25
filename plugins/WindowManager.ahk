@@ -143,6 +143,7 @@ class WindowManager extends AKPlugin {
       for hwnd in this._pinnedHwnds
         this.SetWindowBorderColor(value, hwnd)
     } else if (key = "WindowBorderRadius" || key = "WindowBorderThickness" || key = "WindowBorderOpacity" || key = "WindowBorderStyle") {
+      Critical ; See _flushBorderUpdates.
       for hwnd, state in this._fallbackBorders {
         state.frame := ""
         this._updateFallbackBorder(hwnd, state)
@@ -350,6 +351,7 @@ class WindowManager extends AKPlugin {
   SetWindowBorderColor(color:=-1, hwnd:=0) { ;;;
     if (!this._checkHwnd(&hwnd, A_ThisFunc))
       return false
+    Critical ; See _flushBorderUpdates.
 
     color := this._parseBorderColor(color)
     if (color = -1) {
@@ -583,6 +585,7 @@ class WindowManager extends AKPlugin {
   }
 
   _configureActiveBorder() {
+    Critical ; See _flushBorderUpdates.
     if (this.Config.ActiveWindowBorderEnabled && !this._borderSuspended) {
       if (!this._activeBorderEventHook) {
         this._activeBorderEventHandler := ObjBindMethod(this, "_onActiveBorderWinEvent")
@@ -668,9 +671,11 @@ class WindowManager extends AKPlugin {
   _syncPinnedBorders() {
     if (this._borderSuspended)
       return
+    pinned := this._findPinnedWindows()
+    Critical ; See _flushBorderUpdates. The look at all windows above stays interruptible.
     previous := this._pinnedHwnds
     this._pinnedHwnds := Map()
-    for hwnd in this._findPinnedWindows() {
+    for hwnd in pinned {
       this._pinnedHwnds[hwnd] := true
       if (!this._windowBorderColors.Has(hwnd))
         this.SetWindowBorderColor(this.Config.WindowOnTopBorderColor, hwnd)
@@ -713,7 +718,10 @@ class WindowManager extends AKPlugin {
     SetTimer(this._borderUpdateTimer, -16)
   }
 
+  ; Border work runs Critical from each timer and each call: else a timer can run inside Destroy or Show of other border work and change the same state, for example take the accent color of the new window as its own color.
+  ; A WinEvent callback still comes at once inside such calls; it only moves or hides a border that is in _fallbackBorders, so a border leaves that Map before its Destroy.
   _flushBorderUpdates() {
+    Critical
     this._borderUpdatePending := false
     if (this._activeBorderDirty) {
       this._activeBorderDirty := false
@@ -810,7 +818,7 @@ class WindowManager extends AKPlugin {
     if (!this._fallbackBorders.Has(hwnd))
       return
 
-    ; Out of the map before Destroy: Destroy lets a timer run, and that timer can remove the same border.
+    ; Out of the Map before Destroy: see _flushBorderUpdates.
     state := this._fallbackBorders.Delete(hwnd)
     try state.gui.Destroy()
     if (this._fallbackBorders.Count = 0) {
@@ -878,6 +886,7 @@ class WindowManager extends AKPlugin {
   }
 
   _showMovedBorders() {
+    Critical ; See _flushBorderUpdates.
     ; The user holds the window still, but the drag goes on.
     if (this._isMouseButtonDown()) {
       SetTimer(this._movedBorderTimer, -this._movedBorderDelayMs)
@@ -898,6 +907,7 @@ class WindowManager extends AKPlugin {
   _isMouseButtonDown() => GetKeyState("LButton", "P") || GetKeyState("RButton", "P")
 
   _updateFallbackBorders() {
+    Critical ; See _flushBorderUpdates.
     this._updateActiveWindowBorder()
     staleColors := []
     for hwnd in this._windowBorderColors {

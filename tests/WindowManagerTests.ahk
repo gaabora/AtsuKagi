@@ -167,6 +167,24 @@ class WindowManagerTests {
       }
    }
 
+   T13_TimerCannotInterruptBorderWork() {
+      manager := WindowManagerInterruptTest()
+      manager.target := 101
+      manager._updateActiveWindowBorder()
+      ; The focus goes to 102. While the border of 101 goes away, a timer sees the same focus.
+      manager.target := 102
+      manager.interrupt := () => manager._updateActiveWindowBorder()
+      previousCritical := A_IsCritical
+      Critical("Off")
+      try {
+         manager._activeBorderDirty := true
+         manager._flushBorderUpdates()
+      } finally Critical(previousCritical)
+      manager.target := 0
+      manager._updateActiveWindowBorder()
+      Yunit.assert(manager.restored[102] = 0x112233, "A window must get its own color back, not the accent color: " Format("0x{:X}", manager.restored[102]))
+   }
+
    T10_RoundBorderGoesAround() {
       manager := WindowManagerOverlayTest()
       manager.Config.WindowBorderRadius := 8
@@ -293,6 +311,18 @@ class WindowManagerTestDouble extends WindowManager {
    _refreshBorderMaintenance() {
    }
    _updateFallbackBorder(hwnd, state) => this.updates += 1
+}
+
+; Destroy lets a timer run, as AutoHotkey does, only when the thread can be interrupted. The native color of a window is the last color that was put on it.
+class WindowManagerInterruptTest extends WindowManagerTestDouble {
+   interrupt := ""
+   _getNativeBorderColor(hwnd) => this.applied.Has(hwnd) ? this.applied[hwnd] : 0x112233
+   _removeFallbackBorder(hwnd) {
+      if (IsObject(this.interrupt) && !A_IsCritical) {
+         interrupt := this.interrupt, this.interrupt := ""
+         interrupt()
+      }
+   }
 }
 
 class WindowManagerOverlayTest extends WindowManager {
