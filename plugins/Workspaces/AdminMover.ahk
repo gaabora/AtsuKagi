@@ -2,10 +2,11 @@
 #SingleInstance Ignore
 #NoTrayIcon
 ; Moves windows of programs that run as administrator, for Workspaces. Haribol runs without admin rights, and Windows does not let it move these windows (UIPI).
-; A scheduled task with the highest rights starts this script; WorkspaceWindows starts the task. See plugins/Workspaces/AGENTS.md.
+; A scheduled task with the highest rights starts the copy of this script in C:\Program Files\Haribol; WorkspaceWindows starts the task. See plugins/Workspaces/AGENTS.md.
+; It includes no other file: it runs with admin rights, and only an admin can change files in that folder.
 ; It takes one message, WM_COPYDATA with "hwnd|left|top|width|height|flags", and only calls SetWindowPos with move flags. It does nothing else.
 ; It ends when Haribol has been gone for a minute.
-OnError((thrown, *) => (FileAppend(FormatTime(, "yyyy-MM-dd HH:mm:ss") " AdminMover: " thrown.Message " line " thrown.Line "`n", A_ScriptDir "\..\..\logs\workspaces-errors.log", "UTF-8"), ExitApp(1)))
+OnError((thrown, *) => (FileAppend(FormatTime(, "yyyy-MM-dd HH:mm:ss") " AdminMover: " thrown.Message " line " thrown.Line "`n", A_Temp "\haribol-admin-mover.log", "UTF-8"), ExitApp(1)))
 
 ; NOSIZE, NOMOVE, NOZORDER, NOACTIVATE, FRAMECHANGED, NOOWNERZORDER, NOSENDCHANGING, ASYNCWINDOWPOS. Never a change of the z-order, never the focus.
 MOVE_FLAGS := 0x4637
