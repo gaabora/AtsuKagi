@@ -56,9 +56,11 @@ class AKApp extends AKBase {
   _pluginStartupStages := Map()
   _pluginStartupErrors := Map()
   _startupTraceEnabled := false
+  _errorShownAt := Map()
 
   __New(ConfigFile:=0) {
     this._startupTraceEnabled := ArrayContains(A_Args, "--startup-trace")
+    OnError(ObjBindMethod(this, "_onUnhandledError"))
     this._writeStartupTrace("STARTUP BEGIN")
     this.ActionDeprecationMap["RemapTo"] := "RemapKeyTo"
 
@@ -284,6 +286,7 @@ class AKApp extends AKBase {
           Map("value", 5, "label", "5 - Trace")
         ]),
         Map("key", "LogToFile", "label", "Log to file", "description", "Also write the log to logs\haribol-<start time>.log. The files of the last 3 runs stay.", "type", "boolean", "control", "switch", "default", 0, "section", "General"),
+        Map("key", "ShowErrorWindow", "label", "Show AutoHotkey error window", "description", "Show the error window of AutoHotkey for an error that no code catches. Off: a short notification. The error goes to logs\errors.log in both cases", "type", "boolean", "control", "switch", "default", 0, "section", "General"),
         Map("key", "ToolTipTimeoutMs", "label", "Tooltip Timeout (ms)", "description", "Timeout for tooltip auto-hide", "type", "integer", "control", "range", "default", 1000, "section", "General", "validation", Map("min", 100, "max", 10000, "step", 100)),
         Map("key", "StartupSound", "label", "Startup Sound", "description", "Sound file played when app starts", "type", "path", "control", "path", "default", "Assets/mixkit-light-button-2580.wav", "section", "Sounds"),
         Map("key", "NotificationSound", "label", "Notification Sound", "description", "Sound file used for notifications", "type", "path", "control", "path", "default", "Assets/mixkit-light-button-2580.wav", "section", "Sounds"),
@@ -3174,6 +3177,32 @@ class AKApp extends AKBase {
 
     if (notifyOnError)
       try this.ShowInfo("The action could not be completed. Open Logs for technical details.", "Action failed", 6000, "error")
+  }
+
+  ; The one handler for errors that no code catches. Each one goes to logs\errors.log with its place and stack, also when Log to file is off, and to the log. Instead of the error window of AutoHotkey a short notification comes, at most once a minute for the same error. A handler of a plugin can come first and return 0, for example to close a window above all others.
+  ; Errors at load (syntax) come before any code and still show their window. An error that stops the script (mode ExitApp) still shows the window, so the reason is on the screen.
+  _onUnhandledError(thrown, mode) {
+    isError := thrown is Error
+    message := isError ? thrown.Message : String(thrown)
+    place := isError ? thrown.File ":" thrown.Line : ""
+    path := A_ScriptDir "\logs\errors.log"
+    try {
+      ; One older file is kept.
+      if (FileExist(path) && FileGetSize(path) > 1048576)
+        FileMove(path, A_ScriptDir "\logs\errors.old.log", true)
+      FileAppend(FormatTime(, "yyyy-MM-dd HH:mm:ss") " " message (isError ? " | " thrown.What " | " thrown.Extra " | " place "`n" thrown.Stack : "") "`n", path, "UTF-8")
+    }
+    try this.outputDebugLine(AKApp.LOG_ERROR, "Unhandled error: " message " " place)
+    showWindow := false
+    try showWindow := this.Config.GENERAL.ShowErrorWindow
+    if (mode = "ExitApp" || showWindow)
+      return 0
+    key := message place
+    if (A_TickCount - this._errorShownAt.Get(key, -60000) >= 60000) {
+      this._errorShownAt[key] := A_TickCount
+      try this.ShowInfo(message "`n" place "`nDetails: logs\errors.log", "Haribol error", 6000, "error")
+    }
+    return 1
   }
 
   _isAccessDeniedError(err) {

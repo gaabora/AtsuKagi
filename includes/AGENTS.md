@@ -35,6 +35,7 @@
 
 ## Local Contracts
 
+- `AKApp._onUnhandledError` is the one `OnError` handler for errors that no code catches. It writes each one with its place and stack to `logs\errors.log` (one older file `errors.old.log` above 1 MB), also when Log to file is off, and to the log. Instead of the error window of AutoHotkey it shows a short notification, at most once a minute for the same error; the setting `ShowErrorWindow` (off by default) brings the window back. An error that stops the script still shows the window. Errors at load (syntax) come before any code and are not hidden. A plugin handler may come first (`OnError(..., -1)`) and return 0 to clean up, as the workspace overview does; it does not write its own file.
 - Keep AutoHotkey v2 syntax and the existing public PascalCase/private `_camelCase` convention.
 - Generic device input backends must not block normal input, write HID reports, or change drivers. HID listing and direct read access are separate states; list presence alone must not be shown as proof of input access.
 - K20 mode control is a separate user action. Check the selected physical USB parent, actual product name, IDs, vendor collection, and firmware string 201 before requesting string 200. This request changes device mode. Do not use it during listing, generic reading, startup, or firmware checks. Do not probe other descriptor indices or change drivers.
