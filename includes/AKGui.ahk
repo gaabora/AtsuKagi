@@ -153,7 +153,7 @@ class AKGui extends AKBase {
     ;   this._openDevTools()
   }
 
-  ; [GENERAL] SettingsUi: "legacy" (default) opens includes/ui/settings.html; "svelte" opens the build of ui/ in ui/dist.
+  ; [GENERAL] SettingsUi: "svelte" (default) opens the build of ui/ in ui/dist; "legacy" opens includes/ui/settings.html.
   ; Both pages are served from https://ahk.localhost/ and use the same host callbacks and SettingsPageBridge.
   ; Without a build (script mode) or its exe resources (compiled), the legacy page opens and a warning is logged.
   static LEGACY_SETTINGS_PAGE := "includes/ui/settings.html"

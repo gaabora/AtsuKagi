@@ -3,7 +3,7 @@
 ## Purpose
 
 - Own the new Svelte settings interface that will replace `includes/ui/`. It uses the KoMandir controls from `vendor/shared` (karatala-ts).
-- It covers General, Plugins, plugin pages with fields and actions, Reset All, Browse for sound files, hotkey fields and the hotkey recorder, global search, the Hotkeys and Logs pages, and Automations. `includes/ui/` stays the default settings window. `[GENERAL] SettingsUi=svelte` (General > Settings window) makes `includes/AKGui.ahk` open `ui/dist/index.html` instead.
+- It covers General, Plugins, plugin pages with fields and actions, Reset All, Browse for sound files, hotkey fields and the hotkey recorder, global search, the Hotkeys and Logs pages, and Automations. It is the default settings window: `[GENERAL] SettingsUi=svelte`. `SettingsUi=legacy` (General > Settings window) makes `includes/AKGui.ahk` open `includes/ui/` instead.
 
 ## Ownership
 
