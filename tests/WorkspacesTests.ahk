@@ -89,6 +89,8 @@ class FakeWindows {
   ; For the dock and the requests.
   Hotkey := false
   RecentHotkey() => this.Hotkey
+  OnTaskbar := false
+  PointerOnTaskbar() => this.OnTaskbar
   IconOf(windowHwnd, large:=false) => 0
   IsFullScreen(windowHwnd) => false
   IsPinned(windowHwnd) => false
@@ -425,6 +427,15 @@ class WorkspacesTests {
       switcher.OnForeground(shellHwnd)
     }
     Yunit.Assert(switcher.Active = 4 && asked.Length = 1, "the taskbar still switches")
+    ; Logged 2026-12-25: a click on a button of the taskbar gives the focus straight to the window, without an event of the taskbar.
+    switcher.Switch(1)
+    windows.Focused := 1
+    switcher.OnForeground(1)
+    windows.OnTaskbar := true
+    windows.Focused := 2
+    switcher.OnForeground(2)
+    windows.OnTaskbar := false
+    Yunit.Assert(switcher.Active = 4 && asked.Length = 1, "a click on the taskbar switches also when the taskbar got no focus")
     ; A program that started again: its new window goes back to workspace 4, but the user stays.
     switcher.Switch(1)
     windows.Open(3, 0, "reaper.exe|REAPER", 600)

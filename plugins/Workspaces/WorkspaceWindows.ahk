@@ -157,6 +157,14 @@ class WorkspaceWindows {
   ; A key of Haribol ran less than a second ago: a window that gets the focus now is a choice of the user. Before the first key the value is empty.
   RecentHotkey() => IsNumber(A_TimeSinceThisHotkey) && A_TimeSinceThisHotkey >= 0 && A_TimeSinceThisHotkey < 1000
 
+  ; The pointer is on a taskbar (also of another monitor) or on the pictures of a group of its buttons: a window that gets the focus now was clicked there.
+  PointerOnTaskbar() {
+    DllCall("GetCursorPos", "Int64*", &point := 0)
+    windowHwnd := DllCall("WindowFromPoint", "Int64", point, "Ptr")
+    ; GA_ROOT.
+    return !!windowHwnd && WindowLists.FitsBuiltIn(DllCall("GetAncestor", "Ptr", windowHwnd, "UInt", 2, "Ptr"), ["Taskbar"])
+  }
+
   ; The difference between the frame and the part that the user sees (without the invisible resize border).
   InsetsOf(window) {
     if (window.Minimized || window.Away)

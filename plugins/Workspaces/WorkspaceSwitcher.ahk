@@ -97,8 +97,9 @@ class WorkspaceSwitcher {
     if (this._windows.Foreground() != windowHwnd)
       return
     ; A click on the taskbar, or Alt+Tab, gives it the focus first. What counts is the window before it. After Alt+Tab that window is still shown, so the chosen window switches to its workspace. On the taskbar a click on the button of the active window minimizes it, and Windows then picks the next window itself.
-    ; The taskbar, the tray, the start menu, Alt+Tab and a key of Haribol are a choice of the user.
-    isChosen := this._windows.IsShell(previousHwnd) || this._windows.RecentHotkey()
+    ; The taskbar, the tray, the start menu, Alt+Tab and a key of Haribol are a choice of the user. A click on a button of the taskbar or on a
+    ; picture of its group often gives the taskbar no focus at all (logs, 2026-12-25): then the pointer on the taskbar tells it.
+    isChosen := this._windows.IsShell(previousHwnd) || this._windows.RecentHotkey() || this._windows.PointerOnTaskbar()
     if (this._windows.IsShell(previousHwnd))
       previousHwnd := this._beforeShell
     root := this._windows.RootOf(windowHwnd)
