@@ -64,6 +64,13 @@ Run App actions from schedules, intervals, idle state, battery state, power sour
 
 Schedules use five fields: minute, hour, day of month, month, and weekday. Intervals are stored in milliseconds and support `1000-59999 ms`.
 
+## Clipboard
+
+A history of copied texts and files in a side panel, with an encrypted place for passwords.
+
+- **ToggleClipboardPanel()** - Enter pastes the selected entry into the window that was active. Ctrl+1 to Ctrl+9 paste by number, Escape closes.
+- **ToggleClipboardRecording()** - While paused, new copies are not recorded.
+
 ## ControlSurface
 
 A picture of a hardware control surface. Its buttons run Haribol actions from a Zone file, with or without the device.

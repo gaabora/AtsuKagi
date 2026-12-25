@@ -1,0 +1,175 @@
+#Requires AutoHotKey v2.0
+#Include Yunit\Yunit.ahk
+#Include Yunit\Window.ahk
+#Include Yunit\Stdout.ahk
+#Include ..\lib\jsongo.ahk
+#Include ..\plugins\Clipboard\SensitiveText.ahk
+#Include ..\plugins\Clipboard\ClipboardStore.ahk
+#Include ..\plugins\Clipboard\ClipboardFiles.ahk
+#Include ..\plugins\Clipboard\ClipboardPanel.ahk
+#Include ..\plugins\Clipboard\Windows\DataProtection.ahk
+
+if (A_Args.Length && A_Args[1] = "--cli") {
+   Yunit.Use(YunitStdOut).Test(ClipboardTests)
+   ExitApp()
+} else
+   Yunit.Use(YunitWindow).Test(ClipboardTests)
+
+; ClipboardPanel.ahk names these classes of WebViewToo. No test makes a window.
+class WebViewGui {
+}
+class WebViewCtrl {
+}
+
+; Reverses the text, so a test can see that a file is not plain.
+class ClipboardTestProtection {
+   static Protect(text) => "x" DllCall("msvcrt\_wcsrev", "Str", text, "Str")
+   static Unprotect(text) {
+      if (SubStr(text, 1, 1) != "x")
+         throw ValueError("Not protected by the test")
+      return DllCall("msvcrt\_wcsrev", "Str", SubStr(text, 2), "Str")
+   }
+}
+
+; Reads no clipboard, shows no window and sends no input. Writes only to a folder of its own in the temp folder and deletes it.
+class ClipboardTests {
+   Begin() {
+      this.directory := A_Temp "\Haribol\tests\clipboard-" DllCall("GetCurrentProcessId") "-" A_TickCount
+      DirCreate(this.directory)
+      this.store := ClipboardStore()
+   }
+
+   End() {
+      DirDelete(this.directory, true)
+   }
+
+   SecretsAreFound() {
+      secrets := Map("Tr0ub4dor&3", "password", "hunter2!", "password", "пароль123!", "password", "ghp_abcdefghijklmnopqrstuvwxyz0123456789", "token", "AKIAIOSFODNN7EXAMPLE", "token", "sk-abcdefghijklmnopqrstuvwx", "token", "4111 1111 1111 1111", "card", "4111-1111-1111-1111", "card", "-----BEGIN OPENSSH PRIVATE KEY-----`nabc`n-----END OPENSSH PRIVATE KEY-----", "key", "a8Kd92LmQp0Zx7TnWq3R", "password")
+      for text, kind in secrets
+         Yunit.assert(SensitiveText.KindOf(text) = kind, text " gives " SensitiveText.KindOf(text))
+   }
+
+   NormalTextIsNotASecret() {
+      for text in ["", "hello", "Hello, world!", "two words1!", "https://example.com/a?b=1", "user99@example.com", "C:\Users\me\file1.txt", "file_name-2.txt", "v1.2.3-beta", "getElementById2", "clipboardHistoryManager2024", "name=value1!", "12345678", "1234 5678 9012 3456", "#ff8800", "2026-12-25", "ClipboardStore.KindOf(text1)"]
+         Yunit.assert(SensitiveText.KindOf(text) = "", text " gives " SensitiveText.KindOf(text))
+   }
+
+   KindsOfText() {
+      kinds := Map("https://example.com", "link", "www.example.com/page", "link", "#FF8800", "color", "rgb(10, 20, 30)", "color", "plain words", "text", "function add(a, b) {`n  return a + b;`n}", "code", "First line`nsecond line`nthird line", "text")
+      for text, kind in kinds
+         Yunit.assert(ClipboardStore.KindOf(text) = kind, text " gives " ClipboardStore.KindOf(text))
+   }
+
+   SameTextMovesToTheTop() {
+      first := this.store.Add("text", "one", "notepad", "C:\notepad.exe", 100)
+      this.store.Add("text", "two", "notepad", "C:\notepad.exe", 200)
+      again := this.store.Add("text", "one", "code", "C:\code.exe", 300)
+      Yunit.assert(this.store.Clips.Length = 2 && again = first)
+      Yunit.assert(this.store.Clips[1]["text"] == "one" && first["copyCount"] = 2 && first["copiedAt"] = 300 && first["source"] = "code")
+      ; The comparison is case-sensitive.
+      this.store.Add("text", "ONE", "notepad", "", 400)
+      Yunit.assert(this.store.Clips.Length = 3)
+   }
+
+   LimitKeepsProtectedEntries() {
+      loop 6
+         this.store.Add("text", "entry " A_Index, "", "", A_Index)
+      this.store.Change(this.store.Clips[6]["id"], Map("favorite", 1))
+      this.store.Change(this.store.Clips[5]["id"], Map("pinned", true, "note", "keep", "id", "other", "secret", "x"))
+      Yunit.assert(this.store.Trim(2) = 2 && this.store.Clips.Length = 4)
+      texts := ""
+      for clip in this.store.Clips
+         texts .= clip["text"] ","
+      Yunit.assert(texts == "entry 6,entry 5,entry 2,entry 1,", texts)
+      Yunit.assert(this.store.Clips[4]["favorite"] = 1 && this.store.Clips[3]["note"] == "keep" && this.store.Clips[3]["secret"] == "")
+      Yunit.assert(this.store.ClearUnprotected() = 2 && this.store.Clips.Length = 2)
+   }
+
+   OldSecretsExpire() {
+      this.store.Add("text", "plain", "", "", 100)
+      this.store.Add("text", "old secret", "", "", 100, "password")
+      kept := this.store.Add("text", "kept secret", "", "", 100, "password")
+      this.store.Change(kept["id"], Map("favorite", 1))
+      this.store.Add("text", "new secret", "", "", 900, "token")
+      Yunit.assert(this.store.Expire(1000, 600) = 1 && this.store.Clips.Length = 3)
+      Yunit.assert(!this.store.Remove("none") && this.store.Remove(kept["id"]) && !this.store.Find(kept["id"]))
+   }
+
+   TwoFilesKeepAllFields() {
+      this.store.Groups := [Map("id", "g1", "name", "Work")]
+      this.store.Password := Map("salt", "c2FsdA==", "hash", "aGFzaA==")
+      plain := this.store.Add("link", "https://example.com/`"q`"\n", "chrome", "C:\chrome.exe", 100)
+      this.store.Change(plain["id"], Map("pinned", 1, "groups", ["g1"], "note", "Заметка"))
+      this.store.Add("text", "12345", "notepad", "", 300)
+      this.store.Add("text", "Tr0ub4dor&3", "notepad", "", 200, "password")
+      files := ClipboardFiles(ClipboardTestProtection)
+      historyPath := this.directory "\history.json", secretsPath := this.directory "\secrets.json"
+      files.Write(historyPath, this.store.Content(false), false)
+      files.Write(secretsPath, this.store.Content(true), true)
+      Yunit.assert(InStr(FileRead(historyPath, "UTF-8"), "example.com") && !InStr(FileRead(historyPath, "UTF-8"), "Tr0ub4dor"))
+      Yunit.assert(!InStr(FileRead(secretsPath, "UTF-8"), "Tr0ub4dor") && !InStr(FileRead(secretsPath, "UTF-8"), "aGFzaA"))
+      loaded := ClipboardStore()
+      Yunit.assert(loaded.Load(files.Read(historyPath), false) = 2 && loaded.Load(files.Read(secretsPath), true) = 1)
+      Yunit.assert(loaded.Clips.Length = 3 && loaded.Clips[1]["text"] == "12345" && loaded.Clips[2]["secret"] == "password" && loaded.Clips[2]["text"] == "Tr0ub4dor&3")
+      link := loaded.Clips[3]
+      Yunit.assert(link["text"] == "https://example.com/`"q`"\n" && link["kind"] == "link" && link["pinned"] = 1 && link["groups"][1] == "g1" && link["note"] == "Заметка" && link["program"] == "C:\chrome.exe" && link["copiedAt"] = 100)
+      Yunit.assert(loaded.Groups[1]["name"] == "Work" && loaded.Password["hash"] == "aGFzaA==")
+      Yunit.assert(loaded.Clips[1]["id"] != loaded.Clips[2]["id"] && loaded.Find(loaded.Clips[2]["id"]) = loaded.Clips[2])
+      ; The history can be encrypted too.
+      files.Write(historyPath, this.store.Content(false), true)
+      Yunit.assert(!InStr(FileRead(historyPath, "UTF-8"), "example.com") && files.Read(historyPath)["clips"].Length = 2)
+   }
+
+   BadFilesAreNotLoaded() {
+      files := ClipboardFiles(ClipboardTestProtection)
+      Yunit.assert(files.Read(this.directory "\none.json") = 0)
+      for text in ["", "[1]", "{`"version`":1}", "{`"version`":1,`"protected`":`"other`"}", "{broken"] {
+         path := this.directory "\bad.json"
+         FileOpen(path, "w", "UTF-8-RAW").Write(text)
+         refused := false
+         try files.Read(path)
+         catch Error
+            refused := true
+         Yunit.assert(refused, text)
+      }
+      aside := ClipboardFiles.SetAside(path)
+      Yunit.assert(!FileExist(path) && FileExist(aside))
+      store := ClipboardStore()
+      Yunit.assert(store.Load(Map("clips", [Map("kind", "text"), "x", Map("kind", "text", "text", "ok", "secret", "password", "copiedAt", "bad")]), false) = 1)
+      Yunit.assert(store.Clips[1]["secret"] == "" && store.Clips[1]["copiedAt"] = 0 && store.Clips[1]["copyCount"] = 1)
+      Yunit.assert(store.Load(Map("clips", [Map("kind", "text", "text", "hidden")]), true) = 1 && store.HasSecrets())
+   }
+
+   PanelStaysOnTheWorkArea() {
+      workArea := {left: 0, top: 0, right: 1920, bottom: 1040}
+      place := ClipboardPanel.PlaceFor({X: 500, Y: 500}, workArea, 1, false, false)
+      Yunit.assert(place.Left = 1920 - ClipboardPanel.WIDTH && place.Top = 0 && place.Width = ClipboardPanel.WIDTH && place.Height = 1040)
+      place := ClipboardPanel.PlaceFor({X: 500, Y: 300}, workArea, 1.5, true, true)
+      Yunit.assert(place.Left = 480 && place.Top = 110 && place.Width = 1440 && place.Height = 930)
+      ; Near the corner the panel moves back onto the work area. A panel that is wider than a small monitor gets its width.
+      place := ClipboardPanel.PlaceFor({X: 1900, Y: 1000}, workArea, 1, true, false)
+      Yunit.assert(place.Left = 1920 - ClipboardPanel.WIDTH && place.Top = 1040 - ClipboardPanel.MOUSE_HEIGHT)
+      place := ClipboardPanel.PlaceFor({X: -700, Y: 10}, {left: -800, top: 0, right: 0, bottom: 600}, 1, false, true)
+      Yunit.assert(place.Left = -800 && place.Width = 800 && place.Height = 600)
+   }
+
+   WindowsEncryptsAndHashes() {
+      text := "Секрет `"quoted`" \ line`nnext"
+      encrypted := DataProtection.Protect(text)
+      Yunit.assert(encrypted != "" && !InStr(encrypted, "quoted") && DataProtection.Unprotect(encrypted) == text)
+      refused := false
+      try DataProtection.Unprotect("AAAA" SubStr(encrypted, 5))
+      catch Error
+         refused := true
+      Yunit.assert(refused)
+      salt := DataProtection.Salt()
+      Yunit.assert(StrLen(salt) = 24 && salt !== DataProtection.Salt())
+      hash := DataProtection.PasswordHash("пароль", salt)
+      Yunit.assert(StrLen(hash) = 44 && hash == DataProtection.PasswordHash("пароль", salt) && hash !== DataProtection.PasswordHash("Пароль", salt) && hash !== DataProtection.PasswordHash("пароль", DataProtection.Salt()))
+      ; PBKDF2-HMAC-SHA256 of "password" and "salt" with 1 round is a known value.
+      rounds := DataProtection.PASSWORD_ROUNDS
+      DataProtection.PASSWORD_ROUNDS := 1
+      Yunit.assert(DataProtection.PasswordHash("password", "c2FsdA==") == "Eg+2z/z4syxD5yJSVsT4N6hlSMkszDVICAWYfLcL4Xs=")
+      DataProtection.PASSWORD_ROUNDS := rounds
+   }
+}

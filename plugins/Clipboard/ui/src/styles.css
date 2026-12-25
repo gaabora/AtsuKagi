@@ -1,0 +1,12 @@
+/* Document defaults, the same as ui/src/styles.css. Colors come from ../../ui/src/theme.ts (shared --karatala-color-* tokens). */
+:root {
+  --ui-font-family: "Segoe UI", Tahoma, sans-serif;
+  --ui-font-normal: 13px;
+  --ui-font-small: 12px;
+  --ui-weight-normal: 400;
+  --ui-weight-strong: 600;
+  font: var(--ui-font-normal)/1.35 var(--ui-font-family);
+}
+:root :is(button, input, select, textarea) { font: inherit; }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; overflow: hidden; background: var(--karatala-color-background); color: var(--karatala-color-text); }
