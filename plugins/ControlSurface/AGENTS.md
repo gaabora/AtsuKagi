@@ -27,7 +27,8 @@
 - [ ] MIDI input and output of the device. The page now works with the mouse only.
 - [ ] State of actions for button lights, for example Play of Rachana.
 - [ ] Actions for faders and encoders with a value, for example the system volume.
-- [ ] Check the window by eye in the running Haribol.
+- [ ] Check with a real mouse that each wheel step over an encoder reaches the page. In a check with synthetic wheel input (2026-12-25) only the first step after a click on a button reached the page of this window; the same page in a browser took every step. If the real wheel fails too, let the plugin take the wheel over its window and send the steps to the page as a message.
+- [ ] Open the window from the running Haribol (tray item or a hotkey for `ToggleControlSurface`) and check a real action. The window, the picture, clicks, the kept focus and the error line were checked on 2026-12-25 with a probe script that logs the actions and does not run them.
 
 ## Verification
 
