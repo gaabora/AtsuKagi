@@ -1,3 +1,4 @@
+- `WorkspacesTests.ahk --cli` ends with a FAIL line on an error that no test catches (for example in a timer of the dock) or after 120 s, so the run does not wait on a dialog.
 # Test Sources
 
 ## Purpose

@@ -7,8 +7,13 @@
 #Include ..\plugins\Workspaces\WorkspaceDock.ahk
 #Include ..\lib\WindowShape.ahk
 
-if (A_Args.Length && A_Args[1] = "--cli")
+if (A_Args.Length && A_Args[1] = "--cli") {
+  ; An error in a timer of the dock shows a dialog that nobody closes, so the run stops with a FAIL line instead. The same for a run that does not end.
+  OnError((err, *) => (FileAppend("FAIL: WorkspacesTests uncaught error: " err.Message " " err.Stack "`n", "*"), ExitApp(1)))
+  SetTimer(() => (FileAppend("FAIL: WorkspacesTests did not end in 120 s`n", "*"), ExitApp(1)), -120000)
   Yunit.Use(YunitStdOut).Test(WorkspacesTests)
+  ExitApp()
+}
 else
   Yunit.Use(YunitWindow).Test(WorkspacesTests)
 
@@ -524,6 +529,9 @@ class WorkspacesTests {
       Critical("Off")
       Sleep(30)
       Yunit.Assert(opened.Length = 1 && opened[1] = "2@4" && !dock._preview, "a click on the card opens the window: " opened.Length)
+      ; The dock slides away with its old entries, and the request in them is gone. A frame of the slide must still paint.
+      dock._slideMs := 1000, dock._slideStart := Animation.Now(), dock._painted := ""
+      dock._frame()
     } finally dock.Stop()
   }
 

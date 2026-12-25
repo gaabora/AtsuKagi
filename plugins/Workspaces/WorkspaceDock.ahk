@@ -581,7 +581,8 @@ class WorkspaceDock {
         cursor += metrics.Separator
       }
       grown := sizes[A_Index]
-      lift := entry.Request && entry.Hwnd = this._requests[1].Hwnd ? bounce * size * 0.6 : 0
+      ; The entries stay while the dock slides away after a click on a request, and the request is gone then.
+      lift := bounce && entry.Request && this._requests.Length && entry.Hwnd = this._requests[1].Hwnd ? bounce * size * 0.6 : 0
       ; A picture of the Stage view, and the overview button among them, is in the middle across the panel.
       across := metrics.Stage && !entry.Overview ? metrics.PictureAcross : grown
       icon := this._box(cursor, away + pad + lift + (metrics.Stage ? (metrics.PictureAcross - across) / 2 : 0), grown, across)
