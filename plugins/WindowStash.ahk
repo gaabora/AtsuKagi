@@ -1,4 +1,6 @@
 #Include ..\lib\WindowInfo.ahk
+#Include ..\lib\WindowLook.ahk
+#Include ..\lib\Animation.ahk
 
 class WindowStash extends AKPlugin {
   StashedWindows := Map()
@@ -9,6 +11,8 @@ class WindowStash extends AKPlugin {
   _displayChangeTimerFn := 0
   _displaySignature := ""
   _handleMouseDownFn := 0
+  _handleMenuFn := 0
+  _colorChangedFn := 0
   _handleWindows := Map()
   _polling := false
   _draggingHandle := false
@@ -93,7 +97,7 @@ class WindowStash extends AKPlugin {
         Map(
           "key", "OverlayColor",
           "label", "Ghost color",
-          "description", "Color of the animated rectangle shown instead of window content",
+          "description", "Color of the animated rectangle shown instead of window content, when the handle color source is Fixed",
           "type", "color", "control", "color", "default", "6B8AFD", "section", "Visuals"
         ),
         Map(
@@ -104,9 +108,16 @@ class WindowStash extends AKPlugin {
           "validation", Map("min", 20, "max", 255, "step", 5)
         ),
         Map(
+          "key", "HandleColorSource",
+          "label", "Handle color source",
+          "description", "Window: the color of the window (auto from its icon, or set with a right click on the handle). Fixed: the colors below",
+          "type", "string", "control", "select", "default", "window", "section", "Handle",
+          "options", [Map("value", "window", "label", "Window"), Map("value", "fixed", "label", "Fixed")]
+        ),
+        Map(
           "key", "HandleColor",
           "label", "Handle color",
-          "description", "Color of the stash handle",
+          "description", "Color of the stash handle, when the color source is Fixed",
           "type", "color", "control", "color", "default", "FF2D55", "section", "Handle"
         ),
         Map(
@@ -173,10 +184,14 @@ class WindowStash extends AKPlugin {
     this._displayChangeFn := this._onDisplayChange.Bind(this)
     this._displayChangeTimerFn := this._applyDisplayChange.Bind(this)
     this._handleMouseDownFn := this._onHandleMouseDown.Bind(this)
+    this._handleMenuFn := this._onHandleMenu.Bind(this)
+    this._colorChangedFn := (*) => this._repaintHandles()
+    WindowColors.Listeners.Push(this._colorChangedFn)
     this._displaySignature := this._getDisplaySignature()
     OnMessage(0x007E, this._displayChangeFn) ; WM_DISPLAYCHANGE
     OnMessage(0x001A, this._displayChangeFn) ; WM_SETTINGCHANGE
     OnMessage(0x0201, this._handleMouseDownFn) ; WM_LBUTTONDOWN
+    OnMessage(0x0205, this._handleMenuFn) ; WM_RBUTTONUP
     OnExit(this._exitFn)
   }
 
@@ -187,15 +202,12 @@ class WindowStash extends AKPlugin {
       return
     }
 
-    if (key = "HandleColor" || key = "HandleGripColor") {
-      for hwnd, info in this.StashedWindows {
-        ; if (key = "HandleColor") {
-        ;   this._setWindowBorderColor(hwnd, value)
-        ;   info["stashBorderColor"] := this._getWindowBorderColor(hwnd)
-        ; }
-        this._destroyHandle(info)
-        this._showHandle(hwnd, info)
-      }
+    if (key = "HandleColor" || key = "HandleGripColor" || key = "HandleColorSource") {
+      ; if (key = "HandleColor") {
+      ;   this._setWindowBorderColor(hwnd, value)
+      ;   info["stashBorderColor"] := this._getWindowBorderColor(hwnd)
+      ; }
+      this._repaintHandles()
       return
     }
 
@@ -352,10 +364,9 @@ class WindowStash extends AKPlugin {
       ; "borderColor", this._getWindowBorderColor(hwnd),
       ; "stashBorderColor", "",
       "handleGui", "",
-      "handleBody", "",
-      "handleGrip", "",
       "handleFrame", "",
-      "handleOpacity", ""
+      "handleOpacity", "",
+      "handleColor", ""
     )
 
     ; this._setWindowBorderColor(hwnd, this.Config.HandleColor)
@@ -837,52 +848,92 @@ class WindowStash extends AKPlugin {
   _showHandle(hwnd, info, inwardOffset:=0) {
     created := false
     if (!IsObject(info["handleGui"])) {
-      handleGui := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x08000000")
-      handleGui.BackColor := this._normalizeColor(this.Config.HandleColor)
-      handleBody := handleGui.Add("Text", "x0 y0 w1 h1 Background" this._normalizeColor(this.Config.HandleColor))
-      handleGrip := handleGui.Add("Text", "x0 y0 w1 h1 Background" this._normalizeColor(this.Config.HandleGripColor))
-      handleGui.Show("Hide NoActivate")
+      ; WS_EX_NOACTIVATE | WS_EX_LAYERED: drawn with an alpha for each pixel (LayeredCanvas), so the corners are smooth.
+      handleGui := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x08080000")
       info["handleGui"] := handleGui
-      info["handleBody"] := handleBody
-      info["handleGrip"] := handleGrip
       this._handleWindows[handleGui.Hwnd] := hwnd
-      this._handleWindows[handleBody.Hwnd] := hwnd
-      this._handleWindows[handleGrip.Hwnd] := hwnd
       created := true
     }
 
     frame := this._getHandleFrame(info, inwardOffset)
     pullProgress := this._clamp(inwardOffset / Max(1, Integer(this.Config.HandleDragDistance)), 0, 1)
     opacity := Round(Number(this.Config.HandleOpacity) * ((1 - pullProgress) ** 2))
+    color := this._handleColorOf(hwnd)
     frameChanged := !IsObject(info["handleFrame"]) || !this._framesEqual(info["handleFrame"], frame)
-    opacityChanged := info["handleOpacity"] != opacity
-
-    if (frameChanged) {
-      info["handleFrame"] := frame
-      info["handleGui"].Show(
-        "x" Round(frame["x"])
-        " y" Round(frame["y"])
-        " w" Round(frame["w"])
-        " h" Round(frame["h"])
-        " NoActivate"
-      )
-
-      radius := Max(2, Min(Integer(this.Config.HandleThickness), Floor(Min(frame["w"], frame["h"]) / 2)))
-      try WinSetRegion("0-0 W" Round(frame["w"]) " H" Round(frame["h"]) " R" radius "-" radius, "ahk_id " info["handleGui"].Hwnd)
-      info["handleBody"].Move(0, 0, Round(frame["w"]), Round(frame["h"]))
-      this._positionHandleGrip(info, frame)
-      try DllCall("RedrawWindow", "Ptr", info["handleGui"].Hwnd, "Ptr", 0, "Ptr", 0,
-        "UInt", RedrawWindowFlags.INVALIDATE | RedrawWindowFlags.ERASE | RedrawWindowFlags.ALLCHILDREN | RedrawWindowFlags.UPDATENOW
-      )
+    if (frameChanged || info["handleOpacity"] != opacity || info["handleColor"] != color) {
+      info["handleFrame"] := frame, info["handleOpacity"] := opacity, info["handleColor"] := color
+      this._paintHandle(info, frame, opacity, color)
     }
-
-    if (opacityChanged) {
-      WinSetTransparent(opacity, "ahk_id " info["handleGui"].Hwnd)
-      info["handleOpacity"] := opacity
-    }
-    if (created)
+    if (created) {
+      DllCall("ShowWindow", "Ptr", info["handleGui"].Hwnd, "Int", 4) ; SW_SHOWNOACTIVATE
       this._forceTopmost(info["handleGui"].Hwnd)
+    }
   }
+
+  ; A round tab in the color of the window: lighter on the side away from the screen edge, a thin light rim, and a grip line in the middle of the visible part.
+  _paintHandle(info, frame, opacity, color) {
+    width := Max(1, Round(frame["w"])), height := Max(1, Round(frame["h"]))
+    edge := info["edge"], isSide := edge = "left" || edge = "right"
+    thickness := Integer(this.Config.HandleThickness)
+    radius := Max(2, Min(thickness, Floor(Min(width, height) / 2)))
+    lighter := this._mixColor(color, 0xFFFFFF, 0.3)
+    canvas := LayeredCanvas(width, height)
+    isToward := edge = "right" || edge = "bottom"
+    canvas.FillRoundGradient(0, 0, width, height, radius, 0xFF000000 | (isToward ? lighter : color), 0xFF000000 | (isToward ? color : lighter), !isSide)
+    canvas.StrokeRound(0.5, 0.5, width - 1, height - 1, radius, 0x55FFFFFF)
+    gripThickness := Max(2, Min(4, Floor(thickness / 3)))
+    gripLength := Max(8, Round((isSide ? height : width) * 0.42))
+    if (isSide) {
+      gripWidth := gripThickness, gripHeight := Min(gripLength, height - 4)
+      gripX := (edge = "left" ? width - thickness / 2 : thickness / 2) - gripWidth / 2, gripY := (height - gripHeight) / 2
+    } else {
+      gripWidth := Min(gripLength, width - 4), gripHeight := gripThickness
+      gripX := (width - gripWidth) / 2, gripY := (edge = "top" ? height - thickness / 2 : thickness / 2) - gripHeight / 2
+    }
+    if (this.Config.HandleColorSource = "fixed")
+      gripColor := 0xFF000000 | Integer("0x" this._normalizeColor(this.Config.HandleGripColor))
+    else
+      gripColor := this._brightnessOf(color) > 160 ? 0x99000000 : 0xC0FFFFFF
+    canvas.FillRound(gripX, gripY, gripWidth, gripHeight, gripThickness / 2, gripColor)
+    canvas.Commit(info["handleGui"].Hwnd, frame["x"], frame["y"], opacity)
+    canvas.Dispose()
+  }
+
+  _handleColorOf(hwnd) {
+    if (this.Config.HandleColorSource = "fixed")
+      return Integer("0x" this._normalizeColor(this.Config.HandleColor))
+    return WindowColors.Of(hwnd)
+  }
+
+  _repaintHandles() {
+    for hwnd, info in this.StashedWindows {
+      if (!IsObject(info["handleGui"]))
+        continue
+      info["handleColor"] := ""
+      this._showHandle(hwnd, info)
+    }
+  }
+
+  ; A right click on a handle: unstash, or set the color of the window.
+  _onHandleMenu(wParam, lParam, msg, sourceHwnd) {
+    if (!this._handleWindows.Has(sourceHwnd) || this._draggingHandle)
+      return
+    hwnd := this._handleWindows[sourceHwnd]
+    commands := Menu()
+    commands.Add("Unstash", (*) => this.UnstashWindow(hwnd))
+    WindowColors.AddMenu(commands, hwnd)
+    commands.Show()
+    return 0
+  }
+
+  _mixColor(color, other, amount) {
+    mixed := 0
+    for shift in [16, 8, 0]
+      mixed |= Round(((color >> shift) & 0xFF) * (1 - amount) + ((other >> shift) & 0xFF) * amount) << shift
+    return mixed
+  }
+
+  _brightnessOf(color) => (((color >> 16) & 0xFF) * 299 + ((color >> 8) & 0xFF) * 587 + (color & 0xFF) * 114) / 1000
 
   _getHandleFrame(info, inwardOffset:=0) {
     monitor := info["monitor"]
@@ -921,33 +972,6 @@ class WindowStash extends AKPlugin {
     return Map("x", x, "y", y, "w", hiddenDepth + thickness + inwardOffset, "h", length)
   }
 
-  _positionHandleGrip(info, frame) {
-    if (!info.Has("handleGrip") || !IsObject(info["handleGrip"]))
-      return
-
-    thickness := Integer(this.Config.HandleThickness)
-    gripThickness := Max(2, Min(4, Floor(thickness / 3)))
-    gripLength := Max(8, Round((info["edge"] = "top" || info["edge"] = "bottom" ? frame["w"] : frame["h"]) * 0.42))
-
-    if (info["edge"] = "top" || info["edge"] = "bottom") {
-      gripWidth := Min(gripLength, frame["w"] - 4)
-      gripHeight := gripThickness
-      gripX := (frame["w"] - gripWidth) / 2
-      visibleCenterY := info["edge"] = "top" ? frame["h"] - thickness / 2 : thickness / 2
-      gripY := visibleCenterY - gripHeight / 2
-    } else {
-      gripWidth := gripThickness
-      gripHeight := Min(gripLength, frame["h"] - 4)
-      gripY := (frame["h"] - gripHeight) / 2
-      visibleCenterX := info["edge"] = "left" ? frame["w"] - thickness / 2 : thickness / 2
-      gripX := visibleCenterX - gripWidth / 2
-    }
-
-    info["handleGrip"].Move(Round(gripX), Round(gripY), Round(gripWidth), Round(gripHeight))
-    gripRadius := Max(1, Floor(Min(gripWidth, gripHeight) / 2))
-    try WinSetRegion("0-0 W" Round(gripWidth) " H" Round(gripHeight) " R" gripRadius "-" gripRadius, "ahk_id " info["handleGrip"].Hwnd)
-  }
-
   _destroyHandle(info) {
     if (!info.Has("handleGui") || !IsObject(info["handleGui"])) {
       if (info.Has("handleFrame"))
@@ -960,16 +984,11 @@ class WindowStash extends AKPlugin {
     handleHwnd := info["handleGui"].Hwnd
     if (this._handleWindows.Has(handleHwnd))
       this._handleWindows.Delete(handleHwnd)
-    if (info.Has("handleBody") && IsObject(info["handleBody"]) && this._handleWindows.Has(info["handleBody"].Hwnd))
-      this._handleWindows.Delete(info["handleBody"].Hwnd)
-    if (info.Has("handleGrip") && IsObject(info["handleGrip"]) && this._handleWindows.Has(info["handleGrip"].Hwnd))
-      this._handleWindows.Delete(info["handleGrip"].Hwnd)
     try info["handleGui"].Destroy()
     info["handleGui"] := ""
-    info["handleBody"] := ""
-    info["handleGrip"] := ""
     info["handleFrame"] := ""
     info["handleOpacity"] := ""
+    info["handleColor"] := ""
   }
 
   _onHandleMouseDown(wParam, lParam, msg, sourceHwnd) {
@@ -1352,27 +1371,19 @@ class WindowStash extends AKPlugin {
     this._animating := true
 
     try {
-      duration := Max(1, Integer(this.Config.AnimationDuration))
-      steps := Max(2, Round(duration / 15))
-      stepDelay := Max(1, Round(duration / steps))
       showContent := this.Config.ShowWindowContent
-
       if (!showContent)
-        this._createOverlay()
+        this._createOverlay(hwnd)
 
-      Loop steps {
-        progress := A_Index / steps
-        eased := progress < 0.5 ? 2 * progress * progress : 1 - ((-2 * progress + 2) ** 2) / 2
+      ; By time and in step with the screen, so a slow window does not make the move longer. Fast at first, soft at the end.
+      showFrame(eased) {
         frame := this._interpolateFrame(startFrame, targetFrame, eased)
-
         if (showContent)
           this._moveWindow(hwnd, frame)
         else
           this._showOverlay(frame)
-
-        if (A_Index < steps)
-          Sleep(stepDelay)
       }
+      Animation.Play(Max(1, Integer(this.Config.AnimationDuration)), showFrame, "EaseOut")
 
       if (!showContent)
         this._moveWindow(hwnd, targetFrame)
@@ -1393,10 +1404,10 @@ class WindowStash extends AKPlugin {
     )
   }
 
-  _createOverlay() {
+  _createOverlay(hwnd:=0) {
     this._destroyOverlay()
     this._overlayGui := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x20")
-    this._overlayGui.BackColor := this.Config.OverlayColor
+    this._overlayGui.BackColor := hwnd && this.Config.HandleColorSource != "fixed" ? Format("{:06X}", WindowColors.Of(hwnd)) : this.Config.OverlayColor
     this._overlayGui.Show("Hide NoActivate")
     WinSetTransparent(Number(this.Config.OverlayOpacity), "ahk_id " this._overlayGui.Hwnd)
     try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", this._overlayGui.Hwnd, "UInt", WindowFlags.DWMWA_WINDOW_CORNER_PREFERENCE, "Int*", WindowFlags.DWMWCP_ROUND, "UInt", Win32Sizes.DWORD)
@@ -1477,6 +1488,7 @@ class WindowStash extends AKPlugin {
     OnMessage(0x007E, this._displayChangeFn, 0)
     OnMessage(0x001A, this._displayChangeFn, 0)
     OnMessage(0x0201, this._handleMouseDownFn, 0)
+    OnMessage(0x0205, this._handleMenuFn, 0)
     for hwnd, info in this.StashedWindows {
       this._destroyHandle(info)
       if (!WinExist("ahk_id " hwnd))

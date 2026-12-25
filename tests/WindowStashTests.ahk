@@ -33,6 +33,7 @@ class WindowStashTests {
          "ShowWindowContent",
          "OverlayColor",
          "OverlayOpacity",
+         "HandleColorSource",
          "HandleColor",
          "HandleGripColor",
          "HandleOpacity",
