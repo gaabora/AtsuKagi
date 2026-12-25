@@ -77,6 +77,17 @@ Keep local history of system, app, and drive metrics.
 
 - **ShowMetricsReport()** - Show local metrics by hour, day, or month.
 
+## Rachana
+
+Control the Rachana score editor: run its commands and press the controls of its control surface.
+
+- **RachanaCommand(command)** - Run a Rachana command. It works also while the control surface of Rachana is off.
+  - `command` (string) `play`, `stop`, `record-midi`, `toggle-metronome`, `toggle-loop`, `undo`, `redo`, `track-previous`, `track-next`, `toggle-control-surface-screen`: The command ID, the same as after the word Rachana in a Zone file.
+- **RachanaControl(action, widget, amount=1)** - Press, turn or set a control of the Rachana control surface, the same as on the device. The Zones and modifiers of Rachana apply. Turn the control surface on in Rachana first; the device is not necessary.
+  - `action` (string) `tap`, `press`, `release`, `turn`, `value`: Give press to a key press and release to its release, so a held key works as a held button.
+  - `widget` (string): The widget name from the device description of Rachana, for example Play, Click, Shift, RotaryBig, Fader.
+  - `amount` (number) -64 to 64: For Turn: the number of steps, negative to the left. For Set value: a number from 0 to 1. Other actions do not use it.
+
 ## RDPWindowHandler
 
 Manage RDP client windows: minimize, restore, loop through sessions, switch to next connection. Handles keyboard hook conflicts.
