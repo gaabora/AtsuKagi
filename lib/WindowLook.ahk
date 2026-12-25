@@ -23,6 +23,47 @@ class WindowIcons {
     return icon ? icon : DllCall("GetClassLongPtrW", "Ptr", windowHwnd, "Int", -14, "Ptr")
   }
 
+  ; A Windows icon (0 for the default one) as a PNG data address of size x size pixels, for a web page.
+  static Url(icon, size) {
+    LayeredPaint.Start()
+    static pngEncoder := (DllCall("ole32\CLSIDFromString", "Str", "{557CF406-1A04-11D3-9A73-0000F81EF32E}", "Ptr", classId := Buffer(16)), classId)
+    if (!icon)
+      icon := DllCall("LoadIconW", "Ptr", 0, "Ptr", 32512, "Ptr")
+    ; GDI+ loses the transparency of modern icons, so Windows draws the icon. Old icons have no transparency in their pixels: GDI+ is right for them.
+    info := Buffer(40, 0)
+    NumPut("UInt", 40, "Int", size, "Int", -size, "UShort", 1, "UShort", 32, info)
+    dc := DllCall("CreateCompatibleDC", "Ptr", 0, "Ptr")
+    picture := DllCall("CreateDIBSection", "Ptr", dc, "Ptr", info, "UInt", 0, "Ptr*", &bits := 0, "Ptr", 0, "UInt", 0, "Ptr")
+    previous := DllCall("SelectObject", "Ptr", dc, "Ptr", picture, "Ptr")
+    DllCall("DrawIconEx", "Ptr", dc, "Int", 0, "Int", 0, "Ptr", icon, "Int", size, "Int", size, "UInt", 0, "Ptr", 0, "UInt", 3)
+    DllCall("GdiFlush")
+    hasAlpha := false
+    loop size * size
+      hasAlpha := NumGet(bits, A_Index * 4 - 1, "UChar")
+    until hasAlpha
+    if (hasAlpha)
+      DllCall("gdiplus\GdipCreateBitmapFromScan0", "Int", size, "Int", size, "Int", size * 4, "Int", 0xE200B, "Ptr", bits, "Ptr*", &bitmap := 0)
+    else
+      DllCall("gdiplus\GdipCreateBitmapFromHICON", "Ptr", icon, "Ptr*", &bitmap := 0)
+    stream := DllCall("shlwapi\SHCreateMemStream", "Ptr", 0, "UInt", 0, "Ptr")
+    DllCall("gdiplus\GdipSaveImageToStream", "Ptr", bitmap, "Ptr", stream, "Ptr", pngEncoder, "Ptr", 0)
+    DllCall("gdiplus\GdipDisposeImage", "Ptr", bitmap)
+    DllCall("SelectObject", "Ptr", dc, "Ptr", previous)
+    DllCall("DeleteObject", "Ptr", picture)
+    DllCall("DeleteDC", "Ptr", dc)
+    ; IStream: Seek to the end gives the length, then Read from the start.
+    ComCall(5, stream, "Int64", 0, "UInt", 2, "UInt64*", &length := 0)
+    ComCall(5, stream, "Int64", 0, "UInt", 0, "Ptr", 0)
+    data := Buffer(length)
+    ComCall(3, stream, "Ptr", data, "UInt", length, "Ptr", 0)
+    ObjRelease(stream)
+    ; CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF.
+    DllCall("crypt32\CryptBinaryToStringW", "Ptr", data, "UInt", length, "UInt", 0x40000001, "Ptr", 0, "UInt*", &characters := 0)
+    text := Buffer(characters * 2)
+    DllCall("crypt32\CryptBinaryToStringW", "Ptr", data, "UInt", length, "UInt", 0x40000001, "Ptr", text, "UInt*", &characters)
+    return "data:image/png;base64," StrGet(text, "UTF-16")
+  }
+
   ; The 48 pixel icon of the system image list (SHIL_EXTRALARGE): the icon that Explorer shows for the program.
   static _largeOf(path) {
     if (WindowIcons._large.Has(path))
@@ -44,20 +85,21 @@ class WindowIcons {
   }
 }
 
-; The color of a window: auto (the main color of the icon of its program), a color picked from the window, or an own color. One color for each program, kept in window-colors.ini.
-; The dock and the stash handles use it. Listeners get the window after a change.
+; The color of a window: auto (the main color of the icon of its program), a color picked from the window, or an own color. One color for each program (process name in lower case), kept in window-colors.ini.
+; A line of the file is "program=RRGGBB" for an own color or "program=RRGGBB picked" for a picked one. A program without a line is auto.
+; The dock, the stash handles and the settings page use it. Listeners get the window after a change, or 0 after a change of a program from the settings.
 class WindowColors {
   static FilePath := A_ScriptDir "\window-colors.ini"
   static Listeners := []
-  static _rules := 0       ; program -> "RRGGBB"; a program without a rule is auto
+  static _rules := 0       ; program -> {Color: "RRGGBB", Source: "own" | "picked"}
   static _auto := Map()    ; program -> color found in its icon
 
   ; 0xRRGGBB.
   static Of(windowHwnd) {
     program := WindowColors._programOf(windowHwnd)
-    rule := WindowColors._load().Get(program, "")
-    if (rule != "")
-      return Integer("0x" rule)
+    rule := WindowColors._load().Get(program, 0)
+    if (rule)
+      return Integer("0x" rule.Color)
     if (!WindowColors._auto.Has(program))
       WindowColors._auto[program] := WindowColors.FromIcon(WindowIcons.Of(windowHwnd, true))
     return WindowColors._auto[program]
@@ -65,19 +107,42 @@ class WindowColors {
 
   static IsAuto(windowHwnd) => !WindowColors._load().Has(WindowColors._programOf(windowHwnd))
 
-  ; color: 0xRRGGBB, or "auto".
-  static Set(windowHwnd, color) {
+  ; color: 0xRRGGBB, or "auto". source: "own" (the color dialog) or "picked" (from the window).
+  static Set(windowHwnd, color, source:="own") {
     program := WindowColors._programOf(windowHwnd)
-    if (program = "")
-      return
+    if (program != "")
+      WindowColors._save(program, color, source, windowHwnd)
+  }
+
+  ; The same for a program by its process name, also without an open window.
+  static SetProgram(program, color, source:="own") {
+    if (program != "")
+      WindowColors._save(StrLower(program), color, source, 0)
+  }
+
+  ; The saved colors: program -> {Color: 0xRRGGBB, Source: "own" | "picked"}. A copy.
+  static Saved() {
+    saved := Map()
+    for program, rule in WindowColors._load()
+      saved[program] := {Color: Integer("0x" rule.Color), Source: rule.Source}
+    return saved
+  }
+
+  ; "auto", "own" or "picked".
+  static SourceOf(program) {
+    rule := WindowColors._load().Get(StrLower(program), 0)
+    return rule ? rule.Source : "auto"
+  }
+
+  static _save(program, color, source, windowHwnd) {
     rules := WindowColors._load()
     if (color = "auto")
       rules.Delete(program)
     else
-      rules[program] := Format("{:06X}", color & 0xFFFFFF)
+      rules[program] := {Color: Format("{:06X}", color & 0xFFFFFF), Source: source = "picked" ? "picked" : "own"}
     text := ""
-    for name, value in rules
-      text .= name "=" value "`n"
+    for name, rule in rules
+      text .= name "=" rule.Color (rule.Source = "picked" ? " picked" : "") "`n"
     AtomicFile.WriteText(WindowColors.FilePath, text, "UTF-8")
     for listener in WindowColors.Listeners
       try listener.Call(windowHwnd)
@@ -214,7 +279,7 @@ class WindowColors {
     colors.Add("Auto (from the icon)", (*) => WindowColors.Set(windowHwnd, "auto"))
     if (WindowColors.IsAuto(windowHwnd))
       colors.Check("Auto (from the icon)")
-    colors.Add("Pick from the window...", (*) => WindowColors.Pick(windowHwnd, color => WindowColors.Set(windowHwnd, color)))
+    colors.Add("Pick from the window...", (*) => WindowColors.Pick(windowHwnd, color => WindowColors.Set(windowHwnd, color, "picked")))
     if (DllCall("IsIconic", "Ptr", windowHwnd))
       colors.Disable("Pick from the window...")
     colors.Add("Own color...", (*) => WindowColors._chooseFor(windowHwnd))
@@ -238,9 +303,8 @@ class WindowColors {
     rules := Map()
     if (FileExist(WindowColors.FilePath)) {
       loop parse FileRead(WindowColors.FilePath, "UTF-8"), "`n", "`r" {
-        parts := StrSplit(A_LoopField, "=", , 2)
-        if (parts.Length = 2 && RegExMatch(parts[2], "^[0-9A-Fa-f]{6}$"))
-          rules[parts[1]] := parts[2]
+        if (RegExMatch(A_LoopField, "^([^=]+)=([0-9A-Fa-f]{6})( picked)?$", &found))
+          rules[found[1]] := {Color: found[2], Source: found[3] != "" ? "picked" : "own"}
       }
     }
     return WindowColors._rules := rules
