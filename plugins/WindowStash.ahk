@@ -922,6 +922,8 @@ class WindowStash extends AKPlugin {
     commands := Menu()
     commands.Add("Unstash", (*) => this.UnstashWindow(hwnd))
     WindowColors.AddMenu(commands, hwnd)
+    ; A thread of a message monitor is critical, and a critical thread does not start the command of a menu item.
+    Critical("Off")
     commands.Show()
     return 0
   }

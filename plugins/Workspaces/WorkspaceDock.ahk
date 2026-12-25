@@ -750,6 +750,8 @@ class WorkspaceDock {
     before := this._windows.Foreground()
     this._isMenuOpen := true
     this._hidePreview()
+    ; A thread of a message monitor is critical, and a critical thread does not start the command of a menu item.
+    Critical("Off")
     try commands.Show()
     finally this._isMenuOpen := false
     if (this._windows.ProcessOf(this._windows.Foreground()) = ProcessExist() && this._windows.IsShown(before))
