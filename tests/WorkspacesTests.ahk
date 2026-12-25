@@ -535,6 +535,45 @@ class WorkspacesTests {
     } finally dock.Stop()
   }
 
+  ; The case of 2026-12-26: VS Code started again, its windows came first all with the title "Visual Studio Code", and got the workspaces and places of its old windows in the wrong order.
+  T35_WindowsThatGetTheirTitlesLaterGetTheirOwnOldWorkspaces() {
+    windows := FakeWindows(1)
+    switcher := WorkspaceSwitcher(windows)
+    lines := []
+    switcher.OnLog := (text) => lines.Push(text)
+    for idx, title in ["alpha - a.md", "beta - b.md", "gamma - c.md"] {
+      windows.Open(10 + idx, 0, "Code.exe|Chrome_WidgetWin_1", 600)
+      windows.Find(10 + idx).Title := title, windows.Find(10 + idx).Left := 100 * idx
+    }
+    switcher.Snapshot()
+    switcher.MoveWindow(11, 2), switcher.MoveWindow(12, 3), switcher.MoveWindow(13, 4)
+    ; The state file keeps the titles.
+    switcher.Serialize()
+    windows.Close(11), windows.Close(12), windows.Close(13)
+    switcher.Read()
+    for windowHwnd in [21, 22, 23] {
+      windows.Open(windowHwnd, 0, "Code.exe|Chrome_WidgetWin_1", 700)
+      windows.Find(windowHwnd).Title := "Visual Studio Code"
+      switcher.Read()
+    }
+    Yunit.Assert(switcher.WorkspaceOf(21) = 2 && switcher.WorkspaceOf(23) = 4, "without titles the oldest closed window comes first")
+    ; The file of a window can be another one now.
+    for windowHwnd, title in Map(21, "gamma - c.md", 22, "alpha - other.md", 23, "beta - b.md") {
+      windows.Find(windowHwnd).Title := title
+      switcher.OnTitleChanged(windowHwnd)
+    }
+    Yunit.Assert(switcher.WorkspaceOf(21) = 4 && switcher.WorkspaceOf(22) = 2 && switcher.WorkspaceOf(23) = 3, "each window gets the workspace of its own old title: " switcher.WorkspaceOf(21) switcher.WorkspaceOf(22) switcher.WorkspaceOf(23))
+    switcher.Switch(4)
+    Yunit.Assert(windows.OnScreen() = "21" && windows.Find(21).Left = 300, "and its place: " windows.Find(21).Left)
+    switcher.Switch(2)
+    Yunit.Assert(windows.OnScreen() = "22" && windows.Find(22).Left = 100, "also after two changes: " windows.Find(22).Left)
+    Yunit.Assert(lines.Length = 7, "one log line for each choice: " lines.Length)
+    ; Later titles are files of the user: they move no window.
+    windows.Find(22).Title := "beta - b.md"
+    switcher.OnTitleChanged(22)
+    Yunit.Assert(switcher.WorkspaceOf(22) = 2 && !switcher._guesses.Count, "one correction for each window")
+  }
+
   T34_TheStageViewBringsAWindowForwardAndPutsItBackExactly() {
     windows := FakeWindows(1, 2, 3)
     windows.Screens := [{Name: "Away", Bounds: "30000,0,32000,1000", Left: 30000, Top: 0, Width: 2000, Height: 1000, Primary: true}]

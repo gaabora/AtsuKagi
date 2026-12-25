@@ -4,6 +4,10 @@ class WorkspaceSwitcher {
   static BY_DIRECTION := Map(1, 1, 3, 2, 2, 3, 6, 4, 4, 5, 12, 6, 8, 7, 9, 8)
   ; How many closed windows keep their workspace for a new start of their program. After a reboot all windows are closed ones.
   static GONE_COUNT := 100
+  ; A title that is the same as the old one. Any shared words count less.
+  static SAME_TITLE := 1000
+  ; How long a guessed old window can still change by a new title of its window.
+  static GUESS_MS := 30000
 
   __New(windows) {
     this._windows := windows
@@ -11,6 +15,7 @@ class WorkspaceSwitcher {
     this._homes := Map()       ; root window -> workspace, 0 for all workspaces
     this._apps := Map()        ; root window -> {App, ProcessId}
     this._gone := []           ; {App, ProcessId, Workspace, Share, Title} of closed windows, the oldest first. Share is the place in the layout of the monitors, or "".
+    this._guesses := Map()     ; new root window -> {Gone, At}: the closed window it got without the same title
     this._hidden := Map()      ; window that this class moved away -> the frame to return to
     this._lastFocus := Map()   ; workspace -> window
     this._looks := Map()       ; workspace -> {Name, Color}
@@ -21,6 +26,8 @@ class WorkspaceSwitcher {
     this.OnChanged := 0
     ; Called with a window and its workspace when that window took the focus by itself. Without it the user goes to that workspace.
     this.OnRequest := 0
+    ; Called with one line of text about a window that got the workspace of a closed window.
+    this.OnLog := 0
   }
 
   ; All windows, the top one first, each with its workspace and the frame the user knows. A new window belongs to the active workspace. A window on all workspaces has the active one and Everywhere.
@@ -50,6 +57,8 @@ class WorkspaceSwitcher {
   ; Give a window (and its dialogs) to a workspace. With a frame, also move it there.
   MoveWindow(windowHwnd, workspace, frame:=0) {
     this._homes[this._windows.RootOf(windowHwnd)] := workspace
+    if (this._guesses.Has(root := this._windows.RootOf(windowHwnd)))
+      this._guesses.Delete(root)
     if (IsObject(frame))
       this._hidden[windowHwnd] := frame
     this._arrange(this.Read())
@@ -59,6 +68,8 @@ class WorkspaceSwitcher {
   ; On all workspaces, or only on the active one again.
   SetEverywhere(windowHwnd, isEverywhere) {
     this._homes[this._windows.RootOf(windowHwnd)] := isEverywhere ? 0 : this.Active
+    if (this._guesses.Has(root := this._windows.RootOf(windowHwnd)))
+      this._guesses.Delete(root)
     this._changed()
   }
 
@@ -103,6 +114,9 @@ class WorkspaceSwitcher {
     if (this._windows.IsShell(previousHwnd))
       previousHwnd := this._beforeShell
     root := this._windows.RootOf(windowHwnd)
+    ; The user chose it: its workspace is no guess any more.
+    if (isChosen && this._guesses.Has(root))
+      this._guesses.Delete(root)
     ; A new window: it can be an old one of a program that started again. Read gives a home only to windows of programs, not to the taskbar.
     isNew := !this._homes.Has(root)
     if (isNew)
@@ -351,27 +365,109 @@ class WorkspaceSwitcher {
       this._apps[root] := {App: this._windows.AppOf(root), ProcessId: this._windows.ProcessOf(root)}
     if (this._homes.Has(root))
       return this._homes[root]
-    app := this._apps[root], workspace := this.Active, found := 0
-    ; A new window of the same process is a new window of the user, not an old one again. The same title wins: a program such as VS Code has many windows of one class.
+    app := this._apps[root], workspace := this.Active, found := 0, best := -1
+    ; A new window of the same process is a new window of the user, not an old one again. The most similar title wins, else the oldest: a program such as VS Code has many windows of one class.
     title := this._windows.TitleOf(root)
     for idx, gone in this._gone {
-      if (gone.App != "" && gone.App = app.App && gone.ProcessId != app.ProcessId && (!found || title != "" && gone.Title == title && this._gone[found].Title !== title))
-        found := idx
+      if (gone.App != "" && gone.App = app.App && gone.ProcessId != app.ProcessId && (score := WorkspaceSwitcher.TitleScore(title, gone.Title)) > best)
+        found := idx, best := score
     }
     if (found) {
       gone := this._gone.RemoveAt(found)
       workspace := gone.Workspace
-      ; Its old place. On another workspace the window gets it when that workspace is shown.
-      if (gone.Share != "") {
-        frame := WorkspaceSwitcher.FrameOf(gone.Share, this._windows.Monitors())
-        if (workspace = this.Active || !workspace)
-          this._windows.Place(root, frame)
-        else
-          this._hidden[root] := frame
-      }
+      this._homes[root] := workspace
+      this._placeAt(root, gone)
+      ; A program often gives its window the real title later (VS Code first shows "Visual Studio Code"). Until then the choice is a guess, and OnTitleChanged can correct it.
+      if (best < WorkspaceSwitcher.SAME_TITLE)
+        this._guesses[root] := {Gone: gone, At: A_TickCount, Title: title}
+      this._log("Window " root " (" app.App ", '" title "') took workspace " workspace " of the closed window '" gone.Title "'" (best < WorkspaceSwitcher.SAME_TITLE ? ", a guess" : ""))
       this._changed()
     }
     return this._homes[root] := workspace
+  }
+
+  ; Its old place. On another workspace the window gets it when that workspace is shown.
+  _placeAt(root, gone) {
+    if (gone.Share = "")
+      return
+    frame := WorkspaceSwitcher.FrameOf(gone.Share, this._windows.Monitors())
+    if ((gone.Workspace = this.Active || !gone.Workspace) && !this._hidden.Has(root))
+      this._windows.Place(root, frame)
+    else
+      this._hidden[root] := frame
+  }
+
+  ; The title of a window changed. A window with a guessed old window gets the closed window with the most similar title, also one that another guessed window has: then the two change.
+  ; Only once, at the first new title, in GUESS_MS after it appeared, and only until the user chose it: later titles are files and pages of the user.
+  OnTitleChanged(windowHwnd) {
+    root := this._windows.RootOf(windowHwnd)
+    if (!this._guesses.Has(root))
+      return
+    guess := this._guesses[root]
+    if (A_TickCount - guess.At > WorkspaceSwitcher.GUESS_MS || !this._windows.Exists(root)) {
+      this._guesses.Delete(root)
+      return
+    }
+    title := this._windows.TitleOf(root), app := this._apps[root]
+    if (title == guess.Title)
+      return
+    own := WorkspaceSwitcher.TitleScore(title, guess.Gone.Title)
+    bestGain := 0, bestIdx := 0, bestOther := 0
+    for idx, gone in this._gone {
+      if (gone.App = app.App && gone.ProcessId != app.ProcessId && (gain := WorkspaceSwitcher.TitleScore(title, gone.Title) - own) > bestGain)
+        bestGain := gain, bestIdx := idx, bestOther := 0
+    }
+    for other, otherGuess in this._guesses {
+      if (other = root || this._apps.Get(other, {App: ""}).App != app.App || !this._windows.Exists(other))
+        continue
+      otherTitle := this._windows.TitleOf(other)
+      gain := WorkspaceSwitcher.TitleScore(title, otherGuess.Gone.Title) + WorkspaceSwitcher.TitleScore(otherTitle, guess.Gone.Title) - own - WorkspaceSwitcher.TitleScore(otherTitle, otherGuess.Gone.Title)
+      if (gain > bestGain)
+        bestGain := gain, bestIdx := 0, bestOther := other
+    }
+    if (bestOther) {
+      taken := this._guesses[bestOther].Gone
+      this._give(bestOther, guess.Gone)
+      this._give(root, taken)
+    } else if (bestIdx) {
+      taken := this._gone.RemoveAt(bestIdx)
+      this._gone.Push(guess.Gone)
+      this._give(root, taken)
+    }
+    this._guesses.Delete(root)
+    if (bestGain)
+      this._arrange(this.Read()), this._changed()
+  }
+
+  _give(root, gone) {
+    this._guesses[root].Gone := gone
+    this._homes[root] := gone.Workspace
+    this._placeAt(root, gone)
+    this._log("Window " root " ('" this._windows.TitleOf(root) "') now has workspace " gone.Workspace " of the closed window '" gone.Title "'")
+  }
+
+  ; How similar two titles are: SAME_TITLE for the same title, else the number of words they share. VS Code shows the folder and the file, and the file can change.
+  static TitleScore(title, oldTitle) {
+    if (title = "" || oldTitle = "")
+      return 0
+    if (title == oldTitle)
+      return WorkspaceSwitcher.SAME_TITLE
+    words := Map(), score := 0, position := 1
+    words.CaseSense := false
+    while (position := RegExMatch(oldTitle, "(*UCP)[\w.!]{2,}", &match, position))
+      words[match[0]] := true, position += match.Len
+    position := 1
+    while (position := RegExMatch(title, "(*UCP)[\w.!]{2,}", &match, position)) {
+      if (words.Has(match[0]))
+        score += 1, words.Delete(match[0])
+      position += match.Len
+    }
+    return score
+  }
+
+  _log(text) {
+    if (this.OnLog)
+      this.OnLog.Call(text)
   }
 
   _forgetClosedHomes() {
@@ -389,6 +485,8 @@ class WorkspaceSwitcher {
         this._apps.Delete(root)
       }
       this._homes.Delete(root)
+      if (this._guesses.Has(root))
+        this._guesses.Delete(root)
     }
     if (closed.Length)
       this._changed()

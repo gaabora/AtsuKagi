@@ -67,6 +67,7 @@ class Workspaces extends AKPlugin {
     this._goTimer := ObjBindMethod(this, "_go")
     this._saveTimer := ObjBindMethod(this, "_save")
     this._switcher.OnChanged := () => SetTimer(this._saveTimer, -Workspaces.SAVE_DELAY_MS)
+    this._switcher.OnLog := (text) => this.outputDebugLine(AKPlugin.LOG_INFO, text)
     if (FileExist(this._statePath))
       this._switcher.Restore(FileRead(this._statePath, "UTF-8"))
     ; The monitors can differ from the last run.
@@ -127,6 +128,9 @@ class Workspaces extends AKPlugin {
   }
 
   _onShellMessage(wParam, lParam, *) {
+    ; HSHELL_REDRAW: the title of a window on the taskbar changed.
+    if (wParam = 6)
+      return this._switcher.OnTitleChanged(lParam)
     if (wParam != 0x8006 || !this._switcher.OnRequest)
       return
     workspace := this._switcher.WorkspaceOf(lParam)
