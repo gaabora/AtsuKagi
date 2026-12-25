@@ -1,5 +1,6 @@
 #Include ..\..\lib\WindowLook.ahk
 #Include ..\..\lib\Animation.ahk
+#Include ..\..\lib\WindowThumbnail.ahk
 
 ; The dock: a bar at an edge of the primary monitor with the windows of the active workspace, and the requests of windows of other workspaces that wanted the focus.
 ; One layered window draws all of it (LayeredCanvas): a dark glass panel with round corners and a light rim, the icons, which grow under the pointer, a dot of the window color under the active window, a label, and a bounce for a new request. A second window under the panel blurs what is behind it (setting Glass, not in a remote session).
@@ -176,7 +177,12 @@ class WorkspaceDock {
     isInside := this._isInside(this._pointOf(pointerX, pointerY))
     if (isInside)
       this._tick()
-    if (isInside || !this.Settings.AutoHide || this._isMenuOpen || A_TickCount < this._openUntil)
+    if (this._preview && this._preview.IsAuto && A_TickCount >= this._openUntil)
+      this._hidePreview(), this._tick()
+    ; The pointer on the card of a request keeps the dock, so a click on the card can open it.
+    preview := this._preview
+    isOnPreview := preview && pointerX >= preview.X && pointerX < preview.X + preview.W && pointerY >= preview.Y && pointerY < preview.Y + preview.H
+    if (isInside || isOnPreview || !this.Settings.AutoHide || this._isMenuOpen || A_TickCount < this._openUntil)
       this._awaySince := 0
     else if (!this._awaySince)
       this._awaySince := A_TickCount
@@ -300,7 +306,11 @@ class WorkspaceDock {
       this._hidePreview()
     } else if (hovered && !hovered.Overview && !this._previewEntry && !isSliding && A_TickCount - this._hoveredSince >= WorkspaceDock.PREVIEW_DELAY_MS)
       this._showPreview(hovered)
-    label := hovered && !this._previewEntry ? hovered : this._requests.Length && A_TickCount < this._openUntil && !hovered ? this._newestRequestEntry() : 0
+    newest := this._requests.Length && A_TickCount < this._openUntil && !hovered ? this._newestRequestEntry() : 0
+    ; A new request shows the live picture of its window next to its icon, also without the pointer. A minimized window has no picture, so it keeps the label.
+    if (newest && !newest.Minimized && !this._previewEntry && !isSliding)
+      this._showPreview(newest, true)
+    label := hovered && !this._previewEntry ? hovered : newest && !this._previewEntry ? newest : 0
     key := Round(slide, 3) "|" Round(this._hover, 2) "|" (this._hover ? Round(point.Along) : "") "|" Round(bounce, 2) "|" (label ? (label.Overview ? -1 : label.Hwnd) : 0)
     if (key != this._painted)
       this._paint(slide, bounce, this._hover ? point.Along : "", label), this._painted := key
@@ -312,7 +322,9 @@ class WorkspaceDock {
   _readEntries() {
     active := this._switcher.Active, foreground := this._windows.Foreground()
     list := [], shown := Map(), known := Map()
+    all := Map()
     for window in this._switcher.Read() {
+      all[window.Hwnd] := window
       if (window.Workspace = active && window.Root = window.Hwnd)
         list.Push(window), shown[window.Hwnd] := window
     }
@@ -335,7 +347,7 @@ class WorkspaceDock {
       entries.Push({Hwnd: windowHwnd, Overview: false, Workspace: active, Request: false, Minimized: window.Minimized, Focused: windowHwnd = foreground, Everywhere: window.Everywhere, Title: this._windows.TitleOf(windowHwnd)})
     }
     for request in this._requests
-      entries.Push({Hwnd: request.Hwnd, Overview: false, Workspace: request.Workspace, Request: true, Minimized: false, Focused: false, Everywhere: false, Title: this._windows.TitleOf(request.Hwnd)})
+      entries.Push({Hwnd: request.Hwnd, Overview: false, Workspace: request.Workspace, Request: true, Minimized: all.Has(request.Hwnd) && all[request.Hwnd].Minimized, Focused: false, Everywhere: false, Title: this._windows.TitleOf(request.Hwnd)})
     used := Map()
     for entry in entries {
       if (entry.Overview)
@@ -657,10 +669,11 @@ class WorkspaceDock {
     DllCall("ShowWindow", "Ptr", this._mark.Hwnd, "Int", 4)
   }
 
-  ; A card with the title and the picture of the window, next to its icon, beyond the grown icons.
-  _showPreview(entry) {
+  ; A card with the title and the live picture of the window, next to its icon, beyond the grown icons. A click on it is a click on the icon. isAuto: the smaller card of a new request, beyond its bounce too.
+  _showPreview(entry, isAuto:=false) {
     this._hidePreview()
-    width := WorkspaceDock.PREVIEW_WIDTH, inner := width - 20
+    scale := isAuto ? 0.75 : 1
+    width := Round(WorkspaceDock.PREVIEW_WIDTH * scale), inner := width - 20
     preview := Gui("+AlwaysOnTop -Caption +ToolWindow -DPIScale +E0x08000000 +Owner" this._gui.Hwnd, "Haribol dock preview")
     preview.BackColor := "1C1C22"
     preview.SetFont("s9 cEDEDED", "Segoe UI")
@@ -668,17 +681,12 @@ class WorkspaceDock {
     height := 34, thumbnail := 0
     ; Windows has no picture of a minimized window, only a white card.
     if (!entry.Minimized) {
-      DllCall("dwmapi\DwmRegisterThumbnail", "Ptr", preview.Hwnd, "Ptr", entry.Hwnd, "Ptr*", &thumbnail := 0)
-      DllCall("dwmapi\DwmQueryThumbnailSourceSize", "Ptr", thumbnail, "Int64*", &sourceSize := 0)
-      sourceWidth := sourceSize & 0xFFFFFFFF, sourceHeight := sourceSize >> 32
-      if (thumbnail && sourceWidth && sourceHeight) {
-        pictureHeight := Min(WorkspaceDock.PREVIEW_HEIGHT, Round(inner * sourceHeight / sourceWidth))
-        pictureWidth := Round(pictureHeight * sourceWidth / sourceHeight), pictureLeft := 10 + (inner - pictureWidth) // 2
-        ; DWM_THUMBNAIL_PROPERTIES, packed. Flags: destination 1, opacity 4, visible 8.
-        properties := Buffer(45, 0)
-        NumPut("UInt", 13, "Int", pictureLeft, "Int", 32, "Int", pictureLeft + pictureWidth, "Int", 32 + pictureHeight, properties)
-        NumPut("UChar", 255, "Int", 1, properties, 36)
-        DllCall("dwmapi\DwmUpdateThumbnailProperties", "Ptr", thumbnail, "Ptr", properties)
+      thumbnail := WindowThumbnail.Register(preview.Hwnd, entry.Hwnd)
+      size := thumbnail ? WindowThumbnail.SourceSize(thumbnail) : 0
+      if (size && size.Width && size.Height) {
+        pictureHeight := Min(Round(WorkspaceDock.PREVIEW_HEIGHT * scale), Round(inner * size.Height / size.Width))
+        picture := WindowThumbnail.Fit(thumbnail, 10, 32, inner, pictureHeight)
+        WindowThumbnail.Show(thumbnail, picture.Left, picture.Top, picture.Right, picture.Bottom)
         height += pictureHeight + 10
       }
     }
@@ -686,7 +694,7 @@ class WorkspaceDock {
     along := 0
     for cell in this._cells
       along := cell.Entry = entry ? cell.A + cell.Length / 2 : along
-    away := WorkspaceDock.MARGIN + metrics.Thickness + metrics.Size * (metrics.Grow - 1) + 10
+    away := WorkspaceDock.MARGIN + metrics.Thickness + metrics.Size * (metrics.Grow - 1) + 10 + (isAuto ? Round(metrics.Size * 0.6) : 0)
     switch this.Settings.Edge {
       case "top": x := place.X + along - width // 2, y := place.Y + away
       case "bottom": x := place.X + along - width // 2, y := place.Y + place.H - away - height
@@ -698,14 +706,13 @@ class WorkspaceDock {
     preview.Show("NA Hide x" x " y" y " w" width " h" height)
     WinSetRegion("0-0 W" width " H" height " R16-16", preview.Hwnd)
     preview.Show("NA")
-    this._preview := {Gui: preview, Thumbnail: thumbnail}, this._previewEntry := entry
+    this._preview := {Gui: preview, Thumbnail: thumbnail, IsAuto: isAuto, X: x, Y: y, W: width, H: height}, this._previewEntry := entry
     this._painted := ""
   }
 
   _hidePreview() {
     if (this._preview) {
-      if (this._preview.Thumbnail)
-        DllCall("dwmapi\DwmUnregisterThumbnail", "Ptr", this._preview.Thumbnail)
+      WindowThumbnail.Release(this._preview.Thumbnail)
       this._preview.Gui.Destroy()
       this._painted := ""
     }
@@ -714,6 +721,13 @@ class WorkspaceDock {
 
   ; Moves start the frames; a release of a button on an icon clicks it.
   _onMouse(wParam, lParam, msg, windowHwnd) {
+    if (this._preview && windowHwnd = this._preview.Gui.Hwnd) {
+      ; Later, because the click destroys the card that gets this message.
+      entry := this._previewEntry
+      if (msg = 0x202)
+        SetTimer(() => this._onClick(entry), -1)
+      return 0
+    }
     if (!this._gui || windowHwnd != this._gui.Hwnd)
       return
     if (msg = 0x200) {

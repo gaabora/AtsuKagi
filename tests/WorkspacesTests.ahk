@@ -76,6 +76,27 @@ class FakeWindows {
     }
   }
 
+  ZOrder() {
+    order := []
+    for window in this.All
+      order.Push(window.Hwnd)
+    return order
+  }
+
+  PutBelow(windowHwnd, aboveHwnd) {
+    moved := 0
+    for idx, window in this.All {
+      if (window.Hwnd = windowHwnd) {
+        moved := this.All.RemoveAt(idx)
+        break
+      }
+    }
+    for idx, window in this.All {
+      if (window.Hwnd = aboveHwnd)
+        return this.All.InsertAt(idx + 1, moved)
+    }
+  }
+
   Focus(windowHwnd) => this.Focused := windowHwnd
   Foreground() => this.Focused
   RootOf(windowHwnd) => (window := this.Find(windowHwnd)) ? window.Root : windowHwnd
@@ -481,6 +502,28 @@ class WorkspacesTests {
       switcher.Switch(4)
       dock.Refresh()
       Yunit.Assert(!dock._requests.Length, "two requests are done when the user is on their workspace")
+    } finally dock.Stop()
+  }
+
+  T33_TheCardOfARequestOpensItsWindow() {
+    windows := FakeWindows(1, 2)
+    windows.Screens := [{Name: "Away", Bounds: "30000,0,32000,1000", Left: 30000, Top: 0, Width: 2000, Height: 1000, Primary: true}]
+    switcher := WorkspaceSwitcher(windows)
+    switcher.MoveWindow(2, 4)
+    dock := WorkspaceDock(switcher, windows)
+    opened := []
+    dock.OnOpen := (windowHwnd, workspace) => opened.Push(windowHwnd "@" workspace)
+    try {
+      dock.Start()
+      dock.Request(2, 4)
+      entry := dock._newestRequestEntry()
+      dock._showPreview(entry, true)
+      Yunit.Assert(dock._preview.IsAuto && dock._previewEntry = entry, "the request has its card")
+      dock._onMouse(0, 0, 0x202, dock._preview.Gui.Hwnd)
+      ; Request made this thread critical, and a critical thread starts no timer.
+      Critical("Off")
+      Sleep(30)
+      Yunit.Assert(opened.Length = 1 && opened[1] = "2@4" && !dock._preview, "a click on the card opens the window: " opened.Length)
     } finally dock.Stop()
   }
 

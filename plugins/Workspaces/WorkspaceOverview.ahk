@@ -1,3 +1,5 @@
+#Include ..\..\lib\WindowThumbnail.ahk
+
 ; The map of the eight workspaces. Windows itself draws the live pictures of the windows (DWM thumbnails), so there is no capture and no image cache. A web page above them shows names, icons and menus (WorkspaceView.ahk).
 ; The map is one big plane: each workspace is a full-size screen on it. A camera looks at the plane. Open and close only move the camera, so the end of a zoom is exactly the real desktop.
 class WorkspaceOverview {
@@ -181,10 +183,7 @@ class WorkspaceOverview {
     this._items.Push(item)
   }
 
-  _register(sourceHwnd, targetHwnd:=0) {
-    DllCall("dwmapi\DwmRegisterThumbnail", "Ptr", targetHwnd ? targetHwnd : this._gui.Hwnd, "Ptr", sourceHwnd, "Ptr*", &thumbnail := 0)
-    return thumbnail
-  }
+  _register(sourceHwnd, targetHwnd:=0) => WindowThumbnail.Register(targetHwnd ? targetHwnd : this._gui.Hwnd, sourceHwnd)
 
   ; In a drag the picture of the window, its frame and its name are in this window above the page, so the outlines, names and dimming of the page do not cover them. WS_EX_NOREDIRECTIONBITMAP: it is transparent. It takes the pointer, so it is there only while a drag needs it: Haribol! itself follows the pointer then.
   _liftHwnd() {
@@ -203,7 +202,7 @@ class WorkspaceOverview {
 
   _releaseItems(items) {
     for item in items
-      DllCall("dwmapi\DwmUnregisterThumbnail", "Ptr", item.Thumbnail)
+      WindowThumbnail.Release(item.Thumbnail)
   }
 
   ; Read all windows again after a command. The new pictures come before the old ones go, so nothing blinks.
@@ -305,25 +304,14 @@ class WorkspaceOverview {
     if (left != rect.Left || top != rect.Top || right != rect.Left + rect.Width || bottom != rect.Top + rect.Height) {
       if (right <= left || bottom <= top) {
         ; Nothing of it is on the screen.
-        this._show(item.Thumbnail, 0, 0, 0, 0, false)
+        WindowThumbnail.Show(item.Thumbnail, 0, 0, 0, 0, false)
         return
       }
-      DllCall("dwmapi\DwmQueryThumbnailSourceSize", "Ptr", item.Thumbnail, "Int64*", &size := 0)
-      scaleX := (size & 0xFFFFFFFF) / rect.Width, scaleY := (size >> 32) / rect.Height
-      this._show(item.Thumbnail, left, top, right, bottom, true, {Left: Round((left - rect.Left) * scaleX), Top: Round((top - rect.Top) * scaleY), Width: Round((right - left) * scaleX), Height: Round((bottom - top) * scaleY)}, opacity)
+      size := WindowThumbnail.SourceSize(item.Thumbnail)
+      scaleX := size.Width / rect.Width, scaleY := size.Height / rect.Height
+      WindowThumbnail.Show(item.Thumbnail, left, top, right, bottom, true, {Left: Round((left - rect.Left) * scaleX), Top: Round((top - rect.Top) * scaleY), Width: Round((right - left) * scaleX), Height: Round((bottom - top) * scaleY)}, opacity)
     } else
-      this._show(item.Thumbnail, left, top, right, bottom, true, 0, opacity)
-  }
-
-  ; source is the part of the window that the picture shows, 0 for all of it.
-  _show(thumbnail, left, top, right, bottom, isVisible:=true, source:=0, opacity:=1) {
-    ; DWM_THUMBNAIL_PROPERTIES, packed. Flags: destination 1, source 2, opacity 4, visible 8.
-    properties := Buffer(45, 0)
-    NumPut("UInt", source ? 15 : 13, "Int", left, "Int", top, "Int", right, "Int", bottom, properties)
-    if (source)
-      NumPut("Int", source.Left, "Int", source.Top, "Int", source.Left + source.Width, "Int", source.Top + source.Height, properties, 20)
-    NumPut("UChar", Round(255 * opacity), "Int", isVisible, properties, 36)
-    DllCall("dwmapi\DwmUpdateThumbnailProperties", "Ptr", thumbnail, "Ptr", properties)
+      WindowThumbnail.Show(item.Thumbnail, left, top, right, bottom, true, 0, opacity)
   }
 
   ; The page draws two or three frames later than Windows moves a picture. So in a drag the name and the frame are pictures too: parts of the page itself, from its strip below the screen. Windows moves them together with the window.
@@ -351,16 +339,16 @@ class WorkspaceOverview {
       rect := {Left: drag.PointerX, Top: drag.PointerY, Width: 0, Height: 0}
     else
       rect := this._drag ? this._onMap(drag.Place, drag.Shapes[drag.Item]) : this._toScreen(this._mapCamera(), this._itemRect(drag.Item))
-    this._show(sprites.Frame, rect.Left, rect.Top, rect.Left + rect.Width, rect.Top + rect.Height, !isMinimized, sprites.FrameSource)
+    WindowThumbnail.Show(sprites.Frame, rect.Left, rect.Top, rect.Left + rect.Width, rect.Top + rect.Height, !isMinimized, sprites.FrameSource)
     label := sprites.LabelSource
     left := Round(rect.Left + rect.Width / 2 + sprites.X - label.Width / 2), top := Round(rect.Top + rect.Height / 2 + sprites.Y - label.Height / 2)
-    this._show(sprites.Label, left, top, left + label.Width, top + label.Height, true, label)
+    WindowThumbnail.Show(sprites.Label, left, top, left + label.Width, top + label.Height, true, label)
   }
 
   _dropSprites() {
     if (this._sprites) {
-      DllCall("dwmapi\DwmUnregisterThumbnail", "Ptr", this._sprites.Frame)
-      DllCall("dwmapi\DwmUnregisterThumbnail", "Ptr", this._sprites.Label)
+      WindowThumbnail.Release(this._sprites.Frame)
+      WindowThumbnail.Release(this._sprites.Label)
     }
     this._sprites := 0
     if (!this._drag)
@@ -771,7 +759,7 @@ class WorkspaceOverview {
         break
       }
     }
-    DllCall("dwmapi\DwmUnregisterThumbnail", "Ptr", item.Thumbnail)
+    WindowThumbnail.Release(item.Thumbnail)
     item.DeleteProp("Covered")
     item.Thumbnail := item.Window.Minimized ? 0 : this._register(item.Source, isLifted ? this._liftHwnd() : 0)
     this._items.Push(item)
