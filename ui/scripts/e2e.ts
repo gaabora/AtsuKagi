@@ -531,6 +531,58 @@ async function checkWindowLists(page: Page, row: (hotkey: string) => string): Pr
   check(await page.eval<string>(`${row(gesture)}?.querySelector(".shortcut-off")?.textContent ?? "none"`) === "none", "Lists: the hotkey of a deleted list works in every window");
 }
 
+/** Window colors: Auto, From window and Custom per program, a program without a window, and the search. The examples of the preview, in memory. */
+async function checkWindowColors(page: Page): Promise<void> {
+  const where = "Window colors";
+  if (!(await openPage(page, where))) return;
+  const row = (program: string) => `document.querySelector('[data-window-color="${program}"]')`;
+  const segment = (program: string, text: string) => `[...${row(program)}?.querySelectorAll("button") ?? []].find(button => button.textContent.trim() === "${text}")`;
+  const source = (program: string) => page.eval<string>(`[...${row(program)}?.querySelectorAll("button") ?? []].find(button => ["Auto", "From window", "Custom"].includes(button.textContent.trim()) && (button.getAttribute("aria-pressed") === "true" || button.getAttribute("aria-checked") === "true" || button.getAttribute("aria-selected") === "true"))?.textContent.trim() ?? ""`);
+  await waitFor(() => page.eval<boolean>(`document.querySelectorAll("[data-window-color]").length === 5`), `${where}: rows`);
+  check(await page.eval<boolean>(`(() => { const rows = [...document.querySelectorAll(".window-colors .setting-row")]; return rows.length === 5 && getComputedStyle(rows[0]).backgroundColor !== getComputedStyle(rows[1]).backgroundColor; })()`), `${where}: one card, the first row has the zebra shade`);
+  check(await source("code.exe") === "Auto" && await source("firefox.exe") === "From window" && await source("slack.exe") === "Custom", `${where}: each row shows its source (${await source("code.exe")}, ${await source("firefox.exe")}, ${await source("slack.exe")})`);
+  check(await page.eval<boolean>(`!!${segment("explorer.exe", "From window")}?.disabled && !!${row("explorer.exe")}?.querySelector(".color-pick")?.disabled && /minimized/.test(${row("explorer.exe")}?.querySelector(".color-pick-wrap")?.title ?? "")`), `${where}: a minimized program cannot pick, and says why`);
+  check(await page.eval<boolean>(`!!${row("slack.exe")}?.querySelector(".color-pick")?.disabled && /No window/.test(${row("slack.exe")}?.querySelector(".color-pick-wrap")?.title ?? "")`), `${where}: a program without a window cannot pick, and says why`);
+
+  await page.click(segment("code.exe", "Custom"), `${where}: Custom for code.exe`);
+  await sleep(300);
+  check(await source("code.exe") === "Custom" && /#3A96DD/i.test(await page.eval<string>(`${row("code.exe")}?.querySelector(".ui-color-picker")?.getAttribute("aria-label") ?? ""`)), `${where}: Custom keeps the color that the program had`);
+  await page.click(segment("code.exe", "Auto"), `${where}: Auto for code.exe`);
+  await sleep(300);
+  check(await source("code.exe") === "Auto", `${where}: Auto brings back the color of the icon`);
+  await page.click(`${row("code.exe")}?.querySelector(".color-pick")`, `${where}: pick for code.exe`);
+  await sleep(300);
+  check(/only in the app/.test(await page.eval<string>(`${row("code.exe")}?.querySelector(".color-error")?.textContent ?? ""`)), `${where}: in the preview the eyedropper says that it works only in the app`);
+  await page.click(segment("slack.exe", "Auto"), `${where}: Auto for slack.exe`);
+  await sleep(300);
+  check(await page.eval<boolean>(`!${row("slack.exe")}`), `${where}: Auto removes a program that has no window`);
+
+  // A typed program without a window: it gets a row, and Custom saves it.
+  await page.click(`document.querySelector(".window-colors .program-name")`, `${where}: program name`);
+  await page.send("Input.insertText", { text: "Obsidian.exe" });
+  await press(page, "Enter");
+  await sleep(300);
+  check(await page.eval<boolean>(`!!${row("obsidian.exe")} && /No open window/.test(${row("obsidian.exe")}.textContent) && !!${row("obsidian.exe")}.querySelector(".color-unknown")`), `${where}: a typed program gets a row without a color`);
+  await page.click(segment("obsidian.exe", "Custom"), `${where}: Custom for obsidian.exe`);
+  await sleep(300);
+  check(await source("obsidian.exe") === "Custom" && !!(await page.eval<boolean>(`!!${row("obsidian.exe")}?.querySelector(".ui-color-picker")`)), `${where}: Custom saves a program without a window`);
+  await page.click(`document.querySelector(".window-colors .program-name")`, `${where}: program name again`);
+  await page.send("Input.insertText", { text: "a=b" });
+  await press(page, "Enter");
+  await sleep(200);
+  check(/Cannot use/.test(await page.eval<string>(`document.querySelector(".colors-add .color-error")?.textContent ?? ""`)), `${where}: a wrong program name says why`);
+
+  // The search finds the programs once they were read.
+  await page.click(`document.querySelector(".settings-search input")`, `${where}: search`);
+  await page.eval(`document.querySelector(".settings-search input")?.select()`);
+  await page.send("Input.insertText", { text: "firefox" });
+  await sleep(300);
+  const found = await page.eval<string>(`(document.querySelector(".settings-search input")?.value ?? "") + " | " + (document.querySelector('.settings-search [role="listbox"]')?.textContent ?? "")`);
+  check(/firefox\.exe/.test(found.split(" | ")[1] ?? ""), `${where}: the search finds a program (${found.slice(0, 120)})`);
+  await press(page, "Escape");
+  await page.eval(`document.activeElement?.blur()`);
+}
+
 async function openPage(page: Page, name: string): Promise<boolean> {
   const selector = `[...document.querySelectorAll(".nav-item")].find(item => item.textContent.trim() === ${JSON.stringify(name)})`;
   if (!(await page.click(selector, `navigation ${name}`))) return false;
@@ -707,6 +759,7 @@ async function main(): Promise<void> {
     }
     await checkPluginEditor(page);
     await checkAutomationAction(page);
+    await checkWindowColors(page);
     // A long page in a short window: the page title stays at the top.
     await openPage(page, "General");
     await checkTrayEditor(page);

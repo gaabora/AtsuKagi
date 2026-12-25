@@ -6,6 +6,7 @@ import type { DriveVolumesReply } from "../metrics/drives";
 import type { SwapRule, SwapRulesReply } from "../swap/rules";
 import type { OpenWindowsReply, WindowExclusions } from "../settings/types";
 import type { ThemeFile } from "@karatala/karatala-ts/app-theme";
+import type { WindowColorsReply } from "../windowColors/colors";
 
 export interface HostResult { ok?: boolean | number; success?: boolean | number; error?: string; [key: string]: unknown }
 
@@ -51,6 +52,12 @@ export interface HostBridge {
   saveWindowList(oldName: string, name: string, windows: string[]): Promise<HostResult>;
   /** Deletes a shared window list, also from the hotkeys that use it. The reply is the same. */
   deleteWindowList(name: string): Promise<HostResult>;
+  /** One color for each program (lib/WindowLook.ahk): programs with a saved color or an open window, with icons (read only). */
+  getWindowColors(): Promise<WindowColorsReply>;
+  /** color is "auto" or "#RRGGBB". The program needs no open window. The dock and the stash handles change at once. */
+  setWindowColor(program: string, color: string): Promise<HostResult>;
+  /** Opens the picture of a window of the program; a click there saves the color, and the host calls SettingsPageBridge.windowColorsChanged. */
+  pickWindowColor(program: string): Promise<HostResult>;
   /** The own themes: the files themes/<name>.ini beside the app config. */
   getThemeFiles(): Promise<ThemeFilesReply>;
   saveThemeFile(name: string, text: string): Promise<HostResult>;
@@ -178,6 +185,9 @@ export class AhkHostBridge implements HostBridge {
   async getOpenWindows(): Promise<OpenWindowsReply> { return await this.callParsed("GetOpenWindows") as OpenWindowsReply; }
   saveWindowList(oldName: string, name: string, windows: string[]) { return this.callParsed("SaveWindowList", oldName, name, JSON.stringify(windows)); }
   deleteWindowList(name: string) { return this.callParsed("DeleteWindowList", name); }
+  async getWindowColors(): Promise<WindowColorsReply> { return await this.callParsed("GetWindowColors") as WindowColorsReply; }
+  setWindowColor(program: string, color: string) { return this.callParsed("SetWindowColor", program, color); }
+  pickWindowColor(program: string) { return this.callParsed("PickWindowColor", program); }
   async getThemeFiles(): Promise<ThemeFilesReply> { return await this.callParsed("GetThemeFiles") as ThemeFilesReply; }
   saveThemeFile(name: string, text: string) { return this.callParsed("SaveThemeFile", name, text); }
   deleteThemeFile(name: string) { return this.callParsed("DeleteThemeFile", name); }

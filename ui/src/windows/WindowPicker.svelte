@@ -1,6 +1,7 @@
 <script lang="ts">
   // Chooses windows: chips with a cross, a list of the open programs, a typed program name, and conditions for title, class and path.
   // It saves nothing: every change gives the new patterns to onChange. The exclusions of a hotkey and the shared window lists use it.
+  // With programsOnly it only adds a program ("exe:..." or, for a store app, "title:..."): no chips and no more conditions. Window colors uses it.
   import { tick } from "svelte";
   import Button from "@karatala/ui/UiButton.svelte";
   import Dropdown from "@karatala/ui/UiDropdown.svelte";
@@ -9,10 +10,11 @@
   import WindowChips from "./WindowChips.svelte";
   import { addText, makePattern, MORE_KINDS, patternWords, removeText, type PatternKind } from "./exclusions";
 
-  let { windows, inList = false, disabled = false, onChange, onOpenWindows }: {
+  let { windows, inList = false, programsOnly = false, disabled = false, onChange, onOpenWindows }: {
     windows: string[];
     /** For a shared list, which cannot hold commas. */
     inList?: boolean;
+    programsOnly?: boolean;
     disabled?: boolean;
     onChange(windows: string[]): void;
     /** Reads the open programs. */
@@ -69,14 +71,14 @@
 </script>
 
 <div class="window-picker" inert={disabled}>
-  <WindowChips label="Programs and windows" items={windows.map(pattern => ({ value: pattern, label: patternWords(pattern) }))} onRemove={pattern => onChange(removeText(windows, pattern))} />
+  {#if !programsOnly}<WindowChips label="Programs and windows" items={windows.map(pattern => ({ value: pattern, label: patternWords(pattern) }))} onRemove={pattern => onChange(removeText(windows, pattern))} />{/if}
   <div class="picker-line">
     <span class="picker-open" bind:this={openButton}><Button text="+ Add open window" aria-haspopup="dialog" aria-expanded={popupOpen} onclick={togglePopup} /></span>
     <input class="program-name" type="text" placeholder="name.exe" aria-label="Program name" spellcheck="false" autocomplete="off" bind:value={program} aria-invalid={error?.field === "program" ? "true" : undefined} aria-describedby={`${ids}-error`} onkeydown={event => onFieldKey(event, "program")} />
     <Button text="Add" label="Add program" disabled={!program.trim()} onclick={() => add("program")} />
-    <Button variant="text" filled={false} aria-expanded={more} onclick={() => { more = !more; error = null; }}>{more ? "Fewer conditions" : "More conditions"}</Button>
+    {#if !programsOnly}<Button variant="text" filled={false} aria-expanded={more} onclick={() => { more = !more; error = null; }}>{more ? "Fewer conditions" : "More conditions"}</Button>{/if}
   </div>
-  {#if more}
+  {#if more && !programsOnly}
     <div class="picker-line" role="group" aria-label="More conditions">
       <span class="picker-kind"><Dropdown label="Condition" value={moreKind} options={MORE_KINDS} onChange={value => { moreKind = value as typeof moreKind; }} /></span>
       <input class="condition-text" type="text" placeholder={MORE_KINDS.find(item => item.value === moreKind)!.placeholder} aria-label="Condition text" spellcheck="false" autocomplete="off" bind:value={moreText} aria-invalid={error?.field === "more" ? "true" : undefined} aria-describedby={`${ids}-error`} onkeydown={event => onFieldKey(event, "more")} />

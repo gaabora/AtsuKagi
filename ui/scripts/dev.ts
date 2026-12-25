@@ -75,6 +75,25 @@ async function readAutomations(): Promise<Response> {
 }
 
 /**
+ * The saved window colors of the running app for the snapshot preview: window-colors.ini at the repository root (lib/WindowLook.ahk), read only.
+ * A line is "program=RRGGBB" for a custom color or "program=RRGGBB picked" for one from a window, the same rule as WindowColors._load.
+ */
+async function readWindowColors(): Promise<Response> {
+  const headers = { "Cache-Control": "no-store" };
+  const file = Bun.file(join(root, "..", "window-colors.ini"));
+  if (!(await file.exists())) return Response.json({ ok: true, programs: [] }, { headers });
+  try {
+    const programs = (await file.text()).replace(/^\uFEFF/, "").split(/\r?\n/).flatMap(line => {
+      const found = /^([^=]+)=([0-9A-Fa-f]{6})( picked)?$/.exec(line);
+      return found ? [{ program: found[1]!.toLowerCase(), title: "", hasWindow: false, canPick: false, source: found[3] ? "picked" : "own", color: `#${found[2]!.toUpperCase()}`, icon: "" }] : [];
+    });
+    return Response.json({ ok: true, programs }, { headers });
+  } catch (error) {
+    return Response.json({ ok: false, error: error instanceof Error ? error.message : "Could not read window-colors.ini." }, { status: 400, headers });
+  }
+}
+
+/**
  * Metrics history for the snapshot preview: the same read-only queries as the Metrics Logger plugin (src/metrics/history.ts), on metrics-history.sqlite3
  * at the repository root. The database is opened read only, values are bound, and the server listens on 127.0.0.1 only.
  */
@@ -148,6 +167,7 @@ function serve(): ReturnType<typeof Bun.serve> {
       if (pathname === "/__dev/metrics") return readMetrics(url.searchParams.get("request") ?? "");
       if (pathname === "/__dev/drives") return readDrives();
       if (pathname === "/__dev/automations") return readAutomations();
+      if (pathname === "/__dev/window-colors") return readWindowColors();
       if (pathname === "/assets/settings.js") return reply(assets.js, "text/javascript");
       if (pathname === "/assets/settings.css") return reply(assets.css, "text/css");
       return new Response("Not found", { status: 404 });

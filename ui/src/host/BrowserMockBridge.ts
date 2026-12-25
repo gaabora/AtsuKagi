@@ -14,6 +14,9 @@ import { exampleDriveVolumes, exampleMetrics } from "../metrics/examples";
 import type { DriveVolumesReply } from "../metrics/drives";
 import { riskyHotkeyMessage, riskyHotkeyReason } from "../settings/hotkeys";
 import { checkRules, rulesValid, type SwapRule, type SwapRulesReply } from "../swap/rules";
+import { isOk } from "./HostBridge";
+import { programName, readRows, type WindowColorRow, type WindowColorsReply } from "../windowColors/colors";
+import { EXAMPLE_AUTO_COLORS, exampleWindowColors } from "../windowColors/examples";
 
 interface PreviewData { state: SettingsState; automations: Automation[]; runtime: AutomationRuntime; logId: number; pluginReloadPending?: boolean; swapRules?: SwapRule[] }
 
@@ -328,6 +331,50 @@ export class BrowserMockBridge implements HostBridge {
   }
 
   private isBuiltInList(name: string): boolean { return !!this.data.windowLists?.some(list => list.builtIn && list.name === name); }
+
+  /**
+   * Window colors stay in memory, also for the examples. The copy of the app reads window-colors.ini once through scripts/dev.ts (read only): it has the
+   * saved colors but no open windows and no icons, because the preview never reads the real windows. Auto without a window has no color.
+   */
+  private windowColors: { rows: WindowColorRow[]; auto: Map<string, string> } | null = null;
+
+  async getWindowColors(): Promise<WindowColorsReply> {
+    if (!this.windowColors) {
+      if (this.fromApp) {
+        try {
+          const reply = await fetch("/__dev/window-colors", { cache: "no-store" }).then(response => response.json()) as WindowColorsReply;
+          if (!isOk(reply)) return reply;
+          this.windowColors = { rows: readRows(reply), auto: new Map() };
+        } catch (error) {
+          return { ok: false, error: `window-colors.ini could not be read: ${(error as Error).message}` };
+        }
+      } else {
+        const rows = exampleWindowColors();
+        this.windowColors = { rows, auto: new Map(rows.filter(row => row.hasWindow).map(row => [row.program, EXAMPLE_AUTO_COLORS[row.program] ?? "#6B8AFD"])) };
+      }
+    }
+    return { ok: true, programs: structuredClone(this.windowColors.rows) };
+  }
+
+  async setWindowColor(program: string, color: string): Promise<HostResult> {
+    const failure = this.saveError("The color was not saved.");
+    if (failure) return failure;
+    const name = programName(program);
+    if (name.error) return { ok: false, error: name.error };
+    if (color !== "auto" && !/^#[0-9a-f]{6}$/i.test(color)) return { ok: false, error: `Cannot use the color "${color}". Use #RRGGBB, for example "#3A7BD5".` };
+    if (!this.windowColors) await this.getWindowColors();
+    const colors = this.windowColors!;
+    const row = colors.rows.find(item => item.program === name.program);
+    if (color === "auto") {
+      if (row?.hasWindow) Object.assign(row, { source: "auto", color: colors.auto.get(row.program) ?? "" });
+      else colors.rows = colors.rows.filter(item => item !== row);
+    } else if (row) Object.assign(row, { source: "own", color: color.toUpperCase() });
+    else colors.rows.push({ program: name.program, title: "", hasWindow: false, canPick: false, source: "own", color: color.toUpperCase(), icon: "" });
+    this.simulate(`Window color of ${name.program}: ${color}`);
+    return { ok: true };
+  }
+
+  async pickWindowColor(): Promise<HostResult> { return { ok: false, error: "Picking from a window works only in the app, not in the browser preview." }; }
 
   async getThemeFiles(): Promise<ThemeFilesReply> { return { ok: true, themes: this.fromApp ? [] : await themeFolder.list() }; }
   async saveThemeFile(name: string, text: string): Promise<HostResult> {

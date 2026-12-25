@@ -3,6 +3,7 @@
 import { actionNameOf } from "../settings/actionText";
 import { humanizeHotkey } from "../settings/hotkeys";
 import type { HotkeyEntry, SettingsSection, SettingsState } from "../settings/types";
+import { rowWords, type WindowColorRow } from "../windowColors/colors";
 
 export interface SearchEntry {
   page: string;
@@ -30,8 +31,8 @@ export function normalizeSearchText(value: string): string {
     .trim();
 }
 
-/** Search entries for General, enabled plugin pages, their actions, hotkeys without a page target, and the window lists of Exclusions. */
-export function searchEntries(state: SettingsState | null, hotkeys: HotkeyEntry[]): SearchEntry[] {
+/** Search entries for General, enabled plugin pages, their actions, hotkeys without a page target, the window lists of Exclusions and the programs of Window colors (once read). */
+export function searchEntries(state: SettingsState | null, hotkeys: HotkeyEntry[], windowColors: WindowColorRow[] = []): SearchEntry[] {
   const entries: SearchEntry[] = [];
   const used = new Set<string>();
   const addFields = (page: string, title: string, sections: SettingsSection[] | undefined) => {
@@ -60,6 +61,8 @@ export function searchEntries(state: SettingsState | null, hotkeys: HotkeyEntry[
   }
   entries.push({ page: "exclusions", title: "Exclusions", description: "Window lists: windows where hotkeys are off", path: "Exclusions", keys: [] });
   for (const list of state?.windowLists ?? []) entries.push({ page: "exclusions", key: list.name, title: list.name, description: `Window list: ${list.windows.join(", ")}`, path: "Exclusions", keys: [] });
+  entries.push({ page: "window-colors", title: "Window colors", description: "One color for each program, for the dock and the stash handles", path: "Window colors", keys: [] });
+  for (const row of windowColors) entries.push({ page: "window-colors", key: row.program, title: row.program, description: `Window color: ${rowWords(row)}`, path: "Window colors", keys: [] });
   return entries;
 }
 

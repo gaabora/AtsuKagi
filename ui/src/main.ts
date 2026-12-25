@@ -17,6 +17,8 @@ export interface SettingsPageBridgeApi {
   appendLogs(entries: LogEntry[]): void;
   /** AKGui calls it on Alt+F4 or a tray close while the page has unsaved changes (SetCloseGuard). The page asks, then closes or stays. */
   requestClose(): void;
+  /** AKGui calls it after a window color changed, also from the dock or the stash, so the Window colors page reads them again. */
+  windowColorsChanged(): void;
 }
 declare global {
   interface Window { SettingsPageBridge?: SettingsPageBridgeApi }
@@ -68,6 +70,7 @@ function start(snapshot?: Snapshot): void {
     refresh: () => store.ensureVisiblePage(),
     appendLogs: entries => store.appendLogs(entries),
     requestClose: () => { void store.closeSettings(); },
+    windowColorsChanged: () => store.windowColorsChanged(),
   };
 
   const target = document.getElementById("root");

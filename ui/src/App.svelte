@@ -14,6 +14,7 @@
   import PluginPage from "./pages/PluginPage.svelte";
   import HotkeysPage from "./pages/HotkeysPage.svelte";
   import ExclusionsPage from "./pages/ExclusionsPage.svelte";
+  import WindowColorsPage from "./pages/WindowColorsPage.svelte";
   import LogsPage from "./logs/LogsPage.svelte";
   import SettingsSearch from "./search/SettingsSearch.svelte";
   import SettingsIcon from "./SettingsIcon.svelte";
@@ -22,7 +23,7 @@
   import ConfirmLayer from "./overlays/ConfirmLayer.svelte";
   import { HotkeyRecorderModel, type RecordedKey } from "./hotkeys/recorder.svelte";
   import { provideAppContext } from "./context";
-  import { EXCLUSIONS_PAGE, GENERAL_PAGE, HOTKEYS_PAGE, LOGS_PAGE, PLUGINS_PAGE, pluginPageKey, type SettingRef, type SettingsStore } from "./settings/store.svelte";
+  import { EXCLUSIONS_PAGE, GENERAL_PAGE, HOTKEYS_PAGE, LOGS_PAGE, PLUGINS_PAGE, WINDOW_COLORS_PAGE, pluginPageKey, type SettingRef, type SettingsStore } from "./settings/store.svelte";
   import { applyTheme, themeColors } from "./theme";
   import { THEME_GROUPS, modeForPalette } from "./themes/ownThemes";
 
@@ -80,6 +81,7 @@
     ...store.visiblePluginPages.map(page => ({ key: pluginPageKey(page.id), label: `${page.title || page.id}` })),
     { key: HOTKEYS_PAGE, label: "Hotkeys" },
     { key: EXCLUSIONS_PAGE, label: "Exclusions" },
+    { key: WINDOW_COLORS_PAGE, label: "Window colors" },
     { key: LOGS_PAGE, label: "Logs" },
   ]);
   const currentPluginPage = $derived(store.visiblePluginPages.find(page => pluginPageKey(page.id) === store.page));
@@ -98,6 +100,7 @@
     if (ref.action) return root.querySelector(`[data-action-name="${CSS.escape(ref.action)}"]`);
     if (ref.page === HOTKEYS_PAGE && hotkey) return root.querySelector(`[data-hotkey="${CSS.escape(hotkey)}"]`);
     if (ref.page === HOTKEYS_PAGE && Number.isInteger(Number(ref.index))) return root.querySelectorAll<HTMLElement>(".ui-table-row[data-hotkey]")[Number(ref.index)] ?? null;
+    if (ref.page === WINDOW_COLORS_PAGE) return ref.key ? root.querySelector(`[data-window-color="${CSS.escape(ref.key)}"]`) : null;
     if (ref.page === EXCLUSIONS_PAGE) return ref.key ? root.querySelector(`[data-window-list="${CSS.escape(ref.key)}"]`) : null;
     if (ref.key) return root.querySelector(`[data-field-key="${CSS.escape(ref.key)}"]`);
     return null;
@@ -153,6 +156,8 @@
       <HotkeysPage />
     {:else if store.page === EXCLUSIONS_PAGE}
       <ExclusionsPage />
+    {:else if store.page === WINDOW_COLORS_PAGE}
+      <WindowColorsPage />
     {:else if store.page === LOGS_PAGE}
       <LogsPage {store} />
     {:else if currentPluginPage}

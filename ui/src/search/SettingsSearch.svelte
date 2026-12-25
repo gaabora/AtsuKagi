@@ -16,7 +16,9 @@
   let open = $state(false);
   let active = $state(0);
 
-  const entries = $derived(searchEntries(store.state, store.hotkeyEntries));
+  const entries = $derived(searchEntries(store.state, store.hotkeyEntries, store.windowColors ?? []));
+  // The programs of Window colors are not in the state: the first time the search opens, it reads them in the background.
+  $effect(() => { if (open && store.state) void store.loadWindowColors(); });
   const found = $derived(searchSettings(query, entries));
   const results = $derived(found.results);
   const showList = $derived(open && query.trim() !== "" && Boolean(store.state));

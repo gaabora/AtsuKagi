@@ -56,6 +56,7 @@ Icons for the settings navigation and the action categories of the new settings 
 | lucide/list.svg | src/icon-assets.json, key lucide:list | b4c2aa57 |
 | lucide/rotate-ccw.svg | src/icon-assets.json, key lucide:rotate-ccw | b4c2aa57 |
 | lucide/square-mouse-pointer.svg | src/icon-assets.json, key lucide:square-mouse-pointer | b4c2aa57 |
+| lucide/palette.svg | not from KoMandir: the Lucide icon "palette" (shapes of icons/palette.svg of Lucide), in the same form as the files above | - |
 
 ## Other third-party code with its own license file
 

@@ -7,6 +7,7 @@ import { formatOwnTheme, hostThemeFolder, readOwnTheme, type ThemeSelection } fr
 import { actionCatalog, catalogLookup } from "../actions/actionForm";
 import { hasExclusions, readExclusions } from "../windows/exclusions";
 import { actionNameOf } from "./actionText";
+import { readRows, type WindowColorRow } from "../windowColors/colors";
 import type { ApplyStateOptions, FieldDescriptor, FieldValue, HotkeyEntry, LogEntry, ParameterProblem, SettingsPageDescriptor, SettingsState, WindowExclusions, WindowList } from "./types";
 
 export const GENERAL_PAGE = "general";
@@ -16,7 +17,9 @@ export const LOGS_PAGE = "logs";
 /** The shared window lists ([BLOCKLISTS]): hotkeys and plugins use them to be off in some windows. */
 export const EXCLUSIONS_PAGE = "exclusions";
 export const pluginPageKey = (pluginId: string) => `plugin-${pluginId}`;
-const FIXED_PAGES = new Set([GENERAL_PAGE, PLUGINS_PAGE, HOTKEYS_PAGE, EXCLUSIONS_PAGE, LOGS_PAGE]);
+/** One color for each program (lib/WindowLook.ahk, window-colors.ini): the dock of Workspaces and the Window Stash handles use it. */
+export const WINDOW_COLORS_PAGE = "window-colors";
+const FIXED_PAGES = new Set([GENERAL_PAGE, PLUGINS_PAGE, HOTKEYS_PAGE, EXCLUSIONS_PAGE, WINDOW_COLORS_PAGE, LOGS_PAGE]);
 
 /** The General setting with the built-in theme. The own colors over it are in theme.ini (state.ownTheme). */
 export const THEME_FIELD = "DarkTheme";
@@ -52,6 +55,10 @@ export class SettingsStore {
   errors = $state<Record<string, string>>({});
   /** Plugins whose enable switch changed in this window. The change needs an app reload. */
   changedPlugins = $state<Record<string, boolean>>({});
+  /** The rows of the Window colors page. They are not in the state: the page and the search read them when they need them. null before the first read. */
+  windowColors = $state.raw<WindowColorRow[] | null>(null);
+  windowColorsError = $state("");
+  private windowColorsReading: Promise<void> | null = null;
   /** A request to show one setting, consumed by the App after the page renders. */
   reveal = $state<SettingRef | null>(null);
 
@@ -88,6 +95,48 @@ export class SettingsStore {
     // The host can send a new state after the first save, so the state is read here.
     const state = this.state!, previous = state.ownTheme, next = formatOwnTheme(this.themePalette(selection.mode), selection);
     return (await this.runSave(`general:${THEME_FIELD}`, () => { state.ownTheme = next; }, () => { state.ownTheme = previous; }, () => this.bridge.saveOwnTheme(next), "The theme colors were not saved.")).ok;
+  }
+
+  /** Reads the window colors once; force reads them again. Two calls at the same time share one read. */
+  loadWindowColors(force = false): Promise<void> {
+    if (this.windowColorsReading) return this.windowColorsReading;
+    if (this.windowColors && !force) return Promise.resolve();
+    this.windowColorsReading = (async () => {
+      try {
+        const reply = await this.bridge.getWindowColors();
+        if (isOk(reply)) { this.windowColors = readRows(reply); this.windowColorsError = ""; }
+        else this.windowColorsError = reply?.error || "The window colors could not be read.";
+      } catch (error) {
+        this.windowColorsError = `The window colors could not be read: ${(error as Error).message}`;
+      } finally {
+        this.windowColorsReading = null;
+      }
+    })();
+    return this.windowColorsReading;
+  }
+
+  /** The host says that a color changed (on the page, in the dock or on a stash handle). Rows that were read are read again. */
+  windowColorsChanged(): void { if (this.windowColors) void this.loadWindowColors(true); }
+
+  /** color is "auto" or "#RRGGBB". The rows are read again after a good save. */
+  async setWindowColor(program: string, color: string): Promise<SaveResult> {
+    try {
+      const result = await this.bridge.setWindowColor(program, color);
+      if (!isOk(result)) return { ok: false, error: hostError(result, "The color was not saved.") };
+    } catch (error) {
+      return { ok: false, error: `The color was not saved: ${(error as Error).message}` };
+    }
+    await this.loadWindowColors(true);
+    return { ok: true };
+  }
+
+  async pickWindowColor(program: string): Promise<SaveResult> {
+    try {
+      const result = await this.bridge.pickWindowColor(program);
+      return isOk(result) ? { ok: true } : { ok: false, error: hostError(result, "The picture of the window could not be opened.") };
+    } catch (error) {
+      return { ok: false, error: `The picture of the window could not be opened: ${(error as Error).message}` };
+    }
   }
 
   get hostKind() { return this.bridge.kind; }
