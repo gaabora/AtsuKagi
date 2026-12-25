@@ -35,7 +35,8 @@ class WorkspaceDock {
   ; Returns true while the dock must stay away, for example while the overview is open.
   IsBlocked := 0
   ; Magnify: the size of the icon under the pointer, in percent of Size. 100 is off. OverviewButton: the first button opens the overview.
-  Settings := {Edge: "left", Size: 40, AutoHide: true, Magnify: 150, Glass: true, OverviewButton: true}
+  ; View: "Icons", or "Stage": live pictures of the windows, and the window under the pointer comes above the others after StageDelay ms. StageSize: the width of a picture in pixels.
+  Settings := {Edge: "left", Size: 40, AutoHide: true, Magnify: 150, Glass: true, OverviewButton: true, View: "Icons", StageSize: 160, StageDelay: 200}
 
   __New(switcher, windows) {
     this._switcher := switcher
@@ -54,6 +55,9 @@ class WorkspaceDock {
     this._cells := []         ; the icons of the last frame {Entry, A, Length, Size}
     this._entries := []       ; {Hwnd, Workspace, Request, Minimized, Focused, Everywhere, Title, Color, Bitmap}
     this._bitmaps := Map()    ; window -> {Icon, Bitmap}
+    this._thumbnails := Map() ; window -> its live picture on the dock, in the Stage view
+    this._peekHwnd := 0       ; the window that came above the others in the Stage view
+    this._stack := 0          ; the order of the windows before it came
     this._order := Map()      ; workspace -> windows in the order they came to the dock
     this._requests := []      ; {Hwnd, Workspace, At}, the newest first
     this._bounceAt := 0
@@ -97,6 +101,8 @@ class WorkspaceDock {
       }
     }
     this._hidePreview()
+    this._endPeek()
+    this._releaseThumbnails()
     for each in [this._gui, this._glass, this._mark] {
       if (each)
         each.Destroy()
@@ -215,12 +221,19 @@ class WorkspaceDock {
 
   _show() {
     entries := this._readEntries()
-    key := this.Settings.Edge this.Settings.Size this.Settings.Magnify this.Settings.Glass
-    for entry in entries
+    key := this.Settings.Edge this.Settings.Size this.Settings.Magnify this.Settings.Glass this.Settings.View this.Settings.StageSize
+    isListed := false
+    for entry in entries {
       key .= "|" entry.Hwnd (entry.Request ? "r" : "")
+      isListed := isListed || (!entry.Request && entry.Hwnd = this._peekHwnd)
+    }
+    ; Another workspace, or the window closed.
+    if (this._peekHwnd && !isListed)
+      this._endPeek()
     this._entries := entries
     if (key != this._key || !this._gui)
       this._key := key, this._layout()
+    this._syncThumbnails()
     this._painted := ""
     if (!this._isShown) {
       this._isShown := true, this._awaySince := 0
@@ -234,6 +247,7 @@ class WorkspaceDock {
   _hide(immediate:=false) {
     if (this._isShown) {
       this._hidePreview()
+      this._endPeek()
       this._isShown := false
       if (immediate)
         this._slideMs := 0, this._slideFrom := 0, this._slideTo := 0
@@ -277,6 +291,15 @@ class WorkspaceDock {
 
   _frame() {
     Critical
+    try this._nextFrame()
+    catch Error as err {
+      ; A window that came above the others for a moment must not stay there.
+      this._endPeek()
+      throw err
+    }
+  }
+
+  _nextFrame() {
     if (!this._gui) {
       SetTimer(this._frameTimer, 0), this._isTicking := false
       return
@@ -289,6 +312,7 @@ class WorkspaceDock {
       DllCall("ShowWindow", "Ptr", this._gui.Hwnd, "Int", 0)
       if (this._glass)
         DllCall("ShowWindow", "Ptr", this._glass.Hwnd, "Int", 0)
+      ; The pictures stay: a picture takes about 20 ms to register (2026-12-25), and a hidden window draws none.
       this._hover := 0, this._hovered := 0, this._painted := ""
       return
     }
@@ -296,19 +320,22 @@ class WorkspaceDock {
     MouseGetPos(&pointerX, &pointerY)
     point := this._pointOf(pointerX, pointerY)
     isInside := this._isShown && this._isInside(point)
-    target := isInside && this.Settings.Magnify > 100 ? 1 : 0
+    target := isInside && this._metrics.Grow > 1 ? 1 : 0
     this._hover := Abs(target - this._hover) < 0.03 ? target : this._hover + (target - this._hover) * 0.3
     elapsed := A_TickCount - this._bounceAt
     bounce := this._requests.Length && elapsed < WorkspaceDock.BOUNCE_MS && Animation.Enabled() ? Animation.Bounce(elapsed / WorkspaceDock.BOUNCE_MS) : 0
     hovered := isInside ? this._cellAt(point.Along) : 0
+    isStage := this._metrics.Stage
     if (hovered != this._hovered) {
       this._hovered := hovered, this._hoveredSince := A_TickCount
       this._hidePreview()
-    } else if (hovered && !hovered.Overview && !this._previewEntry && !isSliding && A_TickCount - this._hoveredSince >= WorkspaceDock.PREVIEW_DELAY_MS)
+    } else if (!isStage && hovered && !hovered.Overview && !this._previewEntry && !isSliding && A_TickCount - this._hoveredSince >= WorkspaceDock.PREVIEW_DELAY_MS)
       this._showPreview(hovered)
+    if (isStage)
+      this._updatePeek(hovered)
     newest := this._requests.Length && A_TickCount < this._openUntil && !hovered ? this._newestRequestEntry() : 0
     ; A new request shows the live picture of its window next to its icon, also without the pointer. A minimized window has no picture, so it keeps the label.
-    if (newest && !newest.Minimized && !this._previewEntry && !isSliding)
+    if (!isStage && newest && !newest.Minimized && !this._previewEntry && !isSliding)
       this._showPreview(newest, true)
     label := hovered && !this._previewEntry ? hovered : newest && !this._previewEntry ? newest : 0
     key := Round(slide, 3) "|" Round(this._hover, 2) "|" (this._hover ? Round(point.Along) : "") "|" Round(bounce, 2) "|" (label ? (label.Overview ? -1 : label.Hwnd) : 0)
@@ -385,21 +412,25 @@ class WorkspaceDock {
 
   ; The sizes, the window and the icons at rest. The window has room for the grown icons, the bounce and a label; its empty pixels let the clicks through.
   _layout() {
-    size := this.Settings.Size, grow := Max(1, this.Settings.Magnify / 100)
-    pad := Round(size * 0.2), gap := Round(size * 0.18), thickness := size + 2 * pad
-    this._metrics := {Size: size, Grow: grow, Pad: pad, Gap: gap, Thickness: thickness, Radius: Round(thickness * 0.3), Separator: 2 * gap + 1}
-    isVertical := this.Settings.Edge = "left" || this.Settings.Edge = "right"
+    isStage := this.Settings.View = "Stage", isVertical := this.Settings.Edge = "left" || this.Settings.Edge = "right"
+    size := this.Settings.Size, grow := isStage ? 1 : Max(1, this.Settings.Magnify / 100)
+    pad := Round(size * 0.2), gap := Round(size * 0.18), monitor := this._monitor()
+    this._metrics := {Size: size, Grow: grow, Pad: pad, Gap: gap, Separator: 2 * gap + 1, Stage: isStage, PictureAlong: size, PictureAcross: size}
+    if (isStage)
+      this._fitPictures(monitor, isVertical)
+    thickness := this._metrics.PictureAcross + 2 * pad
+    this._metrics.Thickness := thickness, this._metrics.Radius := isStage ? 14 : Round(thickness * 0.3)
     this._rest := []
     cursor := pad
     for entry in this._entries {
       if (this._startsGroup(A_Index))
         cursor += this._metrics.Separator
-      this._rest.Push(cursor + size / 2)
-      cursor += size + gap
+      length := this._lengthOf(entry)
+      this._rest.Push(cursor + length / 2)
+      cursor += length + gap
     }
     restLength := this._entries.Length ? cursor - gap + pad : 2 * pad + 100
     this._metrics.RestLength := restLength
-    monitor := this._monitor()
     along := restLength + Round(size * (grow - 1) * 2.6) + (isVertical ? 40 : WorkspaceDock.LABEL_WIDTH)
     along := Min(along, isVertical ? monitor.Height : monitor.Width)
     away := WorkspaceDock.MARGIN + thickness + Round(size * (grow - 1)) + Round(size * 0.6) + 12 + (isVertical ? WorkspaceDock.LABEL_WIDTH : WorkspaceDock.LABEL_HEIGHT + 8)
@@ -428,10 +459,33 @@ class WorkspaceDock {
     this._glassBox := ""
   }
 
+  ; Stage view: a picture has the shape of the monitor and is StageSize wide. With many windows the pictures get smaller, so that all of them fit along the edge.
+  _fitPictures(monitor, isVertical) {
+    metrics := this._metrics
+    width := this.Settings.StageSize, height := width * monitor.Height / monitor.Width
+    along := isVertical ? height : width, across := isVertical ? width : height
+    fixed := 2 * metrics.Pad, count := 0
+    for entry in this._entries {
+      fixed += (A_Index > 1 ? metrics.Gap : 0) + (this._startsGroup(A_Index) ? metrics.Separator : 0) + (entry.Overview ? metrics.Size : 0)
+      count += !entry.Overview
+    }
+    room := (isVertical ? monitor.Height : monitor.Width - WorkspaceDock.LABEL_WIDTH) - 40
+    if (count && fixed + count * along > room) {
+      scale := Max(0.2, (room - fixed) / (count * along))
+      along *= scale, across *= scale
+    }
+    metrics.PictureAlong := Round(along), metrics.PictureAcross := Max(metrics.Size, Round(across))
+  }
+
+  ; The room of an entry along the edge at rest.
+  _lengthOf(entry) => this._metrics.Stage && !entry.Overview ? this._metrics.PictureAlong : this._metrics.Size
+
   _makeWindows() {
     isGlass := this.Settings.Glass && !DllCall("GetSystemMetrics", "Int", 0x1000)
     if (this._gui && !!this._glass = isGlass)
       return
+    ; The pictures belong to the old window.
+    this._releaseThumbnails()
     for each in [this._gui, this._glass] {
       if (each)
         each.Destroy()
@@ -501,7 +555,7 @@ class WorkspaceDock {
     ; Icons near the pointer grow, along a bell curve over about three icons.
     sizes := [], total := 2 * pad
     for entry in this._entries {
-      grown := pointer = "" ? size : size * (1 + (metrics.Grow - 1) * this._hover * Exp(-((this._rest[A_Index] - pointer) / (size * 1.5)) ** 2))
+      grown := pointer = "" ? this._lengthOf(entry) : size * (1 +(metrics.Grow - 1) * this._hover * Exp(-((this._rest[A_Index] - pointer) / (size * 1.5)) ** 2))
       sizes.Push(grown)
       total += grown + (A_Index > 1 ? gap : 0)
       if (this._startsGroup(A_Index))
@@ -512,6 +566,7 @@ class WorkspaceDock {
     start := (metrics.Along - total) / 2
     away := WorkspaceDock.MARGIN - (1 - slide) * (WorkspaceDock.MARGIN + thickness + size * metrics.Grow)
     this._panel := {A: start, Length: total}
+    this._fade := Max(0, Min(1, slide * 1.6))
     panel := this._box(start, away, total, thickness)
     canvas.Shadow(panel[1], panel[2], panel[3], panel[4], metrics.Radius, 8, 70)
     canvas.FillRound(panel[1], panel[2], panel[3], panel[4], metrics.Radius, this._glass ? 0xA01C1C22 : 0xEB1C1C22)
@@ -527,7 +582,9 @@ class WorkspaceDock {
       }
       grown := sizes[A_Index]
       lift := entry.Request && entry.Hwnd = this._requests[1].Hwnd ? bounce * size * 0.6 : 0
-      icon := this._box(cursor, away + pad + lift, grown, grown)
+      ; A picture of the Stage view, and the overview button among them, is in the middle across the panel.
+      across := metrics.Stage && !entry.Overview ? metrics.PictureAcross : grown
+      icon := this._box(cursor, away + pad + lift + (metrics.Stage ? (metrics.PictureAcross - across) / 2 : 0), grown, across)
       this._drawIcon(entry, icon, grown)
       if (entry.Focused) {
         dot := this._box(cursor + grown / 2 - 2.5, away + pad / 2 - 2.5, 5, 5)
@@ -535,14 +592,14 @@ class WorkspaceDock {
       }
       this._cells.Push({Entry: entry, A: cursor - gap / 2, Length: grown + gap})
       if (label = entry)
-        labelBox := {Along: cursor + grown / 2, Away: away + pad + lift + grown + 8}
+        labelBox := {Along: cursor + grown / 2, Away: away + pad + lift + across + 8}
       cursor += grown + gap
     }
     if (!this._entries.Length)
       canvas.DrawText("No windows", panel[1], panel[2], panel[3], panel[4], 0xC0FFFFFF, 13, 1)
     if (labelBox)
       this._drawLabel(label, labelBox)
-    canvas.Commit(this._gui.Hwnd, this._place.X, this._place.Y, Round(255 * Max(0, Min(1, slide * 1.6))))
+    canvas.Commit(this._gui.Hwnd, this._place.X, this._place.Y, Round(255 * this._fade))
   }
 
   ; A thin line comes before the first window after the overview button, and before the first request.
@@ -553,12 +610,32 @@ class WorkspaceDock {
     return entry.Overview != previous.Overview || entry.Request != previous.Request
   }
 
-  ; The icon, or a tile of the window color with the first letter of the title. A minimized window is pale.
   _drawIcon(entry, box, grown) {
-    if (entry.Overview) {
+    if (entry.Overview)
       this._drawOverviewIcon(box, grown)
+    else if (this._metrics.Stage)
+      this._drawStageCard(entry, box)
+    else
+      this._drawWindowIcon(entry, box, grown)
+  }
+
+  ; Stage view: a dark card with the live picture of the window, a light rim for the active one. A minimized window, or one without a picture, has its icon there.
+  _drawStageCard(entry, box) {
+    canvas := this._canvas
+    canvas.FillRound(box[1], box[2], box[3], box[4], 6, 0xFF2A2A31)
+    canvas.StrokeRound(box[1] + 0.5, box[2] + 0.5, box[3] - 1, box[4] - 1, 6, entry.Focused ? 0xB0FFFFFF : 0x30FFFFFF)
+    thumbnail := this._thumbnails.Get(entry.Hwnd, 0)
+    picture := thumbnail ? WindowThumbnail.Fit(thumbnail, box[1] + 3, box[2] + 3, box[3] - 6, box[4] - 6) : 0
+    if (picture) {
+      WindowThumbnail.Show(thumbnail, picture.Left, picture.Top, picture.Right, picture.Bottom, true, 0, this._fade)
       return
     }
+    side := Min(box[3], box[4]) * 0.55
+    this._drawWindowIcon(entry, [box[1] + (box[3] - side) / 2, box[2] + (box[4] - side) / 2, side, side], side)
+  }
+
+  ; The icon, or a tile of the window color with the first letter of the title. A minimized window is pale.
+  _drawWindowIcon(entry, box, grown) {
     opacity := entry.Minimized ? 0.45 : 1
     if (entry.Bitmap) {
       this._canvas.DrawBitmap(entry.Bitmap, box[1], box[2], box[3], box[4], opacity)
@@ -672,6 +749,12 @@ class WorkspaceDock {
   ; A card with the title and the live picture of the window, next to its icon, beyond the grown icons. A click on it is a click on the icon. isAuto: the smaller card of a new request, beyond its bounce too.
   _showPreview(entry, isAuto:=false) {
     this._hidePreview()
+    ; By the window: the cells can be from the frame before a new read of the windows. A window without a cell yet waits for the next frame.
+    along := ""
+    for cell in this._cells
+      along := cell.Entry.Hwnd = entry.Hwnd ? cell.A + cell.Length / 2 : along
+    if (along = "")
+      return
     scale := isAuto ? 0.75 : 1
     width := Round(WorkspaceDock.PREVIEW_WIDTH * scale), inner := width - 20
     preview := Gui("+AlwaysOnTop -Caption +ToolWindow -DPIScale +E0x08000000 +Owner" this._gui.Hwnd, "Haribol dock preview")
@@ -691,9 +774,6 @@ class WorkspaceDock {
       }
     }
     metrics := this._metrics, place := this._place
-    along := 0
-    for cell in this._cells
-      along := cell.Entry = entry ? cell.A + cell.Length / 2 : along
     away := WorkspaceDock.MARGIN + metrics.Thickness + metrics.Size * (metrics.Grow - 1) + 10 + (isAuto ? Round(metrics.Size * 0.6) : 0)
     switch this.Settings.Edge {
       case "top": x := place.X + along - width // 2, y := place.Y + away
@@ -717,6 +797,78 @@ class WorkspaceDock {
       this._painted := ""
     }
     this._preview := 0, this._previewEntry := 0
+  }
+
+  ; Stage view: each window has its live picture on the dock while the dock is open. Windows has no picture of a minimized window.
+  _syncThumbnails() {
+    used := Map()
+    if (this._metrics.Stage) {
+      for entry in this._entries {
+        if (entry.Overview || entry.Minimized)
+          continue
+        used[entry.Hwnd] := true
+        if (!this._thumbnails.Has(entry.Hwnd))
+          this._thumbnails[entry.Hwnd] := WindowThumbnail.Register(this._gui.Hwnd, entry.Hwnd)
+      }
+    }
+    for windowHwnd, thumbnail in this._thumbnails.Clone() {
+      if (!used.Has(windowHwnd))
+        WindowThumbnail.Release(thumbnail), this._thumbnails.Delete(windowHwnd)
+    }
+  }
+
+  _releaseThumbnails() {
+    for windowHwnd, thumbnail in this._thumbnails
+      WindowThumbnail.Release(thumbnail)
+    this._thumbnails := Map()
+  }
+
+  ; Stage view: the window under the pointer comes above the other windows after it rests StageDelay ms there; after that the next one comes at once, so nothing blinks between them.
+  _updatePeek(hovered) {
+    if (!hovered || hovered.Overview || hovered.Request || hovered.Minimized) {
+      this._endPeek()
+      return
+    }
+    if (hovered.Hwnd != this._peekHwnd && (this._peekHwnd || A_TickCount - this._hoveredSince >= this.Settings.StageDelay))
+      this._peekAt(hovered.Hwnd)
+  }
+
+  ; The window comes above the others without the focus. The order of the windows from before the first one is kept, so each one can go back exactly. A window on top of all stays where it is.
+  _peekAt(windowHwnd) {
+    previous := this._peekHwnd
+    if (!this._stack)
+      this._stack := this._windows.ZOrder()
+    ; The new one comes first, so the windows below never show between the two.
+    if (!this._windows.IsPinned(windowHwnd))
+      this._windows.Raise(windowHwnd, false)
+    this._peekHwnd := windowHwnd
+    if (previous)
+      this._putBack(previous)
+  }
+
+  ; isKept: the user clicked the window, so it stays in front. A window that got the focus in the meantime stays too.
+  _endPeek(isKept:=false) {
+    if (this._peekHwnd && !isKept && this._windows.Foreground() != this._peekHwnd)
+      this._putBack(this._peekHwnd)
+    this._peekHwnd := 0, this._stack := 0
+  }
+
+  ; Directly under the nearest window that was above it before, and that is still there. A window that was the top one goes under the window that came forward now.
+  _putBack(windowHwnd) {
+    if (!this._windows.Exists(windowHwnd) || this._windows.IsPinned(windowHwnd))
+      return
+    for idx, stacked in this._stack {
+      if (stacked != windowHwnd)
+        continue
+      loop idx - 1 {
+        above := this._stack[idx - A_Index]
+        if (above != this._peekHwnd && this._windows.Exists(above) && !this._windows.IsPinned(above))
+          return this._windows.PutBelow(windowHwnd, above)
+      }
+      if (this._peekHwnd != windowHwnd)
+        this._windows.PutBelow(windowHwnd, this._peekHwnd)
+      return
+    }
   }
 
   ; Moves start the frames; a release of a button on an icon clicks it.
@@ -758,7 +910,11 @@ class WorkspaceDock {
       this._open(entry)
       return
     }
-    if (!entry.Minimized && this._windows.Foreground() = entry.Hwnd)
+    if (this._metrics.Stage) {
+      ; The window that came forward stays there and gets the focus.
+      this._endPeek(this._peekHwnd = entry.Hwnd)
+      this._windows.Focus(entry.Hwnd)
+    } else if (!entry.Minimized && this._windows.Foreground() = entry.Hwnd)
       this._windows.Minimize(entry.Hwnd)
     else
       this._windows.Focus(entry.Hwnd)
@@ -809,6 +965,7 @@ class WorkspaceDock {
     before := this._windows.Foreground()
     this._isMenuOpen := true
     this._hidePreview()
+    this._endPeek()
     ; A thread of a message monitor is critical, and a critical thread does not start the command of a menu item.
     Critical("Off")
     try commands.Show()

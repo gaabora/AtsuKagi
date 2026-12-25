@@ -34,7 +34,10 @@ class Workspaces extends AKPlugin {
         Map("key", "ShiftMiddleClickAction", "label", "Shift and middle click on a window", "description", "In the overview", "type", "string", "control", "select", "options", middleActions, "default", "pin", "section", "Workspaces"),
         Map("key", "DockEnabled", "label", "Dock", "description", "A small bar at the edge of the screen with the windows of the current workspace", "type", "boolean", "control", "checkbox", "default", true, "section", "Dock"),
         Map("key", "DockEdge", "label", "Dock edge", "description", "The edge of the primary monitor", "type", "string", "control", "select", "options", [Map("value", "left", "label", "Left"), Map("value", "top", "label", "Top"), Map("value", "right", "label", "Right"), Map("value", "bottom", "label", "Bottom")], "default", "left", "section", "Dock"),
-        Map("key", "DockIconSize", "label", "Dock icon size (px)", "type", "integer", "control", "range", "default", 40, "validation", Map("min", 16, "max", 64, "step", 4), "section", "Dock"),
+        Map("key", "DockView", "label", "Dock view", "description", "Icons, or Stage: live pictures of the windows, and the window under the pointer comes above the others for a moment, without the focus. A click keeps it in front", "type", "string", "control", "select", "options", [Map("value", "Icons", "label", "Icons"), Map("value", "Stage", "label", "Stage")], "default", "Icons", "section", "Dock"),
+      Map("key", "DockStageSize", "label", "Dock picture width (px)", "description", "In the Stage view. With many windows the pictures get smaller", "type", "integer", "control", "range", "default", 160, "validation", Map("min", 80, "max", 320, "step", 10), "section", "Dock"),
+      Map("key", "DockStageDelay", "label", "Dock window delay (ms)", "description", "In the Stage view: how long the pointer rests on a picture before its window comes forward", "type", "integer", "control", "range", "default", 200, "validation", Map("min", 0, "max", 1000, "step", 50), "section", "Dock"),
+      Map("key", "DockIconSize", "label", "Dock icon size (px)", "type", "integer", "control", "range", "default", 40, "validation", Map("min", 16, "max", 64, "step", 4), "section", "Dock"),
         Map("key", "DockMagnify", "label", "Dock magnification (%)", "description", "The size of the icon under the pointer. 100 is off", "type", "integer", "control", "range", "default", 150, "validation", Map("min", 100, "max", 200, "step", 10), "section", "Dock"),
         Map("key", "DockOverviewButton", "label", "Dock overview button", "description", "The first button of the dock opens and closes the overview of the workspaces", "type", "boolean", "control", "checkbox", "default", true, "section", "Dock"),
         Map("key", "DockGlass", "label", "Dock glass", "description", "Blur the windows behind the dock. Not in a remote session", "type", "boolean", "control", "checkbox", "default", true, "section", "Dock"),
@@ -110,7 +113,7 @@ class Workspaces extends AKPlugin {
     this._switcher.OnRequest := 0
     if (!this.Config["DockEnabled"])
       return
-    this._dock.Settings := {Edge: this.Config["DockEdge"], Size: this.Config["DockIconSize"], AutoHide: this.Config["DockAutoHide"], Magnify: this.Config["DockMagnify"], Glass: this.Config["DockGlass"], OverviewButton: this.Config["DockOverviewButton"]}
+    this._dock.Settings := {Edge: this.Config["DockEdge"], Size: this.Config["DockIconSize"], AutoHide: this.Config["DockAutoHide"], Magnify: this.Config["DockMagnify"], Glass: this.Config["DockGlass"], OverviewButton: this.Config["DockOverviewButton"], View: this.Config["DockView"], StageSize: this.Config["DockStageSize"], StageDelay: this.Config["DockStageDelay"]}
     if (this.Config["FocusRequests"])
       this._switcher.OnRequest := ObjBindMethod(this._dock, "Request")
     this._dock.Start()

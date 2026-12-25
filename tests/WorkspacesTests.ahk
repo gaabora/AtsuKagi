@@ -527,6 +527,45 @@ class WorkspacesTests {
     } finally dock.Stop()
   }
 
+  T34_TheStageViewBringsAWindowForwardAndPutsItBackExactly() {
+    windows := FakeWindows(1, 2, 3)
+    windows.Screens := [{Name: "Away", Bounds: "30000,0,32000,1000", Left: 30000, Top: 0, Width: 2000, Height: 1000, Primary: true}]
+    switcher := WorkspaceSwitcher(windows)
+    dock := WorkspaceDock(switcher, windows)
+    dock.Settings := {Edge: "left", Size: 40, AutoHide: false, Magnify: 150, Glass: false, OverviewButton: true, View: "Stage", StageSize: 160, StageDelay: 200}
+    try {
+      dock.Start()
+      ; Without auto hide the poll timer shows it; the test does not wait for it.
+      dock._show()
+      entries := Map()
+      for entry in dock._entries
+        entries[entry.Hwnd] := entry
+      Yunit.Assert(dock._isShown && dock._metrics.Grow = 1 && dock._metrics.PictureAlong = 80 && dock._metrics.PictureAcross = 160 && dock._lengthOf(entries[0]) = 40, "pictures with the shape of the monitor, no magnification: " dock._metrics.PictureAlong)
+      Yunit.Assert(windows.OnScreen() = "3 2 1", "the order at the start")
+      dock._hoveredSince := A_TickCount
+      dock._updatePeek(entries[1])
+      Yunit.Assert(windows.OnScreen() = "3 2 1", "nothing before the delay")
+      dock._hoveredSince -= 300
+      dock._updatePeek(entries[1])
+      Yunit.Assert(windows.OnScreen() = "1 3 2", "the window comes forward")
+      dock._updatePeek(entries[2])
+      Yunit.Assert(windows.OnScreen() = "2 3 1", "the next one comes at once, the first one goes back")
+      dock._updatePeek(0)
+      Yunit.Assert(windows.OnScreen() = "3 2 1" && !dock._peekHwnd, "the old order when the pointer leaves: " windows.OnScreen())
+      dock._updatePeek(entries[1])
+      dock._onClick(entries[1])
+      Yunit.Assert(windows.OnScreen() = "1 3 2" && windows.Focused = 1 && !dock._peekHwnd, "a click keeps the window in front and gives it the focus")
+      dock._updatePeek(entries[2])
+      dock._hide()
+      Yunit.Assert(windows.OnScreen() = "1 3 2", "the old order when the dock goes: " windows.OnScreen())
+      dock._show()
+      dock._updatePeek(entries[3])
+      windows.Close(3)
+      dock._endPeek()
+      Yunit.Assert(windows.OnScreen() = "1 2" && !dock._peekHwnd, "a closed window needs nothing")
+    } finally dock.Stop()
+  }
+
   T24_EachSetOfMonitorsHasItsLayout() {
     windows := FakeWindows(1, 2)
     windows.Find(1).Left := 1000, windows.Find(1).Width := 1000

@@ -136,6 +136,21 @@ class WorkspaceWindows {
   ; Above the other windows, without a focus change. NOSIZE | NOMOVE | NOACTIVATE, and ASYNCWINDOWPOS unless the order of many calls counts. A program that does not answer is never waited for.
   Raise(windowHwnd, async:=true) => DllCall("SetWindowPos", "Ptr", windowHwnd, "Ptr", 0, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", async || DllCall("IsHungAppWindow", "Ptr", windowHwnd) ? 0x4013 : 0x13)
 
+  ; The windows under the windows on top of all, the top one first. Hidden windows too, so a window can go back exactly under the window that was above it.
+  ZOrder() {
+    order := [], windowHwnd := DllCall("GetTopWindow", "Ptr", 0, "Ptr")
+    while (windowHwnd) {
+      if (!this.IsPinned(windowHwnd))
+        order.Push(windowHwnd)
+      ; GW_HWNDNEXT.
+      windowHwnd := DllCall("GetWindow", "Ptr", windowHwnd, "UInt", 2, "Ptr")
+    }
+    return order
+  }
+
+  ; Directly under the other window, without a focus change. A program that does not answer is never waited for.
+  PutBelow(windowHwnd, aboveHwnd) => DllCall("SetWindowPos", "Ptr", windowHwnd, "Ptr", aboveHwnd, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", DllCall("IsHungAppWindow", "Ptr", windowHwnd) ? 0x4013 : 0x13)
+
   ; Without a focus change, so the overview stays active.
   Minimize(windowHwnd) => DllCall("ShowWindowAsync", "Ptr", windowHwnd, "Int", 7)
   Restore(windowHwnd) => DllCall("ShowWindowAsync", "Ptr", windowHwnd, "Int", 4)
