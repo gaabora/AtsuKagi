@@ -4,6 +4,7 @@
 #Include Yunit\Stdout.ahk
 #Include ..\plugins\Workspaces\WorkspaceSwitcher.ahk
 #Include ..\plugins\Workspaces\WorkspaceWindows.ahk
+#Include ..\plugins\Workspaces\WorkspaceDock.ahk
 #Include ..\lib\WindowShape.ahk
 
 if (A_Args.Length && A_Args[1] = "--cli")
@@ -85,6 +86,13 @@ class FakeWindows {
   ProcessOf(windowHwnd) => (window := this.Find(windowHwnd)) ? window.ProcessId : 0
   AppOf(windowHwnd) => (window := this.Find(windowHwnd)) ? window.App : ""
   TitleOf(windowHwnd) => (window := this.Find(windowHwnd)) && window.HasOwnProp("Title") ? window.Title : ""
+  ; For the dock and the requests.
+  Hotkey := false
+  RecentHotkey() => this.Hotkey
+  IconOf(windowHwnd) => 0
+  IsFullScreen(windowHwnd) => false
+  IsPinned(windowHwnd) => false
+  Minimize(windowHwnd) => this.Find(windowHwnd).Minimized := true
 
   OnScreen() {
     text := ""
@@ -388,6 +396,69 @@ class WorkspacesTests {
     Yunit.Assert(rebooted.OnScreen() = "12" && rebooted.Find(12).Left = 300, "the same title wins, and the place comes back")
     next.Switch(5)
     Yunit.Assert(rebooted.OnScreen() = "11")
+  }
+
+  T30_AWindowThatTakesTheFocusItselfAsksInsteadOfASwitch() {
+    windows := FakeWindows(1, 2)
+    switcher := WorkspaceSwitcher(windows)
+    asked := []
+    switcher.OnRequest := (windowHwnd, workspace) => asked.Push(windowHwnd "@" workspace)
+    switcher.MoveWindow(2, 4)
+    windows.Focused := 1
+    switcher.OnForeground(1)
+    windows.Focused := 2
+    switcher.OnForeground(2)
+    Yunit.Assert(switcher.Active = 1 && windows.Focused = 1 && windows.OnScreen() = "1" && asked.Length = 1 && asked[1] = "2@4", "the user stays, window 1 gets the focus back, and the dock asks")
+    windows.Hotkey := true
+    windows.Focused := 2
+    switcher.OnForeground(2)
+    Yunit.Assert(switcher.Active = 4 && asked.Length = 1, "a key of Haribol is a choice of the user")
+    windows.Hotkey := false
+    switcher.Switch(1)
+    for shellHwnd in [900, 2] {
+      windows.Focused := shellHwnd
+      switcher.OnForeground(shellHwnd)
+    }
+    Yunit.Assert(switcher.Active = 4 && asked.Length = 1, "the taskbar still switches")
+    ; A program that started again: its new window goes back to workspace 4, but the user stays.
+    switcher.Switch(1)
+    windows.Open(3, 0, "reaper.exe|REAPER", 600)
+    switcher.Read()
+    switcher.MoveWindow(3, 4)
+    windows.Close(3)
+    switcher.Read()
+    windows.Open(5, 0, "reaper.exe|REAPER", 700)
+    windows.Focused := 5
+    switcher.OnForeground(5)
+    Yunit.Assert(switcher.Active = 1 && windows.OnScreen() = "1" && asked[asked.Length] = "5@4", "the new window goes away to its old workspace and asks")
+  }
+
+  T31_TheDockShowsTheWindowsOfTheWorkspaceAndTheRequests() {
+    windows := FakeWindows(1, 2, 3)
+    ; Outside the monitors of the test computer.
+    windows.Screens := [{Name: "Away", Bounds: "30000,0,32000,1000", Left: 30000, Top: 0, Width: 2000, Height: 1000, Primary: true}]
+    switcher := WorkspaceSwitcher(windows)
+    switcher.MoveWindow(3, 4)
+    dock := WorkspaceDock(switcher, windows)
+    opened := []
+    dock.OnOpen := (windowHwnd, workspace) => opened.Push(windowHwnd)
+    try {
+      dock.Start()
+      Yunit.Assert(!dock._isShown, "the dock waits at the edge")
+      dock.Request(3, 4)
+      Yunit.Assert(dock._isShown && dock._rect.Left = 30000 && dock._items.Count = 4 && dock._bouncing.Length = 2, "two windows, and the request with its icon and text, which bounces: " dock._items.Count)
+      for control, entry in dock._items {
+        if (entry.Request) {
+          dock._onClick(entry)
+          break
+        }
+      }
+      Yunit.Assert(opened.Length = 1 && opened[1] = 3 && !dock._requests.Length && !dock._isShown, "a click on the request opens its window")
+      dock.Request(3, 4)
+      switcher.Switch(4)
+      dock.Refresh()
+      Yunit.Assert(!dock._requests.Length, "a request is done when the user is on its workspace")
+    } finally dock.Stop()
   }
 
   T24_EachSetOfMonitorsHasItsLayout() {

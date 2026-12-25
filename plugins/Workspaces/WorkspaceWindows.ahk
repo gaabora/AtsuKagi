@@ -148,6 +148,18 @@ class WorkspaceWindows {
 
   Foreground() => DllCall("GetForegroundWindow", "Ptr")
 
+  ; A window that covers its whole monitor and is not maximized: a game, a video, a slide show. Not the desktop.
+  IsFullScreen(windowHwnd) {
+    if (!windowHwnd || DllCall("IsZoomed", "Ptr", windowHwnd))
+      return false
+    frame := this.FrameOf(windowHwnd)
+    monitor := this._monitorRect(frame.Left + frame.Width // 2, frame.Top + frame.Height // 2, 4)
+    return frame.Left <= monitor.left && frame.Top <= monitor.top && frame.Left + frame.Width >= monitor.right && frame.Top + frame.Height >= monitor.bottom && !WindowLists.FitsBuiltIn(windowHwnd)
+  }
+
+  ; A key of Haribol ran less than a second ago: a window that gets the focus now is a choice of the user.
+  RecentHotkey() => A_TimeSinceThisHotkey >= 0 && A_TimeSinceThisHotkey < 1000
+
   ; The difference between the frame and the part that the user sees (without the invisible resize border).
   InsetsOf(window) {
     if (window.Minimized || window.Away)

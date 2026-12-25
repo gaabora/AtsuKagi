@@ -2,6 +2,7 @@
 #Include Workspaces\WorkspaceWindows.ahk
 #Include Workspaces\WorkspaceOverview.ahk
 #Include Workspaces\WorkspaceView.ahk
+#Include Workspaces\WorkspaceDock.ahk
 #Include ..\lib\WindowShape.ahk
 
 ; Eight workspaces around the middle of a 3x3 map, and an overview of them. It replaces SyntheticWorkspaces: only one of the two can run.
@@ -31,6 +32,11 @@ class Workspaces extends AKPlugin {
         Map("key", "OutlineActiveWindow", "label", "Outline the active window", "description", "In the overview: white under the pointer, grey on the other workspaces", "type", "boolean", "control", "checkbox", "default", true, "section", "Workspaces"),
         Map("key", "MiddleClickAction", "label", "Middle click on a window", "description", "In the overview", "type", "string", "control", "select", "options", middleActions, "default", "close", "section", "Workspaces"),
         Map("key", "ShiftMiddleClickAction", "label", "Shift and middle click on a window", "description", "In the overview", "type", "string", "control", "select", "options", middleActions, "default", "pin", "section", "Workspaces"),
+        Map("key", "DockEnabled", "label", "Dock", "description", "A small bar at the edge of the screen with the windows of the current workspace", "type", "boolean", "control", "checkbox", "default", true, "section", "Dock"),
+        Map("key", "DockEdge", "label", "Dock edge", "description", "The edge of the primary monitor", "type", "string", "control", "select", "options", [Map("value", "left", "label", "Left"), Map("value", "top", "label", "Top"), Map("value", "right", "label", "Right"), Map("value", "bottom", "label", "Bottom")], "default", "left", "section", "Dock"),
+        Map("key", "DockIconSize", "label", "Dock icon size (px)", "type", "integer", "control", "range", "default", 32, "validation", Map("min", 16, "max", 64, "step", 4), "section", "Dock"),
+        Map("key", "DockAutoHide", "label", "Hide the dock", "description", "It comes when the pointer rests at the edge", "type", "boolean", "control", "checkbox", "default", true, "section", "Dock"),
+        Map("key", "FocusRequests", "label", "Ask in the dock before a switch", "description", "When a window of another workspace takes the focus by itself, stay here and show it in the dock. The taskbar, Alt+Tab, the tray and the overview still switch", "type", "boolean", "control", "checkbox", "default", true, "section", "Dock"),
         button("Move", "send to a workspace", false), button("Everywhere", "show on all workspaces", false), button("Pin", "keep on top", false), button("Minimize", "minimize"), button("Maximize", "maximize and places"), button("Close", "close")
       ],
       "actions", [
@@ -71,6 +77,13 @@ class Workspaces extends AKPlugin {
     SetTimer(ObjBindMethod(this._switcher, "Snapshot"), Workspaces.SNAPSHOT_MS)
     OnExit(ObjBindMethod(this, "_onExit"))
     this._bindKeys("On")
+    this._dock := WorkspaceDock(this._switcher, this._windows)
+    this._dock.IsBlocked := () => this._overview.IsOpen
+    this._dock.OnOpen := ObjBindMethod(this, "_openRequest")
+    this._applyDock()
+    ; A window that flashes on the taskbar wants the user (HSHELL_FLASH).
+    DllCall("RegisterShellHookWindow", "Ptr", A_ScriptHwnd)
+    OnMessage(DllCall("RegisterWindowMessage", "Str", "SHELLHOOK", "UInt"), ObjBindMethod(this, "_onShellMessage"))
     SetTimer(ObjBindMethod(this._overview, "Prepare"), -Workspaces.PREPARE_DELAY_MS)
     ; The helper for windows of admin programs is ready before the first switch.
     WorkspaceWindows.StartAdminMover()
@@ -83,6 +96,37 @@ class Workspaces extends AKPlugin {
       this._bindKeys("Off")
       this._bindKeys("On")
     }
+    else if (InStr(key, "Dock") = 1 || key = "FocusRequests")
+      this._applyDock()
+  }
+
+  ; Requests need the dock: without it a window that takes the focus brings the user to its workspace.
+  _applyDock() {
+    this._dock.Stop()
+    this._switcher.OnRequest := 0
+    if (!this.Config["DockEnabled"])
+      return
+    this._dock.Settings := {Edge: this.Config["DockEdge"], Size: this.Config["DockIconSize"], AutoHide: this.Config["DockAutoHide"]}
+    if (this.Config["FocusRequests"])
+      this._switcher.OnRequest := ObjBindMethod(this._dock, "Request")
+    this._dock.Start()
+  }
+
+  _openRequest(windowHwnd, workspace) {
+    if (this._overview.IsOpen)
+      return
+    ; The window can be on another workspace now.
+    current := this._switcher.WorkspaceOf(windowHwnd)
+    this._switcher.Switch(current > 0 ? current : workspace, windowHwnd)
+    this._dock.Refresh()
+  }
+
+  _onShellMessage(wParam, lParam, *) {
+    if (wParam != 0x8006 || !this._switcher.OnRequest)
+      return
+    workspace := this._switcher.WorkspaceOf(lParam)
+    if (workspace > 0 && workspace != this._switcher.Active)
+      this._dock.Request(lParam, workspace)
   }
 
   ToggleWorkspaceOverview() {
@@ -103,6 +147,7 @@ class Workspaces extends AKPlugin {
     startedAt := A_TickCount
     this._switcher.Switch(workspace)
     this.App.outputDebugLine(AKApp.LOG_DEBUG, "Switch to workspace " workspace ": " A_TickCount - startedAt " ms", Map("source", "Workspaces"))
+    this._dock.Refresh()
   }
 
   ; The settings in the middle of the overview, from the descriptors: the ones of this plugin that have a control there, and the snapping of WinDrag when it runs.
@@ -188,6 +233,7 @@ class Workspaces extends AKPlugin {
       ; For the log file: which window made the switch.
       if (this._switcher.Active != before)
         this.outputDebugLine(AKPlugin.LOG_INFO, "Workspace " before " -> " this._switcher.Active " after the focus on " windowHwnd " " WindowReader.ClassName(windowHwnd) " " WindowReader.Program(windowHwnd), Map("source", "Workspaces"))
+      this._dock.Refresh()
     }
     ; Another program took the focus, for example the task manager. The overview is above all windows, so it goes away, and that program keeps the focus.
     else if (this._windows.Foreground() = windowHwnd && this._windows.ProcessOf(windowHwnd) != ProcessExist())
@@ -205,6 +251,7 @@ class Workspaces extends AKPlugin {
   ; A reload starts this plugin again at once, so the windows stay where they are. Every other exit brings them back.
   _onExit(reason, *) {
     DllCall("UnhookWinEvent", "Ptr", this._eventHook)
+    this._dock.Stop()
     if ((reason != "Reload" && reason != "Single") || ArrayContains(this.App._getDisabledPlugins(), "Workspaces"))
       this._switcher.ShowAll()
     this._save()

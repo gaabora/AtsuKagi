@@ -19,6 +19,8 @@ class WorkspaceSwitcher {
     this._foreground := 0
     this._beforeShell := 0  ; the window that had the focus before the taskbar or Alt+Tab got it
     this.OnChanged := 0
+    ; Called with a window and its workspace when that window took the focus by itself. Without it the user goes to that workspace.
+    this.OnRequest := 0
   }
 
   ; All windows, the top one first, each with its workspace and the frame the user knows. A new window belongs to the active workspace. A window on all workspaces has the active one and Everywhere.
@@ -95,6 +97,8 @@ class WorkspaceSwitcher {
     if (this._windows.Foreground() != windowHwnd)
       return
     ; A click on the taskbar, or Alt+Tab, gives it the focus first. What counts is the window before it. After Alt+Tab that window is still shown, so the chosen window switches to its workspace. On the taskbar a click on the button of the active window minimizes it, and Windows then picks the next window itself.
+    ; The taskbar, the tray, the start menu, Alt+Tab and a key of Haribol are a choice of the user.
+    isChosen := this._windows.IsShell(previousHwnd) || this._windows.RecentHotkey()
     if (this._windows.IsShell(previousHwnd))
       previousHwnd := this._beforeShell
     root := this._windows.RootOf(windowHwnd)
@@ -105,18 +109,25 @@ class WorkspaceSwitcher {
     workspace := this._homes.Get(root, this.Active)
     if (workspace = this.Active || !workspace)
       return
-    ; The user started the program, for example from the start menu, whose window is closed now.
-    if (isNew) {
-      this.Switch(workspace, windowHwnd)
-      return
-    }
     ; When a window closes or minimizes, Windows itself picks the next one, also from another workspace. That is not a choice of the user.
-    if (previousHwnd && !this._windows.IsShown(previousHwnd)) {
+    if (!isNew && previousHwnd && !this._windows.IsShown(previousHwnd)) {
       this._focus(this.Read())
       return
     }
+    ; A window took the focus by itself: a program that started again goes back to its old workspace, or a program wants the user. With OnRequest the user stays, the window goes away, and the dock asks.
+    if (this.OnRequest && (isNew || !isChosen)) {
+      list := this.Read()
+      this._arrange(list)
+      this._focus(list, previousHwnd)
+      this.OnRequest.Call(windowHwnd, workspace)
+      return
+    }
+    ; Without OnRequest a program that started again, for example from the start menu, brings the user to its old workspace.
     this.Switch(workspace, windowHwnd)
   }
+
+  ; The workspace of a window, 0 for all workspaces, -1 when it is not known.
+  WorkspaceOf(windowHwnd) => this._homes.Get(this._windows.RootOf(windowHwnd), -1)
 
   ; Bring every window back to the screen, for an exit. The workspaces stay known for the next start.
   ; The windows of the active workspace stay above the others in their order, but not always on top, and its last active window keeps the focus.
