@@ -12,7 +12,7 @@ class WindowIcons {
         path := WinGetProcessPath(windowHwnd)
         ; A window of a store app belongs to ApplicationFrameHost: its own icon is the right one.
         if (!InStr(path, "ApplicationFrameHost")) {
-          icon := WindowIcons._largeOf(path)
+          icon := WindowIcons.OfProgram(path)
           if (icon)
             return icon
         }
@@ -64,8 +64,8 @@ class WindowIcons {
     return "data:image/png;base64," StrGet(text, "UTF-16")
   }
 
-  ; The 48 pixel icon of the system image list (SHIL_EXTRALARGE): the icon that Explorer shows for the program.
-  static _largeOf(path) {
+  ; The 48 pixel icon of a program by the full path of its file, also without an open window: the icon that Explorer shows (SHIL_EXTRALARGE). Kept for the life of the program; the caller must not destroy it. 0 when there is none.
+  static OfProgram(path) {
     if (WindowIcons._large.Has(path))
       return WindowIcons._large[path]
     icon := 0
