@@ -436,7 +436,11 @@ class SyntheticWorkspacesInputBackendTests {
         SendEvent("{" keyPair[2] " up}")
         Sleep(25)
       }
-      Yunit.Assert(actions.Length = 4 && actions[1] = actions[3] && actions[2] = actions[4] && inputEdit.Value = "", "native E/Q and Enter/Escape must dispatch once without reaching the edit control")
+      ; Each action text ends with the key that sent it, so the extra key and the primary key give the same command with different key names.
+      expectedActions := ["confirm,e", "back,q", "confirm,enter", "back,escape"]
+      Yunit.Assert(actions.Length = 4 && inputEdit.Value = "", "native E/Q and Enter/Escape must dispatch once without reaching the edit control")
+      for idx, expectedAction in expectedActions
+        Yunit.Assert(actions[idx] = "NavigateSyntheticWorkspaceOverview(" expectedAction ")", "key " idx " must send " expectedAction ", got " actions[idx])
       backend.PhysicalSnapshot["e"] := true
       SendEvent("{sc012 down}")
       Sleep(25)
