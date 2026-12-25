@@ -29,10 +29,12 @@ class WorkspaceDock {
 
   ; Called with a window and its workspace when the user clicks a request.
   OnOpen := 0
+  ; Called when the user clicks the overview button.
+  OnOverview := 0
   ; Returns true while the dock must stay away, for example while the overview is open.
   IsBlocked := 0
-  ; Magnify: the size of the icon under the pointer, in percent of Size. 100 is off.
-  Settings := {Edge: "left", Size: 40, AutoHide: true, Magnify: 150, Glass: true}
+  ; Magnify: the size of the icon under the pointer, in percent of Size. 100 is off. OverviewButton: the first button opens the overview.
+  Settings := {Edge: "left", Size: 40, AutoHide: true, Magnify: 150, Glass: true, OverviewButton: true}
 
   __New(switcher, windows) {
     this._switcher := switcher
@@ -296,10 +298,10 @@ class WorkspaceDock {
     if (hovered != this._hovered) {
       this._hovered := hovered, this._hoveredSince := A_TickCount
       this._hidePreview()
-    } else if (hovered && !this._previewEntry && !isSliding && A_TickCount - this._hoveredSince >= WorkspaceDock.PREVIEW_DELAY_MS)
+    } else if (hovered && !hovered.Overview && !this._previewEntry && !isSliding && A_TickCount - this._hoveredSince >= WorkspaceDock.PREVIEW_DELAY_MS)
       this._showPreview(hovered)
     label := hovered && !this._previewEntry ? hovered : this._requests.Length && A_TickCount < this._openUntil && !hovered ? this._newestRequestEntry() : 0
-    key := Round(slide, 3) "|" Round(this._hover, 2) "|" (this._hover ? Round(point.Along) : "") "|" Round(bounce, 2) "|" (label ? label.Hwnd : 0)
+    key := Round(slide, 3) "|" Round(this._hover, 2) "|" (this._hover ? Round(point.Along) : "") "|" Round(bounce, 2) "|" (label ? (label.Overview ? -1 : label.Hwnd) : 0)
     if (key != this._painted)
       this._paint(slide, bounce, this._hover ? point.Along : "", label), this._painted := key
     if (!isSliding && !isInside && this._hover = 0 && !bounce)
@@ -326,14 +328,18 @@ class WorkspaceDock {
     }
     this._order[active] := order
     entries := []
+    if (this.Settings.OverviewButton)
+      entries.Push({Hwnd: 0, Overview: true, Workspace: active, Request: false, Minimized: false, Focused: false, Everywhere: false, Title: "Workspaces", Color: 0x3D7EFF, Bitmap: 0})
     for windowHwnd in order {
       window := shown[windowHwnd]
-      entries.Push({Hwnd: windowHwnd, Workspace: active, Request: false, Minimized: window.Minimized, Focused: windowHwnd = foreground, Everywhere: window.Everywhere, Title: this._windows.TitleOf(windowHwnd)})
+      entries.Push({Hwnd: windowHwnd, Overview: false, Workspace: active, Request: false, Minimized: window.Minimized, Focused: windowHwnd = foreground, Everywhere: window.Everywhere, Title: this._windows.TitleOf(windowHwnd)})
     }
     for request in this._requests
-      entries.Push({Hwnd: request.Hwnd, Workspace: request.Workspace, Request: true, Minimized: false, Focused: false, Everywhere: false, Title: this._windows.TitleOf(request.Hwnd)})
+      entries.Push({Hwnd: request.Hwnd, Overview: false, Workspace: request.Workspace, Request: true, Minimized: false, Focused: false, Everywhere: false, Title: this._windows.TitleOf(request.Hwnd)})
     used := Map()
     for entry in entries {
+      if (entry.Overview)
+        continue
       entry.Color := WindowColors.Of(entry.Hwnd)
       entry.Bitmap := this._bitmapOf(entry.Hwnd)
       used[entry.Hwnd] := true
@@ -372,11 +378,10 @@ class WorkspaceDock {
     this._metrics := {Size: size, Grow: grow, Pad: pad, Gap: gap, Thickness: thickness, Radius: Round(thickness * 0.3), Separator: 2 * gap + 1}
     isVertical := this.Settings.Edge = "left" || this.Settings.Edge = "right"
     this._rest := []
-    cursor := pad, wasRequest := false
+    cursor := pad
     for entry in this._entries {
-      if (entry.Request && !wasRequest && A_Index > 1)
+      if (this._startsGroup(A_Index))
         cursor += this._metrics.Separator
-      wasRequest := entry.Request
       this._rest.Push(cursor + size / 2)
       cursor += size + gap
     }
@@ -482,14 +487,13 @@ class WorkspaceDock {
     size := metrics.Size, pad := metrics.Pad, gap := metrics.Gap, thickness := metrics.Thickness
     canvas.Clear()
     ; Icons near the pointer grow, along a bell curve over about three icons.
-    sizes := [], total := 2 * pad, wasRequest := false
+    sizes := [], total := 2 * pad
     for entry in this._entries {
       grown := pointer = "" ? size : size * (1 + (metrics.Grow - 1) * this._hover * Exp(-((this._rest[A_Index] - pointer) / (size * 1.5)) ** 2))
       sizes.Push(grown)
       total += grown + (A_Index > 1 ? gap : 0)
-      if (entry.Request && !wasRequest && A_Index > 1)
+      if (this._startsGroup(A_Index))
         total += metrics.Separator
-      wasRequest := entry.Request
     }
     if (!this._entries.Length)
       total := metrics.RestLength
@@ -502,14 +506,13 @@ class WorkspaceDock {
     canvas.StrokeRound(panel[1] + 0.5, panel[2] + 0.5, panel[3] - 1, panel[4] - 1, metrics.Radius, 0x40FFFFFF)
     this._updateGlass(panel, metrics.Radius)
     this._cells := []
-    cursor := start + pad, wasRequest := false, labelBox := 0
+    cursor := start + pad, labelBox := 0
     for entry in this._entries {
-      if (entry.Request && !wasRequest && A_Index > 1) {
+      if (this._startsGroup(A_Index)) {
         line := this._box(cursor + gap, away + pad, 1, thickness - 2 * pad)
         canvas.FillRound(line[1], line[2], line[3], line[4], 0, 0x50FFFFFF)
         cursor += metrics.Separator
       }
-      wasRequest := entry.Request
       grown := sizes[A_Index]
       lift := entry.Request && entry.Hwnd = this._requests[1].Hwnd ? bounce * size * 0.6 : 0
       icon := this._box(cursor, away + pad + lift, grown, grown)
@@ -530,8 +533,20 @@ class WorkspaceDock {
     canvas.Commit(this._gui.Hwnd, this._place.X, this._place.Y, Round(255 * Max(0, Min(1, slide * 1.6))))
   }
 
+  ; A thin line comes before the first window after the overview button, and before the first request.
+  _startsGroup(index) {
+    if (index < 2)
+      return false
+    entry := this._entries[index], previous := this._entries[index - 1]
+    return entry.Overview != previous.Overview || entry.Request != previous.Request
+  }
+
   ; The icon, or a tile of the window color with the first letter of the title. A minimized window is pale.
   _drawIcon(entry, box, grown) {
+    if (entry.Overview) {
+      this._drawOverviewIcon(box, grown)
+      return
+    }
     opacity := entry.Minimized ? 0.45 : 1
     if (entry.Bitmap) {
       this._canvas.DrawBitmap(entry.Bitmap, box[1], box[2], box[3], box[4], opacity)
@@ -540,6 +555,30 @@ class WorkspaceDock {
     alpha := Round(255 * opacity) << 24
     this._canvas.FillRoundGradient(box[1], box[2], box[3], box[4], grown * 0.22, alpha | WorkspaceDock._lighter(entry.Color), alpha | entry.Color)
     this._canvas.DrawText(SubStr(entry.Title, 1, 1), box[1], box[2], box[3], box[4], alpha | 0xFFFFFF, Round(grown * 0.5), 1, true)
+  }
+
+  ; The overview button: a 3 x 3 grid of round tiles like the map of the overview. The middle tile has the accent color, the tile of the active workspace is light.
+  _drawOverviewIcon(box, grown) {
+    canvas := this._canvas, left := box[1], top := box[2]
+    canvas.FillRoundGradient(left, top, grown, grown, grown * 0.22, 0xFF3A3F4B, 0xFF23262E)
+    canvas.StrokeRound(left + 0.5, top + 0.5, grown - 1, grown - 1, grown * 0.22, 0x30FFFFFF)
+    inset := grown * 0.17, gap := grown * 0.06, tile := (grown - 2 * inset - 2 * gap) / 3
+    ; The tile of the active workspace, from its direction (up 1, right 2, down 4, left 8).
+    activeColumn := 1, activeRow := 1
+    for direction, workspace in WorkspaceSwitcher.BY_DIRECTION {
+      if (workspace = this._switcher.Active)
+        activeColumn := 1 + !!(direction & 2) - !!(direction & 8), activeRow := 1 - !!(direction & 1) + !!(direction & 4)
+    }
+    loop 3 {
+      row := A_Index - 1
+      loop 3 {
+        column := A_Index - 1, x := left + inset + column * (tile + gap), y := top + inset + row * (tile + gap)
+        if (column = 1 && row = 1)
+          canvas.FillRoundGradient(x, y, tile, tile, tile * 0.3, 0xFF6FA8FF, 0xFF2F6BFF)
+        else
+          canvas.FillRound(x, y, tile, tile, tile * 0.3, column = activeColumn && row = activeRow ? 0xF2FFFFFF : 0x5CFFFFFF)
+      }
+    }
   }
 
   ; A round label next to the icon, away from the edge. A request shows the name of its workspace and a dot of its color.
@@ -688,13 +727,19 @@ class WorkspaceDock {
       return 0
     if (msg = 0x202)
       this._onClick(entry)
-    else
+    else if (!entry.Overview)
       this._onContextMenu(entry)
     return 0
   }
 
   ; Like a button of the taskbar: the active window minimizes, another one comes. A request goes to its workspace.
   _onClick(entry, *) {
+    if (entry.Overview) {
+      this._hide()
+      if (this.OnOverview)
+        this.OnOverview.Call()
+      return
+    }
     if (entry.Request) {
       this._open(entry)
       return

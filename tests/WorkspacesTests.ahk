@@ -451,7 +451,12 @@ class WorkspacesTests {
       dock.Start()
       Yunit.Assert(!dock._isShown, "the dock waits at the edge")
       dock.Request(3, 4)
-      Yunit.Assert(dock._isShown && dock._rect.Left = 30000 + WorkspaceDock.MARGIN && dock._entries.Length = 3 && dock._entries[3].Request && dock._newestRequestEntry() = dock._entries[3], "two windows, and the request, which bounces and has a label: " dock._entries.Length)
+      Yunit.Assert(dock._isShown && dock._rect.Left = 30000 + WorkspaceDock.MARGIN && dock._entries.Length = 4 && dock._entries[1].Overview && dock._startsGroup(2) && !dock._startsGroup(3) && dock._startsGroup(4) && dock._entries[4].Request && dock._newestRequestEntry() = dock._entries[4], "the overview button, two windows and the request, which bounces and has a label, with lines between them: " dock._entries.Length)
+      overviews := 0
+      dock.OnOverview := () => overviews++
+      dock._onClick(dock._entries[1])
+      Yunit.Assert(overviews = 1 && !dock._isShown, "the overview button opens the overview")
+      dock.Request(3, 4)
       for entry in dock._entries {
         if (entry.Request) {
           dock._onClick(entry)
