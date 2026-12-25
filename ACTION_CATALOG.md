@@ -121,29 +121,6 @@ Swap or change keys and mouse buttons, in every program or only in some. Hotkeys
 
 - **ToggleSwapRules()** - Turn all Swap Buttons Handler rules off, or on again.
 
-## SyntheticWorkspaces
-
-Manage eight directional workspaces without changing Windows virtual desktops.
-
-- **SwitchSyntheticWorkspace(slot)** - Switch to a direction slot. If the new overview is open, apply its draft to that workspace first.
-  - `slot` (string) `n`, `ne`, `e`, `se`, `s`, `sw`, `w`, `nw`.
-- **MoveWindowToSyntheticWorkspace(slot, window=active)** - Move a specific or active window to the workspace mapped to a direction slot.
-  - `slot` (string) `n`, `ne`, `e`, `se`, `s`, `sw`, `w`, `nw`.
-  - `window` (window) `active`, `cursor`: The active window, or the window under the cursor.
-- **MoveWindowAndSwitchSyntheticWorkspace(slot, window=active)** - Move a specific or active window to a direction slot and switch to its workspace.
-  - `slot` (string) `n`, `ne`, `e`, `se`, `s`, `sw`, `w`, `nw`.
-  - `window` (window) `active`, `cursor`: The active window, or the window under the cursor.
-- **ShowSyntheticWorkspaceOverview()** - Open the synthetic workspace overview.
-- **HideSyntheticWorkspaceOverview()** - Close the overview. The new overview applies its draft to the current workspace if switching is on. A refused apply leaves it open.
-- **ToggleSyntheticWorkspaceOverview()** - Open the overview, or close it with the same draft rules as Hide synthetic workspace overview.
-- **NavigateSyntheticWorkspaceOverview(action, keyId="")** - Navigate inside an open overview. To open or close it, use Toggle synthetic workspace overview..
-  - `action` (string) `north`, `south`, `west`, `east`, `confirm`, `back`.
-  - `keyId` (string): The key that sent the command.
-- **DisableSyntheticWorkspaces()** - Stop workspace services and restore window access for this run. This does not turn off the plugin in Settings.
-- **RestoreAllSyntheticWorkspaceWindows()** - Discard any open draft, restore window access, and stop workspace switching. Also available in the tray.
-
-**Default bindings:** With workspace input enabled, CapsLock and then a physical WASD direction switches workspaces, and CapsLock+Space opens or closes the overview. A tap runs the configured CapsLock action on release if no other key cancelled it. Enter/E and Escape/Q work only as overview controls while the map has focus. No hotkey moves a window, disables the plugin or runs a recovery by default. See the [setup guide](README.md#synthetic-workspaces).
-
 ## TextLocaleManager
 
 Manage multiple keyboard layouts: detect current layout, switch layouts, fix mistyped text between layouts.
@@ -283,7 +260,7 @@ Enhanced window moving/resizing with drag from any place on window instead of ti
 
 ## Workspaces
 
-Eight workspaces and an overview. Turn off Synthetic Workspaces first.
+Eight workspaces and an overview.
 
 - **ToggleWorkspaceOverview()** - Click a window or a workspace to go there. Drag a window to move it, or with the right button to resize it. Snapping, the quick position key and the sticky key are the ones of WinDrag; with both keys the other windows make room. A right click opens the menu of the window and its workspace.
 - **SwitchWorkspace(workspace=1)** - 1 is the top one, then clockwise to 8.

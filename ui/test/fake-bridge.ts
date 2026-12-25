@@ -15,7 +15,6 @@ export function createFakeBridge(overrides: Partial<HostBridge> = {}): HostBridg
     saveSwapRules: async rules => ({ ok: true, rules: rules.map(rule => ({ ...rule, errors: [], warnings: [] })) }),
     saveAutomations: ok, runAutomation: ok, testAutomationAction: ok, enableAutomation: ok, disableAutomation: ok, toggleAutomation: ok,
     showLowBatteryOsd: ok, showTimeUntilSleep: ok,
-    saveSyntheticWorkspaceAppearance: ok, resetSyntheticWorkspaceAppearance: ok, runSyntheticWorkspaceSettingsAction: ok,
     saveHotkey: ok, addHotkey: ok, removeHotkey: ok, replaceHotkey: ok, setCloseGuard: async () => {}, checkAction: ok,
     getOpenWindows: async () => ({ ok: true, windows: [] }), saveWindowList: ok, deleteWindowList: ok,
     getThemeFiles: async () => ({ ok: true, themes: [] }), saveThemeFile: ok, deleteThemeFile: ok, saveOwnTheme: ok,

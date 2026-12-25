@@ -1,7 +1,7 @@
 // Browser preview examples. They follow includes/ui/dev/fixtures.js and the General schema in includes/AKApp.ahk.
 // These are UI examples only, not a second host validation implementation.
 import PLUGIN_EXAMPLES from "./plugin-examples.json";
-import type { FieldDescriptor, OpenWindow, PluginAction, SettingsPageDescriptor, SettingsState, WorkspaceSettings } from "../settings/types";
+import type { FieldDescriptor, OpenWindow, PluginAction, SettingsPageDescriptor, SettingsState } from "../settings/types";
 import type { Automation, AutomationRuntime } from "../automations/types";
 
 type FieldExtra = Partial<FieldDescriptor>;
@@ -14,7 +14,7 @@ function options(...entries: [string | number, string][]): FieldDescriptor["opti
   return entries.map(([value, label]) => ({ value, label }));
 }
 
-export const BROWSER_SCENARIOS = ["default", "empty", "long", "invalid", "save-error", "workspaces-disabled", "workspaces-error", "workspaces-loading"] as const;
+export const BROWSER_SCENARIOS = ["default", "empty", "long", "invalid", "save-error"] as const;
 export type BrowserScenario = typeof BROWSER_SCENARIOS[number];
 export const isBrowserScenario = (value: unknown): value is BrowserScenario => (BROWSER_SCENARIOS as readonly unknown[]).includes(value);
 
@@ -50,54 +50,9 @@ function generalPage(): SettingsPageDescriptor {
   };
 }
 
-/**
- * The plugin pages of the examples are the real descriptors from scripts/update-examples.ts (plugin-examples.json, values are defaults).
- * The old Synthetic Workspaces plugin is disabled in the app; its page stays for the workspaces-* scenarios of its panel.
- */
-function pluginPages(workspacesEnabled: boolean): SettingsPageDescriptor[] {
-  const pages = structuredClone(PLUGIN_EXAMPLES.pages) as unknown as SettingsPageDescriptor[];
-  return [
-    ...pages,
-    { id: "SyntheticWorkspaces", title: "Synthetic Workspaces", description: "Manage eight directional workspaces without changing Windows virtual desktops", enabled: workspacesEnabled, sections: [
-      { id: "keyboard", title: "Keyboard", fields: [
-        field("WorkspaceInputEnabled", "CapsLock workspace input", "boolean", "switch", true, { description: "Use CapsLock with physical WASD keys for workspaces." }),
-        field("WorkspaceSwitchMode", "Workspace switch timing", "string", "select", "while-held", { options: options(["while-held", "After 100 ms"], ["on-release", "On CapsLock release"]) }),
-      ] },
-      { id: "overview", title: "Overview", fields: [
-        // Lists of single keys ("e, f"), shown with keyKind "keys" as its descriptor would ask for them.
-        field("OverviewConfirmKeys", "Extra overview confirm keys", "string", "text", "e", { description: "Enter always confirms. Leave empty for Enter only.", keyKind: "keys" }),
-        field("OverviewBackKeys", "Extra overview back keys", "string", "text", "q", { description: "Escape always goes back. Do not use WASD or confirm keys.", keyKind: "keys" }),
-        field("DimOtherMonitorsInOverview", "Dim other monitors in overview", "boolean", "switch", true),
-      ] },
-    ], actions: [
-      { action: "ToggleSyntheticWorkspaceOverview", label: "Toggle synthetic workspace overview", description: "Open the overview, or close it with the same draft rules as Hide synthetic workspace overview", category: "Workspace Overview" },
-      { action: "NavigateSyntheticWorkspaceOverview", label: "Navigate workspace overview", description: "Navigate inside an open overview. To open or close it, use Toggle synthetic workspace overview.", category: "Workspace Overview", firstArgChoices: ["north", "south", "west", "east", "confirm", "back"] },
-      { action: "RestoreAllSyntheticWorkspaceWindows", label: "Restore all synthetic workspace windows", description: "Discard any open draft, restore window access, and stop workspace switching. Also available in the tray", category: "Recovery" },
-    ] },
-  ];
-}
-const WORKSPACE_DEFAULTS: [string, string, string, string][] = [
-  ["n", "⬆️", "Top", "#49A84A"], ["ne", "↗️", "Top Right", "#8DA63E"],
-  ["e", "➡️", "Right", "#D48A33"], ["se", "↘️", "Bottom Right", "#D25B42"],
-  ["s", "⬇️", "Bottom", "#C84C61"], ["sw", "↙️", "Bottom Left", "#8556B4"],
-  ["w", "⬅️", "Left", "#3D70C4"], ["nw", "↖️", "Top Left", "#3F97A2"],
-];
-
-/** Workspace snapshot for a scenario. Running examples allow window actions; loading, error and disabled examples do not. */
-export function workspaceSettings(scenario: BrowserScenario, enabled = scenario !== "workspaces-disabled"): WorkspaceSettings {
-  const failed = scenario === "workspaces-error";
-  const loading = scenario === "workspaces-loading";
-  const running = enabled && !failed && !loading;
-  return {
-    enabled, loaded: running, running, switchingEnabled: running,
-    status: !enabled ? "disabled" : failed ? "error" : loading ? "loading" : "running",
-    message: !enabled ? "The plugin is disabled. Enable it on the Plugins page, then reload the browser example." : failed ? "The workspace engine could not start. Other plugins can still work." : loading ? "The app is loading plugins. Wait for startup to finish." : "Workspace switching is running.",
-    error: failed ? "Example startup failure. No real windows were changed." : "",
-    canEdit: enabled, canOpenOverview: running, canRestoreWindows: running,
-    actionReason: running ? "" : loading ? "Wait for startup to finish before using window actions." : "Start the plugin before using window actions.",
-    windowExclusions: running ? { "Tool windows": 3, "Hidden windows": 5 } : {},
-    workspaces: WORKSPACE_DEFAULTS.map(([slot, badge, directionLabel, defaultColor], idx) => ({ id: `workspace-${idx + 1}`, slot, badge, directionLabel, defaultColor, customName: "", customColor: "", label: badge, color: defaultColor })),
-  };
+/** The plugin pages of the examples are the real descriptors from scripts/update-examples.ts (plugin-examples.json, values are defaults). */
+function pluginPages(): SettingsPageDescriptor[] {
+  return structuredClone(PLUGIN_EXAMPLES.pages) as unknown as SettingsPageDescriptor[];
 }
 
 function automation(id: string, name: string, action: string, triggers: Automation["triggers"], conditions: Automation["conditions"] = []): Automation {
@@ -139,15 +94,13 @@ export function exampleOpenWindows(): OpenWindow[] {
 }
 
 export function createSettingsDevData(scenario: BrowserScenario): SettingsState {
-  // As in the app, the old Synthetic Workspaces plugin is off; the workspaces-* scenarios turn it on to show its panel.
-  const workspacesEnabled = scenario.startsWith("workspaces-") && scenario !== "workspaces-disabled";
-  const pages = pluginPages(workspacesEnabled);
+  const pages = pluginPages();
   const time = (seconds: number) => new Date(Date.UTC(2026, 11, 16, 9, 0, seconds)).toISOString().slice(11, 19);
   return {
     title: scenario === "save-error" ? "Haribol! - Browser preview (save errors)" : "Haribol! - Browser preview",
     theme: "light",
     generalPage: generalPage(),
-    plugins: { available: PLUGIN_EXAMPLES.available, disabled: PLUGIN_EXAMPLES.disabled.filter(id => !(workspacesEnabled && id === "SyntheticWorkspaces")), pages, debugLevels: { WindowManager: 4 }, globalDebugLevel: 3 },
+    plugins: { available: PLUGIN_EXAMPLES.available, disabled: PLUGIN_EXAMPLES.disabled, pages, debugLevels: { WindowManager: 4 }, globalDebugLevel: 3 },
     hotkeys: [
       { hotKey: "^#!Backspace", action: "ReloadApp()" },
       { hotKey: "!CapsLock", action: "ToggleWorkspaceOverview()" },
@@ -173,6 +126,5 @@ export function createSettingsDevData(scenario: BrowserScenario): SettingsState 
       { id: 4, level: 4, time: time(3), text: "Debug: plugin pages were loaded." },
       { id: 5, level: 5, time: time(4), text: "Trace: hidden until the Trace level is chosen." },
     ],
-    syntheticWorkspaces: workspaceSettings(scenario, workspacesEnabled),
   };
 }

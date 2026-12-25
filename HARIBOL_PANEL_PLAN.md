@@ -6,7 +6,7 @@ A panel that is between the Windows taskbar and a dock. It shows the windows of 
 
 ## Decisions
 
-- The panel lives in the SyntheticWorkspaces plugin, because it needs the workspace runtime. `PanelRuntime.ahk` is portable (no platform calls). `Windows/PanelHost.ahk` owns the WebView window, the app bar, native menus and window commands. `panel-ui/` holds the Svelte view.
+- The first panel lived in the old SyntheticWorkspaces plugin, which was removed on 2026-12-26; its code (`PanelRuntime.ahk`, `Windows/PanelHost.ahk`, `panel-ui/`) is in the Git history before that change. A new panel needs the `Workspaces` plugin.
 - Until Haribol is the shell, the panel runs next to the Windows taskbar. It does not hide the Windows taskbar.
 - Window clicks must be predictable: a click on a window button activates the window; a click on the button of the window that is already active minimizes it; a click on a minimized window restores it. A click on a window of another workspace switches to that workspace and activates the window.
 - Menus (window actions, the list of a workspace group) are native Windows menus, so the panel window can stay thin.

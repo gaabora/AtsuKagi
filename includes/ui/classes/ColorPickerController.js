@@ -48,7 +48,7 @@ class ColorPickerController {
         const swatchId = ev.target.getAttribute('data-color-swatch-id');
         const swatch = swatchId ? document.getElementById(swatchId) : null;
         if (swatch) {
-          this._updatePluginSwatch(swatch, ev.target.value || ev.target.dataset.colorDefault || '');
+          this._updatePluginSwatch(swatch, ev.target.value || '');
         }
       }
     };
@@ -95,7 +95,7 @@ class ColorPickerController {
 
   syncFromTarget() {
     const activeInput = this.targetInput || this.colorInput;
-    const colorValue = activeInput?.value || activeInput?.dataset.colorDefault || '';
+    const colorValue = activeInput?.value || '';
     const parsed = this._parseAhkHexColor(colorValue);
     if (this.dialogHex) {
       this.dialogHex.value = colorValue;
@@ -145,7 +145,7 @@ class ColorPickerController {
       const swatchId = input.getAttribute('data-color-swatch-id');
       const swatch = swatchId ? document.getElementById(swatchId) : null;
       if (swatch) {
-        this._updatePluginSwatch(swatch, input.value || input.dataset.colorDefault || '');
+        this._updatePluginSwatch(swatch, input.value || '');
       }
     });
   }

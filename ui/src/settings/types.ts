@@ -86,30 +86,10 @@ export interface SettingsState {
   defaultActionHotkeys?: Record<string, string[]>;
   logs?: LogEntry[];
   logLevelFilter?: number[];
-  syntheticWorkspaces?: WorkspaceSettings | null;
   openPage?: string;
   pageRequest?: unknown;
 }
 
 export interface ApplyStateOptions { preserveView?: boolean }
-
-export interface WorkspaceInfo { id: string; slot?: string; badge?: string; directionLabel?: string; defaultColor?: string; customName?: string; customColor?: string; label?: string; color?: string }
-
-/** Synthetic Workspaces snapshot from AKApp.GetSyntheticWorkspaceSettingsSnapshot. */
-export interface WorkspaceSettings {
-  enabled?: boolean | number;
-  loaded?: boolean;
-  running?: boolean;
-  switchingEnabled?: boolean;
-  status?: "loading" | "disabled" | "running" | "stopped" | "error" | string;
-  message?: string;
-  error?: string;
-  canEdit?: boolean;
-  canOpenOverview?: boolean;
-  canRestoreWindows?: boolean;
-  actionReason?: string;
-  windowExclusions?: Record<string, number>;
-  workspaces?: WorkspaceInfo[];
-}
 
 export const LOG_LEVELS = ["Error", "Warning", "Notice", "Info", "Debug", "Trace"] as const;

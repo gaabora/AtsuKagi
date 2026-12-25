@@ -40,11 +40,9 @@ class FakeSwapApp {
          this.Config["SwapButtonsHandler"]["Rules"] := rulesJson
       this.rebinds := 0
       this.layout := 0
-      this.routerKeys := Map()
    }
    RegisterKeyLayout(provider) => this.layout := provider
    RebindAllHotkeys() => this.rebinds += 1
-   IsHotkeyOwnedByInputRouter(hotkeyText) => this.routerKeys.Has(hotkeyText)
 }
 
 class TestSwapPlugin extends SwapButtonsHandler {
@@ -173,10 +171,10 @@ class SwapButtonsHandlerTests {
    T08_WarningsForHotkeysOnChangedKeys() {
       hotkeys := Map("XButton1", "RemapKeyTo(Backspace)", "F13", "ShowInfo(hi)", "CapsLock & XButton2", "DoNothing()")
       rules := SwapRules([Rule("XButton1", "XButton2"), Rule("F13", "F15", "remap")])
-      rules.AddHotkeyWarnings(hotkeys, (hotkeyText) => hotkeyText = "F13")
+      rules.AddHotkeyWarnings(hotkeys)
       first := rules.Problems[1]["warnings"], second := rules.Problems[2]["warnings"]
       Yunit.Assert(HasText(first, "RemapKeyTo(Backspace)") && HasText(first, "Combinations with &"), "a RemapKeyTo hotkey and an & combination on a changed key get warnings")
-      Yunit.Assert(HasText(second, "stops working") && HasText(second, "Workspaces handles F13"), "a hotkey on a remapped key and a key of Workspaces get warnings")
+      Yunit.Assert(HasText(second, "stops working"), "a hotkey on a remapped key gets a warning")
       Yunit.Assert(rules.IsValid, "warnings do not stop the rules")
    }
 

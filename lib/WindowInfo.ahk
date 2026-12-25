@@ -9,7 +9,7 @@ class WindowInfo {
   }
 
   ; The window frame without the invisible resize border, as {left, top, right, bottom}. A failed read gives 0.
-  ; For a window outside every monitor Windows gives the larger outer rectangle. Synthetic Workspaces corrects that in WindowFrameReader.ahk.
+  ; For a window outside every monitor Windows gives the larger outer rectangle.
   static ReadDwmFrame(windowHwnd) {
     rect := Buffer(16, 0)
     if (DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", windowHwnd, "UInt", this.DWMWA_EXTENDED_FRAME_BOUNDS, "Ptr", rect, "UInt", rect.Size, "Int") != 0)

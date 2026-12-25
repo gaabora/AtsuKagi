@@ -8,7 +8,6 @@
 ## Ownership
 
 - Each top-level plugin owns its descriptor, configuration defaults, action implementation, and private helpers.
-- Synthetic Workspaces keeps its shared descriptor in `SyntheticWorkspaces/SettingsDescriptor.ahk` so the core can show its settings without starting the plugin.
 - Feature subdirectories own internal model, service, and backend modules and are not separate dynamic plugins.
 - Shared dispatch, metadata processing, blocklists, and settings integration belong in `includes/`.
 - `dynamicPlugins.ahk` at the repository root is generated from this directory and is not hand-maintained as plugin source.
@@ -34,11 +33,11 @@
 - `WindowManager.ToggleWindowOnTop` must refuse enabling top-most state for maximized or fullscreen windows, while still allowing an existing top-most state to be disabled.
 - Mouse-driven plugins must extract the base key from `A_ThisHotkey` before calling key-state APIs.
 - WinDrag drag loops run under `Critical` (`_runDrag`), so no timer (a window check, a stack repair) stops the window during a drag. Start each new drag loop through `_runDrag`.
-- WinDrag sends the dragged window its frame with SWP_ASYNCWINDOWPOS and keeps one frame on its way (`_sendDragFrame`); `_finishDragFrames` waits for the last one before a snap zone or an undo. The drag loop also calls `SyntheticWorkspaces.ServeOverviewProcess`, because the overview process ends after 10 s without a packet.
+- WinDrag sends the dragged window its frame with SWP_ASYNCWINDOWPOS and keeps one frame on its way (`_sendDragFrame`); `_finishDragFrames` waits for the last one before a snap zone or an undo.
 - WinDrag drag loops write the window only when the pointer or a modifier key changes, and pause 1 to 2 ms between reads. Do not use AHK `Sleep` there: it takes about 15 ms and makes a drag less smooth.
 - WinDrag `DebugLog` (off by default) writes `logs\windrag-<date>.log` through `lib/DragTrace.ahk`: each step with its parts, a stall of the drag thread, the state each second, and the window position 0.7 s after the drag. Keep window titles out of it.
 - WinDrag snaps to edges only while a modifier of the drag hotkey is down. When the user releases all of them, the window follows the pointer without guides until the mouse button is up.
-- WinDrag moves use the nearest screen or neighbor guide on each axis in visible-frame pixels. Only take neighbor edges on the pointer's monitor that no window above covers and that are next to the moving window (an edge of a covered window made the drag stop and jump with no visible reason). The guide line is as long as the two windows, not the screen; use the optional Synthetic Workspaces eligibility check to omit other workspaces. While a guide is selected, draw a click-through, non-activating line and remove it when the drag ends. Keep resize gestures and existing snap zone actions separate.
+- WinDrag moves use the nearest screen or neighbor guide on each axis in visible-frame pixels. Only take neighbor edges on the pointer's monitor that no window above covers and that are next to the moving window (an edge of a covered window made the drag stop and jump with no visible reason). The guide line is as long as the two windows, not the screen; windows outside every monitor (the other workspaces) give no edges. While a guide is selected, draw a click-through, non-activating line and remove it when the drag ends. Keep resize gestures and existing snap zone actions separate.
 - `VirtualDesktopManager` selects its versioned accessor DLL through shared `GetWindowsRelease()` detection.
 - `VirtualDesktopManager.LoopFirstAndLast` is a descriptor-backed setting that controls whether previous/next navigation wraps at the desktop boundaries.
 - `VirtualDesktopManager` shows `Desktop N` after desktop-change events on Windows 10, where native desktop-name feedback is absent.
@@ -71,5 +70,4 @@
 - [`ControlSurface/AGENTS.md`](ControlSurface/AGENTS.md): the on-screen control surface window, its page, Surface and Zone files.
 - [`MetricsLogger/AGENTS.md`](MetricsLogger/AGENTS.md): metrics sources, local history, and reports.
 - [`SwapButtonsHandler/AGENTS.md`](SwapButtonsHandler/AGENTS.md): key and button rules, hotkeys that follow them, and input safety.
-- [`Workspaces/AGENTS.md`](Workspaces/AGENTS.md): the small workspace plugin with switching and the overview, which replaces Synthetic Workspaces.
-- [`SyntheticWorkspaces/AGENTS.md`](SyntheticWorkspaces/AGENTS.md): Synthetic Workspaces portable engine, persistence, input, overview control and frontend, and child platform backends.
+- [`Workspaces/AGENTS.md`](Workspaces/AGENTS.md): the small workspace plugin with switching and the overview.

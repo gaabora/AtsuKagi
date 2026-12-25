@@ -313,13 +313,11 @@ class SwapRules {
     return hotkeyText
   }
 
-  ; Warnings about the app's hotkeys. hotkeys: Map of hotkey -> action text. routerOwns: a function(hotkeyText) -> true when
-  ; the workspace input router handles that key itself.
-  AddHotkeyWarnings(hotkeys, routerOwns := 0) {
+  ; Warnings about the app's hotkeys. hotkeys: Map of hotkey -> action text.
+  AddHotkeyWarnings(hotkeys) {
     for idx, rule in this.Rules {
       if (!rule["enabled"] || this.Problems[idx]["errors"].Length)
         continue
-      keys := rule["mode"] = "swap" ? [rule["fromId"], rule["toId"]] : [rule["fromId"]]
       for hotkeyText, actionText in hotkeys {
         if (InStr(hotkeyText, "&") && RegExMatch(hotkeyText, "\S\s*&\s*\S")) {
           for part in StrSplit(hotkeyText, "&") {
@@ -336,12 +334,6 @@ class SwapRules {
           this._warning(idx, "The hotkey " hotkeyText " already changes this key with " Trim(actionText) ". It moves with the rule to the key that now sends " SwapRules.KeyLabel(parsed["keyId"]) ".")
         if (rule["mode"] = "remap" && parsed["keyId"] = rule["fromId"] && !this._isProduced(rule["fromId"], rule["apps"]))
           this._warning(idx, "The hotkey " hotkeyText " (" Trim(actionText) ") stops working" (rule["apps"].Length ? " in these programs" : "") ": no key sends " SwapRules.KeyLabel(rule["fromId"]) " while this rule is on.")
-      }
-      if (IsObject(routerOwns)) {
-        for keyId in keys {
-          if (routerOwns.Call(SwapRules.KeyLabel(keyId)))
-            this._warning(idx, "Workspaces handles " SwapRules.KeyLabel(keyId) " itself and still sees the physical key.")
-        }
       }
       if (rule["mode"] = "swap" && (rule["fromId"] = "LButton" || rule["toId"] = "LButton"))
         this._warning(idx, "Programs and Windows still see a physical button in some places, for example while you drag in Win Drag. Suspend App turns all rules off.")

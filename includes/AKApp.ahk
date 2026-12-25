@@ -3,15 +3,11 @@
 #Include HotkeyExclusions.ahk
 #Include WindowLists.ahk
 #Include ThemeFiles.ahk
-#Include ..\plugins\SyntheticWorkspaces\SettingsDescriptor.ahk
-#Include ..\plugins\SyntheticWorkspaces\SettingsService.ahk
-#Include ..\plugins\SyntheticWorkspaces\Windows\StateFileBackend.ahk
 
 class AKApp extends AKBase {
   static WM_INITMENUPOPUP := 0x0117
   ; public (let's agree on PascalCase)
   AvailableActions := Map()
-  InputRouter := 0
   ; AvailableHooks := Map() ; TODO: maybe implement when needed, currently unused
   ActionDeprecationMap := Map()  
 
@@ -32,9 +28,6 @@ class AKApp extends AKBase {
   _warnedActionCollisions := Map()
   _warnedActionNaming := Map()
   _pluginsReadyNotified := false
-  _inputBindingOwner := 0
-  _inputBindingsRefresh := 0
-  _inputRecording := false
   _keyLayout := 0
   _translatedRuns := Map()
   _windows := WindowReader          ; reads windows for exclusions and lists; tests give a fake
@@ -51,8 +44,6 @@ class AKApp extends AKBase {
   _trayIconActions := 0
   _generalTypeIndex := 0
   _pluginTypeIndex := 0
-  _syntheticWorkspaceSettings := 0
-  _syntheticWorkspaceStartupError := ""
   _pluginStartupStages := Map()
   _pluginStartupErrors := Map()
   _startupTraceEnabled := false
@@ -103,9 +94,6 @@ class AKApp extends AKBase {
 
       for actionProblem in this.GetActionProblems(actionText)
         problems.Push("[HOTKEYS] '" hotkey "' is off: " actionProblem["message"])
-
-      if (this.IsHotkeyOwnedByInputRouter(hotkey))
-        continue
 
       universalHotkey := convertToUniversalVkHotkey(hotkey)
       if (seenHotkeys.Has(universalHotkey)) {
@@ -400,11 +388,7 @@ class AKApp extends AKBase {
   GetPluginSettingsPages() {
     pages := []
     disabledPlugins := this._getDisabledPlugins()
-    descriptors := this._pluginRegistry.Clone()
-    if (!descriptors.Has("SyntheticWorkspaces") && !ArrayContains(disabledPlugins, "SyntheticWorkspaces") && ArrayContains(this._getAvailablePlugins(), "SyntheticWorkspaces"))
-      descriptors["SyntheticWorkspaces"] := SyntheticWorkspaceSettingsDescriptor.Describe()
-    
-    for pluginId, descriptor in descriptors {
+    for pluginId, descriptor in this._pluginRegistry {
       if (!descriptor.Has("page"))
         continue
       
@@ -594,8 +578,6 @@ class AKApp extends AKBase {
       startupStage := this._pluginStartupStages.Get(className, "Starting plugin")
       if (this._pluginStartupStages.Has(className))
         this._pluginStartupStages.Delete(className)
-      if (className = "SyntheticWorkspaces")
-        this._syntheticWorkspaceStartupError := "Synthetic Workspaces could not start. Last stage: " startupStage ". Open Logs for details."
       errorDetails := "Plugin failed to load: " className "`n" Type(loadError) ": " loadError.Message "`nFile: " loadError.File "`nLine: " loadError.Line "`nWhat: " loadError.What "`nExtra: " loadError.Extra "`nStack:`n" loadError.Stack
       errorDetails .= "`nStartup stage: " startupStage
       try errorDetails .= "`nNumber: " loadError.Number
@@ -607,8 +589,6 @@ class AKApp extends AKBase {
       try this.ShowInfo(className " could not start. Other plugins can still run. Open Logs for details.", "Plugin failed to load", 8000, "error")
       return false
     }
-    if (className = "SyntheticWorkspaces")
-      this._syntheticWorkspaceStartupError := ""
     this.ReportPluginStartupStage(className, "Registering plugin actions")
     this._addedLibs[className] := libObj
     
@@ -676,9 +656,6 @@ class AKApp extends AKBase {
   
   BindAllHotkeys() {
     this._notifyPluginsReady()
-    this._refreshRoutedInputBindings()
-    if (IsObject(this._overviewRightButtonHotIf("RButton")))
-      this._bindControlHotkeys(true)
     runHotkeyActionFn := this._runHotkeyAction.bind(this)
     configProblems := this._validateHotkeysConfig()
     AKBase._hasBindingProblems := (configProblems.Length > 0)
@@ -725,31 +702,6 @@ class AKApp extends AKBase {
     this.UnbindAllHotkeys()
     this._bindControlHotkeys()
     this.BindAllHotkeys()
-  }
-
-  RefreshInputOwnedHotkeys() {
-    bindings := []
-    if (this.Config.Has("GENERAL")) {
-      for settingKey, actionName in Map("ReloadAppHotkey", "ReloadApp", "SuspendAppHotkey", "ToggleAppSuspend") {
-        general := this.Config.GENERAL
-        hotkeyText := general is Map ? general.Get(settingKey, "") : HasProp(general, settingKey) ? general.%settingKey% : ""
-        if (hotkeyText != "")
-          bindings.Push([hotkeyText, this.%actionName%.Bind(this), actionName, actionName = "ToggleAppSuspend" ? "On S" : "On"])
-      }
-    }
-    if (this.Config.Has("HOTKEYS")) {
-      callback := this._runHotkeyAction.Bind(this)
-      for hotkeyText, actionText in this.Config.HOTKEYS
-        bindings.Push([hotkeyText, callback, actionText, "On", this._savedExclusions(hotkeyText)])
-    }
-    for binding in bindings {
-      universalHotkey := convertToUniversalVkHotkey(binding[1])
-      if (this.IsHotkeyOwnedByInputRouter(binding[1])) {
-        if (this._assignedHotkeys.Has(universalHotkey))
-          this._turnOffHotkey(universalHotkey)
-      } else if (!this._assignedHotkeys.Has(universalHotkey))
-        this.BindHotkey(binding*)
-    }
   }
 
   ApplySettings(oldDisabledPlugins := "") {
@@ -891,8 +843,6 @@ class AKApp extends AKBase {
 
   ; Exclusions is the JSON text of the windows where the hotkey is off (HotkeyExclusions.ahk), or "".
   BindHotkey(KeyCombination, HandlerFn, ActionName:='', Options:='On', Exclusions:='') {
-    if (this.IsHotkeyOwnedByInputRouter(KeyCombination))
-      return 0
     handlerFnType := Type(HandlerFn)
     if (handlerFnType != 'BoundFunc')
       throw TypeError("HandlerFn parameter must be of type BoundFunc, but got " . handlerFnType)
@@ -923,17 +873,15 @@ class AKApp extends AKBase {
       return errorText
     }
 
-    exclusionContext := this._exclusionCondition(KeyCombination, actionInfo, Exclusions)
-    overviewContext := this._overviewRightButtonHotIf(KeyCombination)
-    ; A key layout (Swap Buttons Handler) may move the hotkey to the physical keys that now send its key. The overview gesture keeps its own condition.
-    variants := (!IsObject(overviewContext) && IsObject(this._keyLayout)) ? this._keyLayoutVariants(hkDef['universal']) : 0
+    hotkeyContext := this._exclusionCondition(KeyCombination, actionInfo, Exclusions)
+    ; A key layout (Swap Buttons Handler) may move the hotkey to the physical keys that now send its key.
+    variants := IsObject(this._keyLayout) ? this._keyLayoutVariants(hkDef['universal']) : 0
     if (IsObject(variants)) {
       ; The layout keeps these variant objects for its own rules, so an excluded window also gives the key back to the swap rule.
       for variant in variants
-        variant["condition"] := HotkeyExclusions.Both(variant.Get("condition", 0), exclusionContext)
+        variant["condition"] := HotkeyExclusions.Both(variant.Get("condition", 0), hotkeyContext)
       return this._bindHotkeyVariants(hkDef, variants, HandlerFn, Options, debugText)
     }
-    hotkeyContext := HotkeyExclusions.Both(overviewContext, exclusionContext)
     try {
       if (IsObject(hotkeyContext))
         hkDef['hotIf'] := hotkeyContext
@@ -982,11 +930,11 @@ class AKApp extends AKBase {
     return HotkeyExclusions.Condition(window, patterns, this._windows)
   }
 
-  ; Hotkeys for the settings page. "routed" keys belong to an input router, which has no window exclusions.
+  ; Hotkeys for the settings page.
   GetHotkeysForSettings() {
     hotkeys := []
     for entry in this._hotkeyEntriesFromConfig() {
-      item := Map("hotKey", entry["hotKey"], "action", entry["action"], "routed", this.IsHotkeyOwnedByInputRouter(entry["hotKey"]))
+      item := Map("hotKey", entry["hotKey"], "action", entry["action"])
       if (value := HotkeyExclusions.Read(entry["exclusions"]).value)
         item["exclusions"] := value
       hotkeys.Push(item)
@@ -1232,57 +1180,6 @@ class AKApp extends AKBase {
     }
   }
 
-  _overviewRightButtonHotIf(hotkeyText) {
-    if (!RegExMatch(hotkeyText, "i)(?:^|[\s~*$<>!^+#&])RButton(?=\s|$)") || !this._addedLibs.Has("SyntheticWorkspaces"))
-      return 0
-    plugin := this._addedLibs["SyntheticWorkspaces"]
-    return HasMethod(plugin, "GetOverviewRightButtonContext") ? plugin.GetOverviewRightButtonContext() : 0
-  }
-
-  RegisterInputRouter(router, bindingOwner, refreshCallback) {
-    if (IsObject(this.InputRouter) && this.InputRouter != router)
-      throw Error("The app already has an input router")
-    this.InputRouter := router
-    this._inputBindingOwner := bindingOwner
-    this._inputBindingsRefresh := refreshCallback
-    router.SetBlocked("hotkey-recording", this._inputRecording)
-    for hotkeyText, hotkeyDefinition in this._assignedHotkeys.Clone() {
-      if (bindingOwner.Call(hotkeyDefinition["original"]))
-        this._turnOffHotkey(hotkeyText)
-    }
-    return true
-  }
-
-  UnregisterInputRouter(router) {
-    if (!IsObject(this.InputRouter) || this.InputRouter != router)
-      return false
-    this.InputRouter := 0
-    this._inputBindingOwner := 0
-    this._inputBindingsRefresh := 0
-    return true
-  }
-
-  IsHotkeyOwnedByInputRouter(hotkeyText) {
-    return IsObject(this._inputBindingOwner) && !!this._inputBindingOwner.Call(hotkeyText)
-  }
-
-  SetInputRecording(active) {
-    this._inputRecording := !!active
-    if (IsObject(this.InputRouter))
-      this.InputRouter.SetBlocked("hotkey-recording", this._inputRecording)
-    if (!this._inputRecording)
-      this._refreshRoutedInputBindings()
-  }
-
-  IsInputRoutingBlocked() {
-    return this._inputRecording || A_IsSuspended
-  }
-
-  _refreshRoutedInputBindings() {
-    if (IsObject(this._inputBindingsRefresh))
-      this._inputBindingsRefresh.Call()
-  }
-
   RunAction(ActionString) {
     actionInfo := this._parseActionInfo(ActionString)
     actionHandler := this._getActionHandler(actionInfo.fnName)
@@ -1493,25 +1390,13 @@ class AKApp extends AKBase {
     this._bindControlHotkeys()
   }
 
-  _bindControlHotkeys(overviewPointerOnly:=false) {
+  _bindControlHotkeys() {
     for settingName, actionName in Map("ReloadAppHotkey", "ReloadApp", "SuspendAppHotkey", "ToggleAppSuspend") {
       if (!this.AvailableActions.Has(actionName))
         this._registerAction(this, actionName, "", actionName)
       hotkeyText := this.Config.GENERAL.%settingName%
       if (hotkeyText = "")
         continue
-      if (overviewPointerOnly) {
-        if (!IsObject(this._overviewRightButtonHotIf(hotkeyText)))
-          continue
-        assignedName := convertToUniversalVkHotkey(hotkeyText)
-        if (this._assignedHotkeys.Has(assignedName)) {
-          if (this._assignedHotkeys[assignedName].Has("hotIf"))
-            continue
-          this._turnOffHotkey(assignedName)
-          if (this._assignedHotkeys.Has(assignedName))
-            continue
-        }
-      }
       this.BindHotkey(hotkeyText, this.%actionName%.Bind(this), actionName, actionName = "ToggleAppSuspend" ? "On S" : "On") ; FIXME: On S - what is 'S'?
     }
   }
@@ -1929,141 +1814,6 @@ class AKApp extends AKBase {
     return pluginInstance.GetDriveVolumesJson()
   }
 
-  GetSyntheticWorkspaceSettingsService() {
-    if (!IsObject(this._syntheticWorkspaceSettings)) {
-      SplitPath(this.GetConfigFilePath(), , &configDirectory)
-      if (configDirectory = "")
-        configDirectory := A_ScriptDir
-      stateStore := SyntheticWorkspaceStateStore(WindowsSyntheticWorkspaceStateFileBackend(configDirectory "\synthetic-workspaces.json"))
-      stateStore.Load()
-      this._syntheticWorkspaceSettings := SyntheticWorkspaceSettingsService(stateStore)
-    }
-    return this._syntheticWorkspaceSettings
-  }
-
-  GetSyntheticWorkspaceSettingsSnapshot() {
-    enabled := !ArrayContains(this._getDisabledPlugins(), "SyntheticWorkspaces")
-    loaded := this._addedLibs.Has("SyntheticWorkspaces")
-    runtimeStatus := loaded && HasMethod(this._addedLibs["SyntheticWorkspaces"], "GetSettingsRuntimeStatus") ? this._addedLibs["SyntheticWorkspaces"].GetSettingsRuntimeStatus() : Map()
-    running := !!runtimeStatus.Get("running", false)
-    switchingEnabled := !!runtimeStatus.Get("switchingEnabled", false)
-    runtimeFailed := !!runtimeStatus.Get("failed", false)
-    loading := enabled && this._syntheticWorkspaceStartupError = "" && (this._pluginStartupStages.Has("SyntheticWorkspaces") || (!loaded && !this._pluginsReadyNotified))
-    startupStage := loading ? this._pluginStartupStages.Get("SyntheticWorkspaces", "Waiting for plugin startup") : ""
-    snapshot := Map("canEdit", false, "error", "", "workspaces", [])
-    if ((enabled || running) && !loading) {
-      try snapshot := this.GetSyntheticWorkspaceSettingsService().GetSnapshot()
-      catch Error as settingsError {
-        try this.outputDebugLine(AKApp.LOG_ERROR, "Workspace settings could not be read: " settingsError.Message, Map("source", "SyntheticWorkspaces"))
-        snapshot["error"] := "Workspace settings could not be read. Open Logs for details."
-      }
-    }
-    status := "stopped"
-    message := "Synthetic Workspaces is not running. Reload the app to start it."
-    if (!enabled && !running) {
-      status := "disabled"
-      message := "Synthetic Workspaces is turned off. Enable it in Plugins, then reload the app."
-    } else if (loading) {
-      status := "loading"
-      message := "Synthetic Workspaces is starting. " startupStage "."
-    } else if (this._syntheticWorkspaceStartupError != "") {
-      status := "error"
-      message := this._syntheticWorkspaceStartupError
-    } else if (running) {
-      if (A_IsSuspended) {
-        status := "stopped"
-        message := "Workspaces are paused while Haribol is suspended."
-      } else if (switchingEnabled) {
-        status := "running"
-        message := "Synthetic Workspaces is running."
-      } else {
-        status := runtimeFailed ? "error" : "stopped"
-        message := runtimeFailed ? "Workspace switching stopped after an error. Restore the windows or reload the app." : "Workspace switching is stopped. Reload the app to start it."
-      }
-    }
-    if (enabled && snapshot["error"] != "") {
-      status := "error"
-      message := snapshot["error"]
-    }
-    if (!enabled && running)
-      message .= " It will stop after the app reloads."
-    if (status = "error" && snapshot["error"] = "")
-      snapshot["error"] := message
-    snapshot["enabled"] := enabled
-    snapshot["loaded"] := loaded
-    snapshot["running"] := running
-    snapshot["switchingEnabled"] := switchingEnabled
-    snapshot["overviewBusy"] := !!runtimeStatus.Get("overviewBusy", false)
-    snapshot["windowExclusions"] := runtimeStatus.Get("windowExclusions", Map())
-    snapshot["status"] := status
-    snapshot["message"] := message
-    snapshot["startupStage"] := startupStage
-    snapshot["canOpenOverview"] := running && switchingEnabled && !A_IsSuspended && this.IsActionAvailable("ShowSyntheticWorkspaceOverview")
-    snapshot["canRestoreWindows"] := running && !A_IsSuspended && this.IsActionAvailable("RestoreAllSyntheticWorkspaceWindows")
-    snapshot["actionReason"] := snapshot["canOpenOverview"] && snapshot["canRestoreWindows"] ? "" : (A_IsSuspended ? "Resume Haribol before using workspace actions." : message)
-    return snapshot
-  }
-
-  SaveSyntheticWorkspaceAppearance(payloadJson) {
-    try {
-      if (Type(payloadJson) != "String")
-        throw ValueError("The workspace settings request must be JSON text.")
-      payload := SyntheticWorkspaceStateJsonCodec().Parse(payloadJson)
-      if (!(payload is Map) || payload.Count != 3)
-        throw ValueError("The workspace settings request needs exactly three fields.")
-      for fieldName in ["workspaceId", "customName", "customColor"] {
-        if (!payload.Has(fieldName) || Type(payload[fieldName]) != "String")
-          throw ValueError("The workspace settings request has an invalid field.")
-      }
-      result := this.GetSyntheticWorkspaceSettingsService().SaveAppearance(payload)
-    } catch Error as settingsError {
-      try this.outputDebugLine(AKApp.LOG_WARNING, "Workspace settings were not saved: " settingsError.Message, Map("source", "SyntheticWorkspaces"))
-      result := Map("ok", false, "error", "The workspace settings request is not valid. Open Logs for details.")
-    }
-    return this._syntheticWorkspaceSettingsResult(result)
-  }
-
-  ResetSyntheticWorkspaceAppearance(workspaceId) {
-    try {
-      if (Type(workspaceId) != "String" || workspaceId = "")
-        throw ValueError("The workspace ID is required.")
-      result := this.GetSyntheticWorkspaceSettingsService().ResetAppearance(workspaceId)
-    } catch Error as settingsError {
-      try this.outputDebugLine(AKApp.LOG_WARNING, "Workspace settings were not reset: " settingsError.Message, Map("source", "SyntheticWorkspaces"))
-      result := Map("ok", false, "error", "The workspace settings could not be reset. Open Logs for details.")
-    }
-    return this._syntheticWorkspaceSettingsResult(result)
-  }
-
-  _syntheticWorkspaceSettingsResult(result, snapshot?) {
-    result["settings"] := IsSet(snapshot) ? snapshot : this.GetSyntheticWorkspaceSettingsSnapshot()
-    return jsongo.Stringify(result)
-  }
-
-  RunSyntheticWorkspaceSettingsAction(command) {
-    actions := Map("overview", "ShowSyntheticWorkspaceOverview", "restore", "RestoreAllSyntheticWorkspaceWindows")
-    if (Type(command) != "String" || !actions.Has(command))
-      return this._jsonAtomicResult(false, "Unknown workspace settings action.")
-    snapshot := this.GetSyntheticWorkspaceSettingsSnapshot()
-    reason := this._syntheticWorkspaceSettingsActionError(command, snapshot)
-    if (reason != "")
-      return this._syntheticWorkspaceSettingsResult(Map("ok", false, "error", reason), snapshot)
-    result := this.RunActionWithResult(actions[command])
-    snapshot := this.GetSyntheticWorkspaceSettingsSnapshot()
-    safeResult := Map("ok", !!result["ok"])
-    if (!result["ok"]) {
-      reason := this._syntheticWorkspaceSettingsActionError(command, snapshot)
-      safeResult["error"] := reason != "" ? reason : "The workspace action failed. Open Logs for details."
-    }
-    return this._syntheticWorkspaceSettingsResult(safeResult, snapshot)
-  }
-
-  _syntheticWorkspaceSettingsActionError(command, snapshot) {
-    if (!snapshot[command = "overview" ? "canOpenOverview" : "canRestoreWindows"])
-      return snapshot["actionReason"]
-    return command = "overview" && snapshot["overviewBusy"] ? "Wait for the current workspace action to finish, then try again." : ""
-  }
-
   SaveAutomationsFromSettings(payload) {
     pluginInstance := this._findPluginInstanceById("Automations")
     if (!pluginInstance || !HasMethod(pluginInstance, "SaveAutomationsJson"))
@@ -2238,7 +1988,6 @@ class AKApp extends AKBase {
     }
     this.Config.HOTKEYS := parsed
     this._saveExclusions(exclusions)
-    this._refreshRoutedInputBindings()
   }
 
   ; exclusions: hotkey -> JSON text. The section exists only while a hotkey has exclusions.
@@ -2453,7 +2202,7 @@ class AKApp extends AKBase {
   }
 
   _hotkeySavedResult(hotKey) {
-    return this._jsonAtomicResult(true, "", Map("problems", [], "routed", this.IsHotkeyOwnedByInputRouter(hotKey)))
+    return this._jsonAtomicResult(true, "", Map("problems", []))
   }
 
   RemoveHotkey(hotKey) {
@@ -2752,11 +2501,6 @@ class AKApp extends AKBase {
         fieldType := fieldDesc.Has("type") ? fieldDesc["type"] : "string"
         typeIndex[pluginId]["" fieldDesc["key"]] := fieldType
       }
-    }
-    if (!typeIndex.Has("SyntheticWorkspaces")) {
-      typeIndex["SyntheticWorkspaces"] := Map()
-      for fieldDesc in SyntheticWorkspaceSettingsDescriptor.Describe()["config"]
-        typeIndex["SyntheticWorkspaces"][fieldDesc["key"]] := fieldDesc.Get("type", "string")
     }
     this._pluginTypeIndex := typeIndex
     return typeIndex

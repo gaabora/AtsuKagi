@@ -12,8 +12,6 @@ export interface HostResult { ok?: boolean | number; success?: boolean | number;
 
 export interface ThemeFilesReply extends HostResult { themes?: ThemeFile[] }
 
-export type WorkspaceCommand = "overview" | "restore";
-
 export interface HostBridge {
   readonly kind: "ahk" | "browser";
   saveGeneralSetting(key: string, value: unknown): Promise<HostResult>;
@@ -37,9 +35,6 @@ export interface HostBridge {
   toggleAutomation(automationId: string): Promise<HostResult>;
   showLowBatteryOsd(): Promise<HostResult>;
   showTimeUntilSleep(): Promise<HostResult>;
-  saveSyntheticWorkspaceAppearance(workspaceId: string, customName: string, customColor: string): Promise<HostResult>;
-  resetSyntheticWorkspaceAppearance(workspaceId: string): Promise<HostResult>;
-  runSyntheticWorkspaceSettingsAction(command: WorkspaceCommand): Promise<HostResult>;
   /** Without exclusions the hotkey keeps the windows it has. Empty lists remove them. */
   saveHotkey(oldHotKey: string, hotKey: string, action: string, allowRiskyHotkeys?: boolean, exclusions?: WindowExclusions): Promise<HostResult>;
   addHotkey(hotKey: string, action: string, allowRiskyHotkeys?: boolean, exclusions?: WindowExclusions): Promise<HostResult>;
@@ -101,24 +96,12 @@ export function parseHostResult(result: unknown): HostResult {
 
 type HostFunction = (...args: unknown[]) => unknown;
 type HostObject = Record<string, HostFunction | undefined> & { gui?: { Minimize?: () => void } };
-interface WebViewMessageEvent { data?: unknown }
 interface WebViewChannel {
   hostObjects?: { sync?: HostObject };
-  addEventListener?(type: "message", listener: (event: WebViewMessageEvent) => void): void;
 }
 declare global {
   interface Window { chrome?: { webview?: WebViewChannel } }
 }
-
-interface PendingWorkspaceAction {
-  resolve(result: HostResult): void;
-  acknowledged: boolean;
-  resultReceived: boolean;
-  result: HostResult | null;
-  timer: ReturnType<typeof setTimeout> | null;
-}
-
-const WORKSPACE_ACTION_TIMEOUT_MS = 20000;
 
 export function hasWebViewHost(): boolean {
   try {
@@ -132,9 +115,6 @@ export function hasWebViewHost(): boolean {
 export class AhkHostBridge implements HostBridge {
   readonly kind = "ahk";
   private host: HostObject | null;
-  private workspaceActionRequests = new Map<string, PendingWorkspaceAction>();
-  private workspaceActionSequence = 0;
-  private workspaceActionChannel: WebViewChannel | null = null;
 
   constructor() {
     this.host = this.resolveHost();
@@ -176,8 +156,6 @@ export class AhkHostBridge implements HostBridge {
   toggleAutomation(automationId: string) { return this.callParsed("ToggleAutomation", `${automationId || ""}`); }
   showLowBatteryOsd() { return this.callParsed("ShowLowBatteryOsd"); }
   showTimeUntilSleep() { return this.callParsed("ShowTimeUntilSleep"); }
-  saveSyntheticWorkspaceAppearance(workspaceId: string, customName: string, customColor: string) { return this.callParsed("SaveSyntheticWorkspaceAppearance", JSON.stringify({ workspaceId, customName, customColor })); }
-  resetSyntheticWorkspaceAppearance(workspaceId: string) { return this.callParsed("ResetSyntheticWorkspaceAppearance", workspaceId); }
   saveHotkey(oldHotKey: string, hotKey: string, action: string, allowRiskyHotkeys = false, exclusions?: WindowExclusions) { return this.callParsed("SaveHotkey", `${oldHotKey || ""}`, `${hotKey || ""}`, `${action || ""}`, allowRiskyHotkeys ? 1 : 0, exclusions ? JSON.stringify(exclusions) : ""); }
   addHotkey(hotKey: string, action: string, allowRiskyHotkeys = false, exclusions?: WindowExclusions) { return this.callParsed("AddHotkey", `${hotKey || ""}`, `${action || ""}`, allowRiskyHotkeys ? 1 : 0, exclusions ? JSON.stringify(exclusions) : ""); }
   removeHotkey(hotKey: string) { return this.callParsed("RemoveHotkey", `${hotKey || ""}`); }
@@ -202,66 +180,4 @@ export class AhkHostBridge implements HostBridge {
   async browseForFile(currentPath = "", kind = "") { return `${this.call("BrowseForFile", currentPath, kind) ?? ""}`; }
   async openDevTools() { return !!this.call("OpenDevTools"); }
   async minimize() { this.host?.gui?.Minimize?.(); }
-
-  /**
-   * Resolves with the typed completion message, not with the queue reply.
-   * The pending request is registered before the host call, so an early result waits for its acknowledgement.
-   */
-  runSyntheticWorkspaceSettingsAction(command: WorkspaceCommand): Promise<HostResult> {
-    return new Promise(resolve => {
-      let requestId = "";
-      try {
-        if (command !== "overview" && command !== "restore") throw new Error("Unknown workspace action.");
-        if (typeof this.host?.RunSyntheticWorkspaceSettingsAction !== "function") throw new Error("RunSyntheticWorkspaceSettingsAction is not available on host object");
-        if (!this.workspaceActionChannel) {
-          const channel = window.chrome?.webview;
-          if (typeof channel?.addEventListener !== "function") throw new Error("The workspace result channel is not available.");
-          channel.addEventListener("message", event => this.handleWorkspaceActionResult(event));
-          this.workspaceActionChannel = channel;
-        }
-        requestId = `sw_${Date.now().toString(36)}_${++this.workspaceActionSequence}`;
-        const pending: PendingWorkspaceAction = { resolve, acknowledged: false, resultReceived: false, result: null, timer: null };
-        this.workspaceActionRequests.set(requestId, pending);
-        pending.timer = setTimeout(() => this.finishWorkspaceAction(requestId, { ok: false, error: "The workspace action did not reply in time." }), WORKSPACE_ACTION_TIMEOUT_MS);
-        const ack = parseHostResult(this.call("RunSyntheticWorkspaceSettingsAction", command, requestId));
-        if (!isOk(ack)) {
-          this.finishWorkspaceAction(requestId, { ok: false, error: ack?.error || "The workspace action was not queued." });
-          return;
-        }
-        if ((ack.queued !== true && ack.queued !== 1) || ack.requestId !== requestId) throw new Error("The application returned an invalid workspace queue reply.");
-        pending.acknowledged = true;
-        if (pending.resultReceived && pending.result) this.finishWorkspaceAction(requestId, pending.result);
-      } catch (error) {
-        const result = { ok: false, error: (error as Error).message || "The workspace action could not be queued." };
-        if (requestId) this.finishWorkspaceAction(requestId, result);
-        else resolve(result);
-      }
-    });
-  }
-
-  private handleWorkspaceActionResult(event: WebViewMessageEvent): void {
-    const message = event?.data as { type?: unknown; requestId?: unknown; result?: unknown } | undefined;
-    if (message?.type !== "synthetic-workspace-settings-result" || typeof message.requestId !== "string") return;
-    const pending = this.workspaceActionRequests.get(message.requestId);
-    if (!pending || pending.resultReceived) return;
-    let result: HostResult;
-    try {
-      if (typeof message.result !== "string") throw new Error("Invalid result");
-      result = JSON.parse(message.result) as HostResult;
-      if (!result || typeof result !== "object" || Array.isArray(result) || ![true, false, 0, 1].includes(result.ok as boolean | number)) throw new Error("Invalid result");
-    } catch {
-      result = { ok: false, error: "The application sent an invalid workspace action result." };
-    }
-    pending.resultReceived = true;
-    pending.result = result;
-    if (pending.acknowledged) this.finishWorkspaceAction(message.requestId, result);
-  }
-
-  private finishWorkspaceAction(requestId: string, result: HostResult): void {
-    const pending = this.workspaceActionRequests.get(requestId);
-    if (!pending) return;
-    this.workspaceActionRequests.delete(requestId);
-    if (pending.timer !== null) clearTimeout(pending.timer);
-    pending.resolve(result);
-  }
 }

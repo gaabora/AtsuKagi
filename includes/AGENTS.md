@@ -8,7 +8,6 @@
 
 - `AKApp.ahk` owns application orchestration and public action/plugin registries.
 - `AKPlugin.ahk` owns plugin metadata and the plugin-to-app bridge.
-- `InputRouter.ahk` owns portable input contexts, held state, consumed key cycles, release guards, and action dispatch through an injected callback.
 - `AKGui.ahk` owns the AHK side of the settings WebView.
 - `SettingsWindowBounds.ahk` owns the settings window bounds file and fits saved bounds into a current monitor work area.
 - `defaultConfig.ahk` owns shipped configuration defaults.
@@ -66,19 +65,11 @@
 - Changes to plugin descriptors, action dispatch, or settings payloads must remain compatible across `AKApp.ahk`, `AKPlugin.ahk`, and `ui/`.
 - A plugin action may set `trayLabel` in its descriptor to add an unsuspended tray command that still runs through central action dispatch.
 - App suspend calls optional `BeforeAppSuspend()` plugin hooks before hotkeys suspend and optional `AfterAppResume()` hooks after hotkeys resume; hook failures are logged and shown without an AutoHotkey error window.
-- `AKApp.RegisterInputRouter` registers one app-owned router and its binding owner. The native binder skips owned bindings, and saved hotkey changes refresh routed action strings.
-- `AKApp.RegisterKeyLayout` registers one key layout (Swap Buttons Handler). While it is active, `BindHotkey` registers a configured hotkey on the physical keys that now send its key, one native variant per `HotIf` condition, and keeps the configured name as the binding key. `_turnOffHotkey` turns off every variant before it removes the binding. A moved hotkey runs its action with `_translatedRuns`, so `A_ThisHotkey` stays the physical name for actions that wait for the physical release. Overview right-button bindings and router-owned keys are not moved. Recorded hotkeys go through `LogicalHotkeyForRecording`.
-- Window exclusions: `[HOTKEY_EXCLUSIONS]` has the key text of `[HOTKEYS]` and a JSON value, and only hotkeys with exclusions have an entry. Hotkey entries carry their exclusions, so adding, changing, taking, removing and restoring a hotkey moves them with one config save. Only such hotkeys get a condition. It is made at bind time with the lists already read; it only reads and compares windows, writes no log and shows no UI, and an error means the hotkey works. It is combined with the overview right-button condition, and with the condition of each key layout variant in the same variant object, because the layout keeps that object for its own rule. After a list changes, bind the hotkeys that use it again. Router-owned keys, Suspend App and Reload App have no exclusions. An unknown list or a wrong text goes to Logs and the hotkey works.
+- `AKApp.RegisterKeyLayout` registers one key layout (Swap Buttons Handler). While it is active, `BindHotkey` registers a configured hotkey on the physical keys that now send its key, one native variant per `HotIf` condition, and keeps the configured name as the binding key. `_turnOffHotkey` turns off every variant before it removes the binding. A moved hotkey runs its action with `_translatedRuns`, so `A_ThisHotkey` stays the physical name for actions that wait for the physical release. Recorded hotkeys go through `LogicalHotkeyForRecording`.
+- Window exclusions: `[HOTKEY_EXCLUSIONS]` has the key text of `[HOTKEYS]` and a JSON value, and only hotkeys with exclusions have an entry. Hotkey entries carry their exclusions, so adding, changing, taking, removing and restoring a hotkey moves them with one config save. Only such hotkeys get a condition. It is made at bind time with the lists already read; it only reads and compares windows, writes no log and shows no UI, and an error means the hotkey works. It is combined with the condition of each key layout variant in the same variant object, because the layout keeps that object for its own rule. After a list changes, bind the hotkeys that use it again. Suspend App and Reload App have no exclusions. An unknown list or a wrong text goes to Logs and the hotkey works.
 - `_nativeHotkey` is the only call of `Hotkey` for configured hotkeys: Windows finds a hotkey only with the same condition object, also to turn it off.
-- `AKApp.RefreshInputOwnedHotkeys` changes only native bindings whose router ownership changed, including the two app control keys. It must not reconfigure the router, rebind unchanged keys, rebuild settings, or run startup validation. Full settings changes can still use the full rebind path.
-- Workspace input lets an alternate prefix own only eligible WASD cycles. Normal modifier events still pass through. The native backend tracks missed releases separately from observed releases.
-- `AKApp.SetAppHotkeysSuspended` is the common suspend/resume path for manual suspend and hotkey recording. Recording also calls `SetInputRecording` to block new workspace ownership.
-- Logical context cleanup must retain consumed key-up guards until the corresponding physical keys are up.
-- A normal consumed key release must not rebuild native app bindings when router ownership is unchanged. Restore a deferred configured binding only after its old ownership and release guards end.
+- `AKApp.SetAppHotkeysSuspended` is the common suspend/resume path for manual suspend and hotkey recording.
 - Register and disable hotkeys in the recorded `HotIf` context, or explicitly in the global context. Do not inherit the caller's condition. Remove assigned-hotkey bookkeeping only after native disabling succeeds. A failed disable keeps its entry and diagnostic log.
-- The optional workspace overview v2 supplies a native condition for its configured right-button gesture. Leave other gestures and windows alone. Use that same condition when disabling a binding. Only matching app control bindings need a condition update after plugin startup.
-- Router contexts may have an injected foreground predicate. Physical seeding and temporary input loss cancel gestures without removing those context definitions; explicit close and disable still remove ownership.
-- Stopping hotkey recording refreshes routed bindings, including the currently open overview context.
 - Plugin debug overrides are stored in `[PLUGIN_DEBUG]`; missing plugin entries inherit `[GENERAL].DebugLevel`, and loaded plugins apply level changes without reload.
 - `AKBase.outputDebugLine` applies the instance debug threshold before writing to either `OutputDebug` or the settings log buffer. With the `LogToFile` setting, `AKBase.SetLogFile` also writes each buffered line to `logs\haribol-<start time>.log` and flushes it at once. The files of the last `LOG_FILE_RUNS` (3) runs stay.
 - Central action dispatch logs each action start at debug level with its hotkey plus active and hovered window context.
@@ -103,17 +94,11 @@
 - `AKApp` calls `OnPluginsReady()` once after all dynamic plugins and their actions are registered, before hotkeys are bound.
 - Plugin creation, configuration, and `_init()` failures stay inside `AKApp.AddPlugin`: report the error without a modal dialog, do not publish the failed instance, and continue loading other plugins and binding hotkeys.
 - Disabled plugins have no related settings page, navigation item, or search result. The common Plugins page remains available. Apply this rule immediately after a saved disable, even when runtime shutdown still needs reload.
-- Synthetic Workspaces settings use a lightweight descriptor and one app-owned state store while enabled. Reading settings must not construct the window engine or load disabled workspace state. The loaded plugin shares that store through its persistence service.
 - Refresh existing settings after startup and on reopening without activating it during a background refresh. Preserve the current view and edits; move to Plugins only if the selected plugin page was disabled.
-- Automatic debug settings open only after dynamic plugins and hotkey binding finish. Do not create a visible settings window from the app constructor while workspace restoration is still running.
-- Plugin startup reports its current step until success or failure. Synthetic Workspaces must not appear stopped while its constructor or initialization is still running.
+- Automatic debug settings open only after dynamic plugins and hotkey binding finish. Do not create a visible settings window from the app constructor while plugins still start.
+- Plugin startup reports its current step until success or failure.
 - Hotkey binding and rebinding must not clear startup logs. Keep technical startup errors until the user clears the log.
 - The optional `--startup-trace` argument writes startup stages, full startup errors, and a completion marker to stdout for a diagnostic launch. No flag means no extra stdout output; trace output failures must not stop startup.
-- Workspace settings callbacks accept only a typed appearance request, a reset workspace ID, or the `overview`/`restore` command allowlist. Return safe status data without native handles or private paths; run window actions through central dispatch.
-- The workspace settings snapshot includes cached exclusion counts by reason while the plugin runs. This does not start window discovery from settings.
-- Workspace window actions leave the settings WebView callback before execution. `AKGui` accepts one request ID, runs the command from a one-shot timer, rechecks availability through the app method, and posts the real result through a typed WebView message. A queue reply is not action success. Closing settings cancels a queued request; an already-running request stays busy until completion and cannot reply to a replacement view.
-- Workspace action availability follows the current runtime, not only the saved plugin-enable switch. A pending disable must not remove recovery before reload.
-- A busy workspace engine or overview command gives Open overview a fixed retry message. Busy alone does not disable Open overview or Restore all windows. If the action fails, use the new availability and safe status before the generic error. Keep raw error details in Logs.
 - `AKBase.ShowInfo` supports `info`, `success`, `warning`, and `error` notification styles through its fourth parameter.
 - `AKBase.ShowInfo` uses live `[GENERAL]` notification appearance settings; a timeout of `-1` uses `NotificationDurationMs`.
 - The General settings page owns global notification position, typography, padding, width, corner radius, and border controls.
@@ -128,11 +113,8 @@
 
 ## Verification
 
-- `tests/SyntheticWorkspacesSwitchTests.ahk` checks generic descriptor tray actions and plugin suspend/resume hooks statically.
 - Device input hardware checks are manual and listed in `../DEVICE_INPUT_PLAN.md`; direct HID access through RDP remains unverified until a physical check is done.
 - `tests/DeviceInputProfileTests.ahk`, `tests/DeviceInputRoutingTests.ahk`, and `tests/DeviceInputBackendTests.ahk` check prepared events, fake sessions, and packet buffers without device access. They do not replace the manual hardware checks.
-- `tests/InputRouterTests.ahk` checks context priority, binding order, stable and release commits, pass-through, physical repair, and cleanup with fake input.
-- `tests/SyntheticWorkspacesInputIntegrationTests.ahk` checks configured action ownership, plugin/router/service dispatch, recording hooks, and failure cleanup.
 - `tests/AKAppTests.ahk` checks settings bounds with fake monitor areas and window states and a test-owned settings bounds file.
 - Load-check the complete app with `/Validate /ErrorStdOut=UTF-8 /include tests/CliWarnings.ahk Haribol!.ahk` without starting its UI or services. Reject any warning output.
 

@@ -232,23 +232,6 @@ class HotkeyExclusionsTests {
       Yunit.Assert(app.Conditions("*XButton2") = 0 && app.Conditions("*XButton1") = 1, "without exclusions the variants keep their own conditions")
    }
 
-   T10_OverviewRightButtonKeepsItsCondition() {
-      app := ExclusionAppFake()
-      allowed := true
-      provider := Object()
-      provider.DefineProp("GetOverviewRightButtonContext", {Call: (*) => (*) => allowed})
-      app._addedLibs["SyntheticWorkspaces"] := provider
-      app.Bind("RButton", "Plain", Json("auto", ["Audio"], []))
-      Yunit.Assert(app.Conditions("RButton") = 1 && app.Works("RButton"))
-      allowed := false
-      Yunit.Assert(!app.Works("RButton"))
-      allowed := true
-      app._windows.cursorNow := 1
-      Yunit.Assert(!app.Works("RButton"))
-      app._turnOffHotkey("RButton")
-      Yunit.Assert(!app.Native.Count)
-   }
-
    T11_AddAndSaveKeepChangeAndRemoveExclusions() {
       app := ExclusionAppFake(Map("F20", "Plain"), Map("F20", "{kept as it is"))
       text := Json("cursor", ["Audio"], ["exe:a.exe"])
@@ -300,19 +283,14 @@ class HotkeyExclusionsTests {
       app._pluginsReadyNotified := true
       app.BindAllHotkeys()
       Yunit.Assert(app.Conditions("F24") = 1 && app.Conditions("F23") = 0)
-      app._turnOffHotkey("F24")
-      app.RefreshInputOwnedHotkeys()
-      Yunit.Assert(app.Conditions("F24") = 1, "a hotkey that comes back from the input router has its windows again")
       app._replaceHotkeysConfig(Map("F23", "Plain"))
       Yunit.Assert(!app.Config.Has("HOTKEY_EXCLUSIONS"), "saving all hotkeys at once drops the exclusions of removed ones")
    }
 
    T15_SettingsPayload() {
       app := ExclusionAppFake(Map("F24", "Plain", "F23", "Plain"), Map("F24", Json("auto", ["Audio"], [])))
-      app._inputBindingOwner := (hotkeyText) => hotkeyText = "F23"
       hotkeys := app.GetHotkeysForSettings()
-      Yunit.Assert(hotkeys[1]["hotKey"] = "F23" && hotkeys[1]["routed"] && !hotkeys[1].Has("exclusions") && hotkeys[2]["exclusions"]["lists"][1] = "Audio" && !hotkeys[2]["routed"])
-      Yunit.Assert(app.Bind("F23", "Plain", Json("auto", ["Audio"], [])) = 0 && !app.Native.Count, "a key of the input router is not bound")
+      Yunit.Assert(hotkeys[1]["hotKey"] = "F23" && !hotkeys[1].Has("exclusions") && hotkeys[2]["exclusions"]["lists"][1] = "Audio")
       lists := app.GetWindowListsForSettings()
       Yunit.Assert(lists[1]["name"] = "Audio" && lists[1]["windows"][1] = "exe:reaper.exe" && lists[1]["windows"][2] = "class:ableton")
       app._windows.open := [{program: "REAPER.exe", title: "Song"}, {program: "reaper.exe", title: "Mixer"}, {program: "ApplicationFrameHost.exe", title: "Calculator"}, {program: "ApplicationFrameHost.exe", title: "Photos"}, {program: "", title: "x"}, {program: "a.exe", title: ""}]

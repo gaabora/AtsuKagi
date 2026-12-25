@@ -1,7 +1,7 @@
 // Browser preview host. It keeps example data in localStorage and never calls AHK or changes real settings.
 // Simulated system actions are written to the Logs page through SettingsPageBridge.appendLogs.
 import { createStoredThemeFolder } from "@karatala/karatala-ts/app-theme";
-import type { HostBridge, HostResult, ThemeFilesReply, WorkspaceCommand } from "./HostBridge";
+import type { HostBridge, HostResult, ThemeFilesReply } from "./HostBridge";
 import { createSettingsDevData, exampleAutomations, exampleOpenWindows, exampleRuntime, type BrowserScenario } from "./fixtures";
 import { exampleActionProblems } from "./actionCheck";
 import { actionCatalog } from "../actions/actionForm";
@@ -18,7 +18,7 @@ import { isOk } from "./HostBridge";
 import { programName, readRows, type WindowColorRow, type WindowColorsReply } from "../windowColors/colors";
 import { EXAMPLE_AUTO_COLORS, exampleWindowColors } from "../windowColors/examples";
 
-interface PreviewData { state: SettingsState; automations: Automation[]; runtime: AutomationRuntime; logId: number; pluginReloadPending?: boolean; swapRules?: SwapRule[] }
+interface PreviewData { state: SettingsState; automations: Automation[]; runtime: AutomationRuntime; logId: number; swapRules?: SwapRule[] }
 
 /** Example theme files, one localStorage entry each. */
 const themeFolder = createStoredThemeFolder({ keys: () => Object.keys(localStorage), getItem: key => localStorage.getItem(key), setItem: (key, value) => localStorage.setItem(key, value), removeItem: key => localStorage.removeItem(key) }, "haribol.ui.preview.theme-file.");
@@ -43,24 +43,10 @@ export class BrowserMockBridge implements HostBridge {
 
   get data(): SettingsState { return this.store.state; }
 
-  /** Same as an app reload: plugin pages and workspaces follow the saved enable state, and the theme follows DarkTheme. */
+  /** Same as an app reload: plugin pages follow the saved enable state, and the theme follows DarkTheme. */
   private applyReload(): void {
     const plugins = this.data.plugins;
     plugins?.pages.forEach(page => { page.enabled = !plugins.disabled.includes(page.id); });
-    const settings = this.data.syntheticWorkspaces;
-    if (settings && this.store.pluginReloadPending) {
-      const enabled = !plugins?.disabled.includes("SyntheticWorkspaces");
-      const failed = this.scenario === "workspaces-error";
-      const loading = this.scenario === "workspaces-loading";
-      const running = enabled && !failed && !loading;
-      Object.assign(settings, {
-        enabled, loaded: running, running, switchingEnabled: running, canEdit: enabled, canOpenOverview: running, canRestoreWindows: running,
-        status: !enabled ? "disabled" : failed ? "error" : loading ? "loading" : "running",
-        message: !enabled ? "The plugin is disabled." : loading ? "The app is loading plugins. Wait for startup to finish." : failed ? "The workspace engine could not start." : "Workspace switching is running.",
-        actionReason: running ? "" : loading ? "Wait for startup to finish before using window actions." : "Start the plugin before using window actions.",
-      });
-    }
-    delete this.store.pluginReloadPending;
     this.data.theme = this.resolveTheme();
   }
 
@@ -160,12 +146,6 @@ export class BrowserMockBridge implements HostBridge {
       const plugins = data.state.plugins!;
       plugins.disabled = plugins.disabled.filter(entry => entry !== pluginId);
       if (!enabled) plugins.disabled.push(pluginId);
-      const settings = data.state.syntheticWorkspaces;
-      if (pluginId === "SyntheticWorkspaces" && settings) {
-        settings.canEdit = enabled;
-        if (enabled && !settings.running) { settings.status = "stopped"; settings.message = "The enable change is saved. Reload the browser example to start the plugin."; }
-      }
-      data.pluginReloadPending = true;
     });
   }
 
@@ -251,28 +231,6 @@ export class BrowserMockBridge implements HostBridge {
   async testAutomationAction(automationId: string) { return this.simulate(`Test action ${automationId}`); }
   async showLowBatteryOsd() { return this.simulate("Show battery OSD"); }
   async showTimeUntilSleep() { return this.simulate("Show sleep countdown"); }
-
-  async saveSyntheticWorkspaceAppearance(workspaceId: string, customName: string, customColor: string): Promise<HostResult> {
-    const failure = this.saveError("The workspace was not changed.");
-    if (failure) return failure;
-    const settings = this.data.syntheticWorkspaces;
-    if (!settings?.canEdit || !(settings.workspaces ?? []).some(entry => entry.id === workspaceId)) return { ok: false, error: "Workspace settings are not available." };
-    if (typeof customName !== "string" || typeof customColor !== "string" || !/^(?:[0-9a-f]{6})?$/i.test(customColor)) return { ok: false, error: "Use six HEX digits for the color, or leave it empty." };
-    const result = this.change(data => {
-      const workspace = data.state.syntheticWorkspaces!.workspaces!.find(entry => entry.id === workspaceId)!;
-      Object.assign(workspace, { customName, customColor: customColor.toUpperCase(), label: customName || workspace.badge, color: customColor ? `#${customColor.toUpperCase()}` : workspace.defaultColor });
-    });
-    return { ...result, settings: structuredClone(this.data.syntheticWorkspaces) };
-  }
-
-  async resetSyntheticWorkspaceAppearance(workspaceId: string) { return this.saveSyntheticWorkspaceAppearance(workspaceId, "", ""); }
-
-  async runSyntheticWorkspaceSettingsAction(command: WorkspaceCommand): Promise<HostResult> {
-    const settings = this.data.syntheticWorkspaces;
-    if (!["overview", "restore"].includes(command)) return { ok: false, error: "Unknown workspace command." };
-    if (!(command === "overview" ? settings?.canOpenOverview : settings?.canRestoreWindows)) return { ok: false, error: settings?.actionReason || "Workspace actions are not available." };
-    return this.simulate(command === "overview" ? "Open workspace overview" : "Restore all workspace windows");
-  }
 
   /** Blocks a new risky hotkey as AKApp._validateHotkeyEntry does. Keeping a hotkey that was already saved is never blocked. */
   private riskyFailure(hotKey: string, allowRisky: boolean | undefined, ...kept: string[]): HostResult | null {

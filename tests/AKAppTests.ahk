@@ -25,23 +25,21 @@ class AKAppTests {
    class HotkeyArguments {
       Begin() {
          this.app := AKAppHotkeyArgumentsFake()
-         for definition in SyntheticWorkspaceSettingsDescriptor.Describe()["actions"] {
+         for definition in AKAppSampleMenuActions() {
             name := definition["action"]
-            if (!HasMethod(this.app, name))
-               continue
             this.app._actionRegistry[name] := definition
-            this.app._registerAction(this.app, name, "SyntheticWorkspaces", "")
+            this.app._registerAction(this.app, name, "test", "")
          }
          this.app._registerAction(this.app, "VariadicSample", "test", "")
          this.app._registerAction(this.app, "RequiredSample", "test", "")
       }
 
       InvalidSaveDoesNotReplaceAnyHotkey() {
-         name := "NavigateSyntheticWorkspaceOverview"
+         name := "MenuSample"
          for actionText in [name, name "()", name "(,e)", name "(invalid)"] {
             saved := jsongo.Parse(this.app.SaveHotkey("F24", "^CapsLock", actionText))
             added := jsongo.Parse(this.app.AddHotkey("^CapsLock", actionText))
-            Yunit.Assert(!saved["ok"] && !added["ok"] && InStr(saved["problems"][1], "Toggle synthetic workspace overview"))
+            Yunit.Assert(!saved["ok"] && !added["ok"] && InStr(saved["problems"][1], "Toggle sample menu"))
             Yunit.Assert(this.app.Config.HOTKEYS.Count = 1 && this.app.Config.HOTKEYS.Has("F24") && !this.app.Hotkeys.Length)
          }
          this.app.Config.GENERAL.DisabledPlugins := ""
@@ -56,16 +54,16 @@ class AKAppTests {
          this.app.Config.DefineProp("Save", {Call: (*) => 0})
          repaired := jsongo.Parse(this.app.SaveHotkey("F24", "F24", name "(north)"))
          Yunit.Assert(repaired["ok"] && this.app.Config.HOTKEYS["F24"] = name "(north)")
-         toggled := jsongo.Parse(this.app.AddHotkey("^CapsLock", "ToggleSyntheticWorkspaceOverview"))
-         Yunit.Assert(toggled["ok"] && this.app.Config.HOTKEYS["^CapsLock"] = "ToggleSyntheticWorkspaceOverview")
+         toggled := jsongo.Parse(this.app.AddHotkey("^CapsLock", "ToggleMenuSample"))
+         Yunit.Assert(toggled["ok"] && this.app.Config.HOTKEYS["^CapsLock"] = "ToggleMenuSample")
       }
 
       RoutedAndStructuredCallsGetTheSameArgumentCheck() {
-         name := "NavigateSyntheticWorkspaceOverview"
+         name := "MenuSample"
          Yunit.Assert(!this.app.RunAction(name) && !this.app.Calls.Length)
          Yunit.Assert(InStr(this.app.Notifications[1].text, "choose a command"))
          Yunit.Assert(!this.app.RunActionWithResult(name, false, ["invalid"])["ok"] && this.app.Notifications.Length = 1)
-         for text in [name "(back)", name "(confirm,e)", "ToggleSyntheticWorkspaceOverview()", "VariadicSample"] {
+         for text in [name "(back)", name "(confirm,e)", "ToggleMenuSample()", "VariadicSample"] {
             Yunit.Assert(!this.app._validateHotkeyEntry("^CapsLock", text, []).Length)
             this.app.RunAction(text)
          }
@@ -286,274 +284,105 @@ class AKAppTests {
       Yunit.assert(app.Notifications.Length = 0)
    }
 
-   T10_DisabledWorkspacePageIsHiddenWithoutLosingSavedValues() {
-      app := AKAppWorkspaceSettingsAppFake()
-      app.Config.GENERAL.DisabledPlugins := "SyntheticWorkspaces"
-      app.Config["SyntheticWorkspaces"] := Map("WorkspaceInputEnabled", false, "OverviewBackKeys", "r", "WorkspaceSwitchModifier", "alt-shift", "WorkspaceWindowBlocklist", "class:Preview")
+   T10_DisabledPluginPageIsHiddenWithoutLosingSavedValues() {
+      app := AKAppSettingsAppFake()
+      app.Config["AKAppPagePluginFake"] := Map("SampleSwitch", false, "SampleText", "class:Preview")
+      Yunit.assert(app.AddPlugin("AKAppPagePluginFake"))
+      app.Config.GENERAL.DisabledPlugins := "AKAppPagePluginFake"
       Yunit.assert(app.GetPluginSettingsPages().Length = 0)
       app.Config.GENERAL.DisabledPlugins := ""
       pages := app.GetPluginSettingsPages()
-      Yunit.assert(pages.Length = 1 && pages[1]["id"] = "SyntheticWorkspaces")
+      Yunit.assert(pages.Length = 1 && pages[1]["id"] = "AKAppPagePluginFake")
       Yunit.assert(pages[1]["enabled"])
       values := Map()
       for section in pages[1]["sections"] {
          for field in section["fields"]
             values[field["key"]] := field["value"]
       }
-      Yunit.assert(values.Count = SyntheticWorkspaceSettingsDescriptor.Describe()["config"].Length)
-      Yunit.assert(values["InactiveWindowHandling"] = "offscreen")
-      Yunit.assert(values["WorkspaceInputEnabled"] = false)
-      Yunit.assert(values["WorkspaceSwitchMode"] = "while-held")
-      Yunit.assert(values["WorkspaceSwitchModifier"] = "alt-shift" && values["WorkspaceWindowBlocklist"] = "class:Preview")
-      Yunit.assert(values["OverviewBackKeys"] = "r")
-      Yunit.assert(values["DimOtherMonitorsInOverview"] = true)
-      Yunit.assert(values["OverviewOnAllMonitors"] = false)
-      Yunit.assert(values["UseOverviewV2"] = false && values["OverviewResizeGesture"] = "right")
-      Yunit.assert(values["OverviewSnapEnabled"] = false && values["OverviewSnapThreshold"] = 8)
-      types := app._buildPluginTypeIndex()["SyntheticWorkspaces"]
-      Yunit.assert(types["WorkspaceInputEnabled"] = "boolean")
-      Yunit.assert(types["DimOtherMonitorsInOverview"] = "boolean")
-      Yunit.assert(types["OverviewOnAllMonitors"] = "boolean")
-      Yunit.assert(types["UseOverviewV2"] = "boolean" && types["OverviewResizeGesture"] = "string")
-      Yunit.assert(types["OverviewSnapEnabled"] = "boolean" && types["OverviewSnapThreshold"] = "integer")
-      Yunit.assert(app._addedLibs.Count = 0 && app.AvailableActions.Count = 0)
-      Yunit.assert(app.ConfigSaves = 0 && app.SettingsReads = 0)
+      Yunit.assert(values.Count = AKAppPagePluginFake.Prototype.__DescribePlugin.Call(0)["config"].Length)
+      Yunit.assert(values["SampleSwitch"] = false && values["SampleText"] = "class:Preview")
+      Yunit.assert(values["SampleNumber"] = 8, "a value that is not saved shows its default")
+      types := app._buildPluginTypeIndex()["AKAppPagePluginFake"]
+      Yunit.assert(types["SampleSwitch"] = "boolean" && types["SampleText"] = "string" && types["SampleNumber"] = "integer")
+      Yunit.assert(app.ConfigSaves = 0)
    }
 
-   T11_DisabledWorkspaceSettingsSaveBooleanWithoutLoadingPlugin() {
-      app := AKAppWorkspaceSettingsAppFake()
-      app.Config.GENERAL.DisabledPlugins := "SyntheticWorkspaces"
-      app.Config["SyntheticWorkspaces"] := Map()
-      result := jsongo.Parse(app.SavePluginSetting("SyntheticWorkspaces", "WorkspaceInputEnabled", "false"))
+   T11_DisabledPluginSettingSavesABooleanByItsType() {
+      app := AKAppSettingsAppFake()
+      app.Config["AKAppPagePluginFake"] := Map()
+      Yunit.assert(app.AddPlugin("AKAppPagePluginFake"))
+      app.Config.GENERAL.DisabledPlugins := "AKAppPagePluginFake"
+      result := jsongo.Parse(app.SavePluginSetting("AKAppPagePluginFake", "SampleSwitch", "false"))
       Yunit.assert(result["ok"])
-      Yunit.assert(Type(app.Config["SyntheticWorkspaces"]["WorkspaceInputEnabled"]) = "Integer")
-      Yunit.assert(app.Config["SyntheticWorkspaces"]["WorkspaceInputEnabled"] = false)
-      Yunit.assert(app.ConfigSaves = 1 && app._addedLibs.Count = 0)
-      Yunit.assert(app.SettingsReads = 0)
-   }
-
-   T12_DisabledWorkspaceSnapshotDoesNotStartTheEngine() {
-      app := AKAppWorkspaceSettingsAppFake()
-      app.Config.GENERAL.DisabledPlugins := "SyntheticWorkspaces"
-      snapshot := app.GetSyntheticWorkspaceSettingsSnapshot()
-      Yunit.assert(snapshot["status"] = "disabled")
-      Yunit.assert(!snapshot["enabled"] && !snapshot["loaded"] && !snapshot["running"])
-      Yunit.assert(!snapshot["canEdit"] && snapshot["workspaces"].Length = 0)
-      Yunit.assert(!snapshot["canOpenOverview"] && !snapshot["canRestoreWindows"])
-      Yunit.assert(app._addedLibs.Count = 0 && app.SettingsReads = 0)
-      Yunit.assert(app.ConfigSaves = 0)
-      Yunit.assert(!snapshot.Has("hwnd") && !snapshot.Has("path"))
-   }
-
-   T13_FailedWorkspaceStartupKeepsItsPageAndSafeStatus() {
-      app := AKAppWorkspaceSettingsAppFake()
-      app.FailureStage := "constructor"
-      Yunit.assert(!app.AddPlugin("SyntheticWorkspaces"))
-      Yunit.assert(app.GetPluginSettingsPages().Length = 1)
-      snapshot := app.GetSyntheticWorkspaceSettingsSnapshot()
-      Yunit.assert(snapshot["status"] = "error" && !snapshot["loaded"])
-      Yunit.assert(snapshot["canEdit"])
-      Yunit.assert(InStr(snapshot["message"], "Open Logs"))
-      Yunit.assert(!InStr(snapshot["error"], "private") && !InStr(snapshot["error"], ":\"))
-      errorLog := app.Logs[app.Logs.Length]
-      Yunit.assert(InStr(errorLog.text, "private") && InStr(errorLog.text, "Stack:"))
-      Yunit.assert(app.AvailableActions.Count = 0 && app._pluginRegistry.Count = 0)
-   }
-
-   T14_WorkspaceActionsAcceptOnlyTheTwoAllowedCommands() {
-      app := AKAppWorkspaceSettingsAppFake()
-      Yunit.assert(app.AddPlugin("SyntheticWorkspaces"))
-      result := jsongo.Parse(app.RunSyntheticWorkspaceSettingsAction("overview"))
-      Yunit.assert(result["ok"] && result["settings"]["canOpenOverview"])
-      Yunit.assert(result["settings"]["actionReason"] = "")
-      result := jsongo.Parse(app.RunSyntheticWorkspaceSettingsAction("restore"))
-      Yunit.assert(result["ok"] && !result["settings"]["switchingEnabled"])
-      Yunit.assert(result["settings"]["status"] = "stopped" && result["settings"]["error"] = "")
-      Yunit.assert(!result["settings"]["canOpenOverview"] && result["settings"]["canRestoreWindows"])
-      Yunit.assert(app.ActionCalls.Length = 2)
-      Yunit.assert(app.ActionCalls[1] = "overview" && app.ActionCalls[2] = "restore")
-      for command in ["Run(other)", "ShowSyntheticWorkspaceOverview", "overview()", "", Map("command", "restore")] {
-         result := jsongo.Parse(app.RunSyntheticWorkspaceSettingsAction(command))
-         Yunit.assert(!result["ok"])
-      }
-      Yunit.assert(app.ActionCalls.Length = 2)
-      app.RuntimeSwitchingEnabled := false
-      app.RuntimeFailed := true
-      result := app.GetSyntheticWorkspaceSettingsSnapshot()
-      Yunit.assert(result["status"] = "error" && result["error"] != "")
-      result := jsongo.Parse(app.RunSyntheticWorkspaceSettingsAction("overview"))
-      Yunit.assert(!result["ok"] && !result["settings"]["canOpenOverview"])
-      Yunit.assert(result["settings"]["status"] = "error")
-      Yunit.assert(jsongo.Parse(app.RunSyntheticWorkspaceSettingsAction("restore"))["ok"])
-      app.RuntimeRunning := false
-      Yunit.assert(!jsongo.Parse(app.RunSyntheticWorkspaceSettingsAction("restore"))["ok"])
-      Yunit.assert(app.ActionCalls.Length = 3)
-   }
-
-   T15_WorkspaceSaveRejectsExtraAndInvalidFieldsBeforeTheService() {
-      app := AKAppWorkspaceSettingsAppFake()
-      invalidRequests := ["not JSON", "[]", '{}', '{"workspaceId":"workspace-1","customName":"Work","customColor":"ABCDEF","hwnd":12}',
-         '{"workspaceId":1,"customName":"Work","customColor":"ABCDEF"}', '{"workspaceId":"workspace-1","customName":{},"customColor":"ABCDEF"}']
-      for request in invalidRequests {
-         result := jsongo.Parse(app.SaveSyntheticWorkspaceAppearance(request))
-         Yunit.assert(!result["ok"])
-         Yunit.assert(result.Has("settings"))
-      }
-      Yunit.assert(app.Settings.SaveCalls = 0)
-      Yunit.assert(!jsongo.Parse(app.ResetSyntheticWorkspaceAppearance(Map()))["ok"])
-      Yunit.assert(app.Settings.ResetCalls = 0)
-   }
-
-   T16_WorkspaceSaveAndResetReturnTheUpdatedSnapshot() {
-      app := AKAppWorkspaceSettingsAppFake()
-      request := Map("workspaceId", "workspace-1", "customName", "Work", "customColor", "ABCDEF")
-      result := jsongo.Parse(app.SaveSyntheticWorkspaceAppearance(jsongo.Stringify(request)))
-      Yunit.assert(result["ok"] && result["settings"]["workspaces"][1]["customName"] = "Work")
-      Yunit.assert(app.Settings.SaveCalls = 1 && app.Settings.ResetCalls = 0)
-      result := jsongo.Parse(app.ResetSyntheticWorkspaceAppearance("workspace-1"))
-      Yunit.assert(result["ok"] && result["settings"]["workspaces"][1]["customName"] = "")
-      Yunit.assert(app.Settings.ResetCalls = 1)
-      app.Settings.State["canEdit"] := false
-      app.Settings.State["error"] := "Workspace state could not be loaded. The saved file was not changed."
-      result := jsongo.Parse(app.SaveSyntheticWorkspaceAppearance(jsongo.Stringify(request)))
-      Yunit.assert(!result["ok"] && !result["settings"]["canEdit"])
-      Yunit.assert(result["settings"]["status"] = "error")
-   }
-
-   T17_WorkspaceCallbacksAndPayloadUseTheNarrowHostMethods() {
-      source := ReadRepoFile("includes\AKGui.ahk")
-      AssertSourceContains(source, '"syntheticWorkspaces", this.App.GetSyntheticWorkspaceSettingsSnapshot()', "settings must include the workspace snapshot")
-      AssertSourceContains(source, 'functions["SaveSyntheticWorkspaceAppearance"] :=', "settings must expose appearance saves")
-      AssertSourceContains(source, 'functions["ResetSyntheticWorkspaceAppearance"] :=', "settings must expose appearance reset")
-      AssertSourceContains(source, 'functions["RunSyntheticWorkspaceSettingsAction"] :=', "settings must expose bounded workspace commands")
-      AssertSourceContains(source, 'this._queueSyntheticWorkspaceSettingsAction(nw, command, requestId)', "settings callbacks must only queue workspace commands")
-      AssertSourceContains(source, 'this.App.RunSyntheticWorkspaceSettingsAction(request["command"])', "deferred commands must use the checked host method")
-   }
-
-   T18_WorkspaceSettingsGetterKeepsOneSharedService() {
-      app := AKAppWorkspaceSettingsAppFake()
-      app._syntheticWorkspaceSettings := app.Settings
-      firstService := AKApp.Prototype.GetSyntheticWorkspaceSettingsService.Call(app)
-      secondService := AKApp.Prototype.GetSyntheticWorkspaceSettingsService.Call(app)
-      Yunit.assert(firstService = app.Settings && secondService = firstService)
-      Yunit.assert(app.SettingsReads = 0 && app.ConfigSaves = 0)
-      source := ReadRepoFile("plugins\SyntheticWorkspaces.ahk")
-      AssertSourceContains(source, "settingsService := this.App.GetSyntheticWorkspaceSettingsService()", "the plugin must use the app-owned settings service")
-      AssertSourceContains(source, "stateStore := settingsService.Store", "the plugin must share the same state store")
-      AssertSourceContains(source, "settingsService.AttachPersistence(persistence)", "running saves must use the same persistence state")
-   }
-
-   T19_SettingsPayloadContainsTheSafeWorkspaceSnapshot() {
-      app := AKAppWorkspaceSettingsAppFake()
-      app.Config.GENERAL.DebugLevel := AKApp.LOG_INFO
-      app._syntheticWorkspaceStartupError := "Synthetic Workspaces could not start. Open Logs for details."
-      gui := AKAppWorkspaceSettingsGuiFake(app)
-      webView := AKAppWorkspaceWebViewFake()
-      gui._populateSettingsPage(webView)
-      Yunit.assert(RegExMatch(webView.Script, "m)const state = (.*);$", &stateMatch))
-      state := jsongo.Parse(stateMatch[1])
-      Yunit.assert(state.Has("syntheticWorkspaces"))
-      Yunit.assert(state["syntheticWorkspaces"]["status"] = "error")
-      Yunit.assert(state["syntheticWorkspaces"]["workspaces"].Length = 8)
-      Yunit.assert(state["plugins"]["pages"][1]["id"] = "SyntheticWorkspaces")
-      snapshotText := jsongo.Stringify(state["syntheticWorkspaces"])
-      Yunit.assert(!InStr(snapshotText, "private") && !InStr(snapshotText, '"hwnd"') && !InStr(snapshotText, '"path"'))
-      Yunit.assert(app.ConfigSaves = 0)
-   }
-
-   T20_PendingDisableKeepsRunningStatusAndRecoveryUntilReload() {
-      app := AKAppWorkspaceSettingsAppFake()
-      Yunit.assert(app.AddPlugin("SyntheticWorkspaces"))
-      app.Config.GENERAL.DisabledPlugins := "SyntheticWorkspaces"
-      snapshot := app.GetSyntheticWorkspaceSettingsSnapshot()
-      Yunit.assert(!snapshot["enabled"] && snapshot["loaded"] && snapshot["running"])
-      Yunit.assert(snapshot["status"] = "running")
-      Yunit.assert(InStr(snapshot["message"], "It will stop after the app reloads."))
-      Yunit.assert(snapshot["canOpenOverview"] && snapshot["canRestoreWindows"])
-      result := jsongo.Parse(app.RunSyntheticWorkspaceSettingsAction("restore"))
-      Yunit.assert(result["ok"] && !result["settings"]["canOpenOverview"])
-      Yunit.assert(result["settings"]["canRestoreWindows"])
-      app.RuntimeRunning := false
-      result := jsongo.Parse(app.RunSyntheticWorkspaceSettingsAction("restore"))
-      Yunit.assert(!result["ok"] && result["settings"]["status"] = "disabled")
-      Yunit.assert(!result["settings"]["canRestoreWindows"])
+      Yunit.assert(Type(app.Config["AKAppPagePluginFake"]["SampleSwitch"]) = "Integer")
+      Yunit.assert(app.Config["AKAppPagePluginFake"]["SampleSwitch"] = false)
+      Yunit.assert(app.ConfigSaves = 1)
    }
 
    T21_AllDisabledPluginPagesAreHidden() {
-      app := AKAppWorkspaceSettingsAppFake()
+      app := AKAppSettingsAppFake()
+      Yunit.assert(app.AddPlugin("AKAppPagePluginFake"))
       app._pluginRegistry["LateSettingsPlugin"] := LateSettingsPlugin.Prototype.__DescribePlugin.Call(0)
-      app.Config.GENERAL.DisabledPlugins := "SyntheticWorkspaces,LateSettingsPlugin"
+      app.Config.GENERAL.DisabledPlugins := "AKAppPagePluginFake,LateSettingsPlugin"
       Yunit.assert(app.GetPluginSettingsPages().Length = 0)
-      app.Config.GENERAL.DisabledPlugins := "SyntheticWorkspaces"
+      app.Config.GENERAL.DisabledPlugins := "AKAppPagePluginFake"
       pages := app.GetPluginSettingsPages()
       Yunit.assert(pages.Length = 1 && pages[1]["id"] = "LateSettingsPlugin")
-      Yunit.assert(app.SettingsReads = 0)
    }
 
-   T22_LoadingStatusKeepsTheCurrentStageWithoutReadingState() {
-      app := AKAppWorkspaceSettingsAppFake()
+   T22_StartupStageIsKeptUntilThePluginLoads() {
+      app := AKAppSettingsAppFake()
       app._pluginsReadyNotified := false
-      snapshot := app.GetSyntheticWorkspaceSettingsSnapshot()
-      Yunit.assert(snapshot["status"] = "loading")
-      Yunit.assert(app.ReportPluginStartupStage("SyntheticWorkspaces", "Reading window metadata: 4 of 10"))
-      snapshot := app.GetSyntheticWorkspaceSettingsSnapshot()
-      Yunit.assert(snapshot["status"] = "loading" && InStr(snapshot["message"], "4 of 10"))
-      Yunit.assert(snapshot["startupStage"] = "Reading window metadata: 4 of 10")
+      Yunit.assert(app.ReportPluginStartupStage("AKAppPagePluginFake", "Reading window metadata: 4 of 10"))
+      Yunit.assert(app._pluginStartupStages["AKAppPagePluginFake"] = "Reading window metadata: 4 of 10")
       Yunit.assert(app.Logs[app.Logs.Length].level = AKApp.LOG_TRACE)
-      Yunit.assert(snapshot["error"] = "" && !snapshot["canEdit"])
-      Yunit.assert(app.SettingsReads = 0 && !IsObject(app._syntheticWorkspaceSettings))
-      Yunit.assert(!app.ReportPluginStartupStage("SyntheticWorkspaces", "Reading window metadata: 4 of 10"))
-      Yunit.assert(app.AddPlugin("SyntheticWorkspaces"))
-      Yunit.assert(!app._pluginStartupStages.Has("SyntheticWorkspaces"))
-      Yunit.assert(!app.ReportPluginStartupStage("SyntheticWorkspaces", "Later reconciliation"))
-      Yunit.assert(app.GetSyntheticWorkspaceSettingsSnapshot()["status"] = "running")
+      Yunit.assert(!app.ReportPluginStartupStage("AKAppPagePluginFake", "Reading window metadata: 4 of 10"))
+      Yunit.assert(app.AddPlugin("AKAppPagePluginFake"))
+      Yunit.assert(!app._pluginStartupStages.Has("AKAppPagePluginFake"))
+      Yunit.assert(!app.ReportPluginStartupStage("AKAppPagePluginFake", "Later reconciliation"))
    }
 
    T23_FailedStartupReportsItsLastStageAndClearsLoading() {
-      app := AKAppWorkspaceSettingsAppFake()
+      app := AKAppSettingsAppFake()
       app._pluginsReadyNotified := false
       app.FailureStage := "init"
-      Yunit.assert(!app.AddPlugin("SyntheticWorkspaces"))
-      snapshot := app.GetSyntheticWorkspaceSettingsSnapshot()
-      Yunit.assert(snapshot["status"] = "error")
-      Yunit.assert(InStr(snapshot["message"], "Starting plugin"))
-      Yunit.assert(snapshot["startupStage"] = "" && app._pluginStartupStages.Count = 0)
+      Yunit.assert(!app.AddPlugin("AKAppPagePluginFake"))
+      Yunit.assert(app._pluginStartupStages.Count = 0)
       Yunit.assert(InStr(app.Logs[app.Logs.Length].text, "Startup stage: Starting plugin"))
-      Yunit.assert(InStr(app._pluginStartupErrors["SyntheticWorkspaces"], "Test init failure"))
-      Yunit.assert(!InStr(jsongo.Stringify(snapshot), "Stack:"))
+      Yunit.assert(InStr(app._pluginStartupErrors["AKAppPagePluginFake"], "Test init failure"))
    }
 
    T24_StartupCompletionRefreshesLatePluginPagesWithoutActivation() {
-      app := AKAppWorkspaceSettingsAppFake()
+      app := AKAppSettingsAppFake()
       app.Config.GENERAL.DebugLevel := AKApp.LOG_INFO
       app._pluginsReadyNotified := false
-      gui := AKAppWorkspaceSettingsGuiFake(app)
-      view := AKAppWorkspaceWebViewFake()
+      gui := AKAppSettingsGuiFake(app)
+      view := AKAppWebViewFake()
       gui._settingsGui := view
       app.GUI := gui
       Yunit.assert(gui.RefreshSettingsState())
       Yunit.assert(RegExMatch(view.Script, "m)const state = (.*);$", &beforeMatch))
       before := jsongo.Parse(beforeMatch[1])
-      Yunit.assert(before["plugins"]["pages"].Length = 1)
-      Yunit.assert(before["syntheticWorkspaces"]["status"] = "loading")
-      Yunit.assert(app.AddPlugin("SyntheticWorkspaces"))
+      Yunit.assert(before["plugins"]["pages"].Length = 0)
+      Yunit.assert(app.AddPlugin("AKAppPagePluginFake"))
       Yunit.assert(app.AddPlugin("LateSettingsPlugin"))
       app.BindAllHotkeys()
       Yunit.assert(RegExMatch(view.Script, "m)const state = (.*);$", &afterMatch))
       after := jsongo.Parse(afterMatch[1])
       Yunit.assert(after["plugins"]["pages"].Length = 2)
-      Yunit.assert(after["syntheticWorkspaces"]["status"] = "running")
       Yunit.assert(InStr(view.Script, '"preserveView":1'))
       Yunit.assert(view.ScriptCalls = 2 && gui.Activations = 0)
    }
 
    T25_ReopenRefreshesStateAndKeepsNavigationUnlessRequested() {
-      app := AKAppWorkspaceSettingsAppFake()
+      app := AKAppSettingsAppFake()
       app.Config.GENERAL.DebugLevel := AKApp.LOG_INFO
-      gui := AKAppWorkspaceSettingsGuiFake(app)
-      view := AKAppWorkspaceWebViewFake()
+      app.Config["AKAppPagePluginFake"] := Map()
+      Yunit.assert(app.AddPlugin("AKAppPagePluginFake"))
+      gui := AKAppSettingsGuiFake(app)
+      view := AKAppWebViewFake()
       gui._settingsGui := view
-      app.Settings.State["workspaces"][1]["customName"] := "Fresh name"
+      app.Config["AKAppPagePluginFake"]["SampleText"] := "Fresh name"
       gui.ShowSettings()
       Yunit.assert(InStr(view.Script, "Fresh name") && InStr(view.Script, '"preserveView":1'))
       Yunit.assert(view.ScriptCalls = 1 && gui.Activations = 1)
@@ -619,27 +448,28 @@ class AKAppTests {
    }
 
    T27_PluginToggleRefreshesHiddenPagesOnlyAfterSuccess() {
-      app := AKAppWorkspaceSettingsAppFake()
+      app := AKAppSettingsAppFake()
       app.Config.GENERAL.DebugLevel := AKApp.LOG_INFO
-      gui := AKAppWorkspaceSettingsGuiFake(app)
-      view := AKAppWorkspaceWebViewFake()
+      Yunit.assert(app.AddPlugin("AKAppPagePluginFake"))
+      Yunit.assert(app.GetPluginSettingsPages().Length = 1)
+      gui := AKAppSettingsGuiFake(app)
+      view := AKAppWebViewFake()
       gui._settingsGui := view
-      Yunit.assert(jsongo.Parse(gui._togglePlugin("SyntheticWorkspaces", false))["ok"])
+      Yunit.assert(jsongo.Parse(gui._togglePlugin("AKAppPagePluginFake", false))["ok"])
       Yunit.assert(RegExMatch(view.Script, "m)const state = (.*);$", &stateMatch))
       state := jsongo.Parse(stateMatch[1])
       Yunit.assert(state["plugins"]["pages"].Length = 0)
-      Yunit.assert(state["syntheticWorkspaces"]["status"] = "disabled")
-      Yunit.assert(app.SettingsReads = 0 && gui.Activations = 0)
+      Yunit.assert(gui.Activations = 0)
       app.ToggleSucceeds := false
-      Yunit.assert(!jsongo.Parse(gui._togglePlugin("SyntheticWorkspaces", true))["ok"])
+      Yunit.assert(!jsongo.Parse(gui._togglePlugin("AKAppPagePluginFake", true))["ok"])
       Yunit.assert(view.ScriptCalls = 1)
    }
 
    T28_QuietRefreshKeepsPendingOneTimeNavigation() {
-      app := AKAppWorkspaceSettingsAppFake()
+      app := AKAppSettingsAppFake()
       app.Config.GENERAL.DebugLevel := AKApp.LOG_INFO
-      gui := AKAppWorkspaceSettingsGuiFake(app)
-      view := AKAppWorkspaceWebViewFake()
+      gui := AKAppSettingsGuiFake(app)
+      view := AKAppWebViewFake()
       gui._settingsGui := view
       Yunit.assert(gui._setSettingsNavigationRequest("plugin-Automations", Map("kind", "automation", "automationId", "test-rule")))
       Yunit.assert(gui.RefreshSettingsState())
@@ -701,11 +531,11 @@ class AKAppTests {
    }
 
    T33_SettingsTraceCoversDocumentLoadAndStateApplication() {
-      app := AKAppWorkspaceTraceAppFake()
+      app := AKAppSettingsTraceAppFake()
       app._startupTraceEnabled := true
       app.Config.GENERAL.DebugLevel := AKApp.LOG_INFO
-      gui := AKAppWorkspaceSettingsGuiFake(app)
-      view := AKAppWorkspaceWebViewFake()
+      gui := AKAppSettingsGuiFake(app)
+      view := AKAppWebViewFake()
       gui._onSettingsDocumentReady(view)
       Yunit.assert(view.ScriptCalls = 1 && app.TraceLines.Length = 6)
       Yunit.assert(InStr(app.TraceLines[1], "SETTINGS | DOMContentLoaded begin"))
@@ -719,17 +549,17 @@ class AKAppTests {
    }
 
    T34_SettingsTraceRemainsOptionalAndCannotBreakRefresh() {
-      gui := AKAppWorkspaceSettingsGuiFake(Map())
+      gui := AKAppSettingsGuiFake(Map())
       Yunit.assert(!gui._traceSettingsStartup("Test stage"))
-      app := AKAppWorkspaceTraceAppFake()
+      app := AKAppSettingsTraceAppFake()
       app.Config.GENERAL.DebugLevel := AKApp.LOG_INFO
-      gui := AKAppWorkspaceSettingsGuiFake(app)
-      view := AKAppWorkspaceWebViewFake()
+      gui := AKAppSettingsGuiFake(app)
+      view := AKAppWebViewFake()
       gui._onSettingsDocumentReady(view)
       Yunit.assert(app.TraceLines.Length = 0 && view.ScriptCalls = 1)
       app := AKAppThrowingGuiTraceAppFake()
       app.Config.GENERAL.DebugLevel := AKApp.LOG_INFO
-      gui := AKAppWorkspaceSettingsGuiFake(app)
+      gui := AKAppSettingsGuiFake(app)
       gui._settingsGui := view
       Yunit.assert(gui.RefreshSettingsState())
       Yunit.assert(view.ScriptCalls = 2)
@@ -802,48 +632,7 @@ class AKAppTests {
       Yunit.assert(InStr(app.Logs[1].text, "Failed to unbind hotkey " keyName))
    }
 
-   T37_WorkspaceActionWaitsUntilTheSettingsCallbackReturns() {
-      app := AKAppDeferredWorkspaceAppFake()
-      Yunit.assert(app.AddPlugin("SyntheticWorkspaces"))
-      gui := AKAppWorkspaceActionGuiFake(app)
-      accepted := jsongo.Parse(gui._queueSyntheticWorkspaceSettingsAction(gui._settingsGui, "overview", "queue-1"))
-      Yunit.assert(accepted["ok"] && accepted["queued"] && accepted["requestId"] = "queue-1")
-      Yunit.assert(gui.Schedules = 1 && app.ActionCalls.Length = 0 && gui.Replies.Length = 0)
-      gui._runPendingWorkspaceSettingsAction()
-      gui._runPendingWorkspaceSettingsAction()
-      Yunit.assert(app.ActionCalls.Length = 1 && app.ActionCalls[1] = "overview")
-      Yunit.assert(gui.Replies.Length = 1 && gui.Replies[1]["requestId"] = "queue-1")
-      Yunit.assert(jsongo.Parse(gui.Replies[1]["result"])["ok"] && !IsObject(gui._workspaceActionRequest))
-   }
-
-   T38_WorkspaceActionQueueRejectsInvalidAndBusyRequests() {
-      gui := AKAppWorkspaceActionGuiFake(AKAppDeferredWorkspaceAppFake())
-      for command in ["RunAnything()", "", 1] {
-         result := jsongo.Parse(gui._queueSyntheticWorkspaceSettingsAction(gui._settingsGui, command, "bad-command"))
-         Yunit.assert(!result["ok"])
-      }
-      for requestId in ["", "bad id", "<script>", Format("{:065}", 0)] {
-         result := jsongo.Parse(gui._queueSyntheticWorkspaceSettingsAction(gui._settingsGui, "overview", requestId))
-         Yunit.assert(!result["ok"])
-      }
-      Yunit.assert(gui.Schedules = 0)
-      Yunit.assert(jsongo.Parse(gui._queueSyntheticWorkspaceSettingsAction(gui._settingsGui, "overview", "first"))["ok"])
-      Yunit.assert(!jsongo.Parse(gui._queueSyntheticWorkspaceSettingsAction(gui._settingsGui, "restore", "second"))["ok"])
-      Yunit.assert(gui.Schedules = 1 && gui._workspaceActionRequest["requestId"] = "first")
-      gui._cancelPendingWorkspaceSettingsAction()
-   }
-
-   T39_ClosingSettingsCancelsAQueuedWorkspaceAction() {
-      app := AKAppDeferredWorkspaceAppFake()
-      gui := AKAppWorkspaceActionGuiFake(app)
-      previousView := gui._settingsGui
-      gui._queueSyntheticWorkspaceSettingsAction(previousView, "overview", "cancelled")
-      gui._hotkeyRecorder := {StopRecording: (*) => 0}
-      gui._closeSettings(previousView)
-      gui._settingsGui := AKAppWorkspaceWebViewFake()
-      gui._runPendingWorkspaceSettingsAction()
-      Yunit.assert(app.ActionCalls.Length = 0 && gui.Replies.Length = 0 && !IsObject(gui._workspaceActionRequest))
-      Yunit.assert(!jsongo.Parse(gui._queueSyntheticWorkspaceSettingsAction(previousView, "overview", "stale-view"))["ok"])
+   T39_SettingsCloseUsesTheSharedCleanup() {
       source := ReadRepoFile("includes\AKGui.ahk")
       AssertSourceContains(source, 'functions["CloseSettings"] := (wv, *) => this._closeSettings(nw)', "the WebView close must use the shared cleanup")
       ; A native close first asks the page when it has unsaved changes (SetCloseGuard); otherwise it uses the same cleanup.
@@ -851,134 +640,14 @@ class AKAppTests {
       AssertSourceContains(source, 'return this._closeSettings(view)', "native close without unsaved changes must use the same cleanup")
    }
 
-   T40_DeferredWorkspaceActionRechecksAvailability() {
-      app := AKAppDeferredWorkspaceAppFake()
-      Yunit.assert(app.AddPlugin("SyntheticWorkspaces"))
-      gui := AKAppWorkspaceActionGuiFake(app)
-      gui._queueSyntheticWorkspaceSettingsAction(gui._settingsGui, "overview", "unavailable")
-      app.RuntimeSwitchingEnabled := false
-      gui._runPendingWorkspaceSettingsAction()
-      result := jsongo.Parse(gui.Replies[1]["result"])
-      Yunit.assert(!result["ok"] && app.ActionCalls.Length = 0)
-      Yunit.assert(!result["settings"]["canOpenOverview"])
-   }
-
-   T41_UnexpectedDeferredErrorsReturnSafeResults() {
-      app := AKAppDeferredWorkspaceAppFake()
-      app.FailAction := true
-      gui := AKAppWorkspaceActionGuiFake(app)
-      gui._queueSyntheticWorkspaceSettingsAction(gui._settingsGui, "overview", "failure")
-      gui._runPendingWorkspaceSettingsAction()
-      result := jsongo.Parse(gui.Replies[1]["result"])
-      Yunit.assert(!result["ok"] && InStr(result["error"], "Open Logs"))
-      Yunit.assert(!InStr(gui.Replies[1]["result"], "private") && !IsObject(gui._workspaceActionRequest))
-      Yunit.assert(InStr(app.Logs[1].text, "Test private failure"))
-   }
-
-   T42_RunningWorkspaceActionCannotReenterOrReplyToANewView() {
-      app := AKAppDeferredWorkspaceAppFake()
-      Yunit.assert(app.AddPlugin("SyntheticWorkspaces"))
-      gui := AKAppWorkspaceActionGuiFake(app)
-      app.ActionHook := gui.CloseDuringWorkspaceAction.Bind(gui)
-      gui._queueSyntheticWorkspaceSettingsAction(gui._settingsGui, "overview", "old-view")
-      gui._runPendingWorkspaceSettingsAction()
-      Yunit.assert(app.ActionCalls.Length = 1 && gui.Replies.Length = 0)
-      Yunit.assert(!gui.NestedAccepted && !IsObject(gui._workspaceActionRequest))
-      Yunit.assert(jsongo.Parse(gui._queueSyntheticWorkspaceSettingsAction(gui._settingsGui, "overview", "new-view"))["ok"])
-      gui._cancelPendingWorkspaceSettingsAction()
-   }
-
-   T43_WorkspaceResultUsesTheTypedWebMessageChannel() {
-      gui := AKAppWorkspaceActionGuiFake(AKAppDeferredWorkspaceAppFake())
-      nativeCore := AKAppWorkspaceMessageCoreFake()
-      view := {Control: {wv: nativeCore}}
-      result := jsongo.Stringify(Map("ok", false, "error", '<test> "quoted"'))
-      AKGui.Prototype._postWorkspaceSettingsActionResult.Call(gui, view, "wire-1", result)
-      envelope := jsongo.Parse(nativeCore.Message)
-      Yunit.assert(envelope["type"] = "synthetic-workspace-settings-result" && envelope["requestId"] = "wire-1")
-      Yunit.assert(envelope["result"] = result && jsongo.Parse(envelope["result"])["error"] = '<test> "quoted"')
-   }
-
-   T44_FailedWorkspaceSchedulingDoesNotKeepABusyRequest() {
-      gui := AKAppWorkspaceActionGuiFake(AKAppDeferredWorkspaceAppFake())
-      gui.FailSchedule := true
-      result := jsongo.Parse(gui._queueSyntheticWorkspaceSettingsAction(gui._settingsGui, "overview", "schedule-failure"))
-      Yunit.assert(!result["ok"] && !IsObject(gui._workspaceActionRequest))
-      gui._runPendingWorkspaceSettingsAction()
-      Yunit.assert(gui.Replies.Length = 0)
-      gui.FailSchedule := false
-      Yunit.assert(jsongo.Parse(gui._queueSyntheticWorkspaceSettingsAction(gui._settingsGui, "overview", "retry"))["ok"])
-      gui._cancelPendingWorkspaceSettingsAction()
-   }
-
-   T45_InputOwnershipRefreshTouchesOnlyChangedNativeBindings() {
-      app := AKAppOwnershipRefreshFake()
-      app.RefreshInputOwnedHotkeys()
-      Yunit.assert(app.Disabled.Length = 1 && app.Disabled[1] = "F24" && !app.Bound.Length, "only the newly owned native binding must be disabled")
-      app.Owned := false
-      app.RefreshInputOwnedHotkeys()
-      Yunit.assert(app.Bound.Length = 1 && app.Bound[1][1] = "F24", "only the released native binding must be restored")
-      app.RefreshInputOwnedHotkeys()
-      Yunit.assert(app.Bound.Length = 1 && app.Disabled.Length = 1, "unchanged ownership must not perform native work")
-   }
-
-   T46_BusyOverviewCanRetryAndDoesNotBlockRestore() {
-      app := AKAppWorkspaceSettingsAppFake()
-      Yunit.assert(app.AddPlugin("SyntheticWorkspaces"))
-      gui := AKAppWorkspaceActionGuiFake(app)
-      app.OverviewBusy := true
-      Yunit.assert(jsongo.Parse(gui._queueSyntheticWorkspaceSettingsAction(gui._settingsGui, "overview", "during-action"))["ok"])
-      gui._runPendingWorkspaceSettingsAction()
-      result := jsongo.Parse(gui.Replies[1]["result"])
-      Yunit.assert(!result["ok"] && result["error"] = "Wait for the current workspace action to finish, then try again.")
-      Yunit.assert(result["settings"]["overviewBusy"] && result["settings"]["canOpenOverview"] && result["settings"]["canRestoreWindows"])
-      Yunit.assert(app.ActionCalls.Length = 0 && !IsObject(gui._workspaceActionRequest))
-
-      app.OverviewBusy := false
-      Yunit.assert(jsongo.Parse(gui._queueSyntheticWorkspaceSettingsAction(gui._settingsGui, "overview", "after-action"))["ok"])
-      gui._runPendingWorkspaceSettingsAction()
-      Yunit.assert(jsongo.Parse(gui.Replies[2]["result"])["ok"] && app.ActionCalls[1] = "overview")
-
-      app.OverviewBusy := true
-      Yunit.assert(jsongo.Parse(app.RunSyntheticWorkspaceSettingsAction("restore"))["ok"] && app.ActionCalls[2] = "restore")
-   }
-
-   T47_OverviewDispatchFailureUsesSafeRefreshedStatus() {
-      for failure in ["busy", "stopped", "unknown"] {
-         app := AKAppWorkspaceSettingsAppFake()
-         Yunit.assert(app.AddPlugin("SyntheticWorkspaces"))
-         app.OverviewFailure := failure
-         resultJson := app.RunSyntheticWorkspaceSettingsAction("overview")
-         result := jsongo.Parse(resultJson)
-         Yunit.assert(!result["ok"] && app.ActionCalls.Length = 1)
-         Yunit.assert(!InStr(resultJson, "private") && !InStr(resultJson, "Stack:"), "settings must not contain exception details")
-         Yunit.assert(InStr(app.Logs[app.Logs.Length].text, "private"), "the real error must be in Logs")
-         Yunit.assert(result["settings"]["canRestoreWindows"])
-         if (failure = "busy")
-            Yunit.assert(result["settings"]["canOpenOverview"] && result["error"] = "Wait for the current workspace action to finish, then try again.")
-         else if (failure = "stopped")
-            Yunit.assert(!result["settings"]["canOpenOverview"] && result["error"] = "Workspace switching stopped after an error. Restore the windows or reload the app.")
-         else
-            Yunit.assert(result["settings"]["canOpenOverview"] && result["error"] = "The workspace action failed. Open Logs for details.")
-      }
-   }
-
-   T48_OverviewPointerConditionOnlyAppliesToRightButtonBindings() {
+   T48_TurnOffHotkeyUsesTheConditionOfItsBinding() {
       app := AKAppStartupAppFake()
-      pointerCondition := (*) => false
-      Yunit.assert(!app._overviewRightButtonHotIf("RButton"))
-      provider := Object()
-      provider.DefineProp("GetOverviewRightButtonContext", {Call: (*) => pointerCondition})
-      app._addedLibs["SyntheticWorkspaces"] := provider
-      for binding in ["RButton", "~!RButton", "#RButton up", "MButton & RButton"]
-         Yunit.assert(app._overviewRightButtonHotIf(binding) = pointerCondition)
-      for binding in ["LButton", "F24", "WheelUp", "MyRButton"]
-         Yunit.assert(!app._overviewRightButtonHotIf(binding))
+      condition := (*) => false
       keyName := "F24"
-      HotIf(pointerCondition)
+      HotIf(condition)
       Hotkey(keyName, (*) => 0, "Off")
       HotIf()
-      app._assignedHotkeys[keyName] := Map("original", keyName, "hotIf", pointerCondition)
+      app._assignedHotkeys[keyName] := Map("original", keyName, "hotIf", condition)
       app._turnOffHotkey(keyName)
       Yunit.assert(!app._assignedHotkeys.Has(keyName), "the disabled variant is found by its own context")
    }
@@ -1061,28 +730,6 @@ class AKAppSettingsBoundsViewFake {
    }
 }
 
-class AKAppOwnershipRefreshFake extends AKApp {
-   __New() {
-      this.Config := Map("GENERAL", {ReloadAppHotkey: "^F23", SuspendAppHotkey: "^F22"}, "HOTKEYS", Map("F24", "OwnedAction()", "F21", "OtherAction()"))
-      this.Config.DefineProp("GENERAL", {Value: this.Config["GENERAL"]})
-      this.Config.DefineProp("HOTKEYS", {Value: this.Config["HOTKEYS"]})
-      this._assignedHotkeys := Map("F24", true, "F21", true, "^F23", true, "^F22", true)
-      this.Owned := true
-      this.Bound := []
-      this.Disabled := []
-   }
-
-   IsHotkeyOwnedByInputRouter(hotkeyText) => this.Owned && hotkeyText = "F24"
-   _turnOffHotkey(hotkeyText) {
-      this.Disabled.Push(hotkeyText)
-      this._assignedHotkeys.Delete(hotkeyText)
-   }
-   BindHotkey(hotkeyText, callback, actionText, options:="On", exclusions:="") {
-      this.Bound.Push([hotkeyText, actionText, options])
-      this._assignedHotkeys[hotkeyText] := true
-   }
-}
-
 class AKAppStartupAppFake extends AKApp {
    __New() {
       this.Config := Map("GENERAL", {DebugLevel: AKApp.LOG_DEBUG}, "HOTKEYS", Map("F24", "StartupLaterAction()"))
@@ -1127,8 +774,8 @@ class AKAppHotkeyArgumentsFake extends AKAppStartupAppFake {
    _turnOffHotkey(*) => 0
    _getCurrentHotkeyLabel() => "Test hotkey"
    _getActionWindowContext() => "test context"
-   NavigateSyntheticWorkspaceOverview(action, keyId:="") => this.Calls.Push([action, keyId])
-   ToggleSyntheticWorkspaceOverview() => this.Calls.Push([])
+   MenuSample(action, keyId:="") => this.Calls.Push([action, keyId])
+   ToggleMenuSample() => this.Calls.Push([])
    VariadicSample(values*) => this.Calls.Push(values)
    RequiredSample(value, optional*) => this.Calls.Push([value, optional])
    WindowUnderCursor := 0
@@ -1141,6 +788,17 @@ class AKAppHotkeyArgumentsFake extends AKAppStartupAppFake {
 AKAppTestsNotAnAction(values*) {
    global AKAppTestsFunctionCalls
    AKAppTestsFunctionCalls += 1
+}
+; A sample menu: one action needs a command from a list, the other has no parameters.
+AKAppSampleMenuActions() {
+   commands := []
+   for command in ["north", "south", "west", "east", "confirm", "back"]
+      commands.Push(Map("value", command, "label", command))
+   return [
+      Map("action", "ToggleMenuSample", "label", "Toggle sample menu", "description", "Open or close the sample menu", "params", []),
+      Map("action", "MenuSample", "label", "Use sample menu", "description", "Run a command in an open sample menu. To open or close it, use Toggle sample menu.",
+         "params", [Map("name", "action", "label", "Command", "type", "string", "options", commands), Map("name", "keyId", "label", "Key", "type", "string", "default", "")])
+   ]
 }
 ; An action with a window parameter, and one that runs another action.
 AddWindowSample(app) {
@@ -1216,7 +874,7 @@ class AKAppStartupTraceAppFake extends AKAppStartupAppFake {
    }
 }
 
-class AKAppWorkspaceTraceAppFake extends AKAppWorkspaceSettingsAppFake {
+class AKAppSettingsTraceAppFake extends AKAppSettingsAppFake {
    __New() {
       super.__New()
       this.TraceLines := []
@@ -1227,37 +885,24 @@ class AKAppWorkspaceTraceAppFake extends AKAppWorkspaceSettingsAppFake {
    }
 }
 
-class AKAppThrowingGuiTraceAppFake extends AKAppWorkspaceSettingsAppFake {
+class AKAppThrowingGuiTraceAppFake extends AKAppSettingsAppFake {
    _writeStartupTrace(*) {
       throw Error("Test trace failure")
    }
 }
 
-class AKAppWorkspaceSettingsAppFake extends AKAppStartupAppFake {
+class AKAppSettingsAppFake extends AKAppStartupAppFake {
    __New() {
       super.__New()
       this.Config.GENERAL.DisabledPlugins := ""
       this.ConfigSaves := 0
       this.Config.DefineProp("Save", {Call: (*) => this.ConfigSaves += 1})
-      this.Settings := AKAppWorkspaceSettingsServiceFake()
-      this.SettingsReads := 0
-      this.ActionCalls := []
-      this.RuntimeRunning := true
-      this.RuntimeSwitchingEnabled := true
-      this.RuntimeFailed := false
-      this.OverviewBusy := false
-      this.OverviewFailure := ""
       this._pluginsReadyNotified := true
       this.ToggleSucceeds := true
    }
 
    _getAvailablePlugins() {
-      return ["SyntheticWorkspaces"]
-   }
-
-   GetSyntheticWorkspaceSettingsService() {
-      this.SettingsReads += 1
-      return this.Settings
+      return ["AKAppPagePluginFake"]
    }
 
    _getActionWindowContext() {
@@ -1280,7 +925,7 @@ class AKAppWorkspaceSettingsAppFake extends AKAppStartupAppFake {
    }
 }
 
-class AKAppWorkspaceSettingsGuiFake extends AKGui {
+class AKAppSettingsGuiFake extends AKGui {
    __New(app) {
       this.App := app
       this.Activations := 0
@@ -1295,7 +940,7 @@ class AKAppWorkspaceSettingsGuiFake extends AKGui {
    }
 }
 
-class AKAppWorkspaceWebViewFake {
+class AKAppWebViewFake {
    __New() {
       this.Script := ""
       this.ScriptCalls := 0
@@ -1307,128 +952,20 @@ class AKAppWorkspaceWebViewFake {
    }
 }
 
-class AKAppDeferredWorkspaceAppFake extends AKAppWorkspaceSettingsAppFake {
-   ActionHook := 0
-   FailAction := false
-
-   RunSyntheticWorkspaceSettingsAction(command) {
-      if (IsObject(this.ActionHook))
-         this.ActionHook.Call()
-      if (this.FailAction)
-         throw Error("Test private failure")
-      return super.RunSyntheticWorkspaceSettingsAction(command)
-   }
-}
-
-class AKAppWorkspaceActionGuiFake extends AKAppWorkspaceSettingsGuiFake {
-   __New(app) {
-      super.__New(app)
-      this._settingsGui := AKAppWorkspaceWebViewFake()
-      this.Schedules := 0
-      this.Replies := []
-      this.FailSchedule := false
-      this.NestedAccepted := false
-   }
-
-   _scheduleWorkspaceSettingsAction() {
-      if (this.FailSchedule)
-         throw Error("Test timer scheduling failure")
-      this.Schedules += 1
-   }
-
-   _postWorkspaceSettingsActionResult(view, requestId, result) {
-      this.Replies.Push(Map("view", view, "requestId", requestId, "result", result))
-   }
-
-   outputDebugLine(level, text, meta:=0) {
-      this.App.outputDebugLine(level, text, meta)
-   }
-
-   CloseDuringWorkspaceAction() {
-      this._runPendingWorkspaceSettingsAction()
-      this._cancelPendingWorkspaceSettingsAction()
-      this._settingsGui := AKAppWorkspaceWebViewFake()
-      this.NestedAccepted := jsongo.Parse(this._queueSyntheticWorkspaceSettingsAction(this._settingsGui, "overview", "nested"))["ok"]
-   }
-}
-
-class AKAppWorkspaceMessageCoreFake {
-   Message := ""
-
-   PostWebMessageAsJson(message) {
-      this.Message := message
-   }
-}
-
 class LateSettingsPlugin extends AKPlugin {
    __DescribePlugin() {
       return Map("plugin", Map("id", "LateSettingsPlugin"), "page", Map("description", "Late settings"), "config", [], "actions", [])
    }
 }
 
-class AKAppWorkspaceSettingsServiceFake {
-   __New() {
-      this.SaveCalls := 0
-      this.ResetCalls := 0
-      workspaces := []
-      loop 8
-         workspaces.Push(Map("id", "workspace-" A_Index, "customName", "", "customColor", ""))
-      this.State := Map("canEdit", true, "error", "", "workspaces", workspaces)
-   }
-
-   GetSnapshot() {
-      return jsongo.Parse(jsongo.Stringify(this.State))
-   }
-
-   SaveAppearance(payload) {
-      this.SaveCalls += 1
-      if (!this.State["canEdit"])
-         return Map("ok", false, "error", this.State["error"])
-      this.State["workspaces"][1]["customName"] := payload["customName"]
-      this.State["workspaces"][1]["customColor"] := payload["customColor"]
-      return Map("ok", true)
-   }
-
-   ResetAppearance(workspaceId) {
-      this.ResetCalls += 1
-      return this.SaveAppearance(Map("customName", "", "customColor", ""))
-   }
-}
-
-class SyntheticWorkspaces extends AKAppStartupFailingPluginFake {
-   __New(app) {
-      if (app.FailureStage = "constructor")
-         throw Error("Test startup failure with C:\private\state.json")
-      super.__New(app)
-   }
-
+; A plugin with a settings page and three settings of different types.
+class AKAppPagePluginFake extends AKAppStartupFailingPluginFake {
    __DescribePlugin() {
-      return SyntheticWorkspaceSettingsDescriptor.Describe()
-   }
-
-   __ActionsHelp() {
-      return Map("ShowSyntheticWorkspaceOverview", "Show overview", "RestoreAllSyntheticWorkspaceWindows", "Restore windows")
-   }
-
-   GetSettingsRuntimeStatus() {
-      return Map("running", this.App.RuntimeRunning, "switchingEnabled", this.App.RuntimeSwitchingEnabled, "failed", this.App.RuntimeFailed, "overviewBusy", this.App.OverviewBusy)
-   }
-
-   ShowSyntheticWorkspaceOverview() {
-      this.App.ActionCalls.Push("overview")
-      if (this.App.OverviewFailure = "busy")
-         this.App.OverviewBusy := true
-      else if (this.App.OverviewFailure = "stopped") {
-         this.App.RuntimeSwitchingEnabled := false
-         this.App.RuntimeFailed := true
-      }
-      if (this.App.OverviewFailure != "")
-         throw Error("Test error with C:\private\state.json")
-   }
-
-   RestoreAllSyntheticWorkspaceWindows() {
-      this.App.ActionCalls.Push("restore")
-      this.App.RuntimeSwitchingEnabled := false
+      return Map("plugin", Map("id", "AKAppPagePluginFake"), "page", Map("description", "Sample settings"), "config", [
+         Map("key", "SampleSwitch", "type", "boolean", "default", true, "section", "Sample"),
+         Map("key", "SampleText", "type", "string", "default", "", "section", "Sample"),
+         Map("key", "SampleNumber", "type", "integer", "default", 8, "section", "Sample")
+      ], "actions", [])
    }
 }
 

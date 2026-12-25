@@ -80,7 +80,7 @@ class SwapButtonsHandler extends AKPlugin {
       for hotkeyText, actionText in this.App.Config["HOTKEYS"]
         hotkeys[hotkeyText] := actionText
     }
-    checked.AddHotkeyWarnings(hotkeys, ObjBindMethod(this.App, "IsHotkeyOwnedByInputRouter"))
+    checked.AddHotkeyWarnings(hotkeys)
     return checked
   }
 

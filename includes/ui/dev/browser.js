@@ -87,17 +87,6 @@ class BrowserMockBridge {
     if (this.readOnly) return this.readOnlyFailure();
     const disabled = this.data.state.plugins.disabled;
     (this.data.state.plugins.pages || []).forEach((page) => { page.enabled = !disabled.includes(page.id); });
-    const settings = this.data.state.syntheticWorkspaces;
-    if (settings) {
-      const enabled = !disabled.includes('SyntheticWorkspaces');
-      const failed = this.scenario === 'workspaces-error';
-      const loading = this.scenario === 'workspaces-loading';
-      const running = enabled && !failed && !loading;
-      Object.assign(settings, { enabled, loaded: running, running, switchingEnabled: running, canEdit: enabled,
-        status: !enabled ? 'disabled' : failed ? 'error' : loading ? 'loading' : 'running', canOpenOverview: running, canRestoreWindows: running });
-      settings.message = !enabled ? 'The plugin is disabled.' : loading ? 'The app is loading plugins. Wait for startup to finish.' : failed ? 'The workspace engine could not start.' : 'Workspace switching is running.';
-      settings.actionReason = running ? '' : loading ? 'Wait for startup to finish before using window actions.' : 'Start the plugin before using window actions.';
-    }
     delete this.data.pluginReloadPending;
   }
 
@@ -161,15 +150,6 @@ class BrowserMockBridge {
     if (!enabled) this.data.state.plugins.disabled.push(pluginId);
     const page = this.data.state.plugins.pages.find((entry) => entry.id === pluginId);
     if (page) page.enabled = enabled;
-    if (pluginId === 'SyntheticWorkspaces' && this.data.state.syntheticWorkspaces) {
-      const settings = this.data.state.syntheticWorkspaces;
-      settings.enabled = enabled;
-      settings.canEdit = enabled;
-      if (enabled && !settings.running) {
-        settings.status = 'stopped';
-        settings.message = 'The enable change is saved. Reload the browser example to start the plugin.';
-      }
-    }
     this.data.pluginReloadPending = true;
     const result = this.persist();
     if (!result.ok) {
@@ -184,38 +164,11 @@ class BrowserMockBridge {
     this.data.state.plugins.debugLevels[pluginId] = level;
     return this.persist();
   }
-
-  saveSyntheticWorkspaceAppearance(workspaceId, customName, customColor) {
-    if (this.readOnly) return this.readOnlyFailure();
-    if (this.scenario === 'save-error') return { ok: false, error: 'Example save failure. The workspace was not changed.' };
-    const settings = this.data.state.syntheticWorkspaces;
-    const workspace = settings?.workspaces.find((entry) => entry.id === workspaceId);
-    if (!workspace || !settings.canEdit) return { ok: false, error: 'Workspace settings are not available.' };
-    if (typeof customName !== 'string' || typeof customColor !== 'string' || !/^(?:[0-9a-f]{6})?$/i.test(customColor)) return { ok: false, error: 'Use six HEX digits for the color, or leave it empty.' };
-    const previous = structuredClone(settings);
-    Object.assign(workspace, { customName, customColor: customColor.toUpperCase(), label: customName || workspace.badge, color: customColor ? `#${customColor.toUpperCase()}` : workspace.defaultColor });
-    const result = this.persist();
-    if (!result.ok) this.data.state.syntheticWorkspaces = previous;
-    return { ...result, settings: structuredClone(this.data.state.syntheticWorkspaces) };
-  }
-
-  resetSyntheticWorkspaceAppearance(workspaceId) {
-    if (this.readOnly) return this.readOnlyFailure();
-    return this.saveSyntheticWorkspaceAppearance(workspaceId, '', '');
-  }
-
-  runSyntheticWorkspaceSettingsAction(command) {
-    if (this.readOnly) return this.readOnlyFailure();
-    const settings = this.data.state.syntheticWorkspaces;
-    if (!['overview', 'restore'].includes(command)) return { ok: false, error: 'Unknown workspace command.' };
-    if (!(command === 'overview' ? settings?.canOpenOverview : settings?.canRestoreWindows)) return { ok: false, error: settings?.actionReason || 'Workspace actions are not available.' };
-    return this.simulate(command === 'overview' ? 'Open workspace overview' : 'Restore all workspace windows');
-  }
 }
 
 (() => {
   const params = new URLSearchParams(location.search);
-  const scenarios = ['normal', 'empty', 'long', 'invalid', 'save-error', 'window-highlights', 'workspaces', 'workspaces-disabled', 'workspaces-error', 'workspaces-loading'];
+  const scenarios = ['normal', 'empty', 'long', 'invalid', 'save-error', 'window-highlights'];
   const scenario = scenarios.includes(params.get('scenario')) ? params.get('scenario') : 'normal';
   const source = params.get('source') === 'debug' ? 'debug' : 'examples';
   const bridge = new BrowserMockBridge(scenario, source);
@@ -254,7 +207,7 @@ class BrowserMockBridge {
     const page = window.settingsPage;
     if (!sourceError) {
       page.applyState({ ...bridge.data.state, theme: params.has('theme') ? (params.get('theme') === 'dark' ? 'dark' : 'light') : bridge.data.state.theme,
-        openPage: saved?.section || params.get('page') || (bridge.readOnly ? bridge.data.state.openPage || 'plugins' : scenario.startsWith('workspaces') ? 'plugin-SyntheticWorkspaces' : 'plugin-Automations') });
+        openPage: saved?.section || params.get('page') || (bridge.readOnly ? bridge.data.state.openPage || 'plugins' : 'plugin-Automations') });
     } else {
       document.querySelectorAll('.settings-section, .settings-sidebar-shell, #settings-search').forEach((element) => { element.style.display = 'none'; });
       if (params.has('theme')) document.documentElement.dataset.theme = params.get('theme') === 'dark' ? 'dark' : 'light';

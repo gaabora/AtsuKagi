@@ -18,7 +18,6 @@
 ## Local Contracts
 
 - Host calls must remain compatible with callbacks registered in `includes/AKGui.ahk`.
-- Workspace window actions use deferred request IDs and completion messages. Do not start a second WebView inside a synchronous settings host callback.
 - Dynamic control IDs and `data-*` attributes are contracts shared by renderers, controllers, and page logic.
 - The Plugins page exposes enable state and per-plugin log levels; enable changes require reload, while log-level changes apply immediately.
 - Disabled plugins have no related settings page, navigation item, or search result, including in older browser snapshots. Keep their enable switches on Plugins. Hiding a selected plugin page returns to Plugins without a host action.
@@ -27,7 +26,6 @@
 - Browser preview scripts are development-only and must not be added to compiled resources or the production HTML.
 - `app.js` can pass `window.settingsDevHostBridge` to `SettingsPage`; an absent value selects the normal AHK bridge.
 - Automation styles are scoped to the Automations section, support both themes, and use its content width for compact layouts. Its editor footer stays visible within the page scroll area.
-- Synthetic Workspaces uses its standard plugin page for status, eight workspace name/color rows, window action buttons, and descriptor-backed global settings. Missing snapshot data is unavailable, not example data.
 - Windows UI in `vendor/windows-ui.min.css` is the base visual system. Do not give individual features separate palettes or reskin standard controls. Use `SettingsUi` and shared layout rules for missing components; keep vendored files unchanged unless an upstream defect requires a separate decision.
 - Editable fields use the shared Windows UI button surface for a lighter background across settings pages.
 - The title bar has a non-draggable global search for settings, action names and descriptions, and assigned hotkeys. Results open the page, reveal the target, and highlight it.

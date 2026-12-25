@@ -5,7 +5,7 @@
 #Include Workspaces\WorkspaceDock.ahk
 #Include ..\lib\WindowShape.ahk
 
-; Eight workspaces around the middle of a 3x3 map, and an overview of them. It replaces SyntheticWorkspaces: only one of the two can run.
+; Eight workspaces around the middle of a 3x3 map, and an overview of them.
 class Workspaces extends AKPlugin {
   static DIRECTION_KEYS := Map("sc011", 1, "sc020", 2, "sc01F", 4, "sc01E", 8)
   ; Two direction keys name a corner. Wait this long for the second one.
@@ -24,7 +24,7 @@ class Workspaces extends AKPlugin {
     ; The pins and the move to another workspace are in the menu of the window. A pin that is on always has its own button.
     button(name, label, isDefault := true) => Map("key", "WindowButton" name, "label", "Window button: " label, "description", isDefault ? "In the overview, on the window under the pointer" : "Else it is only in the ... menu of the window. A pin that is on always has its own button", "type", "boolean", "control", "checkbox", "default", isDefault, "section", "Window buttons")
     return Map(
-      "plugin", Map("id", "Workspaces", "title", "Workspaces", "description", "Eight workspaces and an overview. Turn off Synthetic Workspaces first", "category", "Windows"),
+      "plugin", Map("id", "Workspaces", "title", "Workspaces", "description", "Eight workspaces and an overview", "category", "Windows"),
       "page", Map("description", "Workspace switching and the overview", "icon", "icons10-copy"),
       "config", [
         Map("key", "SwitchModifier", "label", "Switch keys", "description", "Hold these keys and press W, A, S, D, or two of them for a corner", "type", "string", "keyKind", "modifiers", "default", "!+", "section", "Workspaces"),
@@ -54,8 +54,6 @@ class Workspaces extends AKPlugin {
 
   _init() {
     this.__ApplyDefaultConfig()
-    if (!ArrayContains(this.App._getDisabledPlugins(), "SyntheticWorkspaces"))
-      throw Error("Turn off the SyntheticWorkspaces plugin first: both would move the same windows")
     this._statePath := A_ScriptDir "\workspaces.state"
     this._windows := WorkspaceWindows()
     this._switcher := WorkspaceSwitcher(this._windows)

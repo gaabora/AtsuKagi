@@ -17,8 +17,6 @@ class AKGui extends AKBase {
   _settingsCloseGuard := false
   _settingsPageRequest := 0
   _settingsRequestSequence := 0
-  _workspaceActionRequest := 0
-  _workspaceActionTimer := 0
   _settingsBoundsStore := 0
   _settingsNormalBounds := 0
   _settingsPositionCallback := 0
@@ -85,9 +83,6 @@ class AKGui extends AKBase {
     functions["SaveSettingsJson"] := (wv, payload:="") => this._saveSettingsJson(payload)
     functions["SaveGeneralSetting"] := (wv, key:="", value:="") => this._saveGeneralSetting(key, value)
     functions["SavePluginSetting"] := (wv, pluginId:="", key:="", value:="") => this._savePluginSetting(pluginId, key, value)
-    functions["SaveSyntheticWorkspaceAppearance"] := (wv, payload:="") => this.App.SaveSyntheticWorkspaceAppearance(payload)
-    functions["ResetSyntheticWorkspaceAppearance"] := (wv, workspaceId:="") => this.App.ResetSyntheticWorkspaceAppearance(workspaceId)
-    functions["RunSyntheticWorkspaceSettingsAction"] := (wv, command:="", requestId:="") => this._queueSyntheticWorkspaceSettingsAction(nw, command, requestId)
     functions["GetAutomations"] := (wv, *) => this.App.GetAutomationsForSettings()
     functions["GetMetricsHistory"] := (wv, requestJson:="") => this.App.GetMetricsHistoryForSettings(requestJson)
     functions["GetDriveVolumes"] := (wv) => this.App.GetDriveVolumesForSettings()
@@ -192,66 +187,6 @@ class AKGui extends AKBase {
     this._traceSettingsStartup("DOMContentLoaded begin")
     this._populateSettingsPage(nw)
     this._traceSettingsStartup("DOMContentLoaded end")
-  }
-
-  _queueSyntheticWorkspaceSettingsAction(view, command, requestId) {
-    if (Type(command) != "String" || (command != "overview" && command != "restore"))
-      return jsongo.Stringify(Map("ok", false, "error", "Unknown workspace settings action."))
-    if (Type(requestId) != "String" || !RegExMatch(requestId, "^[A-Za-z0-9_-]{1,64}$"))
-      return jsongo.Stringify(Map("ok", false, "error", "Invalid workspace request ID."))
-    if (!IsObject(this._settingsGui) || this._settingsGui != view)
-      return jsongo.Stringify(Map("ok", false, "error", "The settings window is closed."))
-    if (IsObject(this._workspaceActionRequest))
-      return jsongo.Stringify(Map("ok", false, "error", "Wait for the current workspace action to finish."))
-    if (!IsObject(this._workspaceActionTimer))
-      this._workspaceActionTimer := this._runPendingWorkspaceSettingsAction.Bind(this)
-    this._workspaceActionRequest := Map("view", view, "command", command, "requestId", requestId, "running", false)
-    try this._scheduleWorkspaceSettingsAction()
-    catch Error as queueError {
-      this._workspaceActionRequest := 0
-      return jsongo.Stringify(Map("ok", false, "error", "The workspace action could not be queued."))
-    }
-    return jsongo.Stringify(Map("ok", true, "queued", true, "requestId", requestId))
-  }
-
-  _scheduleWorkspaceSettingsAction() {
-    SetTimer(this._workspaceActionTimer, -1)
-  }
-
-  _runPendingWorkspaceSettingsAction() {
-    request := this._workspaceActionRequest
-    if (!IsObject(request) || request["running"])
-      return
-    if (this._settingsGui != request["view"]) {
-      this._workspaceActionRequest := 0
-      return
-    }
-    request["running"] := true
-    try result := this.App.RunSyntheticWorkspaceSettingsAction(request["command"])
-    catch Error as actionError {
-      try this.outputDebugLine(AKApp.LOG_ERROR, "Deferred workspace action failed: " actionError.Message "`n" actionError.Stack, Map("source", "SyntheticWorkspaces"))
-      result := jsongo.Stringify(Map("ok", false, "error", "The workspace action failed. Open Logs for details."))
-    } finally {
-      if (this._workspaceActionRequest = request)
-        this._workspaceActionRequest := 0
-    }
-    if (this._settingsGui != request["view"])
-      return
-    try this._postWorkspaceSettingsActionResult(request["view"], request["requestId"], result)
-    catch Error as deliveryError
-      try this.outputDebugLine(AKApp.LOG_WARNING, "Workspace action reply could not be delivered: " deliveryError.Message, Map("source", "SyntheticWorkspaces"))
-  }
-
-  _postWorkspaceSettingsActionResult(view, requestId, result) {
-    message := Map("type", "synthetic-workspace-settings-result", "requestId", requestId, "result", result)
-    view.Control.wv.PostWebMessageAsJson(jsongo.Stringify(message))
-  }
-
-  _cancelPendingWorkspaceSettingsAction() {
-    if (IsObject(this._workspaceActionTimer))
-      SetTimer(this._workspaceActionTimer, 0)
-    if (!IsObject(this._workspaceActionRequest) || !this._workspaceActionRequest["running"])
-      this._workspaceActionRequest := 0
   }
 
   RefreshSettingsState() {
@@ -411,7 +346,6 @@ class AKGui extends AKBase {
       "hotkeys", this.App.GetHotkeysForSettings(),
       "windowLists", this.App.GetWindowListsForSettings(),
       "logs", AKBase.GetUiLogs(),
-      "syntheticWorkspaces", this.App.GetSyntheticWorkspaceSettingsSnapshot(),
       "theme", theme,
       "ownTheme", this.App.GetOwnThemeForSettings(),
       "title", this.App.ScriptName " — Settings"
@@ -664,7 +598,6 @@ class AKGui extends AKBase {
     this._settingsCloseGuard := false
     try this._saveSettingsWindowBounds()
     this._stopSettingsBoundsTracking()
-    this._cancelPendingWorkspaceSettingsAction()
     this._isLogPageActive := false
     AKBase.SetLogPushHandler(0)
     this._hotkeyRecorder.StopRecording()
@@ -678,7 +611,6 @@ class AKGui extends AKBase {
   }
 
   _suspendHotkeysForRecording() {
-    this.App.SetInputRecording(true)
     if (A_IsSuspended)
       return
     this.App.SetAppHotkeysSuspended(true)
@@ -686,7 +618,6 @@ class AKGui extends AKBase {
   }
 
   _resumeHotkeysAfterRecording() {
-    this.App.SetInputRecording(false)
     if (!this._recordingSuspendedByRecorder)
       return
     this.App.SetAppHotkeysSuspended(false)

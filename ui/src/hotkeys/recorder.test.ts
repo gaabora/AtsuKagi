@@ -8,8 +8,8 @@ import { readFileSync } from "node:fs";
 import { RISKY_KEYS, SHIFT_RISKY_KEYS, actionChoiceFor, composeManualHotkey, humanizeHotkey, isRiskyHotkey, riskyHotkeyReason, withHotkeyFlags } from "../settings/hotkeys";
 import { createFakeBridge } from "../../test/fake-bridge";
 
-const NAV = "NavigateSyntheticWorkspaceOverview";
-const CHOICES = ["north", "south", "west", "east", "confirm", "back"];
+const NAV = "RachanaCommand";
+const CHOICES = ["play", "stop", "record-midi", "toggle-metronome", "toggle-loop", "undo", "redo", "track-previous", "track-next", "toggle-control-surface-screen"];
 
 function open(recorder: HotkeyRecorderModel, hotkey: string, handler: string, choices: string[], calls: unknown[][]): void {
   const request: RecorderRequest = {
@@ -30,38 +30,38 @@ test("an action with first-argument choices needs a choice and keeps the other a
   expect(recorder.error).toMatch(/choose/i);
   expect(calls.length).toBe(0);
 
-  recorder.choiceValue = "confirm";
+  recorder.choiceValue = "play";
   expect(await recorder.apply()).toBe(true);
-  expect(calls.pop()).toEqual(["^CapsLock", false, `${NAV}(confirm)`]);
+  expect(calls.pop()).toEqual(["^CapsLock", false, `${NAV}(play)`]);
 
-  open(recorder, "F24", `${NAV}(back,q)`, CHOICES, calls);
-  expect(recorder.choiceValue).toBe("back");
-  recorder.choiceValue = "north";
+  open(recorder, "F24", `${NAV}(stop,q)`, CHOICES, calls);
+  expect(recorder.choiceValue).toBe("stop");
+  recorder.choiceValue = "undo";
   await recorder.apply();
-  expect(calls.pop()![2]).toBe(`${NAV}(north, q)`);
+  expect(calls.pop()![2]).toBe(`${NAV}(undo, q)`);
 });
 
 test("an action without choices saves its own handler", async () => {
   const recorder = new HotkeyRecorderModel(createFakeBridge());
   const calls: unknown[][] = [];
-  open(recorder, "^CapsLock", "ToggleSyntheticWorkspaceOverview", [], calls);
+  open(recorder, "^CapsLock", "ToggleWorkspaceOverview", [], calls);
   expect(recorder.choice).toBeNull();
   await recorder.apply();
-  expect(calls.pop()![2]).toBe("ToggleSyntheticWorkspaceOverview");
+  expect(calls.pop()![2]).toBe("ToggleWorkspaceOverview");
 });
 
 test("risky keys need the explicit option, and keys outside recording are ignored", async () => {
   const recorder = new HotkeyRecorderModel(createFakeBridge());
   const calls: unknown[][] = [];
   // A new Esc hotkey: the action had F2 before.
-  open(recorder, "F2", "ToggleSyntheticWorkspaceOverview", [], calls);
+  open(recorder, "F2", "ToggleWorkspaceOverview", [], calls);
   recorder.pendingRaw = "Esc";
   expect(await recorder.apply()).toBe(false);
   expect(recorder.error).toContain("Risky hotkey blocked: Esc alone");
   expect(calls.length).toBe(0);
   recorder.setOption("allowRisky", true);
   expect(await recorder.apply()).toBe(true);
-  expect(calls.pop()).toEqual(["Esc", true, "ToggleSyntheticWorkspaceOverview"]);
+  expect(calls.pop()).toEqual(["Esc", true, "ToggleWorkspaceOverview"]);
 
   // A key reported while not recording is ignored.
   recorder.onRecorded({ raw: "F5", display: "F5" });
@@ -82,7 +82,7 @@ test("hotkey helpers keep the AHK format", () => {
   expect(isRiskyHotkey("XButton2")).toBe(false);
   expect(withHotkeyFlags("^F1", true, true)).toBe("~*^F1");
   expect(composeManualHotkey({ modifiers: ["Ctrl", "Shift"], sideSpecific: false, key: "F9", prefixKey: "", useCustomModifier: false, modifiersOnly: false })).toBe("+^F9");
-  expect(actionChoiceFor(NAV, `${NAV}(west)`, CHOICES)).toEqual({ choices: CHOICES, selected: "west", suffix: "" });
+  expect(actionChoiceFor(NAV, `${NAV}(redo)`, CHOICES)).toEqual({ choices: CHOICES, selected: "redo", suffix: "" });
   expect(actionChoiceFor(NAV, NAV, [])).toBeNull();
 });
 
@@ -213,7 +213,7 @@ test("risky hotkeys: keys people need alone, the same list as the host", () => {
 test("an old risky hotkey can keep its key; a new one needs the option", async () => {
   const recorder = new HotkeyRecorderModel(createFakeBridge());
   const calls: unknown[][] = [];
-  open(recorder, "XButton2", "ToggleSyntheticWorkspaceOverview", [], calls);
+  open(recorder, "XButton2", "ToggleWorkspaceOverview", [], calls);
   expect(await recorder.apply()).toBe(true);
   recorder.open({ title: "Assign", hotkey: "", defaultHotkey: "", trigger: null, save: async () => ({ ok: true }) });
   recorder.pendingRaw = "RButton";

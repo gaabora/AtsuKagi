@@ -7,7 +7,7 @@ class TrayIconActions {
   static GESTURES := [["Click", "Click"], ["DoubleClick", "Double click"], ["MiddleClick", "Middle click"], ["WheelUp", "Wheel up"], ["WheelDown", "Wheel down"]]
   static DEFAULTS := Map("TrayClick", "overview", "TrayDoubleClick", "settings")
   static HOTKEY_PREFIXES := Map("", "", "Ctrl", "^", "Shift", "+", "Alt", "!", "Win", "#")
-  static OVERVIEW_ACTIONS := ["ToggleWorkspaceOverview", "ToggleSyntheticWorkspaceOverview"]
+  static OVERVIEW_ACTIONS := ["ToggleWorkspaceOverview"]
   static WM_TRAYICON := 0x404 ; AHK_NOTIFYICON: AutoHotkey gets the mouse messages of its icon with it
   static WM_MOUSEMOVE := 0x200, WM_LBUTTONDOWN := 0x201, WM_LBUTTONUP := 0x202, WM_LBUTTONDBLCLK := 0x203, WM_MBUTTONUP := 0x208
   static HOVER_CHECK_MS := 100

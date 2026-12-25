@@ -17,8 +17,6 @@ class WinDrag extends AKPlugin {
   ; The newest frame that waits for the dragged window, and the frame that the window got last.
   _dragTarget := 0
   _dragSent := 0
-  _workspacePlugin := 0
-  _servedAt := 0
 
   __DescribePlugin() {
     return Map(
@@ -308,7 +306,7 @@ class WinDrag extends AKPlugin {
     finally this._destroyMoveGuides()
   }
 
-  ; The drag loop and all timers of Haribol share one thread. A timer that runs during a drag stops the window until it ends, and a window check of Synthetic Workspaces can take 0.5 s or more. Critical holds the timers back until the drag ends.
+  ; The drag loop and all timers of Haribol share one thread. A timer that runs during a drag stops the window until it ends, and a window check of a plugin can take 0.5 s or more. Critical holds the timers back until the drag ends.
   _runDrag(dragLoop) {
     previousCritical := Critical("On")
     try dragLoop.Call()
@@ -769,9 +767,6 @@ class WinDrag extends AKPlugin {
     this.enableEscapeHook()
     this._dragTarget := 0
     this._dragSent := 0
-    this._workspacePlugin := 0
-    if (HasMethod(this.App, "_findPluginInstanceById"))
-      try this._workspacePlugin := this.App._findPluginInstanceById("SyntheticWorkspaces")
 
     if (this.Config.BringToFront)
       WinActivate("ahk_id " hwnd)
@@ -844,7 +839,6 @@ class WinDrag extends AKPlugin {
       if (IsObject(trace))
         trace.Poll(() => this._readTraceState(ctx.hwnd, ctx.mouseButton))
       this._flushDragFrame()
-      this._serveDuringDrag()
       if (pollStatus != "continue") {
         this._finishDragFrames(pollStatus = "released")
         if (IsObject(trace))
@@ -915,14 +909,6 @@ class WinDrag extends AKPlugin {
     while (A_TickCount < endAt && this._frameText(this._dragSent.hwnd) != this._dragSent.wanted && A_TickCount - this._dragSent.at < 100)
       this._pauseDragPoll()
     this._dragSent := 0
-  }
-
-  _serveDuringDrag() {
-    if (!IsObject(this._workspacePlugin) || A_TickCount - this._servedAt < 500)
-      return
-    this._servedAt := A_TickCount
-    if (HasMethod(this._workspacePlugin, "ServeOverviewProcess"))
-      try this._workspacePlugin.ServeOverviewProcess()
   }
 
   ; The window snaps to edges while a modifier of the drag hotkey is down. After the user releases all of them, the window follows the pointer freely until the mouse button is up. A hotkey without modifiers always snaps.
@@ -1395,28 +1381,31 @@ class WinDrag extends AKPlugin {
     return result
   }
 
+  ; The windows of other workspaces are outside every monitor (the Workspaces plugin moves them away), so they give no edges.
   _getNeighborFrames(excludeHwnd) {
     frames := []
-    workspacePlugin := 0
-    if (HasMethod(this.App, "_findPluginInstanceById"))
-      try workspacePlugin := this.App._findPluginInstanceById("SyntheticWorkspaces")
-    checkWorkspace := IsObject(workspacePlugin) && HasMethod(workspacePlugin, "IsWinDragSnapCandidate")
-
+    monitors := WindowInfo.Monitors()
     for hwnd in WinGetList() {
       if (hwnd = excludeHwnd)
         continue
       try {
         if (WinGetMinMax("ahk_id " hwnd) = -1 || this._isSystemWindow(hwnd))
           continue
-        if (checkWorkspace && !workspacePlugin.IsWinDragSnapCandidate(hwnd))
-          continue
         frame := WindowInfo.ReadDwmFrame(hwnd)
-        if (IsObject(frame) && frame.right > frame.left && frame.bottom > frame.top)
+        if (IsObject(frame) && frame.right > frame.left && frame.bottom > frame.top && WinDrag._touchesMonitor(frame, monitors))
           frames.Push(frame)
       } catch
         continue
     }
     return frames
+  }
+
+  static _touchesMonitor(frame, monitors) {
+    for monitor in monitors {
+      if (frame.left < monitor.right && frame.right > monitor.left && frame.top < monitor.bottom && frame.bottom > monitor.top)
+        return true
+    }
+    return false
   }
 
   _getStickyNeighbors(hwnd, insets, xMul, yMul) {

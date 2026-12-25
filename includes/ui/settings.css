@@ -1026,19 +1026,6 @@ body {
 .ui-preview-toolbar label { display: inline-flex; align-items: center; gap: 6px; }
 .ui-preview-toolbar select { max-width: 230px; }
 
-.synthetic-workspaces-toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
-/* The eight workspaces as the 3 x 3 map of the overview. The middle cell is the Control Center. */
-.synthetic-workspaces-rows { display: grid; grid-template-columns: repeat(3, minmax(0, 220px)); grid-template-areas: "nw n ne" "w cc e" "sw s se"; gap: 8px; margin-top: 12px; }
-.synthetic-workspace-center { grid-area: cc; display: grid; place-items: center; border: 1px dashed var(--color-ui-border-default); border-radius: 6px; font-size: 11px; opacity: .6; }
-.synthetic-workspace-row { display: grid; gap: 4px; min-width: 0; padding: 6px; border: 1px solid var(--color-ui-border-default); border-top: 4px solid var(--sw-color, var(--color-ui-border-default)); border-radius: 6px; }
-.synthetic-workspace-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-height: 22px; font-size: 12px; font-weight: 600; }
-.synthetic-workspace-head > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.synthetic-workspace-reset { min-width: 0; padding: 0 6px; height: 22px; line-height: 1; }
-.synthetic-workspace-row .app-input-text { width: 100%; min-width: 0; height: 26px; padding: 2px 6px; font-size: 12px; }
-.synthetic-workspace-row .field-with-actions { display: flex; flex-wrap: nowrap; gap: 4px; }
-.synthetic-workspace-row .field-btn { min-width: 0; padding: 0 6px; height: 26px; }
-.synthetic-workspace-row .ui-field-error:empty { display: none; }
-.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .setting-row > .general-field-meta, .setting-row > .plugin-field-meta { flex: 1 1 40%; min-width: 0; }
 .setting-row .field-description { overflow-wrap: anywhere; }
 .setting-row .app-input-container { min-width: 0; flex: 1 1 50%; }

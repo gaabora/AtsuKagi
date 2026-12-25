@@ -19,26 +19,26 @@ test('action recorder repairs a bare navigation shortcut without changing other 
   recorder._setError = message => { recorder.error = message; };
   recorder.onActionHotkeyApplied = (...args) => { calls.push(args); return { ok: true }; };
 
-  const actionName = 'NavigateSyntheticWorkspaceOverview';
-  const actionRow = { getAttribute: () => 'north,south,west,east,confirm,back', querySelector: () => ({ textContent: 'Use Toggle to open or close the overview.' }) };
+  const actionName = 'RachanaControl';
+  const actionRow = { getAttribute: () => 'tap,press,release,turn,value', querySelector: () => ({ textContent: 'Give press to a key press and release to its release.' }) };
   recorder.actionTarget = { actionName, fullActionHandler: actionName, replaceHotkeyRaw: '^CapsLock' };
   recorder._setupActionChoice(actionRow);
   assert.equal(row.hidden, false);
-  assert.deepEqual(select.options.map(item => item.value), ['', 'north', 'south', 'west', 'east', 'confirm', 'back']);
+  assert.deepEqual(select.options.map(item => item.value), ['', 'tap', 'press', 'release', 'turn', 'value']);
   assert.equal(recorder._applyToAction('^CapsLock', false), false);
   assert.match(recorder.error, /choose/i);
   assert.equal(calls.length, 0);
-  select.value = 'confirm';
+  select.value = 'press';
   assert.equal(recorder._applyToAction('^CapsLock', false), true);
-  assert.deepEqual(calls.pop(), [actionName, '^CapsLock', '^CapsLock', false, actionName + '(confirm)']);
-  recorder.actionTarget = { actionName, fullActionHandler: actionName + '(back,q)' };
+  assert.deepEqual(calls.pop(), [actionName, '^CapsLock', '^CapsLock', false, actionName + '(press)']);
+  recorder.actionTarget = { actionName, fullActionHandler: actionName + '(release,Play)' };
   recorder._setupActionChoice(actionRow);
-  assert.equal(select.value, 'back');
-  select.value = 'north';
+  assert.equal(select.value, 'release');
+  select.value = 'tap';
   recorder._applyToAction('F24', false);
-  assert.equal(calls.pop()[4], actionName + '(north,q)');
+  assert.equal(calls.pop()[4], actionName + '(tap,Play)');
 
-  const toggle = 'ToggleSyntheticWorkspaceOverview';
+  const toggle = 'ToggleWorkspaceOverview';
   recorder.actionTarget = { actionName: toggle, fullActionHandler: toggle };
   recorder._setupActionChoice(null);
   assert.equal(row.hidden, true);
@@ -49,10 +49,6 @@ test('action recorder repairs a bare navigation shortcut without changing other 
 function exampleData() {
   return {
     state: {
-      syntheticWorkspaces: {
-        canEdit: true, canOpenOverview: true, canRestoreWindows: true, actionReason: '',
-        workspaces: [{ id: 'workspace-1', badge: '⬆️', defaultColor: '#49A84A', label: '⬆️', color: '#49A84A', customName: '', customColor: '' }]
-      },
       generalPage: { sections: [{ fields: [{ key: 'DebugLevel', value: 3 }] }] },
       plugins: {
         available: ['TestPlugin'], disabled: [], debugLevels: {},
@@ -190,10 +186,7 @@ test('debug rejects settings, hotkey, automation, and action changes before muta
     ['addHotkey', ['F2', 'OtherAction()']],
     ['removeHotkey', ['F1']],
     ['togglePlugin', ['TestPlugin', false]],
-    ['setPluginDebugLevel', ['TestPlugin', 5]],
-    ['saveSyntheticWorkspaceAppearance', ['workspace-1', 'Work', '112233']],
-    ['resetSyntheticWorkspaceAppearance', ['workspace-1']],
-    ['runSyntheticWorkspaceSettingsAction', ['restore']]
+    ['setPluginDebugLevel', ['TestPlugin', 5]]
   ];
   for (const [methodName, args] of mutations) {
     const result = preview.bridge[methodName](...args);
@@ -300,67 +293,17 @@ test('a snapshot with no timestamp shows that its time is unavailable', async ()
   assert.equal(preview.toolbar().children[0].textContent, 'Snapshot time: not available');
 });
 
-test('workspace example saves and resets appearance without replacing other settings', () => {
-  const preview = createPreview({ search: '?source=examples&scenario=workspaces' });
-  const bridge = preview.bridge;
-  const previousPlugins = JSON.stringify(bridge.data.state.plugins);
-  const saved = bridge.saveSyntheticWorkspaceAppearance('workspace-1', 'Work <test>', 'aabbcc');
-  assert.equal(saved.ok, true);
-  assert.equal(saved.settings.workspaces[0].customName, 'Work <test>');
-  assert.equal(saved.settings.workspaces[0].color, '#AABBCC');
-  assert.equal(JSON.stringify(bridge.data.state.plugins), previousPlugins);
-  assert.equal(bridge.saveSyntheticWorkspaceAppearance('workspace-1', 'Invalid', 'bad-color').ok, false);
-  assert.equal(bridge.data.state.syntheticWorkspaces.workspaces[0].customName, 'Work <test>');
-  const reset = bridge.resetSyntheticWorkspaceAppearance('workspace-1');
-  assert.equal(reset.ok, true);
-  assert.equal(reset.settings.workspaces[0].customName, '');
-  assert.equal(reset.settings.workspaces[0].color, '#49A84A');
-  assert.equal(preview.calls.localWrites, 2);
-});
-
-test('workspace example failures keep the previous data and unavailable actions stay off', () => {
-  const preview = createPreview({ search: '?source=examples&scenario=save-error' });
-  const bridge = preview.bridge;
-  const before = JSON.stringify(bridge.data.state.syntheticWorkspaces);
-  assert.equal(bridge.saveSyntheticWorkspaceAppearance('workspace-1', 'Unsaved', '112233').ok, false);
-  assert.equal(bridge.resetSyntheticWorkspaceAppearance('workspace-1').ok, false);
-  assert.equal(JSON.stringify(bridge.data.state.syntheticWorkspaces), before);
-  assert.equal(preview.calls.localWrites, 0);
-  assert.equal(bridge.runSyntheticWorkspaceSettingsAction('not-an-action').ok, false);
-  bridge.data.state.syntheticWorkspaces.canRestoreWindows = false;
-  assert.equal(bridge.runSyntheticWorkspaceSettingsAction('restore').ok, false);
-  assert.equal(preview.calls.logs.length, 0);
-  assert.equal(bridge.runSyntheticWorkspaceSettingsAction('overview').ok, true);
-  assert.equal(preview.calls.logs.length, 1);
-});
-
-test('workspace examples keep stable identities and truthful off/loading flags', () => {
-  const context = { window: {} };
-  vm.runInNewContext(readFileSync(join(__dirname, 'fixtures.js'), 'utf8'), context);
-  for (const scenario of ['workspaces', 'workspaces-disabled', 'workspaces-error', 'workspaces-loading']) {
-    const data = context.window.createSettingsDevData(scenario);
-    const settings = data.state.syntheticWorkspaces;
-    assert.equal(settings.workspaces.length, 8);
-    assert.equal(new Set(settings.workspaces.map((workspace) => workspace.id)).size, 8);
-    assert.equal(settings.canEdit, scenario !== 'workspaces-disabled');
-    assert.equal(settings.canOpenOverview, scenario === 'workspaces');
-    assert.equal(settings.canRestoreWindows, scenario === 'workspaces');
-    assert.equal(data.state.plugins.pages.some((page) => page.id === 'SyntheticWorkspaces'), true);
-    assert.equal(data.state.plugins.pages.find((page) => page.id === 'SyntheticWorkspaces').enabled, scenario !== 'workspaces-disabled');
-  }
-});
-
 test('example plugin enable keeps the Plugins switch and simulates startup on reload', () => {
-  const fixturesContext = { window: {} };
-  vm.runInNewContext(readFileSync(join(__dirname, 'fixtures.js'), 'utf8'), fixturesContext);
-  const cached = structuredClone(fixturesContext.window.createSettingsDevData('workspaces-disabled'));
-  const preview = createPreview({ search: '?source=examples&scenario=workspaces-disabled', cachedData: cached });
-  assert.equal(preview.bridge.togglePlugin('SyntheticWorkspaces', true).ok, true);
-  assert.equal(preview.bridge.data.state.plugins.available.includes('SyntheticWorkspaces'), true);
-  assert.equal(preview.bridge.data.state.syntheticWorkspaces.status, 'stopped');
-  assert.equal(preview.bridge.data.state.syntheticWorkspaces.canOpenOverview, false);
-  const reloaded = createPreview({ search: '?source=examples&scenario=workspaces-disabled', cachedData: preview.bridge.data });
-  assert.equal(reloaded.bridge.data.state.syntheticWorkspaces.status, 'running');
-  assert.equal(reloaded.bridge.data.state.syntheticWorkspaces.canOpenOverview, true);
+  const cached = exampleData();
+  cached.state.plugins.disabled = ['TestPlugin'];
+  cached.state.plugins.pages[0].enabled = false;
+  const preview = createPreview({ search: '?source=examples', cachedData: cached });
+  assert.equal(preview.bridge.togglePlugin('TestPlugin', true).ok, true);
+  assert.equal(preview.bridge.data.state.plugins.available.includes('TestPlugin'), true);
+  assert.equal(preview.bridge.data.state.plugins.disabled.includes('TestPlugin'), false);
+  assert.equal(preview.bridge.data.pluginReloadPending, true);
+  const reloaded = createPreview({ search: '?source=examples', cachedData: preview.bridge.data });
+  assert.equal(reloaded.bridge.data.pluginReloadPending, undefined);
+  assert.equal(reloaded.bridge.data.state.plugins.pages[0].enabled, true);
   assert.equal(reloaded.calls.logs.length, 0);
 });

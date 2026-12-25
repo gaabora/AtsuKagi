@@ -1,6 +1,6 @@
 # Workspaces
 
-Eight workspaces and an overview, without a panel, tray, tiles or wallpaper. It is the small replacement of `SyntheticWorkspaces`; only one of the two can run. `../Workspaces.ahk` has the settings, keys, the state file and the event hook.
+Eight workspaces and an overview, without a panel, tray, tiles or wallpaper. `../Workspaces.ahk` has the settings, keys, the state file and the event hook.
 
 - `WorkspaceSwitcher.ahk`: which window belongs to which workspace, and the switch. No operating system call.
 - `WorkspaceWindows.ahk`: the Windows part. Another system needs a class with the same methods.

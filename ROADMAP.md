@@ -27,12 +27,12 @@ It will not replace the OS display server or compositor. Windows DWM, macOS Wind
 
 Where possible, built-in shell parts such as the taskbar, Dock, desktop icons, and system shortcuts can be hidden, disabled, or replaced. Exact control is different on every platform.
 
-## Synthetic workspaces
+## Workspaces
 
 The planned workspace model does not need native Windows virtual desktops, macOS Spaces, or Linux workspaces. Each window can instead receive one or more workspace tags.
 
-The first Windows and AutoHotkey MVP is defined in
-[`SYNTHETIC_WORKSPACES_PLAN.md`](SYNTHETIC_WORKSPACES_PLAN.md).
+The first Windows version is the `Workspaces` plugin, see
+[`plugins/Workspaces/AGENTS.md`](plugins/Workspaces/AGENTS.md).
 
 The intended stack is:
 

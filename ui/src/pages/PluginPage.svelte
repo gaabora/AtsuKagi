@@ -4,7 +4,6 @@
   import Button from "@karatala/ui/UiButton.svelte";
   import SettingsSections from "./SettingsSections.svelte";
   import PluginActions from "./PluginActions.svelte";
-  import SyntheticWorkspacesPanel from "../workspaces/SyntheticWorkspacesPanel.svelte";
   import AutomationsPanel from "../automations/AutomationsPanel.svelte";
   import MetricsPanel from "../metrics/MetricsPanel.svelte";
   import SwapRulesPanel from "../swap/SwapRulesPanel.svelte";
@@ -35,8 +34,6 @@
   <h1>{page.title || page.id}</h1>
   {#if page.description}<p>{page.description}</p>{/if}
 </header>
-
-{#if page.id === "SyntheticWorkspaces"}<SyntheticWorkspacesPanel {store} />{/if}
 
 {#if isAutomations}
   <AutomationsPanel {store} {page} />

@@ -22,7 +22,6 @@
 #Include plugins\RDPWindowHandler.ahk
 #Include plugins\ShellMessageHook.ahk
 #Include plugins\SwapButtonsHandler.ahk
-#Include plugins\SyntheticWorkspaces.ahk
 #Include plugins\TextLocaleManager.ahk
 #Include plugins\TextToSpeech.ahk
 #Include plugins\TouchGesturesSimulator.ahk
@@ -38,12 +37,11 @@ Suspend(true)
 
 class ActionCatalog {
   ; GeneralHandlers is in includes/, the others are plugins/<name>.ahk.
-  static PLUGINS := [GeneralHandlers, Automations, Clipboard, ControlSurface, DeviceInput, MetricsLogger, Rachana, RDPWindowHandler, ShellMessageHook, SwapButtonsHandler, SyntheticWorkspaces, TextLocaleManager, TextToSpeech, TouchGesturesSimulator, VirtualDesktopManager, WindowManager, WindowResizeDialog, WindowStash, WinDrag, Workspaces]
+  static PLUGINS := [GeneralHandlers, Automations, Clipboard, ControlSurface, DeviceInput, MetricsLogger, Rachana, RDPWindowHandler, ShellMessageHook, SwapButtonsHandler, TextLocaleManager, TextToSpeech, TouchGesturesSimulator, VirtualDesktopManager, WindowManager, WindowResizeDialog, WindowStash, WinDrag, Workspaces]
   ; Facts that are not in a description.
   static NOTES := Map(
     "Automations", "Schedules use five fields: minute, hour, day of month, month, and weekday. Intervals are stored in milliseconds and support ``1000-59999 ms``.",
-    "RDPWindowHandler", "**Status:** Not tested.",
-    "SyntheticWorkspaces", "**Default bindings:** With workspace input enabled, CapsLock and then a physical WASD direction switches workspaces, and CapsLock+Space opens or closes the overview. A tap runs the configured CapsLock action on release if no other key cancelled it. Enter/E and Escape/Q work only as overview controls while the map has focus. No hotkey moves a window, disables the plugin or runs a recovery by default. See the [setup guide](README.md#synthetic-workspaces)."
+    "RDPWindowHandler", "**Status:** Not tested."
   )
 
   static Descriptor(plugin) => plugin.Prototype.__DescribePlugin()

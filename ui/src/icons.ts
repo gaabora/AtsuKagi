@@ -100,7 +100,6 @@ const PLUGIN_ICONS: Record<string, SettingsIcon> = {
   RDPWindowHandler: ICONS.remoteDesktop,
   ShellMessageHook: ICONS.events,
   SwapButtonsHandler: ICONS.mouse,
-  SyntheticWorkspaces: ICONS.workspaces,
   TextLocaleManager: ICONS.locale,
   TextToSpeech: ICONS.speech,
   TouchGesturesSimulator: ICONS.gestures,

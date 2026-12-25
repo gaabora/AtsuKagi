@@ -7,7 +7,6 @@
   "RDPWindowHandler",
   "ShellMessageHook",
   "SwapButtonsHandler",
-  "SyntheticWorkspaces",
   "TextLocaleManager",
   "TextToSpeech",
   "TouchGesturesSimulator",
@@ -21,8 +20,7 @@
  "disabled": [
   "KDEMoverSizer",
   "RDPWindowHandler",
-  "ShellMessageHook",
-  "SyntheticWorkspaces"
+  "ShellMessageHook"
  ],
  "generalActions": [
   {
