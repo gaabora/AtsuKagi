@@ -461,7 +461,7 @@ class WorkspaceOverview {
       case "settings":
         this.Close()
         this.OnAllSettings.Call()
-      case "command": this._run(message["name"], this._itemOf(message.Get("id", 0)), message["workspace"], message.Get("value", ""), message.Get("color", ""))
+      case "command": this._run(message["name"], this._itemOf(message.Get("id", 0)), message.Get("workspace", 0), message.Get("value", ""), message.Get("color", ""))
     }
   }
 
