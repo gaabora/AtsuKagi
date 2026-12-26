@@ -9,7 +9,13 @@ export type MiddleAction = "none" | "close" | "minimize" | "pin";
 /** A setting of a plugin, as its descriptor has it, with the value of now. */
 export type Option = { plugin: string; key: string; label: string; description?: string; type: string; value: string | number; options?: { value: string; label: string }[]; validation?: { min?: number; max?: number; step?: number } };
 export type Settings = { middle: MiddleAction; shiftMiddle: MiddleAction; quickKey: string; stickyKey: string; color: string; pinned: string; outline: boolean; buttons: string[]; options: Option[]; menuOpen: "Click" | "Hover" };
-export type MapState = { height: number; cells: Cell[]; center: Rect; items: Item[]; settings: Settings };
+/** An item of the quick panel. The page sends only its number; Haribol! keeps what it runs. icon: a name for a switch (outline, dock, clipboard). on: a switch that is on. */
+export type QuickItem = { kind: "app" | "folder" | "file" | "link" | "action" | "toggle" | "settings" | "clock" | "separator"; label: string; icon?: string; on?: boolean };
+/** The quick panel and its strip at the free side of the map. Haribol! keeps room for the strip. */
+export type Quick = { rect: Rect; items: QuickItem[] };
+/** The icon of a quick item comes with the icon message, under a number below zero, so it is never a window handle. */
+export const quickIconId = (idx: number) => -(idx + 1);
+export type MapState = { height: number; cells: Cell[]; center: Rect; items: Item[]; settings: Settings; quick?: Quick };
 export type Drag = { id: number; resize: boolean; left: number; top: number; size: string; guides: Rect[]; rects: Record<string, Rect> };
 export type Modifiers = { ctrl: boolean; shift: boolean; alt: boolean; meta: boolean };
 export type Target = { kind: "window" | "workspace" | "none"; workspace?: number; id?: number; minimized?: boolean };

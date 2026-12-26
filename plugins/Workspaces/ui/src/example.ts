@@ -3,7 +3,7 @@
 import { handleMessages } from "./example-bridge.ts";
 import "./main.ts";
 import type { FromHost, ToHost } from "./host.ts";
-import { frameWidth, type Item, type Option, type Rect, type Settings } from "./model.ts";
+import { frameWidth, quickIconId, type Item, type Option, type QuickItem, type Rect, type Settings } from "./model.ts";
 
 const spots: [number, number][] = [[1, 0], [2, 0], [2, 1], [2, 2], [1, 2], [0, 2], [0, 1], [0, 0]];
 type Example = { id: number; workspace: number; title: string; app: string; place: Rect; minimized?: boolean; pinned?: boolean; maximized?: boolean; everywhere?: boolean; always?: boolean };
@@ -31,6 +31,7 @@ const options: Option[] = [
   { plugin: "Workspaces", key: "OverviewMenuOpen", label: "Open the window menu", type: "string", value: "Click", options: ["Click", "Hover"].map(value => ({ value, label: value })) },
   { plugin: "Workspaces", key: "MiddleClickAction", label: "Middle click on a window", type: "string", value: "close", options: ["none", "close", "minimize", "pin"].map(value => ({ value, label: value })) },
   { plugin: "Workspaces", key: "OutlineActiveWindow", label: "Outline the active window", type: "boolean", value: 1 },
+  { plugin: "Workspaces", key: "QuickPanel", label: "Quick panel", type: "string", value: "auto", options: ["auto", "on", "off"].map(value => ({ value, label: value })) },
 ];
 const option = (key: string) => options.find(entry => entry.key === key)!.value;
 
@@ -42,17 +43,29 @@ dock.style.cssText = "position:fixed;z-index:5000;left:4px;top:50%;width:56px;pa
 dock.innerHTML = [0, 1, 2, 3, 4, 5].map(idx => `<div style="width:40px;height:40px;border-radius:9px;background:${idx ? `hsl(${idx * 61} 60% 50%)` : "#3d7eff"}"></div>`).join("");
 document.documentElement.append(dock);
 
+// The quick panel takes a strip of the same size at the other side: always (on), never (off), or only when the map leaves that much room there (auto).
+const quickRoom = 60;
+let quickItems: QuickItem[] = [
+  { kind: "app", label: "Explorer" }, { kind: "app", label: "Terminal" }, { kind: "folder", label: "Downloads" },
+  { kind: "separator", label: "" }, { kind: "action", label: "Tile the windows of this workspace" }, { kind: "settings", label: "Haribol! settings" },
+  { kind: "separator", label: "" }, { kind: "toggle", label: "Outline the active window", icon: "outline", on: true }, { kind: "toggle", label: "Hide the dock", icon: "dock", on: true },
+  { kind: "separator", label: "" }, { kind: "clock", label: "Clock" },
+];
+
 function layout() {
   const screen = { width: innerWidth, height: innerHeight };
   const gapX = Number(option("OverviewGap")), gapY = gapX;
-  const zoom = Math.min((screen.width - dockRoom - 4 * gapX) / (3 * screen.width), (screen.height - 4 * gapY) / (3 * screen.height));
+  const zoomFor = (room: number) => Math.min((screen.width - room - 4 * gapX) / (3 * screen.width), (screen.height - 4 * gapY) / (3 * screen.height));
+  const mode = option("QuickPanel"), isFree = screen.width - dockRoom - 3 * screen.width * zoomFor(dockRoom) - 4 * gapX >= quickRoom;
+  const right = mode === "on" || mode === "auto" && isFree ? quickRoom : 0, zoom = zoomFor(dockRoom + right);
   const width = screen.width * zoom, height = screen.height * zoom;
-  const left = dockRoom + (screen.width - dockRoom - 3 * width - 2 * gapX) / 2, top = (screen.height - 3 * height - 2 * gapY) / 2;
-  return (column: number, row: number): Rect => ({ left: left + column * (width + gapX), top: top + row * (height + gapY), width, height });
+  const left = dockRoom + (screen.width - dockRoom - right - 3 * width - 2 * gapX) / 2, top = (screen.height - 3 * height - 2 * gapY) / 2;
+  const cell = (column: number, row: number): Rect => ({ left: left + column * (width + gapX), top: top + row * (height + gapY), width, height });
+  return { cell, quick: right ? { left: screen.width - right, top: 0, width: right, height: screen.height } : undefined };
 }
 
 function state(): FromHost {
-  const cell = layout();
+  const { cell, quick } = layout();
   const items = windows.map((example): Item => {
     const workspace = example.everywhere ? active : example.workspace;
     const origin = cell(...spots[workspace - 1]!), part = example.maximized ? place(0, 0, 1, 1) : example.place;
@@ -62,7 +75,7 @@ function state(): FromHost {
   const settings: Settings = { middle: option("MiddleClickAction") as Settings["middle"], shiftMiddle: "pin", quickKey: "LControl", stickyKey: "LShift", color: "#2080dd", pinned: "#aaccff", outline: Boolean(option("OutlineActiveWindow")), buttons: ["move", "pin", "minimize", "maximize", "close"], menuOpen: option("OverviewMenuOpen") as Settings["menuOpen"], options };
   drawPictures(spots.map(spot => cell(...spot)), items);
   const scale = devicePixelRatio || 1, scaled = (rect: Rect): Rect => ({ left: rect.left * scale, top: rect.top * scale, width: rect.width * scale, height: rect.height * scale });
-  return { type: "state", state: { height: innerHeight * scale, center: scaled(cell(1, 1)), items: items.map(item => ({ ...item, rect: scaled(item.rect) })), settings, cells: spots.map((spot, idx) => ({ workspace: idx + 1, rect: scaled(cell(...spot)), name: looks.get(idx + 1)?.name ?? "", color: looks.get(idx + 1)?.color ?? "", active: idx + 1 === active })) } };
+  return { type: "state", state: { height: innerHeight * scale, center: scaled(cell(1, 1)), items: items.map(item => ({ ...item, rect: scaled(item.rect) })), settings, cells: spots.map((spot, idx) => ({ workspace: idx + 1, rect: scaled(cell(...spot)), name: looks.get(idx + 1)?.name ?? "", color: looks.get(idx + 1)?.color ?? "", active: idx + 1 === active })), quick: quick && { rect: scaled(quick), items: quickItems } } };
 }
 
 // The live pictures lie below the page. Here plain square rectangles with a title bar take their place, smaller by the frame as the live ones.
@@ -101,12 +114,16 @@ function run({ name, id, workspace, value, color }: Extract<ToHost, { type: "com
   else if (name === "open" && target) { focused = target.id; active = target.workspace; target.minimized = false; }
   else if (name === "tile") { const list = inWorkspace(workspace).filter(example => !example.minimized), columns = Math.ceil(Math.sqrt(list.length)), rows = Math.ceil(list.length / columns); list.forEach((example, idx) => { example.maximized = false; example.place = place(idx % columns / columns, Math.floor(idx / columns) / rows, 1 / columns, 1 / rows); }); }
   else if (name === "place" && target) { const [left, top, right, bottom] = value as number[]; target.maximized = false; target.place = place(left!, top!, right! - left!, bottom! - top!); }
+  else if (name === "quick") { const item = quickItems[Number(value)]; if (item?.kind === "toggle") item.on = !item.on; else console.log("Haribol! runs", item?.label, "and closes the overview"); }
+  else if (name === "quick-add") quickItems.splice(quickItems.length - 2, 0, { kind: value === "folder" ? "folder" : value === "file" ? "file" : "app", label: `New ${value}` });
+  else if (name === "quick-remove") quickItems = quickItems.filter((_, idx) => idx !== Number(value));
+  else if (name === "quick-move") { const [from, step] = String(value).split(",").map(Number) as [number, number]; const [moved] = quickItems.splice(from, 1); quickItems.splice(from + step, 0, moved!); }
   else return;
   post(state());
 }
 
 handleMessages(message => {
-  if (message.type === "ready") { post(state()); for (const { id } of windows) post({ type: "icon", id, url: icon(id) }); post({ type: "show" }); }
+  if (message.type === "ready") { post(state()); for (const { id } of windows) post({ type: "icon", id, url: icon(id) }); quickItems.forEach((item, idx) => { if (item.kind === "app") post({ type: "icon", id: quickIconId(idx), url: icon(idx + 20) }); }); post({ type: "show" }); }
   else if (message.type === "command") run(message);
   else if (message.type === "setting") { const entry = options.find(candidate => candidate.key === message.key); if (entry) { entry.value = message.value; post(state()); } }
   else if (message.type === "press" && message.button === 0) { const target = find(message.id); active = target?.workspace ?? message.workspace; if (target) { focused = target.id; target.minimized = false; } post(state()); }

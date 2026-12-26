@@ -18,8 +18,8 @@ const toPage = (rect: Rect): Rect => ({ left: scaled(rect.left), top: scaled(rec
 
 function converted(message: FromHost): FromHost {
   if (message.type === "state") {
-    const { height, cells, center, items, settings } = message.state;
-    return { type: "state", state: { settings, height: scaled(height), center: toPage(center), cells: cells.map(cell => ({ ...cell, rect: toPage(cell.rect) })), items: items.map(item => ({ ...item, rect: toPage(item.rect) })) } };
+    const { height, cells, center, items, settings, quick } = message.state;
+    return { type: "state", state: { settings, height: scaled(height), center: toPage(center), cells: cells.map(cell => ({ ...cell, rect: toPage(cell.rect) })), items: items.map(item => ({ ...item, rect: toPage(item.rect) })), quick: quick && { ...quick, rect: toPage(quick.rect) } } };
   }
   if (message.type === "drag" && message.drag) return { type: "drag", drag: { ...message.drag, left: scaled(message.drag.left), top: scaled(message.drag.top), guides: message.drag.guides.map(toPage), rects: Object.fromEntries(Object.entries(message.drag.rects).map(([id, rect]) => [id, toPage(rect)])) } };
   if (message.type === "menu") return { ...message, left: scaled(message.left), top: scaled(message.top) };

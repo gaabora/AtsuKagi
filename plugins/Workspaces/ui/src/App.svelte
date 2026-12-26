@@ -2,6 +2,7 @@
   import { tick } from "svelte";
   import { provideKomandirUiHost } from "@karatala/ui/host.ts";
   import Center from "./Center.svelte";
+  import QuickPanel from "./QuickPanel.svelte";
   import MapMenu from "./MapMenu.svelte";
   import Tools from "./Tools.svelte";
   import { listen, rectToScreen, send, toScreen, type FromHost, type Menu } from "./host.ts";
@@ -151,7 +152,7 @@
       toolMenu = undefined;
       return;
     }
-    if ((event.target as Element).closest(".tools, .ui-context-surface, [data-ui-overlay]")) return;
+    if ((event.target as Element).closest(".tools, .quick, .ui-context-surface, [data-ui-overlay]")) return;
     if (menu) {
       event.preventDefault();
       menu = undefined;
@@ -258,6 +259,7 @@
         </div>
       {/if}
     {/each}
+    {#if map.quick}<QuickPanel quick={map.quick} {icons} />{/if}
     <aside style={box(map.center)}>
       <Center bind:this={center} bind:query bind:isSettings {title} {status} {hints} options={map.settings.options} {icons} {results} {chosen}
         onChoose={item => { target = item ? { kind: "window", id: item.id, workspace: item.workspace } : { kind: "none" }; }} onOpen={item => send({ type: "command", name: "open", id: item.id, workspace: item.workspace })} />
