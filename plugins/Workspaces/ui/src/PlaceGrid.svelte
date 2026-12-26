@@ -25,5 +25,5 @@
   .grid { display: grid; grid-template-columns: repeat(3, auto); gap: 4px; }
   .grid :global(.ui-button.ui-button.ui-button.ui-button) { justify-content: center; height: auto; padding: 5px; }
   svg { fill: none; stroke: currentColor; stroke-width: 1.4; }
-  .part { fill: var(--theme-workbench-accent); stroke: none; }
+  .part { fill: var(--karatala-color-accent); stroke: none; }
 </style>

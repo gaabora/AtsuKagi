@@ -21,9 +21,9 @@
 
 <style>
   .look { display: grid; gap: 8px; padding: 6px 8px; }
-  input { width: 100%; height: 27px; padding: 0 8px; border: 0; border-radius: var(--karatala-radius-field, 6px); outline: none; background: var(--theme-workbench-input); color: inherit; }
-  input:focus { box-shadow: inset 0 -2px 0 var(--theme-workbench-accent); }
+  input { width: 100%; height: 27px; padding: 0 8px; border: 0; border-radius: var(--karatala-radius-field, 6px); outline: none; background: var(--karatala-color-field); color: inherit; }
+  input:focus { box-shadow: inset 0 -2px 0 var(--karatala-color-accent); }
   .colors { display: flex; gap: 4px; }
   .colors :global(button.swatch.swatch) { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 4px; background: var(--swatch, var(--theme-workbench-raised)); color: inherit; cursor: pointer; }
-  .colors :global(button.swatch.chosen) { box-shadow: inset 0 0 0 2px var(--theme-workbench-foreground); }
+  .colors :global(button.swatch.chosen) { box-shadow: inset 0 0 0 2px var(--karatala-color-text); }
 </style>

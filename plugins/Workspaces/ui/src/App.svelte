@@ -299,10 +299,10 @@
   /* Without an outline the square corners of the live pictures are still covered, in the black of the map. */
   section::before { --size: calc(var(--radius) - var(--frame)); --corner: transparent calc(var(--size) - .5px), var(--color, #000) var(--size); position: absolute; inset: 0; content: ""; pointer-events: none;
     background: radial-gradient(circle at 100% 100%, var(--corner)) 0 0, radial-gradient(circle at 0 100%, var(--corner)) 100% 0, radial-gradient(circle at 100% 0, var(--corner)) 0 100%, radial-gradient(circle at 0 0, var(--corner)) 100% 100%; background-repeat: no-repeat; background-size: var(--size) var(--size); }
-  section.active { --color: var(--theme-workbench-accent); }
+  section.active { --color: var(--karatala-color-accent); }
   section:is(.active, .hovered) { background: transparent; }
   main.swaps { cursor: grabbing; }
-  section.swapped { --color: var(--theme-workbench-accent); background: color-mix(in srgb, var(--theme-workbench-accent) 25%, transparent); }
+  section.swapped { --color: var(--karatala-color-accent); background: color-mix(in srgb, var(--karatala-color-accent) 25%, transparent); }
   .name { position: absolute; z-index: 1; top: 0; left: 50%; max-width: 80%; padding: 0 12px 4px; overflow: hidden; border-radius: 0 0 8px 8px; background: var(--color, var(--theme-workbench-border)); color: #fff; text-overflow: ellipsis; white-space: pre; transform: translateX(-50%); }
   .frames { inset: 0; width: 100%; height: 100%; pointer-events: none; }
   .frame { --mark: #aaa; fill: none; stroke: #181818; }
@@ -310,18 +310,18 @@
   .frame.last, .mark { stroke: var(--mark); }
   .frame.pinned { stroke: var(--pinned); }
   .frame.bare { stroke: none; }
-  .frame.goal { stroke: var(--theme-workbench-accent); }
+  .frame.goal { stroke: var(--karatala-color-accent); }
   /* The search leaves these out. */
   .frame.out { fill: rgb(0 0 0 / 70%); }
   .label.out { opacity: .2; }
   .label { z-index: 1000; display: grid; justify-items: center; gap: 3px; width: max-content; max-width: 150px; }
   .icon { width: 32px; height: 32px; }
   .icon img { width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 1px 2px rgb(0 0 0 / 60%)); }
-  .title { display: -webkit-box; max-width: 100%; overflow: hidden; border: solid transparent; border-width: 2px 8px 3px; border-radius: 8px; background: color-mix(in srgb, var(--theme-workbench-background) 88%, transparent) border-box; font-size: var(--ui-font-small); line-height: 1.25; text-align: center; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+  .title { display: -webkit-box; max-width: 100%; overflow: hidden; border: solid transparent; border-width: 2px 8px 3px; border-radius: 8px; background: color-mix(in srgb, var(--karatala-color-background) 88%, transparent) border-box; font-size: var(--ui-font-small); line-height: 1.25; text-align: center; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
   .icon-only .title { display: none; }
-  .icon-only.goal .icon { border-radius: 6px; outline: 2px solid var(--theme-workbench-accent); outline-offset: 2px; }
+  .icon-only.goal .icon { border-radius: 6px; outline: 2px solid var(--karatala-color-accent); outline-offset: 2px; }
   .row-title { z-index: 1003; display: grid; justify-items: center; width: 260px; transform: translate(-50%, calc(-100% - 6px)); pointer-events: none; }
-  .group { z-index: 1000; border-radius: 8px; background: color-mix(in srgb, var(--theme-workbench-background) 88%, transparent); }
+  .group { z-index: 1000; border-radius: 8px; background: color-mix(in srgb, var(--karatala-color-background) 88%, transparent); }
   .minimized { opacity: .65; }
   .dragged { z-index: 1001; }
   .away { visibility: hidden; }
@@ -329,7 +329,7 @@
   .label > * { transition: opacity 120ms 150ms; }
   .label.hush { pointer-events: none; }
   .label.hush > * { opacity: 0; transition-delay: 0s; }
-  .lifted-frame { border: var(--frame) solid var(--theme-workbench-accent); border-radius: var(--radius); }
+  .lifted-frame { border: var(--frame) solid var(--karatala-color-accent); border-radius: var(--radius); }
   .guide { z-index: 1000; min-width: 2px; min-height: 2px; background: var(--guide); pointer-events: none; }
-  aside { display: grid; grid-template-rows: auto 1fr auto; gap: 10px; justify-items: center; padding: 14px 18px; border-radius: calc(var(--radius) - var(--frame)); background: var(--theme-workbench-surface); text-align: center; }
+  aside { display: grid; grid-template-rows: auto 1fr auto; gap: 10px; justify-items: center; padding: 14px 18px; border-radius: calc(var(--radius) - var(--frame)); background: var(--karatala-color-surface); text-align: center; }
 </style>

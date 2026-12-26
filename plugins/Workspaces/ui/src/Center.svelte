@@ -87,15 +87,15 @@
 <style>
   .close { position: absolute; top: 8px; right: 8px; }
   header { display: flex; align-items: center; gap: 6px; width: min(520px, 100%); }
-  .search { display: flex; flex: 1; align-items: center; gap: 8px; height: 34px; padding: 0 8px 0 10px; border-radius: 8px; background: var(--theme-workbench-input); color: var(--theme-workbench-muted); }
-  .search:focus-within { outline: 1px solid var(--theme-workbench-accent); }
-  input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: none; background: transparent; color: var(--theme-workbench-foreground); }
+  .search { display: flex; flex: 1; align-items: center; gap: 8px; height: 34px; padding: 0 8px 0 10px; border-radius: 8px; background: var(--karatala-color-field); color: var(--karatala-color-muted); }
+  .search:focus-within { outline: 1px solid var(--karatala-color-accent); }
+  input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: none; background: transparent; color: var(--karatala-color-text); }
   .body { display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 8px; width: 100%; min-height: 0; overflow-y: auto; }
   h1 { max-height: 2.6em; margin: 0; overflow: hidden; font-size: 20px; font-weight: var(--ui-weight-strong); line-height: 1.3; overflow-wrap: anywhere; }
-  p { min-height: 1.35em; margin: 0; color: var(--theme-workbench-muted); }
+  p { min-height: 1.35em; margin: 0; color: var(--karatala-color-muted); }
   .results { align-self: center; width: min(720px, 100%); margin-bottom: auto; }
   .result { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 10px; border-radius: 6px; text-align: left; cursor: pointer; }
-  .result.chosen { background: var(--theme-workbench-accent); color: #fff; }
+  .result.chosen { background: var(--karatala-color-accent); color: #fff; }
   .result img { width: 20px; height: 20px; object-fit: contain; }
   .title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .number { opacity: .7; }

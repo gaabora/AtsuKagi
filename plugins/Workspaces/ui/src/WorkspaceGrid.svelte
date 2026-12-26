@@ -17,6 +17,6 @@
 
 <style>
   .grid { display: grid; grid-template-columns: repeat(3, auto); gap: 4px; }
-  .grid :global(.ui-button.ui-button.ui-button.ui-button) { flex-direction: column; justify-content: center; gap: 0; width: 72px; height: 42px; padding: 5px; background: color-mix(in srgb, var(--workspace, var(--theme-workbench-foreground)) 22%, transparent); }
+  .grid :global(.ui-button.ui-button.ui-button.ui-button) { flex-direction: column; justify-content: center; gap: 0; width: 72px; height: 42px; padding: 5px; background: color-mix(in srgb, var(--workspace, var(--karatala-color-text)) 22%, transparent); }
   .grid :global(.ui-menu-caption) { max-width: 100%; font-size: var(--ui-font-small); }
 </style>

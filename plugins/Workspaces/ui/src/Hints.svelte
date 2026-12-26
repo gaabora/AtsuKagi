@@ -24,8 +24,8 @@
 </div>
 
 <style>
-  .hints { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 18px; color: var(--theme-workbench-muted); }
+  .hints { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 18px; color: var(--karatala-color-muted); }
   .hint { display: inline-flex; align-items: center; gap: 5px; min-height: 24px; white-space: nowrap; }
   svg { fill: none; stroke: currentColor; stroke-width: 1.4; }
-  .pressed { fill: var(--theme-workbench-accent); stroke: none; }
+  .pressed { fill: var(--karatala-color-accent); stroke: none; }
 </style>

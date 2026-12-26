@@ -71,10 +71,10 @@
 </div>
 
 <style>
-  .tools { position: absolute; z-index: 1002; display: flex; align-items: center; justify-content: center; border-radius: 8px; background: var(--theme-workbench-surface); box-shadow: 0 1px 6px rgb(0 0 0 / 50%); }
+  .tools { position: absolute; z-index: 1002; display: flex; align-items: center; justify-content: center; border-radius: 8px; background: var(--karatala-color-surface); box-shadow: 0 1px 6px rgb(0 0 0 / 50%); }
   .tool > :global(.ui-button.ui-button) { width: 28px; height: 28px; }
   /* A pin that is on keeps its button, in the accent color. */
-  .tool.on > :global(.ui-button.ui-button) { color: var(--theme-workbench-accent); }
+  .tool.on > :global(.ui-button.ui-button) { color: var(--karatala-color-accent); }
   .handle > :global(.ui-button.ui-button) { cursor: grab; }
   /* No gap to the toolbar, so the pointer does not lose the choices on its way. */
   .tools .choices { position: absolute; top: 100%; right: 0; display: none; max-width: none; }

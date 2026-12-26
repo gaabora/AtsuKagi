@@ -9,4 +9,4 @@
 }
 :root :is(button, input) { font: inherit; }
 * { box-sizing: border-box; user-select: none; }
-html, body { height: 100%; margin: 0; overflow: hidden; background: transparent; color: var(--theme-workbench-foreground); }
+html, body { height: 100%; margin: 0; overflow: hidden; background: transparent; color: var(--karatala-color-text); }
