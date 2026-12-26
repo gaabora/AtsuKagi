@@ -1,7 +1,7 @@
 <script lang="ts">
   // Renders one settings field descriptor, as SettingsFormRenderer.renderField does in the current WebView.
   import Switch from "@karatala/ui/UiSwitch.svelte";
-  import Dropdown from "@karatala/ui/UiDropdown.svelte";
+  import ChoiceControl from "./ChoiceControl.svelte";
   import ColorPicker from "@karatala/ui/UiColorPicker.svelte";
   import { tick } from "svelte";
   import Button from "@karatala/ui/UiButton.svelte";
@@ -51,7 +51,7 @@
   const decimals = $derived(`${step}`.split(".")[1]?.length ?? 0);
   const selectOptions = $derived.by(() => {
     const list = Array.isArray(field.options) && field.options.length ? field.options : [{ value: field.value ?? field.default ?? "", label: `${field.value ?? field.default ?? ""}` }];
-    return list.map(option => ({ value: `${option.value ?? ""}`, label: `${option.label ?? option.value ?? ""}` }));
+    return list.map(option => ({ value: `${option.value ?? ""}`, label: `${option.label ?? option.value ?? ""}`, icon: option.icon, short: option.short }));
   });
   /** The reset button goes away with the changed value, so the focus moves to the control. */
   async function resetField(button: HTMLElement): Promise<void> {
@@ -158,10 +158,9 @@
   <div class="setting-control">
     {#if control === "switch" || control === "checkbox"}
       <Switch compact {label} {checked} aria-describedby={describedBy} onChange={next => onSave(next)} />
-    {:else if control === "select"}
-      <Dropdown {label} value={textValue} options={selectOptions} placeholder={textValue || "Choose"} onChange={next => onSave(next)} />
-    {:else if control === "segmented"}
-      <SegmentedControl {label} value={textValue} options={selectOptions} onChange={next => onSave(next)} />
+    {:else if control === "select" || control === "segmented"}
+      <!-- Segments when the few choices fit in the control column, the dropdown otherwise (fields/choices.ts). The reserve keeps room for the reset button, so the control stays the same when a value is chosen. -->
+      <ChoiceControl {label} value={textValue} options={selectOptions} field={{ type: field.type, choice: control === "segmented" ? "segments" : field.choice }} placeholder={textValue || "Choose"} reserve={30} onChange={next => { void onSave(next); }} />
     {:else if control === "color"}
       <div class="color-control">
         {#if namedColor}<SegmentedControl {label} value={textValue ? "color" : ""} options={[{ value: "", label: field.defaultLabel! }, { value: "color", label: "Color" }]} onChange={next => onSave(next ? `${field.default ?? ""}` : "")} />{/if}
@@ -216,6 +215,7 @@
   .setting-control input[aria-invalid="true"] { box-shadow: inset 0 0 0 1px var(--delete); }
   .setting-control > input { width: 100%; }
   .setting-control :global(.ui-dropdown) { width: 100%; }
+  .setting-control > :global(.choice-control.is-segments) { width: auto; }
   .key-list { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px 6px; }
   .path-control { display: flex; gap: 6px; width: 100%; }
   .path-control input { flex: 1; min-width: 0; }
@@ -226,4 +226,7 @@
   .number-control :global(.ui-number-stepper) { width: 100%; }
   .setting-error { grid-column: 1 / -1; margin: 0; color: var(--delete); font-size: var(--ui-font-small); }
   @media (max-width: 560px) { .setting-row { grid-template-columns: minmax(0, 1fr); } .setting-control { justify-content: flex-start; } }
+  /* The same in a narrow card. A path row needs more room: its field is wide. */
+  @container (max-width: 480px) { .setting-row { grid-template-columns: minmax(0, 1fr); } .setting-control { justify-content: flex-start; } }
+  @container (max-width: 620px) { .setting-row[data-control="path"] { grid-template-columns: minmax(0, 1fr); } .setting-row[data-control="path"] .setting-control { justify-content: flex-start; } }
 </style>

@@ -2,7 +2,11 @@
 
 export type FieldValue = string | number | boolean;
 
-export interface FieldOption { value: FieldValue; label?: string }
+/**
+ * One choice of a field. label is the full name: the tooltip and the name for screen readers.
+ * icon (optional) names an icon of fields/choices.ts, shown in a segment instead of the text. short (optional) is a shorter text for a segment.
+ */
+export interface FieldOption { value: FieldValue; label?: string; icon?: string; short?: string }
 
 export interface FieldDescriptor {
   key: string;
@@ -15,6 +19,8 @@ export interface FieldDescriptor {
   value?: FieldValue;
   default?: FieldValue;
   options?: FieldOption[];
+  /** "list" keeps the dropdown for a list that can grow, such as installed layouts; "segments" asks for segments when they fit. Without it fields/choices.ts decides. */
+  choice?: string;
   validation?: { min?: number; max?: number; step?: number; required?: boolean };
   step?: number;
   section?: string;

@@ -516,6 +516,10 @@ class AKApp extends AKBase {
         ; "keyKind" (modifiers, key or keys) asks the new settings window for a key control and keeps "control" for the old one, which does not know it.
         if (fieldDesc.Has("keyKind"))
           field["keyKind"] := fieldDesc["keyKind"]
+        ; "choice": "list" keeps a dropdown in the new settings window for a list that can grow; "segments" asks for segments when they fit.
+        ; An option can also have "icon" (a name of ui/src/fields/choices.ts) and "short" (shorter text); options go to the page as they are.
+        if (fieldDesc.Has("choice"))
+          field["choice"] := fieldDesc["choice"]
         section["fields"].Push(field)
       }
       
