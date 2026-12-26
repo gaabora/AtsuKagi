@@ -10,8 +10,8 @@ use crate::{Rect, WindowId};
 
 /// The column and the row of each workspace on the plane, from workspace 1 to 8. The middle of the map has no workspace.
 pub const CELLS: [(i32, i32); 8] = [(1, 0), (2, 0), (2, 1), (2, 2), (1, 2), (0, 2), (0, 1), (0, 0)];
-/// Between the workspaces, in pixels of the map, when the settings have none.
-pub const GAP: i32 = 16;
+/// Between the workspaces and at the screen edges, in pixels of the page (96 DPI), when the settings have none.
+pub const GAP: i32 = 40;
 /// The frame of a window is inside its rectangle on the map, so its picture is smaller by this much.
 pub const FRAME: f64 = 4.0;
 

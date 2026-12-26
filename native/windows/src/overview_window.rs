@@ -31,8 +31,6 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 const PAGE: &str = "plugins/Workspaces/ui/dist/index.html";
-/// A toolbar of a workspace outside it needs this much room between the rows, in pixels of the page.
-const TOOLBAR_ROOM: f64 = 44.0;
 /// A program needs some time to close or minimize its window.
 const REFRESH_MS: u64 = 250;
 const WINDOW_BUTTONS: [&str; 6] = ["Move", "Everywhere", "Pin", "Minimize", "Maximize", "Close"];
@@ -93,7 +91,6 @@ fn wide(text: &str) -> Vec<u16> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct OverviewSettings {
     pub gap: i32,
-    pub toolbar: String,
     pub menu_open: String,
     pub middle: String,
     pub shift_middle: String,
@@ -128,7 +125,6 @@ impl OverviewSettings {
         };
         OverviewSettings {
             gap: number("OverviewGap", GAP).clamp(0, 200),
-            toolbar: text("Workspaces", "OverviewToolbar", "Auto"),
             menu_open: text("Workspaces", "OverviewMenuOpen", "Click"),
             middle: text("Workspaces", "MiddleClickAction", "close"),
             shift_middle: text("Workspaces", "ShiftMiddleClickAction", "pin"),
@@ -159,7 +155,6 @@ impl OverviewSettings {
             ("outline", i32::from(self.outline).into()),
             ("buttons", self.buttons.iter().map(|name| name.as_str().into()).collect::<Vec<Json>>().into()),
             ("options", Vec::new().into()),
-            ("toolbar", self.toolbar.as_str().into()),
             ("menuOpen", self.menu_open.as_str().into()),
         ])
     }
@@ -219,9 +214,10 @@ fn read_insets(hwnd: Hwnd) -> Option<(i32, i32, i32, i32)> {
 /// Reads the windows of all workspaces for the map. `insets` keeps the invisible borders of each window, because a minimized or hidden window does not tell them.
 pub fn read_scene(switcher: &mut Switcher, windows: &WindowsWorkspaceWindows, settings: &OverviewSettings, insets: &mut HashMap<WindowId, (i32, i32, i32, i32)>) -> OverviewScene {
     let screen = whole_screen();
-    let is_toolbar_outside = settings.toolbar != "Inside";
     let scale = f64::from(unsafe { GetDpiForSystem() }.max(96)) / 96.0;
-    let map = Map { screen, gap_x: settings.gap, gap_y: if is_toolbar_outside { settings.gap.max((TOOLBAR_ROOM * scale).round() as i32) } else { settings.gap } };
+    // One gap in all directions. The toolbar of a workspace lies in it.
+    let gap = (f64::from(settings.gap) * scale).round() as i32;
+    let map = Map { screen, gap_x: gap, gap_y: gap };
     let monitors: Vec<(i32, i32, i32, i32)> = windows.monitors().iter().filter_map(|monitor| {
         let numbers: Vec<i32> = monitor.bounds.split(',').filter_map(|part| part.trim().parse().ok()).collect();
         (numbers.len() == 4).then(|| (numbers[0], numbers[1], numbers[2], numbers[3]))
@@ -1145,6 +1141,6 @@ mod tests {
         assert_eq!((code_of_name("LCtrl"), code_of_name("LShift"), code_of_name("no key")), (0xA2, 0xA0, 0));
         assert_eq!((workspace_in(1), workspace_in(3), workspace_in(9), workspace_in(5)), (Some(1), Some(2), Some(8), None));
         let page = settings.page_json();
-        assert_eq!((page.text_of("pinned"), page.text_of("color"), page.text_of("toolbar"), page.number_of("outline")), ("#AACCFF", "#2080DD", "Auto", Some(1.0)));
+        assert_eq!((page.text_of("pinned"), page.text_of("color"), page.get("toolbar"), page.number_of("outline")), ("#AACCFF", "#2080DD", None, Some(1.0)));
     }
 }
