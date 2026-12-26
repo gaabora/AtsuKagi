@@ -4,10 +4,8 @@
 ; The map is one big plane: each workspace is a full-size screen on it. A camera looks at the plane. Open and close only move the camera, so the end of a zoom is exactly the real desktop.
 class WorkspaceOverview {
   static CELLS := [[1, 0], [2, 0], [2, 1], [2, 2], [1, 2], [0, 2], [0, 1], [0, 0]]
-  ; Between the workspaces, in pixels of the map, when the settings have none (OverviewGap). Two frames fit there.
-  static GAP := 16
-  ; A toolbar of a workspace outside it needs this much room (in pixels of the page) between the rows: `workspaceTools` in ui/src/model.ts and 4 px on each side.
-  static TOOLBAR_ROOM := 44
+  ; Between the workspaces and at the screen edges, in pixels of the page (96 DPI), when the settings have none (OverviewGap). The upright toolbar at the left of a workspace (32 px, `workspaceToolsWidth` in ui/src/model.ts) fits there with 4 px on each side.
+  static GAP := 40
   ; The frame of a window is inside its rectangle, so its picture is smaller by this much. `frameWidth` in ui/src/model.ts must be the same.
   static FRAME := 4
   static DRAG_START := 6
@@ -119,11 +117,10 @@ class WorkspaceOverview {
     }
   }
 
-  ; A toolbar outside its workspace gets its room between the rows, so nothing moves when it comes.
+  ; One gap in all directions. The toolbar of a workspace lies in it, so nothing moves when it comes.
   _readGaps() {
     gap := this._settings.HasOwnProp("Gap") ? this._settings.Gap : WorkspaceOverview.GAP
-    isOutside := !this._settings.HasOwnProp("Toolbar") || this._settings.Toolbar != "Inside"
-    this._gapX := gap, this._gapY := isOutside ? Max(gap, Round(WorkspaceOverview.TOOLBAR_ROOM * A_ScreenDPI / 96)) : gap
+    this._gapX := this._gapY := Round(gap * A_ScreenDPI / 96)
   }
 
   _destroy() {
@@ -252,7 +249,7 @@ class WorkspaceOverview {
         continue
       items.Push(Map("id", item.Hwnd, "workspace", item.Workspace, "rect", this._pageRect(this._toScreen(camera, this._itemRect(item))), "title", item.Title, "minimized", item.Window.Minimized, "pinned", item.Pinned, "full", item.Full, "framed", item.Framed, "focused", item.Hwnd = this._switcher.LastFocusOf(item.Workspace), "labelled", item.Labelled, "covered", item.HasOwnProp("Covered"), "maximized", item.Window.Maximized, "everywhere", item.Window.Everywhere, "always", this.IsProgramEverywhere && this.IsProgramEverywhere.Call(item.Hwnd) ? 1 : 0, "app", item.App))
     }
-    settings := Map("middle", this._settings.Middle, "shiftMiddle", this._settings.ShiftMiddle, "quickKey", this._settings.QuickKey, "stickyKey", this._settings.StickyKey, "color", "#" this._settings.Color, "pinned", "#" this._settings.Pinned, "outline", this._settings.Outline ? 1 : 0, "buttons", this._settings.Buttons, "options", this._settings.Options, "toolbar", this._settings.HasOwnProp("Toolbar") ? this._settings.Toolbar : "Auto", "menuOpen", this._settings.HasOwnProp("MenuOpen") ? this._settings.MenuOpen : "Click")
+    settings := Map("middle", this._settings.Middle, "shiftMiddle", this._settings.ShiftMiddle, "quickKey", this._settings.QuickKey, "stickyKey", this._settings.StickyKey, "color", "#" this._settings.Color, "pinned", "#" this._settings.Pinned, "outline", this._settings.Outline ? 1 : 0, "buttons", this._settings.Buttons, "options", this._settings.Options, "menuOpen", this._settings.HasOwnProp("MenuOpen") ? this._settings.MenuOpen : "Click")
     this._view.Post("state", "state", Map("cells", cells, "height", this._screen.Height, "center", this._pageRect(this._toScreen(camera, this._planeRect(1, 1))), "items", items, "settings", settings))
   }
 

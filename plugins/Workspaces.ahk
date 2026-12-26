@@ -32,8 +32,7 @@ class Workspaces extends AKPlugin {
       "config", [
         Map("key", "SwitchModifier", "label", "Switch keys", "description", "Hold these keys and press W, A, S, D, or two of them for a corner", "type", "string", "keyKind", "modifiers", "default", "!+", "section", "Workspaces"),
         Map("key", "OverviewAnimationMs", "label", "Overview open and close time (ms)", "description", "How long the overview zooms in and out. Zero opens and closes it at once", "type", "integer", "control", "range", "default", 150, "validation", Map("min", 0, "max", 500, "step", 10), "section", "Workspaces"),
-        Map("key", "OverviewGap", "label", "Overview gap (px)", "description", "The space between the workspaces of the overview. From the next open", "type", "integer", "control", "range", "default", 16, "validation", Map("min", 4, "max", 48, "step", 2), "section", "Workspaces"),
-        Map("key", "OverviewToolbar", "label", "Workspace toolbar", "description", "Where the toolbar of the workspace under the pointer is. Auto: above the top row, below the others. Outside a workspace it covers no window, and the overview keeps room for it", "type", "string", "control", "select", "options", [Map("value", "Auto", "label", "Auto"), Map("value", "Above", "label", "Above the workspace"), Map("value", "Below", "label", "Below the workspace"), Map("value", "Inside", "label", "Inside, at the bottom right")], "default", "Auto", "section", "Workspaces"),
+        Map("key", "OverviewGap", "label", "Overview gap (px)", "description", "The space between the workspaces of the overview and at the screen edges, the same in all directions. The toolbar of a workspace stands upright in the gap at its left and needs 40. From the next open", "type", "integer", "control", "range", "default", 40, "validation", Map("min", 4, "max", 80, "step", 2), "section", "Workspaces"),
         Map("key", "OverviewMenuOpen", "label", "Open the ... menus", "description", "In the overview: the more menu of a window and the menus of the workspace toolbar. A click outside or Esc closes them", "type", "string", "control", "select", "options", [Map("value", "Click", "label", "On a click"), Map("value", "Hover", "label", "Under the pointer")], "default", "Click", "section", "Workspaces"),
         Map("key", "TrayIcon", "label", "Workspace icon in the tray", "description", "A second tray icon: an arrow from the middle towards the current workspace, in its color. A click opens and closes the overview, the right click has the workspaces", "type", "boolean", "control", "checkbox", "default", true, "section", "Workspaces"),
         Map("key", "OutlineActiveWindow", "label", "Outline the active window", "description", "In the overview: white under the pointer, grey on the other workspaces", "type", "boolean", "control", "checkbox", "default", true, "section", "Workspaces"),
@@ -277,7 +276,6 @@ class Workspaces extends AKPlugin {
       Middle: this.Config["MiddleClickAction"],
       ShiftMiddle: this.Config["ShiftMiddleClickAction"],
       Gap: this.Config["OverviewGap"],
-      Toolbar: this.Config["OverviewToolbar"],
       MenuOpen: this.Config["OverviewMenuOpen"]
     }
   }

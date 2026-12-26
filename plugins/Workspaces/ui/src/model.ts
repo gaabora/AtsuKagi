@@ -7,7 +7,7 @@ export type Item = { id: number; workspace: number; rect: Rect; title: string; m
 export type MiddleAction = "none" | "close" | "minimize" | "pin";
 /** A setting of a plugin, as its descriptor has it, with the value of now. */
 export type Option = { plugin: string; key: string; label: string; description?: string; type: string; value: string | number; options?: { value: string; label: string }[]; validation?: { min?: number; max?: number; step?: number } };
-export type Settings = { middle: MiddleAction; shiftMiddle: MiddleAction; quickKey: string; stickyKey: string; color: string; pinned: string; outline: boolean; buttons: string[]; options: Option[]; toolbar: "Auto" | "Above" | "Below" | "Inside"; menuOpen: "Click" | "Hover" };
+export type Settings = { middle: MiddleAction; shiftMiddle: MiddleAction; quickKey: string; stickyKey: string; color: string; pinned: string; outline: boolean; buttons: string[]; options: Option[]; menuOpen: "Click" | "Hover" };
 export type MapState = { height: number; cells: Cell[]; center: Rect; items: Item[]; settings: Settings };
 export type Drag = { id: number; resize: boolean; left: number; top: number; size: string; guides: Rect[]; rects: Record<string, Rect> };
 export type Modifiers = { ctrl: boolean; shift: boolean; alt: boolean; meta: boolean };
@@ -20,8 +20,8 @@ export type Hint = { text: string; key?: string; mouse?: "left" | "middle" | "ri
 
 /** The strip at the bottom of a workspace for the icons of minimized and fully covered windows. */
 export const rowHeight = 44;
-/** The toolbar of a workspace is at the right end of that strip. */
-export const workspaceTools: Size = { width: 184, height: 36 };
+/** The upright toolbar of a workspace, in the gap at its left. `GAP` in WorkspaceOverview.ahk keeps room for it. */
+export const workspaceToolsWidth = 32;
 export const iconSize = 32;
 /** Frames of workspaces and windows. With this radius a frame covers the square corner of a live picture. */
 export const frameWidth = 4;
@@ -82,13 +82,13 @@ export function placeLabels(cells: Cell[], items: Item[], sizeOf: (id: number) =
       if (!item.minimized) blocked.push(item.rect);
     }
     const gap = 8;
-    const step = Math.min(iconSize + 6, (cell.width - workspaceTools.width - 2 * gap - 2 * gap * sets.length) / (row.length + sets.flat().length));
+    const step = Math.min(iconSize + 6, (cell.width - 2 * gap - 2 * gap * sets.length) / (row.length + sets.flat().length));
     row.forEach((id, idx) => places.set(id, { left: Math.round(cell.left + gap + idx * step), top: rowTop, iconOnly: true, inRow: true }));
     let start = cell.left + gap + row.length * step;
     let rest = sets.reduce((sum, set) => sum + set.length * step + gap, 0);
     for (const set of sets) {
       const width = set.length * step + gap;
-      const left = Math.round(Math.max(start, Math.min(middleOf(set) - width / 2, cell.left + cell.width - workspaceTools.width - rest)));
+      const left = Math.round(Math.max(start, Math.min(middleOf(set) - width / 2, cell.left + cell.width - rest)));
       const group: Group = { workspace, rect: { left, top: rowTop - 4, width: width - 2, height: iconSize + 8 }, ids: set.map(item => item.id), icons: [] };
       group.ids.forEach((id, idx) => {
         const iconLeft = Math.round(left + gap / 2 + 2 + idx * step);
@@ -135,15 +135,9 @@ export function windowTools({ rect }: Item, cell: Rect, count: number): Rect {
   return { left: Math.round(left), top: Math.round(Math.min(top, cell.top + cell.height - height)), width, height };
 }
 
-/** The row of each workspace on the map: 1, 2 and 8 are the top row. */
-const rowOf = (workspace: number) => [0, 0, 1, 2, 2, 2, 1, 0][workspace - 1] ?? 1;
-
-/** The toolbar of a workspace: outside the workspace above or below it (Auto: above the top row, below the others; Haribol! keeps the room there), or inside it at the right end of the row of icons. bridge: the side towards the workspace, so the pointer keeps it on its way. */
-export function workspaceToolsRect({ workspace, rect }: Cell, place: string): Rect & { bridge?: "up" | "down" } {
-  const left = rect.left + rect.width - workspaceTools.width - 4;
-  const isAbove = place === "Above" || (place === "Auto" && rowOf(workspace) === 0);
-  if (place === "Inside") return { left, top: rect.top + rect.height - workspaceTools.height - 4, ...workspaceTools };
-  return isAbove ? { left, top: rect.top - workspaceTools.height - 4, ...workspaceTools, bridge: "down" } : { left, top: rect.top + rect.height + 4, ...workspaceTools, bridge: "up" };
+/** The toolbar of a workspace stands upright in the gap at its left, as high as the workspace. Haribol! keeps the gap. bridge: the strip to the workspace, so the pointer keeps the toolbar on its way. */
+export function workspaceToolsRect({ rect }: Cell): Rect & { bridge: "right" } {
+  return { left: rect.left - workspaceToolsWidth - 4, top: rect.top, width: workspaceToolsWidth, height: rect.height, bridge: "right" };
 }
 
 /** While a drag changes a window, its label keeps its place in the picture. */

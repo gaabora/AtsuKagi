@@ -3,7 +3,7 @@
 import { handleMessages } from "./example-bridge.ts";
 import "./main.ts";
 import type { FromHost, ToHost } from "./host.ts";
-import type { Item, Option, Rect, Settings } from "./model.ts";
+import { frameWidth, type Item, type Option, type Rect, type Settings } from "./model.ts";
 
 const spots: [number, number][] = [[1, 0], [2, 0], [2, 1], [2, 2], [1, 2], [0, 2], [0, 1], [0, 0]];
 type Example = { id: number; workspace: number; title: string; app: string; place: Rect; minimized?: boolean; pinned?: boolean; maximized?: boolean; everywhere?: boolean; always?: boolean };
@@ -27,18 +27,17 @@ let focused = 1;
 let active = 1;
 const looks = new Map<number, { name: string; color: string }>([[1, { name: "Mail and chats", color: "49A84A" }], [4, { name: "Code", color: "E0903A" }], [6, { name: "Long workspace name for a small cell", color: "8E6BD8" }]]);
 const options: Option[] = [
-  { plugin: "Workspaces", key: "OverviewGap", label: "Gap between workspaces (px)", type: "integer", value: 16, validation: { min: 0, max: 80, step: 2 } },
-  { plugin: "Workspaces", key: "OverviewToolbar", label: "Workspace toolbar", type: "string", value: "Auto", options: ["Auto", "Above", "Below", "Inside"].map(value => ({ value, label: value })) },
+  { plugin: "Workspaces", key: "OverviewGap", label: "Gap between workspaces (px)", type: "integer", value: 40, validation: { min: 4, max: 80, step: 2 } },
   { plugin: "Workspaces", key: "OverviewMenuOpen", label: "Open the window menu", type: "string", value: "Click", options: ["Click", "Hover"].map(value => ({ value, label: value })) },
   { plugin: "Workspaces", key: "MiddleClickAction", label: "Middle click on a window", type: "string", value: "close", options: ["none", "close", "minimize", "pin"].map(value => ({ value, label: value })) },
   { plugin: "Workspaces", key: "OutlineActiveWindow", label: "Outline the active window", type: "boolean", value: 1 },
 ];
 const option = (key: string) => options.find(entry => entry.key === key)!.value;
 
-// As WorkspaceOverview.ahk: cells keep the shape of the screen, a toolbar outside the cells needs a larger gap between rows.
+// As WorkspaceOverview.ahk: cells keep the shape of the screen, with one gap between them and at the screen edges.
 function layout() {
   const screen = { width: innerWidth, height: innerHeight };
-  const gapX = Number(option("OverviewGap")), gapY = option("OverviewToolbar") === "Inside" ? gapX : Math.max(gapX, 44);
+  const gapX = Number(option("OverviewGap")), gapY = gapX;
   const zoom = Math.min((screen.width - 4 * gapX) / (3 * screen.width), (screen.height - 4 * gapY) / (3 * screen.height));
   const width = screen.width * zoom, height = screen.height * zoom;
   const left = (screen.width - 3 * width - 2 * gapX) / 2, top = (screen.height - 3 * height - 2 * gapY) / 2;
@@ -53,20 +52,22 @@ function state(): FromHost {
     const rect = { left: origin.left + part.left * origin.width, top: origin.top + part.top * origin.height, width: part.width * origin.width, height: part.height * origin.height };
     return { id: example.id, workspace, title: example.title, rect, minimized: Boolean(example.minimized), pinned: Boolean(example.pinned), full: Boolean(example.maximized), framed: !example.maximized, focused: example.id === focused, labelled: true, covered: false, maximized: Boolean(example.maximized), everywhere: Boolean(example.everywhere), always: Boolean(example.always), app: example.app };
   });
-  const settings: Settings = { middle: option("MiddleClickAction") as Settings["middle"], shiftMiddle: "pin", quickKey: "LControl", stickyKey: "LShift", color: "#2080dd", pinned: "#aaccff", outline: Boolean(option("OutlineActiveWindow")), buttons: ["move", "pin", "minimize", "maximize", "close"], toolbar: option("OverviewToolbar") as Settings["toolbar"], menuOpen: option("OverviewMenuOpen") as Settings["menuOpen"], options };
-  drawPictures(items);
+  const settings: Settings = { middle: option("MiddleClickAction") as Settings["middle"], shiftMiddle: "pin", quickKey: "LControl", stickyKey: "LShift", color: "#2080dd", pinned: "#aaccff", outline: Boolean(option("OutlineActiveWindow")), buttons: ["move", "pin", "minimize", "maximize", "close"], menuOpen: option("OverviewMenuOpen") as Settings["menuOpen"], options };
+  drawPictures(spots.map(spot => cell(...spot)), items);
   const scale = devicePixelRatio || 1, scaled = (rect: Rect): Rect => ({ left: rect.left * scale, top: rect.top * scale, width: rect.width * scale, height: rect.height * scale });
   return { type: "state", state: { height: innerHeight * scale, center: scaled(cell(1, 1)), items: items.map(item => ({ ...item, rect: scaled(item.rect) })), settings, cells: spots.map((spot, idx) => ({ workspace: idx + 1, rect: scaled(cell(...spot)), name: looks.get(idx + 1)?.name ?? "", color: looks.get(idx + 1)?.color ?? "", active: idx + 1 === active })) } };
 }
 
-// The live pictures lie below the page. Here plain rectangles with a title bar take their place.
+// The live pictures lie below the page. Here plain square rectangles with a title bar take their place, smaller by the frame as the live ones.
 const pictures = document.createElement("div");
 pictures.style.cssText = "position:fixed;inset:0;z-index:-1;pointer-events:none";
-document.documentElement.style.background = "linear-gradient(120deg, #46566e, #6b5a4a)";
-function drawPictures(items: Item[]) {
+document.documentElement.style.background = "#000";
+// As the live map, each workspace first gets a square picture of the desktop.
+function drawPictures(desktops: Rect[], items: Item[]) {
   if (!pictures.isConnected) document.body.prepend(pictures);
-  pictures.replaceChildren(...items.filter(item => !item.minimized).reverse().map(item => {
-    const frame = item.framed ? 1 : 0, { left, top, width, height } = item.rect, picture = document.createElement("div"), hue = item.id * 47 % 360;
+  const desktop = ({ left, top, width, height }: Rect) => { const picture = document.createElement("div"); picture.style.cssText = `position:absolute;left:${left}px;top:${top}px;width:${width}px;height:${height}px;background:linear-gradient(160deg, #2d3c52, #4a3f35)`; return picture; };
+  pictures.replaceChildren(...desktops.map(desktop), ...items.filter(item => !item.minimized).reverse().map(item => {
+    const frame = item.framed ? frameWidth : 0, { left, top, width, height } = item.rect, picture = document.createElement("div"), hue = item.id * 47 % 360;
     picture.style.cssText = `position:absolute;left:${left + frame}px;top:${top + frame}px;width:${width - 2 * frame}px;height:${height - 2 * frame}px;background:linear-gradient(hsl(${hue} 25% 22%) 0 10px, hsl(${hue} 18% 88%) 10px);background-clip:content-box`;
     return picture;
   }));

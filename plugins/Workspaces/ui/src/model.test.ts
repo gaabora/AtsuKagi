@@ -3,7 +3,7 @@ import { findPlace, findWindows, fitButtons, followDrag, framesOf, hintsFor, las
 
 const cell = { workspace: 1, rect: { left: 0, top: 0, width: 584, height: 240 }, name: "", color: "", active: true };
 const item = (id: number, left: number, width: number, more: Partial<Item> = {}): Item => ({ id, workspace: 1, title: "Title", rect: { left, top: 0, width, height: 200 }, minimized: false, pinned: false, full: false, framed: true, focused: false, labelled: true, covered: false, maximized: false, everywhere: false, app: "", ...more });
-const settings: Settings = { middle: "close", shiftMiddle: "pin", quickKey: "LControl", stickyKey: "LShift", color: "#fff", pinned: "#acf", outline: true, buttons: [], options: [], toolbar: "Auto", menuOpen: "Click" };
+const settings: Settings = { middle: "close", shiftMiddle: "pin", quickKey: "LControl", stickyKey: "LShift", color: "#fff", pinned: "#acf", outline: true, buttons: [], options: [], menuOpen: "Click" };
 const free = { ctrl: false, shift: false, alt: false, meta: false };
 const onWindow = { kind: "window", id: 1, workspace: 1 } as const;
 const texts = (...parameters: Parameters<typeof hintsFor>) => hintsFor(...parameters).map(hint => hint.text);
@@ -34,7 +34,7 @@ test("plates stay in the workspace and do not cover each other", () => {
   expect(rects[0]!.left).toBeGreaterThanOrEqual(0);
   expect(rects[1]!.left).toBeGreaterThan(rects[0]!.left + rects[0]!.width);
   expect(rects[2]!.left).toBeGreaterThan(rects[1]!.left + rects[1]!.width);
-  expect(rects[2]!.left + rects[2]!.width).toBeLessThanOrEqual(400);
+  expect(rects[2]!.left + rects[2]!.width).toBeLessThanOrEqual(cell.rect.width);
 });
 
 test("tiles do not overlap, and a window can join two sets", () => {
@@ -107,11 +107,6 @@ test("a small window keeps Close and the more menu, the smallest one only the mo
   expect(fitButtons(item(1, 0, 100), cell.rect, all)).toEqual(fitButtons(item(1, 0, 100), cell.rect, all));
 });
 
-test("the toolbar of a workspace is outside it: above the top row, below the others", () => {
-  const top = { ...cell, workspace: 1, rect: { left: 100, top: 50, width: 400, height: 200 } };
-  expect(workspaceToolsRect(top, "Auto")).toMatchObject({ top: 10, bridge: "down" });
-  expect(workspaceToolsRect({ ...top, workspace: 5 }, "Auto")).toMatchObject({ top: 254, bridge: "up" });
-  expect(workspaceToolsRect({ ...top, workspace: 5 }, "Above").top).toBe(10);
-  expect(workspaceToolsRect(top, "Inside")).toMatchObject({ top: 210, left: 312 });
-  expect(workspaceToolsRect(top, "Inside").bridge).toBeUndefined();
+test("the toolbar of a workspace is upright in the gap at its left, as high as the workspace", () => {
+  expect(workspaceToolsRect({ ...cell, rect: { left: 100, top: 50, width: 400, height: 200 } })).toEqual({ left: 64, top: 50, width: 32, height: 200, bridge: "right" });
 });

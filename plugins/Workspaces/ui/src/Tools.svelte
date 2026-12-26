@@ -11,7 +11,7 @@
 
   // The buttons of the window under the pointer (names from fitButtons), or of its workspace. hidden: the buttons that did not fit; they are in the "more" menu.
   // A button with choices and no action of its own opens them on a click (menuOpen Click: App closes them on a click outside and Esc) or under the pointer (Hover). A button with an action keeps its choices under the pointer.
-  let { item, cell, cells, buttons = [], hidden = [], rect, isUp = false, isLeft = false, bridge, menuOpen = "Click", open, onOpen, onSwap }: { item?: Item; cell: Cell; cells: Cell[]; buttons?: string[]; hidden?: string[]; rect: Rect; isUp?: boolean; isLeft?: boolean; bridge?: "up" | "down"; menuOpen?: string; open?: string; onOpen?(name?: string): void; onSwap?(): void } = $props();
+  let { item, cell, cells, buttons = [], hidden = [], rect, isUp = false, isLeft = false, bridge, menuOpen = "Click", open, onOpen, onSwap }: { item?: Item; cell: Cell; cells: Cell[]; buttons?: string[]; hidden?: string[]; rect: Rect; isUp?: boolean; isLeft?: boolean; bridge?: "right"; menuOpen?: string; open?: string; onOpen?(name?: string): void; onSwap?(): void } = $props();
   const run = (name: string, value: string | number | number[] = "") => {
     send({ type: "command", name, id: item?.id ?? 0, workspace: cell.workspace, value });
     onOpen?.(undefined);
@@ -49,7 +49,7 @@
   </div>
 {/snippet}
 
-<div class="tools" class:up={isUp} class:left={isLeft} class:bridge-up={bridge === "up"} class:bridge-down={bridge === "down"} role="toolbar" aria-label={item ? "Window" : "Workspace"} data-id={item?.id} data-workspace={cell.workspace} style:left={`${rect.left}px`} style:top={`${rect.top}px`} style:width={`${rect.width}px`} style:height={`${rect.height}px`}>
+<div class="tools" class:up={isUp} class:left={isLeft} class:upright={Boolean(bridge)} role="toolbar" aria-label={item ? "Window" : "Workspace"} data-id={item?.id} data-workspace={cell.workspace} style:left={`${rect.left}px`} style:top={`${rect.top}px`} style:width={`${rect.width}px`} style:height={`${rect.height}px`}>
   {#if item}
     {#each buttons as name (name)}
       {#if name === "move"}{@render tool("Send to a workspace", mdiApplicationExport, undefined, targets)}
@@ -61,12 +61,15 @@
       {:else if name === "more"}{@render tool("More", mdiDotsHorizontal, undefined, more)}{/if}
     {/each}
   {:else}
-    <div class="tool handle"><UiButton variant="icon" flat label="Drag to another workspace to swap the two" path={mdiArrowAll} iconSize={16} onpointerdown={event => { if (event.button === 0) onSwap?.(); }} /></div>
     {@render tool("Name and color", mdiPaletteOutline, undefined, look)}
-    {@render tool("Send all windows to", mdiExportVariant, undefined, targets)}
+    <span class="separator"></span>
     {@render tool("Tile windows", mdiViewGridOutline, () => run("tile"))}
     {@render tool("Minimize all windows", mdiWindowMinimize, () => run("minimize-all"))}
     {@render tool("Restore all windows", mdiDockWindow, () => run("restore-all"))}
+    <span class="separator"></span>
+    {@render tool("Send all windows to", mdiExportVariant, undefined, targets)}
+    <!-- At the bottom edge of the workspace, away from the others. -->
+    <div class="tool handle"><UiButton variant="icon" flat label="Drag to another workspace to swap the two" path={mdiArrowAll} iconSize={16} onpointerdown={event => { if (event.button === 0) onSwap?.(); }} /></div>
   {/if}
 </div>
 
@@ -80,10 +83,14 @@
   .tools .choices { position: absolute; top: 100%; right: 0; display: none; max-width: none; }
   .tools.up .choices { top: auto; bottom: 100%; }
   .tools.left .choices { right: auto; left: 0; }
-  /* A toolbar outside its workspace: an empty strip to the workspace keeps it under the pointer on its way. */
-  .tools.bridge-up::before, .tools.bridge-down::before { position: absolute; right: 0; left: 0; height: 10px; content: ""; }
-  .tools.bridge-up::before { bottom: 100%; }
-  .tools.bridge-down::before { top: 100%; }
+  /* The toolbar of a workspace stands upright at its left, in groups, with the handle at the bottom. Its choices open over the workspace, next to the button. An empty strip to the workspace keeps it under the pointer on its way. */
+  .tools.upright { flex-direction: column; justify-content: flex-start; gap: 2px; padding: 2px 0; }
+  .tools.upright .tool { position: relative; }
+  .tools.upright .handle { margin-top: auto; }
+  .tools.upright .separator { width: 18px; height: 1px; margin: 3px 0; background: var(--theme-workbench-border); }
+  .tools.upright .choices { top: 0; right: auto; left: 100%; }
+  .tools.upright.up .choices { top: auto; bottom: 0; }
+  .tools.upright::before { position: absolute; top: 0; bottom: 0; left: 100%; width: 10px; content: ""; }
   .tools .tool.hover:hover > .choices, .tools .tool.open > .choices, .tools .choices:has(:global(input:focus)) { display: block; }
   .choices :global([role="menuitem"]) { width: 100%; white-space: nowrap; }
   .choices :global([role="menuitemcheckbox"]) { width: 100%; white-space: nowrap; }

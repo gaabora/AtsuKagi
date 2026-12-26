@@ -263,8 +263,8 @@
     </aside>
     {#if hoveredCell && !drag && !menu && !swap}
       {@const { rect } = hoveredCell}
-      {@const cellTools = workspaceToolsRect(hoveredCell, map.settings.toolbar)}
-      <Tools cell={hoveredCell} cells={map.cells} rect={cellTools} bridge={cellTools.bridge} isUp={cellTools.top > map.height / 2} menuOpen={map.settings.menuOpen} open={toolMenu} onOpen={name => { toolMenu = name; }} onSwap={() => { swap = { from: hoveredCell.workspace }; }} />
+      {@const cellTools = workspaceToolsRect(hoveredCell)}
+      <Tools cell={hoveredCell} cells={map.cells} rect={cellTools} bridge={cellTools.bridge} isUp={cellTools.top + cellTools.height / 2 > map.height / 2} menuOpen={map.settings.menuOpen} open={toolMenu} onOpen={name => { toolMenu = name; }} onSwap={() => { swap = { from: hoveredCell.workspace }; }} />
       {#if rowTitle && hovered}
         <div class="row-title" style:left={`${rowTitle.left}px`} style:top={`${rowTitle.top}px`}><span class="title">{hovered.title}</span></div>
       {:else if hovered && !hovered.minimized}
@@ -294,9 +294,9 @@
   main { position: fixed; inset: 0; opacity: 0; }
   main.shown { opacity: 1; transition: opacity 90ms ease-out; }
   main > * { position: absolute; }
-  /* Only the current workspace and one with a color have an outline. */
-  section { border-radius: calc(var(--radius) - var(--frame)); box-shadow: 0 0 0 var(--frame) var(--color, transparent); background: rgb(0 0 0 / 38%); transition: background-color 80ms; }
-  /* Without an outline the square corners of the live pictures are still covered, in the black of the map. */
+  /* The current workspace and one with a color have an outline in that color, the others in the black of the map. */
+  section { border-radius: calc(var(--radius) - var(--frame)); box-shadow: 0 0 0 var(--frame) var(--color, #000); background: rgb(0 0 0 / 38%); transition: background-color 80ms; }
+  /* The square corners of the live pictures are covered in the color of the outline. */
   section::before { --size: calc(var(--radius) - var(--frame)); --corner: transparent calc(var(--size) - .5px), var(--color, #000) var(--size); position: absolute; inset: 0; content: ""; pointer-events: none;
     background: radial-gradient(circle at 100% 100%, var(--corner)) 0 0, radial-gradient(circle at 0 100%, var(--corner)) 100% 0, radial-gradient(circle at 100% 0, var(--corner)) 0 100%, radial-gradient(circle at 0 0, var(--corner)) 100% 100%; background-repeat: no-repeat; background-size: var(--size) var(--size); }
   section.active { --color: var(--karatala-color-accent); }
