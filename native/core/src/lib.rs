@@ -4,6 +4,7 @@
 pub mod action_text;
 pub mod actions;
 pub mod config;
+pub mod dock;
 pub mod drag;
 pub mod general;
 pub mod hotkey;

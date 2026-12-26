@@ -87,6 +87,11 @@ fn is_shell(hwnd: Hwnd) -> bool {
     hwnd != 0 && (is_class_in(hwnd, &lists) || is_class_in(root_of(hwnd), &lists))
 }
 
+/// The desktop, the taskbar and the other windows of Windows itself.
+pub(crate) fn is_desktop_or_shell(hwnd: Hwnd) -> bool {
+    is_shell(hwnd) || is_class_in(hwnd, &[&DESKTOP])
+}
+
 fn is_launcher(root: Hwnd) -> bool {
     unsafe {
         let owner = GetWindow(root, GW_OWNER);

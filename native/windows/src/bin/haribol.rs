@@ -9,10 +9,12 @@
 
 use haribol_core::actions::ActionRegistry;
 use haribol_core::config::{decode, Ini};
+use haribol_core::dock::{Order, Requests};
 use haribol_core::drag::{DragController, WinDragModule};
 use haribol_core::general::GeneralModule;
 use haribol_core::runtime::{AppModule, Runtime, SharedEngine};
 use haribol_core::window_actions::{parse_classes, WindowControl, WindowManagerModule};
+use haribol_windows::dock_window::{settings_of, DockEvent, DockScene, DockWindow};
 use haribol_windows::input::{next_message, send_mask, tap_key, InputHooks, InputMessage, WindowsKeySender, WindowsPointerWatch};
 use haribol_core::text_locale::TextLocaleModule;
 use haribol_windows::launch::WindowsLauncher;
@@ -21,7 +23,7 @@ use haribol_windows::window_control::WindowsControl;
 use haribol_core::workspaces::{programs_of_list, Switcher, WorkspaceWindows, WorkspacesModule};
 use haribol_core::WindowId;
 use haribol_windows::workspace_events::{quit_on_console_end, WorkspaceEvents};
-use haribol_windows::workspace_windows::WindowsWorkspaceWindows;
+use haribol_windows::workspace_windows::{read_window, WindowsWorkspaceWindows};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::Path;
@@ -30,6 +32,7 @@ use std::time::{Duration, Instant};
 use std::sync::mpsc;
 
 fn run() -> Result<(), String> {
+    haribol_windows::use_real_pixels();
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let live = arguments.iter().any(|argument| argument == "--live");
     let config_path = arguments.iter().position(|argument| argument == "--config").and_then(|place| arguments.get(place + 1)).ok_or("Usage: haribol --config <file> [--live]")?;
@@ -95,6 +98,44 @@ fn run() -> Result<(), String> {
         quit_on_console_end(sender.clone());
         _events = Some(WorkspaceEvents::start(sender.clone())?);
     }
+    // The dock shows the windows of the active workspace and the windows of other workspaces that wanted the focus. Like Workspaces, only in the live mode.
+    let flag = |name: &str| ini.get("Workspaces", name).is_none_or(|text| !matches!(text.trim(), "0" | "false" | ""));
+    let dock_settings = settings_of(|name| ini.get("Workspaces", name).map(|text| text.to_string()));
+    let requests = Rc::new(RefCell::new(Requests::default()));
+    let focus_requests = flag("FocusRequests");
+    let dock = if live && flag("DockEnabled") { Some(DockWindow::start(sender.clone())?) } else { None };
+    if dock.is_some() && focus_requests {
+        // Requests need the dock: without it a window that takes the focus brings the user to its workspace.
+        let (requests, windows) = (requests.clone(), space_windows.clone());
+        switcher.borrow_mut().on_request = Some(Box::new(move |id, workspace| {
+            requests.borrow_mut().add(id, workspace, windows.now_ms());
+        }));
+    }
+    let mut dock_order = Order::default();
+    let mut refresh_dock = |dock: &DockWindow| {
+        let mut switcher = switcher.borrow_mut();
+        let (list, active) = (switcher.read(), switcher.active());
+        let mut requests = requests.borrow_mut();
+        requests.drop_handled(active, |window| space_windows.exists(window).then(|| switcher.workspace_of(window).unwrap_or(0)));
+        // The overview button comes with the overview.
+        let entries = dock_order.entries(&list, active, space_windows.foreground(), requests.list(), false);
+        let label_of = |entry: &haribol_core::dock::Entry| {
+            let title = entry.window.map(|window| space_windows.title_of(window)).unwrap_or_default();
+            if !entry.request {
+                return title;
+            }
+            let name = switcher.look_of(entry.workspace).name;
+            format!("{}: {}", if name.is_empty() { format!("Workspace {}", entry.workspace) } else { name }, if title.is_empty() { "Window" } else { &title })
+        };
+        let labels = entries.iter().map(label_of).collect();
+        let monitors = space_windows.monitors();
+        let monitor = monitors.iter().find(|monitor| monitor.primary).or(monitors.first()).cloned();
+        let newest = requests.list().first().map(|request| request.window);
+        dock.set_scene(DockScene { enabled: true, settings: dock_settings, entries, labels, newest, open_until: requests.open_until, bounce_at: requests.bounce_at, now: space_windows.now_ms(), stamp: Instant::now(), monitor });
+    };
+    if let Some(dock) = &dock {
+        refresh_dock(dock);
+    }
     let save = |switcher: &RefCell<Switcher>| {
         state_is_new.set(false);
         if let Err(error) = std::fs::write(&state_path, switcher.borrow_mut().serialize()) {
@@ -105,6 +146,8 @@ fn run() -> Result<(), String> {
     let _hooks = InputHooks::start(engine, sender, !live)?;
     let mut waiting = None;
     while let Some(message) = next_message(&receiver, &mut waiting) {
+        // After these messages the windows, the focus or the requests can be different.
+        let changes_dock = matches!(message, InputMessage::Fired(_) | InputMessage::Foreground(_) | InputMessage::TitleChanged(_) | InputMessage::Tick | InputMessage::Dock(_));
         let result = match message {
             InputMessage::Fired(id) => {
                 let Some(bound) = runtime.bound(id) else {
@@ -138,8 +181,39 @@ fn run() -> Result<(), String> {
                 }
                 Ok(())
             }
+            InputMessage::Dock(DockEvent::Shown | DockEvent::Overview) => Ok(()),
+            // Like a button of the taskbar: the active window minimizes, another one comes.
+            InputMessage::Dock(DockEvent::Window(id)) => {
+                if space_windows.foreground() == Some(id) && !read_window(id).minimized {
+                    control.minimize(id)
+                } else {
+                    space_windows.note_hotkey();
+                    space_windows.focus(Some(id));
+                    Ok(())
+                }
+            }
+            // The user goes to the workspace of the window. The window can be on another workspace now.
+            InputMessage::Dock(DockEvent::Request(id)) => {
+                let wanted = requests.borrow().list().iter().find(|request| request.window == id).map(|request| request.workspace);
+                requests.borrow_mut().forget(id);
+                let mut switcher = switcher.borrow_mut();
+                if let Some(workspace) = switcher.workspace_of(id).filter(|workspace| *workspace > 0).or(wanted) {
+                    switcher.switch(workspace, Some(id));
+                }
+                Ok(())
+            }
+            InputMessage::Dock(DockEvent::Flash(id)) => {
+                let switcher = switcher.borrow();
+                if let Some(workspace) = switcher.workspace_of(id).filter(|workspace| focus_requests && *workspace > 0 && *workspace != switcher.active()) {
+                    requests.borrow_mut().add(id, workspace, space_windows.now_ms());
+                }
+                Ok(())
+            }
             InputMessage::Quit => break,
         };
+        if let (Some(dock), true) = (&dock, changes_dock) {
+            refresh_dock(dock);
+        }
         if let Err(problem) = result {
             eprintln!("{problem}");
         }

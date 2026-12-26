@@ -1,0 +1,507 @@
+//! The dock of Workspaces without its window: the requests of windows that wanted the focus, when the dock comes and goes, which entries it has and where they are.
+//! It follows `plugins/Workspaces/WorkspaceDock.ahk`. A backend draws the dock and gives it the pointer.
+//! Not here yet: the Stage view with live pictures, the preview of a window, the menu.
+
+use crate::workspaces::{Monitor, Placed};
+use crate::WindowId;
+use std::collections::HashMap;
+
+/// The pointer rests this long at the edge before the dock comes, so a quick way to a tab or a menu at the edge does not open it.
+pub const REVEAL_MS: u64 = 300;
+pub const HIDE_MS: u64 = 700;
+/// A new request opens the dock this long, also without the pointer, and its icon bounces.
+pub const REQUEST_MS: u64 = 4000;
+pub const BOUNCE_MS: u64 = 1800;
+pub const REQUEST_COUNT: usize = 5;
+/// A window that asks again and again bounces at most this often.
+pub const REPEAT_MS: u64 = 10_000;
+pub const LABEL_WIDTH: i32 = 300;
+pub const LABEL_HEIGHT: i32 = 26;
+/// The gap between the panel and the edge of the screen.
+pub const MARGIN: i32 = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Request {
+    pub window: WindowId,
+    pub workspace: u8,
+    pub at: u64,
+}
+
+/// The windows of other workspaces that wanted the focus, the newest first.
+#[derive(Default)]
+pub struct Requests {
+    list: Vec<Request>,
+    /// The dock stays open until this time, also without the pointer.
+    pub open_until: u64,
+    pub bounce_at: u64,
+}
+
+impl Requests {
+    pub fn list(&self) -> &[Request] {
+        &self.list
+    }
+
+    /// A window of another workspace wanted the focus. Answers false for a window that asked a short time ago.
+    pub fn add(&mut self, window: WindowId, workspace: u8, now: u64) -> bool {
+        if let Some(place) = self.list.iter().position(|request| request.window == window) {
+            if now.saturating_sub(self.list[place].at) < REPEAT_MS {
+                return false;
+            }
+            self.list.remove(place);
+        }
+        self.list.insert(0, Request { window, workspace, at: now });
+        self.list.truncate(REQUEST_COUNT);
+        self.open_until = now + REQUEST_MS;
+        self.bounce_at = now;
+        true
+    }
+
+    /// A request is done when the user is on its workspace, when its window is on all workspaces, or when its window closed. `workspace_of` gives None for a closed window.
+    pub fn drop_handled(&mut self, active: u8, workspace_of: impl Fn(WindowId) -> Option<u8>) {
+        self.list.retain(|request| workspace_of(request.window).is_some_and(|workspace| workspace != 0 && workspace != active));
+    }
+
+    pub fn forget(&mut self, window: WindowId) {
+        self.list.retain(|request| request.window != window);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edge {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+impl Edge {
+    pub fn from_name(name: &str) -> Edge {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "right" => Edge::Right,
+            "top" => Edge::Top,
+            "bottom" => Edge::Bottom,
+            _ => Edge::Left,
+        }
+    }
+
+    pub fn is_vertical(self) -> bool {
+        matches!(self, Edge::Left | Edge::Right)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Settings {
+    pub edge: Edge,
+    /// The size of an icon in pixels.
+    pub size: i32,
+    pub auto_hide: bool,
+    /// The size of the icon under the pointer, in percent of `size`. 100 is off.
+    pub magnify: i32,
+    /// The first button opens the overview.
+    pub overview_button: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings { edge: Edge::Left, size: 40, auto_hide: true, magnify: 150, overview_button: true }
+    }
+}
+
+/// What the dock must do after a look at the pointer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Stay,
+    Show,
+    Hide,
+    /// Without animation, for a full screen window or the overview.
+    HideNow,
+}
+
+/// What a look at the pointer found.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Look {
+    pub now: u64,
+    /// The dock must stay away, for example while a full screen window has the focus.
+    pub blocked: bool,
+    /// The pointer is at the edge of the dock, along the dock.
+    pub at_edge: bool,
+    /// The pointer is on the dock or on a card that belongs to it.
+    pub inside: bool,
+    pub menu_open: bool,
+}
+
+/// Decides when the dock comes and goes.
+#[derive(Default)]
+pub struct Reveal {
+    pub shown: bool,
+    edge_since: Option<u64>,
+    away_since: Option<u64>,
+}
+
+impl Reveal {
+    pub fn look(&mut self, look: Look, auto_hide: bool, open_until: u64) -> Step {
+        if look.blocked {
+            return if self.set_shown(false) { Step::HideNow } else { Step::Stay };
+        }
+        let forced = !auto_hide || look.now < open_until;
+        if !self.shown {
+            if forced {
+                self.set_shown(true);
+                return Step::Show;
+            }
+            if !look.at_edge {
+                self.edge_since = None;
+            } else if look.now.saturating_sub(*self.edge_since.get_or_insert(look.now)) >= REVEAL_MS {
+                self.set_shown(true);
+                return Step::Show;
+            }
+            return Step::Stay;
+        }
+        if look.inside || forced || look.menu_open {
+            self.away_since = None;
+        } else if look.now.saturating_sub(*self.away_since.get_or_insert(look.now)) >= HIDE_MS {
+            self.set_shown(false);
+            return Step::Hide;
+        }
+        Step::Stay
+    }
+
+    /// Answers true when the state changed.
+    pub fn set_shown(&mut self, shown: bool) -> bool {
+        let changed = self.shown != shown;
+        self.shown = shown;
+        self.edge_since = None;
+        self.away_since = None;
+        changed
+    }
+}
+
+/// One icon of the dock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// None for the overview button.
+    pub window: Option<WindowId>,
+    pub workspace: u8,
+    pub request: bool,
+    pub minimized: bool,
+    pub focused: bool,
+    pub everywhere: bool,
+}
+
+/// Keeps the order in which the windows came to the dock, for each workspace.
+#[derive(Default)]
+pub struct Order {
+    by_workspace: HashMap<u8, Vec<WindowId>>,
+}
+
+impl Order {
+    /// The overview button, the windows of the active workspace without their dialogs in the order they came, then the requests.
+    pub fn entries(&mut self, list: &[Placed], active: u8, foreground: Option<WindowId>, requests: &[Request], overview_button: bool) -> Vec<Entry> {
+        let shown: Vec<&Placed> = list.iter().filter(|placed| placed.workspace == active && placed.window.root == placed.window.id).collect();
+        let is_shown = |id: WindowId| shown.iter().any(|placed| placed.window.id == id);
+        let known = self.by_workspace.remove(&active).unwrap_or_default();
+        let mut order: Vec<WindowId> = known.iter().copied().filter(|id| is_shown(*id)).collect();
+        order.extend(shown.iter().map(|placed| placed.window.id).filter(|id| !known.contains(id)));
+        let mut entries = Vec::new();
+        if overview_button {
+            entries.push(Entry { window: None, workspace: active, request: false, minimized: false, focused: false, everywhere: false });
+        }
+        for id in &order {
+            if let Some(placed) = shown.iter().find(|placed| placed.window.id == *id) {
+                entries.push(Entry { window: Some(*id), workspace: active, request: false, minimized: placed.window.minimized, focused: Some(*id) == foreground, everywhere: placed.everywhere });
+            }
+        }
+        for request in requests {
+            let minimized = list.iter().any(|placed| placed.window.id == request.window && placed.window.minimized);
+            entries.push(Entry { window: Some(request.window), workspace: request.workspace, request: true, minimized, focused: false, everywhere: false });
+        }
+        self.by_workspace.insert(active, order);
+        entries
+    }
+}
+
+/// A box or a point on the canvas of the dock window, in pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Box {
+    pub left: f64,
+    pub top: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// The sizes of the dock, its window on the screen and its icons at rest. "Along" is along the edge, "away" is the distance from the edge.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Layout {
+    pub edge: Edge,
+    pub size: i32,
+    /// How much the icon under the pointer grows: 1 is not at all.
+    pub grow: f64,
+    pub pad: i32,
+    pub gap: i32,
+    pub separator: i32,
+    pub thickness: i32,
+    pub radius: i32,
+    /// The size of the canvas along the edge and away from it.
+    pub along: i32,
+    pub away: i32,
+    /// The window on the screen: left, top, width, height.
+    pub place: (i32, i32, i32, i32),
+    /// The panel at rest, along the edge: start and length.
+    pub panel: (f64, f64),
+    /// The middle of each icon at rest, along the edge.
+    pub rest: Vec<f64>,
+}
+
+/// The places of the parts of the dock in one frame, along the edge.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Frame {
+    /// The panel: start and length.
+    pub panel: (f64, f64),
+    /// The distance of the panel from the edge. Negative while the dock slides.
+    pub away: f64,
+    /// From 0 to 1: how much of the dock shows.
+    pub fade: f64,
+    /// The start and the size of each icon.
+    pub icons: Vec<(f64, f64)>,
+    /// The place of each thin line between two groups.
+    pub lines: Vec<f64>,
+}
+
+impl Frame {
+    /// The entry at this place along the edge. The gap between two icons belongs half to each.
+    pub fn cell_at(&self, along: f64, gap: i32) -> Option<usize> {
+        let half = f64::from(gap) / 2.0;
+        self.icons.iter().position(|(start, size)| along >= start - half && along < start + size + half)
+    }
+}
+
+/// A group starts at the first window after the overview button and at the first request.
+pub fn starts_group(entries: &[Entry], place: usize) -> bool {
+    place > 0 && (entries[place - 1].window.is_none() || (entries[place].request && !entries[place - 1].request))
+}
+
+fn round(value: f64) -> i32 {
+    value.round() as i32
+}
+
+impl Layout {
+    /// The window has room for the grown icons, the bounce and a label; its empty pixels let the clicks through.
+    pub fn new(settings: &Settings, entries: &[Entry], monitor: &Monitor) -> Layout {
+        let (edge, size) = (settings.edge, settings.size);
+        let grow = (f64::from(settings.magnify) / 100.0).max(1.0);
+        let (pad, gap) = (round(f64::from(size) * 0.2), round(f64::from(size) * 0.18));
+        let separator = 2 * gap + 1;
+        let thickness = size + 2 * pad;
+        let mut rest = Vec::new();
+        let mut cursor = pad;
+        for place in 0..entries.len() {
+            if starts_group(entries, place) {
+                cursor += separator;
+            }
+            rest.push(f64::from(cursor) + f64::from(size) / 2.0);
+            cursor += size + gap;
+        }
+        let rest_length = if entries.is_empty() { 2 * pad + 100 } else { cursor - gap + pad };
+        let (area, is_vertical) = (monitor.work_area, edge.is_vertical());
+        let along = (rest_length + round(f64::from(size) * (grow - 1.0) * 2.6) + if is_vertical { 40 } else { LABEL_WIDTH }).min(if is_vertical { area.height } else { area.width });
+        let away = MARGIN + thickness + round(f64::from(size) * (grow - 1.0)) + round(f64::from(size) * 0.6) + 12 + if is_vertical { LABEL_WIDTH } else { LABEL_HEIGHT + 8 };
+        let (width, height) = if is_vertical { (away, along) } else { (along, away) };
+        let place = match edge {
+            Edge::Top => (area.left + (area.width - width) / 2, area.top, width, height),
+            Edge::Bottom => (area.left + (area.width - width) / 2, area.top + area.height - height, width, height),
+            Edge::Right => (area.left + area.width - width, area.top + (area.height - height) / 2, width, height),
+            Edge::Left => (area.left, area.top + (area.height - height) / 2, width, height),
+        };
+        let rest_start = f64::from(along - rest_length) / 2.0;
+        rest.iter_mut().for_each(|middle| *middle += rest_start);
+        Layout { edge, size, grow, pad, gap, separator, thickness, radius: round(f64::from(thickness) * 0.3), along, away, place, panel: (rest_start, f64::from(rest_length)), rest }
+    }
+
+    /// A box given along the edge and away from it, on the canvas.
+    pub fn canvas_box(&self, along: f64, away: f64, along_length: f64, away_length: f64) -> Box {
+        match self.edge {
+            Edge::Top => Box { left: along, top: away, width: along_length, height: away_length },
+            Edge::Bottom => Box { left: along, top: f64::from(self.away) - away - away_length, width: along_length, height: away_length },
+            Edge::Right => Box { left: f64::from(self.away) - away - away_length, top: along, width: away_length, height: along_length },
+            Edge::Left => Box { left: away, top: along, width: away_length, height: along_length },
+        }
+    }
+
+    /// The panel at rest on the screen: left, top, right, bottom.
+    pub fn panel_on_screen(&self) -> (i32, i32, i32, i32) {
+        let panel = self.canvas_box(self.panel.0, f64::from(MARGIN), self.panel.1, f64::from(self.thickness));
+        let (left, top) = (self.place.0 + round(panel.left), self.place.1 + round(panel.top));
+        (left, top, left + round(panel.width), top + round(panel.height))
+    }
+
+    /// A point of the screen as (along, away) on the canvas.
+    pub fn point_of(&self, screen_x: i32, screen_y: i32) -> (f64, f64) {
+        let (x, y) = (f64::from(screen_x - self.place.0), f64::from(screen_y - self.place.1));
+        match self.edge {
+            Edge::Top => (x, y),
+            Edge::Bottom => (x, f64::from(self.place.3) - y),
+            Edge::Right => (y, f64::from(self.place.2) - x),
+            Edge::Left => (y, x),
+        }
+    }
+
+    /// True when the point is on the panel or a little around it. `panel` is the panel of the last frame. `hover` is from 0 to 1: how far the icons have grown.
+    pub fn is_inside(&self, panel: (f64, f64), point: (f64, f64), hover: f64) -> bool {
+        let (along, away) = point;
+        along >= panel.0 - 10.0 && along < panel.0 + panel.1 + 10.0 && away >= -2.0 && away < f64::from(MARGIN + self.thickness) + f64::from(self.size) * (self.grow - 1.0) * hover + 10.0
+    }
+
+    /// The places of one frame. `slide`: 0 is away beyond the edge, 1 is in place. `pointer`: the place of the pointer along the edge, or None when the icons keep their size.
+    pub fn frame(&self, entries: &[Entry], slide: f64, hover: f64, pointer: Option<f64>) -> Frame {
+        let (size, gap, pad) = (f64::from(self.size), f64::from(self.gap), f64::from(self.pad));
+        // Icons near the pointer grow, along a bell curve over about three icons.
+        let grown = |place: usize| pointer.map_or(size, |pointer| size * (1.0 + (self.grow - 1.0) * hover * (-((self.rest[place] - pointer) / (size * 1.5)).powi(2)).exp()));
+        let sizes: Vec<f64> = (0..entries.len().min(self.rest.len())).map(grown).collect();
+        let separators = (0..sizes.len()).filter(|place| starts_group(entries, *place)).count();
+        let total = if sizes.is_empty() { self.panel.1 } else { 2.0 * pad + sizes.iter().sum::<f64>() + gap * (sizes.len() - 1) as f64 + f64::from(self.separator) * separators as f64 };
+        let start = (f64::from(self.along) - total) / 2.0;
+        let away = f64::from(MARGIN) - (1.0 - slide) * (f64::from(MARGIN + self.thickness) + size * self.grow);
+        let mut frame = Frame { panel: (start, total), away, fade: (slide * 1.6).clamp(0.0, 1.0), icons: Vec::new(), lines: Vec::new() };
+        let mut cursor = start + pad;
+        for (place, grown) in sizes.into_iter().enumerate() {
+            if starts_group(entries, place) {
+                frame.lines.push(cursor + gap);
+                cursor += f64::from(self.separator);
+            }
+            frame.icons.push((cursor, grown));
+            cursor += grown + gap;
+        }
+        frame
+    }
+
+    /// True when the pointer is at the edge of the monitor, along the dock. `bounds` is the whole monitor: left, top, right, bottom.
+    pub fn is_at_edge(&self, pointer: (i32, i32), bounds: (i32, i32, i32, i32)) -> bool {
+        let ((x, y), (left, top, right, bottom)) = (pointer, bounds);
+        if x < left || x >= right || y < top || y >= bottom {
+            return false;
+        }
+        let panel = self.panel_on_screen();
+        match self.edge {
+            Edge::Top => y <= top && x >= panel.0 && x < panel.2,
+            Edge::Bottom => y >= bottom - 1 && x >= panel.0 && x < panel.2,
+            Edge::Right => x >= right - 1 && y >= panel.1 && y < panel.3,
+            Edge::Left => x <= left && y >= panel.1 && y < panel.3,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workspaces::SpaceWindow;
+    use crate::Rect;
+
+    #[test]
+    fn a_request_opens_the_dock_and_is_done_on_its_workspace() {
+        let mut requests = Requests::default();
+        assert!(requests.add(7, 3, 1000));
+        assert!(!requests.add(7, 3, 5000), "the same window does not bounce again so soon");
+        assert!(requests.add(7, 3, 12_000));
+        assert_eq!((requests.open_until, requests.bounce_at, requests.list().len()), (16_000, 12_000, 1));
+        for window in 10..16 {
+            requests.add(window, 2, 13_000);
+        }
+        assert_eq!(requests.list().len(), REQUEST_COUNT);
+        assert_eq!(requests.list()[0].window, 15, "the newest first");
+        requests.drop_handled(1, |window| match window {
+            15 => Some(2),
+            14 => Some(1),
+            13 => Some(0),
+            _ => None,
+        });
+        assert_eq!(requests.list().iter().map(|request| request.window).collect::<Vec<_>>(), [15], "the others are on the active workspace, on all workspaces, or closed");
+    }
+
+    #[test]
+    fn the_dock_comes_after_a_rest_at_the_edge_and_goes_after_the_pointer_left() {
+        let mut reveal = Reveal::default();
+        let look = |now, at_edge, inside| Look { now, at_edge, inside, ..Look::default() };
+        assert_eq!(reveal.look(look(0, true, false), true, 0), Step::Stay);
+        assert_eq!(reveal.look(look(150, false, false), true, 0), Step::Stay, "the pointer left the edge");
+        assert_eq!(reveal.look(look(300, true, false), true, 0), Step::Stay);
+        assert_eq!(reveal.look(look(600, true, false), true, 0), Step::Show);
+        assert_eq!(reveal.look(look(750, false, true), true, 0), Step::Stay);
+        assert_eq!(reveal.look(look(900, false, false), true, 0), Step::Stay);
+        assert_eq!(reveal.look(look(1500, false, true), true, 0), Step::Stay, "back on the dock");
+        assert_eq!(reveal.look(look(1650, false, false), true, 0), Step::Stay);
+        assert_eq!(reveal.look(look(2400, false, false), true, 0), Step::Hide);
+    }
+
+    #[test]
+    fn a_request_or_no_auto_hide_keeps_the_dock_and_a_block_removes_it_at_once() {
+        let mut reveal = Reveal::default();
+        let away = |now| Look { now, ..Look::default() };
+        assert_eq!(reveal.look(away(0), true, 4000), Step::Show, "a new request opens the dock without the pointer");
+        assert_eq!(reveal.look(away(3000), true, 4000), Step::Stay);
+        assert_eq!(reveal.look(away(4100), true, 4000), Step::Stay);
+        assert_eq!(reveal.look(away(4900), true, 4000), Step::Hide);
+        assert_eq!(reveal.look(away(5000), false, 0), Step::Show);
+        assert_eq!(reveal.look(away(9000), false, 0), Step::Stay);
+        assert_eq!(reveal.look(Look { now: 9100, blocked: true, ..Look::default() }, false, 0), Step::HideNow);
+        assert_eq!(reveal.look(Look { now: 9200, blocked: true, ..Look::default() }, false, 0), Step::Stay);
+    }
+
+    fn placed(id: WindowId, root: WindowId, workspace: u8) -> Placed {
+        Placed { window: SpaceWindow { id, root, frame: Rect { left: 0, top: 0, width: 10, height: 10 }, minimized: false, maximized: false, away: false }, workspace, everywhere: false }
+    }
+
+    #[test]
+    fn the_entries_keep_the_order_in_which_the_windows_came() {
+        let mut order = Order::default();
+        let windows = |entries: &[Entry]| entries.iter().map(|entry| entry.window.unwrap_or(0)).collect::<Vec<_>>();
+        // The list has the top window first. The dock keeps its own order.
+        let first = order.entries(&[placed(2, 2, 1), placed(1, 1, 1), placed(9, 9, 4)], 1, Some(2), &[], true);
+        assert_eq!(windows(&first), [0, 2, 1]);
+        assert!(first[1].focused && !first[2].focused);
+        let requests = [Request { window: 9, workspace: 4, at: 0 }];
+        let second = order.entries(&[placed(3, 3, 1), placed(11, 1, 1), placed(1, 1, 1), placed(2, 2, 1), placed(9, 9, 4)], 1, Some(3), &requests, false);
+        assert_eq!(windows(&second), [2, 1, 3, 9], "a new window comes at the end, a dialog has no icon, the request is last");
+        assert!(second[3].request && second[3].workspace == 4);
+        let third = order.entries(&[placed(1, 1, 1), placed(3, 3, 1)], 1, None, &[], false);
+        assert_eq!(windows(&third), [1, 3], "a closed window leaves");
+    }
+
+    #[test]
+    fn the_layout_puts_the_panel_in_the_middle_of_its_edge() {
+        let monitor = Monitor { name: "ONE".to_string(), bounds: "0,0,1920,1080".to_string(), work_area: Rect { left: 0, top: 0, width: 1920, height: 1040 }, primary: true };
+        let mut order = Order::default();
+        let requests = [Request { window: 9, workspace: 4, at: 0 }];
+        let entries = order.entries(&[placed(1, 1, 1), placed(2, 2, 1)], 1, None, &requests, true);
+        let layout = Layout::new(&Settings::default(), &entries, &monitor);
+        // Size 40: pad 8, gap 7, separator 15. Overview, separator, two windows, separator, one request.
+        assert_eq!((layout.pad, layout.gap, layout.separator, layout.thickness, layout.radius), (8, 7, 15, 56, 17));
+        assert_eq!(layout.panel.1, 227.0, "8 + 40 + 7 + 15 + 40 + 7 + 40 + 7 + 15 + 40 + 8");
+        assert_eq!((layout.along, layout.away), (227 + 52 + 40, 4 + 56 + 20 + 24 + 12 + 300));
+        assert_eq!(layout.place, (0, (1040 - 319) / 2, 416, 319));
+        assert_eq!(layout.rest, [74.0, 136.0, 183.0, 245.0], "the middle of each icon, after the start of the panel at 46");
+        let panel = layout.panel_on_screen();
+        assert_eq!(panel, (4, 360 + 46, 60, 360 + 46 + 227));
+        assert!(layout.is_at_edge((0, 500), (0, 0, 1920, 1080)) && !layout.is_at_edge((0, 100), (0, 0, 1920, 1080)) && !layout.is_at_edge((5, 500), (0, 0, 1920, 1080)));
+        let point = layout.point_of(30, 500);
+        assert_eq!(point, (140.0, 30.0));
+        assert!(layout.is_inside(layout.panel, point, 0.0) && !layout.is_inside(layout.panel, (140.0, 75.0), 0.0) && layout.is_inside(layout.panel, (140.0, 75.0), 1.0), "grown icons make the dock thicker");
+
+        // At rest the frame is the layout: the icons have their middle at `rest`.
+        let rest = layout.frame(&entries, 1.0, 0.0, None);
+        assert_eq!((rest.panel, rest.away, rest.fade), (layout.panel, 4.0, 1.0));
+        assert_eq!(rest.icons.iter().map(|(start, size)| start + size / 2.0).collect::<Vec<_>>(), layout.rest);
+        assert_eq!(rest.lines, [46.0 + 8.0 + 40.0 + 7.0 + 7.0, 46.0 + 8.0 + 40.0 + 7.0 + 15.0 + 94.0 + 7.0]);
+        assert_eq!((rest.cell_at(136.0, 7), rest.cell_at(60.0, 7), rest.cell_at(160.0, 7)), (Some(1), Some(0), Some(2)));
+        // The icon under the pointer has the full size, the panel is longer and stays in the middle.
+        let grown = layout.frame(&entries, 1.0, 1.0, Some(136.0));
+        assert_eq!(grown.icons[1].1, 60.0);
+        assert!(grown.icons[2].1 > 40.0 && grown.icons[2].1 < 60.0 && grown.panel.1 > 227.0);
+        assert_eq!(grown.panel.0 + grown.panel.1 / 2.0, 319.0 / 2.0);
+        // Away: the whole panel and a grown icon are beyond the edge.
+        assert_eq!(layout.frame(&entries, 0.0, 0.0, None).away, -(56.0 + 60.0));
+
+        let bottom = Layout::new(&Settings { edge: Edge::Bottom, magnify: 100, ..Settings::default() }, &entries, &monitor);
+        assert_eq!((bottom.along, bottom.away, bottom.place), (527, 130, ((1920 - 527) / 2, 1040 - 130, 527, 130)));
+        assert_eq!(bottom.panel_on_screen().3, 1040 - 4, "the panel keeps the margin to the edge");
+    }
+}

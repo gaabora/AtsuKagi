@@ -3,12 +3,14 @@
 //! The input check presses F24 itself and remaps it to F23. In the live part the programs get one F23; in the observe part they get one F24.
 //! The window check shows one small own window for a moment and never touches a window of another program.
 
-use crate::api::{DispatchMessageW, IsIconic, IsWindow, Message, PeekMessageW, PM_REMOVE};
+use crate::api::{DispatchMessageW, GetWindowRect, IsIconic, IsWindow, IsWindowVisible, Message, NativeRect, PeekMessageW, PM_REMOVE};
+use crate::dock_window::{DockEvent, DockScene, DockWindow};
 use crate::input::{send_mask, tap_key, tap_unmarked, InputHooks, InputMessage, WindowsKeySender, SIGNATURE};
 use crate::input_api::*;
 use crate::window_api::*;
 use crate::window_control::WindowsControl;
 use haribol_core::actions::{ActionRegistry, Trigger};
+use haribol_core::dock::{Entry, Layout, Settings};
 use haribol_core::drag::{DragController, DragKind};
 use haribol_core::general::GeneralModule;
 use haribol_core::input::KeyEvent;
@@ -290,6 +292,37 @@ fn check_workspaces(lines: &mut Vec<String>, window: WindowId) -> bool {
     passed
 }
 
+/// Shows the dock for a moment with the test window as its only icon. The dock never takes the focus and changes no window.
+fn check_dock(lines: &mut Vec<String>, window: WindowId) -> bool {
+    let (sender, receiver) = mpsc::channel();
+    let dock = match DockWindow::start(sender) {
+        Ok(dock) => dock,
+        Err(problem) => return check(lines, "dock: make the window", false, problem),
+    };
+    let monitors = WindowsWorkspaceWindows::default().monitors();
+    let Some(monitor) = monitors.iter().find(|monitor| monitor.primary).cloned() else {
+        return check(lines, "dock: find the primary monitor", false, format!("{monitors:?}"));
+    };
+    let foreground = unsafe { GetForegroundWindow() };
+    let settings = Settings { auto_hide: false, ..Settings::default() };
+    let entries = vec![Entry { window: Some(window), workspace: 1, request: false, minimized: false, focused: false, everywhere: false }];
+    let place = Layout::new(&settings, &entries, &monitor).place;
+    dock.set_scene(DockScene { enabled: true, settings, entries, labels: vec!["Haribol self test".to_string()], monitor: Some(monitor), ..DockScene::default() });
+    let hwnd = dock.window() as crate::api::Hwnd;
+    let read = || {
+        let mut rect = NativeRect::default();
+        unsafe { GetWindowRect(hwnd, &mut rect) };
+        (unsafe { IsWindowVisible(hwnd) } != 0, (rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top))
+    };
+    let is_shown = wait_until(|| read() == (true, place));
+    let mut passed = check(lines, "dock: the dock shows at the left edge of the primary monitor", is_shown, format!("visible and place are {:?}, the place must be {place:?}. A full screen window in front keeps the dock away", read()));
+    let told = receiver.try_iter().any(|message| matches!(message, InputMessage::Dock(DockEvent::Shown)));
+    passed &= check(lines, "dock: the dock says that it comes and takes no focus", told && unsafe { GetForegroundWindow() } == foreground, format!("told {told}"));
+    drop(dock);
+    passed &= check(lines, "dock: the dock is gone after its end", unsafe { IsWindow(hwnd) } == 0, String::new());
+    passed
+}
+
 /// The frame after a resize by the corner nearest to the pointer.
 fn expected_resize(before: Option<Rect>, pointer: (i32, i32), x: i32, y: i32) -> Option<Rect> {
     let frame = before?;
@@ -335,6 +368,7 @@ pub fn run_windows() -> (Vec<String>, bool) {
     let mut passed = check(&mut lines, "windows: the module adds its actions", added.is_ok(), format!("{added:?}"));
     passed &= check_drag(&mut lines, window);
     passed &= check_workspaces(&mut lines, window);
+    passed &= check_dock(&mut lines, window);
     for (action, name, reached) in steps {
         let result = run(action);
         let step_passed = result == Ok(true) && wait_until(reached);

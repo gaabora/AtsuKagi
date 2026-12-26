@@ -1,0 +1,479 @@
+//! The window of the Workspaces dock: a small bar at the edge of the primary monitor with the windows of the active workspace and the requests of other windows.
+//! It has its own thread, because Windows gives mouse clicks only to a thread that reads messages. The main thread gives it a scene; it tells the main thread what the user clicked.
+//! The window never takes the focus (WS_EX_NOACTIVATE), and its empty pixels let the clicks through.
+
+use crate::api::{DispatchMessageW, GetWindowRect, Hwnd, IsZoomed, Message, MsgWaitForMultipleObjects, NativeRect, PeekMessageW, PM_REMOVE, QS_ALLINPUT};
+use crate::input::InputMessage;
+use crate::input_api::{GetCurrentThreadId, PostThreadMessageW, WM_QUIT};
+use crate::paint::{Canvas, IconPicture};
+use crate::paint_api::*;
+use crate::window_api::{CreateWindowExW, DestroyWindow, GetCursorPos, GetForegroundWindow, Point, SendMessageTimeoutW, SMTO_ABORTIFHUNG, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW};
+use haribol_core::dock::{Edge, Entry, Frame, Layout, Look, Reveal, Settings, Step, BOUNCE_MS, LABEL_HEIGHT, LABEL_WIDTH};
+use haribol_core::workspaces::Monitor;
+use haribol_core::WindowId;
+use std::collections::HashMap;
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::Instant;
+
+const SHOW_MS: f64 = 420.0;
+const HIDE_ANIMATION_MS: f64 = 180.0;
+/// How long the thread waits for a message: while something moves, and while the dock only watches the pointer.
+const FRAME_MS: u32 = 10;
+const POLL_MS: u32 = 150;
+const ACCENT: u32 = 0x3D7EFF;
+/// The tile of a window without an icon.
+const TILE: u32 = 0x5A6478;
+const HSHELL_REDRAW: usize = 6;
+const HSHELL_FLASH: usize = 0x8006;
+
+/// What the dock shows. The main thread makes it from the switcher.
+#[derive(Clone)]
+pub struct DockScene {
+    /// False keeps the dock away.
+    pub enabled: bool,
+    pub settings: Settings,
+    pub entries: Vec<Entry>,
+    /// For each entry: the text of its label.
+    pub labels: Vec<String>,
+    /// The window of the newest request.
+    pub newest: Option<WindowId>,
+    /// The dock stays open until this time, and the newest request bounces from `bounce_at`. On the clock of `now`.
+    pub open_until: u64,
+    pub bounce_at: u64,
+    /// The time of the main thread when it made the scene, and the same moment for this thread.
+    pub now: u64,
+    pub stamp: Instant,
+    /// The primary monitor.
+    pub monitor: Option<Monitor>,
+}
+
+impl Default for DockScene {
+    fn default() -> Self {
+        DockScene { enabled: false, settings: Settings::default(), entries: Vec::new(), labels: Vec::new(), newest: None, open_until: 0, bounce_at: 0, now: 0, stamp: Instant::now(), monitor: None }
+    }
+}
+
+/// What the dock tells the main thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DockEvent {
+    /// The dock comes: its scene must be fresh.
+    Shown,
+    /// A click on a window of the active workspace.
+    Window(WindowId),
+    /// A click on a request.
+    Request(WindowId),
+    Overview,
+    /// A window flashes on the taskbar: it wants the user.
+    Flash(WindowId),
+}
+
+struct Shared {
+    scene: DockScene,
+    version: u64,
+}
+
+/// The dock. It goes away when this value is dropped.
+pub struct DockWindow {
+    shared: Arc<Mutex<Shared>>,
+    thread_id: u32,
+    hwnd: Hwnd,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl DockWindow {
+    pub fn start(sender: mpsc::Sender<InputMessage>) -> Result<DockWindow, String> {
+        let shared = Arc::new(Mutex::new(Shared { scene: DockScene::default(), version: 0 }));
+        let (thread_shared, (ready_sender, ready)) = (shared.clone(), mpsc::channel::<Option<(u32, Hwnd)>>());
+        let thread = std::thread::spawn(move || unsafe {
+            let (class, title) = (wide("STATIC"), wide("Haribol dock (Rust)"));
+            // SS_NOTIFY: the window takes the clicks on its own pixels.
+            let hwnd = CreateWindowExW(WS_EX_TOPMOST_STYLE | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED_STYLE, class.as_ptr(), title.as_ptr(), WS_POPUP | SS_NOTIFY, 0, 0, 1, 1, 0, 0, 0, std::ptr::null());
+            let _ = ready_sender.send((hwnd != 0).then(|| (GetCurrentThreadId(), hwnd)));
+            if hwnd == 0 {
+                return;
+            }
+            let shell_message = RegisterWindowMessageW(wide("SHELLHOOK").as_ptr());
+            RegisterShellHookWindow(hwnd);
+            Painter::new(hwnd, thread_shared, sender, shell_message).run();
+            DeregisterShellHookWindow(hwnd);
+            DestroyWindow(hwnd);
+        });
+        match ready.recv() {
+            Ok(Some((thread_id, hwnd))) => Ok(DockWindow { shared, thread_id, hwnd, thread: Some(thread) }),
+            _ => Err("Windows made no window for the dock".to_string()),
+        }
+    }
+
+    /// The window of the dock, for a check.
+    pub fn window(&self) -> WindowId {
+        self.hwnd as WindowId
+    }
+
+    pub fn set_scene(&self, scene: DockScene) {
+        if let Ok(mut shared) = self.shared.lock() {
+            shared.scene = scene;
+            shared.version += 1;
+        }
+    }
+}
+
+impl Drop for DockWindow {
+    fn drop(&mut self) {
+        unsafe { PostThreadMessageW(self.thread_id, WM_QUIT, 0, 0) };
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn lighter(color: u32) -> u32 {
+    let part = |shift: u32| {
+        let value = f64::from((color >> shift) & 0xFF);
+        ((value + (255.0 - value) * 0.35).round() as u32) << shift
+    };
+    part(16) | part(8) | part(0)
+}
+
+/// The window covers its whole monitor and is not maximized: a game, a video, a presentation. Not the desktop.
+fn is_full_screen(hwnd: Hwnd, monitor: (i32, i32, i32, i32)) -> bool {
+    if hwnd == 0 || unsafe { IsZoomed(hwnd) } != 0 || crate::workspace_windows::is_desktop_or_shell(hwnd) {
+        return false;
+    }
+    let mut rect = NativeRect::default();
+    unsafe { GetWindowRect(hwnd, &mut rect) != 0 && rect.left <= monitor.0 && rect.top <= monitor.1 && rect.right >= monitor.2 && rect.bottom >= monitor.3 }
+}
+
+fn icon_of(window: WindowId) -> isize {
+    let mut icon = 0usize;
+    unsafe {
+        // A program that does not answer is not waited for.
+        SendMessageTimeoutW(window as Hwnd, WM_GETICON, ICON_BIG, 0, SMTO_ABORTIFHUNG, 30, &mut icon);
+        if icon == 0 {
+            icon = GetClassLongPtrW(window as Hwnd, GCLP_HICON);
+        }
+    }
+    icon as isize
+}
+
+/// Goes a little past 1 and comes back, like a spring.
+fn spring(progress: f64) -> f64 {
+    let (back, rest) = (1.2, progress - 1.0);
+    1.0 + (back + 1.0) * rest.powi(3) + back * rest.powi(2)
+}
+
+/// Some jumps that get smaller. `progress` is from 0 to 1.
+fn bounce(progress: f64) -> f64 {
+    (progress * std::f64::consts::PI * 3.0).sin().abs() * (1.0 - progress)
+}
+
+struct Slide {
+    from: f64,
+    to: f64,
+    start: Instant,
+    duration_ms: f64,
+}
+
+impl Slide {
+    fn progress(&self) -> f64 {
+        if self.duration_ms > 0.0 {
+            (self.start.elapsed().as_secs_f64() * 1000.0 / self.duration_ms).min(1.0)
+        } else {
+            1.0
+        }
+    }
+
+    fn value(&self) -> f64 {
+        let progress = self.progress();
+        self.from + (self.to - self.from) * if self.to > self.from { spring(progress) } else { progress * progress }
+    }
+}
+
+struct Painter {
+    hwnd: Hwnd,
+    shared: Arc<Mutex<Shared>>,
+    sender: mpsc::Sender<InputMessage>,
+    shell_message: u32,
+    scene: DockScene,
+    version: u64,
+    reveal: Reveal,
+    layout: Option<Layout>,
+    canvas: Option<Canvas>,
+    frame: Option<Frame>,
+    icons: HashMap<WindowId, IconPicture>,
+    slide: Slide,
+    /// From 0 to 1: how far the icons have grown under the pointer.
+    hover: f64,
+    is_visible: bool,
+    /// What the last picture showed. An equal frame is not drawn again.
+    painted: String,
+}
+
+impl Painter {
+    fn new(hwnd: Hwnd, shared: Arc<Mutex<Shared>>, sender: mpsc::Sender<InputMessage>, shell_message: u32) -> Painter {
+        let slide = Slide { from: 0.0, to: 0.0, start: Instant::now(), duration_ms: 0.0 };
+        Painter { hwnd, shared, sender, shell_message, scene: DockScene::default(), version: 0, reveal: Reveal::default(), layout: None, canvas: None, frame: None, icons: HashMap::new(), slide, hover: 0.0, is_visible: false, painted: String::new() }
+    }
+
+    fn tell(&self, event: DockEvent) {
+        let _ = self.sender.send(InputMessage::Dock(event));
+    }
+
+    unsafe fn run(&mut self) {
+        let mut message = Message::default();
+        let mut wait = POLL_MS;
+        loop {
+            MsgWaitForMultipleObjects(0, std::ptr::null(), 0, wait, QS_ALLINPUT);
+            while PeekMessageW(&mut message, 0, 0, 0, PM_REMOVE) != 0 {
+                if message.message == WM_QUIT {
+                    return;
+                }
+                if message.hwnd == self.hwnd && message.message == WM_LBUTTONUP {
+                    // The place is in the low and the high half of the value, with a sign.
+                    self.on_click(i32::from(message.lparam as u16 as i16), i32::from((message.lparam >> 16) as u16 as i16));
+                } else if message.hwnd == self.hwnd && message.message == self.shell_message && self.shell_message != 0 {
+                    if message.wparam == HSHELL_FLASH {
+                        self.tell(DockEvent::Flash(message.lparam as WindowId));
+                    } else if message.wparam == HSHELL_REDRAW {
+                        let _ = self.sender.send(InputMessage::TitleChanged(message.lparam as WindowId));
+                    }
+                } else {
+                    DispatchMessageW(&message);
+                }
+            }
+            wait = if self.step() { FRAME_MS } else { POLL_MS };
+        }
+    }
+
+    fn now(&self) -> u64 {
+        self.scene.now + self.scene.stamp.elapsed().as_millis() as u64
+    }
+
+    /// Takes a new scene of the main thread. The window and the icons follow it.
+    fn read_scene(&mut self) {
+        let Ok(shared) = self.shared.lock() else {
+            return;
+        };
+        if shared.version == self.version {
+            return;
+        }
+        self.version = shared.version;
+        self.scene = shared.scene.clone();
+        drop(shared);
+        self.painted.clear();
+        self.layout = self.scene.monitor.as_ref().map(|monitor| Layout::new(&self.scene.settings, &self.scene.entries, monitor));
+        let Some(layout) = &self.layout else {
+            return;
+        };
+        if self.canvas.as_ref().is_none_or(|canvas| (canvas.width, canvas.height) != (layout.place.2, layout.place.3)) {
+            self.canvas = Some(Canvas::new(layout.place.2, layout.place.3));
+        }
+        let used: Vec<WindowId> = self.scene.entries.iter().filter_map(|entry| entry.window).collect();
+        self.icons.retain(|window, _| used.contains(window));
+        for window in used {
+            let icon = icon_of(window);
+            if self.icons.get(&window).is_none_or(|picture| picture.icon != icon) {
+                match IconPicture::new(icon) {
+                    Some(picture) => self.icons.insert(window, picture),
+                    None => self.icons.remove(&window),
+                };
+            }
+        }
+    }
+
+    fn start_slide(&mut self, target: f64, immediate: bool) {
+        let from = if immediate { target } else { self.slide.value() };
+        self.slide = Slide { from, to: target, start: Instant::now(), duration_ms: if immediate { 0.0 } else if target > 0.0 { SHOW_MS } else { HIDE_ANIMATION_MS } };
+        self.painted.clear();
+    }
+
+    fn monitor_bounds(&self) -> Option<(i32, i32, i32, i32)> {
+        let numbers: Vec<i32> = self.scene.monitor.as_ref()?.bounds.split(',').filter_map(|part| part.trim().parse().ok()).collect();
+        (numbers.len() == 4).then(|| (numbers[0], numbers[1], numbers[2], numbers[3]))
+    }
+
+    /// One look at the pointer and one frame. Answers true while something moves.
+    fn step(&mut self) -> bool {
+        self.read_scene();
+        let (Some(layout), Some(bounds)) = (self.layout.clone(), self.monitor_bounds()) else {
+            return false;
+        };
+        let mut pointer = Point::default();
+        unsafe { GetCursorPos(&mut pointer) };
+        let point = layout.point_of(pointer.x, pointer.y);
+        let panel = self.frame.as_ref().map_or(layout.panel, |frame| frame.panel);
+        let is_inside = self.reveal.shown && layout.is_inside(panel, point, self.hover);
+        let now = self.now();
+        let look = Look { now, blocked: !self.scene.enabled || is_full_screen(unsafe { GetForegroundWindow() }, bounds), at_edge: layout.is_at_edge((pointer.x, pointer.y), bounds), inside: is_inside, menu_open: false };
+        match self.reveal.look(look, self.scene.settings.auto_hide, self.scene.open_until) {
+            Step::Show => {
+                self.tell(DockEvent::Shown);
+                self.start_slide(1.0, false);
+            }
+            Step::Hide => self.start_slide(0.0, false),
+            Step::HideNow => self.start_slide(0.0, true),
+            Step::Stay => {}
+        }
+        let is_sliding = self.slide.progress() < 1.0;
+        if !is_sliding && self.slide.to == 0.0 {
+            if self.is_visible {
+                unsafe { ShowWindow(self.hwnd, SW_HIDE) };
+                self.is_visible = false;
+            }
+            self.hover = 0.0;
+            self.frame = None;
+            return false;
+        }
+        let target = if is_inside && layout.grow > 1.0 { 1.0 } else { 0.0 };
+        self.hover = if (target - self.hover).abs() < 0.03 { target } else { self.hover + (target - self.hover) * 0.3 };
+        let bounce_age = now.saturating_sub(self.scene.bounce_at);
+        let jump = if self.scene.newest.is_some() && bounce_age < BOUNCE_MS { bounce(bounce_age as f64 / BOUNCE_MS as f64) } else { 0.0 };
+        let frame = layout.frame(&self.scene.entries, self.slide.value(), self.hover, (self.hover > 0.0).then_some(point.0));
+        let hovered = if is_inside { frame.cell_at(point.0, layout.gap) } else { None };
+        // A new request shows its label also without the pointer.
+        let newest = if hovered.is_none() && now < self.scene.open_until { self.scene.entries.iter().position(|entry| entry.request && entry.window == self.scene.newest && entry.window.is_some()) } else { None };
+        let label = hovered.or(newest);
+        let key = format!("{:.3}|{:.2}|{}|{:.2}|{:?}", self.slide.value(), self.hover, if self.hover > 0.0 { point.0.round() } else { -1.0 }, jump, label);
+        if key != self.painted {
+            self.paint(&layout, &frame, jump, label);
+            self.painted = key;
+        }
+        self.frame = Some(frame);
+        is_sliding || is_inside || self.hover != 0.0 || jump != 0.0
+    }
+
+    fn paint(&mut self, layout: &Layout, frame: &Frame, jump: f64, label: Option<usize>) {
+        let Some(canvas) = self.canvas.as_mut() else {
+            return;
+        };
+        let (size, pad, thickness) = (f64::from(layout.size), f64::from(layout.pad), f64::from(layout.thickness));
+        canvas.clear();
+        let panel = layout.canvas_box(frame.panel.0, frame.away, frame.panel.1, thickness);
+        let radius = f64::from(layout.radius);
+        canvas.shadow(panel.left, panel.top, panel.width, panel.height, radius, 8, 70.0);
+        canvas.fill_round(panel.left, panel.top, panel.width, panel.height, radius, 0xEB1C_1C22);
+        canvas.stroke_round(panel.left + 0.5, panel.top + 0.5, panel.width - 1.0, panel.height - 1.0, radius, 0x40FF_FFFF, 1.0);
+        for line in &frame.lines {
+            let line = layout.canvas_box(*line, frame.away + pad, 1.0, thickness - 2.0 * pad);
+            canvas.fill_round(line.left, line.top, line.width, line.height, 0.0, 0x50FF_FFFF);
+        }
+        let mut label_place = None;
+        for (place, (entry, (start, grown))) in self.scene.entries.iter().zip(&frame.icons).enumerate() {
+            let lift = if entry.request && entry.window == self.scene.newest { jump * size * 0.6 } else { 0.0 };
+            let icon = layout.canvas_box(*start, frame.away + pad + lift, *grown, *grown);
+            let text = self.scene.labels.get(place).map(String::as_str).unwrap_or_default();
+            match entry.window {
+                None => paint_overview_button(canvas, icon.left, icon.top, *grown),
+                Some(window) => match self.icons.get(&window) {
+                    Some(picture) => canvas.draw_image(if entry.minimized && picture.pale != 0 { picture.pale } else { picture.image }, icon.left, icon.top, icon.width, icon.height),
+                    None => {
+                        // A tile with the first letter of the title. A minimized window is pale.
+                        let alpha = if entry.minimized { 0x7300_0000 } else { 0xFF00_0000 };
+                        canvas.fill_round_gradient(icon.left, icon.top, icon.width, icon.height, grown * 0.22, alpha | lighter(TILE), alpha | TILE);
+                        let letter: String = text.chars().take(1).collect();
+                        canvas.draw_text(&letter, icon.left, icon.top, icon.width, icon.height, alpha | 0xFF_FFFF, (grown * 0.5).round() as i32, true, true);
+                    }
+                },
+            }
+            if entry.focused {
+                let dot = layout.canvas_box(start + grown / 2.0 - 2.5, frame.away + pad / 2.0 - 2.5, 5.0, 5.0);
+                canvas.fill_round(dot.left, dot.top, 5.0, 5.0, 2.5, 0xFF00_0000 | lighter(ACCENT));
+            }
+            if label == Some(place) {
+                label_place = Some((start + grown / 2.0, frame.away + pad + lift + grown + 8.0, text.to_string(), entry.request));
+            }
+        }
+        if self.scene.entries.is_empty() {
+            canvas.draw_text("No windows", panel.left, panel.top, panel.width, panel.height, 0xC0FF_FFFF, 13, true, false);
+        }
+        if let Some((along, away, text, is_request)) = label_place {
+            // A round label next to the icon, away from the edge. A request has a dot in front.
+            let (height, dot_room) = (f64::from(LABEL_HEIGHT), if is_request { 14.0 } else { 0.0 });
+            let text = if text.is_empty() { "Window".to_string() } else { text };
+            let width = f64::from(LABEL_WIDTH).min(canvas.text_width(&text, 13) + 22.0 + dot_room);
+            let (along_length, away_length) = if layout.edge.is_vertical() { (height, width) } else { (width, height) };
+            let along = (along - along_length / 2.0).min(f64::from(layout.along) - along_length - 2.0).max(2.0);
+            let place = layout.canvas_box(along, away, along_length, away_length);
+            canvas.shadow(place.left, place.top, place.width, place.height, height / 2.0, 5, 60.0);
+            canvas.fill_round(place.left, place.top, place.width, place.height, height / 2.0, 0xEE26_262C);
+            canvas.stroke_round(place.left + 0.5, place.top + 0.5, place.width - 1.0, place.height - 1.0, height / 2.0, 0x38FF_FFFF, 1.0);
+            if is_request {
+                canvas.fill_round(place.left + 11.0, place.top + height / 2.0 - 4.0, 8.0, 8.0, 4.0, 0xFF00_0000 | ACCENT);
+            }
+            canvas.draw_text(&text, place.left + 11.0 + dot_room, place.top, place.width - 22.0 - dot_room, place.height, 0xFFED_EDED, 13, false, false);
+        }
+        canvas.commit(self.hwnd, layout.place.0, layout.place.1, (255.0 * frame.fade).round() as u8);
+        if !self.is_visible {
+            // The first picture is ready before the window shows, so nothing blinks.
+            unsafe { ShowWindow(self.hwnd, SW_SHOWNOACTIVATE) };
+            self.is_visible = true;
+        }
+    }
+
+    /// Like a button of the taskbar. The main thread does the work, because it has the switcher.
+    fn on_click(&mut self, canvas_x: i32, canvas_y: i32) {
+        let (Some(layout), Some(frame)) = (&self.layout, &self.frame) else {
+            return;
+        };
+        let point = layout.point_of(layout.place.0 + canvas_x, layout.place.1 + canvas_y);
+        let Some(entry) = frame.cell_at(point.0, layout.gap).and_then(|place| self.scene.entries.get(place)).copied() else {
+            return;
+        };
+        match entry.window {
+            None => self.tell(DockEvent::Overview),
+            Some(window) if entry.request => self.tell(DockEvent::Request(window)),
+            Some(window) => self.tell(DockEvent::Window(window)),
+        }
+        if entry.window.is_none() || entry.request {
+            self.reveal.set_shown(false);
+            self.start_slide(0.0, false);
+        }
+    }
+}
+
+/// The overview button: eight tiles around an empty middle.
+fn paint_overview_button(canvas: &Canvas, left: f64, top: f64, grown: f64) {
+    let radius = grown * 0.22;
+    canvas.fill_round(left, top, grown, grown, radius, 0xFF2B_2E36);
+    canvas.stroke_round(left + 0.5, top + 0.5, grown - 1.0, grown - 1.0, radius, 0x30FF_FFFF, 1.0);
+    let (inset, gap) = (grown * 0.12, grown * 0.05);
+    let tile = (grown - 2.0 * inset - 2.0 * gap) / 3.0;
+    for (column, row) in (0..3).flat_map(|row| (0..3).map(move |column| (column, row))).filter(|place| *place != (1, 1)) {
+        canvas.fill_round(left + inset + f64::from(column) * (tile + gap), top + inset + f64::from(row) * (tile + gap), tile, tile, tile * 0.25, 0x47FF_FFFF);
+    }
+}
+
+/// The settings of the dock from the texts of the config section Workspaces.
+pub fn settings_of(get: impl Fn(&str) -> Option<String>) -> Settings {
+    let number = |name: &str, default: i32, least: i32, most: i32| get(name).and_then(|text| text.trim().parse::<i32>().ok()).unwrap_or(default).clamp(least, most);
+    let flag = |name: &str, default: bool| get(name).map_or(default, |text| !matches!(text.trim().to_ascii_lowercase().as_str(), "0" | "false" | ""));
+    Settings { edge: Edge::from_name(&get("DockEdge").unwrap_or_default()), size: number("DockIconSize", 40, 16, 64), auto_hide: flag("DockAutoHide", true), magnify: number("DockMagnify", 150, 100, 300), overview_button: flag("DockOverviewButton", true) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_slide_ends_in_place_and_the_bounce_ends_at_rest() {
+        assert!(spring(0.0).abs() < 1e-9 && (spring(1.0) - 1.0).abs() < 1e-9);
+        assert!(spring(0.8) > 1.0, "a little past the place");
+        assert_eq!((bounce(0.0), bounce(1.0)), (0.0, 0.0));
+        assert_eq!(lighter(0x000000), 0x595959);
+    }
+
+    #[test]
+    fn the_settings_come_from_the_config_texts() {
+        let settings = settings_of(|name| match name {
+            "DockEdge" => Some("Bottom".to_string()),
+            "DockIconSize" => Some("200".to_string()),
+            "DockAutoHide" => Some("0".to_string()),
+            _ => None,
+        });
+        assert_eq!(settings, Settings { edge: Edge::Bottom, size: 64, auto_hide: false, magnify: 150, overview_button: true });
+    }
+}

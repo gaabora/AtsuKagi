@@ -4,6 +4,7 @@
 use haribol_windows::selftest::{run_input, run_windows};
 
 fn main() {
+    haribol_windows::use_real_pixels();
     let words: Vec<String> = std::env::args().skip(1).collect();
     let wanted = |word: &str| words.is_empty() || words.iter().any(|given| given == word);
     let mut all_passed = true;

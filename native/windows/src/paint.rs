@@ -1,0 +1,292 @@
+//! A picture with transparency for an own window of Haribol: round boxes, shadows, text and icons, drawn with GDI+ and shown through a layered window.
+//! It follows `lib/LayeredPaint.ahk`. Colors are 0xAARRGGBB. A value of this module belongs to the thread that made it.
+
+// The place and the size of a box are four numbers, so the drawing functions have many arguments.
+#![allow(clippy::too_many_arguments)]
+
+use crate::api::Hwnd;
+use crate::paint_api::*;
+use crate::window_api::Point;
+use std::collections::HashMap;
+use std::sync::Once;
+
+fn start() {
+    static STARTED: Once = Once::new();
+    STARTED.call_once(|| unsafe {
+        let (mut token, input) = (0usize, StartupInput { version: 1, debug_callback: 0, no_background_thread: 0, no_external_codecs: 0 });
+        GdiplusStartup(&mut token, &input, std::ptr::null_mut());
+    });
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Adds a box with round corners to a path.
+unsafe fn add_round(path: isize, left: f64, top: f64, right: f64, bottom: f64, radius: f64) {
+    if right <= left || bottom <= top {
+        return;
+    }
+    let radius = radius.min((right - left) / 2.0).min((bottom - top) / 2.0);
+    let corners = [(left, top, 180.0), (right, top, 270.0), (right, bottom, 0.0), (left, bottom, 90.0)];
+    for (place, (x, y, angle)) in corners.into_iter().enumerate() {
+        if radius > 0.0 {
+            let corner_left = if place == 1 || place == 2 { x - 2.0 * radius } else { x };
+            let corner_top = if place >= 2 { y - 2.0 * radius } else { y };
+            GdipAddPathArc(path, corner_left as f32, corner_top as f32, (2.0 * radius) as f32, (2.0 * radius) as f32, angle, 90.0);
+        } else {
+            GdipAddPathLine(path, x as f32, y as f32, x as f32, y as f32);
+        }
+    }
+    GdipClosePathFigure(path);
+}
+
+/// A path of a box with round corners. The caller deletes it.
+unsafe fn round_path(left: f64, top: f64, right: f64, bottom: f64, radius: f64) -> isize {
+    let mut path = 0isize;
+    GdipCreatePath(0, &mut path);
+    add_round(path, left, top, right, bottom, radius);
+    path
+}
+
+pub struct Canvas {
+    pub width: i32,
+    pub height: i32,
+    screen: isize,
+    memory: isize,
+    picture: isize,
+    previous: isize,
+    image: isize,
+    graphics: isize,
+    family: isize,
+    /// By size in pixels and bold.
+    fonts: HashMap<(i32, bool), isize>,
+    /// By align: 0 is the start of the box, 1 is the middle.
+    formats: HashMap<i32, isize>,
+}
+
+impl Canvas {
+    pub fn new(width: i32, height: i32) -> Canvas {
+        start();
+        let (width, height) = (width.max(1), height.max(1));
+        unsafe {
+            // A negative height: the first line is the top one.
+            let header = BitmapHeader { size: 40, width, height: -height, planes: 1, bit_count: 32, ..BitmapHeader::default() };
+            let screen = GetDC(0);
+            let memory = CreateCompatibleDC(screen);
+            let mut pixels: *mut u8 = std::ptr::null_mut();
+            let picture = CreateDIBSection(memory, &header, 0, &mut pixels, 0, 0);
+            let previous = SelectObject(memory, picture);
+            let (mut image, mut graphics) = (0isize, 0isize);
+            GdipCreateBitmapFromScan0(width, height, width * 4, FORMAT_PARGB, pixels, &mut image);
+            GdipGetImageGraphicsContext(image, &mut graphics);
+            // Smooth edges, the best scaling of pictures, half pixel places, smooth text without colored edges.
+            GdipSetSmoothingMode(graphics, 4);
+            GdipSetInterpolationMode(graphics, 7);
+            GdipSetPixelOffsetMode(graphics, 4);
+            GdipSetTextRenderingHint(graphics, 4);
+            Canvas { width, height, screen, memory, picture, previous, image, graphics, family: 0, fonts: HashMap::new(), formats: HashMap::new() }
+        }
+    }
+
+    pub fn clear(&self) {
+        unsafe { GdipGraphicsClear(self.graphics, 0) };
+    }
+
+    unsafe fn fill_path(&self, path: isize, color: u32) {
+        let mut brush = 0isize;
+        GdipCreateSolidFill(color, &mut brush);
+        GdipFillPath(self.graphics, brush, path);
+        GdipDeleteBrush(brush);
+        GdipDeletePath(path);
+    }
+
+    pub fn fill_round(&self, left: f64, top: f64, width: f64, height: f64, radius: f64, color: u32) {
+        unsafe { self.fill_path(round_path(left, top, left + width, top + height, radius), color) };
+    }
+
+    /// From the first color at the top to the second color at the bottom.
+    pub fn fill_round_gradient(&self, left: f64, top: f64, width: f64, height: f64, radius: f64, first_color: u32, second_color: u32) {
+        unsafe {
+            let path = round_path(left, top, left + width, top + height, radius);
+            let (rect, mut brush) = (RectF { x: left as f32, y: top as f32, width: width as f32, height: height as f32 }, 0isize);
+            GdipCreateLineBrushFromRect(&rect, first_color, second_color, 1, 3, &mut brush);
+            GdipFillPath(self.graphics, brush, path);
+            GdipDeleteBrush(brush);
+            GdipDeletePath(path);
+        }
+    }
+
+    pub fn stroke_round(&self, left: f64, top: f64, width: f64, height: f64, radius: f64, color: u32, thickness: f64) {
+        unsafe {
+            let (path, mut pen) = (round_path(left, top, left + width, top + height, radius), 0isize);
+            GdipCreatePen1(color, thickness as f32, 2, &mut pen);
+            GdipDrawPath(self.graphics, pen, path);
+            GdipDeletePen(pen);
+            GdipDeletePath(path);
+        }
+    }
+
+    /// A soft shadow around a round box, a little lower than the box. `alpha` is from 0 to 255.
+    pub fn shadow(&self, left: f64, top: f64, width: f64, height: f64, radius: f64, spread: i32, alpha: f64) {
+        let ring = |step: i32| (left - f64::from(step), top - f64::from(step) + f64::from(spread) / 3.0, left + width + f64::from(step), top - f64::from(step) + f64::from(spread) / 3.0 + height + 2.0 * f64::from(step));
+        let mut light = 1.0f64;
+        for step in (1..=spread).rev() {
+            let fade = (1.0 - f64::from(step) / f64::from(spread + 1)).powi(2);
+            light *= 1.0 - (alpha * fade / f64::from(spread) * 2.0).round() / 255.0;
+            unsafe {
+                // A ring: the outer box and the inner box in one path leave the inside empty.
+                let outer = ring(step);
+                let path = round_path(outer.0, outer.1, outer.2, outer.3, radius + f64::from(step));
+                if step > 1 {
+                    let inner = ring(step - 1);
+                    add_round(path, inner.0, inner.1, inner.2, inner.3, radius + f64::from(step - 1));
+                }
+                self.fill_path(path, (((1.0 - light) * 255.0).round() as u32) << 24);
+            }
+        }
+    }
+
+    pub fn draw_image(&self, image: isize, left: f64, top: f64, width: f64, height: f64) {
+        unsafe { GdipDrawImageRect(self.graphics, image, left as f32, top as f32, width as f32, height as f32) };
+    }
+
+    fn font(&mut self, size: i32, bold: bool) -> isize {
+        if self.family == 0 {
+            unsafe { GdipCreateFontFamilyFromName(wide("Segoe UI").as_ptr(), 0, &mut self.family) };
+        }
+        let family = self.family;
+        *self.fonts.entry((size, bold)).or_insert_with(|| {
+            let mut font = 0isize;
+            // Style 1 is bold. Unit 2 is the pixel.
+            unsafe { GdipCreateFont(family, size as f32, i32::from(bold), 2, &mut font) };
+            font
+        })
+    }
+
+    fn format(&mut self, align: i32) -> isize {
+        *self.formats.entry(align).or_insert_with(|| {
+            let mut format = 0isize;
+            unsafe {
+                // One line. In the middle of the height. Three dots at the end of a long text.
+                GdipCreateStringFormat(0x1000, 0, &mut format);
+                GdipSetStringFormatAlign(format, align);
+                GdipSetStringFormatLineAlign(format, 1);
+                GdipSetStringFormatTrimming(format, 3);
+            }
+            format
+        })
+    }
+
+    /// `centered`: in the middle of the box, else at its left side. `size` is the height of the letters in pixels.
+    pub fn draw_text(&mut self, text: &str, left: f64, top: f64, width: f64, height: f64, color: u32, size: i32, centered: bool, bold: bool) {
+        let (format, font, text) = (self.format(i32::from(centered)), self.font(size, bold), wide(text));
+        unsafe {
+            let (rect, mut brush) = (RectF { x: left as f32, y: top as f32, width: width as f32, height: height as f32 }, 0isize);
+            GdipCreateSolidFill(color, &mut brush);
+            GdipDrawString(self.graphics, text.as_ptr(), -1, font, &rect, format, brush);
+            GdipDeleteBrush(brush);
+        }
+    }
+
+    pub fn text_width(&mut self, text: &str, size: i32) -> f64 {
+        let (format, font, text) = (self.format(0), self.font(size, false), wide(text));
+        let (rect, mut bounds) = (RectF { x: 0.0, y: 0.0, width: 4000.0, height: 200.0 }, RectF::default());
+        unsafe { GdipMeasureString(self.graphics, text.as_ptr(), -1, font, &rect, format, &mut bounds, std::ptr::null_mut(), std::ptr::null_mut()) };
+        f64::from(bounds.width).ceil()
+    }
+
+    /// Shows the picture in a layered window, at this place of the screen. `opacity` is from 0 to 255.
+    pub fn commit(&self, hwnd: Hwnd, x: i32, y: i32, opacity: u8) -> bool {
+        let (size, place, source) = (Size { width: self.width, height: self.height }, Point { x, y }, Point { x: 0, y: 0 });
+        // Over the windows behind it, with the alpha of each pixel.
+        let blend = [0u8, 0, opacity, 1];
+        unsafe { UpdateLayeredWindow(hwnd, self.screen, &place, &size, self.memory, &source, 0, &blend, ULW_ALPHA) != 0 }
+    }
+}
+
+impl Drop for Canvas {
+    fn drop(&mut self) {
+        unsafe {
+            for font in self.fonts.values() {
+                GdipDeleteFont(*font);
+            }
+            for format in self.formats.values() {
+                GdipDeleteStringFormat(*format);
+            }
+            if self.family != 0 {
+                GdipDeleteFontFamily(self.family);
+            }
+            GdipDeleteGraphics(self.graphics);
+            GdipDisposeImage(self.image);
+            SelectObject(self.memory, self.previous);
+            DeleteObject(self.picture);
+            DeleteDC(self.memory);
+            ReleaseDC(0, self.screen);
+        }
+    }
+}
+
+/// The picture of an icon of Windows, ready for a canvas, and a pale copy for a minimized window.
+pub struct IconPicture {
+    /// The icon that the picture came from.
+    pub icon: isize,
+    pub image: isize,
+    pub pale: isize,
+    // The two images use these pixels, so they live as long as the images.
+    _pixels: Vec<u8>,
+    _pale_pixels: Vec<u8>,
+}
+
+impl IconPicture {
+    /// GDI+ loses the transparency of modern icons, so the pixels of an icon with transparency are read directly. Old icons have no transparency in their pixels: GDI+ is right for them.
+    pub fn new(icon: isize) -> Option<IconPicture> {
+        start();
+        let mut info = IconInfo::default();
+        if icon == 0 || unsafe { GetIconInfo(icon, &mut info) } == 0 {
+            return None;
+        }
+        let mut picture = IconPicture { icon, image: 0, pale: 0, _pixels: Vec::new(), _pale_pixels: Vec::new() };
+        unsafe {
+            let mut bitmap: BitmapInfo = std::mem::zeroed();
+            if info.color != 0 && GetObjectW(info.color, std::mem::size_of::<BitmapInfo>() as i32, &mut bitmap as *mut BitmapInfo as *mut std::ffi::c_void) != 0 && bitmap.bits_pixel == 32 && bitmap.width > 0 && bitmap.height > 0 {
+                let (width, height) = (bitmap.width, bitmap.height);
+                let mut header = BitmapHeader { size: 40, width, height: -height, planes: 1, bit_count: 32, ..BitmapHeader::default() };
+                let mut pixels = vec![0u8; (width * height * 4) as usize];
+                let screen = GetDC(0);
+                GetDIBits(screen, info.color, 0, height as u32, pixels.as_mut_ptr(), &mut header, 0);
+                ReleaseDC(0, screen);
+                // Each pixel is blue, green, red, alpha.
+                if pixels.iter().skip(3).step_by(4).any(|alpha| *alpha != 0) {
+                    let mut pale_pixels = pixels.clone();
+                    pale_pixels.iter_mut().skip(3).step_by(4).for_each(|alpha| *alpha = (f64::from(*alpha) * 0.45) as u8);
+                    GdipCreateBitmapFromScan0(width, height, width * 4, FORMAT_ARGB, pixels.as_mut_ptr(), &mut picture.image);
+                    GdipCreateBitmapFromScan0(width, height, width * 4, FORMAT_ARGB, pale_pixels.as_mut_ptr(), &mut picture.pale);
+                    picture._pixels = pixels;
+                    picture._pale_pixels = pale_pixels;
+                }
+            }
+            if picture.image == 0 {
+                GdipCreateBitmapFromHICON(icon, &mut picture.image);
+            }
+            for object in [info.mask, info.color] {
+                if object != 0 {
+                    DeleteObject(object);
+                }
+            }
+        }
+        (picture.image != 0).then_some(picture)
+    }
+}
+
+impl Drop for IconPicture {
+    fn drop(&mut self) {
+        unsafe {
+            for image in [self.image, self.pale] {
+                if image != 0 {
+                    GdipDisposeImage(image);
+                }
+            }
+        }
+    }
+}

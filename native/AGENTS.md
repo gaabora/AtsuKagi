@@ -17,6 +17,7 @@ The Rust version of the Haribol core. Haribol does not use it yet: the AutoHotke
   - `drag.rs`: the WinDrag module (`EnterWindowMovingMode`, `EnterWindowResizingMode`), the frame arithmetic of a drag, and the `DragController` that runs one drag at a time.
   - `text_locale.rs`: `SwitchKeyboardLayout` (the next layout, or a language number such as `0x0409`) and the `LayoutControl` trait that a backend implements.
   - `workspaces.rs`: Workspaces. `Switcher` knows which window is on which of the eight workspaces and follows `plugins/Workspaces/WorkspaceSwitcher.ahk`: the switch, a window or a program on all workspaces, the windows of a program that started again (by title), the layout of each set of monitors, focus events and requests, the swap, and the state text. `WorkspacesModule` has the actions `SwitchWorkspace`, `SwitchToNextWorkspace`, `SwitchToPrevWorkspace`, `MoveWindowToWorkspace`, `GoWithWindowToWorkspace`, `GoWithWindowToNextWorkspace`, `GoWithWindowToPrevWorkspace`. A backend implements `WorkspaceWindows`.
+  - `dock.rs`: the dock of Workspaces without its window. `Requests` are the windows of other workspaces that wanted the focus, `Reveal` decides when the dock comes and goes, `Order` makes the entries, and `Layout` and `Frame` give the places of the panel and the icons. It follows `plugins/Workspaces/WorkspaceDock.ahk`.
   - `runtime.rs`: joins hotkeys and actions (`bind`, `unbind`, `bind_config`, `fire`) and has `ToggleAppSuspend`.
 - `windows/` is the Windows backend. Its native functions are written by hand, so the build downloads nothing.
   - `api.rs` and `lib.rs` read the windows and receive their events. They only read.
@@ -25,6 +26,7 @@ The Rust version of the Haribol core. Haribol does not use it yet: the AutoHotke
   - `launch.rs` starts programs for `Run`: first as a program with arguments, then as a document or an address.
   - `layout.rs` posts the keyboard layout request to the control that has the keyboard.
   - `workspace_windows.rs` is the Windows part of Workspaces and follows `plugins/Workspaces/WorkspaceWindows.ahk`. `workspace_events.rs` sends the focus and title events, a tick every 5 s, and `Quit` at Ctrl+C or a close of the console.
+  - `paint_api.rs` and `paint.rs` draw a picture with transparency (GDI+) and show it through a layered window. They follow `lib/LayeredPaint.ahk`. `dock_window.rs` is the window of the dock in its own thread: it reads the pointer and the clicks, draws the frames, and hears when a window flashes on the taskbar.
   - `selftest.rs` and `bin/selftest.rs` check the hooks and the window actions on a real desktop.
   - `bin/haribol.rs` is the core as a console program. `bin/window_probe.rs` prints the read times and prints no window titles.
 
@@ -51,7 +53,11 @@ The Rust version of the Haribol core. Haribol does not use it yet: the AutoHotke
 - Workspaces moves windows only with `--live`: at the start it reads `workspaces-native.state` beside the config file and arranges the windows, and at Ctrl+C it brings every window back and writes the file. Without `--live` the actions only match. The AutoHotkey Workspaces plugin and this one must never run together: both hide windows at the same place (`AWAY`, 20000 pixels to the right), and each would show the windows that the other one hid.
 - A workspace change follows the AutoHotkey version: first show, then hide; the stacking order never changes; moves are posted. Before you change the logic of `Switcher`, read the same place in `WorkspaceSwitcher.ahk` and its notes in `plugins/Workspaces/AGENTS.md`.
 - The window list `AllWorkspaces` of `[BLOCKLISTS]` is read once at the start and only its `exe:` entries count.
-- Not here yet: the overview, the dock (so a window that takes the focus itself switches the workspace and does not ask), the workspace tray icon, `ToggleProgramEverywhere`, the helper that moves windows of programs that run as administrator, layout names and the layout tooltip, the other window actions, the named window lists, the on-top border, hotkey exclusions by window, a tray icon, saving the config. The codes of the sign keys (`;`, `[`) are the places of the US layout.
+- The dock runs only with `--live` and `DockEnabled` of `[Workspaces]`. Its thread owns the window, the canvas and the icons and never touches the switcher. The main thread gives it a `DockScene` after each message that can change the windows; the dock answers with `InputMessage::Dock`. With `FocusRequests` a window of another workspace that takes the focus by itself, or flashes on the taskbar, stays there and asks in the dock; a click on it brings the user to its workspace.
+- The dock window never takes the focus (`WS_EX_NOACTIVATE`) and its empty pixels let the clicks through. It uses the class `STATIC`, so it gets only posted messages; that is enough for the clicks. If the flash message of the shell does not arrive, the cause can be that Windows sends it and does not post it.
+- The dock has only the Icons view. Not in the dock yet: the Stage view, the live picture of a window, the menu of an icon, the glass, the colors of windows and workspaces, the mark at the edge while requests wait, the 48 pixel icon of a program, and the overview button (it comes with the overview). The slide and the bounce use own curves, not the ones of `Animation`.
+- `haribol` and `selftest` ask Windows for real pixels on every monitor (`use_real_pixels`), so the places of the dock and of the windows are true on a scaled monitor.
+- Not here yet: the overview, the workspace tray icon, `ToggleProgramEverywhere`, the helper that moves windows of programs that run as administrator, layout names and the layout tooltip, the other window actions, the named window lists, the on-top border, hotkey exclusions by window, a tray icon, saving the config. The codes of the sign keys (`;`, `[`) are the places of the US layout.
 
 ## Verification
 
@@ -65,7 +71,7 @@ cargo run --release --bin window-probe -- 30
 ```
 
 - `cargo test` changes nothing on the desktop: the tests of `windows/` only check tables and sizes and install no hook.
-- `selftest input` presses F24 itself, two times. The programs get one F24 and one F23. It checks that the hooks find the hotkey, hold the key back and send the other key. `selftest windows` shows one small own window for about a second, runs the window actions, a drag without real input, and the hide and show of Workspaces on it. It reads the list of the windows of the user but moves none of them and never touches a window of another program.
+- `selftest input` presses F24 itself, two times. The programs get one F24 and one F23. It checks that the hooks find the hotkey, hold the key back and send the other key. `selftest windows` shows one small own window for about a second, runs the window actions, a drag without real input, and the hide and show of Workspaces on it. It reads the list of the windows of the user but moves none of them and never touches a window of another program. It also shows the dock for a moment with the test window as its only icon and checks its place; the dock takes no focus.
 - `haribol --live` changes the input of the working desktop. Ask the user before a run.
 - Checked on 2026-12-25 on Windows: `cargo test`, `selftest input` and `selftest windows` passed. Nobody has checked a key that a person presses, a window of another program, `Run`, `SwitchKeyboardLayout`, a drag with a real mouse, a workspace switch with real windows, or `haribol --live`.
 

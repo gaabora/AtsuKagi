@@ -34,6 +34,8 @@ pub enum InputMessage {
     Foreground(WindowId),
     /// A top-level window got a new title.
     TitleChanged(WindowId),
+    /// The dock of Workspaces: the user clicked it, it comes, or a window flashes.
+    Dock(crate::dock_window::DockEvent),
     /// Five seconds passed. Workspaces looks at the windows and the monitors.
     Tick,
     /// The user ends the program.
