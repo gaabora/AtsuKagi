@@ -579,7 +579,7 @@ class WorkspacesTests {
     windows.Screens := [{Name: "Away", Bounds: "30000,0,32000,1000", Left: 30000, Top: 0, Width: 2000, Height: 1000, Primary: true}]
     switcher := WorkspaceSwitcher(windows)
     dock := WorkspaceDock(switcher, windows)
-    dock.Settings := {Edge: "left", Size: 40, AutoHide: false, Magnify: 150, Glass: false, OverviewButton: true, View: "Stage", StageSize: 160, StageDelay: 200}
+    dock.Settings := {Edge: "left", Size: 40, AutoHide: false, Magnify: 150, Glass: false, OverviewButton: true, View: "Stage", StageSize: 160, StageDelay: 200, DeskColor: "Icon"}
     try {
       dock.Start()
       ; Without auto hide the poll timer shows it; the test does not wait for it.
