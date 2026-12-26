@@ -107,10 +107,16 @@ impl Canvas {
 
     /// From the first color at the top to the second color at the bottom.
     pub fn fill_round_gradient(&self, left: f64, top: f64, width: f64, height: f64, radius: f64, first_color: u32, second_color: u32) {
+        self.fill_round_blend(left, top, width, height, radius, first_color, second_color, true);
+    }
+
+    /// From the first color at the top to the second color at the bottom, or with `is_down` false from the left to the right.
+    #[allow(clippy::too_many_arguments)]
+    pub fn fill_round_blend(&self, left: f64, top: f64, width: f64, height: f64, radius: f64, first_color: u32, second_color: u32, is_down: bool) {
         unsafe {
             let path = round_path(left, top, left + width, top + height, radius);
             let (rect, mut brush) = (RectF { x: left as f32, y: top as f32, width: width as f32, height: height as f32 }, 0isize);
-            GdipCreateLineBrushFromRect(&rect, first_color, second_color, 1, 3, &mut brush);
+            GdipCreateLineBrushFromRect(&rect, first_color, second_color, i32::from(is_down), 3, &mut brush);
             GdipFillPath(self.graphics, brush, path);
             GdipDeleteBrush(brush);
             GdipDeletePath(path);
