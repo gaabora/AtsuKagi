@@ -82,6 +82,27 @@ class LayeredPaint {
     return bitmap
   }
 
+  ; The eight pictures of a PNG of the folder `assets` as GDI+ bitmaps, read one time. They stay for the whole run and do not lock the file.
+  ; Each workspace has its own bitmap, because GDI+ gives the color to the whole bitmap at each drawing: 0.8 ms and not 2.9 ms for the overview button (2026-12-26).
+  static Asset(name) {
+    static pictures := Map()
+    if (pictures.Has(name))
+      return pictures[name]
+    LayeredPaint.Start()
+    bytes := FileRead((A_IsCompiled ? A_ScriptDir : RegExReplace(A_LineFile, "\\[^\\]+\\[^\\]+$")) "\assets\" name, "RAW")
+    stream := DllCall("shlwapi\SHCreateMemStream", "Ptr", bytes, "UInt", bytes.Size, "Ptr")
+    DllCall("gdiplus\GdipCreateBitmapFromStream", "Ptr", stream, "Ptr*", &sheet := 0)
+    parts := []
+    loop 8 {
+      ; PixelFormat32bppPARGB, the format of the canvas.
+      DllCall("gdiplus\GdipCloneBitmapAreaI", "Int", (A_Index - 1) * 144, "Int", 0, "Int", 144, "Int", 288, "Int", 0xE200B, "Ptr", sheet, "Ptr*", &part := 0)
+      parts.Push(part)
+    }
+    DllCall("gdiplus\GdipDisposeImage", "Ptr", sheet)
+    ObjRelease(stream)
+    return pictures[name] := parts
+  }
+
   ; The pixels of a GDI+ bitmap as 0xAARRGGBB, for a look at its colors: {Width, Height, Get(x, y)}.
   static Pixels(bitmap) {
     DllCall("gdiplus\GdipGetImageWidth", "Ptr", bitmap, "UInt*", &width := 0)
@@ -207,6 +228,18 @@ class LayeredCanvas {
     DllCall("gdiplus\GdipCreateImageAttributes", "Ptr*", &attributes := 0)
     DllCall("gdiplus\GdipSetImageAttributesColorMatrix", "Ptr", attributes, "Int", 1, "Int", 1, "Ptr", matrix, "Ptr", 0, "Int", 0)
     DllCall("gdiplus\GdipDrawImageRectRect", "Ptr", this.Graphics, "Ptr", bitmap, "Float", left, "Float", top, "Float", width, "Float", height, "Float", 0, "Float", 0, "Float", sourceWidth, "Float", sourceHeight, "Int", 2, "Ptr", attributes, "Ptr", 0, "Ptr", 0)
+    DllCall("gdiplus\GdipDisposeImageAttributes", "Ptr", attributes)
+  }
+
+  ; One workspace of the pictures of `LayeredPaint.Asset` (`assets/AGENTS.md`): the fixed part, then the white part in the color (RRGGBB as a number).
+  DrawWorkspacePicture(pictures, workspace, color, left, top, size) {
+    ; A color matrix that multiplies red, green and blue.
+    matrix := Buffer(100, 0)
+    NumPut("Float", (color >> 16 & 255) / 255, matrix, 0), NumPut("Float", (color >> 8 & 255) / 255, matrix, 24), NumPut("Float", (color & 255) / 255, matrix, 48), NumPut("Float", 1, matrix, 72), NumPut("Float", 1, matrix, 96)
+    DllCall("gdiplus\GdipCreateImageAttributes", "Ptr*", &attributes := 0)
+    DllCall("gdiplus\GdipSetImageAttributesColorMatrix", "Ptr", attributes, "Int", 1, "Int", 1, "Ptr", matrix, "Ptr", 0, "Int", 0)
+    for rowAttributes in [0, attributes]
+      DllCall("gdiplus\GdipDrawImageRectRect", "Ptr", this.Graphics, "Ptr", pictures[workspace], "Float", left, "Float", top, "Float", size, "Float", size, "Float", 8, "Float", (A_Index - 1) * 144 + 8, "Float", 128, "Float", 128, "Int", 2, "Ptr", rowAttributes, "Ptr", 0, "Ptr", 0)
     DllCall("gdiplus\GdipDisposeImageAttributes", "Ptr", attributes)
   }
 

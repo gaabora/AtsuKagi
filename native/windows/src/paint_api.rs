@@ -106,16 +106,12 @@ extern "system" {
     pub fn GdipCreatePath(fill_mode: i32, path: *mut isize) -> i32;
     pub fn GdipAddPathArc(path: isize, x: f32, y: f32, width: f32, height: f32, start_angle: f32, sweep_angle: f32) -> i32;
     pub fn GdipAddPathLine(path: isize, x1: f32, y1: f32, x2: f32, y2: f32) -> i32;
-    pub fn GdipAddPathBezier(path: isize, x1: f32, y1: f32, x2: f32, y2: f32, x3: f32, y3: f32, x4: f32, y4: f32) -> i32;
-    pub fn GdipStartPathFigure(path: isize) -> i32;
     pub fn GdipClosePathFigure(path: isize) -> i32;
     pub fn GdipDeletePath(path: isize) -> i32;
     pub fn GdipCreateSolidFill(color: u32, brush: *mut isize) -> i32;
     pub fn GdipCreateLineBrushFromRect(rect: *const RectF, first_color: u32, second_color: u32, mode: i32, wrap: i32, brush: *mut isize) -> i32;
     pub fn GdipDeleteBrush(brush: isize) -> i32;
     pub fn GdipFillPath(graphics: isize, brush: isize, path: isize) -> i32;
-    pub fn GdipSetPenLineCap197819(pen: isize, start: i32, end: i32, dash: i32) -> i32;
-    pub fn GdipSetPenLineJoin(pen: isize, join: i32) -> i32;
     pub fn GdipCreateHICONFromBitmap(bitmap: isize, icon: *mut isize) -> i32;
     pub fn GdipCreatePen1(color: u32, width: f32, unit: i32, pen: *mut isize) -> i32;
     pub fn GdipDeletePen(pen: isize) -> i32;
@@ -132,6 +128,17 @@ extern "system" {
     pub fn GdipSetStringFormatTrimming(format: isize, trimming: i32) -> i32;
     pub fn GdipDrawString(graphics: isize, text: *const u16, length: i32, font: isize, rect: *const RectF, format: isize, brush: isize) -> i32;
     pub fn GdipMeasureString(graphics: isize, text: *const u16, length: i32, font: isize, rect: *const RectF, format: isize, bounds: *mut RectF, characters: *mut i32, lines: *mut i32) -> i32;
+    pub fn GdipCreateBitmapFromStream(stream: isize, image: *mut isize) -> i32;
+    pub fn GdipCloneBitmapAreaI(x: i32, y: i32, width: i32, height: i32, format: i32, source: isize, clone: *mut isize) -> i32;
+    pub fn GdipCreateImageAttributes(attributes: *mut isize) -> i32;
+    pub fn GdipSetImageAttributesColorMatrix(attributes: isize, kind: i32, is_on: i32, matrix: *const f32, gray_matrix: isize, flags: i32) -> i32;
+    pub fn GdipDrawImageRectRect(graphics: isize, image: isize, x: f32, y: f32, width: f32, height: f32, source_x: f32, source_y: f32, source_width: f32, source_height: f32, unit: i32, attributes: isize, callback: isize, callback_data: isize) -> i32;
+    pub fn GdipDisposeImageAttributes(attributes: isize) -> i32;
+}
+
+#[link(name = "shlwapi")]
+extern "system" {
+    pub fn SHCreateMemStream(bytes: *const u8, count: u32) -> isize;
 }
 
 #[link(name = "gdi32")]

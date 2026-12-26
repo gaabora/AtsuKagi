@@ -18,7 +18,6 @@ pub mod runtime;
 pub mod shape;
 pub mod snap;
 pub mod stash;
-pub mod svg;
 pub mod window_color;
 pub mod text_locale;
 pub mod tray;

@@ -1,5 +1,4 @@
 #Include ..\..\lib\LayeredPaint.ahk
-#Include ..\..\lib\SvgPicture.ahk
 ; A second icon in the tray: a big arrow towards the active workspace, in its color. A click opens and closes the overview, the right click has the workspaces. The main icon of Haribol stays as it is.
 class WorkspaceTray {
   ; The callback message of the icon, to the hidden window of this class.
@@ -128,10 +127,10 @@ class WorkspaceTray {
     return false
   }
 
-  ; The icon of a workspace: `assets/workspace-tray-arrow.svg`, turned to it. color: RRGGBB of the workspace or "". size: the small icon size of Windows. Returns an HICON.
+  ; The icon of a workspace: an arrow towards it from `assets/workspace-tray-arrow.png`. color: RRGGBB of the workspace or "". size: the small icon size of Windows. Returns an HICON.
   static Draw(workspace, color, size, isLight) {
     canvas := LayeredCanvas(size, size)
-    SvgPicture.Asset("workspace-tray-arrow.svg").Draw(canvas, {Active: workspace, Color: color, IsLight: isLight}, 0, 0, size)
+    canvas.DrawWorkspacePicture(LayeredPaint.Asset("workspace-tray-arrow.png"), workspace, color != "" ? Integer("0x" color) : isLight ? 0x202020 : 0xFFFFFF, 0, 0, size)
     icon := canvas.Icon()
     canvas.Dispose()
     return icon

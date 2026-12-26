@@ -7,9 +7,8 @@
 use crate::api::Hwnd;
 use crate::paint_api::*;
 use crate::window_api::Point;
-use haribol_core::svg::{SvgLook, Part, Picture};
 use std::collections::HashMap;
-use std::sync::Once;
+use std::sync::{Once, OnceLock};
 
 fn start() {
     static STARTED: Once = Once::new();
@@ -48,6 +47,35 @@ unsafe fn round_path(left: f64, top: f64, right: f64, bottom: f64, radius: f64) 
     GdipCreatePath(0, &mut path);
     add_round(path, left, top, right, bottom, radius);
     path
+}
+
+/// The pictures of `assets` with the eight workspaces. `assets/AGENTS.md` has their layout. Only one thread draws each of them.
+#[derive(Clone, Copy)]
+pub enum WorkspacePicture {
+    TrayArrow,
+    OverviewButton,
+}
+
+impl WorkspacePicture {
+    /// One picture for each workspace; they stay for the whole run. Each has its own bitmap, because GDI+ gives the color to the whole bitmap at each drawing.
+    fn images(self) -> [isize; 8] {
+        static IMAGES: [OnceLock<[isize; 8]>; 2] = [OnceLock::new(), OnceLock::new()];
+        let bytes: &[u8] = match self {
+            WorkspacePicture::TrayArrow => include_bytes!("../../../assets/workspace-tray-arrow.png"),
+            WorkspacePicture::OverviewButton => include_bytes!("../../../assets/workspace-overview-button.png"),
+        };
+        *IMAGES[self as usize].get_or_init(|| unsafe {
+            start();
+            let (mut sheet, mut images) = (0isize, [0isize; 8]);
+            // The small stream is never released.
+            GdipCreateBitmapFromStream(SHCreateMemStream(bytes.as_ptr(), bytes.len() as u32), &mut sheet);
+            for (place, image) in images.iter_mut().enumerate() {
+                GdipCloneBitmapAreaI(place as i32 * 144, 0, 144, 288, FORMAT_PARGB, sheet, image);
+            }
+            GdipDisposeImage(sheet);
+            images
+        })
+    }
 }
 
 pub struct Canvas {
@@ -154,51 +182,21 @@ impl Canvas {
         }
     }
 
-    /// A picture of `assets` in a square of `size` pixels.
-    pub fn draw_svg(&self, picture: &Picture, look: SvgLook, left: f64, top: f64, size: f64) {
-        for shape in picture.shapes(look, left, top, size) {
-            unsafe {
-                // Fill mode 1: a shape that crosses itself has no hole, as in a browser.
-                let (mut path, mut x, mut y) = (0isize, 0f32, 0f32);
-                GdipCreatePath(1, &mut path);
-                for part in &shape.parts {
-                    match *part {
-                        Part::Move(next_x, next_y) => {
-                            GdipStartPathFigure(path);
-                            (x, y) = (next_x as f32, next_y as f32);
-                        }
-                        Part::Line(next_x, next_y) => {
-                            GdipAddPathLine(path, x, y, next_x as f32, next_y as f32);
-                            (x, y) = (next_x as f32, next_y as f32);
-                        }
-                        Part::Curve(points) => {
-                            let [x1, y1, x2, y2, next_x, next_y] = points.map(|value| value as f32);
-                            GdipAddPathBezier(path, x, y, x1, y1, x2, y2, next_x, next_y);
-                            (x, y) = (next_x, next_y);
-                        }
-                        Part::Close => {
-                            GdipClosePathFigure(path);
-                        }
-                    }
-                }
-                if let Some(color) = shape.fill {
-                    let mut brush = 0isize;
-                    GdipCreateSolidFill(color, &mut brush);
-                    GdipFillPath(self.graphics, brush, path);
-                    GdipDeleteBrush(brush);
-                }
-                if let Some((color, thickness)) = shape.stroke {
-                    let mut pen = 0isize;
-                    GdipCreatePen1(color, thickness as f32, 2, &mut pen);
-                    if shape.is_round {
-                        GdipSetPenLineCap197819(pen, 2, 2, 0);
-                        GdipSetPenLineJoin(pen, 2);
-                    }
-                    GdipDrawPath(self.graphics, pen, path);
-                    GdipDeletePen(pen);
-                }
-                GdipDeletePath(path);
+    /// One workspace of a picture with eight: the fixed part, then the white part in the color (RRGGBB). It follows `LayeredCanvas.DrawWorkspacePicture`.
+    pub fn draw_workspace_picture(&self, picture: WorkspacePicture, workspace: u8, color: u32, left: f64, top: f64, size: f64) {
+        let channel = |shift: u32| (color >> shift & 255) as f32 / 255.0;
+        // A color matrix that multiplies red, green and blue.
+        let mut matrix = [0f32; 25];
+        (matrix[0], matrix[6], matrix[12], matrix[18], matrix[24]) = (channel(16), channel(8), channel(0), 1.0, 1.0);
+        let image = picture.images()[usize::from(workspace.clamp(1, 8)) - 1];
+        unsafe {
+            let mut attributes = 0isize;
+            GdipCreateImageAttributes(&mut attributes);
+            GdipSetImageAttributesColorMatrix(attributes, 1, 1, matrix.as_ptr(), 0, 0);
+            for (row, attributes) in [(8.0, 0), (152.0, attributes)] {
+                GdipDrawImageRectRect(self.graphics, image, left as f32, top as f32, size as f32, size as f32, 8.0, row, 128.0, 128.0, 2, attributes, 0, 0);
             }
+            GdipDisposeImageAttributes(attributes);
         }
     }
 

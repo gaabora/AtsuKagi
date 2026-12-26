@@ -8,10 +8,7 @@
 
 - Keep filenames stable when referenced by AHK source or build directives.
 - `eye.png` is the transparent fake screensaver exit control used by `WindowsFakeScreensaver`.
-- `workspace-tray-arrow.svg` (the tray arrow) and `workspace-overview-button.svg` (the overview button of the dock) are read by the program at its start: `lib/SvgPicture.ahk`, and `native/core/src/svg.rs` in the Rust core. Change a color or a shape in the file and start Haribol again. The rules:
-  - The viewBox is a square. Known elements: `g`, `path` (M L H V C Z), `rect`, `circle`, `ellipse`; with `transform`, `opacity` and colors as `#RRGGBB` or `none`. No gradients, text, clip paths or arcs. An unknown part is an error with its name, and a simple picture (or the one of the Rust build) takes the place of the file.
-  - The variable `--desk` is the color of the workspace; its value in the file is for a workspace without a color. A variable with `-light` at the end is for such a workspace on a light taskbar.
-  - `id="turn"`: drawn for workspace 1 (up), turned clockwise by 45 degrees for each next one. `id="workspace-N"` shows while workspace N is not active, `id="active-N"` while it is.
+- `workspace-tray-arrow.png` (the tray arrow) and `workspace-overview-button.png` (the overview button of the dock) have eight pictures, one for each workspace, of 128 pixels with 8 empty pixels around each. The upper row is the fixed part; the lower row is white and gets the color of the workspace (`LayeredCanvas.DrawWorkspacePicture`, and `draw_workspace_picture` in the Rust core, which has the files in its build). The `.svg` files of the same names are the sources: edit them, then export the PNG again, as the note in each file says.
 
 ## Local Contracts
 

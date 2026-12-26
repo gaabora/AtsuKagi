@@ -151,7 +151,6 @@ fn run() -> Result<(), String> {
     }
     // The overview needs the page of the project and the WebView2 loader. Without them the action says why it cannot open.
     let project_folder = haribol_windows::web_view::plain_folder(Path::new(config_path));
-    haribol_windows::pictures::load(&project_folder);
     let mut overview = None;
     if live {
         match find_loader(&project_folder) {

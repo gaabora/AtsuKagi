@@ -463,24 +463,6 @@ class WorkspacesTests {
     Yunit.Assert(!tray.IsShown, "no icon before Start")
   }
 
-  T42_TheSvgIconsOfTheAssetsCanBeRead() {
-    ; Asset() hides an error behind a simple picture, so the files are read here directly.
-    tray := SvgPicture(FileRead(A_ScriptDir "\..\assets\workspace-tray-arrow.svg", "UTF-8")), button := SvgPicture(FileRead(A_ScriptDir "\..\assets\workspace-overview-button.svg", "UTF-8"))
-    colorsOf := (look) => Format("{:08X} {:08X}", tray._colors(tray._shapes[1], look).Stroke, tray._colors(tray._shapes[2], look).Stroke)
-    Yunit.Assert(tray._shapes.Length = 2 && colorsOf({Active: 1, Color: "2080DD", IsLight: true}) = "A1000000 FF2080DD", "the color of the workspace")
-    Yunit.Assert(colorsOf({Active: 1, Color: "", IsLight: false}) = "A1000000 FFFFFFFF" && colorsOf({Active: 1, Color: "", IsLight: true}) = "8FFFFFFF FF202020", "without a color: for a dark and a light taskbar")
-    ; The background, its rim, eight dots and eight tiles, also the ones that a browser hides.
-    Yunit.Assert(button._shapes.Length = 18, "the button has " button._shapes.Length " shapes")
-    for body, expected in Map("<text>a</text>", "the element text", '<path d="M0 0A1 1 0 0 0 1 1"/>', "path command A with 7 numbers", '<path fill="red" d="M0 0"/>', "the color red", '<path fill="var(--x)" d="M0 0"/>', "no variable --x") {
-      message := ""
-      try
-        SvgPicture('<svg viewBox="0 0 10 10">' body "</svg>")
-      catch as failure
-        message := failure.Message
-      Yunit.Assert(message = expected, "the error has the name of the problem: " message)
-    }
-  }
-
   T36_AProgramOfTheListAllWorkspacesComesBackAndNeverAsks() {
     windows := FakeWindows(1, 2)
     switcher := WorkspaceSwitcher(windows)

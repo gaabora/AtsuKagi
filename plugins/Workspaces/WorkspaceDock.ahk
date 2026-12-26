@@ -27,6 +27,8 @@ class WorkspaceDock {
   static LABEL_HEIGHT := 26
   ; The gap between the panel and the edge of the screen.
   static MARGIN := 4
+  ; The color of the active workspace on the overview button when that workspace has no color of its own.
+  static ACCENT := 0x3D7EFF
 
   ; Called with a window and its workspace when the user clicks a request.
   OnOpen := 0
@@ -678,10 +680,10 @@ class WorkspaceDock {
     this._canvas.DrawText(SubStr(entry.Title, 1, 1), box[1], box[2], box[3], box[4], alpha | 0xFFFFFF, Round(grown * 0.5), 1, true)
   }
 
-  ; The overview button: `assets/workspace-overview-button.svg`. The active workspace has its own color (setting DeskColor Icon) or the one of the file.
+  ; The overview button: `assets/workspace-overview-button.png`. The tile of the active workspace has the color of that workspace (setting DeskColor Icon) or the accent color.
   _drawOverviewIcon(box, grown) {
-    color := this.Settings.DeskColor = "Icon" ? this._switcher.LookOf(this._switcher.Active).Color : ""
-    SvgPicture.Asset("workspace-overview-button.svg").Draw(this._canvas, {Active: this._switcher.Active, Color: color, IsLight: false}, box[1], box[2], grown)
+    deskColor := this.Settings.DeskColor = "Icon" ? this._deskColor() : -1
+    this._canvas.DrawWorkspacePicture(LayeredPaint.Asset("workspace-overview-button.png"), this._switcher.Active, deskColor >= 0 ? deskColor : WorkspaceDock.ACCENT, box[1], box[2], grown)
   }
 
   ; The color (RRGGBB as a number) that the user gave the active workspace, -1 when it has none.

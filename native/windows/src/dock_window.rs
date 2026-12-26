@@ -5,12 +5,10 @@
 use crate::api::{DispatchMessageW, GetWindowRect, Hwnd, IsZoomed, Message, MsgWaitForMultipleObjects, NativeRect, PeekMessageW, PM_REMOVE, QS_ALLINPUT};
 use crate::input::InputMessage;
 use crate::input_api::{GetCurrentThreadId, PostThreadMessageW, WM_QUIT};
-use crate::paint::{Canvas, IconPicture};
+use crate::paint::{Canvas, IconPicture, WorkspacePicture};
 use crate::paint_api::*;
-use crate::pictures::pictures;
 use crate::window_api::{CreateWindowExW, DestroyWindow, GetCursorPos, GetForegroundWindow, Point, SendMessageTimeoutW, SMTO_ABORTIFHUNG, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW};
 use haribol_core::dock::{DeskColor, Edge, Entry, Frame, Layout, Look, Reveal, Settings, Step, BOUNCE_MS, LABEL_HEIGHT, LABEL_WIDTH};
-use haribol_core::svg::SvgLook;
 use haribol_core::window_color::mix;
 use haribol_core::workspaces::Monitor;
 use haribol_core::WindowId;
@@ -369,7 +367,7 @@ impl Painter {
         let desk_color = self.scene.desk_color.filter(|_| self.scene.settings.desk_color == DeskColor::Dock);
         canvas.fill_round(panel.left, panel.top, panel.width, panel.height, radius, 0xEB00_0000 | desk_color.map_or(PANEL, |color| mix(PANEL, color, 0.18)));
         canvas.stroke_round(panel.left + 0.5, panel.top + 0.5, panel.width - 1.0, panel.height - 1.0, radius, desk_color.map_or(0x40FF_FFFF, |color| 0xB000_0000 | color), if desk_color.is_some() { 1.5 } else { 1.0 });
-        let tile_color = self.scene.desk_color.filter(|_| self.scene.settings.desk_color == DeskColor::Icon);
+        let tile_color = self.scene.desk_color.filter(|_| self.scene.settings.desk_color == DeskColor::Icon).unwrap_or(ACCENT);
         for line in &frame.lines {
             let line = layout.canvas_box(*line, frame.away + pad, 1.0, thickness - 2.0 * pad);
             canvas.fill_round(line.left, line.top, line.width, line.height, 0.0, 0x50FF_FFFF);
@@ -381,7 +379,7 @@ impl Painter {
             let text = self.scene.labels.get(place).map(String::as_str).unwrap_or_default();
             let color = entry.window.and_then(|window| self.colors.get(&window)).copied().unwrap_or(ACCENT);
             match entry.window {
-                None => canvas.draw_svg(&pictures().overview_button, SvgLook { active: entry.workspace, color: tile_color, is_light: false }, icon.left, icon.top, *grown),
+                None => canvas.draw_workspace_picture(WorkspacePicture::OverviewButton, entry.workspace, tile_color, icon.left, icon.top, *grown),
                 Some(window) => match self.icons.get(&window) {
                     Some(picture) => canvas.draw_image(if entry.minimized && picture.pale != 0 { picture.pale } else { picture.image }, icon.left, icon.top, icon.width, icon.height),
                     None => {

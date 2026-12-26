@@ -12,7 +12,6 @@ pub mod layout;
 pub mod overview_window;
 mod paint;
 mod paint_api;
-pub mod pictures;
 pub mod selftest;
 pub mod stash_window;
 pub mod text_selection;

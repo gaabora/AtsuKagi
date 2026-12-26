@@ -1,4 +1,4 @@
-//! The texts of the icon of the workspaces in the tray. Its drawing is `assets/workspace-tray-arrow.svg`.
+//! The texts of the icon of the workspaces in the tray. Its drawing is `assets/workspace-tray-arrow.png`.
 //! It follows the texts of `plugins/Workspaces/WorkspaceTray.ahk`.
 
 /// The text under the pointer.
