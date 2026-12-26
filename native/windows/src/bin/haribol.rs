@@ -39,6 +39,7 @@ fn run() -> Result<(), String> {
         blocked_classes: blocked_classes.clone(),
         transparency: number("WindowTransparencyValue", 120).clamp(0, 255) as u8,
         titlebar_height: number("WindowTitlebarAreaHeight", 32),
+        full_screen: Rc::default(),
     })?;
     let control: Rc<dyn WindowControl> = Rc::new(WindowsControl);
     let drags = Rc::new(DragController::new(control.clone(), engine.clone(), Rc::new(WindowsPointerWatch), blocked_classes.clone()));

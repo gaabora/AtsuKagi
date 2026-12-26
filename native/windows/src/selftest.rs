@@ -206,6 +206,12 @@ impl WindowControl for OneWindow {
     fn set_caption(&self, id: WindowId, caption: bool) -> Result<(), String> {
         WindowsControl.set_caption(id, caption)
     }
+    fn has_size_border(&self, id: WindowId) -> bool {
+        WindowsControl.has_size_border(id)
+    }
+    fn set_size_border(&self, id: WindowId, size_border: bool) -> Result<(), String> {
+        WindowsControl.set_size_border(id, size_border)
+    }
     fn pointer_below_top(&self, id: WindowId) -> Option<i32> {
         WindowsControl.pointer_below_top(id)
     }
@@ -286,15 +292,17 @@ pub fn run_windows() -> (Vec<String>, bool) {
     unsafe { ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE) };
     let window = hwnd as WindowId;
     let mut registry = ActionRegistry::default();
-    let added = registry.add_module(&WindowManagerModule { control: Rc::new(OneWindow { window, pointer: WindowsControl.pointer() }), blocked_classes: Vec::new(), transparency: 120, titlebar_height: 32 });
+    let added = registry.add_module(&WindowManagerModule { control: Rc::new(OneWindow { window, pointer: WindowsControl.pointer() }), blocked_classes: Vec::new(), transparency: 120, titlebar_height: 32, full_screen: Rc::default() });
     let run = |text: &str| registry.run(text, &Trigger::default());
-    let steps: [(&str, &str, &dyn Fn() -> bool); 10] = [
+    let steps: [(&str, &str, &dyn Fn() -> bool); 12] = [
         ("ToggleWindowOnTop", "the window goes on top", &|| WindowsControl.is_topmost(window)),
         ("ToggleWindowOnTop", "the window leaves the on-top state", &|| !WindowsControl.is_topmost(window)),
         ("ToggleWindowTransparency", "the window is transparent", &|| WindowsControl.opacity(window) == Some(120)),
         ("ToggleWindowTransparency(200)", "the window is normal again", &|| WindowsControl.opacity(window).is_none()),
         ("ToggleWindowFrame", "the title bar is hidden", &|| !WindowsControl.has_caption(window)),
         ("ToggleWindowFrame", "the title bar is back", &|| WindowsControl.has_caption(window)),
+        ("ToggleWindowFullScreen", "the window is full screen", &|| WindowsControl.is_maximized(window) && !WindowsControl.has_caption(window) && !WindowsControl.has_size_border(window)),
+        ("ToggleWindowFullScreen", "the window is back from full screen", &|| !WindowsControl.is_maximized(window) && WindowsControl.has_caption(window) && WindowsControl.has_size_border(window)),
         ("ToggleWindowMaximized", "the window is maximized", &|| WindowsControl.is_maximized(window)),
         ("ToggleWindowMaximized(window=cursor)", "the window is restored", &|| !WindowsControl.is_maximized(window)),
         ("MinimizeWindow", "the window is minimized", &|| unsafe { IsIconic(hwnd) != 0 }),

@@ -240,6 +240,12 @@ mod tests {
         fn set_caption(&self, _id: WindowId, _caption: bool) -> Result<(), String> {
             Ok(())
         }
+        fn has_size_border(&self, _id: WindowId) -> bool {
+            true
+        }
+        fn set_size_border(&self, _id: WindowId, _size_border: bool) -> Result<(), String> {
+            Ok(())
+        }
         fn pointer_below_top(&self, _id: WindowId) -> Option<i32> {
             None
         }

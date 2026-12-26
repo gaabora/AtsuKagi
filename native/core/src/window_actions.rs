@@ -4,6 +4,8 @@
 use crate::action_text::Param;
 use crate::actions::{Action, ActionResult, Invocation, Module};
 use crate::{Rect, WindowId};
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 /// Reads and changes one window. Each operating system has its own control.
@@ -27,6 +29,9 @@ pub trait WindowControl {
     /// True when the window has its title bar.
     fn has_caption(&self, id: WindowId) -> bool;
     fn set_caption(&self, id: WindowId, caption: bool) -> Result<(), String>;
+    /// True when the window has the border that changes its size.
+    fn has_size_border(&self, id: WindowId) -> bool;
+    fn set_size_border(&self, id: WindowId, size_border: bool) -> Result<(), String>;
     /// How far the pointer is below the top of the content of the window, in pixels. Negative above it. None when the system cannot tell.
     fn pointer_below_top(&self, id: WindowId) -> Option<i32>;
     /// The place of the pointer on the screen: x and y.
@@ -64,6 +69,46 @@ pub struct WindowManagerModule {
     pub transparency: u8,
     /// `[WindowManager] WindowTitlebarAreaHeight`: the top part of a window that counts as its title bar, in pixels.
     pub titlebar_height: i32,
+    /// The windows that `ToggleWindowFullScreen` made full screen, with what to put back.
+    pub full_screen: Rc<RefCell<HashMap<WindowId, BeforeFullScreen>>>,
+}
+
+/// The state of a window before it became full screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BeforeFullScreen {
+    pub caption: bool,
+    pub size_border: bool,
+    pub maximized: bool,
+    pub frame: Option<Rect>,
+}
+
+/// A window without title bar and size border covers the whole screen when it is maximized, the taskbar too.
+fn toggle_full_screen(control: &dyn WindowControl, saved: &RefCell<HashMap<WindowId, BeforeFullScreen>>, window: WindowId) -> ActionResult {
+    let before = saved.borrow_mut().remove(&window);
+    if let Some(before) = before {
+        control.restore(window)?;
+        control.set_caption(window, before.caption)?;
+        control.set_size_border(window, before.size_border)?;
+        if let Some(frame) = before.frame {
+            control.set_frame(window, frame)?;
+        }
+        if before.maximized {
+            control.maximize(window)?;
+        }
+        return Ok(true);
+    }
+    let maximized = control.is_maximized(window);
+    // The frame of a maximized window is not its own frame. Windows keeps the frame to put back.
+    let frame = if maximized { None } else { control.frame(window) };
+    let before = BeforeFullScreen { caption: control.has_caption(window), size_border: control.has_size_border(window), maximized, frame };
+    if maximized {
+        control.restore(window)?;
+    }
+    control.set_caption(window, false)?;
+    control.set_size_border(window, false)?;
+    control.maximize(window)?;
+    saved.borrow_mut().insert(window, before);
+    Ok(true)
 }
 
 /// Finds the window of an action. Ok(None) means that there is nothing to do: no window, or a window that must not change.
@@ -102,6 +147,7 @@ impl Module for WindowManagerModule {
 
     fn actions(&self) -> Vec<Action> {
         let default_opacity = self.transparency;
+        let full_screen = self.full_screen.clone();
         let (control, blocked_classes, titlebar_height) = (self.control.clone(), self.blocked_classes.clone(), self.titlebar_height);
         vec![
             Action {
@@ -128,6 +174,7 @@ impl Module for WindowManagerModule {
                 };
                 control.set_opacity(window, Some(opacity)).map(|()| true)
             }),
+            self.action("ToggleWindowFullScreen", "Make the window cover the whole screen without its frame, or put it back", vec![], move |control, window, _| toggle_full_screen(control, &full_screen, window)),
             self.action("ToggleWindowFrame", "Hide the title bar of the window, or show it again", vec![], |control, window, _| control.set_caption(window, !control.has_caption(window)).map(|()| true)),
             self.action("MinimizeWindow", "Minimize the window", vec![], |control, window, _| control.minimize(window).map(|()| true)),
             self.action("CloseWindow", "Ask the window to close", vec![], |control, window, _| control.close(window).map(|()| true)),
@@ -168,6 +215,8 @@ mod tests {
         done: RefCell<Vec<String>>,
         opacity: RefCell<Option<u8>>,
         frameless: RefCell<bool>,
+        fixed_size: RefCell<bool>,
+        frame: RefCell<Option<Rect>>,
         pointer_below_top: Option<i32>,
     }
 
@@ -229,6 +278,13 @@ mod tests {
             *self.frameless.borrow_mut() = !caption;
             self.note(format!("caption {id} {caption}"))
         }
+        fn has_size_border(&self, _id: WindowId) -> bool {
+            !*self.fixed_size.borrow()
+        }
+        fn set_size_border(&self, id: WindowId, size_border: bool) -> Result<(), String> {
+            *self.fixed_size.borrow_mut() = !size_border;
+            self.note(format!("size border {id} {size_border}"))
+        }
         fn pointer_below_top(&self, _id: WindowId) -> Option<i32> {
             self.pointer_below_top
         }
@@ -236,13 +292,14 @@ mod tests {
             None
         }
         fn frame(&self, _id: WindowId) -> Option<Rect> {
-            None
+            *self.frame.borrow()
         }
         fn normal_frame(&self, _id: WindowId) -> Option<Rect> {
             None
         }
-        fn set_frame(&self, _id: WindowId, _frame: Rect) -> Result<(), String> {
-            Ok(())
+        fn set_frame(&self, id: WindowId, frame: Rect) -> Result<(), String> {
+            *self.frame.borrow_mut() = Some(frame);
+            self.note(format!("frame {id} {} {} {} {}", frame.left, frame.top, frame.width, frame.height))
         }
         fn min_size(&self, _id: WindowId) -> (i32, i32) {
             (0, 0)
@@ -252,7 +309,7 @@ mod tests {
     fn registry(desktop: FakeDesktop) -> (ActionRegistry, Rc<FakeDesktop>) {
         let desktop = Rc::new(desktop);
         let mut registry = ActionRegistry::default();
-        registry.add_module(&WindowManagerModule { control: desktop.clone(), blocked_classes: parse_classes("WorkerW Progman, Shell_TrayWnd"), transparency: 120, titlebar_height: 32 }).unwrap();
+        registry.add_module(&WindowManagerModule { control: desktop.clone(), blocked_classes: parse_classes("WorkerW Progman, Shell_TrayWnd"), transparency: 120, titlebar_height: 32, full_screen: Rc::default() }).unwrap();
         (registry, desktop)
     }
 
@@ -307,6 +364,22 @@ mod tests {
         assert_eq!(run(&registry, "ToggleWindowFrame"), Ok(true));
         assert_eq!(run(&registry, "ToggleWindowFrame"), Ok(true));
         assert_eq!(*desktop.done.borrow(), ["opacity 1 Some(120)", "opacity 1 None", "opacity 1 Some(200)", "opacity 1 None", "caption 1 false", "caption 1 true"]);
+    }
+
+    #[test]
+    fn full_screen_puts_back_the_frame_and_the_state_of_the_window() {
+        let frame = Rect { left: 10, top: 20, width: 300, height: 200 };
+        let (registry, desktop) = registry(FakeDesktop { active: Some(1), frame: RefCell::new(Some(frame)), ..FakeDesktop::default() });
+        assert_eq!(run(&registry, "ToggleWindowFullScreen"), Ok(true));
+        assert_eq!(*desktop.done.borrow(), ["caption 1 false", "size border 1 false", "maximize 1"]);
+        desktop.done.borrow_mut().clear();
+        assert_eq!(run(&registry, "ToggleWindowFullScreen"), Ok(true));
+        assert_eq!(*desktop.done.borrow(), ["restore 1", "caption 1 true", "size border 1 true", "frame 1 10 20 300 200"]);
+
+        let (registry, desktop) = super::tests::registry(FakeDesktop { active: Some(1), maximized: RefCell::new(vec![1]), frameless: RefCell::new(true), ..FakeDesktop::default() });
+        assert_eq!(run(&registry, "ToggleWindowFullScreen"), Ok(true));
+        assert_eq!(run(&registry, "ToggleWindowFullScreen"), Ok(true));
+        assert_eq!(*desktop.done.borrow(), ["restore 1", "caption 1 false", "size border 1 false", "maximize 1", "restore 1", "caption 1 false", "size border 1 true", "maximize 1"], "a maximized window without title bar comes back as it was");
     }
 
     #[test]

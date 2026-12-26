@@ -28,6 +28,7 @@ pub const SWP_NOZORDER: u32 = 0x0004;
 pub const SWP_FRAMECHANGED: u32 = 0x0020;
 pub const GWL_STYLE: i32 = -16;
 pub const WS_CAPTION: isize = 0x00C0_0000;
+pub const WS_THICKFRAME: isize = 0x0004_0000;
 pub const WS_EX_LAYERED: isize = 0x0008_0000;
 pub const LWA_ALPHA: u32 = 2;
 pub const WM_GETMINMAXINFO: u32 = 0x0024;

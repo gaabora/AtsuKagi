@@ -13,7 +13,7 @@ The Rust version of the Haribol core. Haribol does not use it yet: the AutoHotke
   - `actions.rs`: the `Module` trait and the action registry. A module is what the AutoHotkey version calls a plugin; it is compiled into the program.
   - `general.rs`: `IfThenElse`, `RemapKeyTo`, `Run`, `DoNothing`, and the `KeySender` and `Launcher` traits that a backend implements.
   - `config.rs`: the text of `config.ini` and its encodings.
-  - `window_actions.rs`: the Window Manager module (`MinimizeWindow`, `CloseWindow`, `ToggleWindowMaximized`, `ToggleWindowOnTop`, `ToggleWindowTransparency`, `ToggleWindowFrame`, and the condition `IsMouseOverWindowTitlebar`), the `window` parameter (`active` or `cursor`), and the `WindowControl` trait that a backend implements.
+  - `window_actions.rs`: the Window Manager module (`MinimizeWindow`, `CloseWindow`, `ToggleWindowMaximized`, `ToggleWindowOnTop`, `ToggleWindowTransparency`, `ToggleWindowFrame`, `ToggleWindowFullScreen`, and the condition `IsMouseOverWindowTitlebar`), the `window` parameter (`active` or `cursor`), and the `WindowControl` trait that a backend implements.
   - `drag.rs`: the WinDrag module (`EnterWindowMovingMode`, `EnterWindowResizingMode`), the frame arithmetic of a drag, and the `DragController` that runs one drag at a time.
   - `text_locale.rs`: `SwitchKeyboardLayout` (the next layout, or a language number such as `0x0409`) and the `LayoutControl` trait that a backend implements.
   - `runtime.rs`: joins hotkeys and actions (`bind`, `unbind`, `bind_config`, `fire`) and has `ToggleAppSuspend`.
@@ -37,6 +37,7 @@ The Rust version of the Haribol core. Haribol does not use it yet: the AutoHotke
 - After `RemapKeyTo` presses Alt or Win again, it sends the mask key, or the later release of Alt or Win by the user opens a menu.
 - A window action does nothing and answers false when there is no window or the class of the window is in `[GENERAL] BlocklistGlobalWindowClasses`. `ToggleWindowOnTop` refuses a maximized window but can always end the on-top state. It accepts `BorderColor` and draws no border yet.
 - Each change of a window is a posted request (`PostMessageW`, `ShowWindowAsync`, `SWP_ASYNCWINDOWPOS`), so a window that does not answer cannot stop Haribol. A style change is not posted, so `change_style` refuses a window that does not answer.
+- `ToggleWindowFullScreen` removes the title bar and the size border and maximizes the window, as the AutoHotkey version does. It keeps the old state only in memory.
 - `IsMouseOverWindowTitlebar` measures from the window under the pointer. The AutoHotkey version measured from the active window.
 - A drag runs in the main thread, not in the hook and not in a loop of its own. The action only starts it. The hook sends the pointer moves while `PointerWatch` is on and the end of the capture; `next_message` joins waiting pointer moves into the newest one. Each frame is computed from the start of the drag.
 - A drag has no snapping, no preview, no quick position and no sticky resize yet. Escape puts the window back.

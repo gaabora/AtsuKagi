@@ -117,6 +117,14 @@ impl WindowControl for WindowsControl {
         change_style(id as Hwnd, GWL_STYLE, WS_CAPTION, caption)
     }
 
+    fn has_size_border(&self, id: WindowId) -> bool {
+        unsafe { GetWindowLongPtrW(id as Hwnd, GWL_STYLE) & WS_THICKFRAME != 0 }
+    }
+
+    fn set_size_border(&self, id: WindowId, size_border: bool) -> Result<(), String> {
+        change_style(id as Hwnd, GWL_STYLE, WS_THICKFRAME, size_border)
+    }
+
     fn pointer_below_top(&self, id: WindowId) -> Option<i32> {
         unsafe {
             let mut point = Point::default();
