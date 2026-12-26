@@ -6,6 +6,8 @@ class WorkspaceOverview {
   static CELLS := [[1, 0], [2, 0], [2, 1], [2, 2], [1, 2], [0, 2], [0, 1], [0, 0]]
   ; Between the workspaces and at the screen edges, in pixels of the page (96 DPI), when the settings have none (OverviewGap). The upright toolbar at the left of a workspace (32 px, `workspaceToolsWidth` in ui/src/model.ts) fits there with 4 px on each side.
   static GAP := 40
+  ; The strip of the quick panel without a dock, in pixels of the page: the dock margin and a panel of 40 px icons.
+  static QUICK_ROOM := 60
   ; The frame of a window is inside its rectangle, so its picture is smaller by this much. `frameWidth` in ui/src/model.ts must be the same.
   static FRAME := 4
   static DRAG_START := 6
@@ -28,6 +30,8 @@ class WorkspaceOverview {
   ; (windowHwnd) puts the program of the window on all workspaces, or takes it off. IsProgramEverywhere(windowHwnd) tells which it is.
   OnProgramEverywhere := 0
   IsProgramEverywhere := 0
+  ; The items of the quick panel (WorkspaceQuick), or 0.
+  Quick := 0
 
   __New(switcher, windows) {
     this._switcher := switcher
@@ -43,7 +47,7 @@ class WorkspaceOverview {
     this._refreshTimer := ObjBindMethod(this, "_refresh")
     ; Across and between the rows. Open reads them from the settings.
     this._gapX := WorkspaceOverview.GAP, this._gapY := WorkspaceOverview.GAP
-    this._room := {left: 0, top: 0, right: 0, bottom: 0}
+    this._room := {left: 0, top: 0, right: 0, bottom: 0}, this._quickRect := 0
     DllCall("LoadLibrary", "Str", "dwmapi.dll")
     OnError(ObjBindMethod(this, "_onError"), -1)
   }
@@ -122,9 +126,23 @@ class WorkspaceOverview {
   _readGaps() {
     gap := this._settings.HasOwnProp("Gap") ? this._settings.Gap : WorkspaceOverview.GAP
     this._gapX := this._gapY := Round(gap * A_ScreenDPI / 96)
-    this._room := {left: 0, top: 0, right: 0, bottom: 0}
-    if (this._settings.HasOwnProp("DockRoom") && this._settings.DockRoom)
-      this._room.%this._settings.DockRoom.Edge% := this._settings.DockRoom.Size
+    this._room := {left: 0, top: 0, right: 0, bottom: 0}, this._quickRect := 0
+    dock := this._settings.HasOwnProp("DockRoom") ? this._settings.DockRoom : 0
+    if (dock)
+      this._room.%dock.Edge% := dock.Size
+    ; The quick panel is a strip as wide as the dock at the other side (at the right when the dock is at the top or the bottom). Auto: only when the map leaves that much room anyway, so the workspaces do not get smaller.
+    mode := this._settings.HasOwnProp("QuickPanel") ? this._settings.QuickPanel : "off"
+    if (!this.Quick || mode = "off")
+      return
+    if (this._settings.HasOwnProp("QuickItems"))
+      this.Quick.Load(this._settings.QuickItems)
+    size := dock ? dock.Size : Round(WorkspaceOverview.QUICK_ROOM * A_ScreenDPI / 96)
+    side := dock && dock.Edge = "right" ? "left" : "right"
+    free := this._screen.Width - this._room.left - this._room.right - 3 * this._screen.Width * this._mapZoom() - 4 * this._gapX
+    if (mode = "auto" && free < size)
+      return
+    this._room.%side% += size
+    this._quickRect := {Left: side = "left" ? this._room.left - size : this._screen.Width - this._room.right, Top: 0, Width: size, Height: this._screen.Height}
   }
 
   _destroy() {
@@ -254,7 +272,10 @@ class WorkspaceOverview {
       items.Push(Map("id", item.Hwnd, "workspace", item.Workspace, "rect", this._pageRect(this._toScreen(camera, this._itemRect(item))), "title", item.Title, "minimized", item.Window.Minimized, "pinned", item.Pinned, "full", item.Full, "framed", item.Framed, "focused", item.Hwnd = this._switcher.LastFocusOf(item.Workspace), "labelled", item.Labelled, "covered", item.HasOwnProp("Covered"), "maximized", item.Window.Maximized, "everywhere", item.Window.Everywhere, "always", this.IsProgramEverywhere && this.IsProgramEverywhere.Call(item.Hwnd) ? 1 : 0, "app", item.App))
     }
     settings := Map("middle", this._settings.Middle, "shiftMiddle", this._settings.ShiftMiddle, "quickKey", this._settings.QuickKey, "stickyKey", this._settings.StickyKey, "color", "#" this._settings.Color, "pinned", "#" this._settings.Pinned, "outline", this._settings.Outline ? 1 : 0, "buttons", this._settings.Buttons, "options", this._settings.Options, "menuOpen", this._settings.HasOwnProp("MenuOpen") ? this._settings.MenuOpen : "Click")
-    this._view.Post("state", "state", Map("cells", cells, "height", this._screen.Height, "center", this._pageRect(this._toScreen(camera, this._planeRect(1, 1))), "items", items, "settings", settings))
+    state := Map("cells", cells, "height", this._screen.Height, "center", this._pageRect(this._toScreen(camera, this._planeRect(1, 1))), "items", items, "settings", settings)
+    if (this._quickRect)
+      state["quick"] := Map("rect", this._pageRect(this._quickRect), "items", this.Quick.ForPage())
+    this._view.Post("state", "state", state)
   }
 
   _pageRect(rect) => Map("left", rect.Left, "top", rect.Top, "width", rect.Width, "height", rect.Height)
@@ -265,8 +286,15 @@ class WorkspaceOverview {
       if (item.Hwnd && item.Labelled)
         handles.Push(item.Hwnd)
     }
+    ; An item of the quick panel has the number -1, -2 and so on (`quickIconId` in ui/src/model.ts). Without an icon of its own the page draws a sign.
+    if (this._quickRect) {
+      loop this.Quick.Count {
+        if (this.Quick.IconOf(A_Index))
+          handles.Push(-A_Index)
+      }
+    }
     this._view.ForgetIcons(handles)
-    this._view.PostIcons(handles, (windowHwnd) => this._windows.IconOf(windowHwnd))
+    this._view.PostIcons(handles, (handle) => handle < 0 ? this.Quick.IconOf(-handle) : this._windows.IconOf(handle))
   }
 
   ; The place of a screen on the plane, by column and row.
@@ -433,10 +461,42 @@ class WorkspaceOverview {
             this._windows.Restore(other.Hwnd)
         }
         this._refreshSoon()
+      case "quick": this._runQuick(Integer(value) + 1)
+      case "quick-add":
+        if (this.Quick && this.Quick.Add(value, this._gui.Hwnd))
+          this._takeFocus(), this._postQuick()
+      case "quick-remove":
+        this.Quick.Remove(Integer(value) + 1)
+        this._postQuick()
+      case "quick-move":
+        parts := StrSplit(value, ",")
+        this.Quick.Move(Integer(parts[1]) + 1, Integer(parts[2]))
+        this._postQuick()
       default:
         if (item)
           this._runOnWindow(command, item, value)
     }
+  }
+
+  ; A switch changes in the overview. Anything else opens after the overview closed, so its window comes above the desktop.
+  _runQuick(idx) {
+    if (!this.Quick || idx < 1 || idx > this.Quick.Count)
+      return
+    if (this.Quick.Stays(idx)) {
+      this.Quick.Run(idx)
+      this._settings := this.ReadSettings.Call()
+      this._postState()
+      return
+    }
+    this.Close()
+    this.Quick.Run(idx)
+  }
+
+  ; The numbers of the items changed: their icons come again.
+  _postQuick() {
+    this._view.ForgetIcons([])
+    this._postState()
+    this._postIcons()
   }
 
   _runOnWindow(command, item, value:="") {

@@ -4,6 +4,7 @@
 #Include Workspaces\WorkspaceView.ahk
 #Include Workspaces\WorkspaceDock.ahk
 #Include Workspaces\WorkspaceTray.ahk
+#Include Workspaces\WorkspaceQuick.ahk
 #Include ..\lib\WindowShape.ahk
 
 ; Eight workspaces around the middle of a 3x3 map, and an overview of them.
@@ -33,6 +34,8 @@ class Workspaces extends AKPlugin {
         Map("key", "SwitchModifier", "label", "Switch keys", "description", "Hold these keys and press W, A, S, D, or two of them for a corner", "type", "string", "keyKind", "modifiers", "default", "!+", "section", "Workspaces"),
         Map("key", "OverviewAnimationMs", "label", "Overview open and close time (ms)", "description", "How long the overview zooms in and out. Zero opens and closes it at once", "type", "integer", "control", "range", "default", 150, "validation", Map("min", 0, "max", 500, "step", 10), "section", "Workspaces"),
         Map("key", "OverviewGap", "label", "Overview gap (px)", "description", "The space between the workspaces of the overview and at the screen edges, the same in all directions. The toolbar of a workspace stands upright in the gap at its left and needs 40. From the next open", "type", "integer", "control", "range", "default", 40, "validation", Map("min", 4, "max", 80, "step", 2), "section", "Workspaces"),
+        Map("key", "QuickPanel", "label", "Quick panel", "description", "In the overview, at the side away from the dock: shortcuts, Haribol actions, switches and a clock. auto: only where the map leaves room, so the workspaces stay as large. Right click on an item to move or remove it", "type", "string", "control", "select", "options", [Map("value", "auto", "label", "auto"), Map("value", "on", "label", "on"), Map("value", "off", "label", "off")], "default", "auto", "section", "Workspaces"),
+        Map("key", "QuickItems", "label", "Quick panel items", "description", "A JSON list. Kinds: app, folder, file, link (target), action (an action as in the hotkeys), toggle (plugin and key of a boolean setting), settings, clock, separator", "type", "string", "default", WorkspaceQuick.DEFAULT, "section", "Workspaces"),
         Map("key", "OverviewMenuOpen", "label", "Open the ... menus", "description", "In the overview: the more menu of a window and the menus of the workspace toolbar. A click outside or Esc closes them", "type", "string", "control", "select", "options", [Map("value", "Click", "label", "On a click"), Map("value", "Hover", "label", "Under the pointer")], "default", "Click", "section", "Workspaces"),
         Map("key", "TrayIcon", "label", "Workspace icon in the tray", "description", "A second tray icon: an arrow from the middle towards the current workspace, in its color. A click opens and closes the overview, the right click has the workspaces", "type", "boolean", "control", "checkbox", "default", true, "section", "Workspaces"),
         Map("key", "OutlineActiveWindow", "label", "Outline the active window", "description", "In the overview: white under the pointer, grey on the other workspaces", "type", "boolean", "control", "checkbox", "default", true, "section", "Workspaces"),
@@ -72,6 +75,12 @@ class Workspaces extends AKPlugin {
     this._overview.OnSetting := (pluginId, key, value) => this.App.SavePluginSetting(pluginId, key, jsongo.Stringify(value))
     this._overview.OnAllSettings := () => this.App.GUI.ShowSettings("plugin-Workspaces")
     this._overview.AnimationMs := this.Config["OverviewAnimationMs"]
+    quick := this._overview.Quick := WorkspaceQuick()
+    quick.OnSave := (text) => this.App.SavePluginSetting("Workspaces", "QuickItems", jsongo.Stringify(text))
+    quick.RunAction := (action) => this.App.RunAction(action)
+    quick.ReadSetting := (pluginId, key) => this.App._findPluginInstanceById(pluginId).Config[key]
+    quick.SaveSetting := (pluginId, key, value) => this.App.SavePluginSetting(pluginId, key, jsongo.Stringify(value))
+    quick.ShowSettings := () => this.App.GUI.ShowSettings()
     this._directions := 0
     this._goTimer := ObjBindMethod(this, "_go")
     this._saveTimer := ObjBindMethod(this, "_save")
@@ -124,8 +133,12 @@ class Workspaces extends AKPlugin {
       this._bindKeys("Off")
       this._bindKeys("On")
     }
-    else if (InStr(key, "Dock") = 1 || key = "FocusRequests")
+    else if (InStr(key, "Dock") = 1 || key = "FocusRequests") {
       this._applyDock()
+      ; A switch of the quick panel can change the dock while the overview is open: the new dock windows must come above it again.
+      if (this._overview.IsOpen && this._isDockInOverview())
+        this._dock.Refresh(), this._dock.Raise()
+    }
     else if (key = "TrayIcon")
       value ? this._tray.Start() : this._tray.Stop()
   }
@@ -286,6 +299,8 @@ class Workspaces extends AKPlugin {
       ShiftMiddle: this.Config["ShiftMiddleClickAction"],
       Gap: this.Config["OverviewGap"],
       DockRoom: this._isDockInOverview() ? this._dock.Room() : 0,
+      QuickPanel: this.Config["QuickPanel"],
+      QuickItems: this.Config["QuickItems"],
       MenuOpen: this.Config["OverviewMenuOpen"]
     }
   }
