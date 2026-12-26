@@ -29,6 +29,8 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: var(--karata
 .ui-mini-popup.ui-mini-popup { z-index: 1850; }
 
 /* A card of settings rows, used by settings sections, plugin actions and plugin panels. */
+/* A card is a size container, so its rows stack when the card is narrow: in a narrow window and at a large UI Scale (SettingsField). */
+.settings-group { container-type: inline-size; }
 .settings-group { --card-pad: 16px; --card-radius: var(--karatala-radius-control, 5px); padding: 0 var(--card-pad) 8px; margin-bottom: 14px; border-radius: var(--karatala-radius-control, 5px); background: var(--karatala-color-surface); }
 .settings-group > h2 { margin: 0; padding: 8px 0 5px; font-size: 12px; line-height: 16px; font-weight: var(--ui-weight-strong); color: var(--karatala-color-muted); }
 /* Rows of a card as in the Rachana Keyboard shortcuts: no lines between them, full card width, the first row and every second row after it a little darker.

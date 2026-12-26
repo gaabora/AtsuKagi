@@ -29,4 +29,6 @@
   .setting-control { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px; min-width: 0; }
   .setting-error { grid-column: 1 / -1; margin: 0; color: var(--delete); font-size: var(--ui-font-small); }
   @media (max-width: 560px) { .setting-row { grid-template-columns: minmax(0, 1fr); } }
+  /* In a narrow card too, as the path rows of SettingsField: the theme list and its button need the room. */
+  @container (max-width: 620px) { .setting-row { grid-template-columns: minmax(0, 1fr); } }
 </style>
