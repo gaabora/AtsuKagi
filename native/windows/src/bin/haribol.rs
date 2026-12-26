@@ -13,6 +13,7 @@ use haribol_core::general::GeneralModule;
 use haribol_core::runtime::{AppModule, Runtime, SharedEngine};
 use haribol_core::window_actions::{parse_classes, WindowManagerModule};
 use haribol_windows::input::{send_mask, tap_key, InputHooks, InputMessage, WindowsKeySender};
+use haribol_windows::launch::WindowsLauncher;
 use haribol_windows::window_control::WindowsControl;
 use std::rc::Rc;
 use std::sync::mpsc;
@@ -27,8 +28,14 @@ fn run() -> Result<(), String> {
     let engine = SharedEngine::default();
     let mut registry = ActionRegistry::default();
     registry.add_module(&AppModule { engine: engine.clone() })?;
-    registry.add_module(&GeneralModule { sender: Rc::new(WindowsKeySender { engine: engine.clone() }) })?;
-    registry.add_module(&WindowManagerModule { control: Rc::new(WindowsControl), blocked_classes: parse_classes(ini.get("GENERAL", "BlocklistGlobalWindowClasses").unwrap_or_default()) })?;
+    registry.add_module(&GeneralModule { sender: Rc::new(WindowsKeySender { engine: engine.clone() }), launcher: Rc::new(WindowsLauncher) })?;
+    let number = |name: &str, default: i32| ini.get("WindowManager", name).and_then(|text| text.trim().parse::<i32>().ok()).unwrap_or(default);
+    registry.add_module(&WindowManagerModule {
+        control: Rc::new(WindowsControl),
+        blocked_classes: parse_classes(ini.get("GENERAL", "BlocklistGlobalWindowClasses").unwrap_or_default()),
+        transparency: number("WindowTransparencyValue", 120).clamp(0, 255) as u8,
+        titlebar_height: number("WindowTitlebarAreaHeight", 32),
+    })?;
     let mut runtime = Runtime::new(registry, engine.clone());
     let skipped = runtime.bind_config(&ini);
     println!("hotkeys: {} subscribed, {} skipped", runtime.bound_count(), skipped.len());

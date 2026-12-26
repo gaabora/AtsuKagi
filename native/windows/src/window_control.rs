@@ -16,6 +16,21 @@ fn done(result: i32, what: &str) -> Result<(), String> {
     }
 }
 
+/// Changes style bits of a window and makes Windows draw the frame again. Windows asks the window about a style change, so a window that does not answer is refused.
+fn change_style(hwnd: Hwnd, index: i32, bits: isize, on: bool) -> Result<(), String> {
+    unsafe {
+        if IsHungAppWindow(hwnd) != 0 {
+            return Err("the window does not answer".to_string());
+        }
+        let style = GetWindowLongPtrW(hwnd, index);
+        SetWindowLongPtrW(hwnd, index, if on { style | bits } else { style & !bits });
+        if (GetWindowLongPtrW(hwnd, index) & bits != 0) != on {
+            return Err("Windows refused to change the style of the window. A program that runs as administrator refuses requests of a normal program".to_string());
+        }
+        done(SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_ASYNCWINDOWPOS), "draw the frame of")
+    }
+}
+
 impl WindowControl for WindowsControl {
     fn active(&self) -> Option<WindowId> {
         let hwnd = unsafe { GetForegroundWindow() };
@@ -66,5 +81,46 @@ impl WindowControl for WindowsControl {
     fn set_topmost(&self, id: WindowId, topmost: bool) -> Result<(), String> {
         let after = if topmost { HWND_TOPMOST } else { HWND_NOTOPMOST };
         done(unsafe { SetWindowPos(id as Hwnd, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS) }, "change the on-top state of")
+    }
+
+    fn opacity(&self, id: WindowId) -> Option<u8> {
+        unsafe {
+            if GetWindowLongPtrW(id as Hwnd, GWL_EXSTYLE) & WS_EX_LAYERED == 0 {
+                return None;
+            }
+            let (mut alpha, mut flags) = (0u8, 0u32);
+            let known = GetLayeredWindowAttributes(id as Hwnd, std::ptr::null_mut(), &mut alpha, &mut flags) != 0;
+            (known && flags & LWA_ALPHA != 0).then_some(alpha)
+        }
+    }
+
+    fn set_opacity(&self, id: WindowId, opacity: Option<u8>) -> Result<(), String> {
+        let hwnd = id as Hwnd;
+        match opacity {
+            Some(alpha) => {
+                change_style(hwnd, GWL_EXSTYLE, WS_EX_LAYERED, true)?;
+                done(unsafe { SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA) }, "make transparent")
+            }
+            None => {
+                // Full opacity first: a window that needs its layered style for itself stays correct when the style cannot go.
+                unsafe { SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA) };
+                change_style(hwnd, GWL_EXSTYLE, WS_EX_LAYERED, false)
+            }
+        }
+    }
+
+    fn has_caption(&self, id: WindowId) -> bool {
+        unsafe { GetWindowLongPtrW(id as Hwnd, GWL_STYLE) & WS_CAPTION == WS_CAPTION }
+    }
+
+    fn set_caption(&self, id: WindowId, caption: bool) -> Result<(), String> {
+        change_style(id as Hwnd, GWL_STYLE, WS_CAPTION, caption)
+    }
+
+    fn pointer_below_top(&self, id: WindowId) -> Option<i32> {
+        unsafe {
+            let mut point = Point::default();
+            (GetCursorPos(&mut point) != 0 && ScreenToClient(id as Hwnd, &mut point) != 0).then_some(point.y)
+        }
     }
 }

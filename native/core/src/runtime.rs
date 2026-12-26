@@ -123,7 +123,7 @@ mod tests {
         let sender = Rc::new(RecordingSender::default());
         let mut registry = ActionRegistry::default();
         registry.add_module(&AppModule { engine: engine.clone() }).unwrap();
-        registry.add_module(&GeneralModule { sender: sender.clone() }).unwrap();
+        registry.add_module(&GeneralModule { sender: sender.clone(), launcher: Rc::new(crate::general::tests::RecordingLauncher::default()) }).unwrap();
         (Runtime::new(registry, engine.clone()), engine, sender)
     }
 

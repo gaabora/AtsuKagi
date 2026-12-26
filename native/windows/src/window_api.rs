@@ -24,6 +24,12 @@ pub const SWP_NOSIZE: u32 = 0x0001;
 pub const SWP_NOMOVE: u32 = 0x0002;
 pub const SWP_NOACTIVATE: u32 = 0x0010;
 pub const SWP_ASYNCWINDOWPOS: u32 = 0x4000;
+pub const SWP_NOZORDER: u32 = 0x0004;
+pub const SWP_FRAMECHANGED: u32 = 0x0020;
+pub const GWL_STYLE: i32 = -16;
+pub const WS_CAPTION: isize = 0x00C0_0000;
+pub const WS_EX_LAYERED: isize = 0x0008_0000;
+pub const LWA_ALPHA: u32 = 2;
 pub const WS_OVERLAPPEDWINDOW: u32 = 0x00CF_0000;
 pub const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
 pub const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
@@ -39,4 +45,8 @@ extern "system" {
     pub fn SetWindowPos(hwnd: Hwnd, after: Hwnd, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32;
     pub fn CreateWindowExW(extended_style: u32, class: *const u16, title: *const u16, style: u32, x: i32, y: i32, width: i32, height: i32, parent: Hwnd, menu: isize, instance: isize, parameter: *const std::ffi::c_void) -> Hwnd;
     pub fn DestroyWindow(hwnd: Hwnd) -> i32;
+    pub fn ScreenToClient(hwnd: Hwnd, point: *mut Point) -> i32;
+    pub fn SetWindowLongPtrW(hwnd: Hwnd, index: i32, value: isize) -> isize;
+    pub fn GetLayeredWindowAttributes(hwnd: Hwnd, color_key: *mut u32, alpha: *mut u8, flags: *mut u32) -> i32;
+    pub fn SetLayeredWindowAttributes(hwnd: Hwnd, color_key: u32, alpha: u8, flags: u32) -> i32;
 }

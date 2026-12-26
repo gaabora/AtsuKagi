@@ -11,14 +11,15 @@ The Rust version of the Haribol core. Haribol does not use it yet: the AutoHotke
   - `input.rs`: the hotkey engine. A backend gives it each key event; it answers block or pass, the hotkeys that fire, and if a mask key or a replay of a held-back key is needed. Hotkeys are subscriptions (`subscribe`, `unsubscribe`) and can change at any time.
   - `action_text.rs`: the action text (`Name(value, name=value, Other(1))`). It follows `includes/ActionFormat.ahk`.
   - `actions.rs`: the `Module` trait and the action registry. A module is what the AutoHotkey version calls a plugin; it is compiled into the program.
-  - `general.rs`: `IfThenElse`, `RemapKeyTo`, `DoNothing`, and the `KeySender` trait that a backend implements.
+  - `general.rs`: `IfThenElse`, `RemapKeyTo`, `Run`, `DoNothing`, and the `KeySender` and `Launcher` traits that a backend implements.
   - `config.rs`: the text of `config.ini` and its encodings.
-  - `window_actions.rs`: the Window Manager module (`MinimizeWindow`, `CloseWindow`, `ToggleWindowMaximized`, `ToggleWindowOnTop`), the `window` parameter (`active` or `cursor`), and the `WindowControl` trait that a backend implements.
+  - `window_actions.rs`: the Window Manager module (`MinimizeWindow`, `CloseWindow`, `ToggleWindowMaximized`, `ToggleWindowOnTop`, `ToggleWindowTransparency`, `ToggleWindowFrame`, and the condition `IsMouseOverWindowTitlebar`), the `window` parameter (`active` or `cursor`), and the `WindowControl` trait that a backend implements.
   - `runtime.rs`: joins hotkeys and actions (`bind`, `unbind`, `bind_config`, `fire`) and has `ToggleAppSuspend`.
 - `windows/` is the Windows backend. Its native functions are written by hand, so the build downloads nothing.
   - `api.rs` and `lib.rs` read the windows and receive their events. They only read.
   - `window_api.rs` and `window_control.rs` find the window of an action and change it. This is the only place that changes a window. A new function that moves, shows or focuses a window needs its own step and the approval of the user.
   - `input_api.rs`, `key_codes.rs` and `input.rs` run the keyboard and mouse hooks and send keys.
+  - `launch.rs` starts programs for `Run`: first as a program with arguments, then as a document or an address.
   - `selftest.rs` and `bin/selftest.rs` check the hooks and the window actions on a real desktop.
   - `bin/haribol.rs` is the core as a console program. `bin/window_probe.rs` prints the read times and prints no window titles.
 
@@ -32,7 +33,8 @@ The Rust version of the Haribol core. Haribol does not use it yet: the AutoHotke
 - `RemapKeyTo` without `keepModifiers` sends one block: the releases of the held modifier keys, the key, and the presses of the same modifier keys.
 - After `RemapKeyTo` presses Alt or Win again, it sends the mask key, or the later release of Alt or Win by the user opens a menu.
 - A window action does nothing and answers false when there is no window or the class of the window is in `[GENERAL] BlocklistGlobalWindowClasses`. `ToggleWindowOnTop` refuses a maximized window but can always end the on-top state. It accepts `BorderColor` and draws no border yet.
-- Each change of a window is a posted request (`PostMessageW`, `ShowWindowAsync`, `SWP_ASYNCWINDOWPOS`), so a window that does not answer cannot stop Haribol.
+- Each change of a window is a posted request (`PostMessageW`, `ShowWindowAsync`, `SWP_ASYNCWINDOWPOS`), so a window that does not answer cannot stop Haribol. A style change is not posted, so `change_style` refuses a window that does not answer.
+- `IsMouseOverWindowTitlebar` measures from the window under the pointer. The AutoHotkey version measured from the active window.
 - The engine looks for a lost release of a modifier key only after 2 seconds without events and never during a send.
 - `haribol` without `--live` only observes: no key is held back and no action runs. Keep this the default while the AutoHotkey version is the working app. One key must have one owner: before `--live`, remove the same hotkeys from the AutoHotkey version.
 - `bind` refuses a hotkey with an unknown key or an action with a problem, so `haribol` skips the hotkeys of actions that are still only in AutoHotkey and prints them.
@@ -50,9 +52,9 @@ cargo run --release --bin window-probe -- 30
 ```
 
 - `cargo test` changes nothing on the desktop: the tests of `windows/` only check tables and sizes and install no hook.
-- `selftest input` presses F24 itself, two times. The programs get one F24 and one F23. It checks that the hooks find the hotkey, hold the key back and send the other key. `selftest windows` shows one small own window for about a second, runs the four window actions on it and never touches a window of another program.
+- `selftest input` presses F24 itself, two times. The programs get one F24 and one F23. It checks that the hooks find the hotkey, hold the key back and send the other key. `selftest windows` shows one small own window for about a second, runs the window actions on it and never touches a window of another program.
 - `haribol --live` changes the input of the working desktop. Ask the user before a run.
-- Checked on 2026-12-25 on Linux only: the 50 tests of `core/`, and `cargo check` and `cargo clippy` of `windows/` for the target `x86_64-pc-windows-gnu`. Nobody has run the hooks on Windows yet.
+- Checked on 2026-12-25 on Windows: `cargo test`, `selftest input` and `selftest windows` passed. Nobody has checked a key that a person presses, a window of another program, `Run`, or `haribol --live`.
 
 The output goes to `native/target/`, which is not in Git.
 

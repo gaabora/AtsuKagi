@@ -20,6 +20,15 @@ pub trait WindowControl {
     fn restore(&self, id: WindowId) -> Result<(), String>;
     fn close(&self, id: WindowId) -> Result<(), String>;
     fn set_topmost(&self, id: WindowId, topmost: bool) -> Result<(), String>;
+    /// The opacity from 0 to 255 of a window that is transparent as a whole. None for a normal window.
+    fn opacity(&self, id: WindowId) -> Option<u8>;
+    /// None makes the window normal again.
+    fn set_opacity(&self, id: WindowId, opacity: Option<u8>) -> Result<(), String>;
+    /// True when the window has its title bar.
+    fn has_caption(&self, id: WindowId) -> bool;
+    fn set_caption(&self, id: WindowId, caption: bool) -> Result<(), String>;
+    /// How far the pointer is below the top of the content of the window, in pixels. Negative above it. None when the system cannot tell.
+    fn pointer_below_top(&self, id: WindowId) -> Option<i32>;
 }
 
 /// The parameter of actions that change one window: `active` (the default) or `cursor`.
@@ -36,6 +45,10 @@ pub struct WindowManagerModule {
     pub control: Rc<dyn WindowControl>,
     /// Windows of these classes never change, for example the desktop and the taskbar.
     pub blocked_classes: Vec<String>,
+    /// `[WindowManager] WindowTransparencyValue`: the opacity from 0 to 255 that `ToggleWindowTransparency` sets.
+    pub transparency: u8,
+    /// `[WindowManager] WindowTitlebarAreaHeight`: the top part of a window that counts as its title bar, in pixels.
+    pub titlebar_height: i32,
 }
 
 /// Finds the window of an action. Ok(None) means that there is nothing to do: no window, or a window that must not change.
@@ -46,15 +59,17 @@ fn target(control: &dyn WindowControl, blocked_classes: &[String], invocation: &
         "cursor" => control.under_cursor(),
         _ => return Err(format!("window must be active or cursor, not \"{choice}\"")),
     };
-    Ok(window.filter(|id| {
-        let class = control.class_name(*id);
-        !blocked_classes.iter().any(|blocked| blocked.eq_ignore_ascii_case(&class))
-    }))
+    Ok(window.filter(|id| may_change(control, blocked_classes, *id)))
+}
+
+fn may_change(control: &dyn WindowControl, blocked_classes: &[String], id: WindowId) -> bool {
+    let class = control.class_name(id);
+    !blocked_classes.iter().any(|blocked| blocked.eq_ignore_ascii_case(&class))
 }
 
 impl WindowManagerModule {
     /// Makes an action that runs `change` on the chosen window and answers true when it ran.
-    fn action(&self, name: &'static str, description: &'static str, mut params: Vec<Param>, change: impl Fn(&dyn WindowControl, WindowId) -> ActionResult + 'static) -> Action {
+    fn action(&self, name: &'static str, description: &'static str, mut params: Vec<Param>, change: impl Fn(&dyn WindowControl, WindowId, &Invocation) -> ActionResult + 'static) -> Action {
         let control = self.control.clone();
         let blocked_classes = self.blocked_classes.clone();
         params.push(window_param());
@@ -63,7 +78,7 @@ impl WindowManagerModule {
             description,
             params,
             handler: Box::new(move |invocation| match target(control.as_ref(), &blocked_classes, invocation).map_err(|problem| format!("{name}: {problem}"))? {
-                Some(window) => change(control.as_ref(), window),
+                Some(window) => change(control.as_ref(), window, invocation),
                 None => Ok(false),
             }),
         }
@@ -76,10 +91,37 @@ impl Module for WindowManagerModule {
     }
 
     fn actions(&self) -> Vec<Action> {
+        let default_opacity = self.transparency;
+        let (control, blocked_classes, titlebar_height) = (self.control.clone(), self.blocked_classes.clone(), self.titlebar_height);
         vec![
-            self.action("MinimizeWindow", "Minimize the window", vec![], |control, window| control.minimize(window).map(|()| true)),
-            self.action("CloseWindow", "Ask the window to close", vec![], |control, window| control.close(window).map(|()| true)),
-            self.action("ToggleWindowMaximized", "Maximize the window, or restore a maximized window", vec![], |control, window| {
+            Action {
+                name: "IsMouseOverWindowTitlebar",
+                description: "Answer yes when the pointer is on the top part of a window. The desktop and the taskbar answer no",
+                params: vec![],
+                // The AutoHotkey version measured from the active window. The window under the pointer is what the hotkeys mean.
+                handler: Box::new(move |_| {
+                    let Some(window) = control.under_cursor().filter(|id| may_change(control.as_ref(), &blocked_classes, *id)) else {
+                        return Ok(false);
+                    };
+                    Ok(control.pointer_below_top(window).is_some_and(|distance| distance < titlebar_height))
+                }),
+            },
+            self.action("ToggleWindowTransparency", "Make the window transparent, or normal again", vec![Param::optional("TransparencyValue", "-1")], move |control, window, invocation| {
+                if control.opacity(window).is_some() {
+                    return control.set_opacity(window, None).map(|()| true);
+                }
+                let text = invocation.text("TransparencyValue");
+                let opacity = match text.trim().parse::<i32>() {
+                    Ok(-1) => default_opacity,
+                    Ok(value @ 0..=255) => value as u8,
+                    _ => return Err(format!("ToggleWindowTransparency: TransparencyValue must be from 0 to 255, not \"{text}\"")),
+                };
+                control.set_opacity(window, Some(opacity)).map(|()| true)
+            }),
+            self.action("ToggleWindowFrame", "Hide the title bar of the window, or show it again", vec![], |control, window, _| control.set_caption(window, !control.has_caption(window)).map(|()| true)),
+            self.action("MinimizeWindow", "Minimize the window", vec![], |control, window, _| control.minimize(window).map(|()| true)),
+            self.action("CloseWindow", "Ask the window to close", vec![], |control, window, _| control.close(window).map(|()| true)),
+            self.action("ToggleWindowMaximized", "Maximize the window, or restore a maximized window", vec![], |control, window, _| {
                 if control.is_maximized(window) {
                     control.restore(window).map(|()| true)
                 } else {
@@ -87,7 +129,7 @@ impl Module for WindowManagerModule {
                 }
             }),
             // BorderColor keeps its place before window, as in the config of the AutoHotkey version. The core draws no border yet.
-            self.action("ToggleWindowOnTop", "Keep the window above the other windows, or stop that. A maximized window is refused", vec![Param::optional("BorderColor", "-1")], |control, window| {
+            self.action("ToggleWindowOnTop", "Keep the window above the other windows, or stop that. A maximized window is refused", vec![Param::optional("BorderColor", "-1")], |control, window, _| {
                 if control.is_topmost(window) {
                     return control.set_topmost(window, false).map(|()| true);
                 }
@@ -114,6 +156,9 @@ mod tests {
         topmost: RefCell<Vec<WindowId>>,
         taskbar: Option<WindowId>,
         done: RefCell<Vec<String>>,
+        opacity: RefCell<Option<u8>>,
+        frameless: RefCell<bool>,
+        pointer_below_top: Option<i32>,
     }
 
     impl FakeDesktop {
@@ -160,12 +205,29 @@ mod tests {
             }
             self.note(format!("topmost {id} {topmost}"))
         }
+        fn opacity(&self, _id: WindowId) -> Option<u8> {
+            *self.opacity.borrow()
+        }
+        fn set_opacity(&self, id: WindowId, opacity: Option<u8>) -> Result<(), String> {
+            *self.opacity.borrow_mut() = opacity;
+            self.note(format!("opacity {id} {opacity:?}"))
+        }
+        fn has_caption(&self, _id: WindowId) -> bool {
+            !*self.frameless.borrow()
+        }
+        fn set_caption(&self, id: WindowId, caption: bool) -> Result<(), String> {
+            *self.frameless.borrow_mut() = !caption;
+            self.note(format!("caption {id} {caption}"))
+        }
+        fn pointer_below_top(&self, _id: WindowId) -> Option<i32> {
+            self.pointer_below_top
+        }
     }
 
     fn registry(desktop: FakeDesktop) -> (ActionRegistry, Rc<FakeDesktop>) {
         let desktop = Rc::new(desktop);
         let mut registry = ActionRegistry::default();
-        registry.add_module(&WindowManagerModule { control: desktop.clone(), blocked_classes: parse_classes("WorkerW Progman, Shell_TrayWnd") }).unwrap();
+        registry.add_module(&WindowManagerModule { control: desktop.clone(), blocked_classes: parse_classes("WorkerW Progman, Shell_TrayWnd"), transparency: 120, titlebar_height: 32 }).unwrap();
         (registry, desktop)
     }
 
@@ -207,5 +269,28 @@ mod tests {
         assert_eq!(run(&registry, "ToggleWindowOnTop(0xFF7B52, active)"), Ok(true), "an on-top window can leave this state");
         assert_eq!(run(&registry, "ToggleWindowOnTop"), Ok(false), "a maximized window does not go on top");
         assert_eq!(*desktop.done.borrow(), ["topmost 1 true", "topmost 1 false"]);
+    }
+
+    #[test]
+    fn transparency_and_frame_toggle() {
+        let (registry, desktop) = registry(FakeDesktop { active: Some(1), ..FakeDesktop::default() });
+        assert_eq!(run(&registry, "ToggleWindowTransparency"), Ok(true));
+        assert_eq!(run(&registry, "ToggleWindowTransparency"), Ok(true));
+        assert_eq!(run(&registry, "ToggleWindowTransparency(200)"), Ok(true));
+        assert!(run(&registry, "ToggleWindowTransparency(300)").is_ok(), "a transparent window always becomes normal");
+        assert!(run(&registry, "ToggleWindowTransparency(300)").unwrap_err().contains("from 0 to 255"));
+        assert_eq!(run(&registry, "ToggleWindowFrame"), Ok(true));
+        assert_eq!(run(&registry, "ToggleWindowFrame"), Ok(true));
+        assert_eq!(*desktop.done.borrow(), ["opacity 1 Some(120)", "opacity 1 None", "opacity 1 Some(200)", "opacity 1 None", "caption 1 false", "caption 1 true"]);
+    }
+
+    #[test]
+    fn the_title_bar_is_the_top_part_of_the_window_under_the_pointer() {
+        let answer = |desktop: FakeDesktop| run(&registry(desktop).0, "IsMouseOverWindowTitlebar");
+        assert_eq!(answer(FakeDesktop { under_cursor: Some(2), pointer_below_top: Some(10), ..FakeDesktop::default() }), Ok(true));
+        assert_eq!(answer(FakeDesktop { under_cursor: Some(2), pointer_below_top: Some(-20), ..FakeDesktop::default() }), Ok(true), "the real title bar is above the content");
+        assert_eq!(answer(FakeDesktop { under_cursor: Some(2), pointer_below_top: Some(32), ..FakeDesktop::default() }), Ok(false));
+        assert_eq!(answer(FakeDesktop { under_cursor: Some(7), taskbar: Some(7), pointer_below_top: Some(5), ..FakeDesktop::default() }), Ok(false), "the taskbar has no title bar");
+        assert_eq!(answer(FakeDesktop { pointer_below_top: Some(5), ..FakeDesktop::default() }), Ok(false));
     }
 }

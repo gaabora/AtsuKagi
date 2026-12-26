@@ -5,6 +5,7 @@ mod api;
 pub mod input;
 mod input_api;
 pub mod key_codes;
+pub mod launch;
 pub mod selftest;
 mod window_api;
 pub mod window_control;

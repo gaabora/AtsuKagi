@@ -79,7 +79,7 @@ fn press_f24(live: bool) -> Result<(usize, Vec<Seen>), String> {
     let witness = Witness::start()?;
     let engine = SharedEngine::default();
     let mut registry = ActionRegistry::default();
-    registry.add_module(&GeneralModule { sender: Rc::new(WindowsKeySender { engine: engine.clone() }) })?;
+    registry.add_module(&GeneralModule { sender: Rc::new(WindowsKeySender { engine: engine.clone() }), launcher: Rc::new(crate::launch::WindowsLauncher) })?;
     let mut runtime = Runtime::new(registry, engine.clone());
     runtime.bind("F24", "RemapKeyTo(F23)", None, false).map_err(|problems| problems.join("; "))?;
     let (sender, receiver) = mpsc::channel();
@@ -187,6 +187,21 @@ impl WindowControl for OneWindow {
     fn set_topmost(&self, id: WindowId, topmost: bool) -> Result<(), String> {
         WindowsControl.set_topmost(id, topmost)
     }
+    fn opacity(&self, id: WindowId) -> Option<u8> {
+        WindowsControl.opacity(id)
+    }
+    fn set_opacity(&self, id: WindowId, opacity: Option<u8>) -> Result<(), String> {
+        WindowsControl.set_opacity(id, opacity)
+    }
+    fn has_caption(&self, id: WindowId) -> bool {
+        WindowsControl.has_caption(id)
+    }
+    fn set_caption(&self, id: WindowId, caption: bool) -> Result<(), String> {
+        WindowsControl.set_caption(id, caption)
+    }
+    fn pointer_below_top(&self, id: WindowId) -> Option<i32> {
+        WindowsControl.pointer_below_top(id)
+    }
 }
 
 /// Returns the report lines and true when every check passed.
@@ -203,11 +218,15 @@ pub fn run_windows() -> (Vec<String>, bool) {
     unsafe { ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE) };
     let window = hwnd as WindowId;
     let mut registry = ActionRegistry::default();
-    let added = registry.add_module(&WindowManagerModule { control: Rc::new(OneWindow(window)), blocked_classes: Vec::new() });
+    let added = registry.add_module(&WindowManagerModule { control: Rc::new(OneWindow(window)), blocked_classes: Vec::new(), transparency: 120, titlebar_height: 32 });
     let run = |text: &str| registry.run(text, &Trigger::default());
-    let steps: [(&str, &str, &dyn Fn() -> bool); 6] = [
+    let steps: [(&str, &str, &dyn Fn() -> bool); 10] = [
         ("ToggleWindowOnTop", "the window goes on top", &|| WindowsControl.is_topmost(window)),
         ("ToggleWindowOnTop", "the window leaves the on-top state", &|| !WindowsControl.is_topmost(window)),
+        ("ToggleWindowTransparency", "the window is transparent", &|| WindowsControl.opacity(window) == Some(120)),
+        ("ToggleWindowTransparency(200)", "the window is normal again", &|| WindowsControl.opacity(window).is_none()),
+        ("ToggleWindowFrame", "the title bar is hidden", &|| !WindowsControl.has_caption(window)),
+        ("ToggleWindowFrame", "the title bar is back", &|| WindowsControl.has_caption(window)),
         ("ToggleWindowMaximized", "the window is maximized", &|| WindowsControl.is_maximized(window)),
         ("ToggleWindowMaximized(window=cursor)", "the window is restored", &|| !WindowsControl.is_maximized(window)),
         ("MinimizeWindow", "the window is minimized", &|| unsafe { IsIconic(hwnd) != 0 }),

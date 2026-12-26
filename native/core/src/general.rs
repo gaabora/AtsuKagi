@@ -11,8 +11,15 @@ pub trait KeySender {
     fn tap(&self, key: Key, keep_modifiers: bool) -> Result<(), String>;
 }
 
+/// Starts programs. Each operating system has its own launcher.
+pub trait Launcher {
+    /// Starts a command line: a program with its arguments, or a document or address that the system can open.
+    fn launch(&self, command_line: &str) -> Result<(), String>;
+}
+
 pub struct GeneralModule {
     pub sender: Rc<dyn KeySender>,
+    pub launcher: Rc<dyn Launcher>,
 }
 
 impl Module for GeneralModule {
@@ -22,6 +29,7 @@ impl Module for GeneralModule {
 
     fn actions(&self) -> Vec<Action> {
         let sender = self.sender.clone();
+        let launcher = self.launcher.clone();
         vec![
             Action {
                 name: "IfThenElse",
@@ -47,6 +55,12 @@ impl Module for GeneralModule {
                     Ok(true)
                 }),
             },
+            Action {
+                name: "Run",
+                description: "Start a program, or open a document or an address",
+                params: vec![Param::required("cmdLine")],
+                handler: Box::new(move |invocation| launcher.launch(&invocation.text("cmdLine")).map(|()| true)),
+            },
             Action { name: "DoNothing", description: "Do nothing", params: vec![], handler: Box::new(|_| Ok(false)) },
         ]
     }
@@ -70,10 +84,31 @@ pub(crate) mod tests {
         }
     }
 
+    #[derive(Default)]
+    pub(crate) struct RecordingLauncher {
+        pub started: RefCell<Vec<String>>,
+    }
+
+    impl Launcher for RecordingLauncher {
+        fn launch(&self, command_line: &str) -> Result<(), String> {
+            self.started.borrow_mut().push(command_line.to_string());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn run_gives_the_whole_command_line_to_the_launcher() {
+        let launcher = Rc::new(RecordingLauncher::default());
+        let mut registry = ActionRegistry::default();
+        registry.add_module(&GeneralModule { sender: Rc::new(RecordingSender::default()), launcher: launcher.clone() }).unwrap();
+        assert_eq!(registry.run("Run(\"scrnsave.scr /s\")", &Trigger::default()), Ok(true));
+        assert_eq!(*launcher.started.borrow(), ["scrnsave.scr /s"]);
+    }
+
     fn registry() -> (ActionRegistry, Rc<RecordingSender>) {
         let sender = Rc::new(RecordingSender::default());
         let mut registry = ActionRegistry::default();
-        registry.add_module(&GeneralModule { sender: sender.clone() }).unwrap();
+        registry.add_module(&GeneralModule { sender: sender.clone(), launcher: Rc::new(RecordingLauncher::default()) }).unwrap();
         (registry, sender)
     }
 
