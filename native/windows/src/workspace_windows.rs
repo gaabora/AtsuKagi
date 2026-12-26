@@ -356,23 +356,37 @@ impl WorkspaceWindows for WindowsWorkspaceWindows {
 }
 
 /// What a window drag asks the desktop for its magnet.
-pub struct WindowsDragDesk(pub std::rc::Rc<WindowsWorkspaceWindows>);
+/// The second value is the code of the key of the quick position, the third one of the key of the sticky resize. 0: no key.
+pub struct WindowsDragDesk(pub std::rc::Rc<WindowsWorkspaceWindows>, pub i32, pub i32);
 
 impl haribol_core::drag::DragDesk for WindowsDragDesk {
     fn work_area_at(&self, x: i32, y: i32) -> Rect {
         self.0.work_area_at(x, y).unwrap_or(Rect { left: 0, top: 0, width: 0, height: 0 })
     }
 
-    fn neighbors(&self, dragged: WindowId) -> Vec<Rect> {
+    fn neighbors(&self, dragged: WindowId) -> Vec<(WindowId, Rect)> {
         // A window of another workspace is away from the screen and attracts nothing.
         self.0.list().into_iter().filter(|window| window.id != dragged && !window.minimized && !window.away).map(|window| {
             let inset = self.insets_of(window.id);
-            Rect { left: window.frame.left + inset.0, top: window.frame.top + inset.1, width: window.frame.width + inset.2, height: window.frame.height + inset.3 }
+            (window.id, Rect { left: window.frame.left + inset.0, top: window.frame.top + inset.1, width: window.frame.width + inset.2, height: window.frame.height + inset.3 })
         }).collect()
     }
 
     fn insets_of(&self, id: WindowId) -> (i32, i32, i32, i32) {
         crate::overview_window::read_insets(id as Hwnd).unwrap_or_default()
+    }
+
+    fn place(&self, id: WindowId, visible: Rect) {
+        let inset = self.insets_of(id);
+        self.0.place(id, Rect { left: visible.left - inset.0, top: visible.top - inset.1, width: visible.width - inset.2, height: visible.height - inset.3 });
+    }
+
+    fn is_sticky_held(&self) -> bool {
+        self.2 != 0 && unsafe { crate::input_api::GetAsyncKeyState(self.2) } < 0
+    }
+
+    fn is_quick_held(&self) -> bool {
+        self.1 != 0 && unsafe { crate::input_api::GetAsyncKeyState(self.1) } < 0
     }
 }
 

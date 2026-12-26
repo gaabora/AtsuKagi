@@ -108,6 +108,16 @@ pub struct OverviewSettings {
 }
 
 impl OverviewSettings {
+    /// The code of the key of the sticky resize for `GetAsyncKeyState`. 0: no key.
+    pub fn sticky_code(&self) -> i32 {
+        code_of_name(&self.sticky_key)
+    }
+
+    /// The code of the key of the quick position for `GetAsyncKeyState`. 0: no key.
+    pub fn quick_code(&self) -> i32 {
+        code_of_name(&self.quick_key)
+    }
+
     /// `get` reads one value of the config file by section and key.
     pub fn read(get: impl Fn(&str, &str) -> Option<String>) -> OverviewSettings {
         let text = |section: &str, key: &str, default: &str| get(section, key).map(|value| value.trim().to_string()).filter(|value| !value.is_empty()).unwrap_or_else(|| default.to_string());
