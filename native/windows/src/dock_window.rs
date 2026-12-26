@@ -8,7 +8,8 @@ use crate::input_api::{GetCurrentThreadId, PostThreadMessageW, WM_QUIT};
 use crate::paint::{Canvas, IconPicture, WorkspacePicture};
 use crate::paint_api::*;
 use crate::window_api::{CreateWindowExW, DestroyWindow, GetCursorPos, GetForegroundWindow, Point, PostMessageW, SendMessageTimeoutW, SMTO_ABORTIFHUNG, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW};
-use haribol_core::dock::{mark_place, menu_lines, DeskColor, MenuChoice, Edge, Entry, Frame, Layout, Look, Reveal, Settings, Step, BOUNCE_MS, LABEL_HEIGHT, LABEL_WIDTH};
+use crate::thumbnail::Thumbnail;
+use haribol_core::dock::{mark_place, PREVIEW_DELAY_MS, menu_lines, DeskColor, MenuChoice, Edge, Entry, Frame, Layout, Look, Reveal, Settings, Step, BOUNCE_MS, LABEL_HEIGHT, LABEL_WIDTH};
 use haribol_core::window_color::mix;
 use haribol_core::workspaces::Monitor;
 use haribol_core::WindowId;
@@ -244,12 +245,33 @@ struct Painter {
     /// The small strip at the edge while requests wait and the dock is away, and what it shows now.
     mark: Hwnd,
     marked: Option<(i32, i32, u32)>,
+    /// The entry under the pointer and since when.
+    hovered: Option<usize>,
+    hovered_since: Instant,
+    card: Option<Card>,
+}
+
+/// The card with the title and the live picture of a window, next to its icon. A drop takes it away.
+struct Card {
+    hwnd: Hwnd,
+    /// The window that the card shows, and if it was minimized then.
+    window: WindowId,
+    minimized: bool,
+    _picture: Option<Thumbnail>,
+}
+
+impl Drop for Card {
+    fn drop(&mut self) {
+        // The picture goes first: it lives in the window.
+        self._picture = None;
+        unsafe { DestroyWindow(self.hwnd) };
+    }
 }
 
 impl Painter {
     fn new(hwnd: Hwnd, shared: Arc<Mutex<Shared>>, sender: mpsc::Sender<InputMessage>, shell_message: u32) -> Painter {
         let slide = Slide { from: 0.0, to: 0.0, start: Instant::now(), duration_ms: 0.0 };
-        Painter { hwnd, shared, sender, shell_message, scene: DockScene::default(), version: 0, reveal: Reveal::default(), layout: None, canvas: None, frame: None, icons: HashMap::new(), colors: HashMap::new(), slide, hover: 0.0, is_visible: false, painted: String::new(), mark: 0, marked: None }
+        Painter { hwnd, shared, sender, shell_message, scene: DockScene::default(), version: 0, reveal: Reveal::default(), layout: None, canvas: None, frame: None, icons: HashMap::new(), colors: HashMap::new(), slide, hover: 0.0, is_visible: false, painted: String::new(), mark: 0, marked: None, hovered: None, hovered_since: Instant::now(), card: None }
     }
 
     fn tell(&self, event: DockEvent) {
@@ -366,6 +388,7 @@ impl Painter {
             }
             self.hover = 0.0;
             self.frame = None;
+            (self.hovered, self.card) = (None, None);
             return false;
         }
         let target = if is_inside && layout.grow > 1.0 { 1.0 } else { 0.0 };
@@ -376,7 +399,21 @@ impl Painter {
         let hovered = if is_inside { frame.cell_at(point.0, layout.gap) } else { None };
         // A new request shows its label also without the pointer.
         let newest = if hovered.is_none() && now < self.scene.open_until { self.scene.entries.iter().position(|entry| entry.request && entry.window == self.scene.newest && entry.window.is_some()) } else { None };
-        let label = hovered.or(newest);
+        // The card goes when its request ends, or when its window closes, changes its place in the dock or is minimized.
+        let wanted = hovered.or(newest).and_then(|place| self.scene.entries.get(place)).map(|entry| (entry.window, entry.minimized));
+        if self.card.as_ref().is_some_and(|card| wanted != Some((Some(card.window), card.minimized))) {
+            self.card = None;
+        }
+        if hovered != self.hovered {
+            (self.hovered, self.hovered_since, self.card) = (hovered, Instant::now(), None);
+        } else if self.card.is_none() && !is_sliding {
+            // The pointer rests on the icon of a window: a card with its live picture comes. A new request shows its card also without the pointer.
+            let rested = hovered.filter(|_| self.hovered_since.elapsed().as_millis() as u64 >= PREVIEW_DELAY_MS).map(|place| (place, false));
+            if let Some((place, is_auto)) = rested.or(newest.map(|place| (place, true))) {
+                self.show_card(&layout, &frame, place, is_auto, bounds);
+            }
+        }
+        let label = hovered.or(newest).filter(|_| self.card.is_none());
         let key = format!("{:.3}|{:.2}|{}|{:.2}|{:?}", self.slide.value(), self.hover, if self.hover > 0.0 { point.0.round() } else { -1.0 }, jump, label);
         if key != self.painted {
             self.paint(&layout, &frame, jump, label);
@@ -459,6 +496,38 @@ impl Painter {
         }
     }
 
+    fn show_card(&mut self, layout: &Layout, frame: &Frame, place: usize, is_auto: bool, bounds: (i32, i32, i32, i32)) {
+        let (Some(entry), Some((start, grown))) = (self.scene.entries.get(place).copied(), frame.icons.get(place).copied()) else {
+            return;
+        };
+        // A request that is minimized has no picture, so it keeps its label.
+        let Some(window) = entry.window.filter(|_| !(is_auto && entry.minimized)) else {
+            return;
+        };
+        // The card belongs to the dock, so it stays above it. It takes no focus, and clicks go through it.
+        let hwnd = unsafe { CreateWindowExW(WS_EX_TOPMOST_STYLE | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED_STYLE | 0x20, wide("STATIC").as_ptr(), wide("Haribol dock preview (Rust)").as_ptr(), WS_POPUP, 0, 0, 1, 1, self.hwnd, 0, 0, std::ptr::null()) };
+        if hwnd == 0 {
+            return;
+        }
+        // Windows has no picture of a minimized window, only a white card.
+        let picture = if entry.minimized { None } else { Thumbnail::register(hwnd as WindowId, window) };
+        let preview = layout.preview(start + grown / 2.0, picture.as_ref().map(Thumbnail::source_size), is_auto, bounds);
+        let (left, top, width, height) = preview.card;
+        let mut canvas = Canvas::new(width, height);
+        canvas.clear();
+        canvas.fill_round(0.0, 0.0, f64::from(width), f64::from(height), 8.0, 0xFF00_0000 | PANEL);
+        canvas.stroke_round(0.5, 0.5, f64::from(width) - 1.0, f64::from(height) - 1.0, 8.0, 0x38FF_FFFF, 1.0);
+        let title = self.scene.labels.get(place).map(String::as_str).filter(|title| !title.is_empty()).unwrap_or("Window");
+        canvas.draw_text(title, 10.0, 8.0, f64::from(width - 20), 18.0, 0xFFED_EDED, 12, false, false);
+        canvas.commit(hwnd, left, top, 255);
+        if let (Some(picture), Some((picture_left, picture_top, picture_width, picture_height))) = (&picture, preview.picture) {
+            picture.show(haribol_core::Rect { left: picture_left, top: picture_top, width: picture_width, height: picture_height }, None, 1.0);
+        }
+        unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        self.card = Some(Card { hwnd, window, minimized: entry.minimized, _picture: picture });
+        self.painted.clear();
+    }
+
     /// The mark has the color of the workspace of the newest request, else of its window.
     fn update_mark(&mut self, is_away: bool, layout: &Layout, bounds: (i32, i32, i32, i32)) {
         let request = self.scene.entries.iter().find(|entry| entry.request && entry.window == self.scene.newest && entry.window.is_some()).filter(|_| is_away);
@@ -501,6 +570,7 @@ impl Painter {
             return;
         };
         let is_on_top = unsafe { crate::api::GetWindowLongPtrW(window as Hwnd, crate::api::GWL_EXSTYLE) & crate::api::WS_EX_TOPMOST != 0 };
+        self.card = None;
         let lines = menu_lines(&entry, is_on_top, self.scene.active, &self.scene.names);
         let chosen = unsafe {
             let (menu, targets) = (CreatePopupMenu(), CreatePopupMenu());

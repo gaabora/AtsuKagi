@@ -122,6 +122,47 @@ impl DeskColor {
     }
 }
 
+/// The pointer rests this long on an icon before the card with the live picture of its window comes.
+pub const PREVIEW_DELAY_MS: u64 = 450;
+const PREVIEW_WIDTH: f64 = 320.0;
+const PREVIEW_HEIGHT: f64 = 200.0;
+
+/// The card with the title and the live picture of a window, next to its icon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Preview {
+    /// The card on the screen: left, top, width and height.
+    pub card: (i32, i32, i32, i32),
+    /// The picture inside the card, or None for a window without a picture: left, top, width and height.
+    pub picture: Option<(i32, i32, i32, i32)>,
+}
+
+impl Layout {
+    /// `along`: the middle of the icon on the canvas. `source`: the size of the window, None when Windows has no picture (a minimized window). `is_auto`: the smaller card of a new request, beyond its bounce too. `bounds` has left, top, right and bottom of the monitor.
+    pub fn preview(&self, along: f64, source: Option<(i32, i32)>, is_auto: bool, bounds: (i32, i32, i32, i32)) -> Preview {
+        let scale = if is_auto { 0.75 } else { 1.0 };
+        let width = (PREVIEW_WIDTH * scale).round() as i32;
+        let (inner, mut height, mut picture) = (width - 20, 34, None);
+        if let Some((source_width, source_height)) = source.filter(|size| size.0 > 0 && size.1 > 0) {
+            let room = ((PREVIEW_HEIGHT * scale).round() as i32).min((f64::from(inner) * f64::from(source_height) / f64::from(source_width)).round() as i32);
+            // The whole window fits the room and keeps its shape.
+            let fit = (f64::from(inner) / f64::from(source_width)).min(f64::from(room) / f64::from(source_height));
+            let (shown_width, shown_height) = ((f64::from(source_width) * fit).round() as i32, (f64::from(source_height) * fit).round() as i32);
+            picture = Some((10 + (inner - shown_width) / 2, 32 + (room - shown_height) / 2, shown_width, shown_height));
+            height += room + 10;
+        }
+        let size = f64::from(self.size);
+        let away = MARGIN + self.thickness + (size * (self.grow - 1.0)).round() as i32 + 10 + if is_auto { (size * 0.6).round() as i32 } else { 0 };
+        let (place, along) = (self.place, along.round() as i32);
+        let (left, top) = match self.edge {
+            Edge::Top => (place.0 + along - width / 2, place.1 + away),
+            Edge::Bottom => (place.0 + along - width / 2, place.1 + place.3 - away - height),
+            Edge::Right => (place.0 + place.2 - away - width, place.1 + along - height / 2),
+            Edge::Left => (place.0 + away, place.1 + along - height / 2),
+        };
+        Preview { card: (left.min(bounds.2 - width).max(bounds.0), top.min(bounds.3 - height).max(bounds.1), width, height), picture }
+    }
+}
+
 /// The size of the mark at the edge while requests wait and the dock is away: along the edge and away from it.
 pub const MARK: (i32, i32) = (80, 5);
 
@@ -587,6 +628,16 @@ mod tests {
         assert_eq!(grown.panel.0 + grown.panel.1 / 2.0, 319.0 / 2.0);
         // Away: the whole panel and a grown icon are beyond the edge.
         assert_eq!(layout.frame(&entries, 0.0, 0.0, None).away, -(56.0 + 60.0));
+
+        // The card of a window: beside the grown icons, with the picture in the shape of the window. A minimized window has only its title.
+        let card = layout.preview(500.0, Some((1600, 900)), false, (0, 0, 1920, 1080));
+        assert_eq!((card.card.2, card.card.3, card.picture), (320, 34 + 169 + 10, Some((10, 32, 300, 169))));
+        assert_eq!(card.card.0, 4 + 56 + 20 + 10);
+        let small = layout.preview(500.0, None, true, (0, 0, 1920, 1080));
+        assert_eq!((small.card.0, small.card.2, small.card.3, small.picture), (4 + 56 + 20 + 10 + 24, 240, 34, None));
+        // A high window stays inside the room, and the card stays on the monitor.
+        let high = layout.preview(5.0, Some((400, 1000)), false, (0, 400, 1920, 1080));
+        assert_eq!((high.picture, high.card.1 >= 400), (Some((10 + (300 - 80) / 2, 32, 80, 200)), true));
 
         let bottom = Layout::new(&Settings { edge: Edge::Bottom, magnify: 100, ..Settings::default() }, &entries, &monitor);
         assert_eq!((bottom.along, bottom.away, bottom.place), (527, 130, ((1920 - 527) / 2, 1040 - 130, 527, 130)));
