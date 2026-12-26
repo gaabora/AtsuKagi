@@ -19,9 +19,12 @@ use haribol_windows::overview_window::{OverviewEvent, OverviewHost, OverviewSett
 use haribol_windows::web_view::find_loader;
 use haribol_core::runtime::{AppModule, Runtime, SharedEngine};
 use haribol_core::window_actions::{parse_classes, WindowControl, WindowManagerModule};
+use haribol_windows::drag_feedback::{DragFeedbackWindows, FeedbackLook};
 use haribol_windows::dock_window::{settings_of, DockEvent, DockScene, DockWindow};
 use haribol_windows::input::{next_message, send_mask, tap_key, InputHooks, InputMessage, WindowsKeySender, WindowsPointerWatch};
+use haribol_core::stash::{StashCommand, StashModule};
 use haribol_core::text_locale::TextLocaleModule;
+use haribol_windows::stash_window::{StashOptions, StashWindows};
 use haribol_windows::launch::WindowsLauncher;
 use haribol_windows::layout::WindowsLayouts;
 use haribol_windows::window_control::WindowsControl;
@@ -61,10 +64,18 @@ fn run() -> Result<(), String> {
     let space_windows = Rc::new(WindowsWorkspaceWindows::default());
     let mut drags = DragController::new(control.clone(), engine.clone(), Rc::new(WindowsPointerWatch), blocked_classes.clone());
     // A dragged window goes to the edges of the screen and of other windows, with the settings of WinDrag.
-    drags.snap = Some((Rc::new(WindowsDragDesk(space_windows.clone())), OverviewSettings::read(|section, key| ini.get(section, key).map(|text| text.to_string())).magnet));
+    let drag_settings = OverviewSettings::read(|section, key| ini.get(section, key).map(|text| text.to_string()));
+    drags.snap = Some((Rc::new(WindowsDragDesk(space_windows.clone(), drag_settings.quick_code(), drag_settings.sticky_code())), drag_settings.magnet));
     let drag_flag = |name: &str| ini.get("WinDrag", name).is_none_or(|text| !matches!(text.trim(), "0" | "false" | ""));
     let threshold = ini.get("WinDrag", "SnapEdgeThreshold").and_then(|text| text.trim().parse().ok()).unwrap_or(50);
     drags.zones = Some(Zones { on_release: drag_flag("SnapOnRelease"), threshold, half_screen: drag_flag("SnapHalfScreen"), quarter_corners: drag_flag("SnapQuarterCorners"), maximize_on_top: drag_flag("SnapMaximizeOnTop"), minimize_on_bottom: drag_flag("SnapMinimizeOnBottom") });
+    // The zone under the pointer, the guide lines and the size text show only in the live mode: without it no drag starts.
+    if live {
+        let color = ini.get("WinDrag", "OverlayColor").and_then(haribol_core::window_color::parse_color).unwrap_or(0x2080DD);
+        let opacity = ini.get("WinDrag", "OverlayOpacity").and_then(|text| text.trim().parse::<i32>().ok()).unwrap_or(80).clamp(0, 255) as u8;
+        drags.feedback = Some(Rc::new(DragFeedbackWindows::start(FeedbackLook { color, opacity })));
+        drags.show_tip = drag_flag("ShowGeometryTooltip");
+    }
     let drags = Rc::new(drags);
     registry.add_module(&WinDragModule { controller: drags.clone() })?;
     let switcher = Rc::new(RefCell::new(Switcher::new(space_windows.clone())));
@@ -94,7 +105,18 @@ fn run() -> Result<(), String> {
     registry.add_module(&OverviewModule { toggle: Rc::new(move || {
         let _ = toggle_sender.send(InputMessage::ToggleOverview);
     }) })?;
-    registry.add_module(&TextLocaleModule { layouts: Rc::new(WindowsLayouts) })?;
+    let no_copy = ini.get("BLOCKLISTS", "NoCtrlCHotkey").or_else(|| ini.get("BLACKLISTS", "NoCtrlCHotkey")).unwrap_or_default();
+    registry.add_module(&TextLocaleModule { layouts: Rc::new(WindowsLayouts), selection: Rc::new(haribol_windows::text_selection::WindowsSelection::new(no_copy)) })?;
+    // Windows wait at the screen edges only in the live mode. Without it the actions are known and do nothing.
+    let mut stash_options = StashOptions::read(|name| ini.get("WindowStash", name).map(|text| text.to_string()), Path::new(config_path).with_file_name("window-colors.ini"));
+    let no_move = ini.get("BLOCKLISTS", "NoMoveResize").or_else(|| ini.get("BLACKLISTS", "NoMoveResize")).unwrap_or_default();
+    stash_options.blocked_classes = blocked_classes.iter().cloned().chain(parse_classes(no_move).into_iter().filter(|entry| !entry.contains(':'))).collect();
+    let stash = live.then(|| StashWindows::start(stash_options));
+    let send_to_stash: Rc<dyn Fn(StashCommand)> = match &stash {
+        Some(stash) => Rc::new(stash.sender()),
+        None => Rc::new(|_| {}),
+    };
+    registry.add_module(&StashModule { send: send_to_stash })?;
     let mut runtime = Runtime::new(registry, engine.clone());
     let skipped = runtime.bind_config(&ini);
     println!("hotkeys: {} subscribed, {} skipped", runtime.bound_count(), skipped.len());
@@ -294,6 +316,8 @@ fn run() -> Result<(), String> {
         switcher.borrow_mut().show_all();
         save(&switcher);
     }
+    // The stashed windows come back too.
+    drop(stash);
     Ok(())
 }
 

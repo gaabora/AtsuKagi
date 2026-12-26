@@ -3,6 +3,7 @@
 
 mod api;
 pub mod dock_window;
+pub mod drag_feedback;
 pub mod input;
 mod input_api;
 pub mod key_codes;
@@ -12,6 +13,8 @@ pub mod overview_window;
 mod paint;
 mod paint_api;
 pub mod selftest;
+pub mod stash_window;
+pub mod text_selection;
 pub mod thumbnail;
 pub mod tray_icon;
 pub mod web_view;
