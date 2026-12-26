@@ -118,6 +118,12 @@ class WorkspaceSwitcher {
     if (this._windows.IsShell(previousHwnd))
       previousHwnd := this._beforeShell
     root := this._windows.RootOf(windowHwnd)
+    ; A launcher box belongs to no workspace, also when an older version gave it one (Flow Launcher, 2026-12-26).
+    if (this._windows.IsLauncher(root)) {
+      if (this._homes.Has(root))
+        this._homes.Delete(root)
+      return
+    }
     ; The user chose it: its workspace is no guess any more.
     if (isChosen && this._guesses.Has(root))
       this._guesses.Delete(root)

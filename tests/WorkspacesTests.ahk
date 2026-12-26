@@ -108,6 +108,8 @@ class FakeWindows {
   IsShown(windowHwnd) => (window := this.Find(windowHwnd)) ? !window.Minimized : false
   ; 900 is the taskbar, 901 a hidden window of Haribol (its tray menu), 902 the switcher of Alt+Tab, 903 the empty ForegroundStaging window of Windows. None is in List().
   IsShell(windowHwnd) => windowHwnd = 900 || windowHwnd = 902 || windowHwnd = 903
+  ; 950: the box of a launcher, which the program shows and hides itself.
+  IsLauncher(root) => root = 950
   Exists(windowHwnd) => windowHwnd = 900 || !!this.Find(windowHwnd)
   ProcessOf(windowHwnd) => (window := this.Find(windowHwnd)) ? window.ProcessId : 0
   AppOf(windowHwnd) => (window := this.Find(windowHwnd)) ? window.App : ""
@@ -445,6 +447,11 @@ class WorkspacesTests {
     switcher.OnForeground(2)
     switcher.Switch(6)
     Yunit.Assert(switcher.Active = 6 && asked.Length = 0 && InStr(windows.OnScreen(), "2"), "it never asks and stays on the screen")
+    ; A launcher box with an old home from the state file: its focus switches nothing and the home goes.
+    switcher.Restore("home|950|1|3|Launcher.exe|Box||||||Box")
+    windows.Focused := 950
+    switcher.OnForeground(950)
+    Yunit.Assert(switcher.Active = 6 && asked.Length = 0 && switcher.WorkspaceOf(950) = -1, "a launcher box switches nothing")
   }
 
   T30_AWindowThatTakesTheFocusItselfAsksInsteadOfASwitch() {
