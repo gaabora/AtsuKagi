@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <!-- Change the colors here. -->
+  <style>
+    :root { --arrow: #E05A5A; --outline: #000000; --outline-opacity: 0.63; }
+    path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+    .outline { stroke: var(--outline); stroke-opacity: var(--outline-opacity); stroke-width: 26.25; }
+    .arrow { stroke: var(--arrow); stroke-width: 16.25; }
+  </style>
+  <!-- The direction: 0 is workspace 1 (up), 45 is workspace 2, and so on clockwise to 315 for workspace 8. -->
+  <g transform="rotate(45 50 50)">
+    <path class="outline" d="M50 83.75V16.25M22.5 43.75L50 16.25L77.5 43.75"/>
+    <path class="arrow" d="M50 83.75V16.25M22.5 43.75L50 16.25L77.5 43.75"/>
+  </g>
+</svg>
