@@ -140,6 +140,12 @@ export function workspaceToolsRect({ rect }: Cell): Rect & { bridge: "right" } {
   return { left: rect.left - workspaceToolsWidth - 4, top: rect.top, width: workspaceToolsWidth, height: rect.height, bridge: "right" };
 }
 
+/** A workspace with its toolbar as one tile, out by `margin` beyond the outline of the workspace. The pointer on the workspace or its toolbar, or a drag to it, gives this tile an accent ring. */
+export function tileRect({ rect }: Cell, margin = 2): Rect {
+  const out = frameWidth + margin, left = rect.left - workspaceToolsWidth - 4 - margin;
+  return { left, top: rect.top - out, width: rect.left + rect.width + out - left, height: rect.height + 2 * out };
+}
+
 /** While a drag changes a window, its label keeps its place in the picture. */
 export function followDrag(item: Item, place: Place, drag?: Drag): Place {
   const rect = drag?.rects[item.id];

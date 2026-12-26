@@ -5,7 +5,7 @@
   import MapMenu from "./MapMenu.svelte";
   import Tools from "./Tools.svelte";
   import { listen, rectToScreen, send, toScreen, type FromHost, type Menu } from "./host.ts";
-  import { findWindows, followDrag, frameRadius, framesOf, frameWidth, hintsFor, iconSize, lastWindow, placeLabels, titleOf, touches, fitButtons, windowButtons, windowTools, workspaceToolsRect, type Drag, type Group, type Item, type MapState, type Modifiers, type Place, type Rect, type Size, type Target } from "./model.ts";
+  import { findWindows, followDrag, frameRadius, framesOf, frameWidth, hintsFor, iconSize, lastWindow, placeLabels, titleOf, touches, fitButtons, windowButtons, windowTools, workspaceToolsRect, tileRect, type Drag, type Group, type Item, type MapState, type Modifiers, type Place, type Rect, type Size, type Target } from "./model.ts";
 
   provideKomandirUiHost({});
   const directions: Record<string, number> = { KeyW: 1, ArrowUp: 1, KeyD: 2, ArrowRight: 2, KeyS: 4, ArrowDown: 4, KeyA: 8, ArrowLeft: 8 };
@@ -210,6 +210,7 @@
       <section data-workspace={cell.workspace} class:active={cell.active} class:hovered={target.workspace === cell.workspace} class:swapped={swap && (swap.from === cell.workspace || swap.to === cell.workspace)} style={box(cell.rect)} style:--color={cell.color ? `#${cell.color}` : undefined}>
         <span class="name">{cell.workspace}{cell.name ? `  ${cell.name}` : ""}</span>
       </section>
+      <div class="tile" class:lit={target.workspace === cell.workspace && !swap} style={box(tileRect(cell))}></div>
     {/each}
     <svg class="frames" aria-hidden="true">
       <defs>
@@ -261,6 +262,10 @@
       <Center bind:this={center} bind:query bind:isSettings {title} {status} {hints} options={map.settings.options} {icons} {results} {chosen}
         onChoose={item => { target = item ? { kind: "window", id: item.id, workspace: item.workspace } : { kind: "none" }; }} onOpen={item => send({ type: "command", name: "open", id: item.id, workspace: item.workspace })} />
     </aside>
+    <!-- The toolbar of the current workspace is there dimmed, so the user knows where to find it. -->
+    {#each map.cells.filter(cell => cell.active && cell !== hoveredCell && !drag && !menu && !swap) as cell (cell.workspace)}
+      <div class="dim"><Tools {cell} cells={map.cells} rect={workspaceToolsRect(cell)} bridge="right" /></div>
+    {/each}
     {#if hoveredCell && !drag && !menu && !swap}
       {@const { rect } = hoveredCell}
       {@const cellTools = workspaceToolsRect(hoveredCell)}
@@ -300,6 +305,9 @@
   section::before { --size: calc(var(--radius) - var(--frame)); --corner: transparent calc(var(--size) - .5px), var(--color, #000) var(--size); position: absolute; inset: 0; content: ""; pointer-events: none;
     background: radial-gradient(circle at 100% 100%, var(--corner)) 0 0, radial-gradient(circle at 0 100%, var(--corner)) 100% 0, radial-gradient(circle at 100% 0, var(--corner)) 0 100%, radial-gradient(circle at 0 0, var(--corner)) 100% 100%; background-repeat: no-repeat; background-size: var(--size) var(--size); }
   section.active { --color: var(--karatala-color-accent); }
+  .tile { border: 2px solid var(--karatala-color-accent); border-radius: calc(var(--radius) + var(--frame)); opacity: 0; transition: opacity 90ms; pointer-events: none; }
+  .tile.lit { opacity: 1; }
+  .dim { top: 0; left: 0; opacity: .4; }
   section:is(.active, .hovered) { background: transparent; }
   main.swaps { cursor: grabbing; }
   section.swapped { --color: var(--karatala-color-accent); background: color-mix(in srgb, var(--karatala-color-accent) 25%, transparent); }
