@@ -22,6 +22,7 @@ use haribol_core::window_actions::{parse_classes, WindowControl, WindowManagerMo
 use haribol_windows::drag_feedback::{DragFeedbackWindows, FeedbackLook};
 use haribol_windows::dock_window::{settings_of, DockEvent, DockScene, DockWindow};
 use haribol_windows::input::{next_message, send_mask, tap_key, InputHooks, InputMessage, WindowsKeySender, WindowsPointerWatch};
+use haribol_core::dock::MenuChoice;
 use haribol_core::stash::{StashCommand, StashModule};
 use haribol_core::text_locale::TextLocaleModule;
 use haribol_windows::stash_window::{StashOptions, StashWindows};
@@ -194,7 +195,9 @@ fn run() -> Result<(), String> {
         let monitor = monitors.iter().find(|monitor| monitor.primary).or(monitors.first()).cloned();
         let newest = requests.list().first().map(|request| request.window);
         let desk_color = haribol_core::window_color::parse_color(&switcher.look_of(active).color);
-        dock.set_scene(DockScene { desk_color, colors_file: colors_file.clone(), enabled, settings: dock_settings, entries, labels, newest, open_until: requests.open_until, bounce_at: requests.bounce_at, now: space_windows.now_ms(), stamp: Instant::now(), monitor });
+        let names = (1..=8).map(|workspace| switcher.look_of(workspace).name).collect();
+        let workspace_colors = (1..=8).map(|workspace| haribol_core::window_color::parse_color(&switcher.look_of(workspace).color)).collect();
+        dock.set_scene(DockScene { active, workspace_colors, names, desk_color, colors_file: colors_file.clone(), enabled, settings: dock_settings, entries, labels, newest, open_until: requests.open_until, bounce_at: requests.bounce_at, now: space_windows.now_ms(), stamp: Instant::now(), monitor });
     };
     if let Some(dock) = &dock {
         refresh_dock(dock, true);
@@ -245,6 +248,37 @@ fn run() -> Result<(), String> {
                 Ok(())
             }
             InputMessage::Dock(DockEvent::Shown) => Ok(()),
+            InputMessage::Dock(DockEvent::Menu(id, choice)) => match choice {
+                MenuChoice::Open => {
+                    let wanted = requests.borrow().list().iter().find(|request| request.window == id).map(|request| request.workspace);
+                    requests.borrow_mut().forget(id);
+                    let mut switcher = switcher.borrow_mut();
+                    if let Some(workspace) = switcher.workspace_of(id).filter(|workspace| *workspace > 0).or(wanted) {
+                        switcher.switch(workspace, Some(id));
+                    }
+                    Ok(())
+                }
+                MenuChoice::Dismiss => {
+                    requests.borrow_mut().forget(id);
+                    Ok(())
+                }
+                MenuChoice::Minimize => control.minimize(id),
+                MenuChoice::Restore => {
+                    space_windows.note_hotkey();
+                    space_windows.focus(Some(id));
+                    Ok(())
+                }
+                MenuChoice::SetOnTop(on_top) => control.set_topmost(id, on_top),
+                MenuChoice::SetEverywhere(everywhere) => {
+                    switcher.borrow_mut().set_everywhere(id, everywhere);
+                    Ok(())
+                }
+                MenuChoice::MoveTo(workspace) => {
+                    switcher.borrow_mut().move_window(id, workspace, None);
+                    Ok(())
+                }
+                MenuChoice::Close => control.close(id),
+            },
             InputMessage::Dock(DockEvent::Overview) => match overview.as_mut() {
                 Some(overview) => overview.toggle(&mut switcher.borrow_mut(), &space_windows),
                 None => Ok(()),

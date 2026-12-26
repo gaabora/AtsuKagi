@@ -122,6 +122,73 @@ impl DeskColor {
     }
 }
 
+/// The size of the mark at the edge while requests wait and the dock is away: along the edge and away from it.
+pub const MARK: (i32, i32) = (80, 5);
+
+/// The place of the mark: the middle of the edge of the monitor. `bounds` has left, top, right and bottom.
+pub fn mark_place(edge: Edge, bounds: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
+    let (width, height) = if edge.is_vertical() { (MARK.1, MARK.0) } else { MARK };
+    let (middle_x, middle_y) = (bounds.0 + (bounds.2 - bounds.0 - width) / 2, bounds.1 + (bounds.3 - bounds.1 - height) / 2);
+    match edge {
+        Edge::Top => (middle_x, bounds.1, width, height),
+        Edge::Bottom => (middle_x, bounds.3 - height, width, height),
+        Edge::Right => (bounds.2 - width, middle_y, width, height),
+        Edge::Left => (bounds.0, middle_y, width, height),
+    }
+}
+
+/// What the user chose in the menu of an icon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuChoice {
+    /// Go to the workspace of a request.
+    Open,
+    /// Forget a request.
+    Dismiss,
+    Minimize,
+    Restore,
+    SetOnTop(bool),
+    SetEverywhere(bool),
+    MoveTo(u8),
+    Close,
+}
+
+/// One line of the menu of an icon. No choice: a line between groups.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MenuLine {
+    pub text: String,
+    pub checked: bool,
+    pub choice: Option<MenuChoice>,
+    /// The line is in the list `Move to`.
+    pub nested: bool,
+}
+
+/// The name of a workspace for a label or a menu.
+pub fn workspace_name(workspace: u8, names: &[String]) -> String {
+    names.get(usize::from(workspace).wrapping_sub(1)).filter(|name| !name.is_empty()).cloned().unwrap_or_else(|| format!("Workspace {workspace}"))
+}
+
+/// The menu of an icon: the commands of the overview menu that make sense without the map. A request has only two.
+pub fn menu_lines(entry: &Entry, is_on_top: bool, active: u8, names: &[String]) -> Vec<MenuLine> {
+    let line = |text: &str, checked: bool, choice: MenuChoice| MenuLine { text: text.to_string(), checked, choice: Some(choice), nested: false };
+    if entry.request {
+        return vec![line(&format!("Go to {}", workspace_name(entry.workspace, names)), false, MenuChoice::Open), line("Dismiss", false, MenuChoice::Dismiss)];
+    }
+    let mut lines = vec![
+        if entry.minimized { line("Restore", false, MenuChoice::Restore) } else { line("Minimize", false, MenuChoice::Minimize) },
+        line("Keep on top", is_on_top, MenuChoice::SetOnTop(!is_on_top)),
+        line("Show on all workspaces", entry.everywhere, MenuChoice::SetEverywhere(!entry.everywhere)),
+    ];
+    lines.extend((1..=8u8).filter(|workspace| *workspace != active).map(|workspace| MenuLine { text: workspace_name(workspace, names), checked: false, choice: Some(MenuChoice::MoveTo(workspace)), nested: true }));
+    lines.push(MenuLine { text: String::new(), checked: false, choice: None, nested: false });
+    lines.push(line("Close", false, MenuChoice::Close));
+    lines
+}
+
+/// The place of the tile of a workspace on the overview button: column and row from 0 to 2. The middle has no workspace.
+pub fn tile_of(workspace: u8) -> Option<(u8, u8)> {
+    [(1, 0), (2, 0), (2, 1), (2, 2), (1, 2), (0, 2), (0, 1), (0, 0)].get(usize::from(workspace).wrapping_sub(1)).copied()
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Settings { edge: Edge::Left, size: 40, auto_hide: true, magnify: 150, overview_button: true, desk_color: DeskColor::Icon }
@@ -526,8 +593,25 @@ mod tests {
         assert_eq!(bottom.panel_on_screen().3, 1040 - 4, "the panel keeps the margin to the edge");
     }
     #[test]
+    fn the_menu_of_an_icon_has_the_commands_of_its_window() {
+        let names: Vec<String> = ["Mail", "", "Code"].iter().map(|name| name.to_string()).collect();
+        let window = Entry { window: Some(5), workspace: 1, request: false, minimized: false, focused: true, everywhere: true };
+        let lines = menu_lines(&window, false, 1, &names);
+        let texts: Vec<&str> = lines.iter().map(|line| line.text.as_str()).collect();
+        assert_eq!(texts, ["Minimize", "Keep on top", "Show on all workspaces", "Workspace 2", "Code", "Workspace 4", "Workspace 5", "Workspace 6", "Workspace 7", "Workspace 8", "", "Close"]);
+        assert_eq!((lines[1].choice, lines[2].checked, lines[2].choice), (Some(MenuChoice::SetOnTop(true)), true, Some(MenuChoice::SetEverywhere(false))));
+        assert!(lines[3..10].iter().all(|line| line.nested) && lines[4].choice == Some(MenuChoice::MoveTo(3)));
+        assert_eq!(menu_lines(&Entry { minimized: true, ..window }, true, 1, &names)[0].choice, Some(MenuChoice::Restore));
+        let request = menu_lines(&Entry { request: true, workspace: 3, ..window }, false, 1, &names);
+        assert_eq!(request.iter().map(|line| (line.text.as_str(), line.choice)).collect::<Vec<_>>(), [("Go to Code", Some(MenuChoice::Open)), ("Dismiss", Some(MenuChoice::Dismiss))]);
+    }
+
+    #[test]
     fn the_overview_button_has_a_tile_for_each_workspace() {
         // Workspace 1 is above the middle, and the others go around it with the clock.
+        assert_eq!((tile_of(1), tile_of(3), tile_of(5), tile_of(8)), (Some((1, 0)), Some((2, 1)), Some((1, 2)), Some((0, 0))));
+        assert_eq!((tile_of(0), tile_of(9)), (None, None));
+        assert_eq!((mark_place(Edge::Left, (0, 0, 1920, 1080)), mark_place(Edge::Bottom, (0, 0, 1920, 1080))), ((0, 500, 5, 80), (920, 1075, 80, 5)));
         assert_eq!((DeskColor::from_name("Dock"), DeskColor::from_name(" off "), DeskColor::from_name(""), DeskColor::from_name("Icon")), (DeskColor::Dock, DeskColor::Off, DeskColor::Icon, DeskColor::Icon));
     }
 }

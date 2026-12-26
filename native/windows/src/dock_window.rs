@@ -7,8 +7,8 @@ use crate::input::InputMessage;
 use crate::input_api::{GetCurrentThreadId, PostThreadMessageW, WM_QUIT};
 use crate::paint::{Canvas, IconPicture, WorkspacePicture};
 use crate::paint_api::*;
-use crate::window_api::{CreateWindowExW, DestroyWindow, GetCursorPos, GetForegroundWindow, Point, SendMessageTimeoutW, SMTO_ABORTIFHUNG, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW};
-use haribol_core::dock::{DeskColor, Edge, Entry, Frame, Layout, Look, Reveal, Settings, Step, BOUNCE_MS, LABEL_HEIGHT, LABEL_WIDTH};
+use crate::window_api::{CreateWindowExW, DestroyWindow, GetCursorPos, GetForegroundWindow, Point, PostMessageW, SendMessageTimeoutW, SMTO_ABORTIFHUNG, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW};
+use haribol_core::dock::{mark_place, menu_lines, DeskColor, MenuChoice, Edge, Entry, Frame, Layout, Look, Reveal, Settings, Step, BOUNCE_MS, LABEL_HEIGHT, LABEL_WIDTH};
 use haribol_core::window_color::mix;
 use haribol_core::workspaces::Monitor;
 use haribol_core::WindowId;
@@ -28,6 +28,22 @@ const PANEL: u32 = 0x1C1C22;
 const HSHELL_REDRAW: usize = 6;
 const HSHELL_FLASH: usize = 0x8006;
 
+const WM_RBUTTONUP: u32 = 0x0205;
+const MF_CHECKED: u32 = 0x8;
+const MF_POPUP: u32 = 0x10;
+const MF_SEPARATOR: u32 = 0x800;
+const TPM_RETURNCMD: u32 = 0x100;
+const TPM_RIGHTBUTTON: u32 = 0x2;
+
+#[link(name = "user32")]
+extern "system" {
+    fn CreatePopupMenu() -> isize;
+    fn AppendMenuW(menu: isize, flags: u32, id: usize, text: *const u16) -> i32;
+    fn TrackPopupMenu(menu: isize, flags: u32, x: i32, y: i32, reserved: i32, hwnd: Hwnd, rect: *const NativeRect) -> i32;
+    fn DestroyMenu(menu: isize) -> i32;
+    fn SetForegroundWindow(hwnd: Hwnd) -> i32;
+}
+
 /// What the dock shows. The main thread makes it from the switcher.
 #[derive(Clone)]
 pub struct DockScene {
@@ -41,6 +57,11 @@ pub struct DockScene {
     pub newest: Option<WindowId>,
     /// The color that the user gave to the active workspace.
     pub desk_color: Option<u32>,
+    pub active: u8,
+    /// The colors that the user gave to the eight workspaces.
+    pub workspace_colors: Vec<Option<u32>>,
+    /// The names that the user gave to the eight workspaces; empty for a workspace without a name.
+    pub names: Vec<String>,
     /// `window-colors.ini`: the colors that the user gave to programs.
     pub colors_file: std::path::PathBuf,
     /// The dock stays open until this time, and the newest request bounces from `bounce_at`. On the clock of `now`.
@@ -55,7 +76,7 @@ pub struct DockScene {
 
 impl Default for DockScene {
     fn default() -> Self {
-        DockScene { enabled: false, settings: Settings::default(), entries: Vec::new(), labels: Vec::new(), newest: None, desk_color: None, colors_file: std::path::PathBuf::new(), open_until: 0, bounce_at: 0, now: 0, stamp: Instant::now(), monitor: None }
+        DockScene { enabled: false, settings: Settings::default(), entries: Vec::new(), labels: Vec::new(), newest: None, desk_color: None, active: 0, workspace_colors: Vec::new(), names: Vec::new(), colors_file: std::path::PathBuf::new(), open_until: 0, bounce_at: 0, now: 0, stamp: Instant::now(), monitor: None }
     }
 }
 
@@ -69,6 +90,8 @@ pub enum DockEvent {
     /// A click on a request.
     Request(WindowId),
     Overview,
+    /// A choice in the menu of the icon of a window.
+    Menu(WindowId, MenuChoice),
     /// A window flashes on the taskbar: it wants the user.
     Flash(WindowId),
 }
@@ -218,12 +241,15 @@ struct Painter {
     is_visible: bool,
     /// What the last picture showed. An equal frame is not drawn again.
     painted: String,
+    /// The small strip at the edge while requests wait and the dock is away, and what it shows now.
+    mark: Hwnd,
+    marked: Option<(i32, i32, u32)>,
 }
 
 impl Painter {
     fn new(hwnd: Hwnd, shared: Arc<Mutex<Shared>>, sender: mpsc::Sender<InputMessage>, shell_message: u32) -> Painter {
         let slide = Slide { from: 0.0, to: 0.0, start: Instant::now(), duration_ms: 0.0 };
-        Painter { hwnd, shared, sender, shell_message, scene: DockScene::default(), version: 0, reveal: Reveal::default(), layout: None, canvas: None, frame: None, icons: HashMap::new(), colors: HashMap::new(), slide, hover: 0.0, is_visible: false, painted: String::new() }
+        Painter { hwnd, shared, sender, shell_message, scene: DockScene::default(), version: 0, reveal: Reveal::default(), layout: None, canvas: None, frame: None, icons: HashMap::new(), colors: HashMap::new(), slide, hover: 0.0, is_visible: false, painted: String::new(), mark: 0, marked: None }
     }
 
     fn tell(&self, event: DockEvent) {
@@ -237,9 +263,14 @@ impl Painter {
             MsgWaitForMultipleObjects(0, std::ptr::null(), 0, wait, QS_ALLINPUT);
             while PeekMessageW(&mut message, 0, 0, 0, PM_REMOVE) != 0 {
                 if message.message == WM_QUIT {
+                    if self.mark != 0 {
+                        DestroyWindow(self.mark);
+                    }
                     return;
                 }
-                if message.hwnd == self.hwnd && message.message == WM_LBUTTONUP {
+                if message.hwnd == self.hwnd && message.message == WM_RBUTTONUP {
+                    self.on_menu(i32::from(message.lparam as u16 as i16), i32::from((message.lparam >> 16) as u16 as i16));
+                } else if message.hwnd == self.hwnd && message.message == WM_LBUTTONUP {
                     // The place is in the low and the high half of the value, with a sign.
                     self.on_click(i32::from(message.lparam as u16 as i16), i32::from((message.lparam >> 16) as u16 as i16));
                 } else if message.hwnd == self.hwnd && message.message == self.shell_message && self.shell_message != 0 {
@@ -326,6 +357,7 @@ impl Painter {
             Step::HideNow => self.start_slide(0.0, true),
             Step::Stay => {}
         }
+        self.update_mark(!self.reveal.shown && !look.blocked, &layout, bounds);
         let is_sliding = self.slide.progress() < 1.0;
         if !is_sliding && self.slide.to == 0.0 {
             if self.is_visible {
@@ -427,13 +459,90 @@ impl Painter {
         }
     }
 
-    /// Like a button of the taskbar. The main thread does the work, because it has the switcher.
-    fn on_click(&mut self, canvas_x: i32, canvas_y: i32) {
-        let (Some(layout), Some(frame)) = (&self.layout, &self.frame) else {
+    /// The mark has the color of the workspace of the newest request, else of its window.
+    fn update_mark(&mut self, is_away: bool, layout: &Layout, bounds: (i32, i32, i32, i32)) {
+        let request = self.scene.entries.iter().find(|entry| entry.request && entry.window == self.scene.newest && entry.window.is_some()).filter(|_| is_away);
+        let wanted = request.map(|entry| {
+            let desk = self.scene.workspace_colors.get(usize::from(entry.workspace).wrapping_sub(1)).copied().flatten().filter(|_| self.scene.settings.desk_color != DeskColor::Off);
+            let place = mark_place(layout.edge, bounds);
+            (place.0, place.1, desk.or_else(|| entry.window.and_then(|window| self.colors.get(&window)).copied()).unwrap_or(ACCENT))
+        });
+        if wanted == self.marked {
+            return;
+        }
+        self.marked = wanted;
+        let Some((left, top, color)) = wanted else {
+            if self.mark != 0 {
+                unsafe { ShowWindow(self.mark, SW_HIDE) };
+            }
             return;
         };
+        if self.mark == 0 {
+            // Clicks go through it: WS_EX_TRANSPARENT.
+            self.mark = unsafe { CreateWindowExW(WS_EX_TOPMOST_STYLE | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED_STYLE | 0x20, wide("STATIC").as_ptr(), wide("Haribol dock mark (Rust)").as_ptr(), WS_POPUP, 0, 0, 1, 1, 0, 0, 0, std::ptr::null()) };
+        }
+        let place = mark_place(layout.edge, bounds);
+        let canvas = Canvas::new(place.2, place.3);
+        canvas.clear();
+        canvas.fill_round(0.0, 0.0, f64::from(place.2), f64::from(place.3), 2.5, 0xF000_0000 | color);
+        canvas.commit(self.mark, left, top, 255);
+        unsafe { ShowWindow(self.mark, SW_SHOWNOACTIVATE) };
+    }
+
+    fn entry_at(&self, canvas_x: i32, canvas_y: i32) -> Option<Entry> {
+        let (layout, frame) = (self.layout.as_ref()?, self.frame.as_ref()?);
         let point = layout.point_of(layout.place.0 + canvas_x, layout.place.1 + canvas_y);
-        let Some(entry) = frame.cell_at(point.0, layout.gap).and_then(|place| self.scene.entries.get(place)).copied() else {
+        frame.cell_at(point.0, layout.gap).and_then(|place| self.scene.entries.get(place)).copied()
+    }
+
+    /// A right click on the icon of a window: a menu at the pointer. The main thread does the chosen command.
+    fn on_menu(&mut self, canvas_x: i32, canvas_y: i32) {
+        let Some((entry, window)) = self.entry_at(canvas_x, canvas_y).and_then(|entry| entry.window.map(|window| (entry, window))) else {
+            return;
+        };
+        let is_on_top = unsafe { crate::api::GetWindowLongPtrW(window as Hwnd, crate::api::GWL_EXSTYLE) & crate::api::WS_EX_TOPMOST != 0 };
+        let lines = menu_lines(&entry, is_on_top, self.scene.active, &self.scene.names);
+        let chosen = unsafe {
+            let (menu, targets) = (CreatePopupMenu(), CreatePopupMenu());
+            let mut has_targets = false;
+            for (place, line) in lines.iter().enumerate() {
+                // An "&" in a name is not a key mark.
+                let text: Vec<u16> = line.text.replace('&', "&&").encode_utf16().chain([0]).collect();
+                if line.nested && !has_targets {
+                    has_targets = true;
+                    AppendMenuW(menu, MF_POPUP, targets as usize, wide("Move to").as_ptr());
+                }
+                match line.choice {
+                    Some(_) => AppendMenuW(if line.nested { targets } else { menu }, if line.checked { MF_CHECKED } else { 0 }, place + 1, text.as_ptr()),
+                    None => AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null()),
+                };
+            }
+            let (before, mut point) = (GetForegroundWindow(), Point::default());
+            GetCursorPos(&mut point);
+            // Without the focus the menu does not close at a click beside it.
+            SetForegroundWindow(self.hwnd);
+            let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, 0, self.hwnd, std::ptr::null());
+            // An empty message ends the menu mode, as in the other menus.
+            PostMessageW(self.hwnd, 0, 0, 0);
+            DestroyMenu(menu);
+            if !has_targets {
+                DestroyMenu(targets);
+            }
+            // The focus goes back to the window that had it.
+            if GetForegroundWindow() == self.hwnd && before != 0 && crate::api::IsWindowVisible(before) != 0 {
+                SetForegroundWindow(before);
+            }
+            chosen
+        };
+        if let Some(choice) = usize::try_from(chosen).ok().and_then(|line| lines.get(line.wrapping_sub(1))).and_then(|line| line.choice) {
+            self.tell(DockEvent::Menu(window, choice));
+        }
+        self.painted.clear();
+    }
+
+    /// Like a button of the taskbar. The main thread does the work, because it has the switcher.
+    fn on_click(&mut self, canvas_x: i32, canvas_y: i32) {
+        let Some(entry) = self.entry_at(canvas_x, canvas_y) else {
             return;
         };
         match entry.window {
