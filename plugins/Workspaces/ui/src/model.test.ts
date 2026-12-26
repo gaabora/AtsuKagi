@@ -111,11 +111,11 @@ test("the toolbar of a workspace is upright in the gap at its left, as high as t
   expect(workspaceToolsRect({ ...cell, rect: { left: 100, top: 50, width: 400, height: 200 } })).toEqual({ left: 64, top: 50, width: 32, height: 200, bridge: "right" });
 });
 
-test("short choices become segments: obvious ones an icon, short words lower case", () => {
-  const option = (values: string[]) => ({ plugin: "Workspaces", key: "Key", label: "Key", type: "string", value: values[0]!, options: values.map(value => ({ value, label: `Label ${value}` })) });
-  expect(segmentsOf(option(["Click", "Hover"]))!.map(segment => Boolean(segment.path))).toEqual([true, true]);
+test("short choices become segments by the rule of the settings page: edges an icon, short words lower case, long text a dropdown", () => {
+  const option = (values: string[], label = (value: string) => value) => ({ plugin: "Workspaces", key: "Key", label: "Key", type: "string", value: values[0]!, options: values.map(value => ({ value, label: label(value) })) });
+  expect(segmentsOf(option(["left", "top", "right", "bottom"]))!.every(segment => segment.path)).toBe(true);
   expect(segmentsOf(option(["Auto", "Off"]))!.map(segment => segment.text)).toEqual(["auto", "off"]);
-  expect(segmentsOf(option(["Icons", "Stage"]))!.map(segment => segment.text)).toEqual(["Label Icons", "Label Stage"]);
-  expect(segmentsOf(option(["a", "b", "c", "d", "e"]))).toBeUndefined();
+  expect(segmentsOf({ ...option(["Click", "Hover"]), options: [{ value: "Click", label: "On a click", short: "click" }, { value: "Hover", label: "Under the pointer", short: "hover" }] })!.map(segment => segment.text)).toEqual(["click", "hover"]);
+  expect(segmentsOf(option(["a", "b"], value => `A very long label for the choice ${value}`))).toBeUndefined();
   expect(segmentsOf({ ...option([]), options: undefined })).toBeUndefined();
 });

@@ -1,5 +1,5 @@
 // The state from Haribol!, the places of the window labels and the hint line. No DOM here, so tests can run it.
-import { mdiClose, mdiCursorDefaultClickOutline, mdiCursorDefaultOutline, mdiDockBottom, mdiDockLeft, mdiDockRight, mdiDockTop, mdiPin, mdiWindowMinimize } from "@mdi/js";
+import { choiceSegments, type ChoiceSegment } from "../../../../ui/src/fields/choices.ts";
 export type Rect = { left: number; top: number; width: number; height: number };
 export type Size = { width: number; height: number };
 export type Cell = { workspace: number; rect: Rect; name: string; color: string; active: boolean };
@@ -7,7 +7,7 @@ export type Cell = { workspace: number; rect: Rect; name: string; color: string;
 export type Item = { id: number; workspace: number; rect: Rect; title: string; minimized: boolean; pinned: boolean; full: boolean; framed: boolean; focused: boolean; labelled: boolean; covered: boolean; maximized: boolean; everywhere: boolean; always?: boolean; app: string };
 export type MiddleAction = "none" | "close" | "minimize" | "pin";
 /** A setting of a plugin, as its descriptor has it, with the value of now. */
-export type Option = { plugin: string; key: string; label: string; description?: string; type: string; value: string | number; options?: { value: string; label: string }[]; validation?: { min?: number; max?: number; step?: number } };
+export type Option = { plugin: string; key: string; label: string; description?: string; type: string; value: string | number; options?: { value: string; label: string; icon?: string; short?: string }[]; choice?: string; validation?: { min?: number; max?: number; step?: number } };
 export type Settings = { middle: MiddleAction; shiftMiddle: MiddleAction; quickKey: string; stickyKey: string; color: string; pinned: string; outline: boolean; buttons: string[]; options: Option[]; menuOpen: "Click" | "Hover" };
 /** An item of the quick panel. The page sends only its number; Haribol! keeps what it runs. icon: a name for a switch (outline, dock, clipboard). on: a switch that is on. */
 export type QuickItem = { kind: "app" | "folder" | "file" | "link" | "action" | "toggle" | "settings" | "clock" | "separator"; label: string; icon?: string; on?: boolean };
@@ -153,19 +153,12 @@ export function tileRect({ rect }: Cell, margin = 2): Rect {
   return { left, top: rect.top - out, width: rect.left + rect.width + out - left, height: rect.height + 2 * out };
 }
 
-/** Choices with an obvious meaning show an icon (its label is the tooltip), short words stay text in lower case, other choices keep their label. */
-const choiceIcons: Record<string, string> = { click: mdiCursorDefaultClickOutline, hover: mdiCursorDefaultOutline, left: mdiDockLeft, top: mdiDockTop, right: mdiDockRight, bottom: mdiDockBottom, close: mdiClose, minimize: mdiWindowMinimize, pin: mdiPin };
-const shortWords = ["all", "auto", "none", "off", "on"];
-export type Segment = { value: string; label: string; path?: string; text?: string };
+export type Segment = ChoiceSegment;
 
-/** The choices of a setting as segmented buttons, when they fit in one row: at most four, and not much text. Else undefined, and the setting keeps its dropdown. */
+/** The choices of a setting as segmented buttons, by the rule of the settings page (ui/src/fields/choices.ts: icons for edges and places, the icon and short of a descriptor, short words in lower case), when they fit in the narrow middle of the map. Else undefined, and the setting keeps its dropdown. */
 export function segmentsOf(option: Option): Segment[] | undefined {
-  if (!option.options || option.options.length > 4) return undefined;
-  const segments = option.options.map(({ value, label }): Segment => {
-    const word = value.toLowerCase(), path = choiceIcons[word];
-    return path ? { value, label, path } : { value, label, text: shortWords.includes(word) ? word : label };
-  });
-  return segments.reduce((sum, segment) => sum + (segment.text?.length ?? 2), 0) <= 24 ? segments : undefined;
+  const segments = option.options && choiceSegments(option.options, option);
+  return segments && segments.reduce((sum, segment) => sum + (segment.text?.length ?? 2) + 2, 0) <= 30 ? segments : undefined;
 }
 
 /** While a drag changes a window, its label keeps its place in the picture. */
