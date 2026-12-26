@@ -1,4 +1,5 @@
 // The state from Haribol!, the places of the window labels and the hint line. No DOM here, so tests can run it.
+import { mdiClose, mdiCursorDefaultClickOutline, mdiCursorDefaultOutline, mdiDockBottom, mdiDockLeft, mdiDockRight, mdiDockTop, mdiPin, mdiWindowMinimize } from "@mdi/js";
 export type Rect = { left: number; top: number; width: number; height: number };
 export type Size = { width: number; height: number };
 export type Cell = { workspace: number; rect: Rect; name: string; color: string; active: boolean };
@@ -144,6 +145,21 @@ export function workspaceToolsRect({ rect }: Cell): Rect & { bridge: "right" } {
 export function tileRect({ rect }: Cell, margin = 2): Rect {
   const out = frameWidth + margin, left = rect.left - workspaceToolsWidth - 4 - margin;
   return { left, top: rect.top - out, width: rect.left + rect.width + out - left, height: rect.height + 2 * out };
+}
+
+/** Choices with an obvious meaning show an icon (its label is the tooltip), short words stay text in lower case, other choices keep their label. */
+const choiceIcons: Record<string, string> = { click: mdiCursorDefaultClickOutline, hover: mdiCursorDefaultOutline, left: mdiDockLeft, top: mdiDockTop, right: mdiDockRight, bottom: mdiDockBottom, close: mdiClose, minimize: mdiWindowMinimize, pin: mdiPin };
+const shortWords = ["all", "auto", "none", "off", "on"];
+export type Segment = { value: string; label: string; path?: string; text?: string };
+
+/** The choices of a setting as segmented buttons, when they fit in one row: at most four, and not much text. Else undefined, and the setting keeps its dropdown. */
+export function segmentsOf(option: Option): Segment[] | undefined {
+  if (!option.options || option.options.length > 4) return undefined;
+  const segments = option.options.map(({ value, label }): Segment => {
+    const word = value.toLowerCase(), path = choiceIcons[word];
+    return path ? { value, label, path } : { value, label, text: shortWords.includes(word) ? word : label };
+  });
+  return segments.reduce((sum, segment) => sum + (segment.text?.length ?? 2), 0) <= 24 ? segments : undefined;
 }
 
 /** While a drag changes a window, its label keeps its place in the picture. */

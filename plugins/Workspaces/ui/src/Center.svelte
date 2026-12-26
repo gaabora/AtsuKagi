@@ -5,10 +5,11 @@
   import UiIcon from "@karatala/ui/UiIcon.svelte";
   import UiKeycap from "@karatala/ui/UiKeycap.svelte";
   import UiNumberStepper from "@karatala/ui/UiNumberStepper.svelte";
+  import UiSegmentedControl from "@karatala/ui/UiSegmentedControl.svelte";
   import UiSwitch from "@karatala/ui/UiSwitch.svelte";
   import Hints from "./Hints.svelte";
   import { send } from "./host.ts";
-  import { searchHints, type Hint, type Item, type Option } from "./model.ts";
+  import { searchHints, segmentsOf, type Hint, type Item, type Option } from "./model.ts";
 
   // The middle of the map: the search, then its results, the settings or the name of what is under the pointer, then the hints.
   let { title, status, hints, options, icons, results, chosen, query = $bindable(), isSettings = $bindable(), onChoose, onOpen }: { title: string; status: string; hints: Hint[]; options: Option[]; icons: Record<number, string>; results: Item[]; chosen?: Item; query: string; isSettings: boolean; onChoose(item?: Item): void; onOpen(item: Item): void } = $props();
@@ -60,7 +61,8 @@
         {:else}
           <div class="row" title={option.description}>
             <span>{option.label}</span>
-            {#if option.options}<UiDropdown label={option.label} value={String(option.value)} options={option.options} onChange={value => save(option, value)} />
+            {#if segmentsOf(option)}<UiSegmentedControl label={option.label} compact value={String(option.value)} options={segmentsOf(option)!} onChange={value => save(option, value)} />
+            {:else if option.options}<UiDropdown label={option.label} value={String(option.value)} options={option.options} onChange={value => save(option, value)} />
             {:else}<UiNumberStepper label={option.label} value={Number(option.value)} {...option.validation} onchange={value => save(option, value)} />{/if}
           </div>
         {/if}

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { findPlace, findWindows, fitButtons, followDrag, framesOf, hintsFor, lastWindow, overlapsOf, placeLabels, windowButtons, windowTools, workspaceToolsRect, type Item, type Settings } from "./model.ts";
+import { findPlace, findWindows, fitButtons, followDrag, framesOf, hintsFor, lastWindow, overlapsOf, placeLabels, segmentsOf, windowButtons, windowTools, workspaceToolsRect, type Item, type Settings } from "./model.ts";
 
 const cell = { workspace: 1, rect: { left: 0, top: 0, width: 584, height: 240 }, name: "", color: "", active: true };
 const item = (id: number, left: number, width: number, more: Partial<Item> = {}): Item => ({ id, workspace: 1, title: "Title", rect: { left, top: 0, width, height: 200 }, minimized: false, pinned: false, full: false, framed: true, focused: false, labelled: true, covered: false, maximized: false, everywhere: false, app: "", ...more });
@@ -109,4 +109,13 @@ test("a small window keeps Close and the more menu, the smallest one only the mo
 
 test("the toolbar of a workspace is upright in the gap at its left, as high as the workspace", () => {
   expect(workspaceToolsRect({ ...cell, rect: { left: 100, top: 50, width: 400, height: 200 } })).toEqual({ left: 64, top: 50, width: 32, height: 200, bridge: "right" });
+});
+
+test("short choices become segments: obvious ones an icon, short words lower case", () => {
+  const option = (values: string[]) => ({ plugin: "Workspaces", key: "Key", label: "Key", type: "string", value: values[0]!, options: values.map(value => ({ value, label: `Label ${value}` })) });
+  expect(segmentsOf(option(["Click", "Hover"]))!.map(segment => Boolean(segment.path))).toEqual([true, true]);
+  expect(segmentsOf(option(["Auto", "Off"]))!.map(segment => segment.text)).toEqual(["auto", "off"]);
+  expect(segmentsOf(option(["Icons", "Stage"]))!.map(segment => segment.text)).toEqual(["Label Icons", "Label Stage"]);
+  expect(segmentsOf(option(["a", "b", "c", "d", "e"]))).toBeUndefined();
+  expect(segmentsOf({ ...option([]), options: undefined })).toBeUndefined();
 });
