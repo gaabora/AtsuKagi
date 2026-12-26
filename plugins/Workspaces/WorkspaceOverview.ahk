@@ -4,8 +4,10 @@
 ; The map is one big plane: each workspace is a full-size screen on it. A camera looks at the plane. Open and close only move the camera, so the end of a zoom is exactly the real desktop.
 class WorkspaceOverview {
   static CELLS := [[1, 0], [2, 0], [2, 1], [2, 2], [1, 2], [0, 2], [0, 1], [0, 0]]
-  ; Between the workspaces, in pixels of the map. Two frames fit there.
-  static GAP := 10
+  ; Between the workspaces, in pixels of the map, when the settings have none (OverviewGap). Two frames fit there.
+  static GAP := 16
+  ; A toolbar of a workspace outside it needs this much room (in pixels of the page) between the rows: `workspaceTools` in ui/src/model.ts and 4 px on each side.
+  static TOOLBAR_ROOM := 44
   ; The frame of a window is inside its rectangle, so its picture is smaller by this much. `frameWidth` in ui/src/model.ts must be the same.
   static FRAME := 4
   static DRAG_START := 6
@@ -38,6 +40,8 @@ class WorkspaceOverview {
     this._view := 0
     this._isPreparing := false
     this._refreshTimer := ObjBindMethod(this, "_refresh")
+    ; Across and between the rows. Open reads them from the settings.
+    this._gapX := WorkspaceOverview.GAP, this._gapY := WorkspaceOverview.GAP
     DllCall("LoadLibrary", "Str", "dwmapi.dll")
     OnError(ObjBindMethod(this, "_onError"), -1)
   }
@@ -70,6 +74,7 @@ class WorkspaceOverview {
       this._switcher.RememberFocus()
       this._screen := this._windows.Screen()
       this._settings := this.ReadSettings.Call()
+      this._readGaps()
       this._gui := Gui("+AlwaysOnTop -Caption +ToolWindow -DPIScale", "Haribol workspaces")
       this._gui.BackColor := "000000"
       this._loadItems()
@@ -109,6 +114,13 @@ class WorkspaceOverview {
       this._destroy()
       this._busy := false
     }
+  }
+
+  ; A toolbar outside its workspace gets its room between the rows, so nothing moves when it comes.
+  _readGaps() {
+    gap := this._settings.HasOwnProp("Gap") ? this._settings.Gap : WorkspaceOverview.GAP
+    isOutside := !this._settings.HasOwnProp("Toolbar") || this._settings.Toolbar != "Inside"
+    this._gapX := gap, this._gapY := isOutside ? Max(gap, Round(WorkspaceOverview.TOOLBAR_ROOM * A_ScreenDPI / 96)) : gap
   }
 
   _destroy() {
@@ -237,7 +249,7 @@ class WorkspaceOverview {
         continue
       items.Push(Map("id", item.Hwnd, "workspace", item.Workspace, "rect", this._pageRect(this._toScreen(camera, this._itemRect(item))), "title", item.Title, "minimized", item.Window.Minimized, "pinned", item.Pinned, "full", item.Full, "framed", item.Framed, "focused", item.Hwnd = this._switcher.LastFocusOf(item.Workspace), "labelled", item.Labelled, "covered", item.HasOwnProp("Covered"), "maximized", item.Window.Maximized, "everywhere", item.Window.Everywhere, "app", item.App))
     }
-    settings := Map("middle", this._settings.Middle, "shiftMiddle", this._settings.ShiftMiddle, "quickKey", this._settings.QuickKey, "stickyKey", this._settings.StickyKey, "color", "#" this._settings.Color, "pinned", "#" this._settings.Pinned, "outline", this._settings.Outline ? 1 : 0, "buttons", this._settings.Buttons, "options", this._settings.Options)
+    settings := Map("middle", this._settings.Middle, "shiftMiddle", this._settings.ShiftMiddle, "quickKey", this._settings.QuickKey, "stickyKey", this._settings.StickyKey, "color", "#" this._settings.Color, "pinned", "#" this._settings.Pinned, "outline", this._settings.Outline ? 1 : 0, "buttons", this._settings.Buttons, "options", this._settings.Options, "toolbar", this._settings.HasOwnProp("Toolbar") ? this._settings.Toolbar : "Auto", "menuOpen", this._settings.HasOwnProp("MenuOpen") ? this._settings.MenuOpen : "Click")
     this._view.Post("state", "state", Map("cells", cells, "height", this._screen.Height, "center", this._pageRect(this._toScreen(camera, this._planeRect(1, 1))), "items", items, "settings", settings))
   }
 
@@ -255,8 +267,8 @@ class WorkspaceOverview {
 
   ; The place of a screen on the plane, by column and row.
   _planeRect(column, row) {
-    gap := WorkspaceOverview.GAP / this._mapZoom()
-    return {Left: column * (this._screen.Width + gap), Top: row * (this._screen.Height + gap), Width: this._screen.Width, Height: this._screen.Height}
+    zoom := this._mapZoom()
+    return {Left: column * (this._screen.Width + this._gapX / zoom), Top: row * (this._screen.Height + this._gapY / zoom), Width: this._screen.Width, Height: this._screen.Height}
   }
 
   _cellRect(workspace) => this._planeRect(WorkspaceOverview.CELLS[workspace]*)
@@ -779,7 +791,7 @@ class WorkspaceOverview {
   _edges(rect) => {left: rect.Left, top: rect.Top, right: rect.Left + rect.Width, bottom: rect.Top + rect.Height}
 
   ; As large as three screens and four gaps allow.
-  _mapZoom() => Min((this._screen.Width - 4 * WorkspaceOverview.GAP) / (3 * this._screen.Width), (this._screen.Height - 4 * WorkspaceOverview.GAP) / (3 * this._screen.Height))
+  _mapZoom() => Min((this._screen.Width - 4 * this._gapX) / (3 * this._screen.Width), (this._screen.Height - 4 * this._gapY) / (3 * this._screen.Height))
 
   ; From the map to the desktop of a workspace.
   _toDesktop(workspace, pointerX, pointerY) {

@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { findPlace, findWindows, followDrag, framesOf, hintsFor, lastWindow, overlapsOf, placeLabels, windowButtons, windowTools, type Item, type Settings } from "./model.ts";
+import { findPlace, findWindows, fitButtons, followDrag, framesOf, hintsFor, lastWindow, overlapsOf, placeLabels, windowButtons, windowTools, workspaceToolsRect, type Item, type Settings } from "./model.ts";
 
 const cell = { workspace: 1, rect: { left: 0, top: 0, width: 584, height: 240 }, name: "", color: "", active: true };
 const item = (id: number, left: number, width: number, more: Partial<Item> = {}): Item => ({ id, workspace: 1, title: "Title", rect: { left, top: 0, width, height: 200 }, minimized: false, pinned: false, full: false, framed: true, focused: false, labelled: true, covered: false, maximized: false, everywhere: false, app: "", ...more });
-const settings: Settings = { middle: "close", shiftMiddle: "pin", quickKey: "LControl", stickyKey: "LShift", color: "#fff", pinned: "#acf", outline: true, buttons: [], options: [] };
+const settings: Settings = { middle: "close", shiftMiddle: "pin", quickKey: "LControl", stickyKey: "LShift", color: "#fff", pinned: "#acf", outline: true, buttons: [], options: [], toolbar: "Auto", menuOpen: "Click" };
 const free = { ctrl: false, shift: false, alt: false, meta: false };
 const onWindow = { kind: "window", id: 1, workspace: 1 } as const;
 const texts = (...parameters: Parameters<typeof hintsFor>) => hintsFor(...parameters).map(hint => hint.text);
@@ -74,11 +74,11 @@ test("the search needs all words, in the title, the program or the name of the w
 });
 
 test("the buttons of a window stay in the workspace and leave a small window free", () => {
-  expect(windowTools(item(1, 0, 400), cell.rect, 5)).toMatchObject({ left: 246, top: 6 });
+  expect(windowTools(item(1, 0, 400), cell.rect, 5)).toEqual({ left: 246, top: 6, width: 148, height: 34 });
+  // A window that hangs over the edge of its workspace has the row in its visible part.
   expect(windowTools(item(1, 400, 400), cell.rect, 5).left).toBe(430);
-  expect(windowTools(item(1, 0, 100), cell.rect, 5)).toMatchObject({ left: 6, top: 200 });
-  // Narrow and high: a column in the top right corner.
-  expect(windowTools(item(1, 0, 120, { rect: { left: 0, top: 0, width: 120, height: 230 } }), cell.rect, 5)).toMatchObject({ left: 80, top: 6, width: 34, height: 148, vertical: true });
+  // A row that does not fit starts at the left edge of the window: it does not cover the next window on the right.
+  expect(windowTools(item(1, 100, 20), cell.rect, 1)).toMatchObject({ left: 100, top: 6 });
 });
 
 test("a pin has its own button only when it is on or the settings ask for it", () => {
@@ -96,4 +96,22 @@ test("the hints follow the held keys and the settings", () => {
   expect(texts(onWindow, free, { ...settings, middle: "none" })).not.toContain("Close");
   const drag = { id: 1, resize: true, left: 0, top: 0, size: "", guides: [], rects: {} };
   expect(texts({ kind: "none" }, free, settings, drag)).toEqual(["Quick position", "Resize neighbors too", "Cancel"]);
+});
+
+test("a small window keeps Close and the more menu, the smallest one only the more menu", () => {
+  const all = ["more", "move", "pin", "minimize", "maximize", "close"];
+  expect(fitButtons(item(1, 0, 400), cell.rect, all)).toEqual({ shown: all, hidden: [] });
+  expect(fitButtons(item(1, 0, 100), cell.rect, all)).toEqual({ shown: ["more", "close"], hidden: ["move", "pin", "minimize", "maximize"] });
+  expect(fitButtons(item(1, 0, 30), cell.rect, all).shown).toEqual(["more"]);
+  // The decision depends only on the size, so the pointer on the toolbar changes nothing.
+  expect(fitButtons(item(1, 0, 100), cell.rect, all)).toEqual(fitButtons(item(1, 0, 100), cell.rect, all));
+});
+
+test("the toolbar of a workspace is outside it: above the top row, below the others", () => {
+  const top = { ...cell, workspace: 1, rect: { left: 100, top: 50, width: 400, height: 200 } };
+  expect(workspaceToolsRect(top, "Auto")).toMatchObject({ top: 10, bridge: "down" });
+  expect(workspaceToolsRect({ ...top, workspace: 5 }, "Auto")).toMatchObject({ top: 254, bridge: "up" });
+  expect(workspaceToolsRect({ ...top, workspace: 5 }, "Above").top).toBe(10);
+  expect(workspaceToolsRect(top, "Inside")).toMatchObject({ top: 210, left: 312 });
+  expect(workspaceToolsRect(top, "Inside").bridge).toBeUndefined();
 });

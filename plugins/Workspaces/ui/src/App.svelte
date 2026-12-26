@@ -5,7 +5,7 @@
   import MapMenu from "./MapMenu.svelte";
   import Tools from "./Tools.svelte";
   import { listen, rectToScreen, send, toScreen, type FromHost, type Menu } from "./host.ts";
-  import { findWindows, followDrag, frameRadius, framesOf, frameWidth, hintsFor, iconSize, lastWindow, placeLabels, titleOf, touches, windowButtons, windowTools, workspaceTools, type Drag, type Group, type Item, type MapState, type Modifiers, type Place, type Rect, type Size, type Target } from "./model.ts";
+  import { findWindows, followDrag, frameRadius, framesOf, frameWidth, hintsFor, iconSize, lastWindow, placeLabels, titleOf, touches, fitButtons, windowButtons, windowTools, workspaceToolsRect, type Drag, type Group, type Item, type MapState, type Modifiers, type Place, type Rect, type Size, type Target } from "./model.ts";
 
   provideKomandirUiHost({});
   const directions: Record<string, number> = { KeyW: 1, ArrowUp: 1, KeyD: 2, ArrowRight: 2, KeyS: 4, ArrowDown: 4, KeyA: 8, ArrowLeft: 8 };
@@ -13,6 +13,8 @@
   let shown = $state(false);
   let drag = $state.raw<Drag>();
   let menu = $state.raw<Menu>();
+  /** The open choices of a toolbar button (its label). While they are open the toolbar stays: a click outside or Esc closes them. */
+  let toolMenu = $state<string>();
   let target = $state.raw<Target>({ kind: "none" });
   /** The user drags the handle of a workspace to another one. */
   let swap = $state.raw<{ from: number; to?: number }>();
@@ -111,7 +113,7 @@
     else if (message.type === "menu") menu = message;
     else {
       shown = message.type === "show";
-      menu = drag = swap = undefined;
+      menu = drag = swap = toolMenu = undefined;
       lifted = undefined;
       isLifted = false;
       query = "";
@@ -132,7 +134,7 @@
       swap = { from: swap.from, to: map?.cells.find(({ rect }) => clientX >= rect.left && clientX < rect.left + rect.width && clientY >= rect.top && clientY < rect.top + rect.height)?.workspace };
       return;
     }
-    if (menu || drag) return;
+    if (menu || drag || toolMenu) return;
     const data = (event.target as Element).closest<HTMLElement>("[data-workspace]")?.dataset;
     const workspace = Number(data?.workspace ?? 0);
     const id = Number(data?.id ?? 0);
@@ -144,6 +146,11 @@
 
   // Haribol! follows the pointer itself until the button is up, so a drag does not wait for messages. It answers a right click with "menu".
   function press(event: PointerEvent): void {
+    if (toolMenu && !(event.target as Element).closest(".tools")) {
+      event.preventDefault();
+      toolMenu = undefined;
+      return;
+    }
     if ((event.target as Element).closest(".tools, .ui-context-surface, [data-ui-overlay]")) return;
     if (menu) {
       event.preventDefault();
@@ -163,6 +170,11 @@
 
   function key(event: KeyboardEvent): void {
     modifiers(event);
+    if (toolMenu && event.code === "Escape") {
+      toolMenu = undefined;
+      event.preventDefault();
+      return;
+    }
     if (menu || drag || event.repeat || event.defaultPrevented) return;
     if (swap) {
       if (event.code === "Escape") swap = undefined;
@@ -251,14 +263,15 @@
     </aside>
     {#if hoveredCell && !drag && !menu && !swap}
       {@const { rect } = hoveredCell}
-      <Tools cell={hoveredCell} cells={map.cells} isUp rect={{ left: rect.left + rect.width - workspaceTools.width - 4, top: rect.top + rect.height - workspaceTools.height - 4, ...workspaceTools }} onSwap={() => { swap = { from: hoveredCell.workspace }; }} />
+      {@const cellTools = workspaceToolsRect(hoveredCell, map.settings.toolbar)}
+      <Tools cell={hoveredCell} cells={map.cells} rect={cellTools} bridge={cellTools.bridge} isUp={cellTools.top > map.height / 2} menuOpen={map.settings.menuOpen} open={toolMenu} onOpen={name => { toolMenu = name; }} onSwap={() => { swap = { from: hoveredCell.workspace }; }} />
       {#if rowTitle && hovered}
         <div class="row-title" style:left={`${rowTitle.left}px`} style:top={`${rowTitle.top}px`}><span class="title">{hovered.title}</span></div>
       {:else if hovered && !hovered.minimized}
-        {@const buttons = windowButtons(hovered, map.settings.buttons)}
-        {@const tools = windowTools(hovered, rect, buttons.length)}
+        {@const fitted = fitButtons(hovered, rect, windowButtons(hovered, map.settings.buttons))}
+        {@const tools = windowTools(hovered, rect, fitted.shown.length)}
         <!-- The choices need about 240 px. -->
-        <Tools item={hovered} cell={hoveredCell} cells={map.cells} {buttons} rect={tools} isVertical={tools.vertical} isUp={tools.top + 240 > map.height} isLeft={tools.left + tools.width < 240} />
+        <Tools item={hovered} cell={hoveredCell} cells={map.cells} buttons={fitted.shown} hidden={fitted.hidden} rect={tools} isUp={tools.top + 240 > map.height} isLeft={tools.left + tools.width < 240} menuOpen={map.settings.menuOpen} open={toolMenu} onOpen={name => { toolMenu = name; }} />
       {/if}
     {/if}
     {#if lifted && liftedRect}

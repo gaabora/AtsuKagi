@@ -9,9 +9,13 @@
   import { send } from "./host.ts";
   import type { Cell, Item, Rect } from "./model.ts";
 
-  // The buttons of the window under the pointer (names from windowButtons), or of its workspace. A button with more choices shows them under the pointer.
-  let { item, cell, cells, buttons = [], rect, isUp = false, isLeft = false, isVertical = false, onSwap }: { item?: Item; cell: Cell; cells: Cell[]; buttons?: string[]; rect: Rect; isUp?: boolean; isLeft?: boolean; isVertical?: boolean; onSwap?(): void } = $props();
-  const run = (name: string, value: string | number | number[] = "") => send({ type: "command", name, id: item?.id ?? 0, workspace: cell.workspace, value });
+  // The buttons of the window under the pointer (names from fitButtons), or of its workspace. hidden: the buttons that did not fit; they are in the "more" menu.
+  // A button with choices and no action of its own opens them on a click (menuOpen Click: App closes them on a click outside and Esc) or under the pointer (Hover). A button with an action keeps its choices under the pointer.
+  let { item, cell, cells, buttons = [], hidden = [], rect, isUp = false, isLeft = false, bridge, menuOpen = "Click", open, onOpen, onSwap }: { item?: Item; cell: Cell; cells: Cell[]; buttons?: string[]; hidden?: string[]; rect: Rect; isUp?: boolean; isLeft?: boolean; bridge?: "up" | "down"; menuOpen?: string; open?: string; onOpen?(name?: string): void; onSwap?(): void } = $props();
+  const run = (name: string, value: string | number | number[] = "") => {
+    send({ type: "command", name, id: item?.id ?? 0, workspace: cell.workspace, value });
+    onOpen?.(undefined);
+  };
 </script>
 
 {#snippet places()}<PlaceGrid onChoose={part => run("place", part)} />{/snippet}
@@ -23,24 +27,30 @@
 {#snippet toggle(label: string, path: string, isOn: boolean, name: string)}
   <UiButton role="menuitemcheckbox" aria-checked={isOn} onclick={() => run(name)}><UiIcon {path} size={16} /><span class="ui-menu-caption">{label}</span>{#if isOn}<UiIcon path={mdiCheck} size={16} />{/if}</UiButton>
 {/snippet}
+{#snippet command(label: string, path: string, name: string)}
+  <UiButton role="menuitem" onclick={() => run(name)}><UiIcon {path} size={16} /><span class="ui-menu-caption">{label}</span></UiButton>
+{/snippet}
 {#snippet more()}
   {#if item}
+    {#if hidden.includes("minimize")}{@render command("Minimize", mdiWindowMinimize, "minimize")}{/if}
+    {#if hidden.includes("maximize")}{@render command(item.maximized ? "Restore" : "Maximize", item.maximized ? mdiWindowRestore : mdiWindowMaximize, "maximize")}{/if}
+    {#if hidden.includes("close")}{@render command("Close", mdiClose, "close")}{/if}
     {@render toggle("Keep on top", mdiPin, item.pinned, "pin")}
     {@render toggle("Show on all workspaces", mdiEarth, item.everywhere, "everywhere")}
     {@render targets()}
   {/if}
 {/snippet}
 {#snippet tool(label: string, path: string, onclick?: () => void, choices?: Snippet, isOn = false)}
-  <div class="tool" class:on={isOn}>
-    <UiButton variant="icon" flat {label} {path} iconSize={16} aria-pressed={onclick && isOn ? true : undefined} {onclick} />
+  {@const isClick = Boolean(choices && !onclick && menuOpen === "Click")}
+  <div class="tool" class:on={isOn} class:open={isClick && open === label} class:hover={!isClick}>
+    <UiButton variant="icon" flat {label} {path} iconSize={16} aria-pressed={onclick && isOn ? true : undefined} aria-expanded={isClick ? open === label : undefined} onclick={isClick ? () => onOpen?.(open === label ? undefined : label) : onclick} />
     {#if choices}<div class="choices ui-context-surface" role="menu">{@render choices()}</div>{/if}
   </div>
 {/snippet}
 
-<div class="tools" class:up={isUp} class:left={isLeft} class:vertical={isVertical} role="toolbar" aria-orientation={isVertical ? "vertical" : "horizontal"} aria-label={item ? "Window" : "Workspace"} data-id={item?.id} data-workspace={cell.workspace} style:left={`${rect.left}px`} style:top={`${rect.top}px`} style:width={`${rect.width}px`} style:height={`${rect.height}px`}>
+<div class="tools" class:up={isUp} class:left={isLeft} class:bridge-up={bridge === "up"} class:bridge-down={bridge === "down"} role="toolbar" aria-label={item ? "Window" : "Workspace"} data-id={item?.id} data-workspace={cell.workspace} style:left={`${rect.left}px`} style:top={`${rect.top}px`} style:width={`${rect.width}px`} style:height={`${rect.height}px`}>
   {#if item}
-    <!-- A column has the reverse order: Close at the top, as in the corner of a title bar, and "More" at the bottom. -->
-    {#each isVertical ? [...buttons].reverse() : buttons as name (name)}
+    {#each buttons as name (name)}
       {#if name === "move"}{@render tool("Send to a workspace", mdiApplicationExport, undefined, targets)}
       {:else if name === "everywhere"}{@render tool(item.everywhere ? "On all workspaces: click for this one only" : "Show on all workspaces", mdiEarth, () => run("everywhere"), undefined, item.everywhere)}
       {:else if name === "pin"}{@render tool(item.pinned ? "Kept on top: click to stop" : "Keep on top", mdiPin, () => run("pin"), undefined, item.pinned)}
@@ -69,11 +79,11 @@
   .tools .choices { position: absolute; top: 100%; right: 0; display: none; max-width: none; }
   .tools.up .choices { top: auto; bottom: 100%; }
   .tools.left .choices { right: auto; left: 0; }
-  .tools.vertical { flex-direction: column; }
-  /* In a column the choices open beside the button. */
-  .tools.vertical .choices { top: 0; right: 100%; }
-  .tools.vertical.up .choices { top: auto; bottom: 0; }
-  .tools.vertical.left .choices { right: auto; left: 100%; }
-  .tools .tool:hover > .choices, .tools .choices:has(:global(input:focus)) { display: block; }
+  /* A toolbar outside its workspace: an empty strip to the workspace keeps it under the pointer on its way. */
+  .tools.bridge-up::before, .tools.bridge-down::before { position: absolute; right: 0; left: 0; height: 10px; content: ""; }
+  .tools.bridge-up::before { bottom: 100%; }
+  .tools.bridge-down::before { top: 100%; }
+  .tools .tool.hover:hover > .choices, .tools .tool.open > .choices, .tools .choices:has(:global(input:focus)) { display: block; }
+  .choices :global([role="menuitem"]) { width: 100%; white-space: nowrap; }
   .choices :global([role="menuitemcheckbox"]) { width: 100%; white-space: nowrap; }
 </style>

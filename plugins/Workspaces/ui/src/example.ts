@@ -18,7 +18,7 @@ function example(): FromHost[] {
   });
   document.body.style.background = "linear-gradient(120deg, #46566e, #6b5a4a)";
   return [
-    { type: "state", state: { height: innerHeight, center: cell(1, 1), items, cells: spots.map((spot, idx) => ({ workspace: idx + 1, rect: cell(...spot), name: { 1: "Почта и чаты", 4: "Код" }[idx] ?? "", color: { 1: "49A84A", 4: "E0903A" }[idx] ?? "", active: idx === 0 })), settings: { middle: "close", shiftMiddle: "pin", quickKey: "LControl", stickyKey: "LShift", color: "#2080dd", pinned: "#aaccff", outline: true, buttons: ["move", "pin", "minimize", "maximize", "close"], options: [
+    { type: "state", state: { height: innerHeight, center: cell(1, 1), items, cells: spots.map((spot, idx) => ({ workspace: idx + 1, rect: cell(...spot), name: { 1: "Почта и чаты", 4: "Код" }[idx] ?? "", color: { 1: "49A84A", 4: "E0903A" }[idx] ?? "", active: idx === 0 })), settings: { middle: "close", shiftMiddle: "pin", quickKey: "LControl", stickyKey: "LShift", color: "#2080dd", pinned: "#aaccff", outline: true, buttons: ["move", "pin", "minimize", "maximize", "close"], toolbar: "Auto", menuOpen: "Click", options: [
       { plugin: "Workspaces", key: "OverviewAnimationMs", label: "Overview zoom (ms)", type: "integer", value: 150, validation: { min: 0, max: 500, step: 10 } },
       { plugin: "Workspaces", key: "OutlineActiveWindow", label: "Outline the active window", type: "boolean", value: 1 },
       { plugin: "Workspaces", key: "MiddleClickAction", label: "Middle click on a window", type: "string", value: "close", options: [{ value: "none", label: "Nothing" }, { value: "close", label: "Close the window" }] },

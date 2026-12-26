@@ -7,7 +7,7 @@ export type Item = { id: number; workspace: number; rect: Rect; title: string; m
 export type MiddleAction = "none" | "close" | "minimize" | "pin";
 /** A setting of a plugin, as its descriptor has it, with the value of now. */
 export type Option = { plugin: string; key: string; label: string; description?: string; type: string; value: string | number; options?: { value: string; label: string }[]; validation?: { min?: number; max?: number; step?: number } };
-export type Settings = { middle: MiddleAction; shiftMiddle: MiddleAction; quickKey: string; stickyKey: string; color: string; pinned: string; outline: boolean; buttons: string[]; options: Option[] };
+export type Settings = { middle: MiddleAction; shiftMiddle: MiddleAction; quickKey: string; stickyKey: string; color: string; pinned: string; outline: boolean; buttons: string[]; options: Option[]; toolbar: "Auto" | "Above" | "Below" | "Inside"; menuOpen: "Click" | "Hover" };
 export type MapState = { height: number; cells: Cell[]; center: Rect; items: Item[]; settings: Settings };
 export type Drag = { id: number; resize: boolean; left: number; top: number; size: string; guides: Rect[]; rects: Record<string, Rect> };
 export type Modifiers = { ctrl: boolean; shift: boolean; alt: boolean; meta: boolean };
@@ -109,16 +109,41 @@ export function windowButtons(item: Item, wanted: string[]): string[] {
   return ["more", ...["move", "everywhere", "pin", "minimize", "maximize", "close"].filter(name => wanted.includes(name) || isOn[name])];
 }
 
-/** The buttons of a window are in its top right corner, or below it when they would cover most of it. A narrow, high window has them in a column. */
-export function windowTools({ rect }: Item, cell: Rect, count: number): Rect & { vertical: boolean } {
-  const length = count * 28 + 8;
-  const inset = frameWidth + 2;
-  const vertical = rect.width < length + 60 && rect.height >= length + 60;
-  const [width, height] = vertical ? [34, length] : [length, 34];
-  const isSmall = rect.width < width + 60 || rect.height < height + 56;
-  const left = Math.min(rect.left + rect.width, cell.left + cell.width) - width - inset;
-  const top = isSmall ? rect.top + rect.height : rect.top + inset;
-  return { left: Math.max(left, cell.left + inset), top: Math.max(cell.top + inset, Math.min(top, cell.top + cell.height - height)), width, height, vertical };
+const buttonSize = 28;
+const toolsInset = frameWidth + 2;
+
+/** The part of the window picture that is inside its workspace. */
+const visibleOf = (rect: Rect, cell: Rect): Rect => {
+  const left = Math.max(rect.left, cell.left), top = Math.max(rect.top, cell.top);
+  return { left, top, width: Math.min(rect.left + rect.width, cell.left + cell.width) - left, height: Math.min(rect.top + rect.height, cell.top + cell.height) - top };
+};
+
+/** The buttons that fit on the window, decided once from its size, so the toolbar never changes while the pointer is on it. The ones at the right end stay (Close first); the others go into the "more" menu, which is always there. The smallest window has only "more". */
+export function fitButtons({ rect }: Item, cell: Rect, buttons: string[]): { shown: string[]; hidden: string[] } {
+  const room = Math.max(1, Math.floor((visibleOf(rect, cell).width - 2 * toolsInset - 8) / buttonSize));
+  const own = buttons.filter(name => name !== "more");
+  const kept = Math.max(0, Math.min(own.length, room - 1));
+  return { shown: ["more", ...own.slice(own.length - kept)], hidden: own.slice(0, own.length - kept) };
+}
+
+/** The buttons of a window are a row in the top right corner of its visible part. The row never leaves the window, except on a window that is smaller than one button. */
+export function windowTools({ rect }: Item, cell: Rect, count: number): Rect {
+  const visible = visibleOf(rect, cell);
+  const width = count * buttonSize + 8, height = 34;
+  const left = Math.max(visible.left + Math.min(toolsInset, Math.max(0, (visible.width - width) / 2)), visible.left + visible.width - width - toolsInset);
+  const top = visible.top + Math.min(toolsInset, Math.max(0, (visible.height - height) / 2));
+  return { left: Math.round(left), top: Math.round(Math.min(top, cell.top + cell.height - height)), width, height };
+}
+
+/** The row of each workspace on the map: 1, 2 and 8 are the top row. */
+const rowOf = (workspace: number) => [0, 0, 1, 2, 2, 2, 1, 0][workspace - 1] ?? 1;
+
+/** The toolbar of a workspace: outside the workspace above or below it (Auto: above the top row, below the others; Haribol! keeps the room there), or inside it at the right end of the row of icons. bridge: the side towards the workspace, so the pointer keeps it on its way. */
+export function workspaceToolsRect({ workspace, rect }: Cell, place: string): Rect & { bridge?: "up" | "down" } {
+  const left = rect.left + rect.width - workspaceTools.width - 4;
+  const isAbove = place === "Above" || (place === "Auto" && rowOf(workspace) === 0);
+  if (place === "Inside") return { left, top: rect.top + rect.height - workspaceTools.height - 4, ...workspaceTools };
+  return isAbove ? { left, top: rect.top - workspaceTools.height - 4, ...workspaceTools, bridge: "down" } : { left, top: rect.top + rect.height + 4, ...workspaceTools, bridge: "up" };
 }
 
 /** While a drag changes a window, its label keeps its place in the picture. */
