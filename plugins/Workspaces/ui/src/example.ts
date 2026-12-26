@@ -1,36 +1,112 @@
-// The page in a normal browser with an example map, without Haribol!. bun build.ts --example <folder> builds it.
+// The page in a normal browser with an example map, without Haribol!. bun build.ts --example <folder> builds it, bun example.ts builds and serves it.
+// The screen is the browser viewport. Window places are parts of a workspace, so a new viewport size gives a new layout. Commands change the example data only. Drawn rectangles stand in for the live window pictures. Haribol! sends drag messages, so drag does not work here.
+import { handleMessages } from "./example-bridge.ts";
 import "./main.ts";
-import type { FromHost } from "./host.ts";
-import type { Item, Rect } from "./model.ts";
+import type { FromHost, ToHost } from "./host.ts";
+import type { Item, Option, Rect, Settings } from "./model.ts";
 
 const spots: [number, number][] = [[1, 0], [2, 0], [2, 1], [2, 2], [1, 2], [0, 2], [0, 1], [0, 0]];
-const windows: [number, string, number, number, number, number, string?][] = [
-  [1, "Haribol! - WorkspaceOverview.ahk", 0, 0, 0.5, 0.97, "focused"], [1, "Окно выбора звука: образцы", 0.5, 0, 0.5, 0.5, "pinned"], [1, "Почта - входящие", 0.5, 0.5, 0.5, 0.47], [1, "Notes", 0, 0, 0.3, 0.3, "minimized"],
-  [2, "Telegram", 0.05, 0.05, 0.15, 0.8, "focused"], [2, "Music player", 0.3, 0.05, 0.4, 0.6], [3, "Browser - documentation of a library with a very long title", 0, 0, 1, 0.97, "focused"], [3, "Behind", 0.2, 0.2, 0.3, 0.4], [5, "Process Explorer", 0.25, 0.15, 0.5, 0.7],
+type Example = { id: number; workspace: number; title: string; app: string; place: Rect; minimized?: boolean; pinned?: boolean; maximized?: boolean; everywhere?: boolean; always?: boolean };
+const place = (left: number, top: number, width: number, height: number): Rect => ({ left, top, width, height });
+let windows: Example[] = [
+  { workspace: 1, title: "Editor - overview.ts", app: "Editor.exe", place: place(0, 0, 0.5, 0.97) },
+  { workspace: 1, title: "Sound picker", app: "Sounds.exe", place: place(0.5, 0, 0.5, 0.5), pinned: true },
+  { workspace: 1, title: "Mail - inbox", app: "Mail.exe", place: place(0.5, 0.5, 0.5, 0.47) },
+  { workspace: 1, title: "Notes", app: "Notes.exe", place: place(0, 0, 0.3, 0.3), minimized: true },
+  { workspace: 1, title: "Calculator", app: "Calc.exe", place: place(0.42, 0.4, 0.06, 0.08) },
+  { workspace: 2, title: "Chat", app: "Chat.exe", place: place(0.05, 0.05, 0.15, 0.8) },
+  { workspace: 2, title: "Music player", app: "Music.exe", place: place(0.3, 0.05, 0.4, 0.6) },
+  { workspace: 2, title: "Music player - mini", app: "Music.exe", place: place(0.45, 0.4, 0.4, 0.5) },
+  { workspace: 3, title: "Browser - documentation of a library with a very long title", app: "Browser.exe", place: place(0, 0, 1, 1), maximized: true },
+  { workspace: 3, title: "Behind", app: "Files.exe", place: place(0.2, 0.2, 0.3, 0.4) },
+  { workspace: 5, title: "Process monitor", app: "Monitor.exe", place: place(0.25, 0.15, 0.5, 0.7) },
+  { workspace: 6, title: "Terminal", app: "Terminal.exe", place: place(0.1, 0.1, 0.35, 0.4), minimized: true },
+  { workspace: 7, title: "Launcher", app: "Launcher.exe", place: place(0.35, 0.3, 0.3, 0.08), everywhere: true, always: true },
+].map((example, idx) => ({ ...example, id: idx + 1 }));
+let focused = 1;
+let active = 1;
+const looks = new Map<number, { name: string; color: string }>([[1, { name: "Mail and chats", color: "49A84A" }], [4, { name: "Code", color: "E0903A" }], [6, { name: "Long workspace name for a small cell", color: "8E6BD8" }]]);
+const options: Option[] = [
+  { plugin: "Workspaces", key: "OverviewGap", label: "Gap between workspaces (px)", type: "integer", value: 16, validation: { min: 0, max: 80, step: 2 } },
+  { plugin: "Workspaces", key: "OverviewToolbar", label: "Workspace toolbar", type: "string", value: "Auto", options: ["Auto", "Above", "Below", "Inside"].map(value => ({ value, label: value })) },
+  { plugin: "Workspaces", key: "OverviewMenuOpen", label: "Open the window menu", type: "string", value: "Click", options: ["Click", "Hover"].map(value => ({ value, label: value })) },
+  { plugin: "Workspaces", key: "MiddleClickAction", label: "Middle click on a window", type: "string", value: "close", options: ["none", "close", "minimize", "pin"].map(value => ({ value, label: value })) },
+  { plugin: "Workspaces", key: "OutlineActiveWindow", label: "Outline the active window", type: "boolean", value: 1 },
 ];
+const option = (key: string) => options.find(entry => entry.key === key)!.value;
 
-function example(): FromHost[] {
-  const gap = 10, width = (innerWidth - 4 * gap) / 3, height = (innerHeight - 4 * gap) / 3;
-  const cell = (column: number, row: number): Rect => ({ left: column * (width + gap) + gap, top: row * (height + gap) + gap, width, height });
-  const items = windows.map(([workspace, title, left, top, width, height, flag], idx): Item => {
-    const origin = cell(...spots[workspace - 1]!);
-    return { id: idx + 1, workspace, title, rect: { left: origin.left + left * origin.width, top: origin.top + top * origin.height, width: width * origin.width, height: height * origin.height }, minimized: flag === "minimized", pinned: flag === "pinned", full: width === 1, framed: width < 1, focused: flag === "focused", labelled: true, covered: false, maximized: false, everywhere: false, app: "" };
-  });
-  document.body.style.background = "linear-gradient(120deg, #46566e, #6b5a4a)";
-  return [
-    { type: "state", state: { height: innerHeight, center: cell(1, 1), items, cells: spots.map((spot, idx) => ({ workspace: idx + 1, rect: cell(...spot), name: { 1: "Почта и чаты", 4: "Код" }[idx] ?? "", color: { 1: "49A84A", 4: "E0903A" }[idx] ?? "", active: idx === 0 })), settings: { middle: "close", shiftMiddle: "pin", quickKey: "LControl", stickyKey: "LShift", color: "#2080dd", pinned: "#aaccff", outline: true, buttons: ["move", "pin", "minimize", "maximize", "close"], toolbar: "Auto", menuOpen: "Click", options: [
-      { plugin: "Workspaces", key: "OverviewAnimationMs", label: "Overview zoom (ms)", type: "integer", value: 150, validation: { min: 0, max: 500, step: 10 } },
-      { plugin: "Workspaces", key: "OutlineActiveWindow", label: "Outline the active window", type: "boolean", value: 1 },
-      { plugin: "Workspaces", key: "MiddleClickAction", label: "Middle click on a window", type: "string", value: "close", options: [{ value: "none", label: "Nothing" }, { value: "close", label: "Close the window" }] },
-    ] } } },
-    ...items.map(({ id }): FromHost => ({ type: "icon", id, url: `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect x="2" y="2" width="28" height="28" rx="7" fill="hsl(${id * 40} 70% 50%)"/></svg>`)}` })),
-    { type: "show" },
-  ];
+// As WorkspaceOverview.ahk: cells keep the shape of the screen, a toolbar outside the cells needs a larger gap between rows.
+function layout() {
+  const screen = { width: innerWidth, height: innerHeight };
+  const gapX = Number(option("OverviewGap")), gapY = option("OverviewToolbar") === "Inside" ? gapX : Math.max(gapX, 44);
+  const zoom = Math.min((screen.width - 4 * gapX) / (3 * screen.width), (screen.height - 4 * gapY) / (3 * screen.height));
+  const width = screen.width * zoom, height = screen.height * zoom;
+  const left = (screen.width - 3 * width - 2 * gapX) / 2, top = (screen.height - 3 * height - 2 * gapY) / 2;
+  return (column: number, row: number): Rect => ({ left: left + column * (width + gapX), top: top + row * (height + gapY), width, height });
 }
 
-for (const message of example()) window.postMessage(message);
+function state(): FromHost {
+  const cell = layout();
+  const items = windows.map((example): Item => {
+    const workspace = example.everywhere ? active : example.workspace;
+    const origin = cell(...spots[workspace - 1]!), part = example.maximized ? place(0, 0, 1, 1) : example.place;
+    const rect = { left: origin.left + part.left * origin.width, top: origin.top + part.top * origin.height, width: part.width * origin.width, height: part.height * origin.height };
+    return { id: example.id, workspace, title: example.title, rect, minimized: Boolean(example.minimized), pinned: Boolean(example.pinned), full: Boolean(example.maximized), framed: !example.maximized, focused: example.id === focused, labelled: true, covered: false, maximized: Boolean(example.maximized), everywhere: Boolean(example.everywhere), always: Boolean(example.always), app: example.app };
+  });
+  const settings: Settings = { middle: option("MiddleClickAction") as Settings["middle"], shiftMiddle: "pin", quickKey: "LControl", stickyKey: "LShift", color: "#2080dd", pinned: "#aaccff", outline: Boolean(option("OutlineActiveWindow")), buttons: ["move", "pin", "minimize", "maximize", "close"], toolbar: option("OverviewToolbar") as Settings["toolbar"], menuOpen: option("OverviewMenuOpen") as Settings["menuOpen"], options };
+  drawPictures(items);
+  const scale = devicePixelRatio || 1, scaled = (rect: Rect): Rect => ({ left: rect.left * scale, top: rect.top * scale, width: rect.width * scale, height: rect.height * scale });
+  return { type: "state", state: { height: innerHeight * scale, center: scaled(cell(1, 1)), items: items.map(item => ({ ...item, rect: scaled(item.rect) })), settings, cells: spots.map((spot, idx) => ({ workspace: idx + 1, rect: scaled(cell(...spot)), name: looks.get(idx + 1)?.name ?? "", color: looks.get(idx + 1)?.color ?? "", active: idx + 1 === active })) } };
+}
+
+// The live pictures lie below the page. Here plain rectangles with a title bar take their place.
+const pictures = document.createElement("div");
+pictures.style.cssText = "position:fixed;inset:0;z-index:-1;pointer-events:none";
+document.documentElement.style.background = "linear-gradient(120deg, #46566e, #6b5a4a)";
+function drawPictures(items: Item[]) {
+  if (!pictures.isConnected) document.body.prepend(pictures);
+  pictures.replaceChildren(...items.filter(item => !item.minimized).reverse().map(item => {
+    const frame = item.framed ? 1 : 0, { left, top, width, height } = item.rect, picture = document.createElement("div"), hue = item.id * 47 % 360;
+    picture.style.cssText = `position:absolute;left:${left + frame}px;top:${top + frame}px;width:${width - 2 * frame}px;height:${height - 2 * frame}px;background:linear-gradient(hsl(${hue} 25% 22%) 0 10px, hsl(${hue} 18% 88%) 10px);background-clip:content-box`;
+    return picture;
+  }));
+}
+
+const post = (message: FromHost) => window.postMessage(message);
+const icon = (id: number) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect x="2" y="2" width="28" height="28" rx="7" fill="hsl(${id * 47 % 360} 70% 50%)"/></svg>`)}`;
+const find = (id?: number) => windows.find(example => example.id === id);
+const inWorkspace = (workspace?: number) => windows.filter(example => example.workspace === workspace && !example.everywhere);
+
+function run({ name, id, workspace, value, color }: Extract<ToHost, { type: "command" }>) {
+  const target = find(id);
+  if (name === "close" && target) windows = windows.filter(example => example !== target);
+  else if ((name === "minimize" || name === "restore") && target) target.minimized = name === "minimize";
+  else if (name === "minimize-all" || name === "restore-all") for (const example of inWorkspace(workspace)) example.minimized = name === "minimize-all";
+  else if (name === "pin" && target) target.pinned = !target.pinned;
+  else if (name === "everywhere" && target) { target.everywhere = !target.everywhere; target.workspace = active; }
+  else if (name === "everywhereProgram" && target) { const always = !target.always; for (const example of windows.filter(entry => entry.app === target.app)) { example.always = always; example.everywhere = always; example.workspace = active; } }
+  else if (name === "maximize" && target) target.maximized = !target.maximized;
+  else if (name === "move" && target) { target.workspace = Number(value); target.everywhere = false; }
+  else if (name === "move-all") for (const example of inWorkspace(workspace)) example.workspace = Number(value);
+  else if (name === "swap") { const to = Number(value), from = workspace!; for (const example of windows) example.workspace = example.workspace === from ? to : example.workspace === to ? from : example.workspace; const look = looks.get(from); looks.get(to) ? looks.set(from, looks.get(to)!) : looks.delete(from); look ? looks.set(to, look) : looks.delete(to); }
+  else if (name === "look") looks.set(workspace!, { name: String(value ?? ""), color: (color ?? "").replace("#", "") });
+  else if (name === "open" && target) { focused = target.id; active = target.workspace; target.minimized = false; }
+  else if (name === "tile") { const list = inWorkspace(workspace).filter(example => !example.minimized), columns = Math.ceil(Math.sqrt(list.length)), rows = Math.ceil(list.length / columns); list.forEach((example, idx) => { example.maximized = false; example.place = place(idx % columns / columns, Math.floor(idx / columns) / rows, 1 / columns, 1 / rows); }); }
+  else if (name === "place" && target) { const [left, top, right, bottom] = value as number[]; target.maximized = false; target.place = place(left!, top!, right! - left!, bottom! - top!); }
+  else return;
+  post(state());
+}
+
+handleMessages(message => {
+  if (message.type === "ready") { post(state()); for (const { id } of windows) post({ type: "icon", id, url: icon(id) }); post({ type: "show" }); }
+  else if (message.type === "command") run(message);
+  else if (message.type === "setting") { const entry = options.find(candidate => candidate.key === message.key); if (entry) { entry.value = message.value; post(state()); } }
+  else if (message.type === "press" && message.button === 0) { const target = find(message.id); active = target?.workspace ?? message.workspace; if (target) { focused = target.id; target.minimized = false; } post(state()); }
+  else if (message.type === "press" && message.button === 1 && message.id) run({ type: "command", name: option("MiddleClickAction") as string, id: message.id, workspace: message.workspace });
+});
+addEventListener("resize", () => post(state()));
 // A right click opens the menu, as Haribol! does it.
 window.addEventListener("contextmenu", event => {
   const data = (event.target as Element).closest<HTMLElement>("[data-workspace]")?.dataset;
-  if (data) window.postMessage({ type: "menu", left: event.clientX, top: event.clientY, id: Number(data.id ?? 0), workspace: Number(data.workspace) } satisfies FromHost);
+  if (data) post({ type: "menu", left: event.clientX * devicePixelRatio, top: event.clientY * devicePixelRatio, id: Number(data.id ?? 0), workspace: Number(data.workspace) });
 });

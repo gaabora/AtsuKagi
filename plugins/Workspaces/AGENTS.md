@@ -59,5 +59,5 @@ Eight workspaces and an overview, without a panel, tray, tiles or wallpaper. `..
 
 ## Verification
 
-- `bun run check` and `bun test` in `ui/`. `bun build.ts --example <folder>` builds the page with an example map for a normal browser.
+- `bun run check` and `bun test` in `ui/`. `bun build.ts --example <folder>` builds the page with an example map for a normal browser. `bun example.ts` builds it into `node_modules/.example` and serves it at http://127.0.0.1:8765. The example (`src/example.ts`, `src/example-bridge.ts`) replaces the Haribol! bridge: commands, settings and clicks change its own data, the cells take the shape of the viewport, drawn rectangles replace the window pictures, drag does not work. Do not import it from `src/main.ts`.
 - `tests/WorkspacesTests.ahk --cli` uses a desktop in memory, and one real window outside the monitors. The look of the overview and the focus need a live check.
