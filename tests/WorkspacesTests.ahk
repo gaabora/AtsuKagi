@@ -5,6 +5,7 @@
 #Include ..\plugins\Workspaces\WorkspaceSwitcher.ahk
 #Include ..\plugins\Workspaces\WorkspaceWindows.ahk
 #Include ..\plugins\Workspaces\WorkspaceDock.ahk
+#Include ..\plugins\Workspaces\WorkspaceTray.ahk
 #Include ..\lib\WindowShape.ahk
 
 if (A_Args.Length && A_Args[1] = "--cli") {
@@ -431,6 +432,20 @@ class WorkspacesTests {
   T32_NoKeyOfHaribolYetIsNoRecentKey() {
     ; Before the first key A_TimeSinceThisHotkey is empty, and a focus change must not throw.
     Yunit.Assert(WorkspaceWindows().RecentHotkey() = false, "no key yet")
+  }
+
+  T37_TheTrayIconDrawsEachWorkspace() {
+    for size in [16, 32] {
+      loop 8 {
+        icon := WorkspaceTray.Draw(A_Index, A_Index = 3 ? "E05A5A" : "", size, A_Index = 5)
+        Yunit.Assert(icon, "an icon for workspace " A_Index " at " size " px")
+        DllCall("DestroyIcon", "Ptr", icon)
+      }
+    }
+    ; The icon is not started, so a refresh draws nothing and asks Explorer nothing.
+    tray := WorkspaceTray(WorkspaceSwitcher(FakeWindows(1)))
+    tray.Refresh()
+    Yunit.Assert(!tray.IsShown, "no icon before Start")
   }
 
   T36_AProgramOfTheListAllWorkspacesComesBackAndNeverAsks() {

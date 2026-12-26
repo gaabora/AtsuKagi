@@ -154,6 +154,25 @@ class LayeredCanvas {
     DllCall("gdiplus\GdipDeletePath", "Ptr", path)
   }
 
+  ; Connected straight lines with round ends and joins. points: [x1, y1, x2, y2, ...].
+  Lines(points, color, thickness:=1) {
+    pointBuffer := Buffer(points.Length * 4)
+    for value in points
+      NumPut("Float", value, pointBuffer, (A_Index - 1) * 4)
+    ; LineCapRound 2 at both ends, LineJoinRound 2.
+    DllCall("gdiplus\GdipCreatePen1", "UInt", color, "Float", thickness, "Int", 2, "Ptr*", &pen := 0)
+    DllCall("gdiplus\GdipSetPenLineCap197819", "Ptr", pen, "Int", 2, "Int", 2, "Int", 0)
+    DllCall("gdiplus\GdipSetPenLineJoin", "Ptr", pen, "Int", 2)
+    DllCall("gdiplus\GdipDrawLines", "Ptr", this.Graphics, "Ptr", pen, "Ptr", pointBuffer, "Int", points.Length // 2)
+    DllCall("gdiplus\GdipDeletePen", "Ptr", pen)
+  }
+
+  ; An icon of the picture, for example for the tray. The caller destroys it with DestroyIcon.
+  Icon() {
+    DllCall("gdiplus\GdipCreateHICONFromBitmap", "Ptr", this._image, "Ptr*", &icon := 0)
+    return icon
+  }
+
   ; A soft shadow: rings that fade outwards around the box. Each pixel is filled once, with the alpha of all the rings over it, so a long box is cheap too (a dock of 1360 pixels: 14 ms before, 2026-12-25).
   Shadow(left, top, width, height, radius, spread, alpha) {
     ; The part of the light that the rings from the outer one to this one let through.

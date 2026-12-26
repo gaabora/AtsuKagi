@@ -3,6 +3,7 @@
 #Include Workspaces\WorkspaceOverview.ahk
 #Include Workspaces\WorkspaceView.ahk
 #Include Workspaces\WorkspaceDock.ahk
+#Include Workspaces\WorkspaceTray.ahk
 #Include ..\lib\WindowShape.ahk
 
 ; Eight workspaces around the middle of a 3x3 map, and an overview of them.
@@ -34,6 +35,7 @@ class Workspaces extends AKPlugin {
         Map("key", "OverviewGap", "label", "Overview gap (px)", "description", "The space between the workspaces of the overview. From the next open", "type", "integer", "control", "range", "default", 16, "validation", Map("min", 4, "max", 48, "step", 2), "section", "Workspaces"),
         Map("key", "OverviewToolbar", "label", "Workspace toolbar", "description", "Where the toolbar of the workspace under the pointer is. Auto: above the top row, below the others. Outside a workspace it covers no window, and the overview keeps room for it", "type", "string", "control", "select", "options", [Map("value", "Auto", "label", "Auto"), Map("value", "Above", "label", "Above the workspace"), Map("value", "Below", "label", "Below the workspace"), Map("value", "Inside", "label", "Inside, at the bottom right")], "default", "Auto", "section", "Workspaces"),
         Map("key", "OverviewMenuOpen", "label", "Open the ... menus", "description", "In the overview: the more menu of a window and the menus of the workspace toolbar. A click outside or Esc closes them", "type", "string", "control", "select", "options", [Map("value", "Click", "label", "On a click"), Map("value", "Hover", "label", "Under the pointer")], "default", "Click", "section", "Workspaces"),
+        Map("key", "TrayIcon", "label", "Workspace icon in the tray", "description", "A second tray icon: an arrow from the middle towards the current workspace, in its color. A click opens and closes the overview, the right click has the workspaces", "type", "boolean", "control", "checkbox", "default", true, "section", "Workspaces"),
         Map("key", "OutlineActiveWindow", "label", "Outline the active window", "description", "In the overview: white under the pointer, grey on the other workspaces", "type", "boolean", "control", "checkbox", "default", true, "section", "Workspaces"),
         Map("key", "MiddleClickAction", "label", "Middle click on a window", "description", "In the overview", "type", "string", "control", "select", "options", middleActions, "default", "close", "section", "Workspaces"),
         Map("key", "ShiftMiddleClickAction", "label", "Shift and middle click on a window", "description", "In the overview", "type", "string", "control", "select", "options", middleActions, "default", "pin", "section", "Workspaces"),
@@ -73,7 +75,11 @@ class Workspaces extends AKPlugin {
     this._directions := 0
     this._goTimer := ObjBindMethod(this, "_go")
     this._saveTimer := ObjBindMethod(this, "_save")
-    this._switcher.OnChanged := () => SetTimer(this._saveTimer, -Workspaces.SAVE_DELAY_MS)
+    this._tray := WorkspaceTray(this._switcher)
+    this._tray.OnClick := ObjBindMethod(this, "ToggleWorkspaceOverview")
+    this._tray.OnSwitch := ObjBindMethod(this, "SwitchWorkspace")
+    this._tray.OnHide := () => this.App.SavePluginSetting("Workspaces", "TrayIcon", "false")
+    this._switcher.OnChanged := () => (SetTimer(this._saveTimer, -Workspaces.SAVE_DELAY_MS), this._tray.Refresh())
     this._switcher.OnLog := (text) => this.outputDebugLine(AKPlugin.LOG_INFO, text)
     this._everywhereText := "", this._everywhereFound := Map()
     this._switcher.IsEverywhere := ObjBindMethod(this, "_isProgramEverywhere")
@@ -98,6 +104,8 @@ class Workspaces extends AKPlugin {
     this._dock.OnProgramEverywhere := this._overview.OnProgramEverywhere := ObjBindMethod(this, "_toggleProgram")
     this._dock.IsProgramEverywhere := this._overview.IsProgramEverywhere := ObjBindMethod(this, "_isProgramEverywhere")
     this._applyDock()
+    if (this.Config["TrayIcon"])
+      this._tray.Start()
     ; A window that flashes on the taskbar wants the user (HSHELL_FLASH).
     DllCall("RegisterShellHookWindow", "Ptr", A_ScriptHwnd)
     OnMessage(DllCall("RegisterWindowMessage", "Str", "SHELLHOOK", "UInt"), ObjBindMethod(this, "_onShellMessage"))
@@ -115,6 +123,8 @@ class Workspaces extends AKPlugin {
     }
     else if (InStr(key, "Dock") = 1 || key = "FocusRequests")
       this._applyDock()
+    else if (key = "TrayIcon")
+      value ? this._tray.Start() : this._tray.Stop()
   }
 
   ; Requests need the dock: without it a window that takes the focus brings the user to its workspace.
@@ -329,6 +339,7 @@ class Workspaces extends AKPlugin {
   _onExit(reason, *) {
     DllCall("UnhookWinEvent", "Ptr", this._eventHook)
     this._dock.Stop()
+    this._tray.Stop()
     if ((reason != "Reload" && reason != "Single") || ArrayContains(this.App._getDisabledPlugins(), "Workspaces"))
       this._switcher.ShowAll()
     this._save()
