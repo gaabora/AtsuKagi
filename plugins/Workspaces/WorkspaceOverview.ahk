@@ -43,6 +43,7 @@ class WorkspaceOverview {
     this._refreshTimer := ObjBindMethod(this, "_refresh")
     ; Across and between the rows. Open reads them from the settings.
     this._gapX := WorkspaceOverview.GAP, this._gapY := WorkspaceOverview.GAP
+    this._room := {left: 0, top: 0, right: 0, bottom: 0}
     DllCall("LoadLibrary", "Str", "dwmapi.dll")
     OnError(ObjBindMethod(this, "_onError"), -1)
   }
@@ -117,10 +118,13 @@ class WorkspaceOverview {
     }
   }
 
-  ; One gap in all directions. The toolbar of a workspace lies in it, so nothing moves when it comes.
+  ; One gap in all directions. The toolbar of a workspace lies in it, so nothing moves when it comes. The dock above the map (DockRoom: {Edge, Size}) takes its room at its edge, so the map moves away from it.
   _readGaps() {
     gap := this._settings.HasOwnProp("Gap") ? this._settings.Gap : WorkspaceOverview.GAP
     this._gapX := this._gapY := Round(gap * A_ScreenDPI / 96)
+    this._room := {left: 0, top: 0, right: 0, bottom: 0}
+    if (this._settings.HasOwnProp("DockRoom") && this._settings.DockRoom)
+      this._room.%this._settings.DockRoom.Edge% := this._settings.DockRoom.Size
   }
 
   _destroy() {
@@ -284,11 +288,11 @@ class WorkspaceOverview {
     return {Left: cell.Left, Top: cell.Top, Width: cell.Width}
   }
 
-  ; The map is in the middle of the screen.
+  ; The map is in the middle of the screen without the room of the dock.
   _mapCamera() {
-    last := this._planeRect(2, 2), zoom := this._mapZoom()
-    width := this._screen.Width / zoom, height := this._screen.Height / zoom
-    return {Left: (last.Left + last.Width - width) / 2, Top: (last.Top + last.Height - height) / 2, Width: width}
+    last := this._planeRect(2, 2), zoom := this._mapZoom(), room := this._room
+    middleX := room.left + (this._screen.Width - room.left - room.right) / 2, middleY := room.top + (this._screen.Height - room.top - room.bottom) / 2
+    return {Left: (last.Left + last.Width) / 2 - middleX / zoom, Top: (last.Top + last.Height) / 2 - middleY / zoom, Width: this._screen.Width / zoom}
   }
 
   _toScreen(camera, rect) {
@@ -794,7 +798,7 @@ class WorkspaceOverview {
   _edges(rect) => {left: rect.Left, top: rect.Top, right: rect.Left + rect.Width, bottom: rect.Top + rect.Height}
 
   ; As large as three screens and four gaps allow.
-  _mapZoom() => Min((this._screen.Width - 4 * this._gapX) / (3 * this._screen.Width), (this._screen.Height - 4 * this._gapY) / (3 * this._screen.Height))
+  _mapZoom() => Min((this._screen.Width - this._room.left - this._room.right - 4 * this._gapX) / (3 * this._screen.Width), (this._screen.Height - this._room.top - this._room.bottom - 4 * this._gapY) / (3 * this._screen.Height))
 
   ; From the map to the desktop of a workspace.
   _toDesktop(workspace, pointerX, pointerY) {

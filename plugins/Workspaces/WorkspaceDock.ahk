@@ -36,6 +36,10 @@ class WorkspaceDock {
   OnOverview := 0
   ; Returns true while the dock must stay away, for example while the overview is open.
   IsBlocked := 0
+  ; Returns true while the dock must stay open, also without the pointer: above the overview (setting DockInOverview).
+  IsHeld := 0
+  ; Called with a window and its workspace before a click on a window or a request does its own work. Returns true when it did the work, for example the overview closed and opened the window.
+  OnPick := 0
   ; (windowHwnd) puts the program of the window on all workspaces, or takes it off. IsProgramEverywhere(windowHwnd) tells which it is.
   OnProgramEverywhere := 0
   IsProgramEverywhere := 0
@@ -144,13 +148,29 @@ class WorkspaceDock {
   Refresh() {
     Critical
     this._dropHandled()
-    if ((this._isShown || A_TickCount < this._openUntil) && !this._isBlocked())
+    if ((this._isShown || A_TickCount < this._openUntil || this._isHeld()) && !this._isBlocked())
       this._show()
     else
       this._hide()
   }
 
-  _isBlocked() => (this.IsBlocked && this.IsBlocked.Call()) || this._windows.IsFullScreen(this._windows.Foreground())
+  ; The room of the dock at its edge, in screen pixels, for the overview: {Edge, Size}.
+  Room() {
+    if (!this._metrics)
+      this._entries := this._readEntries(), this._key := "", this._layout()
+    return {Edge: this.Settings.Edge, Size: WorkspaceDock.MARGIN + this._metrics.Thickness}
+  }
+
+  ; Above the windows that came later, such as the overview. The dock belongs to the glass window, so the glass comes first.
+  Raise() {
+    for each in [this._glass, this._gui] {
+      if (each)
+        DllCall("SetWindowPos", "Ptr", each.Hwnd, "Ptr", -1, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)
+    }
+  }
+
+  _isBlocked() => (this.IsBlocked && this.IsBlocked.Call()) || (!this._isHeld() && this._windows.IsFullScreen(this._windows.Foreground()))
+  _isHeld() => this.IsHeld && this.IsHeld.Call()
 
   ; A request is done when the user is on its workspace, or when its window closed.
   _dropHandled() {
@@ -172,7 +192,7 @@ class WorkspaceDock {
     CoordMode("Mouse", "Screen")
     MouseGetPos(&pointerX, &pointerY)
     if (!this._isShown) {
-      if (!this.Settings.AutoHide || A_TickCount < this._openUntil) {
+      if (!this.Settings.AutoHide || A_TickCount < this._openUntil || this._isHeld()) {
         this._show()
         return
       }
@@ -193,7 +213,7 @@ class WorkspaceDock {
     ; The pointer on the card of a request keeps the dock, so a click on the card can open it.
     preview := this._preview
     isOnPreview := preview && pointerX >= preview.X && pointerX < preview.X + preview.W && pointerY >= preview.Y && pointerY < preview.Y + preview.H
-    if (isInside || isOnPreview || !this.Settings.AutoHide || this._isMenuOpen || A_TickCount < this._openUntil)
+    if (isInside || isOnPreview || !this.Settings.AutoHide || this._isMenuOpen || A_TickCount < this._openUntil || this._isHeld())
       this._awaySince := 0
     else if (!this._awaySince)
       this._awaySince := A_TickCount
@@ -920,6 +940,10 @@ class WorkspaceDock {
       this._hide()
       if (this.OnOverview)
         this.OnOverview.Call()
+      return
+    }
+    if (this.OnPick && this.OnPick.Call(entry.Hwnd, entry.Workspace)) {
+      this._forget(entry.Hwnd)
       return
     }
     if (entry.Request) {

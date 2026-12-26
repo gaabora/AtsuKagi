@@ -39,6 +39,7 @@ class Workspaces extends AKPlugin {
         Map("key", "MiddleClickAction", "label", "Middle click on a window", "description", "In the overview", "type", "string", "control", "select", "options", middleActions, "default", "close", "section", "Workspaces"),
         Map("key", "ShiftMiddleClickAction", "label", "Shift and middle click on a window", "description", "In the overview", "type", "string", "control", "select", "options", middleActions, "default", "pin", "section", "Workspaces"),
         Map("key", "DockEnabled", "label", "Dock", "description", "A small bar at the edge of the screen with the windows of the current workspace", "type", "boolean", "control", "checkbox", "default", true, "section", "Dock"),
+        Map("key", "DockInOverview", "label", "Dock in the overview", "description", "The dock stays open above the overview, and the map makes room for it. A click on a window there closes the overview and opens the window. From the next open", "type", "boolean", "control", "checkbox", "default", true, "section", "Dock"),
         Map("key", "DockEdge", "label", "Dock edge", "description", "The edge of the primary monitor", "type", "string", "control", "select", "options", [Map("value", "left", "label", "Left"), Map("value", "top", "label", "Top"), Map("value", "right", "label", "Right"), Map("value", "bottom", "label", "Bottom")], "default", "left", "section", "Dock"),
         Map("key", "DockView", "label", "Dock view", "description", "Icons, or Stage: live pictures of the windows, and the window under the pointer comes above the others for a moment, without the focus. A click keeps it in front", "type", "string", "control", "select", "options", [Map("value", "Icons", "label", "Icons"), Map("value", "Stage", "label", "Stage")], "default", "Icons", "section", "Dock"),
       Map("key", "DockStageSize", "label", "Dock picture width (px)", "description", "In the Stage view. With many windows the pictures get smaller", "type", "integer", "control", "range", "default", 160, "validation", Map("min", 80, "max", 320, "step", 10), "section", "Dock"),
@@ -97,7 +98,10 @@ class Workspaces extends AKPlugin {
     OnExit(ObjBindMethod(this, "_onExit"))
     this._bindKeys("On")
     this._dock := WorkspaceDock(this._switcher, this._windows)
-    this._dock.IsBlocked := () => this._overview.IsOpen
+    ; With DockInOverview the dock stays above the overview, and a click on a window there closes the overview and opens the window.
+    this._dock.IsBlocked := () => this._overview.IsOpen && !this.Config["DockInOverview"]
+    this._dock.IsHeld := () => this._overview.IsOpen && this.Config["DockInOverview"]
+    this._dock.OnPick := (windowHwnd, workspace) => this._overview.IsOpen && (this._overview.Close(Max(this._switcher.WorkspaceOf(windowHwnd), 0) || workspace, windowHwnd), true)
     this._dock.OnOpen := ObjBindMethod(this, "_openRequest")
     this._dock.OnOverview := ObjBindMethod(this, "ToggleWorkspaceOverview")
     this._dock.OnProgramEverywhere := this._overview.OnProgramEverywhere := ObjBindMethod(this, "_toggleProgram")
@@ -161,9 +165,14 @@ class Workspaces extends AKPlugin {
   ToggleWorkspaceOverview() {
     if (this._overview.IsOpen)
       this._overview.Close()
-    else
+    else {
       this._overview.Open()
+      if (this._overview.IsOpen && this._isDockInOverview())
+        this._dock.Refresh(), this._dock.Raise()
+    }
   }
+
+  _isDockInOverview() => this.Config["DockEnabled"] && this.Config["DockInOverview"]
 
   SwitchWorkspace(workspace:=1) {
     workspace := Min(8, Max(1, Integer(workspace)))
@@ -276,6 +285,7 @@ class Workspaces extends AKPlugin {
       Middle: this.Config["MiddleClickAction"],
       ShiftMiddle: this.Config["ShiftMiddleClickAction"],
       Gap: this.Config["OverviewGap"],
+      DockRoom: this._isDockInOverview() ? this._dock.Room() : 0,
       MenuOpen: this.Config["OverviewMenuOpen"]
     }
   }

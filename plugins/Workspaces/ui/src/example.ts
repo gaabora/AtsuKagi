@@ -35,12 +35,19 @@ const options: Option[] = [
 const option = (key: string) => options.find(entry => entry.key === key)!.value;
 
 // As WorkspaceOverview.ahk: cells keep the shape of the screen, with one gap between them and at the screen edges.
+// The dock stays above the overview at the left edge (DockInOverview), and the map makes room for it: the margin of the dock (4) and its panel (icons of 40 and 8 on each side).
+const dockRoom = 60;
+const dock = document.createElement("div");
+dock.style.cssText = "position:fixed;z-index:5000;left:4px;top:50%;width:56px;padding:8px;display:grid;gap:7px;border-radius:17px;background:rgb(40 40 40 / 85%);box-shadow:inset 0 0 0 1px rgb(255 255 255 / 18%);transform:translateY(-50%);pointer-events:none";
+dock.innerHTML = [0, 1, 2, 3, 4, 5].map(idx => `<div style="width:40px;height:40px;border-radius:9px;background:${idx ? `hsl(${idx * 61} 60% 50%)` : "#3d7eff"}"></div>`).join("");
+document.documentElement.append(dock);
+
 function layout() {
   const screen = { width: innerWidth, height: innerHeight };
   const gapX = Number(option("OverviewGap")), gapY = gapX;
-  const zoom = Math.min((screen.width - 4 * gapX) / (3 * screen.width), (screen.height - 4 * gapY) / (3 * screen.height));
+  const zoom = Math.min((screen.width - dockRoom - 4 * gapX) / (3 * screen.width), (screen.height - 4 * gapY) / (3 * screen.height));
   const width = screen.width * zoom, height = screen.height * zoom;
-  const left = (screen.width - 3 * width - 2 * gapX) / 2, top = (screen.height - 3 * height - 2 * gapY) / 2;
+  const left = dockRoom + (screen.width - dockRoom - 3 * width - 2 * gapX) / 2, top = (screen.height - 3 * height - 2 * gapY) / 2;
   return (column: number, row: number): Rect => ({ left: left + column * (width + gapX), top: top + row * (height + gapY), width, height });
 }
 
