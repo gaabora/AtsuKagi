@@ -27,6 +27,8 @@ class WorkspaceDock {
   static LABEL_HEIGHT := 26
   ; The gap between the panel and the edge of the screen.
   static MARGIN := 4
+  ; The color of the active workspace on the overview button when that workspace has no color of its own.
+  static ACCENT := 0x3D7EFF
 
   ; Called with a window and its workspace when the user clicks a request.
   OnOpen := 0
@@ -36,7 +38,7 @@ class WorkspaceDock {
   IsBlocked := 0
   ; Magnify: the size of the icon under the pointer, in percent of Size. 100 is off. OverviewButton: the first button opens the overview.
   ; View: "Icons", or "Stage": live pictures of the windows, and the window under the pointer comes above the others after StageDelay ms. StageSize: the width of a picture in pixels.
-  Settings := {Edge: "left", Size: 40, AutoHide: true, Magnify: 150, Glass: true, OverviewButton: true, View: "Icons", StageSize: 160, StageDelay: 200}
+  Settings := {Edge: "left", Size: 40, AutoHide: true, Magnify: 150, Glass: true, OverviewButton: true, View: "Icons", StageSize: 160, StageDelay: 200, DeskColor: "Icon"}
 
   __New(switcher, windows) {
     this._switcher := switcher
@@ -569,8 +571,11 @@ class WorkspaceDock {
     this._fade := Max(0, Min(1, slide * 1.6))
     panel := this._box(start, away, total, thickness)
     canvas.Shadow(panel[1], panel[2], panel[3], panel[4], metrics.Radius, 8, 70)
-    canvas.FillRound(panel[1], panel[2], panel[3], panel[4], metrics.Radius, this._glass ? 0xA01C1C22 : 0xEB1C1C22)
-    canvas.StrokeRound(panel[1] + 0.5, panel[2] + 0.5, panel[3] - 1, panel[4] - 1, metrics.Radius, 0x40FFFFFF)
+    ; DeskColor Dock: a light tint and the rim of the panel in the color of the active workspace. The tint stays dark, so the white text stays readable.
+    deskColor := this.Settings.DeskColor = "Dock" ? this._deskColor() : -1
+    fill := deskColor >= 0 ? WorkspaceDock._mix(0x1C1C22, deskColor, 0.18) : 0x1C1C22
+    canvas.FillRound(panel[1], panel[2], panel[3], panel[4], metrics.Radius, (this._glass ? 0xA0000000 : 0xEB000000) | fill)
+    canvas.StrokeRound(panel[1] + 0.5, panel[2] + 0.5, panel[3] - 1, panel[4] - 1, metrics.Radius, deskColor >= 0 ? 0xB0000000 | deskColor : 0x40FFFFFF, deskColor >= 0 ? 1.5 : 1)
     this._updateGlass(panel, metrics.Radius)
     this._cells := []
     cursor := start + pad, labelBox := 0
@@ -647,30 +652,26 @@ class WorkspaceDock {
     this._canvas.DrawText(SubStr(entry.Title, 1, 1), box[1], box[2], box[3], box[4], alpha | 0xFFFFFF, Round(grown * 0.5), 1, true)
   }
 
-  ; The overview button: a 3 x 3 grid of round tiles like the map of the overview. The middle tile has the accent color, the tile of the active workspace is light.
+  ; The overview button: the eight workspaces as tiles around the middle of the map, without the middle. Only the tile of the active workspace stands out, in the color of that workspace (setting DeskColor Icon) or in the accent color.
   _drawOverviewIcon(box, grown) {
-    canvas := this._canvas, left := box[1], top := box[2]
-    canvas.FillRoundGradient(left, top, grown, grown, grown * 0.22, 0xFF3A3F4B, 0xFF23262E)
-    canvas.StrokeRound(left + 0.5, top + 0.5, grown - 1, grown - 1, grown * 0.22, 0x30FFFFFF)
-    inset := grown * 0.17, gap := grown * 0.06, tile := (grown - 2 * inset - 2 * gap) / 3
-    ; The tile of the active workspace, from its direction (up 1, right 2, down 4, left 8).
-    activeColumn := 1, activeRow := 1
+    canvas := this._canvas, left := box[1], top := box[2], radius := grown * 0.22
+    canvas.FillRound(left, top, grown, grown, radius, 0xFF2B2E36)
+    canvas.StrokeRound(left + 0.5, top + 0.5, grown - 1, grown - 1, radius, 0x30FFFFFF)
+    inset := grown * 0.12, gap := grown * 0.05, tile := (grown - 2 * inset - 2 * gap) / 3
+    deskColor := this.Settings.DeskColor = "Icon" ? this._deskColor() : -1
+    ; Directions are bits: up 1, right 2, down 4, left 8.
     for direction, workspace in WorkspaceSwitcher.BY_DIRECTION {
-      if (workspace = this._switcher.Active)
-        activeColumn := 1 + !!(direction & 2) - !!(direction & 8), activeRow := 1 - !!(direction & 1) + !!(direction & 4)
-    }
-    loop 3 {
-      row := A_Index - 1
-      loop 3 {
-        column := A_Index - 1, x := left + inset + column * (tile + gap), y := top + inset + row * (tile + gap)
-        if (column = 1 && row = 1)
-          canvas.FillRoundGradient(x, y, tile, tile, tile * 0.3, 0xFF6FA8FF, 0xFF2F6BFF)
-        else
-          canvas.FillRound(x, y, tile, tile, tile * 0.3, column = activeColumn && row = activeRow ? 0xF2FFFFFF : 0x5CFFFFFF)
-      }
+      column := 1 + !!(direction & 2) - !!(direction & 8), row := 1 - !!(direction & 1) + !!(direction & 4)
+      color := workspace != this._switcher.Active ? 0x47FFFFFF : 0xFF000000 | (deskColor >= 0 ? deskColor : WorkspaceDock.ACCENT)
+      canvas.FillRound(left + inset + column * (tile + gap), top + inset + row * (tile + gap), tile, tile, tile * 0.25, color)
     }
   }
 
+  ; The color (RRGGBB as a number) that the user gave the active workspace, -1 when it has none.
+  _deskColor(workspace:=0) {
+    look := this._switcher.LookOf(workspace ? workspace : this._switcher.Active)
+    return look.Color != "" ? Integer("0x" look.Color) : -1
+  }
   ; A round label next to the icon, away from the edge. A request shows the name of its workspace and a dot of its color.
   _drawLabel(entry, place) {
     canvas := this._canvas, height := WorkspaceDock.LABEL_HEIGHT
@@ -701,6 +702,16 @@ class WorkspaceDock {
     DllCall("SetWindowRgn", "Ptr", this._glass.Hwnd, "Ptr", region, "Int", true)
   }
 
+  ; share 0..1 of the second color.
+  static _mix(color, other, share) {
+    mixed := 0
+    loop 3 {
+      shift := (A_Index - 1) * 8
+      mixed |= Round(((color >> shift) & 0xFF) * (1 - share) + ((other >> shift) & 0xFF) * share) << shift
+    }
+    return mixed
+  }
+
   static _lighter(color) {
     red := (color >> 16) & 0xFF, green := (color >> 8) & 0xFF, blue := color & 0xFF
     return Round(red + (255 - red) * 0.35) << 16 | Round(green + (255 - green) * 0.35) << 8 | Round(blue + (255 - blue) * 0.35)
@@ -722,10 +733,11 @@ class WorkspaceDock {
     return look.Name != "" ? look.Name : "Workspace " workspace
   }
 
-  ; A small strip of the color of the newest request at the edge while requests wait and the dock is away.
+  ; A small strip at the edge while requests wait and the dock is away: in the color of the workspace of the newest request, else of its window.
   _updateMark() {
     isWanted := this._requests.Length && !this._isShown && !this._isBlocked()
-    color := isWanted ? WindowColors.Of(this._requests[1].Hwnd) : 0
+    color := isWanted && this.Settings.DeskColor != "Off" ? this._deskColor(this._requests[1].Workspace) : -1
+    color := isWanted && color < 0 ? WindowColors.Of(this._requests[1].Hwnd) : color
     key := isWanted ? this.Settings.Edge color : ""
     if (key = this._markKey)
       return
