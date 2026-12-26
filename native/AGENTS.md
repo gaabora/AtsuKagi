@@ -16,7 +16,7 @@ The Rust version of the Haribol core. Haribol does not use it yet: the AutoHotke
   - `window_actions.rs`: the Window Manager module (`MinimizeWindow`, `CloseWindow`, `ToggleWindowMaximized`, `ToggleWindowOnTop`, `ToggleWindowTransparency`, `ToggleWindowFrame`, `ToggleWindowFullScreen`, and the condition `IsMouseOverWindowTitlebar`), the `window` parameter (`active` or `cursor`), and the `WindowControl` trait that a backend implements.
   - `drag.rs`: the WinDrag module (`EnterWindowMovingMode`, `EnterWindowResizingMode`), the frame arithmetic of a drag, and the `DragController` that runs one drag at a time.
   - `text_locale.rs`: `SwitchKeyboardLayout` (the next layout, or a language number such as `0x0409`) and the `LayoutControl` trait that a backend implements.
-  - `workspaces.rs`: the first part of Workspaces (`Switcher`: which window is on which of the eight workspaces, the switch, a window on all workspaces; the action `SwitchWorkspace`, and the old action names `GoToDesktop`, `GoToNextDesktop`, `GoToPrevDesktop`, `MoveWindowToDesktop`, `GoWithWindowToDesktop`, `GoWithWindowToNextDesktop`, `GoWithWindowToPrevDesktop`, which work on the workspaces) and the `WorkspaceWindows` trait. No backend implements it yet and `haribol` does not add the module.
+  - `workspaces.rs`: the first part of Workspaces (`Switcher`: which window is on which of the eight workspaces, the switch, a window on all workspaces; the actions `SwitchWorkspace`, `SwitchToNextWorkspace`, `SwitchToPrevWorkspace`, `MoveWindowToWorkspace`, `GoWithWindowToWorkspace`, `GoWithWindowToNextWorkspace`, `GoWithWindowToPrevWorkspace`) and the `WorkspaceWindows` trait. No backend implements it yet and `haribol` does not add the module.
   - `runtime.rs`: joins hotkeys and actions (`bind`, `unbind`, `bind_config`, `fire`) and has `ToggleAppSuspend`.
 - `windows/` is the Windows backend. Its native functions are written by hand, so the build downloads nothing.
   - `api.rs` and `lib.rs` read the windows and receive their events. They only read.
@@ -46,6 +46,7 @@ The Rust version of the Haribol core. Haribol does not use it yet: the AutoHotke
 - The engine looks for a lost release of a modifier key only after 2 seconds without events and never during a send.
 - `haribol` without `--live` only observes: no key is held back and no action runs. Keep this the default while the AutoHotkey version is the working app. One key must have one owner: before `--live`, remove the same hotkeys from the AutoHotkey version.
 - `bind` refuses a hotkey with an unknown key or an action with a problem, so `haribol` skips the hotkeys of actions that are still only in AutoHotkey and prints them.
+- The user does not want the Windows virtual desktops or their action names (`GoToDesktop`, `MoveWindowToDesktop` and the others of `VirtualDesktopManager`). Do not add them, also not as other names for the workspace actions.
 - Not here yet: layout names and the layout tooltip, the other window actions, the named window lists, the on-top border, hotkey exclusions by window, a tray icon, saving the config. The codes of the sign keys (`;`, `[`) are the places of the US layout.
 
 ## Verification

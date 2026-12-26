@@ -248,16 +248,15 @@ impl Module for WorkspacesModule {
     }
 
     fn actions(&self) -> Vec<Action> {
-        // The Desktop names are the action names of the config from the time of the Windows virtual desktops. They work on the workspaces.
+        // The action names of the Windows virtual desktops (`GoToDesktop` and others) are not here: the user does not want them.
         vec![
             self.go("SwitchWorkspace", "Switch to a workspace. 1 is the top one, then clockwise to 8", vec![Param::optional("workspace", "1")], |invocation, _| number(invocation, "workspace", "SwitchWorkspace")),
-            self.go("GoToDesktop", "Switch to a workspace by its number", vec![Param::required("desktopNumber")], |invocation, _| number(invocation, "desktopNumber", "GoToDesktop")),
-            self.go("GoToNextDesktop", "Switch to the next workspace", vec![], |_, active| Ok(neighbor(active, true))),
-            self.go("GoToPrevDesktop", "Switch to the workspace before this one", vec![], |_, active| Ok(neighbor(active, false))),
-            self.carry("MoveWindowToDesktop", "Give the window to a workspace", vec![Param::required("desktopNumber")], false, |invocation, _| number(invocation, "desktopNumber", "MoveWindowToDesktop")),
-            self.carry("GoWithWindowToDesktop", "Go to a workspace and take the window there", vec![Param::required("desktopNumber")], true, |invocation, _| number(invocation, "desktopNumber", "GoWithWindowToDesktop")),
-            self.carry("GoWithWindowToNextDesktop", "Go to the next workspace and take the window there", vec![], true, |_, active| Ok(neighbor(active, true))),
-            self.carry("GoWithWindowToPrevDesktop", "Go to the workspace before this one and take the window there", vec![], true, |_, active| Ok(neighbor(active, false))),
+            self.go("SwitchToNextWorkspace", "Switch to the next workspace", vec![], |_, active| Ok(neighbor(active, true))),
+            self.go("SwitchToPrevWorkspace", "Switch to the workspace before this one", vec![], |_, active| Ok(neighbor(active, false))),
+            self.carry("MoveWindowToWorkspace", "Give the window to a workspace", vec![Param::required("workspace")], false, |invocation, _| number(invocation, "workspace", "MoveWindowToWorkspace")),
+            self.carry("GoWithWindowToWorkspace", "Go to a workspace and take the window there", vec![Param::required("workspace")], true, |invocation, _| number(invocation, "workspace", "GoWithWindowToWorkspace")),
+            self.carry("GoWithWindowToNextWorkspace", "Go to the next workspace and take the window there", vec![], true, |_, active| Ok(neighbor(active, true))),
+            self.carry("GoWithWindowToPrevWorkspace", "Go to the workspace before this one and take the window there", vec![], true, |_, active| Ok(neighbor(active, false))),
         ]
     }
 }
@@ -456,7 +455,7 @@ mod tests {
     }
 
     #[test]
-    fn the_old_desktop_names_work_on_the_workspaces() {
+    fn a_window_goes_to_a_workspace_with_or_without_the_user() {
         let (desktop, switcher) = scene();
         desktop.open(1, 1);
         desktop.open(2, 2);
@@ -464,18 +463,19 @@ mod tests {
         let mut registry = ActionRegistry::default();
         registry.add_module(&WorkspacesModule { switcher: switcher.clone(), control: Rc::new(Pointer { desktop: desktop.clone() }), blocked_classes: Vec::new() }).unwrap();
         let run = |text: &str| registry.run(text, &Trigger::default());
-        assert_eq!(run("GoToPrevDesktop"), Ok(true));
+        assert_eq!(run("SwitchToPrevWorkspace"), Ok(true));
         assert_eq!(switcher.borrow().active(), 8, "before 1 comes 8");
-        assert_eq!(run("GoToNextDesktop"), Ok(true));
-        assert_eq!(run("GoToDesktop(1)"), Ok(false));
+        assert_eq!(run("SwitchToNextWorkspace"), Ok(true));
+        assert_eq!(run("SwitchWorkspace(1)"), Ok(false));
+        assert!(run("GoToDesktop(1)").is_err(), "the old names are gone");
         desktop.take_done();
 
-        assert_eq!(run("MoveWindowToDesktop(3)"), Ok(true));
+        assert_eq!(run("MoveWindowToWorkspace(3)"), Ok(true));
         assert_eq!(desktop.take_done(), ["hide 2"], "the active window goes and the user stays");
-        assert_eq!(run("GoWithWindowToNextDesktop(window=cursor)"), Ok(true));
+        assert_eq!(run("GoWithWindowToNextWorkspace(window=cursor)"), Ok(true));
         assert_eq!(switcher.borrow().active(), 2);
         assert_eq!(desktop.take_done(), ["focus Some(1)"], "the window stays on the screen and keeps the focus");
         assert_eq!(switcher.borrow().workspace_of(1), Some(2));
-        assert!(run("MoveWindowToDesktop(0)").unwrap_err().contains("from 1 to 8"));
+        assert!(run("MoveWindowToWorkspace(0)").unwrap_err().contains("from 1 to 8"));
     }
 }
