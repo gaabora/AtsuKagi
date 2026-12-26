@@ -7,6 +7,7 @@
   import type { OpenWindowsReply, WindowExclusions, WindowList } from "../settings/types";
   import WindowChips from "./WindowChips.svelte";
   import WindowPicker from "./WindowPicker.svelte";
+  import { segmentText } from "../fields/choices";
   import { addText, CHECKS, patternWords, prefixKeyNote, removeText } from "./exclusions";
 
   let { value, hotkey, auto, lists, routed = false, disabled = false, onChange, onOpenWindows, onOpenLists }: {
@@ -37,7 +38,7 @@
     <p class="exclusions-help">Auto: the window the action works on, here {auto === "cursor" ? "the window under the cursor" : "the active window"}. There the program gets the key as usual.</p>
     <div class="exclusions-grid" inert={disabled}>
       <span>Check</span>
-      <div><SegmentedControl label="Check" value={value.check} options={CHECKS} onChange={check => onChange({ ...value, check })} /></div>
+      <div><SegmentedControl label="Check" value={value.check} options={CHECKS.map(item => ({ ...item, text: segmentText(item.label) }))} onChange={check => onChange({ ...value, check })} /></div>
       <span>Programs</span>
       <WindowPicker windows={value.windows} {onOpenWindows} onChange={windows => onChange({ ...value, windows })} />
       {#if lists.length || value.lists.length || onOpenLists}

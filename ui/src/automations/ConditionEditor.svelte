@@ -2,6 +2,7 @@
   // One condition row, or an "any of" or "not" group with its children.
   import Button from "@karatala/ui/UiButton.svelte";
   import Dropdown from "@karatala/ui/UiDropdown.svelte";
+  import SegmentedControl from "@karatala/ui/UiSegmentedControl.svelte";
   import Icon from "@karatala/ui/UiIcon.svelte";
   import NumberStepper from "@karatala/ui/UiNumberStepper.svelte";
   import Self from "./ConditionEditor.svelte";
@@ -59,9 +60,9 @@
     <div class="row">
       <Dropdown label="Condition type" placeholder={condition.type} value={condition.type} options={TYPE_OPTIONS} onChange={value => { model.setConditionType(condition, value); onchange(); }} />
       {#if condition.type === "charging"}
-        <Dropdown label="Charging" value={condition.value ? "true" : "false"} options={CHARGING_OPTIONS} onChange={value => setValue(value === "true")} />
+        <SegmentedControl label="Charging" value={condition.value ? "true" : "false"} options={CHARGING_OPTIONS} onChange={value => setValue(value === "true")} />
       {:else if condition.type === "power-source"}
-        <Dropdown label="Power source" value={`${condition.value}`} options={POWER_OPTIONS} onChange={value => setValue(value)} />
+        <SegmentedControl label="Power source" value={`${condition.value}`} options={POWER_OPTIONS} onChange={value => setValue(value)} />
       {:else if number}
         <NumberStepper label={typeLabel} value={Number(condition.value) / number.scale} min={0} max={number.max} step={number.step} allowFractionalInput={number.decimals > 0} decimalPlaces={number.decimals} suffix={number.suffix} onchange={value => setValue(Math.round(value * number.scale))} />
       {:else}

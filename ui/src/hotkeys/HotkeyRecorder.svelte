@@ -90,7 +90,7 @@
           </div>
         {/if}
 
-        <SegmentedControl label="Recording mode" value={model.tab} options={[{ value: "auto", label: "Auto Detect" }, { value: "manual", label: "Manual Setup" }]} onChange={tab => model.setTab(tab)} />
+        <SegmentedControl label="Recording mode" value={model.tab} options={[{ value: "auto", label: "Auto Detect", text: "auto" }, { value: "manual", label: "Manual Setup", text: "manual" }]} onChange={tab => model.setTab(tab)} />
 
         {#if model.tab === "auto"}
           <section class="recorder-auto" aria-label="Auto Detect">

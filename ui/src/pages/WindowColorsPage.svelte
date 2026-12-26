@@ -9,6 +9,7 @@
   import { browserColorSampler } from "@karatala/ui/color-sampler.ts";
   import { useAppContext } from "../context";
   import WindowPicker from "../windows/WindowPicker.svelte";
+  import { segmentText } from "../fields/choices";
   import { pickProblem, programName, SOURCE_WORDS, type WindowColorRow, type WindowColorSource } from "../windowColors/colors";
 
   const { store } = useAppContext();
@@ -94,7 +95,7 @@
         </span>
         <span class="color-control">
           <SegmentedControl label={`Color of ${row.program}`} value={row.source} disabled={!!busy[row.program]}
-            options={[{ value: "auto", label: SOURCE_WORDS.auto }, { value: "picked", label: SOURCE_WORDS.picked, disabled: !!problem && row.source !== "picked" }, { value: "own", label: SOURCE_WORDS.own }]}
+            options={[{ value: "auto", label: SOURCE_WORDS.auto, text: segmentText(SOURCE_WORDS.auto) }, { value: "picked", label: SOURCE_WORDS.picked, disabled: !!problem && row.source !== "picked" }, { value: "own", label: SOURCE_WORDS.own }]}
             onChange={next => chooseSource(row, next as WindowColorSource)} />
           {#if row.color}
             <ColorPicker label={`Custom color of ${row.program}`} value={row.color} {colorSampler} onChange={next => void run(row.program, () => store.setWindowColor(row.program, next.toUpperCase()))} />

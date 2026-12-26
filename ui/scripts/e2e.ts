@@ -129,7 +129,7 @@ async function checkDropdowns(page: Page, where: string): Promise<void> {
 async function recordManual(page: Page, modifiers: string[], key: string, where: string): Promise<void> {
   await waitFor(() => page.eval<boolean>(`!!document.querySelector(".recorder")`), "hotkey recorder").catch(() => undefined);
   check(await page.eval<boolean>(`!!document.querySelector(".recorder")`), `${where}: hotkey recorder opens`);
-  await page.click(`[...document.querySelectorAll(".recorder button")].find(button => button.textContent.trim() === "Manual Setup")`, `${where}: Manual Setup tab`);
+  await page.click(`[...document.querySelectorAll(".recorder button")].find(button => button.getAttribute("aria-label") === "Manual Setup")`, `${where}: Manual Setup tab`);
   // The action may already have a hotkey, so a modifier can be on.
   for (const name of ["Shift", "Ctrl", "Win", "Alt"]) {
     const button = `[...document.querySelectorAll(".recorder-manual button")].find(button => button.textContent.trim() === "${name}")`;
@@ -441,7 +441,7 @@ async function checkExclusions(page: Page, row: (hotkey: string) => string, edit
   await chooseOption(page, "^NoMoveResize", "Exclusions: list");
   await page.click(`document.querySelector('.exclusions .ui-dropdown[aria-label="Add list"]')`, "Exclusions: Add a built-in list");
   await chooseOption(page, "^Taskbar", "Exclusions: built-in list");
-  await page.click(`[...document.querySelectorAll(".exclusions [role='radio'], .exclusions button")].find(button => button.textContent.trim() === "Either")`, "Exclusions: Either");
+  await page.click(`[...document.querySelectorAll(".exclusions [role='radio'], .exclusions button")].find(button => button.getAttribute("aria-label") === "Either")`, "Exclusions: Either");
   await page.click(`document.querySelector('.window-chip[data-value="exe:notepad.exe"] button')`, "Exclusions: remove a program");
   await save();
   check(await offWords(target) === "Off in: REAPER.exe, title \"My notes\", list NoMoveResize, list Taskbar", `Exclusions: the saved row names everything (${await offWords(target)})`);
@@ -536,8 +536,8 @@ async function checkWindowColors(page: Page): Promise<void> {
   const where = "Window colors";
   if (!(await openPage(page, where))) return;
   const row = (program: string) => `document.querySelector('[data-window-color="${program}"]')`;
-  const segment = (program: string, text: string) => `[...${row(program)}?.querySelectorAll("button") ?? []].find(button => button.textContent.trim() === "${text}")`;
-  const source = (program: string) => page.eval<string>(`[...${row(program)}?.querySelectorAll("button") ?? []].find(button => ["Auto", "From window", "Custom"].includes(button.textContent.trim()) && (button.getAttribute("aria-pressed") === "true" || button.getAttribute("aria-checked") === "true" || button.getAttribute("aria-selected") === "true"))?.textContent.trim() ?? ""`);
+  const segment = (program: string, text: string) => `[...${row(program)}?.querySelectorAll("button") ?? []].find(button => (button.getAttribute("aria-label") ?? button.textContent.trim()) === "${text}")`;
+  const source = (program: string) => page.eval<string>(`[...${row(program)}?.querySelectorAll("button") ?? []].find(button => ["Auto", "From window", "Custom"].includes(button.getAttribute("aria-label") ?? "") && (button.getAttribute("aria-pressed") === "true" || button.getAttribute("aria-checked") === "true" || button.getAttribute("aria-selected") === "true"))?.getAttribute("aria-label") ?? ""`);
   await waitFor(() => page.eval<boolean>(`document.querySelectorAll("[data-window-color]").length === 5`), `${where}: rows`);
   check(await page.eval<boolean>(`(() => { const rows = [...document.querySelectorAll(".window-colors .setting-row")]; return rows.length === 5 && getComputedStyle(rows[0]).backgroundColor !== getComputedStyle(rows[1]).backgroundColor; })()`), `${where}: one card, the first row has the zebra shade`);
   check(await source("code.exe") === "Auto" && await source("firefox.exe") === "From window" && await source("slack.exe") === "Custom", `${where}: each row shows its source (${await source("code.exe")}, ${await source("firefox.exe")}, ${await source("slack.exe")})`);
@@ -583,6 +583,30 @@ async function checkWindowColors(page: Page): Promise<void> {
   await page.eval(`document.activeElement?.blur()`);
 }
 
+/** Few choices are segments when they fit in the control column, more stay dropdowns; obvious ones are icons with a name; the control stays the same after a choice. */
+async function checkChoices(page: Page): Promise<void> {
+  const where = "Choices";
+  if (!(await openPage(page, "General"))) return;
+  const kind = (key: string) => page.eval<string>(`(() => { const box = document.querySelector('[data-field-key="${key}"] .choice-control'); return !box ? "none" : box.classList.contains("is-segments") ? "segments" : "dropdown"; })()`);
+  check(await kind("SettingsUi") === "segments" && await kind("NotificationPosition") === "segments", `${where}: Settings window and Position are segments (${await kind("SettingsUi")}, ${await kind("NotificationPosition")})`);
+  check(await kind("UIScalingPercent") === "dropdown" && await kind("DebugLevel") === "dropdown", `${where}: UI Scale and Debug Level with many choices stay dropdowns`);
+  // The real segments; the hidden copy for the measure is beside them.
+  const position = `document.querySelector('[data-field-key="NotificationPosition"] .choice-control > .ui-segmented-control')`;
+  check(await page.eval<boolean>(`(() => { const buttons = [...${position}.querySelectorAll('[role="radio"]')]; return buttons.length === 7 && buttons.every(button => button.querySelector("svg") && !button.textContent.trim() && button.getAttribute("aria-label")); })()`), `${where}: Position shows icons with a name for each place`);
+  check(await page.eval<boolean>(`[...document.querySelectorAll(".choice-control.is-segments")].every(box => box.scrollWidth <= box.clientWidth + 1 && box.getBoundingClientRect().right <= box.closest(".setting-control").getBoundingClientRect().right + 1)`), `${where}: segments are not cut and stay inside the control column`);
+  await page.click(`${position}.querySelector('[role="radio"][aria-label="Top left"]')`, `${where}: Position top left`);
+  await sleep(300);
+  check(await kind("NotificationPosition") === "segments" && await page.eval<boolean>(`${position}.querySelector('[aria-label="Top left"]').getAttribute("aria-checked") === "true"`), `${where}: after a choice Position is still segments and shows the choice`);
+  await page.eval(`${position}.querySelector('[role="radio"][aria-checked="true"]').focus()`);
+  await page.key("ArrowRight", "ArrowRight", 39);
+  await sleep(300);
+  check(await page.eval<boolean>(`${position}.querySelector('[aria-label="Top center"]').getAttribute("aria-checked") === "true" && document.activeElement?.getAttribute("aria-label") === "Top center"`), `${where}: the arrow key chooses the next place and keeps the focus`);
+  await page.send("Emulation.setDeviceMetricsOverride", { width: 560, height: 800, deviceScaleFactor: 1, mobile: false });
+  await sleep(400);
+  check(await page.eval<boolean>(`[...document.querySelectorAll(".choice-control.is-segments")].every(box => box.scrollWidth <= box.clientWidth + 1 && box.getBoundingClientRect().right <= document.documentElement.clientWidth)`), `${where}: in a narrow window no segment is cut`);
+  await page.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 800, deviceScaleFactor: 1, mobile: false });
+  await sleep(300);
+}
 async function openPage(page: Page, name: string): Promise<boolean> {
   const selector = `[...document.querySelectorAll(".nav-item")].find(item => item.textContent.trim() === ${JSON.stringify(name)})`;
   if (!(await page.click(selector, `navigation ${name}`))) return false;
@@ -655,7 +679,7 @@ async function main(): Promise<void> {
     check(/Alt/.test(switchShown) && /Shift/.test(switchShown) && !(await page.eval<boolean>(`!!document.querySelector('.setting-row[data-field-key="SwitchModifier"] input')`)), `Workspaces: Switch keys are keycaps, not a text field (${switchShown})`);
     if (await page.click(switchKeys, "Workspaces: Switch keys")) {
       await waitFor(() => page.eval<boolean>(`!!document.querySelector(".recorder")`), "recorder for Switch keys");
-      await page.click(`[...document.querySelectorAll(".recorder button")].find(button => button.textContent.trim() === "Manual Setup")`, "Switch keys: Manual Setup tab");
+      await page.click(`[...document.querySelectorAll(".recorder button")].find(button => button.getAttribute("aria-label") === "Manual Setup")`, "Switch keys: Manual Setup tab");
       check(await page.eval<boolean>(`![...document.querySelectorAll(".recorder button")].some(button => /More options|Custom modifier/.test(button.textContent))`), "Switch keys: the recorder has no hotkey options");
       await page.click(`[...document.querySelectorAll(".recorder-manual button")].find(button => button.textContent.trim() === "Shift")`, "Switch keys: Shift off");
       await page.click(`[...document.querySelectorAll(".recorder-manual button")].find(button => button.textContent.trim() === "Ctrl")`, "Switch keys: Ctrl on");
@@ -669,7 +693,7 @@ async function main(): Promise<void> {
     const stickyKey = `document.querySelector('.setting-row[data-field-key="StickyResizeModifier"] .hotkey-assign')`;
     if (await page.click(stickyKey, "WinDrag: Sticky resize modifier")) {
       await waitFor(() => page.eval<boolean>(`!!document.querySelector(".recorder")`), "recorder for the held key");
-      await page.click(`[...document.querySelectorAll(".recorder button")].find(button => button.textContent.trim() === "Manual Setup")`, "Held key: Manual Setup tab");
+      await page.click(`[...document.querySelectorAll(".recorder button")].find(button => button.getAttribute("aria-label") === "Manual Setup")`, "Held key: Manual Setup tab");
       await page.click(`[...document.querySelectorAll(".recorder-manual button")].find(button => button.textContent.trim() === "RCtrl")`, "Held key: RCtrl");
       await page.click(`[...document.querySelectorAll(".recorder button")].find(button => button.textContent.trim() === "Save")`, "Held key: Save");
       await sleep(400);
@@ -686,7 +710,7 @@ async function main(): Promise<void> {
     // Risky keys: the left button alone is blocked with the reason. Mouse buttons 4 and 5 alone save without Allow risky keys in the mini keyboard checks below.
     if (await page.click(assign, "Risky keys: hotkey button for LButton")) {
       await waitFor(() => page.eval<boolean>(`!!document.querySelector(".recorder")`), "hotkey recorder");
-      await page.click(`[...document.querySelectorAll(".recorder button")].find(button => button.textContent.trim() === "Manual Setup")`, "Risky keys: Manual Setup tab");
+      await page.click(`[...document.querySelectorAll(".recorder button")].find(button => button.getAttribute("aria-label") === "Manual Setup")`, "Risky keys: Manual Setup tab");
       // The action already has Ctrl + Alt + K, so its modifiers are on: turn them off for the key alone.
       for (const name of ["Shift", "Ctrl", "Win", "Alt"]) {
         const button = `[...document.querySelectorAll(".recorder-manual button")].find(button => button.textContent.trim() === "${name}")`;
@@ -760,6 +784,7 @@ async function main(): Promise<void> {
     await checkPluginEditor(page);
     await checkAutomationAction(page);
     await checkWindowColors(page);
+    await checkChoices(page);
     // A long page in a short window: the page title stays at the top.
     await openPage(page, "General");
     await checkTrayEditor(page);
@@ -791,7 +816,7 @@ async function main(): Promise<void> {
     }
     if (await page.click(addOn, "Mini keyboard: + hotkey for keyboard checks")) {
       await waitFor(() => page.eval<boolean>(`!!document.querySelector(".recorder")`), "hotkey recorder").catch(() => undefined);
-      await page.click(`[...document.querySelectorAll(".recorder button")].find(button => button.textContent.trim() === "Manual Setup")`, "Mini keyboard: Manual Setup tab");
+      await page.click(`[...document.querySelectorAll(".recorder button")].find(button => button.getAttribute("aria-label") === "Manual Setup")`, "Mini keyboard: Manual Setup tab");
       await pickKey(page, "G", "Mini keyboard arrows");
       for (const [arrow, code, expected] of [["ArrowRight", 39, "H"], ["ArrowUp", 38, "Y"], ["ArrowLeft", 37, "T"], ["ArrowDown", 40, "G"]] as [string, number, string][]) {
         await page.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: arrow, code: arrow, windowsVirtualKeyCode: code });
