@@ -291,6 +291,23 @@ pub fn send_mask() -> Result<(), String> {
     send(&mask_inputs())
 }
 
+/// Sends a key together with one modifier key, for example Ctrl+C, also while the user holds other modifier keys for a hotkey. Those go up for the moment and come down again, so the program sees only the two keys.
+pub fn send_chord(modifier: Key, key: Key) -> Result<(), String> {
+    let wanted = modifier.modifier_kind();
+    let held: Vec<Key> = Key::all().into_iter().filter(|other| other.is_sided_modifier() && code_of(*other).is_some_and(|(code, _)| unsafe { GetAsyncKeyState(code as i32) } < 0)).collect();
+    let (same, others): (Vec<Key>, Vec<Key>) = held.into_iter().partition(|other| other.modifier_kind() == wanted);
+    let mut inputs: Vec<Input> = others.iter().filter_map(|other| key_input(*other, false)).collect();
+    if same.is_empty() {
+        inputs.extend(key_input(modifier, true));
+    }
+    inputs.extend([true, false].into_iter().filter_map(|pressed| key_input(key, pressed)));
+    if same.is_empty() {
+        inputs.extend(key_input(modifier, false));
+    }
+    inputs.extend(others.iter().filter_map(|other| key_input(*other, true)));
+    send(&inputs)
+}
+
 /// Sends one press and release of a key, with the modifier keys as they are.
 pub fn tap_key(key: Key) -> Result<(), String> {
     let inputs: Vec<Input> = [true, false].into_iter().filter_map(|pressed| key_input(key, pressed)).collect();
