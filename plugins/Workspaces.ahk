@@ -320,7 +320,7 @@ class Workspaces extends AKPlugin {
     if (patterns.Length && patterns[1].HasOwnProp("problem"))
       problem := patterns[1].problem
     else if (patterns.Length) {
-      for window in WindowPatterns.OpenWindows() {
+      for window in WindowReader.OpenWindows() {
         if (WindowPatterns.Matches(patterns, window.hwnd, WindowReader) && matches.Length < 50)
           matches.Push(window.title)
       }
