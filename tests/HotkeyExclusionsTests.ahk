@@ -139,6 +139,25 @@ class HotkeyExclusionsTests {
       Yunit.Assert(windows.reads = 1, "one property is read once")
    }
 
+   ; 2026-12-26: " +" joins patterns of one entry, title~ is a regular expression. Old entries with + or & in a title read as before.
+   T01b_JoinedPatternsAndExpressions() {
+      windows := ExclusionWindowsFake()
+      joined := WindowPatterns.Parse(["exe:notepad.exe +title:план"])
+      Yunit.Assert(joined.Length = 1 && joined[1].kind = "all" && WindowPatterns.Matches(joined, 2, windows) && !WindowPatterns.Matches(joined, 1, windows), "all parts must fit")
+      Yunit.Assert(!WindowPatterns.Matches(WindowPatterns.Parse(["exe:notepad.exe +title:Song"]), 2, windows), "one part that does not fit")
+      Yunit.Assert(WindowPatterns.Text(joined[1]) = "exe:notepad.exe +title:план" && WindowPatterns.Narrowness(joined[1]) = 2, "the text and the narrowness")
+      for text in ["title:Rock + Roll", "title:Tom & Jerry", "title:a +b:c"] {
+         patterns := WindowPatterns.Parse([text])
+         Yunit.Assert(patterns.Length = 1 && patterns[1].kind = "title" && WindowPatterns.Text(patterns[1]) = text, "an old entry stays one title: " text)
+      }
+      Yunit.Assert(WindowPatterns.Matches(WindowPatterns.Parse(["title~:^план\.txt"]), 2, windows) && !WindowPatterns.Matches(WindowPatterns.Parse(["title~:^Notepad"]), 2, windows), "an expression, without case")
+      broken := WindowPatterns.Parse(["title~:(unclosed", "exe:reaper.exe"])
+      Yunit.Assert(broken[1].HasOwnProp("problem") && !WindowPatterns.Matches([broken[1]], 2, windows) && WindowPatterns.Matches(broken, 1, windows), "a broken expression fits nothing and the other entries still work")
+      Yunit.Assert(WindowLists.Write(["title~:(unclosed"]).problem != "" && WindowLists.Write(["exe:a.exe +title:b"]).text = "exe:a.exe +title:b", "a broken expression is not saved; a joined entry is")
+      best := WindowPatterns.Best(WindowPatterns.Parse(["exe:notepad.exe", "exe:notepad.exe +title:план", "class:Notepad"]), 2, windows)
+      Yunit.Assert(best && best.kind = "all", "the narrowest entry wins")
+   }
+
    T02_BlocklistsUseTheSameMatcher() {
       app := ExclusionAppFake(, , Map("Audio", "exe:reaper.exe, title:План", "Empty", ""))
       Yunit.Assert(app.IsInBlocklist("Audio", 1) && app.IsInBlocklist("Audio", 2) && !app.IsInBlocklist("Empty", 1) && !app.IsInBlocklist("Missing", 1))

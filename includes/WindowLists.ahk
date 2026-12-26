@@ -12,6 +12,12 @@ class WindowLists {
     "AllWorkspaces", "Used by Workspaces: these programs are on all workspaces. They never go away and never ask in the dock."
   )
 
+  ; OnWorkspace1 to OnWorkspace8: a new window of these programs opens on that workspace (Workspaces). The window menu of the dock and the overview makes them. Not in the default config: a list comes when it gets its first window.
+  static __New() {
+    loop 8
+      this.FIXED["OnWorkspace" A_Index] := "Used by Workspaces: a new window of these programs opens on workspace " A_Index "."
+  }
+
   ; Lists of the windows of Windows itself. They come with the app and are not in the config: the user cannot change, rename or delete them, and an update can change them.
   ; These windows are on all workspaces, and a program cannot move or resize them well. Code, hotkeys and actions use them by name, as the lists of [BLOCKLISTS].
   static BUILT_IN := Map(
@@ -69,8 +75,11 @@ class WindowLists {
         return {text: "", problem: "A window list can hold only texts."}
       if (RegExMatch(entry, "[,\r\n]"))
         return {text: "", problem: "A window list cannot have a comma in its text: " entry}
-      for pattern in WindowPatterns.Parse([entry])
-        listText .= (listText = "" ? "" : ", ") pattern.kind ":" pattern.text
+      for pattern in WindowPatterns.Parse([entry]) {
+        if (pattern.HasOwnProp("problem"))
+          return {text: "", problem: pattern.problem}
+        listText .= (listText = "" ? "" : ", ") WindowPatterns.Text(pattern)
+      }
     }
     return this.IsSavable(listText) ? {text: listText, problem: ""} : {text: "", problem: "The config file cannot keep all letters of these windows. Use another part of the title or path."}
   }

@@ -6,7 +6,7 @@ import type { FromHost, ToHost } from "./host.ts";
 import { frameWidth, quickIconId, type Item, type Option, type QuickItem, type Rect, type Settings } from "./model.ts";
 
 const spots: [number, number][] = [[1, 0], [2, 0], [2, 1], [2, 2], [1, 2], [0, 2], [0, 1], [0, 0]];
-type Example = { id: number; workspace: number; title: string; app: string; place: Rect; minimized?: boolean; pinned?: boolean; maximized?: boolean; everywhere?: boolean; always?: boolean };
+type Example = { id: number; workspace: number; title: string; app: string; place: Rect; minimized?: boolean; pinned?: boolean; maximized?: boolean; everywhere?: boolean; always?: boolean; ruled?: number };
 const place = (left: number, top: number, width: number, height: number): Rect => ({ left, top, width, height });
 let windows: Example[] = [
   { workspace: 1, title: "Editor - overview.ts", app: "Editor.exe", place: place(0, 0, 0.5, 0.97) },
@@ -70,7 +70,7 @@ function state(): FromHost {
     const workspace = example.everywhere ? active : example.workspace;
     const origin = cell(...spots[workspace - 1]!), part = example.maximized ? place(0, 0, 1, 1) : example.place;
     const rect = { left: origin.left + part.left * origin.width, top: origin.top + part.top * origin.height, width: part.width * origin.width, height: part.height * origin.height };
-    return { id: example.id, workspace, title: example.title, rect, minimized: Boolean(example.minimized), pinned: Boolean(example.pinned), full: Boolean(example.maximized), framed: !example.maximized, focused: example.id === focused, labelled: true, covered: false, maximized: Boolean(example.maximized), everywhere: Boolean(example.everywhere), always: Boolean(example.always), app: example.app };
+    return { id: example.id, workspace, title: example.title, rect, minimized: Boolean(example.minimized), pinned: Boolean(example.pinned), full: Boolean(example.maximized), framed: !example.maximized, focused: example.id === focused, labelled: true, covered: false, maximized: Boolean(example.maximized), everywhere: Boolean(example.everywhere), always: Boolean(example.always), ruled: example.ruled ?? 0, app: example.app };
   });
   const settings: Settings = { middle: option("MiddleClickAction") as Settings["middle"], shiftMiddle: "pin", quickKey: "LControl", stickyKey: "LShift", color: "#2080dd", pinned: "#aaccff", outline: Boolean(option("OutlineActiveWindow")), buttons: ["move", "pin", "minimize", "maximize", "close"], menuOpen: option("OverviewMenuOpen") as Settings["menuOpen"], options };
   drawPictures(spots.map(spot => cell(...spot)), items);
@@ -106,6 +106,7 @@ function run({ name, id, workspace, value, color }: Extract<ToHost, { type: "com
   else if (name === "pin" && target) target.pinned = !target.pinned;
   else if (name === "everywhere" && target) { target.everywhere = !target.everywhere; target.workspace = active; }
   else if (name === "everywhereProgram" && target) { const always = !target.always; for (const example of windows.filter(entry => entry.app === target.app)) { example.always = always; example.everywhere = always; example.workspace = active; } }
+  else if (name === "workspaceProgram" && target) { const ruled = target.ruled ? 0 : target.workspace; for (const example of windows.filter(entry => entry.app === target.app)) example.ruled = ruled; }
   else if (name === "maximize" && target) target.maximized = !target.maximized;
   else if (name === "move" && target) { target.workspace = Number(value); target.everywhere = false; }
   else if (name === "move-all") for (const example of inWorkspace(workspace)) example.workspace = Number(value);

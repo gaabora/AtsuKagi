@@ -92,6 +92,8 @@ class Workspaces extends AKPlugin {
     this._switcher.OnLog := (text) => this.outputDebugLine(AKPlugin.LOG_INFO, text)
     this._everywhereText := "", this._everywhereFound := Map()
     this._switcher.IsEverywhere := ObjBindMethod(this, "_isProgramEverywhere")
+    this._rulesText := "", this._rulesFound := Map(), this._rules := []
+    this._switcher.RuleOf := ObjBindMethod(this, "_workspaceRuleOf")
     if (FileExist(this._statePath))
       this._switcher.Restore(FileRead(this._statePath, "UTF-8"))
     ; The monitors can differ from the last run.
@@ -115,6 +117,8 @@ class Workspaces extends AKPlugin {
     this._dock.OnOverview := ObjBindMethod(this, "ToggleWorkspaceOverview")
     this._dock.OnProgramEverywhere := this._overview.OnProgramEverywhere := ObjBindMethod(this, "_toggleProgram")
     this._dock.IsProgramEverywhere := this._overview.IsProgramEverywhere := ObjBindMethod(this, "_isProgramEverywhere")
+    this._dock.OnProgramWorkspace := this._overview.OnProgramWorkspace := ObjBindMethod(this, "_toggleProgramWorkspace")
+    this._dock.ProgramWorkspaceOf := this._overview.ProgramWorkspaceOf := ObjBindMethod(this, "_workspaceRuleOf")
     this._applyDock()
     if (this.Config["TrayIcon"])
       this._tray.Start()
@@ -222,6 +226,94 @@ class Workspaces extends AKPlugin {
     return this._everywhereFound[windowHwnd]
   }
 
+  ; The workspace of the window lists OnWorkspace1 to OnWorkspace8, or 0. The narrowest entry wins, at the same narrowness the lower number. The answer for a window is kept until a list changes; fresh reads it again (its title changed).
+  _workspaceRuleOf(windowHwnd, fresh:=false) {
+    lists := this.App.Config.Has("BLOCKLISTS") ? this.App.Config["BLOCKLISTS"] : Map()
+    text := ""
+    loop 8
+      text .= (lists.Has("OnWorkspace" A_Index) ? "" lists["OnWorkspace" A_Index] : "") "`n"
+    if (text != this._rulesText || this._rulesFound.Count > 1000) {
+      this._rulesText := text, this._rulesFound := Map(), this._rules := []
+      loop 8
+        this._rules.Push(WindowPatterns.ParseList(StrSplit(text, "`n")[A_Index]))
+    }
+    if (Trim(text, "`n") = "" || !windowHwnd)
+      return 0
+    if (fresh || !this._rulesFound.Has(windowHwnd)) {
+      found := 0, best := 0
+      for workspace, patterns in this._rules {
+        if ((pattern := WindowPatterns.Best(patterns, windowHwnd, WindowReader)) && (!best || WindowPatterns.Narrowness(pattern) > WindowPatterns.Narrowness(best)))
+          found := workspace, best := pattern
+      }
+      this._rulesFound[windowHwnd] := found
+    }
+    return this._rulesFound[windowHwnd]
+  }
+
+  ; The entry of a window for a rule: the program, and for a program that runs many different programs (a script host, a runtime, a web view) also the title.
+  static SHARED_PROGRAMS := ["AutoHotkey.exe", "AutoHotkey32.exe", "AutoHotkey64.exe", "AutoHotkeyUX.exe", "python.exe", "pythonw.exe", "node.exe", "bun.exe", "deno.exe", "java.exe", "javaw.exe", "electron.exe", "msedgewebview2.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe", "rundll32.exe", "dllhost.exe", "ApplicationFrameHost.exe"]
+  static RuleEntry(program, title) {
+    for shared in Workspaces.SHARED_PROGRAMS {
+      if (shared = program && Trim(title) != "")
+        return "exe:" program " +title:" StrReplace(Trim(title), ",", " ")
+    }
+    return "exe:" program
+  }
+
+  ; The entries of a list without the given ones, and if the entry was there.
+  _listWithout(listName, entry, &had) {
+    lists := this.App.Config.Has("BLOCKLISTS") ? this.App.Config["BLOCKLISTS"] : Map()
+    entries := [], had := false
+    if (!lists.Has(listName))
+      return 0
+    for pattern in WindowPatterns.ParseList("" lists[listName]) {
+      if (WindowPatterns.Text(pattern) = entry)
+        had := true
+      else
+        entries.Push(WindowPatterns.Text(pattern))
+    }
+    return entries
+  }
+
+  _saveList(listName, entries) {
+    lists := this.App.Config.Has("BLOCKLISTS") ? this.App.Config["BLOCKLISTS"] : Map()
+    this.App.SaveWindowList(lists.Has(listName) ? listName : "", listName, jsongo.Stringify(entries))
+  }
+
+  ; One rule for each program: on all workspaces, on one workspace or none. This takes the entry out of the workspace lists, except keep.
+  _dropWorkspaceRules(entry, keep:=0) {
+    loop 8 {
+      if (A_Index != keep && (entries := this._listWithout("OnWorkspace" A_Index, entry, &had)) && had)
+        this._saveList("OnWorkspace" A_Index, entries)
+    }
+  }
+
+  ; "Always open on this workspace": the program of the window goes into the list of its workspace, or out of it.
+  _toggleProgramWorkspace(windowHwnd) {
+    root := windowHwnd ? this._windows.RootOf(windowHwnd) : 0
+    program := "", title := ""
+    try program := WinGetProcessName(root), title := WinGetTitle(root)
+    workspace := this._switcher.WorkspaceOf(root)
+    if (program = "" || workspace < 1 || this._windows.ProcessOf(root) = ProcessExist())
+      return
+    entry := Workspaces.RuleEntry(program, title), listName := "OnWorkspace" workspace
+    entries := this._listWithout(listName, entry, &had)
+    if (!had && (entries := this._listWithout(listName, "exe:" program, &hadProgram)) && hadProgram)
+      entry := "exe:" program, had := true
+    if (had)
+      this._saveList(listName, entries)
+    else {
+      this._dropWorkspaceRules(entry, workspace)
+      if ((everywhere := this._listWithout(Workspaces.EVERYWHERE_LIST, entry, &wasEverywhere)) && wasEverywhere)
+        this._saveList(Workspaces.EVERYWHERE_LIST, everywhere), this._switcher.SetEverywhere(root, false)
+      entries := entries ? entries : []
+      entries.Push(entry)
+      this._saveList(listName, entries)
+    }
+    this._dock.Refresh()
+    this.outputDebugLine(AKPlugin.LOG_INFO, entry (had ? " opens on any workspace again" : " opens on workspace " workspace), Map("source", "Workspaces"))
+  }
+
   ; The program of the window goes into the list AllWorkspaces, or out of it. Its windows follow at once: a window that is away comes back. withTip: a short note near the pointer, without the focus.
   _toggleProgram(windowHwnd, withTip:=false) {
     root := windowHwnd ? this._windows.RootOf(windowHwnd) : 0
@@ -241,7 +333,7 @@ class Workspaces extends AKPlugin {
         entries.Push(Trim(entry))
     }
     if (!isRemoved)
-      entries.Push("exe:" program)
+      entries.Push("exe:" program), this._dropWorkspaceRules("exe:" program)
     this.App.SaveWindowList(Workspaces.EVERYWHERE_LIST, Workspaces.EVERYWHERE_LIST, jsongo.Stringify(entries))
     isStill := this._isProgramEverywhere(root)
     for window in this._switcher.Read() {

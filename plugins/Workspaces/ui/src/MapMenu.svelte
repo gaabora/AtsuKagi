@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { mdiClose, mdiEarth, mdiEarthOff, mdiEarthPlus, mdiEarthRemove, mdiPin, mdiPinOff, mdiViewGridOutline, mdiWindowMinimize, mdiWindowRestore } from "@mdi/js";
+  import { mdiClose, mdiEarth, mdiEarthOff, mdiEarthPlus, mdiEarthRemove, mdiMapMarker, mdiMapMarkerOff, mdiPin, mdiPinOff, mdiViewGridOutline, mdiWindowMinimize, mdiWindowRestore } from "@mdi/js";
   import UiButton from "@karatala/ui/UiButton.svelte";
   import UiContextAction from "@karatala/ui/UiContextAction.svelte";
   import UiContextMenu from "@karatala/ui/UiContextMenu.svelte";
@@ -32,6 +32,7 @@
       <UiContextAction label={item.pinned ? "Do not keep on top" : "Keep on top"} caption={item.pinned ? "Unpin" : "Pin"} onclick={run("pin")}><UiIcon path={item.pinned ? mdiPinOff : mdiPin} size={16} /></UiContextAction>
       <UiContextAction label={item.everywhere ? "Only on this workspace" : "Show on all workspaces"} caption={item.everywhere ? "Here only" : "Everywhere"} onclick={run("everywhere")}><UiIcon path={item.everywhere ? mdiEarthOff : mdiEarth} size={16} /></UiContextAction>
       <UiContextAction label={item.always ? "Not always on all workspaces for this program" : "Always on all workspaces for this program"} caption={item.always ? "Program: not always" : "Program: always"} onclick={run("everywhereProgram")}><UiIcon path={item.always ? mdiEarthRemove : mdiEarthPlus} size={16} /></UiContextAction>
+      <UiContextAction label={item.ruled ? (item.ruled === cell.workspace ? "Do not always open on this workspace" : `Do not always open on workspace ${item.ruled}`) : "Always open on this workspace"} caption={item.ruled ? "Opens anywhere" : "Opens here"} onclick={run("workspaceProgram")}><UiIcon path={item.ruled ? mdiMapMarkerOff : mdiMapMarker} size={16} /></UiContextAction>
       <UiContextAction label="Close" tone="danger" onclick={run("close")}><UiIcon path={mdiClose} size={16} /></UiContextAction>
     </div>
     <div class="ui-context-separator" role="separator"></div>

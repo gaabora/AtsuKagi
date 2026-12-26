@@ -985,7 +985,7 @@ class AKApp extends AKBase {
       for listName, listText in source {
         windowTexts := []
         for pattern in WindowPatterns.ParseList(listText)
-          windowTexts.Push(pattern.kind ":" pattern.text)
+          windowTexts.Push(WindowPatterns.Text(pattern))
         list := Map("name", "" listName, "windows", windowTexts, "usedBy", WindowLists.FIXED.Get("" listName, ""))
         if (source = WindowLists.BUILT_IN)
           list["usedBy"] := "Built in: windows of Windows itself. They come with the app and cannot change.", list["builtIn"] := true

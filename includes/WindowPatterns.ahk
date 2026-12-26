@@ -5,23 +5,63 @@
 ;   class:ClassName    - the window class. A text without a prefix is a class name too
 ;   path:part          - a part of the full program path
 ;   title:part         - a part of the window title
-; Upper and lower case are the same. This is the one matcher of the app: [BLOCKLISTS] and the window exclusions of hotkeys use it.
+;   title~:expression  - a regular expression on the title. A comma separates entries, so write \x2C for a comma in it
+; Upper and lower case are the same. A space and + before another pattern join both in one entry: all of them must fit, for example "exe:bun.exe +title:Rachana". A + without a known kind and a colon after it stays text, so old entries with + or & in a title read as before.
+; This is the one matcher of the app: [BLOCKLISTS], the window exclusions of hotkeys and the window rules of Workspaces use it.
 class WindowPatterns {
-  ; Array of texts -> Array of {kind, text}. Empty entries are skipped.
+  static KINDS := "exe|class|path|title~|title"
+
+  ; Array of texts -> Array of {kind, text}, and for an entry of several patterns {kind: "all", text, parts}. A regular expression with an error gets problem and fits no window. Empty entries are skipped.
   static Parse(entries) {
     patterns := []
     for entry in entries {
-      entryText := Trim("" entry)
-      kind := "class"
-      if (RegExMatch(entryText, "is)^(exe|class|path|title):(.*)$", &match)) {
-        kind := StrLower(match[1])
-        entryText := Trim(match[2])
+      parts := []
+      for partText in StrSplit(RegExReplace(Trim("" entry), "is)\s+\+\s*(?=(?:" this.KINDS "):)", "`n"), "`n") {
+        if (part := this._parsePart(partText))
+          parts.Push(part)
       }
-      if (entryText != "")
-        patterns.Push({kind: kind, text: entryText})
+      if (parts.Length = 1)
+        patterns.Push(parts[1])
+      else if (parts.Length > 1) {
+        pattern := {kind: "all", parts: parts}
+        pattern.text := this.Text(pattern)
+        for part in parts {
+          if (part.HasOwnProp("problem"))
+            pattern.problem := part.problem
+        }
+        patterns.Push(pattern)
+      }
     }
     return patterns
   }
+
+  static _parsePart(partText) {
+    partText := Trim(partText), kind := "class"
+    if (RegExMatch(partText, "is)^(" this.KINDS "):(.*)$", &match))
+      kind := StrLower(match[1]), partText := Trim(match[2])
+    if (partText = "")
+      return 0
+    part := {kind: kind, text: partText}
+    if (kind = "title~") {
+      try RegExMatch("", "i)" partText)
+      catch as err
+        part.problem := "The expression " partText " has an error: " err.Message
+    }
+    return part
+  }
+
+  ; The text of one pattern, as the config keeps it.
+  static Text(pattern) {
+    if (pattern.kind != "all")
+      return pattern.kind ":" pattern.text
+    text := ""
+    for part in pattern.parts
+      text .= (text = "" ? "" : " +") part.kind ":" part.text
+    return text
+  }
+
+  ; How narrow a pattern is: the number of its parts. A narrower rule wins over a wider one.
+  static Narrowness(pattern) => pattern.kind = "all" ? pattern.parts.Length : 1
 
   ; The text of one [BLOCKLISTS] entry: patterns with commas between them.
   static ParseList(listText) => this.Parse(StrSplit("" listText, ","))
@@ -32,16 +72,44 @@ class WindowPatterns {
       return false
     known := Map()
     for pattern in patterns {
-      kind := pattern.kind
-      if (!known.Has(kind))
-        known[kind] := kind = "exe" ? windows.Program(hwnd) : kind = "path" ? windows.Path(hwnd) : kind = "title" ? windows.Title(hwnd) : windows.ClassName(hwnd)
-      value := known[kind]
-      if (value = "")
-        continue
-      if (kind = "path" || kind = "title" ? InStr(value, pattern.text, "Locale") : StrCompare(value, pattern.text, "Locale") = 0)
+      if (this._fits(pattern, hwnd, windows, known))
         return true
     }
     return false
+  }
+
+  ; The first of the narrowest patterns that fit the window, or 0.
+  static Best(patterns, hwnd, windows) {
+    best := 0, known := Map()
+    if (!hwnd)
+      return 0
+    for pattern in patterns {
+      if ((!best || this.Narrowness(pattern) > this.Narrowness(best)) && this._fits(pattern, hwnd, windows, known))
+        best := pattern
+    }
+    return best
+  }
+
+  static _fits(pattern, hwnd, windows, known) {
+    kind := pattern.kind
+    if (kind = "all") {
+      for part in pattern.parts {
+        if (!this._fits(part, hwnd, windows, known))
+          return false
+      }
+      return true
+    }
+    if (kind = "title~" && pattern.HasOwnProp("problem"))
+      return false
+    read := kind = "title~" ? "title" : kind
+    if (!known.Has(read))
+      known[read] := read = "exe" ? windows.Program(hwnd) : read = "path" ? windows.Path(hwnd) : read = "title" ? windows.Title(hwnd) : windows.ClassName(hwnd)
+    value := known[read]
+    if (value = "")
+      return false
+    if (kind = "title~")
+      return RegExMatch(value, "i)" pattern.text) > 0
+    return kind = "path" || kind = "title" ? InStr(value, pattern.text, "Locale") : StrCompare(value, pattern.text, "Locale") = 0
   }
 
   ; One entry per program for the settings page: Map("program", "title", "pattern"). windowList is an Array of {program, title}, the front window first.

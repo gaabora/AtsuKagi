@@ -43,6 +43,9 @@ class WorkspaceDock {
   ; (windowHwnd) puts the program of the window on all workspaces, or takes it off. IsProgramEverywhere(windowHwnd) tells which it is.
   OnProgramEverywhere := 0
   IsProgramEverywhere := 0
+  ; (windowHwnd) puts the program of the window into the window rule of its workspace, or takes it out. ProgramWorkspaceOf(windowHwnd) gives the workspace of its rule, or 0.
+  OnProgramWorkspace := 0
+  ProgramWorkspaceOf := 0
   ; Magnify: the size of the icon under the pointer, in percent of Size. 100 is off. OverviewButton: the first button opens the overview.
   ; View: "Icons", or "Stage": live pictures of the windows, and the window under the pointer comes above the others after StageDelay ms. StageSize: the width of a picture in pixels.
   Settings := {Edge: "left", Size: 40, AutoHide: true, Magnify: 150, Glass: true, OverviewButton: true, View: "Icons", StageSize: 160, StageDelay: 200, DeskColor: "Icon"}
@@ -993,6 +996,13 @@ class WorkspaceDock {
         commands.Add("Always for this program", (*) => this.OnProgramEverywhere.Call(windowHwnd))
         if (this.IsProgramEverywhere && this.IsProgramEverywhere.Call(windowHwnd))
           commands.Check("Always for this program")
+      }
+      if (this.OnProgramWorkspace && entry.Workspace >= 1) {
+        ruled := this.ProgramWorkspaceOf ? this.ProgramWorkspaceOf.Call(windowHwnd) : 0
+        label := ruled && ruled != entry.Workspace ? "Always open on " StrReplace(this._workspaceName(ruled), "&", "&&") : "Always open on this workspace"
+        commands.Add(label, (*) => this.OnProgramWorkspace.Call(windowHwnd))
+        if (ruled)
+          commands.Check(label)
       }
       targets := Menu()
       loop 8 {

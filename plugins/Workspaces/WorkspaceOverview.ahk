@@ -30,6 +30,9 @@ class WorkspaceOverview {
   ; (windowHwnd) puts the program of the window on all workspaces, or takes it off. IsProgramEverywhere(windowHwnd) tells which it is.
   OnProgramEverywhere := 0
   IsProgramEverywhere := 0
+  ; (windowHwnd) puts the program of the window into the window rule of its workspace, or takes it out. ProgramWorkspaceOf(windowHwnd) gives the workspace of its rule, or 0.
+  OnProgramWorkspace := 0
+  ProgramWorkspaceOf := 0
   ; The items of the quick panel (WorkspaceQuick), or 0.
   Quick := 0
 
@@ -269,7 +272,7 @@ class WorkspaceOverview {
       item := this._items[this._items.Length - A_Index + 1]
       if (!item.Hwnd)
         continue
-      items.Push(Map("id", item.Hwnd, "workspace", item.Workspace, "rect", this._pageRect(this._toScreen(camera, this._itemRect(item))), "title", item.Title, "minimized", item.Window.Minimized, "pinned", item.Pinned, "full", item.Full, "framed", item.Framed, "focused", item.Hwnd = this._switcher.LastFocusOf(item.Workspace), "labelled", item.Labelled, "covered", item.HasOwnProp("Covered"), "maximized", item.Window.Maximized, "everywhere", item.Window.Everywhere, "always", this.IsProgramEverywhere && this.IsProgramEverywhere.Call(item.Hwnd) ? 1 : 0, "app", item.App))
+      items.Push(Map("id", item.Hwnd, "workspace", item.Workspace, "rect", this._pageRect(this._toScreen(camera, this._itemRect(item))), "title", item.Title, "minimized", item.Window.Minimized, "pinned", item.Pinned, "full", item.Full, "framed", item.Framed, "focused", item.Hwnd = this._switcher.LastFocusOf(item.Workspace), "labelled", item.Labelled, "covered", item.HasOwnProp("Covered"), "maximized", item.Window.Maximized, "everywhere", item.Window.Everywhere, "always", this.IsProgramEverywhere && this.IsProgramEverywhere.Call(item.Hwnd) ? 1 : 0, "ruled", this.ProgramWorkspaceOf ? this.ProgramWorkspaceOf.Call(item.Hwnd) : 0, "app", item.App))
     }
     settings := Map("middle", this._settings.Middle, "shiftMiddle", this._settings.ShiftMiddle, "quickKey", this._settings.QuickKey, "stickyKey", this._settings.StickyKey, "color", "#" this._settings.Color, "pinned", "#" this._settings.Pinned, "outline", this._settings.Outline ? 1 : 0, "buttons", this._settings.Buttons, "options", this._settings.Options, "menuOpen", this._settings.HasOwnProp("MenuOpen") ? this._settings.MenuOpen : "Click")
     state := Map("cells", cells, "height", this._screen.Height, "center", this._pageRect(this._toScreen(camera, this._planeRect(1, 1))), "items", items, "settings", settings)
@@ -515,6 +518,9 @@ class WorkspaceOverview {
       case "everywhereProgram":
         if (this.OnProgramEverywhere)
           this.OnProgramEverywhere.Call(item.Hwnd)
+      case "workspaceProgram":
+        if (this.OnProgramWorkspace)
+          this.OnProgramWorkspace.Call(item.Hwnd)
       case "maximize":
         this._windows.SetMaximized(item.Hwnd, !item.Window.Maximized)
         this._switcher.Refit(item.Hwnd)

@@ -634,6 +634,29 @@ class WorkspacesTests {
     Yunit.Assert(switcher.WorkspaceOf(6) = 6, "after a start of Haribol the guess is allowed: " switcher.WorkspaceOf(6))
   }
 
+  ; "Always open on this workspace": a rule of the user wins over the parent and the closed windows. A title that comes later is checked once.
+  T41_AWindowRuleDecidesFirst() {
+    windows := FakeWindows(1)
+    switcher := WorkspaceSwitcher(windows)
+    switcher.RuleOf := (windowHwnd, fresh := false) => InStr(windows.TitleOf(windowHwnd), "Mixer") ? 6 : 0
+    windows.Open(2, 0, "Code.exe|Chrome_WidgetWin_1", 800)
+    switcher.Read()
+    windows.Parents[900] := [800]
+    windows.Open(3, 0, "bun.exe|Window Class", 900), windows.Find(3).Title := "Mixer"
+    switcher.Read()
+    Yunit.Assert(switcher.WorkspaceOf(3) = 6 && switcher.Active = 1, "the rule wins over the parent, and the user stays")
+    windows.Open(4, 0, "bun.exe|Window Class", 901)
+    switcher.Read()
+    Yunit.Assert(switcher.WorkspaceOf(4) = 1, "no title yet: no rule")
+    windows.Find(4).Title := "Mixer"
+    switcher.OnTitleChanged(4)
+    Yunit.Assert(switcher.WorkspaceOf(4) = 6, "the new title brings the rule")
+    switcher.MoveWindow(4, 2)
+    windows.Find(4).Title := "Mixer 2"
+    switcher.OnTitleChanged(4)
+    Yunit.Assert(switcher.WorkspaceOf(4) = 2, "only once: the user moved it")
+  }
+
   T40_TheParentsOfARealProcess() {
     windows := WorkspaceWindows()
     Yunit.Assert(windows.ParentsOf(0).Length = 0 && windows.ParentsOf(4294967295).Length = 0, "a process that does not exist has no parents")

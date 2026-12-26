@@ -31,6 +31,9 @@ class WorkspaceSwitcher {
     this.OnLog := 0
     ; (windowHwnd) => true for a program that the user wants on all workspaces (the window list AllWorkspaces).
     this.IsEverywhere := 0
+    ; (windowHwnd, fresh) => the workspace of a window rule of the user (the lists OnWorkspace1 to 8), or 0. fresh reads the window again after its title changed.
+    this.RuleOf := 0
+    this._ruleWait := Map()    ; new root window without a rule -> when it came: its title can bring a rule, once
   }
 
   ; All windows, the top one first, each with its workspace and the frame the user knows. A new window belongs to the active workspace. A window on all workspaces has the active one and Everywhere.
@@ -64,6 +67,8 @@ class WorkspaceSwitcher {
     this._homes[this._windows.RootOf(windowHwnd)] := workspace
     if (this._guesses.Has(root := this._windows.RootOf(windowHwnd)))
       this._guesses.Delete(root)
+    if (this._ruleWait.Has(root))
+      this._ruleWait.Delete(root)
     if (IsObject(frame))
       this._hidden[windowHwnd] := frame
     this._arrange(this.Read())
@@ -128,6 +133,8 @@ class WorkspaceSwitcher {
     ; The user chose it: its workspace is no guess any more.
     if (isChosen && this._guesses.Has(root))
       this._guesses.Delete(root)
+    if (isChosen && this._ruleWait.Has(root))
+      this._ruleWait.Delete(root)
     ; A new window: it can be an old one of a program that started again. Read gives a home only to windows of programs, not to the taskbar.
     isNew := !this._homes.Has(root)
     if (isNew)
@@ -374,6 +381,7 @@ class WorkspaceSwitcher {
   }
 
   ; The workspace of a new window, in this order (2026-12-26):
+  ; 0. A window rule of the user (RuleOf): the lists OnWorkspace1 to 8. A title that comes later is checked once (OnTitleChanged).
   ; 1. A program started it whose windows are on workspaces (a debug run from VS Code, a script from a terminal): the workspace of that program, see _parentHome.
   ; 2. A closed window of the same program with the same title: its workspace and place. Windows gives the windows of a program that started again new handles.
   ; 3. A closed window of the same program with another title (VS Code first shows "Visual Studio Code"): only when a program with several windows starts again or after a start of Haribol (a reboot). OnTitleChanged can correct the guess.
@@ -384,6 +392,16 @@ class WorkspaceSwitcher {
     if (this._homes.Has(root))
       return this._homes[root]
     app := this._apps[root], title := this._windows.TitleOf(root)
+    if (this.RuleOf && (ruled := this.RuleOf.Call(root))) {
+      this._log("Window " root " (" app.App ", '" title "') is on workspace " ruled ": a window rule of the user")
+      return this._homes[root] := ruled
+    }
+    if (this.RuleOf) {
+      ; Most windows never change their title in time: forget them in bulk.
+      if (this._ruleWait.Count > 200)
+        this._ruleWait := Map()
+      this._ruleWait[root] := A_TickCount
+    }
     if (parent := this._parentHome(app.ProcessId)) {
       this._log("Window " root " (" app.App ", '" title "') is on workspace " parent ": the program that started it is there")
       return this._homes[root] := parent
@@ -458,6 +476,16 @@ class WorkspaceSwitcher {
   ; Only once, at the first new title, in GUESS_MS after it appeared, and only until the user chose it: later titles are files and pages of the user.
   OnTitleChanged(windowHwnd) {
     root := this._windows.RootOf(windowHwnd)
+    ; A rule by the title: the window opened before its program gave it the title.
+    if (this._ruleWait.Has(root)) {
+      came := this._ruleWait.Delete(root)
+      if (A_TickCount - came <= WorkspaceSwitcher.GUESS_MS && this._windows.Exists(root) && (ruled := this.RuleOf.Call(root, true)) && ruled != this._homes.Get(root, ruled)) {
+        this._log("Window " root " ('" this._windows.TitleOf(root) "') goes to workspace " ruled ": a window rule fits its new title")
+        this.MoveWindow(root, ruled)
+        this._changed()
+        return
+      }
+    }
     if (!this._guesses.Has(root))
       return
     guess := this._guesses[root]
