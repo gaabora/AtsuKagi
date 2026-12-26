@@ -9,6 +9,7 @@ pub mod drag;
 pub mod general;
 pub mod hotkey;
 pub mod input;
+pub mod json;
 pub mod keys;
 pub mod overview;
 pub mod runtime;

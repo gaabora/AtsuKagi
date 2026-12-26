@@ -1,8 +1,10 @@
 //! The map of the eight workspaces without its window: where each workspace and each window is on the map, and how the picture zooms between the map and the desktop.
 //! It follows `plugins/Workspaces/WorkspaceOverview.ahk`. The map is one big plane: each workspace is a full-size screen on it. A camera looks at the plane. Open and close only move the camera, so the end of a zoom is exactly the real desktop.
-//! Not here yet: the items of the map, drags, the commands of the page.
+//! It also makes the list of the windows on the map and the state message for the page.
+//! Not here yet: drags, the commands of the page.
 
-use crate::Rect;
+use crate::json::{object, Json};
+use crate::{Rect, WindowId};
 
 /// The column and the row of each workspace on the plane, from workspace 1 to 8. The middle of the map has no workspace.
 pub const CELLS: [(i32, i32); 8] = [(1, 0), (2, 0), (2, 1), (2, 2), (1, 2), (0, 2), (0, 1), (0, 0)];
@@ -146,6 +148,114 @@ impl Map {
     }
 }
 
+/// One window as the map needs it. The backend reads it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MapWindow {
+    pub id: WindowId,
+    pub root: WindowId,
+    pub workspace: u8,
+    /// The frame that the user sees, without the invisible borders of Windows.
+    pub frame: Rect,
+    pub minimized: bool,
+    pub maximized: bool,
+    pub everywhere: bool,
+    /// The program of the window is on all workspaces by the settings.
+    pub always: bool,
+    pub title: String,
+    /// The name of the program file.
+    pub app: String,
+    /// The window fills its monitor.
+    pub full: bool,
+    /// The window is always on top.
+    pub pinned: bool,
+    /// The window had the focus on its workspace.
+    pub focused: bool,
+}
+
+/// A window on the map.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Item {
+    pub window: MapWindow,
+    /// An owned window without a title is a shadow or a tool part of its owner, not a window for the user: it has no name on the map.
+    pub labelled: bool,
+    /// A window that fills its monitor has a frame only when it is always on top.
+    pub framed: bool,
+    /// The window is wholly behind a larger one. On the map it is directly above that one, so the user can take it.
+    pub covered: bool,
+}
+
+/// True when a window is wholly behind a clearly larger one. Only the part on the screen counts.
+pub fn is_behind(rect: Rect, other: Rect, screen: Rect) -> bool {
+    let edges = |rect: Rect| (rect.left, rect.top, rect.left + rect.width, rect.top + rect.height);
+    let ((left, top, right, bottom), other_edges, screen_edges) = (edges(rect), edges(other), edges(screen));
+    f64::from(rect.width) * f64::from(rect.height) < 0.9 * f64::from(other.width) * f64::from(other.height) && left.max(screen_edges.0) >= other_edges.0 && top.max(screen_edges.1) >= other_edges.1 && right.min(screen_edges.2) <= other_edges.2 && bottom.min(screen_edges.3) <= other_edges.3
+}
+
+/// The windows of the map from the bottom to the top, as Windows draws the pictures. `windows` has the top window first, as the switcher reads them.
+pub fn items(windows: Vec<MapWindow>, screen: Rect) -> Vec<Item> {
+    let mut items: Vec<Item> = windows
+        .into_iter()
+        .rev()
+        .map(|window| {
+            let labelled = !window.title.is_empty() || window.root == window.id;
+            Item { labelled, framed: labelled && (!window.full || window.pinned), covered: false, window }
+        })
+        .collect();
+    // A covered window comes directly above the highest window that covers it. Only on the map: the desktop does not change.
+    for place in (0..items.len()).rev() {
+        let item = &items[place];
+        let covers = |other: &Item| item.labelled && other.labelled && other.window.workspace == item.window.workspace && !item.window.minimized && !other.window.minimized && is_behind(item.window.frame, other.window.frame, screen);
+        if let Some(above) = (place + 1..items.len()).rev().find(|other| covers(&items[*other])) {
+            let mut item = items.remove(place);
+            item.covered = true;
+            items.insert(above, item);
+        }
+    }
+    items
+}
+
+fn page_rect(rect: Rect) -> Json {
+    object([("left", rect.left.into()), ("top", rect.top.into()), ("width", rect.width.into()), ("height", rect.height.into())])
+}
+
+impl Map {
+    /// The state message for the page: all places in pixels of the map, the top window first. `looks` has the name and the color of each workspace from 1 to 8. `settings` is the settings object of the page.
+    pub fn state(&self, items: &[Item], looks: &[(String, String)], active: u8, settings: Json) -> Json {
+        let camera = self.map_camera();
+        let cells = (1..=8u8).map(|workspace| {
+            let (name, color) = looks.get(usize::from(workspace) - 1).cloned().unwrap_or_default();
+            object([("workspace", workspace.into()), ("rect", page_rect(self.to_screen(camera, self.cell_rect(workspace)))), ("name", name.into()), ("color", color.into()), ("active", (workspace == active).into())])
+        });
+        let windows = items.iter().rev().map(|item| {
+            let window = &item.window;
+            Json::Object(
+                [
+                    ("id", window.id.into()),
+                    ("workspace", window.workspace.into()),
+                    ("rect", page_rect(self.to_screen(camera, self.item_rect(window.workspace, window.frame)))),
+                    ("title", window.title.as_str().into()),
+                    ("minimized", window.minimized.into()),
+                    ("pinned", window.pinned.into()),
+                    ("full", window.full.into()),
+                    ("framed", item.framed.into()),
+                    ("focused", window.focused.into()),
+                    ("labelled", item.labelled.into()),
+                    ("covered", item.covered.into()),
+                    ("maximized", window.maximized.into()),
+                    ("everywhere", window.everywhere.into()),
+                    ("always", i32::from(window.always).into()),
+                    ("app", window.app.as_str().into()),
+                ]
+                .into_iter()
+                .map(|(name, value): (&str, Json)| (name.to_string(), value))
+                .collect(),
+            )
+        });
+        let state = object([("cells", cells.collect::<Vec<_>>().into()), ("height", self.screen.height.into()), ("center", page_rect(self.to_screen(camera, self.plane_rect(1, 1)))), ("items", windows.collect::<Vec<_>>().into()), ("settings", settings)]);
+        object([("type", "state".into()), ("state", state)])
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -200,6 +310,47 @@ mod tests {
         assert!(source.left == 0 && (source.width - 960).abs() <= 4 && source.height == 1080, "about the left half of the window: {source:?}");
         assert_eq!(map.picture(camera, 1, Rect { left: 5000, top: 0, width: 300, height: 300 }, false, true, (300, 300)), None);
         assert!(map.picture(camera, 1, Rect { left: 5000, top: 0, width: 300, height: 300 }, false, false, (300, 300)).is_some(), "a dragged window has no clip");
+    }
+
+    fn window(id: WindowId, workspace: u8, frame: (i32, i32, i32, i32), title: &str) -> MapWindow {
+        MapWindow { id, root: id, workspace, frame: Rect { left: frame.0, top: frame.1, width: frame.2, height: frame.3 }, minimized: false, maximized: false, everywhere: false, always: false, title: title.to_string(), app: "app.exe".to_string(), full: false, pinned: false, focused: false }
+    }
+
+    #[test]
+    fn a_covered_window_comes_directly_above_the_window_that_covers_it() {
+        let screen = map().screen;
+        // The top window first: a big one, another big one, a small one behind both, and a small one of another workspace.
+        let mut dialog = window(5, 1, (0, 0, 10, 10), "");
+        dialog.root = 1;
+        let list = vec![window(1, 1, (0, 0, 1000, 800), "big"), dialog, window(2, 1, (100, 100, 900, 700), "second"), window(3, 1, (200, 200, 300, 200), "small"), window(4, 2, (200, 200, 300, 200), "other")];
+        let items = items(list, screen);
+        assert_eq!(items.iter().map(|item| item.window.id).collect::<Vec<_>>(), [4, 5, 1, 2, 3], "from the bottom: 2 is behind 1 and came above it, then 3 came above 2, its highest cover");
+        assert_eq!(items.iter().map(|item| item.covered).collect::<Vec<_>>(), [false, false, false, true, true]);
+        assert!(!items[1].labelled && !items[1].framed, "an owned window without a title has no name and no frame");
+        assert!(is_behind(Rect { left: -50, top: 10, width: 100, height: 100 }, Rect { left: 0, top: 0, width: 500, height: 500 }, screen), "only the part on the screen counts");
+    }
+
+    #[test]
+    fn the_state_message_has_the_cells_and_the_windows_with_the_top_one_first() {
+        let map = map();
+        let mut full = window(7, 3, (0, 0, 1920, 1080), "full");
+        full.full = true;
+        let items = items(vec![window(9, 1, (0, 0, 960, 540), "top"), full], map.screen);
+        let looks: Vec<(String, String)> = (1..=8).map(|workspace| (if workspace == 3 { "Mail".to_string() } else { String::new() }, String::new())).collect();
+        let message = map.state(&items, &looks, 3, object([("middle", "close".into())]));
+        assert_eq!(message.text_of("type"), "state");
+        let state = message.get("state").unwrap();
+        let cells = state.get("cells").and_then(Json::list).unwrap();
+        assert_eq!(cells.len(), 8);
+        assert_eq!((cells[2].text_of("name"), cells[2].get("active"), cells[0].get("active")), ("Mail", Some(&Json::Bool(true)), Some(&Json::Bool(false))));
+        let windows = state.get("items").and_then(Json::list).unwrap();
+        assert_eq!((windows[0].number_of("id"), windows[1].number_of("id")), (Some(9.0), Some(7.0)));
+        assert_eq!((windows[1].get("framed"), windows[0].get("framed")), (Some(&Json::Bool(false)), Some(&Json::Bool(true))), "a window that fills its monitor has no frame");
+        let (cell, rect) = (cells[0].get("rect").unwrap(), windows[0].get("rect").unwrap());
+        assert_eq!((rect.number_of("left"), rect.number_of("top")), (cell.number_of("left"), cell.number_of("top")), "a window in the corner of its desktop is in the corner of its workspace");
+        assert_eq!(state.number_of("height"), Some(1080.0));
+        assert_eq!(state.get("settings").map(|settings| settings.text_of("middle")), Some("close"));
+        assert!(Json::parse(&message.write()).is_ok());
     }
 
     #[test]
