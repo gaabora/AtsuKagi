@@ -112,7 +112,7 @@ fn toggle_full_screen(control: &dyn WindowControl, saved: &RefCell<HashMap<Windo
 }
 
 /// Finds the window of an action. Ok(None) means that there is nothing to do: no window, or a window that must not change.
-fn target(control: &dyn WindowControl, blocked_classes: &[String], invocation: &Invocation) -> Result<Option<WindowId>, String> {
+pub(crate) fn target(control: &dyn WindowControl, blocked_classes: &[String], invocation: &Invocation) -> Result<Option<WindowId>, String> {
     let choice = invocation.text("window");
     let window = match choice.to_ascii_lowercase().as_str() {
         "active" => control.active(),

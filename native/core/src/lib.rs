@@ -12,6 +12,7 @@ pub mod keys;
 pub mod runtime;
 pub mod text_locale;
 pub mod window_actions;
+pub mod workspaces;
 
 use std::collections::HashMap;
 
