@@ -11,6 +11,8 @@ pub mod layout;
 mod paint;
 mod paint_api;
 pub mod selftest;
+pub mod thumbnail;
+pub mod web_view;
 mod window_api;
 pub mod window_control;
 pub mod workspace_events;

@@ -318,6 +318,12 @@ fn check_dock(lines: &mut Vec<String>, window: WindowId) -> bool {
     let mut passed = check(lines, "dock: the dock shows at the left edge of the primary monitor", is_shown, format!("visible and place are {:?}, the place must be {place:?}. A full screen window in front keeps the dock away", read()));
     let told = receiver.try_iter().any(|message| matches!(message, InputMessage::Dock(DockEvent::Shown)));
     passed &= check(lines, "dock: the dock says that it comes and takes no focus", told && unsafe { GetForegroundWindow() } == foreground, format!("told {told}"));
+    // The live picture of the test window inside the dock window: Windows accepts it and knows the size of its source.
+    let picture = crate::thumbnail::Thumbnail::register(dock.window(), window);
+    let size = picture.as_ref().map(|picture| picture.source_size());
+    let is_placed = picture.as_ref().is_some_and(|picture| picture.show(Rect { left: 0, top: 0, width: 32, height: 20 }, None, 1.0) && picture.hide());
+    passed &= check(lines, "pictures: Windows gives a live picture of a window", is_placed && size.is_some_and(|(width, height)| width > 0 && height > 0), format!("the size of the source is {size:?}"));
+    drop(picture);
     drop(dock);
     passed &= check(lines, "dock: the dock is gone after its end", unsafe { IsWindow(hwnd) } == 0, String::new());
     passed
@@ -333,6 +339,69 @@ fn expected_resize(before: Option<Rect>, pointer: (i32, i32), x: i32, y: i32) ->
         width: if left_edge { frame.width - x } else { frame.width + x },
         height: if top_edge { frame.height - y } else { frame.height + y },
     })
+}
+
+/// Starts one web view in a window that never shows and checks that a page and Haribol can talk in both directions. Returns the report lines and true when every check passed.
+pub fn run_web() -> (Vec<String>, bool) {
+    use crate::web_view::{find_loader, WebView, WebViewSetup};
+    let mut lines = Vec::new();
+    let folder = std::env::current_exe().ok().and_then(|path| path.parent().map(|folder| folder.to_path_buf())).unwrap_or_default();
+    let Some(loader) = find_loader(&folder) else {
+        check(&mut lines, "web: find the WebView2 loader", false, format!("no lib/WebViewToo-main/Lib/64bit/WebView2Loader.dll above {}", folder.display()));
+        return (lines, false);
+    };
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (class, title) = (wide("STATIC"), wide("Haribol self test page"));
+    let hwnd = unsafe { CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, class.as_ptr(), title.as_ptr(), WS_OVERLAPPEDWINDOW, 120, 120, 320, 200, 0, 0, 0, std::ptr::null()) };
+    let messages: Rc<std::cell::RefCell<Vec<String>>> = Rc::default();
+    let (received, refused) = (messages.clone(), Rc::new(std::cell::Cell::new(0)));
+    let refused_inside = refused.clone();
+    let setup = WebViewSetup {
+        parent: hwnd,
+        loader,
+        data_folder: std::env::temp_dir().join("haribol-selftest-webview"),
+        project_folder: None,
+        // The test page is a text, not a file. Each other page is refused and counted.
+        allows_page: Box::new(move |uri| {
+            let allowed = uri.starts_with("data:") || uri.starts_with("about:");
+            if !allowed {
+                refused_inside.set(refused_inside.get() + 1);
+            }
+            allowed
+        }),
+        on_message: Box::new(move |text| received.borrow_mut().push(text)),
+    };
+    let started = Instant::now();
+    let view = match WebView::create(setup) {
+        Ok(view) => view,
+        Err(problem) => {
+            check(&mut lines, "web: start WebView2", false, problem);
+            unsafe { DestroyWindow(hwnd) };
+            return (lines, false);
+        }
+    };
+    let mut passed = check(&mut lines, "web: start WebView2", true, String::new());
+    lines.push(format!("     the start took {} ms", started.elapsed().as_millis()));
+    let page = r#"<script>
+        chrome.webview.addEventListener('message', event => {
+            if (event.data.type === 'leave') location.href = 'https://example.invalid/';
+            else chrome.webview.postMessage({type: 'echo', got: event.data.type});
+        });
+        chrome.webview.postMessage({type: 'ready'});
+    </script>"#;
+    view.set_bounds(320, 200);
+    view.navigate_to_text(page);
+    // A page needs more time than a window, so this wait is longer than `wait_until`.
+    let wait_long = |condition: &dyn Fn() -> bool| (0..10).any(|_| wait_until(condition));
+    let has = |part: &str| messages.borrow().iter().any(|text| text.contains(part));
+    passed &= check(&mut lines, "web: the page sends a message to Haribol", wait_long(&|| has("ready")), format!("{:?}", messages.borrow()));
+    view.post(r#"{"type":"ping"}"#);
+    passed &= check(&mut lines, "web: Haribol sends a message to the page", wait_long(&|| has("\"got\":\"ping\"")), format!("{:?}", messages.borrow()));
+    view.post(r#"{"type":"leave"}"#);
+    passed &= check(&mut lines, "web: the page cannot open another page", wait_long(&|| refused.get() > 0), format!("{} refused", refused.get()));
+    drop(view);
+    unsafe { DestroyWindow(hwnd) };
+    (lines, passed)
 }
 
 /// Returns the report lines and true when every check passed.

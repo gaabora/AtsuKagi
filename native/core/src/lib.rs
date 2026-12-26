@@ -10,6 +10,7 @@ pub mod general;
 pub mod hotkey;
 pub mod input;
 pub mod keys;
+pub mod overview;
 pub mod runtime;
 pub mod text_locale;
 pub mod window_actions;
