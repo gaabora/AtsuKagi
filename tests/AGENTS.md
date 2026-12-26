@@ -1,3 +1,4 @@
+- `WorkspacePageTests.ahk` sends the commands of the overview page as JSON to the real handlers of `WorkspaceOverview` and `Workspaces` (quick panel, rule card, no workspace, no window, a broken expression). The example page has its own handlers, so a new command of the page gets a test here too.
 - `WorkspacesTests.ahk --cli` ends with a FAIL line on an error that no test catches (for example in a timer of the dock) or after 120 s, so the run does not wait on a dialog.
 # Test Sources
 

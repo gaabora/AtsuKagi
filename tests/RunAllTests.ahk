@@ -30,7 +30,8 @@ testFiles := [
    "HotkeyExclusionsTests.ahk",
    "ActionCatalogTests.ahk",
    "WebViewHostTests.ahk",
-   "WindowInfoTests.ahk"
+   "WindowInfoTests.ahk",
+   "WorkspacePageTests.ahk"
 ]
 
 quote := Chr(34)

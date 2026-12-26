@@ -333,6 +333,8 @@ class Workspaces extends AKPlugin {
     try request := jsongo.Parse(json)
     catch
       return "The rule could not be read."
+    if !(request is Map)
+      return "The rule could not be read."
     entry := Trim(request.Get("entry", "")), action := request.Get("action", ""), workspace := Integer(request.Get("workspace", 0))
     patterns := WindowPatterns.Parse([entry])
     if (patterns.Length != 1)
