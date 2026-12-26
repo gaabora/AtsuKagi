@@ -14,7 +14,9 @@ use haribol_core::general::GeneralModule;
 use haribol_core::input::KeyEvent;
 use haribol_core::keys::Key;
 use haribol_core::runtime::{Runtime, SharedEngine};
+use crate::workspace_windows::{read_window, WindowsWorkspaceWindows, AWAY};
 use haribol_core::window_actions::{WindowControl, WindowManagerModule};
+use haribol_core::workspaces::WorkspaceWindows;
 use haribol_core::{Rect, WindowId};
 use std::rc::Rc;
 use std::sync::{mpsc, Mutex};
@@ -100,7 +102,7 @@ fn press_f24(live: bool) -> Result<(usize, Vec<Seen>), String> {
             }
             InputMessage::Mask => send_mask()?,
             InputMessage::Replay(key) => tap_key(key)?,
-            InputMessage::Pointer(..) | InputMessage::CaptureEnded(_) => {}
+            _ => {}
         }
     }
     drop(hooks);
@@ -266,6 +268,28 @@ fn check_drag(lines: &mut Vec<String>, window: WindowId) -> bool {
     passed
 }
 
+/// Checks the Windows part of Workspaces on the test window only. The list of the windows of the user is read but no window of the user is moved.
+fn check_workspaces(lines: &mut Vec<String>, window: WindowId) -> bool {
+    let windows = WindowsWorkspaceWindows::default();
+    let before = read_window(window);
+    let mut passed = check(lines, "workspaces: the test window is read at its place", !before.away && WindowsControl.frame(window) == Some(before.frame), format!("{before:?}"));
+    windows.hide(&before);
+    let away_frame = Rect { left: before.frame.left + AWAY, ..before.frame };
+    let is_away = wait_until(|| WindowsControl.frame(window) == Some(away_frame));
+    let hidden = read_window(window);
+    passed &= check(lines, "workspaces: a hidden window is away and keeps the frame that the user knows", is_away && hidden.away && hidden.frame == before.frame, format!("the frame is {:?}, read as {hidden:?}", WindowsControl.frame(window)));
+    windows.show(&hidden, false);
+    passed &= check(lines, "workspaces: a shown window is back", wait_until(|| WindowsControl.frame(window) == Some(before.frame)), format!("the frame is {:?}", WindowsControl.frame(window)));
+    let monitors = windows.monitors();
+    passed &= check(lines, "workspaces: the monitors are known and one is the primary", monitors.iter().filter(|monitor| monitor.primary).count() == 1 && monitors.iter().all(|monitor| !monitor.name.is_empty() && monitor.work_area.width > 0), format!("{monitors:?}"));
+    let app = windows.app_of(window).to_lowercase();
+    passed &= check(lines, "workspaces: the program and the class of a window are known", app.ends_with(".exe|static"), app.clone());
+    let own_process = windows.process_of(window);
+    let list = windows.list();
+    passed &= check(lines, "workspaces: the list has windows and none of this program", !list.is_empty() && list.iter().all(|listed| windows.process_of(listed.id) != own_process), format!("{} windows", list.len()));
+    passed
+}
+
 /// The frame after a resize by the corner nearest to the pointer.
 fn expected_resize(before: Option<Rect>, pointer: (i32, i32), x: i32, y: i32) -> Option<Rect> {
     let frame = before?;
@@ -310,6 +334,7 @@ pub fn run_windows() -> (Vec<String>, bool) {
     ];
     let mut passed = check(&mut lines, "windows: the module adds its actions", added.is_ok(), format!("{added:?}"));
     passed &= check_drag(&mut lines, window);
+    passed &= check_workspaces(&mut lines, window);
     for (action, name, reached) in steps {
         let result = run(action);
         let step_passed = result == Ok(true) && wait_until(reached);

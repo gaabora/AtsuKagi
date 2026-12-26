@@ -1,0 +1,339 @@
+//! The Windows part of Workspaces: lists, hides, shows and focuses the windows of programs. It follows `plugins/Workspaces/WorkspaceWindows.ahk`.
+//! A hidden window keeps its size and goes `AWAY` pixels to the right, outside every monitor. The place is known from the number alone, so a window is never lost, also after a crash.
+//! Not here yet: the helper that moves the windows of programs that run as administrator. Windows refuses to move them, so they stay on all workspaces.
+
+#![allow(non_snake_case)]
+
+use crate::api::*;
+use crate::window_api::{GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowPlacement, Placement, Point, SetWindowPos, ShowWindowAsync, WindowFromPoint, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_RESTORE};
+use haribol_core::workspaces::{Monitor, SpaceWindow, WorkspaceWindows};
+use haribol_core::{Rect, WindowId};
+use std::cell::Cell;
+use std::ffi::c_void;
+use std::time::{Duration, Instant};
+
+pub const AWAY: i32 = 20_000;
+/// NOZORDER, NOACTIVATE, NOOWNERZORDER, NOSENDCHANGING and ASYNCWINDOWPOS: the call never waits for a slow program.
+const MOVE_FLAGS: u32 = 0x4614;
+const ASYNC: u32 = 0x4000;
+const WS_EX_TOOLWINDOW: isize = 0x80;
+const WS_EX_APPWINDOW: isize = 0x40000;
+const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+const MONITORINFOF_PRIMARY: u32 = 1;
+
+/// The windows of Windows itself, by class. They are on all workspaces. The same lists are in `includes/WindowLists.ahk`.
+const DESKTOP: [&str; 2] = ["Progman", "WorkerW"];
+const TASKBAR: [&str; 3] = ["Shell_TrayWnd", "Shell_SecondaryTrayWnd", "TaskListThumbnailWnd"];
+const TRAY: [&str; 2] = ["NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland"];
+const START_MENU: [&str; 2] = ["DV2ControlHost", "Windows.UI.Core.CoreWindow"];
+const WINDOW_SWITCHER: [&str; 4] = ["MultitaskingViewFrame", "XamlExplorerHostIslandWindow", "TaskSwitcherWnd", "ForegroundStaging"];
+/// Ghost is the copy of a window that does not answer, which Windows shows.
+const SKIPPED: [&str; 2] = ["Button", "Ghost"];
+
+/// MONITORINFOEXW of Windows.
+#[repr(C)]
+struct MonitorInfo {
+    size: u32,
+    monitor: NativeRect,
+    work: NativeRect,
+    flags: u32,
+    device: [u16; 32],
+}
+
+type MonitorCallback = unsafe extern "system" fn(isize, isize, *mut NativeRect, isize) -> i32;
+
+#[link(name = "user32")]
+extern "system" {
+    fn GetWindowTextLengthW(hwnd: Hwnd) -> i32;
+    fn SetWindowPlacement(hwnd: Hwnd, placement: *const Placement) -> i32;
+    fn SetForegroundWindow(hwnd: Hwnd) -> i32;
+    fn FindWindowW(class: *const u16, title: *const u16) -> Hwnd;
+    fn EnumDisplayMonitors(context: isize, clip: *const NativeRect, callback: MonitorCallback, parameter: isize) -> i32;
+    fn GetMonitorInfoW(monitor: isize, info: *mut MonitorInfo) -> i32;
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn OpenProcess(access: u32, inherit: i32, process_id: u32) -> isize;
+    fn QueryFullProcessImageNameW(process: isize, flags: u32, name: *mut u16, size: *mut u32) -> i32;
+    fn CloseHandle(handle: isize) -> i32;
+    fn GetCurrentProcessId() -> u32;
+}
+
+fn class_of(hwnd: Hwnd) -> String {
+    let mut text = [0u16; 256];
+    let length = unsafe { GetClassNameW(hwnd, text.as_mut_ptr(), text.len() as i32) }.max(0) as usize;
+    String::from_utf16_lossy(&text[..length])
+}
+
+fn is_class_in(hwnd: Hwnd, lists: &[&[&str]]) -> bool {
+    let class = class_of(hwnd);
+    lists.iter().any(|list| list.contains(&class.as_str()))
+}
+
+fn root_of(hwnd: Hwnd) -> Hwnd {
+    // The owner question is cheap. Most windows have no owner and are their own root.
+    unsafe {
+        if GetWindow(hwnd, GW_OWNER) != 0 {
+            GetAncestor(hwnd, GA_ROOTOWNER)
+        } else {
+            hwnd
+        }
+    }
+}
+
+fn is_shell(hwnd: Hwnd) -> bool {
+    let lists: [&[&str]; 4] = [&TASKBAR, &TRAY, &START_MENU, &WINDOW_SWITCHER];
+    hwnd != 0 && (is_class_in(hwnd, &lists) || is_class_in(root_of(hwnd), &lists))
+}
+
+fn is_launcher(root: Hwnd) -> bool {
+    unsafe {
+        let owner = GetWindow(root, GW_OWNER);
+        owner != 0 && IsWindowVisible(owner) == 0 && GetWindowLongPtrW(root, GWL_EXSTYLE) & WS_EX_APPWINDOW == 0
+    }
+}
+
+fn process_of(hwnd: Hwnd) -> u32 {
+    let mut process_id = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd, &mut process_id) };
+    process_id
+}
+
+fn rect_of(rect: &NativeRect) -> Rect {
+    Rect { left: rect.left, top: rect.top, width: rect.right - rect.left, height: rect.bottom - rect.top }
+}
+
+fn is_cloaked(hwnd: Hwnd) -> bool {
+    let mut cloaked = 0u32;
+    unsafe { DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut c_void, 4) == 0 && cloaked != 0 }
+}
+
+/// The frame of a minimized window is the frame that it gets back.
+fn read(hwnd: Hwnd, root: Hwnd) -> SpaceWindow {
+    unsafe {
+        let minimized = IsIconic(hwnd) != 0;
+        let mut rect = NativeRect::default();
+        if minimized {
+            let mut placement = Placement { length: std::mem::size_of::<Placement>() as u32, ..Placement::default() };
+            GetWindowPlacement(hwnd, &mut placement);
+            rect = placement.normal;
+        } else {
+            GetWindowRect(hwnd, &mut rect);
+        }
+        let mut frame = rect_of(&rect);
+        let away = frame.left > AWAY / 2;
+        if away {
+            frame.left -= AWAY;
+        }
+        SpaceWindow { id: hwnd as WindowId, root: root as WindowId, frame, minimized, maximized: IsZoomed(hwnd) != 0, away }
+    }
+}
+
+fn move_to(hwnd: Hwnd, frame: &Rect, shift: i32, more_flags: u32, wait: bool) {
+    let flags = (MOVE_FLAGS | more_flags) & if wait { !ASYNC } else { u32::MAX };
+    unsafe { SetWindowPos(hwnd, 0, frame.left + shift, frame.top, frame.width, frame.height, flags) };
+}
+
+/// Reads one window as the list does, also a window that the list leaves out. The self test uses it.
+pub fn read_window(id: WindowId) -> SpaceWindow {
+    read(id as Hwnd, root_of(id as Hwnd))
+}
+
+pub struct WindowsWorkspaceWindows {
+    started: Instant,
+    last_hotkey: Cell<Option<Instant>>,
+}
+
+impl Default for WindowsWorkspaceWindows {
+    fn default() -> Self {
+        WindowsWorkspaceWindows { started: Instant::now(), last_hotkey: Cell::new(None) }
+    }
+}
+
+impl WindowsWorkspaceWindows {
+    /// The program calls this when a hotkey of Haribol fires.
+    pub fn note_hotkey(&self) {
+        self.last_hotkey.set(Some(Instant::now()));
+    }
+}
+
+impl WorkspaceWindows for WindowsWorkspaceWindows {
+    fn list(&self) -> Vec<SpaceWindow> {
+        let own_process = unsafe { GetCurrentProcessId() };
+        let all: [&[&str]; 6] = [&DESKTOP, &TASKBAR, &TRAY, &START_MENU, &WINDOW_SWITCHER, &SKIPPED];
+        let mut list = Vec::new();
+        for id in crate::list_windows() {
+            let hwnd = id as Hwnd;
+            if unsafe { IsWindowVisible(hwnd) } == 0 {
+                continue;
+            }
+            let process_id = process_of(hwnd);
+            if process_id == 0 || process_id == own_process {
+                continue;
+            }
+            let root = root_of(hwnd);
+            // A window without an owner needs a title and no tool style. A dialog always follows its owner.
+            if root == hwnd && unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW != 0 || GetWindowTextLengthW(hwnd) == 0 } {
+                continue;
+            }
+            if is_launcher(root) || is_class_in(hwnd, &all) || is_shell(root) {
+                continue;
+            }
+            let window = read(hwnd, root);
+            if window.frame.width > 0 && window.frame.height > 0 {
+                list.push(window);
+            }
+        }
+        list
+    }
+
+    fn exists(&self, id: WindowId) -> bool {
+        unsafe { IsWindow(id as Hwnd) != 0 }
+    }
+
+    fn root_of(&self, id: WindowId) -> WindowId {
+        root_of(id as Hwnd) as WindowId
+    }
+
+    fn foreground(&self) -> Option<WindowId> {
+        let hwnd = unsafe { GetForegroundWindow() };
+        (hwnd != 0).then_some(hwnd as WindowId)
+    }
+
+    fn hide(&self, window: &SpaceWindow) {
+        move_to(window.id as Hwnd, &window.frame, AWAY, 0, false);
+    }
+
+    fn show(&self, window: &SpaceWindow, wait: bool) {
+        if window.minimized {
+            // Only the frame that the window gets back changes. Keep "restore to maximized" (2), add "do not wait" (4). Show command 7: minimized, not active.
+            unsafe {
+                let mut placement = Placement { length: std::mem::size_of::<Placement>() as u32, ..Placement::default() };
+                GetWindowPlacement(window.id as Hwnd, &mut placement);
+                placement.flags = placement.flags & 2 | 4;
+                placement.show_command = 7;
+                placement.normal = NativeRect { left: window.frame.left, top: window.frame.top, right: window.frame.left + window.frame.width, bottom: window.frame.top + window.frame.height };
+                SetWindowPlacement(window.id as Hwnd, &placement);
+            }
+            return;
+        }
+        let hwnd = window.id as Hwnd;
+        // FRAMECHANGED: a Chromium window loses its resize border outside the monitors. A window that does not answer is never waited for.
+        move_to(hwnd, &window.frame, 0, SWP_FRAMECHANGED, wait && unsafe { IsHungAppWindow(hwnd) } == 0);
+    }
+
+    fn focus(&self, id: Option<WindowId>) {
+        unsafe {
+            let desktop: Vec<u16> = "Progman".encode_utf16().chain([0]).collect();
+            let target = id.map_or_else(|| FindWindowW(desktop.as_ptr(), std::ptr::null()), |id| id as Hwnd);
+            if target == 0 {
+                return;
+            }
+            if IsIconic(target) != 0 {
+                ShowWindowAsync(target, SW_RESTORE);
+            }
+            SetForegroundWindow(target);
+        }
+    }
+
+    fn raise(&self, id: WindowId) {
+        unsafe { SetWindowPos(id as Hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | ASYNC) };
+    }
+
+    fn place(&self, id: WindowId, frame: Rect) {
+        move_to(id as Hwnd, &frame, 0, 0, false);
+    }
+
+    fn is_shell(&self, id: WindowId) -> bool {
+        is_shell(id as Hwnd)
+    }
+
+    fn is_launcher(&self, root: WindowId) -> bool {
+        is_launcher(root as Hwnd)
+    }
+
+    fn is_shown(&self, id: WindowId) -> bool {
+        let hwnd = id as Hwnd;
+        unsafe { IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 && !is_cloaked(hwnd) }
+    }
+
+    fn app_of(&self, id: WindowId) -> String {
+        let hwnd = id as Hwnd;
+        let process_id = process_of(hwnd);
+        if process_id == 0 {
+            return String::new();
+        }
+        unsafe {
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process_id);
+            if process == 0 {
+                return String::new();
+            }
+            let mut path = [0u16; 1024];
+            let mut length = path.len() as u32;
+            let found = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut length) != 0;
+            CloseHandle(process);
+            if !found {
+                return String::new();
+            }
+            // Not the path: an update can put the program into a new folder.
+            let path = String::from_utf16_lossy(&path[..length as usize]);
+            format!("{}|{}", path.rsplit(['\\', '/']).next().unwrap_or_default(), class_of(hwnd))
+        }
+    }
+
+    fn title_of(&self, id: WindowId) -> String {
+        let mut text = [0u16; 512];
+        let length = unsafe { GetWindowTextW(id as Hwnd, text.as_mut_ptr(), text.len() as i32) }.max(0) as usize;
+        String::from_utf16_lossy(&text[..length]).replace(['\r', '\n'], " ")
+    }
+
+    fn process_of(&self, id: WindowId) -> u32 {
+        process_of(id as Hwnd)
+    }
+
+    fn monitors(&self) -> Vec<Monitor> {
+        unsafe extern "system" fn add(monitor: isize, _context: isize, _rect: *mut NativeRect, list: isize) -> i32 {
+            let mut info: MonitorInfo = std::mem::zeroed();
+            info.size = std::mem::size_of::<MonitorInfo>() as u32;
+            if GetMonitorInfoW(monitor, &mut info) != 0 {
+                let length = info.device.iter().position(|unit| *unit == 0).unwrap_or(info.device.len());
+                let bounds = format!("{},{},{},{}", info.monitor.left, info.monitor.top, info.monitor.right, info.monitor.bottom);
+                (*(list as *mut Vec<Monitor>)).push(Monitor { name: String::from_utf16_lossy(&info.device[..length]), bounds, work_area: rect_of(&info.work), primary: info.flags & MONITORINFOF_PRIMARY != 0 });
+            }
+            1
+        }
+        let mut monitors: Vec<Monitor> = Vec::new();
+        unsafe { EnumDisplayMonitors(0, std::ptr::null(), add, &mut monitors as *mut Vec<Monitor> as isize) };
+        monitors
+    }
+
+    fn recent_hotkey(&self) -> bool {
+        self.last_hotkey.get().is_some_and(|at| at.elapsed() < Duration::from_secs(1))
+    }
+
+    fn pointer_on_taskbar(&self) -> bool {
+        unsafe {
+            let mut point = Point::default();
+            if GetCursorPos(&mut point) == 0 {
+                return false;
+            }
+            let hwnd = WindowFromPoint(point);
+            hwnd != 0 && is_class_in(GetAncestor(hwnd, GA_ROOT), &[&TASKBAR])
+        }
+    }
+
+    fn now_ms(&self) -> u64 {
+        self.started.elapsed().as_millis() as u64
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_native_structure_has_the_size_of_windows() {
+        assert_eq!(std::mem::size_of::<MonitorInfo>(), 104);
+    }
+}

@@ -18,7 +18,15 @@ use haribol_core::text_locale::TextLocaleModule;
 use haribol_windows::launch::WindowsLauncher;
 use haribol_windows::layout::WindowsLayouts;
 use haribol_windows::window_control::WindowsControl;
+use haribol_core::workspaces::{programs_of_list, Switcher, WorkspaceWindows, WorkspacesModule};
+use haribol_core::WindowId;
+use haribol_windows::workspace_events::{quit_on_console_end, WorkspaceEvents};
+use haribol_windows::workspace_windows::WindowsWorkspaceWindows;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::path::Path;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 use std::sync::mpsc;
 
 fn run() -> Result<(), String> {
@@ -44,6 +52,28 @@ fn run() -> Result<(), String> {
     let control: Rc<dyn WindowControl> = Rc::new(WindowsControl);
     let drags = Rc::new(DragController::new(control.clone(), engine.clone(), Rc::new(WindowsPointerWatch), blocked_classes.clone()));
     registry.add_module(&WinDragModule { controller: drags.clone() })?;
+    let space_windows = Rc::new(WindowsWorkspaceWindows::default());
+    let switcher = Rc::new(RefCell::new(Switcher::new(space_windows.clone())));
+    let state_is_new = Rc::new(Cell::new(false));
+    {
+        let mut switcher = switcher.borrow_mut();
+        let state_is_new = state_is_new.clone();
+        switcher.on_changed = Some(Box::new(move || state_is_new.set(true)));
+        switcher.on_log = Some(Box::new(|line| println!("workspaces: {line}")));
+        // The programs of the window list AllWorkspaces are on all workspaces. The answer for each window is kept, so a switch reads no program names.
+        let programs = programs_of_list(ini.get("BLOCKLISTS", "AllWorkspaces").unwrap_or_default());
+        if !programs.is_empty() {
+            let (windows, known) = (space_windows.clone(), RefCell::new(HashMap::<WindowId, bool>::new()));
+            switcher.is_everywhere = Some(Box::new(move |root| {
+                let mut known = known.borrow_mut();
+                if known.len() > 1000 {
+                    known.clear();
+                }
+                *known.entry(root).or_insert_with(|| programs.contains(&windows.app_of(root).split('|').next().unwrap_or_default().to_lowercase()))
+            }));
+        }
+    }
+    registry.add_module(&WorkspacesModule { switcher: switcher.clone(), control: control.clone(), blocked_classes: blocked_classes.clone() })?;
     registry.add_module(&TextLocaleModule { layouts: Rc::new(WindowsLayouts) })?;
     let mut runtime = Runtime::new(registry, engine.clone());
     let skipped = runtime.bind_config(&ini);
@@ -54,6 +84,24 @@ fn run() -> Result<(), String> {
     println!("{}", if live { "LIVE: hotkeys hold their keys back and run actions. Ctrl+C stops." } else { "OBSERVE: all keys reach the programs and no action runs. Ctrl+C stops." });
 
     let (sender, receiver) = mpsc::channel();
+    // Workspaces moves windows only in the live mode. Its state file is not the file of the AutoHotkey version.
+    let state_path = Path::new(config_path).with_file_name("workspaces-native.state");
+    let mut _events = None;
+    if live {
+        if let Ok(text) = std::fs::read_to_string(&state_path) {
+            switcher.borrow_mut().restore(&text);
+        }
+        switcher.borrow_mut().arrange();
+        quit_on_console_end(sender.clone());
+        _events = Some(WorkspaceEvents::start(sender.clone())?);
+    }
+    let save = |switcher: &RefCell<Switcher>| {
+        state_is_new.set(false);
+        if let Err(error) = std::fs::write(&state_path, switcher.borrow_mut().serialize()) {
+            eprintln!("cannot write {}: {error}", state_path.display());
+        }
+    };
+    let mut saved_at = Instant::now();
     let _hooks = InputHooks::start(engine, sender, !live)?;
     let mut waiting = None;
     while let Some(message) = next_message(&receiver, &mut waiting) {
@@ -66,16 +114,40 @@ fn run() -> Result<(), String> {
                     println!("matched {} = {}", bound.hotkey_text, bound.action_text);
                     continue;
                 }
+                space_windows.note_hotkey();
                 runtime.fire(id).unwrap_or(Ok(false)).map(|_| ()).map_err(|problem| format!("{} = {}: {problem}", bound.hotkey_text, bound.action_text))
             }
             InputMessage::Mask => send_mask(),
             InputMessage::Replay(key) => tap_key(key),
             InputMessage::Pointer(x, y) => drags.on_pointer((x, y)),
             InputMessage::CaptureEnded(cancelled) => drags.finish(cancelled),
+            InputMessage::Foreground(id) => {
+                switcher.borrow_mut().on_foreground(id);
+                Ok(())
+            }
+            InputMessage::TitleChanged(id) => {
+                switcher.borrow_mut().on_title_changed(id);
+                Ok(())
+            }
+            InputMessage::Tick => {
+                switcher.borrow_mut().tick();
+                // The state file is written at most once a minute and at the end.
+                if state_is_new.get() && saved_at.elapsed() >= Duration::from_secs(60) {
+                    save(&switcher);
+                    saved_at = Instant::now();
+                }
+                Ok(())
+            }
+            InputMessage::Quit => break,
         };
         if let Err(problem) = result {
             eprintln!("{problem}");
         }
+    }
+    if live {
+        // Every window comes back to the screen. The workspaces stay known for the next start.
+        switcher.borrow_mut().show_all();
+        save(&switcher);
     }
     Ok(())
 }

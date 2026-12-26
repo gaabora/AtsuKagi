@@ -10,6 +10,8 @@ pub mod layout;
 pub mod selftest;
 mod window_api;
 pub mod window_control;
+pub mod workspace_events;
+pub mod workspace_windows;
 
 use api::*;
 use haribol_core::{Rect, WindowId, WindowReader, WindowState};

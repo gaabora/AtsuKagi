@@ -11,6 +11,7 @@ use haribol_core::general::KeySender;
 use haribol_core::input::{BindingId, CaptureEnd, KeyEvent};
 use haribol_core::keys::{Key, ModifierKind};
 use haribol_core::runtime::{lock, SharedEngine};
+use haribol_core::WindowId;
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -29,6 +30,14 @@ pub enum InputMessage {
     Pointer(i32, i32),
     /// The capture of an action ended: by the release of its key (false) or by the cancel key (true).
     CaptureEnded(bool),
+    /// A window got the focus.
+    Foreground(WindowId),
+    /// A top-level window got a new title.
+    TitleChanged(WindowId),
+    /// Five seconds passed. Workspaces looks at the windows and the monitors.
+    Tick,
+    /// The user ends the program.
+    Quit,
 }
 
 /// Turns the pointer reports of the mouse hook on and off.
