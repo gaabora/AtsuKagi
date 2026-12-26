@@ -160,6 +160,61 @@
       "command": "${workspaceRoot}\\Haribol!.exe",
       "type": "shell",
       "problemMatcher": []
+    },
+    {
+      "label": "Haribol Rust: Build",
+      "group": "build",
+      "type": "process",
+      "command": "cargo",
+      "args": ["build", "--release", "-p", "haribol-core"],
+      "windows": { "args": ["build", "--release"] },
+      "options": { "cwd": "${workspaceFolder}/native" },
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    },
+    {
+      "label": "Haribol Rust: Test",
+      "group": "build",
+      "type": "process",
+      "command": "cargo",
+      "args": ["test", "-p", "haribol-core"],
+      "windows": { "args": ["test"] },
+      "options": { "cwd": "${workspaceFolder}/native" },
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    },
+    {
+      "label": "Haribol Rust: Self test",
+      "group": "build",
+      "type": "process",
+      "command": "cargo",
+      "args": ["test", "-p", "haribol-core"],
+      "windows": { "args": ["run", "--release", "--bin", "selftest"] },
+      "options": { "cwd": "${workspaceFolder}/native" },
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    },
+    {
+      "label": "Haribol Rust: Run (observe)",
+      "group": "build",
+      "type": "process",
+      "command": "cargo",
+      "args": ["test", "-p", "haribol-core"],
+      "windows": { "args": ["run", "--release", "--bin", "haribol", "--", "--config", "../config.ini"] },
+      "options": { "cwd": "${workspaceFolder}/native" },
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    },
+    {
+      "label": "Haribol Rust: Run (live)",
+      "group": "build",
+      "type": "process",
+      "command": "cargo",
+      "args": ["test", "-p", "haribol-core"],
+      "windows": { "args": ["run", "--release", "--bin", "haribol", "--", "--config", "../config.ini", "--live"] },
+      "options": { "cwd": "${workspaceFolder}/native" },
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
     }
   ]
 }
