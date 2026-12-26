@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { mdiApplicationExport, mdiArrowAll, mdiCheck, mdiClose, mdiDockWindow, mdiDotsHorizontal, mdiEarth, mdiExportVariant, mdiPaletteOutline, mdiPin, mdiViewGridOutline, mdiWindowMaximize, mdiWindowMinimize, mdiWindowRestore } from "@mdi/js";
+  import { mdiApplicationExport, mdiArrowAll, mdiCheck, mdiClose, mdiDockWindow, mdiDotsHorizontal, mdiEarth, mdiEarthPlus, mdiExportVariant, mdiPaletteOutline, mdiPin, mdiViewGridOutline, mdiWindowMaximize, mdiWindowMinimize, mdiWindowRestore } from "@mdi/js";
   import type { Snippet } from "svelte";
   import UiButton from "@karatala/ui/UiButton.svelte";
   import UiIcon from "@karatala/ui/UiIcon.svelte";
@@ -37,6 +37,7 @@
     {#if hidden.includes("close")}{@render command("Close", mdiClose, "close")}{/if}
     {@render toggle("Keep on top", mdiPin, item.pinned, "pin")}
     {@render toggle("Show on all workspaces", mdiEarth, item.everywhere, "everywhere")}
+    {@render toggle("Always for this program", mdiEarthPlus, Boolean(item.always), "everywhereProgram")}
     {@render targets()}
   {/if}
 {/snippet}

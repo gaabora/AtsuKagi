@@ -28,6 +28,8 @@ class WorkspaceSwitcher {
     this.OnRequest := 0
     ; Called with one line of text about a window that got the workspace of a closed window.
     this.OnLog := 0
+    ; (windowHwnd) => true for a program that the user wants on all workspaces (the window list AllWorkspaces).
+    this.IsEverywhere := 0
   }
 
   ; All windows, the top one first, each with its workspace and the frame the user knows. A new window belongs to the active workspace. A window on all workspaces has the active one and Everywhere.
@@ -36,6 +38,8 @@ class WorkspaceSwitcher {
     this._forgetClosed(this._hidden)
     list := this._windows.List()
     for window in list {
+      if (this.IsEverywhere && this._homes.Get(window.Root, -1) != 0 && this.IsEverywhere.Call(window.Root))
+        this._homes[window.Root] := 0
       window.Everywhere := !this._homeOf(window.Root)
       window.Workspace := window.Everywhere ? this.Active : this._homes[window.Root]
       if (this._hidden.Has(window.Hwnd))

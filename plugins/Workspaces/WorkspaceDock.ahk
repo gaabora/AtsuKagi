@@ -36,6 +36,9 @@ class WorkspaceDock {
   OnOverview := 0
   ; Returns true while the dock must stay away, for example while the overview is open.
   IsBlocked := 0
+  ; (windowHwnd) puts the program of the window on all workspaces, or takes it off. IsProgramEverywhere(windowHwnd) tells which it is.
+  OnProgramEverywhere := 0
+  IsProgramEverywhere := 0
   ; Magnify: the size of the icon under the pointer, in percent of Size. 100 is off. OverviewButton: the first button opens the overview.
   ; View: "Icons", or "Stage": live pictures of the windows, and the window under the pointer comes above the others after StageDelay ms. StageSize: the width of a picture in pixels.
   Settings := {Edge: "left", Size: 40, AutoHide: true, Magnify: 150, Glass: true, OverviewButton: true, View: "Icons", StageSize: 160, StageDelay: 200, DeskColor: "Icon"}
@@ -962,6 +965,11 @@ class WorkspaceDock {
       commands.Add("Show on all workspaces", (*) => this._switcher.SetEverywhere(windowHwnd, !entry.Everywhere))
       if (entry.Everywhere)
         commands.Check("Show on all workspaces")
+      if (this.OnProgramEverywhere) {
+        commands.Add("Always for this program", (*) => this.OnProgramEverywhere.Call(windowHwnd))
+        if (this.IsProgramEverywhere && this.IsProgramEverywhere.Call(windowHwnd))
+          commands.Check("Always for this program")
+      }
       targets := Menu()
       loop 8 {
         if (A_Index != this._switcher.Active)

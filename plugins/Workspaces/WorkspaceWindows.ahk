@@ -29,6 +29,8 @@ class WorkspaceWindows {
       ; A window without an owner needs a title and no tool style. A dialog always follows its owner.
       if (root = windowHwnd && (DllCall("GetWindowLongW", "Ptr", windowHwnd, "Int", -20) & 0x80 || !DllCall("GetWindowTextLengthW", "Ptr", windowHwnd)))
         continue
+      if (this.IsLauncher(root))
+        continue
       try windowClass := WinGetClass(windowHwnd)
       catch
         continue
@@ -199,6 +201,12 @@ class WorkspaceWindows {
   IsShell(windowHwnd) {
     shellLists := ["Taskbar", "Tray", "StartMenu", "AltTab"]
     return windowHwnd && (WindowLists.FitsBuiltIn(windowHwnd, shellLists) || WindowLists.FitsBuiltIn(this.RootOf(windowHwnd), shellLists))
+  }
+
+  ; A window that the program shows and hides itself, such as the box of a launcher (Flow Launcher, 2026-12-26): its owner is a hidden window, so it has no button on the taskbar and follows no window of the user. WS_EX_APPWINDOW would give it a button.
+  IsLauncher(root) {
+    owner := DllCall("GetWindow", "Ptr", root, "UInt", 4, "Ptr")
+    return owner && !DllCall("IsWindowVisible", "Ptr", owner) && !(DllCall("GetWindowLongW", "Ptr", root, "Int", -20) & 0x40000)
   }
 
   ; A closed tray flyout of Windows is often only cloaked (DWMWA_CLOAKED 14): it still counts as visible, but the user cannot see it.

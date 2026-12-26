@@ -431,6 +431,22 @@ class WorkspacesTests {
     Yunit.Assert(WorkspaceWindows().RecentHotkey() = false, "no key yet")
   }
 
+  T36_AProgramOfTheListAllWorkspacesComesBackAndNeverAsks() {
+    windows := FakeWindows(1, 2)
+    switcher := WorkspaceSwitcher(windows)
+    asked := []
+    switcher.OnRequest := (windowHwnd, workspace) => asked.Push(windowHwnd)
+    switcher.MoveWindow(2, 4)
+    Yunit.Assert(windows.OnScreen() = "1", "window 2 is away on workspace 4")
+    switcher.IsEverywhere := (windowHwnd) => windowHwnd = 2
+    switcher.Arrange()
+    Yunit.Assert(InStr(windows.OnScreen(), "2") && switcher.WorkspaceOf(2) = 0, "window 2 is back and on all workspaces")
+    windows.Focused := 2
+    switcher.OnForeground(2)
+    switcher.Switch(6)
+    Yunit.Assert(switcher.Active = 6 && asked.Length = 0 && InStr(windows.OnScreen(), "2"), "it never asks and stays on the screen")
+  }
+
   T30_AWindowThatTakesTheFocusItselfAsksInsteadOfASwitch() {
     windows := FakeWindows(1, 2)
     switcher := WorkspaceSwitcher(windows)

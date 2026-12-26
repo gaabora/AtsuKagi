@@ -8,7 +8,8 @@ class WindowLists {
   static FIXED := Map(
     "NoMoveResize", "Used by Window Stash: it leaves these windows alone.",
     "NoCtrlCHotkey", "Used by Text Locale Manager: it sends no Ctrl+C to these windows.",
-    "Global", "Used by all window actions: they change nothing in these windows."
+    "Global", "Used by all window actions: they change nothing in these windows.",
+    "AllWorkspaces", "Used by Workspaces: these programs are on all workspaces. They never go away and never ask in the dock."
   )
 
   ; Lists of the windows of Windows itself. They come with the app and are not in the config: the user cannot change, rename or delete them, and an update can change them.

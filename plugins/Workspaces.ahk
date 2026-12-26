@@ -18,6 +18,8 @@ class Workspaces extends AKPlugin {
   static PREPARE_DELAY_MS := 3000
   ; The settings of WinDrag that also count in the overview and are useful there.
   static DRAG_SETTINGS := ["EnableSnapping", "SnappingDistance", "SnapToWindows", "SnapToWindowsDistance"]
+  ; The window list (Window lists in the settings) of the programs that are on all workspaces: they never get a workspace, never go away and never ask in the dock.
+  static EVERYWHERE_LIST := "AllWorkspaces"
 
   __DescribePlugin() {
     middleActions := [Map("value", "none", "label", "Nothing"), Map("value", "close", "label", "Close the window"), Map("value", "minimize", "label", "Minimize or restore"), Map("value", "pin", "label", "Keep on top, or not")]
@@ -51,6 +53,7 @@ class Workspaces extends AKPlugin {
       ],
       "actions", [
         Map("action", "ToggleWorkspaceOverview", "label", "Open or close the workspace overview", "description", "Click a window or a workspace to go there. Drag a window to move it, or with the right button to resize it. Snapping, the quick position key and the sticky key are the ones of WinDrag; with both keys the other windows make room. A right click opens the menu of the window and its workspace", "params", []),
+        Map("action", "ToggleProgramEverywhere", "label", "Program on all workspaces, or not", "description", "Adds the program of the window to the window list AllWorkspaces, or takes it out. Its windows are then on all workspaces, also after a restart. It takes no focus, so a launcher such as Flow Launcher stays open", "params", [Map("name", "target", "label", "Window", "type", "string", "control", "select", "options", [Map("value", "active", "label", "Active window"), Map("value", "cursor", "label", "Window under the pointer")], "default", "active")]),
         Map("action", "SwitchWorkspace", "label", "Switch workspace", "description", "1 is the top one, then clockwise to 8", "params", [Map("name", "workspace", "label", "Workspace", "description", "1 to 8", "type", "integer", "default", 1, "validation", Map("min", 1, "max", 8, "step", 1))])
       ]
     )
@@ -72,6 +75,8 @@ class Workspaces extends AKPlugin {
     this._saveTimer := ObjBindMethod(this, "_save")
     this._switcher.OnChanged := () => SetTimer(this._saveTimer, -Workspaces.SAVE_DELAY_MS)
     this._switcher.OnLog := (text) => this.outputDebugLine(AKPlugin.LOG_INFO, text)
+    this._everywhereText := "", this._everywhereFound := Map()
+    this._switcher.IsEverywhere := ObjBindMethod(this, "_isProgramEverywhere")
     if (FileExist(this._statePath))
       this._switcher.Restore(FileRead(this._statePath, "UTF-8"))
     ; The monitors can differ from the last run.
@@ -90,6 +95,8 @@ class Workspaces extends AKPlugin {
     this._dock.IsBlocked := () => this._overview.IsOpen
     this._dock.OnOpen := ObjBindMethod(this, "_openRequest")
     this._dock.OnOverview := ObjBindMethod(this, "ToggleWorkspaceOverview")
+    this._dock.OnProgramEverywhere := this._overview.OnProgramEverywhere := ObjBindMethod(this, "_toggleProgram")
+    this._dock.IsProgramEverywhere := this._overview.IsProgramEverywhere := ObjBindMethod(this, "_isProgramEverywhere")
     this._applyDock()
     ; A window that flashes on the taskbar wants the user (HSHELL_FLASH).
     DllCall("RegisterShellHookWindow", "Ptr", A_ScriptHwnd)
@@ -161,6 +168,60 @@ class Workspaces extends AKPlugin {
     this._switcher.Switch(workspace)
     this.App.outputDebugLine(AKApp.LOG_DEBUG, "Switch to workspace " workspace ": " A_TickCount - startedAt " ms", Map("source", "Workspaces"))
     this._dock.Refresh()
+  }
+
+  ToggleProgramEverywhere(target:="active") {
+    if (target = "cursor")
+      MouseGetPos(, , &windowHwnd)
+    else
+      windowHwnd := WinExist("A")
+    this._toggleProgram(windowHwnd, true)
+  }
+
+  ; True for a window of the list AllWorkspaces. The answer for each window is kept until the list changes, so a switch reads no program names.
+  _isProgramEverywhere(windowHwnd) {
+    lists := this.App.Config.Has("BLOCKLISTS") ? this.App.Config["BLOCKLISTS"] : Map()
+    listText := lists.Has(Workspaces.EVERYWHERE_LIST) ? "" lists[Workspaces.EVERYWHERE_LIST] : ""
+    if (listText != this._everywhereText || this._everywhereFound.Count > 1000)
+      this._everywhereText := listText, this._everywhereFound := Map()
+    if (listText = "")
+      return false
+    if (!this._everywhereFound.Has(windowHwnd))
+      this._everywhereFound[windowHwnd] := this.App.IsInBlocklist(Workspaces.EVERYWHERE_LIST, windowHwnd)
+    return this._everywhereFound[windowHwnd]
+  }
+
+  ; The program of the window goes into the list AllWorkspaces, or out of it. Its windows follow at once: a window that is away comes back. withTip: a short note near the pointer, without the focus.
+  _toggleProgram(windowHwnd, withTip:=false) {
+    root := windowHwnd ? this._windows.RootOf(windowHwnd) : 0
+    program := ""
+    try program := WinGetProcessName(root)
+    if (program = "" || this._windows.ProcessOf(root) = ProcessExist())
+      return withTip ? this.ToolTip("No window of a program here", , , 1500) : 0
+    ; This also reads the text of the list.
+    this._isProgramEverywhere(root)
+    entries := [], isRemoved := false
+    for entry in StrSplit(this._everywhereText, ",") {
+      if (Trim(entry) = "")
+        continue
+      if (Trim(entry) = "exe:" program)
+        isRemoved := true
+      else
+        entries.Push(Trim(entry))
+    }
+    if (!isRemoved)
+      entries.Push("exe:" program)
+    this.App.SaveWindowList(Workspaces.EVERYWHERE_LIST, Workspaces.EVERYWHERE_LIST, jsongo.Stringify(entries))
+    isStill := this._isProgramEverywhere(root)
+    for window in this._switcher.Read() {
+      if (isRemoved && !isStill && this._windows.ProcessOf(window.Root) = this._windows.ProcessOf(root))
+        this._switcher.SetEverywhere(window.Hwnd, false)
+    }
+    this._switcher.Arrange()
+    this._dock.Refresh()
+    this.outputDebugLine(AKPlugin.LOG_INFO, program (isStill ? " is on all workspaces" : " is on one workspace again"), Map("source", "Workspaces"))
+    if (withTip)
+      this.ToolTip(isStill ? program ": on all workspaces" (isRemoved ? " (another entry of the list " Workspaces.EVERYWHERE_LIST ")" : "") : program ": on one workspace again", , , 1500)
   }
 
   ; The settings in the middle of the overview, from the descriptors: the ones of this plugin that have a control there, and the snapping of WinDrag when it runs.
