@@ -448,15 +448,17 @@ impl Painter {
     }
 }
 
-/// The overview button: the eight workspaces as tiles around an empty middle. Only the tile of the active workspace stands out, in `color`.
+/// The overview button: the eight workspaces as dots around an empty middle. The active workspace is a big tile in its place, in `color`.
 fn paint_overview_button(canvas: &Canvas, left: f64, top: f64, grown: f64, active: u8, color: u32) {
     let radius = grown * 0.22;
     canvas.fill_round(left, top, grown, grown, radius, 0xFF2B_2E36);
     canvas.stroke_round(left + 0.5, top + 0.5, grown - 1.0, grown - 1.0, radius, 0x30FF_FFFF, 1.0);
-    let (inset, gap) = (grown * 0.12, grown * 0.05);
-    let tile = (grown - 2.0 * inset - 2.0 * gap) / 3.0;
-    for (column, row) in (0..3).flat_map(|row| (0..3).map(move |column| (column, row))).filter(|place| *place != (1, 1)) {
-        canvas.fill_round(left + inset + f64::from(column) * (tile + gap), top + inset + f64::from(row) * (tile + gap), tile, tile, tile * 0.25, if haribol_core::dock::tile_of(active) == Some((column as u8, row as u8)) { 0xFF00_0000 | color } else { 0x47FF_FFFF });
+    let (dot, tile) = (grown * 0.105, grown * 0.3);
+    for workspace in 1..=8u8 {
+        let Some((column, row)) = haribol_core::dock::tile_of(workspace) else { continue };
+        let (across, down) = (f64::from(column) - 1.0, f64::from(row) - 1.0);
+        let (step, size, radius, paint) = if workspace == active { (0.24, tile, tile * 0.27, 0xFF00_0000 | color) } else { (0.3, dot, dot / 2.0, 0x6BFF_FFFF) };
+        canvas.fill_round(left + grown * (0.5 + across * step) - size / 2.0, top + grown * (0.5 + down * step) - size / 2.0, size, size, radius, paint);
     }
 }
 

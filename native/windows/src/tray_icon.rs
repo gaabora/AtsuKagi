@@ -89,14 +89,13 @@ fn is_light_taskbar() -> bool {
     unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), &mut value, &mut size) == 0 && value == 1 }
 }
 
-/// The icon of a workspace: a dot in the middle and an arrow towards it, with a thin outline. Returns an icon of Windows that the caller destroys, or 0.
+/// The icon of a workspace: a big arrow towards it, with a thin outline. Returns an icon of Windows that the caller destroys, or 0.
 pub fn draw(workspace: u8, color: &str, size: i32, is_light: bool) -> isize {
     let canvas = Canvas::new(size, size);
     canvas.clear();
     let (shape, (main, outline)) = (arrow(workspace, f64::from(size)), colors(color, is_light));
-    for (paint, thickness, dot) in [(outline, shape.thickness + 2.0, shape.dot + 1.0), (main, shape.thickness, shape.dot)] {
-        canvas.fill_round(shape.middle - dot, shape.middle - dot, 2.0 * dot, 2.0 * dot, dot, paint);
-        canvas.lines(&[(shape.middle, shape.middle), shape.tip], paint, thickness);
+    for (paint, thickness) in [(outline, shape.outline_thickness), (main, shape.thickness)] {
+        canvas.lines(&[shape.tail, shape.tip], paint, thickness);
         canvas.lines(&[shape.left, shape.tip, shape.right], paint, thickness);
     }
     canvas.icon()

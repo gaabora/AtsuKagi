@@ -1,5 +1,5 @@
 #Include ..\..\lib\LayeredPaint.ahk
-; A second icon in the tray: an arrow from the middle towards the active workspace, in its color. A click opens and closes the overview, the right click has the workspaces. The main icon of Haribol stays as it is.
+; A second icon in the tray: a big arrow towards the active workspace, in its color. A click opens and closes the overview, the right click has the workspaces. The main icon of Haribol stays as it is.
 class WorkspaceTray {
   ; The callback message of the icon, to the hidden window of this class.
   static MESSAGE := 0x8051
@@ -129,26 +129,24 @@ class WorkspaceTray {
     return false
   }
 
-  ; The icon of a workspace: a dot in the middle and an arrow towards it, with a thin outline so it shows on a dark and a light taskbar. color: RRGGBB of the workspace or "". size: the small icon size of Windows. Returns an HICON.
+  ; The icon of a workspace: a big arrow across the whole icon towards it, with a thin outline so it shows on a dark and a light taskbar. color: RRGGBB of the workspace or "". size: the small icon size of Windows. Returns an HICON.
   static Draw(workspace, color, size, isLight) {
     canvas := LayeredCanvas(size, size)
     cell := WorkspaceTray.CELLS[workspace]
     directionX := cell[1] - 1, directionY := cell[2] - 1
     length := Sqrt(directionX ** 2 + directionY ** 2)
     directionX /= length, directionY /= length
-    ; The tip goes near the edge, or into the corner for a corner workspace.
-    middle := size / 2, thickness := Max(1.6, size * 0.13), reach := size / 2 - thickness - 1
-    tipX := middle + (cell[1] - 1) * reach, tipY := middle + (cell[2] - 1) * reach
-    head := size * 0.26
+    ; The arrow goes through the middle: its tail and its tip are equally far from it.
+    middle := size / 2, thickness := size * 0.1625, reach := size * 0.3375, head := size * 0.275
+    tailX := middle - directionX * reach, tailY := middle - directionY * reach
+    tipX := middle + directionX * reach, tipY := middle + directionY * reach
     ; The two ends of the head: back from the tip and to each side.
     leftX := tipX - (directionX - directionY) * head, leftY := tipY - (directionY + directionX) * head
     rightX := tipX - (directionX + directionY) * head, rightY := tipY - (directionY - directionX) * head
     main := 0xFF000000 | (color != "" ? Integer("0x" color) : isLight ? 0x202020 : 0xFFFFFF)
     outline := isLight && color = "" ? 0x90FFFFFF : 0xA0000000
-    dot := size * 0.13
-    for pass in [[outline, thickness + 2, dot + 1], [main, thickness, dot]] {
-      canvas.FillRound(middle - pass[3], middle - pass[3], 2 * pass[3], 2 * pass[3], pass[3], pass[1])
-      canvas.Lines([middle, middle, tipX, tipY], pass[1], pass[2])
+    for pass in [[outline, thickness + size * 0.1], [main, thickness]] {
+      canvas.Lines([tailX, tailY, tipX, tipY], pass[1], pass[2])
       canvas.Lines([leftX, leftY, tipX, tipY, rightX, rightY], pass[1], pass[2])
     }
     icon := canvas.Icon()

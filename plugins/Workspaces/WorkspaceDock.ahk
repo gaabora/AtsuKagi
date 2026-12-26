@@ -678,18 +678,20 @@ class WorkspaceDock {
     this._canvas.DrawText(SubStr(entry.Title, 1, 1), box[1], box[2], box[3], box[4], alpha | 0xFFFFFF, Round(grown * 0.5), 1, true)
   }
 
-  ; The overview button: the eight workspaces as tiles around the middle of the map, without the middle. Only the tile of the active workspace stands out, in the color of that workspace (setting DeskColor Icon) or in the accent color.
+  ; The overview button: the eight workspaces as dots around the empty middle of the map. The active workspace is a big tile in its place, in the color of that workspace (setting DeskColor Icon) or in the accent color.
   _drawOverviewIcon(box, grown) {
     canvas := this._canvas, left := box[1], top := box[2], radius := grown * 0.22
     canvas.FillRound(left, top, grown, grown, radius, 0xFF2B2E36)
     canvas.StrokeRound(left + 0.5, top + 0.5, grown - 1, grown - 1, radius, 0x30FFFFFF)
-    inset := grown * 0.12, gap := grown * 0.05, tile := (grown - 2 * inset - 2 * gap) / 3
+    dot := grown * 0.105, tile := grown * 0.3
     deskColor := this.Settings.DeskColor = "Icon" ? this._deskColor() : -1
     ; Directions are bits: up 1, right 2, down 4, left 8.
     for direction, workspace in WorkspaceSwitcher.BY_DIRECTION {
-      column := 1 + !!(direction & 2) - !!(direction & 8), row := 1 - !!(direction & 1) + !!(direction & 4)
-      color := workspace != this._switcher.Active ? 0x47FFFFFF : 0xFF000000 | (deskColor >= 0 ? deskColor : WorkspaceDock.ACCENT)
-      canvas.FillRound(left + inset + column * (tile + gap), top + inset + row * (tile + gap), tile, tile, tile * 0.25, color)
+      across := !!(direction & 2) - !!(direction & 8), down := !!(direction & 4) - !!(direction & 1)
+      if (workspace = this._switcher.Active)
+        canvas.FillRound(left + grown * (0.5 + across * 0.24) - tile / 2, top + grown * (0.5 + down * 0.24) - tile / 2, tile, tile, tile * 0.27, 0xFF000000 | (deskColor >= 0 ? deskColor : WorkspaceDock.ACCENT))
+      else
+        canvas.FillRound(left + grown * (0.5 + across * 0.3) - dot / 2, top + grown * (0.5 + down * 0.3) - dot / 2, dot, dot, dot / 2, 0x6BFFFFFF)
     }
   }
 
