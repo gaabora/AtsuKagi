@@ -1,6 +1,6 @@
 //! The windows of the workspace overview: a black window with the live pictures of all windows, and above it a transparent window with the page that shows names, frames and menus.
 //! They have their own thread, because a web view and its window need a thread that reads messages. The main thread has the switcher: it makes a scene, and it gets each message of the page as JSON text.
-//! It follows `plugins/Workspaces/WorkspaceOverview.ahk` and `WorkspaceView.ahk`. Not here yet: drags on the map, the icons of the windows, the menu of the right button.
+//! It follows `plugins/Workspaces/WorkspaceOverview.ahk` and `WorkspaceView.ahk`. Not here yet: drags on the map.
 
 #![allow(non_snake_case)]
 
@@ -33,6 +33,8 @@ const TOOLBAR_ROOM: f64 = 44.0;
 const REFRESH_MS: u64 = 250;
 const WINDOW_BUTTONS: [&str; 6] = ["Move", "Everywhere", "Pin", "Minimize", "Maximize", "Close"];
 const WM_APP: u32 = 0x8000;
+/// The size of a window icon on the page, in pixels.
+const ICON_SIZE: i32 = 32;
 const WS_EX_TOPMOST: u32 = 0x0000_0008;
 /// The window has no surface of its own, so it is transparent where the page is.
 const WS_EX_NOREDIRECTIONBITMAP: u32 = 0x0020_0000;
@@ -499,6 +501,8 @@ pub struct OverviewHost {
     insets: HashMap<WindowId, (i32, i32, i32, i32)>,
     /// The windows of the map as the page knows them.
     items: Vec<Item>,
+    /// The windows whose icon the page has. The page keeps the icons, so only a new window costs time.
+    icons: std::collections::HashSet<WindowId>,
     screen: Rect,
     pub is_open: bool,
     /// The overview cannot work, and why.
@@ -507,7 +511,7 @@ pub struct OverviewHost {
 
 impl OverviewHost {
     pub fn new(window: OverviewWindow, settings: OverviewSettings) -> OverviewHost {
-        OverviewHost { window, settings, insets: HashMap::new(), items: Vec::new(), screen: Rect { left: 0, top: 0, width: 0, height: 0 }, is_open: false, problem: None }
+        OverviewHost { window, settings, insets: HashMap::new(), items: Vec::new(), icons: std::collections::HashSet::new(), screen: Rect { left: 0, top: 0, width: 0, height: 0 }, is_open: false, problem: None }
     }
 
     fn scene(&mut self, switcher: &mut Switcher, windows: &WindowsWorkspaceWindows) -> Box<OverviewScene> {
@@ -515,6 +519,22 @@ impl OverviewHost {
         self.items = scene.items.clone();
         self.screen = scene.map.screen;
         Box::new(scene)
+    }
+
+    /// Sends the icons of the windows that the page does not have yet. A slow program can take 30 ms for its answer.
+    fn post_icons(&mut self) {
+        let labelled: Vec<WindowId> = self.items.iter().filter(|item| item.labelled).map(|item| item.window.id).collect();
+        // Windows can use the number of a closed window again.
+        self.icons.retain(|id| labelled.contains(id));
+        for id in labelled {
+            if !self.icons.insert(id) {
+                continue;
+            }
+            let address = crate::paint::icon_pixels(crate::dock_window::icon_of(id), ICON_SIZE).and_then(|pixels| haribol_core::png::png_address(ICON_SIZE as u32, ICON_SIZE as u32, &pixels));
+            if let Some(address) = address {
+                self.window.send(OverviewCommand::Post(object([("type", "icon".into()), ("id", id.into()), ("url", address.into())]).write()));
+            }
+        }
     }
 
     /// Opens the map, or closes it and stays on the active workspace.
@@ -530,6 +550,7 @@ impl OverviewHost {
             let scene = self.scene(switcher, windows);
             self.window.send(OverviewCommand::Open(scene));
             self.is_open = true;
+            self.post_icons();
         }
         Ok(())
     }
@@ -588,6 +609,7 @@ impl OverviewHost {
                     switcher.arrange();
                     let scene = self.scene(switcher, windows);
                     self.window.send(OverviewCommand::Refresh(scene));
+                    self.post_icons();
                 }
                 return Ok(());
             }

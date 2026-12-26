@@ -148,7 +148,7 @@ fn is_full_screen(hwnd: Hwnd, monitor: (i32, i32, i32, i32)) -> bool {
     unsafe { GetWindowRect(hwnd, &mut rect) != 0 && rect.left <= monitor.0 && rect.top <= monitor.1 && rect.right >= monitor.2 && rect.bottom >= monitor.3 }
 }
 
-fn icon_of(window: WindowId) -> isize {
+pub(crate) fn icon_of(window: WindowId) -> isize {
     let mut icon = 0usize;
     unsafe {
         // A program that does not answer is not waited for.

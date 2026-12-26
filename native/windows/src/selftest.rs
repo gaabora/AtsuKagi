@@ -324,6 +324,11 @@ fn check_dock(lines: &mut Vec<String>, window: WindowId) -> bool {
     let is_placed = picture.as_ref().is_some_and(|picture| picture.show(Rect { left: 0, top: 0, width: 32, height: 20 }, None, 1.0) && picture.hide());
     passed &= check(lines, "pictures: Windows gives a live picture of a window", is_placed && size.is_some_and(|(width, height)| width > 0 && height > 0), format!("the size of the source is {size:?}"));
     drop(picture);
+    // The standard icon of Windows as pixels and as a picture for a page. Some of its pixels are solid and some are clear.
+    let pixels = crate::paint::icon_pixels(0, 32).unwrap_or_default();
+    let (solid, clear) = (pixels.iter().skip(3).step_by(4).filter(|alpha| **alpha == 255).count(), pixels.iter().skip(3).step_by(4).filter(|alpha| **alpha == 0).count());
+    let address = haribol_core::png::png_address(32, 32, &pixels).unwrap_or_default();
+    passed &= check(lines, "pictures: an icon becomes a picture for a page", pixels.len() == 32 * 32 * 4 && solid > 20 && clear > 20 && address.starts_with("data:image/png;base64,"), format!("{} bytes, {solid} solid and {clear} clear pixels", pixels.len()));
     drop(dock);
     passed &= check(lines, "dock: the dock is gone after its end", unsafe { IsWindow(hwnd) } == 0, String::new());
     passed

@@ -79,6 +79,10 @@ pub const ULW_ALPHA: u32 = 2;
 pub const WM_GETICON: u32 = 0x007F;
 pub const ICON_BIG: usize = 1;
 pub const GCLP_HICON: i32 = -14;
+/// The icon with its mask.
+pub const DI_NORMAL: u32 = 3;
+/// The icon of a program without an own icon.
+pub const IDI_APPLICATION: usize = 32512;
 pub const WS_POPUP: u32 = 0x8000_0000;
 pub const SS_NOTIFY: u32 = 0x0100;
 pub const WS_EX_TOPMOST_STYLE: u32 = 0x0000_0008;
@@ -133,6 +137,7 @@ extern "system" {
     pub fn DeleteObject(object: isize) -> i32;
     pub fn DeleteDC(context: isize) -> i32;
     pub fn GetObjectW(object: isize, size: i32, value: *mut c_void) -> i32;
+    pub fn GdiFlush() -> i32;
     pub fn GetDIBits(context: isize, bitmap: isize, first_line: u32, line_count: u32, pixels: *mut u8, header: *mut BitmapHeader, usage: u32) -> i32;
 }
 
@@ -141,6 +146,8 @@ extern "system" {
     pub fn GetDC(hwnd: Hwnd) -> isize;
     pub fn ReleaseDC(hwnd: Hwnd, context: isize) -> i32;
     pub fn UpdateLayeredWindow(hwnd: Hwnd, target: isize, place: *const Point, size: *const Size, source: isize, source_place: *const Point, color_key: u32, blend: *const [u8; 4], flags: u32) -> i32;
+    pub fn DrawIconEx(context: isize, x: i32, y: i32, icon: isize, width: i32, height: i32, step: u32, brush: isize, flags: u32) -> i32;
+    pub fn LoadIconW(instance: isize, name: usize) -> isize;
     pub fn GetIconInfo(icon: isize, info: *mut IconInfo) -> i32;
     pub fn GetClassLongPtrW(hwnd: Hwnd, index: i32) -> usize;
     pub fn ShowWindow(hwnd: Hwnd, command: i32) -> i32;

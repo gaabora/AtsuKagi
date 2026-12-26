@@ -12,6 +12,7 @@ pub mod input;
 pub mod json;
 pub mod keys;
 pub mod overview;
+pub mod png;
 pub mod runtime;
 pub mod text_locale;
 pub mod window_actions;

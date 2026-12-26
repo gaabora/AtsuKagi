@@ -227,6 +227,49 @@ impl Drop for Canvas {
     }
 }
 
+/// The pixels of an icon at this size: red, green, blue and alpha for each pixel, the top line first. 0 is the icon of a program without an own icon.
+/// Windows draws the icon two times, on black and on white. The difference tells the transparency of each pixel, also for an old icon that has only a mask.
+pub fn icon_pixels(icon: isize, size: i32) -> Option<Vec<u8>> {
+    if size <= 0 {
+        return None;
+    }
+    let icon = if icon == 0 { unsafe { LoadIconW(0, IDI_APPLICATION) } } else { icon };
+    let count = (size * size * 4) as usize;
+    let draw = |background: u8| unsafe {
+        let header = BitmapHeader { size: 40, width: size, height: -size, planes: 1, bit_count: 32, ..BitmapHeader::default() };
+        let memory = CreateCompatibleDC(0);
+        let mut pixels: *mut u8 = std::ptr::null_mut();
+        let picture = CreateDIBSection(memory, &header, 0, &mut pixels, 0, 0);
+        if picture == 0 || pixels.is_null() {
+            DeleteDC(memory);
+            return None;
+        }
+        let previous = SelectObject(memory, picture);
+        std::slice::from_raw_parts_mut(pixels, count).fill(background);
+        let is_drawn = DrawIconEx(memory, 0, 0, icon, size, size, 0, 0, DI_NORMAL) != 0;
+        GdiFlush();
+        let copy = std::slice::from_raw_parts(pixels, count).to_vec();
+        SelectObject(memory, previous);
+        DeleteObject(picture);
+        DeleteDC(memory);
+        is_drawn.then_some(copy)
+    };
+    let (on_black, on_white) = (draw(0)?, draw(255)?);
+    let mut rgba = vec![0u8; count];
+    for place in (0..count).step_by(4) {
+        // The pixels of Windows are blue, green, red. On white a pixel is lighter by the part of the background that shows through.
+        let through = (0..3).map(|color| i32::from(on_white[place + color]) - i32::from(on_black[place + color])).max().unwrap_or(0).clamp(0, 255);
+        let alpha = 255 - through;
+        if alpha > 0 {
+            for color in 0..3 {
+                rgba[place + 2 - color] = (i32::from(on_black[place + color]) * 255 / alpha).min(255) as u8;
+            }
+            rgba[place + 3] = alpha as u8;
+        }
+    }
+    Some(rgba)
+}
+
 /// The picture of an icon of Windows, ready for a canvas, and a pale copy for a minimized window.
 pub struct IconPicture {
     /// The icon that the picture came from.
