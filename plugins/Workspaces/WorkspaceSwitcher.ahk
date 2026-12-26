@@ -14,6 +14,7 @@ class WorkspaceSwitcher {
     this.Active := 1
     this._homes := Map()       ; root window -> workspace, 0 for all workspaces
     this._apps := Map()        ; root window -> {App, ProcessId}
+    this._restarted := Map()   ; processes that got an old window back: their other windows may get old ones too
     this._gone := []           ; {App, ProcessId, Workspace, Share, Title} of closed windows, the oldest first. Share is the place in the layout of the monitors, or "".
     this._guesses := Map()     ; new root window -> {Gone, At}: the closed window it got without the same title
     this._hidden := Map()      ; window that this class moved away -> the frame to return to
@@ -319,9 +320,9 @@ class WorkspaceSwitcher {
       else if (part.Length = 4 && part[1] = "look")
         this._looks[Integer(part[2])] := {Name: part[4], Color: part[3]}
       else if (part.Length >= 5 && part[1] = "gone")
-        this._gone.Push(WorkspaceSwitcher._closedWindow(part[2], part[3], part, 4))
+        this._gone.Push(WorkspaceSwitcher._closedWindow(part[2], part[3], part, 4, true))
       else if (part.Length >= 11 && part[1] = "home" && this._windows.ProcessOf(Integer(part[2])) != Integer(part[3]))
-        closedHomes.Push(WorkspaceSwitcher._closedWindow(part[4], part[3], part, 5))
+        closedHomes.Push(WorkspaceSwitcher._closedWindow(part[4], part[3], part, 5, true))
       else if (part.Length = 2 && part[1] = "monitors")
         this._monitorsKey := part[2]
       else if (part.Length = 9 && part[1] = "layout") {
@@ -341,12 +342,15 @@ class WorkspaceSwitcher {
   }
 
   ; A closed window from a line of the state file: part[first] and part[first + 1] are the program and the class, then five parts of the place, then the title, which can have "|".
-  static _closedWindow(workspace, processId, part, first) {
+  static _closedWindow(workspace, processId, part, first, restored:=false) {
     share := part.Length >= first + 6 && part[first + 2] != "" ? part[first + 2] "|" part[first + 3] "|" part[first + 4] "|" part[first + 5] "|" part[first + 6] : ""
     title := ""
     loop part.Length - first - 6
       title .= (A_Index > 1 ? "|" : "") part[first + 6 + A_Index]
-    return {Workspace: Min(8, Max(0, Integer(workspace))), ProcessId: Integer(processId), App: part[first] "|" part[first + 1], Share: share, Title: title}
+    closed := {Workspace: Min(8, Max(0, Integer(workspace))), ProcessId: Integer(processId), App: part[first] "|" part[first + 1], Share: share, Title: title}
+    if (restored)
+      closed.Restored := true
+    return closed
   }
 
   _arrange(list) {
@@ -369,31 +373,74 @@ class WorkspaceSwitcher {
     }
   }
 
-  ; A new window belongs to the active workspace. A program that the user closed and started again gets the workspaces of its old windows back, one for each new window: Windows gives the new windows new handles.
+  ; The workspace of a new window, in this order (2026-12-26):
+  ; 1. A program started it whose windows are on workspaces (a debug run from VS Code, a script from a terminal): the workspace of that program, see _parentHome.
+  ; 2. A closed window of the same program with the same title: its workspace and place. Windows gives the windows of a program that started again new handles.
+  ; 3. A closed window of the same program with another title (VS Code first shows "Visual Studio Code"): only when a program with several windows starts again or after a start of Haribol (a reboot). OnTitleChanged can correct the guess.
+  ; 4. Else the active workspace.
   _homeOf(root) {
     if (!this._apps.Has(root))
       this._apps[root] := {App: this._windows.AppOf(root), ProcessId: this._windows.ProcessOf(root)}
     if (this._homes.Has(root))
       return this._homes[root]
-    app := this._apps[root], workspace := this.Active, found := 0, best := -1
+    app := this._apps[root], title := this._windows.TitleOf(root)
+    if (parent := this._parentHome(app.ProcessId)) {
+      this._log("Window " root " (" app.App ", '" title "') is on workspace " parent ": the program that started it is there")
+      return this._homes[root] := parent
+    }
     ; A new window of the same process is a new window of the user, not an old one again. The most similar title wins, else the oldest: a program such as VS Code has many windows of one class.
-    title := this._windows.TitleOf(root)
+    found := 0, best := -1
     for idx, gone in this._gone {
       if (gone.App != "" && gone.App = app.App && gone.ProcessId != app.ProcessId && (score := WorkspaceSwitcher.TitleScore(title, gone.Title)) > best)
         found := idx, best := score
     }
-    if (found) {
-      gone := this._gone.RemoveAt(found)
-      workspace := gone.Workspace
-      this._homes[root] := workspace
-      this._placeAt(root, gone)
-      ; A program often gives its window the real title later (VS Code first shows "Visual Studio Code"). Until then the choice is a guess, and OnTitleChanged can correct it.
-      if (best < WorkspaceSwitcher.SAME_TITLE)
-        this._guesses[root] := {Gone: gone, At: A_TickCount, Title: title}
-      this._log("Window " root " (" app.App ", '" title "') took workspace " workspace " of the closed window '" gone.Title "'" (best < WorkspaceSwitcher.SAME_TITLE ? ", a guess" : ""))
-      this._changed()
+    if (found && best < WorkspaceSwitcher.SAME_TITLE && !this._isRestart(this._gone[found], app.ProcessId))
+      found := 0
+    if (!found)
+      return this._homes[root] := this.Active
+    gone := this._gone.RemoveAt(found)
+    this._restarted[app.ProcessId] := true
+    this._homes[root] := gone.Workspace
+    this._placeAt(root, gone)
+    if (best < WorkspaceSwitcher.SAME_TITLE)
+      this._guesses[root] := {Gone: gone, At: A_TickCount, Title: title}
+    this._log("Window " root " (" app.App ", '" title "') took workspace " gone.Workspace " of the closed window '" gone.Title "'" (best < WorkspaceSwitcher.SAME_TITLE ? ", a guess" : ""))
+    this._changed()
+    return gone.Workspace
+  }
+
+  ; A guess by the program alone is for a restart: the closed window came from the state file (a start of Haribol, a reboot), its process had more windows, or the new process already got an old window back.
+  _isRestart(gone, processId) {
+    if (gone.HasOwnProp("Restored") || this._restarted.Has(processId))
+      return true
+    count := 0
+    for other in this._gone {
+      if (other.App = gone.App && other.ProcessId = gone.ProcessId)
+        count++
     }
-    return this._homes[root] := workspace
+    return count > 1
+  }
+
+  ; The workspace of the nearest parent process that has windows on workspaces, or 0. The active workspace when it has a window of that process (one VS Code process has the windows of all workspaces), else a workspace where a window of it had the focus last, else any of its workspaces.
+  ; A window on another workspace makes the new window a request in the dock (OnFocused), so the user stays where they are.
+  _parentHome(processId) {
+    for parent in this._windows.ParentsOf(processId) {
+      homes := []
+      for other, home in this._homes {
+        if (this._windows.ProcessOf(other) != parent)
+          continue
+        if (home = this.Active || !home)
+          return this.Active
+        homes.Push(home)
+      }
+      for home in homes {
+        if (this._lastFocus.Has(home) && this._windows.ProcessOf(this._lastFocus[home]) = parent)
+          return home
+      }
+      if (homes.Length)
+        return homes[1]
+    }
+    return 0
   }
 
   ; Its old place. On another workspace the window gets it when that workspace is shown.

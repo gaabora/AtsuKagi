@@ -233,6 +233,36 @@ class WorkspaceWindows {
     return processId
   }
 
+  ; The processes that started this one, the nearest first. The chain ends at the shell (the explorer.exe of the taskbar) and at Haribol itself, without them: a program from the start menu, the taskbar or the dock was started by no workspace.
+  ; It ends also at a parent that ended: Windows can give its number to a newer process, which then started after the child.
+  ParentsOf(processId) {
+    parents := [], stops := [this.ProcessOf(DllCall("GetShellWindow", "Ptr")), ProcessExist()]
+    child := WorkspaceWindows._processInfo(processId)
+    while (parents.Length < 10 && child.Parent && child.Parent != stops[1] && child.Parent != stops[2]) {
+      parent := WorkspaceWindows._processInfo(child.Parent)
+      if (!parent.Start || !child.Start || parent.Start > child.Start)
+        break
+      parents.Push(child.Parent)
+      child := parent
+    }
+    return parents
+  }
+
+  ; The parent number and the creation time (FILETIME) of a process, zeros when it is not readable. One handle, no list of all processes: about 0.1 ms.
+  static _processInfo(processId) {
+    info := {Parent: 0, Start: 0}
+    handle := DllCall("OpenProcess", "UInt", 0x1000, "Int", false, "UInt", processId, "Ptr")
+    if (!handle)
+      return info
+    basic := Buffer(6 * A_PtrSize, 0), times := Buffer(32, 0)
+    if (DllCall("ntdll\NtQueryInformationProcess", "Ptr", handle, "Int", 0, "Ptr", basic, "UInt", basic.Size, "Ptr", 0) = 0)
+      info.Parent := NumGet(basic, 5 * A_PtrSize, "UPtr")
+    if (DllCall("GetProcessTimes", "Ptr", handle, "Ptr", times, "Ptr", times.Ptr + 8, "Ptr", times.Ptr + 16, "Ptr", times.Ptr + 24))
+      info.Start := NumGet(times, 0, "Int64")
+    DllCall("CloseHandle", "Ptr", handle)
+    return info
+  }
+
   FrameOf(windowHwnd) {
     rect := Buffer(16, 0)
     DllCall("GetWindowRect", "Ptr", windowHwnd, "Ptr", rect)

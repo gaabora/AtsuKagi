@@ -113,6 +113,9 @@ class FakeWindows {
   IsLauncher(root) => root = 950
   Exists(windowHwnd) => windowHwnd = 900 || !!this.Find(windowHwnd)
   ProcessOf(windowHwnd) => (window := this.Find(windowHwnd)) ? window.ProcessId : 0
+  ; process -> the processes that started it, the nearest first, as WorkspaceWindows.ParentsOf gives them.
+  Parents := Map()
+  ParentsOf(processId) => this.Parents.Get(processId, [])
   AppOf(windowHwnd) => (window := this.Find(windowHwnd)) ? window.App : ""
   TitleOf(windowHwnd) => (window := this.Find(windowHwnd)) && window.HasOwnProp("Title") ? window.Title : ""
   ; For the dock and the requests.
@@ -502,12 +505,13 @@ class WorkspacesTests {
     Yunit.Assert(switcher.Active = 4 && asked.Length = 1, "a click on the taskbar switches also when the taskbar got no focus")
     ; A program that started again: its new window goes back to workspace 4, but the user stays.
     switcher.Switch(1)
-    windows.Open(3, 0, "reaper.exe|REAPER", 600)
+    windows.Open(3, 0, "reaper.exe|REAPER", 600), windows.Find(3).Title := "song.rpp - REAPER"
     switcher.Read()
     switcher.MoveWindow(3, 4)
+    switcher.Serialize()
     windows.Close(3)
     switcher.Read()
-    windows.Open(5, 0, "reaper.exe|REAPER", 700)
+    windows.Open(5, 0, "reaper.exe|REAPER", 700), windows.Find(5).Title := "song.rpp - REAPER"
     windows.Focused := 5
     switcher.OnForeground(5)
     Yunit.Assert(switcher.Active = 1 && windows.OnScreen() = "1" && asked[asked.Length] = "5@4", "the new window goes away to its old workspace and asks")
@@ -571,6 +575,70 @@ class WorkspacesTests {
       dock._slideMs := 1000, dock._slideStart := Animation.Now(), dock._painted := ""
       dock._frame()
     } finally dock.Stop()
+  }
+
+  ; The case of 2026-12-26: a debug run from VS Code (Code.exe, then bun.exe) opened its window on workspace 7, where a window with the same title of an older run had been.
+  T38_AWindowStartedByAProgramOfTheActiveWorkspaceStaysThere() {
+    windows := FakeWindows(1)
+    switcher := WorkspaceSwitcher(windows)
+    windows.Open(2, 0, "Code.exe|Chrome_WidgetWin_1", 800), windows.Open(3, 0, "Code.exe|Chrome_WidgetWin_1", 800)
+    windows.Open(4, 0, "bun.exe|Window Class", 900), windows.Find(4).Title := "Rachana"
+    switcher.Read()
+    switcher.MoveWindow(3, 5), switcher.MoveWindow(4, 7)
+    windows.Close(4)
+    switcher.Read()
+    ; VS Code (800) has windows on workspaces 1 and 5. bun.exe 902 started bun.exe 901, which shows the window.
+    windows.Parents[901] := [902, 800]
+    windows.Open(5, 0, "bun.exe|Window Class", 901), windows.Find(5).Title := "Rachana"
+    switcher.Read()
+    Yunit.Assert(switcher.WorkspaceOf(5) = 1 && switcher.Active = 1, "the window of the debug run is on the active workspace, not on the workspace of the old run: " switcher.WorkspaceOf(5))
+    ; On workspace 3 VS Code has no window: the window goes to a workspace of VS Code and the user stays.
+    switcher.Switch(3)
+    windows.Parents[903] := [800]
+    windows.Open(6, 0, "node.exe|Window", 903)
+    switcher.Read()
+    Yunit.Assert(switcher.WorkspaceOf(6) = 1 || switcher.WorkspaceOf(6) = 5, "a workspace of VS Code: " switcher.WorkspaceOf(6))
+    Yunit.Assert(switcher.Active = 3, "the user stays")
+    ; The user moves it: it stays there.
+    switcher.MoveWindow(6, 3)
+    switcher.Read()
+    Yunit.Assert(switcher.WorkspaceOf(6) = 3, "a window that the user moved stays")
+  }
+
+  ; A parent that ended, a start from Explorer (both give no parents) and a program with one window: the title decides, a guess without the title only for a restart.
+  T39_WithoutAParentTheTitleDecides() {
+    windows := FakeWindows(1)
+    switcher := WorkspaceSwitcher(windows)
+    windows.Open(2, 0, "tool.exe|Window", 800), windows.Find(2).Title := "Tool"
+    windows.Open(3, 0, "one.exe|Window", 810), windows.Find(3).Title := "One - a.txt"
+    switcher.Read()
+    switcher.MoveWindow(2, 4), switcher.MoveWindow(3, 6)
+    ; The state file keeps the titles.
+    switcher.Serialize()
+    windows.Close(2), windows.Close(3)
+    switcher.Read()
+    windows.Open(4, 0, "tool.exe|Window", 801), windows.Find(4).Title := "Tool"
+    switcher.Read()
+    Yunit.Assert(switcher.WorkspaceOf(4) = 4, "the same title: the old workspace")
+    windows.Open(5, 0, "one.exe|Window", 811), windows.Find(5).Title := "One - b.txt"
+    switcher.Read()
+    Yunit.Assert(switcher.WorkspaceOf(5) = 1, "another title of a program with one window: the active workspace, not a guess")
+    ; From the state file (a reboot) the guess is allowed.
+    windows.Close(5)
+    switcher.Read()
+    saved := switcher.Serialize()
+    switcher := WorkspaceSwitcher(windows)
+    switcher.Restore(saved)
+    windows.Open(6, 0, "one.exe|Window", 812), windows.Find(6).Title := "One"
+    switcher.Read()
+    Yunit.Assert(switcher.WorkspaceOf(6) = 6, "after a start of Haribol the guess is allowed: " switcher.WorkspaceOf(6))
+  }
+
+  T40_TheParentsOfARealProcess() {
+    windows := WorkspaceWindows()
+    Yunit.Assert(windows.ParentsOf(0).Length = 0 && windows.ParentsOf(4294967295).Length = 0, "a process that does not exist has no parents")
+    for parent in windows.ParentsOf(ProcessExist())
+      Yunit.Assert(WorkspaceWindows._processInfo(parent).Start <= WorkspaceWindows._processInfo(ProcessExist()).Start, "each parent started before its child")
   }
 
   ; The case of 2026-12-26: VS Code started again, its windows came first all with the title "Visual Studio Code", and got the workspaces and places of its old windows in the wrong order.
