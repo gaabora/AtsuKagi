@@ -1,12 +1,11 @@
 #Include ..\..\lib\LayeredPaint.ahk
+#Include ..\..\lib\SvgPicture.ahk
 ; A second icon in the tray: a big arrow towards the active workspace, in its color. A click opens and closes the overview, the right click has the workspaces. The main icon of Haribol stays as it is.
 class WorkspaceTray {
   ; The callback message of the icon, to the hidden window of this class.
   static MESSAGE := 0x8051
   ; NOTIFYICONDATAW of Windows Vista and later, 64 bit.
   static DATA_SIZE := 976
-  ; Column and row of each workspace on the map, as in WorkspaceOverview.CELLS.
-  static CELLS := [[1, 0], [2, 0], [2, 1], [2, 2], [1, 2], [0, 2], [0, 1], [0, 0]]
 
   ; Called when the user clicks the icon.
   OnClick := 0
@@ -129,26 +128,10 @@ class WorkspaceTray {
     return false
   }
 
-  ; The icon of a workspace: a big arrow across the whole icon towards it, with a thin outline so it shows on a dark and a light taskbar. color: RRGGBB of the workspace or "". size: the small icon size of Windows. Returns an HICON.
+  ; The icon of a workspace: `assets/workspace-tray-arrow.svg`, turned to it. color: RRGGBB of the workspace or "". size: the small icon size of Windows. Returns an HICON.
   static Draw(workspace, color, size, isLight) {
     canvas := LayeredCanvas(size, size)
-    cell := WorkspaceTray.CELLS[workspace]
-    directionX := cell[1] - 1, directionY := cell[2] - 1
-    length := Sqrt(directionX ** 2 + directionY ** 2)
-    directionX /= length, directionY /= length
-    ; The arrow goes through the middle: its tail and its tip are equally far from it.
-    middle := size / 2, thickness := size * 0.1625, reach := size * 0.3375, head := size * 0.275
-    tailX := middle - directionX * reach, tailY := middle - directionY * reach
-    tipX := middle + directionX * reach, tipY := middle + directionY * reach
-    ; The two ends of the head: back from the tip and to each side.
-    leftX := tipX - (directionX - directionY) * head, leftY := tipY - (directionY + directionX) * head
-    rightX := tipX - (directionX + directionY) * head, rightY := tipY - (directionY - directionX) * head
-    main := 0xFF000000 | (color != "" ? Integer("0x" color) : isLight ? 0x202020 : 0xFFFFFF)
-    outline := isLight && color = "" ? 0x90FFFFFF : 0xA0000000
-    for pass in [[outline, thickness + size * 0.1], [main, thickness]] {
-      canvas.Lines([tailX, tailY, tipX, tipY], pass[1], pass[2])
-      canvas.Lines([leftX, leftY, tipX, tipY, rightX, rightY], pass[1], pass[2])
-    }
+    SvgPicture.Asset("workspace-tray-arrow.svg").Draw(canvas, {Active: workspace, Color: color, IsLight: isLight}, 0, 0, size)
     icon := canvas.Icon()
     canvas.Dispose()
     return icon

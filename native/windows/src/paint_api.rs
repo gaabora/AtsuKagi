@@ -106,6 +106,8 @@ extern "system" {
     pub fn GdipCreatePath(fill_mode: i32, path: *mut isize) -> i32;
     pub fn GdipAddPathArc(path: isize, x: f32, y: f32, width: f32, height: f32, start_angle: f32, sweep_angle: f32) -> i32;
     pub fn GdipAddPathLine(path: isize, x1: f32, y1: f32, x2: f32, y2: f32) -> i32;
+    pub fn GdipAddPathBezier(path: isize, x1: f32, y1: f32, x2: f32, y2: f32, x3: f32, y3: f32, x4: f32, y4: f32) -> i32;
+    pub fn GdipStartPathFigure(path: isize) -> i32;
     pub fn GdipClosePathFigure(path: isize) -> i32;
     pub fn GdipDeletePath(path: isize) -> i32;
     pub fn GdipCreateSolidFill(color: u32, brush: *mut isize) -> i32;
@@ -114,7 +116,6 @@ extern "system" {
     pub fn GdipFillPath(graphics: isize, brush: isize, path: isize) -> i32;
     pub fn GdipSetPenLineCap197819(pen: isize, start: i32, end: i32, dash: i32) -> i32;
     pub fn GdipSetPenLineJoin(pen: isize, join: i32) -> i32;
-    pub fn GdipDrawLines(graphics: isize, pen: isize, points: *const f32, count: i32) -> i32;
     pub fn GdipCreateHICONFromBitmap(bitmap: isize, icon: *mut isize) -> i32;
     pub fn GdipCreatePen1(color: u32, width: f32, unit: i32, pen: *mut isize) -> i32;
     pub fn GdipDeletePen(pen: isize) -> i32;

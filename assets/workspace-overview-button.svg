@@ -1,24 +1,33 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <!-- Change the colors here. -->
+  <!-- Change the colors here, then start Haribol again. --desk is the color of a workspace without its own color. -->
   <style>
-    :root { --tile: #3D7EFF; --dots: #FFFFFF; --dots-opacity: 0.42; --background: #2B2E36; --rim: #FFFFFF; --rim-opacity: 0.19; }
+    :root { --desk: #3D7EFF; --dots: #FFFFFF; --dots-opacity: 0.42; --background: #2B2E36; --rim: #FFFFFF; --rim-opacity: 0.19; }
     .background { fill: var(--background); }
     .rim { fill: none; stroke: var(--rim); stroke-opacity: var(--rim-opacity); stroke-width: 2; }
     .dots { fill: var(--dots); fill-opacity: var(--dots-opacity); }
-    .tile { fill: var(--tile); }
+    .tile { fill: var(--desk); }
   </style>
   <rect class="background" width="100" height="100" rx="22"/>
   <rect class="rim" x="1" y="1" width="98" height="98" rx="21"/>
-  <!-- The dots of workspaces 1 and 3 to 8. -->
+  <!-- Haribol shows workspace-N while workspace N is not active, and active-N while it is. It ignores display here: that only makes workspace 2 the example in a browser. -->
   <g class="dots">
-    <circle cx="50" cy="20" r="5.25"/>
-    <circle cx="80" cy="50" r="5.25"/>
-    <circle cx="80" cy="80" r="5.25"/>
-    <circle cx="50" cy="80" r="5.25"/>
-    <circle cx="20" cy="80" r="5.25"/>
-    <circle cx="20" cy="50" r="5.25"/>
-    <circle cx="20" cy="20" r="5.25"/>
+    <circle id="workspace-1" cx="50" cy="20" r="5.25"/>
+    <circle id="workspace-2" cx="80" cy="20" r="5.25" display="none"/>
+    <circle id="workspace-3" cx="80" cy="50" r="5.25"/>
+    <circle id="workspace-4" cx="80" cy="80" r="5.25"/>
+    <circle id="workspace-5" cx="50" cy="80" r="5.25"/>
+    <circle id="workspace-6" cx="20" cy="80" r="5.25"/>
+    <circle id="workspace-7" cx="20" cy="50" r="5.25"/>
+    <circle id="workspace-8" cx="20" cy="20" r="5.25"/>
   </g>
-  <!-- The big tile of the active workspace, here workspace 2. -->
-  <rect class="tile" x="59" y="11" width="30" height="30" rx="8.1"/>
+  <g class="tile">
+    <rect id="active-1" x="35" y="11" width="30" height="30" rx="8.1" display="none"/>
+    <rect id="active-2" x="59" y="11" width="30" height="30" rx="8.1"/>
+    <rect id="active-3" x="59" y="35" width="30" height="30" rx="8.1" display="none"/>
+    <rect id="active-4" x="59" y="59" width="30" height="30" rx="8.1" display="none"/>
+    <rect id="active-5" x="35" y="59" width="30" height="30" rx="8.1" display="none"/>
+    <rect id="active-6" x="11" y="59" width="30" height="30" rx="8.1" display="none"/>
+    <rect id="active-7" x="11" y="35" width="30" height="30" rx="8.1" display="none"/>
+    <rect id="active-8" x="11" y="11" width="30" height="30" rx="8.1" display="none"/>
+  </g>
 </svg>

@@ -7,8 +7,10 @@ use crate::input::InputMessage;
 use crate::input_api::{GetCurrentThreadId, PostThreadMessageW, WM_QUIT};
 use crate::paint::{Canvas, IconPicture};
 use crate::paint_api::*;
+use crate::pictures::pictures;
 use crate::window_api::{CreateWindowExW, DestroyWindow, GetCursorPos, GetForegroundWindow, Point, SendMessageTimeoutW, SMTO_ABORTIFHUNG, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW};
 use haribol_core::dock::{DeskColor, Edge, Entry, Frame, Layout, Look, Reveal, Settings, Step, BOUNCE_MS, LABEL_HEIGHT, LABEL_WIDTH};
+use haribol_core::svg::SvgLook;
 use haribol_core::window_color::mix;
 use haribol_core::workspaces::Monitor;
 use haribol_core::WindowId;
@@ -367,7 +369,7 @@ impl Painter {
         let desk_color = self.scene.desk_color.filter(|_| self.scene.settings.desk_color == DeskColor::Dock);
         canvas.fill_round(panel.left, panel.top, panel.width, panel.height, radius, 0xEB00_0000 | desk_color.map_or(PANEL, |color| mix(PANEL, color, 0.18)));
         canvas.stroke_round(panel.left + 0.5, panel.top + 0.5, panel.width - 1.0, panel.height - 1.0, radius, desk_color.map_or(0x40FF_FFFF, |color| 0xB000_0000 | color), if desk_color.is_some() { 1.5 } else { 1.0 });
-        let tile_color = self.scene.desk_color.filter(|_| self.scene.settings.desk_color == DeskColor::Icon).unwrap_or(ACCENT);
+        let tile_color = self.scene.desk_color.filter(|_| self.scene.settings.desk_color == DeskColor::Icon);
         for line in &frame.lines {
             let line = layout.canvas_box(*line, frame.away + pad, 1.0, thickness - 2.0 * pad);
             canvas.fill_round(line.left, line.top, line.width, line.height, 0.0, 0x50FF_FFFF);
@@ -379,7 +381,7 @@ impl Painter {
             let text = self.scene.labels.get(place).map(String::as_str).unwrap_or_default();
             let color = entry.window.and_then(|window| self.colors.get(&window)).copied().unwrap_or(ACCENT);
             match entry.window {
-                None => paint_overview_button(canvas, icon.left, icon.top, *grown, entry.workspace, tile_color),
+                None => canvas.draw_svg(&pictures().overview_button, SvgLook { active: entry.workspace, color: tile_color, is_light: false }, icon.left, icon.top, *grown),
                 Some(window) => match self.icons.get(&window) {
                     Some(picture) => canvas.draw_image(if entry.minimized && picture.pale != 0 { picture.pale } else { picture.image }, icon.left, icon.top, icon.width, icon.height),
                     None => {
@@ -445,20 +447,6 @@ impl Painter {
             self.reveal.set_shown(false);
             self.start_slide(0.0, false);
         }
-    }
-}
-
-/// The overview button: the eight workspaces as dots around an empty middle. The active workspace is a big tile in its place, in `color`.
-fn paint_overview_button(canvas: &Canvas, left: f64, top: f64, grown: f64, active: u8, color: u32) {
-    let radius = grown * 0.22;
-    canvas.fill_round(left, top, grown, grown, radius, 0xFF2B_2E36);
-    canvas.stroke_round(left + 0.5, top + 0.5, grown - 1.0, grown - 1.0, radius, 0x30FF_FFFF, 1.0);
-    let (dot, tile) = (grown * 0.105, grown * 0.3);
-    for workspace in 1..=8u8 {
-        let Some((column, row)) = haribol_core::dock::tile_of(workspace) else { continue };
-        let (across, down) = (f64::from(column) - 1.0, f64::from(row) - 1.0);
-        let (step, size, radius, paint) = if workspace == active { (0.24, tile, tile * 0.27, 0xFF00_0000 | color) } else { (0.3, dot, dot / 2.0, 0x6BFF_FFFF) };
-        canvas.fill_round(left + grown * (0.5 + across * step) - size / 2.0, top + grown * (0.5 + down * step) - size / 2.0, size, size, radius, paint);
     }
 }
 

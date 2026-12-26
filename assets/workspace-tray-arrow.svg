@@ -1,13 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <!-- Change the colors here. -->
+  <!-- Change the colors here, then start Haribol again. --desk is the color of a workspace without its own color. The -light colors are for such a workspace on a light taskbar. -->
   <style>
-    :root { --arrow: #E05A5A; --outline: #000000; --outline-opacity: 0.63; }
+    :root { --desk: #FFFFFF; --outline: #000000; --outline-opacity: 0.63; --desk-light: #202020; --outline-light: #FFFFFF; --outline-opacity-light: 0.56; }
     path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
     .outline { stroke: var(--outline); stroke-opacity: var(--outline-opacity); stroke-width: 26.25; }
-    .arrow { stroke: var(--arrow); stroke-width: 16.25; }
+    .arrow { stroke: var(--desk); stroke-width: 16.25; }
   </style>
-  <!-- The direction: 0 is workspace 1 (up), 45 is workspace 2, and so on clockwise to 315 for workspace 8. -->
-  <g transform="rotate(45 50 50)">
+  <!-- Drawn for workspace 1 (up). Haribol turns this group clockwise to the active workspace. -->
+  <g id="turn">
     <path class="outline" d="M50 83.75V16.25M22.5 43.75L50 16.25L77.5 43.75"/>
     <path class="arrow" d="M50 83.75V16.25M22.5 43.75L50 16.25L77.5 43.75"/>
   </g>

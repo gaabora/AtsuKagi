@@ -9,8 +9,10 @@ use crate::input::InputMessage;
 use crate::input_api::{GetCurrentThreadId, PostThreadMessageW, WM_QUIT};
 use crate::paint::Canvas;
 use crate::paint_api::{RegisterWindowMessageW, WS_POPUP};
+use crate::pictures::pictures;
 use crate::window_api::{CreateWindowExW, DestroyWindow, GetCursorPos, GetSystemMetrics, Point, WS_EX_TOOLWINDOW};
-use haribol_core::tray::{arrow, colors, menu_label, tip};
+use haribol_core::svg::SvgLook;
+use haribol_core::tray::{menu_label, tip};
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 
@@ -89,15 +91,11 @@ fn is_light_taskbar() -> bool {
     unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), &mut value, &mut size) == 0 && value == 1 }
 }
 
-/// The icon of a workspace: a big arrow towards it, with a thin outline. Returns an icon of Windows that the caller destroys, or 0.
+/// The icon of a workspace: `assets/workspace-tray-arrow.svg`, turned to it. `color` is RRGGBB of the workspace or empty. Returns an icon of Windows that the caller destroys, or 0.
 pub fn draw(workspace: u8, color: &str, size: i32, is_light: bool) -> isize {
     let canvas = Canvas::new(size, size);
     canvas.clear();
-    let (shape, (main, outline)) = (arrow(workspace, f64::from(size)), colors(color, is_light));
-    for (paint, thickness) in [(outline, shape.outline_thickness), (main, shape.thickness)] {
-        canvas.lines(&[shape.tail, shape.tip], paint, thickness);
-        canvas.lines(&[shape.left, shape.tip, shape.right], paint, thickness);
-    }
+    canvas.draw_svg(&pictures().tray_arrow, SvgLook { active: workspace, color: u32::from_str_radix(color, 16).ok().filter(|_| color.len() == 6), is_light }, 0.0, 0.0, f64::from(size));
     canvas.icon()
 }
 

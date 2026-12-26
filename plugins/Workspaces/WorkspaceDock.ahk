@@ -27,8 +27,6 @@ class WorkspaceDock {
   static LABEL_HEIGHT := 26
   ; The gap between the panel and the edge of the screen.
   static MARGIN := 4
-  ; The color of the active workspace on the overview button when that workspace has no color of its own.
-  static ACCENT := 0x3D7EFF
 
   ; Called with a window and its workspace when the user clicks a request.
   OnOpen := 0
@@ -680,21 +678,10 @@ class WorkspaceDock {
     this._canvas.DrawText(SubStr(entry.Title, 1, 1), box[1], box[2], box[3], box[4], alpha | 0xFFFFFF, Round(grown * 0.5), 1, true)
   }
 
-  ; The overview button: the eight workspaces as dots around the empty middle of the map. The active workspace is a big tile in its place, in the color of that workspace (setting DeskColor Icon) or in the accent color.
+  ; The overview button: `assets/workspace-overview-button.svg`. The active workspace has its own color (setting DeskColor Icon) or the one of the file.
   _drawOverviewIcon(box, grown) {
-    canvas := this._canvas, left := box[1], top := box[2], radius := grown * 0.22
-    canvas.FillRound(left, top, grown, grown, radius, 0xFF2B2E36)
-    canvas.StrokeRound(left + 0.5, top + 0.5, grown - 1, grown - 1, radius, 0x30FFFFFF)
-    dot := grown * 0.105, tile := grown * 0.3
-    deskColor := this.Settings.DeskColor = "Icon" ? this._deskColor() : -1
-    ; Directions are bits: up 1, right 2, down 4, left 8.
-    for direction, workspace in WorkspaceSwitcher.BY_DIRECTION {
-      across := !!(direction & 2) - !!(direction & 8), down := !!(direction & 4) - !!(direction & 1)
-      if (workspace = this._switcher.Active)
-        canvas.FillRound(left + grown * (0.5 + across * 0.24) - tile / 2, top + grown * (0.5 + down * 0.24) - tile / 2, tile, tile, tile * 0.27, 0xFF000000 | (deskColor >= 0 ? deskColor : WorkspaceDock.ACCENT))
-      else
-        canvas.FillRound(left + grown * (0.5 + across * 0.3) - dot / 2, top + grown * (0.5 + down * 0.3) - dot / 2, dot, dot, dot / 2, 0x6BFFFFFF)
-    }
+    color := this.Settings.DeskColor = "Icon" ? this._switcher.LookOf(this._switcher.Active).Color : ""
+    SvgPicture.Asset("workspace-overview-button.svg").Draw(this._canvas, {Active: this._switcher.Active, Color: color, IsLight: false}, box[1], box[2], grown)
   }
 
   ; The color (RRGGBB as a number) that the user gave the active workspace, -1 when it has none.

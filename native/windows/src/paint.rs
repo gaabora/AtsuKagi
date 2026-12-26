@@ -7,6 +7,7 @@
 use crate::api::Hwnd;
 use crate::paint_api::*;
 use crate::window_api::Point;
+use haribol_core::svg::{SvgLook, Part, Picture};
 use std::collections::HashMap;
 use std::sync::Once;
 
@@ -153,16 +154,51 @@ impl Canvas {
         }
     }
 
-    /// A line through the points, with round ends and round joints.
-    pub fn lines(&self, points: &[(f64, f64)], color: u32, thickness: f64) {
-        let flat: Vec<f32> = points.iter().flat_map(|point| [point.0 as f32, point.1 as f32]).collect();
-        unsafe {
-            let mut pen = 0isize;
-            GdipCreatePen1(color, thickness as f32, 2, &mut pen);
-            GdipSetPenLineCap197819(pen, 2, 2, 0);
-            GdipSetPenLineJoin(pen, 2);
-            GdipDrawLines(self.graphics, pen, flat.as_ptr(), points.len() as i32);
-            GdipDeletePen(pen);
+    /// A picture of `assets` in a square of `size` pixels.
+    pub fn draw_svg(&self, picture: &Picture, look: SvgLook, left: f64, top: f64, size: f64) {
+        for shape in picture.shapes(look, left, top, size) {
+            unsafe {
+                // Fill mode 1: a shape that crosses itself has no hole, as in a browser.
+                let (mut path, mut x, mut y) = (0isize, 0f32, 0f32);
+                GdipCreatePath(1, &mut path);
+                for part in &shape.parts {
+                    match *part {
+                        Part::Move(next_x, next_y) => {
+                            GdipStartPathFigure(path);
+                            (x, y) = (next_x as f32, next_y as f32);
+                        }
+                        Part::Line(next_x, next_y) => {
+                            GdipAddPathLine(path, x, y, next_x as f32, next_y as f32);
+                            (x, y) = (next_x as f32, next_y as f32);
+                        }
+                        Part::Curve(points) => {
+                            let [x1, y1, x2, y2, next_x, next_y] = points.map(|value| value as f32);
+                            GdipAddPathBezier(path, x, y, x1, y1, x2, y2, next_x, next_y);
+                            (x, y) = (next_x, next_y);
+                        }
+                        Part::Close => {
+                            GdipClosePathFigure(path);
+                        }
+                    }
+                }
+                if let Some(color) = shape.fill {
+                    let mut brush = 0isize;
+                    GdipCreateSolidFill(color, &mut brush);
+                    GdipFillPath(self.graphics, brush, path);
+                    GdipDeleteBrush(brush);
+                }
+                if let Some((color, thickness)) = shape.stroke {
+                    let mut pen = 0isize;
+                    GdipCreatePen1(color, thickness as f32, 2, &mut pen);
+                    if shape.is_round {
+                        GdipSetPenLineCap197819(pen, 2, 2, 0);
+                        GdipSetPenLineJoin(pen, 2);
+                    }
+                    GdipDrawPath(self.graphics, pen, path);
+                    GdipDeletePen(pen);
+                }
+                GdipDeletePath(path);
+            }
         }
     }
 

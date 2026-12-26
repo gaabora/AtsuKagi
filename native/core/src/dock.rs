@@ -122,11 +122,6 @@ impl DeskColor {
     }
 }
 
-/// The place of the tile of a workspace on the overview button: column and row from 0 to 2. The middle has no workspace.
-pub fn tile_of(workspace: u8) -> Option<(u8, u8)> {
-    [(1, 0), (2, 0), (2, 1), (2, 2), (1, 2), (0, 2), (0, 1), (0, 0)].get(usize::from(workspace).wrapping_sub(1)).copied()
-}
-
 impl Default for Settings {
     fn default() -> Self {
         Settings { edge: Edge::Left, size: 40, auto_hide: true, magnify: 150, overview_button: true, desk_color: DeskColor::Icon }
@@ -533,8 +528,6 @@ mod tests {
     #[test]
     fn the_overview_button_has_a_tile_for_each_workspace() {
         // Workspace 1 is above the middle, and the others go around it with the clock.
-        assert_eq!((tile_of(1), tile_of(3), tile_of(5), tile_of(8)), (Some((1, 0)), Some((2, 1)), Some((1, 2)), Some((0, 0))));
-        assert_eq!((tile_of(0), tile_of(9)), (None, None));
         assert_eq!((DeskColor::from_name("Dock"), DeskColor::from_name(" off "), DeskColor::from_name(""), DeskColor::from_name("Icon")), (DeskColor::Dock, DeskColor::Off, DeskColor::Icon, DeskColor::Icon));
     }
 }
