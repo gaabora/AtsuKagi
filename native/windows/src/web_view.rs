@@ -143,6 +143,13 @@ pub fn find_loader(start: &Path) -> Option<PathBuf> {
     start.ancestors().map(|folder| folder.join(LOADER)).find(|path| path.is_file())
 }
 
+/// The folder of a file as a plain full path. WebView2 does not take the long form that begins with `\\?\`.
+pub fn plain_folder(file: &Path) -> PathBuf {
+    let full = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+    let folder = full.parent().unwrap_or(Path::new(".")).to_string_lossy().into_owned();
+    PathBuf::from(folder.strip_prefix(r"\\?\").unwrap_or(&folder))
+}
+
 /// True for a page of the project folder.
 pub fn is_project_page(uri: &str) -> bool {
     uri.starts_with(PROJECT_ORIGIN)

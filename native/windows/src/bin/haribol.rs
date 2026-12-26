@@ -12,6 +12,9 @@ use haribol_core::config::{decode, Ini};
 use haribol_core::dock::{Order, Requests};
 use haribol_core::drag::{DragController, WinDragModule};
 use haribol_core::general::GeneralModule;
+use haribol_core::overview::OverviewModule;
+use haribol_windows::overview_window::{OverviewHost, OverviewSettings, OverviewWindow};
+use haribol_windows::web_view::find_loader;
 use haribol_core::runtime::{AppModule, Runtime, SharedEngine};
 use haribol_core::window_actions::{parse_classes, WindowControl, WindowManagerModule};
 use haribol_windows::dock_window::{settings_of, DockEvent, DockScene, DockWindow};
@@ -77,6 +80,12 @@ fn run() -> Result<(), String> {
         }
     }
     registry.add_module(&WorkspacesModule { switcher: switcher.clone(), control: control.clone(), blocked_classes: blocked_classes.clone() })?;
+    // The action only asks: the main loop opens the map, because the switcher is busy while an action runs.
+    let (sender, receiver) = mpsc::channel();
+    let toggle_sender = sender.clone();
+    registry.add_module(&OverviewModule { toggle: Rc::new(move || {
+        let _ = toggle_sender.send(InputMessage::ToggleOverview);
+    }) })?;
     registry.add_module(&TextLocaleModule { layouts: Rc::new(WindowsLayouts) })?;
     let mut runtime = Runtime::new(registry, engine.clone());
     let skipped = runtime.bind_config(&ini);
@@ -86,7 +95,6 @@ fn run() -> Result<(), String> {
     }
     println!("{}", if live { "LIVE: hotkeys hold their keys back and run actions. Ctrl+C stops." } else { "OBSERVE: all keys reach the programs and no action runs. Ctrl+C stops." });
 
-    let (sender, receiver) = mpsc::channel();
     // Workspaces moves windows only in the live mode. Its state file is not the file of the AutoHotkey version.
     let state_path = Path::new(config_path).with_file_name("workspaces-native.state");
     let mut _events = None;
@@ -111,14 +119,27 @@ fn run() -> Result<(), String> {
             requests.borrow_mut().add(id, workspace, windows.now_ms());
         }));
     }
+    // The overview needs the page of the project and the WebView2 loader. Without them the action says why it cannot open.
+    let project_folder = haribol_windows::web_view::plain_folder(Path::new(config_path));
+    let mut overview = None;
+    if live {
+        match find_loader(&project_folder) {
+            Some(loader) => {
+                let data_folder = std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, std::path::PathBuf::from).join("Haribol").join("WebView2");
+                let settings = OverviewSettings::read(|section, key| ini.get(section, key).map(|text| text.to_string()));
+                overview = Some(OverviewHost::new(OverviewWindow::start(sender.clone(), loader, data_folder, project_folder.clone()), settings));
+            }
+            None => eprintln!("the overview is off: no WebView2 loader in {}", project_folder.display()),
+        }
+    }
     let mut dock_order = Order::default();
-    let mut refresh_dock = |dock: &DockWindow| {
+    let has_overview = overview.is_some();
+    let mut refresh_dock = |dock: &DockWindow, enabled: bool| {
         let mut switcher = switcher.borrow_mut();
         let (list, active) = (switcher.read(), switcher.active());
         let mut requests = requests.borrow_mut();
         requests.drop_handled(active, |window| space_windows.exists(window).then(|| switcher.workspace_of(window).unwrap_or(0)));
-        // The overview button comes with the overview.
-        let entries = dock_order.entries(&list, active, space_windows.foreground(), requests.list(), false);
+        let entries = dock_order.entries(&list, active, space_windows.foreground(), requests.list(), dock_settings.overview_button && has_overview);
         let label_of = |entry: &haribol_core::dock::Entry| {
             let title = entry.window.map(|window| space_windows.title_of(window)).unwrap_or_default();
             if !entry.request {
@@ -131,10 +152,10 @@ fn run() -> Result<(), String> {
         let monitors = space_windows.monitors();
         let monitor = monitors.iter().find(|monitor| monitor.primary).or(monitors.first()).cloned();
         let newest = requests.list().first().map(|request| request.window);
-        dock.set_scene(DockScene { enabled: true, settings: dock_settings, entries, labels, newest, open_until: requests.open_until, bounce_at: requests.bounce_at, now: space_windows.now_ms(), stamp: Instant::now(), monitor });
+        dock.set_scene(DockScene { enabled, settings: dock_settings, entries, labels, newest, open_until: requests.open_until, bounce_at: requests.bounce_at, now: space_windows.now_ms(), stamp: Instant::now(), monitor });
     };
     if let Some(dock) = &dock {
-        refresh_dock(dock);
+        refresh_dock(dock, true);
     }
     let save = |switcher: &RefCell<Switcher>| {
         state_is_new.set(false);
@@ -147,7 +168,7 @@ fn run() -> Result<(), String> {
     let mut waiting = None;
     while let Some(message) = next_message(&receiver, &mut waiting) {
         // After these messages the windows, the focus or the requests can be different.
-        let changes_dock = matches!(message, InputMessage::Fired(_) | InputMessage::Foreground(_) | InputMessage::TitleChanged(_) | InputMessage::Tick | InputMessage::Dock(_));
+        let changes_dock = matches!(message, InputMessage::Fired(_) | InputMessage::Foreground(_) | InputMessage::TitleChanged(_) | InputMessage::Tick | InputMessage::Dock(_) | InputMessage::Overview(_) | InputMessage::ToggleOverview);
         let result = match message {
             InputMessage::Fired(id) => {
                 let Some(bound) = runtime.bound(id) else {
@@ -181,7 +202,11 @@ fn run() -> Result<(), String> {
                 }
                 Ok(())
             }
-            InputMessage::Dock(DockEvent::Shown | DockEvent::Overview) => Ok(()),
+            InputMessage::Dock(DockEvent::Shown) => Ok(()),
+            InputMessage::Dock(DockEvent::Overview) => match overview.as_mut() {
+                Some(overview) => overview.toggle(&mut switcher.borrow_mut(), &space_windows),
+                None => Ok(()),
+            },
             // Like a button of the taskbar: the active window minimizes, another one comes.
             InputMessage::Dock(DockEvent::Window(id)) => {
                 if space_windows.foreground() == Some(id) && !read_window(id).minimized {
@@ -209,10 +234,19 @@ fn run() -> Result<(), String> {
                 }
                 Ok(())
             }
+            InputMessage::ToggleOverview => match overview.as_mut() {
+                Some(overview) if live => overview.toggle(&mut switcher.borrow_mut(), &space_windows),
+                _ => Ok(()),
+            },
+            InputMessage::Overview(event) => match overview.as_mut() {
+                Some(overview) => overview.on_event(event, &mut switcher.borrow_mut(), &space_windows, control.as_ref()),
+                None => Ok(()),
+            },
             InputMessage::Quit => break,
         };
         if let (Some(dock), true) = (&dock, changes_dock) {
-            refresh_dock(dock);
+            // The dock stays away while the map is open.
+            refresh_dock(dock, !overview.as_ref().is_some_and(|overview| overview.is_open));
         }
         if let Err(problem) = result {
             eprintln!("{problem}");

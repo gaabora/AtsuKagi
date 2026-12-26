@@ -3,6 +3,7 @@
 //! It also makes the list of the windows on the map and the state message for the page.
 //! Not here yet: drags, the commands of the page.
 
+use crate::actions::{Action, Module};
 use crate::json::{object, Json};
 use crate::{Rect, WindowId};
 
@@ -253,6 +254,30 @@ impl Map {
         });
         let state = object([("cells", cells.collect::<Vec<_>>().into()), ("height", self.screen.height.into()), ("center", page_rect(self.to_screen(camera, self.plane_rect(1, 1)))), ("items", windows.collect::<Vec<_>>().into()), ("settings", settings)]);
         object([("type", "state".into()), ("state", state)])
+    }
+}
+
+/// The action that opens and closes the map. A backend gives the function that does it.
+pub struct OverviewModule {
+    pub toggle: std::rc::Rc<dyn Fn()>,
+}
+
+impl Module for OverviewModule {
+    fn id(&self) -> &'static str {
+        "WorkspaceOverview"
+    }
+
+    fn actions(&self) -> Vec<Action> {
+        let toggle = self.toggle.clone();
+        vec![Action {
+            name: "ToggleWorkspaceOverview",
+            description: "Open or close the workspace overview",
+            params: vec![],
+            handler: Box::new(move |_| {
+                toggle();
+                Ok(true)
+            }),
+        }]
     }
 }
 

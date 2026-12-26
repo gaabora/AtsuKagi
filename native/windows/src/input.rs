@@ -19,7 +19,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// What the hook thread asks the main thread to do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InputMessage {
     Fired(BindingId),
     /// Send the key without meaning, so that the release of Alt or Win opens no menu.
@@ -36,6 +36,10 @@ pub enum InputMessage {
     TitleChanged(WindowId),
     /// The dock of Workspaces: the user clicked it, it comes, or a window flashes.
     Dock(crate::dock_window::DockEvent),
+    /// The overview of Workspaces: a message of its page, or a problem.
+    Overview(crate::overview_window::OverviewEvent),
+    /// The user wants the overview, or wants it to close.
+    ToggleOverview,
     /// Five seconds passed. Workspaces looks at the windows and the monitors.
     Tick,
     /// The user ends the program.

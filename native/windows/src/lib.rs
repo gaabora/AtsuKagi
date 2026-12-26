@@ -8,6 +8,7 @@ mod input_api;
 pub mod key_codes;
 pub mod launch;
 pub mod layout;
+pub mod overview_window;
 mod paint;
 mod paint_api;
 pub mod selftest;

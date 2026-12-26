@@ -400,6 +400,30 @@ pub fn run_web() -> (Vec<String>, bool) {
     view.post(r#"{"type":"leave"}"#);
     passed &= check(&mut lines, "web: the page cannot open another page", wait_long(&|| refused.get() > 0), format!("{} refused", refused.get()));
     drop(view);
+    // The page of the overview loads from the project folder and says that it is ready. Its window never shows.
+    let project_folder = folder.ancestors().find(|folder| folder.join("plugins/Workspaces/ui/dist/index.html").is_file()).map(|folder| folder.to_path_buf());
+    if let Some(project_folder) = project_folder {
+        let page_messages: Rc<std::cell::RefCell<Vec<String>>> = Rc::default();
+        let page_received = page_messages.clone();
+        let setup = WebViewSetup {
+            parent: hwnd,
+            loader: find_loader(&folder).unwrap_or_default(),
+            data_folder: std::env::temp_dir().join("haribol-selftest-webview"),
+            project_folder: Some(project_folder),
+            allows_page: Box::new(crate::web_view::is_project_page),
+            on_message: Box::new(move |text| page_received.borrow_mut().push(text)),
+        };
+        match WebView::create(setup) {
+            Ok(view) => {
+                view.navigate(&format!("{}plugins/Workspaces/ui/dist/index.html", crate::web_view::PROJECT_ORIGIN));
+                let is_ready = wait_long(&|| page_messages.borrow().iter().any(|text| text.contains("ready")));
+                passed &= check(&mut lines, "web: the page of the overview loads from the project folder", is_ready, format!("{:?}", page_messages.borrow()));
+            }
+            Err(problem) => passed &= check(&mut lines, "web: start WebView2 a second time", false, problem),
+        }
+    } else {
+        lines.push("     the page of the overview is not built (plugins/Workspaces/ui/dist), so its check did not run".to_string());
+    }
     unsafe { DestroyWindow(hwnd) };
     (lines, passed)
 }
