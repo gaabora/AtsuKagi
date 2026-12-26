@@ -206,7 +206,7 @@ fn native_rect(hwnd: Hwnd) -> NativeRect {
 }
 
 /// The invisible borders of a window: how its visible frame differs from its rectangle in left, top, width and height.
-fn read_insets(hwnd: Hwnd) -> Option<(i32, i32, i32, i32)> {
+pub(crate) fn read_insets(hwnd: Hwnd) -> Option<(i32, i32, i32, i32)> {
     let (outer, mut inner) = (native_rect(hwnd), NativeRect::default());
     (unsafe { DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &mut inner as *mut NativeRect as *mut c_void, std::mem::size_of::<NativeRect>() as u32) } == 0).then(|| (inner.left - outer.left, inner.top - outer.top, (inner.right - inner.left) - (outer.right - outer.left), (inner.bottom - inner.top) - (outer.bottom - outer.top)))
 }

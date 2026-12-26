@@ -31,6 +31,8 @@ const MF_SEPARATOR: u32 = 0x800;
 const TPM_RETURNCMD: u32 = 0x100;
 const TPM_RIGHTBUTTON: u32 = 0x2;
 const OVERVIEW_LINE: usize = 9;
+/// The icon is set again this often.
+const LOOK_SECONDS: u64 = 10;
 const HKEY_CURRENT_USER: isize = 0x8000_0001u32 as i32 as isize;
 /// Only a number is a right answer.
 const RRF_RT_REG_DWORD: u32 = 0x10;
@@ -209,6 +211,7 @@ impl TrayIcon {
             let taskbar_created = RegisterWindowMessageW(wide("TaskbarCreated").as_ptr());
             let mut shown = Shown { hwnd, icon: 0, scene: TrayScene::default(), shown: None };
             let mut message = Message::default();
+            let mut checked_at = std::time::Instant::now();
             'run: loop {
                 MsgWaitForMultipleObjects(0, std::ptr::null(), 0, 2000, QS_ALLINPUT);
                 while PeekMessageW(&mut message, 0, 0, 0, PM_REMOVE) != 0 {
@@ -235,6 +238,11 @@ impl TrayIcon {
                 }
                 // The theme of the taskbar can change without a word, so each wait ends with a look.
                 shown.update();
+                // Explorer can tell its new start to the window itself and not to this loop. So now and then the icon is set again; that adds an icon that Explorer lost.
+                if shown.shown.is_some() && checked_at.elapsed() >= std::time::Duration::from_secs(LOOK_SECONDS) {
+                    checked_at = std::time::Instant::now();
+                    shown.notify(NIM_MODIFY, true);
+                }
             }
             shown.notify(NIM_DELETE, false);
             DestroyWindow(hwnd);

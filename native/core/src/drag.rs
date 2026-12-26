@@ -1,11 +1,14 @@
 //! Moves or resizes a window with the pointer, from any place on the window. The drag runs while the key of its hotkey is down.
-//! The Escape key puts the window back. This module has the WinDrag actions; it has no snapping and no preview yet.
+//! The Escape key puts the window back. This module has the WinDrag actions. With a desk (`DragController::snap`) the window goes to the edges of the screen and of other windows; the rules are in `shape.rs`, the same as on the map of the workspaces.
+//! Not here yet: the guide lines, the quick position, the sticky neighbors, the snap zones at the screen edges and the size tip.
 
 use crate::action_text::Param;
 use crate::actions::{Action, ActionResult, Module, Trigger};
 use crate::keys::Key;
 use crate::runtime::{lock, SharedEngine};
 use crate::window_actions::{may_change, WindowControl};
+use crate::shape::{grab, limits, move_to, resize, Grab, Magnet, Minimum};
+use crate::snap::{visible_edges, Edges};
 use crate::{Rect, WindowId};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -19,6 +22,71 @@ pub enum DragKind {
 /// Turns the pointer reports of a backend on and off. A backend sends pointer moves only during a drag.
 pub trait PointerWatch {
     fn set(&self, wanted: bool);
+}
+
+/// What a drag asks the desktop for its magnet.
+pub trait DragDesk {
+    /// The part of the monitor without the taskbar, at a point.
+    fn work_area_at(&self, x: i32, y: i32) -> Rect;
+    /// The visible frames of the other windows that the user sees, the top one first.
+    fn neighbors(&self, dragged: WindowId) -> Vec<Rect>;
+    /// The invisible border of a window: how its visible frame differs from its frame in left, top, width and height.
+    fn insets_of(&self, id: WindowId) -> (i32, i32, i32, i32);
+}
+
+/// The zones at the edges of the work area: a window that the user lets go there gets a place of the zone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Zones {
+    /// Off: no zone takes a window.
+    pub on_release: bool,
+    /// How near the pointer must be to an edge, in pixels.
+    pub threshold: i32,
+    pub half_screen: bool,
+    pub quarter_corners: bool,
+    pub maximize_on_top: bool,
+    pub minimize_on_bottom: bool,
+}
+
+/// What a zone does with the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Zone {
+    /// The visible frame of the window gets this place.
+    Place(Rect),
+    Minimize,
+}
+
+/// The zone under the pointer. Corners come before edges.
+pub fn zone_at(pointer: (i32, i32), area: Rect, zones: Zones) -> Option<Zone> {
+    if !zones.on_release || area.width <= 0 || area.height <= 0 {
+        return None;
+    }
+    let threshold = zones.threshold.max(1);
+    let (right, bottom) = (area.left + area.width, area.top + area.height);
+    let (at_left, at_right, at_top, at_bottom) = (pointer.0 <= area.left + threshold, pointer.0 >= right - threshold, pointer.1 <= area.top + threshold, pointer.1 >= bottom - threshold);
+    let (half_width, half_height) = ((f64::from(area.width) / 2.0).round() as i32, (f64::from(area.height) / 2.0).round() as i32);
+    let place = |left: i32, top: i32, width: i32, height: i32| Some(Zone::Place(Rect { left, top, width, height }));
+    if zones.quarter_corners && (at_left || at_right) && (at_top || at_bottom) {
+        return place(if at_left { area.left } else { right - half_width }, if at_top { area.top } else { bottom - half_height }, half_width, half_height);
+    }
+    if zones.maximize_on_top && at_top {
+        return place(area.left, area.top, area.width, area.height);
+    }
+    if zones.minimize_on_bottom && at_bottom {
+        return Some(Zone::Minimize);
+    }
+    if zones.half_screen && (at_left || at_right) {
+        return place(if at_left { area.left } else { right - half_width }, area.top, half_width, area.height);
+    }
+    None
+}
+
+/// The magnet of one drag.
+struct Pull {
+    /// The visible frame at the start.
+    visible: Edges,
+    insets: (i32, i32, i32, i32),
+    neighbors: Vec<Edges>,
+    grab: Option<Grab>,
 }
 
 /// One drag from its start. All frames are computed from the start, so no error adds up.
@@ -70,12 +138,17 @@ pub struct DragController {
     pub engine: SharedEngine,
     pub pointer_watch: Rc<dyn PointerWatch>,
     pub blocked_classes: Vec<String>,
+    /// The desk and the feel of the magnet. None: a window follows the pointer exactly.
+    pub snap: Option<(Rc<dyn DragDesk>, Magnet)>,
+    /// The zones at the screen edges for a moved window. They need the desk of `snap`.
+    pub zones: Option<Zones>,
     active: RefCell<Option<Drag>>,
+    pull: RefCell<Option<Pull>>,
 }
 
 impl DragController {
     pub fn new(control: Rc<dyn WindowControl>, engine: SharedEngine, pointer_watch: Rc<dyn PointerWatch>, blocked_classes: Vec<String>) -> DragController {
-        DragController { control, engine, pointer_watch, blocked_classes, active: RefCell::new(None) }
+        DragController { control, engine, pointer_watch, blocked_classes, snap: None, zones: None, active: RefCell::new(None), pull: RefCell::new(None) }
     }
 
     pub fn is_active(&self) -> bool {
@@ -126,6 +199,11 @@ impl DragController {
             original_frame: frame,
             was_maximized,
         };
+        *self.pull.borrow_mut() = self.snap.as_ref().map(|(desk, _)| {
+            let insets = desk.insets_of(window);
+            let visible = Rect { left: start_frame.left + insets.0, top: start_frame.top + insets.1, width: start_frame.width + insets.2, height: start_frame.height + insets.3 };
+            Pull { visible: Edges::of(visible), insets, neighbors: desk.neighbors(window).into_iter().map(Edges::of).collect(), grab: None }
+        });
         *self.active.borrow_mut() = Some(drag);
         self.pointer_watch.set(true);
         Ok(true)
@@ -136,7 +214,28 @@ impl DragController {
         let Some(drag) = *self.active.borrow() else {
             return Ok(());
         };
-        self.control.set_frame(drag.window, drag.frame_at(pointer))
+        let mut pull = self.pull.borrow_mut();
+        let (Some((desk, magnet)), Some(pull)) = (self.snap.as_ref(), pull.as_mut()) else {
+            return self.control.set_frame(drag.window, drag.frame_at(pointer));
+        };
+        let area = Edges::of(desk.work_area_at(pointer.0, pointer.1));
+        let edges = visible_edges(&pull.neighbors, Some(&area));
+        let delta = (f64::from(pointer.0 - drag.start_pointer.0), f64::from(pointer.1 - drag.start_pointer.1));
+        let shaped = match drag.kind {
+            DragKind::Move => move_to(&pull.visible.shift(delta.0, delta.1), &area, &edges, *magnet),
+            DragKind::Resize => {
+                let start = (f64::from(drag.start_pointer.0), f64::from(drag.start_pointer.1));
+                let mut hold = pull.grab.unwrap_or_else(|| grab(&pull.visible, start, &area, &edges));
+                // The program tells the smallest size of the whole window. The visible frame is smaller by the invisible border.
+                let least = Minimum { width: f64::from((drag.min_size.0 + pull.insets.2).max(1)), height: f64::from((drag.min_size.1 + pull.insets.3).max(1)) };
+                let both = (limits(&pull.visible, hold.x, least, &area, &[]), limits(&pull.visible, hold.y, least, &area, &[]));
+                let shaped = resize(&pull.visible, &mut hold, delta, &area, &edges, *magnet, both);
+                pull.grab = Some(hold);
+                shaped
+            }
+        };
+        let visible = shaped.rect.rect();
+        self.control.set_frame(drag.window, Rect { left: visible.left - pull.insets.0, top: visible.top - pull.insets.1, width: visible.width - pull.insets.2, height: visible.height - pull.insets.3 })
     }
 
     /// Ends the drag. A cancel puts the window back.
@@ -145,8 +244,15 @@ impl DragController {
             return Ok(());
         };
         self.pointer_watch.set(false);
+        let pull = self.pull.borrow_mut().take();
         if !cancelled {
-            return Ok(());
+            // A moved window that the user lets go at an edge of the screen gets the place of that zone.
+            let (Some((desk, _)), Some(zones), Some(pull), DragKind::Move, Some(pointer)) = (self.snap.as_ref(), self.zones, pull, drag.kind, self.control.pointer()) else { return Ok(()) };
+            return match zone_at(pointer, desk.work_area_at(pointer.0, pointer.1), zones) {
+                Some(Zone::Minimize) => self.control.minimize(drag.window),
+                Some(Zone::Place(visible)) => self.control.set_frame(drag.window, Rect { left: visible.left - pull.insets.0, top: visible.top - pull.insets.1, width: visible.width - pull.insets.2, height: visible.height - pull.insets.3 }),
+                None => Ok(()),
+            };
         }
         if drag.was_maximized {
             return self.control.maximize(drag.window);
@@ -334,6 +440,70 @@ mod tests {
         assert_eq!(scene.desktop.frame.get(), rect(700, 100, 200, 100), "the right and top edges stay");
         scene.controller.finish(true).unwrap();
         assert_eq!(scene.desktop.frame.get(), rect(100, 100, 800, 600), "a cancel puts the window back");
+    }
+
+    struct FakeDesk;
+
+    impl DragDesk for FakeDesk {
+        fn work_area_at(&self, _x: i32, _y: i32) -> Rect {
+            rect(0, 0, 1920, 1040)
+        }
+
+        fn neighbors(&self, _dragged: WindowId) -> Vec<Rect> {
+            vec![rect(1000, 0, 920, 1040)]
+        }
+
+        fn insets_of(&self, _id: WindowId) -> (i32, i32, i32, i32) {
+            (7, 0, -14, -7)
+        }
+    }
+
+    #[test]
+    fn with_a_desk_the_window_goes_to_the_edges_of_the_screen_and_of_windows() {
+        let mut scene = scene((500, 400), rect(93, 100, 814, 607), false, "Editor");
+        let mut controller = DragController::new(scene.desktop.clone(), scene.engine.clone(), scene.watch.clone(), Vec::new());
+        controller.snap = Some((Rc::new(FakeDesk), Magnet { screen: 10.0, windows: 20.0, resistance: 50.0 }));
+        scene.controller = Rc::new(controller);
+        scene.registry = ActionRegistry::default();
+        scene.registry.add_module(&WinDragModule { controller: scene.controller.clone() }).unwrap();
+        assert_eq!(start(&scene, "EnterWindowMovingMode"), Ok(true));
+        // The visible frame is from 100 to 900. 88 pixels to the right: its right edge is 12 pixels from the neighbor at 1000, so it goes there. The top is 6 pixels from the screen edge.
+        scene.controller.on_pointer((588, 306)).unwrap();
+        assert_eq!(scene.desktop.frame.get(), rect(193, 0, 814, 607));
+        // Far from all edges the window follows the pointer.
+        scene.controller.on_pointer((540, 500)).unwrap();
+        assert_eq!(scene.desktop.frame.get(), rect(133, 200, 814, 607));
+        scene.controller.finish(true).unwrap();
+        assert_eq!(scene.desktop.frame.get(), rect(93, 100, 814, 607));
+    }
+
+    #[test]
+    fn a_window_let_go_at_a_screen_edge_gets_the_place_of_the_zone() {
+        let all = Zones { on_release: true, threshold: 50, half_screen: true, quarter_corners: true, maximize_on_top: true, minimize_on_bottom: true };
+        let area = rect(0, 0, 1920, 1040);
+        assert_eq!(zone_at((10, 500), area, all), Some(Zone::Place(rect(0, 0, 960, 1040))));
+        assert_eq!(zone_at((1900, 500), area, all), Some(Zone::Place(rect(960, 0, 960, 1040))));
+        assert_eq!(zone_at((1900, 1030), area, all), Some(Zone::Place(rect(960, 520, 960, 520))));
+        assert_eq!(zone_at((900, 5), area, all), Some(Zone::Place(area)));
+        assert_eq!(zone_at((900, 1000), area, all), Some(Zone::Minimize));
+        assert_eq!(zone_at((900, 500), area, all), None);
+        // Without the corners the top wins over the side.
+        assert_eq!(zone_at((10, 10), area, Zones { quarter_corners: false, ..all }), Some(Zone::Place(area)));
+        assert_eq!(zone_at((10, 500), area, Zones { on_release: false, ..all }), None);
+
+        let mut scene = scene((500, 400), rect(93, 100, 814, 607), false, "Editor");
+        let mut controller = DragController::new(scene.desktop.clone(), scene.engine.clone(), scene.watch.clone(), Vec::new());
+        controller.snap = Some((Rc::new(FakeDesk), Magnet { screen: 10.0, windows: 20.0, resistance: 50.0 }));
+        controller.zones = Some(all);
+        scene.controller = Rc::new(controller);
+        scene.registry = ActionRegistry::default();
+        scene.registry.add_module(&WinDragModule { controller: scene.controller.clone() }).unwrap();
+        assert_eq!(start(&scene, "EnterWindowMovingMode"), Ok(true));
+        scene.desktop.pointer.set((5, 500));
+        scene.controller.on_pointer((5, 500)).unwrap();
+        scene.controller.finish(false).unwrap();
+        // The left half of the work area, with the invisible border around it.
+        assert_eq!(scene.desktop.frame.get(), rect(-7, 0, 974, 1047));
     }
 
     #[test]

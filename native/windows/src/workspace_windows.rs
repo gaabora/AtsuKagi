@@ -355,6 +355,27 @@ impl WorkspaceWindows for WindowsWorkspaceWindows {
     }
 }
 
+/// What a window drag asks the desktop for its magnet.
+pub struct WindowsDragDesk(pub std::rc::Rc<WindowsWorkspaceWindows>);
+
+impl haribol_core::drag::DragDesk for WindowsDragDesk {
+    fn work_area_at(&self, x: i32, y: i32) -> Rect {
+        self.0.work_area_at(x, y).unwrap_or(Rect { left: 0, top: 0, width: 0, height: 0 })
+    }
+
+    fn neighbors(&self, dragged: WindowId) -> Vec<Rect> {
+        // A window of another workspace is away from the screen and attracts nothing.
+        self.0.list().into_iter().filter(|window| window.id != dragged && !window.minimized && !window.away).map(|window| {
+            let inset = self.insets_of(window.id);
+            Rect { left: window.frame.left + inset.0, top: window.frame.top + inset.1, width: window.frame.width + inset.2, height: window.frame.height + inset.3 }
+        }).collect()
+    }
+
+    fn insets_of(&self, id: WindowId) -> (i32, i32, i32, i32) {
+        crate::overview_window::read_insets(id as Hwnd).unwrap_or_default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

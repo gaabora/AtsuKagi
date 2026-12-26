@@ -10,9 +10,10 @@
 use haribol_core::actions::ActionRegistry;
 use haribol_core::config::{decode, Ini};
 use haribol_core::dock::{Order, Requests};
-use haribol_core::drag::{DragController, WinDragModule};
+use haribol_core::drag::{DragController, WinDragModule, Zones};
 use haribol_core::general::GeneralModule;
 use haribol_core::overview::OverviewModule;
+use haribol_windows::workspace_windows::WindowsDragDesk;
 use haribol_windows::tray_icon::{TrayEvent, TrayIcon, TrayScene};
 use haribol_windows::overview_window::{OverviewEvent, OverviewHost, OverviewSettings, OverviewWindow};
 use haribol_windows::web_view::find_loader;
@@ -57,9 +58,15 @@ fn run() -> Result<(), String> {
         full_screen: Rc::default(),
     })?;
     let control: Rc<dyn WindowControl> = Rc::new(WindowsControl);
-    let drags = Rc::new(DragController::new(control.clone(), engine.clone(), Rc::new(WindowsPointerWatch), blocked_classes.clone()));
-    registry.add_module(&WinDragModule { controller: drags.clone() })?;
     let space_windows = Rc::new(WindowsWorkspaceWindows::default());
+    let mut drags = DragController::new(control.clone(), engine.clone(), Rc::new(WindowsPointerWatch), blocked_classes.clone());
+    // A dragged window goes to the edges of the screen and of other windows, with the settings of WinDrag.
+    drags.snap = Some((Rc::new(WindowsDragDesk(space_windows.clone())), OverviewSettings::read(|section, key| ini.get(section, key).map(|text| text.to_string())).magnet));
+    let drag_flag = |name: &str| ini.get("WinDrag", name).is_none_or(|text| !matches!(text.trim(), "0" | "false" | ""));
+    let threshold = ini.get("WinDrag", "SnapEdgeThreshold").and_then(|text| text.trim().parse().ok()).unwrap_or(50);
+    drags.zones = Some(Zones { on_release: drag_flag("SnapOnRelease"), threshold, half_screen: drag_flag("SnapHalfScreen"), quarter_corners: drag_flag("SnapQuarterCorners"), maximize_on_top: drag_flag("SnapMaximizeOnTop"), minimize_on_bottom: drag_flag("SnapMinimizeOnBottom") });
+    let drags = Rc::new(drags);
+    registry.add_module(&WinDragModule { controller: drags.clone() })?;
     let switcher = Rc::new(RefCell::new(Switcher::new(space_windows.clone())));
     let state_is_new = Rc::new(Cell::new(false));
     {
