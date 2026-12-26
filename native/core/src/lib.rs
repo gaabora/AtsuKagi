@@ -9,6 +9,7 @@ pub mod hotkey;
 pub mod input;
 pub mod keys;
 pub mod runtime;
+pub mod text_locale;
 pub mod window_actions;
 
 use std::collections::HashMap;

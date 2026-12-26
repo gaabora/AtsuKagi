@@ -13,7 +13,9 @@ use haribol_core::general::GeneralModule;
 use haribol_core::runtime::{AppModule, Runtime, SharedEngine};
 use haribol_core::window_actions::{parse_classes, WindowManagerModule};
 use haribol_windows::input::{send_mask, tap_key, InputHooks, InputMessage, WindowsKeySender};
+use haribol_core::text_locale::TextLocaleModule;
 use haribol_windows::launch::WindowsLauncher;
+use haribol_windows::layout::WindowsLayouts;
 use haribol_windows::window_control::WindowsControl;
 use std::rc::Rc;
 use std::sync::mpsc;
@@ -36,6 +38,7 @@ fn run() -> Result<(), String> {
         transparency: number("WindowTransparencyValue", 120).clamp(0, 255) as u8,
         titlebar_height: number("WindowTitlebarAreaHeight", 32),
     })?;
+    registry.add_module(&TextLocaleModule { layouts: Rc::new(WindowsLayouts) })?;
     let mut runtime = Runtime::new(registry, engine.clone());
     let skipped = runtime.bind_config(&ini);
     println!("hotkeys: {} subscribed, {} skipped", runtime.bound_count(), skipped.len());

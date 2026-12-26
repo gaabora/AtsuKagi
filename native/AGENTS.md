@@ -14,12 +14,14 @@ The Rust version of the Haribol core. Haribol does not use it yet: the AutoHotke
   - `general.rs`: `IfThenElse`, `RemapKeyTo`, `Run`, `DoNothing`, and the `KeySender` and `Launcher` traits that a backend implements.
   - `config.rs`: the text of `config.ini` and its encodings.
   - `window_actions.rs`: the Window Manager module (`MinimizeWindow`, `CloseWindow`, `ToggleWindowMaximized`, `ToggleWindowOnTop`, `ToggleWindowTransparency`, `ToggleWindowFrame`, and the condition `IsMouseOverWindowTitlebar`), the `window` parameter (`active` or `cursor`), and the `WindowControl` trait that a backend implements.
+  - `text_locale.rs`: `SwitchKeyboardLayout` (the next layout, or a language number such as `0x0409`) and the `LayoutControl` trait that a backend implements.
   - `runtime.rs`: joins hotkeys and actions (`bind`, `unbind`, `bind_config`, `fire`) and has `ToggleAppSuspend`.
 - `windows/` is the Windows backend. Its native functions are written by hand, so the build downloads nothing.
   - `api.rs` and `lib.rs` read the windows and receive their events. They only read.
   - `window_api.rs` and `window_control.rs` find the window of an action and change it. This is the only place that changes a window. A new function that moves, shows or focuses a window needs its own step and the approval of the user.
   - `input_api.rs`, `key_codes.rs` and `input.rs` run the keyboard and mouse hooks and send keys.
   - `launch.rs` starts programs for `Run`: first as a program with arguments, then as a document or an address.
+  - `layout.rs` posts the keyboard layout request to the control that has the keyboard.
   - `selftest.rs` and `bin/selftest.rs` check the hooks and the window actions on a real desktop.
   - `bin/haribol.rs` is the core as a console program. `bin/window_probe.rs` prints the read times and prints no window titles.
 
@@ -38,7 +40,7 @@ The Rust version of the Haribol core. Haribol does not use it yet: the AutoHotke
 - The engine looks for a lost release of a modifier key only after 2 seconds without events and never during a send.
 - `haribol` without `--live` only observes: no key is held back and no action runs. Keep this the default while the AutoHotkey version is the working app. One key must have one owner: before `--live`, remove the same hotkeys from the AutoHotkey version.
 - `bind` refuses a hotkey with an unknown key or an action with a problem, so `haribol` skips the hotkeys of actions that are still only in AutoHotkey and prints them.
-- Not here yet: the other window actions, the named window lists, the on-top border, hotkey exclusions by window, a tray icon, saving the config. The codes of the sign keys (`;`, `[`) are the places of the US layout.
+- Not here yet: layout names and the layout tooltip, the other window actions, the named window lists, the on-top border, hotkey exclusions by window, a tray icon, saving the config. The codes of the sign keys (`;`, `[`) are the places of the US layout.
 
 ## Verification
 
@@ -54,7 +56,7 @@ cargo run --release --bin window-probe -- 30
 - `cargo test` changes nothing on the desktop: the tests of `windows/` only check tables and sizes and install no hook.
 - `selftest input` presses F24 itself, two times. The programs get one F24 and one F23. It checks that the hooks find the hotkey, hold the key back and send the other key. `selftest windows` shows one small own window for about a second, runs the window actions on it and never touches a window of another program.
 - `haribol --live` changes the input of the working desktop. Ask the user before a run.
-- Checked on 2026-12-25 on Windows: `cargo test`, `selftest input` and `selftest windows` passed. Nobody has checked a key that a person presses, a window of another program, `Run`, or `haribol --live`.
+- Checked on 2026-12-25 on Windows: `cargo test`, `selftest input` and `selftest windows` passed. Nobody has checked a key that a person presses, a window of another program, `Run`, `SwitchKeyboardLayout`, or `haribol --live`.
 
 The output goes to `native/target/`, which is not in Git.
 
