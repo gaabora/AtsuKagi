@@ -174,6 +174,7 @@ fn run() -> Result<(), String> {
     if let Some(tray) = tray.as_mut() {
         tray.set_scene(tray_scene(&switcher.borrow()));
     }
+    let colors_file = Path::new(config_path).with_file_name("window-colors.ini");
     let mut refresh_dock = |dock: &DockWindow, enabled: bool| {
         let mut switcher = switcher.borrow_mut();
         let (list, active) = (switcher.read(), switcher.active());
@@ -192,7 +193,8 @@ fn run() -> Result<(), String> {
         let monitors = space_windows.monitors();
         let monitor = monitors.iter().find(|monitor| monitor.primary).or(monitors.first()).cloned();
         let newest = requests.list().first().map(|request| request.window);
-        dock.set_scene(DockScene { enabled, settings: dock_settings, entries, labels, newest, open_until: requests.open_until, bounce_at: requests.bounce_at, now: space_windows.now_ms(), stamp: Instant::now(), monitor });
+        let desk_color = haribol_core::window_color::parse_color(&switcher.look_of(active).color);
+        dock.set_scene(DockScene { desk_color, colors_file: colors_file.clone(), enabled, settings: dock_settings, entries, labels, newest, open_until: requests.open_until, bounce_at: requests.bounce_at, now: space_windows.now_ms(), stamp: Instant::now(), monitor });
     };
     if let Some(dock) = &dock {
         refresh_dock(dock, true);

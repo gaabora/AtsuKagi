@@ -8,7 +8,8 @@ use crate::input_api::{GetCurrentThreadId, PostThreadMessageW, WM_QUIT};
 use crate::paint::{Canvas, IconPicture};
 use crate::paint_api::*;
 use crate::window_api::{CreateWindowExW, DestroyWindow, GetCursorPos, GetForegroundWindow, Point, SendMessageTimeoutW, SMTO_ABORTIFHUNG, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW};
-use haribol_core::dock::{Edge, Entry, Frame, Layout, Look, Reveal, Settings, Step, BOUNCE_MS, LABEL_HEIGHT, LABEL_WIDTH};
+use haribol_core::dock::{DeskColor, Edge, Entry, Frame, Layout, Look, Reveal, Settings, Step, BOUNCE_MS, LABEL_HEIGHT, LABEL_WIDTH};
+use haribol_core::window_color::mix;
 use haribol_core::workspaces::Monitor;
 use haribol_core::WindowId;
 use std::collections::HashMap;
@@ -22,8 +23,8 @@ const HIDE_ANIMATION_MS: f64 = 180.0;
 const FRAME_MS: u32 = 10;
 const POLL_MS: u32 = 150;
 const ACCENT: u32 = 0x3D7EFF;
-/// The tile of a window without an icon.
-const TILE: u32 = 0x5A6478;
+/// The dark color of the panel.
+const PANEL: u32 = 0x1C1C22;
 const HSHELL_REDRAW: usize = 6;
 const HSHELL_FLASH: usize = 0x8006;
 
@@ -38,6 +39,10 @@ pub struct DockScene {
     pub labels: Vec<String>,
     /// The window of the newest request.
     pub newest: Option<WindowId>,
+    /// The color that the user gave to the active workspace.
+    pub desk_color: Option<u32>,
+    /// `window-colors.ini`: the colors that the user gave to programs.
+    pub colors_file: std::path::PathBuf,
     /// The dock stays open until this time, and the newest request bounces from `bounce_at`. On the clock of `now`.
     pub open_until: u64,
     pub bounce_at: u64,
@@ -50,7 +55,7 @@ pub struct DockScene {
 
 impl Default for DockScene {
     fn default() -> Self {
-        DockScene { enabled: false, settings: Settings::default(), entries: Vec::new(), labels: Vec::new(), newest: None, open_until: 0, bounce_at: 0, now: 0, stamp: Instant::now(), monitor: None }
+        DockScene { enabled: false, settings: Settings::default(), entries: Vec::new(), labels: Vec::new(), newest: None, desk_color: None, colors_file: std::path::PathBuf::new(), open_until: 0, bounce_at: 0, now: 0, stamp: Instant::now(), monitor: None }
     }
 }
 
@@ -205,6 +210,8 @@ struct Painter {
     canvas: Option<Canvas>,
     frame: Option<Frame>,
     icons: HashMap<WindowId, IconPicture>,
+    /// The colors of the windows of the scene.
+    colors: HashMap<WindowId, u32>,
     slide: Slide,
     /// From 0 to 1: how far the icons have grown under the pointer.
     hover: f64,
@@ -216,7 +223,7 @@ struct Painter {
 impl Painter {
     fn new(hwnd: Hwnd, shared: Arc<Mutex<Shared>>, sender: mpsc::Sender<InputMessage>, shell_message: u32) -> Painter {
         let slide = Slide { from: 0.0, to: 0.0, start: Instant::now(), duration_ms: 0.0 };
-        Painter { hwnd, shared, sender, shell_message, scene: DockScene::default(), version: 0, reveal: Reveal::default(), layout: None, canvas: None, frame: None, icons: HashMap::new(), slide, hover: 0.0, is_visible: false, painted: String::new() }
+        Painter { hwnd, shared, sender, shell_message, scene: DockScene::default(), version: 0, reveal: Reveal::default(), layout: None, canvas: None, frame: None, icons: HashMap::new(), colors: HashMap::new(), slide, hover: 0.0, is_visible: false, painted: String::new() }
     }
 
     fn tell(&self, event: DockEvent) {
@@ -274,6 +281,7 @@ impl Painter {
         }
         let used: Vec<WindowId> = self.scene.entries.iter().filter_map(|entry| entry.window).collect();
         self.icons.retain(|window, _| used.contains(window));
+        self.colors = used.iter().map(|window| (*window, crate::window_colors::color_of(&self.scene.colors_file, *window))).collect();
         for window in used {
             let icon = icon_of(window);
             if self.icons.get(&window).is_none_or(|picture| picture.icon != icon) {
@@ -355,8 +363,11 @@ impl Painter {
         let panel = layout.canvas_box(frame.panel.0, frame.away, frame.panel.1, thickness);
         let radius = f64::from(layout.radius);
         canvas.shadow(panel.left, panel.top, panel.width, panel.height, radius, 8, 70.0);
-        canvas.fill_round(panel.left, panel.top, panel.width, panel.height, radius, 0xEB1C_1C22);
-        canvas.stroke_round(panel.left + 0.5, panel.top + 0.5, panel.width - 1.0, panel.height - 1.0, radius, 0x40FF_FFFF, 1.0);
+        // DeskColor Dock: a light tint and the rim of the panel in the color of the active workspace. The tint stays dark, so the white text stays readable.
+        let desk_color = self.scene.desk_color.filter(|_| self.scene.settings.desk_color == DeskColor::Dock);
+        canvas.fill_round(panel.left, panel.top, panel.width, panel.height, radius, 0xEB00_0000 | desk_color.map_or(PANEL, |color| mix(PANEL, color, 0.18)));
+        canvas.stroke_round(panel.left + 0.5, panel.top + 0.5, panel.width - 1.0, panel.height - 1.0, radius, desk_color.map_or(0x40FF_FFFF, |color| 0xB000_0000 | color), if desk_color.is_some() { 1.5 } else { 1.0 });
+        let tile_color = self.scene.desk_color.filter(|_| self.scene.settings.desk_color == DeskColor::Icon).unwrap_or(ACCENT);
         for line in &frame.lines {
             let line = layout.canvas_box(*line, frame.away + pad, 1.0, thickness - 2.0 * pad);
             canvas.fill_round(line.left, line.top, line.width, line.height, 0.0, 0x50FF_FFFF);
@@ -366,14 +377,15 @@ impl Painter {
             let lift = if entry.request && entry.window == self.scene.newest { jump * size * 0.6 } else { 0.0 };
             let icon = layout.canvas_box(*start, frame.away + pad + lift, *grown, *grown);
             let text = self.scene.labels.get(place).map(String::as_str).unwrap_or_default();
+            let color = entry.window.and_then(|window| self.colors.get(&window)).copied().unwrap_or(ACCENT);
             match entry.window {
-                None => paint_overview_button(canvas, icon.left, icon.top, *grown),
+                None => paint_overview_button(canvas, icon.left, icon.top, *grown, entry.workspace, tile_color),
                 Some(window) => match self.icons.get(&window) {
                     Some(picture) => canvas.draw_image(if entry.minimized && picture.pale != 0 { picture.pale } else { picture.image }, icon.left, icon.top, icon.width, icon.height),
                     None => {
                         // A tile with the first letter of the title. A minimized window is pale.
                         let alpha = if entry.minimized { 0x7300_0000 } else { 0xFF00_0000 };
-                        canvas.fill_round_gradient(icon.left, icon.top, icon.width, icon.height, grown * 0.22, alpha | lighter(TILE), alpha | TILE);
+                        canvas.fill_round_gradient(icon.left, icon.top, icon.width, icon.height, grown * 0.22, alpha | lighter(color), alpha | color);
                         let letter: String = text.chars().take(1).collect();
                         canvas.draw_text(&letter, icon.left, icon.top, icon.width, icon.height, alpha | 0xFF_FFFF, (grown * 0.5).round() as i32, true, true);
                     }
@@ -381,16 +393,17 @@ impl Painter {
             }
             if entry.focused {
                 let dot = layout.canvas_box(start + grown / 2.0 - 2.5, frame.away + pad / 2.0 - 2.5, 5.0, 5.0);
-                canvas.fill_round(dot.left, dot.top, 5.0, 5.0, 2.5, 0xFF00_0000 | lighter(ACCENT));
+                canvas.fill_round(dot.left, dot.top, 5.0, 5.0, 2.5, 0xFF00_0000 | lighter(color));
             }
             if label == Some(place) {
-                label_place = Some((start + grown / 2.0, frame.away + pad + lift + grown + 8.0, text.to_string(), entry.request));
+                label_place = Some((start + grown / 2.0, frame.away + pad + lift + grown + 8.0, text.to_string(), entry.request.then_some(color)));
             }
         }
         if self.scene.entries.is_empty() {
             canvas.draw_text("No windows", panel.left, panel.top, panel.width, panel.height, 0xC0FF_FFFF, 13, true, false);
         }
-        if let Some((along, away, text, is_request)) = label_place {
+        if let Some((along, away, text, request_color)) = label_place {
+            let is_request = request_color.is_some();
             // A round label next to the icon, away from the edge. A request has a dot in front.
             let (height, dot_room) = (f64::from(LABEL_HEIGHT), if is_request { 14.0 } else { 0.0 });
             let text = if text.is_empty() { "Window".to_string() } else { text };
@@ -401,8 +414,8 @@ impl Painter {
             canvas.shadow(place.left, place.top, place.width, place.height, height / 2.0, 5, 60.0);
             canvas.fill_round(place.left, place.top, place.width, place.height, height / 2.0, 0xEE26_262C);
             canvas.stroke_round(place.left + 0.5, place.top + 0.5, place.width - 1.0, place.height - 1.0, height / 2.0, 0x38FF_FFFF, 1.0);
-            if is_request {
-                canvas.fill_round(place.left + 11.0, place.top + height / 2.0 - 4.0, 8.0, 8.0, 4.0, 0xFF00_0000 | ACCENT);
+            if let Some(color) = request_color {
+                canvas.fill_round(place.left + 11.0, place.top + height / 2.0 - 4.0, 8.0, 8.0, 4.0, 0xFF00_0000 | color);
             }
             canvas.draw_text(&text, place.left + 11.0 + dot_room, place.top, place.width - 22.0 - dot_room, place.height, 0xFFED_EDED, 13, false, false);
         }
@@ -435,15 +448,15 @@ impl Painter {
     }
 }
 
-/// The overview button: eight tiles around an empty middle.
-fn paint_overview_button(canvas: &Canvas, left: f64, top: f64, grown: f64) {
+/// The overview button: the eight workspaces as tiles around an empty middle. Only the tile of the active workspace stands out, in `color`.
+fn paint_overview_button(canvas: &Canvas, left: f64, top: f64, grown: f64, active: u8, color: u32) {
     let radius = grown * 0.22;
     canvas.fill_round(left, top, grown, grown, radius, 0xFF2B_2E36);
     canvas.stroke_round(left + 0.5, top + 0.5, grown - 1.0, grown - 1.0, radius, 0x30FF_FFFF, 1.0);
     let (inset, gap) = (grown * 0.12, grown * 0.05);
     let tile = (grown - 2.0 * inset - 2.0 * gap) / 3.0;
     for (column, row) in (0..3).flat_map(|row| (0..3).map(move |column| (column, row))).filter(|place| *place != (1, 1)) {
-        canvas.fill_round(left + inset + f64::from(column) * (tile + gap), top + inset + f64::from(row) * (tile + gap), tile, tile, tile * 0.25, 0x47FF_FFFF);
+        canvas.fill_round(left + inset + f64::from(column) * (tile + gap), top + inset + f64::from(row) * (tile + gap), tile, tile, tile * 0.25, if haribol_core::dock::tile_of(active) == Some((column as u8, row as u8)) { 0xFF00_0000 | color } else { 0x47FF_FFFF });
     }
 }
 
@@ -451,7 +464,7 @@ fn paint_overview_button(canvas: &Canvas, left: f64, top: f64, grown: f64) {
 pub fn settings_of(get: impl Fn(&str) -> Option<String>) -> Settings {
     let number = |name: &str, default: i32, least: i32, most: i32| get(name).and_then(|text| text.trim().parse::<i32>().ok()).unwrap_or(default).clamp(least, most);
     let flag = |name: &str, default: bool| get(name).map_or(default, |text| !matches!(text.trim().to_ascii_lowercase().as_str(), "0" | "false" | ""));
-    Settings { edge: Edge::from_name(&get("DockEdge").unwrap_or_default()), size: number("DockIconSize", 40, 16, 64), auto_hide: flag("DockAutoHide", true), magnify: number("DockMagnify", 150, 100, 300), overview_button: flag("DockOverviewButton", true) }
+    Settings { edge: Edge::from_name(&get("DockEdge").unwrap_or_default()), size: number("DockIconSize", 40, 16, 64), auto_hide: flag("DockAutoHide", true), magnify: number("DockMagnify", 150, 100, 300), overview_button: flag("DockOverviewButton", true), desk_color: DeskColor::from_name(&get("DockDeskColor").unwrap_or_default()) }
 }
 
 #[cfg(test)]
@@ -474,6 +487,6 @@ mod tests {
             "DockAutoHide" => Some("0".to_string()),
             _ => None,
         });
-        assert_eq!(settings, Settings { edge: Edge::Bottom, size: 64, auto_hide: false, magnify: 150, overview_button: true });
+        assert_eq!(settings, Settings { edge: Edge::Bottom, size: 64, auto_hide: false, magnify: 150, overview_button: true, desk_color: DeskColor::Icon });
     }
 }

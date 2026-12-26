@@ -307,7 +307,7 @@ fn check_dock(lines: &mut Vec<String>, window: WindowId) -> bool {
     let settings = Settings { auto_hide: false, ..Settings::default() };
     let entries = vec![Entry { window: Some(window), workspace: 1, request: false, minimized: false, focused: false, everywhere: false }];
     let place = Layout::new(&settings, &entries, &monitor).place;
-    dock.set_scene(DockScene { enabled: true, settings, entries, labels: vec!["Haribol self test".to_string()], monitor: Some(monitor), ..DockScene::default() });
+    dock.set_scene(DockScene { desk_color: None, colors_file: std::path::PathBuf::new(), enabled: true, settings, entries, labels: vec!["Haribol self test".to_string()], monitor: Some(monitor), ..DockScene::default() });
     let hwnd = dock.window() as crate::api::Hwnd;
     let read = || {
         let mut rect = NativeRect::default();

@@ -11,7 +11,7 @@ use crate::window_control::WindowsControl;
 use crate::workspace_windows::{is_desktop_or_shell, WindowsWorkspaceWindows, AWAY};
 use haribol_core::stash::{Border, Edge, HandleSize, Screen, Stash, StashCommand, StashDesk, StashSettings};
 use haribol_core::window_actions::{may_change, WindowControl};
-use haribol_core::window_color::{brightness, from_icon, mix, parse_color, parse_rules};
+use haribol_core::window_color::{brightness, mix, parse_color};
 use haribol_core::workspaces::WorkspaceWindows;
 use haribol_core::{Rect, WindowId};
 use std::cell::RefCell;
@@ -22,6 +22,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 const WM_APP: u32 = 0x8000;
+const WM_LBUTTONDBLCLK: u32 = 0x0203;
 const SW_MINIMIZE: i32 = 6;
 const DWMWA_TRANSITIONS_FORCEDISABLED: u32 = 3;
 const SM_SWAPBUTTON: i32 = 23;
@@ -31,7 +32,6 @@ const TPM_RIGHTBUTTON: u32 = 0x0002;
 const STATE_WAIT_MS: u64 = 400;
 /// A change of the monitors is used after this quiet time, because Windows tells it in some steps.
 const SCREENS_SETTLE_MS: u64 = 250;
-const ICON_SIZE: i32 = 48;
 
 #[link(name = "user32")]
 extern "system" {
@@ -116,8 +116,6 @@ struct Desk {
     handles: RefCell<HashMap<WindowId, Handle>>,
     /// The opacity that a window had before it became unseen.
     seen: RefCell<HashMap<WindowId, Option<u8>>>,
-    /// The colors of programs that have no color from the user, by program name.
-    icon_colors: RefCell<HashMap<String, u32>>,
     started: Instant,
 }
 
@@ -133,13 +131,7 @@ impl Desk {
         if self.look.is_fixed {
             return self.look.color;
         }
-        let program = self.windows.app_of(id).split('|').next().unwrap_or_default().to_lowercase();
-        // The file is small, and the user can change a color at any time in the AutoHotkey version.
-        let rules = std::fs::read_to_string(&self.look.colors_file).map(|text| parse_rules(&text)).unwrap_or_default();
-        if let Some(color) = rules.get(&program) {
-            return *color;
-        }
-        *self.icon_colors.borrow_mut().entry(program).or_insert_with(|| crate::paint::icon_pixels(crate::dock_window::icon_of(id), ICON_SIZE).map_or(haribol_core::window_color::NO_ICON, |pixels| from_icon(&pixels)))
+        crate::window_colors::color_of(&self.look.colors_file, id)
     }
 
     fn window_of(&self, handle: Hwnd) -> Option<WindowId> {
@@ -381,7 +373,7 @@ fn ask_unstash(handle: Hwnd, pointer: (i32, i32)) -> bool {
 }
 
 fn run(options: StashOptions, commands: mpsc::Receiver<StashCommand>) {
-    let desk = Rc::new(Desk { look: options.look, size: options.settings.handle, windows: WindowsWorkspaceWindows::default(), handles: RefCell::default(), seen: RefCell::default(), icon_colors: RefCell::default(), started: Instant::now() });
+    let desk = Rc::new(Desk { look: options.look, size: options.settings.handle, windows: WindowsWorkspaceWindows::default(), handles: RefCell::default(), seen: RefCell::default(), started: Instant::now() });
     let mut stash = Stash::new(desk.clone(), options.settings);
     let (mut screens, mut screens_changed_at) = (desk.screens().0, None::<Instant>);
     let mut message = Message::default();
@@ -391,7 +383,8 @@ fn run(options: StashOptions, commands: mpsc::Receiver<StashCommand>) {
         while unsafe { PeekMessageW(&mut message, 0, 0, 0, PM_REMOVE) } != 0 {
             match (message.message, desk.window_of(message.hwnd)) {
                 (WM_QUIT, _) => break 'run,
-                (WM_LBUTTONDOWN, Some(id)) => follow_pull(&mut stash, &desk, id),
+                // A fast second click comes as a double click.
+                (WM_LBUTTONDOWN | WM_LBUTTONDBLCLK, Some(id)) => follow_pull(&mut stash, &desk, id),
                 (WM_RBUTTONUP, Some(id)) => {
                     if ask_unstash(message.hwnd, desk.pointer()) {
                         stash.unstash(id, true);

@@ -19,6 +19,7 @@ pub mod thumbnail;
 pub mod tray_icon;
 pub mod web_view;
 mod window_api;
+pub mod window_colors;
 pub mod window_control;
 pub mod workspace_events;
 pub mod workspace_windows;
