@@ -46,6 +46,8 @@ class WorkspaceDock {
   ; (windowHwnd) puts the program of the window into the window rule of its workspace, or takes it out. ProgramWorkspaceOf(windowHwnd) gives the workspace of its rule, or 0.
   OnProgramWorkspace := 0
   ProgramWorkspaceOf := 0
+  ; (windowHwnd) opens the card "Make a rule" for the window.
+  OnMakeRule := 0
   ; Magnify: the size of the icon under the pointer, in percent of Size. 100 is off. OverviewButton: the first button opens the overview.
   ; View: "Icons", or "Stage": live pictures of the windows, and the window under the pointer comes above the others after StageDelay ms. StageSize: the width of a picture in pixels.
   Settings := {Edge: "left", Size: 40, AutoHide: true, Magnify: 150, Glass: true, OverviewButton: true, View: "Icons", StageSize: 160, StageDelay: 200, DeskColor: "Icon"}
@@ -1006,6 +1008,8 @@ class WorkspaceDock {
         if (ruled)
           commands.Check(label)
       }
+      if (this.OnMakeRule)
+        commands.Add("Make a rule...", (*) => this.OnMakeRule.Call(windowHwnd))
       targets := Menu()
       loop 8 {
         if (A_Index != this._switcher.Active)

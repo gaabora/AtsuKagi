@@ -3,6 +3,7 @@
   import { provideKomandirUiHost } from "@karatala/ui/host.ts";
   import Center from "./Center.svelte";
   import QuickPanel from "./QuickPanel.svelte";
+  import RuleCard from "./RuleCard.svelte";
   import MapMenu from "./MapMenu.svelte";
   import Tools from "./Tools.svelte";
   import { listen, rectToScreen, send, toScreen, type FromHost, type Menu } from "./host.ts";
@@ -261,8 +262,9 @@
     {/each}
     {#if map.quick}<QuickPanel quick={map.quick} {icons} />{/if}
     <aside style={box(map.center)}>
+      {#if map.rule}<RuleCard rule={map.rule} workspace={map.cells.find(cell => cell.active)?.workspace ?? 1} />{:else}
       <Center bind:this={center} bind:query bind:isSettings {title} {status} {hints} options={map.settings.options} {icons} {results} {chosen}
-        onChoose={item => { target = item ? { kind: "window", id: item.id, workspace: item.workspace } : { kind: "none" }; }} onOpen={item => send({ type: "command", name: "open", id: item.id, workspace: item.workspace })} />
+        onChoose={item => { target = item ? { kind: "window", id: item.id, workspace: item.workspace } : { kind: "none" }; }} onOpen={item => send({ type: "command", name: "open", id: item.id, workspace: item.workspace })} />{/if}
     </aside>
     <!-- The toolbar of the current workspace is there dimmed, so the user knows where to find it. -->
     {#each map.cells.filter(cell => cell.active && cell !== hoveredCell && !drag && !menu && !swap) as cell (cell.workspace)}

@@ -12,6 +12,8 @@ class WorkspaceWindows {
 
   ; Outside the monitors Windows does not tell the size of the invisible resize border. Remember it from before.
   _insets := Map()
+  ; (rootHwnd) => true for a window that no workspace manages (the window list NotManaged), or 0.
+  IsIgnored := 0
 
   ; The windows of programs, the top one first. Frame is the window rectangle.
   List() {
@@ -29,7 +31,7 @@ class WorkspaceWindows {
       ; A window without an owner needs a title and no tool style. A dialog always follows its owner.
       if (root = windowHwnd && (DllCall("GetWindowLongW", "Ptr", windowHwnd, "Int", -20) & 0x80 || !DllCall("GetWindowTextLengthW", "Ptr", windowHwnd)))
         continue
-      if (this.IsLauncher(root))
+      if (this.IsLauncher(root) || this.IsIgnored && this.IsIgnored.Call(root))
         continue
       try windowClass := WinGetClass(windowHwnd)
       catch

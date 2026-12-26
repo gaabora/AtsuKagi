@@ -13,9 +13,38 @@ class WindowLists {
   )
 
   ; OnWorkspace1 to OnWorkspace8: a new window of these programs opens on that workspace (Workspaces). The window menu of the dock and the overview makes them. Not in the default config: a list comes when it gets its first window.
+  ; AutoClose and NotManaged too, also made when they get their first entry.
   static __New() {
     loop 8
       this.FIXED["OnWorkspace" A_Index] := "Used by Workspaces: a new window of these programs opens on workspace " A_Index "."
+    this.FIXED["AutoClose"] := "Used by Workspaces: a window of these entries gets one normal close request when it appears. Each entry needs a program and a title or a class."
+    this.FIXED["NotManaged"] := "Used by Workspaces: no workspace hides or moves these windows."
+  }
+
+  ; Windows of Windows itself that no rule closes: the sign-in, the UAC prompt, the shell and the desktop window manager.
+  static SYSTEM_PROGRAMS := ["csrss.exe", "dwm.exe", "winlogon.exe", "LogonUI.exe", "consent.exe", "sihost.exe", "ShellExperienceHost.exe", "StartMenuExperienceHost.exe", "SearchHost.exe", "SearchApp.exe", "LockApp.exe", "explorer.exe"]
+
+  ; True for a program of Windows itself, in any case of letters.
+  static IsSystemProgram(program) {
+    for system in this.SYSTEM_PROGRAMS {
+      if (system = program)
+        return true
+    }
+    return false
+  }
+
+  ; Why an entry of AutoClose cannot close windows, or "". It needs the program (not one of Windows itself) and also a title or a class, so it cannot close every window of a program by mistake.
+  static CloseProblem(pattern) {
+    if (pattern.HasOwnProp("problem"))
+      return pattern.problem
+    hasProgram := false, hasMore := false
+    for part in pattern.kind = "all" ? pattern.parts : [pattern] {
+      if (part.kind = "exe")
+        hasProgram := !this.IsSystemProgram(part.text)
+      else if (part.kind != "path")
+        hasMore := true
+    }
+    return hasProgram && hasMore ? "" : "A rule that closes windows needs a program (not a window of Windows itself) and also a title or a class, for example exe:tool.exe +title:Update: " WindowPatterns.Text(pattern)
   }
 
   ; Lists of the windows of Windows itself. They come with the app and are not in the config: the user cannot change, rename or delete them, and an update can change them.
@@ -67,8 +96,8 @@ class WindowLists {
     return this.IsSavable(name) ? "" : "The config file cannot keep all letters of this name."
   }
 
-  ; The text of a list for the config. Returns {text, problem}.
-  static Write(windows) {
+  ; The text of a list for the config. Returns {text, problem}. listName AutoClose checks each entry with CloseProblem.
+  static Write(windows, listName:="") {
     listText := ""
     for entry in windows {
       if (IsObject(entry))
@@ -78,6 +107,8 @@ class WindowLists {
       for pattern in WindowPatterns.Parse([entry]) {
         if (pattern.HasOwnProp("problem"))
           return {text: "", problem: pattern.problem}
+        if (listName = "AutoClose" && (problem := this.CloseProblem(pattern)) != "")
+          return {text: "", problem: problem}
         listText .= (listText = "" ? "" : ", ") WindowPatterns.Text(pattern)
       }
     }

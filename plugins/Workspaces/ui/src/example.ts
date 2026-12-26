@@ -3,7 +3,9 @@
 import { handleMessages } from "./example-bridge.ts";
 import "./main.ts";
 import type { FromHost, ToHost } from "./host.ts";
-import { frameWidth, quickIconId, type Item, type Option, type QuickItem, type Rect, type Settings } from "./model.ts";
+import { frameWidth, quickIconId, type Item, type Option, type QuickItem, type Rect, type RuleState, type Settings } from "./model.ts";
+// The card "Make a rule" while it is open.
+let rule: RuleState | undefined;
 
 const spots: [number, number][] = [[1, 0], [2, 0], [2, 1], [2, 2], [1, 2], [0, 2], [0, 1], [0, 0]];
 type Example = { id: number; workspace: number; title: string; app: string; place: Rect; minimized?: boolean; pinned?: boolean; maximized?: boolean; everywhere?: boolean; always?: boolean; ruled?: number };
@@ -75,7 +77,7 @@ function state(): FromHost {
   const settings: Settings = { middle: option("MiddleClickAction") as Settings["middle"], shiftMiddle: "pin", quickKey: "LControl", stickyKey: "LShift", color: "#2080dd", pinned: "#aaccff", outline: Boolean(option("OutlineActiveWindow")), buttons: ["move", "pin", "minimize", "maximize", "close"], menuOpen: option("OverviewMenuOpen") as Settings["menuOpen"], options };
   drawPictures(spots.map(spot => cell(...spot)), items);
   const scale = devicePixelRatio || 1, scaled = (rect: Rect): Rect => ({ left: rect.left * scale, top: rect.top * scale, width: rect.width * scale, height: rect.height * scale });
-  return { type: "state", state: { height: innerHeight * scale, center: scaled(cell(1, 1)), items: items.map(item => ({ ...item, rect: scaled(item.rect) })), settings, cells: spots.map((spot, idx) => ({ workspace: idx + 1, rect: scaled(cell(...spot)), name: looks.get(idx + 1)?.name ?? "", color: looks.get(idx + 1)?.color ?? "", active: idx + 1 === active })), quick: quick && { rect: scaled(quick), items: quickItems } } };
+  return { type: "state", state: { height: innerHeight * scale, center: scaled(cell(1, 1)), items: items.map(item => ({ ...item, rect: scaled(item.rect) })), settings, cells: spots.map((spot, idx) => ({ workspace: idx + 1, rect: scaled(cell(...spot)), name: looks.get(idx + 1)?.name ?? "", color: looks.get(idx + 1)?.color ?? "", active: idx + 1 === active })), quick: quick && { rect: scaled(quick), items: quickItems }, rule } };
 }
 
 // The live pictures lie below the page. Here plain square rectangles with a title bar take their place, smaller by the frame as the live ones.
@@ -115,6 +117,10 @@ function run({ name, id, workspace, value, color }: Extract<ToHost, { type: "com
   else if (name === "open" && target) { focused = target.id; active = target.workspace; target.minimized = false; }
   else if (name === "tile") { const list = inWorkspace(workspace).filter(example => !example.minimized), columns = Math.ceil(Math.sqrt(list.length)), rows = Math.ceil(list.length / columns); list.forEach((example, idx) => { example.maximized = false; example.place = place(idx % columns / columns, Math.floor(idx / columns) / rows, 1 / columns, 1 / rows); }); }
   else if (name === "place" && target) { const [left, top, right, bottom] = value as number[]; target.maximized = false; target.place = place(left!, top!, right! - left!, bottom! - top!); }
+  else if (name === "rule" && target) rule = { recent: [target, ...windows.filter(example => example !== target)].map((example, idx) => ({ id: example.id, time: `20:${String(59 - idx).padStart(2, "0")}:00`, program: example.app, className: "Window", title: example.title, open: true })).concat({ id: 999, time: "19:58:12", program: "Updater.exe", className: "#32770", title: "An update is ready", open: false }), pick: target.id, matches: [], problem: "" };
+  else if (name === "rule-preview" && rule) { const parts = String(value).split(" +").map(part => part.split(/:(.*)/s) as [string, string]); let problem = ""; const fits = (example: Example) => parts.every(([kind, text]) => { if (kind === "exe") return example.app.toLowerCase() === text.toLowerCase(); if (kind === "title") return example.title.toLowerCase().includes(text.toLowerCase()); if (kind === "title~") { try { return new RegExp(text, "i").test(example.title); } catch (error) { problem = `The expression ${text} has an error: ${(error as Error).message}`; return false; } } return kind === "class" && text === "Window"; }); const matches = value ? windows.filter(fits).map(example => example.title) : []; rule = { ...rule, matches, problem }; }
+  else if (name === "rule-save" && rule) { console.log("Haribol! saves the rule", value); rule = undefined; }
+  else if (name === "rule-close") rule = undefined;
   else if (name === "quick") { const item = quickItems[Number(value)]; if (item?.kind === "toggle") item.on = !item.on; else console.log("Haribol! runs", item?.label, "and closes the overview"); }
   else if (name === "quick-add") quickItems.splice(quickItems.length - 2, 0, { kind: value === "folder" ? "folder" : value === "file" ? "file" : "app", label: `New ${value}` });
   else if (name === "quick-remove") quickItems = quickItems.filter((_, idx) => idx !== Number(value));

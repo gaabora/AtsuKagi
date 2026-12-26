@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { mdiClose, mdiEarth, mdiEarthOff, mdiEarthPlus, mdiEarthRemove, mdiMapMarker, mdiMapMarkerOff, mdiPin, mdiPinOff, mdiViewGridOutline, mdiWindowMinimize, mdiWindowRestore } from "@mdi/js";
+  import { mdiClose, mdiEarth, mdiEarthOff, mdiEarthPlus, mdiEarthRemove, mdiFormatListChecks, mdiMapMarker, mdiMapMarkerOff, mdiPin, mdiPinOff, mdiViewGridOutline, mdiWindowMinimize, mdiWindowRestore } from "@mdi/js";
   import UiButton from "@karatala/ui/UiButton.svelte";
   import UiContextAction from "@karatala/ui/UiContextAction.svelte";
   import UiContextMenu from "@karatala/ui/UiContextMenu.svelte";
@@ -41,6 +41,7 @@
         <PlaceGrid onChoose={part => run("place", part)()} />
       </UiContextSubmenu>
     {/if}
+    <UiButton role="menuitem" onclick={run("rule")}><UiIcon path={mdiFormatListChecks} size={16} /><span class="ui-menu-caption">Make a rule...</span></UiButton>
     <UiContextSubmenu label="Send to"><WorkspaceGrid {cells} current={cell.workspace} onChoose={workspace => run("move", workspace)()} /></UiContextSubmenu>
     <div class="ui-context-separator" role="separator"></div>
     <div class="ui-context-heading">{titleOf(cell)}</div>

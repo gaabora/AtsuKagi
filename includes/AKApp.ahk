@@ -1010,7 +1010,7 @@ class AKApp extends AKBase {
       lists.Delete(oldName)
     windowTexts := 0
     try windowTexts := jsongo.Parse("" windowsJson)
-    written := windowTexts is Array ? WindowLists.Write(windowTexts) : {text: "", problem: "The windows of the list could not be read."}
+    written := windowTexts is Array ? WindowLists.Write(windowTexts, name) : {text: "", problem: "The windows of the list could not be read."}
     problem := WindowLists.NameProblem(name, lists)
     if (problem = "")
       problem := written.problem

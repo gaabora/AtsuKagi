@@ -265,5 +265,7 @@ Eight workspaces and an overview.
 - **ToggleWorkspaceOverview()** - Click a window or a workspace to go there. Drag a window to move it, or with the right button to resize it. Snapping, the quick position key and the sticky key are the ones of WinDrag; with both keys the other windows make room. A right click opens the menu of the window and its workspace.
 - **ToggleProgramEverywhere(target=active)** - Adds the program of the window to the window list AllWorkspaces, or takes it out. Its windows are then on all workspaces, also after a restart. It takes no focus, so a launcher such as Flow Launcher stays open.
   - `target` (string) `active`, `cursor`.
+- **MakeWindowRule(target=active)** - Opens the overview with a card for a rule of the window: open on a workspace, on all workspaces, do not manage, or close at once. The windows that appeared lately are there too, also the ones that are gone. The rules are window lists: OnWorkspace1 to 8, AllWorkspaces, NotManaged, AutoClose.
+  - `target` (string) `active`, `cursor`.
 - **SwitchWorkspace(workspace=1)** - 1 is the top one, then clockwise to 8.
   - `workspace` (integer) 1 to 8: 1 to 8.

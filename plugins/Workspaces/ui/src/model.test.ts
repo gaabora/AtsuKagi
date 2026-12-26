@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { findPlace, findWindows, fitButtons, followDrag, framesOf, hintsFor, lastWindow, overlapsOf, placeLabels, segmentsOf, windowButtons, windowTools, workspaceToolsRect, type Item, type Settings } from "./model.ts";
+import { findPlace, findWindows, fitButtons, followDrag, framesOf, hintsFor, lastWindow, overlapsOf, placeLabels, segmentsOf, windowButtons, windowTools, workspaceToolsRect, type Item, type Settings, ruleEntry } from "./model.ts";
 
 const cell = { workspace: 1, rect: { left: 0, top: 0, width: 584, height: 240 }, name: "", color: "", active: true };
 const item = (id: number, left: number, width: number, more: Partial<Item> = {}): Item => ({ id, workspace: 1, title: "Title", rect: { left, top: 0, width, height: 200 }, minimized: false, pinned: false, full: false, framed: true, focused: false, labelled: true, covered: false, maximized: false, everywhere: false, app: "", ...more });
@@ -118,4 +118,11 @@ test("short choices become segments by the rule of the settings page: edges an i
   expect(segmentsOf({ ...option(["Click", "Hover"]), options: [{ value: "Click", label: "On a click", short: "click" }, { value: "Hover", label: "Under the pointer", short: "hover" }] })!.map(segment => segment.text)).toEqual(["click", "hover"]);
   expect(segmentsOf(option(["a", "b"], value => `A very long label for the choice ${value}`))).toBeUndefined();
   expect(segmentsOf({ ...option([]), options: undefined })).toBeUndefined();
+});
+test("the fields of the rule card make one entry of a window list", () => {
+  const fields = { program: "bun.exe", useProgram: true, className: "Window Class", useClass: false, title: "Rachana, debug", useTitle: true, expression: false };
+  expect(ruleEntry(fields)).toBe("exe:bun.exe +title:Rachana  debug");
+  expect(ruleEntry({ ...fields, expression: true, title: "^Rachana,$" })).toBe("exe:bun.exe +title~:^Rachana\\x2C$");
+  expect(ruleEntry({ ...fields, useTitle: false, useClass: true })).toBe("exe:bun.exe +class:Window Class");
+  expect(ruleEntry({ ...fields, useProgram: false, useTitle: false })).toBe("");
 });

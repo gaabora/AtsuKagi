@@ -156,6 +156,9 @@ class HotkeyExclusionsTests {
       Yunit.Assert(WindowLists.Write(["title~:(unclosed"]).problem != "" && WindowLists.Write(["exe:a.exe +title:b"]).text = "exe:a.exe +title:b", "a broken expression is not saved; a joined entry is")
       best := WindowPatterns.Best(WindowPatterns.Parse(["exe:notepad.exe", "exe:notepad.exe +title:план", "class:Notepad"]), 2, windows)
       Yunit.Assert(best && best.kind = "all", "the narrowest entry wins")
+      ; AutoClose needs a program of the user and also a title or a class.
+      Yunit.Assert(WindowLists.Write(["exe:tool.exe"], "AutoClose").problem != "" && WindowLists.Write(["title:Update"], "AutoClose").problem != "" && WindowLists.Write(["exe:explorer.exe +title:a"], "AutoClose").problem != "", "a rule that could close too much is not saved")
+      Yunit.Assert(WindowLists.Write(["exe:tool.exe +title:Update", "exe:nag.exe +class:TNagScreen"], "AutoClose").problem = "" && WindowLists.Write(["exe:tool.exe"], "Audio").problem = "", "a narrow rule is saved, and other lists stay as they were")
    }
 
    T02_BlocklistsUseTheSameMatcher() {

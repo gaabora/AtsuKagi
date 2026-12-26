@@ -35,6 +35,11 @@ class WorkspaceOverview {
   ProgramWorkspaceOf := 0
   ; The items of the quick panel (WorkspaceQuick), or 0.
   Quick := 0
+  ; The card "Make a rule": RuleWindows(windowHwnd) gives the windows that appeared lately, the given one first ({id, time, program, className, title, open}). RulePreview(entryText) gives {matches, problem}. RuleSave(json of {entry, action, workspace}) saves the rule and gives "" or why not.
+  RuleWindows := 0
+  RulePreview := 0
+  RuleSave := 0
+  _rule := 0
 
   __New(switcher, windows) {
     this._switcher := switcher
@@ -104,10 +109,23 @@ class WorkspaceOverview {
     this._postIcons()
   }
 
+  ; The card "Make a rule" in the middle of the map, for a window or for the window under the pointer. It opens the overview first.
+  OpenRule(windowHwnd) {
+    if (!this.RuleWindows)
+      return
+    this._rule := Map("recent", this.RuleWindows.Call(windowHwnd), "pick", windowHwnd, "matches", [], "problem", "")
+    ; The first state of the page has the card.
+    if (this.IsOpen)
+      this._postState()
+    else
+      this.Open()
+  }
+
   ; Close, and go to a workspace when one is given. The windows move behind the map while it zooms. With isFocusKept the window that has the focus keeps it.
   Close(workspace:=0, windowHwnd:=0, isFocusKept:=false) {
     if (!this.IsOpen || this._busy)
       return
+    this._rule := 0
     this._busy := true
     try {
       this._drag := 0
@@ -278,6 +296,8 @@ class WorkspaceOverview {
     state := Map("cells", cells, "height", this._screen.Height, "center", this._pageRect(this._toScreen(camera, this._planeRect(1, 1))), "items", items, "settings", settings)
     if (this._quickRect)
       state["quick"] := Map("rect", this._pageRect(this._quickRect), "items", this.Quick.ForPage())
+    if (this._rule)
+      state["rule"] := this._rule
     this._view.Post("state", "state", state)
   }
 
@@ -464,6 +484,27 @@ class WorkspaceOverview {
             this._windows.Restore(other.Hwnd)
         }
         this._refreshSoon()
+      case "rule":
+        if (item)
+          this.OpenRule(item.Hwnd)
+      case "rule-preview":
+        if (this._rule) {
+          preview := this.RulePreview.Call(value)
+          this._rule["matches"] := preview.matches, this._rule["problem"] := preview.problem
+          this._postState()
+        }
+      case "rule-save":
+        if (this._rule) {
+          problem := this.RuleSave.Call(value)
+          if (problem = "")
+            this._rule := 0
+          else
+            this._rule["problem"] := problem
+          this._postState()
+        }
+      case "rule-close":
+        this._rule := 0
+        this._postState()
       case "quick": this._runQuick(Integer(value) + 1)
       case "quick-add":
         if (this.Quick && this.Quick.Add(value, this._gui.Hwnd))

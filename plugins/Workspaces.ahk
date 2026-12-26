@@ -5,6 +5,7 @@
 #Include Workspaces\WorkspaceDock.ahk
 #Include Workspaces\WorkspaceTray.ahk
 #Include Workspaces\WorkspaceQuick.ahk
+#Include Workspaces\WorkspaceRules.ahk
 #Include ..\lib\WindowShape.ahk
 
 ; Eight workspaces around the middle of a 3x3 map, and an overview of them.
@@ -59,6 +60,7 @@ class Workspaces extends AKPlugin {
       "actions", [
         Map("action", "ToggleWorkspaceOverview", "label", "Open or close the workspace overview", "description", "Click a window or a workspace to go there. Drag a window to move it, or with the right button to resize it. Snapping, the quick position key and the sticky key are the ones of WinDrag; with both keys the other windows make room. A right click opens the menu of the window and its workspace", "params", []),
         Map("action", "ToggleProgramEverywhere", "label", "Program on all workspaces, or not", "description", "Adds the program of the window to the window list AllWorkspaces, or takes it out. Its windows are then on all workspaces, also after a restart. It takes no focus, so a launcher such as Flow Launcher stays open", "params", [Map("name", "target", "label", "Window", "type", "string", "control", "select", "options", [Map("value", "active", "label", "Active window"), Map("value", "cursor", "label", "Window under the pointer")], "default", "active")]),
+        Map("action", "MakeWindowRule", "label", "Make a window rule", "description", "Opens the overview with a card for a rule of the window: open on a workspace, on all workspaces, do not manage, or close at once. The windows that appeared lately are there too, also the ones that are gone. The rules are window lists: OnWorkspace1 to 8, AllWorkspaces, NotManaged, AutoClose", "params", [Map("name", "target", "label", "Window", "type", "string", "control", "select", "options", [Map("value", "active", "label", "Active window"), Map("value", "cursor", "label", "Window under the pointer")], "default", "active")]),
         Map("action", "SwitchWorkspace", "label", "Switch workspace", "description", "1 is the top one, then clockwise to 8", "params", [Map("name", "workspace", "label", "Workspace", "description", "1 to 8", "type", "integer", "default", 1, "validation", Map("min", 1, "max", 8, "step", 1))])
       ]
     )
@@ -94,6 +96,12 @@ class Workspaces extends AKPlugin {
     this._switcher.IsEverywhere := ObjBindMethod(this, "_isProgramEverywhere")
     this._rulesText := "", this._rulesFound := Map(), this._rules := []
     this._switcher.RuleOf := ObjBindMethod(this, "_workspaceRuleOf")
+    this._watch := WorkspaceRules()
+    this._watch.ReadList := ObjBindMethod(this, "_listText")
+    this._watch.OnLog := (text) => this.outputDebugLine(AKPlugin.LOG_INFO, text, Map("source", "Workspaces"))
+    this._watch.OnClosed := ObjBindMethod(this, "_onRuleClosed")
+    this._windows.IsIgnored := ObjBindMethod(this._watch, "IsIgnored")
+    this._watch.Start()
     if (FileExist(this._statePath))
       this._switcher.Restore(FileRead(this._statePath, "UTF-8"))
     ; The monitors can differ from the last run.
@@ -119,6 +127,10 @@ class Workspaces extends AKPlugin {
     this._dock.IsProgramEverywhere := this._overview.IsProgramEverywhere := ObjBindMethod(this, "_isProgramEverywhere")
     this._dock.OnProgramWorkspace := this._overview.OnProgramWorkspace := ObjBindMethod(this, "_toggleProgramWorkspace")
     this._dock.ProgramWorkspaceOf := this._overview.ProgramWorkspaceOf := ObjBindMethod(this, "_workspaceRuleOf")
+    this._overview.RuleWindows := ObjBindMethod(this, "_ruleWindows")
+    this._overview.RulePreview := ObjBindMethod(this, "_rulePreview")
+    this._overview.RuleSave := ObjBindMethod(this, "_ruleSave")
+    this._dock.OnMakeRule := (windowHwnd) => this._overview.OpenRule(windowHwnd)
     this._applyDock()
     if (this.Config["TrayIcon"])
       this._tray.Start()
@@ -171,7 +183,7 @@ class Workspaces extends AKPlugin {
   _onShellMessage(wParam, lParam, *) {
     ; HSHELL_REDRAW: the title of a window on the taskbar changed.
     if (wParam = 6)
-      return this._switcher.OnTitleChanged(lParam)
+      return (this._watch.OnTitleChanged(lParam), this._switcher.OnTitleChanged(lParam))
     if (wParam != 0x8006 || !this._switcher.OnRequest)
       return
     workspace := this._switcher.WorkspaceOf(lParam)
@@ -275,9 +287,104 @@ class Workspaces extends AKPlugin {
     return entries
   }
 
+  ; "Make a rule": the card in the overview, for the active window or the window under the pointer.
+  MakeWindowRule(target:="active") {
+    if (target = "cursor")
+      MouseGetPos(, , &windowHwnd)
+    else
+      windowHwnd := WinExist("A")
+    this._overview.OpenRule(windowHwnd ? this._windows.RootOf(windowHwnd) : 0)
+  }
+
+  ; The windows that appeared lately, the newest first and the given window at the top, one entry for each window.
+  _ruleWindows(windowHwnd) {
+    list := [], seen := Map()
+    if (windowHwnd && WinExist(windowHwnd) && this._windows.ProcessOf(windowHwnd) != ProcessExist()) {
+      try list.Push(Map("id", windowHwnd, "time", FormatTime(, "HH:mm:ss"), "program", WinGetProcessName(windowHwnd), "className", WinGetClass(windowHwnd), "title", WinGetTitle(windowHwnd), "open", 1))
+      seen[windowHwnd] := true
+    }
+    loop this._watch.Recent.Length {
+      entry := this._watch.Recent[this._watch.Recent.Length - A_Index + 1]
+      if (seen.Has(entry.Hwnd))
+        continue
+      seen[entry.Hwnd] := true
+      list.Push(Map("id", entry.Hwnd, "time", FormatTime(entry.Time, "HH:mm:ss"), "program", entry.Program, "className", entry.Class, "title", entry.Title, "open", WinExist(entry.Hwnd) ? 1 : 0))
+    }
+    return list
+  }
+
+  ; The open windows of other programs that fit the entry, and why it cannot be saved.
+  _rulePreview(entryText) {
+    matches := [], problem := ""
+    patterns := WindowPatterns.Parse([entryText])
+    if (patterns.Length && patterns[1].HasOwnProp("problem"))
+      problem := patterns[1].problem
+    else if (patterns.Length) {
+      for window in WindowPatterns.OpenWindows() {
+        if (WindowPatterns.Matches(patterns, window.hwnd, WindowReader) && matches.Length < 50)
+          matches.Push(window.title)
+      }
+    }
+    return {matches: matches, problem: problem}
+  }
+
+  ; Saves the rule of the card. One rule for each entry: it leaves the other lists of the workspaces, AllWorkspaces, NotManaged and AutoClose first. Gives "" or why not.
+  _ruleSave(json) {
+    try request := jsongo.Parse(json)
+    catch
+      return "The rule could not be read."
+    entry := Trim(request.Get("entry", "")), action := request.Get("action", ""), workspace := Integer(request.Get("workspace", 0))
+    patterns := WindowPatterns.Parse([entry])
+    if (patterns.Length != 1)
+      return "Choose at least one part of the window."
+    if (patterns[1].HasOwnProp("problem"))
+      return patterns[1].problem
+    entry := WindowPatterns.Text(patterns[1])
+    listName := action = "workspace" && workspace >= 1 && workspace <= 8 ? "OnWorkspace" workspace : action = "everywhere" ? Workspaces.EVERYWHERE_LIST : action = "ignore" ? WorkspaceRules.IGNORE_LIST : action = "close" ? WorkspaceRules.CLOSE_LIST : ""
+    if (listName = "")
+      return "Choose what the rule does."
+    if (action = "close" && (problem := WindowLists.CloseProblem(patterns[1])) != "")
+      return problem
+    for other in ["OnWorkspace1", "OnWorkspace2", "OnWorkspace3", "OnWorkspace4", "OnWorkspace5", "OnWorkspace6", "OnWorkspace7", "OnWorkspace8", Workspaces.EVERYWHERE_LIST, WorkspaceRules.IGNORE_LIST, WorkspaceRules.CLOSE_LIST] {
+      if (other != listName && (entries := this._listWithout(other, entry, &had)) && had)
+        this._saveList(other, entries)
+    }
+    entries := this._listWithout(listName, entry, &had)
+    entries := entries ? entries : []
+    entries.Push(entry)
+    result := this._saveList(listName, entries)
+    try {
+      answer := result is String ? jsongo.Parse(result) : result
+      if (answer is Map && answer.Has("ok") && !answer["ok"])
+        return answer.Get("error", "The rule could not be saved.")
+    }
+    this.outputDebugLine(AKPlugin.LOG_INFO, "Window rule " entry " in the list " listName, Map("source", "Workspaces"))
+    this.ToolTip("Rule saved: " entry, , , 1500)
+    this._dock.Refresh()
+    return ""
+  }
+
+  _listText(listName) {
+    lists := this.App.Config.Has("BLOCKLISTS") ? this.App.Config["BLOCKLISTS"] : Map()
+    return lists.Has(listName) ? "" lists[listName] : ""
+  }
+
+  ; A rule closed a window: a short note. A click on it takes the entry out of AutoClose.
+  _onRuleClosed(entryText, program, title) {
+    this.App.ShowInfo(program ": " title "`nClick here to turn this rule off: " entryText, "Closed by a window rule", 6000, "info", (*) => this._dropRule(WorkspaceRules.CLOSE_LIST, entryText))
+  }
+
+  _dropRule(listName, entryText) {
+    if ((entries := this._listWithout(listName, entryText, &had)) && had) {
+      this._saveList(listName, entries)
+      this.outputDebugLine(AKPlugin.LOG_INFO, "The user turned off the window rule " entryText " of " listName, Map("source", "Workspaces"))
+      this.ToolTip("Rule off: " entryText, , , 1500)
+    }
+  }
+
   _saveList(listName, entries) {
     lists := this.App.Config.Has("BLOCKLISTS") ? this.App.Config["BLOCKLISTS"] : Map()
-    this.App.SaveWindowList(lists.Has(listName) ? listName : "", listName, jsongo.Stringify(entries))
+    return this.App.SaveWindowList(lists.Has(listName) ? listName : "", listName, jsongo.Stringify(entries))
   }
 
   ; One rule for each program: on all workspaces, on one workspace or none. This takes the entry out of the workspace lists, except keep.
@@ -453,6 +560,7 @@ class Workspaces extends AKPlugin {
   ; A reload starts this plugin again at once, so the windows stay where they are. Every other exit brings them back.
   _onExit(reason, *) {
     DllCall("UnhookWinEvent", "Ptr", this._eventHook)
+    this._watch.Stop()
     this._dock.Stop()
     this._tray.Stop()
     if ((reason != "Reload" && reason != "Single") || ArrayContains(this.App._getDisabledPlugins(), "Workspaces"))

@@ -44,7 +44,8 @@ class AKBase {
     this.outputDebugLine(AKBase.LOG_NOTICE, text, 2)
     return this.msgBox(text, title ? title : "NOTICE", timeout, MSGBOX_OPTS.BUTTONS_OK | MSGBOX_OPTS.ICON_INFO)
   }
-  ShowInfo(text, title:="", timeout:=-1, style:="info") {
+  ; onClick: called when the user clicks the note, which then closes.
+  ShowInfo(text, title:="", timeout:=-1, style:="info", onClick:="") {
     style := this._getNotificationStyle(style)
     this.outputDebugLine(style["logLevel"], text, style["logLevel"])
     AKBase._nextNotificationId += 1
@@ -62,7 +63,7 @@ class AKBase {
     if (timeout < 0)
       timeout := this._getNotificationConfigValue(config, "NotificationDurationMs", 2500)
     options := "dur=0 pos=" position " style=round show=fade@100 tf=" fontFace " tfo=bold mf=" fontFace " ts=" titleSize " ms=" messageSize " mx=" paddingX " my=" paddingY " mw=" maxWidth " rad=" cornerRadius " bdr=" showBorder " bc=" style["backgroundColor"] " tc=" style["accentColor"] " mc=" style["messageColor"] " tag=" notificationTag
-    Notify.Show(title, text,,,, options)
+    Notify.Show(title, text,,, onClick, options)
     if (timeout > 0)
       SetTimer(infoNotificationOff, -timeout)
     return notificationTag

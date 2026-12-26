@@ -15,7 +15,17 @@ export type QuickItem = { kind: "app" | "folder" | "file" | "link" | "action" | 
 export type Quick = { rect: Rect; items: QuickItem[] };
 /** The icon of a quick item comes with the icon message, under a number below zero, so it is never a window handle. */
 export const quickIconId = (idx: number) => -(idx + 1);
-export type MapState = { height: number; cells: Cell[]; center: Rect; items: Item[]; settings: Settings; quick?: Quick };
+/** A window that appeared lately (WorkspaceRules.Recent), for a new window rule. time is "HH:mm:ss". */
+export type RecentWindow = { id: number; time: string; program: string; className: string; title: string; open: boolean };
+/** The card "Make a rule": the windows to start from, the one picked, and for the entry of the last preview the open windows that fit it, or why it cannot be saved. */
+export type RuleState = { recent: RecentWindow[]; pick: number; matches: string[]; problem: string };
+export type RuleAction = "workspace" | "everywhere" | "ignore" | "close";
+/** The fields of the card as one entry of a window list (WindowPatterns): " +" joins the parts. */
+export function ruleEntry(fields: { program: string; useProgram: boolean; className: string; useClass: boolean; title: string; useTitle: boolean; expression: boolean }): string {
+  const parts = [fields.useProgram && fields.program && `exe:${fields.program}`, fields.useClass && fields.className && `class:${fields.className}`, fields.useTitle && fields.title.trim() && `${fields.expression ? "title~" : "title"}:${fields.title.trim().replaceAll(",", fields.expression ? "\\x2C" : " ")}`];
+  return parts.filter(Boolean).join(" +");
+}
+export type MapState = { height: number; cells: Cell[]; center: Rect; items: Item[]; settings: Settings; quick?: Quick; rule?: RuleState };
 export type Drag = { id: number; resize: boolean; left: number; top: number; size: string; guides: Rect[]; rects: Record<string, Rect> };
 export type Modifiers = { ctrl: boolean; shift: boolean; alt: boolean; meta: boolean };
 export type Target = { kind: "window" | "workspace" | "none"; workspace?: number; id?: number; minimized?: boolean };
