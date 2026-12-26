@@ -68,6 +68,7 @@ pub const HC_ACTION: i32 = 0;
 pub const LLKHF_EXTENDED: u32 = 0x01;
 pub const LLKHF_UP: u32 = 0x80;
 pub const WM_QUIT: u32 = 0x0012;
+pub const WM_MOUSEMOVE: u32 = 0x0200;
 pub const WM_LBUTTONDOWN: u32 = 0x0201;
 pub const WM_LBUTTONUP: u32 = 0x0202;
 pub const WM_RBUTTONDOWN: u32 = 0x0204;

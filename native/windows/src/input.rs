@@ -6,8 +6,9 @@
 use crate::api::Message;
 use crate::input_api::*;
 use crate::key_codes::{code_of, key_from_code, MASK_CODE};
+use haribol_core::drag::PointerWatch;
 use haribol_core::general::KeySender;
-use haribol_core::input::{BindingId, KeyEvent};
+use haribol_core::input::{BindingId, CaptureEnd, KeyEvent};
 use haribol_core::keys::{Key, ModifierKind};
 use haribol_core::runtime::{lock, SharedEngine};
 use std::cell::{Cell, RefCell};
@@ -24,6 +25,38 @@ pub enum InputMessage {
     Mask,
     /// Send one press and release of a key that was held back.
     Replay(Key),
+    /// The pointer moved to this place of the screen. Sent only while a pointer watch is on.
+    Pointer(i32, i32),
+    /// The capture of an action ended: by the release of its key (false) or by the cancel key (true).
+    CaptureEnded(bool),
+}
+
+/// Turns the pointer reports of the mouse hook on and off.
+pub struct WindowsPointerWatch;
+
+impl PointerWatch for WindowsPointerWatch {
+    fn set(&self, wanted: bool) {
+        POINTER_WANTED.store(wanted, Ordering::Relaxed);
+    }
+}
+
+/// Reads the next message for the main thread. Pointer moves that wait in a row become one, the newest: a window needs only the last place.
+pub fn next_message(receiver: &mpsc::Receiver<InputMessage>, waiting: &mut Option<InputMessage>) -> Option<InputMessage> {
+    let mut message = match waiting.take() {
+        Some(message) => message,
+        None => receiver.recv().ok()?,
+    };
+    while matches!(message, InputMessage::Pointer(..)) {
+        match receiver.try_recv() {
+            Ok(next @ InputMessage::Pointer(..)) => message = next,
+            Ok(next) => {
+                *waiting = Some(next);
+                break;
+            }
+            Err(_) => break,
+        }
+    }
+    Some(message)
 }
 
 /// Marks the events that Haribol sends. The hooks let them pass and do not give them to the engine. The value is "HARI".
@@ -33,6 +66,7 @@ pub(crate) const SIGNATURE: usize = 0x4841_5249;
 const REPAIR_PAUSE: Duration = Duration::from_secs(2);
 
 static SENDING: AtomicBool = AtomicBool::new(false);
+static POINTER_WANTED: AtomicBool = AtomicBool::new(false);
 
 struct HookState {
     engine: SharedEngine,
@@ -69,6 +103,9 @@ fn handle(key: Key, pressed: bool) -> bool {
         }
         if state.observe {
             return false;
+        }
+        if let Some(end) = outcome.capture {
+            let _ = state.sender.send(InputMessage::CaptureEnded(end == CaptureEnd::Cancelled));
         }
         if outcome.mask {
             let _ = state.sender.send(InputMessage::Mask);
@@ -116,7 +153,15 @@ fn mouse_event(message: u32, data: u32) -> Option<(&'static str, bool)> {
 unsafe extern "system" fn on_mouse(code: i32, wparam: usize, lparam: isize) -> isize {
     if code == HC_ACTION {
         let info = &*(lparam as *const MouseHookInfo);
-        if info.extra_info != SIGNATURE {
+        if wparam as u32 == WM_MOUSEMOVE {
+            if POINTER_WANTED.load(Ordering::Relaxed) {
+                STATE.with(|state| {
+                    if let Some(state) = state.borrow().as_ref() {
+                        let _ = state.sender.send(InputMessage::Pointer(info.x, info.y));
+                    }
+                });
+            }
+        } else if info.extra_info != SIGNATURE {
             if let Some((name, pressed)) = mouse_event(wparam as u32, info.data) {
                 if Key::from_name(name).is_some_and(|key| handle(key, pressed)) {
                     return 1;

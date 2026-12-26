@@ -9,11 +9,13 @@ use crate::input_api::*;
 use crate::window_api::*;
 use crate::window_control::WindowsControl;
 use haribol_core::actions::{ActionRegistry, Trigger};
+use haribol_core::drag::{DragController, DragKind};
 use haribol_core::general::GeneralModule;
+use haribol_core::input::KeyEvent;
 use haribol_core::keys::Key;
 use haribol_core::runtime::{Runtime, SharedEngine};
 use haribol_core::window_actions::{WindowControl, WindowManagerModule};
-use haribol_core::WindowId;
+use haribol_core::{Rect, WindowId};
 use std::rc::Rc;
 use std::sync::{mpsc, Mutex};
 use std::thread::JoinHandle;
@@ -98,6 +100,7 @@ fn press_f24(live: bool) -> Result<(usize, Vec<Seen>), String> {
             }
             InputMessage::Mask => send_mask()?,
             InputMessage::Replay(key) => tap_key(key)?,
+            InputMessage::Pointer(..) | InputMessage::CaptureEnded(_) => {}
         }
     }
     drop(hooks);
@@ -153,15 +156,19 @@ fn wait_until(condition: impl Fn() -> bool) -> bool {
     }
 }
 
-/// A control that always gives the test window, with the real changes of Windows.
-struct OneWindow(WindowId);
+/// A control that always gives the test window and one fixed pointer place, with the real changes of Windows.
+/// The pointer is fixed because the user can move the mouse during the check.
+struct OneWindow {
+    window: WindowId,
+    pointer: Option<(i32, i32)>,
+}
 
 impl WindowControl for OneWindow {
     fn active(&self) -> Option<WindowId> {
-        Some(self.0)
+        Some(self.window)
     }
     fn under_cursor(&self) -> Option<WindowId> {
-        Some(self.0)
+        Some(self.window)
     }
     fn class_name(&self, id: WindowId) -> String {
         WindowsControl.class_name(id)
@@ -202,6 +209,67 @@ impl WindowControl for OneWindow {
     fn pointer_below_top(&self, id: WindowId) -> Option<i32> {
         WindowsControl.pointer_below_top(id)
     }
+    fn pointer(&self) -> Option<(i32, i32)> {
+        self.pointer
+    }
+    fn frame(&self, id: WindowId) -> Option<Rect> {
+        WindowsControl.frame(id)
+    }
+    fn normal_frame(&self, id: WindowId) -> Option<Rect> {
+        WindowsControl.normal_frame(id)
+    }
+    fn set_frame(&self, id: WindowId, frame: Rect) -> Result<(), String> {
+        WindowsControl.set_frame(id, frame)
+    }
+    fn min_size(&self, id: WindowId) -> (i32, i32) {
+        WindowsControl.min_size(id)
+    }
+}
+
+/// Drags the test window without real input: the engine gets a press of F24 as the hotkey key, and the pointer places are given by hand.
+fn check_drag(lines: &mut Vec<String>, window: WindowId) -> bool {
+    struct NoWatch;
+    impl haribol_core::drag::PointerWatch for NoWatch {
+        fn set(&self, _wanted: bool) {}
+    }
+    let (Some(key), Some(pointer)) = (Key::from_name("F24"), WindowsControl.pointer()) else {
+        return check(lines, "drag: read the pointer", false, "Windows did not tell the place of the pointer".to_string());
+    };
+    let engine = SharedEngine::default();
+    let controller = DragController::new(Rc::new(OneWindow { window, pointer: Some(pointer) }),engine.clone(), Rc::new(NoWatch), Vec::new());
+    let trigger = Trigger { key: Some(key), hotkey_text: "F24".to_string() };
+    let frame_is = |wanted: Option<Rect>| wait_until(|| wanted.is_some() && WindowsControl.frame(window) == wanted);
+    let before = WindowsControl.frame(window);
+    let moved_by = |frame: Option<Rect>, x: i32, y: i32, width: i32, height: i32| frame.map(|frame| Rect { left: frame.left + x, top: frame.top + y, width: frame.width + width, height: frame.height + height });
+    let mut passed = true;
+
+    haribol_core::runtime::lock(&engine).on_event(KeyEvent::press(key));
+    let started = controller.start(DragKind::Move, &trigger);
+    let _ = controller.on_pointer((pointer.0 + 40, pointer.1 + 30));
+    passed &= check(lines, "drag: a move follows the pointer", started == Ok(true) && frame_is(moved_by(before, 40, 30, 0, 0)), format!("start answered {started:?}, the frame is {:?}, before it was {before:?}", WindowsControl.frame(window)));
+    let _ = controller.finish(true);
+    passed &= check(lines, "drag: a cancel puts the window back", frame_is(before), format!("the frame is {:?}, before it was {before:?}", WindowsControl.frame(window)));
+
+    // The window is not under the pointer, so the pointer is right of and below its middle: the right and bottom edges move.
+    let started = controller.start(DragKind::Resize, &trigger);
+    let _ = controller.on_pointer((pointer.0 + 50, pointer.1 + 20));
+    let wanted = expected_resize(before, pointer, 50, 20);
+    passed &= check(lines, "drag: a resize moves the nearest corner", started == Ok(true) && frame_is(wanted), format!("start answered {started:?}, the frame is {:?}, wanted {wanted:?}", WindowsControl.frame(window)));
+    let _ = controller.finish(true);
+    passed &= check(lines, "drag: a cancel of the resize puts the window back", frame_is(before), format!("the frame is {:?}, before it was {before:?}", WindowsControl.frame(window)));
+    passed
+}
+
+/// The frame after a resize by the corner nearest to the pointer.
+fn expected_resize(before: Option<Rect>, pointer: (i32, i32), x: i32, y: i32) -> Option<Rect> {
+    let frame = before?;
+    let (left_edge, top_edge) = (pointer.0 < frame.left + frame.width / 2, pointer.1 < frame.top + frame.height / 2);
+    Some(Rect {
+        left: if left_edge { frame.left + x } else { frame.left },
+        top: if top_edge { frame.top + y } else { frame.top },
+        width: if left_edge { frame.width - x } else { frame.width + x },
+        height: if top_edge { frame.height - y } else { frame.height + y },
+    })
 }
 
 /// Returns the report lines and true when every check passed.
@@ -218,7 +286,7 @@ pub fn run_windows() -> (Vec<String>, bool) {
     unsafe { ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE) };
     let window = hwnd as WindowId;
     let mut registry = ActionRegistry::default();
-    let added = registry.add_module(&WindowManagerModule { control: Rc::new(OneWindow(window)), blocked_classes: Vec::new(), transparency: 120, titlebar_height: 32 });
+    let added = registry.add_module(&WindowManagerModule { control: Rc::new(OneWindow { window, pointer: WindowsControl.pointer() }), blocked_classes: Vec::new(), transparency: 120, titlebar_height: 32 });
     let run = |text: &str| registry.run(text, &Trigger::default());
     let steps: [(&str, &str, &dyn Fn() -> bool); 10] = [
         ("ToggleWindowOnTop", "the window goes on top", &|| WindowsControl.is_topmost(window)),
@@ -233,6 +301,7 @@ pub fn run_windows() -> (Vec<String>, bool) {
         ("CloseWindow", "the window is closed", &|| unsafe { IsWindow(hwnd) == 0 }),
     ];
     let mut passed = check(&mut lines, "windows: the module adds its actions", added.is_ok(), format!("{added:?}"));
+    passed &= check_drag(&mut lines, window);
     for (action, name, reached) in steps {
         let result = run(action);
         let step_passed = result == Ok(true) && wait_until(reached);

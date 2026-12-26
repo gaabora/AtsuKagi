@@ -9,10 +9,11 @@
 
 use haribol_core::actions::ActionRegistry;
 use haribol_core::config::{decode, Ini};
+use haribol_core::drag::{DragController, WinDragModule};
 use haribol_core::general::GeneralModule;
 use haribol_core::runtime::{AppModule, Runtime, SharedEngine};
-use haribol_core::window_actions::{parse_classes, WindowManagerModule};
-use haribol_windows::input::{send_mask, tap_key, InputHooks, InputMessage, WindowsKeySender};
+use haribol_core::window_actions::{parse_classes, WindowControl, WindowManagerModule};
+use haribol_windows::input::{next_message, send_mask, tap_key, InputHooks, InputMessage, WindowsKeySender, WindowsPointerWatch};
 use haribol_core::text_locale::TextLocaleModule;
 use haribol_windows::launch::WindowsLauncher;
 use haribol_windows::layout::WindowsLayouts;
@@ -32,12 +33,16 @@ fn run() -> Result<(), String> {
     registry.add_module(&AppModule { engine: engine.clone() })?;
     registry.add_module(&GeneralModule { sender: Rc::new(WindowsKeySender { engine: engine.clone() }), launcher: Rc::new(WindowsLauncher) })?;
     let number = |name: &str, default: i32| ini.get("WindowManager", name).and_then(|text| text.trim().parse::<i32>().ok()).unwrap_or(default);
+    let blocked_classes = parse_classes(ini.get("GENERAL", "BlocklistGlobalWindowClasses").unwrap_or_default());
     registry.add_module(&WindowManagerModule {
         control: Rc::new(WindowsControl),
-        blocked_classes: parse_classes(ini.get("GENERAL", "BlocklistGlobalWindowClasses").unwrap_or_default()),
+        blocked_classes: blocked_classes.clone(),
         transparency: number("WindowTransparencyValue", 120).clamp(0, 255) as u8,
         titlebar_height: number("WindowTitlebarAreaHeight", 32),
     })?;
+    let control: Rc<dyn WindowControl> = Rc::new(WindowsControl);
+    let drags = Rc::new(DragController::new(control.clone(), engine.clone(), Rc::new(WindowsPointerWatch), blocked_classes.clone()));
+    registry.add_module(&WinDragModule { controller: drags.clone() })?;
     registry.add_module(&TextLocaleModule { layouts: Rc::new(WindowsLayouts) })?;
     let mut runtime = Runtime::new(registry, engine.clone());
     let skipped = runtime.bind_config(&ini);
@@ -49,7 +54,8 @@ fn run() -> Result<(), String> {
 
     let (sender, receiver) = mpsc::channel();
     let _hooks = InputHooks::start(engine, sender, !live)?;
-    for message in receiver {
+    let mut waiting = None;
+    while let Some(message) = next_message(&receiver, &mut waiting) {
         let result = match message {
             InputMessage::Fired(id) => {
                 let Some(bound) = runtime.bound(id) else {
@@ -63,6 +69,8 @@ fn run() -> Result<(), String> {
             }
             InputMessage::Mask => send_mask(),
             InputMessage::Replay(key) => tap_key(key),
+            InputMessage::Pointer(x, y) => drags.on_pointer((x, y)),
+            InputMessage::CaptureEnded(cancelled) => drags.finish(cancelled),
         };
         if let Err(problem) = result {
             eprintln!("{problem}");

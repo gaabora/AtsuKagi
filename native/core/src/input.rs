@@ -49,6 +49,17 @@ pub struct Outcome {
     pub mask: bool,
     /// The first key of a combination was held back and then released alone. Send one press and release of it.
     pub replay: Option<Key>,
+    /// A capture ended with this event.
+    pub capture: Option<CaptureEnd>,
+}
+
+/// How a capture ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaptureEnd {
+    /// The user released the key of the hotkey.
+    Done,
+    /// The user pressed the cancel key.
+    Cancelled,
 }
 
 /// The first key of `First & Second`, while it is down.
@@ -70,6 +81,8 @@ pub struct InputEngine {
     armed: BTreeMap<Key, Vec<BindingId>>,
     prefixes: BTreeMap<Key, PrefixState>,
     suspended: bool,
+    /// The end key and the cancel key of the action that runs until the release of its hotkey key, for example a window drag.
+    capture: Option<(Key, Key)>,
 }
 
 const KINDS: [ModifierKind; 4] = [ModifierKind::Ctrl, ModifierKind::Shift, ModifierKind::Alt, ModifierKind::Win];
@@ -131,9 +144,41 @@ impl InputEngine {
         self.blocked.clear();
         self.armed.clear();
         self.prefixes.clear();
+        self.capture = None;
+    }
+
+    /// Starts a capture: the release of `end` or a press of `cancel` ends it, and the outcome of that event tells how. The press and release of `cancel` do not reach the programs.
+    /// Answers false and starts nothing when `end` is not down any more: the action came after the release.
+    pub fn begin_capture(&mut self, end: Key, cancel: Key) -> bool {
+        if !self.held.contains(&end) {
+            return false;
+        }
+        self.capture = Some((end, cancel));
+        true
+    }
+
+    /// Ends a capture without an event, for an action that could not start its work.
+    pub fn end_capture(&mut self) {
+        self.capture = None;
+    }
+
+    pub fn is_capturing(&self) -> bool {
+        self.capture.is_some()
     }
 
     pub fn on_event(&mut self, event: KeyEvent) -> Outcome {
+        if let Some((end, cancel)) = self.capture {
+            if event.pressed && event.key == cancel {
+                self.capture = None;
+                self.held.insert(cancel);
+                self.blocked.insert(cancel);
+                return Outcome { block: true, capture: Some(CaptureEnd::Cancelled), ..Outcome::default() };
+            }
+            if !event.pressed && event.key == end {
+                self.capture = None;
+                return Outcome { capture: Some(CaptureEnd::Done), ..self.on_release(end) };
+            }
+        }
         if event.pressed {
             self.on_press(event.key)
         } else {
@@ -461,6 +506,26 @@ mod tests {
         }
         release(&mut engine, "F3");
         assert_eq!(fired(&press(&mut engine, "F3")), [1]);
+    }
+
+    #[test]
+    fn a_capture_ends_at_the_release_of_its_key_or_at_the_cancel_key() {
+        let mut engine = engine(&["!LButton"]);
+        assert!(!engine.begin_capture(key("LButton"), key("Escape")), "the key is not down");
+        press(&mut engine, "LAlt");
+        assert!(press(&mut engine, "LButton").block);
+        assert!(engine.begin_capture(key("LButton"), key("Escape")));
+        let done = release(&mut engine, "LButton");
+        assert_eq!((done.block, done.capture), (true, Some(CaptureEnd::Done)));
+        assert!(!engine.is_capturing());
+
+        press(&mut engine, "LButton");
+        assert!(engine.begin_capture(key("LButton"), key("Escape")));
+        let cancelled = press(&mut engine, "Escape");
+        assert_eq!((cancelled.block, cancelled.capture), (true, Some(CaptureEnd::Cancelled)));
+        assert!(release(&mut engine, "Escape").block, "the programs must not get half of the cancel key");
+        assert_eq!(release(&mut engine, "LButton").capture, None);
+        assert!(!press(&mut engine, "Escape").block, "the cancel key is a normal key after the capture");
     }
 
     #[test]

@@ -3,7 +3,7 @@
 
 use crate::action_text::Param;
 use crate::actions::{Action, ActionResult, Invocation, Module};
-use crate::WindowId;
+use crate::{Rect, WindowId};
 use std::rc::Rc;
 
 /// Reads and changes one window. Each operating system has its own control.
@@ -29,6 +29,21 @@ pub trait WindowControl {
     fn set_caption(&self, id: WindowId, caption: bool) -> Result<(), String>;
     /// How far the pointer is below the top of the content of the window, in pixels. Negative above it. None when the system cannot tell.
     fn pointer_below_top(&self, id: WindowId) -> Option<i32>;
+    /// The place of the pointer on the screen: x and y.
+    fn pointer(&self) -> Option<(i32, i32)>;
+    /// The frame of the window on the screen.
+    fn frame(&self, id: WindowId) -> Option<Rect>;
+    /// The frame that a maximized or minimized window gets back when it is restored.
+    fn normal_frame(&self, id: WindowId) -> Option<Rect>;
+    fn set_frame(&self, id: WindowId, frame: Rect) -> Result<(), String>;
+    /// The smallest width and height that the window accepts.
+    fn min_size(&self, id: WindowId) -> (i32, i32);
+}
+
+/// True when actions may change this window: its class is not in the list of blocked classes.
+pub fn may_change(control: &dyn WindowControl, blocked_classes: &[String], id: WindowId) -> bool {
+    let class = control.class_name(id);
+    !blocked_classes.iter().any(|blocked| blocked.eq_ignore_ascii_case(&class))
 }
 
 /// The parameter of actions that change one window: `active` (the default) or `cursor`.
@@ -60,11 +75,6 @@ fn target(control: &dyn WindowControl, blocked_classes: &[String], invocation: &
         _ => return Err(format!("window must be active or cursor, not \"{choice}\"")),
     };
     Ok(window.filter(|id| may_change(control, blocked_classes, *id)))
-}
-
-fn may_change(control: &dyn WindowControl, blocked_classes: &[String], id: WindowId) -> bool {
-    let class = control.class_name(id);
-    !blocked_classes.iter().any(|blocked| blocked.eq_ignore_ascii_case(&class))
 }
 
 impl WindowManagerModule {
@@ -221,6 +231,21 @@ mod tests {
         }
         fn pointer_below_top(&self, _id: WindowId) -> Option<i32> {
             self.pointer_below_top
+        }
+        fn pointer(&self) -> Option<(i32, i32)> {
+            None
+        }
+        fn frame(&self, _id: WindowId) -> Option<Rect> {
+            None
+        }
+        fn normal_frame(&self, _id: WindowId) -> Option<Rect> {
+            None
+        }
+        fn set_frame(&self, _id: WindowId, _frame: Rect) -> Result<(), String> {
+            Ok(())
+        }
+        fn min_size(&self, _id: WindowId) -> (i32, i32) {
+            (0, 0)
         }
     }
 

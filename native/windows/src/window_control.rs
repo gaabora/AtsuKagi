@@ -4,7 +4,7 @@
 use crate::api::*;
 use crate::window_api::*;
 use haribol_core::window_actions::WindowControl;
-use haribol_core::WindowId;
+use haribol_core::{Rect, WindowId};
 
 pub struct WindowsControl;
 
@@ -122,5 +122,51 @@ impl WindowControl for WindowsControl {
             let mut point = Point::default();
             (GetCursorPos(&mut point) != 0 && ScreenToClient(id as Hwnd, &mut point) != 0).then_some(point.y)
         }
+    }
+
+    fn pointer(&self) -> Option<(i32, i32)> {
+        let mut point = Point::default();
+        (unsafe { GetCursorPos(&mut point) } != 0).then_some((point.x, point.y))
+    }
+
+    fn frame(&self, id: WindowId) -> Option<Rect> {
+        let mut rect = NativeRect::default();
+        (unsafe { GetWindowRect(id as Hwnd, &mut rect) } != 0).then(|| Rect { left: rect.left, top: rect.top, width: rect.right - rect.left, height: rect.bottom - rect.top })
+    }
+
+    fn normal_frame(&self, id: WindowId) -> Option<Rect> {
+        let mut placement = Placement { length: std::mem::size_of::<Placement>() as u32, ..Placement::default() };
+        if unsafe { GetWindowPlacement(id as Hwnd, &mut placement) } == 0 {
+            return None;
+        }
+        // The place is in the coordinates of the work area. A drag uses only the size.
+        let rect = &placement.normal;
+        Some(Rect { left: rect.left, top: rect.top, width: rect.right - rect.left, height: rect.bottom - rect.top })
+    }
+
+    fn set_frame(&self, id: WindowId, frame: Rect) -> Result<(), String> {
+        done(unsafe { SetWindowPos(id as Hwnd, 0, frame.left, frame.top, frame.width, frame.height, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS) }, "move")
+    }
+
+    fn min_size(&self, id: WindowId) -> (i32, i32) {
+        unsafe {
+            let mut info = MinMaxInfo::default();
+            let mut result = 0usize;
+            // The window answers this question itself, so the wait is short and a window that does not answer gets the size of the system.
+            let answered = SendMessageTimeoutW(id as Hwnd, WM_GETMINMAXINFO, 0, &mut info as *mut MinMaxInfo as isize, SMTO_ABORTIFHUNG, 100, &mut result) != 0;
+            let (width, height) = if answered { (info.points[3].x, info.points[3].y) } else { (0, 0) };
+            (if width > 0 { width } else { GetSystemMetrics(SM_CXMINTRACK) }, if height > 0 { height } else { GetSystemMetrics(SM_CYMINTRACK) })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_native_structures_have_the_sizes_of_windows() {
+        assert_eq!(std::mem::size_of::<Placement>(), 44);
+        assert_eq!(std::mem::size_of::<MinMaxInfo>(), 40);
     }
 }

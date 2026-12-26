@@ -30,6 +30,30 @@ pub const GWL_STYLE: i32 = -16;
 pub const WS_CAPTION: isize = 0x00C0_0000;
 pub const WS_EX_LAYERED: isize = 0x0008_0000;
 pub const LWA_ALPHA: u32 = 2;
+pub const WM_GETMINMAXINFO: u32 = 0x0024;
+pub const SMTO_ABORTIFHUNG: u32 = 0x0002;
+pub const SM_CXMINTRACK: i32 = 34;
+pub const SM_CYMINTRACK: i32 = 35;
+
+/// WINDOWPLACEMENT of Windows.
+#[repr(C)]
+#[derive(Default)]
+pub struct Placement {
+    pub length: u32,
+    pub flags: u32,
+    pub show_command: u32,
+    pub min_position: Point,
+    pub max_position: Point,
+    pub normal: crate::api::NativeRect,
+}
+
+/// MINMAXINFO of Windows: five points. The fourth is the smallest size.
+#[repr(C)]
+#[derive(Default)]
+pub struct MinMaxInfo {
+    pub points: [Point; 5],
+}
+
 pub const WS_OVERLAPPEDWINDOW: u32 = 0x00CF_0000;
 pub const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
 pub const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
@@ -45,6 +69,9 @@ extern "system" {
     pub fn SetWindowPos(hwnd: Hwnd, after: Hwnd, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32;
     pub fn CreateWindowExW(extended_style: u32, class: *const u16, title: *const u16, style: u32, x: i32, y: i32, width: i32, height: i32, parent: Hwnd, menu: isize, instance: isize, parameter: *const std::ffi::c_void) -> Hwnd;
     pub fn DestroyWindow(hwnd: Hwnd) -> i32;
+    pub fn GetWindowPlacement(hwnd: Hwnd, placement: *mut Placement) -> i32;
+    pub fn SendMessageTimeoutW(hwnd: Hwnd, message: u32, wparam: usize, lparam: isize, flags: u32, timeout: u32, result: *mut usize) -> isize;
+    pub fn GetSystemMetrics(index: i32) -> i32;
     pub fn ScreenToClient(hwnd: Hwnd, point: *mut Point) -> i32;
     pub fn SetWindowLongPtrW(hwnd: Hwnd, index: i32, value: isize) -> isize;
     pub fn GetLayeredWindowAttributes(hwnd: Hwnd, color_key: *mut u32, alpha: *mut u8, flags: *mut u32) -> i32;
