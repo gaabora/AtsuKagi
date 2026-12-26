@@ -157,6 +157,28 @@ impl Default for WindowsWorkspaceWindows {
 }
 
 impl WindowsWorkspaceWindows {
+    /// Only the size, while the user drags an edge in the overview. The place follows at the end of the drag.
+    pub fn resize(&self, id: WindowId, width: i32, height: i32) {
+        move_to(id as Hwnd, &Rect { left: 0, top: 0, width, height }, 0, SWP_NOMOVE, false);
+    }
+
+    /// A maximized window must become a normal one before it can get another size. It does not become active.
+    pub fn unmaximize(&self, id: WindowId) {
+        unsafe { crate::paint_api::ShowWindow(id as Hwnd, crate::window_api::SW_SHOWNOACTIVATE) };
+    }
+
+    /// The part of a monitor without the taskbar: of the monitor at this point, or of the nearest one.
+    pub fn work_area_at(&self, x: i32, y: i32) -> Option<Rect> {
+        let away = |monitor: &Monitor| {
+            let numbers: Vec<i32> = monitor.bounds.split(',').filter_map(|part| part.trim().parse().ok()).collect();
+            match numbers[..] {
+                [left, top, right, bottom] => i64::from((left - x).max(x - right + 1).max(0)) + i64::from((top - y).max(y - bottom + 1).max(0)),
+                _ => i64::MAX,
+            }
+        };
+        self.monitors().into_iter().min_by_key(away).map(|monitor| monitor.work_area)
+    }
+
     /// The program calls this when a hotkey of Haribol fires.
     pub fn note_hotkey(&self) {
         self.last_hotkey.set(Some(Instant::now()));

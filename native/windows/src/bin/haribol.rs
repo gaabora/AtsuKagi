@@ -13,7 +13,7 @@ use haribol_core::dock::{Order, Requests};
 use haribol_core::drag::{DragController, WinDragModule};
 use haribol_core::general::GeneralModule;
 use haribol_core::overview::OverviewModule;
-use haribol_windows::overview_window::{OverviewHost, OverviewSettings, OverviewWindow};
+use haribol_windows::overview_window::{OverviewEvent, OverviewHost, OverviewSettings, OverviewWindow};
 use haribol_windows::web_view::find_loader;
 use haribol_core::runtime::{AppModule, Runtime, SharedEngine};
 use haribol_core::window_actions::{parse_classes, WindowControl, WindowManagerModule};
@@ -168,7 +168,7 @@ fn run() -> Result<(), String> {
     let mut waiting = None;
     while let Some(message) = next_message(&receiver, &mut waiting) {
         // After these messages the windows, the focus or the requests can be different.
-        let changes_dock = matches!(message, InputMessage::Fired(_) | InputMessage::Foreground(_) | InputMessage::TitleChanged(_) | InputMessage::Tick | InputMessage::Dock(_) | InputMessage::Overview(_) | InputMessage::ToggleOverview);
+        let changes_dock = matches!(message, InputMessage::Fired(_) | InputMessage::Foreground(_) | InputMessage::TitleChanged(_) | InputMessage::Tick | InputMessage::Dock(_) | InputMessage::Overview(_) | InputMessage::ToggleOverview) && !matches!(message, InputMessage::Overview(OverviewEvent::Hand { is_down: true, is_escape: false, .. }));
         let result = match message {
             InputMessage::Fired(id) => {
                 let Some(bound) = runtime.bound(id) else {

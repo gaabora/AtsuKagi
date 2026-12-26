@@ -329,6 +329,9 @@ fn check_dock(lines: &mut Vec<String>, window: WindowId) -> bool {
     let (solid, clear) = (pixels.iter().skip(3).step_by(4).filter(|alpha| **alpha == 255).count(), pixels.iter().skip(3).step_by(4).filter(|alpha| **alpha == 0).count());
     let address = haribol_core::png::png_address(32, 32, &pixels).unwrap_or_default();
     passed &= check(lines, "pictures: an icon becomes a picture for a page", pixels.len() == 32 * 32 * 4 && solid > 20 && clear > 20 && address.starts_with("data:image/png;base64,"), format!("{} bytes, {solid} solid and {clear} clear pixels", pixels.len()));
+    // The drags of the overview keep a window in the work area of its monitor.
+    let (whole, work_area) = (crate::workspace_windows::WindowsWorkspaceWindows::default().work_area_at(-30000, -30000), crate::workspace_windows::WindowsWorkspaceWindows::default().work_area_at(100, 100));
+    passed &= check(lines, "screens: each point has the work area of the nearest monitor", whole.is_some_and(|area| area.width > 0 && area.height > 0) && work_area.is_some_and(|area| area.width > 0 && area.height > 0), format!("{whole:?} and {work_area:?}"));
     drop(dock);
     passed &= check(lines, "dock: the dock is gone after its end", unsafe { IsWindow(hwnd) } == 0, String::new());
     passed

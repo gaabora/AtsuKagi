@@ -1,6 +1,7 @@
 //! The windows of the workspace overview: a black window with the live pictures of all windows, and above it a transparent window with the page that shows names, frames and menus.
 //! They have their own thread, because a web view and its window need a thread that reads messages. The main thread has the switcher: it makes a scene, and it gets each message of the page as JSON text.
-//! It follows `plugins/Workspaces/WorkspaceOverview.ahk` and `WorkspaceView.ahk`. Not here yet: drags on the map.
+//! It follows `plugins/Workspaces/WorkspaceOverview.ahk` and `WorkspaceView.ahk`.
+//! In a drag the page does not get the pointer, so the thread of the windows reads it for each frame of the screen and tells the main thread. The rules of a drag are in `haribol_core::map_drag`.
 
 #![allow(non_snake_case)]
 
@@ -13,7 +14,10 @@ use crate::web_view::{is_project_page, WebView, WebViewSetup, PROJECT_ORIGIN};
 use crate::window_api::{CreateWindowExW, DestroyWindow, GetSystemMetrics, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW};
 use crate::workspace_windows::WindowsWorkspaceWindows;
 use haribol_core::json::{object, Json};
+use haribol_core::map_drag::{picture_at, Desk, Hand, Landing, MapDrag};
 use haribol_core::overview::{items, Camera, Item, Map, MapWindow, FRAME, GAP};
+use haribol_core::shape::{part, tile, Magnet, Minimum};
+use haribol_core::snap::Edges;
 use haribol_core::window_actions::WindowControl;
 use haribol_core::workspaces::{Switcher, WorkspaceWindows};
 use haribol_core::{Rect, WindowId};
@@ -42,6 +46,13 @@ const SW_SHOWNA: i32 = 8;
 const SWP_SHOWWINDOW: u32 = 0x0040;
 const BLACK_BRUSH: i32 = 4;
 const SM_XVIRTUALSCREEN: i32 = 76;
+/// Not 0 when the user changed the left and the right button of the mouse.
+const SM_SWAPBUTTON: i32 = 23;
+const VK_ESCAPE: i32 = 0x1B;
+/// The page tells the Esc key within this time of the key state that stopped a drag.
+const ESCAPE_MS: u64 = 400;
+/// The page has this much time to show the name of a dropped window. Then the window above the page goes away without its word, because it takes the pointer.
+const SETTLE_MS: u64 = 500;
 
 /// WNDCLASSEXW of Windows.
 #[repr(C)]
@@ -95,6 +106,8 @@ pub struct OverviewSettings {
     /// The buttons on the window under the pointer, in lower case.
     pub buttons: Vec<String>,
     pub animation_ms: u64,
+    /// The feel of a drag, from the settings of WinDrag. 0 turns a magnet off.
+    pub magnet: Magnet,
 }
 
 impl OverviewSettings {
@@ -102,6 +115,8 @@ impl OverviewSettings {
     pub fn read(get: impl Fn(&str, &str) -> Option<String>) -> OverviewSettings {
         let text = |section: &str, key: &str, default: &str| get(section, key).map(|value| value.trim().to_string()).filter(|value| !value.is_empty()).unwrap_or_else(|| default.to_string());
         let flag = |key: &str, default: bool| get("Workspaces", key).map_or(default, |value| !matches!(value.trim().to_ascii_lowercase().as_str(), "0" | "false" | ""));
+        let drag_number = |key: &str, default: i32| get("WinDrag", key).and_then(|value| value.trim().parse::<i32>().ok()).unwrap_or(default);
+        let drag_flag = |key: &str| get("WinDrag", key).is_none_or(|value| !matches!(value.trim().to_ascii_lowercase().as_str(), "0" | "false" | ""));
         let number = |key: &str, default: i32| get("Workspaces", key).and_then(|value| value.trim().parse::<i32>().ok()).unwrap_or(default);
         let color = |section: &str, key: &str, default: &str| {
             let value = text(section, key, default).trim_start_matches('#').trim_start_matches("0x").trim_start_matches("0X").to_uppercase();
@@ -117,13 +132,18 @@ impl OverviewSettings {
             menu_open: text("Workspaces", "OverviewMenuOpen", "Click"),
             middle: text("Workspaces", "MiddleClickAction", "close"),
             shift_middle: text("Workspaces", "ShiftMiddleClickAction", "pin"),
-            quick_key: text("WinDrag", "QuickPositionHotkey", "LCtrl"),
-            sticky_key: text("WinDrag", "StickyResizeModifier", "LShift"),
+            quick_key: state_key(&text("WinDrag", "QuickPositionHotkey", "LCtrl")),
+            sticky_key: state_key(&text("WinDrag", "StickyResizeModifier", "LShift")),
             color: color("WinDrag", "OverlayColor", "2080DD"),
             pinned: color("WindowManager", "WindowOnTopBorderColor", "AACCFF"),
             outline: flag("OutlineActiveWindow", true),
             buttons: WINDOW_BUTTONS.iter().filter(|name| flag(&format!("WindowButton{name}"), matches!(**name, "Minimize" | "Maximize" | "Close"))).map(|name| name.to_lowercase()).collect(),
             animation_ms: number("OverviewAnimationMs", 150).clamp(0, 2000) as u64,
+            magnet: Magnet {
+                screen: if drag_flag("EnableSnapping") { f64::from(drag_number("SnappingDistance", 10)) } else { 0.0 },
+                windows: if drag_flag("SnapToWindows") { f64::from(drag_number("SnapToWindowsDistance", 20)) } else { 0.0 },
+                resistance: f64::from(drag_number("ResizeAxisThreshold", 50)),
+            },
         }
     }
 
@@ -143,6 +163,28 @@ impl OverviewSettings {
             ("menuOpen", self.menu_open.as_str().into()),
         ])
     }
+}
+
+/// The name of the key that a hotkey of only modifier signs means: `<^` is the left Ctrl key. Another text is a key name already.
+fn state_key(hotkey: &str) -> String {
+    let side = match hotkey.chars().next() {
+        Some('<') => "L",
+        Some('>') => "R",
+        _ => "",
+    };
+    let name = match hotkey.trim_start_matches(['<', '>']) {
+        "^" => "Ctrl",
+        "!" => "Alt",
+        "+" => "Shift",
+        "#" => return format!("{}Win", if side.is_empty() { "L" } else { side }),
+        _ => return hotkey.to_string(),
+    };
+    format!("{side}{name}")
+}
+
+/// The Windows code of a key by its name. 0 for no key.
+fn code_of_name(name: &str) -> i32 {
+    haribol_core::keys::Key::from_name(name).and_then(crate::key_codes::code_of).map_or(0, |code| i32::from(code.0))
 }
 
 /// What the overview shows. The main thread makes it from the switcher.
@@ -168,6 +210,12 @@ fn native_rect(hwnd: Hwnd) -> NativeRect {
     rect
 }
 
+/// The invisible borders of a window: how its visible frame differs from its rectangle in left, top, width and height.
+fn read_insets(hwnd: Hwnd) -> Option<(i32, i32, i32, i32)> {
+    let (outer, mut inner) = (native_rect(hwnd), NativeRect::default());
+    (unsafe { DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &mut inner as *mut NativeRect as *mut c_void, std::mem::size_of::<NativeRect>() as u32) } == 0).then(|| (inner.left - outer.left, inner.top - outer.top, (inner.right - inner.left) - (outer.right - outer.left), (inner.bottom - inner.top) - (outer.bottom - outer.top)))
+}
+
 /// Reads the windows of all workspaces for the map. `insets` keeps the invisible borders of each window, because a minimized or hidden window does not tell them.
 pub fn read_scene(switcher: &mut Switcher, windows: &WindowsWorkspaceWindows, settings: &OverviewSettings, insets: &mut HashMap<WindowId, (i32, i32, i32, i32)>) -> OverviewScene {
     let screen = whole_screen();
@@ -184,9 +232,8 @@ pub fn read_scene(switcher: &mut Switcher, windows: &WindowsWorkspaceWindows, se
         let (window, hwnd) = (&placed.window, placed.window.id as Hwnd);
         if !window.minimized && !window.away {
             // The frame that the user sees is inside the rectangle of the window.
-            let (outer, mut inner) = (native_rect(hwnd), NativeRect::default());
-            if unsafe { DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &mut inner as *mut NativeRect as *mut c_void, std::mem::size_of::<NativeRect>() as u32) } == 0 {
-                insets.insert(window.id, (inner.left - outer.left, inner.top - outer.top, (inner.right - inner.left) - (outer.right - outer.left), (inner.bottom - inner.top) - (outer.bottom - outer.top)));
+            if let Some(inset) = read_insets(hwnd) {
+                insets.insert(window.id, inset);
             }
         }
         let inset = insets.get(&window.id).copied().unwrap_or_default();
@@ -229,6 +276,29 @@ pub enum OverviewCommand {
     Close(u8),
     /// Ask the main thread for a refresh after a short time.
     RefreshSoon,
+    /// A button went down on the map. Tell the pointer and the keys for each frame of the screen until the button goes up: the codes of the button, of the quick key and of the sticky key.
+    Watch { button: i32, quick: i32, sticky: i32 },
+    /// One step of a drag.
+    Drag(Box<DragFrame>),
+    /// The page drew the frame and the name of the dragged window in its strip below the screen: these parts of the page, and where the middle of the name is from the middle of the window.
+    Sprites { frame: Rect, label: Rect, offset: (i32, i32) },
+    /// The drag is over. With a scene the windows of the map changed.
+    DragEnd { scene: Option<Box<OverviewScene>>, sprite: Option<(Rect, bool)> },
+    /// The page shows the name at its new place, so the pictures of the frame and the name go away.
+    Settled,
+}
+
+/// One step of a drag for the windows of the map.
+pub struct DragFrame {
+    pub is_first: bool,
+    pub window: WindowId,
+    pub framed: bool,
+    /// The pictures that move: the window, its rectangle on the map, and the workspace that cuts it.
+    pub pictures: Vec<(WindowId, Rect, Option<Rect>)>,
+    /// Where the dragged window is, and false when it has no picture because it is minimized.
+    pub sprite: (Rect, bool),
+    /// The `drag` message for the page.
+    pub message: String,
 }
 
 /// What the overview tells the main thread.
@@ -238,6 +308,8 @@ pub enum OverviewEvent {
     Page(String),
     /// The time of `RefreshSoon` is over.
     RefreshNow,
+    /// The pointer and the keys while a button is down on the map. `is_down`: the button is still down.
+    Hand { hand: Hand, is_down: bool, is_escape: bool },
     /// The overview cannot work. The text says why.
     Failed(String),
 }
@@ -281,6 +353,8 @@ impl Drop for OverviewWindow {
 
 /// One live picture on the map.
 struct Picture {
+    /// The window of the picture. 0 for the desktop and the taskbar.
+    source: WindowId,
     thumbnail: Thumbnail,
     workspace: u8,
     frame: Rect,
@@ -294,9 +368,65 @@ struct Stage {
     map: Map,
     pictures: Vec<Picture>,
     animation_ms: u64,
+    /// A transparent window above the page, only while a drag needs it. The picture of the dragged window, its frame and its name are there, so the outlines, names and dimming of the page do not cover them. 0 for none.
+    lift: Hwnd,
+    /// The picture of the dragged window in `lift`, and true when the window has a frame on the map.
+    lifted: Option<(WindowId, Thumbnail, bool)>,
+    sprites: Option<Sprites>,
+    /// Where the dragged window is, and false when it has no picture.
+    sprite: (Rect, bool),
+}
+
+/// The page draws two or three frames later than Windows moves a picture. So in a drag the name and the frame are pictures too: parts of the page itself. Windows moves them together with the window.
+struct Sprites {
+    frame: Thumbnail,
+    label: Thumbnail,
+    frame_source: Rect,
+    label_source: Rect,
+    offset: (i32, i32),
 }
 
 impl Stage {
+    fn place_sprites(&self) {
+        let Some(sprites) = &self.sprites else { return };
+        let (rect, has_picture) = self.sprite;
+        if has_picture {
+            sprites.frame.show(rect, Some(sprites.frame_source), 1.0);
+        } else {
+            sprites.frame.hide();
+        }
+        let label = sprites.label_source;
+        let middle = (f64::from(rect.left) + f64::from(rect.width) / 2.0 + f64::from(sprites.offset.0), f64::from(rect.top) + f64::from(rect.height) / 2.0 + f64::from(sprites.offset.1));
+        sprites.label.show(Rect { left: (middle.0 - f64::from(label.width) / 2.0).round() as i32, top: (middle.1 - f64::from(label.height) / 2.0).round() as i32, width: label.width, height: label.height }, Some(label), 1.0);
+    }
+
+    fn drop_lift(&mut self) {
+        self.lifted = None;
+        self.sprites = None;
+        if self.lift != 0 {
+            unsafe { DestroyWindow(self.lift) };
+            self.lift = 0;
+        }
+    }
+
+    /// One step of a drag: the pictures go to their new places.
+    fn drag(&mut self, frame: &DragFrame) {
+        for (id, rect, clip) in &frame.pictures {
+            match (&self.lifted, self.pictures.iter().find(|picture| picture.source == *id)) {
+                (Some((lifted, thumbnail, framed)), _) if lifted == id => {
+                    picture_at(*rect, *framed, None, (0, 0)).is_some_and(|picture| thumbnail.show(picture.place, None, 1.0))
+                }
+                (_, Some(picture)) => match picture_at(*rect, picture.framed, *clip, picture.thumbnail.source_size()) {
+                    Some(place) => picture.thumbnail.show(place.place, place.source, 1.0),
+                    None => picture.thumbnail.hide(),
+                },
+                _ => false,
+            };
+        }
+        self.sprite = frame.sprite;
+        self.place_sprites();
+    }
+
     fn draw(&self, camera: Camera) {
         let frame = self.map.frame_width(camera);
         for picture in &self.pictures {
@@ -322,6 +452,7 @@ impl Stage {
 impl Drop for Stage {
     fn drop(&mut self) {
         self.pictures.clear();
+        self.drop_lift();
         unsafe { DestroyWindow(self.window) };
     }
 }
@@ -333,7 +464,8 @@ fn pictures_of(window: Hwnd, scene: &OverviewScene) -> Vec<Picture> {
     let mut pictures = Vec::new();
     let mut add = |source: Hwnd, workspace: u8, frame: Rect, framed: bool, covered: bool| {
         if let Some(thumbnail) = Thumbnail::register(window as WindowId, source as WindowId) {
-            pictures.push(Picture { thumbnail, workspace, frame, framed, covered });
+            let is_window = source != desktop && source != taskbar;
+            pictures.push(Picture { source: if is_window { source as WindowId } else { 0 }, thumbnail, workspace, frame, framed, covered });
         }
     };
     for workspace in 1..=8 {
@@ -366,8 +498,8 @@ fn run(events: &mpsc::Sender<InputMessage>, commands: mpsc::Receiver<OverviewCom
     if unsafe { RegisterClassExW(&class) } == 0 {
         return Err("Windows refused the window class of the overview".to_string());
     }
-    let make = |title: &str, style: u32| unsafe { CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | style, class_name.as_ptr(), wide(title).as_ptr(), WS_POPUP, 0, 0, 640, 480, 0, 0, 0, std::ptr::null()) };
-    let page_window = make("Haribol workspace map", WS_EX_NOREDIRECTIONBITMAP);
+    let make = |title: &str, style: u32, owner: Hwnd| unsafe { CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | style, class_name.as_ptr(), wide(title).as_ptr(), WS_POPUP, 0, 0, 640, 480, owner, 0, 0, std::ptr::null()) };
+    let page_window = make("Haribol workspace map", WS_EX_NOREDIRECTIONBITMAP, 0);
     if page_window == 0 {
         return Err("Windows made no window for the page of the overview".to_string());
     }
@@ -405,10 +537,18 @@ fn run(events: &mpsc::Sender<InputMessage>, commands: mpsc::Receiver<OverviewCom
     };
     let mut stage: Option<Stage> = None;
     let mut refresh_at: Option<Instant> = None;
+    // The codes of the button and the two keys of a drag, and what the main thread knows already.
+    let mut watch: Option<([i32; 3], Option<OverviewEvent>)> = None;
+    let mut settle_at: Option<Instant> = None;
     let mut message = Message::default();
     loop {
         unsafe {
-            MsgWaitForMultipleObjects(0, std::ptr::null(), 0, 50, QS_ALLINPUT);
+            if watch.is_some() {
+                // One look at the pointer for each picture of the screen.
+                wait_for_frame();
+            } else {
+                MsgWaitForMultipleObjects(0, std::ptr::null(), 0, 50, QS_ALLINPUT);
+            }
             while PeekMessageW(&mut message, 0, 0, 0, PM_REMOVE) != 0 {
                 if message.message == WM_QUIT {
                     drop(stage);
@@ -423,11 +563,11 @@ fn run(events: &mpsc::Sender<InputMessage>, commands: mpsc::Receiver<OverviewCom
             match command {
                 OverviewCommand::Open(scene) if stage.is_none() => {
                     let screen = scene.map.screen;
-                    let window = make("Haribol workspaces", WS_EX_NOACTIVATE);
+                    let window = make("Haribol workspaces", WS_EX_NOACTIVATE, 0);
                     if window == 0 {
                         continue;
                     }
-                    let opened = Stage { window, map: scene.map, pictures: pictures_of(window, &scene), animation_ms: scene.animation_ms };
+                    let opened = Stage { window, map: scene.map, pictures: pictures_of(window, &scene), animation_ms: scene.animation_ms, lift: 0, lifted: None, sprites: None, sprite: (screen, false) };
                     let (from, to) = (opened.map.camera_of(scene.active), opened.map.map_camera());
                     opened.draw(from);
                     unsafe {
@@ -470,9 +610,76 @@ fn run(events: &mpsc::Sender<InputMessage>, commands: mpsc::Receiver<OverviewCom
                         open.animate(open.map.map_camera(), open.map.camera_of(workspace));
                         unsafe { ShowWindow(page_window, SW_HIDE) };
                         refresh_at = None;
+                        watch = None;
                     }
                 }
                 OverviewCommand::RefreshSoon => refresh_at = Some(Instant::now() + Duration::from_millis(REFRESH_MS)),
+                OverviewCommand::Watch { button, quick, sticky } => {
+                    // Windows tells the state of the real buttons.
+                    let button = if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 { 3 - button } else { button };
+                    watch = stage.is_some().then_some(([button, quick, sticky], None));
+                }
+                OverviewCommand::Drag(frame) => {
+                    let Some(open) = stage.as_mut() else { continue };
+                    if frame.is_first {
+                        settle_at = None;
+                        open.sprites = None;
+                        if open.lift == 0 {
+                            // It takes the pointer, so it is there only while a drag needs it.
+                            open.lift = make("Haribol dragged window", WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP, page_window);
+                            let screen = open.map.screen;
+                            unsafe { SetWindowPos(open.lift, HWND_TOPMOST, screen.left, screen.top, screen.width, screen.height, SWP_NOACTIVATE | SWP_SHOWWINDOW) };
+                        }
+                        // Windows draws a new picture above the others, so the dragged window is on top.
+                        open.lifted = if frame.sprite.1 { Thumbnail::register(open.lift as WindowId, frame.window).map(|thumbnail| (frame.window, thumbnail, frame.framed)) } else { None };
+                        if open.lifted.is_some() {
+                            if let Some(picture) = open.pictures.iter().find(|picture| picture.source == frame.window) {
+                                picture.thumbnail.hide();
+                            }
+                        }
+                    }
+                    open.drag(&frame);
+                    post(frame.message);
+                }
+                OverviewCommand::Sprites { frame, label, offset } => {
+                    let Some(open) = stage.as_mut().filter(|open| open.lift != 0) else { continue };
+                    let picture = || Thumbnail::register(open.lift as WindowId, page_window as WindowId);
+                    open.sprites = picture().zip(picture()).map(|(frame_picture, label_picture)| Sprites { frame: frame_picture, label: label_picture, frame_source: frame, label_source: label, offset });
+                    open.place_sprites();
+                }
+                OverviewCommand::DragEnd { scene, sprite } => {
+                    watch = None;
+                    let Some(open) = stage.as_mut() else { continue };
+                    let state = scene.map(|scene| {
+                        // The new pictures come before the old ones go, so nothing blinks. The picture of the dragged window is below the page again, so the page shows the name and the outline above it.
+                        let new_pictures = pictures_of(open.window, &scene);
+                        let old_pictures = std::mem::replace(&mut open.pictures, new_pictures);
+                        open.map = scene.map;
+                        open.draw(open.map.map_camera());
+                        drop(old_pictures);
+                        scene.state
+                    });
+                    open.lifted = None;
+                    // The pictures of the frame and the name stay above until the page has them.
+                    match sprite.filter(|_| open.sprites.is_some()) {
+                        Some(sprite) => {
+                            open.sprite = sprite;
+                            open.place_sprites();
+                            settle_at = Some(Instant::now() + Duration::from_millis(SETTLE_MS));
+                        }
+                        None => open.drop_lift(),
+                    }
+                    post(object([("type", "drag".into()), ("drag", 0.into())]).write());
+                    if let Some(state) = state {
+                        post(state);
+                    }
+                }
+                OverviewCommand::Settled => {
+                    if let Some(open) = stage.as_mut().filter(|_| watch.is_none()) {
+                        open.drop_lift();
+                        settle_at = None;
+                    }
+                }
             }
         }
         // The page starts after the window, so early messages wait.
@@ -480,6 +687,28 @@ fn run(events: &mpsc::Sender<InputMessage>, commands: mpsc::Receiver<OverviewCom
             let waiting = std::mem::take(&mut link.borrow_mut().waiting);
             for text in waiting {
                 view.post(&text);
+            }
+        }
+        if let (Some(open), Some((codes, seen))) = (stage.as_ref(), watch.as_mut()) {
+            let is_down = |code: i32| code != 0 && unsafe { crate::input_api::GetAsyncKeyState(code) } < 0;
+            let mut point = crate::window_api::Point::default();
+            unsafe { crate::window_api::GetCursorPos(&mut point) };
+            let hand = Hand { pointer: (point.x - open.map.screen.left, point.y - open.map.screen.top), quick: is_down(codes[1]), sticky: is_down(codes[2]) };
+            let now = OverviewEvent::Hand { hand, is_down: is_down(codes[0]), is_escape: is_down(VK_ESCAPE) };
+            // The keys change the mode of a drag, also while the pointer rests.
+            if seen.as_ref() != Some(&now) {
+                let _ = events.send(InputMessage::Overview(now.clone()));
+                let is_over = matches!(now, OverviewEvent::Hand { is_down, is_escape, .. } if !is_down || is_escape);
+                *seen = Some(now);
+                if is_over {
+                    watch = None;
+                }
+            }
+        }
+        if settle_at.is_some_and(|at| Instant::now() >= at) {
+            settle_at = None;
+            if let Some(open) = stage.as_mut().filter(|_| watch.is_none()) {
+                open.drop_lift();
             }
         }
         if stage.is_some() && refresh_at.is_some_and(|at| Instant::now() >= at) {
@@ -504,21 +733,195 @@ pub struct OverviewHost {
     /// The windows whose icon the page has. The page keeps the icons, so only a new window costs time.
     icons: std::collections::HashSet<WindowId>,
     screen: Rect,
+    map: Option<Map>,
+    /// The press of a button on the map, until the button goes up.
+    drag: Option<MapDrag>,
+    /// The sizes that real windows got in this drag: width and height of the whole window.
+    sizes: HashMap<WindowId, (i32, i32)>,
+    /// The smallest sizes that the programs told in this drag. A program can take 100 ms for its answer.
+    minimums: RefCell<HashMap<WindowId, Minimum>>,
+    started: Instant,
+    /// When Esc stopped a drag. The page tells the same key as `close` a moment before or after.
+    escaped_at: Option<Instant>,
     pub is_open: bool,
     /// The overview cannot work, and why.
     problem: Option<String>,
 }
 
+/// What a drag asks the desktop.
+struct HostDesk<'a> {
+    windows: &'a WindowsWorkspaceWindows,
+    control: &'a dyn WindowControl,
+    insets: &'a HashMap<WindowId, (i32, i32, i32, i32)>,
+    minimums: &'a RefCell<HashMap<WindowId, Minimum>>,
+    screen: Rect,
+}
+
+impl Desk for HostDesk<'_> {
+    fn work_area_at(&self, x: i32, y: i32) -> Edges {
+        Edges::of(self.windows.work_area_at(x, y).unwrap_or(self.screen))
+    }
+
+    fn minimum_of(&self, id: WindowId) -> Minimum {
+        *self.minimums.borrow_mut().entry(id).or_insert_with(|| {
+            // The program tells the size of the whole window. The visible frame is smaller by the invisible border.
+            let (size, inset) = (self.control.min_size(id), self.insets.get(&id).copied().unwrap_or_default());
+            Minimum { width: f64::from((size.0 + inset.2).max(80)), height: f64::from((size.1 + inset.3).max(30)) }
+        })
+    }
+}
+
 impl OverviewHost {
     pub fn new(window: OverviewWindow, settings: OverviewSettings) -> OverviewHost {
-        OverviewHost { window, settings, insets: HashMap::new(), items: Vec::new(), icons: std::collections::HashSet::new(), screen: Rect { left: 0, top: 0, width: 0, height: 0 }, is_open: false, problem: None }
+        OverviewHost { window, settings, insets: HashMap::new(), items: Vec::new(), icons: std::collections::HashSet::new(), screen: Rect { left: 0, top: 0, width: 0, height: 0 }, map: None, drag: None, sizes: HashMap::new(), minimums: RefCell::default(), started: Instant::now(), escaped_at: None, is_open: false, problem: None }
     }
 
     fn scene(&mut self, switcher: &mut Switcher, windows: &WindowsWorkspaceWindows) -> Box<OverviewScene> {
         let scene = read_scene(switcher, windows, &self.settings, &mut self.insets);
         self.items = scene.items.clone();
         self.screen = scene.map.screen;
+        self.map = Some(scene.map);
         Box::new(scene)
+    }
+
+    /// The scene from the windows as the map has them now, without a new look at the desktop: a real window needs some time for its new place.
+    fn scene_of_items(&self, map: Map, switcher: &Switcher) -> Box<OverviewScene> {
+        let looks: Vec<(String, String)> = (1..=8).map(|workspace| {
+            let look = switcher.look_of(workspace);
+            (look.name, look.color)
+        }).collect();
+        let state = map.state(&self.items, &looks, switcher.active(), self.settings.page_json()).write();
+        Box::new(OverviewScene { map, items: self.items.clone(), state, active: switcher.active(), animation_ms: self.settings.animation_ms })
+    }
+
+    /// Gives the real window the new size at once, so its live picture is right. A window that only moves keeps its size, so nothing happens.
+    fn resize_window(&mut self, id: WindowId, rect: &Edges, windows: &WindowsWorkspaceWindows) {
+        let Some(item) = self.items.iter_mut().find(|item| item.window.id == id) else { return };
+        let size_for = |inset: (i32, i32, i32, i32)| (rect.width().round() as i32 - inset.2, rect.height().round() as i32 - inset.3);
+        let inset = self.insets.get(&id).copied().unwrap_or_default();
+        let mut size = size_for(inset);
+        let is_same = match self.sizes.get(&id) {
+            Some(old) => *old == size,
+            None => (item.window.frame.width - inset.2, item.window.frame.height - inset.3) == size,
+        };
+        if is_same {
+            return;
+        }
+        if item.window.maximized {
+            // A maximized window must become a normal one before it can get another size.
+            windows.unmaximize(id);
+            item.window.maximized = false;
+            if let Some(inset) = read_insets(id as Hwnd) {
+                self.insets.insert(id, inset);
+                size = size_for(inset);
+            }
+        }
+        self.sizes.insert(id, size);
+        windows.resize(id, size.0, size.1);
+    }
+
+    /// Puts a real window where its picture is. A maximized window that only changes the workspace stays maximized.
+    fn land(&mut self, landing: Landing, switcher: &mut Switcher, windows: &WindowsWorkspaceWindows) {
+        let mut frame = None;
+        if let Some(rect) = landing.rect {
+            self.resize_window(landing.window, &rect, windows);
+            let inset = self.insets.get(&landing.window).copied().unwrap_or_default();
+            if let Some(item) = self.items.iter_mut().find(|item| item.window.id == landing.window && !item.window.maximized) {
+                item.window.frame = rect.rect();
+                frame = Some(Rect { left: item.window.frame.left - inset.0, top: item.window.frame.top - inset.1, width: item.window.frame.width - inset.2, height: item.window.frame.height - inset.3 });
+            }
+        }
+        self.sizes.remove(&landing.window);
+        switcher.move_window(landing.window, landing.workspace, frame);
+        // Dialogs follow their owner.
+        if let Some(root) = self.items.iter().find(|item| item.window.id == landing.window).map(|item| item.window.root) {
+            for other in self.items.iter_mut().filter(|other| other.window.root == root) {
+                other.window.workspace = landing.workspace;
+            }
+        }
+        if landing.raise {
+            // The map shows it above the others, so the desktop must too.
+            windows.raise(landing.window);
+        }
+    }
+
+    /// The pointer or a key of the drag changed.
+    fn on_hand(&mut self, hand: Hand, is_down: bool, is_escape: bool, switcher: &mut Switcher, windows: &WindowsWorkspaceWindows, control: &dyn WindowControl) -> Result<(), String> {
+        let (Some(map), Some(mut drag)) = (self.map, self.drag.take()) else { return Ok(()) };
+        if is_down && !is_escape {
+            let now = self.started.elapsed().as_millis() as u64;
+            let step = drag.on_move(&map, &self.items, hand, self.settings.magnet, now, &HostDesk { windows, control, insets: &self.insets, minimums: &self.minimums, screen: self.screen });
+            if let Some(step) = step {
+                for (id, rect) in &step.sizes {
+                    self.resize_window(*id, rect, windows);
+                }
+                let dragged = drag.window.and_then(|id| self.items.iter().find(|item| item.window.id == id));
+                if let Some(item) = dragged {
+                    self.window.send(OverviewCommand::Drag(Box::new(DragFrame { is_first: step.is_first, window: item.window.id, framed: item.framed, pictures: step.pictures, sprite: (step.sprite, !item.window.minimized), message: step.message.write() })));
+                }
+            }
+            self.drag = Some(drag);
+            return Ok(());
+        }
+        if is_escape {
+            self.escaped_at = Some(Instant::now());
+        }
+        let window = drag.window.and_then(|id| self.items.iter().find(|item| item.window.id == id)).map(|item| item.window.clone());
+        if !drag.moved {
+            // A click. Esc only stops it.
+            return match (is_escape, drag.is_resize, window, drag.workspace) {
+                (true, ..) => Ok(()),
+                (_, true, window, Some(workspace)) => {
+                    let menu = object([("type", "menu".into()), ("left", hand.pointer.0.into()), ("top", hand.pointer.1.into()), ("id", window.map_or(0, |window| window.id).into()), ("workspace", workspace.into())]);
+                    self.window.send(OverviewCommand::Post(menu.write()));
+                    Ok(())
+                }
+                (_, false, Some(window), _) if window.minimized => self.run_on_window("restore", &window, None, switcher, windows, control),
+                (_, false, Some(window), _) => {
+                    self.close(switcher, window.workspace, Some(window.id));
+                    Ok(())
+                }
+                (_, false, None, Some(workspace)) => {
+                    self.close(switcher, workspace, None);
+                    Ok(())
+                }
+                _ => Ok(()),
+            };
+        }
+        let sizes = self.sizes.clone();
+        let landings = drag.landings(&map, &self.items, is_escape, map.workspace_at(hand.pointer.0, hand.pointer.1), &|id| sizes.contains_key(&id));
+        for landing in landings {
+            self.land(landing, switcher, windows);
+        }
+        self.sizes.clear();
+        // The map shows the dragged window above the others.
+        let mut sprite = None;
+        if let Some(place) = self.items.iter().position(|item| Some(item.window.id) == drag.window) {
+            let mut item = self.items.remove(place);
+            item.covered = false;
+            sprite = Some((map.on_map(item.window.workspace, &Edges::of(item.window.frame)), !item.window.minimized));
+            self.items.push(item);
+        }
+        self.window.send(OverviewCommand::DragEnd { scene: Some(self.scene_of_items(map, switcher)), sprite });
+        Ok(())
+    }
+
+    /// Windows on the same monitor share it.
+    fn tile(&mut self, workspace: u8, switcher: &mut Switcher, windows: &WindowsWorkspaceWindows) {
+        let mut groups: Vec<(Rect, Vec<WindowId>)> = Vec::new();
+        for window in self.windows_of(workspace).into_iter().filter(|window| !window.minimized) {
+            let area = windows.work_area_at(window.frame.left + window.frame.width / 2, window.frame.top + window.frame.height / 2).unwrap_or(self.screen);
+            match groups.iter_mut().find(|group| group.0 == area) {
+                Some(group) => group.1.push(window.id),
+                None => groups.push((area, vec![window.id])),
+            }
+        }
+        for (area, group) in groups {
+            for (window, rect) in group.iter().zip(tile(group.len(), &Edges::of(area))) {
+                self.land(Landing { window: *window, workspace, rect: Some(rect), raise: false }, switcher, windows);
+            }
+        }
+        self.window.send(OverviewCommand::RefreshSoon);
     }
 
     /// Sends the icons of the windows that the page does not have yet. A slow program can take 30 ms for its answer.
@@ -563,6 +966,7 @@ impl OverviewHost {
         switcher.switch(workspace, focus);
         self.window.send(OverviewCommand::Close(switcher.active()));
         self.is_open = false;
+        self.drag = None;
     }
 
     /// The main windows of a workspace. Dialogs follow their owner.
@@ -570,7 +974,7 @@ impl OverviewHost {
         self.items.iter().rev().filter(|item| item.window.workspace == workspace && item.window.root == item.window.id).map(|item| item.window.clone()).collect()
     }
 
-    fn run_on_window(&mut self, command: &str, window: &MapWindow, value: Option<&Json>, switcher: &mut Switcher, control: &dyn WindowControl) -> Result<(), String> {
+    fn run_on_window(&mut self, command: &str, window: &MapWindow, value: Option<&Json>, switcher: &mut Switcher, windows: &WindowsWorkspaceWindows, control: &dyn WindowControl) -> Result<(), String> {
         match command {
             "open" => {
                 self.close(switcher, window.workspace, Some(window.id));
@@ -588,7 +992,15 @@ impl OverviewHost {
             "close" => control.close(window.id)?,
             "minimize" | "restore" if window.minimized => control.restore(window.id)?,
             "minimize" | "restore" => control.minimize(window.id)?,
-            // Not here yet: "place" and "everywhereProgram".
+            "place" => {
+                // A part of the work area: four shares from 0 to 1.
+                let shares: Vec<f64> = value.and_then(Json::list).map(|list| list.iter().filter_map(Json::number).collect()).unwrap_or_default();
+                if let [left, top, right, bottom] = shares[..] {
+                    let area = windows.work_area_at(window.frame.left + window.frame.width / 2, window.frame.top + window.frame.height / 2).unwrap_or(self.screen);
+                    self.land(Landing { window: window.id, workspace: window.workspace, rect: Some(part(&Edges::of(area), left, top, right, bottom)), raise: false }, switcher, windows);
+                }
+            }
+            // Not here yet: "everywhereProgram".
             _ => return Ok(()),
         }
         self.window.send(OverviewCommand::RefreshSoon);
@@ -613,6 +1025,9 @@ impl OverviewHost {
                 }
                 return Ok(());
             }
+            OverviewEvent::Hand { hand, is_down, is_escape } => {
+                return if self.is_open { self.on_hand(hand, is_down, is_escape, switcher, windows, control) } else { Ok(()) };
+            }
             OverviewEvent::Page(text) => text,
         };
         if !self.is_open {
@@ -623,6 +1038,8 @@ impl OverviewHost {
         let workspace = Some(number("workspace")).filter(|workspace| (1..=8).contains(workspace)).map(|workspace| workspace as u8);
         let window = self.items.iter().find(|item| item.window.id == number("id") && number("id") != 0).map(|item| item.window.clone());
         match message.text_of("type") {
+            // Esc during a drag only stops the drag.
+            "close" if self.drag.is_some() || self.escaped_at.is_some_and(|at| at.elapsed() < Duration::from_millis(ESCAPE_MS)) => {}
             "close" => {
                 let active = switcher.active();
                 self.close(switcher, active, None);
@@ -634,21 +1051,19 @@ impl OverviewHost {
                 }
             }
             "press" => match (number("button"), window, workspace) {
-                // A click: a minimized window comes back, another window or a workspace opens.
-                (0, Some(window), _) if window.minimized => self.run_on_window("restore", &window, None, switcher, control)?,
-                (0, Some(window), _) => self.close(switcher, window.workspace, Some(window.id)),
-                (0, None, Some(workspace)) => self.close(switcher, workspace, None),
                 (1, Some(window), _) => {
                     let is_shift = unsafe { crate::input_api::GetAsyncKeyState(0x10) } < 0;
                     let action = if is_shift { self.settings.shift_middle.clone() } else { self.settings.middle.clone() };
-                    self.run_on_window(&action, &window, None, switcher, control)?;
+                    self.run_on_window(&action, &window, None, switcher, windows, control)?;
                 }
-                (2, window, Some(workspace)) => {
-                    // The right button opens the menu at the pointer.
+                // The left button moves a window, the right button resizes it. The page only tells that a button went down: from there the thread of the map reads the pointer. Without a move it is a click: a window or a workspace opens, a minimized window comes back, the right button opens the menu.
+                (button @ (0 | 2), window, workspace) if self.drag.is_none() => {
                     let mut point = crate::window_api::Point::default();
                     unsafe { crate::window_api::GetCursorPos(&mut point) };
-                    let menu = object([("type", "menu".into()), ("left", (point.x - self.screen.left).into()), ("top", (point.y - self.screen.top).into()), ("id", window.map_or(0, |window| window.id).into()), ("workspace", workspace.into())]);
-                    self.window.send(OverviewCommand::Post(menu.write()));
+                    self.minimums.borrow_mut().clear();
+                    self.sizes.clear();
+                    self.drag = Some(MapDrag::new((point.x - self.screen.left, point.y - self.screen.top), window.map(|window| window.id), workspace, button == 2));
+                    self.window.send(OverviewCommand::Watch { button: if button == 2 { 2 } else { 1 }, quick: code_of_name(&self.settings.quick_key), sticky: code_of_name(&self.settings.sticky_key) });
                 }
                 _ => {}
             },
@@ -679,15 +1094,28 @@ impl OverviewHost {
                         }
                         self.window.send(OverviewCommand::RefreshSoon);
                     }
-                    // Not here yet: "tile".
+                    ("tile", Some(workspace)) => self.tile(workspace, switcher, windows),
                     _ => {
                         if let Some(window) = window {
-                            self.run_on_window(name, &window, value, switcher, control)?;
+                            self.run_on_window(name, &window, value, switcher, windows, control)?;
                         }
                     }
                 }
             }
-            // Not here yet: "setting" and "settings" (the core does not write the config file), "sprites" and "settled" (drags).
+            "sprites" => {
+                let rect_of = |name: &str| message.get(name).map(|rect| {
+                    let number = |side: &str| rect.number_of(side).unwrap_or(0.0).round() as i32;
+                    Rect { left: number("left"), top: number("top"), width: number("width"), height: number("height") }
+                });
+                let is_dragged = self.drag.as_ref().is_some_and(|drag| drag.moved && drag.window == Some(number("id")));
+                if let (true, Some(frame), Some(label)) = (is_dragged, rect_of("frame"), rect_of("label")) {
+                    let offset = |name: &str| message.number_of(name).unwrap_or(0.0).round() as i32;
+                    self.window.send(OverviewCommand::Sprites { frame, label, offset: (offset("offsetX"), offset("offsetY")) });
+                }
+            }
+            // The page shows the name at its new place.
+            "settled" if self.drag.is_none() => self.window.send(OverviewCommand::Settled),
+            // Not here yet: "setting" and "settings" (the core does not write the config file).
             _ => {}
         }
         Ok(())
@@ -707,10 +1135,14 @@ mod tests {
             ("Workspaces", "WindowButtonClose") => Some("0".to_string()),
             ("WindowManager", "WindowOnTopBorderColor") => Some("0xaaccff".to_string()),
             ("WinDrag", "OverlayColor") => Some("not a color".to_string()),
+            ("WinDrag", "QuickPositionHotkey") => Some("<^".to_string()),
             _ => None,
         });
         assert_eq!((settings.gap, settings.middle.as_str(), settings.animation_ms), (24, "close", 150));
         assert_eq!(settings.buttons, ["pin", "minimize", "maximize"]);
+        assert_eq!(settings.magnet, Magnet { screen: 10.0, windows: 20.0, resistance: 50.0 });
+        assert_eq!((settings.quick_key.as_str(), state_key(">!"), state_key("+"), state_key("#"), state_key("CapsLock")), ("LCtrl", "RAlt".to_string(), "Shift".to_string(), "LWin".to_string(), "CapsLock".to_string()));
+        assert_eq!((code_of_name("LCtrl"), code_of_name("LShift"), code_of_name("no key")), (0xA2, 0xA0, 0));
         assert_eq!((workspace_in(1), workspace_in(3), workspace_in(9), workspace_in(5)), (Some(1), Some(2), Some(8), None));
         let page = settings.page_json();
         assert_eq!((page.text_of("pinned"), page.text_of("color"), page.text_of("toolbar"), page.number_of("outline")), ("#AACCFF", "#2080DD", "Auto", Some(1.0)));

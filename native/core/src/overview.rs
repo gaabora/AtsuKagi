@@ -1,10 +1,11 @@
 //! The map of the eight workspaces without its window: where each workspace and each window is on the map, and how the picture zooms between the map and the desktop.
 //! It follows `plugins/Workspaces/WorkspaceOverview.ahk`. The map is one big plane: each workspace is a full-size screen on it. A camera looks at the plane. Open and close only move the camera, so the end of a zoom is exactly the real desktop.
 //! It also makes the list of the windows on the map and the state message for the page.
-//! Not here yet: drags, the commands of the page.
+//! The drags on the map are in `map_drag.rs`.
 
 use crate::actions::{Action, Module};
 use crate::json::{object, Json};
+use crate::snap::Edges;
 use crate::{Rect, WindowId};
 
 /// The column and the row of each workspace on the plane, from workspace 1 to 8. The middle of the map has no workspace.
@@ -107,6 +108,24 @@ impl Map {
     pub fn to_desktop(&self, workspace: u8, x: i32, y: i32) -> (f64, f64) {
         let (camera, cell, zoom) = (self.map_camera(), self.cell_rect(workspace), self.zoom());
         (camera.left + f64::from(x) / zoom - cell.left + f64::from(self.screen.left), camera.top + f64::from(y) / zoom - cell.top + f64::from(self.screen.top))
+    }
+
+    /// From the desktop of a workspace to the plane.
+    pub fn to_plane(&self, workspace: u8, rect: &Edges) -> Edges {
+        let cell = self.cell_rect(workspace);
+        rect.shift(cell.left - f64::from(self.screen.left), cell.top - f64::from(self.screen.top))
+    }
+
+    /// From the plane to the desktop of a workspace.
+    pub fn from_plane(&self, workspace: u8, rect: &Edges) -> Edges {
+        let cell = self.cell_rect(workspace);
+        rect.shift(f64::from(self.screen.left) - cell.left, f64::from(self.screen.top) - cell.top)
+    }
+
+    /// A rectangle on the desktop of a workspace, as the map shows it.
+    pub fn on_map(&self, workspace: u8, rect: &Edges) -> Rect {
+        let plane = self.to_plane(workspace, rect);
+        self.to_screen(self.map_camera(), PlaneRect { left: plane.left, top: plane.top, width: plane.width(), height: plane.height() })
     }
 
     /// The camera on the way from one camera to another. `part` is from 0 to 1; the move is fast first and slow at the end.
@@ -215,7 +234,7 @@ pub fn items(windows: Vec<MapWindow>, screen: Rect) -> Vec<Item> {
     items
 }
 
-fn page_rect(rect: Rect) -> Json {
+pub(crate) fn page_rect(rect: Rect) -> Json {
     object([("left", rect.left.into()), ("top", rect.top.into()), ("width", rect.width.into()), ("height", rect.height.into())])
 }
 
