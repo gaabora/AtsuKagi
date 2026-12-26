@@ -112,6 +112,10 @@ extern "system" {
     pub fn GdipCreateLineBrushFromRect(rect: *const RectF, first_color: u32, second_color: u32, mode: i32, wrap: i32, brush: *mut isize) -> i32;
     pub fn GdipDeleteBrush(brush: isize) -> i32;
     pub fn GdipFillPath(graphics: isize, brush: isize, path: isize) -> i32;
+    pub fn GdipSetPenLineCap197819(pen: isize, start: i32, end: i32, dash: i32) -> i32;
+    pub fn GdipSetPenLineJoin(pen: isize, join: i32) -> i32;
+    pub fn GdipDrawLines(graphics: isize, pen: isize, points: *const f32, count: i32) -> i32;
+    pub fn GdipCreateHICONFromBitmap(bitmap: isize, icon: *mut isize) -> i32;
     pub fn GdipCreatePen1(color: u32, width: f32, unit: i32, pen: *mut isize) -> i32;
     pub fn GdipDeletePen(pen: isize) -> i32;
     pub fn GdipDrawPath(graphics: isize, pen: isize, path: isize) -> i32;

@@ -329,6 +329,12 @@ fn check_dock(lines: &mut Vec<String>, window: WindowId) -> bool {
     let (solid, clear) = (pixels.iter().skip(3).step_by(4).filter(|alpha| **alpha == 255).count(), pixels.iter().skip(3).step_by(4).filter(|alpha| **alpha == 0).count());
     let address = haribol_core::png::png_address(32, 32, &pixels).unwrap_or_default();
     passed &= check(lines, "pictures: an icon becomes a picture for a page", pixels.len() == 32 * 32 * 4 && solid > 20 && clear > 20 && address.starts_with("data:image/png;base64,"), format!("{} bytes, {solid} solid and {clear} clear pixels", pixels.len()));
+    // The icon of the tray: an arrow to workspace 3, at the right of the map. So the right half has more of it than the left half.
+    let icon = crate::tray_icon::draw(3, "2080DD", 32, false);
+    let arrow = crate::paint::icon_pixels(icon, 32).unwrap_or_default();
+    crate::tray_icon::destroy(icon);
+    let solid_in = |columns: std::ops::Range<usize>| arrow.chunks(4).enumerate().filter(|(place, pixel)| columns.contains(&(place % 32)) && pixel[3] > 128).count();
+    passed &= check(lines, "pictures: the tray icon is an arrow towards the workspace", icon != 0 && solid_in(16..32) > solid_in(0..16) + 20, format!("{} solid pixels at the left, {} at the right", solid_in(0..16), solid_in(16..32)));
     // The drags of the overview keep a window in the work area of its monitor.
     let (whole, work_area) = (crate::workspace_windows::WindowsWorkspaceWindows::default().work_area_at(-30000, -30000), crate::workspace_windows::WindowsWorkspaceWindows::default().work_area_at(100, 100));
     passed &= check(lines, "screens: each point has the work area of the nearest monitor", whole.is_some_and(|area| area.width > 0 && area.height > 0) && work_area.is_some_and(|area| area.width > 0 && area.height > 0), format!("{whole:?} and {work_area:?}"));

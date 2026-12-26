@@ -13,6 +13,7 @@ use haribol_core::dock::{Order, Requests};
 use haribol_core::drag::{DragController, WinDragModule};
 use haribol_core::general::GeneralModule;
 use haribol_core::overview::OverviewModule;
+use haribol_windows::tray_icon::{TrayEvent, TrayIcon, TrayScene};
 use haribol_windows::overview_window::{OverviewEvent, OverviewHost, OverviewSettings, OverviewWindow};
 use haribol_windows::web_view::find_loader;
 use haribol_core::runtime::{AppModule, Runtime, SharedEngine};
@@ -134,6 +135,16 @@ fn run() -> Result<(), String> {
     }
     let mut dock_order = Order::default();
     let has_overview = overview.is_some();
+    // A second icon in the tray shows the active workspace.
+    let mut tray = if live && flag("TrayIcon") { Some(TrayIcon::start(sender.clone())?) } else { None };
+    let tray_scene = |switcher: &Switcher| {
+        let looks: Vec<haribol_core::workspaces::Look> = (1..=8).map(|workspace| switcher.look_of(workspace)).collect();
+        let active = switcher.active();
+        TrayScene { active, color: looks[usize::from(active.clamp(1, 8)) - 1].color.clone(), names: looks.into_iter().map(|look| look.name).collect() }
+    };
+    if let Some(tray) = tray.as_mut() {
+        tray.set_scene(tray_scene(&switcher.borrow()));
+    }
     let mut refresh_dock = |dock: &DockWindow, enabled: bool| {
         let mut switcher = switcher.borrow_mut();
         let (list, active) = (switcher.read(), switcher.active());
@@ -168,7 +179,7 @@ fn run() -> Result<(), String> {
     let mut waiting = None;
     while let Some(message) = next_message(&receiver, &mut waiting) {
         // After these messages the windows, the focus or the requests can be different.
-        let changes_dock = matches!(message, InputMessage::Fired(_) | InputMessage::Foreground(_) | InputMessage::TitleChanged(_) | InputMessage::Tick | InputMessage::Dock(_) | InputMessage::Overview(_) | InputMessage::ToggleOverview) && !matches!(message, InputMessage::Overview(OverviewEvent::Hand { is_down: true, is_escape: false, .. }));
+        let changes_dock = matches!(message, InputMessage::Fired(_) | InputMessage::Foreground(_) | InputMessage::TitleChanged(_) | InputMessage::Tick | InputMessage::Dock(_) | InputMessage::Tray(_) | InputMessage::Overview(_) | InputMessage::ToggleOverview) && !matches!(message, InputMessage::Overview(OverviewEvent::Hand { is_down: true, is_escape: false, .. }));
         let result = match message {
             InputMessage::Fired(id) => {
                 let Some(bound) = runtime.bound(id) else {
@@ -242,8 +253,27 @@ fn run() -> Result<(), String> {
                 Some(overview) => overview.on_event(event, &mut switcher.borrow_mut(), &space_windows, control.as_ref()),
                 None => Ok(()),
             },
+            InputMessage::Tray(event) => {
+                let mut switcher = switcher.borrow_mut();
+                match (event, overview.as_mut()) {
+                    (TrayEvent::Overview, Some(overview)) => overview.toggle(&mut switcher, &space_windows),
+                    (TrayEvent::Overview, None) => Err("the overview is off".to_string()),
+                    // The map closes on the workspace that the user chose.
+                    (TrayEvent::Switch(workspace), Some(overview)) if overview.is_open => {
+                        overview.close(&mut switcher, workspace, None);
+                        Ok(())
+                    }
+                    (TrayEvent::Switch(workspace), _) => {
+                        switcher.switch(workspace, None);
+                        Ok(())
+                    }
+                }
+            }
             InputMessage::Quit => break,
         };
+        if let Some(tray) = tray.as_mut() {
+            tray.set_scene(tray_scene(&switcher.borrow()));
+        }
         if let (Some(dock), true) = (&dock, changes_dock) {
             // The dock stays away while the map is open.
             refresh_dock(dock, !overview.as_ref().is_some_and(|overview| overview.is_open));

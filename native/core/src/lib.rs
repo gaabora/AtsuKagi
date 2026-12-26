@@ -18,6 +18,7 @@ pub mod runtime;
 pub mod shape;
 pub mod snap;
 pub mod text_locale;
+pub mod tray;
 pub mod window_actions;
 pub mod workspaces;
 

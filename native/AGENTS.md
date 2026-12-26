@@ -35,6 +35,7 @@ The Rust version of the Haribol core. Haribol does not use it yet: the AutoHotke
   - `paint_api.rs` and `paint.rs` draw a picture with transparency (GDI+) and show it through a layered window. They follow `lib/LayeredPaint.ahk`. `dock_window.rs` is the window of the dock in its own thread: it reads the pointer and the clicks, draws the frames, and hears when a window flashes on the taskbar.
   - `thumbnail.rs`: live pictures of windows (DWM thumbnails), as `lib/WindowThumbnail.ahk`.
   - `web_view.rs`: a WebView2 control inside a window of Haribol, with the COM calls written by hand. It follows `lib/WebViewHost.ahk` and uses the loader `lib/WebViewToo-main/Lib/64bit/WebView2Loader.dll` of the project.
+  - `tray_icon.rs`: the icon of the workspaces in the tray: an arrow towards the active workspace, in its color (`TrayIcon` in `[Workspaces]`, on by default). Its thread has a hidden window; a click sends `InputMessage::Tray`. The shape and the texts are in `haribol-core/src/tray.rs`. It follows `plugins/Workspaces/WorkspaceTray.ahk`. Not here: `Hide this icon` of the menu, because the core does not write the config file.
   - `overview_window.rs`: the workspace overview. Its thread owns a black window with the live pictures and, above it, a transparent window with the page `plugins/Workspaces/ui/dist/index.html`. `OverviewHost` is its side in the main thread: it reads the scene from the switcher, opens and closes the map, and does what the page asks. It follows `plugins/Workspaces/WorkspaceOverview.ahk` and `WorkspaceView.ahk`. It also has the Windows side of the drags on the map, and the commands `tile` and `place`.
   - `selftest.rs` and `bin/selftest.rs` check the hooks and the window actions on a real desktop.
   - `bin/haribol.rs` is the core as a console program. `bin/window_probe.rs` prints the read times and prints no window titles.
@@ -102,4 +103,4 @@ The output goes to `native/target/`, which is not in Git.
 
 Changes of the AutoHotkey version that this core does not have yet. Take a line away when the core has the change.
 
-- Nothing now.
+- 2026-12-26, commit `33f66f8`, `plugins/Workspaces.ahk`, `WorkspaceOverview.ahk`, `WorkspaceDock.ahk`: the new setting `DockInOverview` (on by default). The dock stays above the open overview, a click on a window or a request there closes the overview and opens that window, and the overview button closes the overview. The map makes room for the dock: its zoom counts the screen without the dock strip (`_room`, `_mapZoom`, `_mapCamera`), and the grid is in the middle of the rest. The core hides the dock while the overview is open. The author said that nobody has checked this on a real desktop yet, so it can still change.

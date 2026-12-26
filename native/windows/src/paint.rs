@@ -147,6 +147,26 @@ impl Canvas {
         }
     }
 
+    /// A line through the points, with round ends and round joints.
+    pub fn lines(&self, points: &[(f64, f64)], color: u32, thickness: f64) {
+        let flat: Vec<f32> = points.iter().flat_map(|point| [point.0 as f32, point.1 as f32]).collect();
+        unsafe {
+            let mut pen = 0isize;
+            GdipCreatePen1(color, thickness as f32, 2, &mut pen);
+            GdipSetPenLineCap197819(pen, 2, 2, 0);
+            GdipSetPenLineJoin(pen, 2);
+            GdipDrawLines(self.graphics, pen, flat.as_ptr(), points.len() as i32);
+            GdipDeletePen(pen);
+        }
+    }
+
+    /// An icon of the picture, for example for the tray. The caller destroys it with DestroyIcon. 0 when Windows makes none.
+    pub fn icon(&self) -> isize {
+        let mut icon = 0isize;
+        unsafe { GdipCreateHICONFromBitmap(self.image, &mut icon) };
+        icon
+    }
+
     pub fn draw_image(&self, image: isize, left: f64, top: f64, width: f64, height: f64) {
         unsafe { GdipDrawImageRect(self.graphics, image, left as f32, top as f32, width as f32, height as f32) };
     }

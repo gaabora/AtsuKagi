@@ -36,6 +36,8 @@ pub enum InputMessage {
     TitleChanged(WindowId),
     /// The dock of Workspaces: the user clicked it, it comes, or a window flashes.
     Dock(crate::dock_window::DockEvent),
+    /// A click on the workspace icon in the tray, or a line of its menu.
+    Tray(crate::tray_icon::TrayEvent),
     /// The overview of Workspaces: a message of its page, or a problem.
     Overview(crate::overview_window::OverviewEvent),
     /// The user wants the overview, or wants it to close.
