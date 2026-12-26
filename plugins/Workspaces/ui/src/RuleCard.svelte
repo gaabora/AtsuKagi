@@ -79,7 +79,7 @@
   .rule { display: grid; align-content: start; gap: 8px; height: 100%; padding: 12px; overflow: auto; border-radius: 12px; background: rgb(28 28 28 / 94%); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 14%); }
   header, footer { display: flex; align-items: center; justify-content: space-between; }
   footer { justify-content: flex-end; }
-  .recent { display: grid; flex: none; min-height: 76px; max-height: 140px; overflow: auto; border-radius: 8px; background: rgb(255 255 255 / 5%); }
+  .recent { display: grid; align-content: start; flex: none; min-height: 76px; max-height: 140px; overflow: auto; border-radius: 8px; background: rgb(255 255 255 / 5%); }
   .recent button { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 8px; padding: 3px 8px; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
   .recent button[aria-selected="true"] { background: color-mix(in srgb, var(--karatala-color-accent) 40%, transparent); }
   .recent button:hover { background: rgb(255 255 255 / 10%); }
