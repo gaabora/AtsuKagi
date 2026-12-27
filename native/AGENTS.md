@@ -36,6 +36,7 @@ The Rust version of the Haribol core. Haribol does not use it yet: the AutoHotke
   - `shape.rs`: the new shape of a window that the user drags: move, resize with the two nearest edges, the neighbors on the same line, room for a quick position, tiles. It follows `lib/WindowShape.ahk`.
   - `json.rs`: JSON text for the messages between Haribol and its pages, written by hand. An object keeps the order of its fields.
   - `runtime.rs`: joins hotkeys and actions (`bind`, `unbind`, `bind_config`, `fire`) and has `ToggleAppSuspend`.
+  - Device Input, one button of one device runs an action (it follows `includes/DeviceInput*.ahk`, `HidUserProfile.ahk` and `K20InputProfile.ahk`): `device_input.rs` has the devices, the events, the named controls and the `DeviceBackend` trait; `device_profile.rs` the fields and axis rules of the user; `device_bindings.rs` the assignments, the file `device-input-bindings.json` and the queue of actions; `device_sessions.rs` the inputs that run; `device_protection.rs` the proof of a second keyboard; `device_k20.rs` the raw mode of the Huion K20 and the way back.
 - `windows/` is the Windows backend. Its native functions are written by hand, so the build downloads nothing.
   - `api.rs` and `lib.rs` read the windows and receive their events. They only read.
   - `window_api.rs` and `window_control.rs` find the window of an action and change it. This is the only place that changes a window. A new function that moves, shows or focuses a window needs its own step and the approval of the user.
@@ -119,8 +120,41 @@ The Rust version of the Haribol core. Haribol does not use it yet: the AutoHotke
 - The settings in the middle of the map: `core/src/options.rs` has their table (name, text, default, limits). It makes the list `options` of the page and accepts from the page only a known setting with a value that fits. `bin/haribol.rs` answers the messages `setting` and `settings`, writes the value with `save_setting` into the config file and into `current` (the config as it is now), and sets `is_settings_new`. Then one block at the end of the loop uses the new values: the overview and its page, the magnet of WinDrag, the dock, the requests, the tray icon and the switch keys. A switch of the quick panel and a change of the config file by another program go the same way. A new setting of the overview needs a line in this table. Nobody has checked a drag on a real desktop: the tests check the rules of a drag without a window, and the self test only checks that the page loads.
 - The codes of the sign keys (`;`, `[`) are the places of the US layout.
 
-## Verification
+- Device Input only observes. No backend blocks a key, writes a report to a device or changes a driver. Nothing starts at the start of the program: the devices are read when the user opens the page, and actions run only after Start.
+- `device-input-bindings.json` has the same format in both versions: version 2 is written, version 1 (one K20) is only read. The names of the controls (`Key.SC001E.VK41.E0`, `HID.R01.P000C.L0000.U00E9`, `K20.Button01`) and the layout text of a source are in this file, so do not change how they are made. A damaged file stops all saves and all actions.
+- An action of a device runs only when path, id, profile and layout of the running input are the saved ones. A changed device, a full queue (128), an action that waited more than one second, and a failed action turn the actions off until the next Start. A release that Haribol makes itself (`Control::reset`) never runs an action.
+- `K20Mode::request` changes the mode of a real device until its cable is out and its power is off. Only a button of the user calls it, never Start, the list, the start of the program, a test or the self test. The recovery record (`DeviceInputPrototype.k20-recovery.ini`, shared with the AutoHotkey version) is saved before the request.
 
+## Device input backends
+
+A backend implements `DeviceBackend` of `core/src/device_input.rs`, and `ReportFormat` for the reports of a HID device. The rules, the file and the page need no change for a new system. Only the Windows backend exists.
+
+What each backend does:
+
+- Lists the inputs with a path that stays the same after a restart, an identity (`id`), the physical device (`group`, with `is_known` only when the system really tells it), and `is_physical`. Never group by name or by vendor and product.
+- Sends the events with the source path, and a problem of one input with its path. A report starts with its number, or with 0 when the device sends no numbers.
+- `take`, if the system can do it: the device belongs to Haribol alone, the controls of the list `held` do not reach other programs, and the backend itself sends all other events again. The device must come back when the program ends in any way, also after a crash. Before `take` is ever used, the user proves a second keyboard (`device_protection.rs`).
+
+Windows: Raw Input for keyboards, mice and most HID inputs, and a separate reader for a HID input that Raw Input does not give. There is no `take`: Windows needs a filter driver for that, and the user has not decided on one.
+
+Linux (not written):
+
+- List `/dev/input/event*` with the names of `/dev/input/by-id` and `by-path`, and `hidraw` for vendor inputs. The group comes from the USB or Bluetooth parent in sysfs.
+- evdev gives one key number: it goes to `scan`, `code` is 0. `EVIOCGRAB` takes a device, and `/dev/uinput` sends the other events again. The kernel ends the grab when the program ends.
+- hidraw: `read` has the report number only when the device uses numbers. `HIDIOCGRDESCSIZE` and `HIDIOCGRDESC` give the descriptor. The core needs its own parser for it, because Linux has no HidP functions.
+- The program needs rights for these files (a udev rule or a group). keyd has an emergency way out (Backspace, Escape and Enter together); think of the same before the first grab.
+- Unknown: the behavior under Wayland compositors that read the devices themselves, and what happens with keys that are held at the moment of the grab.
+
+macOS (not written):
+
+- `IOHIDManager` lists and reads the devices. `kIOHIDOptionsTypeSeizeDevice` takes one. The user must allow Input Monitoring, and to take a device the program needs root, so this part is a small daemon beside the app.
+- The other events go out again through a virtual HID device. Karabiner-Elements uses its DriverKit driver for this (`Karabiner-DriverKit-VirtualHIDDevice`). Both have the Unlicense, and the helper library `cpp-osx-iokit_hid_manager` has the Boost license.
+- Unknown: whether Haribol may use the installed driver of Karabiner or needs its own signed one; keys that are held at the moment of `take`; and a report that the built-in keyboard no longer reaches the virtual layer in a beta of macOS 26.4 (Karabiner issue 4402).
+- Planned, the user asked for it on 2026-12-28: one settings group, for example `Keys as on Windows and Linux`, turns on a built-in set of key rules on macOS (the swap of the modifier keys and the common shortcuts). It uses the engine of the key rules (`swap_rules.rs`, `InputEngine`) and no second one. Take the list of rules from the Karabiner config of the user (`karabiner-configs` on GitHub) when this work starts.
+
+Licenses of code to learn from: Karabiner-Elements Unlicense, keyd and evremap MIT. input-remapper is GPLv3: do not copy from it. Copied code needs one entry in `LICENSES/`.
+
+## Verification
 Run in this folder:
 
 ```powershell
