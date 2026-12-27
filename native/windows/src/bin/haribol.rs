@@ -24,6 +24,7 @@ use haribol_windows::drag_feedback::{DragFeedbackWindows, FeedbackLook};
 use haribol_windows::dock_window::{settings_of, DockEvent, DockScene, DockWindow};
 use haribol_windows::input::{next_message, send_events, send_mask, tap_key, InputHooks, InputMessage, WindowsKeySender, WindowsPointerWatch};
 use haribol_core::dock::MenuChoice;
+use haribol_core::rachana::RachanaModule;
 use haribol_core::resize_dialog::{ResizeDialogModule, ResizeSettings};
 use haribol_core::swap_rules::SwapModule;
 use haribol_core::stash::{StashCommand, StashModule};
@@ -83,6 +84,8 @@ fn close_by_rule(id: WindowId, rule: &str, notices: &dyn haribol_core::notice::N
 /// How long the note of a closed window and the tips of the window rules stay.
 const CLOSE_NOTE_MS: u32 = 6000;
 const RULE_TIP_MS: u32 = 1500;
+/// How long a sentence of a module stays.
+const TELL_MS: u32 = 7000;
 
 /// The window classes that get no Ctrl+C.
 fn no_copy_of(ini: &Ini) -> &str {
@@ -348,6 +351,11 @@ fn run() -> Result<bool, String> {
             println!("{problem}");
         }
     }
+    let (rachana_config, rachana_sender) = (current.clone(), sender.clone());
+    let rachana_folder = move || haribol_core::rachana::profile_folder(rachana_config.borrow().get("Rachana", "ProfileFolder").unwrap_or_default(), &std::env::var("LOCALAPPDATA").unwrap_or_default());
+    registry.add_module(&RachanaModule::start(Rc::new(rachana_folder), move |problem| {
+        let _ = rachana_sender.send(InputMessage::Tell("Rachana", problem));
+    }))?;
     // The settings are read at each opening, so a change of the config file counts.
     let (resize_dialog, resize_config) = (haribol_windows::resize_dialog::ResizeDialog::default(), current.clone());
     registry.add_module(&ResizeDialogModule { control: control.clone(), blocked_classes: blocked_classes.clone(), toggle: Rc::new(move |window| {
@@ -668,6 +676,10 @@ fn run() -> Result<bool, String> {
                 Ok(_) => Err(format!("{config_path} is empty now, so the old settings stay")),
                 Err(error) => Err(format!("cannot read {config_path} again, so the old settings stay: {error}")),
             },
+            InputMessage::Tell(title, text) => {
+                notices.note(title, &text, TELL_MS, Box::new(|| {}));
+                Ok(())
+            }
             InputMessage::DropCloseRule(entry) => {
                 let change = rules.borrow_mut().drop_rule(CLOSE_LIST, &entry);
                 if let Some(change) = change {
