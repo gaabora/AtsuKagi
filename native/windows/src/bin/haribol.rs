@@ -214,7 +214,7 @@ fn card_look(ini: &Ini) -> haribol_core::notice::CardLook {
 
 const APP_NAME: &str = "Haribol!";
 /// Actions with their own line in the menu of the icon in the tray.
-const ICON_LINES: &[(&str, &str)] = &[("Show or hide the control surface", "ToggleControlSurface"), ("Key rules on/off", "ToggleSwapRules")];
+const ICON_LINES: &[(&str, &str)] = &[("Settings", "settings"), ("Show or hide the control surface", "ToggleControlSurface"), ("Key rules on/off", "ToggleSwapRules")];
 const SURFACE_PAGE: &str = "ControlSurface";
 /// The wheel over the icon in the tray runs its action not more often than this.
 const WHEEL_PAUSE: Duration = Duration::from_millis(50);
@@ -1278,8 +1278,9 @@ fn run() -> Result<bool, String> {
             InputMessage::Quit | InputMessage::AppIcon(AppIconEvent::Exit) => break,
         };
         match icon_action.as_deref() {
-            Some("settings") => {
-                let _ = quick_sender.send(InputMessage::ShowSettings(String::new()));
+            // `settings`, and in the menu of the automations also the page to open.
+            Some(action) if action.starts_with("settings") => {
+                let _ = quick_sender.send(InputMessage::ShowSettings(action["settings".len()..].trim_start().to_string()));
             }
             Some("overview") if overview.is_none() => notices.tip("The overview is off", RULE_TIP_MS),
             Some("overview") => {

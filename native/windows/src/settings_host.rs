@@ -17,7 +17,7 @@ use haribol_core::json::{object, Json};
 use haribol_core::log;
 use haribol_core::runtime::{lock, SharedEngine};
 use haribol_core::settings_page::{failure, success, Now};
-use haribol_core::settings_window::{bridge, fit, parse_bounds, reply, DEFAULT_SIZE, PAGE_SCRIPT};
+use haribol_core::settings_window::{bridge, fit, open_parts, parse_bounds, reply, DEFAULT_SIZE, PAGE_SCRIPT};
 use haribol_core::theme_files::ThemeFiles;
 use haribol_core::window_color::{color_choice, program_name};
 use haribol_core::window_lists::programs;
@@ -59,8 +59,10 @@ pub struct SettingsHost {
     descriptions: Option<Descriptions>,
     window: Option<PageWindow>,
     is_ready: bool,
-    /// The page to open when the window is ready. Empty: the page that the user saw last.
+    /// What to open when the window is ready (`open_parts`). Empty: the page that the user saw last.
     open_page: String,
+    /// Grows with each opening.
+    token: u32,
     needs_state: bool,
     /// None while the plugin is off.
     pub automations: Option<Rc<Automations>>,
@@ -76,7 +78,7 @@ pub struct SettingsHost {
 impl SettingsHost {
     /// `is_running` is true for a plugin that runs since the start of the program.
     pub fn new(config_path: &str, places: PagePlaces, sender: mpsc::Sender<InputMessage>, engine: SharedEngine, is_running: Box<dyn Fn(&str) -> bool>) -> SettingsHost {
-        SettingsHost { config_path: config_path.to_string(), places, sender, engine, is_running, descriptions: None, window: None, is_ready: false, open_page: String::new(), needs_state: false, automations: None, seen_colors: 0, is_log_open: false, seen_log: -1, is_shown: true }
+        SettingsHost { config_path: config_path.to_string(), places, sender, engine, is_running, descriptions: None, window: None, is_ready: false, open_page: String::new(), token: 0, needs_state: false, automations: None, seen_colors: 0, is_log_open: false, seen_log: -1, is_shown: true }
     }
 
     pub fn is_open(&self) -> bool {
@@ -119,7 +121,7 @@ impl SettingsHost {
         read_config(&self.config_path).map_err(|error| format!("cannot read {}: {error}", self.config_path))
     }
 
-    /// Opens the window, or brings the open one to the front. `open_page` is the name of a page, or empty.
+    /// Opens the window, or brings the open one to the front. `open_page` is a target of `open_parts`, or empty.
     pub fn show(&mut self, open_page: &str, registry: &ActionRegistry) -> Result<(), String> {
         self.open_page = open_page.to_string();
         if let Some(window) = &self.window {
@@ -174,7 +176,8 @@ impl SettingsHost {
             more.push(("logLevelFilter", Json::List(vec![log::ERROR.into(), log::WARNING.into()])));
         }
         if !keeps_view && !open_page.is_empty() {
-            more.push(("openPage", open_page.into()));
+            self.token += 1;
+            more.extend(open_parts(&open_page, self.token));
         }
         let state = Now { ini: &ini, registry, descriptions, is_running: &self.is_running, can_keep: &is_savable, are_rules_paused: lock(&self.engine).are_mappings_paused() }.state(more);
         window.post(&bridge("applyState", vec![state, object([("preserveView", keeps_view.into())])]));

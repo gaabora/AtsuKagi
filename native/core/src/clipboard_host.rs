@@ -87,6 +87,8 @@ pub trait ClipboardSystem {
     /// The icon of a program as an address for the page.
     fn icon(&self, program: &str) -> Option<String>;
     fn tell(&self, text: &str);
+    /// Opens the page of the clipboard in the settings window.
+    fn show_settings(&self);
     /// A line for the log, without the content of the clipboard.
     fn log(&self, text: &str);
     fn save_setting(&self, name: &str, value: &str) -> Result<(), String>;
@@ -649,7 +651,7 @@ impl ClipboardHost {
             }
             ("settings", _) => {
                 self.close(false);
-                self.system.tell("The settings are in the section [Clipboard] of the config file");
+                self.system.show_settings();
             }
             ("keepOpen", _) => self.keeps_open = is_true(message.get("value")),
             ("unlock", _) => self.unlock(message.text_of("password"), message.get("then")),
@@ -911,6 +913,9 @@ mod tests {
         }
         fn tell(&self, text: &str) {
             self.note(format!("tell {text}"));
+        }
+        fn show_settings(&self) {
+            self.note("settings".to_string());
         }
         fn log(&self, _text: &str) {}
         fn save_setting(&self, name: &str, value: &str) -> Result<(), String> {

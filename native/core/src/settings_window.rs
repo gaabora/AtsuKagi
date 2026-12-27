@@ -91,9 +91,26 @@ pub fn fit(saved: Option<Rect>, work_areas: &[Rect], fallback: Rect, scale: f64)
     }
 }
 
+/// What the page opens first, as parts of its state. `target` is the name of a page, or `plugin-Automations edit <id>` with `edit` or `extend` for one automation. The page does each `token` one time.
+pub fn open_parts(target: &str, token: u32) -> Vec<(&'static str, Json)> {
+    let mut words = target.splitn(3, ' ');
+    let mut parts = vec![("openPage", words.next().unwrap_or_default().into())];
+    if let (Some(mode), Some(id)) = (words.next(), words.next()) {
+        parts.push(("pageRequest", object([("kind", "automation".into()), ("mode", mode.into()), ("automationId", id.into()), ("token", token.to_string().into())])));
+    }
+    parts
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_target_is_a_page_or_one_automation() {
+        assert_eq!(open_parts("plugin-Clipboard", 1), [("openPage", "plugin-Clipboard".into())]);
+        let parts = open_parts("plugin-Automations extend a b", 2);
+        assert_eq!((parts[0].1.text(), parts[1].0, parts[1].1.write()), (Some("plugin-Automations"), "pageRequest", "{\"kind\":\"automation\",\"mode\":\"extend\",\"automationId\":\"a b\",\"token\":\"2\"}".to_string()));
+    }
 
     const LEFT: Rect = Rect { left: 0, top: 0, width: 1000, height: 800 };
     const RIGHT: Rect = Rect { left: 1000, top: 0, width: 2000, height: 1000 };

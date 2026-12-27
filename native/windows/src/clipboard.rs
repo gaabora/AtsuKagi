@@ -276,6 +276,10 @@ impl ClipboardSystem for WindowsClipboard {
         let _ = self.messages.send(InputMessage::Tell("Clipboard", text.to_string()));
     }
 
+    fn show_settings(&self) {
+        let _ = self.messages.send(InputMessage::ShowSettings("plugin-Clipboard".to_string()));
+    }
+
     fn log(&self, text: &str) {
         haribol_core::log::warning("Clipboard", text);
     }

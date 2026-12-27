@@ -910,9 +910,6 @@ impl Automations {
             return lines.clone();
         }
         let automations = self.state.borrow().automations.clone();
-        if automations.is_empty() {
-            return Vec::new();
-        }
         let is_on = self.is_scheduler_on();
         let clock = |time: i64| {
             let minute = time.div_euclid(60);
@@ -926,12 +923,16 @@ impl Automations {
             }
         };
         let name_of = |automation: &Automation| if automation.name.is_empty() { automation.id.clone() } else { automation.name.chars().take(100).collect() };
+        // The settings window opens for a line that starts with `settings`.
+        let page = |mode: &str, automation: &Automation| Some(format!("settings plugin-Automations {mode} {}", automation.id));
         let command = |action: &str, automation: &Automation| Some(format!("{action}({})", crate::action_text::quote_if_needed(&automation.id)));
         let next: Vec<Option<i64>> = automations.iter().map(|automation| if is_on && automation.runs() { self.next_run(automation) } else { None }).collect();
         let first = automations.iter().zip(&next).filter_map(|(automation, time)| time.map(|time| (time, automation))).min_by_key(|(time, _)| *time);
         let mut lines = vec![
             menu_text(if !is_on { "The scheduler is off".to_string() } else { first.map_or("Next: no known run".to_string(), |(time, automation)| format!("Next: {} {}", name_of(automation), clock(time))) }),
+            MenuLine { action: Some("settings plugin-Automations".to_string()), ..menu_text("Open Automations") },
             MenuLine { lines: automations.iter().map(|automation| MenuLine { label: name_of(automation), action: command("RunAutomation", automation).filter(|_| automation.problems.is_empty()), is_checked: automation.is_enabled, lines: Vec::new() }).collect(), ..menu_text("Run automation") },
+            MenuLine { lines: automations.iter().map(|automation| MenuLine { label: name_of(automation), action: page("extend", automation), is_checked: automation.is_enabled, lines: Vec::new() }).collect(), ..menu_text("Extend automation") },
         ];
         for (automation, time) in automations.iter().zip(&next).filter(|(automation, _)| automation.in_tray) {
             let passes = self.state.borrow().runs.get(&automation.id).is_some_and(|run| run.conditions_pass);
@@ -954,6 +955,8 @@ impl Automations {
                     MenuLine { action: command("RunAutomation", automation).filter(|_| automation.problems.is_empty()), ..menu_text("Run now") },
                     MenuLine { action: command("TestAutomationAction", automation).filter(|_| !automation.action.is_empty()), ..menu_text("Test action") },
                     MenuLine { action: command("ToggleAutomation", automation).filter(|_| can_toggle), ..menu_text(if automation.is_enabled { "Disable" } else { "Enable" }) },
+                    MenuLine { action: page("edit", automation), ..menu_text("Edit") },
+                    MenuLine { action: page("extend", automation), ..menu_text("Extend") },
                 ],
             });
         }
@@ -1388,7 +1391,7 @@ mod tests {
         assert_eq!((plan.act("EnableAutomation(test)"), plan.poll()), (Ok(true), 1));
         // Another program wrote the file.
         plan.write("");
-        assert_eq!((plan.at(10, 1, 0), plan.automations.menu()), (1, vec![]));
+        assert_eq!((plan.at(10, 1, 0), plan.automations.menu().len()), (1, 4));
     }
 
     #[test]
@@ -1467,9 +1470,11 @@ mod tests {
         plan.poll();
         let lines = plan.automations.menu();
         let labels: Vec<&str> = lines.iter().map(|line| line.label.as_str()).collect();
-        assert_eq!(labels, ["Next: a b name tomorrow at 09:05", "Run automation", "a b name"]);
-        assert_eq!((lines[1].lines[0].action.is_some(), lines[1].lines[1].action.is_some()), (true, false));
-        assert_eq!(lines[2].lines[0].label, "Next run tomorrow at 09:05");
-        assert_eq!((plan.act(lines[1].lines[0].action.as_ref().unwrap()), plan.calls.borrow().len()), (Ok(true), 1));
+        assert_eq!(labels, ["Next: a b name tomorrow at 09:05", "Open Automations", "Run automation", "Extend automation", "a b name"]);
+        assert_eq!((lines[2].lines[0].action.is_some(), lines[2].lines[1].action.is_some()), (true, false));
+        assert_eq!((lines[1].action.as_deref(), lines[3].lines[1].action.as_deref()), (Some("settings plugin-Automations"), Some("settings plugin-Automations extend bad")));
+        assert_eq!(lines[4].lines[4].action.as_deref(), Some("settings plugin-Automations edit a b"));
+        assert_eq!(lines[4].lines[0].label, "Next run tomorrow at 09:05");
+        assert_eq!((plan.act(lines[2].lines[0].action.as_ref().unwrap()), plan.calls.borrow().len()), (Ok(true), 1));
     }
 }
