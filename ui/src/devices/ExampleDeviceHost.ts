@@ -98,7 +98,7 @@ export class ExampleDeviceHost implements DeviceHost {
     const { state } = this, text = (place: number) => `${args[place] ?? ""}`;
     switch (name) {
       case "Select": this.stopEditing(); state.selected = text(0); state.lastInput = ""; return "";
-      case "Start": if (!this.chosen) return "Choose a connected device first."; this.running(this.chosen, true); return this.say("Running. Add an assignment, or use the saved ones.");
+      case "Start": if (!this.chosen) return "Choose a connected device first."; if (this.chosen.isK20 && !state.k20.isPending) return "Switch the K20 to its raw mode first."; this.running(this.chosen, true); return this.say("Running. Add an assignment, or use the saved ones.");
       case "StopDevice": this.running(this.chosen, false); return this.say("Device stopped. Other devices go on.");
       case "StopAll": this.stopEditing(); state.groups.forEach(entry => this.running(entry, false)); return this.say("All devices stopped.");
       case "EditAssignment": return this.edit(text(0), text(1));
@@ -131,6 +131,7 @@ export class ExampleDeviceHost implements DeviceHost {
       case "StopWatching": if (state.diagnostics) Object.assign(state.diagnostics, { isWatching: false, watched: "" }); return "";
       case "ClearEvents": if (state.diagnostics) state.diagnostics.events = []; return "";
       case "GetReport": return { ok: true, report: "Haribol device input (example)" };
+      case "UseK20Raw": state.k20 = { isPending: true, isReadable: true, canConfirm: false, step: "unplug", status: "K20 is in raw mode. Its normal keys are off." }; return this.run("Start", []);
       case "ReleaseK20": this.running(state.groups.find(entry => entry.isK20), false); Object.assign(state.k20, { step: "check", canConfirm: true }); return "";
       case "ConfirmK20": state.k20 = { isPending: false, isReadable: true, canConfirm: false, step: "", status: "K20 uses its normal keys." }; return this.say(state.k20.status);
       case "CheckAction": { const parameterProblems = exampleActionProblems(text(0), this.catalog()); return { ok: !parameterProblems.length, parameterProblems }; }

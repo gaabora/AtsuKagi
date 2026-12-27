@@ -543,6 +543,17 @@ impl DeviceInputHost {
         self.backend.refresh();
     }
 
+    /// The button of the page that switches the chosen K20 to its raw mode, after the user confirmed it. Nothing else may call this.
+    fn use_k20_raw(&mut self) -> Result<(), String> {
+        if self.is_suspended {
+            return Err("Haribol is disabled. Enable it first.".to_string());
+        }
+        let device = self.selected_members().into_iter().find(Device::is_k20).ok_or("Choose a connected K20 first.")?;
+        self.stop_watching();
+        self.k20.request(&device, self.backend.as_ref()).inspect_err(|_| self.backend.stop_reading(&device.path))?;
+        self.start()
+    }
+
     /// The user wants the normal keys of the K20 back: Haribol stops reading it.
     fn release_k20(&mut self) {
         let key = path_key(&self.k20.target);
@@ -621,6 +632,7 @@ impl DeviceInputHost {
                 Ok(done(()))
             }
             "GetReport" => Ok(success(vec![("report", self.report(registry).into())])),
+            "UseK20Raw" => self.use_k20_raw().map(done),
             "ReleaseK20" => {
                 self.release_k20();
                 Ok(done(()))
@@ -1022,6 +1034,20 @@ mod tests {
             scene.call(name, &["K20-PATH".into(), true.into()]);
         }
         assert!(!scene.port.calls.borrow().contains(&"request"));
+        scene.ok("UseK20Raw", &[]);
+        let state = scene.state();
+        assert!(is_on(&state, "isRunning") && is_on(state.get("k20").unwrap(), "isPending"));
+        assert_eq!(scene.call("UseK20Raw", &[]).get("ok").and_then(Json::bool), Some(false), "one request until the normal keys are back");
+        assert_eq!(scene.port.calls.borrow().iter().filter(|call| **call == "request").count(), 1);
+    }
+
+    #[test]
+    fn only_a_chosen_k20_gets_the_request() {
+        let mut scene = Scene::new("no-k20");
+        scene.list(vec![device(KEYS, "one", DeviceKind::Keyboard)]);
+        scene.call("Select", &["one".into()]);
+        assert!(scene.call("UseK20Raw", &[]).text_of("error").contains("K20"));
+        assert!(scene.port.calls.borrow().is_empty());
     }
 
     #[test]

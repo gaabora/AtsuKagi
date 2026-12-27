@@ -31,7 +31,12 @@ async function checkAssignments(page: Page): Promise<void> {
   check(await isDisabled(page, "[data-add]") && await isDisabled(page, "[data-stop]") && await isDisabled(page, "[data-stop-all]"), "Devices: nothing can be assigned or stopped before Start");
   check(await has(page, node("[data-similar]")), "Devices: an action of the AutoHotkey version gets a hint");
   await shot(page, "1-home");
-  await page.click(node("[data-start]"), "Start");
+  check(await isDisabled(page, "[data-start]"), "K20: Start alone never changes the mode of the device");
+  await page.click(node("[data-k20-raw]"), "Raw mode");
+  await waitFor(() => has(page, node(".ui-confirm-popover")), "question about the raw mode");
+  check(!(await has(page, node(".k20-return"))), "K20: the mode does not change before the user confirms");
+  await shot(page, "9-raw");
+  await page.click(`[...document.querySelectorAll(".ui-confirm-popover button")].find(entry => entry.textContent.trim() === "Switch")`, "confirm the raw mode");
   await waitFor(() => page.eval<boolean>(`!${node("[data-add]")}.disabled`), "running device");
   check(await page.eval<string>(`${node(".chip")}.textContent`) === "actions on", "Devices: Start turns the actions on");
   await page.click(node("[data-add]"), "Add");

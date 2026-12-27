@@ -54,7 +54,8 @@ describe("device store", () => {
     const before = store.state;
     await store.read();
     expect(store.state).toBe(before);
-    expect(isOk(await store.call("Start"))).toBe(true);
+    expect((await store.call("Start")).error).toContain("raw mode");
+    expect(isOk(await store.call("UseK20Raw"))).toBe(true);
     expect(store.isGroupRunning).toBe(true);
   });
 

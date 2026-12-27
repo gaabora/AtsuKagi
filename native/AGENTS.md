@@ -124,7 +124,7 @@ The Rust version of the Haribol core. Haribol does not use it yet: the AutoHotke
 - Device Input only observes. No backend blocks a key, writes a report to a device or changes a driver. Nothing starts at the start of the program: the devices are read when the user opens the page, and actions run only after Start.
 - `device-input-bindings.json` has the same format in both versions: version 2 is written, version 1 (one K20) is only read. The names of the controls (`Key.SC001E.VK41.E0`, `HID.R01.P000C.L0000.U00E9`, `K20.Button01`) and the layout text of a source are in this file, so do not change how they are made. A damaged file stops all saves and all actions.
 - An action of a device runs only when path, id, profile and layout of the running input are the saved ones. A changed device, a full queue (128), an action that waited more than one second, and a failed action turn the actions off until the next Start. A release that Haribol makes itself (`Control::reset`) never runs an action.
-- `K20Mode::request` changes the mode of a real device until its cable is out and its power is off. Only a button of the user calls it, never Start, the list, the start of the program, a test or the self test. The recovery record (`DeviceInputPrototype.k20-recovery.ini`, shared with the AutoHotkey version) is saved before the request.
+- `K20Mode::request` changes the mode of a real device until its cable is out and its power is off. Only the call `UseK20Raw` of the page, a button with a question, reaches it, never Start, the list, the start of the program, a test or the self test. The recovery record (`DeviceInputPrototype.k20-recovery.ini`, shared with the AutoHotkey version) is saved before the request.
 
 ## Device input backends
 

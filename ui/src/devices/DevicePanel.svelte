@@ -4,6 +4,7 @@
   import SegmentedControl from "@karatala/ui/UiSegmentedControl.svelte";
   import AssignmentList from "./AssignmentList.svelte";
   import { ICONS } from "./icons";
+  import K20Raw from "./K20Raw.svelte";
   import K20Return from "./K20Return.svelte";
   import KeyboardCheckPanel from "./KeyboardCheckPanel.svelte";
   import ProfilePanel from "./ProfilePanel.svelte";
@@ -15,6 +16,8 @@
   let tab = $state<Tab>("buttons");
   const now = $derived(store.state!);
   const group = $derived(store.group);
+  /** A K20 sends its buttons only in its raw mode. */
+  const needsRaw = $derived(!!group?.isK20 && !now.k20.isPending);
 
   async function open(next: Tab): Promise<void> {
     if (next === tab || !await store.canLeave()) return;
@@ -31,10 +34,11 @@
     <h1 title={group.inputs.map(input => `#${input.number} ${input.role}`).join("\n")}>{group.name}</h1>
     {#if now.isSuspended}<span class="chip">Haribol is off</span>{:else if store.isGroupRunning}<span class={["chip", now.isActive && "on"]} title={now.actions}>{now.isActive ? "actions on" : "actions off"}</span>{/if}
     <div class="head-buttons">
-      <Button variant="icon" tone="primary" path={ICONS.start} label={store.isGroupRunning ? "Start again" : "Start"} disabled={now.isSuspended} data-start="" onclick={() => void store.call("Start")} />
+      <Button variant="icon" tone="primary" path={ICONS.start} label={store.isGroupRunning ? "Start again" : "Start"} disabled={now.isSuspended || needsRaw} data-start="" onclick={() => void store.call("Start")} />
       <Button variant="icon" filled path={ICONS.stop} label="Stop this device" disabled={!store.isGroupRunning} data-stop="" onclick={() => void store.call("StopDevice")} />
     </div>
   </header>
+  {#if needsRaw && now.k20.isReadable}<K20Raw {store} />{/if}
   <div class="tabs"><SegmentedControl label="Part of the device" value={tab} options={TABS} onChange={next => void open(next)} /></div>
   {#key group.id}
     {#if tab === "buttons"}<AssignmentList {store} />
