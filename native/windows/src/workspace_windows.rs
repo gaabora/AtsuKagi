@@ -178,9 +178,10 @@ impl haribol_core::window_patterns::WindowReader for WindowsReader {
         class_of(id as Hwnd)
     }
 
+    /// The conditions of hotkeys ask on the input hook thread, so this must not wait for a thread of Haribol that is busy.
     fn title(&self, id: WindowId) -> String {
         let mut text = [0u16; 512];
-        let length = unsafe { GetWindowTextW(id as Hwnd, text.as_mut_ptr(), text.len() as i32) }.max(0) as usize;
+        let length = unsafe { InternalGetWindowText(id as Hwnd, text.as_mut_ptr(), text.len() as i32) }.max(0) as usize;
         String::from_utf16_lossy(&text[..length])
     }
 }

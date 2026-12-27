@@ -209,6 +209,20 @@ pub fn close_problem(pattern: &Pattern) -> Option<String> {
 /// The windows of the system itself: the desktop, the taskbars, the tray, the start menu and the window switcher. They come with the app and are not in the config.
 const BUILT_IN: &str = "class:Progman, class:WorkerW, class:Shell_TrayWnd, class:Shell_SecondaryTrayWnd, class:TaskListThumbnailWnd, class:NotifyIconOverflowWindow, class:TopLevelWindowForOverflowXamlIsland, class:DV2ControlHost, class:Windows.UI.Core.CoreWindow, class:MultitaskingViewFrame, class:XamlExplorerHostIslandWindow, class:TaskSwitcherWnd, class:ForegroundStaging";
 
+/// The built-in lists by their names, as `WindowLists.BUILT_IN` of the AutoHotkey version has them. Code, hotkeys and actions use them by name, as the lists of the config.
+const BUILT_IN_LISTS: [(&str, &str); 5] = [
+    ("Desktop", "class:Progman, class:WorkerW"),
+    ("Taskbar", "class:Shell_TrayWnd, class:Shell_SecondaryTrayWnd, class:TaskListThumbnailWnd"),
+    ("Tray", "class:NotifyIconOverflowWindow, class:TopLevelWindowForOverflowXamlIsland"),
+    ("StartMenu", "class:DV2ControlHost, class:Windows.UI.Core.CoreWindow"),
+    ("AltTab", "class:MultitaskingViewFrame, class:XamlExplorerHostIslandWindow, class:TaskSwitcherWnd, class:ForegroundStaging"),
+];
+
+/// The windows of a built-in list. None: no built-in list has this name.
+pub fn built_in_list(name: &str) -> Option<&'static str> {
+    BUILT_IN_LISTS.iter().find(|(known, _)| *known == name).map(|(_, text)| *text)
+}
+
 /// Short-lived windows that are no window of the user: tooltips, menus, shadows, drag images.
 const SKIPPED_CLASSES: [&str; 7] = ["tooltips_class32", "#32768", "SysShadow", "SysDragImage", "IME", "MSCTFIME UI", "ForegroundStaging"];
 

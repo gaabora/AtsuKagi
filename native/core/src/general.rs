@@ -3,6 +3,7 @@
 use crate::action_text::Param;
 use crate::actions::{Action, Module};
 use crate::keys::Key;
+use crate::notice::Notices;
 use std::rc::Rc;
 
 /// Sends keys to the programs. Each operating system has its own sender.
@@ -20,6 +21,9 @@ pub trait Launcher {
 pub struct GeneralModule {
     pub sender: Rc<dyn KeySender>,
     pub launcher: Rc<dyn Launcher>,
+    pub notices: Rc<dyn Notices>,
+    /// True when the window under the pointer fits the window list of this name. A list that does not exist has no windows.
+    pub is_in_list: Rc<dyn Fn(&str) -> bool>,
 }
 
 impl Module for GeneralModule {
@@ -30,7 +34,37 @@ impl Module for GeneralModule {
     fn actions(&self) -> Vec<Action> {
         let sender = self.sender.clone();
         let launcher = self.launcher.clone();
+        let (notices, is_in_list, original) = (self.notices.clone(), self.is_in_list.clone(), self.sender.clone());
         vec![
+            Action {
+                name: "SkipIfBlocklisted",
+                description: "Run an action, but not when the window under the pointer is in a window list: then run the other action, or send the key of the hotkey",
+                params: vec![Param::required("blocklistName"), Param::required("actionString").action(), Param::optional("fallbackAction", "").action()],
+                handler: Box::new(move |invocation| {
+                    if !is_in_list(&invocation.text("blocklistName")) {
+                        return invocation.registry.run(&invocation.text("actionString"), invocation.trigger);
+                    }
+                    let fallback = invocation.text("fallbackAction");
+                    if !fallback.is_empty() {
+                        return invocation.registry.run(&fallback, invocation.trigger);
+                    }
+                    // The key of the hotkey goes to the program, with the modifier keys that the user holds.
+                    if let Some(key) = invocation.trigger.key {
+                        original.tap(key, true)?;
+                    }
+                    Ok(false)
+                }),
+            },
+            Action {
+                name: "ShowInfo",
+                description: "Show a notice with a text",
+                params: vec![Param::required("text"), Param::optional("title", ""), Param::optional("timeout", "-1"), Param::optional("style", "info")],
+                handler: Box::new(move |invocation| {
+                    let (text, title) = (invocation.text("text"), invocation.text("title"));
+                    notices.info(&if title.is_empty() { text } else { format!("{title}\n{text}") });
+                    Ok(true)
+                }),
+            },
             Action {
                 name: "IfThenElse",
                 description: "Run the second action when the first one answers yes; otherwise run the third one",
@@ -100,7 +134,7 @@ pub(crate) mod tests {
     fn run_gives_the_whole_command_line_to_the_launcher() {
         let launcher = Rc::new(RecordingLauncher::default());
         let mut registry = ActionRegistry::default();
-        registry.add_module(&GeneralModule { sender: Rc::new(RecordingSender::default()), launcher: launcher.clone() }).unwrap();
+        registry.add_module(&GeneralModule { sender: Rc::new(RecordingSender::default()), launcher: launcher.clone(), notices: Rc::new(crate::notice::NoNotices), is_in_list: Rc::new(|_| false) }).unwrap();
         assert_eq!(registry.run("Run(\"scrnsave.scr /s\")", &Trigger::default()), Ok(true));
         assert_eq!(*launcher.started.borrow(), ["scrnsave.scr /s"]);
     }
@@ -108,7 +142,7 @@ pub(crate) mod tests {
     fn registry() -> (ActionRegistry, Rc<RecordingSender>) {
         let sender = Rc::new(RecordingSender::default());
         let mut registry = ActionRegistry::default();
-        registry.add_module(&GeneralModule { sender: sender.clone(), launcher: Rc::new(RecordingLauncher::default()) }).unwrap();
+        registry.add_module(&GeneralModule { sender: sender.clone(), launcher: Rc::new(RecordingLauncher::default()), notices: Rc::new(crate::notice::NoNotices), is_in_list: Rc::new(|name| name == "Blocked") }).unwrap();
         (registry, sender)
     }
 
@@ -142,5 +176,20 @@ pub(crate) mod tests {
     fn a_nested_problem_names_the_whole_path() {
         let (registry, _) = registry();
         assert_eq!(registry.problems("IfThenElse(DoNothing, Missing(1), DoNothing)"), ["IfThenElse: ThenActionString: unknown action \"Missing\""]);
+    }
+
+    #[test]
+    fn a_window_list_stops_an_action_or_sends_the_key() {
+        let (registry, sender) = registry();
+        let trigger = Trigger { key: Key::from_name("F3"), hotkey_text: "F3".to_string() };
+        // The window is not in the list: the action runs.
+        assert_eq!(registry.run("SkipIfBlocklisted(Other, RemapKeyTo(A), RemapKeyTo(B))", &trigger), Ok(true));
+        // The window is in the list: the other action runs, or the key of the hotkey goes to the program.
+        assert_eq!(registry.run("SkipIfBlocklisted(Blocked, RemapKeyTo(A), RemapKeyTo(B))", &trigger), Ok(true));
+        assert_eq!(registry.run("SkipIfBlocklisted(Blocked, RemapKeyTo(A))", &trigger), Ok(false));
+        assert_eq!(*sender.sent.borrow(), [("A".to_string(), false), ("B".to_string(), false), ("F3".to_string(), true)]);
+        assert_eq!(registry.run("ShowInfo(Saved, Title)", &trigger), Ok(true));
+        assert_eq!(registry.value_of("RemapKeyTo(A)", "keepModifiers"), Some(("RemapKeyTo", Some("0".to_string()))));
+        assert_eq!((registry.value_of("DoNothing", "window"), registry.value_of("Missing", "window")), (Some(("DoNothing", None)), None));
     }
 }

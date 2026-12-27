@@ -207,6 +207,19 @@ impl WindowControl for WindowsControl {
     }
 }
 
+/// The windows that a hotkey with window exclusions looks at. The input thread asks at each key press.
+pub struct HotkeyWindowsOfWindows;
+
+impl haribol_core::hotkey_exclusions::HotkeyWindows for HotkeyWindowsOfWindows {
+    fn under_pointer(&self) -> Option<WindowId> {
+        WindowsControl.under_cursor()
+    }
+
+    fn active(&self) -> Option<WindowId> {
+        WindowsControl.active()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

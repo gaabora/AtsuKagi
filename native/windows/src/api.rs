@@ -54,6 +54,8 @@ extern "system" {
     pub fn GetAncestor(hwnd: Hwnd, flags: u32) -> Hwnd;
     pub fn GetWindowRect(hwnd: Hwnd, rect: *mut NativeRect) -> i32;
     pub fn GetWindowTextW(hwnd: Hwnd, text: *mut u16, length: i32) -> i32;
+    /// Reads the title that Windows keeps. Unlike GetWindowTextW it never sends a message, also not to a window of this program.
+    pub fn InternalGetWindowText(hwnd: Hwnd, text: *mut u16, length: i32) -> i32;
     pub fn GetWindowLongPtrW(hwnd: Hwnd, index: i32) -> isize;
     pub fn GetWindowThreadProcessId(hwnd: Hwnd, process_id: *mut u32) -> u32;
     pub fn SetWinEventHook(first: u32, last: u32, module: isize, callback: EventCallback, process_id: u32, thread_id: u32, flags: u32) -> isize;

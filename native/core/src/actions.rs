@@ -108,6 +108,15 @@ impl ActionRegistry {
         problems
     }
 
+    /// The name of the action of a text as it is registered, and the value of one of its parameters when the action has this parameter. None: the action is unknown.
+    pub fn value_of(&self, text: &str, param_name: &str) -> Option<(&'static str, Option<String>)> {
+        let call = parse_call(text);
+        let action = &self.actions.get(&call.name.to_ascii_lowercase())?.action;
+        let (values, _) = bind(action.name, &call.arguments, &action.params);
+        let value = action.params.iter().position(|param| param.name.eq_ignore_ascii_case(param_name)).and_then(|place| values.get(place).cloned().flatten().or_else(|| action.params[place].default.map(str::to_string)));
+        Some((action.name, value))
+    }
+
     pub fn run(&self, text: &str, trigger: &Trigger) -> ActionResult {
         let call = parse_call(text);
         let Some(registered) = self.actions.get(&call.name.to_ascii_lowercase()) else {

@@ -114,7 +114,14 @@ fn run() -> Result<(), String> {
     let engine = SharedEngine::default();
     let mut registry = ActionRegistry::default();
     registry.add_module(&AppModule { engine: engine.clone() })?;
-    registry.add_module(&GeneralModule { sender: Rc::new(WindowsKeySender { engine: engine.clone() }), launcher: Rc::new(WindowsLauncher) })?;
+    let notices: Rc<dyn haribol_core::notice::Notices> = Rc::new(haribol_windows::notice_window::NoticeWindows::start());
+    // `SkipIfBlocklisted` asks if the window under the pointer is in a window list.
+    let list_ini = ini.clone();
+    let is_in_list: Rc<dyn Fn(&str) -> bool> = Rc::new(move |name| {
+        let patterns = haribol_core::hotkey_exclusions::list_text(&list_ini, name).map(|text| haribol_core::window_patterns::parse_list(&text)).unwrap_or_default();
+        WindowsControl.under_cursor().is_some_and(|id| haribol_core::window_patterns::matches(&patterns, id, &WindowsReader))
+    });
+    registry.add_module(&GeneralModule { sender: Rc::new(WindowsKeySender { engine: engine.clone() }), launcher: Rc::new(WindowsLauncher), notices: notices.clone(), is_in_list })?;
     let number = |name: &str, default: i32| ini.get("WindowManager", name).and_then(|text| text.trim().parse::<i32>().ok()).unwrap_or(default);
     let blocked_classes = parse_classes(ini.get("GENERAL", "BlocklistGlobalWindowClasses").unwrap_or_default());
     // A window on top has a colored border, and the active window too when `ActiveWindowBorderEnabled` is on. Borders show only in the live mode.
@@ -245,7 +252,6 @@ fn run() -> Result<(), String> {
         let _ = toggle_sender.send(InputMessage::ToggleOverview);
     }), make_rule: Some((control.clone() as Rc<dyn WindowControl>, make_rule)) })?;
     let no_copy = ini.get("BLOCKLISTS", "NoCtrlCHotkey").or_else(|| ini.get("BLACKLISTS", "NoCtrlCHotkey")).unwrap_or_default();
-    let notices: Rc<dyn haribol_core::notice::Notices> = Rc::new(haribol_windows::notice_window::NoticeWindows::start());
     registry.add_module(&TextLocaleModule { layouts: Rc::new(WindowsLayouts), selection: Rc::new(haribol_windows::text_selection::WindowsSelection::new(no_copy)), notices: notices.clone() })?;
     // Windows wait at the screen edges only in the live mode. Without it the actions are known and do nothing.
     let mut stash_options = StashOptions::read(|name| ini.get("WindowStash", name).map(|text| text.to_string()), Path::new(config_path).with_file_name("window-colors.ini"));
@@ -258,6 +264,8 @@ fn run() -> Result<(), String> {
     };
     registry.add_module(&StashModule { send: send_to_stash })?;
     let mut runtime = Runtime::new(registry, engine.clone());
+    // A hotkey can be off in some windows (`HOTKEY_EXCLUSIONS`).
+    runtime.exclusions = Some(haribol_core::hotkey_exclusions::ExclusionSource { windows: std::sync::Arc::new(haribol_windows::window_control::HotkeyWindowsOfWindows), reader: std::sync::Arc::new(WindowsReader) });
     let skipped = runtime.bind_config(&ini);
     println!("hotkeys: {} subscribed, {} skipped", runtime.bound_count(), skipped.len());
     for line in &skipped {

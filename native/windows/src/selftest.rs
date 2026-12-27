@@ -85,7 +85,7 @@ fn press_f24(live: bool) -> Result<(usize, Vec<Seen>), String> {
     let witness = Witness::start()?;
     let engine = SharedEngine::default();
     let mut registry = ActionRegistry::default();
-    registry.add_module(&GeneralModule { sender: Rc::new(WindowsKeySender { engine: engine.clone() }), launcher: Rc::new(crate::launch::WindowsLauncher) })?;
+    registry.add_module(&GeneralModule { sender: Rc::new(WindowsKeySender { engine: engine.clone() }), launcher: Rc::new(crate::launch::WindowsLauncher), notices: Rc::new(haribol_core::notice::NoNotices), is_in_list: Rc::new(|_| false) })?;
     let mut runtime = Runtime::new(registry, engine.clone());
     runtime.bind("F24", "RemapKeyTo(F23)", None, false).map_err(|problems| problems.join("; "))?;
     let (sender, receiver) = mpsc::channel();

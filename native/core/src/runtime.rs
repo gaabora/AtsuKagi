@@ -4,6 +4,7 @@ use crate::action_text::Param;
 use crate::actions::{Action, ActionRegistry, ActionResult, Module, Trigger};
 use crate::config::Ini;
 use crate::hotkey::Hotkey;
+use crate::hotkey_exclusions::ExclusionSource;
 use crate::input::{BindingId, Condition, InputEngine};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -52,11 +53,13 @@ pub struct Runtime {
     registry: ActionRegistry,
     engine: SharedEngine,
     bound: BTreeMap<BindingId, Bound>,
+    /// Reads the windows for the hotkeys that are off in some windows (`HOTKEY_EXCLUSIONS`). None: every hotkey works in every window.
+    pub exclusions: Option<ExclusionSource>,
 }
 
 impl Runtime {
     pub fn new(registry: ActionRegistry, engine: SharedEngine) -> Runtime {
-        Runtime { registry, engine, bound: BTreeMap::new() }
+        Runtime { registry, engine, bound: BTreeMap::new(), exclusions: None }
     }
 
     pub fn registry(&self) -> &ActionRegistry {
@@ -81,13 +84,22 @@ impl Runtime {
         self.bound.remove(&id).is_some()
     }
 
-    /// Subscribes the hotkeys of `[HOTKEYS]` and the suspend hotkey of `[GENERAL]`. Returns one sentence for each line that was skipped.
+    /// Subscribes the hotkeys of `[HOTKEYS]` and the suspend hotkey of `[GENERAL]`. Returns one sentence for each line that was skipped and for each problem of the window exclusions of a hotkey.
     pub fn bind_config(&mut self, ini: &Ini) -> Vec<String> {
         let mut skipped = Vec::new();
         let suspend = ini.get("GENERAL", "SuspendAppHotkey").filter(|text| !text.is_empty()).map(|text| (text.to_string(), "ToggleAppSuspend".to_string(), true));
         let hotkeys = ini.section("HOTKEYS").iter().map(|(hotkey, action)| (hotkey.clone(), action.clone(), false));
         for (hotkey_text, action_text, always) in suspend.into_iter().chain(hotkeys) {
-            if let Err(problems) = self.bind(&hotkey_text, &action_text, None, always) {
+            // The suspend hotkey works in every window.
+            let (condition, problems) = match (&self.exclusions, always) {
+                (Some(source), false) => {
+                    let (action_name, window_value) = self.registry.value_of(&action_text, "window").unwrap_or_default();
+                    source.condition(ini, &hotkey_text, action_name, window_value.as_deref())
+                }
+                _ => (None, Vec::new()),
+            };
+            skipped.extend(problems);
+            if let Err(problems) = self.bind(&hotkey_text, &action_text, condition, always) {
                 skipped.push(format!("{hotkey_text} = {action_text}: {}", problems.join("; ")));
             }
         }
@@ -128,7 +140,7 @@ mod tests {
         let sender = Rc::new(RecordingSender::default());
         let mut registry = ActionRegistry::default();
         registry.add_module(&AppModule { engine: engine.clone() }).unwrap();
-        registry.add_module(&GeneralModule { sender: sender.clone(), launcher: Rc::new(crate::general::tests::RecordingLauncher::default()) }).unwrap();
+        registry.add_module(&GeneralModule { sender: sender.clone(), launcher: Rc::new(crate::general::tests::RecordingLauncher::default()), notices: Rc::new(crate::notice::NoNotices), is_in_list: Rc::new(|_| false) }).unwrap();
         (Runtime::new(registry, engine.clone()), engine, sender)
     }
 
