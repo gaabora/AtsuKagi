@@ -27,19 +27,19 @@ extern "system" {
 }
 
 /// One layered window that shows a picture or is hidden.
-struct Layer {
-    hwnd: Hwnd,
+pub(crate) struct Layer {
+    pub(crate) hwnd: Hwnd,
     is_shown: bool,
 }
 
 impl Layer {
-    fn new() -> Layer {
+    pub(crate) fn new() -> Layer {
         let class: Vec<u16> = "STATIC".encode_utf16().chain([0]).collect();
         let hwnd = unsafe { CreateWindowExW(WS_EX_TOPMOST_STYLE | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED_STYLE | WS_EX_TRANSPARENT, class.as_ptr(), [0u16].as_ptr(), WS_POPUP, 0, 0, 1, 1, 0, 0, 0, std::ptr::null()) };
         Layer { hwnd, is_shown: false }
     }
 
-    fn show(&mut self, canvas: &Canvas, left: i32, top: i32, opacity: u8) {
+    pub(crate) fn show(&mut self, canvas: &Canvas, left: i32, top: i32, opacity: u8) {
         canvas.commit(self.hwnd, left, top, opacity);
         if !self.is_shown {
             unsafe { ShowWindow(self.hwnd, SW_SHOWNOACTIVATE) };
@@ -47,7 +47,7 @@ impl Layer {
         }
     }
 
-    fn hide(&mut self) {
+    pub(crate) fn hide(&mut self) {
         if self.is_shown {
             unsafe { ShowWindow(self.hwnd, SW_HIDE) };
             self.is_shown = false;

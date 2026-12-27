@@ -245,7 +245,8 @@ fn run() -> Result<(), String> {
         let _ = toggle_sender.send(InputMessage::ToggleOverview);
     }), make_rule: Some((control.clone() as Rc<dyn WindowControl>, make_rule)) })?;
     let no_copy = ini.get("BLOCKLISTS", "NoCtrlCHotkey").or_else(|| ini.get("BLACKLISTS", "NoCtrlCHotkey")).unwrap_or_default();
-    registry.add_module(&TextLocaleModule { layouts: Rc::new(WindowsLayouts), selection: Rc::new(haribol_windows::text_selection::WindowsSelection::new(no_copy)) })?;
+    let notices: Rc<dyn haribol_core::notice::Notices> = Rc::new(haribol_windows::notice_window::NoticeWindows::start());
+    registry.add_module(&TextLocaleModule { layouts: Rc::new(WindowsLayouts), selection: Rc::new(haribol_windows::text_selection::WindowsSelection::new(no_copy)), notices: notices.clone() })?;
     // Windows wait at the screen edges only in the live mode. Without it the actions are known and do nothing.
     let mut stash_options = StashOptions::read(|name| ini.get("WindowStash", name).map(|text| text.to_string()), Path::new(config_path).with_file_name("window-colors.ini"));
     let no_move = ini.get("BLOCKLISTS", "NoMoveResize").or_else(|| ini.get("BLACKLISTS", "NoMoveResize")).unwrap_or_default();

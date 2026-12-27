@@ -3,7 +3,7 @@
 //! The input check presses F24 itself and remaps it to F23. In the live part the programs get one F23; in the observe part they get one F24.
 //! The window check shows one small own window for a moment and never touches a window of another program.
 
-use crate::api::{DispatchMessageW, GetWindowRect, IsIconic, IsWindow, IsWindowVisible, Message, NativeRect, PeekMessageW, PM_REMOVE};
+use crate::api::{DispatchMessageW, GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindow, IsWindowVisible, Message, NativeRect, PeekMessageW, GWL_EXSTYLE, PM_REMOVE};
 use crate::dock_window::{DockEvent, DockScene, DockWindow};
 use crate::input::{send_mask, tap_key, tap_unmarked, InputHooks, InputMessage, WindowsKeySender, SIGNATURE};
 use crate::input_api::*;
@@ -292,6 +292,27 @@ fn check_workspaces(lines: &mut Vec<String>, window: WindowId) -> bool {
     passed
 }
 
+/// The visible windows of this program with the class STATIC.
+fn own_visible_windows() -> Vec<crate::api::Hwnd> {
+    crate::list_windows().into_iter().filter(|id| crate::workspace_windows::process_of(*id as crate::api::Hwnd) == std::process::id() && WindowsControl.class_name(*id).eq_ignore_ascii_case("static")).map(|id| id as crate::api::Hwnd).filter(|hwnd| unsafe { IsWindowVisible(*hwnd) } != 0).collect()
+}
+
+/// Shows a tip near the pointer for a moment and reads the keyboard layouts. The tip takes no clicks and no focus.
+fn check_notices(lines: &mut Vec<String>) -> bool {
+    use haribol_core::notice::Notices;
+    use haribol_core::text_locale::LayoutControl;
+    let known = own_visible_windows();
+    let is_tip_shown = || own_visible_windows().iter().any(|hwnd| !known.contains(hwnd) && unsafe { GetWindowLongPtrW(*hwnd, GWL_EXSTYLE) } & WS_EX_LAYERED != 0);
+    let notices = crate::notice_window::NoticeWindows::start();
+    notices.tip("Haribol self test", 300);
+    let is_shown = wait_until(is_tip_shown);
+    let mut passed = check(lines, "notices: a tip shows and goes away after its time", is_shown && wait_until(|| !is_tip_shown()), format!("shown {is_shown}"));
+    drop(notices);
+    let layouts = crate::layout::WindowsLayouts;
+    let (current, installed) = (layouts.current(), layouts.installed());
+    passed &= check(lines, "layouts: the current layout and the layouts of the user are known", current.is_some() && !installed.is_empty(), format!("current {current:?}, installed {installed:?}"));
+    passed
+}
 /// Shows the dock for a moment with the test window as its only icon. The dock never takes the focus and changes no window.
 fn check_dock(lines: &mut Vec<String>, window: WindowId) -> bool {
     let (sender, receiver) = mpsc::channel();
@@ -475,6 +496,7 @@ pub fn run_windows() -> (Vec<String>, bool) {
     let mut passed = check(&mut lines, "windows: the module adds its actions", added.is_ok(), format!("{added:?}"));
     passed &= check_drag(&mut lines, window);
     passed &= check_workspaces(&mut lines, window);
+    passed &= check_notices(&mut lines);
     passed &= check_dock(&mut lines, window);
     for (action, name, reached) in steps {
         // The state from before says what went wrong: a window that some other program already put on top leaves that state at the toggle.

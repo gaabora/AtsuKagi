@@ -12,6 +12,7 @@ pub mod input;
 pub mod json;
 pub mod keys;
 pub mod map_drag;
+pub mod notice;
 pub mod overview;
 pub mod png;
 pub mod quick;
