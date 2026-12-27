@@ -31,6 +31,7 @@ use haribol_core::resize_dialog::{ResizeDialogModule, ResizeSettings};
 use haribol_core::swap_rules::SwapModule;
 use haribol_core::stash::{StashCommand, StashModule};
 use haribol_core::text_locale::TextLocaleModule;
+use haribol_core::touch::{GestureController, TouchModule};
 use haribol_windows::stash_window::{StashOptions, StashWindows};
 use haribol_windows::launch::WindowsLauncher;
 use haribol_windows::quick_panel::{pick, variable};
@@ -235,6 +236,16 @@ fn run() -> Result<bool, String> {
     }
     let drags = Rc::new(drags);
     registry.add_module(&WinDragModule { controller: drags.clone() })?;
+    let (touch_config, touch_sender, touch_control) = (current.clone(), sender.clone(), control.clone());
+    let touch_settings = move || {
+        let number = |name: &str, default: i32| touch_config.borrow().get("TouchGesturesSimulator", name).and_then(|text| text.trim().parse().ok()).unwrap_or(default);
+        (number("MaxTouchPoints", 10), number("TouchRadiusInPixels", 50))
+    };
+    let touch_screen = haribol_windows::touch::WindowsTouch::start(move |problem| {
+        let _ = touch_sender.send(InputMessage::Tell("Touch gestures", problem));
+    });
+    let gestures = Rc::new(GestureController::new(engine.clone(), Rc::new(WindowsPointerWatch), Rc::new(move || touch_control.pointer()), Rc::new(touch_screen), Rc::new(WindowsKeySender { engine: engine.clone() }), Rc::new(touch_settings)));
+    registry.add_module(&TouchModule { controller: gestures.clone(), write_setting: Rc::new(haribol_windows::touch::write_touchpad_setting) })?;
     let switcher = Rc::new(RefCell::new(Switcher::new(space_windows.clone())));
     let rules = Rc::new(RefCell::new(Rules::new(|name| ini.get("BLOCKLISTS", name).map(str::to_string))));
     for problem in &rules.borrow().problems {
@@ -623,7 +634,15 @@ fn run() -> Result<bool, String> {
             }
             InputMessage::Mask => send_mask(),
             InputMessage::Replay(key) => tap_key(key),
+            InputMessage::Pointer(x, y) if gestures.is_active() => {
+                gestures.on_pointer((x, y));
+                Ok(())
+            }
             InputMessage::Pointer(x, y) => drags.on_pointer((x, y)),
+            InputMessage::CaptureEnded(cancelled) if gestures.is_active() => gestures.finish(cancelled).and_then(|action| match action {
+                Some((action, trigger)) => runtime.registry.run(&action, &trigger).map(|_| ()),
+                None => Ok(()),
+            }),
             InputMessage::CaptureEnded(cancelled) => drags.finish(cancelled),
             InputMessage::Foreground(id) => {
                 lock(&chord.engine).leave_programs();

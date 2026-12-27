@@ -32,6 +32,7 @@ pub mod window_color;
 pub mod window_patterns;
 pub mod swap_rules;
 pub mod text_locale;
+pub mod touch;
 pub mod tray;
 pub mod tray_clicks;
 pub mod window_actions;

@@ -252,7 +252,7 @@ impl DragController {
     pub fn start(&self, kind: DragKind, trigger: &Trigger) -> ActionResult {
         let end_key = trigger.key.ok_or("a window drag must start from a hotkey: it runs until the release of the hotkey key")?;
         let cancel_key = Key::from_name("Escape").ok_or("the core has no Escape key")?;
-        if self.is_active() {
+        if self.is_active() || lock(&self.engine).is_capturing() {
             return Ok(false);
         }
         let control = self.control.as_ref();
@@ -426,6 +426,7 @@ impl DragController {
             return Ok(());
         };
         self.pointer_watch.set(false);
+        lock(&self.engine).end_capture();
         if let Some(feedback) = &self.feedback {
             feedback.hide();
         }

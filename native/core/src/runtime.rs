@@ -64,7 +64,7 @@ pub struct Bound {
 }
 
 pub struct Runtime {
-    registry: ActionRegistry,
+    pub registry: ActionRegistry,
     engine: SharedEngine,
     bound: BTreeMap<BindingId, Bound>,
     /// The hotkeys that came from the config.

@@ -24,6 +24,7 @@ pub mod selftest;
 pub mod stash_window;
 pub mod text_selection;
 pub mod thumbnail;
+pub mod touch;
 pub mod tray_icon;
 pub mod web_view;
 mod window_api;

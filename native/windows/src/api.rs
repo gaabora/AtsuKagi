@@ -10,7 +10,7 @@ pub type EnumCallback = unsafe extern "system" fn(Hwnd, isize) -> i32;
 pub type EventCallback = unsafe extern "system" fn(isize, u32, Hwnd, i32, i32, u32, u32);
 
 #[repr(C)]
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub struct NativeRect {
     pub left: i32,
     pub top: i32,
