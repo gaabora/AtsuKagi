@@ -53,6 +53,8 @@ class FakeWindows {
   List() {
     list := []
     for window in this.All {
+      if (this.IsIgnored && this.IsIgnored.Call(window.Root))
+        continue
       copy := window.Clone()
       copy.Frame := {Left: window.Left, Top: 0, Width: window.Width, Height: 100}
       list.Push(copy)
@@ -107,6 +109,9 @@ class FakeWindows {
   Foreground() => this.Focused
   RootOf(windowHwnd) => (window := this.Find(windowHwnd)) ? window.Root : windowHwnd
   IsShown(windowHwnd) => (window := this.Find(windowHwnd)) ? !window.Minimized : false
+  IsMinimized(windowHwnd) => this.Find(windowHwnd).Minimized
+  ; As the window list NotManaged: (rootHwnd) => true, or 0.
+  IsIgnored := 0
   ; 900 is the taskbar, 901 a hidden window of Haribol (its tray menu), 902 the switcher of Alt+Tab, 903 the empty ForegroundStaging window of Windows. None is in List().
   IsShell(windowHwnd) => windowHwnd = 900 || windowHwnd = 902 || windowHwnd = 903
   ; 950: the box of a launcher, which the program shows and hides itself.
@@ -482,6 +487,20 @@ class WorkspacesTests {
     windows.Focused := 950
     switcher.OnForeground(950)
     Yunit.Assert(switcher.Active = 6 && asked.Length = 0 && switcher.WorkspaceOf(950) = -1, "a launcher box switches nothing")
+  }
+
+  T42_AWindowThatARuleTakesOutOfTheWorkspacesComesBack() {
+    windows := FakeWindows(1, 2, 3)
+    switcher := WorkspaceSwitcher(windows)
+    switcher.MoveWindow(2, 4, {Left: 77, Top: 0, Width: 100, Height: 100})
+    switcher.MoveWindow(3, 4)
+    Yunit.Assert(windows.OnScreen() = "1", "windows 2 and 3 are away on workspace 4")
+    windows.IsIgnored := (root) => root = 2
+    list := switcher.Read()
+    Yunit.Assert(windows.OnScreen() = "2 1" && windows.Find(2).Left = 77, "window 2 is back at its place, window 3 stays away: " windows.OnScreen())
+    Yunit.Assert(list.Length = 2 && !switcher._hidden.Has(2) && switcher._hidden.Has(3), "window 2 is in no workspace any more")
+    switcher.Switch(6)
+    Yunit.Assert(windows.OnScreen() = "2", "a switch does not hide it again")
   }
 
   T30_AWindowThatTakesTheFocusItselfAsksInsteadOfASwitch() {

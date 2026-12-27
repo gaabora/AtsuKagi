@@ -216,6 +216,8 @@ class WorkspaceWindows {
     return DllCall("IsWindowVisible", "Ptr", windowHwnd) && !DllCall("IsIconic", "Ptr", windowHwnd) && !WindowInfo.IsCloaked(windowHwnd)
   }
 
+  IsMinimized(windowHwnd) => !!DllCall("IsIconic", "Ptr", windowHwnd)
+
   ; The name of the program file and the window class: they stay the same when the program starts again. Not the path: an update can put the program into a new folder, for example Claude into app-1.2.3. Empty for a closed window.
   AppOf(windowHwnd) {
     try return WinGetProcessName(windowHwnd) "|" WinGetClass(windowHwnd)

@@ -40,6 +40,7 @@ class WorkspaceSwitcher {
   Read() {
     this._forgetClosedHomes()
     this._forgetClosed(this._hidden)
+    this._releaseIgnored()
     list := this._windows.List()
     for window in list {
       if (this.IsEverywhere && this._homes.Get(window.Root, -1) != 0 && this.IsEverywhere.Call(window.Root))
@@ -50,6 +51,18 @@ class WorkspaceSwitcher {
         window.Frame := this._hidden[window.Hwnd]
     }
     return list
+  }
+
+  ; A window that a new rule of the list NotManaged takes out of the workspaces comes back to the screen when it is away. Without this it stays beyond the screen, because List() no longer gives it.
+  _releaseIgnored() {
+    if (!this._windows.IsIgnored)
+      return
+    for windowHwnd, frame in this._hidden.Clone() {
+      if (this._windows.IsIgnored.Call(this._windows.RootOf(windowHwnd))) {
+        this._hidden.Delete(windowHwnd)
+        this._windows.Show({Hwnd: windowHwnd, Frame: frame, Minimized: this._windows.IsMinimized(windowHwnd)})
+      }
+    }
   }
 
   Switch(workspace, focusHwnd:=0) {

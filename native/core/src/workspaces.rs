@@ -337,6 +337,11 @@ impl Switcher {
         let mut list = Vec::new();
         for mut window in windows.list() {
             if self.is_ignored.as_ref().is_some_and(|is_ignored| is_ignored(window.root)) {
+                // A new rule took the window out of the workspaces while it was away: it comes back to the screen.
+                if let Some(frame) = self.hidden.remove(&window.id) {
+                    window.frame = frame;
+                    windows.show(&window, false);
+                }
                 continue;
             }
             if self.homes.get(&window.root) != Some(&0) && self.is_everywhere.as_ref().is_some_and(|is_everywhere| is_everywhere(window.root)) {
@@ -1355,6 +1360,13 @@ mod tests {
         desktop.open_program(9, 102, "Tool");
         let list = switcher.read();
         assert_eq!((switcher.workspace_of(1), switcher.workspace_of(2), list.len()), (Some(3), Some(1), 2), "window 9 is not managed");
+        // A window that is away when a rule takes it out of the workspaces comes back.
+        switcher.arrange();
+        desktop.take_done();
+        switcher.is_ignored = Some(Box::new(|root| root == 9 || root == 1));
+        switcher.read();
+        assert_eq!(desktop.take_done(), ["show 1 at 10"]);
+        switcher.is_ignored = Some(Box::new(|root| root == 9));
         desktop.set_title(2, "Music");
         switcher.on_title_changed(2);
         assert_eq!(switcher.workspace_of(2), Some(6));
