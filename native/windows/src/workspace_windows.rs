@@ -217,6 +217,13 @@ pub fn local_time_text() -> String {
     format!("{:02}:{:02}:{:02}", time.hour, time.minute, time.second)
 }
 
+/// The local date and time for the name of a file, as `2026-12-27 14-05-09`.
+pub fn file_time_text() -> String {
+    let mut time = SystemTime::default();
+    unsafe { GetLocalTime(&mut time) };
+    format!("{:04}-{:02}-{:02} {:02}-{:02}-{:02}", time.year, time.month, time.day, time.hour, time.minute, time.second)
+}
+
 /// The visible windows of other programs, the front one first, without the desktop. For the rule card.
 pub fn open_windows() -> Vec<WindowId> {
     let own_process = unsafe { GetCurrentProcessId() };

@@ -4,8 +4,11 @@
 mod api;
 pub mod app_icon;
 pub mod border_window;
+pub mod clipboard;
+pub mod clipboard_image;
 pub mod color_pick_window;
 pub mod config_watch;
+pub mod data_protection;
 pub mod dock_window;
 pub mod drag_feedback;
 pub mod input;

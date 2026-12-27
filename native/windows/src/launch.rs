@@ -39,6 +39,16 @@ extern "system" {
     fn ShellExecuteW(hwnd: isize, operation: *const u16, file: *const u16, parameters: *const u16, directory: *const u16, show: i32) -> isize;
 }
 
+/// Opens a document, a folder or an address with its default program.
+pub fn open_document(target: &str) -> Result<(), String> {
+    let file: Vec<u16> = target.encode_utf16().chain([0]).collect();
+    // ShellExecuteW answers a number above 32 when it started something.
+    if unsafe { ShellExecuteW(0, std::ptr::null(), file.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) } > 32 {
+        return Ok(());
+    }
+    Err(format!("Windows cannot start \"{target}\""))
+}
+
 pub struct WindowsLauncher;
 
 impl Launcher for WindowsLauncher {
@@ -54,13 +64,8 @@ impl Launcher for WindowsLauncher {
                 CloseHandle(information.process);
                 return Ok(());
             }
-            let file: Vec<u16> = command_line.encode_utf16().chain([0]).collect();
-            // ShellExecuteW answers a number above 32 when it started something.
-            if ShellExecuteW(0, std::ptr::null(), file.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) > 32 {
-                return Ok(());
-            }
         }
-        Err(format!("Windows cannot start \"{command_line}\""))
+        open_document(command_line)
     }
 }
 

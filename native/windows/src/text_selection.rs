@@ -11,7 +11,7 @@ use haribol_core::text_locale::{is_whole_line, TextSelection};
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
-const CF_UNICODETEXT: u32 = 13;
+pub(crate) const CF_UNICODETEXT: u32 = 13;
 const GMEM_MOVEABLE: u32 = 2;
 /// A program has this much time to put the selected text into the clipboard.
 const COPY_WAIT: Duration = Duration::from_secs(1);
@@ -23,25 +23,28 @@ const LINE_COPY_PROGRAMS: [&str; 4] = ["Code.exe", "Code - Insiders.exe", "VSCod
 #[link(name = "user32")]
 extern "system" {
     fn OpenClipboard(owner: Hwnd) -> i32;
-    fn CloseClipboard() -> i32;
-    fn EmptyClipboard() -> i32;
-    fn GetClipboardData(format: u32) -> isize;
-    fn SetClipboardData(format: u32, memory: isize) -> isize;
+    pub(crate) fn CloseClipboard() -> i32;
+    pub(crate) fn EmptyClipboard() -> i32;
+    pub(crate) fn GetClipboardData(format: u32) -> isize;
+    pub(crate) fn SetClipboardData(format: u32, memory: isize) -> isize;
+    pub(crate) fn IsClipboardFormatAvailable(format: u32) -> i32;
     fn GetClipboardSequenceNumber() -> u32;
+    fn RegisterClipboardFormatW(name: *const u16) -> u32;
 }
 
 #[link(name = "kernel32")]
 extern "system" {
     fn GlobalAlloc(flags: u32, bytes: usize) -> isize;
-    fn GlobalLock(memory: isize) -> *mut u16;
+    fn GlobalLock(memory: isize) -> *mut u8;
+    fn GlobalSize(memory: isize) -> usize;
     fn GlobalUnlock(memory: isize) -> i32;
     fn GlobalFree(memory: isize) -> isize;
 }
 
-/// Another program can hold the clipboard for a moment.
-fn open() -> Result<(), String> {
+/// Opens the clipboard for this window, or for no window (0). Another program can hold the clipboard for a moment.
+pub(crate) fn open(owner: Hwnd) -> Result<(), String> {
     let started = Instant::now();
-    while unsafe { OpenClipboard(0) } == 0 {
+    while unsafe { OpenClipboard(owner) } == 0 {
         if started.elapsed() > Duration::from_millis(300) {
             return Err("another program holds the clipboard".to_string());
         }
@@ -50,50 +53,62 @@ fn open() -> Result<(), String> {
     Ok(())
 }
 
-/// The text of the clipboard. None when it has no text.
-fn read_text() -> Result<Option<String>, String> {
-    open()?;
-    let text = unsafe {
-        let memory = GetClipboardData(CF_UNICODETEXT);
-        let units = if memory == 0 { std::ptr::null_mut() } else { GlobalLock(memory) };
-        let text = (!units.is_null()).then(|| {
-            let length = (0..).take_while(|place| *units.add(*place) != 0).count();
-            String::from_utf16_lossy(std::slice::from_raw_parts(units, length))
-        });
-        if !units.is_null() {
-            GlobalUnlock(memory);
+/// The number of a format with a name.
+pub(crate) fn format_of(name: &str) -> u32 {
+    unsafe { RegisterClipboardFormatW(name.encode_utf16().chain([0]).collect::<Vec<u16>>().as_ptr()) }
+}
+
+/// The data of one format. The clipboard must be open.
+pub(crate) fn read_bytes(format: u32) -> Option<Vec<u8>> {
+    unsafe {
+        let memory = GetClipboardData(format);
+        let data = if memory == 0 { std::ptr::null_mut() } else { GlobalLock(memory) };
+        if data.is_null() {
+            return None;
         }
-        CloseClipboard();
-        text
-    };
-    Ok(text)
+        let bytes = std::slice::from_raw_parts(data, GlobalSize(memory)).to_vec();
+        GlobalUnlock(memory);
+        Some(bytes)
+    }
+}
+
+/// Puts data of one format into the clipboard, which must be open.
+pub(crate) fn put(format: u32, bytes: &[u8]) -> Result<(), String> {
+    unsafe {
+        let memory = GlobalAlloc(GMEM_MOVEABLE, bytes.len());
+        let target = if memory == 0 { std::ptr::null_mut() } else { GlobalLock(memory) };
+        if target.is_null() {
+            return Err("Windows gave no memory for the clipboard".to_string());
+        }
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), target, bytes.len());
+        GlobalUnlock(memory);
+        // The clipboard owns the memory after a good call.
+        if SetClipboardData(format, memory) == 0 {
+            GlobalFree(memory);
+            return Err("Windows did not take the data for the clipboard".to_string());
+        }
+        Ok(())
+    }
+}
+
+/// The text of the clipboard. None when it has no text.
+pub(crate) fn read_text() -> Result<Option<String>, String> {
+    open(0)?;
+    let bytes = read_bytes(CF_UNICODETEXT);
+    unsafe { CloseClipboard() };
+    Ok(bytes.map(|bytes| {
+        let units: Vec<u16> = bytes.as_chunks::<2>().0.iter().map(|pair| u16::from_le_bytes(*pair)).take_while(|unit| *unit != 0).collect();
+        String::from_utf16_lossy(&units)
+    }))
 }
 
 /// Puts text into the clipboard. None makes it empty.
 fn write_text(text: Option<&str>) -> Result<(), String> {
-    open()?;
-    unsafe {
-        EmptyClipboard();
-        let mut result = Ok(());
-        if let Some(text) = text {
-            let units: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-            let memory = GlobalAlloc(GMEM_MOVEABLE, units.len() * 2);
-            let target = if memory == 0 { std::ptr::null_mut() } else { GlobalLock(memory) };
-            if target.is_null() {
-                result = Err("Windows gave no memory for the clipboard".to_string());
-            } else {
-                std::ptr::copy_nonoverlapping(units.as_ptr(), target, units.len());
-                GlobalUnlock(memory);
-                // The clipboard owns the memory after this call.
-                if SetClipboardData(CF_UNICODETEXT, memory) == 0 {
-                    GlobalFree(memory);
-                    result = Err("Windows did not take the text for the clipboard".to_string());
-                }
-            }
-        }
-        CloseClipboard();
-        result
-    }
+    open(0)?;
+    unsafe { EmptyClipboard() };
+    let result = text.map_or(Ok(()), |text| put(CF_UNICODETEXT, &text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect::<Vec<u8>>()));
+    unsafe { CloseClipboard() };
+    result
 }
 
 fn key(name: &str) -> Result<Key, String> {

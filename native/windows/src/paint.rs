@@ -10,7 +10,7 @@ use crate::window_api::Point;
 use std::collections::HashMap;
 use std::sync::{Once, OnceLock};
 
-fn start() {
+pub(crate) fn start() {
     static STARTED: Once = Once::new();
     STARTED.call_once(|| unsafe {
         let (mut token, input) = (0usize, StartupInput { version: 1, debug_callback: 0, no_background_thread: 0, no_external_codecs: 0 });

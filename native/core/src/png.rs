@@ -18,6 +18,25 @@ pub fn base64(bytes: &[u8]) -> String {
     text
 }
 
+/// The bytes of a Base64 text. None for a text that is not Base64. Line ends and spaces do not count.
+pub fn from_base64(text: &str) -> Option<Vec<u8>> {
+    let digits: Vec<u8> = text.bytes().filter(|byte| !byte.is_ascii_whitespace()).collect();
+    if !digits.len().is_multiple_of(4) {
+        return None;
+    }
+    let end_signs = digits.iter().rev().take(2).take_while(|byte| **byte == b'=').count();
+    let mut bytes = Vec::with_capacity(digits.len() * 3 / 4);
+    for group in digits[..digits.len() - end_signs].chunks(4) {
+        let mut value = 0u32;
+        for digit in group {
+            value = value << 6 | BASE64.iter().position(|known| known == digit)? as u32;
+        }
+        value <<= 6 * (4 - group.len());
+        bytes.extend(&value.to_be_bytes()[1..group.len()]);
+    }
+    Some(bytes)
+}
+
 /// The check number of a PNG part.
 fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = u32::MAX;
@@ -93,6 +112,10 @@ mod tests {
 
     #[test]
     fn base64_and_the_check_numbers_are_the_known_ones() {
+        for bytes in [&b""[..], b"f", b"fo", b"foo", &[0, 255, 128, 7]] {
+            assert_eq!(from_base64(&base64(bytes)).as_deref(), Some(bytes));
+        }
+        assert_eq!((from_base64("Zg="), from_base64("Z%=="), from_base64("Zm9v\r\nYmFy")), (None, None, Some(b"foobar".to_vec())));
         assert_eq!((base64(b""), base64(b"f"), base64(b"fo"), base64(b"foo"), base64(b"foobar")), (String::new(), "Zg==".to_string(), "Zm8=".to_string(), "Zm9v".to_string(), "Zm9vYmFy".to_string()));
         assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
         assert_eq!(adler32(b"Wikipedia"), 0x11E6_0398);

@@ -7,6 +7,7 @@ use std::sync::mpsc;
 
 const SHGFI_ICON: u32 = 0x100;
 const SHGFI_LARGEICON: u32 = 0;
+const OFN_OVERWRITEPROMPT: u32 = 0x2;
 const OFN_HIDEREADONLY: u32 = 0x4;
 const OFN_NOCHANGEDIR: u32 = 0x8;
 const OFN_PATHMUSTEXIST: u32 = 0x800;
@@ -77,6 +78,7 @@ extern "system" {
 #[link(name = "comdlg32")]
 extern "system" {
     fn GetOpenFileNameW(request: *mut OpenFileName) -> i32;
+    fn GetSaveFileNameW(request: *mut OpenFileName) -> i32;
 }
 
 #[link(name = "ole32")]
@@ -158,6 +160,24 @@ fn pick_file(owner: Hwnd, is_program: bool) -> Option<String> {
     request.title = title.as_ptr();
     request.flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
     (unsafe { GetOpenFileNameW(&mut request) } != 0).then(|| text_of(&file))
+}
+
+/// The dialog of Windows for the place of a new PNG file. It waits for the user, so it needs its own thread.
+pub fn ask_picture_path(name: &str) -> Option<String> {
+    let mut file = [0u16; PATH_SIZE];
+    for (unit, letter) in file.iter_mut().zip(wide(name)) {
+        *unit = letter;
+    }
+    let (title, filter, extension) = (wide("Save the picture"), wide("PNG (*.png)\0*.png\0"), wide("png"));
+    let mut request: OpenFileName = unsafe { std::mem::zeroed() };
+    request.size = std::mem::size_of::<OpenFileName>() as u32;
+    request.filter = filter.as_ptr();
+    request.file = file.as_mut_ptr();
+    request.file_size = PATH_SIZE as u32;
+    request.title = title.as_ptr();
+    request.default_extension = extension.as_ptr();
+    request.flags = OFN_EXPLORER | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
+    with_com(|| unsafe { GetSaveFileNameW(&mut request) } != 0).then(|| text_of(&file))
 }
 
 fn pick_folder(owner: Hwnd) -> Option<String> {

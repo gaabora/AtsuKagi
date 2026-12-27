@@ -9,6 +9,8 @@
 
 use haribol_core::actions::ActionRegistry;
 use haribol_core::config::{decode, Ini};
+use haribol_core::clipboard::ClipboardSettings;
+use haribol_core::clipboard_host::{ClipboardEvent, ClipboardModule};
 use haribol_core::control_surface::ControlSurfaceModule;
 use haribol_core::dock::{Order, Requests};
 use haribol_core::drag::{DragController, WinDragModule, Zones};
@@ -16,7 +18,8 @@ use haribol_core::general::GeneralModule;
 use haribol_core::overview::OverviewModule;
 use haribol_windows::workspace_windows::WindowsDragDesk;
 use haribol_windows::app_icon::{AppIcon, AppIconEvent};
-use haribol_windows::page_window::{PageEvent, PageLook, PagePlaces, PageWindow};
+use haribol_windows::clipboard::{ClipboardStart, WindowsClipboardHistory};
+use haribol_windows::page_window::{PageEvent, PageKind, PageLook, PagePlaces, PageWindow};
 use haribol_windows::tray_icon::{TrayEvent, TrayIcon, TrayScene};
 use haribol_windows::overview_window::{OverviewEvent, OverviewHost, OverviewSettings, OverviewWindow};
 use haribol_windows::web_view::find_loader;
@@ -61,6 +64,15 @@ fn set_field(card: &mut Option<Json>, name: &str, value: Json) {
         fields.retain(|(known, _)| known != name);
         fields.push((name.to_string(), value));
     }
+}
+
+/// False for a plugin in the list `DisabledPlugins` of the section `[GENERAL]`.
+fn is_plugin_on(ini: &Ini, name: &str) -> bool {
+    !ini.get("GENERAL", "DisabledPlugins").unwrap_or_default().split(',').any(|disabled| disabled.trim().eq_ignore_ascii_case(name))
+}
+
+fn clipboard_settings(ini: &Ini) -> ClipboardSettings {
+    ClipboardSettings::read(|name| ini.get("Clipboard", name).map(str::to_string))
 }
 
 /// The card "Make a rule" for the page: the windows that appeared lately, the given window first, and nothing chosen yet.
@@ -365,6 +377,17 @@ fn run() -> Result<bool, String> {
             println!("{problem}");
         }
     }
+    let project_folder = haribol_windows::web_view::plain_folder(Path::new(config_path));
+    let data_folder = std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, std::path::PathBuf::from).join("Haribol").join("WebView2");
+    let page_places = find_loader(&project_folder).map(|loader| PagePlaces { loader, data_folder, project_folder: project_folder.clone() });
+    // The history of the clipboard. It has its own threads, so a large picture does not stop the hotkeys.
+    let clipboard = (live && is_plugin_on(&ini, "Clipboard")).then(|| WindowsClipboardHistory::start(ClipboardStart { settings: clipboard_settings(&ini), config_path: config_path.to_string(), folder: project_folder.clone(), places: page_places.clone() }, sender.clone()));
+    let clipboard_sender = clipboard.as_ref().map(WindowsClipboardHistory::sender);
+    registry.add_module(&ClipboardModule { send: Rc::new(move |event| {
+        if let Some(sender) = &clipboard_sender {
+            let _ = sender.send(event);
+        }
+    }) })?;
     let surface_sender = sender.clone();
     registry.add_module(&ControlSurfaceModule { toggle: Rc::new(move || {
         let _ = surface_sender.send(InputMessage::ToggleControlSurface);
@@ -432,10 +455,7 @@ fn run() -> Result<bool, String> {
     };
     ask_in_dock(dock.is_some() && flag("FocusRequests"));
     // The overview needs the page of the project and the WebView2 loader. Without them the action says why it cannot open.
-    let project_folder = haribol_windows::web_view::plain_folder(Path::new(config_path));
     let mut overview = None;
-    let data_folder = std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, std::path::PathBuf::from).join("Haribol").join("WebView2");
-    let page_places = find_loader(&project_folder).map(|loader| PagePlaces { loader, data_folder, project_folder: project_folder.clone() });
     let mut control_surface: Option<PageWindow> = None;
     let surface_files = || {
         let current = current.borrow();
@@ -695,6 +715,9 @@ fn run() -> Result<bool, String> {
                     is_settings_new = !(is_same("Workspaces") && is_same("WinDrag") && is_same("WindowManager"));
                     selection.set_list(no_copy_of(&fresh));
                     let is_rules_new = rules.borrow_mut().read_again(|name| fresh.get("BLOCKLISTS", name).map(str::to_string));
+                    if let Some(clipboard) = clipboard.as_ref().filter(|_| !is_same("Clipboard")) {
+                        let _ = clipboard.sender().send(ClipboardEvent::Settings(Box::new(clipboard_settings(&fresh))));
+                    }
                     let is_surface_new = !is_same("ControlSurface");
                     current.replace(fresh);
                     if let Some(window) = control_surface.as_ref().filter(|_| is_surface_new) {
@@ -849,8 +872,11 @@ fn run() -> Result<bool, String> {
                 if control_surface.take().is_none() && live {
                     match page_places.clone() {
                         Some(places) => {
-                            let look = PageLook { name: SURFACE_PAGE, title: "Haribol control surface", page: "plugins/ControlSurface/ui/dist/index.html", size: (760, 420), is_tool: true, is_shown: true };
-                            let window = PageWindow::open(look, places, quick_sender.clone());
+                            let look = PageLook { title: "Haribol control surface", page: "plugins/ControlSurface/ui/dist/index.html", size: (760, 420), kind: PageKind::Tool, is_shown: true };
+                            let page_sender = quick_sender.clone();
+                            let window = PageWindow::open(look, places, move |event| {
+                                let _ = page_sender.send(InputMessage::Page(SURFACE_PAGE, event));
+                            });
                             window.post(&surface_files());
                             control_surface = Some(window);
                         }
@@ -1082,7 +1108,8 @@ fn run() -> Result<bool, String> {
                 is_reload = true;
                 break;
             }
-            InputMessage::Quit | InputMessage::AppIcon(AppIconEvent::Exit) => break,        };
+            InputMessage::Quit | InputMessage::AppIcon(AppIconEvent::Exit) => break,
+        };
         match icon_action.as_deref() {
             Some("settings") => notices.tip(NO_SETTINGS_WINDOW, RULE_TIP_MS),
             Some("overview") if overview.is_none() => notices.tip("The overview is off", RULE_TIP_MS),

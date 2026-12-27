@@ -184,39 +184,43 @@ impl Notices for NoticeWindows {
         self.send(Request { text: lines.join("\n"), milliseconds, place: Place::Corner, on_click: Some(on_click) });
     }
 
-    /// The menu runs on the thread of the caller and comes back when the user chooses a line or closes the menu.
-    /// Windows closes a menu on a click outside only when the window of the menu is the foreground window, so the program of the user gets the focus back after it.
     fn choose(&self, lines: &[&str]) -> Option<usize> {
-        unsafe {
-            let class = wide("STATIC");
-            let owner = CreateWindowExW(WS_EX_TOOLWINDOW, class.as_ptr(), [0u16].as_ptr(), 0x8000_0000, 0, 0, 1, 1, 0, 0, 0, std::ptr::null());
-            if owner == 0 {
-                return None;
-            }
-            let menu = CreatePopupMenu();
-            for (place, line) in lines.iter().enumerate() {
-                if line.is_empty() {
-                    AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-                } else {
-                    AppendMenuW(menu, 0, place + 1, wide(line).as_ptr());
-                }
-            }
-            let mut point = Point::default();
-            GetCursorPos(&mut point);
-            let before = GetForegroundWindow();
-            SetForegroundWindow(owner);
-            let chosen = TrackPopupMenu(menu, TPM_RETURNCMD, point.x, point.y, 0, owner, std::ptr::null());
-            DestroyMenu(menu);
-            // A click on another window closes the menu, and that window keeps the focus.
-            if before != 0 && GetForegroundWindow() == owner {
-                SetForegroundWindow(before);
-                // The program needs a moment to take the keyboard before it gets the paste keys.
-                std::thread::sleep(Duration::from_millis(80));
-            }
-            DestroyWindow(owner);
-            // Without the focus in the same program the changed text would go into another window.
-            (chosen > 0 && GetForegroundWindow() == before).then(|| chosen as usize - 1)
+        choose_at_pointer(lines)
+    }
+}
+
+/// Shows a menu at the pointer. It runs on the thread of the caller and comes back when the user chooses a line or closes the menu.
+/// Windows closes a menu on a click outside only when the window of the menu is the foreground window, so the program of the user gets the focus back after it.
+pub fn choose_at_pointer(lines: &[&str]) -> Option<usize> {
+    unsafe {
+        let class = wide("STATIC");
+        let owner = CreateWindowExW(WS_EX_TOOLWINDOW, class.as_ptr(), [0u16].as_ptr(), 0x8000_0000, 0, 0, 1, 1, 0, 0, 0, std::ptr::null());
+        if owner == 0 {
+            return None;
         }
+        let menu = CreatePopupMenu();
+        for (place, line) in lines.iter().enumerate() {
+            if line.is_empty() {
+                AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+            } else {
+                AppendMenuW(menu, 0, place + 1, wide(line).as_ptr());
+            }
+        }
+        let mut point = Point::default();
+        GetCursorPos(&mut point);
+        let before = GetForegroundWindow();
+        SetForegroundWindow(owner);
+        let chosen = TrackPopupMenu(menu, TPM_RETURNCMD, point.x, point.y, 0, owner, std::ptr::null());
+        DestroyMenu(menu);
+        // A click on another window closes the menu, and that window keeps the focus.
+        if before != 0 && GetForegroundWindow() == owner {
+            SetForegroundWindow(before);
+            // The program needs a moment to take the keyboard before it gets the paste keys.
+            std::thread::sleep(Duration::from_millis(80));
+        }
+        DestroyWindow(owner);
+        // Without the focus in the same program the changed text would go into another window.
+        (chosen > 0 && GetForegroundWindow() == before).then(|| chosen as usize - 1)
     }
 }
 
