@@ -48,6 +48,7 @@ extern "system" {
     fn SetWindowPlacement(hwnd: Hwnd, placement: *const Placement) -> i32;
     fn SetForegroundWindow(hwnd: Hwnd) -> i32;
     fn FindWindowW(class: *const u16, title: *const u16) -> Hwnd;
+    fn GetShellWindow() -> Hwnd;
     fn EnumDisplayMonitors(context: isize, clip: *const NativeRect, callback: MonitorCallback, parameter: isize) -> i32;
     fn GetMonitorInfoW(monitor: isize, info: *mut MonitorInfo) -> i32;
 }
@@ -58,6 +59,29 @@ extern "system" {
     fn QueryFullProcessImageNameW(process: isize, flags: u32, name: *mut u16, size: *mut u32) -> i32;
     fn CloseHandle(handle: isize) -> i32;
     fn GetCurrentProcessId() -> u32;
+    fn GetProcessTimes(process: isize, creation: *mut u64, exit: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
+}
+
+#[link(name = "ntdll")]
+extern "system" {
+    fn NtQueryInformationProcess(process: isize, class: i32, information: *mut c_void, length: u32, returned: *mut u32) -> i32;
+}
+
+/// The parent number and the creation time of a process, zeros when they are not readable. One handle, no list of all processes.
+fn process_info(process_id: u32) -> (u32, u64) {
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process_id);
+        if process == 0 {
+            return (0, 0);
+        }
+        // PROCESS_BASIC_INFORMATION has six values of pointer size; the last one is the number of the parent.
+        let mut basic = [0usize; 6];
+        let parent = if NtQueryInformationProcess(process, 0, basic.as_mut_ptr() as *mut c_void, std::mem::size_of_val(&basic) as u32, std::ptr::null_mut()) == 0 { basic[5] as u32 } else { 0 };
+        let mut times = [0u64; 4];
+        let start = if GetProcessTimes(process, &mut times[0], &mut times[1], &mut times[2], &mut times[3]) != 0 { times[0] } else { 0 };
+        CloseHandle(process);
+        (parent, start)
+    }
 }
 
 fn class_of(hwnd: Hwnd) -> String {
@@ -317,6 +341,12 @@ impl WorkspaceWindows for WindowsWorkspaceWindows {
 
     fn process_of(&self, id: WindowId) -> u32 {
         process_of(id as Hwnd)
+    }
+
+    fn parents_of(&self, process_id: u32) -> Vec<u32> {
+        // The chain ends at the shell (the explorer.exe of the taskbar) and at Haribol itself.
+        let stops = unsafe { [process_of(GetShellWindow()), GetCurrentProcessId()] };
+        haribol_core::workspaces::ancestors(process_id, process_info, &stops)
     }
 
     fn monitors(&self) -> Vec<Monitor> {

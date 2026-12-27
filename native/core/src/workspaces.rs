@@ -98,6 +98,10 @@ pub trait WorkspaceWindows {
     fn title_of(&self, id: WindowId) -> String;
     /// 0 for a closed window.
     fn process_of(&self, id: WindowId) -> u32;
+    /// The processes that started this one, the nearest first, without the shell of the system and without Haribol: a program from the start menu, the taskbar or the dock was started by no workspace. See `ancestors`.
+    fn parents_of(&self, _process_id: u32) -> Vec<u32> {
+        Vec::new()
+    }
     fn monitors(&self) -> Vec<Monitor>;
     /// A hotkey of Haribol ran less than a second ago: a window that gets the focus now is a choice of the user.
     fn recent_hotkey(&self) -> bool;
@@ -122,6 +126,8 @@ struct Gone {
     workspace: u8,
     share: Option<Share>,
     title: String,
+    /// It came from the state file: Haribol started again, or the computer did.
+    restored: bool,
 }
 
 /// A new window that got a closed window without the same title.
@@ -143,6 +149,8 @@ pub struct Switcher {
     /// The oldest first.
     gone: Vec<Gone>,
     guesses: HashMap<WindowId, Guess>,
+    /// The processes that already got a closed window back.
+    restarted: HashSet<u32>,
     /// A window that the switcher moved away, with the frame to return to.
     hidden: HashMap<WindowId, Rect>,
     last_focus: HashMap<u8, WindowId>,
@@ -248,7 +256,7 @@ fn gone_from(workspace: &str, process_id: &str, parts: &[&str], first: usize) ->
     let app = format!("{}|{}", parts.get(first)?, parts.get(first + 1)?);
     let share = parts.get(first + 2..first + 7).and_then(share_from);
     let title = parts.get(first + 7..).map(|rest| rest.join("|")).unwrap_or_default();
-    Some(Gone { app, process_id: process_id.parse().ok()?, workspace: workspace.parse::<u8>().ok()?.min(WORKSPACE_COUNT), share, title })
+    Some(Gone { app, process_id: process_id.parse().ok()?, workspace: workspace.parse::<u8>().ok()?.min(WORKSPACE_COUNT), share, title, restored: true })
 }
 
 impl Switcher {
@@ -260,6 +268,7 @@ impl Switcher {
             apps: HashMap::new(),
             gone: Vec::new(),
             guesses: HashMap::new(),
+            restarted: HashSet::new(),
             hidden: HashMap::new(),
             last_focus: HashMap::new(),
             looks: HashMap::new(),
@@ -727,27 +736,38 @@ impl Switcher {
         self.windows.focus(target);
     }
 
-    /// The workspace of a root window. A new window belongs to the active workspace. A program that the user closed and started again gets the workspaces of its old windows back, one for each new window: the system gives the new windows new handles.
+    /// The workspace of a new root window, in this order:
+    /// 1. A program started it whose windows are on workspaces (a debug run from an editor, a script from a terminal): the workspace of that program, see `parent_home`.
+    /// 2. A closed window of the same program with the same title: its workspace and place. The system gives the windows of a program that started again new handles.
+    /// 3. A closed window of the same program with another title (an editor first shows only its name): only when a program with several windows starts again or after a start of Haribol. `on_title_changed` can correct the guess.
+    /// 4. Else the active workspace.
     fn home_of(&mut self, root: WindowId) -> u8 {
         let windows = self.windows.clone();
         let info = self.apps.entry(root).or_insert_with(|| AppInfo { app: windows.app_of(root), process_id: windows.process_of(root), title: String::new() });
+        let (app, process_id) = (info.app.clone(), info.process_id);
         if let Some(home) = self.homes.get(&root) {
             return *home;
         }
-        // A new window of the same process is a new window of the user, not an old one again. The most similar title wins, else the oldest: an editor has many windows of one class.
         let title = windows.title_of(root);
+        if let Some(parent) = self.parent_home(process_id) {
+            self.log(&format!("Window {root} ({app}, '{title}') is on workspace {parent}: the program that started it is there"));
+            self.homes.insert(root, parent);
+            return parent;
+        }
+        // A new window of the same process is a new window of the user, not an old one again. The most similar title wins, else the oldest: an editor has many windows of one class.
         let mut best: Option<(usize, u32)> = None;
         for (place, gone) in self.gone.iter().enumerate() {
             let score = title_score(&title, &gone.title);
-            if !gone.app.is_empty() && gone.app == info.app && gone.process_id != info.process_id && best.is_none_or(|(_, best_score)| score > best_score) {
+            if !gone.app.is_empty() && gone.app == app && gone.process_id != process_id && best.is_none_or(|(_, best_score)| score > best_score) {
                 best = Some((place, score));
             }
         }
-        let Some((place, score)) = best else {
+        let Some((place, score)) = best.filter(|(place, score)| *score >= SAME_TITLE || self.is_restart(&self.gone[*place], process_id)) else {
             self.homes.insert(root, self.active);
             return self.active;
         };
-        let (app, gone) = (info.app.clone(), self.gone.remove(place));
+        let gone = self.gone.remove(place);
+        self.restarted.insert(process_id);
         self.homes.insert(root, gone.workspace);
         self.place_at(root, &gone);
         let is_guess = score < SAME_TITLE;
@@ -759,6 +779,28 @@ impl Switcher {
         }
         self.changed();
         workspace
+    }
+
+    /// A guess by the program alone is for a restart: the closed window came from the state file, its process had more windows, or the new process already got an old window back.
+    fn is_restart(&self, gone: &Gone, process_id: u32) -> bool {
+        gone.restored || self.restarted.contains(&process_id) || self.gone.iter().filter(|other| other.app == gone.app && other.process_id == gone.process_id).count() > 1
+    }
+
+    /// The workspace of the nearest parent process that has windows on workspaces. The active workspace when it has a window of that process (one editor process has the windows of all workspaces), else a workspace where a window of it had the focus last, else any of its workspaces.
+    /// A window on another workspace becomes a request in the dock, so the user stays where they are.
+    fn parent_home(&self, process_id: u32) -> Option<u8> {
+        for parent in self.windows.parents_of(process_id) {
+            let mut homes: Vec<(WindowId, u8)> = self.homes.iter().filter(|(other, _)| self.windows.process_of(**other) == parent).map(|(other, home)| (*other, *home)).collect();
+            homes.sort_unstable();
+            if homes.iter().any(|(_, home)| *home == self.active || *home == 0) {
+                return Some(self.active);
+            }
+            let focused = homes.iter().map(|(_, home)| *home).find(|home| self.last_focus.get(home).is_some_and(|id| self.windows.process_of(*id) == parent));
+            if let Some(home) = focused.or(homes.first().map(|(_, home)| *home)) {
+                return Some(home);
+            }
+        }
+        None
     }
 
     /// Its old place. On another workspace the window gets it when that workspace is shown.
@@ -792,7 +834,7 @@ impl Switcher {
             self.guesses.remove(root);
             if let Some(info) = self.apps.remove(root) {
                 let share = self.layouts.get(&self.monitors_key).and_then(|layout| layout.get(root)).cloned();
-                self.gone.push(Gone { app: info.app, process_id: info.process_id, workspace, share, title: info.title });
+                self.gone.push(Gone { app: info.app, process_id: info.process_id, workspace, share, title: info.title, restored: false });
                 if self.gone.len() > GONE_COUNT {
                     self.gone.remove(0);
                 }
@@ -809,6 +851,22 @@ pub struct WorkspacesModule {
     /// Finds the active window or the window under the pointer for the actions that move a window.
     pub control: Rc<dyn WindowControl>,
     pub blocked_classes: Vec<String>,
+}
+
+/// The processes that started this one, the nearest first, at most ten. `info` gives the parent and the start time of a process, zeros when they are not readable. The chain ends before a process of `stops`.
+/// It ends also at a parent that ended: the system can give its number to a newer process, which then started after the child.
+pub fn ancestors(process_id: u32, info: impl Fn(u32) -> (u32, u64), stops: &[u32]) -> Vec<u32> {
+    let mut parents = Vec::new();
+    let mut child = info(process_id);
+    while parents.len() < 10 && child.0 != 0 && !stops.contains(&child.0) && !parents.contains(&child.0) {
+        let parent = info(child.0);
+        if parent.1 == 0 || child.1 == 0 || parent.1 > child.1 {
+            break;
+        }
+        parents.push(child.0);
+        child = parent;
+    }
+    parents
 }
 
 /// The workspace after or before this one. After 8 comes 1.
@@ -904,6 +962,8 @@ mod tests {
         done: RefCell<Vec<String>>,
         /// Window to program, process and title.
         programs: RefCell<HashMap<WindowId, (String, u32, String)>>,
+        /// Process to the processes that started it.
+        parents: RefCell<HashMap<u32, Vec<u32>>>,
         shell: RefCell<Vec<WindowId>>,
         monitors: RefCell<Vec<Monitor>>,
         chosen: RefCell<bool>,
@@ -988,6 +1048,9 @@ mod tests {
         }
         fn process_of(&self, id: WindowId) -> u32 {
             self.programs.borrow().get(&id).map_or(0, |program| program.1)
+        }
+        fn parents_of(&self, process_id: u32) -> Vec<u32> {
+            self.parents.borrow().get(&process_id).cloned().unwrap_or_default()
         }
         fn monitors(&self) -> Vec<Monitor> {
             self.monitors.borrow().clone()
@@ -1200,6 +1263,67 @@ mod tests {
         }
         assert_eq!((switcher.workspace_of(7), switcher.workspace_of(8), switcher.workspace_of(9)), (Some(5), Some(1), Some(1)), "the third window is new and stays on the active workspace");
         assert_eq!(desktop.take_done(), ["hide 7"]);
+    }
+
+    #[test]
+    fn a_new_window_goes_to_the_workspace_of_the_program_that_started_it() {
+        let (desktop, mut switcher) = scene();
+        desktop.open_program(1, 100, "project - Editor");
+        desktop.open_program(2, 300, "Terminal");
+        switcher.read();
+        switcher.move_window(1, 5, None);
+        // The editor on workspace 5 starts a program, through a helper process without windows.
+        desktop.parents.borrow_mut().insert(200, vec![150, 100]);
+        desktop.open_program(7, 200, "Debug run");
+        switcher.read();
+        assert_eq!(switcher.workspace_of(7), Some(5));
+        // The editor has a window on the active workspace too: the new window stays there.
+        desktop.open_program(3, 100, "notes - Editor");
+        switcher.read();
+        desktop.parents.borrow_mut().insert(201, vec![100]);
+        desktop.open_program(8, 201, "Debug run");
+        switcher.read();
+        assert_eq!(switcher.workspace_of(8), Some(1));
+        // A program without a parent with windows is on the active workspace.
+        desktop.parents.borrow_mut().insert(202, vec![999]);
+        desktop.open_program(9, 202, "Other");
+        switcher.read();
+        assert_eq!(switcher.workspace_of(9), Some(1));
+    }
+
+    #[test]
+    fn one_closed_window_with_another_title_is_no_restart() {
+        let (desktop, mut switcher) = scene();
+        desktop.open_program(1, 100, "notes - Editor");
+        switcher.read();
+        switcher.move_window(1, 5, None);
+        switcher.serialize();
+        desktop.close(1);
+        switcher.read();
+        // The user opens the program again for another file: a new window, on the active workspace.
+        desktop.open_program(7, 200, "letter - Editor");
+        switcher.read();
+        assert_eq!(switcher.workspace_of(7), Some(1));
+        // The same title is the same window again.
+        desktop.open_program(8, 201, "notes - Editor");
+        switcher.read();
+        assert_eq!(switcher.workspace_of(8), Some(5));
+        // After that the process is a restart, so its next window can take a closed window by the program alone. Here no closed window is left.
+        assert_eq!(switcher.serialize().matches("gone|").count(), 0);
+    }
+
+    #[test]
+    fn the_chain_of_parents_ends_at_the_shell_and_at_an_ended_parent() {
+        let info = |process_id: u32| match process_id {
+            50 => (40, 500),
+            40 => (30, 400),
+            30 => (20, 300),
+            20 => (10, 900),
+            _ => (0, 0),
+        };
+        assert_eq!(ancestors(50, info, &[]), [40, 30], "process 20 started after its child: its number was given again");
+        assert_eq!(ancestors(50, info, &[30]), [40]);
+        assert_eq!(ancestors(7, info, &[]), Vec::<u32>::new());
     }
 
     #[test]
