@@ -59,7 +59,10 @@ extern "system" {
     fn QueryFullProcessImageNameW(process: isize, flags: u32, name: *mut u16, size: *mut u32) -> i32;
     fn CloseHandle(handle: isize) -> i32;
     fn GetCurrentProcessId() -> u32;
+    fn WritePrivateProfileStringW(section: *const u16, key: *const u16, text: *const u16, file: *const u16) -> i32;
     fn GetProcessTimes(process: isize, creation: *mut u64, exit: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
+    fn WideCharToMultiByte(code_page: u32, flags: u32, text: *const u16, length: i32, bytes: *mut u8, size: i32, default: *const u8, used_default: *mut i32) -> i32;
+    fn MultiByteToWideChar(code_page: u32, flags: u32, bytes: *const u8, size: i32, text: *mut u16, length: i32) -> i32;
 }
 
 #[link(name = "ntdll")]
@@ -123,10 +126,89 @@ fn is_launcher(root: Hwnd) -> bool {
     }
 }
 
-fn process_of(hwnd: Hwnd) -> u32 {
+pub(crate) fn process_of(hwnd: Hwnd) -> u32 {
     let mut process_id = 0u32;
     unsafe { GetWindowThreadProcessId(hwnd, &mut process_id) };
     process_id
+}
+
+/// The full path of the program of a window. Empty for a closed window and for a program that Windows does not let read.
+fn program_path(hwnd: Hwnd) -> String {
+    let process_id = process_of(hwnd);
+    if process_id == 0 {
+        return String::new();
+    }
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process_id);
+        if process == 0 {
+            return String::new();
+        }
+        let mut path = [0u16; 1024];
+        let mut length = path.len() as u32;
+        let found = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut length) != 0;
+        CloseHandle(process);
+        if found {
+            String::from_utf16_lossy(&path[..length as usize])
+        } else {
+            String::new()
+        }
+    }
+}
+
+/// Reads a window for the window patterns of the lists and rules.
+pub struct WindowsReader;
+
+impl haribol_core::window_patterns::WindowReader for WindowsReader {
+    fn program(&self, id: WindowId) -> String {
+        program_path(id as Hwnd).rsplit(['\\', '/']).next().unwrap_or_default().to_string()
+    }
+
+    fn path(&self, id: WindowId) -> String {
+        program_path(id as Hwnd)
+    }
+
+    fn class_name(&self, id: WindowId) -> String {
+        class_of(id as Hwnd)
+    }
+
+    fn title(&self, id: WindowId) -> String {
+        let mut text = [0u16; 512];
+        let length = unsafe { GetWindowTextW(id as Hwnd, text.as_mut_ptr(), text.len() as i32) }.max(0) as usize;
+        String::from_utf16_lossy(&text[..length])
+    }
+}
+
+/// One normal close request (WM_CLOSE), as a window rule of `AutoClose` sends it. The program can ignore it.
+pub fn ask_to_close(id: WindowId) {
+    unsafe { crate::window_api::PostMessageW(id as Hwnd, 0x0010, 0, 0) };
+}
+
+/// The config file is in the code page of Windows, which does not have every letter: Windows would write `?` for them. The same check as `IsSavable` in `includes/WindowLists.ahk`.
+fn is_savable(text: &str) -> bool {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let mut bytes = vec![0u8; units.len() * 4 + 1];
+    let mut back = vec![0u16; units.len() * 4 + 1];
+    unsafe {
+        let size = WideCharToMultiByte(0, 0, units.as_ptr(), units.len() as i32, bytes.as_mut_ptr(), bytes.len() as i32, std::ptr::null(), std::ptr::null_mut());
+        let length = MultiByteToWideChar(0, 0, bytes.as_ptr(), size, back.as_mut_ptr(), back.len() as i32);
+        back[..length.max(0) as usize] == units[..]
+    }
+}
+
+/// Writes one window list into `[BLOCKLISTS]` of the config file, as the settings page of the AutoHotkey version does. Windows keeps the rest of the file and its text encoding.
+pub fn write_window_list(config_path: &str, name: &str, text: &str) -> Result<(), String> {
+    if !is_savable(text) {
+        return Err(format!("the config file cannot keep all letters of the window list {name}, so it is not saved: {text}"));
+    }
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    // Windows reads a path without a folder from its own folder, so the path must be whole.
+    let path = std::fs::canonicalize(config_path).map_err(|error| format!("cannot find {config_path}: {error}"))?;
+    let path = path.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+    let done = unsafe { WritePrivateProfileStringW(wide("BLOCKLISTS").as_ptr(), wide(name).as_ptr(), wide(text).as_ptr(), wide(&path).as_ptr()) };
+    if done == 0 {
+        return Err(format!("cannot write the window list {name} to {path}"));
+    }
+    Ok(())
 }
 
 fn rect_of(rect: &NativeRect) -> Rect {
@@ -315,22 +397,12 @@ impl WorkspaceWindows for WindowsWorkspaceWindows {
         if process_id == 0 {
             return String::new();
         }
-        unsafe {
-            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process_id);
-            if process == 0 {
-                return String::new();
-            }
-            let mut path = [0u16; 1024];
-            let mut length = path.len() as u32;
-            let found = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut length) != 0;
-            CloseHandle(process);
-            if !found {
-                return String::new();
-            }
-            // Not the path: an update can put the program into a new folder.
-            let path = String::from_utf16_lossy(&path[..length as usize]);
-            format!("{}|{}", path.rsplit(['\\', '/']).next().unwrap_or_default(), class_of(hwnd))
+        // Not the path: an update can put the program into a new folder.
+        let path = program_path(hwnd);
+        if path.is_empty() {
+            return String::new();
         }
+        format!("{}|{}", path.rsplit(['\\', '/']).next().unwrap_or_default(), class_of(hwnd))
     }
 
     fn title_of(&self, id: WindowId) -> String {
@@ -427,5 +499,20 @@ mod tests {
     #[test]
     fn the_native_structure_has_the_size_of_windows() {
         assert_eq!(std::mem::size_of::<MonitorInfo>(), 104);
+    }
+
+    #[test]
+    fn a_window_list_goes_into_its_section_and_the_rest_of_the_file_stays() {
+        let path = std::env::temp_dir().join(format!("haribol-window-list-{}.ini", std::process::id()));
+        std::fs::write(&path, "; a comment\r\n[GENERAL]\r\nDebugLevel=4\r\n\r\n[BLOCKLISTS]\r\nGlobal=class:A\r\nAllWorkspaces=exe:old.exe\r\n\r\n[HOTKEYS]\r\n>!;=RemapKeyTo(NumpadSub)\r\n").unwrap();
+        let file = path.to_string_lossy().to_string();
+        let results = [write_window_list(&file, "AllWorkspaces", "exe:a.exe, exe:b.exe +title:B"), write_window_list(&file, "OnWorkspace3", "exe:c.exe")];
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(results, [Ok(()), Ok(())]);
+        assert_eq!(text.replace("\r\n", "\n"), "; a comment\n[GENERAL]\nDebugLevel=4\n\n[BLOCKLISTS]\nGlobal=class:A\nAllWorkspaces=exe:a.exe, exe:b.exe +title:B\nOnWorkspace3=exe:c.exe\n\n[HOTKEYS]\n>!;=RemapKeyTo(NumpadSub)\n");
+        assert!(write_window_list(&format!("{file}.missing"), "AllWorkspaces", "").is_err());
+        // No old code page has all these letters. Only UTF-8 as the code page of Windows has them.
+        assert!(is_savable("") && is_savable("exe:a.exe +title:B") && (!is_savable("title:жé漢") || is_savable("title:😀")));
     }
 }

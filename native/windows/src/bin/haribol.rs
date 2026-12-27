@@ -29,16 +29,22 @@ use haribol_windows::stash_window::{StashOptions, StashWindows};
 use haribol_windows::launch::WindowsLauncher;
 use haribol_windows::layout::WindowsLayouts;
 use haribol_windows::window_control::WindowsControl;
-use haribol_core::workspaces::{programs_of_list, Switcher, WorkspaceWindows, WorkspacesModule};
+use haribol_core::window_patterns::{Rules, WindowReader};
+use haribol_core::workspaces::{Switcher, WorkspaceWindows, WorkspacesModule};
 use haribol_core::WindowId;
 use haribol_windows::workspace_events::{quit_on_console_end, WorkspaceEvents};
-use haribol_windows::workspace_windows::{read_window, WindowsWorkspaceWindows};
+use haribol_windows::workspace_windows::{ask_to_close, read_window, write_window_list, WindowsReader, WindowsWorkspaceWindows};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use std::sync::mpsc;
+
+/// A window rule closed a window: the request and one line for the log.
+fn close_by_rule(id: WindowId, rule: &str) {
+    println!("workspaces: Window rule {rule} closed the window '{}' of {}", WindowsReader.title(id), WindowsReader.program(id));
+    ask_to_close(id);
+}
 
 fn run() -> Result<(), String> {
     haribol_windows::use_real_pixels();
@@ -80,26 +86,82 @@ fn run() -> Result<(), String> {
     let drags = Rc::new(drags);
     registry.add_module(&WinDragModule { controller: drags.clone() })?;
     let switcher = Rc::new(RefCell::new(Switcher::new(space_windows.clone())));
+    let rules = Rc::new(RefCell::new(Rules::new(|name| ini.get("BLOCKLISTS", name).map(str::to_string))));
+    for problem in &rules.borrow().problems {
+        println!("workspaces: {problem}");
+    }
     let state_is_new = Rc::new(Cell::new(false));
     {
         let mut switcher = switcher.borrow_mut();
         let state_is_new = state_is_new.clone();
         switcher.on_changed = Some(Box::new(move || state_is_new.set(true)));
         switcher.on_log = Some(Box::new(|line| println!("workspaces: {line}")));
-        // The programs of the window list AllWorkspaces are on all workspaces. The answer for each window is kept, so a switch reads no program names.
-        let programs = programs_of_list(ini.get("BLOCKLISTS", "AllWorkspaces").unwrap_or_default());
-        if !programs.is_empty() {
-            let (windows, known) = (space_windows.clone(), RefCell::new(HashMap::<WindowId, bool>::new()));
-            switcher.is_everywhere = Some(Box::new(move |root| {
-                let mut known = known.borrow_mut();
-                if known.len() > 1000 {
-                    known.clear();
-                }
-                *known.entry(root).or_insert_with(|| programs.contains(&windows.app_of(root).split('|').next().unwrap_or_default().to_lowercase()))
-            }));
-        }
+        // The window rules of the user, from the window lists: AllWorkspaces, NotManaged and OnWorkspace1 to OnWorkspace8. The answers for each window are kept, so a switch reads no program names.
+        let rules_for = |use_rules: fn(&mut Rules, WindowId) -> bool| {
+            let rules = rules.clone();
+            Some(Box::new(move |root| use_rules(&mut rules.borrow_mut(), root)) as Box<dyn Fn(WindowId) -> bool>)
+        };
+        switcher.is_everywhere = rules_for(|rules, root| rules.is_everywhere(root, &WindowsReader));
+        switcher.is_ignored = rules_for(|rules, root| rules.is_ignored(root, &WindowsReader));
+        let desk_rules = rules.clone();
+        switcher.rule_of = Some(Box::new(move |root, fresh| desk_rules.borrow_mut().workspace_of(root, &WindowsReader, fresh)));
     }
-    registry.add_module(&WorkspacesModule { switcher: switcher.clone(), control: control.clone(), blocked_classes: blocked_classes.clone() })?;
+    // A change of a window list goes into the config file at once, as the settings page of the AutoHotkey version writes it.
+    let save_lists = {
+        let config_path = config_path.clone();
+        move |saved: &[(String, String)]| {
+            for (name, text) in saved {
+                if let Err(problem) = write_window_list(&config_path, name, text) {
+                    eprintln!("workspaces: {problem}");
+                }
+            }
+        }
+    };
+    // The program of the window goes into the list AllWorkspaces, or out of it. Its windows follow at once: a window that is away comes back.
+    let toggle_program: Rc<dyn Fn(WindowId) -> bool> = {
+        let (rules, switcher, windows, save_lists) = (rules.clone(), switcher.clone(), space_windows.clone(), save_lists.clone());
+        Rc::new(move |id| {
+            let root = windows.root_of(id);
+            let program = WindowsReader.program(root);
+            if program.is_empty() || windows.process_of(root) == std::process::id() {
+                return false;
+            }
+            let change = rules.borrow_mut().toggle_everywhere(&program);
+            save_lists(&change.saved);
+            let is_still = rules.borrow_mut().is_everywhere(root, &WindowsReader);
+            let mut switcher = switcher.borrow_mut();
+            if change.is_removed && !is_still {
+                let process = windows.process_of(root);
+                for placed in switcher.read() {
+                    if windows.process_of(placed.window.root) == process {
+                        switcher.set_everywhere(placed.window.id, false);
+                    }
+                }
+            }
+            switcher.arrange();
+            println!("workspaces: {program} {}", if is_still { "is on all workspaces" } else { "is on one workspace again" });
+            true
+        })
+    };
+    // "Always open on this workspace": the program of the window goes into the list of its workspace, or out of it.
+    let toggle_program_workspace = {
+        let (rules, switcher, windows, save_lists) = (rules.clone(), switcher.clone(), space_windows.clone(), save_lists.clone());
+        move |id: WindowId| {
+            let root = windows.root_of(id);
+            let (program, title) = (WindowsReader.program(root), WindowsReader.title(root));
+            let workspace = switcher.borrow().workspace_of(root).unwrap_or(0);
+            if program.is_empty() || workspace < 1 || windows.process_of(root) == std::process::id() {
+                return;
+            }
+            let change = rules.borrow_mut().toggle_workspace(&program, &title, workspace);
+            save_lists(&change.saved);
+            if change.left_everywhere {
+                switcher.borrow_mut().set_everywhere(root, false);
+            }
+            println!("workspaces: {} {}", change.entry, if change.is_removed { "opens on any workspace again".to_string() } else { format!("opens on workspace {workspace}") });
+        }
+    };
+    registry.add_module(&WorkspacesModule { switcher: switcher.clone(), control: control.clone(), blocked_classes: blocked_classes.clone(), toggle_program: Some(toggle_program.clone()) })?;
     // The action only asks: the main loop opens the map, because the switcher is busy while an action runs.
     let (sender, receiver) = mpsc::channel();
     let toggle_sender = sender.clone();
@@ -191,13 +253,17 @@ fn run() -> Result<(), String> {
             format!("{}: {}", if name.is_empty() { format!("Workspace {}", entry.workspace) } else { name }, if title.is_empty() { "Window" } else { &title })
         };
         let labels = entries.iter().map(label_of).collect();
+        let program_rules = {
+            let mut rules = rules.borrow_mut();
+            entries.iter().map(|entry| entry.window.filter(|_| !entry.request).map(|window| (rules.is_everywhere(window, &WindowsReader), rules.workspace_of(window, &WindowsReader, false)))).collect()
+        };
         let monitors = space_windows.monitors();
         let monitor = monitors.iter().find(|monitor| monitor.primary).or(monitors.first()).cloned();
         let newest = requests.list().first().map(|request| request.window);
         let desk_color = haribol_core::window_color::parse_color(&switcher.look_of(active).color);
         let names = (1..=8).map(|workspace| switcher.look_of(workspace).name).collect();
         let workspace_colors = (1..=8).map(|workspace| haribol_core::window_color::parse_color(&switcher.look_of(workspace).color)).collect();
-        dock.set_scene(DockScene { active, workspace_colors, names, desk_color, colors_file: colors_file.clone(), enabled, settings: dock_settings, entries, labels, newest, open_until: requests.open_until, bounce_at: requests.bounce_at, now: space_windows.now_ms(), stamp: Instant::now(), monitor });
+        dock.set_scene(DockScene { program_rules, active, workspace_colors, names, desk_color, colors_file: colors_file.clone(), enabled, settings: dock_settings, entries, labels, newest, open_until: requests.open_until, bounce_at: requests.bounce_at, now: space_windows.now_ms(), stamp: Instant::now(), monitor });
     };
     if let Some(dock) = &dock {
         refresh_dock(dock, true);
@@ -236,6 +302,18 @@ fn run() -> Result<(), String> {
             }
             InputMessage::TitleChanged(id) => {
                 switcher.borrow_mut().on_title_changed(id);
+                let rule = if live { rules.borrow_mut().close_rule_after_title(id, &WindowsReader) } else { None };
+                if let Some(rule) = rule {
+                    close_by_rule(id, &rule);
+                }
+                Ok(())
+            }
+            // A window rule of the list AutoClose: one normal close request when the window appears.
+            InputMessage::Shown(id) => {
+                let rule = if live { rules.borrow_mut().close_rule_of(id, &WindowsReader, true) } else { None };
+                if let Some(rule) = rule {
+                    close_by_rule(id, &rule);
+                }
                 Ok(())
             }
             InputMessage::Tick => {
@@ -271,6 +349,14 @@ fn run() -> Result<(), String> {
                 MenuChoice::SetOnTop(on_top) => control.set_topmost(id, on_top),
                 MenuChoice::SetEverywhere(everywhere) => {
                     switcher.borrow_mut().set_everywhere(id, everywhere);
+                    Ok(())
+                }
+                MenuChoice::ProgramEverywhere => {
+                    toggle_program(id);
+                    Ok(())
+                }
+                MenuChoice::ProgramWorkspace => {
+                    toggle_program_workspace(id);
                     Ok(())
                 }
                 MenuChoice::MoveTo(workspace) => {

@@ -63,6 +63,8 @@ pub struct DockScene {
     pub workspace_colors: Vec<Option<u32>>,
     /// The names that the user gave to the eight workspaces; empty for a workspace without a name.
     pub names: Vec<String>,
+    /// For each entry with a window that is no request: its program is in the window list `AllWorkspaces`, and the workspace of its window rule or 0.
+    pub program_rules: Vec<Option<(bool, u8)>>,
     /// `window-colors.ini`: the colors that the user gave to programs.
     pub colors_file: std::path::PathBuf,
     /// The dock stays open until this time, and the newest request bounces from `bounce_at`. On the clock of `now`.
@@ -77,7 +79,7 @@ pub struct DockScene {
 
 impl Default for DockScene {
     fn default() -> Self {
-        DockScene { enabled: false, settings: Settings::default(), entries: Vec::new(), labels: Vec::new(), newest: None, desk_color: None, active: 0, workspace_colors: Vec::new(), names: Vec::new(), colors_file: std::path::PathBuf::new(), open_until: 0, bounce_at: 0, now: 0, stamp: Instant::now(), monitor: None }
+        DockScene { enabled: false, settings: Settings::default(), entries: Vec::new(), labels: Vec::new(), newest: None, desk_color: None, active: 0, workspace_colors: Vec::new(), names: Vec::new(), program_rules: Vec::new(), colors_file: std::path::PathBuf::new(), open_until: 0, bounce_at: 0, now: 0, stamp: Instant::now(), monitor: None }
     }
 }
 
@@ -694,7 +696,8 @@ impl Painter {
         self.card = None;
         // The menu stops the steps of the dock, so the window goes back first.
         self.end_peek(false);
-        let lines = menu_lines(&entry, is_on_top, self.scene.active, &self.scene.names);
+        let program = self.scene.entries.iter().position(|other| other.window == Some(window) && other.request == entry.request).and_then(|place| self.scene.program_rules.get(place).copied().flatten());
+        let lines = menu_lines(&entry, is_on_top, self.scene.active, &self.scene.names, program);
         let chosen = unsafe {
             let (menu, targets) = (CreatePopupMenu(), CreatePopupMenu());
             let mut has_targets = false;

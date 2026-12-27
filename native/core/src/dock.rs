@@ -195,6 +195,10 @@ pub enum MenuChoice {
     Restore,
     SetOnTop(bool),
     SetEverywhere(bool),
+    /// The program of the window goes into the window list `AllWorkspaces`, or out of it.
+    ProgramEverywhere,
+    /// The program of the window goes into the window list of its workspace, or out of it.
+    ProgramWorkspace,
     MoveTo(u8),
     Close,
 }
@@ -215,7 +219,8 @@ pub fn workspace_name(workspace: u8, names: &[String]) -> String {
 }
 
 /// The menu of an icon: the commands of the overview menu that make sense without the map. A request has only two.
-pub fn menu_lines(entry: &Entry, is_on_top: bool, active: u8, names: &[String]) -> Vec<MenuLine> {
+/// `program`: the window is in the window list `AllWorkspaces`, and the workspace of its window rule or 0. None: no lines for the rules of the program.
+pub fn menu_lines(entry: &Entry, is_on_top: bool, active: u8, names: &[String], program: Option<(bool, u8)>) -> Vec<MenuLine> {
     let line = |text: &str, checked: bool, choice: MenuChoice| MenuLine { text: text.to_string(), checked, choice: Some(choice), nested: false };
     if entry.request {
         return vec![line(&format!("Go to {}", workspace_name(entry.workspace, names)), false, MenuChoice::Open), line("Dismiss", false, MenuChoice::Dismiss)];
@@ -225,6 +230,13 @@ pub fn menu_lines(entry: &Entry, is_on_top: bool, active: u8, names: &[String]) 
         line("Keep on top", is_on_top, MenuChoice::SetOnTop(!is_on_top)),
         line("Show on all workspaces", entry.everywhere, MenuChoice::SetEverywhere(!entry.everywhere)),
     ];
+    if let Some((is_everywhere, ruled)) = program {
+        lines.push(line("Always for this program", is_everywhere, MenuChoice::ProgramEverywhere));
+        if entry.workspace >= 1 {
+            let text = if ruled != 0 && ruled != entry.workspace { format!("Always open on {}", workspace_name(ruled, names)) } else { "Always open on this workspace".to_string() };
+            lines.push(line(&text, ruled != 0, MenuChoice::ProgramWorkspace));
+        }
+    }
     lines.extend((1..=8u8).filter(|workspace| *workspace != active).map(|workspace| MenuLine { text: workspace_name(workspace, names), checked: false, choice: Some(MenuChoice::MoveTo(workspace)), nested: true }));
     lines.push(MenuLine { text: String::new(), checked: false, choice: None, nested: false });
     lines.push(line("Close", false, MenuChoice::Close));
@@ -717,13 +729,17 @@ mod tests {
     fn the_menu_of_an_icon_has_the_commands_of_its_window() {
         let names: Vec<String> = ["Mail", "", "Code"].iter().map(|name| name.to_string()).collect();
         let window = Entry { window: Some(5), workspace: 1, request: false, minimized: false, focused: true, everywhere: true };
-        let lines = menu_lines(&window, false, 1, &names);
+        let lines = menu_lines(&window, false, 1, &names, None);
         let texts: Vec<&str> = lines.iter().map(|line| line.text.as_str()).collect();
         assert_eq!(texts, ["Minimize", "Keep on top", "Show on all workspaces", "Workspace 2", "Code", "Workspace 4", "Workspace 5", "Workspace 6", "Workspace 7", "Workspace 8", "", "Close"]);
         assert_eq!((lines[1].choice, lines[2].checked, lines[2].choice), (Some(MenuChoice::SetOnTop(true)), true, Some(MenuChoice::SetEverywhere(false))));
         assert!(lines[3..10].iter().all(|line| line.nested) && lines[4].choice == Some(MenuChoice::MoveTo(3)));
-        assert_eq!(menu_lines(&Entry { minimized: true, ..window }, true, 1, &names)[0].choice, Some(MenuChoice::Restore));
-        let request = menu_lines(&Entry { request: true, workspace: 3, ..window }, false, 1, &names);
+        assert_eq!(menu_lines(&Entry { minimized: true, ..window }, true, 1, &names, None)[0].choice, Some(MenuChoice::Restore));
+        let request = menu_lines(&Entry { request: true, workspace: 3, ..window }, false, 1, &names, Some((true, 3)));
+        // The rules of the program: on all workspaces, and the workspace where its new windows open.
+        let ruled = menu_lines(&window, false, 1, &names, Some((true, 3)));
+        assert_eq!(ruled[3..5].iter().map(|line| (line.text.as_str(), line.checked, line.choice)).collect::<Vec<_>>(), [("Always for this program", true, Some(MenuChoice::ProgramEverywhere)), ("Always open on Code", true, Some(MenuChoice::ProgramWorkspace))]);
+        assert_eq!(menu_lines(&window, false, 1, &names, Some((false, 0)))[4].text, "Always open on this workspace");
         assert_eq!(request.iter().map(|line| (line.text.as_str(), line.choice)).collect::<Vec<_>>(), [("Go to Code", Some(MenuChoice::Open)), ("Dismiss", Some(MenuChoice::Dismiss))]);
     }
 

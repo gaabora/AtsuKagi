@@ -1,6 +1,6 @@
 //! Workspaces: which window belongs to which of the eight workspaces, and the switch between them.
 //! It follows `plugins/Workspaces/WorkspaceSwitcher.ahk`. A backend lists, hides, shows and focuses the windows through `WorkspaceWindows`.
-//! Not here yet: the overview, the dock, the tray icon, and the action that puts a program on all workspaces.
+//! The window rules of the user are in `window_patterns.rs`; the program gives them to the switcher as `is_everywhere`, `is_ignored` and `rule_of`.
 
 use crate::action_text::Param;
 use crate::actions::{Action, ActionResult, Invocation, Module};
@@ -170,6 +170,12 @@ pub struct Switcher {
     pub on_log: Option<LogSink>,
     /// True for a root window of a program that the user wants on all workspaces.
     pub is_everywhere: Option<Box<dyn Fn(WindowId) -> bool>>,
+    /// True for a root window that no workspace manages (the window list `NotManaged`): it is never hidden or moved.
+    pub is_ignored: Option<Box<dyn Fn(WindowId) -> bool>>,
+    /// The workspace of a window rule of the user (the lists `OnWorkspace1` to `OnWorkspace8`), or 0. True reads the window again after its title changed.
+    pub rule_of: Option<Box<dyn Fn(WindowId, bool) -> u8>>,
+    /// A new root window without a rule, and when it came: its title can bring a rule, once.
+    rule_wait: HashMap<WindowId, u64>,
 }
 
 fn clamp(workspace: u8) -> u8 {
@@ -280,6 +286,9 @@ impl Switcher {
             on_request: None,
             on_log: None,
             is_everywhere: None,
+            is_ignored: None,
+            rule_of: None,
+            rule_wait: HashMap::new(),
         }
     }
 
@@ -327,6 +336,9 @@ impl Switcher {
         self.hidden.retain(|id, _| windows.exists(*id));
         let mut list = Vec::new();
         for mut window in windows.list() {
+            if self.is_ignored.as_ref().is_some_and(|is_ignored| is_ignored(window.root)) {
+                continue;
+            }
             if self.homes.get(&window.root) != Some(&0) && self.is_everywhere.as_ref().is_some_and(|is_everywhere| is_everywhere(window.root)) {
                 self.homes.insert(window.root, 0);
             }
@@ -366,6 +378,7 @@ impl Switcher {
         let root = self.windows.root_of(id);
         self.homes.insert(root, clamp(workspace));
         self.guesses.remove(&root);
+        self.rule_wait.remove(&root);
     }
 
     /// On all workspaces, or only on the active one again.
@@ -449,6 +462,7 @@ impl Switcher {
         // The user chose it: its workspace is no guess any more.
         if is_chosen {
             self.guesses.remove(&root);
+            self.rule_wait.remove(&root);
         }
         // A new window: it can be an old one of a program that started again.
         let is_new = !self.homes.contains_key(&root);
@@ -483,6 +497,15 @@ impl Switcher {
     pub fn on_title_changed(&mut self, id: WindowId) {
         let windows = self.windows.clone();
         let root = windows.root_of(id);
+        // A rule by the title: the window opened before its program gave it the title.
+        if let Some(came) = self.rule_wait.remove(&root) {
+            let ruled = self.rule_of.as_ref().filter(|_| windows.now_ms().saturating_sub(came) <= GUESS_MS && windows.exists(root)).map_or(0, |rule_of| rule_of(root, true));
+            if ruled != 0 && self.homes.get(&root).is_some_and(|home| *home != ruled) {
+                self.log(&format!("Window {root} ('{}') goes to workspace {ruled}: a window rule fits its new title", windows.title_of(root)));
+                self.move_window(root, ruled, None);
+                return;
+            }
+        }
         let Some(guess) = self.guesses.get(&root) else {
             return;
         };
@@ -737,6 +760,7 @@ impl Switcher {
     }
 
     /// The workspace of a new root window, in this order:
+    /// 0. A window rule of the user (`rule_of`). A title that comes later is checked once (`on_title_changed`).
     /// 1. A program started it whose windows are on workspaces (a debug run from an editor, a script from a terminal): the workspace of that program, see `parent_home`.
     /// 2. A closed window of the same program with the same title: its workspace and place. The system gives the windows of a program that started again new handles.
     /// 3. A closed window of the same program with another title (an editor first shows only its name): only when a program with several windows starts again or after a start of Haribol. `on_title_changed` can correct the guess.
@@ -749,6 +773,19 @@ impl Switcher {
             return *home;
         }
         let title = windows.title_of(root);
+        if let Some(rule_of) = &self.rule_of {
+            let ruled = rule_of(root, false);
+            if ruled != 0 {
+                self.log(&format!("Window {root} ({app}, '{title}') is on workspace {ruled}: a window rule of the user"));
+                self.homes.insert(root, ruled);
+                return ruled;
+            }
+            // Most windows never change their title in time: forget them in bulk.
+            if self.rule_wait.len() > 200 {
+                self.rule_wait.clear();
+            }
+            self.rule_wait.insert(root, windows.now_ms());
+        }
         if let Some(parent) = self.parent_home(process_id) {
             self.log(&format!("Window {root} ({app}, '{title}') is on workspace {parent}: the program that started it is there"));
             self.homes.insert(root, parent);
@@ -851,6 +888,8 @@ pub struct WorkspacesModule {
     /// Finds the active window or the window under the pointer for the actions that move a window.
     pub control: Rc<dyn WindowControl>,
     pub blocked_classes: Vec<String>,
+    /// Puts the program of a window into the window list `AllWorkspaces`, or takes it out. False when the window has no program. None: no action for it.
+    pub toggle_program: Option<Rc<dyn Fn(WindowId) -> bool>>,
 }
 
 /// The processes that started this one, the nearest first, at most ten. `info` gives the parent and the start time of a process, zeros when they are not readable. The chain ends before a process of `stops`.
@@ -937,7 +976,7 @@ impl Module for WorkspacesModule {
 
     fn actions(&self) -> Vec<Action> {
         // The action names of the Windows virtual desktops (`GoToDesktop` and others) are not here: the user does not want them.
-        vec![
+        let mut actions = vec![
             self.go("SwitchWorkspace", "Switch to a workspace. 1 is the top one, then clockwise to 8", vec![Param::optional("workspace", "1")], |invocation, _| number(invocation, "workspace", "SwitchWorkspace")),
             self.go("SwitchToNextWorkspace", "Switch to the next workspace", vec![], |_, active| Ok(neighbor(active, true))),
             self.go("SwitchToPrevWorkspace", "Switch to the workspace before this one", vec![], |_, active| Ok(neighbor(active, false))),
@@ -945,7 +984,17 @@ impl Module for WorkspacesModule {
             self.carry("GoWithWindowToWorkspace", "Go to a workspace and take the window there", vec![Param::required("workspace")], true, |invocation, _| number(invocation, "workspace", "GoWithWindowToWorkspace")),
             self.carry("GoWithWindowToNextWorkspace", "Go to the next workspace and take the window there", vec![], true, |_, active| Ok(neighbor(active, true))),
             self.carry("GoWithWindowToPrevWorkspace", "Go to the workspace before this one and take the window there", vec![], true, |_, active| Ok(neighbor(active, false))),
-        ]
+        ];
+        if let Some(toggle_program) = self.toggle_program.clone() {
+            let control = self.control.clone();
+            actions.push(Action {
+                name: "ToggleProgramEverywhere",
+                description: "Add the program of the window to the window list AllWorkspaces, or take it out. Its windows are then on all workspaces, also after a restart",
+                params: vec![window_param()],
+                handler: Box::new(move |invocation| -> ActionResult { Ok(target(control.as_ref(), &[], invocation).map_err(|problem| format!("ToggleProgramEverywhere: {problem}"))?.is_some_and(|window| toggle_program(window))) }),
+            });
+        }
+        actions
     }
 }
 
@@ -1202,7 +1251,7 @@ mod tests {
         desktop.open(1, 1);
         let switcher = Rc::new(RefCell::new(switcher));
         let mut registry = ActionRegistry::default();
-        registry.add_module(&WorkspacesModule { switcher: switcher.clone(), control: Rc::new(Pointer { desktop: desktop.clone() }), blocked_classes: Vec::new() }).unwrap();
+        registry.add_module(&WorkspacesModule { switcher: switcher.clone(), control: Rc::new(Pointer { desktop: desktop.clone() }), blocked_classes: Vec::new(), toggle_program: None }).unwrap();
         let run = |text: &str| registry.run(text, &Trigger::default());
         assert_eq!(run("SwitchWorkspace(1)"), Ok(false), "the active workspace needs no switch");
         assert_eq!(run("SwitchWorkspace(workspace=7)"), Ok(true));
@@ -1217,7 +1266,7 @@ mod tests {
         desktop.open(2, 2);
         let switcher = Rc::new(RefCell::new(switcher));
         let mut registry = ActionRegistry::default();
-        registry.add_module(&WorkspacesModule { switcher: switcher.clone(), control: Rc::new(Pointer { desktop: desktop.clone() }), blocked_classes: Vec::new() }).unwrap();
+        registry.add_module(&WorkspacesModule { switcher: switcher.clone(), control: Rc::new(Pointer { desktop: desktop.clone() }), blocked_classes: Vec::new(), toggle_program: None }).unwrap();
         let run = |text: &str| registry.run(text, &Trigger::default());
         assert_eq!(run("SwitchToPrevWorkspace"), Ok(true));
         assert_eq!(switcher.borrow().active(), 8, "before 1 comes 8");
@@ -1289,6 +1338,30 @@ mod tests {
         desktop.open_program(9, 202, "Other");
         switcher.read();
         assert_eq!(switcher.workspace_of(9), Some(1));
+    }
+
+    #[test]
+    fn a_window_rule_of_the_user_gives_the_workspace_also_by_a_later_title() {
+        let (desktop, mut switcher) = scene();
+        let titles = desktop.clone();
+        switcher.rule_of = Some(Box::new(move |root, _| match titles.title_of(root).as_str() {
+            "Mail" => 3,
+            "Music" => 6,
+            _ => 0,
+        }));
+        switcher.is_ignored = Some(Box::new(|root| root == 9));
+        desktop.open_program(1, 100, "Mail");
+        desktop.open_program(2, 101, "Loading");
+        desktop.open_program(9, 102, "Tool");
+        let list = switcher.read();
+        assert_eq!((switcher.workspace_of(1), switcher.workspace_of(2), list.len()), (Some(3), Some(1), 2), "window 9 is not managed");
+        desktop.set_title(2, "Music");
+        switcher.on_title_changed(2);
+        assert_eq!(switcher.workspace_of(2), Some(6));
+        // Only once: the next title is a file of the user.
+        desktop.set_title(2, "Mail");
+        switcher.on_title_changed(2);
+        assert_eq!(switcher.workspace_of(2), Some(6));
     }
 
     #[test]

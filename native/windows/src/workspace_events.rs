@@ -12,6 +12,7 @@ use std::time::Duration;
 
 const EVENT_SYSTEM_FOREGROUND: u32 = 0x0003;
 const EVENT_OBJECT_NAMECHANGE: u32 = 0x800C;
+const EVENT_OBJECT_SHOW: u32 = 0x8002;
 /// How often Workspaces looks at the places of the windows and at the monitors.
 const TICK: Duration = Duration::from_secs(5);
 
@@ -23,10 +24,18 @@ static QUIT_SENDER: Mutex<Option<mpsc::Sender<InputMessage>>> = Mutex::new(None)
 
 unsafe extern "system" fn on_event(_hook: isize, event: u32, hwnd: Hwnd, object: i32, child: i32, _thread: u32, _time: u32) {
     // Only the window itself, not its scroll bars, text cursor or list items. A title is only of interest for a top-level window.
-    if hwnd == 0 || object != 0 || child != 0 || (event == EVENT_OBJECT_NAMECHANGE && !crate::is_top_level(hwnd as WindowId)) {
+    if hwnd == 0 || object != 0 || child != 0 || (event != EVENT_SYSTEM_FOREGROUND && !crate::is_top_level(hwnd as WindowId)) {
         return;
     }
-    let message = if event == EVENT_SYSTEM_FOREGROUND { InputMessage::Foreground(hwnd as WindowId) } else { InputMessage::TitleChanged(hwnd as WindowId) };
+    // No window rule is for a window of Haribol itself, as WINEVENT_SKIPOWNPROCESS in the AutoHotkey version.
+    if event == EVENT_OBJECT_SHOW && crate::workspace_windows::process_of(hwnd) == std::process::id() {
+        return;
+    }
+    let message = match event {
+        EVENT_SYSTEM_FOREGROUND => InputMessage::Foreground(hwnd as WindowId),
+        EVENT_OBJECT_SHOW => InputMessage::Shown(hwnd as WindowId),
+        _ => InputMessage::TitleChanged(hwnd as WindowId),
+    };
     SENDER.with(|sender| {
         if let Some(sender) = sender.borrow().as_ref() {
             let _ = sender.send(message);
@@ -78,7 +87,7 @@ impl WorkspaceEvents {
         let thread = std::thread::spawn(move || unsafe {
             SENDER.with(|slot| *slot.borrow_mut() = Some(sender));
             // 0 = out of context: Windows sends the events to this thread and loads nothing into other programs.
-            let hooks = [EVENT_SYSTEM_FOREGROUND, EVENT_OBJECT_NAMECHANGE].map(|event| SetWinEventHook(event, event, 0, on_event, 0, 0, 0));
+            let hooks = [EVENT_SYSTEM_FOREGROUND, EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_SHOW].map(|event| SetWinEventHook(event, event, 0, on_event, 0, 0, 0));
             let _ = ready_sender.send(hooks.iter().all(|hook| *hook != 0).then(|| GetCurrentThreadId()));
             let mut message = Message::default();
             while hooks.iter().all(|hook| *hook != 0) && GetMessageW(&mut message, 0, 0, 0) > 0 {}
