@@ -2,14 +2,14 @@
 //! It has its own thread, because Windows gives mouse clicks only to a thread that reads messages. The main thread gives it a scene; it tells the main thread what the user clicked.
 //! The window never takes the focus (WS_EX_NOACTIVATE), and its empty pixels let the clicks through.
 
-use crate::api::{DispatchMessageW, GetWindowRect, Hwnd, IsZoomed, Message, MsgWaitForMultipleObjects, NativeRect, PeekMessageW, PM_REMOVE, QS_ALLINPUT};
+use crate::api::{DispatchMessageW, GetAncestor, GetWindowLongPtrW, GetWindowRect, Hwnd, IsWindow, GA_ROOTOWNER, IsZoomed, GWL_EXSTYLE, WS_EX_TOPMOST, Message, MsgWaitForMultipleObjects, NativeRect, PeekMessageW, PM_REMOVE, QS_ALLINPUT};
 use crate::input::InputMessage;
 use crate::input_api::{GetCurrentThreadId, PostThreadMessageW, WM_QUIT};
 use crate::paint::{Canvas, IconPicture, WorkspacePicture};
 use crate::paint_api::*;
-use crate::window_api::{CreateWindowExW, DestroyWindow, GetCursorPos, GetForegroundWindow, Point, PostMessageW, SendMessageTimeoutW, SMTO_ABORTIFHUNG, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW};
+use crate::window_api::{CreateWindowExW, DestroyWindow, GetCursorPos, GetForegroundWindow, Point, PostMessageW, SendMessageTimeoutW, SetWindowPos, SMTO_ABORTIFHUNG, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW};
 use crate::thumbnail::Thumbnail;
-use haribol_core::dock::{mark_place, PREVIEW_DELAY_MS, menu_lines, DeskColor, MenuChoice, Edge, Entry, Frame, Layout, Look, Reveal, Settings, Step, BOUNCE_MS, LABEL_HEIGHT, LABEL_WIDTH};
+use haribol_core::dock::{fit_picture, mark_place, put_back_under, PREVIEW_DELAY_MS, menu_lines, DeskColor, MenuChoice, Edge, Entry, Frame, Layout, Look, Reveal, Settings, Step, BOUNCE_MS, LABEL_HEIGHT, LABEL_WIDTH};
 use haribol_core::window_color::mix;
 use haribol_core::workspaces::Monitor;
 use haribol_core::WindowId;
@@ -88,6 +88,8 @@ pub enum DockEvent {
     Shown,
     /// A click on a window of the active workspace.
     Window(WindowId),
+    /// Stage view: a click on the picture of a window. The window gets the focus and is never minimized.
+    Focus(WindowId),
     /// A click on a request.
     Request(WindowId),
     Overview,
@@ -177,6 +179,40 @@ fn is_full_screen(hwnd: Hwnd, monitor: (i32, i32, i32, i32)) -> bool {
     unsafe { GetWindowRect(hwnd, &mut rect) != 0 && rect.left <= monitor.0 && rect.top <= monitor.1 && rect.right >= monitor.2 && rect.bottom >= monitor.3 }
 }
 
+/// The icon of a window, or a tile of the window color with the first letter of the title. A minimized window is pale.
+fn draw_window_icon(canvas: &mut Canvas, picture: Option<&IconPicture>, is_minimized: bool, icon: &haribol_core::dock::Box, grown: f64, title: &str, color: u32) {
+    if let Some(picture) = picture {
+        canvas.draw_image(if is_minimized && picture.pale != 0 { picture.pale } else { picture.image }, icon.left, icon.top, icon.width, icon.height);
+        return;
+    }
+    let alpha = if is_minimized { 0x7300_0000 } else { 0xFF00_0000 };
+    canvas.fill_round_gradient(icon.left, icon.top, icon.width, icon.height, grown * 0.22, alpha | lighter(color), alpha | color);
+    let letter: String = title.chars().take(1).collect();
+    canvas.draw_text(&letter, icon.left, icon.top, icon.width, icon.height, alpha | 0xFF_FFFF, (grown * 0.5).round() as i32, true, true);
+}
+
+/// On top of all windows.
+fn is_pinned(window: WindowId) -> bool {
+    unsafe { GetWindowLongPtrW(window as Hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST != 0 }
+}
+
+/// Directly under `above` in the order of the windows, or above the other windows for 0. Without a focus change, a move or a new size. A program that does not answer is never waited for.
+fn put_under(window: WindowId, above: Hwnd) {
+    unsafe {
+        // An empty message tells if the program answers now. IsHungAppWindow says so only after 5 seconds, and the dock would stand still so long.
+        let mut result = 0usize;
+        let answers = SendMessageTimeoutW(window as Hwnd, 0, 0, 0, SMTO_ABORTIFHUNG, 50, &mut result) != 0;
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | if answers { 0 } else { SWP_ASYNCWINDOWPOS };
+        SetWindowPos(window as Hwnd, above, 0, 0, 0, 0, flags);
+    }
+}
+
+/// The windows under the windows on top of all, the top one first. Hidden windows too, so a window can go back exactly under the window that was above it.
+fn z_order() -> Vec<WindowId> {
+    // One list from Windows: a walk with GetWindow stops at a window that closes in the meantime.
+    crate::list_windows().into_iter().filter(|window| !is_pinned(*window)).collect()
+}
+
 pub(crate) fn icon_of(window: WindowId) -> isize {
     let mut icon = 0usize;
     unsafe {
@@ -249,6 +285,11 @@ struct Painter {
     hovered: Option<usize>,
     hovered_since: Instant,
     card: Option<Card>,
+    /// Stage view: the live picture of each window on the dock while the dock is open.
+    thumbnails: HashMap<WindowId, Thumbnail>,
+    /// Stage view: the window that came above the others, and the order of the windows from before the first one, the top one first.
+    peek: Option<WindowId>,
+    stack: Vec<WindowId>,
 }
 
 /// The card with the title and the live picture of a window, next to its icon. A drop takes it away.
@@ -271,7 +312,7 @@ impl Drop for Card {
 impl Painter {
     fn new(hwnd: Hwnd, shared: Arc<Mutex<Shared>>, sender: mpsc::Sender<InputMessage>, shell_message: u32) -> Painter {
         let slide = Slide { from: 0.0, to: 0.0, start: Instant::now(), duration_ms: 0.0 };
-        Painter { hwnd, shared, sender, shell_message, scene: DockScene::default(), version: 0, reveal: Reveal::default(), layout: None, canvas: None, frame: None, icons: HashMap::new(), colors: HashMap::new(), slide, hover: 0.0, is_visible: false, painted: String::new(), mark: 0, marked: None, hovered: None, hovered_since: Instant::now(), card: None }
+        Painter { hwnd, shared, sender, shell_message, scene: DockScene::default(), version: 0, reveal: Reveal::default(), layout: None, canvas: None, frame: None, icons: HashMap::new(), colors: HashMap::new(), slide, hover: 0.0, is_visible: false, painted: String::new(), mark: 0, marked: None, hovered: None, hovered_since: Instant::now(), card: None, thumbnails: HashMap::new(), peek: None, stack: Vec::new() }
     }
 
     fn tell(&self, event: DockEvent) {
@@ -285,6 +326,7 @@ impl Painter {
             MsgWaitForMultipleObjects(0, std::ptr::null(), 0, wait, QS_ALLINPUT);
             while PeekMessageW(&mut message, 0, 0, 0, PM_REMOVE) != 0 {
                 if message.message == WM_QUIT {
+                    self.end_peek(false);
                     if self.mark != 0 {
                         DestroyWindow(self.mark);
                     }
@@ -344,6 +386,73 @@ impl Painter {
                 };
             }
         }
+        self.sync_thumbnails();
+    }
+
+    /// Stage view: each window has its live picture on the dock while the dock is open. Windows has no picture of a minimized window.
+    fn sync_thumbnails(&mut self) {
+        if !self.scene.settings.is_stage || self.slide.to == 0.0 {
+            self.thumbnails.clear();
+            self.end_peek(false);
+            return;
+        }
+        let used: Vec<WindowId> = self.scene.entries.iter().filter(|entry| !entry.minimized).filter_map(|entry| entry.window).collect();
+        self.thumbnails.retain(|window, _| used.contains(window));
+        for window in used {
+            if !self.thumbnails.contains_key(&window) {
+                if let Some(picture) = Thumbnail::register(self.hwnd as WindowId, window) {
+                    self.thumbnails.insert(window, picture);
+                }
+            }
+        }
+    }
+
+    /// Stage view: the window under the pointer comes above the other windows after the pointer rests on its picture; after that the next one comes at once, so nothing blinks between them.
+    fn update_peek(&mut self, hovered: Option<Entry>) {
+        let Some(window) = hovered.filter(|entry| !entry.request && !entry.minimized).and_then(|entry| entry.window) else {
+            self.end_peek(false);
+            return;
+        };
+        if Some(window) != self.peek && (self.peek.is_some() || self.hovered_since.elapsed().as_millis() as u64 >= self.scene.settings.stage_delay_ms) {
+            let previous = self.peek;
+            if self.stack.is_empty() {
+                self.stack = z_order();
+            }
+            // The new one comes first, so the windows below never show between the two. A window on top of all stays where it is.
+            if !is_pinned(window) {
+                put_under(window, 0);
+            }
+            self.peek = Some(window);
+            if let Some(previous) = previous {
+                self.put_back(previous);
+            }
+        }
+    }
+
+    /// `is_kept`: the user clicked the window, so it stays in front. A window that got the focus in the meantime stays too.
+    fn end_peek(&mut self, is_kept: bool) {
+        if let Some(window) = self.peek {
+            if !is_kept && unsafe { GetForegroundWindow() } != window as Hwnd {
+                self.put_back(window);
+            }
+        }
+        self.peek = None;
+        self.stack.clear();
+    }
+
+    fn put_back(&self, window: WindowId) {
+        let is_usable = |id: WindowId| unsafe { IsWindow(id as Hwnd) } != 0 && !is_pinned(id);
+        if !is_usable(window) {
+            return;
+        }
+        // The dialogs and hidden windows of a window come forward with it. Under one of them the window would stay in front.
+        let is_free = |id: WindowId| {
+            let root = unsafe { GetAncestor(id as Hwnd, GA_ROOTOWNER) } as WindowId;
+            is_usable(id) && root != window && Some(root) != self.peek
+        };
+        if let Some(above) = put_back_under(&self.stack, window, self.peek, is_free) {
+            put_under(window, above as Hwnd);
+        }
     }
 
     fn start_slide(&mut self, target: f64, immediate: bool) {
@@ -374,6 +483,7 @@ impl Painter {
             Step::Show => {
                 self.tell(DockEvent::Shown);
                 self.start_slide(1.0, false);
+                self.sync_thumbnails();
             }
             Step::Hide => self.start_slide(0.0, false),
             Step::HideNow => self.start_slide(0.0, true),
@@ -389,6 +499,7 @@ impl Painter {
             self.hover = 0.0;
             self.frame = None;
             (self.hovered, self.card) = (None, None);
+            self.sync_thumbnails();
             return false;
         }
         let target = if is_inside && layout.grow > 1.0 { 1.0 } else { 0.0 };
@@ -406,12 +517,15 @@ impl Painter {
         }
         if hovered != self.hovered {
             (self.hovered, self.hovered_since, self.card) = (hovered, Instant::now(), None);
-        } else if self.card.is_none() && !is_sliding {
+        } else if self.card.is_none() && !is_sliding && !layout.is_stage {
             // The pointer rests on the icon of a window: a card with its live picture comes. A new request shows its card also without the pointer.
             let rested = hovered.filter(|_| self.hovered_since.elapsed().as_millis() as u64 >= PREVIEW_DELAY_MS).map(|place| (place, false));
             if let Some((place, is_auto)) = rested.or(newest.map(|place| (place, true))) {
                 self.show_card(&layout, &frame, place, is_auto, bounds);
             }
+        }
+        if layout.is_stage {
+            self.update_peek(hovered.and_then(|place| self.scene.entries.get(place).copied()));
         }
         let label = hovered.or(newest).filter(|_| self.card.is_none());
         let key = format!("{:.3}|{:.2}|{}|{:.2}|{:?}", self.slide.value(), self.hover, if self.hover > 0.0 { point.0.round() } else { -1.0 }, jump, label);
@@ -444,28 +558,35 @@ impl Painter {
         let mut label_place = None;
         for (place, (entry, (start, grown))) in self.scene.entries.iter().zip(&frame.icons).enumerate() {
             let lift = if entry.request && entry.window == self.scene.newest { jump * size * 0.6 } else { 0.0 };
-            let icon = layout.canvas_box(*start, frame.away + pad + lift, *grown, *grown);
+            // A picture of the Stage view is longer and wider than an icon. The overview button among the pictures is in the middle across the panel.
+            let is_picture = layout.is_stage && entry.window.is_some();
+            let across = if is_picture { f64::from(layout.picture.1) } else { *grown };
+            let offset = if layout.is_stage { (f64::from(layout.picture.1) - across) / 2.0 } else { 0.0 };
+            let icon = layout.canvas_box(*start, frame.away + pad + lift + offset, *grown, across);
             let text = self.scene.labels.get(place).map(String::as_str).unwrap_or_default();
             let color = entry.window.and_then(|window| self.colors.get(&window)).copied().unwrap_or(ACCENT);
             match entry.window {
                 None => canvas.draw_workspace_picture(WorkspacePicture::OverviewButton, entry.workspace, tile_color, icon.left, icon.top, *grown),
-                Some(window) => match self.icons.get(&window) {
-                    Some(picture) => canvas.draw_image(if entry.minimized && picture.pale != 0 { picture.pale } else { picture.image }, icon.left, icon.top, icon.width, icon.height),
-                    None => {
-                        // A tile with the first letter of the title. A minimized window is pale.
-                        let alpha = if entry.minimized { 0x7300_0000 } else { 0xFF00_0000 };
-                        canvas.fill_round_gradient(icon.left, icon.top, icon.width, icon.height, grown * 0.22, alpha | lighter(color), alpha | color);
-                        let letter: String = text.chars().take(1).collect();
-                        canvas.draw_text(&letter, icon.left, icon.top, icon.width, icon.height, alpha | 0xFF_FFFF, (grown * 0.5).round() as i32, true, true);
+                Some(window) if is_picture => {
+                    // A dark card with the live picture of the window, a light rim for the active one. A minimized window, or one without a picture, has its icon there.
+                    canvas.fill_round(icon.left, icon.top, icon.width, icon.height, 6.0, 0xFF2A_2A31);
+                    canvas.stroke_round(icon.left + 0.5, icon.top + 0.5, icon.width - 1.0, icon.height - 1.0, 6.0, if entry.focused { 0xB0FF_FFFF } else { 0x30FF_FFFF }, 1.0);
+                    let place = self.thumbnails.get(&window).and_then(|picture| Some((picture, fit_picture(picture.source_size(), (icon.left + 3.0, icon.top + 3.0, icon.width - 6.0, icon.height - 6.0))?)));
+                    let is_shown = place.is_some_and(|(picture, (left, top, width, height))| picture.show(haribol_core::Rect { left, top, width, height }, None, frame.fade));
+                    if !is_shown {
+                        let side = icon.width.min(icon.height) * 0.55;
+                        let middle = haribol_core::dock::Box { left: icon.left + (icon.width - side) / 2.0, top: icon.top + (icon.height - side) / 2.0, width: side, height: side };
+                        draw_window_icon(canvas, self.icons.get(&window), entry.minimized, &middle, side, text, color);
                     }
-                },
+                }
+                Some(window) => draw_window_icon(canvas, self.icons.get(&window), entry.minimized, &icon, *grown, text, color),
             }
             if entry.focused {
                 let dot = layout.canvas_box(start + grown / 2.0 - 2.5, frame.away + pad / 2.0 - 2.5, 5.0, 5.0);
                 canvas.fill_round(dot.left, dot.top, 5.0, 5.0, 2.5, 0xFF00_0000 | lighter(color));
             }
             if label == Some(place) {
-                label_place = Some((start + grown / 2.0, frame.away + pad + lift + grown + 8.0, text.to_string(), entry.request.then_some(color)));
+                label_place = Some((start + grown / 2.0, frame.away + pad + lift + across + 8.0, text.to_string(), entry.request.then_some(color)));
             }
         }
         if self.scene.entries.is_empty() {
@@ -571,6 +692,8 @@ impl Painter {
         };
         let is_on_top = unsafe { crate::api::GetWindowLongPtrW(window as Hwnd, crate::api::GWL_EXSTYLE) & crate::api::WS_EX_TOPMOST != 0 };
         self.card = None;
+        // The menu stops the steps of the dock, so the window goes back first.
+        self.end_peek(false);
         let lines = menu_lines(&entry, is_on_top, self.scene.active, &self.scene.names);
         let chosen = unsafe {
             let (menu, targets) = (CreatePopupMenu(), CreatePopupMenu());
@@ -618,6 +741,11 @@ impl Painter {
         match entry.window {
             None => self.tell(DockEvent::Overview),
             Some(window) if entry.request => self.tell(DockEvent::Request(window)),
+            Some(window) if self.scene.settings.is_stage => {
+                // The window that came forward stays there and gets the focus.
+                self.end_peek(self.peek == Some(window));
+                self.tell(DockEvent::Focus(window));
+            }
             Some(window) => self.tell(DockEvent::Window(window)),
         }
         if entry.window.is_none() || entry.request {
@@ -631,7 +759,7 @@ impl Painter {
 pub fn settings_of(get: impl Fn(&str) -> Option<String>) -> Settings {
     let number = |name: &str, default: i32, least: i32, most: i32| get(name).and_then(|text| text.trim().parse::<i32>().ok()).unwrap_or(default).clamp(least, most);
     let flag = |name: &str, default: bool| get(name).map_or(default, |text| !matches!(text.trim().to_ascii_lowercase().as_str(), "0" | "false" | ""));
-    Settings { edge: Edge::from_name(&get("DockEdge").unwrap_or_default()), size: number("DockIconSize", 40, 16, 64), auto_hide: flag("DockAutoHide", true), magnify: number("DockMagnify", 150, 100, 300), overview_button: flag("DockOverviewButton", true), desk_color: DeskColor::from_name(&get("DockDeskColor").unwrap_or_default()) }
+    Settings { edge: Edge::from_name(&get("DockEdge").unwrap_or_default()), size: number("DockIconSize", 40, 16, 64), auto_hide: flag("DockAutoHide", true), magnify: number("DockMagnify", 150, 100, 300), overview_button: flag("DockOverviewButton", true), is_stage: get("DockView").is_some_and(|view| view.trim().eq_ignore_ascii_case("Stage")), stage_size: number("DockStageSize", 160, 80, 320), stage_delay_ms: number("DockStageDelay", 200, 0, 1000) as u64, desk_color: DeskColor::from_name(&get("DockDeskColor").unwrap_or_default()) }
 }
 
 #[cfg(test)]
@@ -652,8 +780,10 @@ mod tests {
             "DockEdge" => Some("Bottom".to_string()),
             "DockIconSize" => Some("200".to_string()),
             "DockAutoHide" => Some("0".to_string()),
+            "DockView" => Some("stage".to_string()),
+            "DockStageSize" => Some("40".to_string()),
             _ => None,
         });
-        assert_eq!(settings, Settings { edge: Edge::Bottom, size: 64, auto_hide: false, magnify: 150, overview_button: true, desk_color: DeskColor::Icon });
+        assert_eq!(settings, Settings { edge: Edge::Bottom, size: 64, auto_hide: false, magnify: 150, overview_button: true, desk_color: DeskColor::Icon, is_stage: true, stage_size: 80, stage_delay_ms: 200 });
     }
 }

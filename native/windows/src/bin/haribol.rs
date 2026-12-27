@@ -293,6 +293,11 @@ fn run() -> Result<(), String> {
                     Ok(())
                 }
             }
+            InputMessage::Dock(DockEvent::Focus(id)) => {
+                space_windows.note_hotkey();
+                space_windows.focus(Some(id));
+                Ok(())
+            }
             // The user goes to the workspace of the window. The window can be on another workspace now.
             InputMessage::Dock(DockEvent::Request(id)) => {
                 let wanted = requests.borrow().list().iter().find(|request| request.window == id).map(|request| request.workspace);

@@ -3,7 +3,7 @@
 //! Not here yet: the Stage view with live pictures, the preview of a window, the menu.
 
 use crate::workspaces::{Monitor, Placed};
-use crate::WindowId;
+use crate::{Rect, WindowId};
 use std::collections::HashMap;
 
 /// The pointer rests this long at the edge before the dock comes, so a quick way to a tab or a menu at the edge does not open it.
@@ -101,6 +101,12 @@ pub struct Settings {
     pub overview_button: bool,
     /// Where the color of the active workspace shows.
     pub desk_color: DeskColor,
+    /// `DockView` Stage: live pictures of the windows in place of icons, and the window under the pointer comes above the others for a moment.
+    pub is_stage: bool,
+    /// Stage view: the width of a picture in pixels.
+    pub stage_size: i32,
+    /// Stage view: the pointer rests this long on a picture before its window comes forward.
+    pub stage_delay_ms: u64,
 }
 
 /// `DockDeskColor`: the color that the user gave to the active workspace shows on its tile of the overview button, or as a light tint and rim of the dock, or not at all.
@@ -232,7 +238,7 @@ pub fn tile_of(workspace: u8) -> Option<(u8, u8)> {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { edge: Edge::Left, size: 40, auto_hide: true, magnify: 150, overview_button: true, desk_color: DeskColor::Icon }
+        Settings { edge: Edge::Left, size: 40, auto_hide: true, magnify: 150, overview_button: true, desk_color: DeskColor::Icon, is_stage: false, stage_size: 160, stage_delay_ms: 200 }
     }
 }
 
@@ -370,6 +376,9 @@ pub struct Layout {
     pub separator: i32,
     pub thickness: i32,
     pub radius: i32,
+    pub is_stage: bool,
+    /// Stage view: the size of the picture of a window along the edge and across it. Icons view: the size of an icon two times.
+    pub picture: (i32, i32),
     /// The size of the canvas along the edge and away from it.
     pub along: i32,
     pub away: i32,
@@ -404,6 +413,41 @@ impl Frame {
     }
 }
 
+/// Stage view: a picture has the shape of the monitor and is `stage_size` wide. With many windows the pictures get smaller, so that all of them fit along the edge. Answers the size along the edge and across it.
+fn fit_pictures(settings: &Settings, entries: &[Entry], area: Rect, pad: i32, gap: i32) -> (i32, i32) {
+    let is_vertical = settings.edge.is_vertical();
+    let width = f64::from(settings.stage_size);
+    let height = width * f64::from(area.height) / f64::from(area.width.max(1));
+    let (mut along, mut across) = if is_vertical { (height, width) } else { (width, height) };
+    let (mut fixed, mut count) = (2 * pad, 0);
+    for (place, entry) in entries.iter().enumerate() {
+        fixed += if place > 0 { gap } else { 0 } + if starts_group(entries, place) { 2 * gap + 1 } else { 0 } + if entry.window.is_none() { settings.size } else { 0 };
+        count += i32::from(entry.window.is_some());
+    }
+    let room = if is_vertical { area.height } else { area.width - LABEL_WIDTH } - 40;
+    if count > 0 && f64::from(fixed) + f64::from(count) * along > f64::from(room) {
+        let scale = (f64::from(room - fixed) / (f64::from(count) * along)).max(0.2);
+        (along, across) = (along * scale, across * scale);
+    }
+    (round(along), round(across).max(settings.size))
+}
+
+/// The biggest place for a picture of this size inside the room, in the same shape and in the middle. `room` and the answer have left, top, width and height.
+pub fn fit_picture(source: (i32, i32), room: (f64, f64, f64, f64)) -> Option<(i32, i32, i32, i32)> {
+    if source.0 <= 0 || source.1 <= 0 || room.2 < 1.0 || room.3 < 1.0 {
+        return None;
+    }
+    let scale = (room.2 / f64::from(source.0)).min(room.3 / f64::from(source.1));
+    let (width, height) = (f64::from(source.0) * scale, f64::from(source.1) * scale);
+    Some((round(room.0 + (room.2 - width) / 2.0), round(room.1 + (room.3 - height) / 2.0), round(width).max(1), round(height).max(1)))
+}
+
+/// Stage view: where a window goes after it came above the others for a moment. `stack` is the order of the windows from before, the top one first. The answer is the window that it goes directly under: the nearest window that was above it and that can still take it (`is_usable`), else the window that came forward now (`peeked`). None: it stays.
+pub fn put_back_under(stack: &[WindowId], window: WindowId, peeked: Option<WindowId>, is_usable: impl Fn(WindowId) -> bool) -> Option<WindowId> {
+    let place = stack.iter().position(|stacked| *stacked == window)?;
+    stack[..place].iter().rev().copied().find(|above| Some(*above) != peeked && is_usable(*above)).or(peeked.filter(|peeked| *peeked != window))
+}
+
 /// A group starts at the first window after the overview button and at the first request.
 pub fn starts_group(entries: &[Entry], place: usize) -> bool {
     place > 0 && (entries[place - 1].window.is_none() || (entries[place].request && !entries[place - 1].request))
@@ -417,21 +461,24 @@ impl Layout {
     /// The window has room for the grown icons, the bounce and a label; its empty pixels let the clicks through.
     pub fn new(settings: &Settings, entries: &[Entry], monitor: &Monitor) -> Layout {
         let (edge, size) = (settings.edge, settings.size);
-        let grow = (f64::from(settings.magnify) / 100.0).max(1.0);
+        let is_stage = settings.is_stage;
+        let grow = if is_stage { 1.0 } else { (f64::from(settings.magnify) / 100.0).max(1.0) };
         let (pad, gap) = (round(f64::from(size) * 0.2), round(f64::from(size) * 0.18));
         let separator = 2 * gap + 1;
-        let thickness = size + 2 * pad;
+        let (area, is_vertical) = (monitor.work_area, edge.is_vertical());
+        let picture = if is_stage { fit_pictures(settings, entries, area, pad, gap) } else { (size, size) };
+        let thickness = picture.1 + 2 * pad;
         let mut rest = Vec::new();
         let mut cursor = pad;
         for place in 0..entries.len() {
             if starts_group(entries, place) {
                 cursor += separator;
             }
-            rest.push(f64::from(cursor) + f64::from(size) / 2.0);
-            cursor += size + gap;
+            let length = if is_stage && entries[place].window.is_some() { picture.0 } else { size };
+            rest.push(f64::from(cursor) + f64::from(length) / 2.0);
+            cursor += length + gap;
         }
         let rest_length = if entries.is_empty() { 2 * pad + 100 } else { cursor - gap + pad };
-        let (area, is_vertical) = (monitor.work_area, edge.is_vertical());
         let along = (rest_length + round(f64::from(size) * (grow - 1.0) * 2.6) + if is_vertical { 40 } else { LABEL_WIDTH }).min(if is_vertical { area.height } else { area.width });
         let away = MARGIN + thickness + round(f64::from(size) * (grow - 1.0)) + round(f64::from(size) * 0.6) + 12 + if is_vertical { LABEL_WIDTH } else { LABEL_HEIGHT + 8 };
         let (width, height) = if is_vertical { (away, along) } else { (along, away) };
@@ -443,7 +490,7 @@ impl Layout {
         };
         let rest_start = f64::from(along - rest_length) / 2.0;
         rest.iter_mut().for_each(|middle| *middle += rest_start);
-        Layout { edge, size, grow, pad, gap, separator, thickness, radius: round(f64::from(thickness) * 0.3), along, away, place, panel: (rest_start, f64::from(rest_length)), rest }
+        Layout { edge, size, grow, pad, gap, separator, thickness, radius: if is_stage { 14 } else { round(f64::from(thickness) * 0.3) }, is_stage, picture, along, away, place, panel: (rest_start, f64::from(rest_length)), rest }
     }
 
     /// A box given along the edge and away from it, on the canvas.
@@ -484,7 +531,11 @@ impl Layout {
     pub fn frame(&self, entries: &[Entry], slide: f64, hover: f64, pointer: Option<f64>) -> Frame {
         let (size, gap, pad) = (f64::from(self.size), f64::from(self.gap), f64::from(self.pad));
         // Icons near the pointer grow, along a bell curve over about three icons.
-        let grown = |place: usize| pointer.map_or(size, |pointer| size * (1.0 + (self.grow - 1.0) * hover * (-((self.rest[place] - pointer) / (size * 1.5)).powi(2)).exp()));
+        let grown = |place: usize| {
+            // A picture of the Stage view is longer than an icon.
+            let length = if self.is_stage && entries[place].window.is_some() { f64::from(self.picture.0) } else { size };
+            pointer.map_or(length, |pointer| length * (1.0 + (self.grow - 1.0) * hover * (-((self.rest[place] - pointer) / (size * 1.5)).powi(2)).exp()))
+        };
         let sizes: Vec<f64> = (0..entries.len().min(self.rest.len())).map(grown).collect();
         let separators = (0..sizes.len()).filter(|place| starts_group(entries, *place)).count();
         let total = if sizes.is_empty() { self.panel.1 } else { 2.0 * pad + sizes.iter().sum::<f64>() + gap * (sizes.len() - 1) as f64 + f64::from(self.separator) * separators as f64 };
@@ -638,6 +689,25 @@ mod tests {
         // A high window stays inside the room, and the card stays on the monitor.
         let high = layout.preview(5.0, Some((400, 1000)), false, (0, 400, 1920, 1080));
         assert_eq!((high.picture, high.card.1 >= 400), (Some((10 + (300 - 80) / 2, 32, 80, 200)), true));
+
+        // Stage view: pictures in the shape of the monitor, no growth; the overview button keeps its size.
+        let stage = Layout::new(&Settings { is_stage: true, ..Settings::default() }, &entries, &monitor);
+        assert_eq!((stage.picture, stage.grow, stage.thickness, stage.radius), ((87, 160), 1.0, 160 + 16, 14));
+        let still = stage.frame(&entries, 1.0, 0.0, None);
+        assert_eq!((still.icons[0].1, still.icons[1].1, still.icons[3].1), (40.0, 87.0, 87.0));
+        assert_eq!(stage.rest[1] - stage.rest[0], 20.0 + 7.0 + 15.0 + 43.5);
+        // Many windows: the pictures get smaller, so all of them fit along the edge.
+        let many: Vec<_> = (1..=20).map(|id| placed(id, id, 1)).collect();
+        let many = Order::default().entries(&many, 1, None, &[], true);
+        let tight = Layout::new(&Settings { is_stage: true, ..Settings::default() }, &many, &monitor);
+        assert!(tight.picture.0 < 87 && tight.picture.0 >= 17 && tight.along <= 1040 && tight.picture.1 >= 40);
+        assert_eq!(fit_picture((1600, 900), (10.0, 20.0, 98.0, 154.0)), Some((10, 69, 98, 55)));
+        assert_eq!(fit_picture((0, 900), (10.0, 20.0, 98.0, 154.0)), None);
+        // A window goes back under the nearest window that was above it. The top one goes under the one that came forward.
+        assert_eq!(put_back_under(&[5, 6, 7, 8], 7, Some(8), |id| id != 6), Some(5));
+        assert_eq!(put_back_under(&[5, 6, 7, 8], 5, Some(8), |_| true), Some(8));
+        assert_eq!(put_back_under(&[5, 6, 7, 8], 6, Some(5), |_| true), Some(5), "under the one that came forward, when nothing else was above");
+        assert_eq!((put_back_under(&[5, 6], 5, None, |_| true), put_back_under(&[5, 6], 9, Some(5), |_| true)), (None, None));
 
         let bottom = Layout::new(&Settings { edge: Edge::Bottom, magnify: 100, ..Settings::default() }, &entries, &monitor);
         assert_eq!((bottom.along, bottom.away, bottom.place), (527, 130, ((1920 - 527) / 2, 1040 - 130, 527, 130)));
