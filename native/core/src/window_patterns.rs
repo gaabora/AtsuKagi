@@ -318,14 +318,25 @@ impl Rules {
     /// `get` gives the text of a list, None when there is none.
     pub fn new(get: impl Fn(&str) -> Option<String>) -> Rules {
         let mut rules = Rules { built_in: parse_list(BUILT_IN), ..Rules::default() };
+        rules.read_again(get);
+        rules
+    }
+
+    /// The config changed. True when one of the lists has a new text. The windows that already got their close request stay known.
+    pub fn read_again(&mut self, get: impl Fn(&str) -> Option<String>) -> bool {
+        let mut texts = HashMap::new();
         let names = [EVERYWHERE_LIST.to_string(), IGNORE_LIST.to_string(), CLOSE_LIST.to_string()].into_iter().chain((1..=8).map(workspace_list));
         for name in names {
             if let Some(text) = get(&name) {
-                rules.texts.insert(name, text);
+                texts.insert(name, text);
             }
         }
-        rules.read();
-        rules
+        let is_new = texts != self.texts;
+        if is_new {
+            self.texts = texts;
+            self.read();
+        }
+        is_new
     }
 
     fn text(&self, name: &str) -> &str {
@@ -626,14 +637,15 @@ mod tests {
     #[test]
     fn the_lists_give_the_workspace_and_the_other_rules_of_a_window() {
         let desk = desk();
-        let mut rules = Rules::new(|name| match name {
+        let rules_text = |name: &str| match name {
             "AllWorkspaces" => Some("exe:Notes.exe".to_string()),
             "NotManaged" => Some("class:ToolWindow".to_string()),
             "OnWorkspace2" => Some("exe:bun.exe +title:rachana".to_string()),
             "OnWorkspace5" => Some("exe:bun.exe".to_string()),
             "AutoClose" => Some("exe:tool.exe, exe:explorer.exe +class:Shell_TrayWnd, exe:bun.exe +title:tests".to_string()),
             _ => None,
-        });
+        };
+        let mut rules = Rules::new(rules_text);
         assert!(rules.is_everywhere(3, &desk) && !rules.is_everywhere(1, &desk) && rules.is_ignored(5, &desk) && !rules.is_ignored(3, &desk));
         assert_eq!((rules.workspace_of(1, &desk, false), rules.workspace_of(2, &desk, false), rules.workspace_of(3, &desk, false)), (2, 5, 0));
         assert_eq!(rules.problems.len(), 2, "a rule without a title or class, and a rule for a program of the system");
@@ -647,6 +659,9 @@ mod tests {
         assert_eq!(rules.close_rule_after_title(3, &later), None);
         // The workspace is kept for a window until someone asks for a fresh look.
         assert_eq!((rules.workspace_of(1, &later, false), rules.workspace_of(1, &later, true)), (2, 5));
+        // The user changed the config file in another program: the new lists count, and a window that got its close request gets no second one.
+        assert!(!rules.read_again(rules_text) && rules.read_again(|name| (name == "AutoClose").then(|| "exe:bun.exe +title:tests".to_string())));
+        assert!(!rules.is_everywhere(3, &later) && rules.workspace_of(1, &later, true) == 0 && rules.problems.is_empty() && rules.close_rule_of(2, &later, true).is_none());
     }
 
     #[test]

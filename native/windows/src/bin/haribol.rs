@@ -81,6 +81,11 @@ fn close_by_rule(id: WindowId, rule: &str, notices: &dyn haribol_core::notice::N
 const CLOSE_NOTE_MS: u32 = 6000;
 const RULE_TIP_MS: u32 = 1500;
 
+/// The window classes that get no Ctrl+C.
+fn no_copy_of(ini: &Ini) -> &str {
+    ini.get("BLOCKLISTS", "NoCtrlCHotkey").or_else(|| ini.get("BLACKLISTS", "NoCtrlCHotkey")).unwrap_or_default()
+}
+
 /// The direction keys of Workspaces: the switch keys with W, D, S or A go to the workspace in that direction, and two of them name a corner.
 struct Chord {
     /// Up 1, right 2, down 4, left 8.
@@ -125,9 +130,11 @@ fn run() -> Result<(), String> {
     registry.add_module(&AppModule { engine: engine.clone() })?;
     let notices: Rc<dyn haribol_core::notice::Notices> = Rc::new(haribol_windows::notice_window::NoticeWindows::start());
     // `SkipIfBlocklisted` asks if the window under the pointer is in a window list.
-    let list_ini = ini.clone();
+    // The config as it is now: another program can change the file while Haribol runs.
+    let current = Rc::new(RefCell::new(ini.clone()));
+    let list_ini = current.clone();
     let is_in_list: Rc<dyn Fn(&str) -> bool> = Rc::new(move |name| {
-        let patterns = haribol_core::hotkey_exclusions::list_text(&list_ini, name).map(|text| haribol_core::window_patterns::parse_list(&text)).unwrap_or_default();
+        let patterns = haribol_core::hotkey_exclusions::list_text(&list_ini.borrow(), name).map(|text| haribol_core::window_patterns::parse_list(&text)).unwrap_or_default();
         WindowsControl.under_cursor().is_some_and(|id| haribol_core::window_patterns::matches(&patterns, id, &WindowsReader))
     });
     registry.add_module(&GeneralModule { sender: Rc::new(WindowsKeySender { engine: engine.clone() }), launcher: Rc::new(WindowsLauncher), notices: notices.clone(), is_in_list })?;
@@ -270,8 +277,8 @@ fn run() -> Result<(), String> {
     registry.add_module(&OverviewModule { toggle: Rc::new(move || {
         let _ = toggle_sender.send(InputMessage::ToggleOverview);
     }), make_rule: Some((control.clone() as Rc<dyn WindowControl>, make_rule)) })?;
-    let no_copy = ini.get("BLOCKLISTS", "NoCtrlCHotkey").or_else(|| ini.get("BLACKLISTS", "NoCtrlCHotkey")).unwrap_or_default();
-    registry.add_module(&TextLocaleModule { layouts: Rc::new(WindowsLayouts), selection: Rc::new(haribol_windows::text_selection::WindowsSelection::new(no_copy)), notices: notices.clone() })?;
+    let selection = Rc::new(haribol_windows::text_selection::WindowsSelection::new(no_copy_of(&ini)));
+    registry.add_module(&TextLocaleModule { layouts: Rc::new(WindowsLayouts), selection: selection.clone(), notices: notices.clone() })?;
     // Windows wait at the screen edges only in the live mode. Without it the actions are known and do nothing.
     let mut stash_options = StashOptions::read(|name| ini.get("WindowStash", name).map(|text| text.to_string()), Path::new(config_path).with_file_name("window-colors.ini"));
     let no_move = ini.get("BLOCKLISTS", "NoMoveResize").or_else(|| ini.get("BLACKLISTS", "NoMoveResize")).unwrap_or_default();
@@ -420,6 +427,7 @@ fn run() -> Result<(), String> {
     if live {
         haribol_windows::workspace_windows::mark_running();
     }
+    haribol_windows::config_watch::start(std::path::PathBuf::from(config_path), sender.clone());
     let _hooks = InputHooks::start(engine, sender, !live)?;
     let has_active_border = |id: &WindowId| may_change(control.as_ref(), &blocked_classes, *id) && can_show_active_border(*id);
     // The window that is active at the start sends no event.
@@ -431,7 +439,7 @@ fn run() -> Result<(), String> {
             overview.dock_room = dock.room();
         }
         // After these messages the windows, the focus or the requests can be different.
-        let changes_dock = matches!(message, InputMessage::GoDirection(_) | InputMessage::Fired(_) | InputMessage::Foreground(_) | InputMessage::TitleChanged(_) | InputMessage::Tick | InputMessage::Dock(_) | InputMessage::Tray(_) | InputMessage::Overview(_) | InputMessage::ToggleOverview | InputMessage::MakeRule(_)) && !matches!(message, InputMessage::Overview(OverviewEvent::Hand { is_down: true, is_escape: false, .. }));
+        let changes_dock = matches!(message, InputMessage::GoDirection(_) | InputMessage::Fired(_) | InputMessage::Foreground(_) | InputMessage::TitleChanged(_) | InputMessage::Tick | InputMessage::ConfigChanged | InputMessage::DropCloseRule(_) | InputMessage::Dock(_) | InputMessage::Tray(_) | InputMessage::Overview(_) | InputMessage::ToggleOverview | InputMessage::MakeRule(_)) && !matches!(message, InputMessage::Overview(OverviewEvent::Hand { is_down: true, is_escape: false, .. }));
         let result = match message {
             InputMessage::Fired(id) if direction_ids.contains_key(&id) => {
                 if !live {
@@ -504,6 +512,39 @@ fn run() -> Result<(), String> {
                 }
                 Ok(())
             }
+            // The window lists, the hotkeys and their exclusions work at once. The own changes of Haribol come here too and change nothing.
+            InputMessage::ConfigChanged => match std::fs::read(config_path).map(|bytes| Ini::parse(&decode(&bytes))) {
+                Ok(fresh) if !fresh.sections.is_empty() => {
+                    let is_same = |section: &str| current.borrow().section(section) == fresh.section(section);
+                    let is_suspend_same = current.borrow().get("GENERAL", "SuspendAppHotkey") == fresh.get("GENERAL", "SuspendAppHotkey");
+                    let (lists_same, hotkeys_same) = (is_same("BLOCKLISTS") && is_same("BLACKLISTS"), is_same("HOTKEYS") && is_same("HOTKEY_EXCLUSIONS") && is_suspend_same);
+                    if !lists_same || !hotkeys_same {
+                        // A condition of a hotkey keeps the windows of its lists, so new lists need new conditions.
+                        let skipped = runtime.rebind_config(&fresh);
+                        println!("config: read again, {} hotkeys subscribed, {} skipped", runtime.bound_count(), skipped.len());
+                        for line in &skipped {
+                            println!("  skipped: {line}");
+                        }
+                    }
+                    selection.set_list(no_copy_of(&fresh));
+                    let is_rules_new = rules.borrow_mut().read_again(|name| fresh.get("BLOCKLISTS", name).map(str::to_string));
+                    current.replace(fresh);
+                    if is_rules_new {
+                        for problem in &rules.borrow().problems {
+                            println!("workspaces: {problem}");
+                        }
+                        if live {
+                            switcher.borrow_mut().arrange();
+                        }
+                    }
+                    match overview.as_mut().filter(|overview| overview.is_open && is_rules_new) {
+                        Some(overview) => overview.on_event(OverviewEvent::RefreshNow, &mut switcher.borrow_mut(), &space_windows, control.as_ref()),
+                        None => Ok(()),
+                    }
+                }
+                Ok(_) => Err(format!("{config_path} is empty now, so the old settings stay")),
+                Err(error) => Err(format!("cannot read {config_path} again, so the old settings stay: {error}")),
+            },
             InputMessage::DropCloseRule(entry) => {
                 let change = rules.borrow_mut().drop_rule(CLOSE_LIST, &entry);
                 if let Some(change) = change {

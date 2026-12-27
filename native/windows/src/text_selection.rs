@@ -8,6 +8,7 @@ use crate::input::send_chord;
 use crate::window_api::{GetClassNameW, GetForegroundWindow};
 use haribol_core::keys::Key;
 use haribol_core::text_locale::{is_whole_line, TextSelection};
+use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
 const CF_UNICODETEXT: u32 = 13;
@@ -101,13 +102,20 @@ fn key(name: &str) -> Result<Key, String> {
 
 /// The selection of Windows programs. `no_copy_classes`: the window classes that must not get Ctrl+C, for example a console, where it stops the running program.
 pub struct WindowsSelection {
-    pub no_copy_classes: Vec<String>,
+    no_copy_classes: RefCell<Vec<String>>,
 }
 
 impl WindowsSelection {
     /// Reads the list `NoCtrlCHotkey` of the config: entries such as `class:ConsoleWindowClass`, divided by commas. Entries of other kinds are left out.
     pub fn new(list: &str) -> WindowsSelection {
-        WindowsSelection { no_copy_classes: list.split(',').filter_map(|entry| entry.trim().strip_prefix("class:")).map(|class| class.trim().to_string()).filter(|class| !class.is_empty()).collect() }
+        let selection = WindowsSelection { no_copy_classes: RefCell::default() };
+        selection.set_list(list);
+        selection
+    }
+
+    /// The list has a new text.
+    pub fn set_list(&self, list: &str) {
+        *self.no_copy_classes.borrow_mut() = list.split(',').filter_map(|entry| entry.trim().strip_prefix("class:")).map(|class| class.trim().to_string()).filter(|class| !class.is_empty()).collect();
     }
 
     fn class_of(window: Hwnd) -> String {
@@ -121,7 +129,7 @@ impl TextSelection for WindowsSelection {
     fn copy(&self) -> Result<String, String> {
         let window = unsafe { GetForegroundWindow() };
         let class = Self::class_of(window);
-        if self.no_copy_classes.iter().any(|blocked| blocked.eq_ignore_ascii_case(&class)) {
+        if self.no_copy_classes.borrow().iter().any(|blocked| blocked.eq_ignore_ascii_case(&class)) {
             return Ok(String::new());
         }
         let backup = read_text()?;
@@ -160,6 +168,6 @@ mod tests {
 
     #[test]
     fn the_list_of_the_config_gives_the_window_classes() {
-        assert_eq!(WindowsSelection::new("class:ConsoleWindowClass, class:PuTTY, exe:REAPER.exe, ").no_copy_classes, ["ConsoleWindowClass", "PuTTY"]);
+        assert_eq!(WindowsSelection::new("class:ConsoleWindowClass, class:PuTTY, exe:REAPER.exe, ").no_copy_classes.take(), ["ConsoleWindowClass", "PuTTY"]);
     }
 }

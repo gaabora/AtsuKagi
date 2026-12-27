@@ -52,6 +52,8 @@ pub enum InputMessage {
     QuickPicked(String, String),
     /// The wait for a second direction key is over. The number names the wait, so only the newest one counts.
     GoDirection(u64),
+    /// Another program, or Haribol itself, changed the config file.
+    ConfigChanged,
     /// Five seconds passed. Workspaces looks at the windows and the monitors.
     Tick,
     /// The user ends the program.

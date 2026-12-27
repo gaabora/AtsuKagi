@@ -53,13 +53,15 @@ pub struct Runtime {
     registry: ActionRegistry,
     engine: SharedEngine,
     bound: BTreeMap<BindingId, Bound>,
+    /// The hotkeys that came from the config.
+    from_config: Vec<BindingId>,
     /// Reads the windows for the hotkeys that are off in some windows (`HOTKEY_EXCLUSIONS`). None: every hotkey works in every window.
     pub exclusions: Option<ExclusionSource>,
 }
 
 impl Runtime {
     pub fn new(registry: ActionRegistry, engine: SharedEngine) -> Runtime {
-        Runtime { registry, engine, bound: BTreeMap::new(), exclusions: None }
+        Runtime { registry, engine, bound: BTreeMap::new(), from_config: Vec::new(), exclusions: None }
     }
 
     pub fn registry(&self) -> &ActionRegistry {
@@ -99,9 +101,20 @@ impl Runtime {
                 _ => (None, Vec::new()),
             };
             skipped.extend(problems);
-            if let Err(problems) = self.bind(&hotkey_text, &action_text, condition, always) {
-                skipped.push(format!("{hotkey_text} = {action_text}: {}", problems.join("; ")));
+            match self.bind(&hotkey_text, &action_text, condition, always) {
+                Ok(id) => self.from_config.push(id),
+                Err(problems) => skipped.push(format!("{hotkey_text} = {action_text}: {}", problems.join("; "))),
             }
+        }
+        skipped
+    }
+
+    /// The config changed: its hotkeys are subscribed again. The new ones come before the old ones go, so no key gets through in between.
+    pub fn rebind_config(&mut self, ini: &Ini) -> Vec<String> {
+        let old = std::mem::take(&mut self.from_config);
+        let skipped = self.bind_config(ini);
+        for id in old {
+            self.unbind(id);
         }
         skipped
     }
@@ -185,6 +198,19 @@ mod tests {
         assert!(sender.sent.borrow().is_empty());
         assert!(runtime.bind("F5", "Missing", None, false).is_err());
         assert!(lock(&engine).is_empty());
+    }
+
+    #[test]
+    fn a_changed_config_gives_the_hotkeys_of_the_new_text() {
+        let (mut runtime, engine, _) = runtime();
+        runtime.bind("F5", "DoNothing", None, false).unwrap();
+        runtime.bind_config(&Ini::parse("[HOTKEYS]\nF1=DoNothing\nF2=RemapKeyTo(A)\n"));
+        assert_eq!(press(&engine, "F1").len(), 1);
+        assert_eq!(runtime.rebind_config(&Ini::parse("[HOTKEYS]\nF2=RemapKeyTo(B)\nF3=Missing\n")).len(), 1);
+        assert_eq!(runtime.bound_count(), 2, "a hotkey that is not from the config stays");
+        let (first, second, fixed) = (press(&engine, "F1"), press(&engine, "F2"), press(&engine, "F5"));
+        assert!(first.is_empty() && fixed.len() == 1);
+        assert_eq!(second.iter().map(|id| runtime.bound(*id).unwrap().action_text.as_str()).collect::<Vec<_>>(), ["RemapKeyTo(B)"]);
     }
 
     #[test]

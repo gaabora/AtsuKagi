@@ -52,9 +52,39 @@ impl Ini {
     }
 }
 
+/// Tells when a file changed and is quiet again. Another program can write a file in more than one step, so a change counts only when two looks in a row find the same state.
+pub struct FileWatch<State> {
+    known: State,
+    seen: State,
+}
+
+impl<State: Clone + PartialEq> FileWatch<State> {
+    /// `state` is anything that differs after a change, for example the time and the size of the file.
+    pub fn new(state: State) -> FileWatch<State> {
+        FileWatch { known: state.clone(), seen: state }
+    }
+
+    /// One look. True once for each change.
+    pub fn look(&mut self, state: State) -> bool {
+        let is_quiet = state == self.seen;
+        self.seen = state;
+        if !is_quiet || self.seen == self.known {
+            return false;
+        }
+        self.known = self.seen.clone();
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_change_counts_once_and_only_when_the_file_is_quiet() {
+        let mut watch = FileWatch::new(1);
+        assert_eq!([1, 2, 3, 3, 3, 4, 3, 3, 5, 5].map(|state| watch.look(state)), [false, false, false, true, false, false, false, false, false, true]);
+    }
 
     #[test]
     fn sections_keep_their_lines_in_order() {
