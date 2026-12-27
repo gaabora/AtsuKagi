@@ -119,6 +119,17 @@ fn check(lines: &mut Vec<String>, name: &str, passed: bool, details: String) -> 
     passed
 }
 
+/// Reads the list of the devices and the format of their reports. It reads no reports, sends nothing to a device and changes no mode.
+pub fn run_devices() -> (Vec<String>, bool) {
+    let mut lines = Vec::new();
+    let found = crate::device_input::count_devices();
+    let passed = check(&mut lines, "devices: the inputs and the formats of their reports", found.as_ref().is_ok_and(|(count, _)| *count > 0), format!("{found:?}"));
+    if let Ok((count, known)) = found {
+        lines.push(format!("     {count} inputs, {known} with a known physical device"));
+    }
+    (lines, passed)
+}
+
 /// Returns the report lines and true when every check passed.
 pub fn run_input() -> (Vec<String>, bool) {
     let mut lines = Vec::new();

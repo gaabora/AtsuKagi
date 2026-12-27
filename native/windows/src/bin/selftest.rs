@@ -1,7 +1,7 @@
-//! Runs the checks of `selftest.rs` on the real desktop. Usage: selftest [input] [windows] [web]. Without a word it runs all of them.
+//! Runs the checks of `selftest.rs` on the real desktop. Usage: selftest [input] [windows] [web] [devices]. Without a word it runs all of them.
 //! The exit code is 1 when a check fails.
 
-use haribol_windows::selftest::{run_input, run_web, run_windows};
+use haribol_windows::selftest::{run_devices, run_input, run_web, run_windows};
 
 fn main() {
     haribol_windows::use_real_pixels();
@@ -9,7 +9,7 @@ fn main() {
     let wanted = |word: &str| words.is_empty() || words.iter().any(|given| given == word);
     let mut all_passed = true;
     // The key check runs first, because Windows treats a process that sent keys in another way (`set_topmost`), and Haribol sends keys all the time.
-    for (word, run) in [("input", run_input as fn() -> (Vec<String>, bool)), ("windows", run_windows), ("web", run_web)] {
+    for (word, run) in [("input", run_input as fn() -> (Vec<String>, bool)), ("windows", run_windows), ("web", run_web), ("devices", run_devices)] {
         if wanted(word) {
             let (lines, passed) = run();
             lines.iter().for_each(|line| println!("{line}"));
