@@ -110,6 +110,8 @@ pub struct OverviewSettings {
     /// Where the quick panel shows, and its items as the JSON text of the setting `QuickItems`.
     pub quick_mode: QuickMode,
     pub quick_items: String,
+    /// The settings in the middle of the map, as the list of the page.
+    pub options: Json,
 }
 
 impl OverviewSettings {
@@ -139,6 +141,7 @@ impl OverviewSettings {
             }
         };
         OverviewSettings {
+            options: haribol_core::options::for_page(&get),
             gap: number("OverviewGap", GAP).clamp(0, 200),
             menu_open: text("Workspaces", "OverviewMenuOpen", "Click"),
             middle: text("Workspaces", "MiddleClickAction", "close"),
@@ -171,7 +174,7 @@ impl OverviewSettings {
             ("pinned", format!("#{}", self.pinned).into()),
             ("outline", i32::from(self.outline).into()),
             ("buttons", self.buttons.iter().map(|name| name.as_str().into()).collect::<Vec<Json>>().into()),
-            ("options", Vec::new().into()),
+            ("options", self.options.clone()),
             ("menuOpen", self.menu_open.as_str().into()),
         ])
     }
@@ -829,6 +832,18 @@ impl OverviewHost {
         (self.settings.quick_mode != QuickMode::Off).then(|| self.quick.for_page(&is_on))
     }
 
+    /// The settings changed, here or in the config file. An open map shows them at once, but keeps its gaps until the next refresh.
+    pub fn set_settings(&mut self, settings: OverviewSettings, switcher: &Switcher) {
+        let quick = Quick::load(&settings.quick_items);
+        self.settings = settings;
+        if quick.text() == self.quick.text() {
+            self.post_state(switcher);
+        } else {
+            self.quick = quick;
+            self.quick_changed(switcher);
+        }
+    }
+
     /// The list of the quick panel changed, so the numbers of its items are new: the page gets its state and all icons again.
     pub fn quick_changed(&mut self, switcher: &Switcher) {
         self.icons.clear();
@@ -1201,7 +1216,7 @@ impl OverviewHost {
             }
             // The page shows the name at its new place.
             "settled" if self.drag.is_none() => self.window.send(OverviewCommand::Settled),
-            // Not here yet: "setting" and "settings" (the core does not write the config file).
+            // "setting" and "settings" need the config file, so the program answers them before this.
             _ => {}
         }
         Ok(())
@@ -1231,6 +1246,8 @@ mod tests {
         assert_eq!((code_of_name("LCtrl"), code_of_name("LShift"), code_of_name("no key")), (0xA2, 0xA0, 0));
         assert_eq!((workspace_in(1), workspace_in(3), workspace_in(9), workspace_in(5)), (Some(1), Some(2), Some(8), None));
         let page = settings.page_json();
+        let gap = page.get("options").and_then(Json::list).and_then(|options| options.iter().find(|option| option.text_of("key") == "OverviewGap")).and_then(|option| option.number_of("value"));
+        assert_eq!(gap, Some(24.0));
         assert_eq!((page.text_of("pinned"), page.text_of("color"), page.get("toolbar"), page.number_of("outline")), ("#AACCFF", "#2080DD", None, Some(1.0)));
     }
 }

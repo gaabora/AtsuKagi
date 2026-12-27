@@ -13,7 +13,7 @@ use crate::window_actions::{may_change, WindowControl};
 use crate::shape::{grab, limits, links, move_to, quick_position, resize, Grab, Link, Magnet, Minimum, Shaped};
 use crate::snap::{guide_area, visible_edges, Axis, EdgePart, Edges, Snap};
 use crate::{Rect, WindowId};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -221,8 +221,8 @@ pub struct DragController {
     pub engine: SharedEngine,
     pub pointer_watch: Rc<dyn PointerWatch>,
     pub blocked_classes: Vec<String>,
-    /// The desk and the feel of the magnet. None: a window follows the pointer exactly.
-    pub snap: Option<(Rc<dyn DragDesk>, Magnet)>,
+    /// The desk and the feel of the magnet, which can change while the program runs. None: a window follows the pointer exactly.
+    pub snap: Option<(Rc<dyn DragDesk>, Cell<Magnet>)>,
     /// The zones at the screen edges for a moved window. They need the desk of `snap`.
     pub zones: Option<Zones>,
     /// Shows the zone under the pointer, the guide lines and the size text. None: the user sees only the window.
@@ -323,7 +323,7 @@ impl DragController {
             return Ok(());
         };
         let mut pull = self.pull.borrow_mut();
-        let (Some((desk, magnet)), Some(pull)) = (self.snap.as_ref(), pull.as_mut()) else {
+        let (Some((desk, magnet)), Some(pull)) = (self.snap.as_ref().map(|(desk, magnet)| (desk, magnet.get())), pull.as_mut()) else {
             return self.control.set_frame(drag.window, drag.frame_at(pointer));
         };
         pull.moved |= pointer != drag.start_pointer;
@@ -349,7 +349,7 @@ impl DragController {
                 self.control.set_square_corners(drag.window, true);
                 Shaped { rect: place, snap_x: None, snap_y: None }
             }
-            DragKind::Move => move_to(&pull.visible.shift(delta.0, delta.1), &area, &edges, *magnet),
+            DragKind::Move => move_to(&pull.visible.shift(delta.0, delta.1), &area, &edges, magnet),
             DragKind::Resize => {
                 let start = (f64::from(drag.start_pointer.0), f64::from(drag.start_pointer.1));
                 let mut hold = pull.grab.unwrap_or_else(|| grab(&pull.visible, start, &area, &edges));
@@ -370,7 +370,7 @@ impl DragController {
                 };
                 let (links_x, links_y) = (linked(hold.x), linked(hold.y));
                 let both = (limits(&pull.visible, hold.x, least, &area, &links_x), limits(&pull.visible, hold.y, least, &area, &links_y));
-                let shaped = resize(&pull.visible, &mut hold, delta, &area, &edges, *magnet, both);
+                let shaped = resize(&pull.visible, &mut hold, delta, &area, &edges, magnet, both);
                 let mut changed: Vec<(WindowId, Edges)> = Vec::new();
                 for (edge, list) in [(hold.x, &links_x), (hold.y, &links_y)] {
                     for (link, _) in list {
@@ -490,7 +490,6 @@ mod tests {
     use crate::actions::ActionRegistry;
     use crate::hotkey::Hotkey;
     use crate::input::{CaptureEnd, KeyEvent};
-    use std::cell::Cell;
 
     struct FakeDesktop {
         pointer: Cell<(i32, i32)>,
@@ -704,7 +703,7 @@ mod tests {
         let mut scene = scene((950, 600), rect(193, 100, 814, 607), false, "Editor");
         let desk = Rc::new(FakeDesk::default());
         let mut controller = DragController::new(scene.desktop.clone(), scene.engine.clone(), scene.watch.clone(), Vec::new());
-        controller.snap = Some((desk.clone(), Magnet { screen: 10.0, windows: 20.0, resistance: 50.0 }));
+        controller.snap = Some((desk.clone(), Cell::new(Magnet { screen: 10.0, windows: 20.0, resistance: 50.0 })));
         scene.controller = Rc::new(controller);
         scene.registry = ActionRegistry::default();
         scene.registry.add_module(&WinDragModule { controller: scene.controller.clone() }).unwrap();
@@ -725,7 +724,7 @@ mod tests {
         let mut scene = scene((500, 400), rect(93, 100, 814, 607), false, "Editor");
         let desk = Rc::new(FakeDesk::default());
         let mut controller = DragController::new(scene.desktop.clone(), scene.engine.clone(), scene.watch.clone(), Vec::new());
-        controller.snap = Some((desk.clone(), Magnet { screen: 10.0, windows: 20.0, resistance: 50.0 }));
+        controller.snap = Some((desk.clone(), Cell::new(Magnet { screen: 10.0, windows: 20.0, resistance: 50.0 })));
         scene.controller = Rc::new(controller);
         scene.registry = ActionRegistry::default();
         scene.registry.add_module(&WinDragModule { controller: scene.controller.clone() }).unwrap();
@@ -758,7 +757,7 @@ mod tests {
     fn with_a_desk_the_window_goes_to_the_edges_of_the_screen_and_of_windows() {
         let mut scene = scene((500, 400), rect(93, 100, 814, 607), false, "Editor");
         let mut controller = DragController::new(scene.desktop.clone(), scene.engine.clone(), scene.watch.clone(), Vec::new());
-        controller.snap = Some((Rc::new(FakeDesk::default()), Magnet { screen: 10.0, windows: 20.0, resistance: 50.0 }));
+        controller.snap = Some((Rc::new(FakeDesk::default()), Cell::new(Magnet { screen: 10.0, windows: 20.0, resistance: 50.0 })));
         scene.controller = Rc::new(controller);
         scene.registry = ActionRegistry::default();
         scene.registry.add_module(&WinDragModule { controller: scene.controller.clone() }).unwrap();
@@ -789,7 +788,7 @@ mod tests {
 
         let mut scene = scene((500, 400), rect(93, 100, 814, 607), false, "Editor");
         let mut controller = DragController::new(scene.desktop.clone(), scene.engine.clone(), scene.watch.clone(), Vec::new());
-        controller.snap = Some((Rc::new(FakeDesk::default()), Magnet { screen: 10.0, windows: 20.0, resistance: 50.0 }));
+        controller.snap = Some((Rc::new(FakeDesk::default()), Cell::new(Magnet { screen: 10.0, windows: 20.0, resistance: 50.0 })));
         controller.zones = Some(all);
         let shown = Rc::new(FakeFeedback::default());
         controller.feedback = Some(shown.clone());
@@ -834,7 +833,7 @@ mod tests {
     fn without_the_content_a_frame_shows_the_place_and_a_zone_makes_the_corners_square() {
         let mut scene = scene((500, 400), rect(93, 100, 814, 607), false, "Editor");
         let mut controller = DragController::new(scene.desktop.clone(), scene.engine.clone(), scene.watch.clone(), Vec::new());
-        controller.snap = Some((Rc::new(FakeDesk::default()), Magnet { screen: 0.0, windows: 0.0, resistance: 50.0 }));
+        controller.snap = Some((Rc::new(FakeDesk::default()), Cell::new(Magnet { screen: 0.0, windows: 0.0, resistance: 50.0 })));
         controller.zones = Some(Zones { on_release: true, threshold: 50, half_screen: true, quarter_corners: true, maximize_on_top: true, minimize_on_bottom: true });
         let shown = Rc::new(FakeFeedback::default());
         controller.feedback = Some(shown.clone());

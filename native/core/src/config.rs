@@ -47,6 +47,19 @@ impl Ini {
         self.sections.iter().find(|section| section.name.eq_ignore_ascii_case(name)).map_or(&[], |section| &section.entries)
     }
 
+    /// A new value for a key, after the same change of the file.
+    pub fn set(&mut self, section: &str, key: &str, value: &str) {
+        let place = self.sections.iter().position(|known| known.name.eq_ignore_ascii_case(section)).unwrap_or_else(|| {
+            self.sections.push(Section { name: section.to_string(), entries: Vec::new() });
+            self.sections.len() - 1
+        });
+        let entries = &mut self.sections[place].entries;
+        match entries.iter_mut().find(|(known, _)| known.eq_ignore_ascii_case(key)) {
+            Some(entry) => entry.1 = value.to_string(),
+            None => entries.push((key.to_string(), value.to_string())),
+        }
+    }
+
     pub fn get(&self, section: &str, key: &str) -> Option<&str> {
         self.section(section).iter().find(|(known, _)| known.eq_ignore_ascii_case(key)).map(|(_, value)| value.as_str())
     }
@@ -93,6 +106,10 @@ mod tests {
         assert_eq!(ini.section("HOTKEYS"), [(">!;".to_string(), "RemapKeyTo(NumpadSub)".to_string()), ("#Esc".to_string(), "Run(\"scrnsave.scr /s\")".to_string()), (">!.".to_string(), "RemapKeyTo(NumpadDot)".to_string())]);
         assert!(ini.section("Missing").is_empty());
         assert_eq!(ini.get("HOTKEYS", "F1"), None);
+        let mut ini = ini;
+        ini.set("general", "debuglevel", "1");
+        ini.set("New", "Key", "a");
+        assert_eq!((ini.get("GENERAL", "DebugLevel"), ini.get("New", "Key"), ini.section("GENERAL").len()), (Some("1"), Some("a"), 2));
     }
 
     #[test]

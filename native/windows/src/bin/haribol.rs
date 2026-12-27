@@ -88,6 +88,10 @@ fn no_copy_of(ini: &Ini) -> &str {
 
 /// The direction keys of Workspaces: the switch keys with W, D, S or A go to the workspace in that direction, and two of them name a corner.
 struct Chord {
+    /// The subscriptions of the switch keys, with their directions.
+    ids: HashMap<haribol_core::input::BindingId, u32>,
+    /// `SwitchModifier` of Workspaces.
+    modifier: String,
     /// Up 1, right 2, down 4, left 8.
     bits: u32,
     /// The number of the newest wait.
@@ -98,6 +102,25 @@ struct Chord {
 }
 
 impl Chord {
+    /// Subscribes the switch keys with this text in front of them, and takes the old ones away.
+    fn bind(&mut self, modifier: &str) {
+        for (id, _) in self.ids.drain() {
+            lock(&self.engine).unsubscribe(id);
+        }
+        self.keys.clear();
+        self.modifier = modifier.to_string();
+        for (name, bit) in [("w", 1), ("d", 2), ("s", 4), ("a", 8)] {
+            match (Hotkey::parse(&format!("{modifier}{name}")), Key::from_name(name)) {
+                (Ok(hotkey), Some(key)) => {
+                    self.ids.insert(lock(&self.engine).subscribe(hotkey, None, false), bit);
+                    self.keys.push((key, bit));
+                }
+                (Err(problem), _) => eprintln!("workspaces: the switch key {modifier}{name} is not usable: {problem}"),
+                _ => {}
+            }
+        }
+    }
+
     /// A direction key went down. Keys that are still down count too: hold W and press D for the top right corner. The answer comes as `InputMessage::GoDirection` after the wait for a second key.
     fn press(&mut self, bit: u32) {
         self.bits |= bit;
@@ -114,8 +137,16 @@ impl Chord {
     }
 }
 
+/// The settings window is a page of the AutoHotkey version.
+const NO_SETTINGS_WINDOW: &str = "The settings window is not in this version yet. The settings are in config.ini.";
+
 /// Two direction keys name a corner. Wait this long for the second one.
 const CHORD_MS: u64 = 70;
+
+/// The text in front of the switch keys of Workspaces.
+fn switch_modifier_of(ini: &Ini) -> String {
+    ini.get("Workspaces", "SwitchModifier").map(str::trim).filter(|text| !text.is_empty()).unwrap_or("!+").to_string()
+}
 
 fn run() -> Result<(), String> {
     haribol_windows::use_real_pixels();
@@ -161,7 +192,7 @@ fn run() -> Result<(), String> {
     let mut drags = DragController::new(control.clone(), engine.clone(), Rc::new(WindowsPointerWatch), blocked_classes.clone());
     // A dragged window goes to the edges of the screen and of other windows, with the settings of WinDrag.
     let drag_settings = OverviewSettings::read(|section, key| ini.get(section, key).map(|text| text.to_string()));
-    drags.snap = Some((Rc::new(WindowsDragDesk(space_windows.clone(), drag_settings.quick_code(), drag_settings.sticky_code())), drag_settings.magnet));
+    drags.snap = Some((Rc::new(WindowsDragDesk(space_windows.clone(), drag_settings.quick_code(), drag_settings.sticky_code())), Cell::new(drag_settings.magnet)));
     let drag_flag = |name: &str| ini.get("WinDrag", name).is_none_or(|text| !matches!(text.trim(), "0" | "false" | ""));
     let threshold = ini.get("WinDrag", "SnapEdgeThreshold").and_then(|text| text.trim().parse().ok()).unwrap_or(50);
     drags.zones = Some(Zones { on_release: drag_flag("SnapOnRelease"), threshold, half_screen: drag_flag("SnapHalfScreen"), quarter_corners: drag_flag("SnapQuarterCorners"), maximize_on_top: drag_flag("SnapMaximizeOnTop"), minimize_on_bottom: drag_flag("SnapMinimizeOnBottom") });
@@ -311,33 +342,35 @@ fn run() -> Result<(), String> {
         _events = Some(WorkspaceEvents::start(sender.clone())?);
     }
     // The dock shows the windows of the active workspace and the windows of other workspaces that wanted the focus. Like Workspaces, only in the live mode.
-    let flag = |name: &str| ini.get("Workspaces", name).is_none_or(|text| !matches!(text.trim(), "0" | "false" | ""));
     let dock_settings = Cell::new(settings_of(|name| ini.get("Workspaces", name).map(|text| text.to_string())));
-    // The switches of the quick panel change boolean settings while the program runs. The new values are here and in the config file.
-    let quick_flags: Rc<RefCell<HashMap<(String, String), bool>>> = Rc::default();
-    let is_quick_on = {
-        let (quick_flags, ini) = (quick_flags.clone(), ini.clone());
-        move |plugin: &str, key: &str| {
-            if let Some(value) = quick_flags.borrow().get(&(plugin.to_string(), key.to_string())) {
-                return *value;
-            }
-            // Without a line in the file a setting has its default. These settings are on by default.
-            let is_on_by_default = plugin == "Workspaces" && matches!(key, "OutlineActiveWindow" | "DockAutoHide" | "DockEnabled" | "DockInOverview" | "DockOverviewButton" | "FocusRequests" | "TrayIcon");
-            ini.get(plugin, key).map_or(is_on_by_default, |text| !matches!(text.trim().to_ascii_lowercase().as_str(), "0" | "false" | ""))
+    // The overview, its quick panel and other programs change settings while Haribol runs, so a setting is read from the config as it is now.
+    let is_setting_on = {
+        let current = current.clone();
+        move |plugin: &str, key: &str| current.borrow().get(plugin, key).map_or_else(|| haribol_core::options::is_on_by_default(plugin, key), haribol_core::options::is_on_text)
+    };
+    let flag = |name: &str| is_setting_on("Workspaces", name);
+    // A new value goes to the config file and to the config as it is now. False: the file did not take it, so the old value stays.
+    let save_setting = |plugin: &str, key: &str, text: &str| match write_config_value(config_path, plugin, key, text) {
+        Ok(()) => {
+            current.borrow_mut().set(plugin, key, text);
+            true
+        }
+        Err(problem) => {
+            eprintln!("cannot save {plugin}.{key}: {problem}");
+            false
         }
     };
     let requests = Rc::new(RefCell::new(Requests::default()));
-    let focus_requests = flag("FocusRequests");
-    let dock = if live && flag("DockEnabled") { Some(DockWindow::start(sender.clone())?) } else { None };
-    // With DockInOverview the dock stays above the overview, and a click on a window there closes the overview and opens the window.
-    let dock_in_overview = dock.is_some() && flag("DockInOverview");
-    if dock.is_some() && focus_requests {
-        // Requests need the dock: without it a window that takes the focus brings the user to its workspace.
+    let mut dock = if live && flag("DockEnabled") { Some(DockWindow::start(sender.clone())?) } else { None };
+    // Requests need the dock: without it a window that takes the focus brings the user to its workspace.
+    let ask_in_dock = |is_on: bool| {
         let (requests, windows) = (requests.clone(), space_windows.clone());
-        switcher.borrow_mut().on_request = Some(Box::new(move |id, workspace| {
+        let on_request: Box<dyn Fn(WindowId, u8)> = Box::new(move |id, workspace| {
             requests.borrow_mut().add(id, workspace, windows.now_ms());
-        }));
-    }
+        });
+        switcher.borrow_mut().on_request = is_on.then_some(on_request);
+    };
+    ask_in_dock(dock.is_some() && flag("FocusRequests"));
     // The overview needs the page of the project and the WebView2 loader. Without them the action says why it cannot open.
     let project_folder = haribol_windows::web_view::plain_folder(Path::new(config_path));
     let mut overview = None;
@@ -352,7 +385,7 @@ fn run() -> Result<(), String> {
                     let mut rules = map_rules.borrow_mut();
                     (rules.is_everywhere(root, &WindowsReader), rules.workspace_of(root, &WindowsReader, false))
                 }));
-                host.is_on = Some(Box::new(is_quick_on.clone()));
+                host.is_on = Some(Box::new(is_setting_on.clone()));
                 overview = Some(host);
             }
             None => eprintln!("the overview is off: no WebView2 loader in {}", project_folder.display()),
@@ -411,19 +444,8 @@ fn run() -> Result<(), String> {
     let mut saved_at = Instant::now();
     let quick_sender = sender.clone();
     // The switch keys of Workspaces (`SwitchModifier`, Alt and Shift by default) with W, D, S and A. They are hotkeys without a line in the config file.
-    let mut chord = Chord { bits: 0, stamp: 0, keys: Vec::new(), engine: engine.clone(), sender: sender.clone() };
-    let mut direction_ids: HashMap<haribol_core::input::BindingId, u32> = HashMap::new();
-    let switch_modifier = ini.get("Workspaces", "SwitchModifier").map(str::trim).filter(|text| !text.is_empty()).unwrap_or("!+").to_string();
-    for (name, bit) in [("w", 1), ("d", 2), ("s", 4), ("a", 8)] {
-        match (Hotkey::parse(&format!("{switch_modifier}{name}")), Key::from_name(name)) {
-            (Ok(hotkey), Some(key)) => {
-                direction_ids.insert(lock(&engine).subscribe(hotkey, None, false), bit);
-                chord.keys.push((key, bit));
-            }
-            (Err(problem), _) => eprintln!("workspaces: the switch key {switch_modifier}{name} is not usable: {problem}"),
-            _ => {}
-        }
-    }
+    let mut chord = Chord { ids: HashMap::new(), modifier: String::new(), bits: 0, stamp: 0, keys: Vec::new(), engine: engine.clone(), sender: sender.clone() };
+    chord.bind(&switch_modifier_of(&ini));
     if live {
         haribol_windows::workspace_windows::mark_running();
     }
@@ -434,20 +456,22 @@ fn run() -> Result<(), String> {
     borders.follow(control.active().filter(has_active_border));
     let mut waiting = None;
     while let Some(message) = next_message(&receiver, &mut waiting) {
-        // The map leaves room for the dock that stays above it. The room must be known before the map opens.
-        if let (Some(overview), Some(dock), true) = (overview.as_mut(), &dock, dock_in_overview) {
-            overview.dock_room = dock.room();
+        // With DockInOverview the dock stays above the overview, and a click on a window there closes the overview and opens the window. The map leaves room for the dock, and the room must be known before the map opens.
+        let dock_in_overview = dock.is_some() && flag("DockInOverview");
+        if let Some(overview) = overview.as_mut() {
+            overview.dock_room = dock.as_ref().filter(|_| dock_in_overview).and_then(DockWindow::room);
         }
+        let mut is_settings_new = false;
         // After these messages the windows, the focus or the requests can be different.
         let changes_dock = matches!(message, InputMessage::GoDirection(_) | InputMessage::Fired(_) | InputMessage::Foreground(_) | InputMessage::TitleChanged(_) | InputMessage::Tick | InputMessage::ConfigChanged | InputMessage::DropCloseRule(_) | InputMessage::Dock(_) | InputMessage::Tray(_) | InputMessage::Overview(_) | InputMessage::ToggleOverview | InputMessage::MakeRule(_)) && !matches!(message, InputMessage::Overview(OverviewEvent::Hand { is_down: true, is_escape: false, .. }));
         let result = match message {
-            InputMessage::Fired(id) if direction_ids.contains_key(&id) => {
+            InputMessage::Fired(id) if chord.ids.contains_key(&id) => {
                 if !live {
-                    println!("matched {switch_modifier} with a direction key = workspace direction {}", direction_ids[&id]);
+                    println!("matched {} with a direction key = workspace direction {}", chord.modifier, chord.ids[&id]);
                     continue;
                 }
                 // Nothing changed yet. A held key repeats faster than the dock can read all windows, so the dock gets no new scene here.
-                chord.press(direction_ids[&id]);
+                chord.press(chord.ids[&id]);
                 continue;
             }
             InputMessage::GoDirection(stamp) => {
@@ -526,6 +550,7 @@ fn run() -> Result<(), String> {
                             println!("  skipped: {line}");
                         }
                     }
+                    is_settings_new = !(is_same("Workspaces") && is_same("WinDrag") && is_same("WindowManager"));
                     selection.set_list(no_copy_of(&fresh));
                     let is_rules_new = rules.borrow_mut().read_again(|name| fresh.get("BLOCKLISTS", name).map(str::to_string));
                     current.replace(fresh);
@@ -665,7 +690,7 @@ fn run() -> Result<(), String> {
             }
             InputMessage::Dock(DockEvent::Flash(id)) => {
                 let switcher = switcher.borrow();
-                if let Some(workspace) = switcher.workspace_of(id).filter(|workspace| focus_requests && *workspace > 0 && *workspace != switcher.active()) {
+                if let Some(workspace) = switcher.workspace_of(id).filter(|workspace| flag("FocusRequests") && *workspace > 0 && *workspace != switcher.active()) {
                     requests.borrow_mut().add(id, workspace, space_windows.now_ms());
                 }
                 Ok(())
@@ -699,10 +724,10 @@ fn run() -> Result<(), String> {
                     }
                     // The commands of the window rules change the lists and the config file. They run here, where nothing holds the switcher.
                     let command = match &event {
-                        OverviewEvent::Page(text) if overview.is_open => Json::parse(text).ok().filter(|message| message.text_of("type") == "command"),
+                        OverviewEvent::Page(text) if overview.is_open => Json::parse(text).ok().filter(|message| matches!(message.text_of("type"), "command" | "setting" | "settings")),
                         _ => None,
                     };
-                    let (name, id) = command.as_ref().map_or(("", 0), |message| (message.text_of("name"), message.number_of("id").filter(|number| *number > 0.0).map_or(0, |number| number as WindowId)));
+                    let (name, id) = command.as_ref().map_or(("", 0), |message| (if message.text_of("type") == "command" { message.text_of("name") } else { message.text_of("type") }, message.number_of("id").filter(|number| *number > 0.0).map_or(0, |number| number as WindowId)));
                     let value = command.as_ref().and_then(|message| message.get("value")).and_then(Json::text).unwrap_or_default();
                     let place = command.as_ref().and_then(|message| message.get("value")).and_then(|value| value.number().or_else(|| value.text().and_then(|text| text.split(',').next().unwrap_or_default().trim().parse().ok()))).filter(|number| *number >= 0.0).map(|number| number as usize);
                     // The commands of the quick panel run here too: they need the actions and the config file.
@@ -710,8 +735,8 @@ fn run() -> Result<(), String> {
                     if let (true, Some(place)) = (matches!(name, "quick" | "quick-remove" | "quick-move"), place) {
                         match name {
                             "quick" => {
-                                let run = overview.quick.run_of(place, &is_quick_on, &variable);
-                                if !overview.quick.stays(place) && run != Run::Nothing && run != Run::Settings {
+                                let run = overview.quick.run_of(place, &is_setting_on, &variable);
+                                if !overview.quick.stays(place) && run != Run::Nothing {
                                     // Anything but a switch opens after the overview closed, so its window comes above the desktop.
                                     let mut switcher = switcher.borrow_mut();
                                     let active = switcher.active();
@@ -730,19 +755,11 @@ fn run() -> Result<(), String> {
                                             eprintln!("quick panel: {text}: {problem}");
                                         }
                                     }
-                                    Run::Settings => println!("quick panel: the settings window is not in the Rust version yet"),
+                                    Run::Settings => notices.tip(NO_SETTINGS_WINDOW, RULE_TIP_MS),
                                     Run::Toggle { plugin, key, value } => {
-                                        match write_config_value(config_path, &plugin, &key, if value { "1" } else { "0" }) {
-                                            Ok(()) => {
-                                                quick_flags.borrow_mut().insert((plugin.clone(), key.clone()), value);
-                                                // These settings change at once. Every other setting is read at the next start.
-                                                match (plugin.as_str(), key.as_str()) {
-                                                    ("Workspaces", "OutlineActiveWindow") => overview.settings.outline = value,
-                                                    ("Workspaces", "DockAutoHide") => dock_settings.set(haribol_core::dock::Settings { auto_hide: value, ..dock_settings.get() }),
-                                                    _ => println!("quick panel: {plugin}.{key} = {} is in the config file and works after the next start", i32::from(value)),
-                                                }
-                                            }
-                                            Err(problem) => eprintln!("quick panel: {problem}"),
+                                        is_settings_new = save_setting(&plugin, &key, if value { "1" } else { "0" });
+                                        if is_settings_new && !haribol_core::options::is_known(&plugin, &key) {
+                                            println!("quick panel: {plugin}.{key} = {} is in the config file and works after the next start", i32::from(value));
                                         }
                                         overview.post_state(&switcher.borrow());
                                     }
@@ -753,9 +770,7 @@ fn run() -> Result<(), String> {
                                 let step = if name == "quick-move" { value.split(',').nth(1).and_then(|text| text.trim().parse::<i32>().ok()).unwrap_or(0) } else { 0 };
                                 let is_changed = if name == "quick-remove" { overview.quick.remove(place) } else { overview.quick.move_by(place, step) };
                                 if is_changed {
-                                    if let Err(problem) = write_config_value(config_path, "Workspaces", "QuickItems", &overview.quick.text()) {
-                                        eprintln!("quick panel: {problem}");
-                                    }
+                                    save_setting("Workspaces", "QuickItems", &overview.quick.text());
                                     overview.quick_changed(&switcher.borrow());
                                 }
                             }
@@ -769,6 +784,19 @@ fn run() -> Result<(), String> {
                         Ok(())
                     } else {
                         let is_handled = match name {
+                            "setting" => {
+                                let (plugin, key) = command.as_ref().map_or(("", ""), |message| (message.text_of("plugin"), message.text_of("key")));
+                                let text = command.as_ref().and_then(|message| message.get("value")).and_then(|value| haribol_core::options::text_of(plugin, key, value));
+                                is_settings_new = text.is_some_and(|text| save_setting(plugin, key, &text));
+                                true
+                            }
+                            "settings" => {
+                                let mut switcher = switcher.borrow_mut();
+                                let active = switcher.active();
+                                overview.close(&mut switcher, active, None);
+                                notices.tip(NO_SETTINGS_WINDOW, RULE_TIP_MS);
+                                true
+                            }
                             "everywhereProgram" if id != 0 => {
                                 toggle_program(id);
                                 true
@@ -812,8 +840,8 @@ fn run() -> Result<(), String> {
                             }
                             _ => false,
                         };
-                        if is_handled && matches!(name, "rule" | "rule-preview" | "rule-close") {
-                            // Only the card changed. A refresh would take the focus from the title field while the user types.
+                        if is_handled && matches!(name, "rule" | "rule-preview" | "rule-close" | "setting" | "settings") {
+                            // Only the card or a setting changed. A refresh would take the focus from the title field while the user types.
                             overview.post_state(&switcher.borrow());
                             Ok(())
                         } else {
@@ -843,9 +871,7 @@ fn run() -> Result<(), String> {
             InputMessage::QuickPicked(kind, path) => match overview.as_mut() {
                 Some(overview) => {
                     if overview.quick.add(&kind, &path) {
-                        if let Err(problem) = write_config_value(config_path, "Workspaces", "QuickItems", &overview.quick.text()) {
-                            eprintln!("quick panel: {problem}");
-                        }
+                        save_setting("Workspaces", "QuickItems", &overview.quick.text());
                         overview.quick_changed(&switcher.borrow());
                     }
                     // The dialog had the focus. A refresh gives it back to the page, so its keys work.
@@ -855,9 +881,36 @@ fn run() -> Result<(), String> {
             },
             InputMessage::Quit => break,
         };
+        if is_settings_new {
+            let settings = OverviewSettings::read(|section, key| current.borrow().get(section, key).map(str::to_string));
+            if let Some((_, magnet)) = &drags.snap {
+                magnet.set(settings.magnet);
+            }
+            if let Some(overview) = overview.as_mut() {
+                overview.set_settings(settings, &switcher.borrow());
+            }
+            dock_settings.set(settings_of(|name| current.borrow().get("Workspaces", name).map(str::to_string)));
+            if !flag("DockEnabled") {
+                dock = None;
+            } else if live && dock.is_none() {
+                dock = DockWindow::start(quick_sender.clone()).map_err(|problem| eprintln!("{problem}")).ok();
+            }
+            ask_in_dock(dock.is_some() && flag("FocusRequests"));
+            if !flag("TrayIcon") {
+                tray = None;
+            } else if live && tray.is_none() {
+                tray = TrayIcon::start(quick_sender.clone()).map_err(|problem| eprintln!("{problem}")).ok();
+            }
+            let modifier = switch_modifier_of(&current.borrow());
+            if modifier != chord.modifier {
+                chord.bind(&modifier);
+            }
+        }
         if let Some(tray) = tray.as_mut() {
             tray.set_scene(tray_scene(&switcher.borrow()));
         }
+        // The new value of DockInOverview counts at once.
+        let dock_in_overview = dock.is_some() && flag("DockInOverview");
         if let (Some(dock), true) = (&dock, changes_dock) {
             // The dock stays away while the map is open, or stays above it with DockInOverview.
             let is_map_open = overview.as_ref().is_some_and(|overview| overview.is_open);
