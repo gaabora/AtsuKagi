@@ -8,9 +8,10 @@ pub const NO_ICON: u32 = 0x6B8AFD;
 
 /// The colors that the user gave to programs: the process name in lower case, and 0xRRGGBB.
 /// A line of the file is `program=RRGGBB`, or `program=RRGGBB picked` for a color picked from the window. Other lines are skipped.
+/// The AutoHotkey version writes a byte order mark before the first line. It is not a part of the first name.
 pub fn parse_rules(text: &str) -> HashMap<String, u32> {
     let mut rules = HashMap::new();
-    for line in text.lines() {
+    for line in text.trim_start_matches('\u{FEFF}').lines() {
         let Some((program, value)) = line.trim_end_matches('\r').split_once('=') else { continue };
         let color = value.strip_suffix(" picked").unwrap_or(value);
         if program.is_empty() || color.len() != 6 {
@@ -21,6 +22,16 @@ pub fn parse_rules(text: &str) -> HashMap<String, u32> {
         }
     }
     rules
+}
+
+/// The text of the file after the user gave a program a color, or took its color away (None: the color comes from the icon again).
+/// The lines of other programs stay as they are. `program` is the process name in lower case.
+pub fn save_rule(text: &str, program: &str, color: Option<u32>) -> String {
+    let mut lines: Vec<String> = text.trim_start_matches('\u{FEFF}').lines().map(|line| line.trim_end_matches('\r')).filter(|line| !line.is_empty() && line.split_once('=').is_none_or(|(name, _)| name != program)).map(str::to_string).collect();
+    if let Some(color) = color {
+        lines.push(format!("{program}={:06X}", color & 0xFF_FFFF));
+    }
+    lines.iter().map(|line| format!("{line}\n")).collect()
 }
 
 fn hue_of(red: f64, green: f64, blue: f64, high: f64, low: f64) -> f64 {
@@ -103,6 +114,19 @@ pub fn parse_color(text: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_color_of_a_program_leaves_the_other_lines() {
+        let text = "code.exe=112233 picked\r\nfar.exe=AABBCC\r\n";
+        assert_eq!(save_rule(text, "far.exe", Some(0x0102_0304)), "code.exe=112233 picked\nfar.exe=020304\n");
+        assert_eq!(save_rule(text, "code.exe", None), "far.exe=AABBCC\n");
+        assert_eq!(save_rule("", "a.exe", Some(0xFF)), "a.exe=0000FF\n");
+        // The byte order mark of the AutoHotkey version does not hide the first program.
+        let marked = "\u{FEFF}code.exe=112233\n";
+        assert_eq!(parse_rules(marked).get("code.exe"), Some(&0x112233));
+        assert_eq!(save_rule(marked, "code.exe", Some(0x445566)), "code.exe=445566\n");
+        assert_eq!(parse_rules(&save_rule(text, "new.exe", Some(0x123456))).len(), 3);
+    }
 
     #[test]
     fn the_file_gives_the_colors_of_programs() {

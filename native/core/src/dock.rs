@@ -201,6 +201,10 @@ pub enum MenuChoice {
     ProgramWorkspace,
     /// Open the card "Make a rule" of the overview for the window.
     MakeRule,
+    /// The color of the program comes from its icon again.
+    ColorAuto,
+    /// The user chooses a color for the program in the color dialog.
+    ColorOwn,
     MoveTo(u8),
     Close,
 }
@@ -211,8 +215,8 @@ pub struct MenuLine {
     pub text: String,
     pub checked: bool,
     pub choice: Option<MenuChoice>,
-    /// The line is in the list `Move to`.
-    pub nested: bool,
+    /// The list in which the line is: `Move to` or `Color`. None: the menu itself.
+    pub list: Option<&'static str>,
 }
 
 /// The name of a workspace for a label or a menu.
@@ -222,8 +226,9 @@ pub fn workspace_name(workspace: u8, names: &[String]) -> String {
 
 /// The menu of an icon: the commands of the overview menu that make sense without the map. A request has only two.
 /// `program`: the window is in the window list `AllWorkspaces`, and the workspace of its window rule or 0. None: no lines for the rules of the program.
-pub fn menu_lines(entry: &Entry, is_on_top: bool, active: u8, names: &[String], program: Option<(bool, u8)>) -> Vec<MenuLine> {
-    let line = |text: &str, checked: bool, choice: MenuChoice| MenuLine { text: text.to_string(), checked, choice: Some(choice), nested: false };
+/// `auto_color`: the color of the program comes from its icon. None: no color lines.
+pub fn menu_lines(entry: &Entry, is_on_top: bool, active: u8, names: &[String], program: Option<(bool, u8)>, auto_color: Option<bool>) -> Vec<MenuLine> {
+    let line = |text: &str, checked: bool, choice: MenuChoice| MenuLine { text: text.to_string(), checked, choice: Some(choice), list: None };
     if entry.request {
         return vec![line(&format!("Go to {}", workspace_name(entry.workspace, names)), false, MenuChoice::Open), line("Dismiss", false, MenuChoice::Dismiss)];
     }
@@ -240,8 +245,12 @@ pub fn menu_lines(entry: &Entry, is_on_top: bool, active: u8, names: &[String], 
         }
         lines.push(line("Make a rule...", false, MenuChoice::MakeRule));
     }
-    lines.extend((1..=8u8).filter(|workspace| *workspace != active).map(|workspace| MenuLine { text: workspace_name(workspace, names), checked: false, choice: Some(MenuChoice::MoveTo(workspace)), nested: true }));
-    lines.push(MenuLine { text: String::new(), checked: false, choice: None, nested: false });
+    lines.extend((1..=8u8).filter(|workspace| *workspace != active).map(|workspace| MenuLine { text: workspace_name(workspace, names), checked: false, choice: Some(MenuChoice::MoveTo(workspace)), list: Some("Move to") }));
+    if let Some(is_auto) = auto_color {
+        lines.push(MenuLine { text: "Auto (from the icon)".to_string(), checked: is_auto, choice: Some(MenuChoice::ColorAuto), list: Some("Color") });
+        lines.push(MenuLine { text: "Own color...".to_string(), checked: false, choice: Some(MenuChoice::ColorOwn), list: Some("Color") });
+    }
+    lines.push(MenuLine { text: String::new(), checked: false, choice: None, list: None });
     lines.push(line("Close", false, MenuChoice::Close));
     lines
 }
@@ -732,17 +741,19 @@ mod tests {
     fn the_menu_of_an_icon_has_the_commands_of_its_window() {
         let names: Vec<String> = ["Mail", "", "Code"].iter().map(|name| name.to_string()).collect();
         let window = Entry { window: Some(5), workspace: 1, request: false, minimized: false, focused: true, everywhere: true };
-        let lines = menu_lines(&window, false, 1, &names, None);
+        let lines = menu_lines(&window, false, 1, &names, None, None);
         let texts: Vec<&str> = lines.iter().map(|line| line.text.as_str()).collect();
         assert_eq!(texts, ["Minimize", "Keep on top", "Show on all workspaces", "Workspace 2", "Code", "Workspace 4", "Workspace 5", "Workspace 6", "Workspace 7", "Workspace 8", "", "Close"]);
         assert_eq!((lines[1].choice, lines[2].checked, lines[2].choice), (Some(MenuChoice::SetOnTop(true)), true, Some(MenuChoice::SetEverywhere(false))));
-        assert!(lines[3..10].iter().all(|line| line.nested) && lines[4].choice == Some(MenuChoice::MoveTo(3)));
-        assert_eq!(menu_lines(&Entry { minimized: true, ..window }, true, 1, &names, None)[0].choice, Some(MenuChoice::Restore));
-        let request = menu_lines(&Entry { request: true, workspace: 3, ..window }, false, 1, &names, Some((true, 3)));
+        assert!(lines[3..10].iter().all(|line| line.list == Some("Move to")) && lines[4].choice == Some(MenuChoice::MoveTo(3)));
+        let colored = menu_lines(&window, false, 1, &names, None, Some(true));
+        assert_eq!(colored[10..12].iter().map(|line| (line.text.as_str(), line.checked, line.choice, line.list)).collect::<Vec<_>>(), [("Auto (from the icon)", true, Some(MenuChoice::ColorAuto), Some("Color")), ("Own color...", false, Some(MenuChoice::ColorOwn), Some("Color"))]);
+        assert_eq!(menu_lines(&Entry { minimized: true, ..window }, true, 1, &names, None, None)[0].choice, Some(MenuChoice::Restore));
+        let request = menu_lines(&Entry { request: true, workspace: 3, ..window }, false, 1, &names, Some((true, 3)), None);
         // The rules of the program: on all workspaces, and the workspace where its new windows open.
-        let ruled = menu_lines(&window, false, 1, &names, Some((true, 3)));
+        let ruled = menu_lines(&window, false, 1, &names, Some((true, 3)), None);
         assert_eq!(ruled[3..5].iter().map(|line| (line.text.as_str(), line.checked, line.choice)).collect::<Vec<_>>(), [("Always for this program", true, Some(MenuChoice::ProgramEverywhere)), ("Always open on Code", true, Some(MenuChoice::ProgramWorkspace))]);
-        assert_eq!(menu_lines(&window, false, 1, &names, Some((false, 0)))[4].text, "Always open on this workspace");
+        assert_eq!(menu_lines(&window, false, 1, &names, Some((false, 0)), None)[4].text, "Always open on this workspace");
         assert_eq!((ruled[5].text.as_str(), ruled[5].choice), ("Make a rule...", Some(MenuChoice::MakeRule)));
         assert_eq!(request.iter().map(|line| (line.text.as_str(), line.choice)).collect::<Vec<_>>(), [("Go to Code", Some(MenuChoice::Open)), ("Dismiss", Some(MenuChoice::Dismiss))]);
     }

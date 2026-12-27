@@ -358,17 +358,27 @@ fn follow_pull(stash: &mut Stash, desk: &Desk, id: WindowId) {
     stash.release();
 }
 
-/// A right click on a handle: a small menu at the pointer. Returns true for `Unstash`.
-fn ask_unstash(handle: Hwnd, pointer: (i32, i32)) -> bool {
+const MF_CHECKED: u32 = 0x8;
+const MF_POPUP: u32 = 0x10;
+
+/// A right click on a handle: a small menu at the pointer. Returns 1 for `Unstash`, 2 for the color of the icon, 3 for an own color, 0 for nothing.
+/// `auto_color`: the color of the program comes from its icon. None: all handles have one color, so the menu has no color lines.
+fn ask_handle(handle: Hwnd, pointer: (i32, i32), auto_color: Option<bool>) -> i32 {
     unsafe {
         let menu = CreatePopupMenu();
         AppendMenuW(menu, 0, 1, wide("Unstash").as_ptr());
+        if let Some(is_auto) = auto_color {
+            let colors = CreatePopupMenu();
+            AppendMenuW(colors, if is_auto { MF_CHECKED } else { 0 }, 2, wide("Auto (from the icon)").as_ptr());
+            AppendMenuW(colors, 0, 3, wide("Own color...").as_ptr());
+            AppendMenuW(menu, MF_POPUP, colors as usize, wide("Color").as_ptr());
+        }
         // Without the focus the menu does not close at a click beside it.
         SetForegroundWindow(handle);
         let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pointer.0, pointer.1, 0, handle, std::ptr::null());
         PostMessageW(handle, 0, 0, 0);
         DestroyMenu(menu);
-        chosen == 1
+        chosen
     }
 }
 
@@ -377,7 +387,20 @@ fn run(options: StashOptions, commands: mpsc::Receiver<StashCommand>) {
     let mut stash = Stash::new(desk.clone(), options.settings);
     let (mut screens, mut screens_changed_at) = (desk.screens().0, None::<Instant>);
     let mut message = Message::default();
+    let mut color_changes = crate::window_colors::CHANGES.load(std::sync::atomic::Ordering::Relaxed);
     'run: loop {
+        // A new color of a program shows at once on the handles of its windows.
+        let changes = crate::window_colors::CHANGES.load(std::sync::atomic::Ordering::Relaxed);
+        if changes != color_changes {
+            color_changes = changes;
+            let ids: Vec<WindowId> = desk.handles.borrow().keys().copied().collect();
+            for id in ids {
+                let color = desk.color_of(id);
+                if let Some(handle) = desk.handles.borrow_mut().get_mut(&id) {
+                    (handle.color, handle.shown) = (color, None);
+                }
+            }
+        }
         // Without stashed windows there is nothing to look at.
         unsafe { MsgWaitForMultipleObjects(0, std::ptr::null(), 0, if stash.is_empty() { 60_000 } else { options.poll_ms as u32 }, QS_ALLINPUT) };
         while unsafe { PeekMessageW(&mut message, 0, 0, 0, PM_REMOVE) } != 0 {
@@ -386,8 +409,19 @@ fn run(options: StashOptions, commands: mpsc::Receiver<StashCommand>) {
                 // A fast second click comes as a double click.
                 (WM_LBUTTONDOWN | WM_LBUTTONDBLCLK, Some(id)) => follow_pull(&mut stash, &desk, id),
                 (WM_RBUTTONUP, Some(id)) => {
-                    if ask_unstash(message.hwnd, desk.pointer()) {
-                        stash.unstash(id, true);
+                    let colors_file = &desk.look.colors_file;
+                    let auto_color = (!desk.look.is_fixed).then(|| crate::window_colors::is_auto(colors_file, id));
+                    match ask_handle(message.hwnd, desk.pointer(), auto_color) {
+                        1 => {
+                            stash.unstash(id, true);
+                        }
+                        2 => {
+                            if let Err(problem) = crate::window_colors::set(colors_file, id, None) {
+                                eprintln!("stash: {problem}");
+                            }
+                        }
+                        3 => crate::window_colors::choose(colors_file, id, || {}),
+                        _ => {}
                     }
                 }
                 _ => {

@@ -722,19 +722,29 @@ impl Painter {
         // The menu stops the steps of the dock, so the window goes back first.
         self.end_peek(false);
         let program = self.scene.entries.iter().position(|other| other.window == Some(window) && other.request == entry.request).and_then(|place| self.scene.program_rules.get(place).copied().flatten());
-        let lines = menu_lines(&entry, is_on_top, self.scene.active, &self.scene.names, program);
+        let auto_color = (!entry.request).then(|| crate::window_colors::is_auto(&self.scene.colors_file, window));
+        let lines = menu_lines(&entry, is_on_top, self.scene.active, &self.scene.names, program, auto_color);
         let chosen = unsafe {
-            let (menu, targets) = (CreatePopupMenu(), CreatePopupMenu());
-            let mut has_targets = false;
+            let menu = CreatePopupMenu();
+            // The lists `Move to` and `Color`. Windows destroys a list together with the menu that has it.
+            let mut lists: Vec<(&str, isize)> = Vec::new();
             for (place, line) in lines.iter().enumerate() {
                 // An "&" in a name is not a key mark.
                 let text: Vec<u16> = line.text.replace('&', "&&").encode_utf16().chain([0]).collect();
-                if line.nested && !has_targets {
-                    has_targets = true;
-                    AppendMenuW(menu, MF_POPUP, targets as usize, wide("Move to").as_ptr());
-                }
+                let target = match line.list {
+                    None => menu,
+                    Some(name) => match lists.iter().find(|list| list.0 == name) {
+                        Some(list) => list.1,
+                        None => {
+                            let list = CreatePopupMenu();
+                            AppendMenuW(menu, MF_POPUP, list as usize, wide(name).as_ptr());
+                            lists.push((name, list));
+                            list
+                        }
+                    },
+                };
                 match line.choice {
-                    Some(_) => AppendMenuW(if line.nested { targets } else { menu }, if line.checked { MF_CHECKED } else { 0 }, place + 1, text.as_ptr()),
+                    Some(_) => AppendMenuW(target, if line.checked { MF_CHECKED } else { 0 }, place + 1, text.as_ptr()),
                     None => AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null()),
                 };
             }
@@ -746,9 +756,6 @@ impl Painter {
             // An empty message ends the menu mode, as in the other menus.
             PostMessageW(self.hwnd, 0, 0, 0);
             DestroyMenu(menu);
-            if !has_targets {
-                DestroyMenu(targets);
-            }
             // The focus goes back to the window that had it.
             if GetForegroundWindow() == self.hwnd && before != 0 && crate::api::IsWindowVisible(before) != 0 {
                 SetForegroundWindow(before);

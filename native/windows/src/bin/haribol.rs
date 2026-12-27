@@ -418,6 +418,15 @@ fn run() -> Result<(), String> {
                     toggle_program_workspace(id);
                     Ok(())
                 }
+                MenuChoice::ColorAuto => haribol_windows::window_colors::set(&colors_file, id, None),
+                MenuChoice::ColorOwn => {
+                    // The dock gets its new scene when the dialog has an answer.
+                    let color_sender = quick_sender.clone();
+                    haribol_windows::window_colors::choose(&colors_file, id, move || {
+                        let _ = color_sender.send(InputMessage::Dock(DockEvent::Shown));
+                    });
+                    Ok(())
+                }
                 MenuChoice::MakeRule => {
                     let _ = quick_sender.send(InputMessage::MakeRule(Some(id)));
                     Ok(())
