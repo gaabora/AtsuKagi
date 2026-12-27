@@ -128,12 +128,16 @@ fn run() -> Result<(), String> {
     // A change of a window list goes into the config file at once, as the settings page of the AutoHotkey version writes it.
     let save_lists = {
         let config_path = config_path.clone();
+        // The answer is the first problem, for the rule card. Every problem is printed.
         move |saved: &[(String, String)]| {
+            let mut first = None;
             for (name, text) in saved {
                 if let Err(problem) = write_window_list(&config_path, name, text) {
                     eprintln!("workspaces: {problem}");
+                    first.get_or_insert(problem);
                 }
             }
+            first
         }
     };
     // The program of the window goes into the list AllWorkspaces, or out of it. Its windows follow at once: a window that is away comes back.
@@ -304,6 +308,7 @@ fn run() -> Result<(), String> {
         }
     };
     let mut saved_at = Instant::now();
+    let quick_sender = sender.clone();
     let _hooks = InputHooks::start(engine, sender, !live)?;
     let mut waiting = None;
     while let Some(message) = next_message(&receiver, &mut waiting) {
@@ -388,6 +393,10 @@ fn run() -> Result<(), String> {
                 }
                 MenuChoice::ProgramWorkspace => {
                     toggle_program_workspace(id);
+                    Ok(())
+                }
+                MenuChoice::MakeRule => {
+                    let _ = quick_sender.send(InputMessage::MakeRule(Some(id)));
                     Ok(())
                 }
                 MenuChoice::MoveTo(workspace) => {
@@ -478,9 +487,12 @@ fn run() -> Result<(), String> {
                             let saved = rules.borrow_mut().save_rule(request.text_of("entry"), request.text_of("action"), request.number_of("workspace").map_or(0, |number| number.clamp(0.0, 9.0) as u8));
                             match saved {
                                 Ok(change) => {
-                                    save_lists(&change.saved);
                                     println!("workspaces: Window rule {} in the list {}", change.entry, change.saved.last().map_or("", |(list, _)| list.as_str()));
-                                    overview.rule = None;
+                                    // The rule works now. When the config file did not take it, the card stays and says so.
+                                    match save_lists(&change.saved) {
+                                        Some(problem) => set_field(&mut overview.rule, "problem", format!("The rule works until Haribol stops, but {problem}").into()),
+                                        None => overview.rule = None,
+                                    }
                                 }
                                 Err(problem) => set_field(&mut overview.rule, "problem", problem.into()),
                             }

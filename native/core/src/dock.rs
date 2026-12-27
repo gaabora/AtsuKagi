@@ -199,6 +199,8 @@ pub enum MenuChoice {
     ProgramEverywhere,
     /// The program of the window goes into the window list of its workspace, or out of it.
     ProgramWorkspace,
+    /// Open the card "Make a rule" of the overview for the window.
+    MakeRule,
     MoveTo(u8),
     Close,
 }
@@ -236,6 +238,7 @@ pub fn menu_lines(entry: &Entry, is_on_top: bool, active: u8, names: &[String], 
             let text = if ruled != 0 && ruled != entry.workspace { format!("Always open on {}", workspace_name(ruled, names)) } else { "Always open on this workspace".to_string() };
             lines.push(line(&text, ruled != 0, MenuChoice::ProgramWorkspace));
         }
+        lines.push(line("Make a rule...", false, MenuChoice::MakeRule));
     }
     lines.extend((1..=8u8).filter(|workspace| *workspace != active).map(|workspace| MenuLine { text: workspace_name(workspace, names), checked: false, choice: Some(MenuChoice::MoveTo(workspace)), nested: true }));
     lines.push(MenuLine { text: String::new(), checked: false, choice: None, nested: false });
@@ -740,6 +743,7 @@ mod tests {
         let ruled = menu_lines(&window, false, 1, &names, Some((true, 3)));
         assert_eq!(ruled[3..5].iter().map(|line| (line.text.as_str(), line.checked, line.choice)).collect::<Vec<_>>(), [("Always for this program", true, Some(MenuChoice::ProgramEverywhere)), ("Always open on Code", true, Some(MenuChoice::ProgramWorkspace))]);
         assert_eq!(menu_lines(&window, false, 1, &names, Some((false, 0)))[4].text, "Always open on this workspace");
+        assert_eq!((ruled[5].text.as_str(), ruled[5].choice), ("Make a rule...", Some(MenuChoice::MakeRule)));
         assert_eq!(request.iter().map(|line| (line.text.as_str(), line.choice)).collect::<Vec<_>>(), [("Go to Code", Some(MenuChoice::Open)), ("Dismiss", Some(MenuChoice::Dismiss))]);
     }
 
