@@ -1,6 +1,6 @@
 //! The Windows part of Workspaces: lists, hides, shows and focuses the windows of programs. It follows `plugins/Workspaces/WorkspaceWindows.ahk`.
 //! A hidden window keeps its size and goes `AWAY` pixels to the right, outside every monitor. The place is known from the number alone, so a window is never lost, also after a crash.
-//! Not here yet: the helper that moves the windows of programs that run as administrator. Windows refuses to move them, so they stay on all workspaces.
+//! Windows refuses to move the windows of programs that run as administrator, so the helper of the AutoHotkey version moves them (`move_as_admin`).
 
 #![allow(non_snake_case)]
 
@@ -281,7 +281,56 @@ fn read(hwnd: Hwnd, root: Hwnd) -> SpaceWindow {
 
 fn move_to(hwnd: Hwnd, frame: &Rect, shift: i32, more_flags: u32, wait: bool) {
     let flags = (MOVE_FLAGS | more_flags) & if wait { !ASYNC } else { u32::MAX };
-    unsafe { SetWindowPos(hwnd, 0, frame.left + shift, frame.top, frame.width, frame.height, flags) };
+    let is_denied = unsafe { SetWindowPos(hwnd, 0, frame.left + shift, frame.top, frame.width, frame.height, flags) == 0 && GetLastError() == ERROR_ACCESS_DENIED };
+    if is_denied {
+        move_as_admin(&format!("{}|{}|{}|{}|{}|{flags}", hwnd as usize, frame.left + shift, frame.top, frame.width, frame.height));
+    }
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetLastError() -> u32;
+}
+
+const ERROR_ACCESS_DENIED: u32 = 5;
+const WM_COPYDATA: u32 = 0x4A;
+/// The scheduled task that the user makes once with administrator rights. It starts `AdminMover.ahk` of the AutoHotkey version.
+const ADMIN_TASK: &str = "Haribol admin mover";
+
+/// COPYDATASTRUCT.
+#[repr(C)]
+struct CopyData {
+    kind: usize,
+    size: u32,
+    data: *const u16,
+}
+
+thread_local! {
+    /// When the task of the helper was last started.
+    static ADMIN_STARTED_AT: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+}
+
+/// A window of a program that runs as administrator: Windows denies the move, so the helper of the AutoHotkey version moves it (`plugins/Workspaces/AdminMover.ahk`).
+/// The helper takes one message with "hwnd|left|top|width|height|flags" and only calls SetWindowPos with move flags.
+/// Without a running helper its task starts, at most every 30 seconds: the task needs a moment, and it can be missing. That move is lost.
+fn move_as_admin(text: &str) {
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let mover = unsafe { FindWindowW(wide("AutoHotkeyGUI").as_ptr(), wide(ADMIN_TASK).as_ptr()) };
+    if mover == 0 {
+        let is_time = ADMIN_STARTED_AT.with(|started| started.get().is_none_or(|at| at.elapsed() > std::time::Duration::from_secs(30)));
+        if is_time {
+            ADMIN_STARTED_AT.with(|started| started.set(Some(std::time::Instant::now())));
+            use std::os::windows::process::CommandExt;
+            // CREATE_NO_WINDOW: no console shows for a moment.
+            let _ = std::process::Command::new("schtasks.exe").args(["/run", "/tn", ADMIN_TASK]).creation_flags(0x0800_0000).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
+        }
+        return;
+    }
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let data = CopyData { kind: 0, size: (units.len() * 2) as u32, data: units.as_ptr() };
+    let mut result = 0usize;
+    // SMTO_ABORTIFHUNG, 500 ms: a helper that does not answer never stops Haribol.
+    unsafe { crate::window_api::SendMessageTimeoutW(mover, WM_COPYDATA, 0, &data as *const CopyData as isize, 2, 500, &mut result) };
 }
 
 /// Reads one window as the list does, also a window that the list leaves out. The self test uses it.
