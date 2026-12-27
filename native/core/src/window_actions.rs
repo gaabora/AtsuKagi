@@ -34,6 +34,14 @@ pub trait WindowControl {
     fn set_size_border(&self, id: WindowId, size_border: bool) -> Result<(), String>;
     /// How far the pointer is below the top of the content of the window, in pixels. Negative above it. None when the system cannot tell.
     fn pointer_below_top(&self, id: WindowId) -> Option<i32>;
+    /// True for the taskbar of the system and the window with the icons that do not fit in it.
+    fn is_taskbar(&self, _id: WindowId) -> bool {
+        false
+    }
+    /// The border of the window under the pointer. True: a drag there changes the size. None: the pointer is not on a border.
+    fn border_under_pointer(&self) -> Option<bool> {
+        None
+    }
     /// The place of the pointer on the screen: x and y.
     fn pointer(&self) -> Option<(i32, i32)>;
     /// The frame of the window on the screen.
@@ -243,6 +251,16 @@ impl WindowManagerModule {
     }
 }
 
+fn is_on_taskbar(control: &dyn WindowControl) -> bool {
+    control.under_cursor().is_some_and(|id| control.is_taskbar(id))
+}
+
+/// `ByValue`: how much one step changes the opacity.
+fn step_of(invocation: &Invocation) -> Result<u8, String> {
+    let text = invocation.text("ByValue");
+    text.trim().parse().ok().filter(|step| *step > 0).ok_or_else(|| format!("ByValue must be from 1 to 255, not \"{text}\""))
+}
+
 impl Module for WindowManagerModule {
     fn id(&self) -> &'static str {
         "WindowManager"
@@ -253,7 +271,24 @@ impl Module for WindowManagerModule {
         let full_screen = self.full_screen.clone();
         let (on_top_borders, color_borders) = (self.borders.clone(), self.borders.clone());
         let (control, blocked_classes) = (self.control.clone(), self.blocked_classes.clone());
+        // An action that only answers a question about the pointer.
+        let question = |name: &'static str, description: &'static str, answer: fn(&dyn WindowControl) -> bool| {
+            let control = self.control.clone();
+            Action { name, description, params: vec![], handler: Box::new(move |_| Ok(answer(control.as_ref()))) }
+        };
         vec![
+            question("IsMouseOverTaskbar", "Answer yes when the pointer is on the taskbar", is_on_taskbar),
+            question("IsMouseOverWindowAnyBorder", "Answer yes when the pointer is on the border of a window", |control| control.border_under_pointer().is_some() && !is_on_taskbar(control)),
+            question("IsMouseOverWindowResizableBorder", "Answer yes when the pointer is on a border that changes the size of its window", |control| control.border_under_pointer() == Some(true) && !is_on_taskbar(control)),
+            self.action("IncreaseWindowTransparency", "Make a transparent window more solid by one step", vec![Param::optional("ByValue", "32")], |control, window, invocation| {
+                let step = step_of(invocation).map_err(|problem| format!("IncreaseWindowTransparency: {problem}"))?;
+                control.set_opacity(window, Some(control.opacity(window).unwrap_or(255).saturating_add(step))).map(|()| true)
+            }),
+            // The window never gets fully invisible: the lowest opacity is one step.
+            self.action("DecreaseWindowTransparency", "Make the window less solid by one step", vec![Param::optional("ByValue", "32")], |control, window, invocation| {
+                let step = step_of(invocation).map_err(|problem| format!("DecreaseWindowTransparency: {problem}"))?;
+                control.set_opacity(window, Some(control.opacity(window).unwrap_or(255).saturating_sub(step).max(step))).map(|()| true)
+            }),
             Action {
                 name: "IsMouseOverWindowTitlebar",
                 description: "Answer yes when the pointer is on the top part of a window. The desktop and the taskbar answer no",
@@ -342,6 +377,7 @@ mod tests {
         fixed_size: RefCell<bool>,
         frame: RefCell<Option<Rect>>,
         pointer_below_top: Option<i32>,
+        border: Option<bool>,
     }
 
     impl FakeDesktop {
@@ -411,6 +447,12 @@ mod tests {
         }
         fn pointer_below_top(&self, _id: WindowId) -> Option<i32> {
             self.pointer_below_top
+        }
+        fn is_taskbar(&self, id: WindowId) -> bool {
+            Some(id) == self.taskbar
+        }
+        fn border_under_pointer(&self) -> Option<bool> {
+            self.border
         }
         fn pointer(&self) -> Option<(i32, i32)> {
             None
@@ -536,6 +578,26 @@ mod tests {
         assert_eq!(run(&registry, "ToggleWindowFrame"), Ok(true));
         assert_eq!(run(&registry, "ToggleWindowFrame"), Ok(true));
         assert_eq!(*desktop.done.borrow(), ["opacity 1 Some(120)", "opacity 1 None", "opacity 1 Some(200)", "opacity 1 None", "caption 1 false", "caption 1 true"]);
+    }
+
+    #[test]
+    fn the_opacity_changes_by_steps_and_never_reaches_zero() {
+        let (registry, desktop) = registry(FakeDesktop { active: Some(1), ..FakeDesktop::default() });
+        for action in ["DecreaseWindowTransparency", "DecreaseWindowTransparency(200)", "DecreaseWindowTransparency", "IncreaseWindowTransparency(100, active)", "IncreaseWindowTransparency"] {
+            assert_eq!(run(&registry, action), Ok(true));
+        }
+        assert_eq!(*desktop.done.borrow(), ["opacity 1 Some(223)", "opacity 1 Some(200)", "opacity 1 Some(168)", "opacity 1 Some(255)", "opacity 1 Some(255)"]);
+        assert!(run(&registry, "DecreaseWindowTransparency(0)").unwrap_err().contains("from 1 to 255"));
+    }
+
+    #[test]
+    fn the_questions_about_the_pointer_leave_out_the_taskbar() {
+        let answers = |border: Option<bool>, taskbar: Option<WindowId>| {
+            let (registry, _) = registry(FakeDesktop { under_cursor: Some(2), border, taskbar, ..FakeDesktop::default() });
+            ["IsMouseOverTaskbar", "IsMouseOverWindowAnyBorder", "IsMouseOverWindowResizableBorder"].map(|action| run(&registry, action).unwrap())
+        };
+        assert_eq!((answers(None, None), answers(Some(false), None), answers(Some(true), None)), ([false; 3], [false, true, false], [false, true, true]));
+        assert_eq!(answers(Some(true), Some(2)), [true, false, false]);
     }
 
     #[test]

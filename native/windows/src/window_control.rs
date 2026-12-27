@@ -10,6 +10,7 @@ pub struct WindowsControl;
 
 const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
 const DWMWA_BORDER_COLOR: u32 = 34;
+const WM_NCHITTEST: u32 = 0x0084;
 /// The border color of the system.
 const DWMWA_COLOR_DEFAULT: u32 = 0xFFFF_FFFF;
 const DWMWCP_DEFAULT: i32 = 0;
@@ -157,6 +158,18 @@ impl WindowControl for WindowsControl {
 
     fn pointer(&self) -> Option<(i32, i32)> {
         let mut point = Point::default();
+    fn is_taskbar(&self, id: WindowId) -> bool {
+        crate::workspace_windows::is_taskbar_window(id)
+    }
+
+    fn border_under_pointer(&self) -> Option<bool> {
+        let ((x, y), id) = (self.pointer()?, self.under_cursor()?);
+        let (place, mut area) = ((x & 0xFFFF | (y & 0xFFFF) << 16) as isize, 0usize);
+        let is_answered = unsafe { SendMessageTimeoutW(id as Hwnd, WM_NCHITTEST, 0, place, SMTO_ABORTIFHUNG, 300, &mut area) } != 0;
+        // From HTLEFT to HTBOTTOMRIGHT, and HTBORDER for a window with a fixed size.
+        (is_answered && (10..=18).contains(&area)).then_some(area != 18)
+    }
+
         (unsafe { GetCursorPos(&mut point) } != 0).then_some((point.x, point.y))
     }
 
