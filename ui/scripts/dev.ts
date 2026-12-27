@@ -2,14 +2,14 @@
 import { existsSync, watch } from "node:fs";
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
-import { bundle, root } from "./bundle.ts";
+import { bundle, PAGES, root, type PageName } from "./bundle.ts";
 import { MAX_ROWS, METRICS_SQL, requestError, type MetricsRequest } from "../src/metrics/history.ts";
 
 const port = Number(process.env.HARIBOL_UI_DEV_PORT || 3220);
 const RELOAD = '<script>new EventSource("/reload").onmessage = () => location.reload();</script>';
 const encoder = new TextEncoder();
 const clients = new Set<ReadableStreamDefaultController<Uint8Array>>();
-let assets = { js: "", css: "" };
+let assets = new Map<string, string>();
 let failure = "";
 let building = false;
 let queued = false;
@@ -21,7 +21,8 @@ async function rebuild(): Promise<void> {
     queued = false;
     const started = performance.now();
     try {
-      assets = await bundle(true).catch(error => /Could not resolve/.test(`${error}`) ? bundleInNewProcess() : Promise.reject(error));
+      const built = await Promise.all(PAGES.map(({ name }) => bundle(true, name).catch(error => /Could not resolve/.test(`${error}`) ? bundleInNewProcess(name) : Promise.reject(error))));
+      assets = new Map(PAGES.flatMap(({ name }, idx): [string, string][] => [[`/assets/${name}.js`, built[idx]!.js], [`/assets/${name}.css`, built[idx]!.css]]));
       failure = "";
       console.log(`Built in ${Math.round(performance.now() - started)} ms.`);
     } catch (error) {
@@ -36,8 +37,8 @@ async function rebuild(): Promise<void> {
 }
 
 /** A build in a new process sees packages that changed after this server started, for example after a vendor/shared update. */
-async function bundleInNewProcess(): Promise<{ js: string; css: string }> {
-  const child = Bun.spawn([process.execPath, join(root, "scripts", "bundle-dev.ts")], { cwd: root, stdout: "pipe", stderr: "pipe" });
+async function bundleInNewProcess(page: PageName): Promise<{ js: string; css: string }> {
+  const child = Bun.spawn([process.execPath, join(root, "scripts", "bundle-dev.ts"), page], { cwd: root, stdout: "pipe", stderr: "pipe" });
   const [text, errors, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
   if (code !== 0) throw new Error(errors.trim() || "The bundle failed.");
   return JSON.parse(text);
@@ -159,17 +160,18 @@ function serve(): ReturnType<typeof Bun.serve> {
         });
         return new Response(events, { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-store" } });
       }
-      if (pathname === "/" || pathname === "/index.html") {
+      const page = PAGES.find(({ html }) => pathname === `/${html}` || pathname === "/" && html === "index.html");
+      if (page) {
         if (failure) return reply(`<!doctype html><title>Build failed</title><pre>${Bun.escapeHTML(failure)}</pre>${RELOAD}`, "text/html");
-        return reply((await Bun.file(join(root, "index.html")).text()).replace("</head>", `${RELOAD}</head>`), "text/html");
+        return reply((await Bun.file(join(root, page.html)).text()).replace("</head>", `${RELOAD}</head>`), "text/html");
       }
       if (pathname === "/__dev/state") return readSnapshot();
       if (pathname === "/__dev/metrics") return readMetrics(url.searchParams.get("request") ?? "");
       if (pathname === "/__dev/drives") return readDrives();
       if (pathname === "/__dev/automations") return readAutomations();
       if (pathname === "/__dev/window-colors") return readWindowColors();
-      if (pathname === "/assets/settings.js") return reply(assets.js, "text/javascript");
-      if (pathname === "/assets/settings.css") return reply(assets.css, "text/css");
+      const asset = assets.get(pathname);
+      if (asset !== undefined) return reply(asset, pathname.endsWith(".js") ? "text/javascript" : "text/css");
       return new Response("Not found", { status: 404 });
     },
   });

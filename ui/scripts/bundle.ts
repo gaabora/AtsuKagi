@@ -1,10 +1,13 @@
-// Bundles the settings page with Bun and the Svelte compiler. Used by build.ts and dev.ts.
+// Bundles the pages with Bun and the Svelte compiler. Used by build.ts and dev.ts.
 import { readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import type { BunPlugin } from "bun";
 import { compile, compileModule } from "svelte/compiler";
 
 export const root = dirname(import.meta.dir);
+/** Each page is one HTML file with one script and one stylesheet of its own in assets/. The settings page is a page of both versions of Haribol, device-input only of the Rust core. */
+export const PAGES = [{ html: "index.html", entry: "src/main.ts", name: "settings" }, { html: "device-input.html", entry: "src/device.ts", name: "device-input" }] as const;
+export type PageName = (typeof PAGES)[number]["name"];
 
 function sveltePlugin(dev: boolean): BunPlugin {
   return {
@@ -31,9 +34,9 @@ function sveltePlugin(dev: boolean): BunPlugin {
 }
 
 /** The script is one classic IIFE: an exe serves resources without a Content-Type, and WebView2 refuses module scripts without one. */
-export async function bundle(dev: boolean): Promise<{ js: string; css: string }> {
+export async function bundle(dev: boolean, page: PageName = "settings"): Promise<{ js: string; css: string }> {
   const result = await Bun.build({
-    entrypoints: [join(root, "src/main.ts")],
+    entrypoints: [join(root, PAGES.find(entry => entry.name === page)!.entry)],
     target: "browser",
     format: "iife",
     minify: !dev,

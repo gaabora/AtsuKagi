@@ -597,6 +597,7 @@ pub fn run_web() -> (Vec<String>, bool) {
             let _ = std::fs::write(&config, "[GENERAL]\r\nDebugLevel=3\r\n");
             let (sender, receiver) = std::sync::mpsc::channel();
             let registry = haribol_core::actions::ActionRegistry::default();
+            let device_places = places.clone();
             let mut host = crate::settings_host::SettingsHost::new(&config.to_string_lossy(), places, sender, Default::default(), Box::new(|_| true));
             host.is_shown = false;
             let mut problem = host.show("logs", &registry).err();
@@ -606,6 +607,27 @@ pub fn run_web() -> (Vec<String>, bool) {
                 problem = host.on_event(event, &registry).err();
             }
             passed &= check(&mut lines, "web: the settings page shows the state of the core", has_state && problem.is_none(), format!("{problem:?}"));
+            // Device Input in its hidden window, with files of its own: the page asks for the state again with the number of the state that it got. The devices are only listed.
+            let folder = std::env::temp_dir().join(format!("haribol-selftest-devices-{}", std::process::id()));
+            let _ = std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(folder.join("config.ini"), "[GENERAL]\r\nDebugLevel=3\r\n"));
+            let (sender, receiver) = std::sync::mpsc::channel();
+            let mut devices = crate::device_page::DevicePage::new(&folder.join("config.ini").to_string_lossy(), Some(device_places), sender, Box::new(|_| true));
+            devices.is_shown = false;
+            let mut problem = devices.show().err();
+            let mut has_devices = false;
+            while let (None, false, Ok(message)) = (&problem, has_devices, receiver.recv_timeout(Duration::from_secs(20))) {
+                match message {
+                    InputMessage::Device(event) => devices.on_device(event, &registry),
+                    InputMessage::Page(_, event) => {
+                        has_devices = matches!(&event, PageEvent::Message(text) if text.contains("GetState") && !text.contains("[0,"));
+                        problem = devices.on_page(event, &registry).err();
+                    }
+                    _ => {}
+                }
+            }
+            passed &= check(&mut lines, "web: the page of Device Input shows the state of the core", has_devices && problem.is_none(), format!("{problem:?}"));
+            drop(devices);
+            let _ = std::fs::remove_dir_all(folder);
             let rows = crate::window_colors::page_rows(std::path::Path::new("no such file"));
             let rows = rows.list().unwrap_or_default();
             let is_good = rows.iter().all(|row| !row.text_of("program").is_empty() && row.text_of("color").len() == 7 && row.text_of("icon").starts_with("data:image/png"));

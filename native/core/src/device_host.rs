@@ -17,6 +17,7 @@ pub const PLUGIN: &str = "DeviceInput";
 /// The diagnostics keep this many events.
 const EVENTS_KEPT: usize = 400;
 const PREVIEW_BYTES: usize = 128;
+const WATCH_ENDED: &str = "Device actions are off. Click Start to use them.";
 const CANDIDATES_SHOWN: usize = 16;
 
 /// What the page edits now. The actions of the devices are off in all of them, and only `None` lets them start.
@@ -535,6 +536,8 @@ impl DeviceInputHost {
         if find.is_some() {
             self.pause(if find == Some(Find::Unplug) { "Unplug the device now. Its rows get a mark." } else { "Press a button of the device. Its rows get a mark." });
             self.rows.values_mut().for_each(|row| (row.mark, row.hits) = ("", 0));
+        } else if self.find.is_some() {
+            self.say(WATCH_ENDED);
         }
         self.find = find;
         self.backend.refresh();
@@ -599,6 +602,9 @@ impl DeviceInputHost {
             }
             "Watch" => self.watch(&path_key(text(0)), is_yes(1), is_yes(2), is_yes(3)).map(done),
             "StopWatching" => {
+                if self.watch.is_some() {
+                    self.say(WATCH_ENDED);
+                }
                 self.stop_watching();
                 Ok(done(()))
             }
