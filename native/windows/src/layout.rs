@@ -3,7 +3,8 @@
 #![allow(non_snake_case)]
 
 use crate::api::{Hwnd, NativeRect};
-use haribol_core::text_locale::{InstalledLayout, LayoutControl};
+use haribol_core::descriptions::Layouts;
+use haribol_core::text_locale::{layout_name, InstalledLayout, LayoutControl, TextLayout};
 
 #[repr(C)]
 struct GuiThreadInfo {
@@ -34,6 +35,7 @@ extern "system" {
 
 const HKEY_CURRENT_USER: isize = 0x8000_0001u32 as i32 as isize;
 const KEY_READ: u32 = 0x0002_0019;
+const LOCALE_SENGLISHLANGUAGENAME: u32 = 0x1001;
 const SMTO_ABORTIFHUNG: u32 = 2;
 const ERROR_ACCESS_DENIED: u32 = 5;
 const ERROR_NO_MORE_ITEMS: i32 = 259;
@@ -50,6 +52,7 @@ extern "system" {
 
 #[link(name = "kernel32")]
 extern "system" {
+    fn GetLocaleInfoW(locale: u32, kind: u32, data: *mut u16, size: i32) -> i32;
     fn GetLastError() -> u32;
 }
 
@@ -110,6 +113,24 @@ fn loaded_layouts() -> Vec<isize> {
     let mut layouts = [0isize; 64];
     let count = unsafe { GetKeyboardLayoutList(layouts.len() as i32, layouts.as_mut_ptr()) }.clamp(0, layouts.len() as i32) as usize;
     layouts[..count].to_vec()
+}
+
+fn language_name(language: u16) -> String {
+    let mut name = [0u16; 128];
+    let length = unsafe { GetLocaleInfoW(u32::from(language), LOCALE_SENGLISHLANGUAGENAME, name.as_mut_ptr(), name.len() as i32) };
+    if length > 1 { String::from_utf16_lossy(&name[..length as usize - 1]) } else { "Layout".to_string() }
+}
+
+/// The layouts that the user can choose for an action in the settings window: only those that Haribol can switch to.
+pub fn choices() -> Layouts {
+    let languages: Vec<u16> = WindowsLayouts.installed().iter().filter(|layout| layout.is_usable).filter_map(|layout| u32::from_str_radix(&layout.identifier, 16).ok()).map(|identifier| (identifier & 0xFFFF) as u16).collect();
+    let label = |language: u16, name: &str| format!("{} ({name})", language_name(language));
+    let keyboard = languages.iter().map(|language| {
+        let name = layout_name(u32::from(*language));
+        (name.clone(), label(*language, &name))
+    });
+    let text = [("EN", TextLayout::En), ("RU", TextLayout::Ru)].into_iter().filter(|(_, layout)| languages.contains(&layout.language()));
+    Layouts { keyboard: keyboard.collect(), text: text.map(|(name, layout)| (name.to_string(), label(layout.language(), name))).collect() }
 }
 
 pub struct WindowsLayouts;
@@ -175,6 +196,11 @@ impl LayoutControl for WindowsLayouts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_language_has_its_english_name() {
+        assert_eq!((language_name(0x0409).as_str(), language_name(0x0419).as_str()), ("English", "Russian"));
+    }
 
     #[test]
     fn the_native_structure_has_the_size_of_windows() {

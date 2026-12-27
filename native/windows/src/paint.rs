@@ -242,6 +242,22 @@ impl Canvas {
         unsafe { GdipDrawImageRect(self.graphics, image, left as f32, top as f32, width as f32, height as f32) };
     }
 
+    /// The font of the texts that come after it. An unknown name gives Segoe UI.
+    pub fn set_font(&mut self, name: &str) {
+        unsafe {
+            for (_, font) in self.fonts.drain() {
+                GdipDeleteFont(font);
+            }
+            if self.family != 0 {
+                GdipDeleteFontFamily(self.family);
+            }
+            self.family = 0;
+            if GdipCreateFontFamilyFromName(wide(name).as_ptr(), 0, &mut self.family) != 0 {
+                self.family = 0;
+            }
+        }
+    }
+
     fn font(&mut self, size: i32, bold: bool) -> isize {
         if self.family == 0 {
             unsafe { GdipCreateFontFamilyFromName(wide("Segoe UI").as_ptr(), 0, &mut self.family) };
@@ -281,7 +297,11 @@ impl Canvas {
     }
 
     pub fn text_width(&mut self, text: &str, size: i32) -> f64 {
-        let (format, font, text) = (self.format(0), self.font(size, false), wide(text));
+        self.measure(text, size, false)
+    }
+
+    pub fn measure(&mut self, text: &str, size: i32, bold: bool) -> f64 {
+        let (format, font, text) = (self.format(0), self.font(size, bold), wide(text));
         let (rect, mut bounds) = (RectF { x: 0.0, y: 0.0, width: 4000.0, height: 200.0 }, RectF::default());
         unsafe { GdipMeasureString(self.graphics, text.as_ptr(), -1, font, &rect, format, &mut bounds, std::ptr::null_mut(), std::ptr::null_mut()) };
         f64::from(bounds.width).ceil()

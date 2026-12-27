@@ -8,13 +8,13 @@
 //! Stop it with Ctrl+C in its console.
 
 use haribol_core::actions::ActionRegistry;
-use haribol_core::config::{decode, Ini};
+use haribol_core::config::Ini;
 use haribol_core::automations::{Automations, AutomationsModule};
 use haribol_core::clipboard::ClipboardSettings;
 use haribol_core::clipboard_host::{ClipboardEvent, ClipboardModule};
 use haribol_core::control_surface::ControlSurfaceModule;
 use haribol_core::dock::{Order, Requests};
-use haribol_core::drag::{DragController, WinDragModule, Zones};
+use haribol_core::drag::{DragController, DragOptions, WinDragModule, Zones};
 use haribol_core::general::GeneralModule;
 use haribol_core::overview::OverviewModule;
 use haribol_windows::workspace_windows::WindowsDragDesk;
@@ -27,7 +27,7 @@ use haribol_windows::tray_icon::{TrayEvent, TrayIcon, TrayScene};
 use haribol_windows::overview_window::{OverviewEvent, OverviewHost, OverviewSettings, OverviewWindow};
 use haribol_windows::web_view::find_loader;
 use haribol_core::runtime::{AppModule, Runtime, SharedEngine};
-use haribol_core::window_actions::{may_change, parse_border_color, parse_classes, Borders, WindowControl, WindowManagerModule};
+use haribol_core::window_actions::{may_change, parse_border_color, parse_classes, Borders, ManagerOptions, WindowControl, WindowManagerModule};
 use haribol_windows::drag_feedback::{DragFeedbackWindows, FeedbackLook};
 use haribol_windows::dock_window::{settings_of, DockEvent, DockScene, DockWindow};
 use haribol_windows::input::{next_message, send_events, send_mask, tap_key, InputHooks, InputMessage, WindowsKeySender, WindowsPointerWatch};
@@ -38,6 +38,7 @@ use haribol_core::swap_rules::SwapModule;
 use haribol_core::stash::{StashCommand, StashModule};
 use haribol_core::text_locale::TextLocaleModule;
 use haribol_core::touch::{GestureController, TouchModule};
+use haribol_windows::settings_host::{SettingsHost, SETTINGS_PAGE};
 use haribol_windows::stash_window::{StashOptions, StashWindows};
 use haribol_windows::launch::WindowsLauncher;
 use haribol_windows::quick_panel::{pick, variable};
@@ -53,7 +54,7 @@ use haribol_core::window_patterns::{preview, RecentWindow, Rules, WindowReader, 
 use haribol_core::workspaces::{Switcher, WorkspaceWindows, WorkspacesModule};
 use haribol_core::WindowId;
 use haribol_windows::workspace_events::{quit_on_console_end, WorkspaceEvents};
-use haribol_windows::workspace_windows::{can_show_active_border, local_time_text, open_windows, ask_to_close, read_window, write_config_value, write_window_list, WindowsReader, WindowsWorkspaceWindows};
+use haribol_windows::workspace_windows::{can_show_active_border, local_time_text, open_windows, ask_to_close, read_config, read_window, write_config_value, write_window_list, WindowsReader, WindowsWorkspaceWindows};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::Path;
@@ -161,8 +162,54 @@ impl Chord {
     }
 }
 
-/// The settings window is a page of the AutoHotkey version.
-const NO_SETTINGS_WINDOW: &str = "The settings window is not in this version yet. The settings are in config.ini.";
+/// The look of the borders that Haribol draws itself.
+fn border_look(ini: &Ini) -> haribol_core::border::BorderLook {
+    haribol_core::border::BorderLook::read(|name| ini.get("WindowManager", name).map(str::to_string))
+}
+
+/// The border color of the active window. None: it has no color of its own.
+fn active_border_color(ini: &Ini) -> Option<u32> {
+    let is_on = |name: &str| ini.get("WindowManager", name).is_none_or(haribol_core::options::is_on_text);
+    let own_color = || ini.get("WindowManager", "ActiveWindowBorderColor").and_then(parse_border_color).unwrap_or(0x0000_78D7);
+    is_on("ActiveWindowBorderEnabled").then(|| if is_on("ActiveWindowBorderUseAccent") { haribol_windows::border_window::accent_color() } else { own_color() })
+}
+
+fn manager_options(ini: &Ini) -> ManagerOptions {
+    ManagerOptions::read(|name| ini.get("WindowManager", name).map(str::to_string))
+}
+
+fn overview_settings(ini: &Ini) -> OverviewSettings {
+    OverviewSettings::read(|section, key| ini.get(section, key).map(str::to_string))
+}
+
+fn drag_options(ini: &Ini) -> DragOptions {
+    let flag = |name: &str| ini.get("WinDrag", name).is_none_or(haribol_core::options::is_on_text);
+    let threshold = ini.get("WinDrag", "SnapEdgeThreshold").and_then(|text| text.trim().parse().ok()).unwrap_or(50);
+    DragOptions {
+        zones: Some(Zones { on_release: flag("SnapOnRelease"), threshold, half_screen: flag("SnapHalfScreen"), quarter_corners: flag("SnapQuarterCorners"), maximize_on_top: flag("SnapMaximizeOnTop"), minimize_on_bottom: flag("SnapMinimizeOnBottom") }),
+        show_tip: flag("ShowGeometryTooltip"),
+        bring_to_front: ini.get("WinDrag", "BringToFront").is_some_and(haribol_core::options::is_on_text),
+        show_content: haribol_core::drag::ShowContent { on_move: flag("ShowWindowContentOnMove"), on_resize: flag("ShowWindowContentOnResize"), on_quick: flag("ShowWindowContentOnQuickPosition") },
+    }
+}
+
+/// The zone under the pointer, the guide lines and the size text of a drag.
+fn drag_feedback(ini: &Ini) -> Rc<DragFeedbackWindows> {
+    let color = ini.get("WinDrag", "OverlayColor").and_then(haribol_core::window_color::parse_color).unwrap_or(0x2080DD);
+    let opacity = ini.get("WinDrag", "OverlayOpacity").and_then(|text| text.trim().parse::<i32>().ok()).unwrap_or(80).clamp(0, 255) as u8;
+    Rc::new(DragFeedbackWindows::start(FeedbackLook { color, opacity }))
+}
+
+fn stash_options(ini: &Ini, config_path: &str, blocked_classes: &[String]) -> StashOptions {
+    let mut options = StashOptions::read(|name| ini.get("WindowStash", name).map(str::to_string), Path::new(config_path).with_file_name("window-colors.ini"));
+    let no_move = ini.get("BLOCKLISTS", "NoMoveResize").or_else(|| ini.get("BLACKLISTS", "NoMoveResize")).unwrap_or_default();
+    options.blocked_classes = blocked_classes.iter().cloned().chain(parse_classes(no_move).into_iter().filter(|entry| !entry.contains(':'))).collect();
+    options
+}
+
+fn card_look(ini: &Ini) -> haribol_core::notice::CardLook {
+    haribol_core::notice::CardLook::read(|name| ini.get("GENERAL", name).map(str::to_string))
+}
 
 const APP_NAME: &str = "Haribol!";
 /// Actions with their own line in the menu of the icon in the tray.
@@ -193,8 +240,11 @@ fn run() -> Result<bool, String> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let live = arguments.iter().any(|argument| argument == "--live");
     let config_path = arguments.iter().position(|argument| argument == "--config").and_then(|place| arguments.get(place + 1)).ok_or("Usage: haribol --config <file> [--live]")?;
-    let bytes = std::fs::read(config_path).map_err(|error| format!("cannot read {config_path}: {error}"))?;
-    let ini = Ini::parse(&decode(&bytes));
+    let ini = read_config(config_path).map_err(|error| format!("cannot read {config_path}: {error}"))?;
+    // A plugin of `DisabledPlugins` has no actions and no windows until the next start.
+    let is_on = |name: &str| is_plugin_on(&ini, name);
+    // Workspaces moves windows only in the live mode.
+    let has_workspaces = live && is_on("Workspaces");
 
     let (sender, receiver) = mpsc::channel();
     let engine = SharedEngine::default();
@@ -203,7 +253,9 @@ fn run() -> Result<bool, String> {
     registry.add_module(&AppModule { engine: engine.clone(), reload: Rc::new(move || {
         let _ = reload_sender.send(InputMessage::Reload);
     }) })?;
-    let notices: Rc<dyn haribol_core::notice::Notices> = Rc::new(haribol_windows::notice_window::NoticeWindows::start());
+    let notice_windows = Rc::new(haribol_windows::notice_window::NoticeWindows::start());
+    notice_windows.set_look(card_look(&ini));
+    let notices: Rc<dyn haribol_core::notice::Notices> = notice_windows.clone();
     // `SkipIfBlocklisted` asks if the window under the pointer is in a window list.
     // The config as it is now: another program can change the file while Haribol runs.
     let current = Rc::new(RefCell::new(ini.clone()));
@@ -213,44 +265,33 @@ fn run() -> Result<bool, String> {
         WindowsControl.under_cursor().is_some_and(|id| haribol_core::window_patterns::matches(&patterns, id, &WindowsReader))
     });
     registry.add_module(&GeneralModule { sender: Rc::new(WindowsKeySender { engine: engine.clone() }), launcher: Rc::new(WindowsLauncher), notices: notices.clone(), is_in_list })?;
-    let number = |name: &str, default: i32| ini.get("WindowManager", name).and_then(|text| text.trim().parse::<i32>().ok()).unwrap_or(default);
     let blocked_classes = parse_classes(ini.get("GENERAL", "BlocklistGlobalWindowClasses").unwrap_or_default());
     // A window on top has a colored border, and the active window too when `ActiveWindowBorderEnabled` is on. Borders show only in the live mode.
-    let border_color = |name: &str, default: u32| ini.get("WindowManager", name).and_then(parse_border_color).unwrap_or(default);
-    let is_active_border = ini.get("WindowManager", "ActiveWindowBorderEnabled").is_none_or(|text| !matches!(text.trim().to_ascii_lowercase().as_str(), "0" | "false" | ""));
-    let is_accent_border = ini.get("WindowManager", "ActiveWindowBorderUseAccent").is_none_or(|text| !matches!(text.trim().to_ascii_lowercase().as_str(), "0" | "false" | ""));
+    let has_borders = live && is_on("WindowManager");
     // Windows 11 draws the colored border. On an older Windows Haribol draws it itself, with the look of the settings `WindowBorder...`.
-    let _own_borders = live.then(|| haribol_windows::border_window::OwnBorderWindows::start(haribol_core::border::BorderLook::read(|name| ini.get("WindowManager", name).map(|text| text.to_string()))));
-    let active_border_color = if is_accent_border { haribol_windows::border_window::accent_color() } else { border_color("ActiveWindowBorderColor", 0x0000_78D7) };
-    let borders = Rc::new(Borders::new(Rc::new(WindowsControl), (live && is_active_border).then_some(active_border_color)));
-    registry.add_module(&WindowManagerModule {
-        borders: live.then(|| (borders.clone(), border_color("WindowOnTopBorderColor", 0x00AA_CCFF))),
-        control: Rc::new(WindowsControl),
-        blocked_classes: blocked_classes.clone(),
-        transparency: number("WindowTransparencyValue", 120).clamp(0, 255) as u8,
-        titlebar_height: number("WindowTitlebarAreaHeight", 32),
-        full_screen: Rc::default(),
-    })?;
+    let mut own_borders = has_borders.then(|| haribol_windows::border_window::OwnBorderWindows::start(border_look(&ini)));
+    let borders = Rc::new(Borders::new(Rc::new(WindowsControl), active_border_color(&ini).filter(|_| has_borders)));
+    let manager = Rc::new(Cell::new(manager_options(&ini)));
+    if is_on("WindowManager") {
+        registry.add_module(&WindowManagerModule { borders: has_borders.then(|| borders.clone()), control: Rc::new(WindowsControl), blocked_classes: blocked_classes.clone(), options: manager.clone(), full_screen: Rc::default() })?;
+    }
     let control: Rc<dyn WindowControl> = Rc::new(WindowsControl);
     let space_windows = Rc::new(WindowsWorkspaceWindows::default());
     let mut drags = DragController::new(control.clone(), engine.clone(), Rc::new(WindowsPointerWatch), blocked_classes.clone());
     // A dragged window goes to the edges of the screen and of other windows, with the settings of WinDrag.
-    let drag_settings = OverviewSettings::read(|section, key| ini.get(section, key).map(|text| text.to_string()));
-    drags.snap = Some((Rc::new(WindowsDragDesk(space_windows.clone(), drag_settings.quick_code(), drag_settings.sticky_code())), Cell::new(drag_settings.magnet)));
-    let drag_flag = |name: &str| ini.get("WinDrag", name).is_none_or(|text| !matches!(text.trim(), "0" | "false" | ""));
-    let threshold = ini.get("WinDrag", "SnapEdgeThreshold").and_then(|text| text.trim().parse().ok()).unwrap_or(50);
-    drags.zones = Some(Zones { on_release: drag_flag("SnapOnRelease"), threshold, half_screen: drag_flag("SnapHalfScreen"), quarter_corners: drag_flag("SnapQuarterCorners"), maximize_on_top: drag_flag("SnapMaximizeOnTop"), minimize_on_bottom: drag_flag("SnapMinimizeOnBottom") });
+    let drag_settings = overview_settings(&ini);
+    let drag_desk = Rc::new(WindowsDragDesk(space_windows.clone(), Cell::new(drag_settings.quick_code()), Cell::new(drag_settings.sticky_code())));
+    drags.snap = Some((drag_desk.clone(), Cell::new(drag_settings.magnet)));
+    drags.options.set(drag_options(&ini));
     // The zone under the pointer, the guide lines and the size text show only in the live mode: without it no drag starts.
-    if live {
-        let color = ini.get("WinDrag", "OverlayColor").and_then(haribol_core::window_color::parse_color).unwrap_or(0x2080DD);
-        let opacity = ini.get("WinDrag", "OverlayOpacity").and_then(|text| text.trim().parse::<i32>().ok()).unwrap_or(80).clamp(0, 255) as u8;
-        drags.feedback = Some(Rc::new(DragFeedbackWindows::start(FeedbackLook { color, opacity })));
-        drags.show_tip = drag_flag("ShowGeometryTooltip");
-        drags.bring_to_front = ini.get("WinDrag", "BringToFront").is_some_and(|text| !matches!(text.trim().to_ascii_lowercase().as_str(), "0" | "false" | ""));
-        drags.show_content = haribol_core::drag::ShowContent { on_move: drag_flag("ShowWindowContentOnMove"), on_resize: drag_flag("ShowWindowContentOnResize"), on_quick: drag_flag("ShowWindowContentOnQuickPosition") };
+    let has_drags = live && is_on("WinDrag");
+    if has_drags {
+        drags.feedback.replace(Some(drag_feedback(&ini)));
     }
     let drags = Rc::new(drags);
-    registry.add_module(&WinDragModule { controller: drags.clone() })?;
+    if is_on("WinDrag") {
+        registry.add_module(&WinDragModule { controller: drags.clone() })?;
+    }
     let (touch_config, touch_sender, touch_control) = (current.clone(), sender.clone(), control.clone());
     let touch_settings = move || {
         let number = |name: &str, default: i32| touch_config.borrow().get("TouchGesturesSimulator", name).and_then(|text| text.trim().parse().ok()).unwrap_or(default);
@@ -260,7 +301,9 @@ fn run() -> Result<bool, String> {
         let _ = touch_sender.send(InputMessage::Tell("Touch gestures", problem));
     });
     let gestures = Rc::new(GestureController::new(engine.clone(), Rc::new(WindowsPointerWatch), Rc::new(move || touch_control.pointer()), Rc::new(touch_screen), Rc::new(WindowsKeySender { engine: engine.clone() }), Rc::new(touch_settings)));
-    registry.add_module(&TouchModule { controller: gestures.clone(), write_setting: Rc::new(haribol_windows::touch::write_touchpad_setting) })?;
+    if is_on("TouchGesturesSimulator") {
+        registry.add_module(&TouchModule { controller: gestures.clone(), write_setting: Rc::new(haribol_windows::touch::write_touchpad_setting) })?;
+    }
     let switcher = Rc::new(RefCell::new(Switcher::new(space_windows.clone())));
     let rules = Rc::new(RefCell::new(Rules::new(|name| ini.get("BLOCKLISTS", name).map(str::to_string))));
     for problem in &rules.borrow().problems {
@@ -351,30 +394,39 @@ fn run() -> Result<bool, String> {
             println!("workspaces: {} {}", change.entry, if change.is_removed { "opens on any workspace again".to_string() } else { format!("opens on workspace {workspace}") });
         }
     };
-    registry.add_module(&WorkspacesModule { switcher: switcher.clone(), control: control.clone(), blocked_classes: blocked_classes.clone(), toggle_program: Some(toggle_with_tip) })?;
+    if is_on("Workspaces") {
+        registry.add_module(&WorkspacesModule { switcher: switcher.clone(), control: control.clone(), blocked_classes: blocked_classes.clone(), toggle_program: Some(toggle_with_tip) })?;
+    }
     // The action only asks: the main loop opens the map, because the switcher is busy while an action runs.
     let toggle_sender = sender.clone();
     let rule_sender = sender.clone();
     let make_rule: Rc<dyn Fn(Option<WindowId>)> = Rc::new(move |window| {
         let _ = rule_sender.send(InputMessage::MakeRule(window));
     });
-    registry.add_module(&OverviewModule { toggle: Rc::new(move || {
+    let overview_module = OverviewModule { toggle: Rc::new(move || {
         let _ = toggle_sender.send(InputMessage::ToggleOverview);
-    }), make_rule: Some((control.clone() as Rc<dyn WindowControl>, make_rule)) })?;
+    }), make_rule: Some((control.clone() as Rc<dyn WindowControl>, make_rule)) };
+    if is_on("Workspaces") {
+        registry.add_module(&overview_module)?;
+    }
     let selection = Rc::new(haribol_windows::text_selection::WindowsSelection::new(no_copy_of(&ini)));
-    registry.add_module(&TextLocaleModule { layouts: Rc::new(WindowsLayouts), selection: selection.clone(), notices: notices.clone() })?;
+    if is_on("TextLocaleManager") {
+        registry.add_module(&TextLocaleModule { layouts: Rc::new(WindowsLayouts), selection: selection.clone(), notices: notices.clone() })?;
+    }
     // Windows wait at the screen edges only in the live mode. Without it the actions are known and do nothing.
-    let mut stash_options = StashOptions::read(|name| ini.get("WindowStash", name).map(|text| text.to_string()), Path::new(config_path).with_file_name("window-colors.ini"));
-    let no_move = ini.get("BLOCKLISTS", "NoMoveResize").or_else(|| ini.get("BLACKLISTS", "NoMoveResize")).unwrap_or_default();
-    stash_options.blocked_classes = blocked_classes.iter().cloned().chain(parse_classes(no_move).into_iter().filter(|entry| !entry.contains(':'))).collect();
-    let stash = live.then(|| StashWindows::start(stash_options));
+    let stash = (live && is_on("WindowStash")).then(|| StashWindows::start(stash_options(&ini, config_path, &blocked_classes)));
     let send_to_stash: Rc<dyn Fn(StashCommand)> = match &stash {
         Some(stash) => Rc::new(stash.sender()),
         None => Rc::new(|_| {}),
     };
-    registry.add_module(&StashModule { send: send_to_stash })?;
-    registry.add_module(&SwapModule { engine: engine.clone(), notices: notices.clone() })?;
-    if live {
+    if is_on("WindowStash") {
+        registry.add_module(&StashModule { send: send_to_stash })?;
+    }
+    let has_key_rules = live && is_on("SwapButtonsHandler");
+    if is_on("SwapButtonsHandler") {
+        registry.add_module(&SwapModule { engine: engine.clone(), notices: notices.clone() })?;
+    }
+    if has_key_rules {
         lock(&engine).active_program = Some(std::sync::Arc::new(haribol_windows::workspace_windows::active_program));
         for problem in haribol_core::swap_rules::load(&engine, &ini) {
             println!("{problem}");
@@ -384,22 +436,27 @@ fn run() -> Result<bool, String> {
     let data_folder = std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, std::path::PathBuf::from).join("Haribol").join("WebView2");
     let page_places = find_loader(&project_folder).map(|loader| PagePlaces { loader, data_folder, project_folder: project_folder.clone() });
     // The history of the clipboard. It has its own threads, so a large picture does not stop the hotkeys.
-    let clipboard = (live && is_plugin_on(&ini, "Clipboard")).then(|| WindowsClipboardHistory::start(ClipboardStart { settings: clipboard_settings(&ini), config_path: config_path.to_string(), folder: project_folder.clone(), places: page_places.clone() }, sender.clone()));
+    let clipboard = (live && is_on("Clipboard")).then(|| WindowsClipboardHistory::start(ClipboardStart { settings: clipboard_settings(&ini), config_path: config_path.to_string(), folder: project_folder.clone(), places: page_places.clone() }, sender.clone()));
     let clipboard_sender = clipboard.as_ref().map(WindowsClipboardHistory::sender);
-    registry.add_module(&ClipboardModule { send: Rc::new(move |event| {
+    let clipboard_module = ClipboardModule { send: Rc::new(move |event| {
         if let Some(sender) = &clipboard_sender {
             let _ = sender.send(event);
         }
-    }) })?;
+    }) };
+    if is_on("Clipboard") {
+        registry.add_module(&clipboard_module)?;
+    }
     let metrics_settings = |ini: &Ini| MetricsSettings::read(|name| ini.get("MetricsLogger", name).map(str::to_string));
-    let metrics = (live && is_plugin_on(&ini, "MetricsLogger")).then(|| MetricsCollector::start(Path::new(config_path).with_file_name("metrics-history.sqlite3"), metrics_settings(&ini)));
+    let metrics = (live && is_on("MetricsLogger")).then(|| MetricsCollector::start(Path::new(config_path).with_file_name("metrics-history.sqlite3"), metrics_settings(&ini)));
     // Automations run on the main thread, as hotkeys do. The history of the battery is next to the config file.
     let automation_system = Rc::new(WindowsAutomations::new(Path::new(config_path).with_file_name("automation-history.sqlite3"), blocked_classes.clone(), notices.clone(), haribol_windows::fake_screensaver::FakeScreensaver::new(engine.clone())));
     let automation_config = current.clone();
     let automations = Rc::new(Automations::new(automation_system.clone(), Path::new(config_path).with_file_name("automations.json"), Rc::new(move |name| automation_config.borrow().get("Automations", name).map(str::to_string))));
-    registry.add_module(&AutomationsModule { automations: automations.clone() })?;
+    if is_on("Automations") {
+        registry.add_module(&AutomationsModule { automations: automations.clone() })?;
+    }
     let automation_period = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(automations.period_ms()));
-    if live && is_plugin_on(&ini, "Automations") {
+    if live && is_on("Automations") {
         let (automation_sender, period) = (sender.clone(), automation_period.clone());
         // The thread ends when the main thread no longer reads.
         std::thread::spawn(move || while automation_sender.send(InputMessage::Automations).is_ok() {
@@ -407,20 +464,26 @@ fn run() -> Result<bool, String> {
         });
     }
     let surface_sender = sender.clone();
-    registry.add_module(&ControlSurfaceModule { toggle: Rc::new(move || {
-        let _ = surface_sender.send(InputMessage::ToggleControlSurface);
-    }) })?;
+    if is_on("ControlSurface") {
+        registry.add_module(&ControlSurfaceModule { toggle: Rc::new(move || {
+            let _ = surface_sender.send(InputMessage::ToggleControlSurface);
+        }) })?;
+    }
     let (rachana_config, rachana_sender) = (current.clone(), sender.clone());
     let rachana_folder = move || haribol_core::rachana::profile_folder(rachana_config.borrow().get("Rachana", "ProfileFolder").unwrap_or_default(), &std::env::var("LOCALAPPDATA").unwrap_or_default());
-    registry.add_module(&RachanaModule::start(Rc::new(rachana_folder), move |problem| {
-        let _ = rachana_sender.send(InputMessage::Tell("Rachana", problem));
-    }))?;
+    if is_on("Rachana") {
+        registry.add_module(&RachanaModule::start(Rc::new(rachana_folder), move |problem| {
+            let _ = rachana_sender.send(InputMessage::Tell("Rachana", problem));
+        }))?;
+    }
     // The settings are read at each opening, so a change of the config file counts.
     let (resize_dialog, resize_config) = (haribol_windows::resize_dialog::ResizeDialog::default(), current.clone());
-    registry.add_module(&ResizeDialogModule { control: control.clone(), blocked_classes: blocked_classes.clone(), toggle: Rc::new(move |window| {
-        let settings = ResizeSettings::read(|key| resize_config.borrow().get("WindowResizeDialog", key).map(str::to_string));
-        resize_dialog.toggle(window, settings)
-    }) })?;
+    if is_on("WindowResizeDialog") {
+        registry.add_module(&ResizeDialogModule { control: control.clone(), blocked_classes: blocked_classes.clone(), toggle: Rc::new(move |window| {
+            let settings = ResizeSettings::read(|key| resize_config.borrow().get("WindowResizeDialog", key).map(str::to_string));
+            resize_dialog.toggle(window, settings)
+        }) })?;
+    }
     let mut runtime = Runtime::new(registry, engine.clone());
     // A hotkey can be off in some windows (`HOTKEY_EXCLUSIONS`).
     runtime.exclusions = Some(haribol_core::hotkey_exclusions::ExclusionSource { windows: std::sync::Arc::new(haribol_windows::window_control::HotkeyWindowsOfWindows), reader: std::sync::Arc::new(WindowsReader) });
@@ -431,14 +494,16 @@ fn run() -> Result<bool, String> {
     }
     println!("{}", if live { "LIVE: hotkeys hold their keys back and run actions. Ctrl+C stops." } else { "OBSERVE: all keys reach the programs and no action runs. Ctrl+C stops." });
 
-    // Workspaces moves windows only in the live mode. Its state file is not the file of the AutoHotkey version.
+    // The state file of Workspaces is not the file of the AutoHotkey version.
     let state_path = Path::new(config_path).with_file_name("workspaces-native.state");
     let mut _events = None;
-    if live {
+    if has_workspaces {
         if let Ok(text) = std::fs::read_to_string(&state_path) {
             switcher.borrow_mut().restore(&text);
         }
         switcher.borrow_mut().arrange();
+    }
+    if live {
         quit_on_console_end(sender.clone());
         _events = Some(WorkspaceEvents::start(sender.clone())?);
     }
@@ -449,7 +514,7 @@ fn run() -> Result<bool, String> {
         let current = current.clone();
         move |plugin: &str, key: &str| current.borrow().get(plugin, key).map_or_else(|| haribol_core::options::is_on_by_default(plugin, key), haribol_core::options::is_on_text)
     };
-    let flag = |name: &str| is_setting_on("Workspaces", name);
+    let flag = |name: &str| has_workspaces && is_setting_on("Workspaces", name);
     // A new value goes to the config file and to the config as it is now. False: the file did not take it, so the old value stays.
     let save_setting = |plugin: &str, key: &str, text: &str| match write_config_value(config_path, plugin, key, text) {
         Ok(()) => {
@@ -480,11 +545,10 @@ fn run() -> Result<bool, String> {
         let path = |key: &str| current.get("ControlSurface", key).unwrap_or_default().to_string();
         haribol_core::control_surface::files_message(&path("SurfaceFile"), &path("ZoneFile"))
     };
-    if live {
+    if has_workspaces {
         match page_places.clone() {
             Some(PagePlaces { loader, data_folder, project_folder }) => {
-                let settings = OverviewSettings::read(|section, key| ini.get(section, key).map(|text| text.to_string()));
-                let mut host = OverviewHost::new(OverviewWindow::start(sender.clone(), loader, data_folder, project_folder), settings);
+                let mut host = OverviewHost::new(OverviewWindow::start(sender.clone(), loader, data_folder, project_folder), overview_settings(&ini));
                 let map_rules = rules.clone();
                 host.program_rules = Some(Box::new(move |root| {
                     let mut rules = map_rules.borrow_mut();
@@ -550,7 +614,9 @@ fn run() -> Result<bool, String> {
     let quick_sender = sender.clone();
     // The switch keys of Workspaces (`SwitchModifier`, Alt and Shift by default) with W, D, S and A. They are hotkeys without a line in the config file.
     let mut chord = Chord { ids: HashMap::new(), modifier: String::new(), bits: 0, stamp: 0, keys: Vec::new(), engine: engine.clone(), sender: sender.clone() };
-    chord.bind(&switch_modifier_of(&ini));
+    if is_on("Workspaces") {
+        chord.bind(&switch_modifier_of(&ini));
+    }
     if live {
         haribol_windows::workspace_windows::mark_running();
     }
@@ -585,6 +651,9 @@ fn run() -> Result<bool, String> {
             notices.info(welcome);
         }
     }
+    // The config as it was at the start tells which plugins run.
+    let started = ini.clone();
+    let mut settings_host = page_places.clone().filter(|_| live).map(|places| SettingsHost::new(config_path, places, sender.clone(), Box::new(move |name| is_plugin_on(&started, name))));
     let mut was_suspended = false;
     let _hooks = InputHooks::start(engine, sender, !live)?;
     let has_active_border = |id: &WindowId| may_change(control.as_ref(), &blocked_classes, *id) && can_show_active_border(*id);
@@ -694,13 +763,15 @@ fn run() -> Result<bool, String> {
             InputMessage::Foreground(id) => {
                 lock(&chord.engine).leave_programs();
                 borders.follow(Some(id).filter(has_active_border));
-                switcher.borrow_mut().on_foreground(id);
+                if has_workspaces {
+                    switcher.borrow_mut().on_foreground(id);
+                }
                 Ok(())
             }
             InputMessage::TitleChanged(id) => {
                 switcher.borrow_mut().on_title_changed(id);
                 rules.borrow_mut().note_title(id, &WindowsReader);
-                let rule = if live { rules.borrow_mut().close_rule_after_title(id, &WindowsReader) } else { None };
+                let rule = if has_workspaces { rules.borrow_mut().close_rule_after_title(id, &WindowsReader) } else { None };
                 if let Some(rule) = rule {
                     close_by_rule(id, &rule, notices.as_ref(), &quick_sender);
                 }
@@ -709,14 +780,14 @@ fn run() -> Result<bool, String> {
             // A window rule of the list AutoClose: one normal close request when the window appears.
             InputMessage::Shown(id) => {
                 rules.borrow_mut().note_shown(id, &WindowsReader, &local_time_text());
-                let rule = if live { rules.borrow_mut().close_rule_of(id, &WindowsReader, true) } else { None };
+                let rule = if has_workspaces { rules.borrow_mut().close_rule_of(id, &WindowsReader, true) } else { None };
                 if let Some(rule) = rule {
                     close_by_rule(id, &rule, notices.as_ref(), &quick_sender);
                 }
                 Ok(())
             }
             // The window lists, the hotkeys and their exclusions work at once. The own changes of Haribol come here too and change nothing.
-            InputMessage::ConfigChanged => match std::fs::read(config_path).map(|bytes| Ini::parse(&decode(&bytes))) {
+            InputMessage::ConfigChanged => match read_config(config_path) {
                 Ok(fresh) if !fresh.sections.is_empty() => {
                     let is_same = |section: &str| current.borrow().section(section) == fresh.section(section);
                     let is_app_same = ["SuspendAppHotkey", "ReloadAppHotkey"].iter().all(|key| current.borrow().get("GENERAL", key) == fresh.get("GENERAL", key));
@@ -729,7 +800,7 @@ fn run() -> Result<bool, String> {
                             println!("  skipped: {line}");
                         }
                     }
-                    if live && !(is_same("SwapButtonsHandler") && is_app_same) {
+                    if has_key_rules && !(is_same("SwapButtonsHandler") && is_app_same) {
                         for problem in haribol_core::swap_rules::load(&chord.engine, &fresh) {
                             println!("{problem}");
                         }
@@ -740,6 +811,31 @@ fn run() -> Result<bool, String> {
                         bind_icon_wheel(&mut icon_wheel, &icon_actions);
                     }
                     is_settings_new = !(is_same("Workspaces") && is_same("WinDrag") && is_same("WindowManager"));
+                    notice_windows.set_look(card_look(&fresh));
+                    if !is_same("WindowManager") {
+                        manager.set(manager_options(&fresh));
+                        if let Some(shown) = own_borders.take_if(|_| border_look(&fresh) != border_look(&current.borrow())) {
+                            // The old thread takes its borders away before the new one draws them again.
+                            drop(shown);
+                            own_borders = Some(haribol_windows::border_window::OwnBorderWindows::start(border_look(&fresh)));
+                        }
+                        if has_borders {
+                            borders.set_active_color(active_border_color(&fresh));
+                        }
+                    }
+                    if !is_same("WinDrag") {
+                        let settings = overview_settings(&fresh);
+                        drag_desk.1.set(settings.quick_code());
+                        drag_desk.2.set(settings.sticky_code());
+                        drags.options.set(drag_options(&fresh));
+                        let is_overlay_same = ["OverlayColor", "OverlayOpacity"].iter().all(|key| current.borrow().get("WinDrag", key) == fresh.get("WinDrag", key));
+                        if has_drags && !is_overlay_same {
+                            drags.feedback.replace(Some(drag_feedback(&fresh)));
+                        }
+                    }
+                    if let Some(stash) = stash.as_ref().filter(|_| !(is_same("WindowStash") && lists_same)) {
+                        stash.set(stash_options(&fresh, config_path, &blocked_classes));
+                    }
                     selection.set_list(no_copy_of(&fresh));
                     let is_rules_new = rules.borrow_mut().read_again(|name| fresh.get("BLOCKLISTS", name).map(str::to_string));
                     if let Some(clipboard) = clipboard.as_ref().filter(|_| !is_same("Clipboard")) {
@@ -757,9 +853,12 @@ fn run() -> Result<bool, String> {
                         for problem in &rules.borrow().problems {
                             println!("workspaces: {problem}");
                         }
-                        if live {
+                        if has_workspaces {
                             switcher.borrow_mut().arrange();
                         }
+                    }
+                    if let Some(Err(problem)) = settings_host.as_mut().map(|host| host.on_config(runtime.registry())) {
+                        eprintln!("settings: {problem}");
                     }
                     match overview.as_mut().filter(|overview| overview.is_open && is_rules_new) {
                         Some(overview) => overview.on_event(OverviewEvent::RefreshNow, &mut switcher.borrow_mut(), &space_windows, control.as_ref()),
@@ -786,7 +885,9 @@ fn run() -> Result<bool, String> {
             }
             InputMessage::Tick => {
                 borders.forget_closed(|id| space_windows.exists(id));
-                switcher.borrow_mut().tick();
+                if has_workspaces {
+                    switcher.borrow_mut().tick();
+                }
                 // The state file is written at most once a minute and at the end.
                 if state_is_new.get() && saved_at.elapsed() >= Duration::from_secs(60) {
                     save(&switcher);
@@ -915,6 +1016,20 @@ fn run() -> Result<bool, String> {
                 }
                 Ok(())
             }
+            InputMessage::ShowSettings(page) => {
+                let answer = settings_host.as_mut().map_or_else(|| Err("The settings window needs the WebView2 loader of the project folder".to_string()), |host| host.show(&page, runtime.registry()));
+                if let Err(problem) = &answer {
+                    notices.note("Settings", problem, TELL_MS, Box::new(|| {}));
+                }
+                answer
+            }
+            InputMessage::Page(SETTINGS_PAGE, event) => {
+                let answer = settings_host.as_mut().map_or(Ok(()), |host| host.on_event(event, runtime.registry()));
+                if let Err(problem) = &answer {
+                    notices.note("Settings", problem, TELL_MS, Box::new(|| {}));
+                }
+                answer
+            }
             InputMessage::Page(_, event) => match (event, &control_surface) {
                 (PageEvent::Message(text), Some(window)) => {
                     let message = Json::parse(&text).unwrap_or(Json::Null);
@@ -998,7 +1113,9 @@ fn run() -> Result<bool, String> {
                                             eprintln!("quick panel: {text}: {problem}");
                                         }
                                     }
-                                    Run::Settings => notices.tip(NO_SETTINGS_WINDOW, RULE_TIP_MS),
+                                    Run::Settings => {
+                                        let _ = quick_sender.send(InputMessage::ShowSettings(String::new()));
+                                    }
                                     Run::Toggle { plugin, key, value } => {
                                         is_settings_new = save_setting(&plugin, &key, if value { "1" } else { "0" });
                                         if is_settings_new && !haribol_core::options::is_known(&plugin, &key) {
@@ -1037,7 +1154,7 @@ fn run() -> Result<bool, String> {
                                 let mut switcher = switcher.borrow_mut();
                                 let active = switcher.active();
                                 overview.close(&mut switcher, active, None);
-                                notices.tip(NO_SETTINGS_WINDOW, RULE_TIP_MS);
+                                let _ = quick_sender.send(InputMessage::ShowSettings(String::new()));
                                 true
                             }
                             "everywhereProgram" if id != 0 => {
@@ -1141,7 +1258,9 @@ fn run() -> Result<bool, String> {
             InputMessage::Quit | InputMessage::AppIcon(AppIconEvent::Exit) => break,
         };
         match icon_action.as_deref() {
-            Some("settings") => notices.tip(NO_SETTINGS_WINDOW, RULE_TIP_MS),
+            Some("settings") => {
+                let _ = quick_sender.send(InputMessage::ShowSettings(String::new()));
+            }
             Some("overview") if overview.is_none() => notices.tip("The overview is off", RULE_TIP_MS),
             Some("overview") => {
                 let _ = quick_sender.send(InputMessage::ToggleOverview);
@@ -1160,7 +1279,7 @@ fn run() -> Result<bool, String> {
         }
         send_waiting(&chord.engine);
         if is_settings_new {
-            let settings = OverviewSettings::read(|section, key| current.borrow().get(section, key).map(str::to_string));
+            let settings = overview_settings(&current.borrow());
             if let Some((_, magnet)) = &drags.snap {
                 magnet.set(settings.magnet);
             }
@@ -1180,7 +1299,7 @@ fn run() -> Result<bool, String> {
                 tray = TrayIcon::start(quick_sender.clone()).map_err(|problem| eprintln!("{problem}")).ok();
             }
             let modifier = switch_modifier_of(&current.borrow());
-            if modifier != chord.modifier {
+            if has_workspaces && modifier != chord.modifier {
                 chord.bind(&modifier);
             }
         }
@@ -1201,7 +1320,7 @@ fn run() -> Result<bool, String> {
     // No key stays down by a rule after the end.
     lock(&chord.engine).set_mappings(Vec::new());
     send_waiting(&chord.engine);
-    if live {
+    if has_workspaces {
         // Every window comes back to the screen. The workspaces stay known for the next start.
         switcher.borrow_mut().show_all();
         save(&switcher);

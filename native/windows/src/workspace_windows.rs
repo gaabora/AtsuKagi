@@ -254,16 +254,37 @@ fn is_savable(text: &str) -> bool {
     }
 }
 
+/// Reads the config file. A file without a mark at its start is in UTF-8 or in the code page of Windows, which the profile functions of Windows write.
+pub fn read_config(config_path: &str) -> std::io::Result<haribol_core::config::Ini> {
+    let bytes = std::fs::read(config_path)?;
+    let has_mark = bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]);
+    let text = if has_mark || std::str::from_utf8(&bytes).is_ok() {
+        haribol_core::config::decode(&bytes)
+    } else {
+        let mut units = vec![0u16; bytes.len()];
+        let length = unsafe { MultiByteToWideChar(0, 0, bytes.as_ptr(), bytes.len() as i32, units.as_mut_ptr(), units.len() as i32) };
+        String::from_utf16_lossy(&units[..length.max(0) as usize])
+    };
+    Ok(haribol_core::config::Ini::parse(&text))
+}
+
 /// Writes one value of the config file and leaves the rest of the file as it is, as the AutoHotkey version does. Text that the Windows code page cannot keep is refused.
 pub fn write_config_value(config_path: &str, section: &str, name: &str, text: &str) -> Result<(), String> {
-    if !is_savable(text) {
-        return Err(format!("the config file cannot keep all letters of {section}.{name}, so it is not saved: {text}"));
+    write_change(config_path, &haribol_core::settings_page::Change::new(section, name, Some(text)))
+}
+
+/// Writes one line of the config file, or takes it away.
+pub fn write_change(config_path: &str, change: &haribol_core::settings_page::Change) -> Result<(), String> {
+    let (section, name, text) = (&change.section, &change.key, change.value.as_deref());
+    if !is_savable(&format!("{name}{}", text.unwrap_or_default())) {
+        return Err(format!("the config file cannot keep all letters of {section}.{name}, so it is not saved: {}", text.unwrap_or_default()));
     }
     let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
     // Windows reads a path without a folder from its own folder, so the path must be whole.
     let path = std::fs::canonicalize(config_path).map_err(|error| format!("cannot find {config_path}: {error}"))?;
     let path = path.to_string_lossy().trim_start_matches(r"\\?\").to_string();
-    let done = unsafe { WritePrivateProfileStringW(wide(section).as_ptr(), wide(name).as_ptr(), wide(text).as_ptr(), wide(&path).as_ptr()) };
+    let value = text.map(wide);
+    let done = unsafe { WritePrivateProfileStringW(wide(section).as_ptr(), wide(name).as_ptr(), value.as_ref().map_or(std::ptr::null(), Vec::as_ptr), wide(&path).as_ptr()) };
     if done == 0 {
         return Err(format!("cannot write {section}.{name} to {path}"));
     }
@@ -587,7 +608,7 @@ impl WorkspaceWindows for WindowsWorkspaceWindows {
 
 /// What a window drag asks the desktop for its magnet.
 /// The second value is the code of the key of the quick position, the third one of the key of the sticky resize. 0: no key.
-pub struct WindowsDragDesk(pub std::rc::Rc<WindowsWorkspaceWindows>, pub i32, pub i32);
+pub struct WindowsDragDesk(pub std::rc::Rc<WindowsWorkspaceWindows>, pub std::cell::Cell<i32>, pub std::cell::Cell<i32>);
 
 impl haribol_core::drag::DragDesk for WindowsDragDesk {
     fn work_area_at(&self, x: i32, y: i32) -> Rect {
@@ -612,11 +633,11 @@ impl haribol_core::drag::DragDesk for WindowsDragDesk {
     }
 
     fn is_sticky_held(&self) -> bool {
-        self.2 != 0 && unsafe { crate::input_api::GetAsyncKeyState(self.2) } < 0
+        self.2.get() != 0 && unsafe { crate::input_api::GetAsyncKeyState(self.2.get()) } < 0
     }
 
     fn is_quick_held(&self) -> bool {
-        self.1 != 0 && unsafe { crate::input_api::GetAsyncKeyState(self.1) } < 0
+        self.1.get() != 0 && unsafe { crate::input_api::GetAsyncKeyState(self.1.get()) } < 0
     }
 }
 
@@ -642,6 +663,23 @@ mod tests {
         assert!(write_window_list(&format!("{file}.missing"), "AllWorkspaces", "").is_err());
         // No old code page has all these letters. Only UTF-8 as the code page of Windows has them.
         assert!(is_savable("") && is_savable("exe:a.exe +title:B") && (!is_savable("title:жé漢") || is_savable("title:😀")));
+    }
+
+    #[test]
+    fn a_line_goes_away_and_letters_of_the_code_page_come_back() {
+        use haribol_core::settings_page::Change;
+        let path = std::env::temp_dir().join(format!("haribol-changes-{}.ini", std::process::id()));
+        let file = path.to_string_lossy().to_string();
+        std::fs::write(&path, "[HOTKEYS]\r\n>!;=RemapKeyTo(NumpadSub)\r\n#Esc=Run(a)\r\n>![=Run(b)\r\n").unwrap();
+        let results = [Change::new("HOTKEYS", "#Esc", None), Change::new("HOTKEYS", ">![", None), Change::new("HOTKEYS", ">!;", Some("Run(c)")), Change::new("PLUGIN_DEBUG", "Nothing", None)].map(|change| write_change(&file, &change));
+        let ini = read_config(&file).unwrap();
+        // A letter that is in the code page but not UTF-8 alone, as an old program writes it.
+        std::fs::write(&path, b"[GENERAL]\r\nWelcomeMessage=\xE9\r\n").unwrap();
+        let old = read_config(&file).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(results, [Ok(()), Ok(()), Ok(()), Ok(())]);
+        assert_eq!(ini.section("HOTKEYS"), [(">!;".to_string(), "Run(c)".to_string())]);
+        assert_eq!(old.get("GENERAL", "WelcomeMessage").map(|text| text.chars().count()), Some(1));
     }
 
     #[test]

@@ -35,10 +35,13 @@ pub const GENERAL: &str = "GENERAL";
 /// The plugin of the actions that the page `General` shows. It is always on.
 const GENERAL_PLUGIN: &str = "GeneralHandlers";
 
-/// Settings that only the AutoHotkey version uses. The window does not show them.
-const NOT_HERE: [(&str, &str); 8] = [
+/// Settings that this core does not use. The window does not show them. The tip time and the two sounds have no effect in the AutoHotkey version too.
+const NOT_HERE: [(&str, &str); 11] = [
     (GENERAL, "SettingsUi"),
     (GENERAL, "ShowErrorWindow"),
+    (GENERAL, "ToolTipTimeoutMs"),
+    (GENERAL, "StartupSound"),
+    (GENERAL, "NotificationSound"),
     ("Workspaces", "DockGlass"),
     ("WinDrag", "CompensateInvisibleBorders"),
     ("WinDrag", "SnapLeftRightTiles"),
@@ -325,7 +328,7 @@ mod tests {
         let ini = Ini::parse("[GENERAL]\nWelcomeMessage=Hi\n[WindowManager]\nWindowTransparencyValue=99\n");
         let general = descriptions.general_page(&ini, &registry);
         let sections = list_of(&general, "sections");
-        assert_eq!(sections.iter().map(|section| section.text_of("title")).collect::<Vec<_>>(), ["General", "Sounds", "Notifications", "App Hotkeys", "Tray icon"]);
+        assert_eq!(sections.iter().map(|section| section.text_of("title")).collect::<Vec<_>>(), ["General", "Notifications", "App Hotkeys", "Tray icon"]);
         let first = &list_of(&sections[0], "fields")[0];
         assert_eq!((first.text_of("value"), first.text_of("scope")), ("Hi", "general"));
         assert_eq!(list_of(&general, "actions").iter().map(|action| action.text_of("action")).collect::<Vec<_>>(), ["RemapKeyTo"]);

@@ -1,5 +1,5 @@
 //! The notices of Haribol on Windows: a tip near the pointer, a notice in the middle of the screen, and a menu at the pointer.
-//! The tip and the notice are layered windows on one own thread; they take no clicks and no focus. A note in the corner takes a click, but no focus. The look follows `AKApp.ToolTip` of the AutoHotkey version.
+//! They are layered windows on one own thread. The tip and the notice take no clicks and no focus. A note takes a click, but no focus. The tip follows `AKApp.ToolTip` of the AutoHotkey version, the notice and the note follow `AKBase.ShowInfo` and the settings `Notification...`.
 
 use crate::api::*;
 use crate::drag_feedback::Layer;
@@ -7,8 +7,9 @@ use crate::input_api::{GetCurrentThreadId, PostThreadMessageW, WM_QUIT};
 use crate::paint::Canvas;
 use crate::window_api::*;
 use crate::workspace_windows::WindowsWorkspaceWindows;
-use haribol_core::notice::{short, Notices};
-use std::sync::mpsc;
+use haribol_core::Rect;
+use haribol_core::notice::{short, wrap, CardLook, Notices};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const WM_APP: u32 = 0x8000;
@@ -21,13 +22,17 @@ const LINE: f64 = 20.0;
 const MARGIN: (f64, f64) = (12.0, 8.0);
 /// The tip is this far right of and below the pointer.
 const OFFSET: i32 = 16;
-/// How long a notice stays.
-const INFO_MS: u32 = 4000;
+/// The colors of a card.
+const CARD_BACK: u32 = 0xFF17_2033;
+const CARD_TITLE: u32 = 0xFF7D_D3FC;
+const CARD_TEXT: u32 = 0xFFF8_FAFC;
+/// The height of a line of a card in heights of its font.
+const CARD_LINE: f64 = 1.4;
 const MF_SEPARATOR: u32 = 0x800;
 const TPM_RETURNCMD: u32 = 0x100;
-/// The place of a note from the edges of the work area, at 96 DPI, and the longest line in letters.
+/// The space between a card and the edges of the work area, at 96 DPI, and the longest line of a note in letters.
 const CORNER: f64 = 12.0;
-const LINE_LIMIT: usize = 90;
+const LINE_LIMIT: usize = 200;
 const WM_LBUTTONUP: u32 = 0x0202;
 /// The window takes clicks.
 const SS_NOTIFY: u32 = 0x100;
@@ -50,20 +55,67 @@ fn wide(text: &str) -> Vec<u16> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Place {
+    /// A tip near the pointer.
     Pointer,
-    Middle,
-    Corner,
+    /// A card that goes away by itself.
+    Info,
+    /// A card that takes a click.
+    Note,
 }
 
 struct Request {
+    title: String,
     text: String,
+    /// 0: the time of the settings.
     milliseconds: u32,
     place: Place,
     on_click: Option<Box<dyn FnOnce() + Send>>,
 }
 
+fn scale() -> f64 {
+    f64::from(unsafe { GetDpiForSystem() }.max(96)) / 96.0
+}
+
+/// Shows a card at the place of the settings. `shift` moves it away from the edge, for a second card. The answer is the height of the card with its space.
+fn paint_card(layer: &mut Layer, request: &Request, look: &CardLook, shift: i32) -> i32 {
+    let scale = scale();
+    let pixels = |points: i32| (f64::from(points) * 96.0 / 72.0 * scale).round() as i32;
+    let (title_font, text_font) = (pixels(look.title_points), pixels(look.text_points));
+    let padding = (f64::from(look.padding.0) * scale, f64::from(look.padding.1) * scale);
+    let widest = (f64::from(look.max_width) * scale - 2.0 * padding.0).max(40.0);
+    let mut canvas = Canvas::new(1, 1);
+    canvas.set_font(&look.font);
+    let mut lines: Vec<(String, bool)> = Vec::new();
+    for (text, font, is_title) in [(&request.title, title_font, true), (&request.text, text_font, false)] {
+        lines.extend(wrap(text, widest, &mut |line| canvas.measure(line, font, is_title)).into_iter().map(|line| (line, is_title)));
+    }
+    let font_of = |is_title: bool| if is_title { title_font } else { text_font };
+    let line_height = |is_title: bool| (f64::from(font_of(is_title)) * CARD_LINE).round();
+    let text_width = lines.iter().map(|(line, is_title)| canvas.measure(line, font_of(*is_title), *is_title)).fold(0.0, f64::max).min(widest);
+    let (width, height) = ((text_width + 2.0 * padding.0 + 2.0).round(), (lines.iter().map(|(_, is_title)| line_height(*is_title)).sum::<f64>() + 2.0 * padding.1).round());
+    let mut canvas = Canvas::new(width as i32, height as i32);
+    canvas.set_font(&look.font);
+    canvas.clear();
+    let radius = f64::from(look.radius) * scale;
+    canvas.fill_round(0.0, 0.0, width, height, radius, CARD_BACK);
+    if look.has_border {
+        canvas.stroke_round(0.5, 0.5, width - 1.0, height - 1.0, radius, CARD_TITLE, 1.0);
+    }
+    let mut top = padding.1;
+    for (line, is_title) in &lines {
+        canvas.draw_text(line, padding.0, top, width - 2.0 * padding.0 + 2.0, line_height(*is_title), if *is_title { CARD_TITLE } else { CARD_TEXT }, font_of(*is_title), false, *is_title);
+        top += line_height(*is_title);
+    }
+    let screen = unsafe { Rect { left: 0, top: 0, width: GetSystemMetrics(SM_CXSCREEN), height: GetSystemMetrics(SM_CYSCREEN) } };
+    let area = WindowsWorkspaceWindows::default().work_area_at(0, 0).unwrap_or(screen);
+    let gap = (CORNER * scale).round() as i32;
+    let (left, top) = look.place(area, (width as i32, height as i32), gap);
+    layer.show(&canvas, left, if look.position.starts_with('b') { top - shift } else { top + shift }, OPACITY);
+    height as i32 + gap
+}
+
 fn paint(layer: &mut Layer, request: &Request) {
-    let scale = f64::from(unsafe { GetDpiForSystem() }.max(96)) / 96.0;
+    let scale = scale();
     let lines: Vec<&str> = request.text.lines().collect();
     let font = (FONT * scale).round() as i32;
     let mut canvas = Canvas::new(1, 1);
@@ -75,30 +127,20 @@ fn paint(layer: &mut Layer, request: &Request) {
     for (place, line) in lines.iter().enumerate() {
         canvas.draw_text(line, 0.0, MARGIN.1 * scale + place as f64 * LINE * scale, width, LINE * scale, TEXT, font, true, false);
     }
-    let screen = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
-    let (left, top) = if request.place == Place::Corner {
-        // The right bottom corner of the primary monitor, above the taskbar.
-        let area = WindowsWorkspaceWindows::default().work_area_at(0, 0).map_or(screen, |area| (area.left + area.width, area.top + area.height));
-        let gap = (CORNER * scale).round() as i32;
-        (area.0 - width.round() as i32 - gap, area.1 - height.round() as i32 - gap)
-    } else if request.place == Place::Pointer {
-        let mut point = Point::default();
-        unsafe { GetCursorPos(&mut point) };
-        // At the right or bottom edge of the screen the tip stays inside.
-        let (mut left, mut top) = (point.x + OFFSET, point.y + OFFSET);
-        if let Some(area) = WindowsWorkspaceWindows::default().work_area_at(point.x, point.y) {
-            left = left.min(area.left + area.width - width.round() as i32).max(area.left);
-            top = top.min(area.top + area.height - height.round() as i32).max(area.top);
-        }
-        (left, top)
-    } else {
-        ((screen.0 - width.round() as i32) / 2, (screen.1 - height.round() as i32) / 2)
-    };
+    let mut point = Point::default();
+    unsafe { GetCursorPos(&mut point) };
+    // At the right or bottom edge of the screen the tip stays inside.
+    let (mut left, mut top) = (point.x + OFFSET, point.y + OFFSET);
+    if let Some(area) = WindowsWorkspaceWindows::default().work_area_at(point.x, point.y) {
+        left = left.min(area.left + area.width - width.round() as i32).max(area.left);
+        top = top.min(area.top + area.height - height.round() as i32).max(area.top);
+    }
     layer.show(&canvas, left, top, OPACITY);
 }
 
 /// The thread of the notice window. A drop ends it.
 pub struct NoticeWindows {
+    look: Arc<Mutex<CardLook>>,
     requests: mpsc::Sender<Request>,
     thread_id: u32,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -108,10 +150,15 @@ impl NoticeWindows {
     pub fn start() -> NoticeWindows {
         let (requests, receiver) = mpsc::channel::<Request>();
         let (ready_sender, ready) = mpsc::channel::<u32>();
+        let look = Arc::new(Mutex::new(CardLook::read(|_| None)));
+        let cards = look.clone();
         let thread = std::thread::spawn(move || unsafe {
             let mut layer = Layer::new();
             let mut hide_at: Option<Instant> = None;
-            // A note has its own window, so a tip does not take its place.
+            // A notice and a note have their own windows, so a tip does not take their place. A notice stands beside an open note.
+            let mut card = Layer::new();
+            let mut card_until: Option<Instant> = None;
+            let mut note_height = 0;
             let mut note = Layer::with_clicks(SS_NOTIFY);
             let mut note_until: Option<Instant> = None;
             let mut on_click: Option<Box<dyn FnOnce() + Send>> = None;
@@ -120,7 +167,7 @@ impl NoticeWindows {
             PeekMessageW(&mut message, 0, 0, 0, 0);
             let _ = ready_sender.send(GetCurrentThreadId());
             'run: loop {
-                let wait = hide_at.into_iter().chain(note_until).min().map_or(60_000, |time| time.saturating_duration_since(Instant::now()).as_millis().min(60_000) as u32);
+                let wait = hide_at.into_iter().chain(note_until).chain(card_until).min().map_or(60_000, |time| time.saturating_duration_since(Instant::now()).as_millis().min(60_000) as u32);
                 MsgWaitForMultipleObjects(0, std::ptr::null(), 0, wait, QS_ALLINPUT);
                 while PeekMessageW(&mut message, 0, 0, 0, PM_REMOVE) != 0 {
                     if message.message == WM_QUIT {
@@ -134,14 +181,27 @@ impl NoticeWindows {
                     }
                     DispatchMessageW(&message);
                 }
-                let (notes, texts): (Vec<Request>, Vec<Request>) = receiver.try_iter().partition(|request| request.place == Place::Corner);
-                if let Some(request) = notes.into_iter().last() {
-                    paint(&mut note, &request);
-                    note_until = Some(Instant::now() + Duration::from_millis(u64::from(request.milliseconds)));
+                // Only the newest text of each kind counts.
+                let (mut new_note, mut new_card, mut new_tip) = (None, None, None);
+                for request in receiver.try_iter() {
+                    match request.place {
+                        Place::Note => new_note = Some(request),
+                        Place::Info => new_card = Some(request),
+                        Place::Pointer => new_tip = Some(request),
+                    }
+                }
+                let look = cards.lock().unwrap_or_else(|poison| poison.into_inner()).clone();
+                let until = |request: &Request| Some(Instant::now() + Duration::from_millis(u64::from(if request.milliseconds == 0 { look.milliseconds } else { request.milliseconds })));
+                if let Some(request) = new_note {
+                    note_height = paint_card(&mut note, &request, &look, 0);
+                    note_until = until(&request);
                     on_click = request.on_click;
                 }
-                // Only the newest text counts.
-                if let Some(request) = texts.into_iter().last() {
+                if let Some(request) = new_card {
+                    paint_card(&mut card, &request, &look, if note_until.is_some() { note_height } else { 0 });
+                    card_until = until(&request);
+                }
+                if let Some(request) = new_tip {
                     if request.text.trim().is_empty() {
                         hide_at = Some(Instant::now());
                     } else {
@@ -153,15 +213,25 @@ impl NoticeWindows {
                     layer.hide();
                     hide_at = None;
                 }
+                if card_until.is_some_and(|time| time <= Instant::now()) {
+                    card.hide();
+                    card_until = None;
+                }
                 if note_until.is_some_and(|time| time <= Instant::now()) {
                     note.hide();
                     (note_until, on_click) = (None, None);
                 }
             }
+            DestroyWindow(card.hwnd);
             DestroyWindow(note.hwnd);
             DestroyWindow(layer.hwnd);
         });
-        NoticeWindows { requests, thread_id: ready.recv().unwrap_or(0), thread: Some(thread) }
+        NoticeWindows { look, requests, thread_id: ready.recv().unwrap_or(0), thread: Some(thread) }
+    }
+
+    /// The look of the next notices and notes.
+    pub fn set_look(&self, look: CardLook) {
+        *self.look.lock().unwrap_or_else(|poison| poison.into_inner()) = look;
     }
 
     fn send(&self, request: Request) {
@@ -172,16 +242,16 @@ impl NoticeWindows {
 
 impl Notices for NoticeWindows {
     fn tip(&self, text: &str, milliseconds: u32) {
-        self.send(Request { text: text.to_string(), milliseconds, place: Place::Pointer, on_click: None });
+        self.send(Request { title: String::new(), text: text.to_string(), milliseconds, place: Place::Pointer, on_click: None });
     }
 
     fn info(&self, text: &str) {
-        self.send(Request { text: text.to_string(), milliseconds: INFO_MS, place: Place::Middle, on_click: None });
+        self.send(Request { title: String::new(), text: text.to_string(), milliseconds: 0, place: Place::Info, on_click: None });
     }
 
     fn note(&self, title: &str, text: &str, milliseconds: u32, on_click: Box<dyn FnOnce() + Send>) {
-        let lines: Vec<String> = std::iter::once(title).chain(text.lines()).map(|line| short(line, LINE_LIMIT)).collect();
-        self.send(Request { text: lines.join("\n"), milliseconds, place: Place::Corner, on_click: Some(on_click) });
+        let lines: Vec<String> = text.lines().map(|line| short(line, LINE_LIMIT)).collect();
+        self.send(Request { title: short(title, LINE_LIMIT), text: lines.join("\n"), milliseconds, place: Place::Note, on_click: Some(on_click) });
     }
 
     fn choose(&self, lines: &[&str]) -> Option<usize> {

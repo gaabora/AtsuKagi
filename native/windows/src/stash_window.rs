@@ -14,7 +14,7 @@ use haribol_core::window_actions::{may_change, WindowControl};
 use haribol_core::window_color::{brightness, mix, parse_color};
 use haribol_core::workspaces::WorkspaceWindows;
 use haribol_core::{Rect, WindowId};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -110,8 +110,8 @@ struct Handle {
 
 /// The desktop of the stash. It lives on the stash thread.
 struct Desk {
-    look: HandleLook,
-    size: HandleSize,
+    look: RefCell<HandleLook>,
+    size: Cell<HandleSize>,
     windows: WindowsWorkspaceWindows,
     handles: RefCell<HashMap<WindowId, Handle>>,
     /// The opacity that a window had before it became unseen.
@@ -128,10 +128,11 @@ fn wait_until(is_done: impl Fn() -> bool) {
 
 impl Desk {
     fn color_of(&self, id: WindowId) -> u32 {
-        if self.look.is_fixed {
-            return self.look.color;
+        let look = self.look.borrow();
+        if look.is_fixed {
+            return look.color;
         }
-        crate::window_colors::color_of(&self.look.colors_file, id)
+        crate::window_colors::color_of(&look.colors_file, id)
     }
 
     fn window_of(&self, handle: Hwnd) -> Option<WindowId> {
@@ -140,7 +141,7 @@ impl Desk {
 
     /// A round tab in the color of the window: lighter on the side away from the screen edge, a thin light rim, and a grip line in the middle of the visible part.
     fn paint(&self, hwnd: Hwnd, frame: Rect, edge: Edge, color: u32, opacity: u8) {
-        let (width, height, thickness) = (f64::from(frame.width.max(1)), f64::from(frame.height.max(1)), f64::from(self.size.thickness));
+        let (width, height, thickness) = (f64::from(frame.width.max(1)), f64::from(frame.height.max(1)), f64::from(self.size.get().thickness));
         let radius = thickness.min((width.min(height) / 2.0).floor()).max(2.0);
         let lighter = mix(color, 0xFFFFFF, 0.3);
         let canvas = Canvas::new(frame.width, frame.height);
@@ -157,8 +158,8 @@ impl Desk {
             let grip_width = grip_length.min(width - 4.0);
             ((width - grip_width) / 2.0, (if edge == Edge::Top { height - thickness / 2.0 } else { thickness / 2.0 }) - grip_thickness / 2.0, grip_width, grip_thickness)
         };
-        let grip_color = if self.look.is_fixed {
-            0xFF00_0000 | self.look.grip_color
+        let grip_color = if self.look.borrow().is_fixed {
+            0xFF00_0000 | self.look.borrow().grip_color
         } else if brightness(color) > 160 {
             0x9900_0000
         } else {
@@ -305,7 +306,7 @@ impl StashDesk for Desk {
     }
 
     fn show_handle(&self, id: WindowId, frame: Rect, edge: Edge, pulled: f64) {
-        let opacity = (f64::from(self.look.opacity) * (1.0 - pulled).powi(2)).round() as u8;
+        let opacity = (f64::from(self.look.borrow().opacity) * (1.0 - pulled).powi(2)).round() as u8;
         let is_new = !self.handles.borrow().contains_key(&id);
         if is_new {
             // SS_NOTIFY: the window takes the clicks on its own pixels. No title: the stash never gives the focus to a window without one.
@@ -384,8 +385,14 @@ fn ask_handle(handle: Hwnd, pointer: (i32, i32), auto_color: Option<bool>, can_p
     }
 }
 
-fn run(options: StashOptions, commands: mpsc::Receiver<StashCommand>) {
-    let desk = Rc::new(Desk { look: options.look, size: options.settings.handle, windows: WindowsWorkspaceWindows::default(), handles: RefCell::default(), seen: RefCell::default(), started: Instant::now() });
+/// What the stash thread gets from the main thread.
+enum Order {
+    Command(StashCommand),
+    Options(Box<StashOptions>),
+}
+
+fn run(mut options: StashOptions, orders: mpsc::Receiver<Order>) {
+    let desk = Rc::new(Desk { look: RefCell::new(options.look.clone()), size: Cell::new(options.settings.handle), windows: WindowsWorkspaceWindows::default(), handles: RefCell::default(), seen: RefCell::default(), started: Instant::now() });
     let mut stash = Stash::new(desk.clone(), options.settings);
     let (mut screens, mut screens_changed_at) = (desk.screens().0, None::<Instant>);
     let mut message = Message::default();
@@ -411,8 +418,9 @@ fn run(options: StashOptions, commands: mpsc::Receiver<StashCommand>) {
                 // A fast second click comes as a double click.
                 (WM_LBUTTONDOWN | WM_LBUTTONDBLCLK, Some(id)) => follow_pull(&mut stash, &desk, id),
                 (WM_RBUTTONUP, Some(id)) => {
-                    let colors_file = &desk.look.colors_file;
-                    let auto_color = (!desk.look.is_fixed).then(|| crate::window_colors::is_auto(colors_file, id));
+                    let look = desk.look.borrow().clone();
+                    let colors_file = &look.colors_file;
+                    let auto_color = (!look.is_fixed).then(|| crate::window_colors::is_auto(colors_file, id));
                     match ask_handle(message.hwnd, desk.pointer(), auto_color, unsafe { IsIconic(id as Hwnd) } == 0) {
                         1 => {
                             stash.unstash(id, true);
@@ -432,7 +440,21 @@ fn run(options: StashOptions, commands: mpsc::Receiver<StashCommand>) {
                 }
             }
         }
-        for command in commands.try_iter() {
+        for order in orders.try_iter() {
+            let command = match order {
+                Order::Command(command) => command,
+                // The open handles get the new look at the next change of the loop.
+                Order::Options(fresh) => {
+                    options = *fresh;
+                    desk.look.replace(options.look.clone());
+                    desk.size.set(options.settings.handle);
+                    stash.settings = options.settings;
+                    color_changes = u64::MAX;
+                    stash.on_screens_changed();
+                    unsafe { PostThreadMessageW(GetCurrentThreadId(), WM_APP, 0, 0) };
+                    continue;
+                }
+            };
             match command {
                 StashCommand::Stash(edge) => {
                     // Not the desktop, the taskbar or a handle.
@@ -468,14 +490,14 @@ fn run(options: StashOptions, commands: mpsc::Receiver<StashCommand>) {
 
 /// The stash thread. A drop gives all windows back and ends the thread.
 pub struct StashWindows {
-    commands: mpsc::Sender<StashCommand>,
+    orders: mpsc::Sender<Order>,
     thread_id: u32,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl StashWindows {
     pub fn start(options: StashOptions) -> StashWindows {
-        let (commands, receiver) = mpsc::channel::<StashCommand>();
+        let (orders, receiver) = mpsc::channel::<Order>();
         let (ready_sender, ready) = mpsc::channel::<u32>();
         let thread = std::thread::spawn(move || {
             // The first read of the message queue makes it, so a wake before the first wait is not lost.
@@ -484,14 +506,20 @@ impl StashWindows {
             let _ = ready_sender.send(unsafe { GetCurrentThreadId() });
             run(options, receiver);
         });
-        StashWindows { commands, thread_id: ready.recv().unwrap_or(0), thread: Some(thread) }
+        StashWindows { orders, thread_id: ready.recv().unwrap_or(0), thread: Some(thread) }
+    }
+
+    /// New settings. Stashed windows stay where they are.
+    pub fn set(&self, options: StashOptions) {
+        let _ = self.orders.send(Order::Options(Box::new(options)));
+        unsafe { PostThreadMessageW(self.thread_id, WM_APP, 0, 0) };
     }
 
     /// A function for the actions: it sends a command and wakes the thread.
     pub fn sender(&self) -> impl Fn(StashCommand) + 'static {
-        let (commands, thread_id) = (self.commands.clone(), self.thread_id);
+        let (orders, thread_id) = (self.orders.clone(), self.thread_id);
         move |command| {
-            let _ = commands.send(command);
+            let _ = orders.send(Order::Command(command));
             unsafe { PostThreadMessageW(thread_id, WM_APP, 0, 0) };
         }
     }

@@ -72,7 +72,7 @@ pub fn parse_classes(text: &str) -> Vec<String> {
 pub struct Borders {
     pub control: Rc<dyn WindowControl>,
     /// `ActiveWindowBorderEnabled` with its color. None: the active window has no color of its own.
-    pub active_color: Option<u32>,
+    active_color: std::cell::Cell<Option<u32>>,
     own: RefCell<HashMap<WindowId, u32>>,
     active: std::cell::Cell<Option<WindowId>>,
     is_paused: std::cell::Cell<bool>,
@@ -80,7 +80,7 @@ pub struct Borders {
 
 impl Borders {
     pub fn new(control: Rc<dyn WindowControl>, active_color: Option<u32>) -> Borders {
-        Borders { control, active_color, own: RefCell::default(), active: std::cell::Cell::new(None), is_paused: std::cell::Cell::new(false) }
+        Borders { control, active_color: std::cell::Cell::new(active_color), own: RefCell::default(), active: std::cell::Cell::new(None), is_paused: std::cell::Cell::new(false) }
     }
 
     /// Gives a window its own border color, or takes it away.
@@ -89,14 +89,26 @@ impl Borders {
             Some(color) => self.own.borrow_mut().insert(id, color),
             None => self.own.borrow_mut().remove(&id),
         };
-        let shown = if self.active.get() == Some(id) { self.active_color.or(color) } else { color };
+        let shown = if self.active.get() == Some(id) { self.active_color.get().or(color) } else { color };
         self.control.set_border_color(id, shown);
+    }
+
+    /// A change of the settings: the color of the active window. Every border shows again, because the look of the borders can be new too.
+    pub fn set_active_color(&self, color: Option<u32>) {
+        self.active_color.set(color);
+        let active = self.active.get();
+        for (id, own) in self.own.borrow().iter().filter(|(id, _)| Some(**id) != active) {
+            self.control.set_border_color(*id, Some(*own));
+        }
+        if let Some(id) = active {
+            self.control.set_border_color(id, color.or(self.own.borrow().get(&id).copied()));
+        }
     }
 
     /// Every window gets the border of the system again, for the end of the program.
     pub fn clear(&self) {
         let mut colored: Vec<WindowId> = self.own.borrow_mut().drain().map(|(id, _)| id).collect();
-        colored.extend(self.active.take().filter(|_| self.active_color.is_some()));
+        colored.extend(self.active.take().filter(|_| self.active_color.get().is_some()));
         for id in colored {
             self.control.set_border_color(id, None);
         }
@@ -116,14 +128,14 @@ impl Borders {
     /// Another window is active now. None: no window that can have a border.
     pub fn follow(&self, id: Option<WindowId>) {
         let id = id.filter(|_| !self.is_paused.get());        let before = self.active.replace(id);
-        if before == id || self.active_color.is_none() {
+        if before == id || self.active_color.get().is_none() {
             return;
         }
         if let Some(before) = before {
             self.control.set_border_color(before, self.own.borrow().get(&before).copied());
         }
         if let Some(id) = id {
-            self.control.set_border_color(id, self.active_color);
+            self.control.set_border_color(id, self.active_color.get());
         }
     }
 }
@@ -135,18 +147,33 @@ pub fn parse_border_color(text: &str) -> Option<u32> {
     (digits.len() == 6).then(|| u32::from_str_radix(digits, 16).ok()).flatten()
 }
 
+/// The settings of the section `WindowManager` that can change while the program runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ManagerOptions {
+    /// `WindowTransparencyValue`: the opacity from 0 to 255 that `ToggleWindowTransparency` sets.
+    pub transparency: u8,
+    /// `WindowTitlebarAreaHeight`: the top part of a window that counts as its title bar, in pixels.
+    pub titlebar_height: i32,
+    /// `WindowOnTopBorderColor` for a window that `ToggleWindowOnTop` puts on top.
+    pub on_top_color: u32,
+}
+
+impl ManagerOptions {
+    pub fn read(get: impl Fn(&str) -> Option<String>) -> ManagerOptions {
+        let number = |name: &str, default: i32| get(name).and_then(|text| text.trim().parse::<i32>().ok()).unwrap_or(default);
+        ManagerOptions { transparency: number("WindowTransparencyValue", 120).clamp(0, 255) as u8, titlebar_height: number("WindowTitlebarAreaHeight", 32), on_top_color: get("WindowOnTopBorderColor").and_then(|text| parse_border_color(&text)).unwrap_or(0x00AA_CCFF) }
+    }
+}
+
 pub struct WindowManagerModule {
     pub control: Rc<dyn WindowControl>,
     /// Windows of these classes never change, for example the desktop and the taskbar.
     pub blocked_classes: Vec<String>,
-    /// `[WindowManager] WindowTransparencyValue`: the opacity from 0 to 255 that `ToggleWindowTransparency` sets.
-    pub transparency: u8,
-    /// `[WindowManager] WindowTitlebarAreaHeight`: the top part of a window that counts as its title bar, in pixels.
-    pub titlebar_height: i32,
+    pub options: Rc<std::cell::Cell<ManagerOptions>>,
     /// The windows that `ToggleWindowFullScreen` made full screen, with what to put back.
     pub full_screen: Rc<RefCell<HashMap<WindowId, BeforeFullScreen>>>,
-    /// The border colors, and `[WindowManager] WindowOnTopBorderColor` for a window that `ToggleWindowOnTop` puts on top. None: no borders.
-    pub borders: Option<(Rc<Borders>, u32)>,
+    /// The border colors. None: no borders.
+    pub borders: Option<Rc<Borders>>,
 }
 
 /// The state of a window before it became full screen.
@@ -222,10 +249,10 @@ impl Module for WindowManagerModule {
     }
 
     fn actions(&self) -> Vec<Action> {
-        let default_opacity = self.transparency;
+        let (title_options, opacity_options, top_options) = (self.options.clone(), self.options.clone(), self.options.clone());
         let full_screen = self.full_screen.clone();
         let (on_top_borders, color_borders) = (self.borders.clone(), self.borders.clone());
-        let (control, blocked_classes, titlebar_height) = (self.control.clone(), self.blocked_classes.clone(), self.titlebar_height);
+        let (control, blocked_classes) = (self.control.clone(), self.blocked_classes.clone());
         vec![
             Action {
                 name: "IsMouseOverWindowTitlebar",
@@ -236,7 +263,7 @@ impl Module for WindowManagerModule {
                     let Some(window) = control.under_cursor().filter(|id| may_change(control.as_ref(), &blocked_classes, *id)) else {
                         return Ok(false);
                     };
-                    Ok(control.pointer_below_top(window).is_some_and(|distance| distance < titlebar_height))
+                    Ok(control.pointer_below_top(window).is_some_and(|distance| distance < title_options.get().titlebar_height))
                 }),
             },
             self.action("ToggleWindowTransparency", "Make the window transparent, or normal again", vec![Param::optional("TransparencyValue", "-1")], move |control, window, invocation| {
@@ -245,7 +272,7 @@ impl Module for WindowManagerModule {
                 }
                 let text = invocation.text("TransparencyValue");
                 let opacity = match text.trim().parse::<i32>() {
-                    Ok(-1) => default_opacity,
+                    Ok(-1) => opacity_options.get().transparency,
                     Ok(value @ 0..=255) => value as u8,
                     _ => return Err(format!("ToggleWindowTransparency: TransparencyValue must be from 0 to 255, not \"{text}\"")),
                 };
@@ -266,7 +293,7 @@ impl Module for WindowManagerModule {
             self.action("ToggleWindowOnTop", "Keep the window above the other windows, or stop that. A window on top has a colored border. A maximized window is refused", vec![Param::optional("BorderColor", "-1")], move |control, window, invocation| {
                 if control.is_topmost(window) {
                     control.set_topmost(window, false)?;
-                    if let Some((borders, _)) = &on_top_borders {
+                    if let Some(borders) = &on_top_borders {
                         borders.set(window, None);
                     }
                     return Ok(true);
@@ -275,13 +302,13 @@ impl Module for WindowManagerModule {
                     return Ok(false);
                 }
                 control.set_topmost(window, true)?;
-                if let Some((borders, color)) = &on_top_borders {
-                    borders.set(window, Some(parse_border_color(&invocation.text("BorderColor")).unwrap_or(*color)));
+                if let Some(borders) = &on_top_borders {
+                    borders.set(window, Some(parse_border_color(&invocation.text("BorderColor")).unwrap_or(top_options.get().on_top_color)));
                 }
                 Ok(true)
             }),
             self.action("SetWindowBorderColor", "Give the window a colored border. Without a color the window gets the border of the system again", vec![Param::optional("color", "-1")], move |_, window, invocation| {
-                let Some((borders, _)) = &color_borders else {
+                let Some(borders) = &color_borders else {
                     return Ok(false);
                 };
                 let text = invocation.text("color");
@@ -409,7 +436,7 @@ mod tests {
     fn registry(desktop: FakeDesktop) -> (ActionRegistry, Rc<FakeDesktop>) {
         let desktop = Rc::new(desktop);
         let mut registry = ActionRegistry::default();
-        registry.add_module(&WindowManagerModule { control: desktop.clone(), blocked_classes: parse_classes("WorkerW Progman, Shell_TrayWnd"), transparency: 120, titlebar_height: 32, full_screen: Rc::default(), borders: Some((Rc::new(Borders::new(desktop.clone(), None)), 0xAACCFF)) }).unwrap();
+        registry.add_module(&WindowManagerModule { control: desktop.clone(), blocked_classes: parse_classes("WorkerW Progman, Shell_TrayWnd"), options: Rc::new(std::cell::Cell::new(ManagerOptions::read(|_| None))), full_screen: Rc::default(), borders: Some(Rc::new(Borders::new(desktop.clone(), None))) }).unwrap();
         (registry, desktop)
     }
 

@@ -147,10 +147,19 @@ pub fn pick(kind: &str, sender: mpsc::Sender<InputMessage>) {
 }
 
 fn pick_file(owner: Hwnd, is_program: bool) -> Option<String> {
+    let title = if is_program { "Add a program to the quick panel" } else { "Add a file or a script to the quick panel" };
+    open_file(owner, title, if is_program { "Programs (*.exe; *.lnk)\0*.exe;*.lnk\0\0" } else { "All files\0*.*\0\0" }, None)
+}
+
+/// The dialog of Windows in which the user picks a file. It starts in `folder` and waits for the user, so it needs its own thread.
+pub fn browse(owner: Hwnd, title: &str, filter: &str, folder: &std::path::Path) -> Option<String> {
+    with_com(|| open_file(owner, title, filter, Some(folder)))
+}
+
+/// `filter` is pairs of a name and a pattern, each with a zero at its end, and one more zero after the last.
+fn open_file(owner: Hwnd, title: &str, filter: &str, folder: Option<&std::path::Path>) -> Option<String> {
     let mut file = [0u16; PATH_SIZE];
-    let title = wide(if is_program { "Add a program to the quick panel" } else { "Add a file or a script to the quick panel" });
-    // A filter is pairs of a name and a pattern, each with a zero at its end, and one more zero after the last.
-    let filter: Vec<u16> = if is_program { "Programs (*.exe; *.lnk)\0*.exe;*.lnk\0\0" } else { "All files\0*.*\0\0" }.encode_utf16().collect();
+    let (title, filter, folder) = (wide(title), wide(filter), folder.map(|folder| wide(&folder.to_string_lossy())));
     let mut request: OpenFileName = unsafe { std::mem::zeroed() };
     request.size = std::mem::size_of::<OpenFileName>() as u32;
     request.owner = owner;
@@ -158,6 +167,7 @@ fn pick_file(owner: Hwnd, is_program: bool) -> Option<String> {
     request.file = file.as_mut_ptr();
     request.file_size = PATH_SIZE as u32;
     request.title = title.as_ptr();
+    request.initial_folder = folder.as_ref().map_or(std::ptr::null(), Vec::as_ptr);
     request.flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
     (unsafe { GetOpenFileNameW(&mut request) } != 0).then(|| text_of(&file))
 }

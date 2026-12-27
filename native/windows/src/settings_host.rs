@@ -1,0 +1,252 @@
+//! The settings window: it opens the page of `ui/`, gives it the state, answers its calls and writes the changes to the config file.
+//! What a call means is in `haribol_core::settings_page`. A saved change works at once, because the program reads the config file again after it (`InputMessage::ConfigChanged`).
+
+use crate::input::InputMessage;
+use crate::page_window::{AppLook, PageEvent, PageKind, PageLook, PagePlaces, PageWindow};
+use crate::quick_panel::browse;
+use crate::tray_icon::theme_value;
+use crate::workspace_windows::{read_config, write_change, WindowsWorkspaceWindows};
+use haribol_core::actions::ActionRegistry;
+use haribol_core::config::Ini;
+use haribol_core::descriptions::{Descriptions, GENERAL};
+use haribol_core::json::{object, Json};
+use haribol_core::settings_page::{failure, Now, SettingsPage};
+use haribol_core::settings_window::{bridge, fit, parse_bounds, reply, DEFAULT_SIZE, PAGE_SCRIPT};
+use haribol_core::workspaces::WorkspaceWindows;
+use haribol_core::Rect;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+
+/// The name of the window in `InputMessage::Page`.
+pub const SETTINGS_PAGE: &str = "Settings";
+const PAGE: &str = "ui/dist/index.html";
+/// The color around the page before it is drawn, as 0xBBGGRR.
+const DARK_BACK: u32 = 0x001E_1E1E;
+const LIGHT_BACK: u32 = 0x00F3_F3F3;
+
+#[link(name = "user32")]
+extern "system" {
+    fn GetDpiForSystem() -> u32;
+}
+
+/// True when the page starts dark. `DarkTheme` is -1 for the theme of Windows, 0 for light, and a larger number for one of the dark themes.
+fn is_dark(ini: &Ini) -> bool {
+    match ini.get(GENERAL, "DarkTheme").and_then(|text| text.trim().parse::<i32>().ok()).unwrap_or(-1) {
+        -1 => theme_value("AppsUseLightTheme") == Some(0),
+        theme => theme != 0,
+    }
+}
+
+pub struct SettingsHost {
+    config_path: String,
+    places: PagePlaces,
+    sender: mpsc::Sender<InputMessage>,
+    is_running: Box<dyn Fn(&str) -> bool>,
+    /// Read at the first opening, because most runs of Haribol never open the settings.
+    page: Option<SettingsPage>,
+    window: Option<PageWindow>,
+    is_ready: bool,
+    /// The page to open when the window is ready. Empty: the page that the user saw last.
+    open_page: String,
+    needs_state: bool,
+    /// False only in the self test.
+    pub is_shown: bool,
+}
+
+impl SettingsHost {
+    /// `is_running` is true for a plugin that runs since the start of the program.
+    pub fn new(config_path: &str, places: PagePlaces, sender: mpsc::Sender<InputMessage>, is_running: Box<dyn Fn(&str) -> bool>) -> SettingsHost {
+        SettingsHost { config_path: config_path.to_string(), places, sender, is_running, page: None, window: None, is_ready: false, open_page: String::new(), needs_state: false, is_shown: true }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.window.is_some()
+    }
+
+    fn bounds_file(&self) -> PathBuf {
+        PathBuf::from(format!("{}.settings-window.ini", self.config_path))
+    }
+
+    fn read_ini(&self) -> Result<Ini, String> {
+        read_config(&self.config_path).map_err(|error| format!("cannot read {}: {error}", self.config_path))
+    }
+
+    /// Opens the window, or brings the open one to the front. `open_page` is the name of a page, or empty.
+    pub fn show(&mut self, open_page: &str, registry: &ActionRegistry) -> Result<(), String> {
+        self.open_page = open_page.to_string();
+        if let Some(window) = &self.window {
+            window.focus();
+            if self.is_ready {
+                return self.post_state(registry, open_page.is_empty());
+            }
+            return Ok(());
+        }
+        if !self.places.project_folder.join(PAGE).is_file() {
+            return Err(format!("The settings page is not built: {PAGE} is missing. Run bun run build in the folder ui."));
+        }
+        if self.page.is_none() {
+            self.page = Some(SettingsPage { descriptions: Descriptions::read(&crate::layout::choices())? });
+        }
+        let ini = self.read_ini()?;
+        let monitors = WindowsWorkspaceWindows::default().monitors();
+        let areas: Vec<Rect> = monitors.iter().map(|monitor| monitor.work_area).collect();
+        let fallback = monitors.iter().find(|monitor| monitor.primary).or(monitors.first()).map_or(Rect { left: 0, top: 0, width: 1280, height: 720 }, |monitor| monitor.work_area);
+        let bounds_file = self.bounds_file();
+        let saved = std::fs::read(&bounds_file).ok().and_then(|bytes| Ini::parse(&haribol_core::config::decode(&bytes)).get("SettingsWindow", "Bounds").and_then(parse_bounds));
+        let place = fit(saved, &areas, fallback, f64::from(unsafe { GetDpiForSystem() }.max(96)) / 96.0);
+        let app = AppLook { place, start_script: PAGE_SCRIPT, bounds_file: Some(bounds_file) };
+        let look = PageLook { title: "Haribol! \u{2014} Settings", page: PAGE, size: DEFAULT_SIZE, kind: PageKind::App, is_shown: self.is_shown, app: Some(app) };
+        let sender = self.sender.clone();
+        let window = PageWindow::open(look, self.places.clone(), move |event| {
+            let _ = sender.send(InputMessage::Page(SETTINGS_PAGE, event));
+        });
+        window.set_background(if is_dark(&ini) { DARK_BACK } else { LIGHT_BACK });
+        self.is_ready = false;
+        self.window = Some(window);
+        Ok(())
+    }
+
+    /// Gives the page the config file as it is now. `keeps_view`: the page stays where the user is.
+    fn post_state(&mut self, registry: &ActionRegistry, keeps_view: bool) -> Result<(), String> {
+        let ini = self.read_ini()?;
+        let (Some(page), Some(window)) = (&self.page, &self.window) else { return Ok(()) };
+        let mut more = vec![("theme", if is_dark(&ini) { "dark" } else { "light" }.into()), ("title", "Haribol! \u{2014} Settings".into())];
+        let open_page = std::mem::take(&mut self.open_page);
+        if !keeps_view && !open_page.is_empty() {
+            more.push(("openPage", open_page.into()));
+        }
+        let state = page.state(&Now { ini: &ini, registry, is_running: &self.is_running }, more);
+        window.post(&bridge("applyState", vec![state, object([("preserveView", keeps_view.into())])]));
+        Ok(())
+    }
+
+    /// The program read the config file again. A save that changes more than its own field needs a new state in the page.
+    pub fn on_config(&mut self, registry: &ActionRegistry) -> Result<(), String> {
+        if std::mem::take(&mut self.needs_state) && self.is_ready {
+            return self.post_state(registry, true);
+        }
+        Ok(())
+    }
+
+    pub fn on_event(&mut self, event: PageEvent, registry: &ActionRegistry) -> Result<(), String> {
+        match event {
+            PageEvent::Ready => {
+                self.is_ready = true;
+                self.post_state(registry, false)
+            }
+            PageEvent::Message(text) => {
+                let message = Json::parse(&text)?;
+                if message.text_of("type") == "call" {
+                    let answer = self.answer(message.text_of("name"), message.get("arguments").and_then(Json::list).unwrap_or_default(), message.number_of("id").unwrap_or(0.0), registry);
+                    if let (Some(value), Some(window)) = (answer, &self.window) {
+                        window.post(&reply(message.number_of("id").unwrap_or(0.0), value));
+                    }
+                }
+                Ok(())
+            }
+            PageEvent::Closed => {
+                self.window = None;
+                Ok(())
+            }
+            PageEvent::Failed(problem) => {
+                self.window = None;
+                Err(problem)
+            }
+            PageEvent::Left => Ok(()),
+        }
+    }
+
+    /// None: the answer comes later from another thread, or the window is gone.
+    fn answer(&mut self, name: &str, arguments: &[Json], id: f64, registry: &ActionRegistry) -> Option<Json> {
+        let text = |place: usize| arguments.get(place).and_then(Json::text).unwrap_or_default().to_string();
+        let is_yes = arguments.first().is_some_and(|value| value.number() == Some(1.0) || value.bool() == Some(true) || matches!(value.text(), Some("1" | "true")));
+        let window = self.window.as_ref()?;
+        match name {
+            "Minimize" => window.minimize(),
+            "SetCloseGuard" => window.set_guard(is_yes),
+            "OpenDevTools" => window.open_developer_tools(),
+            "CloseSettings" => {
+                self.window = None;
+                return None;
+            }
+            // The dialog waits for the user, so it has its own thread. The answer is the text of the path, empty without a choice.
+            "BrowseForFile" => {
+                let (poster, owner, folder) = (window.poster()?, window.hwnd(), self.places.project_folder.clone());
+                let (current, is_program) = (text(0), text(1) == "program");
+                std::thread::spawn(move || {
+                    let filter = if is_program { "Programs\0*.exe;*.lnk;*.bat;*.cmd;*.ahk\0\0" } else { "Audio Files\0*.wav;*.mp3;*.ogg;*.flac\0\0" };
+                    let path = browse(owner, "Select file", filter, &start_folder(&current, &folder)).unwrap_or_default();
+                    poster.post(&reply(id, shorter(&path, &folder).into()));
+                });
+                return None;
+            }
+            _ => return Some(self.save(name, arguments, registry)),
+        }
+        Some(true.into())
+    }
+
+    /// The config file is read for each call, so two fast saves see each other.
+    fn save(&mut self, name: &str, arguments: &[Json], registry: &ActionRegistry) -> Json {
+        let ini = match self.read_ini() {
+            Ok(ini) => ini,
+            Err(problem) => return failure(&problem),
+        };
+        let outcome = self.page.as_ref().and_then(|page| page.call(name, arguments, &Now { ini: &ini, registry, is_running: &self.is_running }));
+        let Some(outcome) = outcome else {
+            return failure(&format!("{name} is not in this version yet"));
+        };
+        for change in &outcome.changes {
+            if let Err(problem) = write_change(&self.config_path, change) {
+                return failure(&problem);
+            }
+        }
+        if !outcome.changes.is_empty() {
+            self.needs_state |= outcome.needs_state;
+            let _ = self.sender.send(InputMessage::ConfigChanged);
+        }
+        outcome.reply
+    }
+}
+
+/// The folder where the file dialog starts: the one of the current file, or the project folder.
+fn start_folder(current: &str, project_folder: &Path) -> PathBuf {
+    let path = project_folder.join(current.trim());
+    if current.trim().is_empty() || !path.exists() {
+        project_folder.to_path_buf()
+    } else if path.is_dir() {
+        path
+    } else {
+        path.parent().map_or_else(|| project_folder.to_path_buf(), Path::to_path_buf)
+    }
+}
+
+/// A path inside the project folder without the project folder, so it stays right when the folder moves.
+fn shorter(path: &str, project_folder: &Path) -> String {
+    let folder = format!("{}\\", project_folder.to_string_lossy().trim_end_matches('\\'));
+    match path.get(..folder.len()) {
+        Some(start) if start.eq_ignore_ascii_case(&folder) => path[folder.len()..].to_string(),
+        _ => path.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_of_the_project_has_a_short_path() {
+        let folder = Path::new(r"C:\apps\Haribol!");
+        assert_eq!(shorter(r"c:\APPS\haribol!\assets\a.wav", folder), r"assets\a.wav");
+        assert_eq!(shorter(r"C:\apps\Haribol!2\a.wav", folder), r"C:\apps\Haribol!2\a.wav");
+        assert_eq!(shorter("", folder), "");
+        let temporary = std::env::temp_dir();
+        assert_eq!(start_folder("", &temporary), temporary);
+        assert_eq!(start_folder(r"no such file.wav", &temporary), temporary);
+    }
+
+    #[test]
+    fn the_theme_of_the_settings_wins_over_the_one_of_windows() {
+        let dark = |value: &str| is_dark(&Ini::parse(&format!("[GENERAL]\nDarkTheme={value}\n")));
+        assert_eq!([dark("0"), dark("1"), dark("4")], [false, true, true]);
+    }
+}

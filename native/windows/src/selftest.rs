@@ -532,9 +532,9 @@ pub fn run_web() -> (Vec<String>, bool) {
             data_folder: std::env::temp_dir().join("haribol-selftest-webview"),
             project_folder: Some(project_folder),
             allows_page: Box::new(crate::web_view::is_project_page),
-                start_script: None,
-                is_app: false,
-                on_message: Box::new(move |text| page_received.borrow_mut().push(text)),
+            start_script: None,
+            is_app: false,
+            on_message: Box::new(move |text| page_received.borrow_mut().push(text)),
         };
         match WebView::create(setup) {
             Ok(view) => {
@@ -566,7 +566,7 @@ pub fn run_web() -> (Vec<String>, bool) {
         if places.project_folder.join("ui/dist/index.html").is_file() {
             let (events, receiver) = std::sync::mpsc::channel();
             let app = AppLook { place: Rect { left: 120, top: 120, width: 820, height: 560 }, start_script: haribol_core::settings_window::PAGE_SCRIPT, bounds_file: None };
-            let window = PageWindow::open(PageLook { title: "Haribol self test settings", page: "ui/dist/index.html", size: (820, 560), kind: PageKind::App, is_shown: false, app: Some(app) }, places, move |event| {
+            let window = PageWindow::open(PageLook { title: "Haribol self test settings", page: "ui/dist/index.html", size: (820, 560), kind: PageKind::App, is_shown: false, app: Some(app) }, places.clone(), move |event| {
                 let _ = events.send(event);
             });
             let ready = receiver.recv_timeout(Duration::from_secs(20));
@@ -577,6 +577,23 @@ pub fn run_web() -> (Vec<String>, bool) {
             let answer = std::iter::from_fn(|| receiver.recv_timeout(Duration::from_secs(20)).ok()).find(is_close_call);
             passed &= check(&mut lines, "web: the settings page calls the core through the start script", ready == Ok(PageEvent::Ready) && answer.is_some(), format!("{ready:?}, {answer:?}"));
             drop(window);
+            // The whole way with a config file for the test: the page gets its state, opens the page Logs from it and says so.
+            let config = std::env::temp_dir().join(format!("haribol-selftest-settings-{}.ini", std::process::id()));
+            let _ = std::fs::write(&config, "[GENERAL]\r\nDebugLevel=3\r\n");
+            let (sender, receiver) = std::sync::mpsc::channel();
+            let registry = haribol_core::actions::ActionRegistry::default();
+            let mut host = crate::settings_host::SettingsHost::new(&config.to_string_lossy(), places, sender, Box::new(|_| true));
+            host.is_shown = false;
+            let mut problem = host.show("logs", &registry).err();
+            let mut has_state = false;
+            while let (None, false, Ok(InputMessage::Page(_, event))) = (&problem, has_state, receiver.recv_timeout(Duration::from_secs(20))) {
+                has_state = matches!(&event, PageEvent::Message(text) if text.contains("SetLogPageActive") && text.contains("[1]"));
+                problem = host.on_event(event, &registry).err();
+            }
+            passed &= check(&mut lines, "web: the settings page shows the state of the core", has_state && problem.is_none(), format!("{problem:?}"));
+            drop(host);
+            let _ = std::fs::remove_file(format!("{}.settings-window.ini", config.to_string_lossy()));
+            let _ = std::fs::remove_file(config);
         } else {
             lines.push("     the settings page is not built (ui/dist), so its check did not run".to_string());
         }
@@ -601,7 +618,7 @@ pub fn run_windows() -> (Vec<String>, bool) {
     unsafe { ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE) };
     let window = hwnd as WindowId;
     let mut registry = ActionRegistry::default();
-    let added = registry.add_module(&WindowManagerModule { control: Rc::new(OneWindow { window, pointer: WindowsControl.pointer() }), blocked_classes: Vec::new(), transparency: 120, titlebar_height: 32, full_screen: Rc::default(), borders: None });
+    let added = registry.add_module(&WindowManagerModule { control: Rc::new(OneWindow { window, pointer: WindowsControl.pointer() }), blocked_classes: Vec::new(), options: Rc::new(std::cell::Cell::new(haribol_core::window_actions::ManagerOptions::read(|_| None))), full_screen: Rc::default(), borders: None });
     let run = |text: &str| registry.run(text, &Trigger::default());
     let steps: [(&str, &str, &dyn Fn() -> bool); 12] = [
         ("ToggleWindowOnTop", "the window goes on top", &|| WindowsControl.is_topmost(window)),

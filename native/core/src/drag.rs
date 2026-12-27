@@ -215,6 +215,19 @@ impl Default for ShowContent {
     }
 }
 
+/// The settings of WinDrag that can change while the program runs. A drag that already runs uses the new ones too.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DragOptions {
+    /// The zones at the screen edges for a moved window. They need the desk of `snap`.
+    pub zones: Option<Zones>,
+    /// `ShowGeometryTooltip`.
+    pub show_tip: bool,
+    /// `BringToFront`: the window gets the focus when its drag starts.
+    pub bring_to_front: bool,
+    /// `ShowWindowContentOnMove`, `ShowWindowContentOnResize` and `ShowWindowContentOnQuickPosition`. With false the window stays during the drag and a colored frame shows its new place. This needs `feedback`.
+    pub show_content: ShowContent,
+}
+
 /// Runs one drag at a time. The actions start it; the program gives it the pointer moves and the end from the input backend.
 pub struct DragController {
     pub control: Rc<dyn WindowControl>,
@@ -223,16 +236,9 @@ pub struct DragController {
     pub blocked_classes: Vec<String>,
     /// The desk and the feel of the magnet, which can change while the program runs. None: a window follows the pointer exactly.
     pub snap: Option<(Rc<dyn DragDesk>, Cell<Magnet>)>,
-    /// The zones at the screen edges for a moved window. They need the desk of `snap`.
-    pub zones: Option<Zones>,
+    pub options: Cell<DragOptions>,
     /// Shows the zone under the pointer, the guide lines and the size text. None: the user sees only the window.
-    pub feedback: Option<Rc<dyn DragFeedback>>,
-    /// `ShowGeometryTooltip` of WinDrag.
-    pub show_tip: bool,
-    /// `BringToFront` of WinDrag: the window gets the focus when its drag starts.
-    pub bring_to_front: bool,
-    /// `ShowWindowContentOnMove`, `ShowWindowContentOnResize` and `ShowWindowContentOnQuickPosition` of WinDrag. With false the window stays during the drag and a colored frame shows its new place. This needs `feedback`.
-    pub show_content: ShowContent,
+    pub feedback: RefCell<Option<Rc<dyn DragFeedback>>>,
     /// The sizes that windows had before a zone gave them a place. The next move of such a window gives the size back.
     before_zone: RefCell<HashMap<WindowId, (i32, i32)>>,
     active: RefCell<Option<Drag>>,
@@ -241,7 +247,7 @@ pub struct DragController {
 
 impl DragController {
     pub fn new(control: Rc<dyn WindowControl>, engine: SharedEngine, pointer_watch: Rc<dyn PointerWatch>, blocked_classes: Vec<String>) -> DragController {
-        DragController { control, engine, pointer_watch, blocked_classes, snap: None, zones: None, feedback: None, show_tip: false, bring_to_front: false, show_content: ShowContent::default(), before_zone: RefCell::default(), active: RefCell::new(None), pull: RefCell::new(None) }
+        DragController { control, engine, pointer_watch, blocked_classes, snap: None, options: Cell::default(), feedback: RefCell::new(None), before_zone: RefCell::default(), active: RefCell::new(None), pull: RefCell::new(None) }
     }
 
     pub fn is_active(&self) -> bool {
@@ -311,7 +317,7 @@ impl DragController {
         });
         *self.active.borrow_mut() = Some(drag);
         self.pointer_watch.set(true);
-        if self.bring_to_front {
+        if self.options.get().bring_to_front {
             control.bring_to_front(window);
         }
         Ok(true)
@@ -398,18 +404,19 @@ impl DragController {
         let visible = shaped.rect.rect();
         let frame = Rect { left: visible.left - pull.insets.0, top: visible.top - pull.insets.1, width: visible.width - pull.insets.2, height: visible.height - pull.insets.3 };
         // Without the content the window stays, a colored frame shows the new place, and the release gives it to the window.
-        let shows_content = self.feedback.is_none() || if is_quick { self.show_content.on_quick } else if drag.kind == DragKind::Move { self.show_content.on_move } else { self.show_content.on_resize };
+        let (options, feedback) = (self.options.get(), self.feedback.borrow().clone());
+        let shows_content = feedback.is_none() || if is_quick { options.show_content.on_quick } else if drag.kind == DragKind::Move { options.show_content.on_move } else { options.show_content.on_resize };
         pull.waiting = (!shows_content).then_some(frame);
-        if let Some(feedback) = &self.feedback {
+        if let Some(feedback) = &feedback {
             let mut picture = Feedback { overlay: (!shows_content).then_some(visible), ..Feedback::default() };
             if drag.kind == DragKind::Move && !is_quick {
                 let free = pull.visible.shift(delta.0, delta.1);
                 picture.guides.extend(shaped.snap_x.map(|snap| guide_line(Axis::X, &snap, &free, &edges.x, magnet.windows, &area)));
                 picture.guides.extend(shaped.snap_y.map(|snap| guide_line(Axis::Y, &snap, &free, &edges.y, magnet.windows, &area)));
                 let work_area = area.rect();
-                picture.zone = self.zones.and_then(|zones| zone_at(pointer, work_area, zones)).map(|zone| zone_picture(zone, work_area));
+                picture.zone = options.zones.and_then(|zones| zone_at(pointer, work_area, zones)).map(|zone| zone_picture(zone, work_area));
             }
-            if self.show_tip {
+            if options.show_tip {
                 picture.tip = Some((format!("x: {}, y: {}\n({} x {})", frame.left, frame.top, frame.width, frame.height), (frame.left + frame.width / 2, frame.top + frame.height / 2)));
             }
             feedback.show(&picture);
@@ -427,7 +434,7 @@ impl DragController {
         };
         self.pointer_watch.set(false);
         lock(&self.engine).end_capture();
-        if let Some(feedback) = &self.feedback {
+        if let Some(feedback) = self.feedback.borrow().as_ref() {
             feedback.hide();
         }
         let pull = self.pull.borrow_mut().take();
@@ -437,7 +444,7 @@ impl DragController {
                 self.control.set_frame(drag.window, frame)?;
             }
             // A moved window that the user lets go at an edge of the screen gets the place of that zone.
-            let (Some((desk, _)), Some(zones), Some(pull), DragKind::Move, Some(pointer)) = (self.snap.as_ref(), self.zones, pull.filter(|pull| pull.moved && pull.quick.is_none()), drag.kind, self.control.pointer()) else { return Ok(()) };
+            let (Some((desk, _)), Some(zones), Some(pull), DragKind::Move, Some(pointer)) = (self.snap.as_ref(), self.options.get().zones, pull.filter(|pull| pull.moved && pull.quick.is_none()), drag.kind, self.control.pointer()) else { return Ok(()) };
             return match zone_at(pointer, desk.work_area_at(pointer.0, pointer.1), zones) {
                 Some(Zone::Minimize) => self.control.minimize(drag.window),
                 Some(Zone::Place(visible)) => {
@@ -790,10 +797,9 @@ mod tests {
         let mut scene = scene((500, 400), rect(93, 100, 814, 607), false, "Editor");
         let mut controller = DragController::new(scene.desktop.clone(), scene.engine.clone(), scene.watch.clone(), Vec::new());
         controller.snap = Some((Rc::new(FakeDesk::default()), Cell::new(Magnet { screen: 10.0, windows: 20.0, resistance: 50.0 })));
-        controller.zones = Some(all);
+        controller.options.set(DragOptions { zones: Some(all), show_tip: true, ..DragOptions::default() });
         let shown = Rc::new(FakeFeedback::default());
-        controller.feedback = Some(shown.clone());
-        controller.show_tip = true;
+        controller.feedback.replace(Some(shown.clone()));
         scene.controller = Rc::new(controller);
         scene.registry = ActionRegistry::default();
         scene.registry.add_module(&WinDragModule { controller: scene.controller.clone() }).unwrap();
@@ -835,11 +841,10 @@ mod tests {
         let mut scene = scene((500, 400), rect(93, 100, 814, 607), false, "Editor");
         let mut controller = DragController::new(scene.desktop.clone(), scene.engine.clone(), scene.watch.clone(), Vec::new());
         controller.snap = Some((Rc::new(FakeDesk::default()), Cell::new(Magnet { screen: 0.0, windows: 0.0, resistance: 50.0 })));
-        controller.zones = Some(Zones { on_release: true, threshold: 50, half_screen: true, quarter_corners: true, maximize_on_top: true, minimize_on_bottom: true });
+        let zones = Some(Zones { on_release: true, threshold: 50, half_screen: true, quarter_corners: true, maximize_on_top: true, minimize_on_bottom: true });
+        controller.options.set(DragOptions { zones, bring_to_front: true, show_content: ShowContent { on_move: false, ..ShowContent::default() }, ..DragOptions::default() });
         let shown = Rc::new(FakeFeedback::default());
-        controller.feedback = Some(shown.clone());
-        controller.bring_to_front = true;
-        controller.show_content = ShowContent { on_move: false, ..ShowContent::default() };
+        controller.feedback.replace(Some(shown.clone()));
         scene.controller = Rc::new(controller);
         scene.registry = ActionRegistry::default();
         scene.registry.add_module(&WinDragModule { controller: scene.controller.clone() }).unwrap();

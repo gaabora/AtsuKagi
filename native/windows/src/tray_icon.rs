@@ -108,11 +108,16 @@ pub(crate) fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+/// A number of the theme settings of Windows.
+pub(crate) fn theme_value(name: &str) -> Option<u32> {
+    let (mut value, mut size) = (0u32, 4u32);
+    let (key, name) = (wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), wide(name));
+    (unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), &mut value, &mut size) } == 0).then_some(value)
+}
+
 /// True when the taskbar of Windows is light.
 fn is_light_taskbar() -> bool {
-    let (mut value, mut size) = (0u32, 4u32);
-    let (key, name) = (wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), wide("SystemUsesLightTheme"));
-    unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), &mut value, &mut size) == 0 && value == 1 }
+    theme_value("SystemUsesLightTheme") == Some(1)
 }
 
 /// The icon of a workspace: an arrow towards it. `color` is RRGGBB of the workspace or empty. Returns an icon of Windows that the caller destroys, or 0.

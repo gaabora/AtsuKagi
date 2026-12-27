@@ -48,6 +48,8 @@ pub enum InputMessage {
     Overview(crate::overview_window::OverviewEvent),
     /// A window with a page (`page_window.rs`), by its name.
     Page(&'static str, crate::page_window::PageEvent),
+    /// The user wants the settings window, with this page or with the last one (empty).
+    ShowSettings(String),
     /// The user wants the on-screen control surface, or wants it to close.
     ToggleControlSurface,
     /// The user wants the overview, or wants it to close.

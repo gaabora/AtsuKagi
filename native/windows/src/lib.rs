@@ -27,6 +27,7 @@ mod paint;
 mod paint_api;
 pub mod resize_dialog;
 pub mod selftest;
+pub mod settings_host;
 pub mod sqlite;
 pub mod stash_window;
 pub mod text_selection;
