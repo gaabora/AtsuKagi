@@ -21,6 +21,7 @@
 
 <section aria-label="Key protection">
   <p class="fact">The keys of this device are not blocked: Windows gets them as before. Blocking needs a filter driver, and this version has none.</p>
+  <p class="fact">Without a driver: if the device has a settings program of its own, let its buttons send F13 to F24. Then give these keys hotkeys in the Haribol settings. A hotkey keeps its key away from other programs.</p>
   {#if keyboards.length}
     <div class="choice">
       <span>Main keyboard</span>

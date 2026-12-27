@@ -544,6 +544,39 @@ impl K20Port for WindowsK20 {
     }
 }
 
+/// Notes when Raw Input tells of a key, for the self test. It works on this thread for the given time, and also sees keys that a program sends.
+pub(crate) fn times_of_key(wanted: u16, ready: mpsc::Sender<()>, time: Duration) -> Result<Vec<Instant>, String> {
+    let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+    let window = unsafe { CreateWindowExW(0, class.as_ptr(), std::ptr::null(), 0, 0, 0, 0, 0, HWND_MESSAGE, 0, 0, std::ptr::null()) };
+    if window == 0 {
+        return Err(windows_error("Windows made no window for the keys"));
+    }
+    let register = |flags: u32, window: isize| unsafe { RegisterRawInputDevices(&Registration { page: 1, usage: 6, flags, window }, 1, std::mem::size_of::<Registration>() as u32) } != 0;
+    if !register(RIDEV_INPUTSINK, window) {
+        let problem = windows_error("Windows gives no keys");
+        unsafe { DestroyWindow(window) };
+        return Err(problem);
+    }
+    let _ = ready.send(());
+    let (end, mut times, mut message) = (Instant::now() + time, Vec::new(), Message::default());
+    while Instant::now() < end {
+        unsafe { MsgWaitForMultipleObjects(0, std::ptr::null(), 0, end.saturating_duration_since(Instant::now()).as_millis() as u32 + 1, QS_ALLINPUT) };
+        while unsafe { PeekMessageW(&mut message, 0, 0, 0, PM_REMOVE) } != 0 {
+            let (now, mut words, mut size) = (Instant::now(), [0u64; 8], 64);
+            if message.message == WM_INPUT && unsafe { GetRawInputData(message.lparam, RID_INPUT, words.as_mut_ptr().cast(), &mut size, HEADER as u32) } != FAILED {
+                let bytes = unsafe { std::slice::from_raw_parts(words.as_ptr().cast::<u8>(), 64) };
+                if read_packet(bytes).is_some_and(|(_, inputs, _)| matches!(inputs[..], [Input::Key { code, .. }] if code == wanted)) {
+                    times.push(now);
+                }
+            }
+            unsafe { DispatchMessageW(&message) };
+        }
+    }
+    register(RIDEV_REMOVE, 0);
+    unsafe { DestroyWindow(window) };
+    Ok(times)
+}
+
 /// Reads the devices one time, for the self test. It returns the number of inputs, and how many have a known physical device.
 pub(crate) fn count_devices() -> Result<(usize, usize), String> {
     let (sender, events) = mpsc::channel();

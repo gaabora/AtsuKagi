@@ -253,7 +253,7 @@ The user accepts an external driver if recovery and scope are suitable. Intercep
 | Bind and block | Run Haribol actions and suppress supported normal input from the selected device. Require a working recovery path. |
 | Device-specific takeover | Use a known device adapter when vendor software or a conflicting collection must be stopped. Show the exact affected device and software first. |
 
-Raw Input can identify sources but cannot suppress a selected keyboard globally. Do not join a low-level keyboard hook to Raw Input by timing and present that as reliable device blocking.
+Raw Input can identify sources but cannot suppress a selected keyboard globally. Do not join a low-level keyboard hook to Raw Input by timing and present that as reliable device blocking. The self test of the Rust core measured why: the hook must answer before Raw Input tells of the key, and a key that the hook holds back never comes to Raw Input (see "Device input backends" in `native/AGENTS.md`).
 
 Disabling a PnP device can also stop the raw reports that Haribol needs. Stopping a vendor service, disabling a keyboard child collection, and disabling a whole USB or Bluetooth device are different operations. A device adapter must prove that its read path stays active before it offers takeover. Do not replace or remove drivers as a generic input method.
 

@@ -138,6 +138,14 @@ What each backend does:
 
 Windows: Raw Input for keyboards, mice and most HID inputs, and a separate reader for a HID input that Raw Input does not give. There is no `take`: Windows needs a filter driver for that, and the user has not decided on one.
 
+Why no hook blocks the keys of one device on Windows (checked on 2026-12-28, Windows 10.0.19044):
+
+- `WH_KEYBOARD_LL` does not tell the device, and it must answer before Raw Input tells of the key. A key that the hook holds back never comes to Raw Input. So at the moment of the decision the source is unknown, and to wait for it in the hook does not help. The self test measures both (`check_order`), with keys that it sends itself; write-ups on CodeProject and in the AutoHotkey forum say the same of real keyboards. The documentation of Microsoft does not say the order.
+- To pass the first event and hold back the next ones is no protection: the press already reached the program, and a missing release leaves a key down.
+- `WH_KEYBOARD` runs later, but it needs a DLL in every program, does not reach programs with higher rights, and must delay each key of the main keyboard to wait for the source.
+- `RIDEV_NOLEGACY` counts only for the program that sets it. Windows opens keyboards for itself alone, so their reports cannot be read directly.
+- What works without a driver: raw mode for the K20, and for other devices keys that no other keyboard has (F13 to F24, set in the firmware or the program of the device) with a normal hotkey of Haribol. Such a key belongs to the hotkeys then: Device Input does not see it.
+
 Linux (not written):
 
 - List `/dev/input/event*` with the names of `/dev/input/by-id` and `by-path`, and `hidraw` for vendor inputs. The group comes from the USB or Bluetooth parent in sysfs.

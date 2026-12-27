@@ -53,9 +53,13 @@ struct Witness {
 
 impl Witness {
     fn start() -> Result<Witness, String> {
+        Witness::start_with(on_witness)
+    }
+
+    fn start_with(callback: HookCallback) -> Result<Witness, String> {
         let (ready_sender, ready) = mpsc::channel::<Option<u32>>();
         let thread = std::thread::spawn(move || unsafe {
-            let hook = SetWindowsHookExW(WH_KEYBOARD_LL, on_witness, GetModuleHandleW(std::ptr::null()), 0);
+            let hook = SetWindowsHookExW(WH_KEYBOARD_LL, callback, GetModuleHandleW(std::ptr::null()), 0);
             let _ = ready_sender.send((hook != 0).then(|| GetCurrentThreadId()));
             if hook != 0 {
                 let mut message = Message::default();
@@ -114,6 +118,62 @@ fn press_f24(live: bool) -> Result<(usize, Vec<Seen>), String> {
     Ok((fired, seen))
 }
 
+/// The begin and the end of one call of the slow hook.
+type HookCall = (Instant, Instant);
+
+/// The calls of the slow hook for F24, and whether it holds the key back.
+static SLOW_CALLS: Mutex<(bool, Vec<HookCall>)> = Mutex::new((false, Vec::new()));
+/// Longer than Windows needs to tell of a key, shorter than its limit for a hook.
+const SLOW_HOOK: Duration = Duration::from_millis(100);
+
+unsafe extern "system" fn on_slow_key(code: i32, wparam: usize, lparam: isize) -> isize {
+    if code == HC_ACTION && (*(lparam as *const KeyboardHookInfo)).code == u32::from(F24) {
+        let begin = Instant::now();
+        std::thread::sleep(SLOW_HOOK);
+        if let Ok(mut calls) = SLOW_CALLS.lock() {
+            calls.1.push((begin, Instant::now()));
+            if calls.0 {
+                return 1;
+            }
+        }
+    }
+    CallNextHookEx(0, code, wparam, lparam)
+}
+
+/// Presses F24 while a hook takes its time. The answer has the calls of the hook and the times when Raw Input told of the key.
+fn order_of_f24(is_blocked: bool) -> Result<(Vec<HookCall>, Vec<Instant>), String> {
+    *SLOW_CALLS.lock().map_err(|_| "the list of the calls is broken")? = (is_blocked, Vec::new());
+    let (sender, ready) = mpsc::channel();
+    let raw = std::thread::spawn(move || crate::device_input::times_of_key(F24, sender, Duration::from_millis(900)));
+    let is_ready = ready.recv().is_ok();
+    let hook = Witness::start_with(on_slow_key)?;
+    if is_ready {
+        tap_unmarked(Key::from_name("F24").ok_or("the core has no F24")?)?;
+    }
+    let times = raw.join().map_err(|_| "the thread of Raw Input ended")??;
+    drop(hook);
+    let calls = SLOW_CALLS.lock().map_err(|_| "the list of the calls is broken")?.1.clone();
+    Ok((calls, times))
+}
+
+/// Why Haribol cannot block the keys of one device with a hook: the hook must decide before Windows tells which device sent the key.
+fn check_order(lines: &mut Vec<String>) -> bool {
+    let mut passed = true;
+    match order_of_f24(false) {
+        Ok((calls, times)) => {
+            let is_after = calls.len() == 2 && times.len() == 2 && calls.iter().zip(&times).all(|((_, end), time)| time >= end);
+            let waits: Vec<_> = calls.iter().zip(&times).map(|((begin, _), time)| time.saturating_duration_since(*begin)).collect();
+            passed &= check(lines, "order: Raw Input tells of a key only after the hook let it pass", is_after, format!("{} calls of the hook, {} of Raw Input, after {waits:?}", calls.len(), times.len()));
+        }
+        Err(problem) => passed &= check(lines, "order", false, problem),
+    }
+    match order_of_f24(true) {
+        Ok((calls, times)) => passed &= check(lines, "order: Raw Input never tells of a key that the hook holds back", calls.len() == 2 && times.is_empty(), format!("{} calls of the hook, {} of Raw Input", calls.len(), times.len())),
+        Err(problem) => passed &= check(lines, "order", false, problem),
+    }
+    passed
+}
+
 fn check(lines: &mut Vec<String>, name: &str, passed: bool, details: String) -> bool {
     lines.push(format!("{} {name}{}", if passed { "ok  " } else { "FAIL" }, if passed { String::new() } else { format!(": {details}") }));
     passed
@@ -148,6 +208,7 @@ pub fn run_input() -> (Vec<String>, bool) {
         }
         Err(problem) => passed &= check(&mut lines, "live", false, problem),
     }
+    passed &= check_order(&mut lines);
     (lines, passed)
 }
 
