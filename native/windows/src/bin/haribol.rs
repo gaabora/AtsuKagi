@@ -21,6 +21,7 @@ use haribol_windows::workspace_windows::WindowsDragDesk;
 use haribol_windows::app_icon::{AppIcon, AppIconEvent};
 use haribol_windows::automations::WindowsAutomations;
 use haribol_windows::clipboard::{ClipboardStart, WindowsClipboardHistory};
+use haribol_windows::metrics::{MetricsCollector, MetricsSettings};
 use haribol_windows::page_window::{PageEvent, PageKind, PageLook, PagePlaces, PageWindow};
 use haribol_windows::tray_icon::{TrayEvent, TrayIcon, TrayScene};
 use haribol_windows::overview_window::{OverviewEvent, OverviewHost, OverviewSettings, OverviewWindow};
@@ -390,6 +391,8 @@ fn run() -> Result<bool, String> {
             let _ = sender.send(event);
         }
     }) })?;
+    let metrics_settings = |ini: &Ini| MetricsSettings::read(|name| ini.get("MetricsLogger", name).map(str::to_string));
+    let metrics = (live && is_plugin_on(&ini, "MetricsLogger")).then(|| MetricsCollector::start(Path::new(config_path).with_file_name("metrics-history.sqlite3"), metrics_settings(&ini)));
     // Automations run on the main thread, as hotkeys do. The history of the battery is next to the config file.
     let automation_system = Rc::new(WindowsAutomations::new(Path::new(config_path).with_file_name("automation-history.sqlite3"), blocked_classes.clone(), notices.clone(), haribol_windows::fake_screensaver::FakeScreensaver::new(engine.clone())));
     let automation_config = current.clone();
@@ -741,6 +744,9 @@ fn run() -> Result<bool, String> {
                     let is_rules_new = rules.borrow_mut().read_again(|name| fresh.get("BLOCKLISTS", name).map(str::to_string));
                     if let Some(clipboard) = clipboard.as_ref().filter(|_| !is_same("Clipboard")) {
                         let _ = clipboard.sender().send(ClipboardEvent::Settings(Box::new(clipboard_settings(&fresh))));
+                    }
+                    if let Some(metrics) = metrics.as_ref().filter(|_| !is_same("MetricsLogger")) {
+                        metrics.set(metrics_settings(&fresh));
                     }
                     let is_surface_new = !is_same("ControlSurface");
                     current.replace(fresh);
