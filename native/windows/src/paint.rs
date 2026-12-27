@@ -41,6 +41,26 @@ unsafe fn add_round(path: isize, left: f64, top: f64, right: f64, bottom: f64, r
     GdipClosePathFigure(path);
 }
 
+/// Adds a box with its own radius at each corner, clockwise from the top left corner.
+unsafe fn add_round_corners(path: isize, left: f64, top: f64, right: f64, bottom: f64, radii: [f64; 4]) {
+    if right <= left || bottom <= top {
+        return;
+    }
+    let limit = ((right - left) / 2.0).min((bottom - top) / 2.0);
+    let corners = [(left, top, 180.0), (right, top, 270.0), (right, bottom, 0.0), (left, bottom, 90.0)];
+    for (place, (x, y, angle)) in corners.into_iter().enumerate() {
+        let radius = radii[place].min(limit);
+        if radius > 0.0 {
+            let corner_left = if place == 1 || place == 2 { x - 2.0 * radius } else { x };
+            let corner_top = if place >= 2 { y - 2.0 * radius } else { y };
+            GdipAddPathArc(path, corner_left as f32, corner_top as f32, (2.0 * radius) as f32, (2.0 * radius) as f32, angle, 90.0);
+        } else {
+            GdipAddPathLine(path, x as f32, y as f32, x as f32, y as f32);
+        }
+    }
+    GdipClosePathFigure(path);
+}
+
 /// A path of a box with round corners. The caller deletes it.
 unsafe fn round_path(left: f64, top: f64, right: f64, bottom: f64, radius: f64) -> isize {
     let mut path = 0isize;
@@ -128,6 +148,17 @@ impl Canvas {
         GdipFillPath(self.graphics, brush, path);
         GdipDeleteBrush(brush);
         GdipDeletePath(path);
+    }
+
+    /// A box without its hole. The boxes are `[left, top, right, bottom]`; the radii go clockwise from the top left corner.
+    pub fn fill_ring(&self, outer: [i32; 4], outer_radii: [i32; 4], hole: [i32; 4], hole_radii: [i32; 4], color: u32) {
+        unsafe {
+            let mut path = 0isize;
+            GdipCreatePath(0, &mut path);
+            add_round_corners(path, f64::from(outer[0]), f64::from(outer[1]), f64::from(outer[2]), f64::from(outer[3]), outer_radii.map(f64::from));
+            add_round_corners(path, f64::from(hole[0]), f64::from(hole[1]), f64::from(hole[2]), f64::from(hole[3]), hole_radii.map(f64::from));
+            self.fill_path(path, color);
+        }
     }
 
     pub fn fill_round(&self, left: f64, top: f64, width: f64, height: f64, radius: f64, color: u32) {

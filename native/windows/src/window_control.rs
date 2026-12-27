@@ -48,6 +48,12 @@ fn change_style(hwnd: Hwnd, index: i32, bits: isize, on: bool) -> Result<(), Str
     }
 }
 
+/// Asks Windows for a colored border. Windows 11 draws it. False: an older Windows, which does not know the attribute.
+pub(crate) fn set_system_border(id: WindowId, color: Option<u32>) -> bool {
+    // Windows wants 0x00BBGGRR.
+    let value: u32 = color.map_or(DWMWA_COLOR_DEFAULT, |color| (color & 0xFF) << 16 | color & 0xFF00 | (color >> 16) & 0xFF);
+    unsafe { DwmSetWindowAttribute(id as Hwnd, DWMWA_BORDER_COLOR, (&value as *const u32).cast(), 4) == 0 }
+}
 impl WindowControl for WindowsControl {
     fn active(&self) -> Option<WindowId> {
         let hwnd = unsafe { GetForegroundWindow() };
@@ -191,9 +197,9 @@ impl WindowControl for WindowsControl {
     }
 
     fn set_border_color(&self, id: WindowId, color: Option<u32>) {
-        // Windows 11 draws the border. Windows wants 0x00BBGGRR. An older Windows does not know the attribute and changes nothing.
-        let value: u32 = color.map_or(DWMWA_COLOR_DEFAULT, |color| (color & 0xFF) << 16 | color & 0xFF00 | (color >> 16) & 0xFF);
-        unsafe { DwmSetWindowAttribute(id as Hwnd, DWMWA_BORDER_COLOR, (&value as *const u32).cast(), 4) };
+        // An older Windows does not draw the border, so Haribol draws it itself.
+        let is_drawn_by_windows = set_system_border(id, color);
+        crate::border_window::set(id, color.filter(|_| !is_drawn_by_windows));
     }
 
     fn bring_to_front(&self, id: WindowId) {

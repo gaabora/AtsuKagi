@@ -121,10 +121,10 @@ fn run() -> Result<(), String> {
     let border_color = |name: &str, default: u32| ini.get("WindowManager", name).and_then(parse_border_color).unwrap_or(default);
     let is_active_border = ini.get("WindowManager", "ActiveWindowBorderEnabled").is_none_or(|text| !matches!(text.trim().to_ascii_lowercase().as_str(), "0" | "false" | ""));
     let is_accent_border = ini.get("WindowManager", "ActiveWindowBorderUseAccent").is_none_or(|text| !matches!(text.trim().to_ascii_lowercase().as_str(), "0" | "false" | ""));
-    if is_active_border && is_accent_border {
-        println!("window manager: the accent color for the border of the active window is not in the Rust version yet, so ActiveWindowBorderColor is used");
-    }
-    let borders = Rc::new(Borders::new(Rc::new(WindowsControl), (live && is_active_border).then(|| border_color("ActiveWindowBorderColor", 0x0000_78D7))));
+    // Windows 11 draws the colored border. On an older Windows Haribol draws it itself, with the look of the settings `WindowBorder...`.
+    let _own_borders = live.then(|| haribol_windows::border_window::OwnBorderWindows::start(haribol_core::border::BorderLook::read(|name| ini.get("WindowManager", name).map(|text| text.to_string()))));
+    let active_border_color = if is_accent_border { haribol_windows::border_window::accent_color() } else { border_color("ActiveWindowBorderColor", 0x0000_78D7) };
+    let borders = Rc::new(Borders::new(Rc::new(WindowsControl), (live && is_active_border).then_some(active_border_color)));
     registry.add_module(&WindowManagerModule {
         borders: live.then(|| (borders.clone(), border_color("WindowOnTopBorderColor", 0x00AA_CCFF))),
         control: Rc::new(WindowsControl),

@@ -2,6 +2,7 @@
 //! `window_control.rs` is the only place that changes a window, and only for an action that the user starts.
 
 mod api;
+pub mod border_window;
 pub mod dock_window;
 pub mod drag_feedback;
 pub mod input;

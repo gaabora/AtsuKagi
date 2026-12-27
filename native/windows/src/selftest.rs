@@ -3,7 +3,7 @@
 //! The input check presses F24 itself and remaps it to F23. In the live part the programs get one F23; in the observe part they get one F24.
 //! The window check shows one small own window for a moment and never touches a window of another program.
 
-use crate::api::{DispatchMessageW, GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindow, IsWindowVisible, Message, NativeRect, PeekMessageW, GWL_EXSTYLE, PM_REMOVE};
+use crate::api::{DispatchMessageW, GetWindow, GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindow, IsWindowVisible, Message, NativeRect, PeekMessageW, GWL_EXSTYLE, GW_OWNER, PM_REMOVE};
 use crate::dock_window::{DockEvent, DockScene, DockWindow};
 use crate::input::{send_mask, tap_key, tap_unmarked, InputHooks, InputMessage, WindowsKeySender, SIGNATURE};
 use crate::input_api::*;
@@ -297,6 +297,54 @@ fn own_visible_windows() -> Vec<crate::api::Hwnd> {
     crate::list_windows().into_iter().filter(|id| crate::workspace_windows::process_of(*id as crate::api::Hwnd) == std::process::id() && WindowsControl.class_name(*id).eq_ignore_ascii_case("static")).map(|id| id as crate::api::Hwnd).filter(|hwnd| unsafe { IsWindowVisible(*hwnd) } != 0).collect()
 }
 
+/// Gives the test window a border that Haribol draws. A second own window covers the test window for a moment: the border must not bring its window to the front.
+fn check_border(lines: &mut Vec<String>, window: WindowId) -> bool {
+    if crate::window_control::set_system_border(window, None) {
+        lines.push("     Windows draws the window borders itself here, so the check of the own border did not run".to_string());
+        return true;
+    }
+    let hwnd = window as crate::api::Hwnd;
+    let look = haribol_core::border::BorderLook::default();
+    let borders = crate::border_window::OwnBorderWindows::start(look);
+    let border = || own_visible_windows().into_iter().find(|own| unsafe { GetWindow(*own, GW_OWNER) } == hwnd);
+    let is_around = || {
+        let (Some(border), Some(frame)) = (border(), haribol_core::WindowReader::read_window(&crate::WindowsReader, window).and_then(|state| state.frame)) else { return false };
+        let mut rect = NativeRect::default();
+        unsafe { GetWindowRect(border, &mut rect) };
+        (rect.left, rect.top, rect.right, rect.bottom) == (frame.left - look.thickness, frame.top - look.thickness, frame.left + frame.width + look.thickness, frame.top + frame.height + look.thickness)
+    };
+    WindowsControl.set_border_color(window, Some(0x2080DD));
+    let mut passed = check(lines, "border: an own border shows around the window", wait_until(is_around), format!("the border window is {:?}", border()));
+
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let cover = unsafe { CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wide("STATIC").as_ptr(), wide("Haribol self test cover").as_ptr(), WS_OVERLAPPEDWINDOW, 140, 140, 320, 200, 0, 0, 0, std::ptr::null()) };
+    unsafe { ShowWindowAsync(cover, SW_SHOWNOACTIVATE) };
+    let is_cover_above = || {
+        let order = crate::list_windows();
+        let place_of = |wanted: crate::api::Hwnd| order.iter().position(|id| *id as crate::api::Hwnd == wanted);
+        let (cover_place, border_place, window_place) = (place_of(cover), border().and_then(place_of), place_of(hwnd));
+        cover_place.is_some() && cover_place < border_place && border_place < window_place
+    };
+    let was_above = wait_until(is_cover_above);
+    let before = WindowsControl.frame(window);
+    let moved = before.map(|frame| Rect { left: frame.left + 60, top: frame.top + 40, ..frame });
+    let is_moved = moved.is_some_and(|frame| WindowsControl.set_frame(window, frame).is_ok()) && wait_until(|| WindowsControl.frame(window) == moved);
+    // The border hides at the move and comes back when the window rests.
+    let is_hidden = wait_until(|| border().is_none());
+    passed &= check(lines, "border: the border hides in a move and comes back around the window", is_moved && is_hidden && wait_until(is_around), format!("moved {is_moved}, hidden {is_hidden}, the border window is {:?}", border()));
+    passed &= check(lines, "border: the border stays below a window that covers its window", was_above && is_cover_above(), format!("before the move it was right: {was_above}"));
+    unsafe { DestroyWindow(cover) };
+
+    WindowsControl.set_border_color(window, None);
+    passed &= check(lines, "border: the border goes away", wait_until(|| border().is_none()), format!("the border window is {:?}", border()));
+    drop(borders);
+    if let Some(frame) = before {
+        let _ = WindowsControl.set_frame(window, frame);
+        wait_until(|| WindowsControl.frame(window) == before);
+    }
+    passed
+}
+
 /// Shows a tip near the pointer for a moment and reads the keyboard layouts. The tip takes no clicks and no focus.
 fn check_notices(lines: &mut Vec<String>) -> bool {
     use haribol_core::notice::Notices;
@@ -496,6 +544,7 @@ pub fn run_windows() -> (Vec<String>, bool) {
     let mut passed = check(&mut lines, "windows: the module adds its actions", added.is_ok(), format!("{added:?}"));
     passed &= check_drag(&mut lines, window);
     passed &= check_workspaces(&mut lines, window);
+    passed &= check_border(&mut lines, window);
     passed &= check_notices(&mut lines);
     passed &= check_dock(&mut lines, window);
     for (action, name, reached) in steps {
