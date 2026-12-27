@@ -346,7 +346,7 @@ impl ClipboardSystem for WindowsClipboard {
 }
 
 /// The panel. The self test opens the same page and never shows it.
-pub const PANEL_LOOK: PageLook = PageLook { title: "Haribol clipboard", page: "plugins/Clipboard/ui/dist/index.html", size: (380, 620), kind: PageKind::Panel, is_shown: false };
+pub const PANEL_LOOK: PageLook = PageLook { title: "Haribol clipboard", page: "plugins/Clipboard/ui/dist/index.html", size: (380, 620), kind: PageKind::Panel, is_shown: false, app: None };
 
 /// Hears each change of the clipboard until the thread gets WM_QUIT.
 fn listen(events: &mpsc::Sender<ClipboardEvent>, ready: &mpsc::Sender<(u32, Hwnd)>) {

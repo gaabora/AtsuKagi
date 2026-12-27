@@ -542,6 +542,8 @@ fn run(events: &mpsc::Sender<InputMessage>, commands: mpsc::Receiver<OverviewCom
         data_folder,
         project_folder: Some(project_folder),
         allows_page: Box::new(is_project_page),
+        start_script: None,
+        is_app: false,
         on_message: Box::new(move |text| {
             if Json::parse(&text).is_ok_and(|message| message.text_of("type") == "ready") {
                 link_inside.borrow_mut().is_ready = true;

@@ -460,7 +460,7 @@ fn expected_resize(before: Option<Rect>, pointer: (i32, i32), x: i32, y: i32) ->
 
 /// Starts one web view in a window that never shows and checks that a page and Haribol can talk in both directions. Returns the report lines and true when every check passed.
 pub fn run_web() -> (Vec<String>, bool) {
-    use crate::page_window::{PageEvent, PageKind, PageLook, PagePlaces, PageWindow};
+    use crate::page_window::{AppLook, PageEvent, PageKind, PageLook, PagePlaces, PageWindow};
     use crate::web_view::{find_loader, WebView, WebViewSetup};
     let mut lines = Vec::new();
     let folder = std::env::current_exe().ok().and_then(|path| path.parent().map(|folder| folder.to_path_buf())).unwrap_or_default();
@@ -487,6 +487,8 @@ pub fn run_web() -> (Vec<String>, bool) {
             }
             allowed
         }),
+        start_script: None,
+        is_app: false,
         on_message: Box::new(move |text| received.borrow_mut().push(text)),
     };
     let started = Instant::now();
@@ -530,7 +532,9 @@ pub fn run_web() -> (Vec<String>, bool) {
             data_folder: std::env::temp_dir().join("haribol-selftest-webview"),
             project_folder: Some(project_folder),
             allows_page: Box::new(crate::web_view::is_project_page),
-            on_message: Box::new(move |text| page_received.borrow_mut().push(text)),
+                start_script: None,
+                is_app: false,
+                on_message: Box::new(move |text| page_received.borrow_mut().push(text)),
         };
         match WebView::create(setup) {
             Ok(view) => {
@@ -543,7 +547,7 @@ pub fn run_web() -> (Vec<String>, bool) {
         // The same for the control surface, through its own window, which stays hidden here.
         let (events, receiver) = std::sync::mpsc::channel();
         let places = PagePlaces { loader: find_loader(&folder).unwrap_or_default(), data_folder: std::env::temp_dir().join("haribol-selftest-webview"), project_folder: page_folder };
-        let window = PageWindow::open(PageLook { title: "Haribol self test surface", page: "plugins/ControlSurface/ui/dist/index.html", size: (320, 200), kind: PageKind::Tool, is_shown: false }, places.clone(), move |event| {
+        let window = PageWindow::open(PageLook { title: "Haribol self test surface", page: "plugins/ControlSurface/ui/dist/index.html", size: (320, 200), kind: PageKind::Tool, is_shown: false, app: None }, places.clone(), move |event| {
             let _ = events.send(event);
         });
         window.post(&haribol_core::control_surface::files_message("", ""));
@@ -552,12 +556,30 @@ pub fn run_web() -> (Vec<String>, bool) {
         drop(window);
         // The panel of the clipboard history, also hidden. The real clipboard and the real history are not used here.
         let (events, receiver) = std::sync::mpsc::channel();
-        let window = PageWindow::open(crate::clipboard::PANEL_LOOK, places, move |event| {
+        let window = PageWindow::open(crate::clipboard::PANEL_LOOK, places.clone(), move |event| {
             let _ = events.send(event);
         });
         let answer = receiver.recv_timeout(Duration::from_secs(20));
         passed &= check(&mut lines, "web: the page of the clipboard history loads in a hidden panel", answer == Ok(PageEvent::Ready), format!("{answer:?}"));
         drop(window);
+        // The settings page calls its host as in the AutoHotkey version. The start script of the core makes messages of these calls.
+        if places.project_folder.join("ui/dist/index.html").is_file() {
+            let (events, receiver) = std::sync::mpsc::channel();
+            let app = AppLook { place: Rect { left: 120, top: 120, width: 820, height: 560 }, start_script: haribol_core::settings_window::PAGE_SCRIPT, bounds_file: None };
+            let window = PageWindow::open(PageLook { title: "Haribol self test settings", page: "ui/dist/index.html", size: (820, 560), kind: PageKind::App, is_shown: false, app: Some(app) }, places, move |event| {
+                let _ = events.send(event);
+            });
+            let ready = receiver.recv_timeout(Duration::from_secs(20));
+            let state = haribol_core::json::object([("title", "Self test".into()), ("hotkeys", Vec::new().into())]);
+            window.post(&haribol_core::settings_window::bridge("applyState", vec![state]));
+            window.post(&haribol_core::settings_window::bridge("requestClose", Vec::new()));
+            let is_close_call = |event: &PageEvent| matches!(event, PageEvent::Message(text) if text.contains("CloseSettings"));
+            let answer = std::iter::from_fn(|| receiver.recv_timeout(Duration::from_secs(20)).ok()).find(is_close_call);
+            passed &= check(&mut lines, "web: the settings page calls the core through the start script", ready == Ok(PageEvent::Ready) && answer.is_some(), format!("{ready:?}, {answer:?}"));
+            drop(window);
+        } else {
+            lines.push("     the settings page is not built (ui/dist), so its check did not run".to_string());
+        }
     } else {
         lines.push("     the page of the overview is not built (plugins/Workspaces/ui/dist), so its check did not run".to_string());
     }

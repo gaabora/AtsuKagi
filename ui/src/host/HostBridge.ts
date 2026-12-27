@@ -177,7 +177,7 @@ export class AhkHostBridge implements HostBridge {
   async setLogPageActive(active: boolean) { this.call("SetLogPageActive", active ? 1 : 0); }
   async closeSettings() { this.call("CloseSettings"); }
   async setCloseGuard(active: boolean) { this.call("SetCloseGuard", active ? 1 : 0); }
-  async browseForFile(currentPath = "", kind = "") { return `${this.call("BrowseForFile", currentPath, kind) ?? ""}`; }
+  async browseForFile(currentPath = "", kind = "") { return `${await this.call("BrowseForFile", currentPath, kind) ?? ""}`; }
   async openDevTools() { return !!this.call("OpenDevTools"); }
   async minimize() { this.host?.gui?.Minimize?.(); }
 }

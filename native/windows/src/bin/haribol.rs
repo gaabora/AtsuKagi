@@ -902,7 +902,7 @@ fn run() -> Result<bool, String> {
                 if control_surface.take().is_none() && live {
                     match page_places.clone() {
                         Some(places) => {
-                            let look = PageLook { title: "Haribol control surface", page: "plugins/ControlSurface/ui/dist/index.html", size: (760, 420), kind: PageKind::Tool, is_shown: true };
+                            let look = PageLook { title: "Haribol control surface", page: "plugins/ControlSurface/ui/dist/index.html", size: (760, 420), kind: PageKind::Tool, is_shown: true, app: None };
                             let page_sender = quick_sender.clone();
                             let window = PageWindow::open(look, places, move |event| {
                                 let _ = page_sender.send(InputMessage::Page(SURFACE_PAGE, event));

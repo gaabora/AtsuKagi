@@ -30,6 +30,7 @@ struct Guid(u32, u16, u16, [u8; 8]);
 const CONTROLLER_2: Guid = Guid(0xc979903e, 0xd4ca, 0x4228, [0x92, 0xeb, 0x47, 0xee, 0x3f, 0xa9, 0x6e, 0xab]);
 const CORE_3: Guid = Guid(0xa0d6df20, 0x3b92, 0x416d, [0xaa, 0x0c, 0x43, 0x7a, 0x9c, 0x72, 0x78, 0x57]);
 const CORE_4: Guid = Guid(0x20d02d59, 0x6df2, 0x42dc, [0xbd, 0x06, 0xf9, 0x8a, 0x69, 0x4b, 0x13, 0x02]);
+const SETTINGS_9: Guid = Guid(0x0528a73b, 0xe92d, 0x49f4, [0x92, 0x7a, 0xe5, 0x47, 0xdd, 0xda, 0xa3, 0x7d]);
 const SETTINGS_3: Guid = Guid(0xfdb5ab74, 0xaf33, 0x4854, [0x84, 0xf0, 0x0a, 0x63, 0x1d, 0xeb, 0x5e, 0xba]);
 
 #[link(name = "ole32")]
@@ -166,6 +167,10 @@ pub struct WebViewSetup {
     pub project_folder: Option<PathBuf>,
     /// True for a page that the window may open. Each other navigation is cancelled.
     pub allows_page: Box<dyn Fn(&str) -> bool>,
+    /// Runs in each document before its own scripts.
+    pub start_script: Option<&'static str>,
+    /// The page of a normal window without a title of Windows: it moves the window with `app-region: drag`, and the zoom and the developer tools work.
+    pub is_app: bool,
     /// Gets each message of the page as JSON text.
     pub on_message: Box<dyn Fn(String)>,
 }
@@ -256,14 +261,23 @@ impl WebView {
         if !settings.is_null() {
             // Script dialogs, the status bar, the developer tools, the context menus, host objects, the zoom.
             for place in [8, 10, 12, 14, 16, 18] {
-                method::<Put>(settings, place)(settings, 0);
+                method::<Put>(settings, place)(settings, i32::from(setup.is_app && matches!(place, 12 | 18)));
             }
             if let Some(newer) = query(settings, &SETTINGS_3) {
                 // The keys of the browser, such as Ctrl+F and F5.
                 method::<Put>(newer, 24)(newer, 0);
                 release(newer);
             }
+            if setup.is_app {
+                if let Some(newer) = query(settings, &SETTINGS_9) {
+                    method::<Put>(newer, 38)(newer, 1);
+                    release(newer);
+                }
+            }
             release(settings);
+        }
+        if let Some(script) = setup.start_script {
+            method::<unsafe extern "system" fn(Object, *const u16, Object) -> i32>(core, 27)(core, wide(script).as_ptr(), std::ptr::null_mut());
         }
         if let (Some(folder), Some(newer)) = (&setup.project_folder, query(core, &CORE_3)) {
             method::<unsafe extern "system" fn(Object, *const u16, *const u16, i32) -> i32>(newer, 71)(newer, wide(PROJECT_HOST).as_ptr(), wide(&folder.to_string_lossy()).as_ptr(), ACCESS_ALLOW);
@@ -325,9 +339,17 @@ impl WebView {
         unsafe { method::<PutText>(self.core, 32)(self.core, wide(json).as_ptr()) >= 0 }
     }
 
-    /// The place of the page inside its window.
+    pub fn open_developer_tools(&self) -> bool {
+        unsafe { method::<unsafe extern "system" fn(Object) -> i32>(self.core, 51)(self.core) >= 0 }
+    }
+
+    /// The size of the page inside its window.
     pub fn set_bounds(&self, width: i32, height: i32) -> bool {
-        let bounds = NativeRect { left: 0, top: 0, right: width, bottom: height };
+        self.set_area(NativeRect { left: 0, top: 0, right: width, bottom: height })
+    }
+
+    /// The place of the page inside its window.
+    pub fn set_area(&self, bounds: NativeRect) -> bool {
         // On 64 bit Windows a rectangle goes to a function as its address.
         unsafe { method::<unsafe extern "system" fn(Object, *const NativeRect) -> i32>(self.controller, 6)(self.controller, &bounds) >= 0 }
     }

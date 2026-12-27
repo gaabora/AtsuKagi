@@ -32,6 +32,7 @@ pub mod rachana;
 pub mod resize_dialog;
 pub mod runtime;
 pub mod sensitive_text;
+pub mod settings_window;
 pub mod shape;
 pub mod snap;
 pub mod stash;
