@@ -477,9 +477,11 @@ pub fn run_windows() -> (Vec<String>, bool) {
     passed &= check_workspaces(&mut lines, window);
     passed &= check_dock(&mut lines, window);
     for (action, name, reached) in steps {
+        // The state from before says what went wrong: a window that some other program already put on top leaves that state at the toggle.
+        let before = (WindowsControl.is_topmost(window), reached());
         let result = run(action);
         let step_passed = result == Ok(true) && wait_until(reached);
-        passed &= check(&mut lines, &format!("windows: {name}"), step_passed, format!("{action} answered {result:?}"));
+        passed &= check(&mut lines, &format!("windows: {name}"), step_passed, format!("{action} answered {result:?}; before the action the window was on top: {}, the check was true: {}; now on top: {}", before.0, before.1, WindowsControl.is_topmost(window)));
     }
     if unsafe { IsWindow(hwnd) } != 0 {
         unsafe { DestroyWindow(hwnd) };

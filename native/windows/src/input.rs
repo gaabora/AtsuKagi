@@ -44,6 +44,8 @@ pub enum InputMessage {
     Overview(crate::overview_window::OverviewEvent),
     /// The user wants the overview, or wants it to close.
     ToggleOverview,
+    /// The user wants the card "Make a rule" in the overview, for this window or without one.
+    MakeRule(Option<WindowId>),
     /// Five seconds passed. Workspaces looks at the windows and the monitors.
     Tick,
     /// The user ends the program.

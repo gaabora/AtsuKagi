@@ -29,16 +29,35 @@ use haribol_windows::stash_window::{StashOptions, StashWindows};
 use haribol_windows::launch::WindowsLauncher;
 use haribol_windows::layout::WindowsLayouts;
 use haribol_windows::window_control::WindowsControl;
-use haribol_core::window_patterns::{Rules, WindowReader};
+use haribol_core::json::{object, Json};
+use haribol_core::window_patterns::{preview, RecentWindow, Rules, WindowReader};
 use haribol_core::workspaces::{Switcher, WorkspaceWindows, WorkspacesModule};
 use haribol_core::WindowId;
 use haribol_windows::workspace_events::{quit_on_console_end, WorkspaceEvents};
-use haribol_windows::workspace_windows::{ask_to_close, read_window, write_window_list, WindowsReader, WindowsWorkspaceWindows};
+use haribol_windows::workspace_windows::{local_time_text, open_windows, ask_to_close, read_window, write_window_list, WindowsReader, WindowsWorkspaceWindows};
 use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use std::sync::mpsc;
+
+/// Gives a field of the rule card a new value.
+fn set_field(card: &mut Option<Json>, name: &str, value: Json) {
+    if let Some(Json::Object(fields)) = card {
+        fields.retain(|(known, _)| known != name);
+        fields.push((name.to_string(), value));
+    }
+}
+
+/// The card "Make a rule" for the page: the windows that appeared lately, the given window first, and nothing chosen yet.
+fn rule_card(rules: &Rules, pick: Option<WindowId>, windows: &WindowsWorkspaceWindows) -> Json {
+    let pick = pick.filter(|id| windows.exists(*id) && windows.process_of(*id) != std::process::id());
+    let first = pick.map(|id| RecentWindow { id, time: local_time_text(), program: WindowsReader.program(id), class_name: WindowsReader.class_name(id), title: WindowsReader.title(id) });
+    let recent = rules.rule_windows(first).into_iter().map(|window| {
+        object([("id", window.id.into()), ("time", window.time.into()), ("program", window.program.into()), ("className", window.class_name.into()), ("title", window.title.into()), ("open", i32::from(windows.exists(window.id)).into())])
+    });
+    object([("recent", recent.collect::<Vec<_>>().into()), ("pick", pick.unwrap_or(0).into()), ("matches", Vec::<Json>::new().into()), ("problem", "".into())])
+}
 
 /// A window rule closed a window: the request and one line for the log.
 fn close_by_rule(id: WindowId, rule: &str) {
@@ -165,9 +184,13 @@ fn run() -> Result<(), String> {
     // The action only asks: the main loop opens the map, because the switcher is busy while an action runs.
     let (sender, receiver) = mpsc::channel();
     let toggle_sender = sender.clone();
+    let rule_sender = sender.clone();
+    let make_rule: Rc<dyn Fn(Option<WindowId>)> = Rc::new(move |window| {
+        let _ = rule_sender.send(InputMessage::MakeRule(window));
+    });
     registry.add_module(&OverviewModule { toggle: Rc::new(move || {
         let _ = toggle_sender.send(InputMessage::ToggleOverview);
-    }) })?;
+    }), make_rule: Some((control.clone() as Rc<dyn WindowControl>, make_rule)) })?;
     let no_copy = ini.get("BLOCKLISTS", "NoCtrlCHotkey").or_else(|| ini.get("BLACKLISTS", "NoCtrlCHotkey")).unwrap_or_default();
     registry.add_module(&TextLocaleModule { layouts: Rc::new(WindowsLayouts), selection: Rc::new(haribol_windows::text_selection::WindowsSelection::new(no_copy)) })?;
     // Windows wait at the screen edges only in the live mode. Without it the actions are known and do nothing.
@@ -220,7 +243,13 @@ fn run() -> Result<(), String> {
             Some(loader) => {
                 let data_folder = std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, std::path::PathBuf::from).join("Haribol").join("WebView2");
                 let settings = OverviewSettings::read(|section, key| ini.get(section, key).map(|text| text.to_string()));
-                overview = Some(OverviewHost::new(OverviewWindow::start(sender.clone(), loader, data_folder, project_folder.clone()), settings));
+                let mut host = OverviewHost::new(OverviewWindow::start(sender.clone(), loader, data_folder, project_folder.clone()), settings);
+                let map_rules = rules.clone();
+                host.program_rules = Some(Box::new(move |root| {
+                    let mut rules = map_rules.borrow_mut();
+                    (rules.is_everywhere(root, &WindowsReader), rules.workspace_of(root, &WindowsReader, false))
+                }));
+                overview = Some(host);
             }
             None => eprintln!("the overview is off: no WebView2 loader in {}", project_folder.display()),
         }
@@ -279,7 +308,7 @@ fn run() -> Result<(), String> {
     let mut waiting = None;
     while let Some(message) = next_message(&receiver, &mut waiting) {
         // After these messages the windows, the focus or the requests can be different.
-        let changes_dock = matches!(message, InputMessage::Fired(_) | InputMessage::Foreground(_) | InputMessage::TitleChanged(_) | InputMessage::Tick | InputMessage::Dock(_) | InputMessage::Tray(_) | InputMessage::Overview(_) | InputMessage::ToggleOverview) && !matches!(message, InputMessage::Overview(OverviewEvent::Hand { is_down: true, is_escape: false, .. }));
+        let changes_dock = matches!(message, InputMessage::Fired(_) | InputMessage::Foreground(_) | InputMessage::TitleChanged(_) | InputMessage::Tick | InputMessage::Dock(_) | InputMessage::Tray(_) | InputMessage::Overview(_) | InputMessage::ToggleOverview | InputMessage::MakeRule(_)) && !matches!(message, InputMessage::Overview(OverviewEvent::Hand { is_down: true, is_escape: false, .. }));
         let result = match message {
             InputMessage::Fired(id) => {
                 let Some(bound) = runtime.bound(id) else {
@@ -302,6 +331,7 @@ fn run() -> Result<(), String> {
             }
             InputMessage::TitleChanged(id) => {
                 switcher.borrow_mut().on_title_changed(id);
+                rules.borrow_mut().note_title(id, &WindowsReader);
                 let rule = if live { rules.borrow_mut().close_rule_after_title(id, &WindowsReader) } else { None };
                 if let Some(rule) = rule {
                     close_by_rule(id, &rule);
@@ -310,6 +340,7 @@ fn run() -> Result<(), String> {
             }
             // A window rule of the list AutoClose: one normal close request when the window appears.
             InputMessage::Shown(id) => {
+                rules.borrow_mut().note_shown(id, &WindowsReader, &local_time_text());
                 let rule = if live { rules.borrow_mut().close_rule_of(id, &WindowsReader, true) } else { None };
                 if let Some(rule) = rule {
                     close_by_rule(id, &rule);
@@ -405,8 +436,71 @@ fn run() -> Result<(), String> {
                 Some(overview) if live => overview.toggle(&mut switcher.borrow_mut(), &space_windows),
                 _ => Ok(()),
             },
+            InputMessage::MakeRule(window) => match overview.as_mut() {
+                Some(overview) if live => {
+                    overview.rule = Some(rule_card(&rules.borrow(), window.map(|id| space_windows.root_of(id)), &space_windows));
+                    if overview.is_open {
+                        overview.post_state(&switcher.borrow());
+                        Ok(())
+                    } else {
+                        overview.toggle(&mut switcher.borrow_mut(), &space_windows)
+                    }
+                }
+                _ => Ok(()),
+            },
             InputMessage::Overview(event) => match overview.as_mut() {
-                Some(overview) => overview.on_event(event, &mut switcher.borrow_mut(), &space_windows, control.as_ref()),
+                Some(overview) => {
+                    // The commands of the window rules change the lists and the config file. They run here, where nothing holds the switcher.
+                    let command = match &event {
+                        OverviewEvent::Page(text) if overview.is_open => Json::parse(text).ok().filter(|message| message.text_of("type") == "command"),
+                        _ => None,
+                    };
+                    let (name, id) = command.as_ref().map_or(("", 0), |message| (message.text_of("name"), message.number_of("id").filter(|number| *number > 0.0).map_or(0, |number| number as WindowId)));
+                    let value = command.as_ref().and_then(|message| message.get("value")).and_then(Json::text).unwrap_or_default();
+                    let is_handled = match name {
+                        "everywhereProgram" if id != 0 => toggle_program(id) || true,
+                        "workspaceProgram" if id != 0 => {
+                            toggle_program_workspace(id);
+                            true
+                        }
+                        "rule" if id != 0 => {
+                            overview.rule = Some(rule_card(&rules.borrow(), Some(space_windows.root_of(id)), &space_windows));
+                            true
+                        }
+                        "rule-preview" if overview.rule.is_some() => {
+                            let (matches, problem) = preview(value, &open_windows(), &WindowsReader);
+                            set_field(&mut overview.rule, "matches", matches.into_iter().map(Json::from).collect::<Vec<_>>().into());
+                            set_field(&mut overview.rule, "problem", problem.into());
+                            true
+                        }
+                        "rule-save" if overview.rule.is_some() => {
+                            let request = Json::parse(value).unwrap_or(Json::Null);
+                            let saved = rules.borrow_mut().save_rule(request.text_of("entry"), request.text_of("action"), request.number_of("workspace").map_or(0, |number| number.clamp(0.0, 9.0) as u8));
+                            match saved {
+                                Ok(change) => {
+                                    save_lists(&change.saved);
+                                    println!("workspaces: Window rule {} in the list {}", change.entry, change.saved.last().map_or("", |(list, _)| list.as_str()));
+                                    overview.rule = None;
+                                }
+                                Err(problem) => set_field(&mut overview.rule, "problem", problem.into()),
+                            }
+                            true
+                        }
+                        "rule-close" => {
+                            overview.rule = None;
+                            true
+                        }
+                        _ => false,
+                    };
+                    if is_handled && matches!(name, "rule" | "rule-preview" | "rule-close") {
+                        // Only the card changed. A refresh would take the focus from the title field while the user types.
+                        overview.post_state(&switcher.borrow());
+                        Ok(())
+                    } else {
+                        let event = if is_handled { OverviewEvent::RefreshNow } else { event };
+                        overview.on_event(event, &mut switcher.borrow_mut(), &space_windows, control.as_ref())
+                    }
+                }
                 None => Ok(()),
             },
             InputMessage::Tray(event) => {

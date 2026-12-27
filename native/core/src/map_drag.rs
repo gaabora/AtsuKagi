@@ -329,7 +329,7 @@ mod tests {
     }
 
     fn item(id: WindowId, workspace: u8, frame: (i32, i32, i32, i32)) -> Item {
-        let window = MapWindow { id, root: id, workspace, frame: Rect { left: frame.0, top: frame.1, width: frame.2, height: frame.3 }, minimized: false, maximized: false, everywhere: false, always: false, title: format!("Window {id}"), app: "app.exe".to_string(), full: false, pinned: false, focused: false };
+        let window = MapWindow { id, root: id, workspace, frame: Rect { left: frame.0, top: frame.1, width: frame.2, height: frame.3 }, minimized: false, maximized: false, everywhere: false, always: false, ruled: 0, title: format!("Window {id}"), app: "app.exe".to_string(), full: false, pinned: false, focused: false };
         Item { window, labelled: true, framed: true, covered: false }
     }
 

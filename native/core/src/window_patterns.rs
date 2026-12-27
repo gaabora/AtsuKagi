@@ -244,6 +244,29 @@ pub struct Change {
     pub left_everywhere: bool,
 }
 
+/// A window that appeared lately, for a new rule. A window that is shown only for a moment is here too. In memory only, never on disk.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecentWindow {
+    pub id: WindowId,
+    /// The time of the day when it appeared, as text.
+    pub time: String,
+    pub program: String,
+    pub class_name: String,
+    pub title: String,
+}
+
+/// How many windows the list of the windows that appeared lately keeps.
+const RECENT_COUNT: usize = 50;
+
+/// The open windows that fit the entry of a rule card (at most 50 titles), and why the entry cannot be saved.
+pub fn preview(entry: &str, open: &[WindowId], reader: &dyn WindowReader) -> (Vec<String>, String) {
+    let patterns = parse([entry]);
+    if let Some(problem) = patterns.first().and_then(Pattern::problem) {
+        return (Vec::new(), problem.to_string());
+    }
+    (open.iter().filter(|id| matches(&patterns, **id, reader)).map(|id| reader.title(*id)).take(50).collect(), String::new())
+}
+
 /// The window rules of Workspaces from the lists of `[BLOCKLISTS]`: `AllWorkspaces`, `NotManaged`, `OnWorkspace1` to `OnWorkspace8` and `AutoClose`.
 /// The answers for each window are kept until a list changes, so a switch reads no program names.
 #[derive(Default)]
@@ -262,6 +285,8 @@ pub struct Rules {
     close_wait: HashSet<WindowId>,
     /// Entries of `AutoClose` that close nothing, for the log.
     pub problems: Vec<String>,
+    /// The windows that appeared lately, the newest last.
+    recent: Vec<RecentWindow>,
 }
 
 impl Rules {
@@ -380,6 +405,69 @@ impl Rules {
     /// The title of a window changed: its close rule can fit now, once.
     pub fn close_rule_after_title(&mut self, id: WindowId, reader: &dyn WindowReader) -> Option<String> {
         self.close_wait.remove(&id).then(|| self.close_rule_of(id, reader, false)).flatten()
+    }
+
+    /// A top-level window appeared: it goes to the list of the windows that appeared lately. `time` is the time of the day as text.
+    pub fn note_shown(&mut self, id: WindowId, reader: &dyn WindowReader, time: &str) {
+        let (class_name, program) = (reader.class_name(id), reader.program(id));
+        if program.is_empty() || SKIPPED_CLASSES.iter().any(|class| class.eq_ignore_ascii_case(&class_name)) {
+            return;
+        }
+        self.recent.push(RecentWindow { id, time: time.to_string(), program, class_name, title: reader.title(id) });
+        if self.recent.len() > RECENT_COUNT {
+            self.recent.remove(0);
+        }
+    }
+
+    /// The title of a window changed: its newest entry in the list gets the new title.
+    pub fn note_title(&mut self, id: WindowId, reader: &dyn WindowReader) {
+        if let Some(entry) = self.recent.iter_mut().rev().find(|entry| entry.id == id) {
+            entry.title = reader.title(id);
+        }
+    }
+
+    /// The windows for the rule card: `first` at the top, then the windows that appeared lately, the newest first, one entry for each window.
+    pub fn rule_windows(&self, first: Option<RecentWindow>) -> Vec<RecentWindow> {
+        let mut list: Vec<RecentWindow> = first.into_iter().collect();
+        for entry in self.recent.iter().rev() {
+            if !list.iter().any(|known| known.id == entry.id) {
+                list.push(entry.clone());
+            }
+        }
+        list
+    }
+
+    /// Saves the rule of the card. `action` is `workspace`, `everywhere`, `ignore` or `close`. One rule for each entry: it leaves the other lists first. The error says why not.
+    pub fn save_rule(&mut self, entry: &str, action: &str, workspace: u8) -> Result<Change, String> {
+        let patterns = parse([entry]);
+        let [pattern] = &patterns[..] else {
+            return Err("Choose at least one part of the window.".to_string());
+        };
+        if let Some(problem) = pattern.problem() {
+            return Err(problem.to_string());
+        }
+        let name = match action {
+            "workspace" if (1..=8).contains(&workspace) => workspace_list(workspace),
+            "everywhere" => EVERYWHERE_LIST.to_string(),
+            "ignore" => IGNORE_LIST.to_string(),
+            "close" => CLOSE_LIST.to_string(),
+            _ => return Err("Choose what the rule does.".to_string()),
+        };
+        if let Some(problem) = close_problem(pattern).filter(|_| action == "close") {
+            return Err(problem);
+        }
+        let entry = pattern.text();
+        let mut change = Change { entry: entry.clone(), ..Change::default() };
+        let others = (1..=8).map(workspace_list).chain([EVERYWHERE_LIST.to_string(), IGNORE_LIST.to_string(), CLOSE_LIST.to_string()]);
+        for other in others.filter(|other| *other != name) {
+            if let Some((entries, true)) = self.list_without(&other, &entry) {
+                self.save(&mut change, &other, &entries);
+            }
+        }
+        let mut entries = self.list_without(&name, &entry).map(|(entries, _)| entries).unwrap_or_default();
+        entries.push(entry);
+        self.save(&mut change, &name, &entries);
+        Ok(change)
     }
 
     /// The entries of a list without the given one, and if the entry was there. None when there is no such list.
@@ -540,5 +628,20 @@ mod tests {
         // A shared program gets a rule with its title, without commas.
         assert_eq!(rules.toggle_workspace("bun.exe", " a, b ", 2).entry, "exe:bun.exe +title:a  b");
         assert!(rules.toggle_everywhere("x.exe").saved.len() == 1 && rules.toggle_everywhere("X.EXE").is_removed);
+        // The rule card: one rule for each entry, and a rule that closes needs a title or a class.
+        let saved = rules.save_rule(" exe:bun.exe  +title:a  b ", "ignore", 0).unwrap();
+        assert_eq!(saved.saved, [("OnWorkspace2".to_string(), String::new()), ("NotManaged".to_string(), "exe:bun.exe +title:a  b".to_string())]);
+        assert!(rules.save_rule("exe:tool.exe", "close", 0).unwrap_err().contains("needs a program") && rules.save_rule("exe:tool.exe +class:ToolWindow", "close", 0).is_ok());
+        assert_eq!((rules.save_rule("", "close", 0).unwrap_err().as_str(), rules.save_rule("exe:a.exe", "workspace", 9).unwrap_err().as_str()), ("Choose at least one part of the window.", "Choose what the rule does."));
+        assert_eq!(rules.close_rule_of(5, &desk, true).as_deref(), Some("exe:tool.exe +class:ToolWindow"));
+        // The windows that appeared lately, the newest first, one entry for each window; the card shows which open windows fit.
+        rules.note_shown(3, &desk, "10:00:00");
+        rules.note_shown(1, &desk, "10:00:01");
+        rules.note_shown(3, &desk, "10:00:02");
+        rules.note_shown(4, &Fake(HashMap::from([(4, ["a.exe", "", "tooltips_class32", ""])])), "10:00:03");
+        let first = RecentWindow { id: 2, time: "now".to_string(), program: "bun.exe".to_string(), class_name: String::new(), title: "tests".to_string() };
+        assert_eq!(rules.rule_windows(Some(first)).iter().map(|window| (window.id, window.time.as_str())).collect::<Vec<_>>(), [(2, "now"), (3, "10:00:02"), (1, "10:00:01")]);
+        assert_eq!(preview("exe:bun.exe", &[1, 2, 3], &desk), (vec!["Rachana dev server".to_string(), "tests".to_string()], String::new()));
+        assert!(preview("title~:(", &[1], &desk).1.contains("has an error"));
     }
 }

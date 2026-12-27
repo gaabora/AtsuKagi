@@ -181,6 +181,8 @@ pub struct MapWindow {
     pub everywhere: bool,
     /// The program of the window is on all workspaces by the settings.
     pub always: bool,
+    /// The workspace of the window rule of its program, or 0.
+    pub ruled: u8,
     pub title: String,
     /// The name of the program file.
     pub app: String,
@@ -240,7 +242,8 @@ pub(crate) fn page_rect(rect: Rect) -> Json {
 
 impl Map {
     /// The state message for the page: all places in pixels of the map, the top window first. `looks` has the name and the color of each workspace from 1 to 8. `settings` is the settings object of the page.
-    pub fn state(&self, items: &[Item], looks: &[(String, String)], active: u8, settings: Json) -> Json {
+    /// `rule`: the card "Make a rule" while it is open (`recent`, `pick`, `matches`, `problem`).
+    pub fn state(&self, items: &[Item], looks: &[(String, String)], active: u8, settings: Json, rule: Option<&Json>) -> Json {
         let camera = self.map_camera();
         let cells = (1..=8u8).map(|workspace| {
             let (name, color) = looks.get(usize::from(workspace) - 1).cloned().unwrap_or_default();
@@ -264,6 +267,7 @@ impl Map {
                     ("maximized", window.maximized.into()),
                     ("everywhere", window.everywhere.into()),
                     ("always", i32::from(window.always).into()),
+                    ("ruled", window.ruled.into()),
                     ("app", window.app.as_str().into()),
                 ]
                 .into_iter()
@@ -271,7 +275,10 @@ impl Map {
                 .collect(),
             )
         });
-        let state = object([("cells", cells.collect::<Vec<_>>().into()), ("height", self.screen.height.into()), ("center", page_rect(self.to_screen(camera, self.plane_rect(1, 1)))), ("items", windows.collect::<Vec<_>>().into()), ("settings", settings)]);
+        let mut state = object([("cells", cells.collect::<Vec<_>>().into()), ("height", self.screen.height.into()), ("center", page_rect(self.to_screen(camera, self.plane_rect(1, 1)))), ("items", windows.collect::<Vec<_>>().into()), ("settings", settings)]);
+        if let (Json::Object(fields), Some(rule)) = (&mut state, rule) {
+            fields.push(("rule".to_string(), rule.clone()));
+        }
         object([("type", "state".into()), ("state", state)])
     }
 }
@@ -279,7 +286,12 @@ impl Map {
 /// The action that opens and closes the map. A backend gives the function that does it.
 pub struct OverviewModule {
     pub toggle: std::rc::Rc<dyn Fn()>,
+    /// Opens the card "Make a rule" for a window, or without one. With the control that finds the window. None: no action for it.
+    pub make_rule: Option<MakeRule>,
 }
+
+/// The control that finds the window of the action, and the function that opens the rule card.
+pub type MakeRule = (std::rc::Rc<dyn crate::window_actions::WindowControl>, std::rc::Rc<dyn Fn(Option<WindowId>)>);
 
 impl Module for OverviewModule {
     fn id(&self) -> &'static str {
@@ -288,7 +300,7 @@ impl Module for OverviewModule {
 
     fn actions(&self) -> Vec<Action> {
         let toggle = self.toggle.clone();
-        vec![Action {
+        let mut actions = vec![Action {
             name: "ToggleWorkspaceOverview",
             description: "Open or close the workspace overview",
             params: vec![],
@@ -296,7 +308,19 @@ impl Module for OverviewModule {
                 toggle();
                 Ok(true)
             }),
-        }]
+        }];
+        if let Some((control, make_rule)) = self.make_rule.clone() {
+            actions.push(Action {
+                name: "MakeWindowRule",
+                description: "Open the overview with a card for a rule of the window: open on a workspace, on all workspaces, do not manage, or close at once",
+                params: vec![crate::window_actions::window_param()],
+                handler: Box::new(move |invocation| {
+                    make_rule(crate::window_actions::target(control.as_ref(), &[], invocation).map_err(|problem| format!("MakeWindowRule: {problem}"))?);
+                    Ok(true)
+                }),
+            });
+        }
+        actions
     }
 }
 
@@ -357,7 +381,7 @@ mod tests {
     }
 
     fn window(id: WindowId, workspace: u8, frame: (i32, i32, i32, i32), title: &str) -> MapWindow {
-        MapWindow { id, root: id, workspace, frame: Rect { left: frame.0, top: frame.1, width: frame.2, height: frame.3 }, minimized: false, maximized: false, everywhere: false, always: false, title: title.to_string(), app: "app.exe".to_string(), full: false, pinned: false, focused: false }
+        MapWindow { id, root: id, workspace, frame: Rect { left: frame.0, top: frame.1, width: frame.2, height: frame.3 }, minimized: false, maximized: false, everywhere: false, always: false, ruled: 0, title: title.to_string(), app: "app.exe".to_string(), full: false, pinned: false, focused: false }
     }
 
     #[test]
@@ -381,7 +405,7 @@ mod tests {
         full.full = true;
         let items = items(vec![window(9, 1, (0, 0, 960, 540), "top"), full], map.screen);
         let looks: Vec<(String, String)> = (1..=8).map(|workspace| (if workspace == 3 { "Mail".to_string() } else { String::new() }, String::new())).collect();
-        let message = map.state(&items, &looks, 3, object([("middle", "close".into())]));
+        let message = map.state(&items, &looks, 3, object([("middle", "close".into())]), None);
         assert_eq!(message.text_of("type"), "state");
         let state = message.get("state").unwrap();
         let cells = state.get("cells").and_then(Json::list).unwrap();

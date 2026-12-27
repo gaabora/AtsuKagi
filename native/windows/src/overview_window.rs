@@ -222,7 +222,7 @@ pub(crate) fn read_insets(hwnd: Hwnd) -> Option<(i32, i32, i32, i32)> {
 }
 
 /// Reads the windows of all workspaces for the map. `insets` keeps the invisible borders of each window, because a minimized or hidden window does not tell them.
-pub fn read_scene(switcher: &mut Switcher, windows: &WindowsWorkspaceWindows, settings: &OverviewSettings, insets: &mut HashMap<WindowId, (i32, i32, i32, i32)>) -> OverviewScene {
+pub fn read_scene(switcher: &mut Switcher, windows: &WindowsWorkspaceWindows, settings: &OverviewSettings, insets: &mut HashMap<WindowId, (i32, i32, i32, i32)>, program_rules: Option<&dyn Fn(WindowId) -> (bool, u8)>, rule: Option<&Json>) -> OverviewScene {
     let screen = whole_screen();
     let scale = f64::from(unsafe { GetDpiForSystem() }.max(96)) / 96.0;
     // One gap in all directions. The toolbar of a workspace lies in it.
@@ -246,6 +246,7 @@ pub fn read_scene(switcher: &mut Switcher, windows: &WindowsWorkspaceWindows, se
         let frame = Rect { left: window.frame.left + inset.0, top: window.frame.top + inset.1, width: window.frame.width + inset.2, height: window.frame.height + inset.3 };
         let middle = (window.frame.left + window.frame.width / 2, window.frame.top + window.frame.height / 2);
         let monitor = monitors.iter().find(|monitor| middle.0 >= monitor.0 && middle.0 < monitor.2 && middle.1 >= monitor.1 && middle.1 < monitor.3);
+        let (always, ruled) = program_rules.map_or((false, 0), |program_rules| program_rules(window.root));
         let covers_monitor = monitor.is_some_and(|monitor| window.frame.left <= monitor.0 && window.frame.top <= monitor.1 && window.frame.left + window.frame.width >= monitor.2 && window.frame.top + window.frame.height >= monitor.3);
         MapWindow {
             id: window.id,
@@ -255,7 +256,8 @@ pub fn read_scene(switcher: &mut Switcher, windows: &WindowsWorkspaceWindows, se
             minimized: window.minimized,
             maximized: window.maximized,
             everywhere: placed.everywhere,
-            always: false,
+            always,
+            ruled,
             title: windows.title_of(window.id),
             app: windows.app_of(window.id).split('|').next().unwrap_or_default().to_string(),
             full: window.maximized || covers_monitor,
@@ -268,7 +270,7 @@ pub fn read_scene(switcher: &mut Switcher, windows: &WindowsWorkspaceWindows, se
         let look = switcher.look_of(workspace);
         (look.name, look.color)
     }).collect();
-    let state = map.state(&items, &looks, switcher.active(), settings.page_json()).write();
+    let state = map.state(&items, &looks, switcher.active(), settings.page_json(), rule).write();
     OverviewScene { map, items, state, active: switcher.active(), animation_ms: settings.animation_ms }
 }
 
@@ -729,6 +731,9 @@ pub fn workspace_in(direction: u32) -> Option<u8> {
     [(1, 1), (3, 2), (2, 3), (6, 4), (4, 5), (12, 6), (8, 7), (9, 8)].into_iter().find(|(bits, _)| *bits == direction).map(|(_, workspace)| workspace)
 }
 
+/// For a window: its program is on all workspaces by a list, and the workspace of its window rule or 0.
+pub type ProgramRules = Box<dyn Fn(WindowId) -> (bool, u8)>;
+
 /// The side of the overview in the main thread: it opens and closes the map and does what the page asks.
 pub struct OverviewHost {
     window: OverviewWindow,
@@ -752,6 +757,10 @@ pub struct OverviewHost {
     pub is_open: bool,
     /// The overview cannot work, and why.
     problem: Option<String>,
+    /// For a window: its program is in the window list `AllWorkspaces`, and the workspace of its window rule or 0.
+    pub program_rules: Option<ProgramRules>,
+    /// The card "Make a rule" while it is open: `recent`, `pick`, `matches`, `problem`. The program fills it; a close of the map takes it away.
+    pub rule: Option<Json>,
 }
 
 /// What a drag asks the desktop.
@@ -779,11 +788,11 @@ impl Desk for HostDesk<'_> {
 
 impl OverviewHost {
     pub fn new(window: OverviewWindow, settings: OverviewSettings) -> OverviewHost {
-        OverviewHost { window, settings, insets: HashMap::new(), items: Vec::new(), icons: std::collections::HashSet::new(), screen: Rect { left: 0, top: 0, width: 0, height: 0 }, map: None, drag: None, sizes: HashMap::new(), minimums: RefCell::default(), started: Instant::now(), escaped_at: None, is_open: false, problem: None }
+        OverviewHost { window, settings, insets: HashMap::new(), items: Vec::new(), icons: std::collections::HashSet::new(), screen: Rect { left: 0, top: 0, width: 0, height: 0 }, map: None, drag: None, sizes: HashMap::new(), minimums: RefCell::default(), started: Instant::now(), escaped_at: None, is_open: false, problem: None, program_rules: None, rule: None }
     }
 
     fn scene(&mut self, switcher: &mut Switcher, windows: &WindowsWorkspaceWindows) -> Box<OverviewScene> {
-        let scene = read_scene(switcher, windows, &self.settings, &mut self.insets);
+        let scene = read_scene(switcher, windows, &self.settings, &mut self.insets, self.program_rules.as_deref(), self.rule.as_ref());
         self.items = scene.items.clone();
         self.screen = scene.map.screen;
         self.map = Some(scene.map);
@@ -796,8 +805,15 @@ impl OverviewHost {
             let look = switcher.look_of(workspace);
             (look.name, look.color)
         }).collect();
-        let state = map.state(&self.items, &looks, switcher.active(), self.settings.page_json()).write();
+        let state = map.state(&self.items, &looks, switcher.active(), self.settings.page_json(), self.rule.as_ref()).write();
         Box::new(OverviewScene { map, items: self.items.clone(), state, active: switcher.active(), animation_ms: self.settings.animation_ms })
+    }
+
+    /// Sends the page its state again without a new look at the desktop, for a change of the rule card. The focus stays where it is.
+    pub fn post_state(&self, switcher: &Switcher) {
+        if let Some(map) = self.map.filter(|_| self.is_open) {
+            self.window.send(OverviewCommand::Post(self.scene_of_items(map, switcher).state));
+        }
     }
 
     /// Gives the real window the new size at once, so its live picture is right. A window that only moves keeps its size, so nothing happens.
@@ -972,6 +988,7 @@ impl OverviewHost {
         switcher.switch(workspace, focus);
         self.window.send(OverviewCommand::Close(switcher.active()));
         self.is_open = false;
+        self.rule = None;
         self.drag = None;
     }
 
@@ -1006,7 +1023,7 @@ impl OverviewHost {
                     self.land(Landing { window: window.id, workspace: window.workspace, rect: Some(part(&Edges::of(area), left, top, right, bottom)), raise: false }, switcher, windows);
                 }
             }
-            // Not here yet: "everywhereProgram".
+            // The program handles the commands of the window rules before this function: "everywhereProgram", "workspaceProgram" and the rule card.
             _ => return Ok(()),
         }
         self.window.send(OverviewCommand::RefreshSoon);

@@ -60,6 +60,7 @@ extern "system" {
     fn CloseHandle(handle: isize) -> i32;
     fn GetCurrentProcessId() -> u32;
     fn WritePrivateProfileStringW(section: *const u16, key: *const u16, text: *const u16, file: *const u16) -> i32;
+    fn GetLocalTime(time: *mut SystemTime);
     fn GetProcessTimes(process: isize, creation: *mut u64, exit: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
     fn WideCharToMultiByte(code_page: u32, flags: u32, text: *const u16, length: i32, bytes: *mut u8, size: i32, default: *const u8, used_default: *mut i32) -> i32;
     fn MultiByteToWideChar(code_page: u32, flags: u32, bytes: *const u8, size: i32, text: *mut u16, length: i32) -> i32;
@@ -176,6 +177,32 @@ impl haribol_core::window_patterns::WindowReader for WindowsReader {
         let length = unsafe { GetWindowTextW(id as Hwnd, text.as_mut_ptr(), text.len() as i32) }.max(0) as usize;
         String::from_utf16_lossy(&text[..length])
     }
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct SystemTime {
+    year: u16,
+    month: u16,
+    day_of_week: u16,
+    day: u16,
+    hour: u16,
+    minute: u16,
+    second: u16,
+    milliseconds: u16,
+}
+
+/// The time of the day of the user, as `14:05:09`.
+pub fn local_time_text() -> String {
+    let mut time = SystemTime::default();
+    unsafe { GetLocalTime(&mut time) };
+    format!("{:02}:{:02}:{:02}", time.hour, time.minute, time.second)
+}
+
+/// The visible windows of other programs, the front one first, without the desktop. For the rule card.
+pub fn open_windows() -> Vec<WindowId> {
+    let own_process = unsafe { GetCurrentProcessId() };
+    crate::list_windows().into_iter().filter(|id| unsafe { IsWindowVisible(*id as Hwnd) } != 0 && !is_cloaked(*id as Hwnd) && process_of(*id as Hwnd) != own_process && class_of(*id as Hwnd) != "Progman").collect()
 }
 
 /// One normal close request (WM_CLOSE), as a window rule of `AutoClose` sends it. The program can ignore it.
