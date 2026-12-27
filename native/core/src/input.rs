@@ -227,9 +227,9 @@ impl InputEngine {
         names_key(hotkey.key, pressed) && prefix_down && self.modifiers_match(hotkey, pressed) && self.is_on(binding)
     }
 
-    /// The best hotkey for a pressed key: a combination first, then an exact hotkey, then a wildcard hotkey, then the oldest.
+    /// The best hotkey for a pressed key: a combination first, then an exact hotkey, then a wildcard hotkey. Of two equal ones the one with a condition comes first, because it is for a special place, then the oldest.
     fn best(&self, pressed: Key, on_release: bool) -> Option<&Binding> {
-        self.bindings.iter().filter(|binding| binding.hotkey.on_release == on_release && self.matches(binding, pressed)).min_by_key(|binding| (binding.hotkey.prefix.is_none(), binding.hotkey.wildcard, binding.id))
+        self.bindings.iter().filter(|binding| binding.hotkey.on_release == on_release && self.matches(binding, pressed)).min_by_key(|binding| (binding.hotkey.prefix.is_none(), binding.hotkey.wildcard, binding.condition.is_none(), binding.id))
     }
 
     fn on_press(&mut self, key: Key) -> Outcome {
@@ -503,6 +503,17 @@ mod tests {
         assert!(engine.unsubscribe(id) && !engine.unsubscribe(id) && engine.is_empty());
         assert_eq!(release(&mut engine, "F2"), Outcome { block: true, ..Outcome::default() }, "the release of a blocked press stays blocked");
         assert_eq!(press(&mut engine, "F2"), Outcome::default());
+    }
+
+    #[test]
+    fn a_hotkey_for_a_special_place_comes_before_the_general_one() {
+        let mut engine = engine(&["WheelUp"]);
+        let is_there = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let place = is_there.clone();
+        engine.subscribe(Hotkey::parse("WheelUp").unwrap(), Some(Arc::new(move || place.load(std::sync::atomic::Ordering::Relaxed))), false);
+        assert_eq!(fired(&press(&mut engine, "WheelUp")), [2]);
+        is_there.store(false, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(fired(&press(&mut engine, "WheelUp")), [1]);
     }
 
     #[test]

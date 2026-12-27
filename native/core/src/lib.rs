@@ -29,6 +29,7 @@ pub mod window_color;
 pub mod window_patterns;
 pub mod text_locale;
 pub mod tray;
+pub mod tray_clicks;
 pub mod window_actions;
 pub mod workspaces;
 

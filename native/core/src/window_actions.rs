@@ -75,11 +75,12 @@ pub struct Borders {
     pub active_color: Option<u32>,
     own: RefCell<HashMap<WindowId, u32>>,
     active: std::cell::Cell<Option<WindowId>>,
+    is_paused: std::cell::Cell<bool>,
 }
 
 impl Borders {
     pub fn new(control: Rc<dyn WindowControl>, active_color: Option<u32>) -> Borders {
-        Borders { control, active_color, own: RefCell::default(), active: std::cell::Cell::new(None) }
+        Borders { control, active_color, own: RefCell::default(), active: std::cell::Cell::new(None), is_paused: std::cell::Cell::new(false) }
     }
 
     /// Gives a window its own border color, or takes it away.
@@ -106,9 +107,15 @@ impl Borders {
         self.own.borrow_mut().retain(|id, _| exists(*id));
     }
 
+    /// Haribol is suspended: the active window has no border until the end of the pause. Then `follow` gets the active window again.
+    pub fn pause(&self, is_paused: bool) {
+        self.follow(None);
+        self.is_paused.set(is_paused);
+    }
+
     /// Another window is active now. None: no window that can have a border.
     pub fn follow(&self, id: Option<WindowId>) {
-        let before = self.active.replace(id);
+        let id = id.filter(|_| !self.is_paused.get());        let before = self.active.replace(id);
         if before == id || self.active_color.is_none() {
             return;
         }
@@ -444,6 +451,19 @@ mod tests {
         assert_eq!(run(&registry, "ToggleWindowOnTop(0xFF7B52, active)"), Ok(true), "an on-top window can leave this state");
         assert_eq!(run(&registry, "ToggleWindowOnTop"), Ok(false), "a maximized window does not go on top");
         assert_eq!(*desktop.done.borrow(), ["topmost 1 true", "border 1 Some(11193599)", "topmost 1 false", "border 1 None"]);
+    }
+
+    #[test]
+    fn a_suspended_haribol_shows_no_active_border() {
+        let borders = Borders::new(Rc::new(FakeDesktop::default()), Some(0x10));
+        borders.follow(Some(3));
+        borders.pause(true);
+        borders.follow(Some(3));
+        assert_eq!(borders.active.get(), None, "no border while Haribol is suspended");
+        borders.pause(false);
+        borders.follow(Some(3));
+        assert_eq!(borders.active.get(), Some(3));
+        borders.follow(None);
     }
 
     #[test]

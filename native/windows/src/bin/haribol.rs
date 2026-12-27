@@ -14,6 +14,7 @@ use haribol_core::drag::{DragController, WinDragModule, Zones};
 use haribol_core::general::GeneralModule;
 use haribol_core::overview::OverviewModule;
 use haribol_windows::workspace_windows::WindowsDragDesk;
+use haribol_windows::app_icon::{AppIcon, AppIconEvent};
 use haribol_windows::tray_icon::{TrayEvent, TrayIcon, TrayScene};
 use haribol_windows::overview_window::{OverviewEvent, OverviewHost, OverviewSettings, OverviewWindow};
 use haribol_windows::web_view::find_loader;
@@ -140,6 +141,10 @@ impl Chord {
 /// The settings window is a page of the AutoHotkey version.
 const NO_SETTINGS_WINDOW: &str = "The settings window is not in this version yet. The settings are in config.ini.";
 
+const APP_NAME: &str = "Haribol!";
+/// The wheel over the icon in the tray runs its action not more often than this.
+const WHEEL_PAUSE: Duration = Duration::from_millis(50);
+
 /// Two direction keys name a corner. Wait this long for the second one.
 const CHORD_MS: u64 = 70;
 
@@ -148,7 +153,8 @@ fn switch_modifier_of(ini: &Ini) -> String {
     ini.get("Workspaces", "SwitchModifier").map(str::trim).filter(|text| !text.is_empty()).unwrap_or("!+").to_string()
 }
 
-fn run() -> Result<(), String> {
+/// Returns true when the user wants Haribol to start again.
+fn run() -> Result<bool, String> {
     haribol_windows::use_real_pixels();
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let live = arguments.iter().any(|argument| argument == "--live");
@@ -156,9 +162,13 @@ fn run() -> Result<(), String> {
     let bytes = std::fs::read(config_path).map_err(|error| format!("cannot read {config_path}: {error}"))?;
     let ini = Ini::parse(&decode(&bytes));
 
+    let (sender, receiver) = mpsc::channel();
     let engine = SharedEngine::default();
     let mut registry = ActionRegistry::default();
-    registry.add_module(&AppModule { engine: engine.clone() })?;
+    let reload_sender = sender.clone();
+    registry.add_module(&AppModule { engine: engine.clone(), reload: Rc::new(move || {
+        let _ = reload_sender.send(InputMessage::Reload);
+    }) })?;
     let notices: Rc<dyn haribol_core::notice::Notices> = Rc::new(haribol_windows::notice_window::NoticeWindows::start());
     // `SkipIfBlocklisted` asks if the window under the pointer is in a window list.
     // The config as it is now: another program can change the file while Haribol runs.
@@ -299,7 +309,6 @@ fn run() -> Result<(), String> {
     };
     registry.add_module(&WorkspacesModule { switcher: switcher.clone(), control: control.clone(), blocked_classes: blocked_classes.clone(), toggle_program: Some(toggle_with_tip) })?;
     // The action only asks: the main loop opens the map, because the switcher is busy while an action runs.
-    let (sender, receiver) = mpsc::channel();
     let toggle_sender = sender.clone();
     let rule_sender = sender.clone();
     let make_rule: Rc<dyn Fn(Option<WindowId>)> = Rc::new(move |window| {
@@ -450,20 +459,65 @@ fn run() -> Result<(), String> {
         haribol_windows::workspace_windows::mark_running();
     }
     haribol_windows::config_watch::start(std::path::PathBuf::from(config_path), sender.clone());
+    // The icon of Haribol itself. Its wheel hotkeys work only while the pointer is over it.
+    let icon_actions = haribol_core::tray_clicks::read(&ini);
+    let app_icon = if live { Some(AppIcon::start(sender.clone(), project_folder.join("assets"), icon_actions.clone())?) } else { None };
+    let mut icon_wheel: HashMap<haribol_core::input::BindingId, String> = HashMap::new();
+    let icon_engine = engine.clone();
+    let bind_icon_wheel = |wheel: &mut HashMap<haribol_core::input::BindingId, String>, actions: &haribol_core::tray_clicks::IconActions| {
+        for (id, _) in wheel.drain() {
+            lock(&icon_engine).unsubscribe(id);
+        }
+        if let Some(icon) = &app_icon {
+            for (hotkey_text, action) in haribol_core::tray_clicks::wheel_hotkeys(actions) {
+                if let Ok(hotkey) = Hotkey::parse(&hotkey_text) {
+                    wheel.insert(lock(&icon_engine).subscribe(hotkey, Some(icon.is_pointer_over()), false), action);
+                }
+            }
+        }
+    };
+    bind_icon_wheel(&mut icon_wheel, &icon_actions);
+    if live {
+        if haribol_windows::input::is_ctrl_down() {
+            lock(&engine).set_suspended(true);
+            notices.tip("Safe launch mode: Ctrl was held, hotkeys are suspended. The menu of the icon in the tray turns them on.", 6000);
+        } else {
+            notices.tip("Tip: Hold Ctrl while launching to start with hotkeys suspended", 4000);
+        }
+        let welcome = ini.get("GENERAL", "WelcomeMessage").unwrap_or(APP_NAME);
+        if !welcome.is_empty() {
+            notices.info(welcome);
+        }
+    }
+    let mut was_suspended = false;
     let _hooks = InputHooks::start(engine, sender, !live)?;
     let has_active_border = |id: &WindowId| may_change(control.as_ref(), &blocked_classes, *id) && can_show_active_border(*id);
     // The window that is active at the start sends no event.
     borders.follow(control.active().filter(has_active_border));
     let mut waiting = None;
+    let mut is_reload = false;
+    let mut wheel_at = Instant::now();
     while let Some(message) = next_message(&receiver, &mut waiting) {
         // With DockInOverview the dock stays above the overview, and a click on a window there closes the overview and opens the window. The map leaves room for the dock, and the room must be known before the map opens.
         let dock_in_overview = dock.is_some() && flag("DockInOverview");
         if let Some(overview) = overview.as_mut() {
             overview.dock_room = dock.as_ref().filter(|_| dock_in_overview).and_then(DockWindow::room);
         }
+        // The hotkeys go off and on by their own hotkey, by an action or by the menu of the icon.
+        let is_suspended = lock(&chord.engine).is_suspended();
+        if is_suspended != was_suspended {
+            was_suspended = is_suspended;
+            if let Some(icon) = &app_icon {
+                icon.set_suspended(is_suspended);
+            }
+            borders.pause(is_suspended);
+            borders.follow(control.active().filter(has_active_border));
+            notices.info(&format!("{APP_NAME} {}", if is_suspended { "DISABLED" } else { "ENABLED" }));
+        }
         let mut is_settings_new = false;
+        let mut icon_action = None;
         // After these messages the windows, the focus or the requests can be different.
-        let changes_dock = matches!(message, InputMessage::GoDirection(_) | InputMessage::Fired(_) | InputMessage::Foreground(_) | InputMessage::TitleChanged(_) | InputMessage::Tick | InputMessage::ConfigChanged | InputMessage::DropCloseRule(_) | InputMessage::Dock(_) | InputMessage::Tray(_) | InputMessage::Overview(_) | InputMessage::ToggleOverview | InputMessage::MakeRule(_)) && !matches!(message, InputMessage::Overview(OverviewEvent::Hand { is_down: true, is_escape: false, .. }));
+        let changes_dock = matches!(message, InputMessage::GoDirection(_) | InputMessage::Fired(_) | InputMessage::Foreground(_) | InputMessage::TitleChanged(_) | InputMessage::Tick | InputMessage::ConfigChanged | InputMessage::DropCloseRule(_) | InputMessage::Dock(_) | InputMessage::Tray(_) | InputMessage::AppIcon(_) | InputMessage::Overview(_) | InputMessage::ToggleOverview | InputMessage::MakeRule(_)) && !matches!(message, InputMessage::Overview(OverviewEvent::Hand { is_down: true, is_escape: false, .. }));
         let result = match message {
             InputMessage::Fired(id) if chord.ids.contains_key(&id) => {
                 if !live {
@@ -473,6 +527,14 @@ fn run() -> Result<(), String> {
                 // Nothing changed yet. A held key repeats faster than the dock can read all windows, so the dock gets no new scene here.
                 chord.press(chord.ids[&id]);
                 continue;
+            }
+            InputMessage::Fired(id) if icon_wheel.contains_key(&id) => {
+                // Windows can send many wheel steps at once.
+                if wheel_at.elapsed() >= WHEEL_PAUSE {
+                    wheel_at = Instant::now();
+                    icon_action = Some(icon_wheel[&id].clone());
+                }
+                Ok(())
             }
             InputMessage::GoDirection(stamp) => {
                 if stamp != chord.stamp {
@@ -540,8 +602,8 @@ fn run() -> Result<(), String> {
             InputMessage::ConfigChanged => match std::fs::read(config_path).map(|bytes| Ini::parse(&decode(&bytes))) {
                 Ok(fresh) if !fresh.sections.is_empty() => {
                     let is_same = |section: &str| current.borrow().section(section) == fresh.section(section);
-                    let is_suspend_same = current.borrow().get("GENERAL", "SuspendAppHotkey") == fresh.get("GENERAL", "SuspendAppHotkey");
-                    let (lists_same, hotkeys_same) = (is_same("BLOCKLISTS") && is_same("BLACKLISTS"), is_same("HOTKEYS") && is_same("HOTKEY_EXCLUSIONS") && is_suspend_same);
+                    let is_app_same = ["SuspendAppHotkey", "ReloadAppHotkey"].iter().all(|key| current.borrow().get("GENERAL", key) == fresh.get("GENERAL", key));
+                    let (lists_same, hotkeys_same) = (is_same("BLOCKLISTS") && is_same("BLACKLISTS"), is_same("HOTKEYS") && is_same("HOTKEY_EXCLUSIONS") && is_app_same);
                     if !lists_same || !hotkeys_same {
                         // A condition of a hotkey keeps the windows of its lists, so new lists need new conditions.
                         let skipped = runtime.rebind_config(&fresh);
@@ -549,6 +611,11 @@ fn run() -> Result<(), String> {
                         for line in &skipped {
                             println!("  skipped: {line}");
                         }
+                    }
+                    let icon_actions = haribol_core::tray_clicks::read(&fresh);
+                    if let Some(icon) = app_icon.as_ref().filter(|_| icon_actions != haribol_core::tray_clicks::read(&current.borrow())) {
+                        icon.set_actions(icon_actions.clone());
+                        bind_icon_wheel(&mut icon_wheel, &icon_actions);
                     }
                     is_settings_new = !(is_same("Workspaces") && is_same("WinDrag") && is_same("WindowManager"));
                     selection.set_list(no_copy_of(&fresh));
@@ -855,6 +922,10 @@ fn run() -> Result<(), String> {
             InputMessage::Tray(event) => {
                 let mut switcher = switcher.borrow_mut();
                 match (event, overview.as_mut()) {
+                    (TrayEvent::Hide, _) => {
+                        is_settings_new = save_setting("Workspaces", "TrayIcon", "0");
+                        Ok(())
+                    }
                     (TrayEvent::Overview, Some(overview)) => overview.toggle(&mut switcher, &space_windows),
                     (TrayEvent::Overview, None) => Err("the overview is off".to_string()),
                     // The map closes on the workspace that the user chose.
@@ -879,8 +950,37 @@ fn run() -> Result<(), String> {
                 }
                 None => Ok(()),
             },
-            InputMessage::Quit => break,
-        };
+            InputMessage::AppIcon(AppIconEvent::Action(action)) => {
+                icon_action = Some(action);
+                Ok(())
+            }
+            InputMessage::AppIcon(AppIconEvent::Suspend) => runtime.run("ToggleAppSuspend").map(|_| ()),
+            InputMessage::Reload | InputMessage::AppIcon(AppIconEvent::Reload) => {
+                notices.info(&format!("Reloading {APP_NAME} ..."));
+                // The user reads the text and takes the fingers from the reload hotkey: with Ctrl held the next start would be the safe one.
+                std::thread::sleep(Duration::from_millis(1000));
+                is_reload = true;
+                break;
+            }
+            InputMessage::Quit | InputMessage::AppIcon(AppIconEvent::Exit) => break,        };
+        match icon_action.as_deref() {
+            Some("settings") => notices.tip(NO_SETTINGS_WINDOW, RULE_TIP_MS),
+            Some("overview") if overview.is_none() => notices.tip("The overview is off", RULE_TIP_MS),
+            Some("overview") => {
+                let _ = quick_sender.send(InputMessage::ToggleOverview);
+            }
+            Some(action) => {
+                // An action for the active window must not get the taskbar.
+                if let Some(window) = app_icon.as_ref().and_then(AppIcon::window_to_return_to).filter(|window| space_windows.is_shown(*window)) {
+                    space_windows.focus(Some(window));
+                }
+                space_windows.note_hotkey();
+                if let Err(problem) = runtime.run(action) {
+                    notices.tip(&format!("{action}: {problem}"), RULE_TIP_MS);
+                }
+            }
+            None => {}
+        }
         if is_settings_new {
             let settings = OverviewSettings::read(|section, key| current.borrow().get(section, key).map(str::to_string));
             if let Some((_, magnet)) = &drags.snap {
@@ -928,11 +1028,18 @@ fn run() -> Result<(), String> {
     borders.clear();
     // The stashed windows come back too.
     drop(stash);
-    Ok(())
+    Ok(is_reload)
+}
+
+/// Starts this program again with the same arguments, after everything of this run ended.
+fn start_again() -> Result<(), String> {
+    let program = std::env::current_exe().map_err(|error| error.to_string())?;
+    std::process::Command::new(program).args(std::env::args_os().skip(1)).spawn().map(|_| ()).map_err(|error| error.to_string())
 }
 
 fn main() {
-    if let Err(problem) = run() {
+    let result = run().and_then(|is_reload| if is_reload { start_again().map_err(|problem| format!("cannot start again: {problem}")) } else { Ok(()) });
+    if let Err(problem) = result {
         eprintln!("{problem}");
         std::process::exit(1);
     }

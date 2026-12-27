@@ -40,6 +40,10 @@ pub enum InputMessage {
     Dock(crate::dock_window::DockEvent),
     /// A click on the workspace icon in the tray, or a line of its menu.
     Tray(crate::tray_icon::TrayEvent),
+    /// The same for the icon of Haribol itself.
+    AppIcon(crate::app_icon::AppIconEvent),
+    /// The user wants Haribol to end and start again.
+    Reload,
     /// The overview of Workspaces: a message of its page, or a problem.
     Overview(crate::overview_window::OverviewEvent),
     /// The user wants the overview, or wants it to close.
@@ -58,6 +62,11 @@ pub enum InputMessage {
     Tick,
     /// The user ends the program.
     Quit,
+}
+
+/// True while Ctrl is down, for the safe start without hotkeys.
+pub fn is_ctrl_down() -> bool {
+    unsafe { GetAsyncKeyState(0x11) < 0 }
 }
 
 /// Turns the pointer reports of the mouse hook on and off.

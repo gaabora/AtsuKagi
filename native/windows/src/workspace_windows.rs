@@ -99,6 +99,11 @@ fn is_class_in(hwnd: Hwnd, lists: &[&[&str]]) -> bool {
     lists.iter().any(|list| list.contains(&class.as_str()))
 }
 
+/// The taskbar, or the window with the icons that do not fit in it.
+pub fn is_taskbar_window(id: WindowId) -> bool {
+    is_class_in(id as Hwnd, &[&TASKBAR, &TRAY])
+}
+
 fn root_of(hwnd: Hwnd) -> Hwnd {
     // The owner question is cheap. Most windows have no owner and are their own root.
     unsafe {

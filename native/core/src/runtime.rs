@@ -7,6 +7,7 @@ use crate::hotkey::Hotkey;
 use crate::hotkey_exclusions::ExclusionSource;
 use crate::input::{BindingId, Condition, InputEngine};
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 pub type SharedEngine = Arc<Mutex<InputEngine>>;
@@ -19,6 +20,8 @@ pub fn lock(engine: &SharedEngine) -> MutexGuard<'_, InputEngine> {
 /// The actions of the app itself.
 pub struct AppModule {
     pub engine: SharedEngine,
+    /// Ends the program and starts it again. It only asks for it: an action still runs.
+    pub reload: Rc<dyn Fn()>,
 }
 
 impl Module for AppModule {
@@ -28,7 +31,17 @@ impl Module for AppModule {
 
     fn actions(&self) -> Vec<Action> {
         let engine = self.engine.clone();
-        vec![Action {
+        let reload = self.reload.clone();
+        let reload = Action {
+            name: "ReloadApp",
+            description: "Start Haribol again",
+            params: Vec::<Param>::new(),
+            handler: Box::new(move |_| {
+                reload();
+                Ok(true)
+            }),
+        };
+        let suspend = Action {
             name: "ToggleAppSuspend",
             description: "Turn all hotkeys off or on again",
             params: Vec::<Param>::new(),
@@ -38,7 +51,8 @@ impl Module for AppModule {
                 engine.set_suspended(suspended);
                 Ok(suspended)
             }),
-        }]
+        };
+        vec![reload, suspend]
     }
 }
 
@@ -86,13 +100,13 @@ impl Runtime {
         self.bound.remove(&id).is_some()
     }
 
-    /// Subscribes the hotkeys of `[HOTKEYS]` and the suspend hotkey of `[GENERAL]`. Returns one sentence for each line that was skipped and for each problem of the window exclusions of a hotkey.
+    /// Subscribes the hotkeys of `[HOTKEYS]` and the two hotkeys of the app in `[GENERAL]`. Returns one sentence for each line that was skipped and for each problem of the window exclusions of a hotkey.
     pub fn bind_config(&mut self, ini: &Ini) -> Vec<String> {
         let mut skipped = Vec::new();
-        let suspend = ini.get("GENERAL", "SuspendAppHotkey").filter(|text| !text.is_empty()).map(|text| (text.to_string(), "ToggleAppSuspend".to_string(), true));
+        let app_hotkeys = [("ReloadAppHotkey", "ReloadApp"), ("SuspendAppHotkey", "ToggleAppSuspend")].into_iter().filter_map(|(key, action)| ini.get("GENERAL", key).filter(|text| !text.is_empty()).map(|text| (text.to_string(), action.to_string(), true)));
         let hotkeys = ini.section("HOTKEYS").iter().map(|(hotkey, action)| (hotkey.clone(), action.clone(), false));
-        for (hotkey_text, action_text, always) in suspend.into_iter().chain(hotkeys) {
-            // The suspend hotkey works in every window.
+        for (hotkey_text, action_text, always) in app_hotkeys.chain(hotkeys) {
+            // The hotkeys of the app work in every window.
             let (condition, problems) = match (&self.exclusions, always) {
                 (Some(source), false) => {
                     let (action_name, window_value) = self.registry.value_of(&action_text, "window").unwrap_or_default();
@@ -146,13 +160,12 @@ mod tests {
     use crate::general::GeneralModule;
     use crate::input::KeyEvent;
     use crate::keys::Key;
-    use std::rc::Rc;
 
     fn runtime() -> (Runtime, SharedEngine, Rc<RecordingSender>) {
         let engine = SharedEngine::default();
         let sender = Rc::new(RecordingSender::default());
         let mut registry = ActionRegistry::default();
-        registry.add_module(&AppModule { engine: engine.clone() }).unwrap();
+        registry.add_module(&AppModule { engine: engine.clone(), reload: Rc::new(|| {}) }).unwrap();
         registry.add_module(&GeneralModule { sender: sender.clone(), launcher: Rc::new(crate::general::tests::RecordingLauncher::default()), notices: Rc::new(crate::notice::NoNotices), is_in_list: Rc::new(|_| false) }).unwrap();
         (Runtime::new(registry, engine.clone()), engine, sender)
     }
@@ -216,7 +229,7 @@ mod tests {
     #[test]
     fn the_suspend_hotkey_works_while_suspended() {
         let (mut runtime, engine, _) = runtime();
-        runtime.bind_config(&Ini::parse("[GENERAL]\nSuspendAppHotkey=F12\n[HOTKEYS]\nF1=DoNothing\n"));
+        runtime.bind_config(&Ini::parse("[GENERAL]\nSuspendAppHotkey=F12\nReloadAppHotkey=F11\n[HOTKEYS]\nF1=DoNothing\n"));
         let suspend = press(&engine, "F12");
         assert_eq!(runtime.fire(suspend[0]), Some(Ok(true)));
         release(&engine, "F12");
@@ -225,5 +238,6 @@ mod tests {
         let resume = press(&engine, "F12");
         assert_eq!(runtime.fire(resume[0]), Some(Ok(false)));
         assert_eq!(press(&engine, "F1").len(), 1);
+        assert_eq!(runtime.bound(press(&engine, "F11")[0]).unwrap().action_text, "ReloadApp");
     }
 }

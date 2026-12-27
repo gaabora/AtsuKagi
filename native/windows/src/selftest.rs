@@ -415,6 +415,14 @@ fn check_dock(lines: &mut Vec<String>, window: WindowId) -> bool {
     crate::tray_icon::destroy(icon);
     let solid_in = |columns: std::ops::Range<usize>| arrow.chunks(4).enumerate().filter(|(place, pixel)| columns.contains(&(place % 32)) && pixel[3] > 128).count();
     passed &= check(lines, "pictures: the tray icon is an arrow towards the workspace", icon != 0 && solid_in(16..32) > solid_in(0..16) + 20, format!("{} solid pixels at the left, {} at the right", solid_in(0..16), solid_in(16..32)));
+    // The icon of Haribol itself is there for a moment and goes away again.
+    let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("assets");
+    let icon_result = crate::app_icon::AppIcon::start(std::sync::mpsc::channel().0, assets, haribol_core::tray_clicks::IconActions::default()).map(|icon| {
+        icon.set_suspended(true);
+        std::thread::sleep(Duration::from_millis(300));
+        icon.is_shown()
+    });
+    passed &= check(lines, "tray: the icon of Haribol comes and goes", icon_result == Ok(true), format!("{icon_result:?}"));
     // The drags of the overview keep a window in the work area of its monitor.
     let (whole, work_area) = (crate::workspace_windows::WindowsWorkspaceWindows::default().work_area_at(-30000, -30000), crate::workspace_windows::WindowsWorkspaceWindows::default().work_area_at(100, 100));
     passed &= check(lines, "screens: each point has the work area of the nearest monitor", whole.is_some_and(|area| area.width > 0 && area.height > 0) && work_area.is_some_and(|area| area.width > 0 && area.height > 0), format!("{whole:?} and {work_area:?}"));

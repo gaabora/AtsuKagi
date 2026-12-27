@@ -1,6 +1,5 @@
 //! The icon of the workspaces in the tray of Windows: an arrow towards the active workspace, in its color. A click opens and closes the overview, the right click has the workspaces.
 //! It has its own thread with a hidden window, because Windows posts the clicks to a window. It follows `plugins/Workspaces/WorkspaceTray.ahk`.
-//! Not here: `Hide this icon` of the menu, because the core does not write the config file.
 
 #![allow(non_snake_case)]
 
@@ -15,24 +14,25 @@ use std::sync::mpsc;
 use std::thread::JoinHandle;
 
 /// The callback message of the icon, to the hidden window.
-const ICON_MESSAGE: u32 = 0x8051;
-const WM_APP: u32 = 0x8000;
-const WM_LBUTTONUP: isize = 0x202;
-const WM_RBUTTONUP: isize = 0x205;
-const NIM_ADD: u32 = 0;
-const NIM_MODIFY: u32 = 1;
-const NIM_DELETE: u32 = 2;
+pub(crate) const ICON_MESSAGE: u32 = 0x8051;
+pub(crate) const WM_APP: u32 = 0x8000;
+pub(crate) const WM_LBUTTONUP: isize = 0x202;
+pub(crate) const WM_RBUTTONUP: isize = 0x205;
+pub(crate) const NIM_ADD: u32 = 0;
+pub(crate) const NIM_MODIFY: u32 = 1;
+pub(crate) const NIM_DELETE: u32 = 2;
 /// The message, the icon and the tip of the data count.
 const NIF_MESSAGE_ICON_TIP: u32 = 7;
-const SM_CXSMICON: i32 = 49;
-const MF_CHECKED: u32 = 0x8;
-const MF_SEPARATOR: u32 = 0x800;
+pub(crate) const SM_CXSMICON: i32 = 49;
+pub(crate) const MF_CHECKED: u32 = 0x8;
+pub(crate) const MF_SEPARATOR: u32 = 0x800;
 /// The menu gives the chosen line back and posts no message.
 const TPM_RETURNCMD: u32 = 0x100;
 const TPM_RIGHTBUTTON: u32 = 0x2;
 const OVERVIEW_LINE: usize = 9;
+const HIDE_LINE: usize = 10;
 /// The icon is set again this often.
-const LOOK_SECONDS: u64 = 10;
+pub(crate) const LOOK_SECONDS: u64 = 10;
 const HKEY_CURRENT_USER: isize = 0x8000_0001u32 as i32 as isize;
 /// Only a number is a right answer.
 const RRF_RT_REG_DWORD: u32 = 0x10;
@@ -64,9 +64,9 @@ extern "system" {
 
 #[link(name = "user32")]
 extern "system" {
-    fn DestroyIcon(icon: isize) -> i32;
-    fn CreatePopupMenu() -> isize;
-    fn AppendMenuW(menu: isize, flags: u32, id: usize, text: *const u16) -> i32;
+    pub(crate) fn DestroyIcon(icon: isize) -> i32;
+    pub(crate) fn CreatePopupMenu() -> isize;
+    pub(crate) fn AppendMenuW(menu: isize, flags: u32, id: usize, text: *const u16) -> i32;
     fn TrackPopupMenu(menu: isize, flags: u32, x: i32, y: i32, reserved: i32, hwnd: Hwnd, rect: *const NativeRect) -> i32;
     fn DestroyMenu(menu: isize) -> i32;
     fn SetForegroundWindow(hwnd: Hwnd) -> i32;
@@ -78,7 +78,33 @@ extern "system" {
     fn RegGetValueW(key: isize, sub_key: *const u16, value: *const u16, flags: u32, kind: *mut u32, data: *mut u32, size: *mut u32) -> i32;
 }
 
-fn wide(text: &str) -> Vec<u16> {
+/// Adds, changes or removes the icon of a window. A window has one icon. `look` is the picture and the text under the pointer.
+pub(crate) fn notify(command: u32, hwnd: Hwnd, look: Option<(isize, &str)>) -> bool {
+    let mut data: IconData = unsafe { std::mem::zeroed() };
+    (data.size, data.hwnd, data.id) = (std::mem::size_of::<IconData>() as u32, hwnd, 1);
+    if let Some((icon, tip)) = look {
+        (data.flags, data.callback_message, data.icon) = (NIF_MESSAGE_ICON_TIP, ICON_MESSAGE, icon);
+        for (place, unit) in tip.encode_utf16().take(127).enumerate() {
+            data.tip[place] = unit;
+        }
+    }
+    // A modify of an icon that Explorer lost adds it again.
+    unsafe { Shell_NotifyIconW(command, &data) != 0 || (command == NIM_MODIFY && Shell_NotifyIconW(NIM_ADD, &data) != 0) }
+}
+
+/// Shows a menu at the pointer and gives it back to Windows. Returns the number of the chosen line, or 0.
+pub(crate) unsafe fn choose(hwnd: Hwnd, menu: isize) -> usize {
+    let mut point = Point::default();
+    GetCursorPos(&mut point);
+    // Without the focus the menu does not close at a click beside it.
+    SetForegroundWindow(hwnd);
+    let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, 0, hwnd, std::ptr::null());
+    PostMessageW(hwnd, 0, 0, 0);
+    DestroyMenu(menu);
+    chosen.max(0) as usize
+}
+
+pub(crate) fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
@@ -122,6 +148,8 @@ pub enum TrayEvent {
     Overview,
     /// A workspace from the menu.
     Switch(u8),
+    /// The user wants no icon of the workspaces.
+    Hide,
 }
 
 /// The icon. It goes away when this value is dropped.
@@ -142,17 +170,8 @@ struct Shown {
 
 impl Shown {
     fn notify(&self, command: u32, with_icon: bool) -> bool {
-        let mut data: IconData = unsafe { std::mem::zeroed() };
-        (data.size, data.hwnd, data.id) = (std::mem::size_of::<IconData>() as u32, self.hwnd, 1);
-        if with_icon {
-            (data.flags, data.callback_message, data.icon) = (NIF_MESSAGE_ICON_TIP, ICON_MESSAGE, self.icon);
-            let name = self.scene.names.get(usize::from(self.scene.active).wrapping_sub(1)).map(String::as_str).unwrap_or_default();
-            for (place, unit) in tip(self.scene.active, name).encode_utf16().take(127).enumerate() {
-                data.tip[place] = unit;
-            }
-        }
-        // A modify of an icon that Explorer lost adds it again.
-        unsafe { Shell_NotifyIconW(command, &data) != 0 || (command == NIM_MODIFY && Shell_NotifyIconW(NIM_ADD, &data) != 0) }
+        let name = self.scene.names.get(usize::from(self.scene.active).wrapping_sub(1)).map(String::as_str).unwrap_or_default();
+        notify(command, self.hwnd, with_icon.then_some((self.icon, tip(self.scene.active, name).as_str())))
     }
 
     /// Only a new workspace, name, color or theme draws the icon again.
@@ -181,14 +200,8 @@ impl Shown {
             }
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
             AppendMenuW(menu, 0, OVERVIEW_LINE, wide("Overview").as_ptr());
-            let mut point = Point::default();
-            GetCursorPos(&mut point);
-            // Without the focus the menu does not close at a click beside it.
-            SetForegroundWindow(self.hwnd);
-            let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, 0, self.hwnd, std::ptr::null());
-            PostMessageW(self.hwnd, 0, 0, 0);
-            DestroyMenu(menu);
-            chosen.max(0) as usize
+            AppendMenuW(menu, 0, HIDE_LINE, wide("Hide this icon").as_ptr());
+            choose(self.hwnd, menu)
         }
     }
 }
@@ -219,6 +232,7 @@ impl TrayIcon {
                         (ICON_MESSAGE, WM_RBUTTONUP) if message.hwnd == hwnd => {
                             let _ = match shown.menu() {
                                 OVERVIEW_LINE => events.send(InputMessage::Tray(TrayEvent::Overview)),
+                                HIDE_LINE => events.send(InputMessage::Tray(TrayEvent::Hide)),
                                 line @ 1..=8 => events.send(InputMessage::Tray(TrayEvent::Switch(line as u8))),
                                 _ => Ok(()),
                             };
