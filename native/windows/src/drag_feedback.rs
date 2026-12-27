@@ -34,8 +34,17 @@ pub(crate) struct Layer {
 
 impl Layer {
     pub(crate) fn new() -> Layer {
+        Layer::make(WS_EX_TRANSPARENT, 0)
+    }
+
+    /// A layer that takes clicks on its picture, but never the focus. `style` makes the window class report them.
+    pub(crate) fn with_clicks(style: u32) -> Layer {
+        Layer::make(0, style)
+    }
+
+    fn make(ex_style: u32, style: u32) -> Layer {
         let class: Vec<u16> = "STATIC".encode_utf16().chain([0]).collect();
-        let hwnd = unsafe { CreateWindowExW(WS_EX_TOPMOST_STYLE | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED_STYLE | WS_EX_TRANSPARENT, class.as_ptr(), [0u16].as_ptr(), WS_POPUP, 0, 0, 1, 1, 0, 0, 0, std::ptr::null()) };
+        let hwnd = unsafe { CreateWindowExW(WS_EX_TOPMOST_STYLE | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED_STYLE | ex_style, class.as_ptr(), [0u16].as_ptr(), WS_POPUP | style, 0, 0, 1, 1, 0, 0, 0, std::ptr::null()) };
         Layer { hwnd, is_shown: false }
     }
 

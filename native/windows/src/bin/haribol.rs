@@ -36,7 +36,7 @@ use haribol_core::general::Launcher;
 use haribol_windows::layout::WindowsLayouts;
 use haribol_windows::window_control::WindowsControl;
 use haribol_core::json::{object, Json};
-use haribol_core::window_patterns::{preview, RecentWindow, Rules, WindowReader};
+use haribol_core::window_patterns::{preview, RecentWindow, Rules, WindowReader, CLOSE_LIST};
 use haribol_core::workspaces::{Switcher, WorkspaceWindows, WorkspacesModule};
 use haribol_core::WindowId;
 use haribol_windows::workspace_events::{quit_on_console_end, WorkspaceEvents};
@@ -66,11 +66,20 @@ fn rule_card(rules: &Rules, pick: Option<WindowId>, windows: &WindowsWorkspaceWi
     object([("recent", recent.collect::<Vec<_>>().into()), ("pick", pick.unwrap_or(0).into()), ("matches", Vec::<Json>::new().into()), ("problem", "".into())])
 }
 
-/// A window rule closed a window: the request and one line for the log.
-fn close_by_rule(id: WindowId, rule: &str) {
-    println!("workspaces: Window rule {rule} closed the window '{}' of {}", WindowsReader.title(id), WindowsReader.program(id));
+/// A window rule closed a window: the request, one line for the log and a note. A click on the note turns the rule off.
+fn close_by_rule(id: WindowId, rule: &str, notices: &dyn haribol_core::notice::Notices, sender: &mpsc::Sender<InputMessage>) {
+    let (title, program) = (WindowsReader.title(id), WindowsReader.program(id));
+    println!("workspaces: Window rule {rule} closed the window '{title}' of {program}");
     ask_to_close(id);
+    let (entry, sender) = (rule.to_string(), sender.clone());
+    notices.note("Closed by a window rule", &format!("{program}: {title}\nClick here to turn this rule off: {rule}"), CLOSE_NOTE_MS, Box::new(move || {
+        let _ = sender.send(InputMessage::DropCloseRule(entry));
+    }));
 }
+
+/// How long the note of a closed window and the tips of the window rules stay.
+const CLOSE_NOTE_MS: u32 = 6000;
+const RULE_TIP_MS: u32 = 1500;
 
 /// The direction keys of Workspaces: the switch keys with W, D, S or A go to the workspace in that direction, and two of them name a corner.
 struct Chord {
@@ -197,13 +206,14 @@ fn run() -> Result<(), String> {
         }
     };
     // The program of the window goes into the list AllWorkspaces, or out of it. Its windows follow at once: a window that is away comes back.
-    let toggle_program: Rc<dyn Fn(WindowId) -> bool> = {
+    // The answer is the text of the tip, None when there is no window of a program.
+    let toggle_program: Rc<dyn Fn(WindowId) -> Option<String>> = {
         let (rules, switcher, windows, save_lists) = (rules.clone(), switcher.clone(), space_windows.clone(), save_lists.clone());
         Rc::new(move |id| {
             let root = windows.root_of(id);
             let program = WindowsReader.program(root);
             if program.is_empty() || windows.process_of(root) == std::process::id() {
-                return false;
+                return None;
             }
             let change = rules.borrow_mut().toggle_everywhere(&program);
             save_lists(&change.saved);
@@ -219,7 +229,16 @@ fn run() -> Result<(), String> {
             }
             switcher.arrange();
             println!("workspaces: {program} {}", if is_still { "is on all workspaces" } else { "is on one workspace again" });
-            true
+            Some(change.everywhere_tip(&program, is_still))
+        })
+    };
+    // Only the action shows a tip. In a menu the user sees the change.
+    let toggle_with_tip: Rc<dyn Fn(WindowId) -> bool> = {
+        let (toggle_program, notices) = (toggle_program.clone(), notices.clone());
+        Rc::new(move |id| {
+            let tip = toggle_program(id);
+            notices.tip(tip.as_deref().unwrap_or("No window of a program here"), RULE_TIP_MS);
+            tip.is_some()
         })
     };
     // "Always open on this workspace": the program of the window goes into the list of its workspace, or out of it.
@@ -240,7 +259,7 @@ fn run() -> Result<(), String> {
             println!("workspaces: {} {}", change.entry, if change.is_removed { "opens on any workspace again".to_string() } else { format!("opens on workspace {workspace}") });
         }
     };
-    registry.add_module(&WorkspacesModule { switcher: switcher.clone(), control: control.clone(), blocked_classes: blocked_classes.clone(), toggle_program: Some(toggle_program.clone()) })?;
+    registry.add_module(&WorkspacesModule { switcher: switcher.clone(), control: control.clone(), blocked_classes: blocked_classes.clone(), toggle_program: Some(toggle_with_tip) })?;
     // The action only asks: the main loop opens the map, because the switcher is busy while an action runs.
     let (sender, receiver) = mpsc::channel();
     let toggle_sender = sender.clone();
@@ -472,7 +491,7 @@ fn run() -> Result<(), String> {
                 rules.borrow_mut().note_title(id, &WindowsReader);
                 let rule = if live { rules.borrow_mut().close_rule_after_title(id, &WindowsReader) } else { None };
                 if let Some(rule) = rule {
-                    close_by_rule(id, &rule);
+                    close_by_rule(id, &rule, notices.as_ref(), &quick_sender);
                 }
                 Ok(())
             }
@@ -481,7 +500,18 @@ fn run() -> Result<(), String> {
                 rules.borrow_mut().note_shown(id, &WindowsReader, &local_time_text());
                 let rule = if live { rules.borrow_mut().close_rule_of(id, &WindowsReader, true) } else { None };
                 if let Some(rule) = rule {
-                    close_by_rule(id, &rule);
+                    close_by_rule(id, &rule, notices.as_ref(), &quick_sender);
+                }
+                Ok(())
+            }
+            InputMessage::DropCloseRule(entry) => {
+                let change = rules.borrow_mut().drop_rule(CLOSE_LIST, &entry);
+                if let Some(change) = change {
+                    println!("workspaces: The user turned off the window rule {entry} of {CLOSE_LIST}");
+                    match save_lists(&change.saved) {
+                        Some(problem) => notices.tip(&format!("The rule is off until Haribol stops, but {problem}"), CLOSE_NOTE_MS),
+                        None => notices.tip(&format!("Rule off: {entry}"), RULE_TIP_MS),
+                    }
                 }
                 Ok(())
             }
@@ -698,7 +728,10 @@ fn run() -> Result<(), String> {
                         Ok(())
                     } else {
                         let is_handled = match name {
-                            "everywhereProgram" if id != 0 => toggle_program(id) || true,
+                            "everywhereProgram" if id != 0 => {
+                                toggle_program(id);
+                                true
+                            }
                             "workspaceProgram" if id != 0 => {
                                 toggle_program_workspace(id);
                                 true
@@ -722,7 +755,10 @@ fn run() -> Result<(), String> {
                                         // The rule works now. When the config file did not take it, the card stays and says so.
                                         match save_lists(&change.saved) {
                                             Some(problem) => set_field(&mut overview.rule, "problem", format!("The rule works until Haribol stops, but {problem}").into()),
-                                            None => overview.rule = None,
+                                            None => {
+                                                overview.rule = None;
+                                                notices.tip(&format!("Rule saved: {}", change.entry), RULE_TIP_MS);
+                                            }
                                         }
                                     }
                                     Err(problem) => set_field(&mut overview.rule, "problem", problem.into()),

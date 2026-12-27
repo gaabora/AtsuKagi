@@ -996,7 +996,7 @@ impl Module for WorkspacesModule {
                 name: "ToggleProgramEverywhere",
                 description: "Add the program of the window to the window list AllWorkspaces, or take it out. Its windows are then on all workspaces, also after a restart",
                 params: vec![window_param()],
-                handler: Box::new(move |invocation| -> ActionResult { Ok(target(control.as_ref(), &[], invocation).map_err(|problem| format!("ToggleProgramEverywhere: {problem}"))?.is_some_and(|window| toggle_program(window))) }),
+                handler: Box::new(move |invocation| -> ActionResult { Ok(target(control.as_ref(), &[], invocation).map_err(|problem| format!("ToggleProgramEverywhere: {problem}"))?.map_or_else(|| toggle_program(0), |window| toggle_program(window))) }),
             });
         }
         actions

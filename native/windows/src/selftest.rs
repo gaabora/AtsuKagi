@@ -355,6 +355,17 @@ fn check_notices(lines: &mut Vec<String>) -> bool {
     notices.tip("Haribol self test", 300);
     let is_shown = wait_until(is_tip_shown);
     let mut passed = check(lines, "notices: a tip shows and goes away after its time", is_shown && wait_until(|| !is_tip_shown()), format!("shown {is_shown}"));
+    // The posted message is a click only for this window. The pointer of the user does not move.
+    let (click_sender, clicks) = std::sync::mpsc::channel();
+    notices.note("Haribol self test", "A note that closes on a click", 5000, Box::new(move || {
+        let _ = click_sender.send(());
+    }));
+    let is_shown = wait_until(is_tip_shown);
+    if let Some(note) = own_visible_windows().into_iter().find(|hwnd| !known.contains(hwnd)) {
+        unsafe { crate::window_api::PostMessageW(note, 0x0202, 0, 0) };
+    }
+    let is_clicked = clicks.recv_timeout(std::time::Duration::from_secs(2)).is_ok();
+    passed &= check(lines, "notices: a click on a note runs its action and closes it", is_shown && is_clicked && wait_until(|| !is_tip_shown()), format!("shown {is_shown}, clicked {is_clicked}"));
     drop(notices);
     let layouts = crate::layout::WindowsLayouts;
     let (current, installed) = (layouts.current(), layouts.installed());

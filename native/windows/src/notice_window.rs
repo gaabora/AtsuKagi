@@ -1,5 +1,5 @@
 //! The notices of Haribol on Windows: a tip near the pointer, a notice in the middle of the screen, and a menu at the pointer.
-//! The tip and the notice are layered windows on one own thread; they take no clicks and no focus. The look follows `AKApp.ToolTip` of the AutoHotkey version.
+//! The tip and the notice are layered windows on one own thread; they take no clicks and no focus. A note in the corner takes a click, but no focus. The look follows `AKApp.ToolTip` of the AutoHotkey version.
 
 use crate::api::*;
 use crate::drag_feedback::Layer;
@@ -7,7 +7,7 @@ use crate::input_api::{GetCurrentThreadId, PostThreadMessageW, WM_QUIT};
 use crate::paint::Canvas;
 use crate::window_api::*;
 use crate::workspace_windows::WindowsWorkspaceWindows;
-use haribol_core::notice::Notices;
+use haribol_core::notice::{short, Notices};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -25,6 +25,12 @@ const OFFSET: i32 = 16;
 const INFO_MS: u32 = 4000;
 const MF_SEPARATOR: u32 = 0x800;
 const TPM_RETURNCMD: u32 = 0x100;
+/// The place of a note from the edges of the work area, at 96 DPI, and the longest line in letters.
+const CORNER: f64 = 12.0;
+const LINE_LIMIT: usize = 90;
+const WM_LBUTTONUP: u32 = 0x0202;
+/// The window takes clicks.
+const SS_NOTIFY: u32 = 0x100;
 const SM_CXSCREEN: i32 = 0;
 const SM_CYSCREEN: i32 = 1;
 
@@ -42,10 +48,18 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    Pointer,
+    Middle,
+    Corner,
+}
+
 struct Request {
     text: String,
     milliseconds: u32,
-    is_at_pointer: bool,
+    place: Place,
+    on_click: Option<Box<dyn FnOnce() + Send>>,
 }
 
 fn paint(layer: &mut Layer, request: &Request) {
@@ -62,7 +76,12 @@ fn paint(layer: &mut Layer, request: &Request) {
         canvas.draw_text(line, 0.0, MARGIN.1 * scale + place as f64 * LINE * scale, width, LINE * scale, TEXT, font, true, false);
     }
     let screen = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
-    let (left, top) = if request.is_at_pointer {
+    let (left, top) = if request.place == Place::Corner {
+        // The right bottom corner of the primary monitor, above the taskbar.
+        let area = WindowsWorkspaceWindows::default().work_area_at(0, 0).map_or(screen, |area| (area.left + area.width, area.top + area.height));
+        let gap = (CORNER * scale).round() as i32;
+        (area.0 - width.round() as i32 - gap, area.1 - height.round() as i32 - gap)
+    } else if request.place == Place::Pointer {
         let mut point = Point::default();
         unsafe { GetCursorPos(&mut point) };
         // At the right or bottom edge of the screen the tip stays inside.
@@ -92,21 +111,37 @@ impl NoticeWindows {
         let thread = std::thread::spawn(move || unsafe {
             let mut layer = Layer::new();
             let mut hide_at: Option<Instant> = None;
+            // A note has its own window, so a tip does not take its place.
+            let mut note = Layer::with_clicks(SS_NOTIFY);
+            let mut note_until: Option<Instant> = None;
+            let mut on_click: Option<Box<dyn FnOnce() + Send>> = None;
             let mut message = Message::default();
             // The first read of the message queue makes it, so a wake before the first wait is not lost.
             PeekMessageW(&mut message, 0, 0, 0, 0);
             let _ = ready_sender.send(GetCurrentThreadId());
             'run: loop {
-                let wait = hide_at.map_or(60_000, |time| time.saturating_duration_since(Instant::now()).as_millis().min(60_000) as u32);
+                let wait = hide_at.into_iter().chain(note_until).min().map_or(60_000, |time| time.saturating_duration_since(Instant::now()).as_millis().min(60_000) as u32);
                 MsgWaitForMultipleObjects(0, std::ptr::null(), 0, wait, QS_ALLINPUT);
                 while PeekMessageW(&mut message, 0, 0, 0, PM_REMOVE) != 0 {
                     if message.message == WM_QUIT {
                         break 'run;
                     }
+                    if message.message == WM_LBUTTONUP && message.hwnd == note.hwnd {
+                        note_until = Some(Instant::now());
+                        if let Some(run) = on_click.take() {
+                            run();
+                        }
+                    }
                     DispatchMessageW(&message);
                 }
+                let (notes, texts): (Vec<Request>, Vec<Request>) = receiver.try_iter().partition(|request| request.place == Place::Corner);
+                if let Some(request) = notes.into_iter().last() {
+                    paint(&mut note, &request);
+                    note_until = Some(Instant::now() + Duration::from_millis(u64::from(request.milliseconds)));
+                    on_click = request.on_click;
+                }
                 // Only the newest text counts.
-                if let Some(request) = receiver.try_iter().last() {
+                if let Some(request) = texts.into_iter().last() {
                     if request.text.trim().is_empty() {
                         hide_at = Some(Instant::now());
                     } else {
@@ -118,7 +153,12 @@ impl NoticeWindows {
                     layer.hide();
                     hide_at = None;
                 }
+                if note_until.is_some_and(|time| time <= Instant::now()) {
+                    note.hide();
+                    (note_until, on_click) = (None, None);
+                }
             }
+            DestroyWindow(note.hwnd);
             DestroyWindow(layer.hwnd);
         });
         NoticeWindows { requests, thread_id: ready.recv().unwrap_or(0), thread: Some(thread) }
@@ -132,11 +172,16 @@ impl NoticeWindows {
 
 impl Notices for NoticeWindows {
     fn tip(&self, text: &str, milliseconds: u32) {
-        self.send(Request { text: text.to_string(), milliseconds, is_at_pointer: true });
+        self.send(Request { text: text.to_string(), milliseconds, place: Place::Pointer, on_click: None });
     }
 
     fn info(&self, text: &str) {
-        self.send(Request { text: text.to_string(), milliseconds: INFO_MS, is_at_pointer: false });
+        self.send(Request { text: text.to_string(), milliseconds: INFO_MS, place: Place::Middle, on_click: None });
+    }
+
+    fn note(&self, title: &str, text: &str, milliseconds: u32, on_click: Box<dyn FnOnce() + Send>) {
+        let lines: Vec<String> = std::iter::once(title).chain(text.lines()).map(|line| short(line, LINE_LIMIT)).collect();
+        self.send(Request { text: lines.join("\n"), milliseconds, place: Place::Corner, on_click: Some(on_click) });
     }
 
     /// The menu runs on the thread of the caller and comes back when the user chooses a line or closes the menu.

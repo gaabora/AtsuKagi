@@ -258,6 +258,17 @@ pub struct Change {
     pub left_everywhere: bool,
 }
 
+impl Change {
+    /// The tip after the program went into the list `AllWorkspaces` or out of it. `is_still`: its window is on all workspaces now.
+    pub fn everywhere_tip(&self, program: &str, is_still: bool) -> String {
+        match (is_still, self.is_removed) {
+            (true, false) => format!("{program}: on all workspaces"),
+            (true, true) => format!("{program}: on all workspaces (another entry of the list {EVERYWHERE_LIST})"),
+            (false, _) => format!("{program}: on one workspace again"),
+        }
+    }
+}
+
 /// A window that appeared lately, for a new rule. A window that is shown only for a moment is here too. In memory only, never on disk.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecentWindow {
@@ -484,6 +495,16 @@ impl Rules {
         Ok(change)
     }
 
+    /// The user turned a rule off: the entry leaves the list. None when it is not there any more.
+    pub fn drop_rule(&mut self, name: &str, entry: &str) -> Option<Change> {
+        let (entries, had) = self.list_without(name, entry)?;
+        had.then(|| {
+            let mut change = Change { entry: entry.to_string(), is_removed: true, ..Change::default() };
+            self.save(&mut change, name, &entries);
+            change
+        })
+    }
+
     /// The entries of a list without the given one, and if the entry was there. None when there is no such list.
     fn list_without(&self, name: &str, entry: &str) -> Option<(Vec<String>, bool)> {
         let texts: Vec<String> = parse_list(self.texts.get(name)?).iter().map(Pattern::text).collect();
@@ -635,6 +656,8 @@ mod tests {
         let change = rules.toggle_everywhere("Notes.exe");
         assert_eq!(change.saved, [("OnWorkspace3".to_string(), "exe:other.exe".to_string()), ("AllWorkspaces".to_string(), "exe:Notes.exe".to_string())]);
         assert!(rules.is_everywhere(3, &desk) && !change.is_removed && rules.workspace_of(3, &desk, false) == 0);
+        assert_eq!((change.everywhere_tip("a.exe", true).as_str(), change.everywhere_tip("a.exe", false).as_str()), ("a.exe: on all workspaces", "a.exe: on one workspace again"));
+        assert!(Change { is_removed: true, ..change }.everywhere_tip("a.exe", true).ends_with("(another entry of the list AllWorkspaces)"));
         let change = rules.toggle_workspace("Notes.exe", "Plan", 4);
         assert_eq!(change.saved, [("AllWorkspaces".to_string(), String::new()), ("OnWorkspace4".to_string(), "exe:Notes.exe".to_string())]);
         assert!(change.left_everywhere && !rules.is_everywhere(3, &desk) && rules.workspace_of(3, &desk, false) == 4);
@@ -648,6 +671,9 @@ mod tests {
         assert!(rules.save_rule("exe:tool.exe", "close", 0).unwrap_err().contains("needs a program") && rules.save_rule("exe:tool.exe +class:ToolWindow", "close", 0).is_ok());
         assert_eq!((rules.save_rule("", "close", 0).unwrap_err().as_str(), rules.save_rule("exe:a.exe", "workspace", 9).unwrap_err().as_str()), ("Choose at least one part of the window.", "Choose what the rule does."));
         assert_eq!(rules.close_rule_of(5, &desk, true).as_deref(), Some("exe:tool.exe +class:ToolWindow"));
+        // A click on the note of a closed window turns the rule off, once.
+        assert_eq!(rules.drop_rule("AutoClose", "exe:tool.exe +class:ToolWindow").unwrap().saved, [("AutoClose".to_string(), String::new())]);
+        assert!(rules.drop_rule("AutoClose", "exe:tool.exe +class:ToolWindow").is_none() && rules.drop_rule("Gone", "exe:a.exe").is_none());
         // The windows that appeared lately, the newest first, one entry for each window; the card shows which open windows fit.
         rules.note_shown(3, &desk, "10:00:00");
         rules.note_shown(1, &desk, "10:00:01");

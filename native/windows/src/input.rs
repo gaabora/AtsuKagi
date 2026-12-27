@@ -46,6 +46,8 @@ pub enum InputMessage {
     ToggleOverview,
     /// The user wants the card "Make a rule" in the overview, for this window or without one.
     MakeRule(Option<WindowId>),
+    /// The user clicked the note of a window that a rule of AutoClose closed: this rule goes off.
+    DropCloseRule(String),
     /// The user picked a new item for the quick panel of the overview in a dialog of Windows: its kind (app, folder or file) and its path.
     QuickPicked(String, String),
     /// The wait for a second direction key is over. The number names the wait, so only the newest one counts.

@@ -425,6 +425,7 @@ mod tests {
     }
 
     impl Notices for FakeNotices {
+        fn note(&self, _title: &str, _text: &str, _milliseconds: u32, _on_click: Box<dyn FnOnce() + Send>) {}
         fn tip(&self, text: &str, _milliseconds: u32) {
             self.shown.borrow_mut().push(format!("tip {text}"));
         }
