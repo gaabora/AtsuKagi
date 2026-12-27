@@ -112,11 +112,15 @@ struct Pull {
     quick_ready: bool,
     /// The place that the quick position gave last.
     quick: Option<Edges>,
+    /// The frame that the window gets at the release, while only a colored frame shows it.
+    waiting: Option<Rect>,
 }
 
 /// What the user sees in a drag beside the window itself.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Feedback {
+    /// The frame of the window while its content stays where it was (`ShowWindowContentOnMove` and the like are off). The window gets this place at the release.
+    pub overlay: Option<Rect>,
     /// The place that the window gets when the user lets it go now. For the minimize zone it is a band at the bottom of the screen.
     pub zone: Option<Rect>,
     /// Thin lines at the edges that attract the window.
@@ -197,6 +201,20 @@ impl Drag {
     }
 }
 
+/// If the real window follows the pointer, for each kind of drag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShowContent {
+    pub on_move: bool,
+    pub on_resize: bool,
+    pub on_quick: bool,
+}
+
+impl Default for ShowContent {
+    fn default() -> Self {
+        ShowContent { on_move: true, on_resize: true, on_quick: true }
+    }
+}
+
 /// Runs one drag at a time. The actions start it; the program gives it the pointer moves and the end from the input backend.
 pub struct DragController {
     pub control: Rc<dyn WindowControl>,
@@ -211,6 +229,10 @@ pub struct DragController {
     pub feedback: Option<Rc<dyn DragFeedback>>,
     /// `ShowGeometryTooltip` of WinDrag.
     pub show_tip: bool,
+    /// `BringToFront` of WinDrag: the window gets the focus when its drag starts.
+    pub bring_to_front: bool,
+    /// `ShowWindowContentOnMove`, `ShowWindowContentOnResize` and `ShowWindowContentOnQuickPosition` of WinDrag. With false the window stays during the drag and a colored frame shows its new place. This needs `feedback`.
+    pub show_content: ShowContent,
     /// The sizes that windows had before a zone gave them a place. The next move of such a window gives the size back.
     before_zone: RefCell<HashMap<WindowId, (i32, i32)>>,
     active: RefCell<Option<Drag>>,
@@ -219,7 +241,7 @@ pub struct DragController {
 
 impl DragController {
     pub fn new(control: Rc<dyn WindowControl>, engine: SharedEngine, pointer_watch: Rc<dyn PointerWatch>, blocked_classes: Vec<String>) -> DragController {
-        DragController { control, engine, pointer_watch, blocked_classes, snap: None, zones: None, feedback: None, show_tip: false, before_zone: RefCell::default(), active: RefCell::new(None), pull: RefCell::new(None) }
+        DragController { control, engine, pointer_watch, blocked_classes, snap: None, zones: None, feedback: None, show_tip: false, bring_to_front: false, show_content: ShowContent::default(), before_zone: RefCell::default(), active: RefCell::new(None), pull: RefCell::new(None) }
     }
 
     pub fn is_active(&self) -> bool {
@@ -242,6 +264,10 @@ impl DragController {
         };
         let was_maximized = control.is_maximized(window);
         let (mut start_frame, mut original_frame) = (frame, frame);
+        if kind == DragKind::Move && self.before_zone.borrow().contains_key(&window) {
+            // The window leaves its zone, so it gets the corners of the system again.
+            control.set_square_corners(window, false);
+        }
         if let Some((width, height)) = self.before_zone.borrow_mut().remove(&window).filter(|_| kind == DragKind::Move && !was_maximized) {
             // The window leaves its zone with the size from before, and the pointer keeps its part of the window.
             let part = |from: i32, size: i32, point: i32| if size > 0 { f64::from(point - from) / f64::from(size) } else { 0.5 };
@@ -281,10 +307,13 @@ impl DragController {
             let insets = desk.insets_of(window);
             let visible = Rect { left: start_frame.left + insets.0, top: start_frame.top + insets.1, width: start_frame.width + insets.2, height: start_frame.height + insets.3 };
             let neighbors = desk.neighbors(window);
-            Pull { visible: Edges::of(visible), insets, neighbors: neighbors.iter().map(|neighbor| Edges::of(neighbor.1)).collect(), neighbor_ids: neighbors.iter().map(|neighbor| neighbor.0).collect(), linked: Vec::new(), minimums: HashMap::new(), grab: None, moved: false, quick_ready: false, quick: None }
+            Pull { visible: Edges::of(visible), insets, neighbors: neighbors.iter().map(|neighbor| Edges::of(neighbor.1)).collect(), neighbor_ids: neighbors.iter().map(|neighbor| neighbor.0).collect(), linked: Vec::new(), minimums: HashMap::new(), grab: None, moved: false, quick_ready: false, quick: None, waiting: None }
         });
         *self.active.borrow_mut() = Some(drag);
         self.pointer_watch.set(true);
+        if self.bring_to_front {
+            control.bring_to_front(window);
+        }
         Ok(true)
     }
 
@@ -303,7 +332,8 @@ impl DragController {
         pull.quick_ready |= !is_quick_held;
         let is_quick = drag.kind == DragKind::Move && is_quick_held && pull.quick_ready;
         if let (false, Some(place)) = (is_quick, pull.quick.take()) {
-            // The key is up again: the move goes on from the quick position.
+            // The key is up again: the move goes on from the quick position, with the corners of the system.
+            self.control.set_square_corners(drag.window, false);
             pull.visible = place;
             drag.start_pointer = pointer;
             *self.active.borrow_mut() = Some(drag);
@@ -316,6 +346,7 @@ impl DragController {
                 let place = quick_position((f64::from(pointer.0), f64::from(pointer.1)), &area);
                 pull.quick = Some(place);
                 self.before_zone.borrow_mut().entry(drag.window).or_insert((drag.start_frame.width, drag.start_frame.height));
+                self.control.set_square_corners(drag.window, true);
                 Shaped { rect: place, snap_x: None, snap_y: None }
             }
             DragKind::Move => move_to(&pull.visible.shift(delta.0, delta.1), &area, &edges, *magnet),
@@ -366,8 +397,11 @@ impl DragController {
         };
         let visible = shaped.rect.rect();
         let frame = Rect { left: visible.left - pull.insets.0, top: visible.top - pull.insets.1, width: visible.width - pull.insets.2, height: visible.height - pull.insets.3 };
+        // Without the content the window stays, a colored frame shows the new place, and the release gives it to the window.
+        let shows_content = self.feedback.is_none() || if is_quick { self.show_content.on_quick } else if drag.kind == DragKind::Move { self.show_content.on_move } else { self.show_content.on_resize };
+        pull.waiting = (!shows_content).then_some(frame);
         if let Some(feedback) = &self.feedback {
-            let mut picture = Feedback::default();
+            let mut picture = Feedback { overlay: (!shows_content).then_some(visible), ..Feedback::default() };
             if drag.kind == DragKind::Move && !is_quick {
                 let free = pull.visible.shift(delta.0, delta.1);
                 picture.guides.extend(shaped.snap_x.map(|snap| guide_line(Axis::X, &snap, &free, &edges.x, magnet.windows, &area)));
@@ -379,6 +413,9 @@ impl DragController {
                 picture.tip = Some((format!("x: {}, y: {}\n({} x {})", frame.left, frame.top, frame.width, frame.height), (frame.left + frame.width / 2, frame.top + frame.height / 2)));
             }
             feedback.show(&picture);
+        }
+        if !shows_content {
+            return Ok(());
         }
         self.control.set_frame(drag.window, frame)
     }
@@ -394,14 +431,20 @@ impl DragController {
         }
         let pull = self.pull.borrow_mut().take();
         if !cancelled {
+            // The window was only a colored frame during the drag: now it gets the place of the frame.
+            if let Some(frame) = pull.as_ref().and_then(|pull| pull.waiting) {
+                self.control.set_frame(drag.window, frame)?;
+            }
             // A moved window that the user lets go at an edge of the screen gets the place of that zone.
             let (Some((desk, _)), Some(zones), Some(pull), DragKind::Move, Some(pointer)) = (self.snap.as_ref(), self.zones, pull.filter(|pull| pull.moved && pull.quick.is_none()), drag.kind, self.control.pointer()) else { return Ok(()) };
             return match zone_at(pointer, desk.work_area_at(pointer.0, pointer.1), zones) {
                 Some(Zone::Minimize) => self.control.minimize(drag.window),
                 Some(Zone::Place(visible)) => {
-                    if let Some(frame) = self.control.frame(drag.window) {
+                    // The window gets the frame that waited only later, so its own frame can still be the old one.
+                    if let Some(frame) = pull.waiting.or_else(|| self.control.frame(drag.window)) {
                         self.before_zone.borrow_mut().insert(drag.window, (frame.width, frame.height));
                     }
+                    self.control.set_square_corners(drag.window, true);
                     self.control.set_frame(drag.window, Rect { left: visible.left - pull.insets.0, top: visible.top - pull.insets.1, width: visible.width - pull.insets.2, height: visible.height - pull.insets.3 })
                 }
                 None => Ok(()),
@@ -529,6 +572,12 @@ mod tests {
         }
         fn min_size(&self, _id: WindowId) -> (i32, i32) {
             (200, 100)
+        }
+        fn set_square_corners(&self, _id: WindowId, square: bool) {
+            self.done.borrow_mut().push(format!("square {square}"));
+        }
+        fn bring_to_front(&self, _id: WindowId) {
+            self.done.borrow_mut().push("front".to_string());
         }
     }
 
@@ -691,9 +740,10 @@ mod tests {
         desk.quick.set(true);
         scene.controller.on_pointer((10, 10)).unwrap();
         assert_eq!(scene.desktop.frame.get(), rect(-7, 0, 494, 267));
-        // The key is up: the window moves on from that place with that size.
+        // The key is up: the window moves on from that place with that size, and its corners are normal again.
         desk.quick.set(false);
         scene.controller.on_pointer((10, 10)).unwrap();
+        assert_eq!(*scene.desktop.done.borrow(), ["square true", "square false"]);
         scene.controller.on_pointer((310, 110)).unwrap();
         assert_eq!(scene.desktop.frame.get(), rect(293, 100, 494, 267));
         scene.controller.finish(false).unwrap();
@@ -778,6 +828,57 @@ mod tests {
         assert_eq!(scene.desktop.frame.get(), rect(73, 219, 814, 607), "a cancel puts it back to the place out of the zone");
         // The bottom zone shows a band, not a window place.
         assert_eq!(zone_picture(Zone::Minimize, area), rect(0, 853, 1920, 187));
+    }
+
+    #[test]
+    fn without_the_content_a_frame_shows_the_place_and_a_zone_makes_the_corners_square() {
+        let mut scene = scene((500, 400), rect(93, 100, 814, 607), false, "Editor");
+        let mut controller = DragController::new(scene.desktop.clone(), scene.engine.clone(), scene.watch.clone(), Vec::new());
+        controller.snap = Some((Rc::new(FakeDesk::default()), Magnet { screen: 0.0, windows: 0.0, resistance: 50.0 }));
+        controller.zones = Some(Zones { on_release: true, threshold: 50, half_screen: true, quarter_corners: true, maximize_on_top: true, minimize_on_bottom: true });
+        let shown = Rc::new(FakeFeedback::default());
+        controller.feedback = Some(shown.clone());
+        controller.bring_to_front = true;
+        controller.show_content = ShowContent { on_move: false, ..ShowContent::default() };
+        scene.controller = Rc::new(controller);
+        scene.registry = ActionRegistry::default();
+        scene.registry.add_module(&WinDragModule { controller: scene.controller.clone() }).unwrap();
+        let done = |scene: &Scene| std::mem::take(&mut *scene.desktop.done.borrow_mut()).into_iter().filter(|line| line == "front" || line.starts_with("square")).collect::<Vec<String>>();
+        // The window stays during the move. The frame is its visible part at the new place.
+        assert_eq!(start(&scene, "EnterWindowMovingMode"), Ok(true));
+        assert_eq!(done(&scene), ["front"]);
+        scene.desktop.pointer.set((530, 360));
+        scene.controller.on_pointer((530, 360)).unwrap();
+        assert_eq!(scene.desktop.frame.get(), rect(93, 100, 814, 607));
+        assert_eq!(shown.last.borrow().clone().unwrap().overlay, Some(rect(130, 60, 800, 600)));
+        // A cancel leaves it there. A release gives it the place of the frame.
+        scene.controller.finish(true).unwrap();
+        assert_eq!(scene.desktop.frame.get(), rect(93, 100, 814, 607));
+        scene.desktop.pointer.set((500, 400));
+        assert_eq!(start(&scene, "EnterWindowMovingMode"), Ok(true));
+        scene.desktop.pointer.set((530, 360));
+        scene.controller.on_pointer((530, 360)).unwrap();
+        lock(&scene.engine).on_event(KeyEvent::release(button()));
+        scene.controller.finish(false).unwrap();
+        assert_eq!(scene.desktop.frame.get(), rect(123, 60, 814, 607));
+        // A resize shows the content here, so the window follows at once.
+        scene.desktop.pointer.set((900, 650));
+        assert_eq!(start(&scene, "EnterWindowResizingMode"), Ok(true));
+        scene.controller.on_pointer((910, 660)).unwrap();
+        assert_eq!((scene.desktop.frame.get().width, shown.last.borrow().clone().unwrap().overlay), (824, None));
+        scene.controller.finish(true).unwrap();
+        // A zone makes the corners square, and the next move gives the corners of the system back.
+        let _ = done(&scene);
+        scene.desktop.pointer.set((500, 400));
+        assert_eq!(start(&scene, "EnterWindowMovingMode"), Ok(true));
+        scene.desktop.pointer.set((5, 500));
+        scene.controller.on_pointer((5, 500)).unwrap();
+        scene.controller.finish(false).unwrap();
+        assert_eq!((scene.desktop.frame.get(), done(&scene)), (rect(-7, 0, 974, 1047), vec!["front".to_string(), "square true".to_string()]));
+        scene.desktop.pointer.set((480, 520));
+        assert_eq!(start(&scene, "EnterWindowMovingMode"), Ok(true));
+        assert_eq!(done(&scene), ["square false", "front"]);
+        scene.controller.finish(true).unwrap();
     }
 
     #[test]

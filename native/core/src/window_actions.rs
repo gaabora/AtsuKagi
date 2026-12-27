@@ -43,6 +43,10 @@ pub trait WindowControl {
     fn set_frame(&self, id: WindowId, frame: Rect) -> Result<(), String>;
     /// The smallest width and height that the window accepts.
     fn min_size(&self, id: WindowId) -> (i32, i32);
+    /// Square corners for a window that fills a zone of the screen, or the corners of the system again. Nothing on a system without round corners.
+    fn set_square_corners(&self, _id: WindowId, _square: bool) {}
+    /// Gives the window the focus, for `BringToFront` of WinDrag.
+    fn bring_to_front(&self, _id: WindowId) {}
 }
 
 /// True when actions may change this window: its class is not in the list of blocked classes.

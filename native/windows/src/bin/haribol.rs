@@ -105,6 +105,8 @@ fn run() -> Result<(), String> {
         let opacity = ini.get("WinDrag", "OverlayOpacity").and_then(|text| text.trim().parse::<i32>().ok()).unwrap_or(80).clamp(0, 255) as u8;
         drags.feedback = Some(Rc::new(DragFeedbackWindows::start(FeedbackLook { color, opacity })));
         drags.show_tip = drag_flag("ShowGeometryTooltip");
+        drags.bring_to_front = ini.get("WinDrag", "BringToFront").is_some_and(|text| !matches!(text.trim().to_ascii_lowercase().as_str(), "0" | "false" | ""));
+        drags.show_content = haribol_core::drag::ShowContent { on_move: drag_flag("ShowWindowContentOnMove"), on_resize: drag_flag("ShowWindowContentOnResize"), on_quick: drag_flag("ShowWindowContentOnQuickPosition") };
     }
     let drags = Rc::new(drags);
     registry.add_module(&WinDragModule { controller: drags.clone() })?;

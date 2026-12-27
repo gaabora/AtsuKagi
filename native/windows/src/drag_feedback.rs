@@ -66,6 +66,7 @@ pub struct FeedbackLook {
 struct Painter {
     look: FeedbackLook,
     zone: Layer,
+    overlay: Layer,
     guides: [Layer; 2],
     tip: Layer,
     shown: Feedback,
@@ -83,6 +84,17 @@ impl Painter {
                     self.zone.show(&canvas, zone.left, zone.top, self.look.opacity);
                 }
                 _ => self.zone.hide(),
+            }
+        }
+        if feedback.overlay != self.shown.overlay {
+            match feedback.overlay {
+                Some(frame) if frame.width > 0 && frame.height > 0 => {
+                    let canvas = Canvas::new(frame.width, frame.height);
+                    canvas.clear();
+                    canvas.fill_round(0.0, 0.0, f64::from(frame.width), f64::from(frame.height), 8.0, color);
+                    self.overlay.show(&canvas, frame.left, frame.top, self.look.opacity);
+                }
+                _ => self.overlay.hide(),
             }
         }
         if feedback.guides != self.shown.guides {
@@ -128,7 +140,7 @@ impl DragFeedbackWindows {
         let (pictures, receiver) = mpsc::channel::<Feedback>();
         let (ready_sender, ready) = mpsc::channel::<u32>();
         let thread = std::thread::spawn(move || unsafe {
-            let mut painter = Painter { look, zone: Layer::new(), guides: [Layer::new(), Layer::new()], tip: Layer::new(), shown: Feedback::default() };
+            let mut painter = Painter { look, zone: Layer::new(), overlay: Layer::new(), guides: [Layer::new(), Layer::new()], tip: Layer::new(), shown: Feedback::default() };
             let mut message = Message::default();
             // The first read of the message queue makes it, so a wake before the first wait is not lost.
             PeekMessageW(&mut message, 0, 0, 0, 0);

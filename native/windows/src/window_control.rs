@@ -8,6 +8,20 @@ use haribol_core::{Rect, WindowId};
 
 pub struct WindowsControl;
 
+const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+const DWMWCP_DEFAULT: i32 = 0;
+const DWMWCP_DONOTROUND: i32 = 1;
+
+#[link(name = "dwmapi")]
+extern "system" {
+    fn DwmSetWindowAttribute(hwnd: Hwnd, attribute: u32, value: *const std::ffi::c_void, size: u32) -> i32;
+}
+
+#[link(name = "user32")]
+extern "system" {
+    fn SetForegroundWindow(hwnd: Hwnd) -> i32;
+}
+
 fn done(result: i32, what: &str) -> Result<(), String> {
     if result != 0 {
         Ok(())
@@ -165,6 +179,16 @@ impl WindowControl for WindowsControl {
             let (width, height) = if answered { (info.points[3].x, info.points[3].y) } else { (0, 0) };
             (if width > 0 { width } else { GetSystemMetrics(SM_CXMINTRACK) }, if height > 0 { height } else { GetSystemMetrics(SM_CYMINTRACK) })
         }
+    }
+
+    fn set_square_corners(&self, id: WindowId, square: bool) {
+        // Windows 11 has round corners. An older Windows does not know the attribute and changes nothing.
+        let mode: i32 = if square { DWMWCP_DONOTROUND } else { DWMWCP_DEFAULT };
+        unsafe { DwmSetWindowAttribute(id as Hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, (&mode as *const i32).cast(), 4) };
+    }
+
+    fn bring_to_front(&self, id: WindowId) {
+        unsafe { SetForegroundWindow(id as Hwnd) };
     }
 }
 
