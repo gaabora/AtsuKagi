@@ -27,6 +27,8 @@ const TIP: &str = "Haribol!";
 const RELOAD_LINE: usize = 1;
 const DISABLE_LINE: usize = 2;
 const EXIT_LINE: usize = 3;
+/// The first line of an action.
+const ACTION_LINE: usize = 10;
 /// While the pointer is over the icon, its place is checked this often.
 const HOVER_CHECK_MS: u64 = 100;
 /// After a longer time without the pointer the window of the user from before is too old.
@@ -112,9 +114,15 @@ fn held_modifiers() -> Vec<&'static str> {
 }
 
 /// The menu at the pointer. Returns the chosen line, or 0.
-fn menu(hwnd: Hwnd, is_suspended: bool) -> usize {
+fn menu(hwnd: Hwnd, lines: &[(&str, &str)], is_suspended: bool) -> usize {
     unsafe {
         let menu = CreatePopupMenu();
+        for (place, (label, _)) in lines.iter().enumerate() {
+            AppendMenuW(menu, 0, ACTION_LINE + place, wide(label).as_ptr());
+        }
+        if !lines.is_empty() {
+            AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+        }
         AppendMenuW(menu, 0, RELOAD_LINE, wide("Reload").as_ptr());
         AppendMenuW(menu, if is_suspended { MF_CHECKED } else { 0 }, DISABLE_LINE, wide("Disable").as_ptr());
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
@@ -144,8 +152,8 @@ fn on_hover(hwnd: Hwnd, shared: &Shared, hovered_at: &mut Option<Instant>) {
 }
 
 impl AppIcon {
-    /// `folder` has the two icon files.
-    pub fn start(events: mpsc::Sender<InputMessage>, folder: PathBuf, actions: IconActions) -> Result<AppIcon, String> {
+    /// `folder` has the two icon files. `lines` are the labels and actions of more lines of the menu.
+    pub fn start(events: mpsc::Sender<InputMessage>, folder: PathBuf, lines: &'static [(&'static str, &'static str)], actions: IconActions) -> Result<AppIcon, String> {
         let shared = Arc::new(Shared { actions: Mutex::new(actions), ..Shared::default() });
         let (thread_shared, (ready_sender, ready)) = (shared.clone(), mpsc::channel::<Option<u32>>());
         let thread = std::thread::spawn(move || unsafe {
@@ -175,11 +183,15 @@ impl AppIcon {
                         (WM_QUIT, _) => break 'run,
                         (ICON_MESSAGE, event) if message.hwnd == hwnd => match event {
                             WM_RBUTTONUP => {
-                                match menu(hwnd, shared.is_suspended.load(Ordering::Relaxed)) {
+                                match menu(hwnd, lines, shared.is_suspended.load(Ordering::Relaxed)) {
                                     RELOAD_LINE => send(AppIconEvent::Reload),
                                     DISABLE_LINE => send(AppIconEvent::Suspend),
                                     EXIT_LINE => send(AppIconEvent::Exit),
-                                    _ => {}
+                                    line => {
+                                        if let Some((_, action)) = line.checked_sub(ACTION_LINE).and_then(|place| lines.get(place)) {
+                                            send(AppIconEvent::Action(action.to_string()));
+                                        }
+                                    }
                                 }
                                 None
                             }

@@ -22,9 +22,10 @@ use haribol_core::runtime::{AppModule, Runtime, SharedEngine};
 use haribol_core::window_actions::{may_change, parse_border_color, parse_classes, Borders, WindowControl, WindowManagerModule};
 use haribol_windows::drag_feedback::{DragFeedbackWindows, FeedbackLook};
 use haribol_windows::dock_window::{settings_of, DockEvent, DockScene, DockWindow};
-use haribol_windows::input::{next_message, send_mask, tap_key, InputHooks, InputMessage, WindowsKeySender, WindowsPointerWatch};
+use haribol_windows::input::{next_message, send_events, send_mask, tap_key, InputHooks, InputMessage, WindowsKeySender, WindowsPointerWatch};
 use haribol_core::dock::MenuChoice;
 use haribol_core::resize_dialog::{ResizeDialogModule, ResizeSettings};
+use haribol_core::swap_rules::SwapModule;
 use haribol_core::stash::{StashCommand, StashModule};
 use haribol_core::text_locale::TextLocaleModule;
 use haribol_windows::stash_window::{StashOptions, StashWindows};
@@ -143,11 +144,21 @@ impl Chord {
 const NO_SETTINGS_WINDOW: &str = "The settings window is not in this version yet. The settings are in config.ini.";
 
 const APP_NAME: &str = "Haribol!";
+/// Actions with their own line in the menu of the icon in the tray.
+const ICON_LINES: &[(&str, &str)] = &[("Key rules on/off", "ToggleSwapRules")];
 /// The wheel over the icon in the tray runs its action not more often than this.
 const WHEEL_PAUSE: Duration = Duration::from_millis(50);
 
 /// Two direction keys name a corner. Wait this long for the second one.
 const CHORD_MS: u64 = 70;
+
+/// Sends the releases of keys that a rule held down and that is off now.
+fn send_waiting(engine: &SharedEngine) {
+    let events = lock(engine).take_waiting();
+    if let Err(problem) = send_events(&events) {
+        eprintln!("key rules: {problem}");
+    }
+}
 
 /// The text in front of the switch keys of Workspaces.
 fn switch_modifier_of(ini: &Ini) -> String {
@@ -330,6 +341,13 @@ fn run() -> Result<bool, String> {
         None => Rc::new(|_| {}),
     };
     registry.add_module(&StashModule { send: send_to_stash })?;
+    registry.add_module(&SwapModule { engine: engine.clone(), notices: notices.clone() })?;
+    if live {
+        lock(&engine).active_program = Some(std::sync::Arc::new(haribol_windows::workspace_windows::active_program));
+        for problem in haribol_core::swap_rules::load(&engine, &ini) {
+            println!("{problem}");
+        }
+    }
     // The settings are read at each opening, so a change of the config file counts.
     let (resize_dialog, resize_config) = (haribol_windows::resize_dialog::ResizeDialog::default(), current.clone());
     registry.add_module(&ResizeDialogModule { control: control.clone(), blocked_classes: blocked_classes.clone(), toggle: Rc::new(move |window| {
@@ -468,7 +486,7 @@ fn run() -> Result<bool, String> {
     haribol_windows::config_watch::start(std::path::PathBuf::from(config_path), sender.clone());
     // The icon of Haribol itself. Its wheel hotkeys work only while the pointer is over it.
     let icon_actions = haribol_core::tray_clicks::read(&ini);
-    let app_icon = if live { Some(AppIcon::start(sender.clone(), project_folder.join("assets"), icon_actions.clone())?) } else { None };
+    let app_icon = if live { Some(AppIcon::start(sender.clone(), project_folder.join("assets"), ICON_LINES, icon_actions.clone())?) } else { None };
     let mut icon_wheel: HashMap<haribol_core::input::BindingId, String> = HashMap::new();
     let icon_engine = engine.clone();
     let bind_icon_wheel = |wheel: &mut HashMap<haribol_core::input::BindingId, String>, actions: &haribol_core::tray_clicks::IconActions| {
@@ -583,6 +601,7 @@ fn run() -> Result<bool, String> {
             InputMessage::Pointer(x, y) => drags.on_pointer((x, y)),
             InputMessage::CaptureEnded(cancelled) => drags.finish(cancelled),
             InputMessage::Foreground(id) => {
+                lock(&chord.engine).leave_programs();
                 borders.follow(Some(id).filter(has_active_border));
                 switcher.borrow_mut().on_foreground(id);
                 Ok(())
@@ -617,6 +636,11 @@ fn run() -> Result<bool, String> {
                         println!("config: read again, {} hotkeys subscribed, {} skipped", runtime.bound_count(), skipped.len());
                         for line in &skipped {
                             println!("  skipped: {line}");
+                        }
+                    }
+                    if live && !(is_same("SwapButtonsHandler") && is_app_same) {
+                        for problem in haribol_core::swap_rules::load(&chord.engine, &fresh) {
+                            println!("{problem}");
                         }
                     }
                     let icon_actions = haribol_core::tray_clicks::read(&fresh);
@@ -988,6 +1012,7 @@ fn run() -> Result<bool, String> {
             }
             None => {}
         }
+        send_waiting(&chord.engine);
         if is_settings_new {
             let settings = OverviewSettings::read(|section, key| current.borrow().get(section, key).map(str::to_string));
             if let Some((_, magnet)) = &drags.snap {
@@ -1027,6 +1052,9 @@ fn run() -> Result<bool, String> {
             eprintln!("{problem}");
         }
     }
+    // No key stays down by a rule after the end.
+    lock(&chord.engine).set_mappings(Vec::new());
+    send_waiting(&chord.engine);
     if live {
         // Every window comes back to the screen. The workspaces stay known for the next start.
         switcher.borrow_mut().show_all();

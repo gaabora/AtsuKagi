@@ -5,6 +5,7 @@
 
 use crate::hotkey::{Hotkey, Side};
 use crate::keys::{Key, ModifierKind};
+use crate::swap_rules::Mapping;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -51,6 +52,16 @@ pub struct Outcome {
     pub replay: Option<Key>,
     /// A capture ended with this event.
     pub capture: Option<CaptureEnd>,
+    /// The user pressed a key that a rule changes. Send these keys in its place, in this order.
+    pub send: Vec<KeyEvent>,
+}
+
+/// A key that a rule changed when it went down. It keeps its new key until the release.
+struct Changed {
+    logical: Key,
+    apps: Vec<String>,
+    /// The programs saw the press of the new key.
+    is_sent: bool,
 }
 
 /// How a capture ended.
@@ -83,6 +94,14 @@ pub struct InputEngine {
     suspended: bool,
     /// The end key and the cancel key of the action that runs until the release of its hotkey key, for example a window drag.
     capture: Option<(Key, Key)>,
+    /// The changed keys of the Swap Buttons Handler.
+    mappings: Vec<Mapping>,
+    mappings_paused: bool,
+    changed: BTreeMap<Key, Changed>,
+    /// Tells the file name of the active program in lower case, for the rules of some programs.
+    pub active_program: Option<Arc<dyn Fn() -> String + Send + Sync>>,
+    /// Releases that no key event brought: a rule went off while its key was down.
+    waiting: Vec<KeyEvent>,
 }
 
 const KINDS: [ModifierKind; 4] = [ModifierKind::Ctrl, ModifierKind::Shift, ModifierKind::Alt, ModifierKind::Win];
@@ -121,6 +140,7 @@ impl InputEngine {
     pub fn set_suspended(&mut self, suspended: bool) {
         self.suspended = suspended;
         if suspended {
+            self.release_changed(|_| true);
             self.armed.clear();
         }
     }
@@ -150,6 +170,7 @@ impl InputEngine {
         self.armed.clear();
         self.prefixes.clear();
         self.capture = None;
+        self.changed.clear();
     }
 
     /// Starts a capture: the release of `end` or a press of `cancel` ends it, and the outcome of that event tells how. The press and release of `cancel` do not reach the programs.
@@ -171,8 +192,99 @@ impl InputEngine {
         self.capture.is_some()
     }
 
+    /// New rules of the Swap Buttons Handler. Keys that are down by an old rule go up.
+    pub fn set_mappings(&mut self, mappings: Vec<Mapping>) {
+        self.release_changed(|_| true);
+        self.mappings = mappings;
+    }
+
+    /// Turns all rules off, or on again. Answers true when they are off now.
+    pub fn toggle_mappings(&mut self) -> bool {
+        self.release_changed(|_| true);
+        self.mappings_paused = !self.mappings_paused;
+        self.mappings_paused
+    }
+
+    /// Another program is active: a key that is down by a rule of other programs goes up.
+    pub fn leave_programs(&mut self) {
+        if self.changed.values().any(|changed| !changed.apps.is_empty()) {
+            let program = self.active_program.as_ref().map(|active| active()).unwrap_or_default();
+            self.release_changed(|changed| !changed.apps.is_empty() && !changed.apps.contains(&program));
+        }
+    }
+
+    /// The releases that must be sent now. The backend asks after each change of the rules, the suspended state and the active program.
+    pub fn take_waiting(&mut self) -> Vec<KeyEvent> {
+        std::mem::take(&mut self.waiting)
+    }
+
+    fn release_changed(&mut self, is_over: impl Fn(&Changed) -> bool) {
+        let over: Vec<Key> = self.changed.iter().filter(|(_, changed)| is_over(changed)).map(|(key, _)| *key).collect();
+        for key in over {
+            if let Some(changed) = self.changed.remove(&key) {
+                self.held.remove(&changed.logical);
+                self.blocked.remove(&changed.logical);
+                if changed.is_sent {
+                    self.waiting.push(KeyEvent::release(changed.logical));
+                }
+            }
+        }
+    }
+
+    /// The new key of a pressed key, with the programs of the rule.
+    fn mapping_of(&self, key: Key) -> Option<(Key, Vec<String>)> {
+        if self.suspended || self.mappings_paused || !self.mappings.iter().any(|mapping| mapping.physical == key) {
+            return None;
+        }
+        let mut program = None;
+        let mapping = self.mappings.iter().filter(|mapping| mapping.physical == key).find(|mapping| {
+            mapping.apps.is_empty() || mapping.apps.contains(program.get_or_insert_with(|| self.active_program.as_ref().map(|active| active()).unwrap_or_default()))
+        })?;
+        Some((mapping.logical, mapping.apps.clone()))
+    }
+
+    /// The backend gives each key event of the user here. The hotkeys see the changed keys.
     pub fn on_event(&mut self, event: KeyEvent) -> Outcome {
-        if let Some((end, cancel)) = self.capture {
+        let key = event.key;
+        if !event.pressed {
+            let Some(changed) = self.changed.remove(&key) else { return self.on_logical(event) };
+            let mut outcome = self.on_logical(KeyEvent::release(changed.logical));
+            // The programs get the release of each press that they saw, and nothing of the key that the user really released.
+            if changed.is_sent {
+                outcome.send.push(KeyEvent::release(changed.logical));
+            }
+            outcome.block = true;
+            return outcome;
+        }
+        let known = self.changed.get(&key).map(|changed| (changed.logical, changed.apps.clone()));
+        let is_repeat = known.is_some();
+        let Some((logical, apps)) = known.or_else(|| self.mapping_of(key)) else { return self.on_logical(event) };
+        if is_repeat && logical.is_wheel() {
+            return Outcome { block: true, ..Outcome::default() };
+        }
+        let mut outcome = self.on_logical(KeyEvent::press(logical));
+        let is_sent = !outcome.block;
+        if is_sent {
+            outcome.send.push(KeyEvent::press(logical));
+        }
+        outcome.block = true;
+        if key.is_wheel() {
+            // A wheel step has no release, so it is a whole press.
+            let released = self.on_logical(KeyEvent::release(logical));
+            outcome.fired.extend(released.fired);
+            outcome.replay = outcome.replay.or(released.replay);
+            outcome.capture = outcome.capture.or(released.capture);
+            if is_sent {
+                outcome.send.push(KeyEvent::release(logical));
+            }
+        } else {
+            let is_sent = is_sent || self.changed.get(&key).is_some_and(|changed| changed.is_sent);
+            self.changed.insert(key, Changed { logical, apps, is_sent });
+        }
+        outcome
+    }
+
+    fn on_logical(&mut self, event: KeyEvent) -> Outcome {        if let Some((end, cancel)) = self.capture {
             if event.pressed && event.key == cancel {
                 self.capture = None;
                 self.held.insert(cancel);
@@ -514,6 +626,50 @@ mod tests {
         assert_eq!(fired(&press(&mut engine, "WheelUp")), [2]);
         is_there.store(false, std::sync::atomic::Ordering::Relaxed);
         assert_eq!(fired(&press(&mut engine, "WheelUp")), [1]);
+    }
+
+    fn mapping(physical: &str, logical: &str, apps: &[&str]) -> Mapping {
+        Mapping { physical: key(physical), logical: key(logical), apps: apps.iter().map(|app| app.to_string()).collect() }
+    }
+
+    #[test]
+    fn hotkeys_and_programs_see_the_changed_key() {
+        let mut engine = engine(&["^XButton2", "~F14", "F20"]);
+        engine.set_mappings(vec![mapping("XButton1", "XButton2", &[]), mapping("XButton2", "XButton1", &[]), mapping("F13", "F14", &[]), mapping("WheelUp", "F20", &[]), mapping("WheelDown", "F21", &[]), mapping("F22", "WheelLeft", &[])]);
+        assert_eq!(press(&mut engine, "XButton1"), Outcome { block: true, send: vec![KeyEvent::press(key("XButton2"))], ..Outcome::default() });
+        assert_eq!(release(&mut engine, "XButton1"), Outcome { block: true, send: vec![KeyEvent::release(key("XButton2"))], ..Outcome::default() });
+        press(&mut engine, "LCtrl");
+        let outcome = press(&mut engine, "XButton1");
+        assert!(outcome.fired == [1] && outcome.block && outcome.send.is_empty() && engine.is_held(key("XButton2")));
+        assert_eq!(release(&mut engine, "XButton1"), Outcome { block: true, ..Outcome::default() });
+        release(&mut engine, "LCtrl");
+        let outcome = press(&mut engine, "F13");
+        assert_eq!((outcome.fired, outcome.send), (vec![2], vec![KeyEvent::press(key("F14"))]), "a hotkey with ~ lets the changed key through");
+        release(&mut engine, "F13");
+        assert_eq!((press(&mut engine, "WheelUp").fired, press(&mut engine, "WheelUp").fired), (vec![3], vec![3]));
+        assert_eq!(press(&mut engine, "WheelDown").send, [KeyEvent::press(key("F21")), KeyEvent::release(key("F21"))]);
+        assert_eq!((press(&mut engine, "F22").send.len(), press(&mut engine, "F22").send.len()), (1, 0), "a held key makes one wheel step");
+    }
+
+    #[test]
+    fn a_rule_that_goes_off_releases_its_key() {
+        let mut engine = engine(&[]);
+        let program = Arc::new(std::sync::Mutex::new("editor.exe".to_string()));
+        let active = program.clone();
+        engine.active_program = Some(Arc::new(move || active.lock().unwrap().clone()));
+        engine.set_mappings(vec![mapping("F13", "F14", &["editor.exe"]), mapping("F15", "F16", &[])]);
+        press(&mut engine, "F13");
+        press(&mut engine, "F15");
+        *program.lock().unwrap() = "mail.exe".to_string();
+        engine.leave_programs();
+        assert_eq!(engine.take_waiting(), [KeyEvent::release(key("F14"))]);
+        assert_eq!(release(&mut engine, "F13"), Outcome::default(), "nothing is left of the rule");
+        assert_eq!(press(&mut engine, "F13"), Outcome::default(), "the rule is not for this program");
+        engine.set_suspended(true);
+        assert_eq!((engine.take_waiting(), press(&mut engine, "F15")), (vec![KeyEvent::release(key("F16"))], Outcome::default()));
+        engine.set_suspended(false);
+        assert!(engine.toggle_mappings() && press(&mut engine, "F15").send.is_empty() && !engine.toggle_mappings());
+        assert_eq!(press(&mut engine, "F15").send.len(), 1);
     }
 
     #[test]

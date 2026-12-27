@@ -99,6 +99,12 @@ fn is_class_in(hwnd: Hwnd, lists: &[&[&str]]) -> bool {
     lists.iter().any(|list| list.contains(&class.as_str()))
 }
 
+/// The file name of the program of the active window in lower case, or an empty text.
+pub fn active_program() -> String {
+    let hwnd = unsafe { GetForegroundWindow() };
+    haribol_core::window_patterns::WindowReader::program(&WindowsReader, hwnd as WindowId).to_lowercase()
+}
+
 /// The taskbar, or the window with the icons that do not fit in it.
 pub fn is_taskbar_window(id: WindowId) -> bool {
     is_class_in(id as Hwnd, &[&TASKBAR, &TRAY])

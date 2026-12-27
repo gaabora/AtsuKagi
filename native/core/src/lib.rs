@@ -28,6 +28,7 @@ pub mod snap;
 pub mod stash;
 pub mod window_color;
 pub mod window_patterns;
+pub mod swap_rules;
 pub mod text_locale;
 pub mod tray;
 pub mod tray_clicks;

@@ -142,6 +142,10 @@ fn handle(key: Key, pressed: bool) -> bool {
         if state.observe {
             return false;
         }
+        // The changed key goes out from here and not from the main thread, so an action that runs never delays a button.
+        if let Err(problem) = send_events(&outcome.send) {
+            eprintln!("key rules: {problem}");
+        }
         if let Some(end) = outcome.capture {
             let _ = state.sender.send(InputMessage::CaptureEnded(end == CaptureEnd::Cancelled));
         }
@@ -301,6 +305,12 @@ fn send(inputs: &[Input]) -> Result<(), String> {
     } else {
         Err(format!("Windows took only {sent} of {} input events", inputs.len()))
     }
+}
+
+/// Sends presses and releases of keys, for the rules that change keys.
+pub fn send_events(events: &[KeyEvent]) -> Result<(), String> {
+    let inputs: Vec<Input> = events.iter().filter_map(|event| key_input(event.key, event.pressed)).collect();
+    send(&inputs)
 }
 
 fn mask_inputs() -> [Input; 2] {
