@@ -7,6 +7,7 @@ use crate::config::Ini;
 use crate::descriptions::{default_hotkeys, Descriptions, GENERAL};
 use crate::hotkey_settings::{self, action_problems, problem_list, HotkeySave};
 use crate::json::{object, Json};
+use crate::swap_rules;
 use crate::window_lists;
 
 /// The section with the debug level of single plugins.
@@ -61,6 +62,8 @@ pub struct Now<'a> {
     pub is_running: &'a dyn Fn(&str) -> bool,
     /// False for a text with letters that the config file cannot keep.
     pub can_keep: &'a dyn Fn(&str) -> bool,
+    /// The user turned all key rules off for now.
+    pub are_rules_paused: bool,
 }
 
 /// One value of a call as text. The page sends some numbers as numbers and some as text.
@@ -159,6 +162,8 @@ impl Now<'_> {
             "RemoveHotkey" => hotkey_settings::remove(&text(0), self),
             "SaveWindowList" => window_lists::save(&text(0), &text(1), &text(2), self),
             "DeleteWindowList" => window_lists::delete(&text(0), self),
+            "GetSwapRules" => Ok(swap_rules::saved_rules(self).into()),
+            "SaveSwapRules" => swap_rules::save(&text(0), self),
             _ => return None,
         };
         Some(outcome.unwrap_or_else(|problem| failure(&problem).into()))
@@ -240,7 +245,7 @@ mod tests {
         let mut registry = ActionRegistry::default();
         registry.add_module(&Known).unwrap();
         let arguments: Vec<Json> = arguments.iter().map(|text| Json::from(*text)).collect();
-        Now { ini: &Ini::parse(ini), registry: &registry, descriptions: &descriptions, is_running: &|_| true, can_keep: &|_| true }.call(name, &arguments).unwrap()
+        Now { ini: &Ini::parse(ini), registry: &registry, descriptions: &descriptions, is_running: &|_| true, can_keep: &|_| true, are_rules_paused: false }.call(name, &arguments).unwrap()
     }
 
     fn problem(outcome: &Outcome) -> &str {
@@ -304,12 +309,28 @@ mod tests {
     }
 
     #[test]
+    fn key_rules_are_saved_only_when_all_are_good() {
+        let ini = "[GENERAL]\nSuspendAppHotkey=^#!Esc\n[HOTKEYS]\nXButton1=RemapKeyTo(F13)\nCapsLock & XButton2=RemapKeyTo(F14)\n[SwapButtonsHandler]\nRules=[{\"from\":\"XButton1\",\"to\":\"XButton1\"}]\n";
+        let shown = call(ini, "GetSwapRules", &[]).reply;
+        assert_eq!((shown.get("ok"), shown.get("paused"), shown.text_of("suspendHotkey"), shown.text_of("error")), (Some(&true.into()), Some(&false.into()), "^#!Esc", ""));
+        assert_eq!(shown.get("rules").unwrap().list().unwrap()[0].get("errors").unwrap().write(), "[\"A key cannot be changed to itself.\"]");
+        let bad = call(ini, "SaveSwapRules", &["{\"rules\":[{\"from\":\"a\",\"to\":\"\"}]}"]);
+        assert_eq!(problem(&bad), "Nothing was saved. Fix the rules marked in red.");
+        let good = call(ini, "SaveSwapRules", &["{\"rules\":[{\"from\":\"XButton1\",\"to\":\"XButton2\",\"mode\":\"remap\",\"apps\":[\"Игра.exe\"]}]}"]);
+        assert_eq!(good.changes, [Change::new("SwapButtonsHandler", "Rules", Some("[{\"from\":\"XButton1\",\"to\":\"XButton2\",\"mode\":\"remap\",\"apps\":[\"\\u0438\\u0433\\u0440\\u0430.exe\"],\"enabled\":true}]"))]);
+        let warnings = good.reply.get("rules").unwrap().list().unwrap()[0].get("warnings").unwrap().write();
+        assert!(warnings.contains("already changes this key with RemapKeyTo(F13)") && warnings.contains("stops working in these programs") && warnings.contains("CapsLock & XButton2 uses a changed key"), "{warnings}");
+        assert_eq!(problem(&call(ini, "SaveSwapRules", &["["])), "The rules are not valid JSON.");
+        assert_eq!(problem(&call(ini, "SaveSwapRules", &["{}"])), "The rules are missing.");
+    }
+
+    #[test]
     fn the_state_has_every_part_that_the_page_reads() {
         let descriptions = Descriptions::read(&Layouts::default()).unwrap();
         let mut registry = ActionRegistry::default();
         registry.add_module(&Known).unwrap();
         let ini = Ini::parse("[GENERAL]\nDebugLevel=2\nDisabledPlugins=Clipboard\n[PLUGIN_DEBUG]\nWinDrag=4\nWorkspaces=9\n[HOTKEYS]\n#F1=RemapKeyTo(F13)\n");
-        let state = Now { ini: &ini, registry: &registry, descriptions: &descriptions, is_running: &|name| name != "Clipboard", can_keep: &|_| true }.state(vec![("theme", "dark".into())]);
+        let state = Now { ini: &ini, registry: &registry, descriptions: &descriptions, is_running: &|name| name != "Clipboard", can_keep: &|_| true, are_rules_paused: false }.state(vec![("theme", "dark".into())]);
         let plugins = state.get("plugins").unwrap();
         assert_eq!((plugins.get("disabled").unwrap().write().as_str(), plugins.get("debugLevels").unwrap().write().as_str(), plugins.number_of("globalDebugLevel")), ("[\"Clipboard\"]", "{\"WinDrag\":4}", Some(2.0)));
         assert!(plugins.get("available").unwrap().write().contains("Clipboard"));

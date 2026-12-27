@@ -654,6 +654,9 @@ fn run() -> Result<bool, String> {
     // The config as it was at the start tells which plugins run.
     let started = ini.clone();
     let mut settings_host = page_places.clone().filter(|_| live).map(|places| SettingsHost::new(config_path, places, sender.clone(), engine.clone(), Box::new(move |name| is_plugin_on(&started, name))));
+    if let Some(host) = settings_host.as_mut().filter(|_| is_on("Automations")) {
+        host.automations = Some(automations.clone());
+    }
     let mut was_suspended = false;
     let _hooks = InputHooks::start(engine, sender, !live)?;
     let has_active_border = |id: &WindowId| may_change(control.as_ref(), &blocked_classes, *id) && can_show_active_border(*id);
@@ -1282,6 +1285,9 @@ fn run() -> Result<bool, String> {
                 }
             }
             None => {}
+        }
+        if let Some(host) = settings_host.as_mut() {
+            host.look_at_colors();
         }
         send_waiting(&chord.engine);
         if is_settings_new {

@@ -233,6 +233,10 @@ impl InputEngine {
         self.mappings_paused
     }
 
+    pub fn are_mappings_paused(&self) -> bool {
+        self.mappings_paused
+    }
+
     /// Another program is active: a key that is down by a rule of other programs goes up.
     pub fn leave_programs(&mut self) {
         if self.changed.values().any(|changed| !changed.apps.is_empty()) {

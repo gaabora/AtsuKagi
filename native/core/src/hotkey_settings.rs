@@ -340,7 +340,7 @@ mod tests {
         let mut registry = ActionRegistry::default();
         registry.add_module(&Known).unwrap();
         let descriptions = Descriptions::read(&Layouts::default()).unwrap();
-        work(&Now { ini: &Ini::parse(ini), registry: &registry, descriptions: &descriptions, is_running: &|_| true, can_keep: &|_| true })
+        work(&Now { ini: &Ini::parse(ini), registry: &registry, descriptions: &descriptions, is_running: &|_| true, can_keep: &|_| true, are_rules_paused: false })
     }
 
     const INI: &str = "[HOTKEYS]\n^!a=ToggleWindowOnTop()\nF1=RemapKeyTo(F13)\nSpace=RemapKeyTo(F14)\n[HOTKEY_EXCLUSIONS]\n^!a={\"check\":\"auto\",\"lists\":[\"Global\"],\"windows\":[]}\n";

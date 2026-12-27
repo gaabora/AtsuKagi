@@ -4,8 +4,9 @@
 use crate::action_text::Param;
 use crate::actions::{Action, ActionRegistry, ActionResult, Module, Trigger as ActionTrigger};
 use crate::clipboard_files::{state_of, write_whole, FileState};
-use crate::cron::{end_of_day, Schedule};
-use crate::json::Json;
+use crate::cron::{end_of_day, time_digits, Schedule};
+use crate::json::{object, Json};
+use crate::settings_page::{failure, success};
 use crate::keys::Key;
 use crate::window_patterns::WindowReader;
 use crate::WindowId;
@@ -375,6 +376,40 @@ fn read_automation(raw: &Json, registry: &ActionRegistry) -> Automation {
     automation
 }
 
+/// Reads all records. An ID that is there two times is a problem of the later record.
+fn read_records(records: &[Json], registry: &ActionRegistry) -> Vec<Automation> {
+    let mut known = HashSet::new();
+    records.iter().map(|raw| {
+        let mut automation = read_automation(raw, registry);
+        if !automation.id.is_empty() && !known.insert(automation.id.clone()) {
+            automation.problems.push(format!("Duplicate automation ID: {}", automation.id));
+        }
+        automation
+    }).collect()
+}
+
+/// A record with exactly the fields of the file, for the page and for a save of the page.
+fn clean(raw: &Json, automation: &Automation) -> Json {
+    let list = |name: &str| raw.get(name).filter(|value| value.list().is_some()).cloned().unwrap_or(Json::List(Vec::new()));
+    let options = object([("catchUp", automation.catch_up.into()), ("conditionMode", if automation.on_enter { "on-enter" } else { "each-trigger" }.into()), ("logRuns", automation.logs_runs.into()), ("notifyOnError", automation.notifies.into()), ("showInTray", automation.in_tray.into())]);
+    object([("id", automation.id.as_str().into()), ("name", automation.name.as_str().into()), ("enabled", automation.runs().into()), ("triggers", list("triggers")), ("conditions", list("conditions")), ("action", automation.action.as_str().into()), ("options", options)])
+}
+
+fn page_records(records: &[Json], automations: &[Automation]) -> Json {
+    records.iter().zip(automations).map(|(raw, automation)| {
+        let mut record = clean(raw, automation);
+        if let Json::Object(fields) = &mut record {
+            fields.push(("validationErrors".to_string(), Json::List(automation.problems.iter().map(|problem| problem.as_str().into()).collect())));
+        }
+        record
+    }).collect::<Vec<_>>().into()
+}
+
+/// The calls of the settings page that `Automations::page_call` answers.
+pub fn is_page_call(name: &str) -> bool {
+    matches!(name, "GetAutomations" | "SaveAutomations" | "RunAutomation" | "TestAutomationAction" | "EnableAutomation" | "DisableAutomation" | "ToggleAutomation" | "ShowLowBatteryOsd" | "ShowTimeUntilSleep")
+}
+
 /// The list of the raw records of the file.
 fn records_of(root: &Json) -> Result<&[Json], String> {
     if root.number_of("schemaVersion") != Some(1.0) {
@@ -397,11 +432,13 @@ struct RunState {
     is_running: bool,
     conditions_pass: bool,
     triggers: HashMap<String, TriggerState>,
+    /// The start time of the last run and what came out of it.
+    last_result: Option<(i64, Result<(), String>)>,
 }
 
 impl Default for RunState {
     fn default() -> RunState {
-        RunState { is_armed: true, is_running: false, conditions_pass: false, triggers: HashMap::new() }
+        RunState { is_armed: true, is_running: false, conditions_pass: false, triggers: HashMap::new(), last_result: None }
     }
 }
 
@@ -552,14 +589,7 @@ impl Automations {
 
     fn read(&self, registry: &ActionRegistry) -> Result<Vec<Automation>, String> {
         let root = self.raw()?;
-        let mut known = HashSet::new();
-        Ok(records_of(&root)?.iter().map(|raw| {
-            let mut automation = read_automation(raw, registry);
-            if !automation.id.is_empty() && !known.insert(automation.id.clone()) {
-                automation.problems.push(format!("Duplicate automation ID: {}", automation.id));
-            }
-            automation
-        }).collect())
+        Ok(read_records(records_of(&root)?, registry))
     }
 
     /// The battery now. A new sample is taken after `BatterySampleIntervalMs`.
@@ -705,6 +735,7 @@ impl Automations {
     fn execute(&self, automation: &Automation, registry: &ActionRegistry) -> ActionResult {
         let set_running = |is_running: bool| self.state.borrow_mut().runs.entry(automation.id.clone()).or_default().is_running = is_running;
         set_running(true);
+        let started = self.system.local_time();
         let result = registry.run(&automation.action, &ActionTrigger::default());
         set_running(false);
         if automation.logs_runs {
@@ -717,6 +748,7 @@ impl Automations {
         let ticks = self.system.ticks();
         let mut state = self.state.borrow_mut();
         let run = state.runs.entry(automation.id.clone()).or_default();
+        run.last_result = Some((started, result.clone().map(|_| ())));
         for trigger in &automation.triggers {
             if let When::Interval(period) = trigger.when {
                 let known = run.trigger(trigger, ticks);
@@ -742,7 +774,6 @@ impl Automations {
         }
         self.check_free(&automation)?;
         if !self.all_pass(&automation, false) {
-            self.system.note(&format!("Automation {}", automation.name), "Its conditions are not met", 4000);
             return Ok(false);
         }
         self.execute(&automation, registry).map(|_| true)
@@ -783,6 +814,82 @@ impl Automations {
         write_whole(&self.path, root.write_lines().as_bytes())?;
         self.refresh(registry);
         Ok(is_enabled)
+    }
+
+    /// The records of the file for the settings page, and what is known of them now.
+    fn page_state(&self, registry: &ActionRegistry) -> Json {
+        self.refresh(registry);
+        let read = if state_of(&self.path).is_none() { Ok(Vec::new()) } else { self.raw().and_then(|root| records_of(&root).map(<[Json]>::to_vec)) };
+        let (records, problem) = read.map_or_else(|problem| (Vec::new(), Some(problem)), |records| (records, None));
+        let mut state = vec![("schemaVersion", 1.into()), ("automations", page_records(&records, &read_records(&records, registry))), ("runtime", self.runtime()), ("availableActions", Json::List(registry.names().into_iter().map(|(_, name)| name.into()).collect()))];
+        state.extend(problem.map(|problem| ("loadError", problem.into())));
+        success(state)
+    }
+
+    fn runtime(&self) -> Json {
+        let now = self.system.local_time();
+        let automations = self.state.borrow().automations.clone();
+        let next: Vec<Option<i64>> = automations.iter().map(|automation| if automation.runs() { self.next_run(automation).map(|time| (time - now).max(0)) } else { None }).collect();
+        let due = |seconds: Option<i64>| {
+            let mut fields = vec![("known".to_string(), Json::from(seconds.is_some()))];
+            fields.extend(seconds.map(|seconds| ("secondsUntil".to_string(), Json::from(seconds as f64))));
+            fields
+        };
+        let first = automations.iter().zip(&next).filter_map(|(automation, seconds)| seconds.map(|seconds| (seconds, automation))).min_by_key(|(seconds, _)| *seconds);
+        let mut first_due = due(first.map(|(seconds, _)| seconds));
+        first_due.extend(first.map(|(_, automation)| ("name".to_string(), automation.name.as_str().into())));
+        let battery = self.battery(false).map_or(Json::Object(Vec::new()), |battery| object([("hasBattery", battery.has_battery.into()), ("percent", battery.percent.unwrap_or(-1).into()), ("charging", battery.is_charging.into()), ("powerSource", battery.source.name().into())]));
+        let state = self.state.borrow();
+        let runs = automations.iter().zip(&next).map(|(automation, seconds)| {
+            let run = state.runs.get(&automation.id);
+            let result = run.and_then(|run| run.last_result.as_ref()).map_or(Vec::new(), |(time, result)| {
+                let mut fields = vec![("time".to_string(), Json::from(time_digits(*time))), ("ok".to_string(), result.is_ok().into())];
+                fields.extend(result.as_ref().err().map(|problem| ("error".to_string(), problem.as_str().into())));
+                fields
+            });
+            (automation.id.clone(), object([("running", run.is_some_and(|run| run.is_running).into()), ("lastResult", Json::Object(result)), ("nextDue", Json::Object(due(*seconds)))]))
+        }).collect();
+        object([("running", self.is_scheduler_on().into()), ("battery", battery), ("nextDue", Json::Object(first_due)), ("automations", Json::Object(runs))])
+    }
+
+    /// Writes the records of the page, only when all of them are good.
+    fn save(&self, payload: &str, registry: &ActionRegistry) -> Result<Json, String> {
+        let root = Json::parse(payload)?;
+        if text_of(root.get("schemaVersion")) != "1" {
+            return Err("Unsupported automation data schema".to_string());
+        }
+        let records = root.get("automations").and_then(Json::list).ok_or("Automation data must contain an automations array")?;
+        let automations = read_records(records, registry);
+        let problems: Vec<Json> = automations.iter().enumerate().filter(|(_, automation)| !automation.problems.is_empty()).map(|(place, automation)| object([("index", (place as u64).into()), ("id", automation.id.as_str().into()), ("errors", Json::List(automation.problems.iter().map(|problem| problem.as_str().into()).collect()))])).collect();
+        if !problems.is_empty() {
+            return Ok(object([("ok", false.into()), ("error", "Automation validation failed".into()), ("problems", problems.into())]));
+        }
+        // The page shows a damaged file as an empty list. A save would lose its records, so the file stays under another name.
+        if state_of(&self.path).is_some() && self.raw().and_then(|root| records_of(&root).map(|_| ())).is_err() {
+            std::fs::copy(&self.path, self.path.with_extension("json.damaged")).map_err(|error| format!("cannot keep the damaged {}: {error}", self.path.display()))?;
+        }
+        let kept: Vec<Json> = records.iter().zip(&automations).map(|(raw, automation)| clean(raw, automation)).collect();
+        write_whole(&self.path, object([("schemaVersion", 1.into()), ("automations", kept.into())]).write_lines().as_bytes())?;
+        self.refresh(registry);
+        Ok(success(vec![("automations", page_records(records, &automations))]))
+    }
+
+    /// Answers a call of the settings page, see `is_page_call`.
+    pub fn page_call(&self, name: &str, arguments: &[Json], registry: &ActionRegistry) -> Json {
+        let text = text_of(arguments.first());
+        let enabled = |is_enabled: bool| success(vec![("enabled", is_enabled.into())]);
+        let answer = match name {
+            "GetAutomations" => Ok(self.page_state(registry)),
+            "SaveAutomations" => self.save(&text, registry),
+            "RunAutomation" => self.run(&text, registry).map(|is_run| if is_run { success(Vec::new()) } else { object([("ok", false.into()), ("skipped", true.into()), ("error", "Automation conditions are not met".into())]) }),
+            "TestAutomationAction" => self.test(&text, registry).map(|_| success(Vec::new())),
+            "EnableAutomation" => self.set_enabled(&text, Some(true), registry).map(enabled),
+            "DisableAutomation" => self.set_enabled(&text, Some(false), registry).map(enabled),
+            "ToggleAutomation" => self.set_enabled(&text, None, registry).map(enabled),
+            "ShowLowBatteryOsd" => self.show_battery().map(|_| success(Vec::new())),
+            _ => self.show_sleep(registry).map(|_| success(Vec::new())),
+        };
+        answer.unwrap_or_else(|problem| failure(&problem))
     }
 
     /// The time of the next run and the seconds until it. An interval counts from its own clock.
@@ -938,7 +1045,13 @@ impl Module for AutomationsModule {
         };
         let id = || vec![Param::required("automationId")];
         vec![
-            action("RunAutomation", "Run an automation now, when its conditions are met", id(), |automations, invocation| automations.run(&invocation.text("automationId"), invocation.registry)),
+            action("RunAutomation", "Run an automation now, when its conditions are met", id(), |automations, invocation| {
+                let is_run = automations.run(&invocation.text("automationId"), invocation.registry)?;
+                if !is_run {
+                    automations.system.note("Automations", "The conditions of the automation are not met", 4000);
+                }
+                Ok(is_run)
+            }),
             action("TestAutomationAction", "Run only the action of an automation", id(), |automations, invocation| automations.test(&invocation.text("automationId"), invocation.registry)),
             action("EnableAutomation", "Enable an automation", id(), |automations, invocation| automations.set_enabled(&invocation.text("automationId"), Some(true), invocation.registry)),
             action("DisableAutomation", "Disable an automation", id(), |automations, invocation| automations.set_enabled(&invocation.text("automationId"), Some(false), invocation.registry)),
@@ -1276,6 +1389,40 @@ mod tests {
         // Another program wrote the file.
         plan.write("");
         assert_eq!((plan.at(10, 1, 0), plan.automations.menu()), (1, vec![]));
+    }
+
+    #[test]
+    fn the_page_reads_and_saves_the_records() {
+        let plan = plan("page", &[record("test", "Example()", EACH_MINUTE, ",\"conditions\":[{\"type\":\"idle\",\"value\":1000}]"), record("bad", "Nothing()", EACH_MINUTE, "")].join(","));
+        let call = |name: &str, text: &str| plan.automations.page_call(name, &[text.into()], &plan.registry);
+        let state = call("GetAutomations", "");
+        let shown = state.get("automations").and_then(Json::list).unwrap();
+        assert_eq!((shown[0].get("enabled"), shown[1].get("enabled")), (Some(&true.into()), Some(&false.into())));
+        assert_eq!((shown[0].get("validationErrors").unwrap().write(), shown[1].get("validationErrors").unwrap().list().unwrap().len()), ("[]".to_string(), 1));
+        assert_eq!(shown[0].get("options").unwrap().write(), "{\"catchUp\":false,\"conditionMode\":\"each-trigger\",\"logRuns\":true,\"notifyOnError\":false,\"showInTray\":false}");
+        assert_eq!(state.get("runtime").unwrap().get("nextDue").unwrap().write(), "{\"known\":true,\"secondsUntil\":60,\"name\":\"test name\"}");
+        assert_eq!(state.get("runtime").unwrap().get("battery").unwrap().number_of("percent"), Some(50.0));
+        assert_eq!(call("RunAutomation", "test").write(), "{\"ok\":false,\"skipped\":true,\"error\":\"Automation conditions are not met\"}");
+        assert_eq!((call("TestAutomationAction", "test").write(), call("ToggleAutomation", "test").write()), ("{\"ok\":true}".to_string(), "{\"ok\":true,\"enabled\":false}".to_string()));
+        let runtime = call("GetAutomations", "").get("runtime").unwrap().get("automations").unwrap().get("test").unwrap().write();
+        assert_eq!(runtime, "{\"running\":false,\"lastResult\":{\"time\":\"20261104100000\",\"ok\":true},\"nextDue\":{\"known\":false}}");
+
+        let save = |records: &str| call("SaveAutomations", &format!("{{\"schemaVersion\":1,\"automations\":[{records}]}}"));
+        let before = std::fs::read_to_string(&plan.path).unwrap();
+        let refused = save(&record("new", "Nothing()", EACH_MINUTE, ""));
+        assert_eq!((refused.text_of("error"), refused.get("problems").unwrap().list().unwrap()[0].text_of("id")), ("Automation validation failed", "new"));
+        assert_eq!(std::fs::read_to_string(&plan.path).unwrap(), before);
+        assert_eq!(save(&record("new", "Example()", EACH_MINUTE, ",\"_uiId\":7")).get("ok"), Some(&true.into()));
+        let saved = std::fs::read_to_string(&plan.path).unwrap();
+        assert!(saved.contains("\"id\": \"new\"") && !saved.contains("_uiId") && plan.poll() == 2);
+        // A damaged file stays under another name.
+        std::fs::write(&plan.path, "{damaged").unwrap();
+        assert!(!call("GetAutomations", "").text_of("loadError").is_empty());
+        assert_eq!(save("").get("ok"), Some(&true.into()));
+        let damaged = plan.path.with_extension("json.damaged");
+        assert_eq!(std::fs::read_to_string(&damaged).unwrap(), "{damaged");
+        std::fs::remove_file(damaged).unwrap();
+        assert_eq!(call("SaveAutomations", "{}").text_of("error"), "Unsupported automation data schema");
     }
 
     #[test]

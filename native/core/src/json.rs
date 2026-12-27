@@ -120,6 +120,12 @@ impl Json {
         text
     }
 
+    /// The same text with only ASCII letters, so it does not depend on the encoding of the file that keeps it.
+    pub fn write_ascii(&self) -> String {
+        let mut units = [0u16; 2];
+        self.write().chars().map(|letter| if letter.is_ascii() { letter.to_string() } else { letter.encode_utf16(&mut units).iter().map(|unit| format!("\\u{unit:04X}")).collect() }).collect()
+    }
+
     fn write_to(&self, text: &mut String) {
         match self {
             Json::Null => text.push_str("null"),

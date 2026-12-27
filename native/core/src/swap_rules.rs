@@ -8,6 +8,7 @@ use crate::json::Json;
 use crate::keys::Key;
 use crate::notice::Notices;
 use crate::runtime::{lock, SharedEngine};
+use crate::settings_page::{failure, Change, Now, Outcome};
 use std::rc::Rc;
 
 const MAX_RULES: usize = 32;
@@ -45,13 +46,17 @@ pub fn read(text: &str) -> Result<Vec<Rule>, String> {
         return Ok(Vec::new());
     }
     let parsed = Json::parse(text).map_err(|problem| format!("the key rules are not valid JSON: {problem}"))?;
-    Ok(parsed.list().unwrap_or_default().iter().map(|rule| Rule {
+    Ok(rules_of(parsed.list().unwrap_or_default()))
+}
+
+fn rules_of(list: &[Json]) -> Vec<Rule> {
+    list.iter().map(|rule| Rule {
         from: rule.text_of("from").trim().to_string(),
         to: rule.text_of("to").trim().to_string(),
         is_swap: !rule.text_of("mode").trim().eq_ignore_ascii_case("remap"),
         apps: rule.get("apps").and_then(Json::list).unwrap_or_default().iter().filter_map(Json::text).map(|app| app.trim().to_lowercase()).filter(|app| !app.is_empty()).collect(),
         is_enabled: rule.get("enabled").is_none_or(|value| value.bool().unwrap_or_else(|| value.number().map_or_else(|| value.text().is_some_and(crate::options::is_on_text), |number| number != 0.0))),
-    }).collect())
+    }).collect()
 }
 
 fn is_program_name(app: &str) -> bool {
@@ -96,7 +101,7 @@ pub fn check(rules: &[Rule], suspend_hotkey: &str) -> (Vec<Mapping>, Vec<Vec<Str
             errors.push("The left button can only be swapped with the right button, so a left click always stays.".to_string());
         }
         if has_left && rule.is_swap && suspend.is_none() {
-            errors.push("Set the Suspend App hotkey first. It turns all rules off if the swapped buttons get in the way.".to_string());
+            errors.push("Set the Suspend App hotkey on the General page first. It turns all rules off if the swapped buttons get in the way.".to_string());
         }
         for key in [Some(from), rule.is_swap.then_some(to)].into_iter().flatten().filter(|key| is_suspend_key(*key)) {
             errors.push(format!("{} is part of the Suspend App hotkey ({suspend_hotkey}). Keep it unchanged, so you can always turn all rules off.", key.name()));
@@ -154,6 +159,90 @@ fn walk(edges: &[Edge], meet: &dyn Fn(&Edge, &Edge) -> bool, path: &mut Vec<Edge
         }
         path.pop();
     }
+}
+
+/// What the user should know about hotkeys that use a changed key, for each rule.
+fn warnings(rules: &[Rule], checked: &(Vec<Mapping>, Vec<Vec<String>>), hotkeys: &[(String, String)]) -> Vec<Vec<String>> {
+    let (mappings, errors) = checked;
+    let hotkeys: Vec<(&str, &str, Hotkey)> = hotkeys.iter().filter_map(|(text, action)| Some((text.as_str(), action.trim(), Hotkey::parse(text).ok()?))).collect();
+    rules.iter().zip(errors).map(|(rule, errors)| {
+        let (Some(from), Some(to), true) = (Key::from_name(&rule.from), Key::from_name(&rule.to), rule.is_enabled && errors.is_empty()) else { return Vec::new() };
+        let mut found = Vec::new();
+        for (text, action, hotkey) in &hotkeys {
+            let is_changed = |key: Key| key == from || key == to;
+            if let Some(prefix) = hotkey.prefix {
+                if is_changed(prefix) || is_changed(hotkey.key) {
+                    found.push(format!("The hotkey {text} uses a changed key. Combinations with & stay on the physical keys."));
+                }
+                continue;
+            }
+            let name = hotkey.key.name();
+            if is_changed(hotkey.key) && action.split('(').next().unwrap_or_default().trim().eq_ignore_ascii_case("RemapKeyTo") {
+                found.push(format!("The hotkey {text} already changes this key with {action}. It moves with the rule to the key that now sends {name}."));
+            }
+            let is_sent = || mappings.iter().any(|mapping| mapping.logical == from && overlaps(&mapping.apps, &rule.apps));
+            if !rule.is_swap && hotkey.key == from && !is_sent() {
+                found.push(format!("The hotkey {text} ({action}) stops working{}: no key sends {name} while this rule is on.", if rule.apps.is_empty() { "" } else { " in these programs" }));
+            }
+        }
+        let left = Key::from_name("LButton");
+        if rule.is_swap && (Some(from) == left || Some(to) == left) {
+            found.push("Programs and Windows still see a physical button in some places, for example while you drag in Win Drag. Suspend App turns all rules off.".to_string());
+        }
+        found
+    }).collect()
+}
+
+fn rule_fields(rule: &Rule) -> Vec<(String, Json)> {
+    let texts = |list: &[String]| Json::List(list.iter().map(|text| text.as_str().into()).collect());
+    [("from", rule.from.as_str().into()), ("to", rule.to.as_str().into()), ("mode", if rule.is_swap { "swap" } else { "remap" }.into()), ("apps", texts(&rule.apps)), ("enabled", rule.is_enabled.into())].map(|(name, value): (&str, Json)| (name.to_string(), value)).to_vec()
+}
+
+const NOT_LOADED: &str = "Swap Buttons Handler plugin is not loaded";
+
+/// The rules with their errors and warnings for the settings page. The second value is true when no rule has an error.
+fn page_state(rules: &[Rule], now: &Now) -> (Json, bool) {
+    let suspend = now.ini.get("GENERAL", "SuspendAppHotkey").unwrap_or_default().trim();
+    let checked = check(rules, suspend);
+    let warnings = warnings(rules, &checked, now.ini.section("HOTKEYS"));
+    let is_good = checked.1.iter().all(Vec::is_empty);
+    let texts = |list: Vec<String>| Json::List(list.into_iter().map(Json::from).collect());
+    let rows = rules.iter().zip(checked.1.into_iter().zip(warnings)).map(|(rule, (errors, warnings))| {
+        let mut fields = rule_fields(rule);
+        fields.extend([("errors".to_string(), texts(errors)), ("warnings".to_string(), texts(warnings))]);
+        Json::Object(fields)
+    }).collect::<Vec<_>>();
+    let mut state = vec![("ok", is_good.into()), ("rules", rows.into()), ("paused", now.are_rules_paused.into()), ("suspendHotkey", suspend.into())];
+    if !is_good {
+        state.push(("error", "Nothing was saved. Fix the rules marked in red.".into()));
+    }
+    (Json::Object(state.into_iter().map(|(name, value): (&str, Json)| (name.to_string(), value)).collect()), is_good)
+}
+
+/// The saved rules for the settings page. A saved rule with an error is shown with it, so the answer is good also then.
+pub fn saved_rules(now: &Now) -> Json {
+    if !(now.is_running)("SwapButtonsHandler") {
+        return failure(NOT_LOADED);
+    }
+    // Text that is no JSON shows as no rules, as in the AutoHotkey version. The log says why at the start.
+    let (mut state, _) = page_state(&read(now.ini.get("SwapButtonsHandler", "Rules").unwrap_or_default()).unwrap_or_default(), now);
+    if let Json::Object(fields) = &mut state {
+        fields.retain(|(name, _)| name != "error" && name != "ok");
+        fields.insert(0, ("ok".to_string(), true.into()));
+    }
+    state
+}
+
+/// Saves the rules of the settings page, only when every rule is good.
+pub fn save(payload: &str, now: &Now) -> Result<Outcome, String> {
+    if !(now.is_running)("SwapButtonsHandler") {
+        return Err(NOT_LOADED.to_string());
+    }
+    let parsed = Json::parse(payload).map_err(|_| "The rules are not valid JSON.")?;
+    let rules = rules_of(parsed.get("rules").and_then(Json::list).ok_or("The rules are missing.")?);
+    let (reply, is_good) = page_state(&rules, now);
+    let text = Json::List(rules.iter().map(|rule| Json::Object(rule_fields(rule))).collect()).write_ascii();
+    Ok(Outcome { reply, changes: if is_good { vec![Change::new("SwapButtonsHandler", "Rules", Some(&text))] } else { Vec::new() }, needs_state: false })
 }
 
 /// Reads the rules of the config and gives the good ones to the engine. Returns one line for each problem.

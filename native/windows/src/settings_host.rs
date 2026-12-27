@@ -1,12 +1,15 @@
 //! The settings window: it opens the page of `ui/`, gives it the state, answers its calls and writes the changes to the config file.
 //! What a call means is in `haribol_core::settings_page`. A saved change works at once, because the program reads the config file again after it (`InputMessage::ConfigChanged`).
 
+use crate::dock_window::DockEvent;
 use crate::input::InputMessage;
 use crate::page_window::{AppLook, PageEvent, PageKind, PageLook, PagePlaces, PageWindow};
 use crate::quick_panel::browse;
 use crate::tray_icon::theme_value;
+use crate::window_colors;
 use crate::workspace_windows::{is_savable, open_windows, read_config, write_change, WindowsReader, WindowsWorkspaceWindows};
 use haribol_core::actions::ActionRegistry;
+use haribol_core::automations::{is_page_call, Automations};
 use haribol_core::config::Ini;
 use haribol_core::descriptions::{Descriptions, GENERAL};
 use haribol_core::hotkey_record::RecordOptions;
@@ -14,11 +17,15 @@ use haribol_core::json::{object, Json};
 use haribol_core::runtime::{lock, SharedEngine};
 use haribol_core::settings_page::{failure, success, Now};
 use haribol_core::settings_window::{bridge, fit, parse_bounds, reply, DEFAULT_SIZE, PAGE_SCRIPT};
+use haribol_core::theme_files::ThemeFiles;
+use haribol_core::window_color::{color_choice, program_name};
 use haribol_core::window_lists::programs;
 use haribol_core::window_patterns::WindowReader;
 use haribol_core::workspaces::WorkspaceWindows;
 use haribol_core::Rect;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 
 /// The name of the window in `InputMessage::Page`.
@@ -54,6 +61,10 @@ pub struct SettingsHost {
     /// The page to open when the window is ready. Empty: the page that the user saw last.
     open_page: String,
     needs_state: bool,
+    /// None while the plugin is off.
+    pub automations: Option<Rc<Automations>>,
+    /// `window_colors::CHANGES` as the page knows it.
+    seen_colors: u64,
     /// False only in the self test.
     pub is_shown: bool,
 }
@@ -61,7 +72,7 @@ pub struct SettingsHost {
 impl SettingsHost {
     /// `is_running` is true for a plugin that runs since the start of the program.
     pub fn new(config_path: &str, places: PagePlaces, sender: mpsc::Sender<InputMessage>, engine: SharedEngine, is_running: Box<dyn Fn(&str) -> bool>) -> SettingsHost {
-        SettingsHost { config_path: config_path.to_string(), places, sender, engine, is_running, descriptions: None, window: None, is_ready: false, open_page: String::new(), needs_state: false, is_shown: true }
+        SettingsHost { config_path: config_path.to_string(), places, sender, engine, is_running, descriptions: None, window: None, is_ready: false, open_page: String::new(), needs_state: false, automations: None, seen_colors: 0, is_shown: true }
     }
 
     pub fn is_open(&self) -> bool {
@@ -70,6 +81,24 @@ impl SettingsHost {
 
     fn bounds_file(&self) -> PathBuf {
         PathBuf::from(format!("{}.settings-window.ini", self.config_path))
+    }
+
+    fn colors_file(&self) -> PathBuf {
+        Path::new(&self.config_path).with_file_name("window-colors.ini")
+    }
+
+    fn themes(&self) -> ThemeFiles {
+        ThemeFiles { folder: Path::new(&self.config_path).parent().map(Path::to_path_buf).unwrap_or_default() }
+    }
+
+    /// Tells the page about a new window color, also when a menu of the dock or of a stash handle changed it. The main loop calls it after each message.
+    pub fn look_at_colors(&mut self) {
+        let changes = window_colors::CHANGES.load(Ordering::Relaxed);
+        if std::mem::replace(&mut self.seen_colors, changes) != changes && self.is_ready {
+            if let Some(window) = &self.window {
+                window.post(&bridge("windowColorsChanged", Vec::new()));
+            }
+        }
     }
 
     fn read_ini(&self) -> Result<Ini, String> {
@@ -116,11 +145,16 @@ impl SettingsHost {
         let ini = self.read_ini()?;
         let (Some(descriptions), Some(window)) = (&self.descriptions, &self.window) else { return Ok(()) };
         let mut more = vec![("theme", if is_dark(&ini) { "dark" } else { "light" }.into()), ("title", "Haribol! \u{2014} Settings".into())];
+        let own_theme = self.themes().active().unwrap_or_else(|problem| {
+            eprintln!("cannot read the own theme colors: {problem}");
+            String::new()
+        });
+        more.push(("ownTheme", own_theme.into()));
         let open_page = std::mem::take(&mut self.open_page);
         if !keeps_view && !open_page.is_empty() {
             more.push(("openPage", open_page.into()));
         }
-        let state = Now { ini: &ini, registry, descriptions, is_running: &self.is_running, can_keep: &is_savable }.state(more);
+        let state = Now { ini: &ini, registry, descriptions, is_running: &self.is_running, can_keep: &is_savable, are_rules_paused: lock(&self.engine).are_mappings_paused() }.state(more);
         window.post(&bridge("applyState", vec![state, object([("preserveView", keeps_view.into())])]));
         Ok(())
     }
@@ -201,6 +235,26 @@ impl SettingsHost {
                 let windows: Vec<(String, String)> = open_windows().into_iter().map(|id| (WindowsReader.program(id), WindowsReader.title(id))).collect();
                 return Some(success(vec![("windows", programs(&windows))]));
             }
+            "GetWindowColors" => {
+                let (poster, file) = (window.poster()?, self.colors_file());
+                std::thread::spawn(move || poster.post(&reply(id, success(vec![("programs", window_colors::page_rows(&file))]))));
+                return None;
+            }
+            "SetWindowColor" => {
+                let saved = program_name(&text(0)).and_then(|program| window_colors::set_program(&self.colors_file(), &program, color_choice(&text(1))?));
+                self.refresh_dock();
+                return Some(saved.map_or_else(|problem| failure(&problem), |()| success(Vec::new())));
+            }
+            // The user clicks a color in a picture of the window. The page hears of it by `look_at_colors`.
+            "PickWindowColor" => {
+                let sender = self.sender.clone();
+                let picked = program_name(&text(0)).and_then(|program| window_colors::window_to_pick(&program)).map(|id| {
+                    crate::color_pick_window::pick(&self.colors_file(), id, move || {
+                        let _ = sender.send(InputMessage::Dock(DockEvent::Shown));
+                    });
+                });
+                return Some(picked.map_or_else(|problem| failure(&problem), |()| success(Vec::new())));
+            }
             // The dialog waits for the user, so it has its own thread. The answer is the text of the path, empty without a choice.
             "BrowseForFile" => {
                 let (poster, owner, folder) = (window.poster()?, window.hwnd(), self.places.project_folder.clone());
@@ -212,9 +266,15 @@ impl SettingsHost {
                 });
                 return None;
             }
-            _ => return Some(self.save(name, arguments, registry)),
+            _ if is_page_call(name) => return Some(self.automations.as_ref().map_or_else(|| failure("Automations plugin is not loaded"), |automations| automations.page_call(name, arguments, registry))),
+            _ => return Some(self.themes().page_call(name, arguments).unwrap_or_else(|| self.save(name, arguments, registry))),
         }
         Some(true.into())
+    }
+
+    /// The dock shows the color of a program too, so it gets a new scene.
+    fn refresh_dock(&self) {
+        let _ = self.sender.send(InputMessage::Dock(DockEvent::Shown));
     }
 
     /// The config file is read for each call, so two fast saves see each other.
@@ -223,7 +283,7 @@ impl SettingsHost {
             Ok(ini) => ini,
             Err(problem) => return failure(&problem),
         };
-        let outcome = self.descriptions.as_ref().and_then(|descriptions| Now { ini: &ini, registry, descriptions, is_running: &self.is_running, can_keep: &is_savable }.call(name, arguments));
+        let outcome = self.descriptions.as_ref().and_then(|descriptions| Now { ini: &ini, registry, descriptions, is_running: &self.is_running, can_keep: &is_savable, are_rules_paused: lock(&self.engine).are_mappings_paused() }.call(name, arguments));
         let Some(outcome) = outcome else {
             return failure(&format!("{name} is not in this version yet"));
         };

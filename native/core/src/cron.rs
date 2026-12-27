@@ -33,6 +33,13 @@ pub fn time_of(date: (i64, i64, i64), hour: i64, minute: i64, second: i64) -> i6
     days_of(date.0, date.1, date.2) * DAY + hour * 3600 + minute * 60 + second
 }
 
+/// The time as `20261231235959`, the form that the settings page reads.
+pub fn time_digits(time: i64) -> String {
+    let (year, month, day) = date_of(time.div_euclid(DAY));
+    let second = time.rem_euclid(DAY);
+    format!("{year:04}{month:02}{day:02}{:02}{:02}{:02}", second / 3600, second / 60 % 60, second % 60)
+}
+
 /// The last second of a day that is written as `2026-12-31`. None for another text or for a day that does not exist.
 pub fn end_of_day(text: &str) -> Option<i64> {
     let is_date = text.len() == 10 && text.bytes().enumerate().all(|(place, byte)| if place == 4 || place == 7 { byte == b'-' } else { byte.is_ascii_digit() });

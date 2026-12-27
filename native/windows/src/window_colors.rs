@@ -1,8 +1,11 @@
 //! The color of a window on Windows: the color that the user gave to its program in `window-colors.ini`, else the main color of its icon.
 //! The rules are in `haribol_core::window_color`. The dock and the stash handles use it. The menus of a dock icon and of a stash handle change the file, as the AutoHotkey version does.
 
-use crate::workspace_windows::WindowsWorkspaceWindows;
-use haribol_core::window_color::{from_icon, parse_rules, save_rule_from, NO_ICON};
+use crate::workspace_windows::{open_windows, read_window, WindowsReader, WindowsWorkspaceWindows};
+use haribol_core::json::Json;
+use haribol_core::png::png_address;
+use haribol_core::window_color::{colors_json, from_icon, open_programs, parse_rules, save_rule_from, saved_colors, NO_ICON};
+use haribol_core::window_patterns::WindowReader;
 use haribol_core::workspaces::WorkspaceWindows;
 use haribol_core::WindowId;
 use std::cell::RefCell;
@@ -11,6 +14,8 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const ICON_SIZE: i32 = 48;
+/// The size of an icon in the settings page.
+const PAGE_ICON: i32 = 32;
 
 thread_local! {
     /// The colors that icons gave, by program name. One list for each thread that asks.
@@ -79,6 +84,28 @@ pub fn set_picked(file: &Path, id: WindowId, color: u32) -> Result<(), String> {
         return Err("the window has no program name, so its color is not saved".to_string());
     }
     save(file, &program, Some(color), true)
+}
+
+/// Gives a program a color by its name in lower case, also without an open window.
+pub fn set_program(file: &Path, program: &str, color: Option<u32>) -> Result<(), String> {
+    save(file, program, color, false)
+}
+
+/// The number, the program, the title and the minimized state of each open window, the front one first.
+fn windows() -> impl Iterator<Item = (WindowId, String, String, bool)> {
+    open_windows().into_iter().map(|id| (id, WindowsReader.program(id), WindowsReader.title(id), read_window(id).minimized))
+}
+
+/// The programs with their colors and icons for the settings page. It asks each window for its icon, so call it on a thread that may wait.
+pub fn page_rows(file: &Path) -> Json {
+    let saved = std::fs::read_to_string(file).map(|text| saved_colors(&text)).unwrap_or_default();
+    colors_json(&open_programs(windows()), &saved, |window| (color_of(file, window), crate::paint::icon_pixels(crate::dock_window::icon_of(window), PAGE_ICON).and_then(|pixels| png_address(PAGE_ICON as u32, PAGE_ICON as u32, &pixels)).unwrap_or_default()))
+}
+
+/// The front window of a program that shows its content, for the color pick.
+pub fn window_to_pick(program: &str) -> Result<WindowId, String> {
+    let open = open_programs(windows()).into_iter().find(|entry| entry.program == program).ok_or_else(|| format!("No window of {program} is open."))?;
+    open.picked_from.ok_or_else(|| format!("The windows of {program} are minimized. Restore one to pick a color from it."))
 }
 
 /// The file is written whole to a new file that then takes the place of the old one. A file that is there but cannot be read stays as it is, or the colors of all other programs would be lost.

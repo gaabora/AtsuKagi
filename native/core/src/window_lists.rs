@@ -237,7 +237,7 @@ mod tests {
         let mut registry = ActionRegistry::default();
         registry.add_module(&Known).unwrap();
         let descriptions = Descriptions::read(&Layouts::default()).unwrap();
-        work(&Now { ini: &Ini::parse(INI), registry: &registry, descriptions: &descriptions, is_running: &|_| true, can_keep: &|text| !text.contains('☃') })
+        work(&Now { ini: &Ini::parse(INI), registry: &registry, descriptions: &descriptions, is_running: &|_| true, can_keep: &|text| !text.contains('☃'), are_rules_paused: false })
     }
 
     #[test]

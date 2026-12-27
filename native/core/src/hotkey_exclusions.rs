@@ -79,9 +79,7 @@ pub fn write(exclusions: &Exclusions) -> String {
         Check::Either => "either",
     };
     let texts = |list: &[String]| Json::List(list.iter().map(|text| text.as_str().into()).collect());
-    let text = crate::json::object([("check", check.into()), ("lists", texts(&exclusions.lists)), ("windows", texts(&exclusions.windows))]).write();
-    let mut units = [0u16; 2];
-    text.chars().map(|letter| if letter.is_ascii() { letter.to_string() } else { letter.encode_utf16(&mut units).iter().map(|unit| format!("\\u{unit:04X}")).collect() }).collect()
+    crate::json::object([("check", check.into()), ("lists", texts(&exclusions.lists)), ("windows", texts(&exclusions.windows))]).write_ascii()
 }
 
 /// True for a hotkey with a mouse button or the wheel, also with modifiers or in `A & B`.

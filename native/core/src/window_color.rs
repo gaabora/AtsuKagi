@@ -1,16 +1,28 @@
 //! The color of a window: the main color of the icon of its program, or a color that the user gave to the program.
 //! The stash handles use it. It follows `WindowColors` in `lib/WindowLook.ahk` of the AutoHotkey version and reads the same file `window-colors.ini`.
 
+use crate::json::{object, Json};
+use crate::WindowId;
 use std::collections::HashMap;
 
 /// The color of an icon that has no pixels.
 pub const NO_ICON: u32 = 0x6B8AFD;
 
-/// The colors that the user gave to programs: the process name in lower case, and 0xRRGGBB.
+/// A color that the user gave to a program.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedColor {
+    /// The process name in lower case.
+    pub program: String,
+    /// 0xRRGGBB.
+    pub color: u32,
+    pub is_picked: bool,
+}
+
+/// The colors that the user gave to programs.
 /// A line of the file is `program=RRGGBB`, or `program=RRGGBB picked` for a color picked from the window. Other lines are skipped.
 /// The AutoHotkey version writes a byte order mark before the first line. It is not a part of the first name.
-pub fn parse_rules(text: &str) -> HashMap<String, u32> {
-    let mut rules = HashMap::new();
+pub fn saved_colors(text: &str) -> Vec<SavedColor> {
+    let mut saved = Vec::new();
     for line in text.trim_start_matches('\u{FEFF}').lines() {
         let Some((program, value)) = line.trim_end_matches('\r').split_once('=') else { continue };
         let color = value.strip_suffix(" picked").unwrap_or(value);
@@ -18,10 +30,69 @@ pub fn parse_rules(text: &str) -> HashMap<String, u32> {
             continue;
         }
         if let Ok(color) = u32::from_str_radix(color, 16) {
-            rules.insert(program.to_string(), color);
+            saved.push(SavedColor { program: program.to_string(), color, is_picked: value.ends_with(" picked") });
         }
     }
-    rules
+    saved
+}
+
+/// The same colors by the process name in lower case.
+pub fn parse_rules(text: &str) -> HashMap<String, u32> {
+    saved_colors(text).into_iter().map(|saved| (saved.program, saved.color)).collect()
+}
+
+/// A program with an open window, for the settings page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenProgram {
+    pub program: String,
+    /// The title and the number of its front window.
+    pub title: String,
+    pub window: WindowId,
+    /// A window that is not minimized: the user can pick a color from it.
+    pub picked_from: Option<WindowId>,
+}
+
+/// One entry for each program. `windows` are the number, the program, the title and the minimized state of each window, the front one first.
+pub fn open_programs(windows: impl Iterator<Item = (WindowId, String, String, bool)>) -> Vec<OpenProgram> {
+    let mut found: Vec<OpenProgram> = Vec::new();
+    for (window, program, title, is_minimized) in windows.filter(|(_, program, ..)| !program.is_empty()) {
+        let (program, free) = (program.to_lowercase(), (!is_minimized).then_some(window));
+        match found.iter_mut().find(|known| known.program == program) {
+            Some(known) => known.picked_from = known.picked_from.or(free),
+            None => found.push(OpenProgram { program, title, window, picked_from: free }),
+        }
+    }
+    found
+}
+
+/// The rows of the settings page: every open program, then the programs that have only a saved color. `look` gives the color of a window and the address of its icon.
+pub fn colors_json(open: &[OpenProgram], saved: &[SavedColor], look: impl Fn(WindowId) -> (u32, String)) -> Json {
+    let row = |program: &str, title: &str, window: Option<WindowId>, can_pick: bool| {
+        let rule = saved.iter().find(|rule| rule.program == program);
+        let (color, icon) = window.map_or((0, String::new()), &look);
+        let source = rule.map_or("auto", |rule| if rule.is_picked { "picked" } else { "own" });
+        object([("program", program.into()), ("title", title.into()), ("hasWindow", window.is_some().into()), ("canPick", can_pick.into()), ("source", source.into()), ("color", format!("#{:06X}", rule.map_or(color, |rule| rule.color)).into()), ("icon", icon.into())])
+    };
+    let mut rows: Vec<Json> = open.iter().map(|entry| row(&entry.program, &entry.title, Some(entry.window), entry.picked_from.is_some())).collect();
+    rows.extend(saved.iter().filter(|rule| !open.iter().any(|entry| entry.program == rule.program)).map(|rule| row(&rule.program, "", None, false)));
+    rows.into()
+}
+
+/// A process name as the page gives it: no path, no `=` and no line break.
+pub fn program_name(text: &str) -> Result<String, String> {
+    let program = text.trim().to_lowercase();
+    if program.is_empty() || program.chars().count() > 260 || program.contains(|letter: char| r#"\/:*?"<>|="#.contains(letter) || letter < ' ') {
+        return Err(format!("Cannot use the program name \"{program}\". Use the name of the program file, for example \"code.exe\"."));
+    }
+    Ok(program)
+}
+
+/// The choice of the page: `auto` (None) or a color.
+pub fn color_choice(text: &str) -> Result<Option<u32>, String> {
+    if text == "auto" {
+        return Ok(None);
+    }
+    parse_color(text).map(Some).ok_or_else(|| format!("Cannot use the color \"{text}\". Use #RRGGBB, for example \"#3A7BD5\"."))
 }
 
 /// The text of the file after the user gave a program a color, or took its color away (None: the color comes from the icon again).
@@ -138,6 +209,25 @@ mod tests {
         let rules = parse_rules("code.exe=3399FF\r\nchrome.exe=FF0000 picked\nbad line\nshort=FFF\n=112233\n");
         assert_eq!(rules.len(), 2);
         assert_eq!((rules["code.exe"], rules["chrome.exe"]), (0x3399FF, 0xFF0000));
+    }
+
+    #[test]
+    fn the_page_gets_open_programs_and_saved_ones() {
+        let windows = [(1, "Code.exe", "First", true), (2, "code.EXE", "Second", false), (3, "far.exe", "Far", true), (4, "", "?", false)];
+        let open = open_programs(windows.into_iter().map(|(id, program, title, is_minimized)| (id, program.to_string(), title.to_string(), is_minimized)));
+        assert_eq!(open, [OpenProgram { program: "code.exe".to_string(), title: "First".to_string(), window: 1, picked_from: Some(2) }, OpenProgram { program: "far.exe".to_string(), title: "Far".to_string(), window: 3, picked_from: None }]);
+        let rows = colors_json(&open, &saved_colors("far.exe=0000FF picked\ngone.exe=112233\n"), |window| (0xAA_0000 + window as u32, format!("icon {window}")));
+        let texts: Vec<String> = rows.list().unwrap().iter().map(|row| ["program", "source", "color", "icon"].map(|name| row.text_of(name)).join(" ")).collect();
+        assert_eq!(texts, ["code.exe auto #AA0001 icon 1", "far.exe picked #0000FF icon 3", "gone.exe own #112233 "]);
+        assert_eq!(rows.list().unwrap().iter().map(|row| row.get("canPick") == Some(&Json::Bool(true))).collect::<Vec<_>>(), [true, false, false]);
+    }
+
+    #[test]
+    fn a_wrong_program_or_color_is_refused() {
+        assert_eq!(program_name(" Code.exe "), Ok("code.exe".to_string()));
+        assert!(["", "a=b", "c:\\a.exe", "a\nb"].iter().all(|name| program_name(name).is_err()));
+        assert_eq!((color_choice("auto"), color_choice("#3A7BD5")), (Ok(None), Ok(Some(0x3A7BD5))));
+        assert!(color_choice("red").unwrap_err().starts_with("Cannot use the color"));
     }
 
     #[test]

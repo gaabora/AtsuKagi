@@ -591,6 +591,10 @@ pub fn run_web() -> (Vec<String>, bool) {
                 problem = host.on_event(event, &registry).err();
             }
             passed &= check(&mut lines, "web: the settings page shows the state of the core", has_state && problem.is_none(), format!("{problem:?}"));
+            let rows = crate::window_colors::page_rows(std::path::Path::new("no such file"));
+            let rows = rows.list().unwrap_or_default();
+            let is_good = rows.iter().all(|row| !row.text_of("program").is_empty() && row.text_of("color").len() == 7 && row.text_of("icon").starts_with("data:image/png"));
+            passed &= check(&mut lines, "web: the page of window colors gets every open program with its icon", is_good, format!("{} programs", rows.len()));
             drop(host);
             let _ = std::fs::remove_file(format!("{}.settings-window.ini", config.to_string_lossy()));
             let _ = std::fs::remove_file(config);
