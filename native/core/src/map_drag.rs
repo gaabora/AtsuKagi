@@ -325,7 +325,7 @@ mod tests {
     const MAGNET: Magnet = Magnet { screen: 16.0, windows: 16.0, resistance: 30.0 };
 
     fn map() -> Map {
-        Map { screen: Rect { left: 0, top: 0, width: 1920, height: 1080 }, gap_x: 16, gap_y: 16 }
+        Map { screen: Rect { left: 0, top: 0, width: 1920, height: 1080 }, gap_x: 16, gap_y: 16, room: Default::default() }
     }
 
     fn item(id: WindowId, workspace: u8, frame: (i32, i32, i32, i32)) -> Item {

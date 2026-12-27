@@ -14,6 +14,7 @@ pub mod keys;
 pub mod map_drag;
 pub mod overview;
 pub mod png;
+pub mod quick;
 pub mod regex;
 pub mod runtime;
 pub mod shape;

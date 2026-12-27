@@ -977,7 +977,8 @@ class WorkspaceDock {
   _onContextMenu(entry) {
     windowHwnd := entry.Hwnd, commands := Menu()
     if (entry.Request) {
-      commands.Add("Go to " StrReplace(this._workspaceName(entry.Workspace), "&", "&&"), (*) => this._open(entry))
+      ; The same as a click, so an open overview closes.
+      commands.Add("Go to " StrReplace(this._workspaceName(entry.Workspace), "&", "&&"), (*) => this._onClick(entry))
       commands.Add("Dismiss", (*) => (this._forget(windowHwnd), this.Refresh()))
     } else {
       commands.Add(entry.Minimized ? "Restore" : "Minimize", (*) => entry.Minimized ? this._windows.Restore(windowHwnd) : this._windows.Minimize(windowHwnd))

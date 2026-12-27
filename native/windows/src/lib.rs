@@ -10,6 +10,7 @@ pub mod key_codes;
 pub mod launch;
 pub mod layout;
 pub mod overview_window;
+pub mod quick_panel;
 mod paint;
 mod paint_api;
 pub mod selftest;

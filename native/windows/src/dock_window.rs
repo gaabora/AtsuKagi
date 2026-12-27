@@ -7,22 +7,24 @@ use crate::input::InputMessage;
 use crate::input_api::{GetCurrentThreadId, PostThreadMessageW, WM_QUIT};
 use crate::paint::{Canvas, IconPicture, WorkspacePicture};
 use crate::paint_api::*;
-use crate::window_api::{CreateWindowExW, DestroyWindow, GetCursorPos, GetForegroundWindow, Point, PostMessageW, SendMessageTimeoutW, SetWindowPos, SMTO_ABORTIFHUNG, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW};
+use crate::window_api::{CreateWindowExW, DestroyWindow, GetCursorPos, GetForegroundWindow, Point, PostMessageW, SendMessageTimeoutW, SetWindowPos, HWND_TOPMOST, SMTO_ABORTIFHUNG, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW};
 use crate::thumbnail::Thumbnail;
-use haribol_core::dock::{fit_picture, mark_place, put_back_under, PREVIEW_DELAY_MS, menu_lines, DeskColor, MenuChoice, Edge, Entry, Frame, Layout, Look, Reveal, Settings, Step, BOUNCE_MS, LABEL_HEIGHT, LABEL_WIDTH};
+use haribol_core::dock::{fit_picture, mark_place, put_back_under, PREVIEW_DELAY_MS, menu_lines, DeskColor, MenuChoice, Edge, Entry, Frame, Layout, Look, Reveal, Settings, Step, BOUNCE_MS, LABEL_HEIGHT, LABEL_WIDTH, MARGIN};
 use haribol_core::window_color::mix;
 use haribol_core::workspaces::Monitor;
 use haribol_core::WindowId;
 use std::collections::HashMap;
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const SHOW_MS: f64 = 420.0;
 const HIDE_ANIMATION_MS: f64 = 180.0;
 /// How long the thread waits for a message: while something moves, and while the dock only watches the pointer.
 const FRAME_MS: u32 = 10;
 const POLL_MS: u32 = 150;
+/// While the overview holds the dock, the dock goes above the other windows again after this time.
+const RAISE_MS: u64 = 300;
 const ACCENT: u32 = 0x3D7EFF;
 /// The dark color of the panel.
 const PANEL: u32 = 0x1C1C22;
@@ -50,6 +52,8 @@ extern "system" {
 pub struct DockScene {
     /// False keeps the dock away.
     pub enabled: bool,
+    /// The overview is open and the dock stays above it (`DockInOverview`): it does not hide, also not for a window that fills the screen.
+    pub held: bool,
     pub settings: Settings,
     pub entries: Vec<Entry>,
     /// For each entry: the text of its label.
@@ -79,7 +83,7 @@ pub struct DockScene {
 
 impl Default for DockScene {
     fn default() -> Self {
-        DockScene { enabled: false, settings: Settings::default(), entries: Vec::new(), labels: Vec::new(), newest: None, desk_color: None, active: 0, workspace_colors: Vec::new(), names: Vec::new(), program_rules: Vec::new(), colors_file: std::path::PathBuf::new(), open_until: 0, bounce_at: 0, now: 0, stamp: Instant::now(), monitor: None }
+        DockScene { enabled: false, held: false, settings: Settings::default(), entries: Vec::new(), labels: Vec::new(), newest: None, desk_color: None, active: 0, workspace_colors: Vec::new(), names: Vec::new(), program_rules: Vec::new(), colors_file: std::path::PathBuf::new(), open_until: 0, bounce_at: 0, now: 0, stamp: Instant::now(), monitor: None }
     }
 }
 
@@ -104,6 +108,8 @@ pub enum DockEvent {
 struct Shared {
     scene: DockScene,
     version: u64,
+    /// The edge of the dock and its room there, in pixels of the screen, when the dock has a layout.
+    room: Option<(Edge, i32)>,
 }
 
 /// The dock. It goes away when this value is dropped.
@@ -116,7 +122,7 @@ pub struct DockWindow {
 
 impl DockWindow {
     pub fn start(sender: mpsc::Sender<InputMessage>) -> Result<DockWindow, String> {
-        let shared = Arc::new(Mutex::new(Shared { scene: DockScene::default(), version: 0 }));
+        let shared = Arc::new(Mutex::new(Shared { scene: DockScene::default(), version: 0, room: None }));
         let (thread_shared, (ready_sender, ready)) = (shared.clone(), mpsc::channel::<Option<(u32, Hwnd)>>());
         let thread = std::thread::spawn(move || unsafe {
             let (class, title) = (wide("STATIC"), wide("Haribol dock (Rust)"));
@@ -141,6 +147,11 @@ impl DockWindow {
     /// The window of the dock, for a check.
     pub fn window(&self) -> WindowId {
         self.hwnd as WindowId
+    }
+
+    /// The room of the dock at its edge, for the overview. None before the first layout.
+    pub fn room(&self) -> Option<(Edge, i32)> {
+        self.shared.lock().ok().and_then(|shared| shared.room)
     }
 
     pub fn set_scene(&self, scene: DockScene) {
@@ -292,6 +303,8 @@ struct Painter {
     /// Stage view: the window that came above the others, and the order of the windows from before the first one, the top one first.
     peek: Option<WindowId>,
     stack: Vec<WindowId>,
+    /// When the dock last went above the windows of the overview. None while the overview does not hold it.
+    raised_at: Option<Instant>,
 }
 
 /// The card with the title and the live picture of a window, next to its icon. A drop takes it away.
@@ -314,7 +327,7 @@ impl Drop for Card {
 impl Painter {
     fn new(hwnd: Hwnd, shared: Arc<Mutex<Shared>>, sender: mpsc::Sender<InputMessage>, shell_message: u32) -> Painter {
         let slide = Slide { from: 0.0, to: 0.0, start: Instant::now(), duration_ms: 0.0 };
-        Painter { hwnd, shared, sender, shell_message, scene: DockScene::default(), version: 0, reveal: Reveal::default(), layout: None, canvas: None, frame: None, icons: HashMap::new(), colors: HashMap::new(), slide, hover: 0.0, is_visible: false, painted: String::new(), mark: 0, marked: None, hovered: None, hovered_since: Instant::now(), card: None, thumbnails: HashMap::new(), peek: None, stack: Vec::new() }
+        Painter { hwnd, shared, sender, shell_message, scene: DockScene::default(), version: 0, reveal: Reveal::default(), layout: None, canvas: None, frame: None, icons: HashMap::new(), colors: HashMap::new(), slide, hover: 0.0, is_visible: false, painted: String::new(), mark: 0, marked: None, hovered: None, hovered_since: Instant::now(), card: None, thumbnails: HashMap::new(), peek: None, stack: Vec::new(), raised_at: None }
     }
 
     fn tell(&self, event: DockEvent) {
@@ -370,6 +383,9 @@ impl Painter {
         drop(shared);
         self.painted.clear();
         self.layout = self.scene.monitor.as_ref().map(|monitor| Layout::new(&self.scene.settings, &self.scene.entries, monitor));
+        if let Ok(mut shared) = self.shared.lock() {
+            shared.room = self.layout.as_ref().map(|layout| (layout.edge, MARGIN + layout.thickness));
+        }
         let Some(layout) = &self.layout else {
             return;
         };
@@ -480,8 +496,17 @@ impl Painter {
         let panel = self.frame.as_ref().map_or(layout.panel, |frame| frame.panel);
         let is_inside = self.reveal.shown && layout.is_inside(panel, point, self.hover);
         let now = self.now();
-        let look = Look { now, blocked: !self.scene.enabled || is_full_screen(unsafe { GetForegroundWindow() }, bounds), at_edge: layout.is_at_edge((pointer.x, pointer.y), bounds), inside: is_inside, menu_open: false };
-        match self.reveal.look(look, self.scene.settings.auto_hide, self.scene.open_until) {
+        // Above the overview the dock stays open, and the map that fills the screen does not keep it away.
+        let held = self.scene.enabled && self.scene.held;
+        let look = Look { now, blocked: !self.scene.enabled || (!held && is_full_screen(unsafe { GetForegroundWindow() }, bounds)), at_edge: layout.is_at_edge((pointer.x, pointer.y), bounds), inside: is_inside, menu_open: false };
+        if !held {
+            self.raised_at = None;
+        } else if self.raised_at.is_none_or(|at| at.elapsed() >= Duration::from_millis(RAISE_MS)) {
+            // The windows of the overview come later and are on top of all windows too, so the dock goes above them again. Its cards belong to it and follow.
+            unsafe { SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+            self.raised_at = Some(Instant::now());
+        }
+        match self.reveal.look(look, self.scene.settings.auto_hide, if held { u64::MAX } else { self.scene.open_until }) {
             Step::Show => {
                 self.tell(DockEvent::Shown);
                 self.start_slide(1.0, false);

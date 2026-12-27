@@ -4,7 +4,9 @@
 //! The drags on the map are in `map_drag.rs`.
 
 use crate::actions::{Action, Module};
+use crate::dock::Edge;
 use crate::json::{object, Json};
+use crate::quick::QuickMode;
 use crate::snap::Edges;
 use crate::{Rect, WindowId};
 
@@ -48,13 +50,55 @@ pub struct Map {
     /// The gaps across and between the rows, in pixels of the map.
     pub gap_x: i32,
     pub gap_y: i32,
+    /// The room that the dock and the quick panel take at the edges of the screen. The map is in the middle of the rest.
+    pub room: Room,
+}
+
+/// Pixels at the four edges of the screen that the map leaves free.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Room {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
 }
 
 impl Map {
+    /// The map with the room of the dock above it and of the quick panel, and the strip of the quick panel in pixels of the map window.
+    /// `dock`: the edge of the dock and its room. The quick panel is a strip as wide as the dock at the other side (at the right when the dock is at the top or the bottom); without a dock it is `quick_size` wide. With `QuickMode::Auto` it comes only when the map leaves that much room anyway, so the workspaces do not get smaller.
+    pub fn with_rooms(screen: Rect, gap: i32, dock: Option<(Edge, i32)>, quick: QuickMode, quick_size: i32) -> (Map, Option<Rect>) {
+        let mut map = Map { screen, gap_x: gap, gap_y: gap, room: Room::default() };
+        if let Some((edge, size)) = dock {
+            match edge {
+                Edge::Left => map.room.left = size,
+                Edge::Right => map.room.right = size,
+                Edge::Top => map.room.top = size,
+                Edge::Bottom => map.room.bottom = size,
+            }
+        }
+        if quick == QuickMode::Off {
+            return (map, None);
+        }
+        let size = dock.map_or(quick_size, |(_, size)| size);
+        let free = f64::from(screen.width - map.room.left - map.room.right) - 3.0 * f64::from(screen.width) * map.zoom() - 4.0 * f64::from(gap);
+        if quick == QuickMode::Auto && free < f64::from(size) {
+            return (map, None);
+        }
+        let is_left = matches!(dock, Some((Edge::Right, _)));
+        if is_left {
+            map.room.left += size;
+        } else {
+            map.room.right += size;
+        }
+        let left = if is_left { map.room.left - size } else { screen.width - map.room.right };
+        (map, Some(Rect { left, top: 0, width: size, height: screen.height }))
+    }
+
     /// As large as three screens and four gaps allow.
     pub fn zoom(&self) -> f64 {
         let (width, height) = (f64::from(self.screen.width), f64::from(self.screen.height));
-        ((width - 4.0 * f64::from(self.gap_x)) / (3.0 * width)).min((height - 4.0 * f64::from(self.gap_y)) / (3.0 * height))
+        let (across, down) = (f64::from(self.room.left + self.room.right), f64::from(self.room.top + self.room.bottom));
+        ((width - across - 4.0 * f64::from(self.gap_x)) / (3.0 * width)).min((height - down - 4.0 * f64::from(self.gap_y)) / (3.0 * height))
     }
 
     /// The place of a screen on the plane, by column and row.
@@ -83,9 +127,11 @@ impl Map {
 
     /// The camera that shows the whole map in the middle of the screen.
     pub fn map_camera(&self) -> Camera {
-        let (last, zoom) = (self.plane_rect(2, 2), self.zoom());
-        let (width, height) = (f64::from(self.screen.width) / zoom, f64::from(self.screen.height) / zoom);
-        Camera { left: (last.left + last.width - width) / 2.0, top: (last.top + last.height - height) / 2.0, width }
+        let (last, zoom, room) = (self.plane_rect(2, 2), self.zoom(), self.room);
+        // The middle of the screen without the room of the dock and the quick panel.
+        let middle_x = f64::from(room.left) + f64::from(self.screen.width - room.left - room.right) / 2.0;
+        let middle_y = f64::from(room.top) + f64::from(self.screen.height - room.top - room.bottom) / 2.0;
+        Camera { left: (last.left + last.width) / 2.0 - middle_x / zoom, top: (last.top + last.height) / 2.0 - middle_y / zoom, width: f64::from(self.screen.width) / zoom }
     }
 
     /// A rectangle of the plane as the camera shows it, in pixels from the corner of the map window.
@@ -242,8 +288,8 @@ pub(crate) fn page_rect(rect: Rect) -> Json {
 
 impl Map {
     /// The state message for the page: all places in pixels of the map, the top window first. `looks` has the name and the color of each workspace from 1 to 8. `settings` is the settings object of the page.
-    /// `rule`: the card "Make a rule" while it is open (`recent`, `pick`, `matches`, `problem`).
-    pub fn state(&self, items: &[Item], looks: &[(String, String)], active: u8, settings: Json, rule: Option<&Json>) -> Json {
+    /// `rule`: the card "Make a rule" while it is open (`recent`, `pick`, `matches`, `problem`). `quick`: the strip of the quick panel and its items for the page.
+    pub fn state(&self, items: &[Item], looks: &[(String, String)], active: u8, settings: Json, rule: Option<&Json>, quick: Option<(Rect, Json)>) -> Json {
         let camera = self.map_camera();
         let cells = (1..=8u8).map(|workspace| {
             let (name, color) = looks.get(usize::from(workspace) - 1).cloned().unwrap_or_default();
@@ -276,6 +322,9 @@ impl Map {
             )
         });
         let mut state = object([("cells", cells.collect::<Vec<_>>().into()), ("height", self.screen.height.into()), ("center", page_rect(self.to_screen(camera, self.plane_rect(1, 1)))), ("items", windows.collect::<Vec<_>>().into()), ("settings", settings)]);
+        if let (Json::Object(fields), Some((rect, items))) = (&mut state, quick) {
+            fields.push(("quick".to_string(), object([("rect", page_rect(rect)), ("items", items)])));
+        }
         if let (Json::Object(fields), Some(rule)) = (&mut state, rule) {
             fields.push(("rule".to_string(), rule.clone()));
         }
@@ -329,7 +378,7 @@ mod tests {
     use super::*;
 
     fn map() -> Map {
-        Map { screen: Rect { left: 0, top: 0, width: 1920, height: 1080 }, gap_x: 16, gap_y: 44 }
+        Map { screen: Rect { left: 0, top: 0, width: 1920, height: 1080 }, gap_x: 16, gap_y: 44, room: Room::default() }
     }
 
     #[test]
@@ -362,6 +411,34 @@ mod tests {
         assert_eq!(map.workspace_at(cells[7].left + cells[7].width + 3, cells[7].top + 5), None, "a gap");
         let point = map.to_desktop(1, cells[0].left, cells[0].top);
         assert!(point.0.abs() < 2.0 && point.1.abs() < 2.0, "the corner of a workspace on the map is the corner of its desktop: {point:?}");
+    }
+
+    #[test]
+    fn the_dock_and_the_quick_panel_take_room_from_the_map() {
+        let screen = Rect { left: 0, top: 0, width: 1920, height: 1080 };
+        let cells_of = |map: &Map| (1..=8).map(|workspace| map.to_screen(map.map_camera(), map.cell_rect(workspace))).collect::<Vec<Rect>>();
+        // A dock at the left: the map is in the middle of the rest. With this gap the height decides the zoom, so the panel has room at the right.
+        let (map, quick) = Map::with_rooms(screen, 44, Some((Edge::Left, 60)), QuickMode::Auto, 60);
+        assert_eq!((map.room, quick), (Room { left: 60, top: 0, right: 60, bottom: 0 }, Some(Rect { left: 1860, top: 0, width: 60, height: 1080 })));
+        let cells = cells_of(&map);
+        assert!(((cells[7].left - 60) - (1860 - (cells[3].left + cells[3].width))).abs() <= 1, "the same room between the dock and the map as between the map and the panel");
+        assert_eq!((cells[7].top, cells[3].top + cells[3].height), (44, 1080 - 44));
+        // A dock at the right has the panel at the left. A dock at the bottom makes the map smaller, and the panel is as wide as the dock is high.
+        let (map, quick) = Map::with_rooms(screen, 44, Some((Edge::Right, 60)), QuickMode::On, 60);
+        assert_eq!((map.room, quick), (Room { left: 60, top: 0, right: 60, bottom: 0 }, Some(Rect { left: 0, top: 0, width: 60, height: 1080 })));
+        let (map, quick) = Map::with_rooms(screen, 44, Some((Edge::Bottom, 70)), QuickMode::Auto, 60);
+        assert_eq!((map.room, quick.map(|rect| rect.left)), (Room { left: 0, top: 0, right: 70, bottom: 70 }, Some(1850)));
+        let cells = cells_of(&map);
+        assert_eq!(cells[3].top + cells[3].height, 1080 - 70 - 44);
+        // A screen where the width decides leaves no room: auto gives no panel, on makes the workspaces smaller.
+        assert_eq!(Map::with_rooms(screen, 16, Some((Edge::Left, 60)), QuickMode::Auto, 60).1, None, "with a small gap the width decides");
+        let tall = Rect { left: 0, top: 0, width: 1000, height: 1080 };
+        assert_eq!(Map::with_rooms(tall, 16, None, QuickMode::Auto, 60), (Map { screen: tall, gap_x: 16, gap_y: 16, room: Room::default() }, None));
+        let (map, quick) = Map::with_rooms(tall, 16, None, QuickMode::On, 60);
+        assert_eq!((map.room.right, quick), (60, Some(Rect { left: 940, top: 0, width: 60, height: 1080 })));
+        assert_eq!(Map::with_rooms(screen, 16, None, QuickMode::Off, 60).1, None);
+        let message = map.state(&[], &[], 1, Json::Null, None, quick.map(|rect| (rect, Json::List(Vec::new())))).write();
+        assert!(message.contains(r#""quick":{"rect":{"left":940,"top":0,"width":60,"height":1080},"items":[]}"#), "{message}");
     }
 
     #[test]
@@ -405,7 +482,7 @@ mod tests {
         full.full = true;
         let items = items(vec![window(9, 1, (0, 0, 960, 540), "top"), full], map.screen);
         let looks: Vec<(String, String)> = (1..=8).map(|workspace| (if workspace == 3 { "Mail".to_string() } else { String::new() }, String::new())).collect();
-        let message = map.state(&items, &looks, 3, object([("middle", "close".into())]), None);
+        let message = map.state(&items, &looks, 3, object([("middle", "close".into())]), None, None);
         assert_eq!(message.text_of("type"), "state");
         let state = message.get("state").unwrap();
         let cells = state.get("cells").and_then(Json::list).unwrap();

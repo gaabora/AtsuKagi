@@ -539,6 +539,11 @@ class WorkspaceOverview {
   ; The numbers of the items changed: their icons come again.
   _postQuick() {
     this._view.ForgetIcons([])
+    ; The page keeps the icon of a number. An item without an icon must not show the one of the item that had its number before.
+    loop this.Quick.Count {
+      if (!this.Quick.IconOf(A_Index))
+        this._view.Post("icon", "id", -A_Index, "url", "")
+    }
     this._postState()
     this._postIcons()
   }

@@ -222,20 +222,25 @@ fn is_savable(text: &str) -> bool {
     }
 }
 
-/// Writes one window list into `[BLOCKLISTS]` of the config file, as the settings page of the AutoHotkey version does. Windows keeps the rest of the file and its text encoding.
-pub fn write_window_list(config_path: &str, name: &str, text: &str) -> Result<(), String> {
+/// Writes one value of the config file and leaves the rest of the file as it is, as the AutoHotkey version does. Text that the Windows code page cannot keep is refused.
+pub fn write_config_value(config_path: &str, section: &str, name: &str, text: &str) -> Result<(), String> {
     if !is_savable(text) {
-        return Err(format!("the config file cannot keep all letters of the window list {name}, so it is not saved: {text}"));
+        return Err(format!("the config file cannot keep all letters of {section}.{name}, so it is not saved: {text}"));
     }
     let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
     // Windows reads a path without a folder from its own folder, so the path must be whole.
     let path = std::fs::canonicalize(config_path).map_err(|error| format!("cannot find {config_path}: {error}"))?;
     let path = path.to_string_lossy().trim_start_matches(r"\\?\").to_string();
-    let done = unsafe { WritePrivateProfileStringW(wide("BLOCKLISTS").as_ptr(), wide(name).as_ptr(), wide(text).as_ptr(), wide(&path).as_ptr()) };
+    let done = unsafe { WritePrivateProfileStringW(wide(section).as_ptr(), wide(name).as_ptr(), wide(text).as_ptr(), wide(&path).as_ptr()) };
     if done == 0 {
-        return Err(format!("cannot write the window list {name} to {path}"));
+        return Err(format!("cannot write {section}.{name} to {path}"));
     }
     Ok(())
+}
+
+/// Writes one window list into the section `[BLOCKLISTS]` of the config file.
+pub fn write_window_list(config_path: &str, name: &str, text: &str) -> Result<(), String> {
+    write_config_value(config_path, "BLOCKLISTS", name, text)
 }
 
 fn rect_of(rect: &NativeRect) -> Rect {
@@ -541,5 +546,20 @@ mod tests {
         assert!(write_window_list(&format!("{file}.missing"), "AllWorkspaces", "").is_err());
         // No old code page has all these letters. Only UTF-8 as the code page of Windows has them.
         assert!(is_savable("") && is_savable("exe:a.exe +title:B") && (!is_savable("title:жé漢") || is_savable("title:😀")));
+    }
+
+    #[test]
+    fn the_quick_panel_comes_back_from_the_config_file() {
+        let path = std::env::temp_dir().join(format!("haribol-quick-items-{}.ini", std::process::id()));
+        std::fs::write(&path, "[GENERAL]\r\nDebugLevel=4\r\n\r\n[Workspaces]\r\nDockAutoHide=1\r\nQuickItems=[]\r\n").unwrap();
+        let file = path.to_string_lossy().to_string();
+        let mut quick = haribol_core::quick::Quick::load(haribol_core::quick::DEFAULT);
+        quick.add("folder", r"C:\Program Files; 100%\");
+        let results = [write_config_value(&file, "Workspaces", "QuickItems", &quick.text()), write_config_value(&file, "Workspaces", "DockAutoHide", "0")];
+        let ini = haribol_core::config::Ini::parse(&haribol_core::config::decode(&std::fs::read(&path).unwrap()));
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(results, [Ok(()), Ok(())]);
+        assert_eq!(haribol_core::quick::Quick::load(ini.get("Workspaces", "QuickItems").unwrap()), quick);
+        assert_eq!((ini.get("Workspaces", "DockAutoHide"), ini.get("GENERAL", "DebugLevel")), (Some("0"), Some("4")));
     }
 }

@@ -13,7 +13,9 @@ use crate::thumbnail::{wait_for_frame, Thumbnail};
 use crate::web_view::{is_project_page, WebView, WebViewSetup, PROJECT_ORIGIN};
 use crate::window_api::{CreateWindowExW, DestroyWindow, GetSystemMetrics, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW};
 use crate::workspace_windows::WindowsWorkspaceWindows;
+use haribol_core::dock::Edge;
 use haribol_core::json::{object, Json};
+use haribol_core::quick::{Quick, QuickMode};
 use haribol_core::map_drag::{picture_at, Desk, Hand, Landing, MapDrag};
 use haribol_core::overview::{items, Camera, Item, Map, MapWindow, FRAME, GAP};
 use haribol_core::shape::{part, tile, Magnet, Minimum};
@@ -105,6 +107,9 @@ pub struct OverviewSettings {
     pub animation_ms: u64,
     /// The feel of a drag, from the settings of WinDrag. 0 turns a magnet off.
     pub magnet: Magnet,
+    /// Where the quick panel shows, and its items as the JSON text of the setting `QuickItems`.
+    pub quick_mode: QuickMode,
+    pub quick_items: String,
 }
 
 impl OverviewSettings {
@@ -145,6 +150,8 @@ impl OverviewSettings {
             outline: flag("OutlineActiveWindow", true),
             buttons: WINDOW_BUTTONS.iter().filter(|name| flag(&format!("WindowButton{name}"), matches!(**name, "Minimize" | "Maximize" | "Close"))).map(|name| name.to_lowercase()).collect(),
             animation_ms: number("OverviewAnimationMs", 150).clamp(0, 2000) as u64,
+            quick_mode: QuickMode::from_name(&text("Workspaces", "QuickPanel", "auto")),
+            quick_items: text("Workspaces", "QuickItems", haribol_core::quick::DEFAULT),
             magnet: Magnet {
                 screen: if drag_flag("EnableSnapping") { f64::from(drag_number("SnappingDistance", 10)) } else { 0.0 },
                 windows: if drag_flag("SnapToWindows") { f64::from(drag_number("SnapToWindowsDistance", 20)) } else { 0.0 },
@@ -201,7 +208,19 @@ pub struct OverviewScene {
     pub state: String,
     pub active: u8,
     pub animation_ms: u64,
+    /// The strip of the quick panel on the map, when it shows.
+    pub quick: Option<Rect>,
 }
+
+/// What takes room at the edges of the map: the edge and the room of the dock above the map, and the items of the quick panel for the page.
+#[derive(Clone, Debug, Default)]
+pub struct Sides {
+    pub dock: Option<(Edge, i32)>,
+    pub quick: Option<Json>,
+}
+
+/// The width of the quick panel without a dock, in pixels of a screen with 96 DPI: the dock margin and a panel of 40 pixel icons.
+const QUICK_ROOM: f64 = 60.0;
 
 /// All monitors together, as Windows counts them.
 fn whole_screen() -> Rect {
@@ -222,12 +241,13 @@ pub(crate) fn read_insets(hwnd: Hwnd) -> Option<(i32, i32, i32, i32)> {
 }
 
 /// Reads the windows of all workspaces for the map. `insets` keeps the invisible borders of each window, because a minimized or hidden window does not tell them.
-pub fn read_scene(switcher: &mut Switcher, windows: &WindowsWorkspaceWindows, settings: &OverviewSettings, insets: &mut HashMap<WindowId, (i32, i32, i32, i32)>, program_rules: Option<&dyn Fn(WindowId) -> (bool, u8)>, rule: Option<&Json>) -> OverviewScene {
+pub fn read_scene(switcher: &mut Switcher, windows: &WindowsWorkspaceWindows, settings: &OverviewSettings, insets: &mut HashMap<WindowId, (i32, i32, i32, i32)>, program_rules: Option<&dyn Fn(WindowId) -> (bool, u8)>, rule: Option<&Json>, sides: Sides) -> OverviewScene {
     let screen = whole_screen();
     let scale = f64::from(unsafe { GetDpiForSystem() }.max(96)) / 96.0;
     // One gap in all directions. The toolbar of a workspace lies in it.
     let gap = (f64::from(settings.gap) * scale).round() as i32;
-    let map = Map { screen, gap_x: gap, gap_y: gap };
+    let quick_mode = if sides.quick.is_some() { settings.quick_mode } else { QuickMode::Off };
+    let (map, quick) = Map::with_rooms(screen, gap, sides.dock, quick_mode, (QUICK_ROOM * scale).round() as i32);
     let monitors: Vec<(i32, i32, i32, i32)> = windows.monitors().iter().filter_map(|monitor| {
         let numbers: Vec<i32> = monitor.bounds.split(',').filter_map(|part| part.trim().parse().ok()).collect();
         (numbers.len() == 4).then(|| (numbers[0], numbers[1], numbers[2], numbers[3]))
@@ -270,8 +290,8 @@ pub fn read_scene(switcher: &mut Switcher, windows: &WindowsWorkspaceWindows, se
         let look = switcher.look_of(workspace);
         (look.name, look.color)
     }).collect();
-    let state = map.state(&items, &looks, switcher.active(), settings.page_json(), rule).write();
-    OverviewScene { map, items, state, active: switcher.active(), animation_ms: settings.animation_ms }
+    let state = map.state(&items, &looks, switcher.active(), settings.page_json(), rule, quick.zip(sides.quick)).write();
+    OverviewScene { map, items, state, active: switcher.active(), animation_ms: settings.animation_ms, quick }
 }
 
 pub enum OverviewCommand {
@@ -734,10 +754,13 @@ pub fn workspace_in(direction: u32) -> Option<u8> {
 /// For a window: its program is on all workspaces by a list, and the workspace of its window rule or 0.
 pub type ProgramRules = Box<dyn Fn(WindowId) -> (bool, u8)>;
 
+/// Reads a boolean setting by plugin and key.
+pub type ReadFlag = Box<dyn Fn(&str, &str) -> bool>;
+
 /// The side of the overview in the main thread: it opens and closes the map and does what the page asks.
 pub struct OverviewHost {
     window: OverviewWindow,
-    settings: OverviewSettings,
+    pub settings: OverviewSettings,
     insets: HashMap<WindowId, (i32, i32, i32, i32)>,
     /// The windows of the map as the page knows them.
     items: Vec<Item>,
@@ -761,6 +784,14 @@ pub struct OverviewHost {
     pub program_rules: Option<ProgramRules>,
     /// The card "Make a rule" while it is open: `recent`, `pick`, `matches`, `problem`. The program fills it; a close of the map takes it away.
     pub rule: Option<Json>,
+    /// The edge and the room of the dock while it stays above the map (`DockInOverview`). The program sets it before the map opens.
+    pub dock_room: Option<(Edge, i32)>,
+    /// The items of the quick panel, and the function that reads a boolean setting by plugin and key for its switches.
+    pub quick: Quick,
+    pub is_on: Option<ReadFlag>,
+    quick_rect: Option<Rect>,
+    /// The items of the quick panel whose icon the page has.
+    quick_icons: std::collections::HashSet<usize>,
 }
 
 /// What a drag asks the desktop.
@@ -788,11 +819,30 @@ impl Desk for HostDesk<'_> {
 
 impl OverviewHost {
     pub fn new(window: OverviewWindow, settings: OverviewSettings) -> OverviewHost {
-        OverviewHost { window, settings, insets: HashMap::new(), items: Vec::new(), icons: std::collections::HashSet::new(), screen: Rect { left: 0, top: 0, width: 0, height: 0 }, map: None, drag: None, sizes: HashMap::new(), minimums: RefCell::default(), started: Instant::now(), escaped_at: None, is_open: false, problem: None, program_rules: None, rule: None }
+        let quick = Quick::load(&settings.quick_items);
+        OverviewHost { window, settings, insets: HashMap::new(), items: Vec::new(), icons: std::collections::HashSet::new(), screen: Rect { left: 0, top: 0, width: 0, height: 0 }, map: None, drag: None, sizes: HashMap::new(), minimums: RefCell::default(), started: Instant::now(), escaped_at: None, is_open: false, problem: None, program_rules: None, rule: None, dock_room: None, quick, is_on: None, quick_rect: None, quick_icons: std::collections::HashSet::new() }
+    }
+
+    /// The items of the quick panel as the page shows them. None while the panel is off.
+    fn quick_page(&self) -> Option<Json> {
+        let is_on = |plugin: &str, key: &str| self.is_on.as_ref().is_some_and(|is_on| is_on(plugin, key));
+        (self.settings.quick_mode != QuickMode::Off).then(|| self.quick.for_page(&is_on))
+    }
+
+    /// The list of the quick panel changed, so the numbers of its items are new: the page gets its state and all icons again.
+    pub fn quick_changed(&mut self, switcher: &Switcher) {
+        self.icons.clear();
+        self.quick_icons.clear();
+        self.post_state(switcher);
+        if self.is_open {
+            self.post_icons();
+        }
     }
 
     fn scene(&mut self, switcher: &mut Switcher, windows: &WindowsWorkspaceWindows) -> Box<OverviewScene> {
-        let scene = read_scene(switcher, windows, &self.settings, &mut self.insets, self.program_rules.as_deref(), self.rule.as_ref());
+        let sides = Sides { dock: self.dock_room, quick: self.quick_page() };
+        let scene = read_scene(switcher, windows, &self.settings, &mut self.insets, self.program_rules.as_deref(), self.rule.as_ref(), sides);
+        self.quick_rect = scene.quick;
         self.items = scene.items.clone();
         self.screen = scene.map.screen;
         self.map = Some(scene.map);
@@ -805,8 +855,8 @@ impl OverviewHost {
             let look = switcher.look_of(workspace);
             (look.name, look.color)
         }).collect();
-        let state = map.state(&self.items, &looks, switcher.active(), self.settings.page_json(), self.rule.as_ref()).write();
-        Box::new(OverviewScene { map, items: self.items.clone(), state, active: switcher.active(), animation_ms: self.settings.animation_ms })
+        let state = map.state(&self.items, &looks, switcher.active(), self.settings.page_json(), self.rule.as_ref(), self.quick_rect.zip(self.quick_page())).write();
+        Box::new(OverviewScene { map, items: self.items.clone(), state, active: switcher.active(), animation_ms: self.settings.animation_ms, quick: self.quick_rect })
     }
 
     /// Sends the page its state again without a new look at the desktop, for a change of the rule card. The focus stays where it is.
@@ -959,6 +1009,19 @@ impl OverviewHost {
             if let Some(address) = address {
                 self.window.send(OverviewCommand::Post(object([("type", "icon".into()), ("id", id.into()), ("url", address.into())]).write()));
             }
+        }
+        // An item of the quick panel has the number -1, -2 and so on (`quickIconId` of the page). Without an icon of its own the page draws a sign.
+        if self.quick_rect.is_none() {
+            return;
+        }
+        for place in 0..self.quick.count() {
+            if self.quick_icons.contains(&place) {
+                continue;
+            }
+            self.quick_icons.insert(place);
+            // The page keeps the icon of a number. An empty address takes away the one of the item that had this number before.
+            let address = self.quick.path_of(place, &crate::quick_panel::variable).and_then(|path| crate::quick_panel::icon_address(&path, ICON_SIZE)).unwrap_or_default();
+            self.window.send(OverviewCommand::Post(object([("type", "icon".into()), ("id", Json::Number(-(place as f64) - 1.0)), ("url", address.into())]).write()));
         }
     }
 

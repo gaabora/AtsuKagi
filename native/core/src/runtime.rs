@@ -102,6 +102,11 @@ impl Runtime {
         self.bound.len()
     }
 
+    /// Runs an action text that comes from no hotkey, for example from the quick panel of the overview.
+    pub fn run(&self, action_text: &str) -> ActionResult {
+        self.registry.run(action_text, &Trigger { key: None, hotkey_text: String::new() })
+    }
+
     /// Runs the action of a hotkey that fired. None when the hotkey is not subscribed any more.
     pub fn fire(&self, id: BindingId) -> Option<ActionResult> {
         let bound = self.bound.get(&id)?;

@@ -46,6 +46,8 @@ pub enum InputMessage {
     ToggleOverview,
     /// The user wants the card "Make a rule" in the overview, for this window or without one.
     MakeRule(Option<WindowId>),
+    /// The user picked a new item for the quick panel of the overview in a dialog of Windows: its kind (app, folder or file) and its path.
+    QuickPicked(String, String),
     /// Five seconds passed. Workspaces looks at the windows and the monitors.
     Tick,
     /// The user ends the program.

@@ -45,6 +45,7 @@ class PageTestQuick {
   Add(kind, ownerHwnd) => (this.Added.Push(kind), true)
   Remove(idx) => this.Removed.Push(idx)
   Move(idx, step) => this.Moved.Push(idx ":" step)
+  IconOf(idx) => idx = 2 ? 1 : 0
 }
 
 class PageTestApp {
@@ -89,7 +90,10 @@ class WorkspacePageTests {
     PageTest.Send(page, '{"type":"command","name":"quick","value":2}')
     PageTest.Send(page, '{"type":"command","name":"quick","value":9}')
     PageTest.Send(page, '{"type":"command","name":"quick-add","value":"folder"}')
+    cleared := []
+    page._view.Post := (self, type, fields*) => type = "icon" && fields[4] = "" && cleared.Push(fields[2])
     PageTest.Send(page, '{"type":"command","name":"quick-remove","value":1}')
+    Yunit.Assert(cleared.Length = 2 && cleared[1] = -1 && cleared[2] = -3, "items without an icon lose the icon that their number had before")
     PageTest.Send(page, '{"type":"command","name":"quick-move","value":"0,1"}')
     Yunit.Assert(quick.Runs.Length = 2 && quick.Runs[1] = 1 && quick.Runs[2] = 3, "a switch runs in the overview, a program after it closed, a wrong number does nothing")
     Yunit.Assert(page.Closed = 1, "only the program closes the overview")

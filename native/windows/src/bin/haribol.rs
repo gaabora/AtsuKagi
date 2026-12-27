@@ -27,6 +27,9 @@ use haribol_core::stash::{StashCommand, StashModule};
 use haribol_core::text_locale::TextLocaleModule;
 use haribol_windows::stash_window::{StashOptions, StashWindows};
 use haribol_windows::launch::WindowsLauncher;
+use haribol_windows::quick_panel::{pick, variable};
+use haribol_core::quick::Run;
+use haribol_core::general::Launcher;
 use haribol_windows::layout::WindowsLayouts;
 use haribol_windows::window_control::WindowsControl;
 use haribol_core::json::{object, Json};
@@ -34,8 +37,9 @@ use haribol_core::window_patterns::{preview, RecentWindow, Rules, WindowReader};
 use haribol_core::workspaces::{Switcher, WorkspaceWindows, WorkspacesModule};
 use haribol_core::WindowId;
 use haribol_windows::workspace_events::{quit_on_console_end, WorkspaceEvents};
-use haribol_windows::workspace_windows::{local_time_text, open_windows, ask_to_close, read_window, write_window_list, WindowsReader, WindowsWorkspaceWindows};
+use haribol_windows::workspace_windows::{local_time_text, open_windows, ask_to_close, read_window, write_config_value, write_window_list, WindowsReader, WindowsWorkspaceWindows};
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -228,10 +232,25 @@ fn run() -> Result<(), String> {
     }
     // The dock shows the windows of the active workspace and the windows of other workspaces that wanted the focus. Like Workspaces, only in the live mode.
     let flag = |name: &str| ini.get("Workspaces", name).is_none_or(|text| !matches!(text.trim(), "0" | "false" | ""));
-    let dock_settings = settings_of(|name| ini.get("Workspaces", name).map(|text| text.to_string()));
+    let dock_settings = Cell::new(settings_of(|name| ini.get("Workspaces", name).map(|text| text.to_string())));
+    // The switches of the quick panel change boolean settings while the program runs. The new values are here and in the config file.
+    let quick_flags: Rc<RefCell<HashMap<(String, String), bool>>> = Rc::default();
+    let is_quick_on = {
+        let (quick_flags, ini) = (quick_flags.clone(), ini.clone());
+        move |plugin: &str, key: &str| {
+            if let Some(value) = quick_flags.borrow().get(&(plugin.to_string(), key.to_string())) {
+                return *value;
+            }
+            // Without a line in the file a setting has its default. These settings are on by default.
+            let is_on_by_default = plugin == "Workspaces" && matches!(key, "OutlineActiveWindow" | "DockAutoHide" | "DockEnabled" | "DockInOverview" | "DockOverviewButton" | "FocusRequests" | "TrayIcon");
+            ini.get(plugin, key).map_or(is_on_by_default, |text| !matches!(text.trim().to_ascii_lowercase().as_str(), "0" | "false" | ""))
+        }
+    };
     let requests = Rc::new(RefCell::new(Requests::default()));
     let focus_requests = flag("FocusRequests");
     let dock = if live && flag("DockEnabled") { Some(DockWindow::start(sender.clone())?) } else { None };
+    // With DockInOverview the dock stays above the overview, and a click on a window there closes the overview and opens the window.
+    let dock_in_overview = dock.is_some() && flag("DockInOverview");
     if dock.is_some() && focus_requests {
         // Requests need the dock: without it a window that takes the focus brings the user to its workspace.
         let (requests, windows) = (requests.clone(), space_windows.clone());
@@ -253,6 +272,7 @@ fn run() -> Result<(), String> {
                     let mut rules = map_rules.borrow_mut();
                     (rules.is_everywhere(root, &WindowsReader), rules.workspace_of(root, &WindowsReader, false))
                 }));
+                host.is_on = Some(Box::new(is_quick_on.clone()));
                 overview = Some(host);
             }
             None => eprintln!("the overview is off: no WebView2 loader in {}", project_folder.display()),
@@ -271,7 +291,8 @@ fn run() -> Result<(), String> {
         tray.set_scene(tray_scene(&switcher.borrow()));
     }
     let colors_file = Path::new(config_path).with_file_name("window-colors.ini");
-    let mut refresh_dock = |dock: &DockWindow, enabled: bool| {
+    let mut refresh_dock = |dock: &DockWindow, enabled: bool, held: bool| {
+        let dock_settings = dock_settings.get();
         let mut switcher = switcher.borrow_mut();
         let (list, active) = (switcher.read(), switcher.active());
         let mut requests = requests.borrow_mut();
@@ -296,10 +317,10 @@ fn run() -> Result<(), String> {
         let desk_color = haribol_core::window_color::parse_color(&switcher.look_of(active).color);
         let names = (1..=8).map(|workspace| switcher.look_of(workspace).name).collect();
         let workspace_colors = (1..=8).map(|workspace| haribol_core::window_color::parse_color(&switcher.look_of(workspace).color)).collect();
-        dock.set_scene(DockScene { program_rules, active, workspace_colors, names, desk_color, colors_file: colors_file.clone(), enabled, settings: dock_settings, entries, labels, newest, open_until: requests.open_until, bounce_at: requests.bounce_at, now: space_windows.now_ms(), stamp: Instant::now(), monitor });
+        dock.set_scene(DockScene { program_rules, active, workspace_colors, names, desk_color, colors_file: colors_file.clone(), enabled, held, settings: dock_settings, entries, labels, newest, open_until: requests.open_until, bounce_at: requests.bounce_at, now: space_windows.now_ms(), stamp: Instant::now(), monitor });
     };
     if let Some(dock) = &dock {
-        refresh_dock(dock, true);
+        refresh_dock(dock, true, false);
     }
     let save = |switcher: &RefCell<Switcher>| {
         state_is_new.set(false);
@@ -312,6 +333,10 @@ fn run() -> Result<(), String> {
     let _hooks = InputHooks::start(engine, sender, !live)?;
     let mut waiting = None;
     while let Some(message) = next_message(&receiver, &mut waiting) {
+        // The map leaves room for the dock that stays above it. The room must be known before the map opens.
+        if let (Some(overview), Some(dock), true) = (overview.as_mut(), &dock, dock_in_overview) {
+            overview.dock_room = dock.room();
+        }
         // After these messages the windows, the focus or the requests can be different.
         let changes_dock = matches!(message, InputMessage::Fired(_) | InputMessage::Foreground(_) | InputMessage::TitleChanged(_) | InputMessage::Tick | InputMessage::Dock(_) | InputMessage::Tray(_) | InputMessage::Overview(_) | InputMessage::ToggleOverview | InputMessage::MakeRule(_)) && !matches!(message, InputMessage::Overview(OverviewEvent::Hand { is_down: true, is_escape: false, .. }));
         let result = match message {
@@ -363,13 +388,9 @@ fn run() -> Result<(), String> {
             }
             InputMessage::Dock(DockEvent::Shown) => Ok(()),
             InputMessage::Dock(DockEvent::Menu(id, choice)) => match choice {
+                // The same as a click on the request, so an open overview closes.
                 MenuChoice::Open => {
-                    let wanted = requests.borrow().list().iter().find(|request| request.window == id).map(|request| request.workspace);
-                    requests.borrow_mut().forget(id);
-                    let mut switcher = switcher.borrow_mut();
-                    if let Some(workspace) = switcher.workspace_of(id).filter(|workspace| *workspace > 0).or(wanted) {
-                        switcher.switch(workspace, Some(id));
-                    }
+                    let _ = quick_sender.send(InputMessage::Dock(DockEvent::Request(id)));
                     Ok(())
                 }
                 MenuChoice::Dismiss => {
@@ -409,6 +430,18 @@ fn run() -> Result<(), String> {
                 Some(overview) => overview.toggle(&mut switcher.borrow_mut(), &space_windows),
                 None => Ok(()),
             },
+            // Above the open overview a click on a window closes the overview and opens the window on its workspace.
+            InputMessage::Dock(DockEvent::Window(id) | DockEvent::Focus(id) | DockEvent::Request(id)) if overview.as_ref().is_some_and(|overview| overview.is_open) => {
+                let wanted = requests.borrow().list().iter().find(|request| request.window == id).map(|request| request.workspace);
+                requests.borrow_mut().forget(id);
+                let mut switcher = switcher.borrow_mut();
+                let workspace = switcher.workspace_of(id).filter(|workspace| *workspace > 0).or(wanted).unwrap_or(switcher.active());
+                if let Some(overview) = overview.as_mut() {
+                    space_windows.note_hotkey();
+                    overview.close(&mut switcher, workspace, Some(id));
+                }
+                Ok(())
+            }
             // Like a button of the taskbar: the active window minimizes, another one comes.
             InputMessage::Dock(DockEvent::Window(id)) => {
                 if space_windows.foreground() == Some(id) && !read_window(id).minimized {
@@ -466,51 +499,116 @@ fn run() -> Result<(), String> {
                     };
                     let (name, id) = command.as_ref().map_or(("", 0), |message| (message.text_of("name"), message.number_of("id").filter(|number| *number > 0.0).map_or(0, |number| number as WindowId)));
                     let value = command.as_ref().and_then(|message| message.get("value")).and_then(Json::text).unwrap_or_default();
-                    let is_handled = match name {
-                        "everywhereProgram" if id != 0 => toggle_program(id) || true,
-                        "workspaceProgram" if id != 0 => {
-                            toggle_program_workspace(id);
-                            true
-                        }
-                        "rule" if id != 0 => {
-                            overview.rule = Some(rule_card(&rules.borrow(), Some(space_windows.root_of(id)), &space_windows));
-                            true
-                        }
-                        "rule-preview" if overview.rule.is_some() => {
-                            let (matches, problem) = preview(value, &open_windows(), &WindowsReader);
-                            set_field(&mut overview.rule, "matches", matches.into_iter().map(Json::from).collect::<Vec<_>>().into());
-                            set_field(&mut overview.rule, "problem", problem.into());
-                            true
-                        }
-                        "rule-save" if overview.rule.is_some() => {
-                            let request = Json::parse(value).unwrap_or(Json::Null);
-                            let saved = rules.borrow_mut().save_rule(request.text_of("entry"), request.text_of("action"), request.number_of("workspace").map_or(0, |number| number.clamp(0.0, 9.0) as u8));
-                            match saved {
-                                Ok(change) => {
-                                    println!("workspaces: Window rule {} in the list {}", change.entry, change.saved.last().map_or("", |(list, _)| list.as_str()));
-                                    // The rule works now. When the config file did not take it, the card stays and says so.
-                                    match save_lists(&change.saved) {
-                                        Some(problem) => set_field(&mut overview.rule, "problem", format!("The rule works until Haribol stops, but {problem}").into()),
-                                        None => overview.rule = None,
-                                    }
+                    let place = command.as_ref().and_then(|message| message.get("value")).and_then(|value| value.number().or_else(|| value.text().and_then(|text| text.split(',').next().unwrap_or_default().trim().parse().ok()))).filter(|number| *number >= 0.0).map(|number| number as usize);
+                    // The commands of the quick panel run here too: they need the actions and the config file.
+                    let is_quick = matches!(name, "quick" | "quick-add" | "quick-remove" | "quick-move");
+                    if let (true, Some(place)) = (matches!(name, "quick" | "quick-remove" | "quick-move"), place) {
+                        match name {
+                            "quick" => {
+                                let run = overview.quick.run_of(place, &is_quick_on, &variable);
+                                if !overview.quick.stays(place) && run != Run::Nothing && run != Run::Settings {
+                                    // Anything but a switch opens after the overview closed, so its window comes above the desktop.
+                                    let mut switcher = switcher.borrow_mut();
+                                    let active = switcher.active();
+                                    overview.close(&mut switcher, active, None);
                                 }
-                                Err(problem) => set_field(&mut overview.rule, "problem", problem.into()),
+                                match run {
+                                    Run::Open(target) => {
+                                        // Explorer starts the target, so it never gets the rights of an elevated Haribol.
+                                        if let Err(problem) = WindowsLauncher.launch(&format!("explorer.exe \"{target}\"")) {
+                                            eprintln!("quick panel: {problem}");
+                                        }
+                                    }
+                                    Run::Action(text) => {
+                                        space_windows.note_hotkey();
+                                        if let Err(problem) = runtime.run(&text) {
+                                            eprintln!("quick panel: {text}: {problem}");
+                                        }
+                                    }
+                                    Run::Settings => println!("quick panel: the settings window is not in the Rust version yet"),
+                                    Run::Toggle { plugin, key, value } => {
+                                        match write_config_value(config_path, &plugin, &key, if value { "1" } else { "0" }) {
+                                            Ok(()) => {
+                                                quick_flags.borrow_mut().insert((plugin.clone(), key.clone()), value);
+                                                // These settings change at once. Every other setting is read at the next start.
+                                                match (plugin.as_str(), key.as_str()) {
+                                                    ("Workspaces", "OutlineActiveWindow") => overview.settings.outline = value,
+                                                    ("Workspaces", "DockAutoHide") => dock_settings.set(haribol_core::dock::Settings { auto_hide: value, ..dock_settings.get() }),
+                                                    _ => println!("quick panel: {plugin}.{key} = {} is in the config file and works after the next start", i32::from(value)),
+                                                }
+                                            }
+                                            Err(problem) => eprintln!("quick panel: {problem}"),
+                                        }
+                                        overview.post_state(&switcher.borrow());
+                                    }
+                                    Run::Nothing => {}
+                                }
                             }
-                            true
+                            _ => {
+                                let step = if name == "quick-move" { value.split(',').nth(1).and_then(|text| text.trim().parse::<i32>().ok()).unwrap_or(0) } else { 0 };
+                                let is_changed = if name == "quick-remove" { overview.quick.remove(place) } else { overview.quick.move_by(place, step) };
+                                if is_changed {
+                                    if let Err(problem) = write_config_value(config_path, "Workspaces", "QuickItems", &overview.quick.text()) {
+                                        eprintln!("quick panel: {problem}");
+                                    }
+                                    overview.quick_changed(&switcher.borrow());
+                                }
+                            }
                         }
-                        "rule-close" => {
-                            overview.rule = None;
-                            true
-                        }
-                        _ => false,
-                    };
-                    if is_handled && matches!(name, "rule" | "rule-preview" | "rule-close") {
-                        // Only the card changed. A refresh would take the focus from the title field while the user types.
-                        overview.post_state(&switcher.borrow());
+                    }
+                    if name == "quick-add" {
+                        // The user picks the target in the dialog of Windows. The answer comes as its own message.
+                        pick(value, quick_sender.clone());
+                    }
+                    if is_quick {
                         Ok(())
                     } else {
-                        let event = if is_handled { OverviewEvent::RefreshNow } else { event };
-                        overview.on_event(event, &mut switcher.borrow_mut(), &space_windows, control.as_ref())
+                        let is_handled = match name {
+                            "everywhereProgram" if id != 0 => toggle_program(id) || true,
+                            "workspaceProgram" if id != 0 => {
+                                toggle_program_workspace(id);
+                                true
+                            }
+                            "rule" if id != 0 => {
+                                overview.rule = Some(rule_card(&rules.borrow(), Some(space_windows.root_of(id)), &space_windows));
+                                true
+                            }
+                            "rule-preview" if overview.rule.is_some() => {
+                                let (matches, problem) = preview(value, &open_windows(), &WindowsReader);
+                                set_field(&mut overview.rule, "matches", matches.into_iter().map(Json::from).collect::<Vec<_>>().into());
+                                set_field(&mut overview.rule, "problem", problem.into());
+                                true
+                            }
+                            "rule-save" if overview.rule.is_some() => {
+                                let request = Json::parse(value).unwrap_or(Json::Null);
+                                let saved = rules.borrow_mut().save_rule(request.text_of("entry"), request.text_of("action"), request.number_of("workspace").map_or(0, |number| number.clamp(0.0, 9.0) as u8));
+                                match saved {
+                                    Ok(change) => {
+                                        println!("workspaces: Window rule {} in the list {}", change.entry, change.saved.last().map_or("", |(list, _)| list.as_str()));
+                                        // The rule works now. When the config file did not take it, the card stays and says so.
+                                        match save_lists(&change.saved) {
+                                            Some(problem) => set_field(&mut overview.rule, "problem", format!("The rule works until Haribol stops, but {problem}").into()),
+                                            None => overview.rule = None,
+                                        }
+                                    }
+                                    Err(problem) => set_field(&mut overview.rule, "problem", problem.into()),
+                                }
+                                true
+                            }
+                            "rule-close" => {
+                                overview.rule = None;
+                                true
+                            }
+                            _ => false,
+                        };
+                        if is_handled && matches!(name, "rule" | "rule-preview" | "rule-close") {
+                            // Only the card changed. A refresh would take the focus from the title field while the user types.
+                            overview.post_state(&switcher.borrow());
+                            Ok(())
+                        } else {
+                            let event = if is_handled { OverviewEvent::RefreshNow } else { event };
+                            overview.on_event(event, &mut switcher.borrow_mut(), &space_windows, control.as_ref())
+                        }
                     }
                 }
                 None => Ok(()),
@@ -531,14 +629,28 @@ fn run() -> Result<(), String> {
                     }
                 }
             }
+            InputMessage::QuickPicked(kind, path) => match overview.as_mut() {
+                Some(overview) => {
+                    if overview.quick.add(&kind, &path) {
+                        if let Err(problem) = write_config_value(config_path, "Workspaces", "QuickItems", &overview.quick.text()) {
+                            eprintln!("quick panel: {problem}");
+                        }
+                        overview.quick_changed(&switcher.borrow());
+                    }
+                    // The dialog had the focus. A refresh gives it back to the page, so its keys work.
+                    overview.on_event(OverviewEvent::RefreshNow, &mut switcher.borrow_mut(), &space_windows, control.as_ref())
+                }
+                None => Ok(()),
+            },
             InputMessage::Quit => break,
         };
         if let Some(tray) = tray.as_mut() {
             tray.set_scene(tray_scene(&switcher.borrow()));
         }
         if let (Some(dock), true) = (&dock, changes_dock) {
-            // The dock stays away while the map is open.
-            refresh_dock(dock, !overview.as_ref().is_some_and(|overview| overview.is_open));
+            // The dock stays away while the map is open, or stays above it with DockInOverview.
+            let is_map_open = overview.as_ref().is_some_and(|overview| overview.is_open);
+            refresh_dock(dock, !is_map_open || dock_in_overview, is_map_open && dock_in_overview);
         }
         if let Err(problem) = result {
             eprintln!("{problem}");
