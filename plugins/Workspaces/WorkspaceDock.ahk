@@ -894,7 +894,9 @@ class WorkspaceDock {
         continue
       loop idx - 1 {
         above := this._stack[idx - A_Index]
-        if (above != this._peekHwnd && this._windows.Exists(above) && !this._windows.IsPinned(above))
+        ; The dialogs and hidden windows of a window come forward with it (GA_ROOTOWNER). Under one of them the window would stay in front.
+        owner := DllCall("GetAncestor", "Ptr", above, "UInt", 3, "Ptr")
+        if (above != this._peekHwnd && owner != windowHwnd && owner != this._peekHwnd && this._windows.Exists(above) && !this._windows.IsPinned(above))
           return this._windows.PutBelow(windowHwnd, above)
       }
       if (this._peekHwnd != windowHwnd)
