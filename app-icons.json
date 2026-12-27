@@ -1,0 +1,14 @@
+{
+  "icons": {
+    "app": {
+      "source": "assets/app.svg",
+      "small": "assets/app-small.svg",
+      "outputs": [{ "file": "assets/app.ico" }]
+    },
+    "disabled": {
+      "source": "assets/disabled.svg",
+      "small": "assets/disabled-small.svg",
+      "outputs": [{ "file": "assets/disabled.ico" }]
+    }
+  }
+}
