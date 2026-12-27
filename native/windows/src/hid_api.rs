@@ -2,7 +2,7 @@
 //! Everything here only reads. A device is opened without read or write access, so this never touches its input. The functions are written by hand, so the build downloads nothing.
 
 use haribol_core::device_input::{path_key, Identity, Parsed, ParsedValue, ReportFormat, REPORT_LIMIT};
-use haribol_core::device_k20::{is_k20_usb, K20Facts};
+use haribol_core::device_k20::{is_k20_usb, is_known_firmware, K20Facts};
 use std::collections::{BTreeSet, HashMap};
 use std::ffi::c_void;
 use std::fmt::Write;
@@ -294,8 +294,8 @@ pub(crate) fn device_name(path: &str) -> Option<String> {
     name
 }
 
-/// The checks of a K20 before its raw mode is used. It reads the names of the device and changes nothing.
-pub(crate) fn check_k20(path: &str) -> Result<K20Facts, String> {
+/// Opens a K20 and checks that it is one, before its raw mode is used. It reads the names of the device and changes nothing.
+fn open_k20(path: &str) -> Result<(HidFile, K20Facts), String> {
     const FIRMWARE_NAME: u32 = 201;
     let usb_id = usb_device_id(path)?;
     if !is_k20_usb(&usb_id) {
@@ -310,7 +310,26 @@ pub(crate) fn check_k20(path: &str) -> Result<K20Facts, String> {
     if unsafe { HidD_GetIndexedString(file.0, FIRMWARE_NAME, units.as_mut_ptr().cast(), 252) } == 0 {
         return Err(windows_error("The K20 does not tell its firmware"));
     }
-    Ok(K20Facts { usb_id, firmware: text_of(&units).trim().to_string() })
+    let firmware = text_of(&units).trim().to_string();
+    Ok((file, K20Facts { usb_id, firmware }))
+}
+
+pub(crate) fn check_k20(path: &str) -> Result<K20Facts, String> {
+    open_k20(path).map(|(_, facts)| facts)
+}
+
+/// Changes the mode of a real device. Windows calls this a read, but the K20 goes to its raw mode when it is asked for this text. Only `K20Mode::request` may call it; no test does.
+pub(crate) fn request_k20_raw(path: &str) -> Result<(), String> {
+    const RAW_MODE: u32 = 200;
+    let (file, facts) = open_k20(path)?;
+    if !is_known_firmware(&facts.firmware) {
+        return Err(format!("Unsupported firmware: {}", facts.firmware));
+    }
+    let mut units = [0u16; 126];
+    if unsafe { HidD_GetIndexedString(file.0, RAW_MODE, units.as_mut_ptr().cast(), 252) } == 0 {
+        return Err(windows_error("Windows reports a failure"));
+    }
+    Ok(())
 }
 
 struct ValueField {

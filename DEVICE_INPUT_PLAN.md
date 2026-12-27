@@ -293,7 +293,7 @@ Do not offer a blocking or PnP takeover mode until recovery works for that backe
 3. **Run actions:** ✅ Connect K20 and standard controls to central actions with saved per-device records. Basic K20 use is confirmed. Check generic paths and version 1 data conversion. Check that the main keyboard cannot trigger another device's assignments. Check suspend and failure cleanup.
 4. **Add safe blocking where supported:** Physical grouping and the primary-keyboard proof are implemented as preparation only. Ordinary-key suppression is not implemented. Resolve the driver dependency, then add the helper, trial restore, and a verified fail-open backend. Check UAC cancel, owner/helper failure, primary unplug, target unplug, reconnect, and sleep before enabling normal use.
 5. **Add gestures and MIDI:** add the requested gesture rules, MIDI input, and output adapters. Check press/release and note cleanup, loops, and device loss.
-6. **Add native backends:** move the shared model to C++ or Rust and add each OS adapter with clear capability reporting. Reuse saved control names and binding behavior where their meaning is the same.
+6. **Add native backends:** move the shared model to C++ or Rust and add each OS adapter with clear capability reporting. Reuse saved control names and binding behavior where their meaning is the same. The model and the Windows adapter are in the Rust core `native/`, with a Svelte page in `ui/src/devices/`; the plan for macOS and Linux is under "Device input backends" in `native/AGENTS.md`.
 
 ## Technical references
 

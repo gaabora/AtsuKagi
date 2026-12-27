@@ -3,7 +3,7 @@
 //! It only observes: no key is blocked, nothing is written to a device, and no driver changes.
 
 use crate::api::{DispatchMessageW, Message, MsgWaitForMultipleObjects, PeekMessageW, PM_REMOVE, QS_ALLINPUT};
-use crate::hid_api::{check_k20, device_name, hid_paths, ids_of_path, read_hid, read_identity, text_of, usb_device_id, windows_error, HidFacts, HidFile, HidFormat};
+use crate::hid_api::{check_k20, device_name, hid_paths, ids_of_path, read_hid, read_identity, request_k20_raw, text_of, usb_device_id, windows_error, HidFacts, HidFile, HidFormat};
 use crate::input_api::{GetCurrentThreadId, PostThreadMessageW, WM_QUIT};
 use crate::key_codes::key_from_code;
 use crate::window_api::{CreateWindowExW, DestroyWindow, GetSystemMetrics};
@@ -539,8 +539,8 @@ impl K20Port for WindowsK20 {
         check_k20(path)
     }
 
-    fn request_raw(&self, _path: &str) -> Result<(), String> {
-        Err("This version cannot change the mode of the K20.".to_string())
+    fn request_raw(&self, path: &str) -> Result<(), String> {
+        request_k20_raw(path)
     }
 }
 
