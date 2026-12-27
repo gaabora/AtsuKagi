@@ -103,8 +103,10 @@ impl WindowControl for WindowsControl {
     }
 
     fn set_topmost(&self, id: WindowId, topmost: bool) -> Result<(), String> {
-        let after = if topmost { HWND_TOPMOST } else { HWND_NOTOPMOST };
-        done(unsafe { SetWindowPos(id as Hwnd, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS) }, "change the on-top state of")
+        let ask = |after: Hwnd| done(unsafe { SetWindowPos(id as Hwnd, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS) }, "change the on-top state of");
+        // After this process sent a key, Windows answers success to HWND_TOPMOST and changes nothing. With HWND_NOTOPMOST before it the window goes on top.
+        ask(HWND_NOTOPMOST)?;
+        if topmost { ask(HWND_TOPMOST) } else { Ok(()) }
     }
 
     fn opacity(&self, id: WindowId) -> Option<u8> {
@@ -156,8 +158,6 @@ impl WindowControl for WindowsControl {
         }
     }
 
-    fn pointer(&self) -> Option<(i32, i32)> {
-        let mut point = Point::default();
     fn is_taskbar(&self, id: WindowId) -> bool {
         crate::workspace_windows::is_taskbar_window(id)
     }
@@ -170,6 +170,8 @@ impl WindowControl for WindowsControl {
         (is_answered && (10..=18).contains(&area)).then_some(area != 18)
     }
 
+    fn pointer(&self) -> Option<(i32, i32)> {
+        let mut point = Point::default();
         (unsafe { GetCursorPos(&mut point) } != 0).then_some((point.x, point.y))
     }
 

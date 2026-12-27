@@ -8,8 +8,8 @@ fn main() {
     let words: Vec<String> = std::env::args().skip(1).collect();
     let wanted = |word: &str| words.is_empty() || words.iter().any(|given| given == word);
     let mut all_passed = true;
-    // The window check runs first: on this Windows, a first own window made after the process sent keys does not go on top, although SetWindowPos answers success.
-    for (word, run) in [("windows", run_windows as fn() -> (Vec<String>, bool)), ("web", run_web), ("input", run_input)] {
+    // The key check runs first, because Windows treats a process that sent keys in another way (`set_topmost`), and Haribol sends keys all the time.
+    for (word, run) in [("input", run_input as fn() -> (Vec<String>, bool)), ("windows", run_windows), ("web", run_web)] {
         if wanted(word) {
             let (lines, passed) = run();
             lines.iter().for_each(|line| println!("{line}"));

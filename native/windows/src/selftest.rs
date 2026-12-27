@@ -333,7 +333,11 @@ fn check_border(lines: &mut Vec<String>, window: WindowId) -> bool {
 
     let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
     let cover = unsafe { CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wide("STATIC").as_ptr(), wide("Haribol self test cover").as_ptr(), WS_OVERLAPPEDWINDOW, 140, 140, 320, 200, 0, 0, 0, std::ptr::null()) };
-    unsafe { ShowWindowAsync(cover, SW_SHOWNOACTIVATE) };
+    // After the keys of the key check Windows opens a new window of this process below the others, so the test window goes below the cover.
+    unsafe {
+        ShowWindowAsync(cover, SW_SHOWNOACTIVATE);
+        crate::window_api::SetWindowPos(hwnd, cover, 0, 0, 0, 0, crate::window_api::SWP_NOMOVE | crate::window_api::SWP_NOSIZE | crate::window_api::SWP_NOACTIVATE);
+    }
     let is_cover_above = || {
         let order = crate::list_windows();
         let place_of = |wanted: crate::api::Hwnd| order.iter().position(|id| *id as crate::api::Hwnd == wanted);
