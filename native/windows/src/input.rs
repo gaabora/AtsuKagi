@@ -198,7 +198,7 @@ fn handle(key: Key, pressed: bool) -> bool {
         }
         // The changed key goes out from here and not from the main thread, so an action that runs never delays a button.
         if let Err(problem) = send_events(&outcome.send) {
-            eprintln!("key rules: {problem}");
+            haribol_core::log::warning("SwapButtonsHandler", &problem);
         }
         if let Some(end) = outcome.capture {
             let _ = state.sender.send(InputMessage::CaptureEnded(end == CaptureEnd::Cancelled));

@@ -420,7 +420,7 @@ fn run(look: &PageLook, places: PagePlaces, tell: &Rc<dyn Fn(PageEvent)>, starte
     if let (Some(file), Some(place)) = (look.app.as_ref().and_then(|app| app.bounds_file.as_ref()), NORMAL_PLACE.get()) {
         let text = format!("[SettingsWindow]\r\nBounds={}\r\n", haribol_core::settings_window::bounds_text(place));
         if let Err(problem) = std::fs::write(file, text) {
-            eprintln!("cannot write {}: {problem}", file.display());
+            haribol_core::log::warning("core", &format!("cannot write {}: {problem}", file.display()));
         }
     }
     VIEW.set(None);

@@ -16,6 +16,7 @@ use haribol_core::control_surface::ControlSurfaceModule;
 use haribol_core::dock::{Order, Requests};
 use haribol_core::drag::{DragController, DragOptions, WinDragModule, Zones};
 use haribol_core::general::GeneralModule;
+use haribol_core::log;
 use haribol_core::overview::OverviewModule;
 use haribol_windows::workspace_windows::WindowsDragDesk;
 use haribol_windows::app_icon::{AppIcon, AppIconEvent};
@@ -92,7 +93,7 @@ fn rule_card(rules: &Rules, pick: Option<WindowId>, windows: &WindowsWorkspaceWi
 /// A window rule closed a window: the request, one line for the log and a note. A click on the note turns the rule off.
 fn close_by_rule(id: WindowId, rule: &str, notices: &dyn haribol_core::notice::Notices, sender: &mpsc::Sender<InputMessage>) {
     let (title, program) = (WindowsReader.title(id), WindowsReader.program(id));
-    println!("workspaces: Window rule {rule} closed the window '{title}' of {program}");
+    log::info("Workspaces", &format!("Window rule {rule} closed the window '{title}' of {program}"));
     ask_to_close(id);
     let (entry, sender) = (rule.to_string(), sender.clone());
     notices.note("Closed by a window rule", &format!("{program}: {title}\nClick here to turn this rule off: {rule}"), CLOSE_NOTE_MS, Box::new(move || {
@@ -140,7 +141,7 @@ impl Chord {
                     self.ids.insert(lock(&self.engine).subscribe(hotkey, None, false), bit);
                     self.keys.push((key, bit));
                 }
-                (Err(problem), _) => eprintln!("workspaces: the switch key {modifier}{name} is not usable: {problem}"),
+                (Err(problem), _) => log::warning("Workspaces", &format!("the switch key {modifier}{name} is not usable: {problem}")),
                 _ => {}
             }
         }
@@ -225,8 +226,17 @@ const CHORD_MS: u64 = 70;
 fn send_waiting(engine: &SharedEngine) {
     let events = lock(engine).take_waiting();
     if let Err(problem) = send_events(&events) {
-        eprintln!("key rules: {problem}");
+        log::warning("SwapButtonsHandler", &problem);
     }
+}
+
+/// The hotkeys of the config file were subscribed.
+fn tell_hotkeys(count: usize, skipped: &[String]) {
+    log::info("hotkeys", &format!("{count} subscribed, {} skipped", skipped.len()));
+    for line in skipped {
+        log::warning("hotkeys", &format!("skipped: {line}"));
+    }
+    log::set_problems(!skipped.is_empty());
 }
 
 /// The text in front of the switch keys of Workspaces.
@@ -241,6 +251,10 @@ fn run() -> Result<bool, String> {
     let live = arguments.iter().any(|argument| argument == "--live");
     let config_path = arguments.iter().position(|argument| argument == "--config").and_then(|place| arguments.get(place + 1)).ok_or("Usage: haribol --config <file> [--live]")?;
     let ini = read_config(config_path).map_err(|error| format!("cannot read {config_path}: {error}"))?;
+    log::set_clock(haribol_windows::workspace_windows::local_time);
+    // Only the live program writes the file of `LogToFile`.
+    let log_folder = live.then(|| Path::new(config_path).with_file_name("logs"));
+    log::configure(&ini, log_folder.as_deref());
     // A plugin of `DisabledPlugins` has no actions and no windows until the next start.
     let is_on = |name: &str| is_plugin_on(&ini, name);
     // Workspaces moves windows only in the live mode.
@@ -307,14 +321,14 @@ fn run() -> Result<bool, String> {
     let switcher = Rc::new(RefCell::new(Switcher::new(space_windows.clone())));
     let rules = Rc::new(RefCell::new(Rules::new(|name| ini.get("BLOCKLISTS", name).map(str::to_string))));
     for problem in &rules.borrow().problems {
-        println!("workspaces: {problem}");
+        log::warning("Workspaces", problem);
     }
     let state_is_new = Rc::new(Cell::new(false));
     {
         let mut switcher = switcher.borrow_mut();
         let state_is_new = state_is_new.clone();
         switcher.on_changed = Some(Box::new(move || state_is_new.set(true)));
-        switcher.on_log = Some(Box::new(|line| println!("workspaces: {line}")));
+        switcher.on_log = Some(Box::new(|line| log::info("Workspaces", line)));
         // The window rules of the user, from the window lists: AllWorkspaces, NotManaged and OnWorkspace1 to OnWorkspace8. The answers for each window are kept, so a switch reads no program names.
         let rules_for = |use_rules: fn(&mut Rules, WindowId) -> bool| {
             let rules = rules.clone();
@@ -333,7 +347,7 @@ fn run() -> Result<bool, String> {
             let mut first = None;
             for (name, text) in saved {
                 if let Err(problem) = write_window_list(&config_path, name, text) {
-                    eprintln!("workspaces: {problem}");
+                    log::warning("Workspaces", &problem);
                     first.get_or_insert(problem);
                 }
             }
@@ -363,7 +377,7 @@ fn run() -> Result<bool, String> {
                 }
             }
             switcher.arrange();
-            println!("workspaces: {program} {}", if is_still { "is on all workspaces" } else { "is on one workspace again" });
+            log::info("Workspaces", &format!("{program} {}", if is_still { "is on all workspaces" } else { "is on one workspace again" }));
             Some(change.everywhere_tip(&program, is_still))
         })
     };
@@ -391,7 +405,7 @@ fn run() -> Result<bool, String> {
             if change.left_everywhere {
                 switcher.borrow_mut().set_everywhere(root, false);
             }
-            println!("workspaces: {} {}", change.entry, if change.is_removed { "opens on any workspace again".to_string() } else { format!("opens on workspace {workspace}") });
+            log::info("Workspaces", &format!("{} {}", change.entry, if change.is_removed { "opens on any workspace again".to_string() } else { format!("opens on workspace {workspace}") }));
         }
     };
     if is_on("Workspaces") {
@@ -429,7 +443,7 @@ fn run() -> Result<bool, String> {
     if has_key_rules {
         lock(&engine).active_program = Some(std::sync::Arc::new(haribol_windows::workspace_windows::active_program));
         for problem in haribol_core::swap_rules::load(&engine, &ini) {
-            println!("{problem}");
+            log::warning("SwapButtonsHandler", &problem);
         }
     }
     let project_folder = haribol_windows::web_view::plain_folder(Path::new(config_path));
@@ -488,10 +502,7 @@ fn run() -> Result<bool, String> {
     // A hotkey can be off in some windows (`HOTKEY_EXCLUSIONS`).
     runtime.exclusions = Some(haribol_core::hotkey_exclusions::ExclusionSource { windows: std::sync::Arc::new(haribol_windows::window_control::HotkeyWindowsOfWindows), reader: std::sync::Arc::new(WindowsReader) });
     let skipped = runtime.bind_config(&ini);
-    println!("hotkeys: {} subscribed, {} skipped", runtime.bound_count(), skipped.len());
-    for line in &skipped {
-        println!("  skipped: {line}");
-    }
+    tell_hotkeys(runtime.bound_count(), &skipped);
     println!("{}", if live { "LIVE: hotkeys hold their keys back and run actions. Ctrl+C stops." } else { "OBSERVE: all keys reach the programs and no action runs. Ctrl+C stops." });
 
     // The state file of Workspaces is not the file of the AutoHotkey version.
@@ -522,7 +533,7 @@ fn run() -> Result<bool, String> {
             true
         }
         Err(problem) => {
-            eprintln!("cannot save {plugin}.{key}: {problem}");
+            log::warning("core", &format!("Failed saving {plugin}.{key}: {problem}"));
             false
         }
     };
@@ -557,7 +568,7 @@ fn run() -> Result<bool, String> {
                 host.is_on = Some(Box::new(is_setting_on.clone()));
                 overview = Some(host);
             }
-            None => eprintln!("the overview is off: no WebView2 loader in {}", project_folder.display()),
+            None => log::warning("Workspaces", &format!("the overview is off: no WebView2 loader in {}", project_folder.display())),
         }
     }
     let mut dock_order = Order::default();
@@ -607,7 +618,7 @@ fn run() -> Result<bool, String> {
     let save = |switcher: &RefCell<Switcher>| {
         state_is_new.set(false);
         if let Err(error) = std::fs::write(&state_path, switcher.borrow_mut().serialize()) {
-            eprintln!("cannot write {}: {error}", state_path.display());
+            log::warning("Workspaces", &format!("cannot write {}: {error}", state_path.display()));
         }
     };
     let mut saved_at = Instant::now();
@@ -689,6 +700,7 @@ fn run() -> Result<bool, String> {
         let mut icon_action = None;
         // After these messages the windows, the focus or the requests can be different.
         let changes_dock = matches!(message, InputMessage::GoDirection(_) | InputMessage::Fired(_) | InputMessage::Foreground(_) | InputMessage::TitleChanged(_) | InputMessage::Tick | InputMessage::ConfigChanged | InputMessage::DropCloseRule(_) | InputMessage::Dock(_) | InputMessage::Tray(_) | InputMessage::AppIcon(_) | InputMessage::Overview(_) | InputMessage::ToggleOverview | InputMessage::MakeRule(_)) && !matches!(message, InputMessage::Overview(OverviewEvent::Hand { is_down: true, is_escape: false, .. }));
+        let source = if matches!(message, InputMessage::Fired(_)) { "hotkeys" } else { "core" };
         let result = match message {
             InputMessage::Fired(id) if chord.ids.contains_key(&id) => {
                 if !live {
@@ -741,6 +753,7 @@ fn run() -> Result<bool, String> {
                     println!("matched {} = {}", bound.hotkey_text, bound.action_text);
                     continue;
                 }
+                log::debug("hotkeys", &format!("Action started: hotkey={} action={}", bound.hotkey_text, bound.action_text));
                 space_windows.note_hotkey();
                 let active_before = switcher.borrow().active();
                 let result = runtime.fire(id).unwrap_or(Ok(false)).map(|_| ()).map_err(|problem| format!("{} = {}: {problem}", bound.hotkey_text, bound.action_text));
@@ -792,20 +805,18 @@ fn run() -> Result<bool, String> {
             // The window lists, the hotkeys and their exclusions work at once. The own changes of Haribol come here too and change nothing.
             InputMessage::ConfigChanged => match read_config(config_path) {
                 Ok(fresh) if !fresh.sections.is_empty() => {
+                    log::configure(&fresh, log_folder.as_deref());
                     let is_same = |section: &str| current.borrow().section(section) == fresh.section(section);
                     let is_app_same = ["SuspendAppHotkey", "ReloadAppHotkey"].iter().all(|key| current.borrow().get("GENERAL", key) == fresh.get("GENERAL", key));
                     let (lists_same, hotkeys_same) = (is_same("BLOCKLISTS") && is_same("BLACKLISTS"), is_same("HOTKEYS") && is_same("HOTKEY_EXCLUSIONS") && is_app_same);
                     if !lists_same || !hotkeys_same {
                         // A condition of a hotkey keeps the windows of its lists, so new lists need new conditions.
                         let skipped = runtime.rebind_config(&fresh);
-                        println!("config: read again, {} hotkeys subscribed, {} skipped", runtime.bound_count(), skipped.len());
-                        for line in &skipped {
-                            println!("  skipped: {line}");
-                        }
+                        tell_hotkeys(runtime.bound_count(), &skipped);
                     }
                     if has_key_rules && !(is_same("SwapButtonsHandler") && is_app_same) {
                         for problem in haribol_core::swap_rules::load(&chord.engine, &fresh) {
-                            println!("{problem}");
+                            log::warning("SwapButtonsHandler", &problem);
                         }
                     }
                     let icon_actions = haribol_core::tray_clicks::read(&fresh);
@@ -854,14 +865,14 @@ fn run() -> Result<bool, String> {
                     }
                     if is_rules_new {
                         for problem in &rules.borrow().problems {
-                            println!("workspaces: {problem}");
+                            log::warning("Workspaces", problem);
                         }
                         if has_workspaces {
                             switcher.borrow_mut().arrange();
                         }
                     }
                     if let Some(Err(problem)) = settings_host.as_mut().map(|host| host.on_config(runtime.registry())) {
-                        eprintln!("settings: {problem}");
+                        log::warning("core", &problem);
                     }
                     match overview.as_mut().filter(|overview| overview.is_open && is_rules_new) {
                         Some(overview) => overview.on_event(OverviewEvent::RefreshNow, &mut switcher.borrow_mut(), &space_windows, control.as_ref()),
@@ -878,7 +889,7 @@ fn run() -> Result<bool, String> {
             InputMessage::DropCloseRule(entry) => {
                 let change = rules.borrow_mut().drop_rule(CLOSE_LIST, &entry);
                 if let Some(change) = change {
-                    println!("workspaces: The user turned off the window rule {entry} of {CLOSE_LIST}");
+                    log::info("Workspaces", &format!("The user turned off the window rule {entry} of {CLOSE_LIST}"));
                     match save_lists(&change.saved) {
                         Some(problem) => notices.tip(&format!("The rule is off until Haribol stops, but {problem}"), CLOSE_NOTE_MS),
                         None => notices.tip(&format!("Rule off: {entry}"), RULE_TIP_MS),
@@ -1113,13 +1124,13 @@ fn run() -> Result<bool, String> {
                                     Run::Open(target) => {
                                         // Explorer starts the target, so it never gets the rights of an elevated Haribol.
                                         if let Err(problem) = WindowsLauncher.launch(&format!("explorer.exe \"{target}\"")) {
-                                            eprintln!("quick panel: {problem}");
+                                            log::warning("Workspaces", &format!("quick panel: {problem}"));
                                         }
                                     }
                                     Run::Action(text) => {
                                         space_windows.note_hotkey();
                                         if let Err(problem) = runtime.run(&text) {
-                                            eprintln!("quick panel: {text}: {problem}");
+                                            log::warning("Workspaces", &format!("quick panel: {text}: {problem}"));
                                         }
                                     }
                                     Run::Settings => {
@@ -1128,7 +1139,7 @@ fn run() -> Result<bool, String> {
                                     Run::Toggle { plugin, key, value } => {
                                         is_settings_new = save_setting(&plugin, &key, if value { "1" } else { "0" });
                                         if is_settings_new && !haribol_core::options::is_known(&plugin, &key) {
-                                            println!("quick panel: {plugin}.{key} = {} is in the config file and works after the next start", i32::from(value));
+                                            log::info(&plugin, &format!("{key} = {} is in the config file and works after the next start", i32::from(value)));
                                         }
                                         overview.post_state(&switcher.borrow());
                                     }
@@ -1189,7 +1200,7 @@ fn run() -> Result<bool, String> {
                                 let saved = rules.borrow_mut().save_rule(request.text_of("entry"), request.text_of("action"), request.number_of("workspace").map_or(0, |number| number.clamp(0.0, 9.0) as u8));
                                 match saved {
                                     Ok(change) => {
-                                        println!("workspaces: Window rule {} in the list {}", change.entry, change.saved.last().map_or("", |(list, _)| list.as_str()));
+                                        log::info("Workspaces", &format!("Window rule {} in the list {}", change.entry, change.saved.last().map_or("", |(list, _)| list.as_str())));
                                         // The rule works now. When the config file did not take it, the card stays and says so.
                                         match save_lists(&change.saved) {
                                             Some(problem) => set_field(&mut overview.rule, "problem", format!("The rule works until Haribol stops, but {problem}").into()),
@@ -1288,6 +1299,7 @@ fn run() -> Result<bool, String> {
         }
         if let Some(host) = settings_host.as_mut() {
             host.look_at_colors();
+            host.look_at_log();
         }
         send_waiting(&chord.engine);
         if is_settings_new {
@@ -1302,13 +1314,13 @@ fn run() -> Result<bool, String> {
             if !flag("DockEnabled") {
                 dock = None;
             } else if live && dock.is_none() {
-                dock = DockWindow::start(quick_sender.clone()).map_err(|problem| eprintln!("{problem}")).ok();
+                dock = DockWindow::start(quick_sender.clone()).map_err(|problem| log::error("Workspaces", &problem)).ok();
             }
             ask_in_dock(dock.is_some() && flag("FocusRequests"));
             if !flag("TrayIcon") {
                 tray = None;
             } else if live && tray.is_none() {
-                tray = TrayIcon::start(quick_sender.clone()).map_err(|problem| eprintln!("{problem}")).ok();
+                tray = TrayIcon::start(quick_sender.clone()).map_err(|problem| log::error("Workspaces", &problem)).ok();
             }
             let modifier = switch_modifier_of(&current.borrow());
             if has_workspaces && modifier != chord.modifier {
@@ -1326,7 +1338,7 @@ fn run() -> Result<bool, String> {
             refresh_dock(dock, !is_map_open || dock_in_overview, is_map_open && dock_in_overview);
         }
         if let Err(problem) = result {
-            eprintln!("{problem}");
+            log::error(source, &problem);
         }
     }
     // No key stays down by a rule after the end.
@@ -1352,7 +1364,7 @@ fn start_again() -> Result<(), String> {
 fn main() {
     let result = run().and_then(|is_reload| if is_reload { start_again().map_err(|problem| format!("cannot start again: {problem}")) } else { Ok(()) });
     if let Err(problem) = result {
-        eprintln!("{problem}");
+        log::error("core", &problem);
         std::process::exit(1);
     }
 }

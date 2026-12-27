@@ -276,7 +276,7 @@ impl AutomationSystem for WindowsAutomations {
     }
 
     fn log(&self, text: &str) {
-        println!("automations: {text}");
+        haribol_core::log::info("Automations", text);
     }
 }
 

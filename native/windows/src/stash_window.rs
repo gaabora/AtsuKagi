@@ -427,7 +427,7 @@ fn run(mut options: StashOptions, orders: mpsc::Receiver<Order>) {
                         }
                         2 => {
                             if let Err(problem) = crate::window_colors::set(colors_file, id, None) {
-                                eprintln!("stash: {problem}");
+                                haribol_core::log::warning("WindowStash", &problem);
                             }
                         }
                         3 => crate::window_colors::choose(colors_file, id, || {}),
@@ -460,7 +460,7 @@ fn run(mut options: StashOptions, orders: mpsc::Receiver<Order>) {
                     // Not the desktop, the taskbar or a handle.
                     let target = desk.active().filter(|id| !is_desktop_or_shell(*id as Hwnd) && desk.window_of(*id as Hwnd).is_none() && may_change(&WindowsControl, &options.blocked_classes, *id));
                     if let Some(Err(problem)) = target.map(|id| stash.stash(Some(id), edge)) {
-                        eprintln!("stash: {problem}");
+                        haribol_core::log::warning("WindowStash", &problem);
                     }
                 }
                 StashCommand::Unstash => {

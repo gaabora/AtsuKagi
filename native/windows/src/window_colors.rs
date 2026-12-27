@@ -137,7 +137,7 @@ pub fn choose(file: &Path, id: WindowId, done: impl FnOnce() + Send + 'static) {
         }
         match set(&file, id, Some(swap(request.result))) {
             Ok(()) => done(),
-            Err(problem) => eprintln!("{problem}"),
+            Err(problem) => haribol_core::log::warning("core", &problem),
         }
     });
 }

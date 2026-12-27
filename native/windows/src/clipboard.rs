@@ -277,7 +277,7 @@ impl ClipboardSystem for WindowsClipboard {
     }
 
     fn log(&self, text: &str) {
-        eprintln!("clipboard: {text}");
+        haribol_core::log::warning("Clipboard", text);
     }
 
     fn save_setting(&self, name: &str, value: &str) -> Result<(), String> {

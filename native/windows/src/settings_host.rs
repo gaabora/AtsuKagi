@@ -14,6 +14,7 @@ use haribol_core::config::Ini;
 use haribol_core::descriptions::{Descriptions, GENERAL};
 use haribol_core::hotkey_record::RecordOptions;
 use haribol_core::json::{object, Json};
+use haribol_core::log;
 use haribol_core::runtime::{lock, SharedEngine};
 use haribol_core::settings_page::{failure, success, Now};
 use haribol_core::settings_window::{bridge, fit, parse_bounds, reply, DEFAULT_SIZE, PAGE_SCRIPT};
@@ -65,6 +66,9 @@ pub struct SettingsHost {
     pub automations: Option<Rc<Automations>>,
     /// `window_colors::CHANGES` as the page knows it.
     seen_colors: u64,
+    /// The page `Logs` is open, and the number of the newest line that the page has.
+    is_log_open: bool,
+    seen_log: i64,
     /// False only in the self test.
     pub is_shown: bool,
 }
@@ -72,7 +76,7 @@ pub struct SettingsHost {
 impl SettingsHost {
     /// `is_running` is true for a plugin that runs since the start of the program.
     pub fn new(config_path: &str, places: PagePlaces, sender: mpsc::Sender<InputMessage>, engine: SharedEngine, is_running: Box<dyn Fn(&str) -> bool>) -> SettingsHost {
-        SettingsHost { config_path: config_path.to_string(), places, sender, engine, is_running, descriptions: None, window: None, is_ready: false, open_page: String::new(), needs_state: false, automations: None, seen_colors: 0, is_shown: true }
+        SettingsHost { config_path: config_path.to_string(), places, sender, engine, is_running, descriptions: None, window: None, is_ready: false, open_page: String::new(), needs_state: false, automations: None, seen_colors: 0, is_log_open: false, seen_log: -1, is_shown: true }
     }
 
     pub fn is_open(&self) -> bool {
@@ -98,6 +102,16 @@ impl SettingsHost {
             if let Some(window) = &self.window {
                 window.post(&bridge("windowColorsChanged", Vec::new()));
             }
+        }
+    }
+
+    /// Gives new lines of the log to the open page `Logs`. The main loop calls it after each message.
+    pub fn look_at_log(&mut self) {
+        let Some(window) = self.window.as_ref().filter(|_| self.is_ready && self.is_log_open) else { return };
+        let (lines, newest) = log::since(self.seen_log);
+        self.seen_log = newest;
+        if !lines.is_empty() {
+            window.post(&bridge("appendLogs", vec![lines.into()]));
         }
     }
 
@@ -146,11 +160,19 @@ impl SettingsHost {
         let (Some(descriptions), Some(window)) = (&self.descriptions, &self.window) else { return Ok(()) };
         let mut more = vec![("theme", if is_dark(&ini) { "dark" } else { "light" }.into()), ("title", "Haribol! \u{2014} Settings".into())];
         let own_theme = self.themes().active().unwrap_or_else(|problem| {
-            eprintln!("cannot read the own theme colors: {problem}");
+            log::warning("core", &format!("Cannot read the own theme colors: {problem}"));
             String::new()
         });
         more.push(("ownTheme", own_theme.into()));
-        let open_page = std::mem::take(&mut self.open_page);
+        let (lines, newest) = log::since(-1);
+        self.seen_log = newest;
+        more.push(("logs", lines.into()));
+        let mut open_page = std::mem::take(&mut self.open_page);
+        // Problems of the hotkeys show one time, at the first opening after they came.
+        if !keeps_view && open_page.is_empty() && log::take_problems() {
+            open_page = "logs".to_string();
+            more.push(("logLevelFilter", Json::List(vec![log::ERROR.into(), log::WARNING.into()])));
+        }
         if !keeps_view && !open_page.is_empty() {
             more.push(("openPage", open_page.into()));
         }
@@ -199,6 +221,7 @@ impl SettingsHost {
     fn close(&mut self) {
         lock(&self.engine).end_recording();
         self.window = None;
+        self.is_log_open = false;
     }
 
     /// The user pressed a key while the window records a hotkey.
@@ -217,6 +240,21 @@ impl SettingsHost {
             "Minimize" => window.minimize(),
             "SetCloseGuard" => window.set_guard(is_yes),
             "OpenDevTools" => window.open_developer_tools(),
+            // The lines come with `look_at_log`.
+            "SetLogPageActive" => self.is_log_open = is_yes,
+            "ClearLogs" => log::clear(),
+            "GetMetricsHistory" | "GetDriveVolumes" if !(self.is_running)("MetricsLogger") => return Some(failure("Metrics Logger plugin is not loaded")),
+            // The database and the devices can be slow, so another thread asks them.
+            "GetMetricsHistory" => {
+                let (poster, history, request) = (window.poster()?, Path::new(&self.config_path).with_file_name("metrics-history.sqlite3"), text(0));
+                std::thread::spawn(move || poster.post(&reply(id, crate::metrics::history_reply(&history, &request))));
+                return None;
+            }
+            "GetDriveVolumes" => {
+                let poster = window.poster()?;
+                std::thread::spawn(move || poster.post(&reply(id, crate::metrics::drives_now())));
+                return None;
+            }
             "CloseSettings" => {
                 self.close();
                 return None;
@@ -293,8 +331,10 @@ impl SettingsHost {
         }
         for change in &outcome.changes {
             if let Err(problem) = write_change(&self.config_path, change) {
+                log::warning("core", &format!("Failed saving {}.{}: {problem}", change.section, change.key));
                 return failure(&problem);
             }
+            log::debug("core", &format!("Setting saved: {}.{} = {}", change.section, change.key, change.value.as_deref().unwrap_or("(removed)")));
         }
         if !outcome.changes.is_empty() {
             self.needs_state |= outcome.needs_state;

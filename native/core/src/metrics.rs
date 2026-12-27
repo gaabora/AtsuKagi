@@ -1,7 +1,7 @@
 //! The history of the memory, the programs and the drives, one row for each hour, name and metric. It follows `plugins/MetricsLogger.ahk` and writes the same rows.
 //! This part turns two readings of the system into rows. The readings and the database are in the backend.
 
-use crate::json::Json;
+use crate::json::{object, Json};
 use std::collections::{BTreeMap, HashMap};
 
 /// Written bytes count only between two readings that are not further apart than this, in milliseconds.
@@ -169,9 +169,105 @@ pub fn is_smartctl_path(path: &str) -> bool {
     is_full && path.rsplit('\\').next().is_some_and(|name| name.eq_ignore_ascii_case("smartctl.exe"))
 }
 
+/// The queries of the settings page. They are the same as `HISTORY_SQL` in `plugins/MetricsLogger.ahk` (a test compares them) and `METRICS_SQL` in `ui/src/metrics/history.ts`.
+const HISTORY_SQL: [(&str, &str); 5] = [
+    ("system", "SELECT hour, metric, samples, total, peak, latest FROM metrics_hourly WHERE source = 'System' AND hour >= ?1 AND hour < ?2 ORDER BY hour LIMIT 20000"),
+    ("apps", "SELECT name, metric, sum(samples), sum(total), max(peak), count(*) FROM metrics_hourly WHERE source = 'App' AND hour >= ?1 AND hour < ?2 GROUP BY name, metric LIMIT 20000"),
+    ("app", "SELECT hour, metric, samples, total, peak, latest FROM metrics_hourly WHERE source = 'App' AND name = ?3 AND hour >= ?1 AND hour < ?2 ORDER BY hour LIMIT 20000"),
+    ("drives", "SELECT name, hour, metric, samples, total, peak, latest FROM metrics_hourly WHERE source = 'Drive' AND metric IN ('Temperature', 'Host writes') AND hour >= ?1 AND hour < ?2 ORDER BY hour LIMIT 20000"),
+    ("driveState", "SELECT name, metric, latest, hour FROM (SELECT name, metric, latest, hour, row_number() OVER (PARTITION BY name, metric ORDER BY hour DESC) AS recent FROM metrics_hourly WHERE source = 'Drive' AND hour < ?2) WHERE recent = 1 LIMIT 20000"),
+];
+const LONGEST_PERIOD: i64 = 32 * 24;
+
+/// What the page wants from the history: a query, its first and last hour (?1 and ?2), and the program (?3) when the query has one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HistoryRequest {
+    pub sql: &'static str,
+    pub start: i64,
+    pub end: i64,
+    pub name: Option<String>,
+}
+
+impl HistoryRequest {
+    /// Reads `{kind, startHour, endHour, name}`.
+    pub fn read(text: &str) -> Result<HistoryRequest, String> {
+        let request = Json::parse(text).ok().filter(|request| matches!(request, Json::Object(_))).ok_or("The request is not valid JSON.")?;
+        let kind = request.text_of("kind");
+        let sql = HISTORY_SQL.iter().find(|(name, _)| *name == kind).map(|(_, sql)| *sql).ok_or("Unknown metrics request.")?;
+        let hour = |name: &str| request.number_of(name).filter(|number| number.fract() == 0.0 && *number >= 0.0).map(|number| number as i64);
+        let (start, end) = hour("startHour").zip(hour("endHour")).filter(|(start, end)| end > start).ok_or("The period is not valid.")?;
+        if end - start > LONGEST_PERIOD {
+            return Err("The period is longer than 32 days.".to_string());
+        }
+        let name = (kind == "app").then(|| request.text_of("name").to_string());
+        if name.as_ref().is_some_and(|name| name.trim().is_empty()) {
+            return Err("No app is chosen.".to_string());
+        }
+        Ok(HistoryRequest { sql, start, end, name })
+    }
+}
+
+/// A disk for the drive cards. `bus` is the number of Windows (STORAGE_BUS_TYPE), and sizes are bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Disk {
+    pub number: u32,
+    pub model: String,
+    pub serial: String,
+    pub bus: u32,
+    pub size: u64,
+    pub is_removable: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Volume {
+    pub letters: Vec<String>,
+    pub label: String,
+    pub file_system: String,
+    pub size: u64,
+    pub free: u64,
+    /// The numbers of its disks.
+    pub disks: Vec<u32>,
+    /// A volume of a program, without a disk.
+    pub is_virtual: bool,
+}
+
+const BUS_NAMES: [&str; 18] = ["", "SCSI", "ATAPI", "ATA", "FireWire", "SSA", "Fibre", "USB", "RAID", "iSCSI", "SAS", "SATA", "SD", "MMC", "Virtual", "File-backed virtual", "Storage Spaces", "NVMe"];
+
+/// The answer for the drive cards. `read_at` is a time as `2026-12-31T23:59:59Z`.
+pub fn drives_reply(read_at: &str, disks: &[Disk], volumes: &[Volume]) -> Json {
+    let disks = disks.iter().map(|disk| object([("number", u64::from(disk.number).into()), ("model", disk.model.as_str().into()), ("serial", disk.serial.as_str().into()), ("bus", BUS_NAMES.get(disk.bus as usize).copied().unwrap_or_default().into()), ("size", disk.size.into()), ("removable", disk.is_removable.into())])).collect::<Vec<_>>();
+    let volumes = volumes.iter().map(|volume| object([("letters", Json::List(volume.letters.iter().map(|letter| letter.as_str().into()).collect())), ("label", volume.label.as_str().into()), ("fileSystem", volume.file_system.as_str().into()), ("size", volume.size.into()), ("free", volume.free.into()), ("disks", Json::List(volume.disks.iter().map(|number| u64::from(*number).into()).collect())), ("virtual", volume.is_virtual.into())])).collect::<Vec<_>>();
+    object([("ok", true.into()), ("readAt", read_at.into()), ("disks", disks.into()), ("volumes", volumes.into())])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_queries_are_the_ones_of_the_other_version() {
+        let (other, page) = (include_str!("../../../plugins/MetricsLogger.ahk"), include_str!("../../../ui/src/metrics/history.ts"));
+        for (kind, sql) in HISTORY_SQL {
+            assert!(other.contains(&format!("\"{kind}\", \"{sql}\"")) && page.contains(sql), "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_wrong_request_of_the_page_says_why() {
+        let read = |text: &str| HistoryRequest::read(text);
+        let good = read("{\"kind\":\"app\",\"startHour\":10,\"endHour\":778,\"name\":\"c:\\\\a.exe\"}").unwrap();
+        assert_eq!((good.start, good.end, good.name.as_deref()), (10, 778, Some("c:\\a.exe")));
+        for (text, problem) in [("[]", "The request is not valid JSON."), ("{\"kind\":\"x\"}", "Unknown metrics request."), ("{\"kind\":\"apps\",\"startHour\":2,\"endHour\":2}", "The period is not valid."), ("{\"kind\":\"apps\",\"startHour\":1.5,\"endHour\":2}", "The period is not valid."), ("{\"kind\":\"apps\",\"startHour\":0,\"endHour\":769}", "The period is longer than 32 days."), ("{\"kind\":\"app\",\"startHour\":0,\"endHour\":1,\"name\":\" \"}", "No app is chosen.")] {
+            assert_eq!(read(text), Err(problem.to_string()));
+        }
+    }
+
+    #[test]
+    fn the_drive_cards_get_disks_and_volumes() {
+        let disk = Disk { number: 1, model: "WDC".to_string(), serial: "7".to_string(), bus: 17, size: 5_000_000_000_000, is_removable: false };
+        let volume = Volume { letters: vec!["C:\\".to_string()], label: String::new(), file_system: "NTFS".to_string(), size: 10, free: 4, disks: vec![1], is_virtual: false };
+        assert_eq!(drives_reply("now", &[disk], &[volume]).write(), "{\"ok\":true,\"readAt\":\"now\",\"disks\":[{\"number\":1,\"model\":\"WDC\",\"serial\":\"7\",\"bus\":\"NVMe\",\"size\":5000000000000,\"removable\":false}],\"volumes\":[{\"letters\":[\"C:\\\\\"],\"label\":\"\",\"fileSystem\":\"NTFS\",\"size\":10,\"free\":4,\"disks\":[1],\"virtual\":false}]}");
+    }
 
     fn process(number: u32, app: &str, private: i64, written: i64) -> Process {
         Process { identity: (number, 7), app: app.to_string(), private_bytes: Some(private), committed_bytes: Some(private * 2), written_bytes: Some(written) }

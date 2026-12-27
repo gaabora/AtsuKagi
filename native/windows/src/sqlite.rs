@@ -5,6 +5,7 @@ use std::path::Path;
 
 const DONE: c_int = 101;
 const ROW: c_int = 100;
+const READ_ONLY: c_int = 1;
 /// Tells SQLite to copy a text before the call ends.
 const TRANSIENT: isize = -1;
 /// Another program can write to the database at the same moment.
@@ -13,6 +14,7 @@ const BUSY_MS: c_int = 2000;
 #[link(name = "winsqlite3", kind = "raw-dylib")]
 extern "C" {
     fn sqlite3_open16(path: *const u16, database: *mut isize) -> c_int;
+    fn sqlite3_open_v2(path: *const c_char, database: *mut isize, flags: c_int, system: *const c_char) -> c_int;
     fn sqlite3_close_v2(database: isize) -> c_int;
     fn sqlite3_busy_timeout(database: isize, milliseconds: c_int) -> c_int;
     fn sqlite3_exec(database: isize, sql: *const c_char, callback: usize, argument: *mut c_void, problem: *mut *mut c_char) -> c_int;
@@ -72,6 +74,18 @@ impl Database {
         let name: Vec<u16> = path.to_string_lossy().encode_utf16().chain([0]).collect();
         let mut handle = 0;
         let code = unsafe { sqlite3_open16(name.as_ptr(), &mut handle) };
+        Database::opened(path, handle, code)
+    }
+
+    /// Opens an existing file. Nothing can be written through it.
+    pub fn open_to_read(path: &Path) -> Result<Database, String> {
+        let name = CString::new(path.to_string_lossy().as_ref()).map_err(|error| error.to_string())?;
+        let mut handle = 0;
+        let code = unsafe { sqlite3_open_v2(name.as_ptr(), &mut handle, READ_ONLY, std::ptr::null()) };
+        Database::opened(path, handle, code)
+    }
+
+    fn opened(path: &Path, handle: isize, code: c_int) -> Result<Database, String> {
         let database = Database(handle);
         if code != 0 {
             return Err(format!("cannot open {}: {}", path.display(), database.problem()));

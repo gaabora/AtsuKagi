@@ -2,8 +2,11 @@
 //! The rules are in `core/src/metrics.rs`. The history is `metrics-history.sqlite3` next to the config file, the same as in the AutoHotkey version.
 
 use crate::sqlite::{Database, Value};
+use haribol_core::cron::time_text;
 use haribol_core::json::Json;
-use haribol_core::metrics::{drive_arguments, is_smartctl_path, read_drive, DriveSampler, Process, ProcessSampler, Sample, SystemMemory};
+use haribol_core::log;
+use haribol_core::metrics::{drive_arguments, drives_reply, is_smartctl_path, HistoryRequest, read_drive, DriveSampler, Process, ProcessSampler, Sample, SystemMemory};
+use haribol_core::settings_page::{failure, success};
 use std::ffi::c_void;
 use std::io::Read;
 use std::os::windows::process::CommandExt;
@@ -142,6 +145,31 @@ fn hour_now() -> i64 {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |time| (time.as_secs() / 3600) as i64)
 }
 
+/// The rows of the history for the settings page. A missing file has no rows: the collection was never on.
+pub fn history_reply(path: &Path, request: &str) -> Json {
+    let rows = HistoryRequest::read(request).and_then(|request| {
+        if !path.exists() {
+            return Ok(Vec::new());
+        }
+        let values: Vec<Value> = [Value::Integer(request.start), Value::Integer(request.end)].into_iter().chain(request.name.map(Value::Text)).collect();
+        Database::open_to_read(path)?.rows(request.sql, &values)
+    });
+    let cell = |value: Value| match value {
+        Value::Null => "".into(),
+        Value::Integer(number) => (number as f64).into(),
+        Value::Real(number) => number.into(),
+        Value::Text(text) => text.into(),
+    };
+    rows.map_or_else(|problem| failure(&problem), |rows| success(vec![("rows", Json::List(rows.into_iter().map(|row| Json::List(row.into_iter().map(cell).collect())).collect()))]))
+}
+
+/// The disks and volumes of this computer for the settings page.
+pub fn drives_now() -> Json {
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |time| time.as_secs() as i64);
+    let (disks, volumes) = crate::drive_volumes::read();
+    drives_reply(&format!("{}Z", time_text(now).replace(' ', "T")), &disks, &volumes)
+}
+
 fn save(path: &Path, hour: i64, samples: &[Sample]) -> Result<(), String> {
     if samples.is_empty() {
         return Ok(());
@@ -232,7 +260,7 @@ fn collect(path: &Path, mut settings: MetricsSettings, changes: &mpsc::Receiver<
     let mut tell = |result: Result<(), String>| {
         if let Err(problem) = result {
             if problem != told && !is_ended.load(Ordering::Relaxed) {
-                eprintln!("metrics: {problem}");
+                log::warning("MetricsLogger", &problem);
                 told = problem;
             }
         }
@@ -329,6 +357,12 @@ mod tests {
         }
         save(&path, 101, &[sample(1)]).unwrap();
         save(&path, 102, &[]).unwrap();
+        let page = |request: &str| history_reply(&path, request).write();
+        assert_eq!(page("{\"kind\":\"app\",\"startHour\":100,\"endHour\":101,\"name\":\"c:\\\\o'neil.exe\"}"), "{\"ok\":true,\"rows\":[[100,\"Commit\",3,21,9,7]]}");
+        assert_eq!(page("{\"kind\":\"apps\",\"startHour\":100,\"endHour\":102}"), "{\"ok\":true,\"rows\":[[\"c:\\\\o'neil.exe\",\"Commit\",4,22,9,2]]}");
+        assert_eq!((page("{\"kind\":\"driveState\",\"startHour\":0,\"endHour\":102}"), page("x").contains("not valid JSON")), ("{\"ok\":true,\"rows\":[]}".to_string(), true));
+        assert_eq!(history_reply(Path::new("no such file"), "{\"kind\":\"apps\",\"startHour\":100,\"endHour\":102}").write(), "{\"ok\":true,\"rows\":[]}");
+        assert!(Database::open_to_read(&path).unwrap().run("DELETE FROM metrics_hourly").is_err());
         let rows = Database::open(&path).unwrap().rows("SELECT samples, total, peak, latest FROM metrics_hourly WHERE name = ? ORDER BY hour", &[Value::Text(sample(0).name)]).unwrap();
         let _ = std::fs::remove_file(&path);
         assert_eq!(rows, [[3, 21, 9, 7], [1, 1, 1, 1]].map(|row| row.map(Value::Integer).to_vec()));

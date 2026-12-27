@@ -234,7 +234,7 @@ pub fn pick(file: &Path, id: WindowId, done: impl FnOnce() + Send + 'static) {
         let Some(color) = (unsafe { run(id) }) else { return };
         match crate::window_colors::set_picked(&file, id, color) {
             Ok(()) => done(),
-            Err(problem) => eprintln!("{problem}"),
+            Err(problem) => haribol_core::log::warning("core", &problem),
         }
     });
 }

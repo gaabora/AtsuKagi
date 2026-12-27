@@ -12,6 +12,7 @@ pub mod config_watch;
 pub mod data_protection;
 pub mod dock_window;
 pub mod drag_feedback;
+pub mod drive_volumes;
 pub mod fake_screensaver;
 pub mod input;
 mod input_api;

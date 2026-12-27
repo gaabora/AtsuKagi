@@ -24,6 +24,7 @@ pub mod hotkey_settings;
 pub mod input;
 pub mod json;
 pub mod keys;
+pub mod log;
 pub mod map_drag;
 pub mod metrics;
 pub mod notice;
