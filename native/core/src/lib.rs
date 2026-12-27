@@ -21,6 +21,7 @@ pub mod overview;
 pub mod png;
 pub mod quick;
 pub mod regex;
+pub mod resize_dialog;
 pub mod runtime;
 pub mod shape;
 pub mod snap;

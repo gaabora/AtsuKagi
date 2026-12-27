@@ -270,6 +270,21 @@ fn check_drag(lines: &mut Vec<String>, window: WindowId) -> bool {
     passed
 }
 
+/// Checks the dialog of `ShowResizeWindowDialog` on the test window. The dialog does not take the focus here.
+fn check_resize_dialog(lines: &mut Vec<String>, window: WindowId) -> bool {
+    let dialog = crate::resize_dialog::ResizeDialog::without_focus();
+    let settings = || haribol_core::resize_dialog::ResizeSettings::read(|_| None);
+    let before = WindowsControl.frame(window);
+    let is_open = dialog.toggle(Some(window), settings()) && wait_until(|| dialog.window().is_some());
+    dialog.press(Some((400, 260)));
+    let is_new_size = wait_until(|| WindowsControl.frame(window).is_some_and(|frame| (frame.width, frame.height) == (400, 260)));
+    dialog.press(None);
+    let is_back = wait_until(|| dialog.window().is_none() && WindowsControl.frame(window) == before);
+    let opens_again = dialog.toggle(Some(window), settings()) && wait_until(|| dialog.window().is_some());
+    let closes = dialog.toggle(None, settings()) && wait_until(|| dialog.window().is_none());
+    check(lines, "resize dialog: Apply gives the size, Revert takes it back, and the action closes the dialog", is_open && is_new_size && is_back && opens_again && closes, format!("open {is_open}, new size {is_new_size}, back {is_back}, open again {opens_again}, closed {closes}; the frame is {:?}, before it was {before:?}", WindowsControl.frame(window)))
+}
+
 /// Checks the Windows part of Workspaces on the test window only. The list of the windows of the user is read but no window of the user is moved.
 fn check_workspaces(lines: &mut Vec<String>, window: WindowId) -> bool {
     let windows = WindowsWorkspaceWindows::default();
@@ -562,6 +577,7 @@ pub fn run_windows() -> (Vec<String>, bool) {
     ];
     let mut passed = check(&mut lines, "windows: the module adds its actions", added.is_ok(), format!("{added:?}"));
     passed &= check_drag(&mut lines, window);
+    passed &= check_resize_dialog(&mut lines, window);
     passed &= check_workspaces(&mut lines, window);
     passed &= check_border(&mut lines, window);
     passed &= check_notices(&mut lines);

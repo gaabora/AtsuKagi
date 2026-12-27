@@ -18,6 +18,7 @@ pub mod overview_window;
 pub mod quick_panel;
 mod paint;
 mod paint_api;
+pub mod resize_dialog;
 pub mod selftest;
 pub mod stash_window;
 pub mod text_selection;

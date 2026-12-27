@@ -24,6 +24,7 @@ use haribol_windows::drag_feedback::{DragFeedbackWindows, FeedbackLook};
 use haribol_windows::dock_window::{settings_of, DockEvent, DockScene, DockWindow};
 use haribol_windows::input::{next_message, send_mask, tap_key, InputHooks, InputMessage, WindowsKeySender, WindowsPointerWatch};
 use haribol_core::dock::MenuChoice;
+use haribol_core::resize_dialog::{ResizeDialogModule, ResizeSettings};
 use haribol_core::stash::{StashCommand, StashModule};
 use haribol_core::text_locale::TextLocaleModule;
 use haribol_windows::stash_window::{StashOptions, StashWindows};
@@ -329,6 +330,12 @@ fn run() -> Result<bool, String> {
         None => Rc::new(|_| {}),
     };
     registry.add_module(&StashModule { send: send_to_stash })?;
+    // The settings are read at each opening, so a change of the config file counts.
+    let (resize_dialog, resize_config) = (haribol_windows::resize_dialog::ResizeDialog::default(), current.clone());
+    registry.add_module(&ResizeDialogModule { control: control.clone(), blocked_classes: blocked_classes.clone(), toggle: Rc::new(move |window| {
+        let settings = ResizeSettings::read(|key| resize_config.borrow().get("WindowResizeDialog", key).map(str::to_string));
+        resize_dialog.toggle(window, settings)
+    }) })?;
     let mut runtime = Runtime::new(registry, engine.clone());
     // A hotkey can be off in some windows (`HOTKEY_EXCLUSIONS`).
     runtime.exclusions = Some(haribol_core::hotkey_exclusions::ExclusionSource { windows: std::sync::Arc::new(haribol_windows::window_control::HotkeyWindowsOfWindows), reader: std::sync::Arc::new(WindowsReader) });
