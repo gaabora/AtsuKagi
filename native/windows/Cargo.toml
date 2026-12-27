@@ -18,3 +18,7 @@ path = "src/bin/haribol.rs"
 [[bin]]
 name = "selftest"
 path = "src/bin/selftest.rs"
+
+[[bin]]
+name = "haribol-admin-mover"
+path = "src/bin/admin_mover.rs"

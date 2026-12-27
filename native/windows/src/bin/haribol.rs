@@ -398,6 +398,9 @@ fn run() -> Result<(), String> {
             _ => {}
         }
     }
+    if live {
+        haribol_windows::workspace_windows::mark_running();
+    }
     let _hooks = InputHooks::start(engine, sender, !live)?;
     let has_active_border = |id: &WindowId| may_change(control.as_ref(), &blocked_classes, *id) && can_show_active_border(*id);
     // The window that is active at the start sends no event.

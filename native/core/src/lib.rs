@@ -3,14 +3,15 @@
 
 pub mod action_text;
 pub mod actions;
+pub mod admin_move;
 pub mod border;
 pub mod config;
 pub mod dock;
 pub mod drag;
 pub mod general;
 pub mod hotkey;
-pub mod input;
 pub mod hotkey_exclusions;
+pub mod input;
 pub mod json;
 pub mod keys;
 pub mod map_drag;
