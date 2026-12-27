@@ -95,8 +95,11 @@ const ICONS = {
 /** Plugin IDs as the plugins send them (plugins/*.ahk). */
 const PLUGIN_ICONS: Record<string, SettingsIcon> = {
   Automations: ICONS.schedule,
+  Clipboard: ICONS.textConversion,
+  ControlSurface: ICONS.gestureSettings,
   DeviceInput: ICONS.deviceInput,
   MetricsLogger: ICONS.metrics,
+  Rachana: ICONS.windowState,
   RDPWindowHandler: ICONS.remoteDesktop,
   ShellMessageHook: ICONS.events,
   SwapButtonsHandler: ICONS.mouse,
@@ -114,7 +117,9 @@ const PLUGIN_ICONS: Record<string, SettingsIcon> = {
 /** Action categories as the plugins send them (PluginAction.category). A category that is not here has no icon. */
 const CATEGORY_ICONS: Record<string, SettingsIcon> = {
   "Automations": ICONS.schedule,
+  "Clipboard": ICONS.textConversion,
   "Power": ICONS.power,
+  "Rachana": ICONS.windowState,
   "Windows": ICONS.windowManager,
   "Window Management": ICONS.windowManager,
   "Window Movement": ICONS.windowMove,
