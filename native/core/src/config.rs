@@ -4,8 +4,8 @@
 pub fn decode(bytes: &[u8]) -> String {
     let pairs = |chunk: &[u8], little: bool| if little { u16::from_le_bytes([chunk[0], chunk[1]]) } else { u16::from_be_bytes([chunk[0], chunk[1]]) };
     match bytes {
-        [0xFF, 0xFE, rest @ ..] => String::from_utf16_lossy(&rest.chunks_exact(2).map(|chunk| pairs(chunk, true)).collect::<Vec<u16>>()),
-        [0xFE, 0xFF, rest @ ..] => String::from_utf16_lossy(&rest.chunks_exact(2).map(|chunk| pairs(chunk, false)).collect::<Vec<u16>>()),
+        [0xFF, 0xFE, rest @ ..] => String::from_utf16_lossy(&rest.as_chunks::<2>().0.iter().map(|chunk| pairs(chunk, true)).collect::<Vec<u16>>()),
+        [0xFE, 0xFF, rest @ ..] => String::from_utf16_lossy(&rest.as_chunks::<2>().0.iter().map(|chunk| pairs(chunk, false)).collect::<Vec<u16>>()),
         [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
         _ => String::from_utf8_lossy(bytes).into_owned(),
     }
