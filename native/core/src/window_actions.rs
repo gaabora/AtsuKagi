@@ -45,6 +45,8 @@ pub trait WindowControl {
     fn min_size(&self, id: WindowId) -> (i32, i32);
     /// Square corners for a window that fills a zone of the screen, or the corners of the system again. Nothing on a system without round corners.
     fn set_square_corners(&self, _id: WindowId, _square: bool) {}
+    /// The color of the thin border that the system draws around the window, 0xRRGGBB. None: the color of the system again. Nothing on a system without such a border.
+    fn set_border_color(&self, _id: WindowId, _color: Option<u32>) {}
     /// Gives the window the focus, for `BringToFront` of WinDrag.
     fn bring_to_front(&self, _id: WindowId) {}
 }
@@ -65,6 +67,67 @@ pub fn parse_classes(text: &str) -> Vec<String> {
     text.split([' ', ',', '\t']).filter(|name| !name.is_empty()).map(str::to_string).collect()
 }
 
+/// The border colors of windows: the color that an action gave to a window, and the color of the active window.
+/// The active window shows the active color. When it loses the focus, it gets its own color again, or the color of the system.
+pub struct Borders {
+    pub control: Rc<dyn WindowControl>,
+    /// `ActiveWindowBorderEnabled` with its color. None: the active window has no color of its own.
+    pub active_color: Option<u32>,
+    own: RefCell<HashMap<WindowId, u32>>,
+    active: std::cell::Cell<Option<WindowId>>,
+}
+
+impl Borders {
+    pub fn new(control: Rc<dyn WindowControl>, active_color: Option<u32>) -> Borders {
+        Borders { control, active_color, own: RefCell::default(), active: std::cell::Cell::new(None) }
+    }
+
+    /// Gives a window its own border color, or takes it away.
+    pub fn set(&self, id: WindowId, color: Option<u32>) {
+        match color {
+            Some(color) => self.own.borrow_mut().insert(id, color),
+            None => self.own.borrow_mut().remove(&id),
+        };
+        let shown = if self.active.get() == Some(id) { self.active_color.or(color) } else { color };
+        self.control.set_border_color(id, shown);
+    }
+
+    /// Every window gets the border of the system again, for the end of the program.
+    pub fn clear(&self) {
+        let mut colored: Vec<WindowId> = self.own.borrow_mut().drain().map(|(id, _)| id).collect();
+        colored.extend(self.active.take().filter(|_| self.active_color.is_some()));
+        for id in colored {
+            self.control.set_border_color(id, None);
+        }
+    }
+
+    /// Forgets the colors of closed windows. Windows can give the number of a closed window to a new one.
+    pub fn forget_closed(&self, exists: impl Fn(WindowId) -> bool) {
+        self.own.borrow_mut().retain(|id, _| exists(*id));
+    }
+
+    /// Another window is active now. None: no window that can have a border.
+    pub fn follow(&self, id: Option<WindowId>) {
+        let before = self.active.replace(id);
+        if before == id || self.active_color.is_none() {
+            return;
+        }
+        if let Some(before) = before {
+            self.control.set_border_color(before, self.own.borrow().get(&before).copied());
+        }
+        if let Some(id) = id {
+            self.control.set_border_color(id, self.active_color);
+        }
+    }
+}
+
+/// A color text of the config file or of an action: `0xRRGGBB`, `#RRGGBB` or `RRGGBB`.
+pub fn parse_border_color(text: &str) -> Option<u32> {
+    let text = text.trim();
+    let digits = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")).or_else(|| text.strip_prefix('#')).unwrap_or(text);
+    (digits.len() == 6).then(|| u32::from_str_radix(digits, 16).ok()).flatten()
+}
+
 pub struct WindowManagerModule {
     pub control: Rc<dyn WindowControl>,
     /// Windows of these classes never change, for example the desktop and the taskbar.
@@ -75,6 +138,8 @@ pub struct WindowManagerModule {
     pub titlebar_height: i32,
     /// The windows that `ToggleWindowFullScreen` made full screen, with what to put back.
     pub full_screen: Rc<RefCell<HashMap<WindowId, BeforeFullScreen>>>,
+    /// The border colors, and `[WindowManager] WindowOnTopBorderColor` for a window that `ToggleWindowOnTop` puts on top. None: no borders.
+    pub borders: Option<(Rc<Borders>, u32)>,
 }
 
 /// The state of a window before it became full screen.
@@ -152,6 +217,7 @@ impl Module for WindowManagerModule {
     fn actions(&self) -> Vec<Action> {
         let default_opacity = self.transparency;
         let full_screen = self.full_screen.clone();
+        let (on_top_borders, color_borders) = (self.borders.clone(), self.borders.clone());
         let (control, blocked_classes, titlebar_height) = (self.control.clone(), self.blocked_classes.clone(), self.titlebar_height);
         vec![
             Action {
@@ -189,15 +255,35 @@ impl Module for WindowManagerModule {
                     control.maximize(window).map(|()| true)
                 }
             }),
-            // BorderColor keeps its place before window, as in the config of the AutoHotkey version. The core draws no border yet.
-            self.action("ToggleWindowOnTop", "Keep the window above the other windows, or stop that. A maximized window is refused", vec![Param::optional("BorderColor", "-1")], |control, window, _| {
+            // BorderColor keeps its place before window, as in the config of the AutoHotkey version.
+            self.action("ToggleWindowOnTop", "Keep the window above the other windows, or stop that. A window on top has a colored border. A maximized window is refused", vec![Param::optional("BorderColor", "-1")], move |control, window, invocation| {
                 if control.is_topmost(window) {
-                    return control.set_topmost(window, false).map(|()| true);
+                    control.set_topmost(window, false)?;
+                    if let Some((borders, _)) = &on_top_borders {
+                        borders.set(window, None);
+                    }
+                    return Ok(true);
                 }
                 if control.is_maximized(window) {
                     return Ok(false);
                 }
-                control.set_topmost(window, true).map(|()| true)
+                control.set_topmost(window, true)?;
+                if let Some((borders, color)) = &on_top_borders {
+                    borders.set(window, Some(parse_border_color(&invocation.text("BorderColor")).unwrap_or(*color)));
+                }
+                Ok(true)
+            }),
+            self.action("SetWindowBorderColor", "Give the window a colored border. Without a color the window gets the border of the system again", vec![Param::optional("color", "-1")], move |_, window, invocation| {
+                let Some((borders, _)) = &color_borders else {
+                    return Ok(false);
+                };
+                let text = invocation.text("color");
+                let color = parse_border_color(&text);
+                if color.is_none() && text.trim() != "-1" && !text.trim().is_empty() {
+                    return Err(format!("SetWindowBorderColor: {text} is no color. Write it as 0xRRGGBB"));
+                }
+                borders.set(window, color);
+                Ok(true)
             }),
         ]
     }
@@ -308,12 +394,15 @@ mod tests {
         fn min_size(&self, _id: WindowId) -> (i32, i32) {
             (0, 0)
         }
+        fn set_border_color(&self, id: WindowId, color: Option<u32>) {
+            self.done.borrow_mut().push(format!("border {id} {color:?}"));
+        }
     }
 
     fn registry(desktop: FakeDesktop) -> (ActionRegistry, Rc<FakeDesktop>) {
         let desktop = Rc::new(desktop);
         let mut registry = ActionRegistry::default();
-        registry.add_module(&WindowManagerModule { control: desktop.clone(), blocked_classes: parse_classes("WorkerW Progman, Shell_TrayWnd"), transparency: 120, titlebar_height: 32, full_screen: Rc::default() }).unwrap();
+        registry.add_module(&WindowManagerModule { control: desktop.clone(), blocked_classes: parse_classes("WorkerW Progman, Shell_TrayWnd"), transparency: 120, titlebar_height: 32, full_screen: Rc::default(), borders: Some((Rc::new(Borders::new(desktop.clone(), None)), 0xAACCFF)) }).unwrap();
         (registry, desktop)
     }
 
@@ -354,7 +443,39 @@ mod tests {
         desktop.maximized.borrow_mut().push(1);
         assert_eq!(run(&registry, "ToggleWindowOnTop(0xFF7B52, active)"), Ok(true), "an on-top window can leave this state");
         assert_eq!(run(&registry, "ToggleWindowOnTop"), Ok(false), "a maximized window does not go on top");
-        assert_eq!(*desktop.done.borrow(), ["topmost 1 true", "topmost 1 false"]);
+        assert_eq!(*desktop.done.borrow(), ["topmost 1 true", "border 1 Some(11193599)", "topmost 1 false", "border 1 None"]);
+    }
+
+    #[test]
+    fn the_active_window_has_the_active_border_and_gets_its_own_color_back() {
+        let (registry, desktop) = registry(FakeDesktop { active: Some(1), ..FakeDesktop::default() });
+        let borders = Borders::new(desktop.clone(), Some(0xFFFFFF));
+        borders.follow(Some(1));
+        borders.set(1, Some(0xFF7B52));
+        borders.follow(Some(2));
+        borders.follow(Some(2));
+        borders.follow(None);
+        borders.set(1, None);
+        assert_eq!(*desktop.done.borrow(), ["border 1 Some(16777215)", "border 1 Some(16777215)", "border 1 Some(16743250)", "border 2 Some(16777215)", "border 2 None", "border 1 None"]);
+        // A closed window loses its color, so a new window with the same number does not get it.
+        desktop.done.borrow_mut().clear();
+        borders.set(3, Some(0x10));
+        borders.forget_closed(|id| id != 3);
+        borders.follow(Some(3));
+        borders.follow(None);
+        assert_eq!(*desktop.done.borrow(), ["border 3 Some(16)", "border 3 Some(16777215)", "border 3 None"]);
+        // Without the active color only the own colors show.
+        desktop.done.borrow_mut().clear();
+        let plain = Borders::new(desktop.clone(), None);
+        plain.follow(Some(1));
+        plain.set(1, Some(0x10));
+        assert_eq!(*desktop.done.borrow(), ["border 1 Some(16)"]);
+        assert_eq!((parse_border_color("0xAACCFF"), parse_border_color("#aaccff"), parse_border_color("AACCFF"), parse_border_color("-1"), parse_border_color("red")), (Some(0xAACCFF), Some(0xAACCFF), Some(0xAACCFF), None, None));
+        desktop.done.borrow_mut().clear();
+        assert_eq!(run(&registry, "SetWindowBorderColor(0x102030)"), Ok(true));
+        assert_eq!(run(&registry, "SetWindowBorderColor"), Ok(true));
+        assert!(run(&registry, "SetWindowBorderColor(blue)").unwrap_err().contains("no color"));
+        assert_eq!(*desktop.done.borrow(), ["border 1 Some(1056816)", "border 1 None"]);
     }
 
     #[test]

@@ -9,6 +9,9 @@ use haribol_core::{Rect, WindowId};
 pub struct WindowsControl;
 
 const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+const DWMWA_BORDER_COLOR: u32 = 34;
+/// The border color of the system.
+const DWMWA_COLOR_DEFAULT: u32 = 0xFFFF_FFFF;
 const DWMWCP_DEFAULT: i32 = 0;
 const DWMWCP_DONOTROUND: i32 = 1;
 
@@ -185,6 +188,12 @@ impl WindowControl for WindowsControl {
         // Windows 11 has round corners. An older Windows does not know the attribute and changes nothing.
         let mode: i32 = if square { DWMWCP_DONOTROUND } else { DWMWCP_DEFAULT };
         unsafe { DwmSetWindowAttribute(id as Hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, (&mode as *const i32).cast(), 4) };
+    }
+
+    fn set_border_color(&self, id: WindowId, color: Option<u32>) {
+        // Windows 11 draws the border. Windows wants 0x00BBGGRR. An older Windows does not know the attribute and changes nothing.
+        let value: u32 = color.map_or(DWMWA_COLOR_DEFAULT, |color| (color & 0xFF) << 16 | color & 0xFF00 | (color >> 16) & 0xFF);
+        unsafe { DwmSetWindowAttribute(id as Hwnd, DWMWA_BORDER_COLOR, (&value as *const u32).cast(), 4) };
     }
 
     fn bring_to_front(&self, id: WindowId) {

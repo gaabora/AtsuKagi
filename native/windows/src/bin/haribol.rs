@@ -18,7 +18,7 @@ use haribol_windows::tray_icon::{TrayEvent, TrayIcon, TrayScene};
 use haribol_windows::overview_window::{OverviewEvent, OverviewHost, OverviewSettings, OverviewWindow};
 use haribol_windows::web_view::find_loader;
 use haribol_core::runtime::{AppModule, Runtime, SharedEngine};
-use haribol_core::window_actions::{parse_classes, WindowControl, WindowManagerModule};
+use haribol_core::window_actions::{may_change, parse_border_color, parse_classes, Borders, WindowControl, WindowManagerModule};
 use haribol_windows::drag_feedback::{DragFeedbackWindows, FeedbackLook};
 use haribol_windows::dock_window::{settings_of, DockEvent, DockScene, DockWindow};
 use haribol_windows::input::{next_message, send_mask, tap_key, InputHooks, InputMessage, WindowsKeySender, WindowsPointerWatch};
@@ -40,7 +40,7 @@ use haribol_core::window_patterns::{preview, RecentWindow, Rules, WindowReader};
 use haribol_core::workspaces::{Switcher, WorkspaceWindows, WorkspacesModule};
 use haribol_core::WindowId;
 use haribol_windows::workspace_events::{quit_on_console_end, WorkspaceEvents};
-use haribol_windows::workspace_windows::{local_time_text, open_windows, ask_to_close, read_window, write_config_value, write_window_list, WindowsReader, WindowsWorkspaceWindows};
+use haribol_windows::workspace_windows::{can_show_active_border, local_time_text, open_windows, ask_to_close, read_window, write_config_value, write_window_list, WindowsReader, WindowsWorkspaceWindows};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::Path;
@@ -117,7 +117,16 @@ fn run() -> Result<(), String> {
     registry.add_module(&GeneralModule { sender: Rc::new(WindowsKeySender { engine: engine.clone() }), launcher: Rc::new(WindowsLauncher) })?;
     let number = |name: &str, default: i32| ini.get("WindowManager", name).and_then(|text| text.trim().parse::<i32>().ok()).unwrap_or(default);
     let blocked_classes = parse_classes(ini.get("GENERAL", "BlocklistGlobalWindowClasses").unwrap_or_default());
+    // A window on top has a colored border, and the active window too when `ActiveWindowBorderEnabled` is on. Borders show only in the live mode.
+    let border_color = |name: &str, default: u32| ini.get("WindowManager", name).and_then(parse_border_color).unwrap_or(default);
+    let is_active_border = ini.get("WindowManager", "ActiveWindowBorderEnabled").is_none_or(|text| !matches!(text.trim().to_ascii_lowercase().as_str(), "0" | "false" | ""));
+    let is_accent_border = ini.get("WindowManager", "ActiveWindowBorderUseAccent").is_none_or(|text| !matches!(text.trim().to_ascii_lowercase().as_str(), "0" | "false" | ""));
+    if is_active_border && is_accent_border {
+        println!("window manager: the accent color for the border of the active window is not in the Rust version yet, so ActiveWindowBorderColor is used");
+    }
+    let borders = Rc::new(Borders::new(Rc::new(WindowsControl), (live && is_active_border).then(|| border_color("ActiveWindowBorderColor", 0x0000_78D7))));
     registry.add_module(&WindowManagerModule {
+        borders: live.then(|| (borders.clone(), border_color("WindowOnTopBorderColor", 0x00AA_CCFF))),
         control: Rc::new(WindowsControl),
         blocked_classes: blocked_classes.clone(),
         transparency: number("WindowTransparencyValue", 120).clamp(0, 255) as u8,
@@ -381,6 +390,9 @@ fn run() -> Result<(), String> {
         }
     }
     let _hooks = InputHooks::start(engine, sender, !live)?;
+    let has_active_border = |id: &WindowId| may_change(control.as_ref(), &blocked_classes, *id) && can_show_active_border(*id);
+    // The window that is active at the start sends no event.
+    borders.follow(control.active().filter(has_active_border));
     let mut waiting = None;
     while let Some(message) = next_message(&receiver, &mut waiting) {
         // The map leaves room for the dock that stays above it. The room must be known before the map opens.
@@ -439,6 +451,7 @@ fn run() -> Result<(), String> {
             InputMessage::Pointer(x, y) => drags.on_pointer((x, y)),
             InputMessage::CaptureEnded(cancelled) => drags.finish(cancelled),
             InputMessage::Foreground(id) => {
+                borders.follow(Some(id).filter(has_active_border));
                 switcher.borrow_mut().on_foreground(id);
                 Ok(())
             }
@@ -461,6 +474,7 @@ fn run() -> Result<(), String> {
                 Ok(())
             }
             InputMessage::Tick => {
+                borders.forget_closed(|id| space_windows.exists(id));
                 switcher.borrow_mut().tick();
                 // The state file is written at most once a minute and at the end.
                 if state_is_new.get() && saved_at.elapsed() >= Duration::from_secs(60) {
@@ -762,6 +776,7 @@ fn run() -> Result<(), String> {
         switcher.borrow_mut().show_all();
         save(&switcher);
     }
+    borders.clear();
     // The stashed windows come back too.
     drop(stash);
     Ok(())

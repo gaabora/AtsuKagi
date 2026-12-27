@@ -120,6 +120,12 @@ pub(crate) fn is_desktop_or_shell(hwnd: Hwnd) -> bool {
     is_shell(hwnd) || is_class_in(hwnd, &[&DESKTOP])
 }
 
+/// True for a window that can show the border of the active window: not a part of Windows itself, not a menu, and not a tool window such as a palette or the workspace overview.
+pub fn can_show_active_border(id: WindowId) -> bool {
+    let hwnd = id as Hwnd;
+    !is_desktop_or_shell(hwnd) && !is_class_in(hwnd, &[&["#32768"]]) && unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } & WS_EX_TOOLWINDOW == 0
+}
+
 fn is_launcher(root: Hwnd) -> bool {
     unsafe {
         let owner = GetWindow(root, GW_OWNER);

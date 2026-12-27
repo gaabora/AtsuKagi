@@ -456,7 +456,7 @@ pub fn run_windows() -> (Vec<String>, bool) {
     unsafe { ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE) };
     let window = hwnd as WindowId;
     let mut registry = ActionRegistry::default();
-    let added = registry.add_module(&WindowManagerModule { control: Rc::new(OneWindow { window, pointer: WindowsControl.pointer() }), blocked_classes: Vec::new(), transparency: 120, titlebar_height: 32, full_screen: Rc::default() });
+    let added = registry.add_module(&WindowManagerModule { control: Rc::new(OneWindow { window, pointer: WindowsControl.pointer() }), blocked_classes: Vec::new(), transparency: 120, titlebar_height: 32, full_screen: Rc::default(), borders: None });
     let run = |text: &str| registry.run(text, &Trigger::default());
     let steps: [(&str, &str, &dyn Fn() -> bool); 12] = [
         ("ToggleWindowOnTop", "the window goes on top", &|| WindowsControl.is_topmost(window)),
