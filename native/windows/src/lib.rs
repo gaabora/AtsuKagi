@@ -3,6 +3,7 @@
 
 mod api;
 pub mod border_window;
+pub mod color_pick_window;
 pub mod dock_window;
 pub mod drag_feedback;
 pub mod input;

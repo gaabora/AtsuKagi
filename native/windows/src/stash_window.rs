@@ -358,18 +358,20 @@ fn follow_pull(stash: &mut Stash, desk: &Desk, id: WindowId) {
     stash.release();
 }
 
+const MF_GRAYED: u32 = 0x1;
 const MF_CHECKED: u32 = 0x8;
 const MF_POPUP: u32 = 0x10;
 
-/// A right click on a handle: a small menu at the pointer. Returns 1 for `Unstash`, 2 for the color of the icon, 3 for an own color, 0 for nothing.
-/// `auto_color`: the color of the program comes from its icon. None: all handles have one color, so the menu has no color lines.
-fn ask_handle(handle: Hwnd, pointer: (i32, i32), auto_color: Option<bool>) -> i32 {
+/// A right click on a handle: a small menu at the pointer. Returns 1 for `Unstash`, 2 for the color of the icon, 3 for an own color, 4 for a color picked from the window, 0 for nothing.
+/// `auto_color`: the color of the program comes from its icon. None: all handles have one color, so the menu has no color lines. `can_pick`: the window has a picture now; a minimized window has none.
+fn ask_handle(handle: Hwnd, pointer: (i32, i32), auto_color: Option<bool>, can_pick: bool) -> i32 {
     unsafe {
         let menu = CreatePopupMenu();
         AppendMenuW(menu, 0, 1, wide("Unstash").as_ptr());
         if let Some(is_auto) = auto_color {
             let colors = CreatePopupMenu();
             AppendMenuW(colors, if is_auto { MF_CHECKED } else { 0 }, 2, wide("Auto (from the icon)").as_ptr());
+            AppendMenuW(colors, if can_pick { 0 } else { MF_GRAYED }, 4, wide("Pick from the window...").as_ptr());
             AppendMenuW(colors, 0, 3, wide("Own color...").as_ptr());
             AppendMenuW(menu, MF_POPUP, colors as usize, wide("Color").as_ptr());
         }
@@ -411,7 +413,7 @@ fn run(options: StashOptions, commands: mpsc::Receiver<StashCommand>) {
                 (WM_RBUTTONUP, Some(id)) => {
                     let colors_file = &desk.look.colors_file;
                     let auto_color = (!desk.look.is_fixed).then(|| crate::window_colors::is_auto(colors_file, id));
-                    match ask_handle(message.hwnd, desk.pointer(), auto_color) {
+                    match ask_handle(message.hwnd, desk.pointer(), auto_color, unsafe { IsIconic(id as Hwnd) } == 0) {
                         1 => {
                             stash.unstash(id, true);
                         }
@@ -421,6 +423,7 @@ fn run(options: StashOptions, commands: mpsc::Receiver<StashCommand>) {
                             }
                         }
                         3 => crate::window_colors::choose(colors_file, id, || {}),
+                        4 => crate::color_pick_window::pick(colors_file, id, || {}),
                         _ => {}
                     }
                 }

@@ -27,9 +27,14 @@ pub fn parse_rules(text: &str) -> HashMap<String, u32> {
 /// The text of the file after the user gave a program a color, or took its color away (None: the color comes from the icon again).
 /// The lines of other programs stay as they are. `program` is the process name in lower case.
 pub fn save_rule(text: &str, program: &str, color: Option<u32>) -> String {
+    save_rule_from(text, program, color, false)
+}
+
+/// As `save_rule`. `is_picked`: the user picked the color from the picture of the window; the line then ends with ` picked`, as the AutoHotkey version writes it.
+pub fn save_rule_from(text: &str, program: &str, color: Option<u32>, is_picked: bool) -> String {
     let mut lines: Vec<String> = text.trim_start_matches('\u{FEFF}').lines().map(|line| line.trim_end_matches('\r')).filter(|line| !line.is_empty() && line.split_once('=').is_none_or(|(name, _)| name != program)).map(str::to_string).collect();
     if let Some(color) = color {
-        lines.push(format!("{program}={:06X}", color & 0xFF_FFFF));
+        lines.push(format!("{program}={:06X}{}", color & 0xFF_FFFF, if is_picked { " picked" } else { "" }));
     }
     lines.iter().map(|line| format!("{line}\n")).collect()
 }

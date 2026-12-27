@@ -203,6 +203,8 @@ pub enum MenuChoice {
     MakeRule,
     /// The color of the program comes from its icon again.
     ColorAuto,
+    /// The user clicks a color in a picture of the window.
+    ColorPick,
     /// The user chooses a color for the program in the color dialog.
     ColorOwn,
     MoveTo(u8),
@@ -248,6 +250,10 @@ pub fn menu_lines(entry: &Entry, is_on_top: bool, active: u8, names: &[String], 
     lines.extend((1..=8u8).filter(|workspace| *workspace != active).map(|workspace| MenuLine { text: workspace_name(workspace, names), checked: false, choice: Some(MenuChoice::MoveTo(workspace)), list: Some("Move to") }));
     if let Some(is_auto) = auto_color {
         lines.push(MenuLine { text: "Auto (from the icon)".to_string(), checked: is_auto, choice: Some(MenuChoice::ColorAuto), list: Some("Color") });
+        // A minimized window has no picture.
+        if !entry.minimized {
+            lines.push(MenuLine { text: "Pick from the window...".to_string(), checked: false, choice: Some(MenuChoice::ColorPick), list: Some("Color") });
+        }
         lines.push(MenuLine { text: "Own color...".to_string(), checked: false, choice: Some(MenuChoice::ColorOwn), list: Some("Color") });
     }
     lines.push(MenuLine { text: String::new(), checked: false, choice: None, list: None });
@@ -747,7 +753,8 @@ mod tests {
         assert_eq!((lines[1].choice, lines[2].checked, lines[2].choice), (Some(MenuChoice::SetOnTop(true)), true, Some(MenuChoice::SetEverywhere(false))));
         assert!(lines[3..10].iter().all(|line| line.list == Some("Move to")) && lines[4].choice == Some(MenuChoice::MoveTo(3)));
         let colored = menu_lines(&window, false, 1, &names, None, Some(true));
-        assert_eq!(colored[10..12].iter().map(|line| (line.text.as_str(), line.checked, line.choice, line.list)).collect::<Vec<_>>(), [("Auto (from the icon)", true, Some(MenuChoice::ColorAuto), Some("Color")), ("Own color...", false, Some(MenuChoice::ColorOwn), Some("Color"))]);
+        assert_eq!(colored[10..13].iter().map(|line| (line.text.as_str(), line.checked, line.choice, line.list)).collect::<Vec<_>>(), [("Auto (from the icon)", true, Some(MenuChoice::ColorAuto), Some("Color")), ("Pick from the window...", false, Some(MenuChoice::ColorPick), Some("Color")), ("Own color...", false, Some(MenuChoice::ColorOwn), Some("Color"))]);
+        assert!(menu_lines(&Entry { minimized: true, ..window }, false, 1, &names, None, Some(true)).iter().all(|line| line.choice != Some(MenuChoice::ColorPick)));
         assert_eq!(menu_lines(&Entry { minimized: true, ..window }, true, 1, &names, None, None)[0].choice, Some(MenuChoice::Restore));
         let request = menu_lines(&Entry { request: true, workspace: 3, ..window }, false, 1, &names, Some((true, 3)), None);
         // The rules of the program: on all workspaces, and the workspace where its new windows open.

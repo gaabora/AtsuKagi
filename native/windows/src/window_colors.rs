@@ -2,7 +2,7 @@
 //! The rules are in `haribol_core::window_color`. The dock and the stash handles use it. The menus of a dock icon and of a stash handle change the file, as the AutoHotkey version does.
 
 use crate::workspace_windows::WindowsWorkspaceWindows;
-use haribol_core::window_color::{from_icon, parse_rules, save_rule, NO_ICON};
+use haribol_core::window_color::{from_icon, parse_rules, save_rule_from, NO_ICON};
 use haribol_core::workspaces::WorkspaceWindows;
 use haribol_core::WindowId;
 use std::cell::RefCell;
@@ -69,24 +69,33 @@ pub fn set(file: &Path, id: WindowId, color: Option<u32>) -> Result<(), String> 
     if program.is_empty() {
         return Err("the window has no program name, so its color is not saved".to_string());
     }
-    save(file, &program, color)
+    save(file, &program, color, false)
+}
+
+/// Gives the program of the window a color that the user picked from the picture of the window.
+pub fn set_picked(file: &Path, id: WindowId, color: u32) -> Result<(), String> {
+    let program = program_of(id);
+    if program.is_empty() {
+        return Err("the window has no program name, so its color is not saved".to_string());
+    }
+    save(file, &program, Some(color), true)
 }
 
 /// The file is written whole to a new file that then takes the place of the old one. A file that is there but cannot be read stays as it is, or the colors of all other programs would be lost.
-fn save(file: &Path, program: &str, color: Option<u32>) -> Result<(), String> {
+fn save(file: &Path, program: &str, color: Option<u32>, is_picked: bool) -> Result<(), String> {
     let old = match std::fs::read_to_string(file) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(error) => return Err(format!("cannot read {}, so the color is not saved: {error}", file.display())),
     };
-    let text = save_rule(&old, program, color);
+    let text = save_rule_from(&old, program, color, is_picked);
     let fresh = file.with_extension("ini.new");
     std::fs::write(&fresh, text).and_then(|()| std::fs::rename(&fresh, file)).map_err(|error| format!("cannot write {}: {error}", file.display()))?;
     CHANGES.fetch_add(1, Ordering::Relaxed);
     Ok(())
 }
 
-fn swap(color: u32) -> u32 {
+pub(crate) fn swap(color: u32) -> u32 {
     (color & 0xFF) << 16 | color & 0xFF00 | (color >> 16) & 0xFF
 }
 
@@ -113,14 +122,14 @@ mod tests {
     #[test]
     fn a_color_goes_into_the_file_and_an_unreadable_file_stays() {
         let file = std::env::temp_dir().join(format!("haribol-window-colors-test-{}.ini", std::process::id()));
-        save(&file, "a.exe", Some(0x11_2233)).unwrap();
-        save(&file, "b.exe", Some(0x44_5566)).unwrap();
-        save(&file, "a.exe", None).unwrap();
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "b.exe=445566\n");
+        save(&file, "a.exe", Some(0x11_2233), false).unwrap();
+        save(&file, "b.exe", Some(0x44_5566), true).unwrap();
+        save(&file, "a.exe", None, false).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "b.exe=445566 picked\n");
         assert!(!file.with_extension("ini.new").exists());
         // Not UTF-8.
         std::fs::write(&file, [0xFF, 0xFE, 0x61]).unwrap();
-        assert!(save(&file, "a.exe", Some(1)).is_err());
+        assert!(save(&file, "a.exe", Some(1), false).is_err());
         assert_eq!(std::fs::read(&file).unwrap(), [0xFF, 0xFE, 0x61]);
         std::fs::remove_file(&file).unwrap();
     }

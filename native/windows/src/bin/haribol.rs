@@ -534,6 +534,13 @@ fn run() -> Result<(), String> {
                     });
                     Ok(())
                 }
+                MenuChoice::ColorPick => {
+                    let color_sender = quick_sender.clone();
+                    haribol_windows::color_pick_window::pick(&colors_file, id, move || {
+                        let _ = color_sender.send(InputMessage::Dock(DockEvent::Shown));
+                    });
+                    Ok(())
+                }
                 MenuChoice::MakeRule => {
                     let _ = quick_sender.send(InputMessage::MakeRule(Some(id)));
                     Ok(())
