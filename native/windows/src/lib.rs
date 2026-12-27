@@ -15,6 +15,7 @@ pub mod launch;
 pub mod layout;
 pub mod notice_window;
 pub mod overview_window;
+pub mod page_window;
 pub mod quick_panel;
 mod paint;
 mod paint_api;

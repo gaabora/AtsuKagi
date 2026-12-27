@@ -46,6 +46,10 @@ pub enum InputMessage {
     Reload,
     /// The overview of Workspaces: a message of its page, or a problem.
     Overview(crate::overview_window::OverviewEvent),
+    /// A window with a page (`page_window.rs`), by its name.
+    Page(&'static str, crate::page_window::PageEvent),
+    /// The user wants the on-screen control surface, or wants it to close.
+    ToggleControlSurface,
     /// The user wants the overview, or wants it to close.
     ToggleOverview,
     /// The user wants the card "Make a rule" in the overview, for this window or without one.

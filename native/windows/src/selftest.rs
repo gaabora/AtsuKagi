@@ -460,6 +460,8 @@ fn expected_resize(before: Option<Rect>, pointer: (i32, i32), x: i32, y: i32) ->
 
 /// Starts one web view in a window that never shows and checks that a page and Haribol can talk in both directions. Returns the report lines and true when every check passed.
 pub fn run_web() -> (Vec<String>, bool) {
+    use crate::input::InputMessage;
+    use crate::page_window::{PageEvent, PageLook, PagePlaces, PageWindow};
     use crate::web_view::{find_loader, WebView, WebViewSetup};
     let mut lines = Vec::new();
     let folder = std::env::current_exe().ok().and_then(|path| path.parent().map(|folder| folder.to_path_buf())).unwrap_or_default();
@@ -520,6 +522,7 @@ pub fn run_web() -> (Vec<String>, bool) {
     // The page of the overview loads from the project folder and says that it is ready. Its window never shows.
     let project_folder = folder.ancestors().find(|folder| folder.join("plugins/Workspaces/ui/dist/index.html").is_file()).map(|folder| folder.to_path_buf());
     if let Some(project_folder) = project_folder {
+        let page_folder = project_folder.clone();
         let page_messages: Rc<std::cell::RefCell<Vec<String>>> = Rc::default();
         let page_received = page_messages.clone();
         let setup = WebViewSetup {
@@ -538,6 +541,14 @@ pub fn run_web() -> (Vec<String>, bool) {
             }
             Err(problem) => passed &= check(&mut lines, "web: start WebView2 a second time", false, problem),
         }
+        // The same for the control surface, through its own window, which stays hidden here.
+        let (events, receiver) = std::sync::mpsc::channel();
+        let places = PagePlaces { loader: find_loader(&folder).unwrap_or_default(), data_folder: std::env::temp_dir().join("haribol-selftest-webview"), project_folder: page_folder };
+        let window = PageWindow::open(PageLook { name: "test", title: "Haribol self test surface", page: "plugins/ControlSurface/ui/dist/index.html", size: (320, 200), is_tool: true, is_shown: false }, places, events);
+        window.post(&haribol_core::control_surface::files_message("", ""));
+        let answer = receiver.recv_timeout(Duration::from_secs(20));
+        passed &= check(&mut lines, "web: the page of the control surface loads in a page window", answer == Ok(InputMessage::Page("test", PageEvent::Ready)), format!("{answer:?}"));
+        drop(window);
     } else {
         lines.push("     the page of the overview is not built (plugins/Workspaces/ui/dist), so its check did not run".to_string());
     }

@@ -6,6 +6,7 @@ pub mod actions;
 pub mod admin_move;
 pub mod border;
 pub mod config;
+pub mod control_surface;
 pub mod dock;
 pub mod drag;
 pub mod general;

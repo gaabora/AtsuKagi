@@ -9,12 +9,14 @@
 
 use haribol_core::actions::ActionRegistry;
 use haribol_core::config::{decode, Ini};
+use haribol_core::control_surface::ControlSurfaceModule;
 use haribol_core::dock::{Order, Requests};
 use haribol_core::drag::{DragController, WinDragModule, Zones};
 use haribol_core::general::GeneralModule;
 use haribol_core::overview::OverviewModule;
 use haribol_windows::workspace_windows::WindowsDragDesk;
 use haribol_windows::app_icon::{AppIcon, AppIconEvent};
+use haribol_windows::page_window::{PageEvent, PageLook, PagePlaces, PageWindow};
 use haribol_windows::tray_icon::{TrayEvent, TrayIcon, TrayScene};
 use haribol_windows::overview_window::{OverviewEvent, OverviewHost, OverviewSettings, OverviewWindow};
 use haribol_windows::web_view::find_loader;
@@ -148,7 +150,8 @@ const NO_SETTINGS_WINDOW: &str = "The settings window is not in this version yet
 
 const APP_NAME: &str = "Haribol!";
 /// Actions with their own line in the menu of the icon in the tray.
-const ICON_LINES: &[(&str, &str)] = &[("Key rules on/off", "ToggleSwapRules")];
+const ICON_LINES: &[(&str, &str)] = &[("Show or hide the control surface", "ToggleControlSurface"), ("Key rules on/off", "ToggleSwapRules")];
+const SURFACE_PAGE: &str = "ControlSurface";
 /// The wheel over the icon in the tray runs its action not more often than this.
 const WHEEL_PAUSE: Duration = Duration::from_millis(50);
 
@@ -351,6 +354,10 @@ fn run() -> Result<bool, String> {
             println!("{problem}");
         }
     }
+    let surface_sender = sender.clone();
+    registry.add_module(&ControlSurfaceModule { toggle: Rc::new(move || {
+        let _ = surface_sender.send(InputMessage::ToggleControlSurface);
+    }) })?;
     let (rachana_config, rachana_sender) = (current.clone(), sender.clone());
     let rachana_folder = move || haribol_core::rachana::profile_folder(rachana_config.borrow().get("Rachana", "ProfileFolder").unwrap_or_default(), &std::env::var("LOCALAPPDATA").unwrap_or_default());
     registry.add_module(&RachanaModule::start(Rc::new(rachana_folder), move |problem| {
@@ -416,12 +423,19 @@ fn run() -> Result<bool, String> {
     // The overview needs the page of the project and the WebView2 loader. Without them the action says why it cannot open.
     let project_folder = haribol_windows::web_view::plain_folder(Path::new(config_path));
     let mut overview = None;
+    let data_folder = std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, std::path::PathBuf::from).join("Haribol").join("WebView2");
+    let page_places = find_loader(&project_folder).map(|loader| PagePlaces { loader, data_folder, project_folder: project_folder.clone() });
+    let mut control_surface: Option<PageWindow> = None;
+    let surface_files = || {
+        let current = current.borrow();
+        let path = |key: &str| current.get("ControlSurface", key).unwrap_or_default().to_string();
+        haribol_core::control_surface::files_message(&path("SurfaceFile"), &path("ZoneFile"))
+    };
     if live {
-        match find_loader(&project_folder) {
-            Some(loader) => {
-                let data_folder = std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, std::path::PathBuf::from).join("Haribol").join("WebView2");
+        match page_places.clone() {
+            Some(PagePlaces { loader, data_folder, project_folder }) => {
                 let settings = OverviewSettings::read(|section, key| ini.get(section, key).map(|text| text.to_string()));
-                let mut host = OverviewHost::new(OverviewWindow::start(sender.clone(), loader, data_folder, project_folder.clone()), settings);
+                let mut host = OverviewHost::new(OverviewWindow::start(sender.clone(), loader, data_folder, project_folder), settings);
                 let map_rules = rules.clone();
                 host.program_rules = Some(Box::new(move |root| {
                     let mut rules = map_rules.borrow_mut();
@@ -540,6 +554,9 @@ fn run() -> Result<bool, String> {
         let is_suspended = lock(&chord.engine).is_suspended();
         if is_suspended != was_suspended {
             was_suspended = is_suspended;
+            if is_suspended {
+                control_surface = None;
+            }
             if let Some(icon) = &app_icon {
                 icon.set_suspended(is_suspended);
             }
@@ -659,7 +676,11 @@ fn run() -> Result<bool, String> {
                     is_settings_new = !(is_same("Workspaces") && is_same("WinDrag") && is_same("WindowManager"));
                     selection.set_list(no_copy_of(&fresh));
                     let is_rules_new = rules.borrow_mut().read_again(|name| fresh.get("BLOCKLISTS", name).map(str::to_string));
+                    let is_surface_new = !is_same("ControlSurface");
                     current.replace(fresh);
+                    if let Some(window) = control_surface.as_ref().filter(|_| is_surface_new) {
+                        window.post(&surface_files());
+                    }
                     if is_rules_new {
                         for problem in &rules.borrow().problems {
                             println!("workspaces: {problem}");
@@ -805,6 +826,43 @@ fn run() -> Result<bool, String> {
                 }
                 Ok(())
             }
+            InputMessage::ToggleControlSurface => {
+                if control_surface.take().is_none() && live {
+                    match page_places.clone() {
+                        Some(places) => {
+                            let look = PageLook { name: SURFACE_PAGE, title: "Haribol control surface", page: "plugins/ControlSurface/ui/dist/index.html", size: (760, 420), is_tool: true, is_shown: true };
+                            let window = PageWindow::open(look, places, quick_sender.clone());
+                            window.post(&surface_files());
+                            control_surface = Some(window);
+                        }
+                        None => notices.tip("The control surface needs the WebView2 loader of the project folder", RULE_TIP_MS),
+                    }
+                }
+                Ok(())
+            }
+            InputMessage::Page(_, event) => match (event, &control_surface) {
+                (PageEvent::Message(text), Some(window)) => {
+                    let message = Json::parse(&text).unwrap_or(Json::Null);
+                    if message.text_of("type") == "action" {
+                        space_windows.note_hotkey();
+                        let action = message.text_of("text");
+                        if let Err(problem) = runtime.run(action) {
+                            window.post(&object([("type", "actionError".into()), ("text", action.into()), ("error", problem.into())]));
+                        }
+                    }
+                    Ok(())
+                }
+                (PageEvent::Closed, _) => {
+                    control_surface = None;
+                    Ok(())
+                }
+                (PageEvent::Failed(problem), _) => {
+                    control_surface = None;
+                    notices.note("Control surface", &problem, TELL_MS, Box::new(|| {}));
+                    Err(problem)
+                }
+                _ => Ok(()),
+            },
             InputMessage::ToggleOverview => match overview.as_mut() {
                 Some(overview) if live => overview.toggle(&mut switcher.borrow_mut(), &space_windows),
                 _ => Ok(()),
