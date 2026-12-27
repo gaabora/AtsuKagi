@@ -67,6 +67,23 @@ pub fn read(text: &str) -> Result<Option<Exclusions>, String> {
     Ok((!lists.is_empty() || !windows.is_empty()).then_some(Exclusions { check, lists, windows }))
 }
 
+/// The JSON text for the config, empty when nothing is excluded. Only ASCII, so the text does not depend on the encoding of the config file.
+pub fn write(exclusions: &Exclusions) -> String {
+    if exclusions.lists.is_empty() && exclusions.windows.is_empty() {
+        return String::new();
+    }
+    let check = match exclusions.check {
+        Check::Auto => "auto",
+        Check::Cursor => "cursor",
+        Check::Active => "active",
+        Check::Either => "either",
+    };
+    let texts = |list: &[String]| Json::List(list.iter().map(|text| text.as_str().into()).collect());
+    let text = crate::json::object([("check", check.into()), ("lists", texts(&exclusions.lists)), ("windows", texts(&exclusions.windows))]).write();
+    let mut units = [0u16; 2];
+    text.chars().map(|letter| if letter.is_ascii() { letter.to_string() } else { letter.encode_utf16(&mut units).iter().map(|unit| format!("\\u{unit:04X}")).collect() }).collect()
+}
+
 /// True for a hotkey with a mouse button or the wheel, also with modifiers or in `A & B`.
 pub fn has_mouse_key(hotkey_text: &str) -> bool {
     hotkey_text.split('&').any(|part| {
@@ -191,6 +208,15 @@ mod tests {
         assert_eq!(read("{\"check\":\"all\"}"), Err("\"check\" must be auto, cursor, active or either".to_string()));
         assert_eq!(read("{\"lists\":\"Global\"}"), Err("\"lists\" must be a list".to_string()));
         assert_eq!(read("{\"windows\":[[1]]}"), Err("\"windows\" must hold only texts".to_string()));
+    }
+
+    #[test]
+    fn the_written_text_is_read_again_and_is_ascii() {
+        let exclusions = Exclusions { check: Check::Either, lists: vec!["Музыка".to_string()], windows: vec!["title:a \"b\" 😀".to_string()] };
+        let text = write(&exclusions);
+        assert!(text.is_ascii(), "{text}");
+        assert_eq!(read(&text), Ok(Some(exclusions)));
+        assert_eq!(write(&Exclusions { check: Check::Auto, lists: Vec::new(), windows: Vec::new() }), "");
     }
 
     #[test]

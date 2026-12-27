@@ -653,7 +653,7 @@ fn run() -> Result<bool, String> {
     }
     // The config as it was at the start tells which plugins run.
     let started = ini.clone();
-    let mut settings_host = page_places.clone().filter(|_| live).map(|places| SettingsHost::new(config_path, places, sender.clone(), Box::new(move |name| is_plugin_on(&started, name))));
+    let mut settings_host = page_places.clone().filter(|_| live).map(|places| SettingsHost::new(config_path, places, sender.clone(), engine.clone(), Box::new(move |name| is_plugin_on(&started, name))));
     let mut was_suspended = false;
     let _hooks = InputHooks::start(engine, sender, !live)?;
     let has_active_border = |id: &WindowId| may_change(control.as_ref(), &blocked_classes, *id) && can_show_active_border(*id);
@@ -1013,6 +1013,12 @@ fn run() -> Result<bool, String> {
                         }
                         None => notices.tip("The control surface needs the WebView2 loader of the project folder", RULE_TIP_MS),
                     }
+                }
+                Ok(())
+            }
+            InputMessage::Recorded(raw, display) => {
+                if let Some(host) = &settings_host {
+                    host.on_recorded(raw, display);
                 }
                 Ok(())
             }

@@ -243,7 +243,7 @@ pub fn ask_to_close(id: WindowId) {
 }
 
 /// The config file is in the code page of Windows, which does not have every letter: Windows would write `?` for them. The same check as `IsSavable` in `includes/WindowLists.ahk`.
-fn is_savable(text: &str) -> bool {
+pub fn is_savable(text: &str) -> bool {
     let units: Vec<u16> = text.encode_utf16().collect();
     let mut bytes = vec![0u8; units.len() * 4 + 1];
     let mut back = vec![0u16; units.len() * 4 + 1];

@@ -60,6 +60,12 @@ impl Ini {
         }
     }
 
+    pub fn remove(&mut self, section: &str, key: &str) {
+        for known in self.sections.iter_mut().filter(|known| known.name.eq_ignore_ascii_case(section)) {
+            known.entries.retain(|(name, _)| !name.eq_ignore_ascii_case(key));
+        }
+    }
+
     pub fn get(&self, section: &str, key: &str) -> Option<&str> {
         self.section(section).iter().find(|(known, _)| known.eq_ignore_ascii_case(key)).map(|(_, value)| value.as_str())
     }

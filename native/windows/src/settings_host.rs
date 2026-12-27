@@ -5,13 +5,17 @@ use crate::input::InputMessage;
 use crate::page_window::{AppLook, PageEvent, PageKind, PageLook, PagePlaces, PageWindow};
 use crate::quick_panel::browse;
 use crate::tray_icon::theme_value;
-use crate::workspace_windows::{read_config, write_change, WindowsWorkspaceWindows};
+use crate::workspace_windows::{is_savable, open_windows, read_config, write_change, WindowsReader, WindowsWorkspaceWindows};
 use haribol_core::actions::ActionRegistry;
 use haribol_core::config::Ini;
 use haribol_core::descriptions::{Descriptions, GENERAL};
+use haribol_core::hotkey_record::RecordOptions;
 use haribol_core::json::{object, Json};
-use haribol_core::settings_page::{failure, Now, SettingsPage};
+use haribol_core::runtime::{lock, SharedEngine};
+use haribol_core::settings_page::{failure, success, Now};
 use haribol_core::settings_window::{bridge, fit, parse_bounds, reply, DEFAULT_SIZE, PAGE_SCRIPT};
+use haribol_core::window_lists::programs;
+use haribol_core::window_patterns::WindowReader;
 use haribol_core::workspaces::WorkspaceWindows;
 use haribol_core::Rect;
 use std::path::{Path, PathBuf};
@@ -41,9 +45,10 @@ pub struct SettingsHost {
     config_path: String,
     places: PagePlaces,
     sender: mpsc::Sender<InputMessage>,
+    engine: SharedEngine,
     is_running: Box<dyn Fn(&str) -> bool>,
     /// Read at the first opening, because most runs of Haribol never open the settings.
-    page: Option<SettingsPage>,
+    descriptions: Option<Descriptions>,
     window: Option<PageWindow>,
     is_ready: bool,
     /// The page to open when the window is ready. Empty: the page that the user saw last.
@@ -55,8 +60,8 @@ pub struct SettingsHost {
 
 impl SettingsHost {
     /// `is_running` is true for a plugin that runs since the start of the program.
-    pub fn new(config_path: &str, places: PagePlaces, sender: mpsc::Sender<InputMessage>, is_running: Box<dyn Fn(&str) -> bool>) -> SettingsHost {
-        SettingsHost { config_path: config_path.to_string(), places, sender, is_running, page: None, window: None, is_ready: false, open_page: String::new(), needs_state: false, is_shown: true }
+    pub fn new(config_path: &str, places: PagePlaces, sender: mpsc::Sender<InputMessage>, engine: SharedEngine, is_running: Box<dyn Fn(&str) -> bool>) -> SettingsHost {
+        SettingsHost { config_path: config_path.to_string(), places, sender, engine, is_running, descriptions: None, window: None, is_ready: false, open_page: String::new(), needs_state: false, is_shown: true }
     }
 
     pub fn is_open(&self) -> bool {
@@ -84,8 +89,8 @@ impl SettingsHost {
         if !self.places.project_folder.join(PAGE).is_file() {
             return Err(format!("The settings page is not built: {PAGE} is missing. Run bun run build in the folder ui."));
         }
-        if self.page.is_none() {
-            self.page = Some(SettingsPage { descriptions: Descriptions::read(&crate::layout::choices())? });
+        if self.descriptions.is_none() {
+            self.descriptions = Some(Descriptions::read(&crate::layout::choices())?);
         }
         let ini = self.read_ini()?;
         let monitors = WindowsWorkspaceWindows::default().monitors();
@@ -109,13 +114,13 @@ impl SettingsHost {
     /// Gives the page the config file as it is now. `keeps_view`: the page stays where the user is.
     fn post_state(&mut self, registry: &ActionRegistry, keeps_view: bool) -> Result<(), String> {
         let ini = self.read_ini()?;
-        let (Some(page), Some(window)) = (&self.page, &self.window) else { return Ok(()) };
+        let (Some(descriptions), Some(window)) = (&self.descriptions, &self.window) else { return Ok(()) };
         let mut more = vec![("theme", if is_dark(&ini) { "dark" } else { "light" }.into()), ("title", "Haribol! \u{2014} Settings".into())];
         let open_page = std::mem::take(&mut self.open_page);
         if !keeps_view && !open_page.is_empty() {
             more.push(("openPage", open_page.into()));
         }
-        let state = page.state(&Now { ini: &ini, registry, is_running: &self.is_running }, more);
+        let state = Now { ini: &ini, registry, descriptions, is_running: &self.is_running, can_keep: &is_savable }.state(more);
         window.post(&bridge("applyState", vec![state, object([("preserveView", keeps_view.into())])]));
         Ok(())
     }
@@ -145,14 +150,27 @@ impl SettingsHost {
                 Ok(())
             }
             PageEvent::Closed => {
-                self.window = None;
+                self.close();
                 Ok(())
             }
             PageEvent::Failed(problem) => {
-                self.window = None;
+                self.close();
                 Err(problem)
             }
             PageEvent::Left => Ok(()),
+        }
+    }
+
+    /// A recording ends with the window, so the hotkeys work again.
+    fn close(&mut self) {
+        lock(&self.engine).end_recording();
+        self.window = None;
+    }
+
+    /// The user pressed a key while the window records a hotkey.
+    pub fn on_recorded(&self, raw: String, display: String) {
+        if let Some(window) = &self.window {
+            window.post(&object([("type", "recorded".into()), ("value", object([("raw", raw.into()), ("display", display.into())]))]));
         }
     }
 
@@ -166,8 +184,22 @@ impl SettingsHost {
             "SetCloseGuard" => window.set_guard(is_yes),
             "OpenDevTools" => window.open_developer_tools(),
             "CloseSettings" => {
-                self.window = None;
+                self.close();
                 return None;
+            }
+            "StartHotkeyRecording" => {
+                lock(&self.engine).begin_recording(RecordOptions::read(&text(0)));
+                return Some(object([("success", true.into())]));
+            }
+            "StopHotkeyRecording" => {
+                let recorded = lock(&self.engine).end_recording();
+                let is_stopped = recorded.is_some();
+                let recorded = recorded.unwrap_or_default();
+                return Some(object([("success", is_stopped.into()), ("raw", recorded.raw.into()), ("display", recorded.display.into())]));
+            }
+            "GetOpenWindows" => {
+                let windows: Vec<(String, String)> = open_windows().into_iter().map(|id| (WindowsReader.program(id), WindowsReader.title(id))).collect();
+                return Some(success(vec![("windows", programs(&windows))]));
             }
             // The dialog waits for the user, so it has its own thread. The answer is the text of the path, empty without a choice.
             "BrowseForFile" => {
@@ -191,10 +223,14 @@ impl SettingsHost {
             Ok(ini) => ini,
             Err(problem) => return failure(&problem),
         };
-        let outcome = self.page.as_ref().and_then(|page| page.call(name, arguments, &Now { ini: &ini, registry, is_running: &self.is_running }));
+        let outcome = self.descriptions.as_ref().and_then(|descriptions| Now { ini: &ini, registry, descriptions, is_running: &self.is_running, can_keep: &is_savable }.call(name, arguments));
         let Some(outcome) = outcome else {
             return failure(&format!("{name} is not in this version yet"));
         };
+        // One save can change more than one line, so all of them are checked before the first one is written.
+        if let Some(change) = outcome.changes.iter().find(|change| !is_savable(&change.key) || !is_savable(change.value.as_deref().unwrap_or_default())) {
+            return failure(&format!("The config file cannot keep all letters of this text: {}", change.value.as_deref().unwrap_or(&change.key)));
+        }
         for change in &outcome.changes {
             if let Err(problem) = write_change(&self.config_path, change) {
                 return failure(&problem);

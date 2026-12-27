@@ -19,6 +19,9 @@ const ALIASES: &[(&str, &str)] = &[
     ("NumpadPageUp", "NumpadPgUp"), ("NumpadPageDown", "NumpadPgDn"),
 ];
 
+/// Keys that the config file can name by their Windows code, as `vkBB`: `=`, and `;` or `[` at the start of a line, have another meaning in the file. Letters, digits and function keys have codes too, see `from_code`.
+const CODES: &[(u16, &str)] = &[(0x01, "LButton"), (0x02, "RButton"), (0x04, "MButton"), (0x05, "XButton1"), (0x06, "XButton2"), (0x9C, "WheelLeft"), (0x9D, "WheelRight"), (0x9E, "WheelDown"), (0x9F, "WheelUp"), (0xBA, ";"), (0xBB, "="), (0xBC, ","), (0xBD, "-"), (0xBE, "."), (0xBF, "/"), (0xC0, "`"), (0xDB, "["), (0xDC, "\\"), (0xDD, "]"), (0xDE, "'")];
+
 const LETTERS: u16 = 300;
 const DIGITS: u16 = 330;
 const FUNCTION_KEYS: u16 = 350;
@@ -58,7 +61,16 @@ impl Key {
                 }
             }
         }
-        None
+        name.get(..2).filter(|start| start.eq_ignore_ascii_case("vk")).and_then(|_| u16::from_str_radix(&name[2..], 16).ok()).and_then(Key::from_code)
+    }
+
+    fn from_code(code: u16) -> Option<Key> {
+        match code {
+            0x30..=0x39 => Some(Key(DIGITS + code - 0x30)),
+            0x41..=0x5A => Some(Key(LETTERS + code - 0x41)),
+            0x70..=0x87 => Some(Key(FUNCTION_KEYS + code - 0x6F)),
+            _ => CODES.iter().find(|(known, _)| *known == code).and_then(|(_, name)| Key::from_name(name)),
+        }
     }
 
     /// The name of the key, as the config file writes it.

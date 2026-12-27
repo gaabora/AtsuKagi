@@ -5,7 +5,9 @@
 use crate::actions::ActionRegistry;
 use crate::config::Ini;
 use crate::descriptions::{default_hotkeys, Descriptions, GENERAL};
+use crate::hotkey_settings::{self, action_problems, problem_list, HotkeySave};
 use crate::json::{object, Json};
+use crate::window_lists;
 
 /// The section with the debug level of single plugins.
 const PLUGIN_DEBUG: &str = "PLUGIN_DEBUG";
@@ -54,8 +56,11 @@ pub fn failure(problem: &str) -> Json {
 pub struct Now<'a> {
     pub ini: &'a Ini,
     pub registry: &'a ActionRegistry,
+    pub descriptions: &'a Descriptions,
     /// True for a plugin that runs now. A plugin that the user just turned on runs after the next start.
     pub is_running: &'a dyn Fn(&str) -> bool,
+    /// False for a text with letters that the config file cannot keep.
+    pub can_keep: &'a dyn Fn(&str) -> bool,
 }
 
 /// One value of a call as text. The page sends some numbers as numbers and some as text.
@@ -106,13 +111,10 @@ fn is_tray_field(field: &Json) -> bool {
     field.text_of("control") == "tray-action"
 }
 
-pub struct SettingsPage {
-    pub descriptions: Descriptions,
-}
-
-impl SettingsPage {
+impl Now<'_> {
     /// The whole state of the page. `more` has the parts that need the operating system, for example `theme` and `ownTheme`.
-    pub fn state(&self, now: &Now, more: Vec<(&str, Json)>) -> Json {
+    pub fn state(&self, more: Vec<(&str, Json)>) -> Json {
+        let now = self;
         let level_of = |text: &str| whole_number(text).filter(|level| (LOWEST_LEVEL..=HIGHEST_LEVEL).contains(level)).map(|level| Json::from(level as i32));
         let levels = now.ini.section(PLUGIN_DEBUG).iter().filter_map(|(plugin, text)| Some((plugin.clone(), level_of(text)?))).collect();
         let names = |names: Vec<String>| Json::List(names.into_iter().map(Json::from).collect());
@@ -120,51 +122,58 @@ impl SettingsPage {
             ("available", names(self.descriptions.plugin_names().map(str::to_string).collect())),
             ("disabled", names(disabled_plugins(now.ini))),
             ("debugLevels", Json::Object(levels)),
-            ("globalDebugLevel", self.debug_level(now.ini, "").into()),
+            ("globalDebugLevel", self.debug_level("").into()),
             ("pages", self.descriptions.plugin_pages(now.ini, now.registry, now.is_running)),
         ]);
-        let hotkeys: Vec<Json> = now.ini.section("HOTKEYS").iter().map(|(hotkey, action)| object([("hotKey", hotkey.as_str().into()), ("action", action.as_str().into())])).collect();
         let mut state = vec![
             ("generalPage".to_string(), self.descriptions.general_page(now.ini, now.registry)),
             ("plugins".to_string(), plugins),
             ("defaultActionHotkeys".to_string(), default_hotkeys(&|name| now.registry.has(name))),
-            ("hotkeys".to_string(), hotkeys.into()),
+            ("hotkeys".to_string(), hotkey_settings::hotkeys_json(now.ini)),
+            ("windowLists".to_string(), window_lists::lists_json(now.ini)),
         ];
         state.extend(more.into_iter().map(|(name, value)| (name.to_string(), value)));
         Json::Object(state)
     }
 
     /// The debug level of a plugin, or of the app for a plugin without its own level.
-    pub fn debug_level(&self, ini: &Ini, plugin: &str) -> i32 {
+    pub fn debug_level(&self, plugin: &str) -> i32 {
+        let ini = self.ini;
         let level = |text: &str| whole_number(text).filter(|level| (LOWEST_LEVEL..=HIGHEST_LEVEL).contains(level)).map(|level| level as i32);
         let default = || self.descriptions.field(GENERAL, "DebugLevel").and_then(|field| field.number_of("default")).unwrap_or(0.0) as i32;
         ini.get(PLUGIN_DEBUG, plugin).and_then(level).or_else(|| ini.get(GENERAL, "DebugLevel").and_then(level)).unwrap_or_else(default)
     }
 
     /// Answers a call that needs only the config and the actions. None: the call is for the window or for the operating system.
-    pub fn call(&self, name: &str, arguments: &[Json], now: &Now) -> Option<Outcome> {
+    pub fn call(&self, name: &str, arguments: &[Json]) -> Option<Outcome> {
         let text = |place: usize| argument(arguments, place);
         let outcome = match name {
-            "SaveGeneralSetting" => self.save_general(text(0).trim(), &text(1), now),
+            "SaveGeneralSetting" => self.save_general(text(0).trim(), &text(1)),
             "SavePluginSetting" => self.save_plugin(text(0).trim(), text(1).trim(), &text(2)),
-            "TogglePlugin" => self.toggle_plugin(text(0).trim(), is_yes(&text(1)), now),
-            "SetPluginDebugLevel" => self.set_debug_level(text(0).trim(), &text(1), now),
+            "TogglePlugin" => self.toggle_plugin(text(0).trim(), is_yes(&text(1))),
+            "SetPluginDebugLevel" => self.set_debug_level(text(0).trim(), &text(1)),
+            "CheckAction" => Ok(hotkey_settings::check_action(&text(0), self).into()),
+            "AddHotkey" => hotkey_settings::save(&HotkeySave { hotkey: text(0), action: text(1), allow_risky: is_yes(&text(2)), exclusions: text(3), ..HotkeySave::default() }, self),
+            "SaveHotkey" => hotkey_settings::save(&HotkeySave { old: Some(text(0)), hotkey: text(1), action: text(2), allow_risky: is_yes(&text(3)), exclusions: text(4), taken: None }, self),
+            "ReplaceHotkey" => hotkey_settings::save(&HotkeySave { old: Some(text(0)).filter(|old| !old.trim().is_empty()), hotkey: text(1), action: text(2), taken: Some(text(3)), allow_risky: is_yes(&text(4)), exclusions: text(5) }, self),
+            "RemoveHotkey" => hotkey_settings::remove(&text(0), self),
+            "SaveWindowList" => window_lists::save(&text(0), &text(1), &text(2), self),
+            "DeleteWindowList" => window_lists::delete(&text(0), self),
             _ => return None,
         };
         Some(outcome.unwrap_or_else(|problem| failure(&problem).into()))
     }
 
-    fn save_general(&self, key: &str, payload: &str, now: &Now) -> Result<Outcome, String> {
+    fn save_general(&self, key: &str, payload: &str) -> Result<Outcome, String> {
         if key.is_empty() {
             return Err("Missing key".to_string());
         }
         let field = self.descriptions.field(GENERAL, key).ok_or_else(|| format!("Unknown [GENERAL] key: {key}"))?;
         let value = config_text(Some(field), payload)?;
         if is_tray_field(field) && !matches!(value.as_str(), "" | "none" | "settings" | "overview") {
-            let problems = now.registry.problems(&value);
+            let problems = action_problems(&value, self);
             if let Some(first) = problems.first() {
-                let list: Vec<Json> = problems.iter().map(|problem| object([("parameter", "".into()), ("path", "".into()), ("message", problem.as_str().into())])).collect();
-                return Ok(object([("ok", false.into()), ("error", first.as_str().into()), ("parameterProblems", list.into())]).into());
+                return Ok(object([("ok", false.into()), ("error", first.message.as_str().into()), ("parameterProblems", problem_list(&problems))]).into());
             }
         }
         Ok(Outcome { reply: success(Vec::new()), changes: vec![Change::new(GENERAL, key, Some(&value))], needs_state: false })
@@ -187,10 +196,10 @@ impl SettingsPage {
         self.descriptions.plugin_names().find(|name| name.eq_ignore_ascii_case(plugin)).ok_or_else(|| format!("Unknown plugin: {plugin}"))
     }
 
-    fn toggle_plugin(&self, plugin: &str, is_on: bool, now: &Now) -> Result<Outcome, String> {
+    fn toggle_plugin(&self, plugin: &str, is_on: bool) -> Result<Outcome, String> {
         let plugin = self.known_plugin(plugin)?;
         // Names of plugins that only the other version has stay in the list.
-        let mut disabled = disabled_plugins(now.ini);
+        let mut disabled = disabled_plugins(self.ini);
         disabled.retain(|name| !name.eq_ignore_ascii_case(plugin));
         if !is_on {
             disabled.push(plugin.to_string());
@@ -198,11 +207,11 @@ impl SettingsPage {
         Ok(Outcome { reply: success(vec![("requiresReload", true.into())]), changes: vec![Change::new(GENERAL, "DisabledPlugins", Some(&disabled.join(",")))], needs_state: true })
     }
 
-    fn set_debug_level(&self, plugin: &str, payload: &str, now: &Now) -> Result<Outcome, String> {
+    fn set_debug_level(&self, plugin: &str, payload: &str) -> Result<Outcome, String> {
         let plugin = self.known_plugin(plugin)?;
         let level = whole_number(payload.trim().trim_matches('"')).filter(|level| (-1..=HIGHEST_LEVEL).contains(level)).ok_or("Debug level must be -1 or between 0 and 5")?;
         let own = (level >= 0).then(|| level.to_string());
-        let effective = if level >= 0 { level as i32 } else { self.debug_level(now.ini, "") };
+        let effective = if level >= 0 { level as i32 } else { self.debug_level("") };
         Ok(Outcome { reply: success(vec![("effectiveLevel", effective.into())]), changes: vec![Change::new(PLUGIN_DEBUG, plugin, own.as_deref())], needs_state: false })
     }
 }
@@ -227,11 +236,11 @@ mod tests {
     }
 
     fn call(ini: &str, name: &str, arguments: &[&str]) -> Outcome {
-        let page = SettingsPage { descriptions: Descriptions::read(&Layouts::default()).unwrap() };
+        let descriptions = Descriptions::read(&Layouts::default()).unwrap();
         let mut registry = ActionRegistry::default();
         registry.add_module(&Known).unwrap();
         let arguments: Vec<Json> = arguments.iter().map(|text| Json::from(*text)).collect();
-        page.call(name, &arguments, &Now { ini: &Ini::parse(ini), registry: &registry, is_running: &|_| true }).unwrap()
+        Now { ini: &Ini::parse(ini), registry: &registry, descriptions: &descriptions, is_running: &|_| true, can_keep: &|_| true }.call(name, &arguments).unwrap()
     }
 
     fn problem(outcome: &Outcome) -> &str {
@@ -267,7 +276,7 @@ mod tests {
         assert_eq!(problem(&call("", "SavePluginSetting", &["Workspaces", "", "1"])), "Missing pluginId or key");
         assert_eq!(problem(&call("", "SavePluginSetting", &["Workspaces", "Nothing", "1"])), "Unknown [Workspaces] key: Nothing");
         let tray = call("", "SaveGeneralSetting", &["TrayClick", "\"Missing()\""]);
-        assert_eq!(problem(&tray), "unknown action \"Missing\"");
+        assert!(problem(&tray).starts_with("Unknown action: Missing. "));
         assert_eq!(tray.reply.get("parameterProblems").and_then(Json::list).map(<[Json]>::len), Some(1));
     }
 
@@ -296,17 +305,18 @@ mod tests {
 
     #[test]
     fn the_state_has_every_part_that_the_page_reads() {
-        let page = SettingsPage { descriptions: Descriptions::read(&Layouts::default()).unwrap() };
+        let descriptions = Descriptions::read(&Layouts::default()).unwrap();
         let mut registry = ActionRegistry::default();
         registry.add_module(&Known).unwrap();
         let ini = Ini::parse("[GENERAL]\nDebugLevel=2\nDisabledPlugins=Clipboard\n[PLUGIN_DEBUG]\nWinDrag=4\nWorkspaces=9\n[HOTKEYS]\n#F1=RemapKeyTo(F13)\n");
-        let state = page.state(&Now { ini: &ini, registry: &registry, is_running: &|name| name != "Clipboard" }, vec![("theme", "dark".into())]);
+        let state = Now { ini: &ini, registry: &registry, descriptions: &descriptions, is_running: &|name| name != "Clipboard", can_keep: &|_| true }.state(vec![("theme", "dark".into())]);
         let plugins = state.get("plugins").unwrap();
         assert_eq!((plugins.get("disabled").unwrap().write().as_str(), plugins.get("debugLevels").unwrap().write().as_str(), plugins.number_of("globalDebugLevel")), ("[\"Clipboard\"]", "{\"WinDrag\":4}", Some(2.0)));
         assert!(plugins.get("available").unwrap().write().contains("Clipboard"));
         assert!(!plugins.get("pages").unwrap().list().unwrap().iter().any(|entry| entry.text_of("id") == "Clipboard"));
         assert_eq!(state.get("hotkeys").unwrap().write(), "[{\"hotKey\":\"#F1\",\"action\":\"RemapKeyTo(F13)\"}]");
         assert_eq!(state.text_of("theme"), "dark");
+        assert_eq!(state.get("windowLists").and_then(Json::list).map(<[Json]>::len), Some(5));
         assert!(state.get("generalPage").is_some() && state.get("defaultActionHotkeys").is_some());
     }
 }

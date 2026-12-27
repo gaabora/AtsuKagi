@@ -218,6 +218,10 @@ const BUILT_IN_LISTS: [(&str, &str); 5] = [
     ("AltTab", "class:MultitaskingViewFrame, class:XamlExplorerHostIslandWindow, class:TaskSwitcherWnd, class:ForegroundStaging"),
 ];
 
+pub fn built_in_lists() -> &'static [(&'static str, &'static str)] {
+    &BUILT_IN_LISTS
+}
+
 /// The windows of a built-in list. None: no built-in list has this name.
 pub fn built_in_list(name: &str) -> Option<&'static str> {
     BUILT_IN_LISTS.iter().find(|(known, _)| *known == name).map(|(_, text)| *text)

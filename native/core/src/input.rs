@@ -4,6 +4,7 @@
 //! Hotkeys are subscriptions. Add and remove them at any time with `subscribe` and `unsubscribe`.
 
 use crate::hotkey::{Hotkey, Side};
+use crate::hotkey_record::{RecordOptions, Recorded, Recording};
 use crate::keys::{Key, ModifierKind};
 use crate::swap_rules::Mapping;
 use std::collections::{BTreeMap, BTreeSet};
@@ -52,6 +53,8 @@ pub struct Outcome {
     pub replay: Option<Key>,
     /// A capture ended with this event.
     pub capture: Option<CaptureEnd>,
+    /// The settings window records a hotkey, and this event gave it a new text.
+    pub recorded: Option<Recorded>,
     /// The user pressed a key that a rule changes. Send these keys in its place, in this order.
     pub send: Vec<KeyEvent>,
 }
@@ -100,6 +103,7 @@ pub struct InputEngine {
     changed: BTreeMap<Key, Changed>,
     /// Tells the file name of the active program in lower case, for the rules of some programs.
     pub active_program: Option<Arc<dyn Fn() -> String + Send + Sync>>,
+    recording: Option<Recording>,
     /// Releases that no key event brought: a rule went off while its key was down.
     waiting: Vec<KeyEvent>,
 }
@@ -183,6 +187,30 @@ impl InputEngine {
         true
     }
 
+    /// Records the next keys for the settings window. Until `end_recording` no hotkey fires and no key rule works, and every event reaches the programs.
+    pub fn begin_recording(&mut self, options: RecordOptions) {
+        self.release_changed(|_| true);
+        self.armed.clear();
+        self.prefixes.clear();
+        self.recording = Some(Recording::new(options));
+    }
+
+    /// None: nothing was recorded, because no recording runs.
+    pub fn end_recording(&mut self) -> Option<Recorded> {
+        self.recording.take().map(|recording| recording.last)
+    }
+
+    fn on_recorded(&mut self, event: KeyEvent) -> Outcome {
+        let key = event.key;
+        let is_new = if !event.pressed { self.held.remove(&key) } else { key.is_wheel() || self.held.insert(key) };
+        // A press from before the recording was held back, so its release is held back too.
+        let block = !event.pressed && self.blocked.remove(&key);
+        // A changed key records as the key that the programs get now. A rule of some programs does not count.
+        let logical = self.mappings.iter().find(|mapping| mapping.physical == key && mapping.apps.is_empty() && !self.suspended && !self.mappings_paused).map_or(key, |mapping| mapping.logical);
+        let recorded = self.recording.as_mut().filter(|_| is_new).and_then(|recording| recording.on_event(KeyEvent { key, pressed: event.pressed }, logical));
+        Outcome { block, recorded, ..Outcome::default() }
+    }
+
     /// Ends a capture without an event, for an action that could not start its work.
     pub fn end_capture(&mut self) {
         self.capture = None;
@@ -245,6 +273,9 @@ impl InputEngine {
 
     /// The backend gives each key event of the user here. The hotkeys see the changed keys.
     pub fn on_event(&mut self, event: KeyEvent) -> Outcome {
+        if self.recording.is_some() {
+            return self.on_recorded(event);
+        }
         let key = event.key;
         if !event.pressed {
             let Some(changed) = self.changed.remove(&key) else { return self.on_logical(event) };
@@ -284,7 +315,8 @@ impl InputEngine {
         outcome
     }
 
-    fn on_logical(&mut self, event: KeyEvent) -> Outcome {        if let Some((end, cancel)) = self.capture {
+    fn on_logical(&mut self, event: KeyEvent) -> Outcome {
+        if let Some((end, cancel)) = self.capture {
             if event.pressed && event.key == cancel {
                 self.capture = None;
                 self.held.insert(cancel);
@@ -452,6 +484,27 @@ mod tests {
         assert!(engine.is_held(key("w")) && !engine.is_held(key("d")));
         engine.on_event(KeyEvent::release(key("w")));
         assert!(!engine.is_held(key("w")));
+    }
+
+    #[test]
+    fn a_recording_tells_the_keys_and_runs_no_hotkey() {
+        let mut engine = engine(&["^F8"]);
+        engine.set_mappings(vec![Mapping { physical: key("XButton1"), logical: key("XButton2"), apps: Vec::new() }]);
+        press(&mut engine, "LCtrl");
+        press(&mut engine, "F8");
+        engine.begin_recording(RecordOptions { has_mouse: true, ..RecordOptions::default() });
+        // The programs did not see the press of F8, so they do not see its release.
+        assert!(release(&mut engine, "F8").block);
+        release(&mut engine, "LCtrl");
+        press(&mut engine, "LCtrl");
+        let outcome = press(&mut engine, "F8");
+        assert_eq!((outcome.block, outcome.fired.len(), outcome.recorded.map(|recorded| recorded.raw)), (false, 0, Some("^F8".to_string())));
+        assert_eq!(press(&mut engine, "F8").recorded, None, "a repeat tells nothing new");
+        assert_eq!(press(&mut engine, "XButton1").recorded.map(|recorded| recorded.raw).as_deref(), Some("^XButton2"));
+        assert_eq!(engine.end_recording().map(|recorded| recorded.display).as_deref(), Some("Ctrl + Mouse Button 5"));
+        assert_eq!(engine.end_recording(), None);
+        release(&mut engine, "F8");
+        assert_eq!(fired(&press(&mut engine, "F8")), [1]);
     }
 
     #[test]

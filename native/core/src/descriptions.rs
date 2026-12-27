@@ -158,7 +158,7 @@ fn window_options() -> Json {
 }
 
 /// The commands of an action that needs one as its first value and nothing more. It follows `ActionFormat.FirstArgChoices`.
-fn first_choices(action: &Json) -> Json {
+pub fn first_choices(action: &Json) -> Json {
     let params = list_of(action, "params");
     let is_command = params.first().is_some_and(|param| param.get("default").is_none() && param.get("options").is_some()) && params.iter().skip(1).all(|param| param.get("default").is_some());
     let choices = if is_command { list_of(&params[0], "options").iter().filter_map(|option| option.get("value")).map(|value| value.text().map_or_else(|| value.write(), str::to_string).into()).collect() } else { Vec::new() };

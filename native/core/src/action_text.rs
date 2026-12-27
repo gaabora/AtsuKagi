@@ -156,6 +156,16 @@ pub fn quote_if_needed(value: &str) -> String {
     }
 }
 
+/// Writes an action with the names of its values. Default values are left out. A nested action stays readable without quotes when its parentheses close correctly.
+pub fn write_call(action: &str, params: &[Param], values: &[Option<String>]) -> String {
+    let parts = params.iter().zip(values).filter_map(|(param, value)| {
+        let value = value.as_deref().filter(|value| param.default != Some(value))?;
+        let is_plain = param.is_action && value.ends_with(')') && value.split_once('(').is_some_and(|(name, _)| !name.is_empty() && name.chars().all(is_word)) && split(&format!("{value},x")).len() == 2;
+        Some(format!("{}={}", param.name, if is_plain { value.to_string() } else { quote_if_needed(value) }))
+    });
+    format!("{action}({})", parts.collect::<Vec<_>>().join(", "))
+}
+
 fn split_name(argument: &str) -> Option<(&str, &str)> {
     let (name, value) = argument.split_once('=')?;
     let name = name.trim();

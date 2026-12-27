@@ -582,7 +582,7 @@ pub fn run_web() -> (Vec<String>, bool) {
             let _ = std::fs::write(&config, "[GENERAL]\r\nDebugLevel=3\r\n");
             let (sender, receiver) = std::sync::mpsc::channel();
             let registry = haribol_core::actions::ActionRegistry::default();
-            let mut host = crate::settings_host::SettingsHost::new(&config.to_string_lossy(), places, sender, Box::new(|_| true));
+            let mut host = crate::settings_host::SettingsHost::new(&config.to_string_lossy(), places, sender, Default::default(), Box::new(|_| true));
             host.is_shown = false;
             let mut problem = host.show("logs", &registry).err();
             let mut has_state = false;

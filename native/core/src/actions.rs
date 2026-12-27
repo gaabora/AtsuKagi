@@ -84,6 +84,11 @@ impl ActionRegistry {
         self.actions.contains_key(&name.to_ascii_lowercase())
     }
 
+    /// The name of an action as it is registered, and its parameters.
+    pub fn params_of(&self, name: &str) -> Option<(&'static str, &[Param])> {
+        self.actions.get(&name.to_ascii_lowercase()).map(|registered| (registered.action.name, registered.action.params.as_slice()))
+    }
+
     /// Checks an action text without running it. Each problem is a full sentence.
     pub fn problems(&self, text: &str) -> Vec<String> {
         if text.trim().is_empty() {
