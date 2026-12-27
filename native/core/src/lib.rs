@@ -4,12 +4,14 @@
 pub mod action_text;
 pub mod actions;
 pub mod admin_move;
+pub mod automations;
 pub mod border;
 pub mod clipboard;
 pub mod clipboard_files;
 pub mod clipboard_host;
 pub mod config;
 pub mod control_surface;
+pub mod cron;
 pub mod dock;
 pub mod drag;
 pub mod general;

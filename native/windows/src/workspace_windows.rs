@@ -217,6 +217,13 @@ pub fn local_time_text() -> String {
     format!("{:02}:{:02}:{:02}", time.hour, time.minute, time.second)
 }
 
+/// The seconds from 1970-01-01 on the clock of the user.
+pub fn local_time() -> i64 {
+    let mut time = SystemTime::default();
+    unsafe { GetLocalTime(&mut time) };
+    haribol_core::cron::time_of((time.year.into(), time.month.into(), time.day.into()), time.hour.into(), time.minute.into(), time.second.into())
+}
+
 /// The local date and time for the name of a file, as `2026-12-27 14-05-09`.
 pub fn file_time_text() -> String {
     let mut time = SystemTime::default();

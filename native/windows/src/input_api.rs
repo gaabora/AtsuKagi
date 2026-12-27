@@ -67,6 +67,9 @@ pub const WH_MOUSE_LL: i32 = 14;
 pub const HC_ACTION: i32 = 0;
 pub const LLKHF_EXTENDED: u32 = 0x01;
 pub const LLKHF_UP: u32 = 0x80;
+/// A program sent the key, not the keyboard.
+pub const LLKHF_INJECTED: u32 = 0x10;
+pub const LLMHF_INJECTED: u32 = 0x01;
 pub const WM_QUIT: u32 = 0x0012;
 pub const WM_MOUSEMOVE: u32 = 0x0200;
 pub const WM_LBUTTONDOWN: u32 = 0x0201;

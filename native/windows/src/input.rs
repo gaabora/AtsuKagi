@@ -13,7 +13,7 @@ use haribol_core::keys::{Key, ModifierKind};
 use haribol_core::runtime::{lock, SharedEngine};
 use haribol_core::WindowId;
 use std::cell::{Cell, RefCell};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -64,6 +64,8 @@ pub enum InputMessage {
     Tell(&'static str, String),
     /// Another program, or Haribol itself, changed the config file.
     ConfigChanged,
+    /// It is time to look at the automations.
+    Automations,
     /// Five seconds passed. Workspaces looks at the windows and the monitors.
     Tick,
     /// The user ends the program.
@@ -111,6 +113,45 @@ const REPAIR_PAUSE: Duration = Duration::from_secs(2);
 
 static SENDING: AtomicBool = AtomicBool::new(false);
 static POINTER_WANTED: AtomicBool = AtomicBool::new(false);
+/// The time of the last key, button or move of a real device, from `GetTickCount64`. 0: the hooks saw nothing yet.
+static USED_AT: AtomicU64 = AtomicU64::new(0);
+
+/// LASTINPUTINFO of Windows.
+#[repr(C)]
+struct LastInput {
+    size: u32,
+    time: u32,
+}
+
+#[link(name = "user32")]
+extern "system" {
+    fn GetLastInputInfo(info: *mut LastInput) -> i32;
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetTickCount64() -> u64;
+}
+
+/// The time without a real key or mouse, in milliseconds. Keys that programs send do not count. Before the hooks saw something Windows gives the time of any input.
+pub fn idle_ms() -> u64 {
+    let now = unsafe { GetTickCount64() };
+    match USED_AT.load(Ordering::Relaxed) {
+        0 => {
+            let mut last = LastInput { size: 8, time: 0 };
+            unsafe { GetLastInputInfo(&mut last) };
+            // Both numbers start again after 49 days.
+            u64::from((now as u32).wrapping_sub(last.time))
+        }
+        used_at => now.saturating_sub(used_at),
+    }
+}
+
+fn note_use(is_injected: bool) {
+    if !is_injected {
+        USED_AT.store(unsafe { GetTickCount64() }, Ordering::Relaxed);
+    }
+}
 
 struct HookState {
     engine: SharedEngine,
@@ -168,6 +209,7 @@ fn handle(key: Key, pressed: bool) -> bool {
 unsafe extern "system" fn on_keyboard(code: i32, wparam: usize, lparam: isize) -> isize {
     if code == HC_ACTION {
         let info = &*(lparam as *const KeyboardHookInfo);
+        note_use(info.flags & LLKHF_INJECTED != 0);
         if info.extra_info != SIGNATURE {
             if let Some(key) = key_from_code(info.code as u16, info.flags & LLKHF_EXTENDED != 0) {
                 if handle(key, info.flags & LLKHF_UP == 0) {
@@ -201,6 +243,7 @@ fn mouse_event(message: u32, data: u32) -> Option<(&'static str, bool)> {
 unsafe extern "system" fn on_mouse(code: i32, wparam: usize, lparam: isize) -> isize {
     if code == HC_ACTION {
         let info = &*(lparam as *const MouseHookInfo);
+        note_use(info.flags & LLMHF_INJECTED != 0);
         if wparam as u32 == WM_MOUSEMOVE {
             if POINTER_WANTED.load(Ordering::Relaxed) {
                 STATE.with(|state| {

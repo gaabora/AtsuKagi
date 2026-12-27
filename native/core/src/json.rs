@@ -155,6 +155,43 @@ impl Json {
         }
     }
 
+    /// The same text with one field or value in each line and two spaces for each level, for files that people read.
+    pub fn write_lines(&self) -> String {
+        let mut text = String::new();
+        self.write_lines_to(&mut text, 0);
+        text
+    }
+
+    fn write_lines_to(&self, text: &mut String, level: usize) {
+        let new_line = |text: &mut String, level: usize| {
+            text.push('\n');
+            text.push_str(&"  ".repeat(level));
+        };
+        match self {
+            Json::List(list) if !list.is_empty() => {
+                for (place, value) in list.iter().enumerate() {
+                    text.push(if place == 0 { '[' } else { ',' });
+                    new_line(text, level + 1);
+                    value.write_lines_to(text, level + 1);
+                }
+                new_line(text, level);
+                text.push(']');
+            }
+            Json::Object(fields) if !fields.is_empty() => {
+                for (place, (name, value)) in fields.iter().enumerate() {
+                    text.push(if place == 0 { '{' } else { ',' });
+                    new_line(text, level + 1);
+                    write_text(name, text);
+                    text.push_str(": ");
+                    value.write_lines_to(text, level + 1);
+                }
+                new_line(text, level);
+                text.push('}');
+            }
+            _ => self.write_to(text),
+        }
+    }
+
     pub fn parse(text: &str) -> Result<Json, String> {
         let mut reader = Reader { characters: text.chars().collect(), place: 0, depth: 0 };
         let value = reader.value()?;
@@ -368,6 +405,13 @@ mod tests {
         assert_eq!(message.text_of("name"), "Ж😀");
         assert_eq!((message.text_of("missing"), message.number_of("type")), ("", None));
         assert_eq!(message.get("deep").and_then(Json::list).map(<[Json]>::len), Some(2));
+    }
+
+    #[test]
+    fn a_file_for_people_has_lines() {
+        let value = Json::parse("{\"a\":[1,{}],\"b\":{\"c\":[]}}").unwrap();
+        assert_eq!(value.write_lines(), "{\n  \"a\": [\n    1,\n    {}\n  ],\n  \"b\": {\n    \"c\": []\n  }\n}");
+        assert_eq!(Json::parse(&value.write_lines()), Ok(value));
     }
 
     #[test]

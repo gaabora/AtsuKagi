@@ -3,6 +3,7 @@
 
 mod api;
 pub mod app_icon;
+pub mod automations;
 pub mod border_window;
 pub mod clipboard;
 pub mod clipboard_image;
@@ -11,6 +12,7 @@ pub mod config_watch;
 pub mod data_protection;
 pub mod dock_window;
 pub mod drag_feedback;
+pub mod fake_screensaver;
 pub mod input;
 mod input_api;
 pub mod key_codes;
@@ -24,6 +26,7 @@ mod paint;
 mod paint_api;
 pub mod resize_dialog;
 pub mod selftest;
+pub mod sqlite;
 pub mod stash_window;
 pub mod text_selection;
 pub mod thumbnail;

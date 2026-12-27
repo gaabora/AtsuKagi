@@ -9,6 +9,7 @@
 
 use haribol_core::actions::ActionRegistry;
 use haribol_core::config::{decode, Ini};
+use haribol_core::automations::{Automations, AutomationsModule};
 use haribol_core::clipboard::ClipboardSettings;
 use haribol_core::clipboard_host::{ClipboardEvent, ClipboardModule};
 use haribol_core::control_surface::ControlSurfaceModule;
@@ -18,6 +19,7 @@ use haribol_core::general::GeneralModule;
 use haribol_core::overview::OverviewModule;
 use haribol_windows::workspace_windows::WindowsDragDesk;
 use haribol_windows::app_icon::{AppIcon, AppIconEvent};
+use haribol_windows::automations::WindowsAutomations;
 use haribol_windows::clipboard::{ClipboardStart, WindowsClipboardHistory};
 use haribol_windows::page_window::{PageEvent, PageKind, PageLook, PagePlaces, PageWindow};
 use haribol_windows::tray_icon::{TrayEvent, TrayIcon, TrayScene};
@@ -388,6 +390,19 @@ fn run() -> Result<bool, String> {
             let _ = sender.send(event);
         }
     }) })?;
+    // Automations run on the main thread, as hotkeys do. The history of the battery is next to the config file.
+    let automation_system = Rc::new(WindowsAutomations::new(Path::new(config_path).with_file_name("automation-history.sqlite3"), blocked_classes.clone(), notices.clone(), haribol_windows::fake_screensaver::FakeScreensaver::new(engine.clone())));
+    let automation_config = current.clone();
+    let automations = Rc::new(Automations::new(automation_system.clone(), Path::new(config_path).with_file_name("automations.json"), Rc::new(move |name| automation_config.borrow().get("Automations", name).map(str::to_string))));
+    registry.add_module(&AutomationsModule { automations: automations.clone() })?;
+    let automation_period = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(automations.period_ms()));
+    if live && is_plugin_on(&ini, "Automations") {
+        let (automation_sender, period) = (sender.clone(), automation_period.clone());
+        // The thread ends when the main thread no longer reads.
+        std::thread::spawn(move || while automation_sender.send(InputMessage::Automations).is_ok() {
+            std::thread::sleep(Duration::from_millis(period.load(std::sync::atomic::Ordering::Relaxed)));
+        });
+    }
     let surface_sender = sender.clone();
     registry.add_module(&ControlSurfaceModule { toggle: Rc::new(move || {
         let _ = surface_sender.send(InputMessage::ToggleControlSurface);
@@ -608,6 +623,15 @@ fn run() -> Result<bool, String> {
                 // Nothing changed yet. A held key repeats faster than the dock can read all windows, so the dock gets no new scene here.
                 chord.press(chord.ids[&id]);
                 continue;
+            }
+            InputMessage::Fired(id) if automation_system.screensaver.on_fired(id) => Ok(()),
+            InputMessage::Automations => {
+                automations.poll(runtime.registry());
+                automation_period.store(automations.period_ms(), std::sync::atomic::Ordering::Relaxed);
+                if let Some(icon) = &app_icon {
+                    icon.set_automations(automations.menu());
+                }
+                Ok(())
             }
             InputMessage::Fired(id) if icon_wheel.contains_key(&id) => {
                 // Windows can send many wheel steps at once.

@@ -8,6 +8,7 @@ use crate::paint_api::{RegisterWindowMessageW, WS_POPUP};
 use crate::tray_icon::{choose, notify, wide, AppendMenuW, CreatePopupMenu, DestroyIcon, ICON_MESSAGE, LOOK_SECONDS, MF_CHECKED, MF_SEPARATOR, NIM_ADD, NIM_DELETE, NIM_MODIFY, SM_CXSMICON, WM_APP, WM_LBUTTONUP, WM_RBUTTONUP};
 use crate::window_api::{CreateWindowExW, DestroyWindow, GetCursorPos, GetSystemMetrics, Point, WS_EX_TOOLWINDOW};
 use crate::workspace_windows::is_taskbar_window;
+use haribol_core::automations::MenuLine;
 use haribol_core::input::Condition;
 use haribol_core::tray_clicks::{IconActions, IconClicks, IconMouse};
 use haribol_core::WindowId;
@@ -29,6 +30,10 @@ const DISABLE_LINE: usize = 2;
 const EXIT_LINE: usize = 3;
 /// The first line of an action.
 const ACTION_LINE: usize = 10;
+/// The first line of the automations.
+const AUTOMATION_LINE: usize = 1000;
+const MF_GRAYED: u32 = 0x1;
+const MF_POPUP: u32 = 0x10;
 /// While the pointer is over the icon, its place is checked this often.
 const HOVER_CHECK_MS: u64 = 100;
 /// After a longer time without the pointer the window of the user from before is too old.
@@ -69,6 +74,8 @@ pub enum AppIconEvent {
 #[derive(Default)]
 struct Shared {
     actions: Mutex<IconActions>,
+    /// The submenu of the automations. Empty: there is no submenu.
+    automations: Mutex<Vec<MenuLine>>,
     is_suspended: AtomicBool,
     /// The place of the icon while the pointer is over it. The hook thread reads it for the wheel.
     place: Mutex<Option<NativeRect>>,
@@ -113,14 +120,39 @@ fn held_modifiers() -> Vec<&'static str> {
     })
 }
 
-/// The menu at the pointer. Returns the chosen line, or 0.
-fn menu(hwnd: Hwnd, lines: &[(&str, &str)], is_suspended: bool) -> usize {
+/// Adds lines and their own menus. Each action goes to the end of `actions`, and its place there is its number.
+fn add_lines<'line>(menu: isize, lines: &'line [MenuLine], actions: &mut Vec<&'line str>) {
+    for line in lines {
+        let checked = if line.is_checked { MF_CHECKED } else { 0 };
+        let label = wide(&line.label.replace('&', "&&"));
+        unsafe {
+            if !line.lines.is_empty() {
+                let inner = CreatePopupMenu();
+                add_lines(inner, &line.lines, actions);
+                AppendMenuW(menu, MF_POPUP | checked, inner as usize, label.as_ptr());
+            } else if let Some(action) = &line.action {
+                AppendMenuW(menu, checked, AUTOMATION_LINE + actions.len(), label.as_ptr());
+                actions.push(action);
+            } else {
+                AppendMenuW(menu, MF_GRAYED | checked, 0, label.as_ptr());
+            }
+        }
+    }
+}
+
+/// The menu at the pointer. Returns the chosen line, or 0. `actions` gets the actions of the automations.
+fn menu<'line>(hwnd: Hwnd, lines: &[(&str, &str)], automations: &'line [MenuLine], actions: &mut Vec<&'line str>, is_suspended: bool) -> usize {
     unsafe {
         let menu = CreatePopupMenu();
         for (place, (label, _)) in lines.iter().enumerate() {
             AppendMenuW(menu, 0, ACTION_LINE + place, wide(label).as_ptr());
         }
-        if !lines.is_empty() {
+        if !automations.is_empty() {
+            let inner = CreatePopupMenu();
+            add_lines(inner, automations, actions);
+            AppendMenuW(menu, MF_POPUP, inner as usize, wide("Automations").as_ptr());
+        }
+        if !lines.is_empty() || !automations.is_empty() {
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         }
         AppendMenuW(menu, 0, RELOAD_LINE, wide("Reload").as_ptr());
@@ -183,10 +215,17 @@ impl AppIcon {
                         (WM_QUIT, _) => break 'run,
                         (ICON_MESSAGE, event) if message.hwnd == hwnd => match event {
                             WM_RBUTTONUP => {
-                                match menu(hwnd, lines, shared.is_suspended.load(Ordering::Relaxed)) {
+                                let automations = shared.automations.lock().map(|lines| lines.clone()).unwrap_or_default();
+                                let mut automation_actions = Vec::new();
+                                match menu(hwnd, lines, &automations, &mut automation_actions, shared.is_suspended.load(Ordering::Relaxed)) {
                                     RELOAD_LINE => send(AppIconEvent::Reload),
                                     DISABLE_LINE => send(AppIconEvent::Suspend),
                                     EXIT_LINE => send(AppIconEvent::Exit),
+                                    line if line >= AUTOMATION_LINE => {
+                                        if let Some(action) = automation_actions.get(line - AUTOMATION_LINE) {
+                                            send(AppIconEvent::Action(action.to_string()));
+                                        }
+                                    }
                                     line => {
                                         if let Some((_, action)) = line.checked_sub(ACTION_LINE).and_then(|place| lines.get(place)) {
                                             send(AppIconEvent::Action(action.to_string()));
@@ -251,6 +290,13 @@ impl AppIcon {
     pub fn set_suspended(&self, is_suspended: bool) {
         self.shared.is_suspended.store(is_suspended, Ordering::Relaxed);
         unsafe { PostThreadMessageW(self.thread_id, WM_APP, 0, 0) };
+    }
+
+    /// The submenu of the automations for the next opening of the menu.
+    pub fn set_automations(&self, lines: Vec<MenuLine>) {
+        if let Ok(mut known) = self.shared.automations.lock() {
+            *known = lines;
+        }
     }
 
     /// True when the tray took the icon.
