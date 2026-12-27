@@ -125,6 +125,11 @@ impl InputEngine {
         }
     }
 
+    /// The key is down now, also when its press was held back.
+    pub fn is_held(&self, key: Key) -> bool {
+        self.held.contains(&key)
+    }
+
     /// The modifier keys that are down and that the programs also see as down.
     pub fn held_modifiers(&self) -> Vec<Key> {
         self.held.iter().copied().filter(|key| key.is_sided_modifier() && !self.is_held_back(*key)).collect()
@@ -324,6 +329,17 @@ mod tests {
 
     fn fired(outcome: &Outcome) -> &[BindingId] {
         &outcome.fired
+    }
+
+    #[test]
+    fn a_key_whose_press_was_held_back_counts_as_down_until_its_release() {
+        let mut engine = engine(&["!+w"]);
+        for name in ["LAlt", "LShift", "w"] {
+            engine.on_event(KeyEvent::press(key(name)));
+        }
+        assert!(engine.is_held(key("w")) && !engine.is_held(key("d")));
+        engine.on_event(KeyEvent::release(key("w")));
+        assert!(!engine.is_held(key("w")));
     }
 
     #[test]

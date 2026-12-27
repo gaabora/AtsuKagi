@@ -48,6 +48,8 @@ pub enum InputMessage {
     MakeRule(Option<WindowId>),
     /// The user picked a new item for the quick panel of the overview in a dialog of Windows: its kind (app, folder or file) and its path.
     QuickPicked(String, String),
+    /// The wait for a second direction key is over. The number names the wait, so only the newest one counts.
+    GoDirection(u64),
     /// Five seconds passed. Workspaces looks at the windows and the monitors.
     Tick,
     /// The user ends the program.

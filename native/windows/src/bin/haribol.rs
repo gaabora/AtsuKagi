@@ -29,6 +29,9 @@ use haribol_windows::stash_window::{StashOptions, StashWindows};
 use haribol_windows::launch::WindowsLauncher;
 use haribol_windows::quick_panel::{pick, variable};
 use haribol_core::quick::Run;
+use haribol_core::hotkey::Hotkey;
+use haribol_core::keys::Key;
+use haribol_core::runtime::lock;
 use haribol_core::general::Launcher;
 use haribol_windows::layout::WindowsLayouts;
 use haribol_windows::window_control::WindowsControl;
@@ -68,6 +71,37 @@ fn close_by_rule(id: WindowId, rule: &str) {
     println!("workspaces: Window rule {rule} closed the window '{}' of {}", WindowsReader.title(id), WindowsReader.program(id));
     ask_to_close(id);
 }
+
+/// The direction keys of Workspaces: the switch keys with W, D, S or A go to the workspace in that direction, and two of them name a corner.
+struct Chord {
+    /// Up 1, right 2, down 4, left 8.
+    bits: u32,
+    /// The number of the newest wait.
+    stamp: u64,
+    keys: Vec<(Key, u32)>,
+    engine: SharedEngine,
+    sender: mpsc::Sender<InputMessage>,
+}
+
+impl Chord {
+    /// A direction key went down. Keys that are still down count too: hold W and press D for the top right corner. The answer comes as `InputMessage::GoDirection` after the wait for a second key.
+    fn press(&mut self, bit: u32) {
+        self.bits |= bit;
+        {
+            let engine = lock(&self.engine);
+            self.bits |= self.keys.iter().filter(|(key, _)| engine.is_held(*key)).fold(0, |bits, (_, held)| bits | held);
+        }
+        self.stamp += 1;
+        let (stamp, sender) = (self.stamp, self.sender.clone());
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(CHORD_MS));
+            let _ = sender.send(InputMessage::GoDirection(stamp));
+        });
+    }
+}
+
+/// Two direction keys name a corner. Wait this long for the second one.
+const CHORD_MS: u64 = 70;
 
 fn run() -> Result<(), String> {
     haribol_windows::use_real_pixels();
@@ -332,6 +366,20 @@ fn run() -> Result<(), String> {
     };
     let mut saved_at = Instant::now();
     let quick_sender = sender.clone();
+    // The switch keys of Workspaces (`SwitchModifier`, Alt and Shift by default) with W, D, S and A. They are hotkeys without a line in the config file.
+    let mut chord = Chord { bits: 0, stamp: 0, keys: Vec::new(), engine: engine.clone(), sender: sender.clone() };
+    let mut direction_ids: HashMap<haribol_core::input::BindingId, u32> = HashMap::new();
+    let switch_modifier = ini.get("Workspaces", "SwitchModifier").map(str::trim).filter(|text| !text.is_empty()).unwrap_or("!+").to_string();
+    for (name, bit) in [("w", 1), ("d", 2), ("s", 4), ("a", 8)] {
+        match (Hotkey::parse(&format!("{switch_modifier}{name}")), Key::from_name(name)) {
+            (Ok(hotkey), Some(key)) => {
+                direction_ids.insert(lock(&engine).subscribe(hotkey, None, false), bit);
+                chord.keys.push((key, bit));
+            }
+            (Err(problem), _) => eprintln!("workspaces: the switch key {switch_modifier}{name} is not usable: {problem}"),
+            _ => {}
+        }
+    }
     let _hooks = InputHooks::start(engine, sender, !live)?;
     let mut waiting = None;
     while let Some(message) = next_message(&receiver, &mut waiting) {
@@ -340,8 +388,34 @@ fn run() -> Result<(), String> {
             overview.dock_room = dock.room();
         }
         // After these messages the windows, the focus or the requests can be different.
-        let changes_dock = matches!(message, InputMessage::Fired(_) | InputMessage::Foreground(_) | InputMessage::TitleChanged(_) | InputMessage::Tick | InputMessage::Dock(_) | InputMessage::Tray(_) | InputMessage::Overview(_) | InputMessage::ToggleOverview | InputMessage::MakeRule(_)) && !matches!(message, InputMessage::Overview(OverviewEvent::Hand { is_down: true, is_escape: false, .. }));
+        let changes_dock = matches!(message, InputMessage::GoDirection(_) | InputMessage::Fired(_) | InputMessage::Foreground(_) | InputMessage::TitleChanged(_) | InputMessage::Tick | InputMessage::Dock(_) | InputMessage::Tray(_) | InputMessage::Overview(_) | InputMessage::ToggleOverview | InputMessage::MakeRule(_)) && !matches!(message, InputMessage::Overview(OverviewEvent::Hand { is_down: true, is_escape: false, .. }));
         let result = match message {
+            InputMessage::Fired(id) if direction_ids.contains_key(&id) => {
+                if !live {
+                    println!("matched {switch_modifier} with a direction key = workspace direction {}", direction_ids[&id]);
+                    continue;
+                }
+                // Nothing changed yet. A held key repeats faster than the dock can read all windows, so the dock gets no new scene here.
+                chord.press(direction_ids[&id]);
+                continue;
+            }
+            InputMessage::GoDirection(stamp) => {
+                if stamp != chord.stamp {
+                    continue;
+                }
+                let workspace = haribol_windows::overview_window::workspace_in(std::mem::take(&mut chord.bits));
+                let mut switcher = switcher.borrow_mut();
+                match (workspace, overview.as_mut().filter(|overview| overview.is_open)) {
+                    // The map closes on the workspace that the user chose.
+                    (Some(workspace), Some(overview)) => overview.close(&mut switcher, workspace, None),
+                    (Some(workspace), None) if workspace != switcher.active() => {
+                        space_windows.note_hotkey();
+                        switcher.switch(workspace, None);
+                    }
+                    _ => {}
+                }
+                Ok(())
+            }
             InputMessage::Fired(id) => {
                 let Some(bound) = runtime.bound(id) else {
                     continue;
@@ -351,7 +425,14 @@ fn run() -> Result<(), String> {
                     continue;
                 }
                 space_windows.note_hotkey();
-                runtime.fire(id).unwrap_or(Ok(false)).map(|_| ()).map_err(|problem| format!("{} = {}: {problem}", bound.hotkey_text, bound.action_text))
+                let active_before = switcher.borrow().active();
+                let result = runtime.fire(id).unwrap_or(Ok(false)).map(|_| ()).map_err(|problem| format!("{} = {}: {problem}", bound.hotkey_text, bound.action_text));
+                // A hotkey that goes to another workspace while the map is open closes the map there.
+                let active = switcher.borrow().active();
+                if let Some(overview) = overview.as_mut().filter(|overview| overview.is_open && active != active_before) {
+                    overview.close(&mut switcher.borrow_mut(), active, None);
+                }
+                result
             }
             InputMessage::Mask => send_mask(),
             InputMessage::Replay(key) => tap_key(key),
@@ -503,6 +584,15 @@ fn run() -> Result<(), String> {
             },
             InputMessage::Overview(event) => match overview.as_mut() {
                 Some(overview) => {
+                    // A direction key of the page waits for a second key, like the switch keys.
+                    let direction = match &event {
+                        OverviewEvent::Page(text) if overview.is_open => Json::parse(text).ok().filter(|message| message.text_of("type") == "direction").and_then(|message| message.number_of("bit")).map(|bit| bit as u32),
+                        _ => None,
+                    };
+                    if let Some(bit) = direction {
+                        chord.press(bit);
+                        continue;
+                    }
                     // The commands of the window rules change the lists and the config file. They run here, where nothing holds the switcher.
                     let command = match &event {
                         OverviewEvent::Page(text) if overview.is_open => Json::parse(text).ok().filter(|message| message.text_of("type") == "command"),
