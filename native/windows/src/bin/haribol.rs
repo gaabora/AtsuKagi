@@ -13,6 +13,7 @@ use haribol_core::automations::{Automations, AutomationsModule};
 use haribol_core::clipboard::ClipboardSettings;
 use haribol_core::clipboard_host::{ClipboardEvent, ClipboardModule};
 use haribol_core::control_surface::ControlSurfaceModule;
+use haribol_core::device_host::DeviceInputModule;
 use haribol_core::dock::{Order, Requests};
 use haribol_core::drag::{DragController, DragOptions, WinDragModule, Zones};
 use haribol_core::general::GeneralModule;
@@ -30,6 +31,7 @@ use haribol_windows::web_view::find_loader;
 use haribol_core::runtime::{AppModule, Runtime, SharedEngine};
 use haribol_core::window_actions::{may_change, parse_border_color, parse_classes, Borders, ManagerOptions, WindowControl, WindowManagerModule};
 use haribol_windows::drag_feedback::{DragFeedbackWindows, FeedbackLook};
+use haribol_windows::device_page::{DevicePage, DEVICE_PAGE};
 use haribol_windows::dock_window::{settings_of, DockEvent, DockScene, DockWindow};
 use haribol_windows::input::{next_message, send_events, send_mask, tap_key, InputHooks, InputMessage, WindowsKeySender, WindowsPointerWatch};
 use haribol_core::dock::MenuChoice;
@@ -214,7 +216,7 @@ fn card_look(ini: &Ini) -> haribol_core::notice::CardLook {
 
 const APP_NAME: &str = "Haribol!";
 /// Actions with their own line in the menu of the icon in the tray.
-const ICON_LINES: &[(&str, &str)] = &[("Settings", "settings"), ("Show or hide the control surface", "ToggleControlSurface"), ("Key rules on/off", "ToggleSwapRules")];
+const ICON_LINES: &[(&str, &str)] = &[("Settings", "settings"), ("Show or hide the control surface", "ToggleControlSurface"), ("Key rules on/off", "ToggleSwapRules"), ("Device input", "ShowDeviceInput"), ("Stop all device input", "PauseDeviceInput")];
 const SURFACE_PAGE: &str = "ControlSurface";
 /// The wheel over the icon in the tray runs its action not more often than this.
 const WHEEL_PAUSE: Duration = Duration::from_millis(50);
@@ -483,6 +485,14 @@ fn run() -> Result<bool, String> {
             let _ = surface_sender.send(InputMessage::ToggleControlSurface);
         }) })?;
     }
+    let (show_sender, pause_sender) = (sender.clone(), sender.clone());
+    if is_on("DeviceInput") {
+        registry.add_module(&DeviceInputModule { show: Rc::new(move || {
+            let _ = show_sender.send(InputMessage::ShowDevices);
+        }), pause: Rc::new(move || {
+            let _ = pause_sender.send(InputMessage::PauseDevices);
+        }) })?;
+    }
     let (rachana_config, rachana_sender) = (current.clone(), sender.clone());
     let rachana_folder = move || haribol_core::rachana::profile_folder(rachana_config.borrow().get("Rachana", "ProfileFolder").unwrap_or_default(), &std::env::var("LOCALAPPDATA").unwrap_or_default());
     if is_on("Rachana") {
@@ -668,6 +678,9 @@ fn run() -> Result<bool, String> {
     if let Some(host) = settings_host.as_mut().filter(|_| is_on("Automations")) {
         host.automations = Some(automations.clone());
     }
+    let started = ini.clone();
+    // Device Input reads no device before the user opens its window.
+    let mut devices = DevicePage::new(config_path, page_places.clone(), sender.clone(), Box::new(move |name| is_plugin_on(&started, name)));
     let mut was_suspended = false;
     let _hooks = InputHooks::start(engine, sender, !live)?;
     let has_active_border = |id: &WindowId| may_change(control.as_ref(), &blocked_classes, *id) && can_show_active_border(*id);
@@ -689,6 +702,7 @@ fn run() -> Result<bool, String> {
             if is_suspended {
                 control_surface = None;
             }
+            devices.set_suspended(is_suspended);
             if let Some(icon) = &app_icon {
                 icon.set_suspended(is_suspended);
             }
@@ -1047,6 +1061,34 @@ fn run() -> Result<bool, String> {
                 let answer = settings_host.as_mut().map_or(Ok(()), |host| host.on_event(event, runtime.registry()));
                 if let Err(problem) = &answer {
                     notices.note("Settings", problem, TELL_MS, Box::new(|| {}));
+                }
+                answer
+            }
+            InputMessage::ShowDevices => {
+                let answer = if live { devices.show() } else { Ok(()) };
+                if let Err(problem) = &answer {
+                    notices.note("Device input", problem, TELL_MS, Box::new(|| {}));
+                }
+                answer
+            }
+            InputMessage::PauseDevices => {
+                devices.pause("All devices stopped.");
+                Ok(())
+            }
+            message @ (InputMessage::Device(_) | InputMessage::DeviceActions) => {
+                if let InputMessage::Device(event) = message {
+                    devices.on_device(event, runtime.registry());
+                }
+                devices.run_actions(runtime.registry(), &|text| {
+                    space_windows.note_hotkey();
+                    runtime.run(text).map(|_| ())
+                });
+                Ok(())
+            }
+            InputMessage::Page(DEVICE_PAGE, event) => {
+                let answer = devices.on_page(event, runtime.registry());
+                if let Err(problem) = &answer {
+                    notices.note("Device input", problem, TELL_MS, Box::new(|| {}));
                 }
                 answer
             }

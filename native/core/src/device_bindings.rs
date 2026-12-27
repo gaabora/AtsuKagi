@@ -122,7 +122,8 @@ pub fn action_text(action: &Json, registry: &ActionRegistry) -> String {
     }).collect();
     match registry.params_of(name) {
         // An empty value means the default, as in the assignment window of the AutoHotkey version.
-        Some((name, params)) if values.len() <= params.len() => write_call(name, params, &(0..params.len()).map(|place| values.get(place).filter(|value| !value.is_empty()).cloned()).collect::<Vec<_>>()),
+        Some((name, params)) if values.len() <= params.len() => write_call(name, params, &(0..params.len()).map(|place| values.get(place).filter(|value| !value.is_empty()).cloned()).collect::<Vec<_>>()).trim_end_matches("()").to_string(),
+        _ if values.is_empty() => name.to_string(),
         _ => format!("{name}({})", values.iter().map(|value| if value.is_empty() { String::new() } else { quote_if_needed(value) }).collect::<Vec<_>>().join(", ")),
     }
 }

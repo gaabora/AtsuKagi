@@ -8,10 +8,11 @@ use crate::config::Ini;
 use crate::json::{object, Json};
 
 /// The plugins of the AutoHotkey version that this core has, with their source.
-const PLUGINS: [(&str, &str); 14] = [
+const PLUGINS: [(&str, &str); 15] = [
     ("Automations", include_str!("../../../plugins/Automations.ahk")),
     ("Clipboard", include_str!("../../../plugins/Clipboard.ahk")),
     ("ControlSurface", include_str!("../../../plugins/ControlSurface.ahk")),
+    ("DeviceInput", include_str!("../../../plugins/DeviceInput.ahk")),
     ("GeneralHandlers", include_str!("../../../includes/GeneralHandlers.ahk")),
     ("MetricsLogger", include_str!("../../../plugins/MetricsLogger.ahk")),
     ("Rachana", include_str!("../../../plugins/Rachana.ahk")),

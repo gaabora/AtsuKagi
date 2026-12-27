@@ -42,11 +42,24 @@ extern "system" {
 }
 
 /// True when the page starts dark. `DarkTheme` is -1 for the theme of Windows, 0 for light, and a larger number for one of the dark themes.
-fn is_dark(ini: &Ini) -> bool {
+pub(crate) fn is_dark(ini: &Ini) -> bool {
     match ini.get(GENERAL, "DarkTheme").and_then(|text| text.trim().parse::<i32>().ok()).unwrap_or(-1) {
         -1 => theme_value("AppsUseLightTheme") == Some(0),
         theme => theme != 0,
     }
+}
+
+/// The color around the page before it is drawn.
+pub(crate) fn background_of(is_dark: bool) -> u32 {
+    if is_dark { DARK_BACK } else { LIGHT_BACK }
+}
+
+/// Where a window of this size opens: at its saved place, or in the middle of the main monitor.
+pub(crate) fn page_place(saved: Option<Rect>) -> Rect {
+    let monitors = WindowsWorkspaceWindows::default().monitors();
+    let areas: Vec<Rect> = monitors.iter().map(|monitor| monitor.work_area).collect();
+    let fallback = monitors.iter().find(|monitor| monitor.primary).or(monitors.first()).map_or(Rect { left: 0, top: 0, width: 1280, height: 720 }, |monitor| monitor.work_area);
+    fit(saved, &areas, fallback, f64::from(unsafe { GetDpiForSystem() }.max(96)) / 96.0)
 }
 
 pub struct SettingsHost {
@@ -138,19 +151,15 @@ impl SettingsHost {
             self.descriptions = Some(Descriptions::read(&crate::layout::choices())?);
         }
         let ini = self.read_ini()?;
-        let monitors = WindowsWorkspaceWindows::default().monitors();
-        let areas: Vec<Rect> = monitors.iter().map(|monitor| monitor.work_area).collect();
-        let fallback = monitors.iter().find(|monitor| monitor.primary).or(monitors.first()).map_or(Rect { left: 0, top: 0, width: 1280, height: 720 }, |monitor| monitor.work_area);
         let bounds_file = self.bounds_file();
         let saved = std::fs::read(&bounds_file).ok().and_then(|bytes| Ini::parse(&haribol_core::config::decode(&bytes)).get("SettingsWindow", "Bounds").and_then(parse_bounds));
-        let place = fit(saved, &areas, fallback, f64::from(unsafe { GetDpiForSystem() }.max(96)) / 96.0);
-        let app = AppLook { place, start_script: PAGE_SCRIPT, bounds_file: Some(bounds_file) };
+        let app = AppLook { place: page_place(saved), start_script: PAGE_SCRIPT, bounds_file: Some(bounds_file) };
         let look = PageLook { title: "Haribol! \u{2014} Settings", page: PAGE, size: DEFAULT_SIZE, kind: PageKind::App, is_shown: self.is_shown, app: Some(app) };
         let sender = self.sender.clone();
         let window = PageWindow::open(look, self.places.clone(), move |event| {
             let _ = sender.send(InputMessage::Page(SETTINGS_PAGE, event));
         });
-        window.set_background(if is_dark(&ini) { DARK_BACK } else { LIGHT_BACK });
+        window.set_background(background_of(is_dark(&ini)));
         self.is_ready = false;
         self.window = Some(window);
         Ok(())

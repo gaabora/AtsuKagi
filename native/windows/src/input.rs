@@ -64,6 +64,14 @@ pub enum InputMessage {
     GoDirection(u64),
     /// A thread of a module has a title and a sentence for the user.
     Tell(&'static str, String),
+    /// The user wants the window of Device Input.
+    ShowDevices,
+    /// The user wants all devices of Device Input to stop.
+    PauseDevices,
+    /// Device Input: a new list, an event of a device, or a problem.
+    Device(haribol_core::device_input::BackendEvent),
+    /// More actions of devices wait for their turn.
+    DeviceActions,
     /// Another program, or Haribol itself, changed the config file.
     ConfigChanged,
     /// The settings window records a hotkey: its text for the config and its text for the user.

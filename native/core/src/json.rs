@@ -31,6 +31,12 @@ impl From<u8> for Json {
     }
 }
 
+impl From<u32> for Json {
+    fn from(value: u32) -> Json {
+        Json::Number(f64::from(value))
+    }
+}
+
 impl From<u64> for Json {
     /// A window number fits a JavaScript number without loss: Windows uses at most 32 bits of it.
     fn from(value: u64) -> Json {
