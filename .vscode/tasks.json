@@ -247,7 +247,12 @@
       "type": "process",
       "command": "cargo",
       "args": ["test", "-p", "haribol-core"],
-      "windows": { "args": ["run", "--release", "--bin", "haribol", "--", "--config", "../config.ini"] },
+      "dependsOn": "Haribol Rust: Build",
+      "windows": {
+        "command": "${workspaceFolder}/native/target/release/haribol.exe",
+        "args": ["--config", "config.ini"],
+        "options": { "cwd": "${workspaceFolder}" }
+      },
       "options": { "cwd": "${workspaceFolder}/native" },
       "problemMatcher": { "base": "$rustc", "fileLocation": ["relative", "${workspaceFolder}/native"] },
       "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
@@ -259,7 +264,12 @@
       "type": "process",
       "command": "cargo",
       "args": ["test", "-p", "haribol-core"],
-      "windows": { "args": ["run", "--release", "--bin", "haribol", "--", "--config", "../config.ini", "--live"] },
+      "dependsOn": "Haribol Rust: Build",
+      "windows": {
+        "command": "${workspaceFolder}/native/target/release/haribol.exe",
+        "args": ["--config", "config.ini", "--live"],
+        "options": { "cwd": "${workspaceFolder}" }
+      },
       "options": { "cwd": "${workspaceFolder}/native" },
       "problemMatcher": { "base": "$rustc", "fileLocation": ["relative", "${workspaceFolder}/native"] },
       "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }

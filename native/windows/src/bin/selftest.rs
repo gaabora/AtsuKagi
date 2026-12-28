@@ -6,6 +6,10 @@ use haribol_windows::selftest::{run_devices, run_input, run_web, run_windows};
 fn main() {
     haribol_windows::use_real_pixels();
     let words: Vec<String> = std::env::args().skip(1).collect();
+    // The guard check starts this program a second time and ends it by force.
+    if words.first().is_some_and(|word| word == haribol_windows::selftest::VICTIM) {
+        return haribol_windows::selftest::run_victim(&words[1..]);
+    }
     let wanted = |word: &str| words.is_empty() || words.iter().any(|given| given == word);
     let mut all_passed = true;
     // The key check runs first, because Windows treats a process that sent keys in another way (`set_topmost`), and Haribol sends keys all the time.

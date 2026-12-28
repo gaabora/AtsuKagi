@@ -442,6 +442,10 @@ fn run() -> Result<bool, String> {
         settings
     };
     let mut auto_layout = (live && is_on("TextLocaleManager")).then(|| AutoLayout::new(Rc::new(WindowsLayouts), notices.clone(), read_auto_layout(&ini)));
+    // Before the first window is hidden: a small second program brings the windows back when this one ends by force.
+    if live && (is_on("Workspaces") || is_on("WindowStash")) {
+        haribol_windows::guard::start(&Path::new(config_path).with_file_name("logs").join("guard.log"), None);
+    }
     // Windows wait at the screen edges only in the live mode. Without it the actions are known and do nothing.
     let stash = (live && is_on("WindowStash")).then(|| StashWindows::start(stash_options(&ini, config_path, &blocked_classes)));
     let send_to_stash: Rc<dyn Fn(StashCommand)> = match &stash {
@@ -1039,7 +1043,8 @@ fn run() -> Result<bool, String> {
                     switcher.borrow_mut().tick();
                 }
                 // The state file is written at most once a minute and at the end.
-                if state_is_new.get() && saved_at.elapsed() >= Duration::from_secs(60) {
+                haribol_windows::guard::check();
+        if state_is_new.get() && saved_at.elapsed() >= Duration::from_secs(60) {
                     save(&switcher);
                     saved_at = Instant::now();
                 }
@@ -1517,6 +1522,7 @@ fn run() -> Result<bool, String> {
     borders.clear();
     // The stashed windows come back too.
     drop(stash);
+    haribol_windows::guard::finish();
     Ok(is_reload)
 }
 

@@ -20,6 +20,10 @@ name = "haribol"
 path = "src/bin/haribol.rs"
 
 [[bin]]
+name = "haribol-guard"
+path = "src/bin/guard.rs"
+
+[[bin]]
 name = "selftest"
 path = "src/bin/selftest.rs"
 

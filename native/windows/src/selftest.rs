@@ -491,6 +491,87 @@ fn check_workspaces(lines: &mut Vec<String>, window: WindowId) -> bool {
     passed
 }
 
+/// The word that makes the self test the program that the guard check ends by force.
+pub const VICTIM: &str = "guard-victim";
+
+/// Does with two windows of the self test what Haribol does with hidden windows, and then waits for its end. Words: the window of another workspace, the stashed window, the log file, and `clean` for an end with notice.
+pub fn run_victim(words: &[String]) {
+    let [away, stashed, log_file, end] = words else { return };
+    let (Ok(away), Ok(stashed)) = (away.parse::<WindowId>(), stashed.parse::<WindowId>()) else { return };
+    crate::guard::start(std::path::Path::new(log_file), Some(away));
+    WindowsWorkspaceWindows::default().hide(&read_window(away));
+    crate::guard::note(stashed);
+    let _ = WindowsControl.set_opacity(stashed, Some(0));
+    unsafe { SetWindowPos(stashed as crate::api::Hwnd, 0, -5000, 100, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE) };
+    if end == "tree" {
+        // As the stash keeps a window that waits. 6: SW_MINIMIZE.
+        unsafe { ShowWindowAsync(stashed as crate::api::Hwnd, 6) };
+    }
+    if end == "clean" {
+        crate::guard::finish();
+    }
+    println!("ready");
+    std::thread::sleep(Duration::from_secs(20));
+}
+
+/// The guard brings the windows back after a forced end, also when the whole process tree ends, and does nothing after an end with notice. Only two own windows take part.
+fn check_guard(lines: &mut Vec<String>) -> bool {
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let make = |left: i32| unsafe {
+        let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wide("STATIC").as_ptr(), wide("Haribol self test guard").as_ptr(), WS_OVERLAPPEDWINDOW, left, 160, 240, 160, 0, 0, 0, std::ptr::null());
+        ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE);
+        hwnd as WindowId
+    };
+    let (away, stashed) = (make(160), make(440));
+    let log_file = std::env::temp_dir().join(format!("haribol-selftest-guard-{}.log", std::process::id()));
+    let state = || (WindowsControl.frame(away), WindowsControl.frame(stashed), WindowsControl.opacity(stashed));
+    wait_until(|| unsafe { IsWindowVisible(stashed as crate::api::Hwnd) } != 0);
+    let before = state();
+    let wait_long = |condition: &dyn Fn() -> bool| (0..5).any(|_| wait_until(condition));
+    let mut passed = true;
+    for (end, name) in [("kill", "the windows come back after a forced end"), ("tree", "the windows, one of them minimized, come back after a forced end of the whole process tree"), ("clean", "an end with notice changes nothing")] {
+        let started = std::env::current_exe().and_then(|program| std::process::Command::new(program).args([VICTIM, &away.to_string(), &stashed.to_string(), &log_file.to_string_lossy(), end]).stdout(std::process::Stdio::piped()).spawn());
+        let Ok(mut victim) = started else {
+            passed &= check(lines, &format!("guard: {name}"), false, "the test program did not start".to_string());
+            continue;
+        };
+        let (sender, ready) = mpsc::channel();
+        let output = victim.stdout.take();
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            let _ = output.map(|output| std::io::BufRead::read_line(&mut std::io::BufReader::new(output), &mut line));
+            let _ = sender.send(line);
+        });
+        let is_ready = wait_long(&|| ready.try_recv().is_ok_and(|line| line.trim() == "ready"));
+        let is_hidden = |state: (Option<Rect>, Option<Rect>, Option<u8>)| state.0.is_some_and(|frame| frame.left > AWAY / 2) && (if end == "tree" { unsafe { IsIconic(stashed as crate::api::Hwnd) != 0 } } else { state.1.is_some_and(|frame| frame.left == -5000) }) && state.2 == Some(0);
+        let was_hidden = wait_until(|| is_hidden(state()));
+        if end == "tree" {
+            let _ = std::process::Command::new("taskkill.exe").args(["/PID", &victim.id().to_string(), "/T", "/F"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+        }
+        let _ = victim.kill();
+        let _ = victim.wait();
+        let ended = Instant::now();
+        let is_good = if end == "clean" {
+            // Longer than the guard needs in the other two cases.
+            !wait_until(|| !is_hidden(state()))
+        } else {
+            wait_long(&|| state() == before)
+        };
+        passed &= check(lines, &format!("guard: {name}"), is_ready && was_hidden && is_good, format!("ready {is_ready}, hidden {was_hidden}, before {before:?}, now {:?}", state()));
+        if end != "clean" && is_good {
+            lines.push(format!("     it took {} ms", ended.elapsed().as_millis()));
+        }
+    }
+    let reports = || std::fs::read_to_string(&log_file).unwrap_or_default().lines().filter(|line| line.contains("1 windows of workspaces and 1 stashed windows came back")).count();
+    passed &= check(lines, "guard: it writes what it did", wait_long(&|| reports() == 2), format!("{:?}", std::fs::read_to_string(&log_file)));
+    let _ = std::fs::remove_file(log_file);
+    unsafe {
+        DestroyWindow(away as crate::api::Hwnd);
+        DestroyWindow(stashed as crate::api::Hwnd);
+    }
+    passed
+}
+
 /// The visible windows of this program with the class STATIC.
 fn own_visible_windows() -> Vec<crate::api::Hwnd> {
     crate::list_windows().into_iter().filter(|id| crate::workspace_windows::process_of(*id as crate::api::Hwnd) == std::process::id() && WindowsControl.class_name(*id).eq_ignore_ascii_case("static")).map(|id| id as crate::api::Hwnd).filter(|hwnd| unsafe { IsWindowVisible(*hwnd) } != 0).collect()
@@ -853,6 +934,7 @@ pub fn run_windows() -> (Vec<String>, bool) {
     passed &= check_drag(&mut lines, window);
     passed &= check_resize_dialog(&mut lines, window);
     passed &= check_workspaces(&mut lines, window);
+    passed &= check_guard(&mut lines);
     passed &= check_border(&mut lines, window);
     passed &= check_notices(&mut lines);
     passed &= check_dock(&mut lines, window);

@@ -17,6 +17,7 @@ pub mod dock_window;
 pub mod drag_feedback;
 pub mod drive_volumes;
 pub mod fake_screensaver;
+pub mod guard;
 mod hid_api;
 mod icon_window;
 pub mod input;

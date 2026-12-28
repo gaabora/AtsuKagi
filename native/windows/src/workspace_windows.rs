@@ -111,6 +111,11 @@ fn process_info(process_id: u32) -> (u32, u64) {
     }
 }
 
+/// When the process started, 0 when it is not readable.
+pub(crate) fn start_time_of(process_id: u32) -> u64 {
+    process_info(process_id).1
+}
+
 fn class_of(hwnd: Hwnd) -> String {
     let mut text = [0u16; 256];
     let length = unsafe { GetClassNameW(hwnd, text.as_mut_ptr(), text.len() as i32) }.max(0) as usize;

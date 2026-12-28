@@ -199,20 +199,24 @@ impl StashDesk for Desk {
     }
 
     fn minimize(&self, id: WindowId) {
+        crate::guard::note(id);
         unsafe { ShowWindowAsync(id as Hwnd, SW_MINIMIZE) };
         wait_until(|| self.is_minimized(id) || !self.exists(id));
     }
 
     fn maximize(&self, id: WindowId) {
+        crate::guard::note(id);
         unsafe { ShowWindowAsync(id as Hwnd, SW_MAXIMIZE) };
     }
 
     fn restore(&self, id: WindowId) {
+        crate::guard::note(id);
         unsafe { ShowWindowAsync(id as Hwnd, SW_RESTORE) };
         wait_until(|| !(self.is_minimized(id) || self.is_maximized(id)) || !self.exists(id));
     }
 
     fn move_to(&self, id: WindowId, frame: Rect) {
+        crate::guard::note(id);
         // A program that does not answer is not waited for.
         let flags = SWP_NOZORDER | SWP_NOACTIVATE | if unsafe { IsHungAppWindow(id as Hwnd) } != 0 { SWP_ASYNCWINDOWPOS } else { 0 };
         unsafe { SetWindowPos(id as Hwnd, 0, frame.left, frame.top, frame.width, frame.height, flags) };
@@ -256,6 +260,7 @@ impl StashDesk for Desk {
     }
 
     fn set_unseen(&self, id: WindowId, unseen: bool) {
+        crate::guard::note(id);
         let hwnd = id as Hwnd;
         let _ = if unseen {
             let opacity = WindowsControl.opacity(id);
@@ -276,6 +281,7 @@ impl StashDesk for Desk {
     }
 
     fn set_still(&self, id: WindowId, still: bool) {
+        crate::guard::note(id);
         let value = i32::from(still);
         unsafe { DwmSetWindowAttribute(id as Hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, (&value as *const i32).cast(), 4) };
     }
@@ -483,6 +489,7 @@ fn run(mut options: StashOptions, orders: mpsc::Receiver<Order>) {
             }
             stash.poll();
         }
+        crate::guard::keep_only(|id| stash.windows().iter().any(|info| info.window == id));
     }
     // Every window comes back to the screen at the end of the program.
     stash.restore_all();
