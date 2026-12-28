@@ -33,6 +33,14 @@
           "args": ["-NoProfile", "-Command"]
         }
       },
+      "linux": {
+        "command": "bun install && bun run build",
+        "options": { "cwd": "${workspaceFolder}/ui", "shell": { "executable": "/bin/sh", "args": ["-c"] } }
+      },
+      "osx": {
+        "command": "bun install && bun run build",
+        "options": { "cwd": "${workspaceFolder}/ui", "shell": { "executable": "/bin/sh", "args": ["-c"] } }
+      },
       "problemMatcher": []
     },
     {
@@ -163,58 +171,137 @@
     },
     {
       "label": "Haribol Rust: Build",
+      "detail": "Release build to native/target/release. On Linux and macOS only haribol-core exists, so only it is built there.",
       "group": "build",
       "type": "process",
       "command": "cargo",
       "args": ["build", "--release", "-p", "haribol-core"],
       "windows": { "args": ["build", "--release"] },
       "options": { "cwd": "${workspaceFolder}/native" },
-      "problemMatcher": [],
+      "problemMatcher": { "base": "$rustc", "fileLocation": ["relative", "${workspaceFolder}/native"] },
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    },
+    {
+      "label": "Haribol Rust: Build (debug)",
+      "detail": "Debug build to native/target/debug. On Linux and macOS only haribol-core exists, so only it is built there.",
+      "group": "build",
+      "type": "process",
+      "command": "cargo",
+      "args": ["build", "-p", "haribol-core"],
+      "windows": { "args": ["build"] },
+      "options": { "cwd": "${workspaceFolder}/native" },
+      "problemMatcher": { "base": "$rustc", "fileLocation": ["relative", "${workspaceFolder}/native"] },
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    },
+    {
+      "label": "Haribol Rust: Check (clippy)",
+      "detail": "Clippy for all code and tests, a warning is an error. On Linux and macOS only haribol-core exists, so only it is checked there.",
+      "group": "build",
+      "type": "process",
+      "command": "cargo",
+      "args": ["clippy", "-p", "haribol-core", "--all-targets", "--", "-D", "warnings"],
+      "windows": { "args": ["clippy", "--all-targets", "--", "-D", "warnings"] },
+      "options": { "cwd": "${workspaceFolder}/native" },
+      "problemMatcher": { "base": "$rustc", "fileLocation": ["relative", "${workspaceFolder}/native"] },
       "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
     },
     {
       "label": "Haribol Rust: Test",
+      "detail": "Unit tests of all crates. On Linux and macOS only haribol-core exists, so only it is tested there.",
       "group": "build",
       "type": "process",
       "command": "cargo",
       "args": ["test", "-p", "haribol-core"],
       "windows": { "args": ["test"] },
       "options": { "cwd": "${workspaceFolder}/native" },
-      "problemMatcher": [],
+      "problemMatcher": { "base": "$rustc", "fileLocation": ["relative", "${workspaceFolder}/native"] },
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    },
+    {
+      "label": "Haribol Rust: Test (core)",
+      "detail": "Unit tests of haribol-core, the same on Windows, Linux and macOS.",
+      "group": "build",
+      "type": "process",
+      "command": "cargo",
+      "args": ["test", "-p", "haribol-core"],
+      "options": { "cwd": "${workspaceFolder}/native" },
+      "problemMatcher": { "base": "$rustc", "fileLocation": ["relative", "${workspaceFolder}/native"] },
       "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
     },
     {
       "label": "Haribol Rust: Self test",
+      "detail": "Builds and runs the checks on the real desktop: test keys and own test windows. On Linux and macOS only haribol-core exists, so its tests run there instead.",
       "group": "build",
       "type": "process",
       "command": "cargo",
       "args": ["test", "-p", "haribol-core"],
       "windows": { "args": ["run", "--release", "--bin", "selftest"] },
       "options": { "cwd": "${workspaceFolder}/native" },
-      "problemMatcher": [],
+      "problemMatcher": { "base": "$rustc", "fileLocation": ["relative", "${workspaceFolder}/native"] },
       "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
     },
     {
       "label": "Haribol Rust: Run (observe)",
+      "detail": "Builds and runs the release without --live: no key is held back and no action runs. On Linux and macOS only haribol-core exists, so its tests run there instead.",
       "group": "build",
       "type": "process",
       "command": "cargo",
       "args": ["test", "-p", "haribol-core"],
       "windows": { "args": ["run", "--release", "--bin", "haribol", "--", "--config", "../config.ini"] },
       "options": { "cwd": "${workspaceFolder}/native" },
-      "problemMatcher": [],
+      "problemMatcher": { "base": "$rustc", "fileLocation": ["relative", "${workspaceFolder}/native"] },
       "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
     },
     {
       "label": "Haribol Rust: Run (live)",
+      "detail": "Builds and runs the release: hotkeys work and windows move. Close the AutoHotkey version first. On Linux and macOS only haribol-core exists, so its tests run there instead.",
       "group": "build",
       "type": "process",
       "command": "cargo",
       "args": ["test", "-p", "haribol-core"],
       "windows": { "args": ["run", "--release", "--bin", "haribol", "--", "--config", "../config.ini", "--live"] },
       "options": { "cwd": "${workspaceFolder}/native" },
-      "problemMatcher": [],
+      "problemMatcher": { "base": "$rustc", "fileLocation": ["relative", "${workspaceFolder}/native"] },
       "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    },
+    {
+      "label": "Haribol Rust: Run built (observe)",
+      "detail": "Runs native/target/release/haribol.exe as it is, without a build and without --live. On Linux and macOS only haribol-core exists, so its tests run there instead.",
+      "group": "build",
+      "type": "process",
+      "command": "cargo",
+      "args": ["test", "-p", "haribol-core"],
+      "windows": {
+        "command": "${workspaceFolder}/native/target/release/haribol.exe",
+        "args": ["--config", "config.ini"],
+        "options": { "cwd": "${workspaceFolder}" }
+      },
+      "options": { "cwd": "${workspaceFolder}/native" },
+      "problemMatcher": { "base": "$rustc", "fileLocation": ["relative", "${workspaceFolder}/native"] },
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    },
+    {
+      "label": "Haribol Rust: Run built (live)",
+      "detail": "Runs native/target/release/haribol.exe as it is, without a build. Close the AutoHotkey version first. On Linux and macOS only haribol-core exists, so its tests run there instead.",
+      "group": "build",
+      "type": "process",
+      "command": "cargo",
+      "args": ["test", "-p", "haribol-core"],
+      "windows": {
+        "command": "${workspaceFolder}/native/target/release/haribol.exe",
+        "args": ["--config", "config.ini", "--live"],
+        "options": { "cwd": "${workspaceFolder}" }
+      },
+      "options": { "cwd": "${workspaceFolder}/native" },
+      "problemMatcher": { "base": "$rustc", "fileLocation": ["relative", "${workspaceFolder}/native"] },
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    },
+    {
+      "label": "Haribol Rust: Build (pages and release)",
+      "detail": "Builds the Svelte pages of ui/ and the Rust release at the same time.",
+      "group": "build",
+      "dependsOn": ["Haribol: Build (settings UI)", "Haribol Rust: Build"],
+      "problemMatcher": []
     }
   ]
 }

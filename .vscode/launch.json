@@ -55,6 +55,57 @@
       "port": 9005,
       "captureStreams": true,
       "stopOnEntry": false,
+    },
+    // The "Rust:" entries need the extension CodeLLDB. On Linux and macOS there is no haribol program yet, so the first three debug the tests of haribol-core there.
+    {
+      "type": "lldb",
+      "request": "launch",
+      "name": "Rust: Debug haribol (observe)",
+      "preLaunchTask": "Haribol Rust: Build (debug)",
+      "cargo": { "args": ["test", "--no-run", "-p", "haribol-core", "--lib"], "cwd": "${workspaceFolder}/native" },
+      "windows": {
+        "cargo": { "args": ["build", "-p", "haribol-windows", "--bin", "haribol"], "cwd": "${workspaceFolder}/native" },
+        "args": ["--config", "config.ini"]
+      },
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "type": "lldb",
+      "request": "launch",
+      "name": "Rust: Debug haribol (live)",
+      "preLaunchTask": "Haribol Rust: Build (debug)",
+      "cargo": { "args": ["test", "--no-run", "-p", "haribol-core", "--lib"], "cwd": "${workspaceFolder}/native" },
+      "windows": {
+        "cargo": { "args": ["build", "-p", "haribol-windows", "--bin", "haribol"], "cwd": "${workspaceFolder}/native" },
+        "args": ["--config", "config.ini", "--live"]
+      },
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "type": "lldb",
+      "request": "launch",
+      "name": "Rust: Debug self test",
+      "preLaunchTask": "Haribol Rust: Build (debug)",
+      "cargo": { "args": ["test", "--no-run", "-p", "haribol-core", "--lib"], "cwd": "${workspaceFolder}/native" },
+      "windows": {
+        "cargo": { "args": ["build", "-p", "haribol-windows", "--bin", "selftest"], "cwd": "${workspaceFolder}/native" },
+        "args": []
+      },
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "type": "lldb",
+      "request": "launch",
+      "name": "Rust: Debug core tests",
+      "cargo": { "args": ["test", "--no-run", "-p", "haribol-core", "--lib"], "cwd": "${workspaceFolder}/native" },
+      "cwd": "${workspaceFolder}/native/core"
+    },
+    // Choose haribol.exe in the list. A release build shows only the names of functions, a debug build shows lines and variables.
+    {
+      "type": "lldb",
+      "request": "attach",
+      "name": "Rust: Attach to a running haribol",
+      "pid": "${command:pickMyProcess}"
     }
   ]
 }
