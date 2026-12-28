@@ -51,6 +51,29 @@ extern "system" {
     fn GetShellWindow() -> Hwnd;
     fn EnumDisplayMonitors(context: isize, clip: *const NativeRect, callback: MonitorCallback, parameter: isize) -> i32;
     fn GetMonitorInfoW(monitor: isize, info: *mut MonitorInfo) -> i32;
+    fn MonitorFromWindow(hwnd: Hwnd, flags: u32) -> isize;
+}
+
+#[link(name = "shcore")]
+extern "system" {
+    fn GetDpiForMonitor(monitor: isize, kind: i32, dpi_x: *mut u32, dpi_y: *mut u32) -> i32;
+}
+
+/// The work area of the monitor of a window (the nearest one), in pixels of the screen, and the DPI of that monitor (96 when Windows does not tell it).
+pub fn monitor_of(window: Hwnd) -> (Rect, u32) {
+    unsafe {
+        // MONITOR_DEFAULTTONEAREST: a window off all screens still gets a monitor.
+        let monitor = MonitorFromWindow(window, 2);
+        let mut info: MonitorInfo = std::mem::zeroed();
+        info.size = std::mem::size_of::<MonitorInfo>() as u32;
+        GetMonitorInfoW(monitor, &mut info);
+        let (mut dpi_x, mut dpi_y) = (96, 96);
+        // MDT_EFFECTIVE_DPI.
+        if GetDpiForMonitor(monitor, 0, &mut dpi_x, &mut dpi_y) != 0 {
+            dpi_x = 96;
+        }
+        (rect_of(&info.work), dpi_x.max(96))
+    }
 }
 
 #[link(name = "kernel32")]

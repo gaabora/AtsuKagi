@@ -80,6 +80,9 @@ if (APP.Config.GENERAL.WelcomeMessage) {
 ;@Ahk2Exe-AddResource ui\dist\index.html, ui\dist\index.html
 ;@Ahk2Exe-AddResource ui\dist\assets\settings.js, ui\dist\assets\settings.js
 ;@Ahk2Exe-AddResource ui\dist\assets\settings.css, ui\dist\assets\settings.css
+;@Ahk2Exe-AddResource ui\dist\hotkey-mode.html, ui\dist\hotkey-mode.html
+;@Ahk2Exe-AddResource ui\dist\assets\hotkey-mode.js, ui\dist\assets\hotkey-mode.js
+;@Ahk2Exe-AddResource ui\dist\assets\hotkey-mode.css, ui\dist\assets\hotkey-mode.css
 ;@Ahk2Exe-AddResource plugins\Workspaces\ui\dist\index.html, plugins\Workspaces\ui\dist\index.html
 ;@Ahk2Exe-AddResource plugins\Workspaces\ui\dist\overview.js, plugins\Workspaces\ui\dist\overview.js
 ;@Ahk2Exe-AddResource plugins\Workspaces\ui\dist\overview.css, plugins\Workspaces\ui\dist\overview.css

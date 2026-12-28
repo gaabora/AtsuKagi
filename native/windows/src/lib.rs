@@ -24,6 +24,7 @@ pub mod key_codes;
 pub mod launch;
 pub mod layout;
 pub mod metrics;
+pub mod mode_menu;
 pub mod notice_window;
 pub mod overview_window;
 pub mod page_window;

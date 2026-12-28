@@ -5,6 +5,7 @@
 use crate::actions::ActionRegistry;
 use crate::config::Ini;
 use crate::descriptions::{default_hotkeys, Descriptions, GENERAL};
+use crate::hotkey_modes;
 use crate::hotkey_settings::{self, action_problems, problem_list, HotkeySave};
 use crate::json::{object, Json};
 use crate::swap_rules;
@@ -164,9 +165,35 @@ impl Now<'_> {
             "DeleteWindowList" => window_lists::delete(&text(0), self),
             "GetSwapRules" => Ok(swap_rules::saved_rules(self).into()),
             "SaveSwapRules" => swap_rules::save(&text(0), self),
+            "GetHotkeyModes" => Ok(self.hotkey_modes(self.ini.section(hotkey_modes::SECTION)).into()),
+            "SaveHotkeyModes" => self.save_hotkey_modes(&text(0)),
             _ => return None,
         };
         Some(outcome.unwrap_or_else(|problem| failure(&problem).into()))
+    }
+
+    /// The modes of the section for the page (`GetHotkeyModes`), the same as `HotkeyModes.GetModesJson` of the AutoHotkey version.
+    fn hotkey_modes(&self, lines: &[(String, String)]) -> Json {
+        let problems_of = |text: &str| action_problems(text, self).into_iter().map(|problem| problem.message).collect();
+        let (table, problems) = hotkey_modes::ModeTable::parse(lines, &problems_of);
+        object([("ok", true.into()), ("modes", table.page_json()), ("problems", Json::List(problems.into_iter().map(Json::from).collect()))])
+    }
+
+    /// Writes the whole section [HOTKEY_MODES] from the page, only when every line is valid.
+    fn save_hotkey_modes(&self, payload: &str) -> Result<Outcome, String> {
+        let problems_of = |text: &str| action_problems(text, self).into_iter().map(|problem| problem.message).collect();
+        let (lines, problems) = hotkey_modes::lines_of_page(payload, &problems_of)?;
+        if let Some(first) = problems.first() {
+            let mut reply = failure(&format!("Nothing was saved. {first}"));
+            if let Json::Object(fields) = &mut reply {
+                fields.push(("problems".to_string(), Json::List(problems.iter().map(|problem| Json::from(problem.as_str())).collect())));
+            }
+            return Ok(Outcome { reply, changes: Vec::new(), needs_state: false });
+        }
+        // The old lines go first, so the new ones come in the order of the page.
+        let mut changes: Vec<Change> = self.ini.section(hotkey_modes::SECTION).iter().map(|(key, _)| Change::new(hotkey_modes::SECTION, key, None)).collect();
+        changes.extend(lines.iter().map(|(key, value)| Change::new(hotkey_modes::SECTION, key, Some(value))));
+        Ok(Outcome { reply: self.hotkey_modes(&lines), changes, needs_state: false })
     }
 
     fn save_general(&self, key: &str, payload: &str) -> Result<Outcome, String> {
@@ -322,6 +349,19 @@ mod tests {
         assert!(warnings.contains("already changes this key with RemapKeyTo(F13)") && warnings.contains("stops working in these programs") && warnings.contains("CapsLock & XButton2 uses a changed key"), "{warnings}");
         assert_eq!(problem(&call(ini, "SaveSwapRules", &["["])), "The rules are not valid JSON.");
         assert_eq!(problem(&call(ini, "SaveSwapRules", &["{}"])), "The rules are missing.");
+    }
+
+    #[test]
+    fn hotkey_modes_are_read_and_the_whole_section_is_written() {
+        let ini = "[HOTKEY_MODES]\nWin.@title=Windows\nWin.E=RemapKeyTo(F13)\nWin.Q=Nope\n";
+        let shown = call(ini, "GetHotkeyModes", &[]).reply;
+        assert_eq!(shown.get("modes").unwrap().write(), "[{\"name\":\"Win\",\"title\":\"Windows\",\"view\":\"\",\"timeout\":null,\"other\":\"\",\"show\":\"\",\"keys\":[{\"key\":\"E\",\"action\":\"RemapKeyTo(F13)\"}]}]");
+        assert_eq!(shown.get("problems").unwrap().list().unwrap().len(), 1);
+        let saved = call(ini, "SaveHotkeyModes", &["{\"modes\":[{\"name\":\"Win\",\"title\":\"\",\"view\":\"list\",\"keys\":[{\"key\":\"+e\",\"action\":\"RemapKeyTo(F14)\"}]}]}"]);
+        let written: Vec<(String, Option<String>)> = saved.changes.iter().map(|change| (change.key.clone(), change.value.clone())).collect();
+        assert_eq!(written, [("Win.@title".to_string(), None), ("Win.E".to_string(), None), ("Win.Q".to_string(), None), ("Win.@view".to_string(), Some("list".to_string())), ("Win.+E".to_string(), Some("RemapKeyTo(F14)".to_string()))]);
+        let bad = call(ini, "SaveHotkeyModes", &["{\"modes\":[{\"name\":\"Win\",\"keys\":[{\"key\":\"E\",\"action\":\"Nope\"}]}]}"]);
+        assert!(problem(&bad).starts_with("Nothing was saved. "), "{bad:?}");
     }
 
     #[test]

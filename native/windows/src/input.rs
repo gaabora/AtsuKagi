@@ -66,6 +66,12 @@ pub enum InputMessage {
     GoDirection(u64),
     /// A thread of a module has a title and a sentence for the user.
     Tell(&'static str, String),
+    /// A key of a hotkey mode did something: run an action, change the level or the layer, or end the mode.
+    Mode(haribol_core::hotkey_modes::ModeStep),
+    /// The action EnterHotkeyMode started a mode in the engine. The menu comes now.
+    ModeEntered,
+    /// A wait of the menu of a hotkey mode ended, for this step.
+    ModeWait(crate::mode_menu::ModeWait, u64),
     /// The user wants the window of Device Input.
     ShowDevices,
     /// The user wants all devices of Device Input to stop.
@@ -225,6 +231,9 @@ fn handle(key: Key, pressed: bool) -> bool {
         }
         if let Some(key) = outcome.replay {
             let _ = state.sender.send(InputMessage::Replay(key));
+        }
+        if let Some(step) = outcome.mode {
+            let _ = state.sender.send(InputMessage::Mode(step));
         }
         outcome.block
     })

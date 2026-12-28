@@ -14,6 +14,8 @@ use haribol_core::automations::{Automations, AutomationsModule};
 use haribol_core::clipboard::ClipboardSettings;
 use haribol_core::clipboard_host::{ClipboardEvent, ClipboardModule};
 use haribol_core::control_surface::ControlSurfaceModule;
+use haribol_core::hotkey_modes::{HotkeyModesModule, Leave, ModeStep, ModeTable};
+use haribol_windows::mode_menu::{ModeMenu, MODE_PAGE};
 use haribol_core::device_host::DeviceInputModule;
 use haribol_core::dock::{Order, Requests};
 use haribol_core::drag::{DragController, DragOptions, WinDragModule, Zones};
@@ -519,7 +521,33 @@ fn run() -> Result<bool, String> {
             resize_dialog.toggle(window, settings)
         }) })?;
     }
+    // The modes of [HOTKEY_MODES]. The table is read after the actions are known, and again when the config file changes.
+    let mode_table = Rc::new(RefCell::new(std::sync::Arc::new(ModeTable::default())));
+    let (mode_sender, mode_engine, mode_tables) = (sender.clone(), engine.clone(), mode_table.clone());
+    if is_on("HotkeyModes") {
+        registry.add_module(&HotkeyModesModule { enter: Rc::new(move |name| {
+            let mut engine = lock(&mode_engine);
+            // The same action while its mode is on ends it.
+            if engine.end_mode() {
+                drop(engine);
+                let _ = mode_sender.send(InputMessage::Mode(ModeStep::Left(Leave::Ended)));
+                return Ok(());
+            }
+            engine.start_mode(mode_tables.borrow().clone(), name)?;
+            drop(engine);
+            let _ = mode_sender.send(InputMessage::ModeEntered);
+            Ok(())
+        }) })?;
+    }
     let mut runtime = Runtime::new(registry, engine.clone());
+    let read_modes = |ini: &Ini, runtime: &Runtime| {
+        let (table, problems) = ModeTable::parse(ini.section(haribol_core::hotkey_modes::SECTION), &|text| runtime.registry().problems(text));
+        for problem in problems {
+            log::warning("HotkeyModes", &problem);
+        }
+        *mode_table.borrow_mut() = std::sync::Arc::new(table);
+    };
+    read_modes(&ini, &runtime);
     // A hotkey can be off in some windows (`HOTKEY_EXCLUSIONS`).
     runtime.exclusions = Some(haribol_core::hotkey_exclusions::ExclusionSource { windows: std::sync::Arc::new(haribol_windows::window_control::HotkeyWindowsOfWindows), reader: std::sync::Arc::new(WindowsReader) });
     let skipped = runtime.bind_config(&ini);
@@ -693,6 +721,13 @@ fn run() -> Result<bool, String> {
     // Device Input reads no device before the user opens its window.
     let mut devices = DevicePage::new(config_path, page_places.clone(), sender.clone(), Box::new(move |name| is_plugin_on(&started, name)));
     let mut was_suspended = false;
+    let mut mode_menu = ModeMenu::new(page_places.clone().filter(|_| live), sender.clone());
+    if is_on("HotkeyModes") && !mode_table.borrow().levels().is_empty() {
+        mode_menu.prewarm();
+    }
+    // The names of the actions in the menu come from the descriptions of the settings window, read once at the first menu.
+    let mut action_labels: Option<haribol_core::descriptions::Descriptions> = None;
+    let mode_engine = engine.clone();
     let _hooks = InputHooks::start(engine, sender, !live)?;
     let has_active_border = |id: &WindowId| may_change(control.as_ref(), &blocked_classes, *id) && can_show_active_border(*id);
     // The window that is active at the start sends no event.
@@ -712,6 +747,7 @@ fn run() -> Result<bool, String> {
             was_suspended = is_suspended;
             if is_suspended {
                 control_surface = None;
+                mode_menu.hide();
             }
             devices.set_suspended(is_suspended);
             if let Some(icon) = &app_icon {
@@ -789,6 +825,58 @@ fn run() -> Result<bool, String> {
                 }
                 result
             }
+            InputMessage::Mode(ModeStep::Run { action, .. }) => {
+                mode_menu.hide();
+                if live {
+                    log::debug("hotkeys", &format!("Action started: hotkey mode, action={action}"));
+                    space_windows.note_hotkey();
+                    runtime.run(&action).map(|_| ()).map_err(|problem| format!("hotkey mode, {action}: {problem}"))
+                } else {
+                    println!("hotkey mode = {action}");
+                    Ok(())
+                }
+            }
+            InputMessage::Mode(ModeStep::Left(_)) => {
+                mode_menu.hide();
+                Ok(())
+            }
+            InputMessage::ModeEntered | InputMessage::Mode(ModeStep::Level | ModeStep::Layer) => {
+                let is_new = matches!(message, InputMessage::ModeEntered);
+                if action_labels.is_none() {
+                    action_labels = haribol_core::descriptions::Descriptions::read(&haribol_windows::layout::choices()).ok();
+                }
+                let modules = runtime.registry().names();
+                let labels = |name: &str| {
+                    let label = action_labels.as_ref().and_then(|descriptions| descriptions.action(name)).map(|action| action.text_of("label").to_string()).filter(|label| !label.is_empty()).unwrap_or_else(|| name.to_string());
+                    let module = modules.iter().find(|(_, action)| action.eq_ignore_ascii_case(name)).map_or("", |(module, _)| *module);
+                    (label, module.to_string())
+                };
+                let engine = lock(&mode_engine);
+                match (engine.mode(), engine.mode_layer()) {
+                    (Some(run), Some((layer, held))) => {
+                        let (state, level) = (run.menu_json(layer, &held, &labels), run.level().clone());
+                        drop(engine);
+                        let theme = current.borrow().get("GENERAL", "DarkTheme").and_then(|text| text.trim().parse::<i64>().ok()).unwrap_or(1);
+                        mode_menu.show_state(state, level.show, level.timeout_ms, is_new, theme);
+                    }
+                    _ => {
+                        drop(engine);
+                        mode_menu.hide();
+                    }
+                }
+                Ok(())
+            }
+            InputMessage::ModeWait(wait, stamp) => {
+                if mode_menu.on_wait(wait, stamp) {
+                    lock(&mode_engine).end_mode();
+                    mode_menu.hide();
+                }
+                Ok(())
+            }
+            InputMessage::Page(MODE_PAGE, event) => {
+                mode_menu.on_page(event);
+                Ok(())
+            }
             InputMessage::Mask => send_mask(),
             InputMessage::Replay(key) => tap_key(key),
             InputMessage::Pointer(x, y) if gestures.is_active() => {
@@ -808,6 +896,11 @@ fn run() -> Result<bool, String> {
             }),
             InputMessage::CaptureEnded(cancelled) => drags.finish(cancelled),
             InputMessage::Foreground(id) => {
+                // Another window ends a hotkey mode. The menu itself never takes the focus.
+                if mode_menu.is_on() && mode_menu.hwnd() != Some(id as isize) {
+                    lock(&chord.engine).end_mode();
+                    mode_menu.hide();
+                }
                 lock(&chord.engine).leave_programs();
                 borders.follow(Some(id).filter(has_active_border));
                 if has_workspaces {
@@ -848,6 +941,9 @@ fn run() -> Result<bool, String> {
                         // A condition of a hotkey keeps the windows of its lists, so new lists need new conditions.
                         let skipped = runtime.rebind_config(&fresh);
                         tell_hotkeys(runtime.bound_count(), &skipped);
+                    }
+                    if !is_same(haribol_core::hotkey_modes::SECTION) {
+                        read_modes(&fresh, &runtime);
                     }
                     if has_key_rules && !(is_same("SwapButtonsHandler") && is_app_same) {
                         for problem in haribol_core::swap_rules::load(&chord.engine, &fresh) {

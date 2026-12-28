@@ -5,8 +5,8 @@ import type { BunPlugin } from "bun";
 import { compile, compileModule } from "svelte/compiler";
 
 export const root = dirname(import.meta.dir);
-/** Each page is one HTML file with one script and one stylesheet of its own in assets/. The settings page is a page of both versions of Haribol, device-input only of the Rust core. */
-export const PAGES = [{ html: "index.html", entry: "src/main.ts", name: "settings" }, { html: "device-input.html", entry: "src/device.ts", name: "device-input" }] as const;
+/** Each page is one HTML file with one script and one stylesheet of its own in assets/. The settings page and hotkey-mode (the menu of a hotkey mode) are pages of both versions of Haribol, device-input only of the Rust core. */
+export const PAGES = [{ html: "index.html", entry: "src/main.ts", name: "settings" }, { html: "device-input.html", entry: "src/device.ts", name: "device-input" }, { html: "hotkey-mode.html", entry: "src/hotkeyMode.ts", name: "hotkey-mode" }] as const;
 export type PageName = (typeof PAGES)[number]["name"];
 
 function sveltePlugin(dev: boolean): BunPlugin {

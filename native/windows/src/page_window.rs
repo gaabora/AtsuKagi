@@ -105,6 +105,8 @@ pub enum PageKind {
     Panel,
     /// A normal window of the program with a button in the taskbar. The page draws the title, and `PageLook::app` has the rest.
     App,
+    /// A window without a title above the others that never takes the focus, also at `show`: the menu of a hotkey mode. The keys stay with the window of the user.
+    Overlay,
 }
 
 /// What a window of the kind `App` needs more.
@@ -178,6 +180,7 @@ thread_local! {
     static VIEW: RefCell<Option<Rc<WebView>>> = const { RefCell::new(None) };
     static IS_CLOSED: Cell<bool> = const { Cell::new(false) };
     static IS_PANEL: Cell<bool> = const { Cell::new(false) };
+    static IS_OVERLAY: Cell<bool> = const { Cell::new(false) };
     static IS_APP: Cell<bool> = const { Cell::new(false) };
     static IS_GUARDED: Cell<bool> = const { Cell::new(false) };
     /// The user wants to close the window, and the page asks first.
@@ -305,6 +308,7 @@ fn run(look: &PageLook, places: PagePlaces, tell: &Rc<dyn Fn(PageEvent)>, starte
             PageKind::Tool => (WS_OVERLAPPEDWINDOW, WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE),
             PageKind::Panel => (WS_POPUP, WS_EX_TOPMOST | WS_EX_TOOLWINDOW),
             PageKind::App => (WS_OVERLAPPEDWINDOW, 0),
+            PageKind::Overlay => (WS_POPUP, WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE),
         };
         let mut outer = NativeRect { left: 0, top: 0, right: scaled(look.size.0), bottom: scaled(look.size.1) };
         AdjustWindowRectEx(&mut outer, style, 0, ex_style);
@@ -314,6 +318,7 @@ fn run(look: &PageLook, places: PagePlaces, tell: &Rc<dyn Fn(PageEvent)>, starte
         CreateWindowExW(ex_style, class_name.as_ptr(), wide(look.title).as_ptr(), style, place.left, place.top, place.width, place.height, 0, 0, 0, std::ptr::null())
     };
     IS_PANEL.set(look.kind == PageKind::Panel);
+    IS_OVERLAY.set(look.kind == PageKind::Overlay);
     let _ = started.send((unsafe { GetCurrentThreadId() }, hwnd));
     if hwnd == 0 {
         return Err(format!("Windows made no window for {}", look.title));
@@ -368,6 +373,9 @@ fn run(look: &PageLook, places: PagePlaces, tell: &Rc<dyn Fn(PageEvent)>, starte
         loop {
             match commands.try_recv() {
                 Ok(Command::Post(text)) => waiting.push(text),
+                Ok(Command::Show(place)) if IS_OVERLAY.get() => unsafe {
+                    SetWindowPos(hwnd, HWND_TOPMOST, place.left, place.top, place.width, place.height, SWP_SHOWWINDOW | SWP_NOACTIVATE);
+                },
                 Ok(Command::Show(place)) => unsafe {
                     SetWindowPos(hwnd, HWND_TOPMOST, place.left, place.top, place.width, place.height, SWP_SHOWWINDOW);
                     SetForegroundWindow(hwnd);

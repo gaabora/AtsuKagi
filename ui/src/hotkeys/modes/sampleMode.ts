@@ -1,6 +1,5 @@
 // Invented data for the hotkey mode sample (HotkeyModeSample.svelte). Keys are AHK key names; a binding runs an action or opens a deeper mode.
 import { physicalKeyName } from "../../settings/hotkeys";
-import { BOARD_FUNCTION_ROW, BOARD_ROWS, type PickerKey } from "../keyboard";
 
 /** Groups of actions by meaning. Each has a restrained theme color on the keyboard and a heading in the list. */
 export const MODE_GROUPS = {
@@ -20,9 +19,6 @@ export interface ModeLevel { title: string; keys: Record<string, ModeBinding>; s
 
 const workspaceKeys = (verb: string, action: string): Record<string, ModeBinding> =>
   Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8].map(number => [`${number}`, { label: `${verb} ${number}`, group: "desk", action: `${action}(${number})` }]));
-
-/** The entry hotkey of the sample, as keys on the keyboard. */
-export const SAMPLE_ENTRY = ["LAlt", "F1"];
 
 export const SAMPLE_MODE: ModeLevel = {
   title: "Alt + F1 · Windows",
@@ -45,9 +41,6 @@ export const SAMPLE_MODE: ModeLevel = {
     C: { label: "Close app windows", group: "close", action: "CloseAppWindows" },
   },
 };
-
-/** The keys of the menu: Escape and F1-F12, then the full keyboard. The editor uses the same rows (KeyboardBoard.svelte). */
-export const KEY_ROWS: PickerKey[][] = [BOARD_FUNCTION_ROW, ...BOARD_ROWS];
 
 const CODE_NAMES: Record<string, string> = {
   Backquote: "`", Minus: "-", Equal: "=", BracketLeft: "[", BracketRight: "]", Backslash: "\\", Semicolon: ";", Quote: "'", Comma: ",", Period: ".", Slash: "/", Escape: "Esc", ContextMenu: "AppsKey",
