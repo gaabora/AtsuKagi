@@ -77,6 +77,7 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 - in C++ never create nameless namespace { ... } in the middle of code, use coresponding helper files
 - Before you change code or documentation, briefly describe the planned changes. Make changes only after approval.
 - Do not build until asked. The user allows automated tests that do not change the working app, user windows, input, or config. Ask before a test that can change the working desktop.
+- Start AutoHotkey tests and load checks only with `tests/Run-Suite.ps1`: warnings and errors then go to the console and never open a dialog on the user's desktop (`tests/AGENTS.md`).
 - no need for backward compatibility, app is not yet released
 - when implementing tasks from md todo/fixme/plan document, mark completed sections or steps with ✅ emoji, and when the entire doc is completed, make its main header start with "# ✅ COMPLETED: "
 - Commit finished work locally without asking (2026-12-21): one commit per meaning, explicit paths only, never staged work of another session. Never push unless the user asks.

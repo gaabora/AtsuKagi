@@ -41,6 +41,8 @@
 - `DescriptorTestHelpers.ahk` routes AHK warnings to stdout so they cannot block tests with a warning dialog. Runtime and syntax errors also need `/ErrorStdOut` at launch.
 - `DescriptorTestHelpers.ahk` and `CliWarnings.ahk` use the default warning set, with optional local/global name-shadow checks off. Keep unset-variable and unreachable-code warnings enabled.
 - On Windows, launch the AHK GUI executable with `Start-Process -WindowStyle Hidden -Wait`, redirect stdout and stderr, and read both files plus the exit code. A plain PowerShell `&` call can return before the GUI process finishes. Do not treat missing PASS/FAIL output as success.
+- Start every suite and every load check with `tests/Run-Suite.ps1` (`powershell -File tests/Run-Suite.ps1 NameTests.ahk`, or `-Validate Haribol!.ahk`). It adds `/ErrorStdOut` and `CliWarnings.ahk`, runs hidden, stops the script after 120 s and fails on a warning, an error or no PASS. Never start AutoHotkey for a test or a check in another way: a warning or error dialog then opens on the user's desktop and waits there. A new suite also includes `CliWarnings.ahk` (or `DescriptorTestHelpers.ahk`) itself, so a direct start sends its warnings to stdout too.
+- A file that leaves a library to the main script (for example `lib/WebViewHost.ahk` and WebViewToo) gets small stand-in classes in the suite that includes it (`WebViewGui`, `WebViewCtrl`), as `WebViewHostTests.ahk` and `HotkeyModesTests.ahk` do.
 
 ## Work Guidance
 
