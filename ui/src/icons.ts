@@ -98,6 +98,8 @@ const PLUGIN_ICONS: Record<string, SettingsIcon> = {
   Clipboard: ICONS.textConversion,
   ControlSurface: ICONS.gestureSettings,
   DeviceInput: ICONS.deviceInput,
+  // A menu of keys: the list icon in the color of the next-level keys.
+  HotkeyModes: icon("list", list, PURPLE),
   MetricsLogger: ICONS.metrics,
   Rachana: ICONS.windowState,
   RDPWindowHandler: ICONS.remoteDesktop,

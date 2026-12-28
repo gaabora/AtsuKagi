@@ -2,6 +2,7 @@
  "available": [
   "Automations",
   "DeviceInput",
+  "HotkeyModes",
   "MetricsLogger",
   "Rachana",
   "RDPWindowHandler",
@@ -3861,6 +3862,37 @@
     }
    ],
    "title": "Workspaces"
+  },
+  {
+   "actions": [
+    {
+     "action": "EnterHotkeyMode",
+     "category": "",
+     "description": "Show the menu of a hotkey mode. A key of the mode runs its action; Escape or another key closes it",
+     "firstArgChoices": [],
+     "hotkeys": [],
+     "label": "Open a hotkey mode",
+     "params": [
+      {
+       "control": "text",
+       "description": "The name of the mode in [HOTKEY_MODES], for example Windows",
+       "key": "mode",
+       "label": "Mode",
+       "type": "string",
+       "validation": {
+        "required": 1
+       }
+      }
+     ]
+    }
+   ],
+   "description": "Menus of keys that a hotkey opens, such as Alt+F1 and then E",
+   "enabled": 1,
+   "icon": "icons10-keyboard",
+   "id": "HotkeyModes",
+   "navOrder": 100,
+   "sections": [],
+   "title": "Hotkey Modes"
   }
  ]
 }

@@ -4,6 +4,7 @@
 import type { MetricsReply, MetricsRequest } from "../metrics/history";
 import type { DriveVolumesReply } from "../metrics/drives";
 import type { SwapRule, SwapRulesReply } from "../swap/rules";
+import type { HotkeyModeEntry, HotkeyModesReply } from "../hotkeys/modes/modes";
 import type { OpenWindowsReply, WindowExclusions } from "../settings/types";
 import type { ThemeFile } from "@karatala/karatala-ts/app-theme";
 import type { WindowColorsReply } from "../windowColors/colors";
@@ -27,6 +28,10 @@ export interface HostBridge {
   getSwapRules(): Promise<SwapRulesReply>;
   /** Saves the rules only when all are valid; otherwise ok is false and each rule carries its errors. */
   saveSwapRules(rules: SwapRule[]): Promise<SwapRulesReply>;
+  /** The section [HOTKEY_MODES] as levels with their keys, and the problems of its lines. */
+  getHotkeyModes(): Promise<HotkeyModesReply>;
+  /** Writes the whole section, only when every line is valid. */
+  saveHotkeyModes(modes: HotkeyModeEntry[]): Promise<HotkeyModesReply>;
   saveAutomations(automationData: unknown): Promise<HostResult>;
   runAutomation(automationId: string): Promise<HostResult>;
   testAutomationAction(automationId: string): Promise<HostResult>;
@@ -148,6 +153,8 @@ export class AhkHostBridge implements HostBridge {
   async getDriveVolumes(): Promise<DriveVolumesReply> { return await this.callParsed("GetDriveVolumes") as DriveVolumesReply; }
   async getSwapRules(): Promise<SwapRulesReply> { return await this.callParsed("GetSwapRules") as SwapRulesReply; }
   async saveSwapRules(rules: SwapRule[]): Promise<SwapRulesReply> { return await this.callParsed("SaveSwapRules", JSON.stringify({ rules })) as SwapRulesReply; }
+  async getHotkeyModes(): Promise<HotkeyModesReply> { return await this.callParsed("GetHotkeyModes") as HotkeyModesReply; }
+  async saveHotkeyModes(modes: HotkeyModeEntry[]): Promise<HotkeyModesReply> { return await this.callParsed("SaveHotkeyModes", JSON.stringify({ modes })) as HotkeyModesReply; }
   saveAutomations(automationData: unknown) { return this.callParsed("SaveAutomations", JSON.stringify(automationData)); }
   runAutomation(automationId: string) { return this.callParsed("RunAutomation", `${automationId || ""}`); }
   testAutomationAction(automationId: string) { return this.callParsed("TestAutomationAction", `${automationId || ""}`); }

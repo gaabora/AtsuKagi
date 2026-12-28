@@ -106,6 +106,24 @@ export interface ActionRecorderOptions {
   saved?(hotkey: string, handler: string): void;
 }
 
+/**
+ * The hotkey that enters a hotkey mode: a line of [HOTKEYS] with the action EnterHotkeyMode(mode). hotkey is the line to change, or "" for one more.
+ * The action text is fixed, so the recorder asks only for the keys.
+ */
+export function openModeRecorder(store: SettingsStore, recorder: HotkeyRecorderModel, mode: string, title: string, hotkey: string, trigger: HTMLElement | null): void {
+  const action = `EnterHotkeyMode(${mode})`;
+  recorder.open({
+    title: `Hotkey of the mode ${title}`,
+    hotkey,
+    defaultHotkey: "",
+    trigger,
+    canTake: true,
+    save: (next, allowRisky, _handler, takeFrom) => store.applyActionHotkey("EnterHotkeyMode", next, hotkey, allowRisky, action, takeFrom, !hotkey),
+    remove: hotkey ? removeTrigger => confirmation.ask({ label: "Remove hotkey?", message: `Remove ${humanizeHotkey(hotkey)} from the mode ${title}?`, confirmLabel: "Remove hotkey", trigger: removeTrigger, run: () => store.removeHotkey(hotkey), done: () => recorder.close() }) : undefined,
+    findConflict: conflictFinder(store, { hotkey }),
+  });
+}
+
 /** hotkey is the assignment to change, or "" for a new one. The window of the action follows the keys (automaticWindow.ts). */
 export function openActionRecorder(store: SettingsStore, recorder: HotkeyRecorderModel, action: PluginAction, hotkey: string, trigger: HTMLElement | null, options: ActionRecorderOptions = {}): void {
   const name = `${action.action ?? ""}`.trim();

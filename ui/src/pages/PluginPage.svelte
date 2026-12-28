@@ -7,6 +7,7 @@
   import AutomationsPanel from "../automations/AutomationsPanel.svelte";
   import MetricsPanel from "../metrics/MetricsPanel.svelte";
   import SwapRulesPanel from "../swap/SwapRulesPanel.svelte";
+  import HotkeyModesPanel from "../hotkeys/modes/HotkeyModesPanel.svelte";
   import { confirmation } from "../overlays/confirm.svelte";
   import type { SettingsStore } from "../settings/store.svelte";
   import type { SettingsPageDescriptor } from "../settings/types";
@@ -42,8 +43,9 @@
     <SettingsSections sections={page.sections ?? []} scope="plugin" pluginId={page.id} errorFor={field => store.errors[`plugin:${page.id}:${field.key}`]} onSave={(field, value) => store.savePluginField(page.id, field, value)} />
   {/if}
   {#if page.id === "SwapButtonsHandler"}<SwapRulesPanel {store} />{/if}
+  {#if page.id === "HotkeyModes"}<HotkeyModesPanel />{/if}
   {#if actions.length}<PluginActions pluginId={page.id} {actions} />{/if}
-  {#if !hasFields && !actions.length && page.id !== "MetricsLogger" && page.id !== "SwapButtonsHandler"}<p class="empty-page">This plugin has no configurable settings.</p>{/if}
+  {#if !hasFields && !actions.length && page.id !== "MetricsLogger" && page.id !== "SwapButtonsHandler" && page.id !== "HotkeyModes"}<p class="empty-page">This plugin has no configurable settings.</p>{/if}
   {#if page.id === "MetricsLogger"}<MetricsPanel {store} />{/if}
 {/if}
 

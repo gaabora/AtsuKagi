@@ -14,11 +14,12 @@ import { exampleDriveVolumes, exampleMetrics } from "../metrics/examples";
 import type { DriveVolumesReply } from "../metrics/drives";
 import { riskyHotkeyMessage, riskyHotkeyReason } from "../settings/hotkeys";
 import { checkRules, rulesValid, type SwapRule, type SwapRulesReply } from "../swap/rules";
+import { isModeName, nextOf, type HotkeyModeEntry, type HotkeyModesReply } from "../hotkeys/modes/modes";
 import { isOk } from "./HostBridge";
 import { programName, readRows, type WindowColorRow, type WindowColorsReply } from "../windowColors/colors";
 import { EXAMPLE_AUTO_COLORS, exampleWindowColors } from "../windowColors/examples";
 
-interface PreviewData { state: SettingsState; automations: Automation[]; runtime: AutomationRuntime; logId: number; swapRules?: SwapRule[] }
+interface PreviewData { state: SettingsState; automations: Automation[]; runtime: AutomationRuntime; logId: number; swapRules?: SwapRule[]; hotkeyModes?: HotkeyModeEntry[] }
 
 /** Example theme files, one localStorage entry each. */
 const themeFolder = createStoredThemeFolder({ keys: () => Object.keys(localStorage), getItem: key => localStorage.getItem(key), setItem: (key, value) => localStorage.setItem(key, value), removeItem: key => localStorage.removeItem(key) }, "haribol.ui.preview.theme-file.");
@@ -192,6 +193,27 @@ export class BrowserMockBridge implements HostBridge {
     const result = this.change(data => { data.swapRules = checked.map(({ errors, warnings, ...rule }) => rule); });
     if (!result.ok) return { ok: false, error: result.error ?? "The rules were not saved." };
     return { ok: true, rules: checked, paused: false, suspendHotkey: this.suspendHotkey() };
+  }
+
+  // The preview keeps the modes in memory and checks only the names and the actions; the hosts check every line.
+  async getHotkeyModes(): Promise<HotkeyModesReply> {
+    return structuredClone({ ok: true, modes: this.store.hotkeyModes ?? [], problems: [] });
+  }
+
+  async saveHotkeyModes(modes: HotkeyModeEntry[]): Promise<HotkeyModesReply> {
+    const known = new Set(modes.map(mode => mode.name.toLowerCase()));
+    for (const mode of modes) {
+      if (!isModeName(mode.name)) return { ok: false, error: `Nothing was saved. "${mode.name}" is not a valid name of a mode.` };
+      if (!mode.keys.length) return { ok: false, error: `Nothing was saved. The mode ${mode.name} has no keys.` };
+      for (const entry of mode.keys) {
+        const next = nextOf(entry.action);
+        if (next && !known.has(next.toLowerCase())) return { ok: false, error: `Nothing was saved. ${mode.name}.${entry.key} opens "${next}", and there is no such mode.` };
+        if (!entry.action.trim()) return { ok: false, error: `Nothing was saved. ${mode.name}.${entry.key} has no action.` };
+      }
+    }
+    const result = this.change(data => { data.hotkeyModes = structuredClone(modes); });
+    if (!result.ok) return { ok: false, error: result.error ?? "The modes were not saved." };
+    return { ok: true, modes: structuredClone(modes), problems: [] };
   }
 
   async getAutomations(): Promise<HostResult> {
