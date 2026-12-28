@@ -7,8 +7,8 @@ use crate::api::*;
 use crate::input::InputMessage;
 use crate::input_api::{GetCurrentThreadId, PostThreadMessageW, WM_QUIT};
 use crate::paint::{Canvas, WorkspacePicture};
-use crate::paint_api::{RegisterWindowMessageW, WS_POPUP};
-use crate::window_api::{CreateWindowExW, DestroyWindow, GetCursorPos, GetSystemMetrics, Point, WS_EX_TOOLWINDOW};
+use crate::icon_window::{self, IconMessage};
+use crate::window_api::{DestroyWindow, GetCursorPos, GetSystemMetrics, Point};
 use haribol_core::tray::{menu_label, tip};
 use std::sync::mpsc;
 use std::thread::JoinHandle;
@@ -68,7 +68,8 @@ extern "system" {
     pub(crate) fn CreatePopupMenu() -> isize;
     pub(crate) fn AppendMenuW(menu: isize, flags: u32, id: usize, text: *const u16) -> i32;
     fn TrackPopupMenu(menu: isize, flags: u32, x: i32, y: i32, reserved: i32, hwnd: Hwnd, rect: *const NativeRect) -> i32;
-    fn DestroyMenu(menu: isize) -> i32;
+    pub(crate) fn DestroyMenu(menu: isize) -> i32;
+    pub(crate) fn GetMenuItemCount(menu: isize) -> i32;
     fn SetForegroundWindow(hwnd: Hwnd) -> i32;
     fn PostMessageW(hwnd: Hwnd, message: u32, wparam: usize, lparam: isize) -> i32;
 }
@@ -92,8 +93,15 @@ pub(crate) fn notify(command: u32, hwnd: Hwnd, look: Option<(isize, &str)>) -> b
     unsafe { Shell_NotifyIconW(command, &data) != 0 || (command == NIM_MODIFY && Shell_NotifyIconW(NIM_ADD, &data) != 0) }
 }
 
-/// Shows a menu at the pointer and gives it back to Windows. Returns the number of the chosen line, or 0.
-pub(crate) unsafe fn choose(hwnd: Hwnd, menu: isize) -> usize {
+/// Shows a menu and returns the number of the chosen line, or 0. The menu is gone afterwards. The self test has its own one, which shows nothing.
+pub(crate) type Choose = fn(Hwnd, isize) -> usize;
+
+/// Shows a menu at the pointer and gives it back to Windows.
+pub(crate) fn choose(hwnd: Hwnd, menu: isize) -> usize {
+    unsafe { track(hwnd, menu) }
+}
+
+unsafe fn track(hwnd: Hwnd, menu: isize) -> usize {
     let mut point = Point::default();
     GetCursorPos(&mut point);
     // Without the focus the menu does not close at a click beside it.
@@ -161,6 +169,8 @@ pub enum TrayEvent {
 pub struct TrayIcon {
     scenes: mpsc::Sender<TrayScene>,
     thread_id: u32,
+    /// The hidden window that gets the clicks.
+    pub(crate) window: Hwnd,
     thread: Option<JoinHandle<()>>,
     last: Option<TrayScene>,
 }
@@ -196,7 +206,7 @@ impl Shown {
     }
 
     /// The menu at the pointer. Returns the chosen line: 1 to 8 for a workspace, 0 for none.
-    fn menu(&self) -> usize {
+    fn menu(&self, choose: Choose) -> usize {
         unsafe {
             let menu = CreatePopupMenu();
             for workspace in 1..=8u8 {
@@ -213,39 +223,46 @@ impl Shown {
 
 impl TrayIcon {
     pub fn start(events: mpsc::Sender<InputMessage>) -> Result<TrayIcon, String> {
+        TrayIcon::start_with(events, choose)
+    }
+
+    pub(crate) fn start_with(events: mpsc::Sender<InputMessage>, choose: Choose) -> Result<TrayIcon, String> {
         let (scenes, receiver) = mpsc::channel::<TrayScene>();
-        let (ready_sender, ready) = mpsc::channel::<Option<u32>>();
+        let (ready_sender, ready) = mpsc::channel::<Option<(u32, Hwnd)>>();
         let thread = std::thread::spawn(move || unsafe {
-            let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, wide("STATIC").as_ptr(), wide("Haribol workspace icon").as_ptr(), WS_POPUP, 0, 0, 1, 1, 0, 0, 0, std::ptr::null());
-            let _ = ready_sender.send((hwnd != 0).then(|| GetCurrentThreadId()));
+            let hwnd = icon_window::open("Haribol workspace icon");
+            let _ = ready_sender.send((hwnd != 0).then(|| (GetCurrentThreadId(), hwnd)));
             if hwnd == 0 {
                 return;
             }
-            // Explorer started again: its tray has no icons of other programs any more.
-            let taskbar_created = RegisterWindowMessageW(wide("TaskbarCreated").as_ptr());
             let mut shown = Shown { hwnd, icon: 0, scene: TrayScene::default(), shown: None };
             let mut message = Message::default();
             let mut checked_at = std::time::Instant::now();
             'run: loop {
-                MsgWaitForMultipleObjects(0, std::ptr::null(), 0, 2000, QS_ALLINPUT);
+                if !icon_window::has_next() {
+                    MsgWaitForMultipleObjects(0, std::ptr::null(), 0, 2000, QS_ALLINPUT);
+                }
                 while PeekMessageW(&mut message, 0, 0, 0, PM_REMOVE) != 0 {
-                    match (message.message, message.lparam) {
-                        (WM_QUIT, _) => break 'run,
-                        (ICON_MESSAGE, WM_LBUTTONUP) if message.hwnd == hwnd => {
+                    if message.message == WM_QUIT {
+                        break 'run;
+                    }
+                    DispatchMessageW(&message);
+                }
+                while let Some(arrived) = icon_window::next() {
+                    match arrived {
+                        IconMessage::Mouse(WM_LBUTTONUP) => {
                             let _ = events.send(InputMessage::Tray(TrayEvent::Overview));
                         }
-                        (ICON_MESSAGE, WM_RBUTTONUP) if message.hwnd == hwnd => {
-                            let _ = match shown.menu() {
+                        IconMessage::Mouse(WM_RBUTTONUP) => {
+                            let _ = match shown.menu(choose) {
                                 OVERVIEW_LINE => events.send(InputMessage::Tray(TrayEvent::Overview)),
                                 HIDE_LINE => events.send(InputMessage::Tray(TrayEvent::Hide)),
                                 line @ 1..=8 => events.send(InputMessage::Tray(TrayEvent::Switch(line as u8))),
                                 _ => Ok(()),
                             };
                         }
-                        (code, _) if code == taskbar_created && message.hwnd == hwnd => shown.shown = None,
-                        _ => {
-                            DispatchMessageW(&message);
-                        }
+                        IconMessage::Mouse(_) => {}
+                        IconMessage::TaskbarCreated => shown.shown = None,
                     }
                 }
                 if let Some(scene) = receiver.try_iter().last() {
@@ -253,7 +270,7 @@ impl TrayIcon {
                 }
                 // The theme of the taskbar can change without a word, so each wait ends with a look.
                 shown.update();
-                // Explorer can tell its new start to the window itself and not to this loop. So now and then the icon is set again; that adds an icon that Explorer lost.
+                // Now and then the icon is set again; that adds an icon that Explorer lost.
                 if shown.shown.is_some() && checked_at.elapsed() >= std::time::Duration::from_secs(LOOK_SECONDS) {
                     checked_at = std::time::Instant::now();
                     shown.notify(NIM_MODIFY, true);
@@ -266,7 +283,7 @@ impl TrayIcon {
             }
         });
         match ready.recv() {
-            Ok(Some(thread_id)) => Ok(TrayIcon { scenes, thread_id, thread: Some(thread), last: None }),
+            Ok(Some((thread_id, window))) => Ok(TrayIcon { scenes, thread_id, window, thread: Some(thread), last: None }),
             _ => Err("Windows made no window for the workspace icon".to_string()),
         }
     }

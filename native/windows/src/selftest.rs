@@ -215,6 +215,47 @@ pub fn run_input() -> (Vec<String>, bool) {
     (lines, passed)
 }
 
+#[link(name = "user32")]
+extern "system" {
+    fn SendNotifyMessageW(hwnd: isize, message: u32, wparam: usize, lparam: isize) -> i32;
+}
+
+/// Chooses line 3 of each menu of the tray without showing it: Exit in the menu of Haribol, workspace 3 in the menu of the workspaces.
+fn third_line(_: isize, menu: isize) -> usize {
+    let count = unsafe { crate::tray_icon::GetMenuItemCount(menu) };
+    unsafe { crate::tray_icon::DestroyMenu(menu) };
+    if count > 3 { 3 } else { 0 }
+}
+
+/// Sends clicks to both icons in the way of Explorer: to the window itself and not into its queue. The menus do not show, and nothing but this check gets the answers.
+fn check_icon_clicks(lines: &mut Vec<String>, assets: std::path::PathBuf) -> bool {
+    use crate::app_icon::{AppIcon, AppIconEvent};
+    use crate::tray_icon::{TrayEvent, TrayIcon, ICON_MESSAGE};
+    const LEFT_DOWN: isize = 0x201;
+    const LEFT_UP: isize = 0x202;
+    const LEFT_DOUBLE: isize = 0x203;
+    const RIGHT_UP: isize = 0x205;
+    let (sender, events) = mpsc::channel();
+    // The next event of an icon. A single click waits for a second one, so this waits longer than a double click takes.
+    let answer = |window: isize, clicks: &[isize]| {
+        for click in clicks {
+            unsafe { SendNotifyMessageW(window, ICON_MESSAGE, 1, *click) };
+        }
+        events.recv_timeout(Duration::from_secs(2)).ok()
+    };
+    let icon_of = |is_live: bool| AppIcon::start_with(sender.clone(), assets.clone(), &[], haribol_core::tray_clicks::read(&haribol_core::config::Ini::parse("")), is_live, third_line);
+    let action = |name: &str| Some(InputMessage::AppIcon(AppIconEvent::Action(name.to_string())));
+    let exit = Some(InputMessage::AppIcon(AppIconEvent::Exit));
+    let mut passed = true;
+    let found = icon_of(true).map(|icon| [answer(icon.window, &[LEFT_DOWN, LEFT_UP]), answer(icon.window, &[LEFT_DOWN, LEFT_UP, LEFT_DOUBLE, LEFT_UP]), answer(icon.window, &[RIGHT_UP])]);
+    passed &= check(lines, "tray: a click, a double click and the menu of Haribol arrive", found == Ok([action("overview"), action("settings"), exit.clone()]), format!("{found:?}"));
+    let found = icon_of(false).map(|icon| [answer(icon.window, &[LEFT_DOWN, LEFT_UP]), answer(icon.window, &[RIGHT_UP])]);
+    passed &= check(lines, "tray: without --live both buttons open the menu with Exit", found == Ok([exit.clone(), exit]), format!("{found:?}"));
+    let found = TrayIcon::start_with(sender.clone(), third_line).map(|icon| [answer(icon.window, &[LEFT_DOWN, LEFT_UP]), answer(icon.window, &[RIGHT_UP])]);
+    passed &= check(lines, "tray: a click and the menu of the workspaces arrive", found == Ok([Some(InputMessage::Tray(TrayEvent::Overview)), Some(InputMessage::Tray(TrayEvent::Switch(3)))]), format!("{found:?}"));
+    passed
+}
+
 /// Handles the messages of this thread until the condition is true, at most one second.
 fn wait_until(condition: impl Fn() -> bool) -> bool {
     let deadline = Instant::now() + Duration::from_secs(1);
@@ -511,12 +552,13 @@ fn check_dock(lines: &mut Vec<String>, window: WindowId) -> bool {
     passed &= check(lines, "pictures: the tray icon is an arrow towards the workspace", icon != 0 && solid_in(16..32) > solid_in(0..16) + 20, format!("{} solid pixels at the left, {} at the right", solid_in(0..16), solid_in(16..32)));
     // The icon of Haribol itself is there for a moment and goes away again.
     let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("assets");
-    let icon_result = crate::app_icon::AppIcon::start(std::sync::mpsc::channel().0, assets, &[], haribol_core::tray_clicks::IconActions::default()).map(|icon| {
+    let icon_result = crate::app_icon::AppIcon::start(std::sync::mpsc::channel().0, assets.clone(), &[], haribol_core::tray_clicks::IconActions::default(), true).map(|icon| {
         icon.set_suspended(true);
         std::thread::sleep(Duration::from_millis(300));
         icon.is_shown()
     });
     passed &= check(lines, "tray: the icon of Haribol comes and goes", icon_result == Ok(true), format!("{icon_result:?}"));
+    passed &= check_icon_clicks(lines, assets);
     // The drags of the overview keep a window in the work area of its monitor.
     let (whole, work_area) = (crate::workspace_windows::WindowsWorkspaceWindows::default().work_area_at(-30000, -30000), crate::workspace_windows::WindowsWorkspaceWindows::default().work_area_at(100, 100));
     passed &= check(lines, "screens: each point has the work area of the nearest monitor", whole.is_some_and(|area| area.width > 0 && area.height > 0) && work_area.is_some_and(|area| area.width > 0 && area.height > 0), format!("{whole:?} and {work_area:?}"));

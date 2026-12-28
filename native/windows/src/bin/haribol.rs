@@ -682,8 +682,10 @@ fn run() -> Result<bool, String> {
     }
     haribol_windows::config_watch::start(std::path::PathBuf::from(config_path), sender.clone());
     // The icon of Haribol itself. Its wheel hotkeys work only while the pointer is over it.
-    let icon_actions = haribol_core::tray_clicks::read(&ini);
-    let app_icon = if live { Some(AppIcon::start(sender.clone(), project_folder.join("assets"), ICON_LINES, icon_actions.clone())?) } else { None };
+    // Without `--live` the icon has only its menu, so that the user sees what runs and can end it.
+    let icon_actions_of = |ini: &Ini| if live { haribol_core::tray_clicks::read(ini) } else { Default::default() };
+    let icon_actions = icon_actions_of(&ini);
+    let app_icon = Some(AppIcon::start(sender.clone(), project_folder.join("assets"), ICON_LINES, icon_actions.clone(), live)?);
     let mut icon_wheel: HashMap<haribol_core::input::BindingId, String> = HashMap::new();
     let icon_engine = engine.clone();
     let bind_icon_wheel = |wheel: &mut HashMap<haribol_core::input::BindingId, String>, actions: &haribol_core::tray_clicks::IconActions| {
@@ -953,8 +955,8 @@ fn run() -> Result<bool, String> {
                     if let Some(auto_layout) = auto_layout.as_mut().filter(|_| !is_same("TextLocaleManager")) {
                         auto_layout.settings = read_auto_layout(&fresh);
                     }
-                    let icon_actions = haribol_core::tray_clicks::read(&fresh);
-                    if let Some(icon) = app_icon.as_ref().filter(|_| icon_actions != haribol_core::tray_clicks::read(&current.borrow())) {
+                    let icon_actions = icon_actions_of(&fresh);
+                    if let Some(icon) = app_icon.as_ref().filter(|_| icon_actions != icon_actions_of(&current.borrow())) {
                         icon.set_actions(icon_actions.clone());
                         bind_icon_wheel(&mut icon_wheel, &icon_actions);
                     }

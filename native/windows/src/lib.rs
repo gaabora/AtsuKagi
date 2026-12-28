@@ -18,6 +18,7 @@ pub mod drag_feedback;
 pub mod drive_volumes;
 pub mod fake_screensaver;
 mod hid_api;
+mod icon_window;
 pub mod input;
 mod input_api;
 pub mod key_codes;

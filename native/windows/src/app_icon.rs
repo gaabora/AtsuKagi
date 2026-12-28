@@ -4,9 +4,9 @@
 use crate::api::*;
 use crate::input::InputMessage;
 use crate::input_api::{GetAsyncKeyState, GetCurrentThreadId, PostThreadMessageW, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_QUIT};
-use crate::paint_api::{RegisterWindowMessageW, WS_POPUP};
-use crate::tray_icon::{choose, notify, wide, AppendMenuW, CreatePopupMenu, DestroyIcon, ICON_MESSAGE, LOOK_SECONDS, MF_CHECKED, MF_SEPARATOR, NIM_ADD, NIM_DELETE, NIM_MODIFY, SM_CXSMICON, WM_APP, WM_LBUTTONUP, WM_RBUTTONUP};
-use crate::window_api::{CreateWindowExW, DestroyWindow, GetCursorPos, GetSystemMetrics, Point, WS_EX_TOOLWINDOW};
+use crate::icon_window::{self, IconMessage};
+use crate::tray_icon::{choose, notify, wide, AppendMenuW, Choose, CreatePopupMenu, DestroyIcon, LOOK_SECONDS, MF_CHECKED, MF_SEPARATOR, NIM_ADD, NIM_DELETE, NIM_MODIFY, SM_CXSMICON, WM_APP, WM_LBUTTONUP, WM_RBUTTONUP};
+use crate::window_api::{DestroyWindow, GetCursorPos, GetSystemMetrics, Point};
 use crate::workspace_windows::is_taskbar_window;
 use haribol_core::automations::MenuLine;
 use haribol_core::input::Condition;
@@ -25,6 +25,9 @@ const LR_LOADFROMFILE: u32 = 0x10;
 /// The plain icon of a program, for a missing file.
 const IDI_APPLICATION: usize = 32512;
 const TIP: &str = "Haribol!";
+const OBSERVE_TIP: &str = "Haribol! (only observes)";
+/// The first line of the menu without `--live`.
+const OBSERVE_LINE: &str = "Only observes: hotkeys and window actions are off";
 const RELOAD_LINE: usize = 1;
 const DISABLE_LINE: usize = 2;
 const EXIT_LINE: usize = 3;
@@ -99,6 +102,8 @@ impl Shared {
 pub struct AppIcon {
     shared: Arc<Shared>,
     thread_id: u32,
+    /// The hidden window that gets the clicks.
+    pub(crate) window: Hwnd,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -140,12 +145,17 @@ fn add_lines<'line>(menu: isize, lines: &'line [MenuLine], actions: &mut Vec<&'l
     }
 }
 
-/// The menu at the pointer. Returns the chosen line, or 0. `actions` gets the actions of the automations.
-fn menu<'line>(hwnd: Hwnd, lines: &[(&str, &str)], automations: &'line [MenuLine], actions: &mut Vec<&'line str>, is_suspended: bool) -> usize {
+/// The menu of the icon. `actions` gets the actions of the automations. Without `is_live` only Reload and Exit can be chosen.
+fn menu<'line>(lines: &[(&str, &str)], automations: &'line [MenuLine], actions: &mut Vec<&'line str>, is_suspended: bool, is_live: bool) -> isize {
+    let off = if is_live { 0 } else { MF_GRAYED };
     unsafe {
         let menu = CreatePopupMenu();
+        if !is_live {
+            AppendMenuW(menu, MF_GRAYED, 0, wide(OBSERVE_LINE).as_ptr());
+            AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+        }
         for (place, (label, _)) in lines.iter().enumerate() {
-            AppendMenuW(menu, 0, ACTION_LINE + place, wide(label).as_ptr());
+            AppendMenuW(menu, off, ACTION_LINE + place, wide(label).as_ptr());
         }
         if !automations.is_empty() {
             let inner = CreatePopupMenu();
@@ -156,10 +166,10 @@ fn menu<'line>(hwnd: Hwnd, lines: &[(&str, &str)], automations: &'line [MenuLine
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         }
         AppendMenuW(menu, 0, RELOAD_LINE, wide("Reload").as_ptr());
-        AppendMenuW(menu, if is_suspended { MF_CHECKED } else { 0 }, DISABLE_LINE, wide("Disable").as_ptr());
+        AppendMenuW(menu, off | if is_suspended { MF_CHECKED } else { 0 }, DISABLE_LINE, wide("Disable").as_ptr());
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         AppendMenuW(menu, 0, EXIT_LINE, wide("Exit").as_ptr());
-        choose(hwnd, menu)
+        menu
     }
 }
 
@@ -184,18 +194,21 @@ fn on_hover(hwnd: Hwnd, shared: &Shared, hovered_at: &mut Option<Instant>) {
 }
 
 impl AppIcon {
-    /// `folder` has the two icon files. `lines` are the labels and actions of more lines of the menu.
-    pub fn start(events: mpsc::Sender<InputMessage>, folder: PathBuf, lines: &'static [(&'static str, &'static str)], actions: IconActions) -> Result<AppIcon, String> {
+    /// `folder` has the two icon files. `lines` are the labels and actions of more lines of the menu. Without `is_live` the icon runs no action, and the left click opens the menu too.
+    pub fn start(events: mpsc::Sender<InputMessage>, folder: PathBuf, lines: &'static [(&'static str, &'static str)], actions: IconActions, is_live: bool) -> Result<AppIcon, String> {
+        AppIcon::start_with(events, folder, lines, actions, is_live, choose)
+    }
+
+    pub(crate) fn start_with(events: mpsc::Sender<InputMessage>, folder: PathBuf, lines: &'static [(&'static str, &'static str)], actions: IconActions, is_live: bool, choose: Choose) -> Result<AppIcon, String> {
         let shared = Arc::new(Shared { actions: Mutex::new(actions), ..Shared::default() });
-        let (thread_shared, (ready_sender, ready)) = (shared.clone(), mpsc::channel::<Option<u32>>());
+        let (thread_shared, (ready_sender, ready)) = (shared.clone(), mpsc::channel::<Option<(u32, Hwnd)>>());
         let thread = std::thread::spawn(move || unsafe {
             let shared = thread_shared;
-            let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, wide("STATIC").as_ptr(), wide("Haribol icon").as_ptr(), WS_POPUP, 0, 0, 1, 1, 0, 0, 0, std::ptr::null());
-            let _ = ready_sender.send((hwnd != 0).then(|| GetCurrentThreadId()));
+            let hwnd = icon_window::open("Haribol icon");
+            let _ = ready_sender.send((hwnd != 0).then(|| (GetCurrentThreadId(), hwnd)));
             if hwnd == 0 {
                 return;
             }
-            let taskbar_created = RegisterWindowMessageW(wide("TaskbarCreated").as_ptr());
             let icons = [load(&folder.join("app.ico")), load(&folder.join("disabled.ico"))];
             let send = |event| {
                 let _ = events.send(InputMessage::AppIcon(event));
@@ -209,15 +222,22 @@ impl AppIcon {
                 let is_over = shared.place.lock().is_ok_and(|place| place.is_some());
                 let now = started.elapsed().as_millis() as u64;
                 let wait = clicks.wait(now).unwrap_or(2000).min(if is_over { HOVER_CHECK_MS } else { 2000 });
-                MsgWaitForMultipleObjects(0, std::ptr::null(), 0, wait as u32, QS_ALLINPUT);
+                if !icon_window::has_next() {
+                    MsgWaitForMultipleObjects(0, std::ptr::null(), 0, wait as u32, QS_ALLINPUT);
+                }
                 while PeekMessageW(&mut message, 0, 0, 0, PM_REMOVE) != 0 {
-                    let mouse = match (message.message, message.lparam) {
-                        (WM_QUIT, _) => break 'run,
-                        (ICON_MESSAGE, event) if message.hwnd == hwnd => match event {
-                            WM_RBUTTONUP => {
+                    if message.message == WM_QUIT {
+                        break 'run;
+                    }
+                    DispatchMessageW(&message);
+                }
+                while let Some(arrived) = icon_window::next() {
+                    let mouse = match arrived {
+                        IconMessage::Mouse(event) => match event {
+                            WM_RBUTTONUP | WM_LBUTTONUP if event == WM_RBUTTONUP || !is_live => {
                                 let automations = shared.automations.lock().map(|lines| lines.clone()).unwrap_or_default();
                                 let mut automation_actions = Vec::new();
-                                match menu(hwnd, lines, &automations, &mut automation_actions, shared.is_suspended.load(Ordering::Relaxed)) {
+                                match choose(hwnd, menu(lines, &automations, &mut automation_actions, shared.is_suspended.load(Ordering::Relaxed), is_live)) {
                                     RELOAD_LINE => send(AppIconEvent::Reload),
                                     DISABLE_LINE => send(AppIconEvent::Suspend),
                                     EXIT_LINE => send(AppIconEvent::Exit),
@@ -244,12 +264,8 @@ impl AppIcon {
                             }
                             _ => None,
                         },
-                        (code, _) if code == taskbar_created && message.hwnd == hwnd => {
+                        IconMessage::TaskbarCreated => {
                             shown = None;
-                            None
-                        }
-                        _ => {
-                            DispatchMessageW(&message);
                             None
                         }
                     };
@@ -270,7 +286,7 @@ impl AppIcon {
                 let is_suspended = shared.is_suspended.load(Ordering::Relaxed);
                 // Now and then the icon is set again; that adds an icon that Explorer lost.
                 if shown != Some(is_suspended) || checked_at.elapsed() >= Duration::from_secs(LOOK_SECONDS) {
-                    let is_taken = notify(if shown.is_none() { NIM_ADD } else { NIM_MODIFY }, hwnd, Some((icons[usize::from(is_suspended)].0, TIP)));
+                    let is_taken = notify(if shown.is_none() { NIM_ADD } else { NIM_MODIFY }, hwnd, Some((icons[usize::from(is_suspended)].0, if is_live { TIP } else { OBSERVE_TIP })));
                     shared.is_shown.store(is_taken, Ordering::Relaxed);
                     (shown, checked_at) = (Some(is_suspended), Instant::now());
                 }
@@ -282,7 +298,7 @@ impl AppIcon {
             }
         });
         match ready.recv() {
-            Ok(Some(thread_id)) => Ok(AppIcon { shared, thread_id, thread: Some(thread) }),
+            Ok(Some((thread_id, window))) => Ok(AppIcon { shared, thread_id, window, thread: Some(thread) }),
             _ => Err("Windows made no window for the icon of Haribol".to_string()),
         }
     }
