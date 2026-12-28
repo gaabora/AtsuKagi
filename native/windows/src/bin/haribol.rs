@@ -658,7 +658,7 @@ fn run() -> Result<bool, String> {
             entries.iter().map(|entry| entry.window.filter(|_| !entry.request).map(|window| (rules.is_everywhere(window, &WindowsReader), rules.workspace_of(window, &WindowsReader, false)))).collect()
         };
         let monitors = space_windows.monitors();
-        let monitor = monitors.iter().find(|monitor| monitor.primary).or(monitors.first()).cloned();
+        let monitor = haribol_core::dock::monitor_for(&monitors, current.borrow().get("Workspaces", "DockMonitor").unwrap_or_default()).cloned();
         let newest = requests.list().first().map(|request| request.window);
         let desk_color = haribol_core::window_color::parse_color(&switcher.look_of(active).color);
         let names = (1..=8).map(|workspace| switcher.look_of(workspace).name).collect();
@@ -1051,6 +1051,16 @@ fn run() -> Result<bool, String> {
                 Ok(())
             }
             InputMessage::Dock(DockEvent::Shown) => Ok(()),
+            // The user dragged the dock. An empty `DockMonitor` is the primary monitor, whichever it is.
+            InputMessage::Dock(DockEvent::Placed(spot, corner)) => {
+                let monitors = space_windows.monitors();
+                let name = haribol_core::dock::monitor_at(&monitors, corner).map(|place| &monitors[place]).filter(|monitor| !monitor.primary).map(|monitor| monitor.name.clone()).unwrap_or_default();
+                for (key, text, default) in [("DockMonitor", name, ""), ("DockEdge", spot.edge.name().to_string(), "left"), ("DockPlace", spot.percent(), "50")] {
+                    let is_same = current.borrow().get("Workspaces", key).unwrap_or(default).trim().eq_ignore_ascii_case(&text);
+                    is_settings_new |= !is_same && save_setting("Workspaces", key, &text);
+                }
+                Ok(())
+            }
             InputMessage::Dock(DockEvent::Menu(id, choice)) => match choice {
                 // The same as a click on the request, so an open overview closes.
                 MenuChoice::Open => {

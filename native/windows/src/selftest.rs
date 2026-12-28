@@ -671,7 +671,8 @@ fn check_dock(lines: &mut Vec<String>, window: WindowId) -> bool {
     let settings = Settings { auto_hide: false, ..Settings::default() };
     let entries = vec![Entry { window: Some(window), workspace: 1, request: false, minimized: false, focused: false, everywhere: false }];
     let place = Layout::new(&settings, &entries, &monitor).place;
-    dock.set_scene(DockScene { active: 1, workspace_colors: Vec::new(), names: Vec::new(), desk_color: None, colors_file: std::path::PathBuf::new(), enabled: true, settings, entries, labels: vec!["Haribol self test".to_string()], monitor: Some(monitor), ..DockScene::default() });
+    let scene = DockScene { active: 1, workspace_colors: Vec::new(), names: Vec::new(), desk_color: None, colors_file: std::path::PathBuf::new(), enabled: true, settings, entries, labels: vec!["Haribol self test".to_string()], monitor: Some(monitor), ..DockScene::default() };
+    dock.set_scene(scene.clone());
     let hwnd = dock.window() as crate::api::Hwnd;
     let read = || {
         let mut rect = NativeRect::default();
@@ -682,6 +683,7 @@ fn check_dock(lines: &mut Vec<String>, window: WindowId) -> bool {
     let mut passed = check(lines, "dock: the dock shows at the left edge of the primary monitor", is_shown, format!("visible and place are {:?}, the place must be {place:?}. A full screen window in front keeps the dock away", read()));
     let told = receiver.try_iter().any(|message| matches!(message, InputMessage::Dock(DockEvent::Shown)));
     passed &= check(lines, "dock: the dock says that it comes and takes no focus", told && unsafe { GetForegroundWindow() } == foreground, format!("told {told}"));
+    passed &= check_dock_drag(lines, &dock, &receiver, &scene);
     // The live picture of the test window inside the dock window: Windows accepts it and knows the size of its source.
     let picture = crate::thumbnail::Thumbnail::register(dock.window(), window);
     let size = picture.as_ref().map(|picture| picture.source_size());
@@ -713,6 +715,76 @@ fn check_dock(lines: &mut Vec<String>, window: WindowId) -> bool {
     passed &= check(lines, "screens: each point has the work area of the nearest monitor", whole.is_some_and(|area| area.width > 0 && area.height > 0) && work_area.is_some_and(|area| area.width > 0 && area.height > 0), format!("{whole:?} and {work_area:?}"));
     drop(dock);
     passed &= check(lines, "dock: the dock is gone after its end", unsafe { IsWindow(hwnd) } == 0, String::new());
+    passed
+}
+
+/// Drags the dock of the self test with a hand of its own: the mouse of the user stays free and no config file is written.
+fn check_dock_drag(lines: &mut Vec<String>, dock: &DockWindow, receiver: &mpsc::Receiver<InputMessage>, scene: &DockScene) -> bool {
+    use crate::dock_window::{Hand, TEST_HAND};
+    use haribol_core::dock::{bounds_of, Edge};
+    let hwnd = dock.window() as crate::api::Hwnd;
+    let Some((monitor, bounds)) = scene.monitor.as_ref().and_then(|monitor| Some((monitor, bounds_of(monitor)?))) else { return false };
+    let layout_at = |edge: Edge, place: i32| Layout::new(&Settings { edge, place, ..scene.settings }, &scene.entries, monitor);
+    let frame = || {
+        let mut rect = NativeRect::default();
+        unsafe { GetWindowRect(hwnd, &mut rect) };
+        (rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top)
+    };
+    let hold = |pointer: (i32, i32), is_down: bool, is_escape: bool| {
+        if let Ok(mut hand) = TEST_HAND.lock() {
+            *hand = Some(Hand { pointer, is_down, is_escape });
+        }
+    };
+    // The low half has x, the high half has y, as Windows sends them.
+    let post = |message: u32, pointer: (i32, i32)| {
+        let (x, y) = (pointer.0 - frame().0, pointer.1 - frame().1);
+        unsafe { PostMessageW(hwnd, message, 0, ((y as u16 as isize) << 16) | x as u16 as isize) };
+    };
+    let at_rest = layout_at(scene.settings.edge, scene.settings.place);
+    // Before the first icon. The icon grows under the pointer, so a click here can be a click on it.
+    let handle = (at_rest.panel_on_screen().0 + 20, at_rest.panel_on_screen().1 + 3);
+    let events = || receiver.try_iter().filter_map(|message| if let InputMessage::Dock(event) = message { Some(event) } else { None }).filter(|event| *event != DockEvent::Shown).collect::<Vec<_>>();
+    let _ = events();
+    let press = || {
+        hold(handle, true, false);
+        post(WM_LBUTTONDOWN, handle);
+        std::thread::sleep(Duration::from_millis(60));
+    };
+    let is_at = |edge: Edge, is_place: &dyn Fn(i32) -> bool| wait_until(|| (0..=1000).any(|place| is_place(place) && layout_at(edge, place).place == frame()));
+    press();
+    hold((bounds.0 + 40, bounds.1 + (bounds.3 - bounds.1) / 4), true, false);
+    let mut passed = check(lines, "dock: a drag moves the dock along its edge", is_at(Edge::Left, &|place| (50..450).contains(&place)), format!("{:?}", frame()));
+    let low = (bounds.0 + (bounds.2 - bounds.0) * 3 / 4, bounds.3 - 60);
+    hold(low, true, false);
+    passed &= check(lines, "dock: a drag moves the dock to another edge", is_at(Edge::Bottom, &|place| (600..950).contains(&place)), format!("{:?}", frame()));
+    hold(low, true, true);
+    let is_back = wait_until(|| frame() == at_rest.place);
+    hold(low, false, false);
+    post(WM_LBUTTONUP, low);
+    std::thread::sleep(Duration::from_millis(100));
+    let told = events();
+    passed &= check(lines, "dock: Esc puts a dragged dock back, and nothing is saved or clicked", is_back && told.is_empty(), format!("back {is_back}, told {told:?}"));
+    press();
+    hold(low, true, false);
+    let is_there = is_at(Edge::Bottom, &|_| true);
+    hold(low, false, false);
+    post(WM_LBUTTONUP, low);
+    std::thread::sleep(Duration::from_millis(100));
+    let told = events();
+    let is_told = matches!(told[..], [DockEvent::Placed(spot, corner)] if spot.edge == Edge::Bottom && corner == (bounds.0, bounds.1) && layout_at(spot.edge, spot.place).place == frame());
+    passed &= check(lines, "dock: a dropped dock stays and tells its new place once", is_there && is_told, format!("there {is_there}, told {told:?}, frame {:?}", frame()));
+    // No scene has the new place, as after a config file that cannot be written: the dock goes back by itself.
+    let is_back = (0..4).any(|_| wait_until(|| frame() == at_rest.place));
+    passed &= check(lines, "dock: without a saved place the dock goes back", is_back, format!("{:?}", frame()));
+    press();
+    hold(handle, false, false);
+    post(WM_LBUTTONUP, handle);
+    std::thread::sleep(Duration::from_millis(100));
+    let told = events();
+    passed &= check(lines, "dock: a press without a move is a click and no drag", told.iter().all(|event| matches!(event, DockEvent::Window(_))) && told.len() <= 1 && frame() == at_rest.place, format!("{told:?}"));
+    if let Ok(mut hand) = TEST_HAND.lock() {
+        *hand = None;
+    }
     passed
 }
 

@@ -33,7 +33,7 @@ const MIDDLE_ACTIONS: &[Choice] = &[("none", "Nothing", ""), ("close", "Close th
 const BUTTON: &str = "In the overview, on the window under the pointer";
 const HIDDEN_BUTTON: &str = "Else it is only in the ... menu of the window. A pin that is on always has its own button";
 
-const SETTINGS: [Setting; 30] = [
+const SETTINGS: [Setting; 31] = [
     setting("OverviewAnimationMs", "Overview open and close time (ms)", "How long the overview zooms in and out. Zero opens and closes it at once", Control::Number(150, 0, 500, 10)),
     setting("OverviewGap", "Overview gap (px)", "The space between the workspaces of the overview and at the screen edges, the same in all directions. The toolbar of a workspace stands upright in the gap at its left and needs 40. From the next open", Control::Number(40, 4, 80, 2)),
     setting("QuickPanel", "Quick panel", "In the overview, at the side away from the dock: shortcuts, Haribol actions, switches and a clock. auto: only where the map leaves room, so the workspaces stay as large. Right click on an item to move or remove it", Control::Choice("auto", &[("auto", "auto", ""), ("on", "on", ""), ("off", "off", "")])),
@@ -44,7 +44,8 @@ const SETTINGS: [Setting; 30] = [
     setting("ShiftMiddleClickAction", "Shift and middle click on a window", "In the overview", Control::Choice("pin", MIDDLE_ACTIONS)),
     setting("DockEnabled", "Dock", "A small bar at the edge of the screen with the windows of the current workspace", Control::Switch(true)),
     setting("DockInOverview", "Dock in the overview", "The dock stays open above the overview, and the map makes room for it. A click on a window there closes the overview and opens the window. From the next open", Control::Switch(true)),
-    setting("DockEdge", "Dock edge", "The edge of the primary monitor", Control::Choice("left", &[("left", "Left", ""), ("top", "Top", ""), ("right", "Right", ""), ("bottom", "Bottom", "")])),
+    setting("DockEdge", "Dock edge", "The edge of the monitor. You can also drag the dock with the mouse to another edge or monitor; Esc puts it back", Control::Choice("left", &[("left", "Left", ""), ("top", "Top", ""), ("right", "Right", ""), ("bottom", "Bottom", "")])),
+    setting("DockPlace", "Dock place along the edge (%)", "From the left or top end (0) to the other end (100). 50 is the middle. A drag of the dock changes it too", Control::Number(50, 0, 100, 1)),
     setting("DockView", "Dock view", "Icons, or Stage: live pictures of the windows, and the window under the pointer comes above the others for a moment, without the focus. A click keeps it in front", Control::Choice("Icons", &[("Icons", "Icons", ""), ("Stage", "Stage", "")])),
     setting("DockStageSize", "Dock picture width (px)", "In the Stage view. With many windows the pictures get smaller", Control::Number(160, 80, 320, 10)),
     setting("DockStageDelay", "Dock window delay (ms)", "In the Stage view: how long the pointer rests on a picture before its window comes forward", Control::Number(200, 0, 1000, 50)),
@@ -92,7 +93,7 @@ pub fn for_page(get: impl Fn(&str, &str) -> Option<String>) -> Json {
         match &setting.control {
             Control::Switch(default) => fields.extend([("type", "boolean".into()), ("value", i32::from(saved.map_or(*default, |text| is_on_text(&text))).into())]),
             Control::Number(default, least, most, step) => {
-                let value = saved.and_then(|text| text.parse::<i32>().ok()).unwrap_or(*default);
+                let value = saved.and_then(|text| text.parse::<f64>().ok()).filter(|value| value.is_finite()).map_or(*default, |value| value.round() as i32);
                 fields.extend([("type", "integer".into()), ("value", value.into()), ("validation", object([("min", (*least).into()), ("max", (*most).into()), ("step", (*step).into())]))]);
             }
             Control::Choice(default, choices) => {
@@ -129,17 +130,19 @@ mod tests {
             ("Workspaces", "DockEdge") => Some("Bottom".to_string()),
             ("WinDrag", "SnappingDistance") => Some("24".to_string()),
             ("Workspaces", "DockIconSize") => Some("big".to_string()),
+            ("Workspaces", "DockPlace") => Some("37.4".to_string()),
             _ => None,
         });
         let list = options.list().unwrap();
         let find = |key: &str| list.iter().find(|option| option.text_of("key") == key).unwrap();
-        assert_eq!(list.len(), 30);
+        assert_eq!(list.len(), 31);
+        assert_eq!(find("DockPlace").number_of("value"), Some(37.0), "a drag saves tenths, the page shows whole percents");
         assert_eq!((find("DockAutoHide").number_of("value"), find("DockEnabled").number_of("value"), find("WindowButtonPin").number_of("value")), (Some(0.0), Some(1.0), Some(0.0)));
         assert_eq!((find("DockEdge").text_of("value"), find("OverviewMenuOpen").text_of("value")), ("bottom", "Click"));
         assert_eq!((find("SnappingDistance").text_of("plugin"), find("SnappingDistance").number_of("value"), find("DockIconSize").number_of("value")), ("WinDrag", Some(24.0), Some(40.0)));
         assert_eq!(find("SnappingDistance").get("validation").unwrap().write(), r#"{"min":10,"max":100,"step":2}"#);
         assert_eq!(find("OverviewMenuOpen").get("options").unwrap().list().unwrap()[1].write(), r#"{"value":"Hover","label":"Under the pointer","short":"hover"}"#);
-        let last: Vec<&str> = list[26..].iter().map(|option| option.text_of("key")).collect();
+        let last: Vec<&str> = list[27..].iter().map(|option| option.text_of("key")).collect();
         assert_eq!(last, ["EnableSnapping", "SnappingDistance", "SnapToWindows", "SnapToWindowsDistance"]);
         assert!(list.iter().all(|option| !option.text_of("key").contains("Glass")));
     }

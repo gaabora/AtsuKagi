@@ -4,14 +4,14 @@
 
 use crate::api::{DispatchMessageW, GetAncestor, GetWindowLongPtrW, GetWindowRect, Hwnd, IsWindow, GA_ROOTOWNER, IsZoomed, GWL_EXSTYLE, WS_EX_TOPMOST, Message, MsgWaitForMultipleObjects, NativeRect, PeekMessageW, PM_REMOVE, QS_ALLINPUT};
 use crate::input::InputMessage;
-use crate::input_api::{GetCurrentThreadId, PostThreadMessageW, WM_QUIT};
+use crate::input_api::{GetAsyncKeyState, GetCurrentThreadId, PostThreadMessageW, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_QUIT};
 use crate::paint::{Canvas, IconPicture, WorkspacePicture};
 use crate::paint_api::*;
-use crate::window_api::{CreateWindowExW, DestroyWindow, GetCursorPos, GetForegroundWindow, Point, PostMessageW, SendMessageTimeoutW, SetWindowPos, HWND_TOPMOST, SMTO_ABORTIFHUNG, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW};
+use crate::window_api::{CreateWindowExW, DestroyWindow, GetCursorPos, GetForegroundWindow, GetSystemMetrics, Point, PostMessageW, SendMessageTimeoutW, SetWindowPos, HWND_TOPMOST, SMTO_ABORTIFHUNG, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW};
 use crate::thumbnail::Thumbnail;
-use haribol_core::dock::{fit_picture, mark_place, put_back_under, PREVIEW_DELAY_MS, menu_lines, DeskColor, MenuChoice, Edge, Entry, Frame, Layout, Look, Reveal, Settings, Step, BOUNCE_MS, LABEL_HEIGHT, LABEL_WIDTH, MARGIN};
+use haribol_core::dock::{bounds_of, DockDrag, Spot, MIDDLE, fit_picture, mark_place, put_back_under, PREVIEW_DELAY_MS, menu_lines, DeskColor, MenuChoice, Edge, Entry, Frame, Layout, Look, Reveal, Settings, Step, BOUNCE_MS, LABEL_HEIGHT, LABEL_WIDTH, MARGIN};
 use haribol_core::window_color::mix;
-use haribol_core::workspaces::Monitor;
+use haribol_core::workspaces::{Monitor, WorkspaceWindows};
 use haribol_core::WindowId;
 use std::collections::HashMap;
 use std::sync::{mpsc, Arc, Mutex};
@@ -28,6 +28,13 @@ const RAISE_MS: u64 = 300;
 const ACCENT: u32 = 0x3D7EFF;
 /// The dark color of the panel.
 const PANEL: u32 = 0x1C1C22;
+/// After a drag the dock waits this long for a scene with its new place. Without it, for example when the config file cannot be written, it goes back.
+const PLACED_WAIT: Duration = Duration::from_secs(3);
+const WM_LBUTTONDBLCLK: u32 = 0x0203;
+const VK_ESCAPE: i32 = 0x1B;
+const SM_SWAPBUTTON: i32 = 23;
+/// The cursor with four arrows.
+const IDC_SIZEALL: usize = 32646;
 const HSHELL_REDRAW: usize = 6;
 const HSHELL_FLASH: usize = 0x8006;
 
@@ -45,6 +52,33 @@ extern "system" {
     fn TrackPopupMenu(menu: isize, flags: u32, x: i32, y: i32, reserved: i32, hwnd: Hwnd, rect: *const NativeRect) -> i32;
     fn DestroyMenu(menu: isize) -> i32;
     fn SetForegroundWindow(hwnd: Hwnd) -> i32;
+    fn SetCapture(hwnd: Hwnd) -> Hwnd;
+    fn ReleaseCapture() -> i32;
+    fn LoadCursorW(instance: isize, name: usize) -> isize;
+    fn SetCursor(cursor: isize) -> isize;
+}
+
+/// The pointer on the screen, the main mouse button and Esc.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Hand {
+    pub pointer: (i32, i32),
+    pub is_down: bool,
+    pub is_escape: bool,
+}
+
+/// The self test drags its own dock with this hand and leaves the mouse of the user alone.
+pub(crate) static TEST_HAND: Mutex<Option<Hand>> = Mutex::new(None);
+
+fn hand() -> Hand {
+    if let Some(hand) = TEST_HAND.lock().ok().and_then(|hand| *hand) {
+        return hand;
+    }
+    let mut point = Point::default();
+    unsafe {
+        GetCursorPos(&mut point);
+        let is_down = |key: i32| GetAsyncKeyState(key) < 0;
+        Hand { pointer: (point.x, point.y), is_down: is_down(if GetSystemMetrics(SM_SWAPBUTTON) != 0 { 2 } else { 1 }), is_escape: is_down(VK_ESCAPE) }
+    }
 }
 
 /// What the dock shows. The main thread makes it from the switcher.
@@ -77,7 +111,7 @@ pub struct DockScene {
     /// The time of the main thread when it made the scene, and the same moment for this thread.
     pub now: u64,
     pub stamp: Instant,
-    /// The primary monitor.
+    /// The monitor of the dock.
     pub monitor: Option<Monitor>,
 }
 
@@ -103,6 +137,8 @@ pub enum DockEvent {
     Menu(WindowId, MenuChoice),
     /// A window flashes on the taskbar: it wants the user.
     Flash(WindowId),
+    /// The user dragged the dock to this place. The number of the monitor in `Spot` is not used here; the point is the left top corner of the monitor.
+    Placed(Spot, (i32, i32)),
 }
 
 struct Shared {
@@ -303,6 +339,12 @@ struct Painter {
     /// Stage view: the window that came above the others, and the order of the windows from before the first one, the top one first.
     peek: Option<WindowId>,
     stack: Vec<WindowId>,
+    /// The user holds the dock with the mouse, and the monitors from the start of it.
+    drag: Option<(DockDrag, Vec<Monitor>)>,
+    /// The place of a dragged dock, and the time of its release. It goes before the scene until a scene has it.
+    moved: Option<(Spot, Monitor, Option<Instant>)>,
+    /// The release of the button belongs to a drag that ended already.
+    skips_click: bool,
     /// When the dock last went above the windows of the overview. None while the overview does not hold it.
     raised_at: Option<Instant>,
 }
@@ -327,7 +369,7 @@ impl Drop for Card {
 impl Painter {
     fn new(hwnd: Hwnd, shared: Arc<Mutex<Shared>>, sender: mpsc::Sender<InputMessage>, shell_message: u32) -> Painter {
         let slide = Slide { from: 0.0, to: 0.0, start: Instant::now(), duration_ms: 0.0 };
-        Painter { hwnd, shared, sender, shell_message, scene: DockScene::default(), version: 0, reveal: Reveal::default(), layout: None, canvas: None, frame: None, icons: HashMap::new(), colors: HashMap::new(), slide, hover: 0.0, is_visible: false, painted: String::new(), mark: 0, marked: None, hovered: None, hovered_since: Instant::now(), card: None, thumbnails: HashMap::new(), peek: None, stack: Vec::new(), raised_at: None }
+        Painter { hwnd, shared, sender, shell_message, scene: DockScene::default(), version: 0, reveal: Reveal::default(), layout: None, canvas: None, frame: None, icons: HashMap::new(), colors: HashMap::new(), slide, hover: 0.0, is_visible: false, painted: String::new(), mark: 0, marked: None, hovered: None, hovered_since: Instant::now(), card: None, thumbnails: HashMap::new(), peek: None, stack: Vec::new(), drag: None, moved: None, skips_click: false, raised_at: None }
     }
 
     fn tell(&self, event: DockEvent) {
@@ -347,11 +389,19 @@ impl Painter {
                     }
                     return;
                 }
-                if message.hwnd == self.hwnd && message.message == WM_RBUTTONUP {
-                    self.on_menu(i32::from(message.lparam as u16 as i16), i32::from((message.lparam >> 16) as u16 as i16));
+                let point = (i32::from(message.lparam as u16 as i16), i32::from((message.lparam >> 16) as u16 as i16));
+                if message.hwnd == self.hwnd && matches!(message.message, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK) {
+                    self.on_press(point.0, point.1);
+                } else if message.hwnd == self.hwnd && message.message == WM_MOUSEMOVE {
+                    // The empty parts of the dock are its handle. The icons keep the arrow, but a longer drag of an icon moves the dock too.
+                    if self.is_dragged() || self.entry_at(point.0, point.1).is_none() {
+                        SetCursor(LoadCursorW(0, IDC_SIZEALL));
+                    }
+                } else if message.hwnd == self.hwnd && message.message == WM_RBUTTONUP {
+                    self.on_menu(point.0, point.1);
                 } else if message.hwnd == self.hwnd && message.message == WM_LBUTTONUP {
                     // The place is in the low and the high half of the value, with a sign.
-                    self.on_click(i32::from(message.lparam as u16 as i16), i32::from((message.lparam >> 16) as u16 as i16));
+                    self.on_release(point.0, point.1);
                 } else if message.hwnd == self.hwnd && message.message == self.shell_message && self.shell_message != 0 {
                     if message.wparam == HSHELL_FLASH {
                         self.tell(DockEvent::Flash(message.lparam as WindowId));
@@ -381,16 +431,9 @@ impl Painter {
         self.version = shared.version;
         self.scene = shared.scene.clone();
         drop(shared);
-        self.painted.clear();
-        self.layout = self.scene.monitor.as_ref().map(|monitor| Layout::new(&self.scene.settings, &self.scene.entries, monitor));
-        if let Ok(mut shared) = self.shared.lock() {
-            shared.room = self.layout.as_ref().map(|layout| (layout.edge, MARGIN + layout.thickness));
-        }
-        let Some(layout) = &self.layout else {
+        self.place_moved();
+        if !self.make_layout() {
             return;
-        };
-        if self.canvas.as_ref().is_none_or(|canvas| (canvas.width, canvas.height) != (layout.place.2, layout.place.3)) {
-            self.canvas = Some(Canvas::new(layout.place.2, layout.place.3));
         }
         let used: Vec<WindowId> = self.scene.entries.iter().filter_map(|entry| entry.window).collect();
         self.icons.retain(|window, _| used.contains(window));
@@ -405,6 +448,139 @@ impl Painter {
             }
         }
         self.sync_thumbnails();
+    }
+
+    /// Makes the layout of the scene and a canvas of its size. False without a monitor.
+    fn make_layout(&mut self) -> bool {
+        self.painted.clear();
+        self.layout = self.scene.monitor.as_ref().map(|monitor| Layout::new(&self.scene.settings, &self.scene.entries, monitor));
+        let bounds = self.monitor_bounds();
+        if let Ok(mut shared) = self.shared.lock() {
+            // The map of the overview covers all monitors together, so it makes room only for a dock at an outer edge.
+            let whole = unsafe { (GetSystemMetrics(76), GetSystemMetrics(77), GetSystemMetrics(76) + GetSystemMetrics(78), GetSystemMetrics(77) + GetSystemMetrics(79)) };
+            let is_outer = |edge: Edge| bounds.is_some_and(|bounds| match edge {
+                Edge::Left => bounds.0 <= whole.0,
+                Edge::Top => bounds.1 <= whole.1,
+                Edge::Right => bounds.2 >= whole.2,
+                Edge::Bottom => bounds.3 >= whole.3,
+            });
+            shared.room = self.layout.as_ref().filter(|layout| is_outer(layout.edge)).map(|layout| (layout.edge, MARGIN + layout.thickness));
+        }
+        let Some(layout) = &self.layout else {
+            return false;
+        };
+        if self.canvas.as_ref().is_none_or(|canvas| (canvas.width, canvas.height) != (layout.place.2, layout.place.3)) {
+            self.canvas = Some(Canvas::new(layout.place.2, layout.place.3));
+        }
+        true
+    }
+
+    /// The place of a dragged dock goes before the one of the scene, until the scene has the same or the wait is over.
+    fn place_moved(&mut self) {
+        let Some((spot, monitor, released_at)) = &self.moved else {
+            return;
+        };
+        let is_known = self.scene.settings.edge == spot.edge && self.scene.settings.place == spot.place && self.scene.monitor.as_ref().is_some_and(|known| known.name == monitor.name);
+        if released_at.is_some_and(|at| is_known || at.elapsed() >= PLACED_WAIT) {
+            self.moved = None;
+            return;
+        }
+        (self.scene.settings.edge, self.scene.settings.place, self.scene.monitor) = (spot.edge, spot.place, Some(monitor.clone()));
+    }
+
+    fn is_dragged(&self) -> bool {
+        self.drag.as_ref().is_some_and(|(drag, _)| drag.is_moving)
+    }
+
+    /// The button went down on the dock. A click acts at the release, so a drag can start on an icon too.
+    fn on_press(&mut self, canvas_x: i32, canvas_y: i32) {
+        self.skips_click = false;
+        let is_on_icon = self.entry_at(canvas_x, canvas_y).is_some();
+        if let Some(layout) = self.layout.as_ref().filter(|_| self.reveal.shown) {
+            let drag = DockDrag::new(hand().pointer, is_on_icon, layout);
+            self.drag = Some((drag, crate::workspace_windows::WindowsWorkspaceWindows::default().monitors()));
+            unsafe { SetCapture(self.hwnd) };
+        }
+    }
+
+    fn on_release(&mut self, canvas_x: i32, canvas_y: i32) {
+        // A fast drag can end before the first step saw it.
+        self.follow_drag(hand().pointer);
+        if self.is_dragged() {
+            self.end_drag(true);
+        } else if !std::mem::take(&mut self.skips_click) {
+            self.end_drag(false);
+            self.on_click(canvas_x, canvas_y);
+        }
+        self.skips_click = false;
+    }
+
+    /// The dock itself goes with the pointer, along its edge and from edge to edge, so the user sees where it will be.
+    fn follow_drag(&mut self, pointer: (i32, i32)) {
+        let Some((drag, monitors)) = self.drag.as_mut() else {
+            return;
+        };
+        let was_moving = drag.is_moving;
+        let (settings, entries) = (self.scene.settings, &self.scene.entries);
+        // The place does not change the length.
+        let spot = drag.follow(pointer, monitors, |monitor, edge| Layout::new(&Settings { edge, place: MIDDLE, ..settings }, entries, &monitors[monitor]).panel.1 as i32);
+        let monitor = spot.map(|spot| monitors[spot.monitor].clone());
+        if !was_moving && self.is_dragged() {
+            (self.card, self.hovered) = (None, None);
+            self.end_peek(false);
+            unsafe { SetCursor(LoadCursorW(0, IDC_SIZEALL)) };
+        }
+        if let (Some(spot), Some(monitor)) = (spot, monitor) {
+            if self.moved.as_ref().is_none_or(|(old, _, released_at)| *old != spot || released_at.is_some()) {
+                self.moved = Some((spot, monitor, None));
+                self.place_moved();
+                self.make_layout();
+            }
+        }
+    }
+
+    /// The end of a press. `is_kept` false after a drag: the dock goes back to its old place.
+    fn end_drag(&mut self, is_kept: bool) {
+        let was_dragged = self.is_dragged();
+        if self.drag.take().is_none() {
+            return;
+        }
+        unsafe { ReleaseCapture() };
+        if !was_dragged {
+            return;
+        }
+        match self.moved.as_mut().filter(|_| is_kept) {
+            Some((spot, monitor, released_at)) => {
+                *released_at = Some(Instant::now());
+                let event = bounds_of(monitor).map(|bounds| DockEvent::Placed(*spot, (bounds.0, bounds.1)));
+                if let Some(event) = event {
+                    self.tell(event);
+                }
+            }
+            None => self.moved = None,
+        }
+        // The scene is read again, with its own place or the new one.
+        self.version = u64::MAX;
+    }
+
+    /// Follows a press on the dock. Without the release message, for example when another program took the mouse, the drag ends here.
+    fn look_at_drag(&mut self, hand: Hand) {
+        if self.drag.is_none() {
+            // The wait for the saved place is over.
+            if self.moved.as_ref().is_some_and(|(_, _, released_at)| released_at.is_some_and(|at| at.elapsed() >= PLACED_WAIT)) {
+                self.version = u64::MAX;
+                self.read_scene();
+            }
+            return;
+        }
+        let was_dragged = self.is_dragged();
+        if hand.is_down && !(was_dragged && hand.is_escape) {
+            self.follow_drag(hand.pointer);
+            return;
+        }
+        self.skips_click = was_dragged;
+        self.end_drag(!hand.is_escape);
+        self.read_scene();
     }
 
     /// Stage view: each window has its live picture on the dock while the dock is open. Windows has no picture of a minimized window.
@@ -480,25 +656,26 @@ impl Painter {
     }
 
     fn monitor_bounds(&self) -> Option<(i32, i32, i32, i32)> {
-        let numbers: Vec<i32> = self.scene.monitor.as_ref()?.bounds.split(',').filter_map(|part| part.trim().parse().ok()).collect();
-        (numbers.len() == 4).then(|| (numbers[0], numbers[1], numbers[2], numbers[3]))
+        bounds_of(self.scene.monitor.as_ref()?)
     }
 
     /// One look at the pointer and one frame. Answers true while something moves.
     fn step(&mut self) -> bool {
         self.read_scene();
+        let hand = hand();
+        self.look_at_drag(hand);
+        let is_dragged = self.is_dragged();
         let (Some(layout), Some(bounds)) = (self.layout.clone(), self.monitor_bounds()) else {
             return false;
         };
-        let mut pointer = Point::default();
-        unsafe { GetCursorPos(&mut pointer) };
-        let point = layout.point_of(pointer.x, pointer.y);
+        let pointer = hand.pointer;
+        let point = layout.point_of(pointer.0, pointer.1);
         let panel = self.frame.as_ref().map_or(layout.panel, |frame| frame.panel);
-        let is_inside = self.reveal.shown && layout.is_inside(panel, point, self.hover);
+        let is_inside = self.reveal.shown && !is_dragged && layout.is_inside(panel, point, self.hover);
         let now = self.now();
         // Above the overview the dock stays open, and the map that fills the screen does not keep it away.
         let held = self.scene.enabled && self.scene.held;
-        let look = Look { now, blocked: !self.scene.enabled || (!held && is_full_screen(unsafe { GetForegroundWindow() }, bounds)), at_edge: layout.is_at_edge((pointer.x, pointer.y), bounds), inside: is_inside, menu_open: false };
+        let look = Look { now, blocked: !self.scene.enabled || (!held && is_full_screen(unsafe { GetForegroundWindow() }, bounds)), at_edge: layout.is_at_edge(pointer, bounds), inside: is_inside || is_dragged, menu_open: false };
         if !held {
             self.raised_at = None;
         } else if self.raised_at.is_none_or(|at| at.elapsed() >= Duration::from_millis(RAISE_MS)) {
@@ -536,7 +713,7 @@ impl Painter {
         let frame = layout.frame(&self.scene.entries, self.slide.value(), self.hover, (self.hover > 0.0).then_some(point.0));
         let hovered = if is_inside { frame.cell_at(point.0, layout.gap) } else { None };
         // A new request shows its label also without the pointer.
-        let newest = if hovered.is_none() && now < self.scene.open_until { self.scene.entries.iter().position(|entry| entry.request && entry.window == self.scene.newest && entry.window.is_some()) } else { None };
+        let newest = if hovered.is_none() && !is_dragged && now < self.scene.open_until { self.scene.entries.iter().position(|entry| entry.request && entry.window == self.scene.newest && entry.window.is_some()) } else { None };
         // The card goes when its request ends, or when its window closes, changes its place in the dock or is minimized.
         let wanted = hovered.or(newest).and_then(|place| self.scene.entries.get(place)).map(|entry| (entry.window, entry.minimized));
         if self.card.as_ref().is_some_and(|card| wanted != Some((Some(card.window), card.minimized))) {
@@ -561,7 +738,7 @@ impl Painter {
             self.painted = key;
         }
         self.frame = Some(frame);
-        is_sliding || is_inside || self.hover != 0.0 || jump != 0.0
+        is_sliding || is_inside || self.drag.is_some() || self.hover != 0.0 || jump != 0.0
     }
 
     fn paint(&mut self, layout: &Layout, frame: &Frame, jump: f64, label: Option<usize>) {
@@ -681,7 +858,7 @@ impl Painter {
         let request = self.scene.entries.iter().find(|entry| entry.request && entry.window == self.scene.newest && entry.window.is_some()).filter(|_| is_away);
         let wanted = request.map(|entry| {
             let desk = self.scene.workspace_colors.get(usize::from(entry.workspace).wrapping_sub(1)).copied().flatten().filter(|_| self.scene.settings.desk_color != DeskColor::Off);
-            let place = mark_place(layout.edge, bounds);
+            let place = mark_place(layout.edge, bounds, layout.middle_on_screen());
             (place.0, place.1, desk.or_else(|| entry.window.and_then(|window| self.colors.get(&window)).copied()).unwrap_or(ACCENT))
         });
         if wanted == self.marked {
@@ -698,7 +875,7 @@ impl Painter {
             // Clicks go through it: WS_EX_TRANSPARENT.
             self.mark = unsafe { CreateWindowExW(WS_EX_TOPMOST_STYLE | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED_STYLE | 0x20, wide("STATIC").as_ptr(), wide("Haribol dock mark (Rust)").as_ptr(), WS_POPUP, 0, 0, 1, 1, 0, 0, 0, std::ptr::null()) };
         }
-        let place = mark_place(layout.edge, bounds);
+        let place = mark_place(layout.edge, bounds, layout.middle_on_screen());
         let canvas = Canvas::new(place.2, place.3);
         canvas.clear();
         canvas.fill_round(0.0, 0.0, f64::from(place.2), f64::from(place.3), 2.5, 0xF000_0000 | color);
@@ -793,8 +970,9 @@ impl Painter {
 /// The settings of the dock from the texts of the config section Workspaces.
 pub fn settings_of(get: impl Fn(&str) -> Option<String>) -> Settings {
     let number = |name: &str, default: i32, least: i32, most: i32| get(name).and_then(|text| text.trim().parse::<i32>().ok()).unwrap_or(default).clamp(least, most);
+    let place = get("DockPlace").and_then(|text| text.trim().parse::<f64>().ok()).filter(|percent| percent.is_finite()).map_or(MIDDLE, |percent| (percent * 10.0).round().clamp(0.0, 1000.0) as i32);
     let flag = |name: &str, default: bool| get(name).map_or(default, |text| !matches!(text.trim().to_ascii_lowercase().as_str(), "0" | "false" | ""));
-    Settings { edge: Edge::from_name(&get("DockEdge").unwrap_or_default()), size: number("DockIconSize", 40, 16, 64), auto_hide: flag("DockAutoHide", true), magnify: number("DockMagnify", 150, 100, 300), overview_button: flag("DockOverviewButton", true), is_stage: get("DockView").is_some_and(|view| view.trim().eq_ignore_ascii_case("Stage")), stage_size: number("DockStageSize", 160, 80, 320), stage_delay_ms: number("DockStageDelay", 200, 0, 1000) as u64, desk_color: DeskColor::from_name(&get("DockDeskColor").unwrap_or_default()) }
+    Settings { edge: Edge::from_name(&get("DockEdge").unwrap_or_default()), place, size: number("DockIconSize", 40, 16, 64), auto_hide: flag("DockAutoHide", true), magnify: number("DockMagnify", 150, 100, 300), overview_button: flag("DockOverviewButton", true), is_stage: get("DockView").is_some_and(|view| view.trim().eq_ignore_ascii_case("Stage")), stage_size: number("DockStageSize", 160, 80, 320), stage_delay_ms: number("DockStageDelay", 200, 0, 1000) as u64, desk_color: DeskColor::from_name(&get("DockDeskColor").unwrap_or_default()) }
 }
 
 #[cfg(test)]
@@ -814,11 +992,12 @@ mod tests {
         let settings = settings_of(|name| match name {
             "DockEdge" => Some("Bottom".to_string()),
             "DockIconSize" => Some("200".to_string()),
+            "DockPlace" => Some("12.6".to_string()),
             "DockAutoHide" => Some("0".to_string()),
             "DockView" => Some("stage".to_string()),
             "DockStageSize" => Some("40".to_string()),
             _ => None,
         });
-        assert_eq!(settings, Settings { edge: Edge::Bottom, size: 64, auto_hide: false, magnify: 150, overview_button: true, desk_color: DeskColor::Icon, is_stage: true, stage_size: 80, stage_delay_ms: 200 });
+        assert_eq!(settings, Settings { edge: Edge::Bottom, place: 126, size: 64, auto_hide: false, magnify: 150, overview_button: true, desk_color: DeskColor::Icon, is_stage: true, stage_size: 80, stage_delay_ms: 200 });
     }
 }

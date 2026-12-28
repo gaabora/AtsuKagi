@@ -84,6 +84,16 @@ impl Edge {
         }
     }
 
+    /// The text of the setting `DockEdge`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Edge::Left => "left",
+            Edge::Right => "right",
+            Edge::Top => "top",
+            Edge::Bottom => "bottom",
+        }
+    }
+
     pub fn is_vertical(self) -> bool {
         matches!(self, Edge::Left | Edge::Right)
     }
@@ -92,6 +102,8 @@ impl Edge {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub edge: Edge,
+    /// The place along the edge from 0 (left or top end) to 1000 (the other end). 500 is the middle. The setting `DockPlace` has it in percent.
+    pub place: i32,
     /// The size of an icon in pixels.
     pub size: i32,
     pub auto_hide: bool,
@@ -169,13 +181,113 @@ impl Layout {
     }
 }
 
+/// `Settings::place` for the middle of the edge.
+pub const MIDDLE: i32 = 500;
+/// A dragged dock this near to the middle of its edge goes to the middle, in pixels.
+const MIDDLE_SNAP: f64 = 6.0;
+/// The pointer moves this far with the button down before the dock goes with it. More on an icon, so a click with a small move stays a click.
+const DRAG_START: i32 = 6;
+const DRAG_START_ON_ICON: i32 = 16;
+/// Another edge gets the dock when the pointer is nearer to it by this many pixels, so the dock does not jump in a corner.
+const EDGE_HOLD: i32 = 40;
+
+/// The middle of a panel of this length on an edge of this length. The panel keeps the margin at both ends.
+fn middle_of(place: i32, extent: i32, length: i32) -> f64 {
+    let room = extent - length - 2 * MARGIN;
+    if room <= 0 || place == MIDDLE {
+        return f64::from(extent) / 2.0;
+    }
+    f64::from(MARGIN) + f64::from(length) / 2.0 + f64::from(room) * f64::from(place.clamp(0, 1000)) / 1000.0
+}
+
+/// The other way: the place for a panel with this middle, or the middle of the edge when it is near.
+fn place_of(middle: f64, extent: i32, length: i32) -> i32 {
+    let room = extent - length - 2 * MARGIN;
+    if room <= 0 || (middle - f64::from(extent) / 2.0).abs() <= MIDDLE_SNAP {
+        return MIDDLE;
+    }
+    round((middle - f64::from(MARGIN) - f64::from(length) / 2.0) / f64::from(room) * 1000.0).clamp(0, 1000)
+}
+
+/// Left, top, right and bottom of the whole monitor.
+pub fn bounds_of(monitor: &Monitor) -> Option<(i32, i32, i32, i32)> {
+    let numbers: Vec<i32> = monitor.bounds.split(',').filter_map(|part| part.trim().parse().ok()).collect();
+    (numbers.len() == 4).then(|| (numbers[0], numbers[1], numbers[2], numbers[3]))
+}
+
+/// The monitor at this point of the screen.
+pub fn monitor_at(monitors: &[Monitor], point: (i32, i32)) -> Option<usize> {
+    monitors.iter().position(|monitor| bounds_of(monitor).is_some_and(|(left, top, right, bottom)| point.0 >= left && point.0 < right && point.1 >= top && point.1 < bottom))
+}
+
+/// The monitor of the dock: the one of the setting `DockMonitor`, else the primary one. A monitor that is gone keeps its setting and gets the dock back when it returns.
+pub fn monitor_for<'a>(monitors: &'a [Monitor], name: &str) -> Option<&'a Monitor> {
+    let named = monitors.iter().find(|monitor| !name.trim().is_empty() && monitor.name.eq_ignore_ascii_case(name.trim()));
+    named.or_else(|| monitors.iter().find(|monitor| monitor.primary)).or(monitors.first())
+}
+
+/// Where a dragged dock is: the number of the monitor in the list, the edge, and `Settings::place`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Spot {
+    pub monitor: usize,
+    pub edge: Edge,
+    pub place: i32,
+}
+
+impl Spot {
+    /// The text of the setting `DockPlace`: percent with one decimal.
+    pub fn percent(&self) -> String {
+        format!("{}", f64::from(self.place) / 10.0)
+    }
+}
+
+/// The user holds the dock with the mouse.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DockDrag {
+    start: (i32, i32),
+    threshold: i32,
+    /// From the middle of the panel to the pointer, along the edge.
+    grab: f64,
+    edge: Edge,
+    pub is_moving: bool,
+}
+
+impl DockDrag {
+    pub fn new(pointer: (i32, i32), is_on_icon: bool, layout: &Layout) -> DockDrag {
+        let grab = f64::from(if layout.edge.is_vertical() { pointer.1 } else { pointer.0 } - layout.middle_on_screen());
+        DockDrag { start: pointer, threshold: if is_on_icon { DRAG_START_ON_ICON } else { DRAG_START }, grab, edge: layout.edge, is_moving: false }
+    }
+
+    /// Where the dock is for this pointer. None before the drag starts, and outside all monitors. `length_at`: the length of the panel on this monitor at this edge.
+    pub fn follow(&mut self, pointer: (i32, i32), monitors: &[Monitor], length_at: impl Fn(usize, Edge) -> i32) -> Option<Spot> {
+        self.is_moving |= (pointer.0 - self.start.0).abs().max((pointer.1 - self.start.1).abs()) >= self.threshold;
+        let monitor = monitor_at(monitors, pointer).filter(|_| self.is_moving)?;
+        let (left, top, right, bottom) = bounds_of(&monitors[monitor])?;
+        let away = |edge: Edge| match edge {
+            Edge::Left => pointer.0 - left,
+            Edge::Right => right - 1 - pointer.0,
+            Edge::Top => pointer.1 - top,
+            Edge::Bottom => bottom - 1 - pointer.1,
+        };
+        let nearest = [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom].into_iter().min_by_key(|edge| away(*edge))?;
+        if away(nearest) + EDGE_HOLD < away(self.edge) {
+            self.edge = nearest;
+        }
+        let (area, length) = (monitors[monitor].work_area, length_at(monitor, self.edge));
+        let (along, extent) = if self.edge.is_vertical() { (pointer.1 - area.top, area.height) } else { (pointer.0 - area.left, area.width) };
+        // At another edge the panel can be shorter. The pointer stays over it.
+        let grab = self.grab.clamp(-f64::from(length) / 2.0, f64::from(length) / 2.0);
+        Some(Spot { monitor, edge: self.edge, place: place_of(f64::from(along) - grab, extent, length) })
+    }
+}
+
 /// The size of the mark at the edge while requests wait and the dock is away: along the edge and away from it.
 pub const MARK: (i32, i32) = (80, 5);
 
-/// The place of the mark: the middle of the edge of the monitor. `bounds` has left, top, right and bottom.
-pub fn mark_place(edge: Edge, bounds: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
+/// The place of the mark at the edge of the monitor. `middle`: the middle of the dock on the screen, along the edge. `bounds` has left, top, right and bottom.
+pub fn mark_place(edge: Edge, bounds: (i32, i32, i32, i32), middle: i32) -> (i32, i32, i32, i32) {
     let (width, height) = if edge.is_vertical() { (MARK.1, MARK.0) } else { MARK };
-    let (middle_x, middle_y) = (bounds.0 + (bounds.2 - bounds.0 - width) / 2, bounds.1 + (bounds.3 - bounds.1 - height) / 2);
+    let (middle_x, middle_y) = ((middle - width / 2).min(bounds.2 - width).max(bounds.0), (middle - height / 2).min(bounds.3 - height).max(bounds.1));
     match edge {
         Edge::Top => (middle_x, bounds.1, width, height),
         Edge::Bottom => (middle_x, bounds.3 - height, width, height),
@@ -268,7 +380,7 @@ pub fn tile_of(workspace: u8) -> Option<(u8, u8)> {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { edge: Edge::Left, size: 40, auto_hide: true, magnify: 150, overview_button: true, desk_color: DeskColor::Icon, is_stage: false, stage_size: 160, stage_delay_ms: 200 }
+        Settings { edge: Edge::Left, place: MIDDLE, size: 40, auto_hide: true, magnify: 150, overview_button: true, desk_color: DeskColor::Icon, is_stage: false, stage_size: 160, stage_delay_ms: 200 }
     }
 }
 
@@ -416,6 +528,8 @@ pub struct Layout {
     pub place: (i32, i32, i32, i32),
     /// The panel at rest, along the edge: start and length.
     pub panel: (f64, f64),
+    /// The middle of the panel on the canvas, along the edge. Near an end of the screen it is not the middle of the canvas.
+    pub middle: f64,
     /// The middle of each icon at rest, along the edge.
     pub rest: Vec<f64>,
 }
@@ -512,15 +626,20 @@ impl Layout {
         let along = (rest_length + round(f64::from(size) * (grow - 1.0) * 2.6) + if is_vertical { 40 } else { LABEL_WIDTH }).min(if is_vertical { area.height } else { area.width });
         let away = MARGIN + thickness + round(f64::from(size) * (grow - 1.0)) + round(f64::from(size) * 0.6) + 12 + if is_vertical { LABEL_WIDTH } else { LABEL_HEIGHT + 8 };
         let (width, height) = if is_vertical { (away, along) } else { (along, away) };
+        let extent = if is_vertical { area.height } else { area.width };
+        // The canvas goes with the panel, but not beyond the screen.
+        let wanted = (middle_of(settings.place, extent, rest_length) - f64::from(along) / 2.0).floor() as i32;
+        let start = wanted.min(extent - along).max(0);
+        let middle = f64::from(along) / 2.0 + f64::from(wanted - start);
         let place = match edge {
-            Edge::Top => (area.left + (area.width - width) / 2, area.top, width, height),
-            Edge::Bottom => (area.left + (area.width - width) / 2, area.top + area.height - height, width, height),
-            Edge::Right => (area.left + area.width - width, area.top + (area.height - height) / 2, width, height),
-            Edge::Left => (area.left, area.top + (area.height - height) / 2, width, height),
+            Edge::Top => (area.left + start, area.top, width, height),
+            Edge::Bottom => (area.left + start, area.top + area.height - height, width, height),
+            Edge::Right => (area.left + area.width - width, area.top + start, width, height),
+            Edge::Left => (area.left, area.top + start, width, height),
         };
-        let rest_start = f64::from(along - rest_length) / 2.0;
+        let rest_start = middle - f64::from(rest_length) / 2.0;
         rest.iter_mut().for_each(|middle| *middle += rest_start);
-        Layout { edge, size, grow, pad, gap, separator, thickness, radius: if is_stage { 14 } else { round(f64::from(thickness) * 0.3) }, is_stage, picture, along, away, place, panel: (rest_start, f64::from(rest_length)), rest }
+        Layout { edge, size, grow, pad, gap, separator, thickness, radius: if is_stage { 14 } else { round(f64::from(thickness) * 0.3) }, is_stage, picture, along, away, place, panel: (rest_start, f64::from(rest_length)), middle, rest }
     }
 
     /// A box given along the edge and away from it, on the canvas.
@@ -538,6 +657,11 @@ impl Layout {
         let panel = self.canvas_box(self.panel.0, f64::from(MARGIN), self.panel.1, f64::from(self.thickness));
         let (left, top) = (self.place.0 + round(panel.left), self.place.1 + round(panel.top));
         (left, top, left + round(panel.width), top + round(panel.height))
+    }
+
+    /// The middle of the panel on the screen, along the edge.
+    pub fn middle_on_screen(&self) -> i32 {
+        (if self.edge.is_vertical() { self.place.1 } else { self.place.0 }) + round(self.middle)
     }
 
     /// A point of the screen as (along, away) on the canvas.
@@ -569,7 +693,9 @@ impl Layout {
         let sizes: Vec<f64> = (0..entries.len().min(self.rest.len())).map(grown).collect();
         let separators = (0..sizes.len()).filter(|place| starts_group(entries, *place)).count();
         let total = if sizes.is_empty() { self.panel.1 } else { 2.0 * pad + sizes.iter().sum::<f64>() + gap * (sizes.len() - 1) as f64 + f64::from(self.separator) * separators as f64 };
-        let start = (f64::from(self.along) - total) / 2.0;
+        // Icons that grow near an end of the screen make the panel longer only towards the other side.
+        let free = f64::from(self.along) - total;
+        let start = if free < 0.0 { free / 2.0 } else { (self.middle - total / 2.0).clamp(0.0, free) };
         let away = f64::from(MARGIN) - (1.0 - slide) * (f64::from(MARGIN + self.thickness) + size * self.grow);
         let mut frame = Frame { panel: (start, total), away, fade: (slide * 1.6).clamp(0.0, 1.0), icons: Vec::new(), lines: Vec::new() };
         let mut cursor = start + pad;
@@ -743,6 +869,68 @@ mod tests {
         assert_eq!((bottom.along, bottom.away, bottom.place), (527, 130, ((1920 - 527) / 2, 1040 - 130, 527, 130)));
         assert_eq!(bottom.panel_on_screen().3, 1040 - 4, "the panel keeps the margin to the edge");
     }
+
+    fn two_monitors() -> Vec<Monitor> {
+        let monitor = |name: &str, left: i32, width: i32, height: i32, primary| Monitor { name: name.to_string(), bounds: format!("{left},0,{},{height}", left + width), work_area: Rect { left, top: 0, width, height: height - 40 }, primary };
+        vec![monitor("ONE", 0, 1920, 1080, true), monitor("TWO", 1920, 1280, 1024, false)]
+    }
+
+    #[test]
+    fn the_dock_is_anywhere_along_its_edge_and_stays_on_the_screen() {
+        let (monitors, entries) = (two_monitors(), Order::default().entries(&[placed(1, 1, 1), placed(2, 2, 1)], 1, None, &[], true));
+        for edge in [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom] {
+            for (place, monitor) in [0, 130, 500, 870, 1000].into_iter().flat_map(|place| monitors.iter().map(move |monitor| (place, monitor))) {
+                let layout = Layout::new(&Settings { edge, place, ..Settings::default() }, &entries, monitor);
+                let (area, panel) = (monitor.work_area, layout.panel_on_screen());
+                assert!(layout.place.0 >= area.left && layout.place.1 >= area.top && layout.place.0 + layout.place.2 <= area.left + area.width && layout.place.1 + layout.place.3 <= area.top + area.height, "{edge:?} {place}");
+                let (start, end, first, last) = if edge.is_vertical() { (panel.1, panel.3, area.top, area.top + area.height) } else { (panel.0, panel.2, area.left, area.left + area.width) };
+                match place {
+                    0 => assert_eq!(start, first + MARGIN),
+                    1000 => assert!((end - (last - MARGIN)).abs() <= 1),
+                    500 => assert!(((start + end) / 2 - (first + last) / 2).abs() <= 1),
+                    _ => assert!(start > first + MARGIN && end < last - MARGIN),
+                }
+                // The way back gives the same place, and grown icons stay on the canvas.
+                let (middle, extent) = (f64::from(start + end) / 2.0 - f64::from(first), last - first);
+                assert!((place_of(middle, extent, end - start) - place).abs() <= 2, "{edge:?} {place}");
+                let grown = layout.frame(&entries, 1.0, 1.0, Some(layout.rest[0]));
+                assert!(grown.panel.0 >= 0.0 && grown.panel.0 + grown.panel.1 <= f64::from(layout.along));
+            }
+        }
+        assert_eq!(middle_of(0, 100, 200), 50.0, "a dock that is longer than the edge is in the middle");
+    }
+
+    #[test]
+    fn a_drag_takes_the_dock_to_the_nearest_edge_of_the_monitor_under_the_pointer() {
+        let monitors = two_monitors();
+        let entries = Order::default().entries(&[placed(1, 1, 1)], 1, None, &[], true);
+        let layout = Layout::new(&Settings::default(), &entries, &monitors[0]);
+        let middle = layout.middle_on_screen();
+        let length = |_: usize, _: Edge| 200;
+        let mut drag = DockDrag::new((30, middle + 50), false, &layout);
+        assert_eq!(drag.follow((33, middle + 54), &monitors, length), None, "a small move is a click");
+        let first = drag.follow((36, middle + 54), &monitors, length).unwrap();
+        assert_eq!((first.monitor, first.edge, first.place), (0, Edge::Left, MIDDLE), "near the middle it stays there");
+        assert!(drag.follow((36, middle + 58), &monitors, length).is_some_and(|spot| spot.place > MIDDLE && spot.place < 520), "a place just beside the middle is possible");
+        assert!(drag.follow((30, middle + 250), &monitors, length).unwrap().place > 600);
+        assert_eq!(drag.follow((30, 0), &monitors, length).map(|spot| (spot.edge, spot.place)), Some((Edge::Left, 0)), "no jump in the corner");
+        assert_eq!(drag.follow((500, 60), &monitors, length).map(|spot| spot.edge), Some(Edge::Top));
+        assert_eq!(drag.follow((1008, 900), &monitors, length).map(|spot| (spot.edge, spot.place)), Some((Edge::Bottom, MIDDLE)), "50 pixels from the middle of the panel, as at the press: 958 is near 960");
+        assert_eq!(drag.follow((3190, 500), &monitors, length).map(|spot| (spot.monitor, spot.edge)), Some((1, Edge::Right)));
+        assert_eq!(drag.follow((3190, 1060), &monitors, length), None, "below the smaller monitor");
+        let mut on_icon = DockDrag::new((30, middle), true, &layout);
+        assert!(on_icon.follow((30, middle + 12), &monitors, length).is_none() && on_icon.follow((30, middle + 16), &monitors, length).is_some());
+        assert_eq!(Spot { monitor: 0, edge: Edge::Left, place: 126 }.percent(), "12.6");
+    }
+
+    #[test]
+    fn a_monitor_that_is_gone_gives_the_dock_to_the_primary_one() {
+        let monitors = two_monitors();
+        let name_for = |name: &str| monitor_for(&monitors, name).map(|monitor| monitor.name.clone()).unwrap_or_default();
+        assert_eq!((name_for("two"), name_for(""), name_for("THREE")), ("TWO".to_string(), "ONE".to_string(), "ONE".to_string()));
+        assert_eq!((Edge::from_name(Edge::Right.name()), Edge::from_name(Edge::Top.name()), Edge::from_name(Edge::Bottom.name()), Edge::from_name(Edge::Left.name())), (Edge::Right, Edge::Top, Edge::Bottom, Edge::Left));
+    }
+
     #[test]
     fn the_menu_of_an_icon_has_the_commands_of_its_window() {
         let names: Vec<String> = ["Mail", "", "Code"].iter().map(|name| name.to_string()).collect();
@@ -770,7 +958,7 @@ mod tests {
         // Workspace 1 is above the middle, and the others go around it with the clock.
         assert_eq!((tile_of(1), tile_of(3), tile_of(5), tile_of(8)), (Some((1, 0)), Some((2, 1)), Some((1, 2)), Some((0, 0))));
         assert_eq!((tile_of(0), tile_of(9)), (None, None));
-        assert_eq!((mark_place(Edge::Left, (0, 0, 1920, 1080)), mark_place(Edge::Bottom, (0, 0, 1920, 1080))), ((0, 500, 5, 80), (920, 1075, 80, 5)));
+        assert_eq!((mark_place(Edge::Left, (0, 0, 1920, 1080), 540), mark_place(Edge::Bottom, (0, 0, 1920, 1080), 1910)), ((0, 500, 5, 80), (1840, 1075, 80, 5)));
         assert_eq!((DeskColor::from_name("Dock"), DeskColor::from_name(" off "), DeskColor::from_name(""), DeskColor::from_name("Icon")), (DeskColor::Dock, DeskColor::Off, DeskColor::Icon, DeskColor::Icon));
     }
 }
