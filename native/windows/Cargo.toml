@@ -12,6 +12,10 @@ name = "window-probe"
 path = "src/bin/window_probe.rs"
 
 [[bin]]
+name = "device-order"
+path = "src/bin/device_order.rs"
+
+[[bin]]
 name = "haribol"
 path = "src/bin/haribol.rs"
 

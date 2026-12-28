@@ -209,6 +209,9 @@ pub fn run_input() -> (Vec<String>, bool) {
         Err(problem) => passed &= check(&mut lines, "live", false, problem),
     }
     passed &= check_order(&mut lines);
+    // No device has this number, so the measurement must start, end and show no key.
+    let quiet = crate::device_order::measure("FFFF:FFFF", Duration::from_millis(300));
+    passed &= check(&mut lines, "order: the measurement for one device shows nothing of the others", quiet.as_ref().is_ok_and(|report| report.len() == 2 && report.iter().all(|line| line.contains(": 0 seen"))), format!("{quiet:?}"));
     (lines, passed)
 }
 

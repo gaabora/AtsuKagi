@@ -144,6 +144,7 @@ Why no hook blocks the keys of one device on Windows (checked on 2026-12-28, Win
 - To pass the first event and hold back the next ones is no protection: the press already reached the program, and a missing release leaves a key down.
 - `WH_KEYBOARD` runs later, but it needs a DLL in every program, does not reach programs with higher rights, and must delay each key of the main keyboard to wait for the source.
 - `RIDEV_NOLEGACY` counts only for the program that sets it. Windows opens keyboards for itself alone, so their reports cannot be read directly.
+- Two cases can be different, and nobody has measured them with a real device yet: a key after a modifier key of the device (Win+D of a mouse), because Raw Input can tell of the modifier before the hook gets the key, and a media key, because the report of the device can come before the key. `device-order 3151:3020 [seconds]` (`windows/src/device_order.rs`) measures both: it holds no key back and shows only keys that belong to the chosen device. Build no blocking before the user ran it. A limit stays in any case: a key that another keyboard sends while the device holds its modifier looks the same to the hook.
 - What works without a driver: raw mode for the K20, and for other devices keys that no other keyboard has (F13 to F24, set in the firmware or the program of the device) with a normal hotkey of Haribol. Such a key belongs to the hotkeys then: Device Input does not see it.
 
 Linux (not written):
@@ -171,6 +172,7 @@ cargo test
 cargo run --release --bin haribol -- --config ..\config.ini
 cargo run --release --bin selftest
 cargo run --release --bin window-probe -- 30
+cargo run --release --bin device-order -- 3151:3020 30
 ```
 
 - `cargo test` changes nothing on the desktop: the tests of `windows/` only check tables and sizes and install no hook.

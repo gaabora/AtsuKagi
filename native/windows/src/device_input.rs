@@ -25,7 +25,7 @@ const MOST_REPORTS: usize = 32;
 const SKIPPED_SHOWN: usize = 5;
 
 const HWND_MESSAGE: isize = -3;
-const WM_INPUT: u32 = 0x00FF;
+pub(crate) const WM_INPUT: u32 = 0x00FF;
 const WM_INPUT_DEVICE_CHANGE: u32 = 0x00FE;
 const WM_APP_REFRESH: u32 = 0x8001;
 const RID_INPUT: u32 = 0x1000_0003;
@@ -106,8 +106,39 @@ fn is_remote() -> bool {
     unsafe { GetSystemMetrics(SM_REMOTESESSION) != 0 }
 }
 
+/// The number of the device, its events, and a sentence when a part was left out.
+type Packet = (isize, Vec<Input>, Option<String>);
+
+/// A hidden window that gets Raw Input for its thread.
+pub(crate) fn message_window() -> Result<isize, String> {
+    let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+    let window = unsafe { CreateWindowExW(0, class.as_ptr(), std::ptr::null(), 0, 0, 0, 0, 0, HWND_MESSAGE, 0, 0, std::ptr::null()) };
+    if window == 0 { Err(windows_error("Windows made no window for the device input")) } else { Ok(window) }
+}
+
+/// Sends one kind of Raw Input of this program to the window, also while another program has the focus. None ends it.
+pub(crate) fn listen(page: u16, usage: u16, window: Option<isize>) -> bool {
+    let entry = Registration { page, usage, flags: if window.is_some() { RIDEV_INPUTSINK } else { RIDEV_REMOVE }, window: window.unwrap_or(0) };
+    unsafe { RegisterRawInputDevices(&entry, 1, std::mem::size_of::<Registration>() as u32) != 0 }
+}
+
+/// Reads the packet of one message WM_INPUT.
+pub(crate) fn read_message(input: isize) -> Option<Packet> {
+    let mut size = 0;
+    if unsafe { GetRawInputData(input, RID_INPUT, std::ptr::null_mut(), &mut size, HEADER as u32) } == FAILED {
+        return None;
+    }
+    // Numbers of 64 bits, because the header has a pointer.
+    let mut words = vec![0u64; (size as usize).div_ceil(8)];
+    let read = unsafe { GetRawInputData(input, RID_INPUT, words.as_mut_ptr().cast(), &mut size, HEADER as u32) };
+    if read == FAILED {
+        return None;
+    }
+    read_packet(unsafe { std::slice::from_raw_parts(words.as_ptr().cast::<u8>(), (read as usize).min(words.len() * 8)) })
+}
+
 /// Reads one packet of Raw Input: the number of the device, its events, and a sentence when a part was left out.
-fn read_packet(packet: &[u8]) -> Option<(isize, Vec<Input>, Option<String>)> {
+fn read_packet(packet: &[u8]) -> Option<Packet> {
     let unit = |place: usize| packet.get(place..place + 2).map(|bytes| u16::from_le_bytes([bytes[0], bytes[1]]));
     let number = |place: usize| packet.get(place..place + 4).map(|bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]));
     let device = isize::from_le_bytes(packet.get(8..16)?.try_into().ok()?);
@@ -146,7 +177,7 @@ struct RawDevice {
     name: String,
 }
 
-fn raw_path(handle: isize) -> Result<String, String> {
+pub(crate) fn raw_path(handle: isize) -> Result<String, String> {
     let mut length = 0;
     if unsafe { GetRawInputDeviceInfoW(handle, RIDI_DEVICENAME, std::ptr::null_mut(), &mut length) } == FAILED {
         return Err(windows_error("no name"));
@@ -306,18 +337,7 @@ impl Watcher {
     }
 
     fn on_input(&self, input: isize) {
-        let mut size = 0;
-        if unsafe { GetRawInputData(input, RID_INPUT, std::ptr::null_mut(), &mut size, HEADER as u32) } == FAILED {
-            return;
-        }
-        // Numbers of 64 bits, because the header has a pointer.
-        let mut words = vec![0u64; (size as usize).div_ceil(8)];
-        let read = unsafe { GetRawInputData(input, RID_INPUT, words.as_mut_ptr().cast(), &mut size, HEADER as u32) };
-        if read == FAILED {
-            return;
-        }
-        let bytes = unsafe { std::slice::from_raw_parts(words.as_ptr().cast::<u8>(), (read as usize).min(words.len() * 8)) };
-        let Some((handle, inputs, problem)) = read_packet(bytes) else { return };
+        let Some((handle, inputs, problem)) = read_message(input) else { return };
         // Input that a program sends has no device.
         let Some(device) = self.raw.get(&handle) else { return };
         let (tick, wants_movement) = (tick(), self.wants_movement.load(Ordering::Relaxed));
@@ -461,12 +481,10 @@ impl WindowsDevices {
         let (ready_sender, ready) = mpsc::channel::<Result<u32, String>>();
         let (thread_tell, movement) = (tell.clone(), wants_movement.clone());
         let thread = std::thread::spawn(move || {
-            let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
-            let window = unsafe { CreateWindowExW(0, class.as_ptr(), std::ptr::null(), 0, 0, 0, 0, 0, HWND_MESSAGE, 0, 0, std::ptr::null()) };
-            if window == 0 {
-                let _ = ready_sender.send(Err(windows_error("Windows made no window for the device input")));
-                return;
-            }
+            let window = match message_window() {
+                Ok(window) => window,
+                Err(problem) => return drop(ready_sender.send(Err(problem))),
+            };
             let _ = ready_sender.send(Ok(unsafe { GetCurrentThreadId() }));
             Watcher { window, tell: thread_tell, raw: HashMap::new(), hid: BTreeMap::new(), identities: HashMap::new(), registered: BTreeSet::new(), shown: None, wants_movement: movement }.run();
         });
@@ -546,13 +564,8 @@ impl K20Port for WindowsK20 {
 
 /// Notes when Raw Input tells of a key, for the self test. It works on this thread for the given time, and also sees keys that a program sends.
 pub(crate) fn times_of_key(wanted: u16, ready: mpsc::Sender<()>, time: Duration) -> Result<Vec<Instant>, String> {
-    let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
-    let window = unsafe { CreateWindowExW(0, class.as_ptr(), std::ptr::null(), 0, 0, 0, 0, 0, HWND_MESSAGE, 0, 0, std::ptr::null()) };
-    if window == 0 {
-        return Err(windows_error("Windows made no window for the keys"));
-    }
-    let register = |flags: u32, window: isize| unsafe { RegisterRawInputDevices(&Registration { page: 1, usage: 6, flags, window }, 1, std::mem::size_of::<Registration>() as u32) } != 0;
-    if !register(RIDEV_INPUTSINK, window) {
+    let window = message_window()?;
+    if !listen(1, 6, Some(window)) {
         let problem = windows_error("Windows gives no keys");
         unsafe { DestroyWindow(window) };
         return Err(problem);
@@ -562,17 +575,14 @@ pub(crate) fn times_of_key(wanted: u16, ready: mpsc::Sender<()>, time: Duration)
     while Instant::now() < end {
         unsafe { MsgWaitForMultipleObjects(0, std::ptr::null(), 0, end.saturating_duration_since(Instant::now()).as_millis() as u32 + 1, QS_ALLINPUT) };
         while unsafe { PeekMessageW(&mut message, 0, 0, 0, PM_REMOVE) } != 0 {
-            let (now, mut words, mut size) = (Instant::now(), [0u64; 8], 64);
-            if message.message == WM_INPUT && unsafe { GetRawInputData(message.lparam, RID_INPUT, words.as_mut_ptr().cast(), &mut size, HEADER as u32) } != FAILED {
-                let bytes = unsafe { std::slice::from_raw_parts(words.as_ptr().cast::<u8>(), 64) };
-                if read_packet(bytes).is_some_and(|(_, inputs, _)| matches!(inputs[..], [Input::Key { code, .. }] if code == wanted)) {
-                    times.push(now);
-                }
+            let now = Instant::now();
+            if message.message == WM_INPUT && read_message(message.lparam).is_some_and(|(_, inputs, _)| matches!(inputs[..], [Input::Key { code, .. }] if code == wanted)) {
+                times.push(now);
             }
             unsafe { DispatchMessageW(&message) };
         }
     }
-    register(RIDEV_REMOVE, 0);
+    listen(1, 6, None);
     unsafe { DestroyWindow(window) };
     Ok(times)
 }

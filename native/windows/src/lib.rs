@@ -11,6 +11,7 @@ pub mod color_pick_window;
 pub mod config_watch;
 pub mod data_protection;
 pub mod device_input;
+pub mod device_order;
 pub mod device_page;
 pub mod dock_window;
 pub mod drag_feedback;
