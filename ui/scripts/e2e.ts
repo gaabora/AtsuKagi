@@ -619,7 +619,7 @@ async function main(): Promise<void> {
     if (await page.click(stickyKey, "WinDrag: Sticky resize modifier")) {
       await waitFor(() => page.eval<boolean>(`!!document.querySelector(".recorder")`), "recorder for the held key");
       await page.click(`[...document.querySelectorAll(".recorder button")].find(button => button.getAttribute("aria-label") === "Manual Setup")`, "Held key: Manual Setup tab");
-      await page.click(`[...document.querySelectorAll(".recorder-manual button")].find(button => button.textContent.trim() === "RCtrl")`, "Held key: RCtrl");
+      await page.click(`document.querySelector('.recorder-manual button[data-key="RCtrl"]')`, "Held key: RCtrl");
       await page.click(`[...document.querySelectorAll(".recorder button")].find(button => button.textContent.trim() === "Save")`, "Held key: Save");
       await sleep(400);
       const value = await page.eval<string>(`document.querySelector('.setting-row[data-field-key="StickyResizeModifier"] .hotkey-control')?.dataset.hotkey ?? ""`);

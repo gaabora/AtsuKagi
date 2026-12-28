@@ -3,25 +3,49 @@
 // media and browser keys, and all mouse buttons with the four wheel directions.
 import { humanizeKeyName } from "../settings/hotkeys";
 
-export interface PickerKey { value: string; cap: string; name: string; wide?: number }
-export interface PickerBlock { id: string; label: string; rows: PickerKey[][]; note?: string }
+/**
+ * One key. wide is the width in the small blocks (1 is one key). units is the width on the full keyboard (KeyboardBoard.svelte), in key units:
+ * every row of the full keyboard is 15 units, so the left and right edges are even. gap is an empty place, not a key. modifier marks Ctrl, Alt, Shift and Win.
+ */
+export interface PickerKey { value: string; cap: string; name: string; wide?: number; units?: number; gap?: boolean; modifier?: boolean }
+export interface PickerBlock { id: string; label: string; rows: PickerKey[][]; note?: string; board?: boolean }
 
 const key = (value: string, cap = value, name = "", wide?: number): PickerKey => ({ value, cap, name: name || humanizeKeyName(value), wide });
 const keys = (values: string) => values.split(" ").map(value => key(value));
+const sized = (entry: PickerKey, units: number): PickerKey => ({ ...entry, units });
+const gap = (units: number, id: string): PickerKey => ({ value: `gap-${id}`, cap: "", name: "", units, gap: true });
+const modifierKey = (value: string, cap: string, name: string, units: number): PickerKey => ({ value, cap, name, units, modifier: true });
+
+/** The rows of a full compact keyboard (ANSI), 15 units each. Ctrl, Win, Alt and Shift are in their places on both sides. */
+export const BOARD_ROWS: PickerKey[][] = [
+  [key("`", "`", "Backtick"), ...keys("1 2 3 4 5 6 7 8 9 0"), key("-", "-", "Minus"), key("=", "=", "Equals"), sized(key("Backspace", "Bksp", "Backspace"), 2)],
+  [sized(key("Tab", "Tab", "Tab"), 1.5), ...keys("Q W E R T Y U I O P"), key("[", "[", "Left bracket"), key("]", "]", "Right bracket"), sized(key("\\", "\\", "Backslash"), 1.5)],
+  [sized(key("CapsLock", "Caps", "Caps Lock"), 1.75), ...keys("A S D F G H J K L"), key(";", ";", "Semicolon"), key("'", "'", "Quote"), sized(key("Enter", "Enter", "Enter"), 2.25)],
+  [modifierKey("LShift", "Shift", "Left Shift", 2.25), ...keys("Z X C V B N M"), key(",", ",", "Comma"), key(".", ".", "Period"), key("/", "/", "Slash"), modifierKey("RShift", "Shift", "Right Shift", 2.75)],
+  [modifierKey("LCtrl", "Ctrl", "Left Ctrl", 1.25), modifierKey("LWin", "Win", "Left Win", 1.25), modifierKey("LAlt", "Alt", "Left Alt", 1.25), sized(key("Space", "Space", "Space"), 6.25), modifierKey("RAlt", "Alt", "Right Alt", 1.25), modifierKey("RWin", "Win", "Right Win", 1.25), sized(key("AppsKey", "Menu", "Context Menu key"), 1.25), modifierKey("RCtrl", "Ctrl", "Right Ctrl", 1.25)],
+];
+
+/** Escape and F1-F12 above the full keyboard, in groups of four as on a real keyboard. */
+export const BOARD_FUNCTION_ROW: PickerKey[] = [
+  sized(key("Esc", "Esc", "Escape"), 1), gap(1, "esc"), ...keys("F1 F2 F3 F4"), gap(0.5, "f4"), ...keys("F5 F6 F7 F8"), gap(0.5, "f8"), ...keys("F9 F10 F11 F12"),
+];
+
+/** Only the modifier keys, in their places, for the small blocks (F keys, mouse and others). */
+export const BOARD_MODIFIER_ROW: PickerKey[] = [
+  modifierKey("LShift", "Shift", "Left Shift", 2.25), modifierKey("LCtrl", "Ctrl", "Left Ctrl", 1.25), modifierKey("LWin", "Win", "Left Win", 1.25), modifierKey("LAlt", "Alt", "Left Alt", 1.25), gap(2.5, "middle"),
+  modifierKey("RAlt", "Alt", "Right Alt", 1.25), modifierKey("RWin", "Win", "Right Win", 1.25), modifierKey("RCtrl", "Ctrl", "Right Ctrl", 1.25), modifierKey("RShift", "Shift", "Right Shift", 2.75),
+];
+
+/** The width of a key on the full keyboard. A key without units is one unit. */
+export const unitsOf = (entry: PickerKey) => entry.units ?? 1;
 
 const NUMPAD_NAMES: Record<string, string> = { NumpadDiv: "/", NumpadMult: "*", NumpadSub: "-", NumpadAdd: "+", NumpadDot: ".", NumpadEnter: "Enter" };
 const numpad = (value: string, cap: string, wide?: number) => key(value, cap, value.replace(/^Numpad(.+)$/, (_, rest) => `NumPad ${NUMPAD_NAMES[value] ?? rest}`), wide);
 
 export const PICKER_BLOCKS: PickerBlock[] = [
   {
-    id: "main", label: "Keys",
-    rows: [
-      [key("`", "`", "Backtick"), ...keys("1 2 3 4 5 6 7 8 9 0"), key("-", "-", "Minus"), key("=", "=", "Equals"), key("Backspace", "Bksp", "Backspace", 1.6)],
-      [key("Tab", "Tab", "Tab", 1.4), ...keys("Q W E R T Y U I O P"), key("[", "[", "Left bracket"), key("]", "]", "Right bracket"), key("\\", "\\", "Backslash", 1.2)],
-      [key("CapsLock", "Caps", "Caps Lock", 1.7), ...keys("A S D F G H J K L"), key(";", ";", "Semicolon"), key("'", "'", "Quote"), key("Enter", "Enter", "Enter", 1.9)],
-      [...keys("Z X C V B N M"), key(",", ",", "Comma"), key(".", ".", "Period"), key("/", "/", "Slash")],
-      [key("Space", "Space", "Space", 6), key("AppsKey", "Menu", "Context Menu key", 1.4)],
-    ],
+    id: "main", label: "Keys", board: true,
+    rows: BOARD_ROWS,
   },
   {
     id: "function", label: "F1-F24",
@@ -70,7 +94,7 @@ export const PICKER_BLOCKS: PickerBlock[] = [
   },
 ];
 
-const ALL_KEYS = PICKER_BLOCKS.flatMap(block => block.rows.flat().map(entry => ({ block: block.id, entry })));
+const ALL_KEYS = PICKER_BLOCKS.flatMap(block => block.rows.flat().filter(entry => !entry.gap).map(entry => ({ block: block.id, entry })));
 
 /** The block that holds a key, by AHK name in any case. "main" for a key that is on no block. */
 export function blockOfKey(value: string): string {
