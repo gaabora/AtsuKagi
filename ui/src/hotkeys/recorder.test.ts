@@ -324,6 +324,23 @@ test("mouse buttons count only over the recording area, never the left and right
   expect(recorder.pendingRaw).toBe(">^WheelDown");
 });
 
+test("the left and right buttons count over the recording area when a modifier is held", async () => {
+  const recorder = new HotkeyRecorderModel(createFakeBridge({ kind: "ahk", startHotkeyRecording: async () => ({ success: true }) }));
+  recorder.open({ title: "Assign", hotkey: "F2", defaultHotkey: "", trigger: null, save: async () => ({ ok: true }) });
+  await recorder.startOnOpen();
+  const none = { ctrlKey: false, altKey: false, shiftKey: false, metaKey: false };
+  expect(recorder.recordMouse(0, { ...none, ctrlKey: true, shiftKey: true })).toBe(true);
+  expect([recorder.recording, recorder.pendingRaw]).toEqual([false, "^+LButton"]);
+  await recorder.toggleRecording();
+  // The modifiers that the host reports win over the flags of the mouse event.
+  recorder.onRecorded({ raw: "!", final: false });
+  expect(recorder.recordMouse(2, none)).toBe(true);
+  expect(recorder.pendingRaw).toBe("!RButton");
+  await recorder.toggleRecording();
+  expect(recorder.recordMouse(1, none)).toBe(true);
+  expect(recorder.pendingRaw).toBe("MButton");
+});
+
 test("focus loss and Save stop the recording and keep the hotkey from before", async () => {
   const saved: string[] = [];
   const recorder = new HotkeyRecorderModel(createFakeBridge({ kind: "ahk", startHotkeyRecording: async () => ({ success: true }) }));

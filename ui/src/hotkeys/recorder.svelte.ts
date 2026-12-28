@@ -53,8 +53,9 @@ export function singleKeyOf(raw: string): string {
  */
 export interface RecordedKey { raw?: string; display?: string; final?: boolean | number }
 
-/** Mouse buttons that the recording area takes itself. The left and right buttons click the window, so only the mini keyboard chooses them. */
-const AREA_MOUSE_BUTTONS: Record<number, string> = { 1: "MButton", 3: "XButton1", 4: "XButton2" };
+/** Mouse buttons that the recording area takes, by MouseEvent.button. The left and right buttons count only with a modifier, so a plain click still clicks. */
+const AREA_MOUSE_BUTTONS: Record<number, string> = { 0: "LButton", 1: "MButton", 2: "RButton", 3: "XButton1", 4: "XButton2" };
+const CLICK_BUTTONS = new Set([0, 2]);
 
 export interface MouseModifiers { ctrlKey: boolean; altKey: boolean; shiftKey: boolean; metaKey: boolean }
 
@@ -312,13 +313,16 @@ export class HotkeyRecorderModel {
     if (!this.recording || !this.options.mouse || this.options.modifiersOnly || this.keyKind) return false;
     const name = typeof button === "string" ? button : AREA_MOUSE_BUTTONS[button];
     if (!name) return false;
-    this.onRecorded({ raw: `${this.mouseModifiers(held)}${name}`, final: true });
+    const modifiers = this.mouseModifiers(held);
+    if (typeof button === "number" && CLICK_BUTTONS.has(button) && !modifiers) return false;
+    this.onRecorded({ raw: `${modifiers}${name}`, final: true });
     return true;
   }
 
-  /** The modifiers of a mouse press: the sides that the host reported, else the flags of the mouse event. */
+  /** The modifiers of a mouse press: the ones that the host reported (with their sides when it gives them), else the flags of the mouse event. */
   private mouseModifiers(held: MouseModifiers): string {
-    if (this.options.sideModifiers && /[<>]/.test(this.liveRaw)) return parseHotkey(this.liveRaw).modifiers.join("");
+    const reported = parseHotkey(this.liveRaw);
+    if (this.liveRaw && !reported.key && reported.modifiers.length) return reported.modifiers.join("");
     return `${held.ctrlKey ? "^" : ""}${held.altKey ? "!" : ""}${held.shiftKey ? "+" : ""}${held.metaKey ? "#" : ""}`;
   }
 

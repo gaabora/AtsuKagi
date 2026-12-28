@@ -20,7 +20,7 @@
   let { model }: { model: HotkeyRecorderModel } = $props();
 
   const MODES_HELP = "Left/right modifiers: Left Ctrl and Right Ctrl are different keys. Custom modifier: hold any key, then press a second key, for example CapsLock & W.";
-  const MORE_HELP = "Mouse and Gamepad: recording also takes mouse buttons and gamepad buttons. Passthrough (~): the active app also gets the key. Wildcard (*): the hotkey also works while other modifiers are down. Modifiers only: the hotkey is a modifier alone, for example Ctrl. Allow risky keys: lets you save a key that people need alone, such as the left or right mouse button, Space, Enter, Esc, letters or arrows. Mouse buttons 4 and 5, the middle button, F keys and any key with Ctrl, Alt or Win need no option.";
+  const MORE_HELP = "Mouse and Gamepad: recording also takes mouse buttons and gamepad buttons. Mouse buttons count over the recording area only; the left and right button count when Ctrl, Alt, Shift or Win is held. Passthrough (~): the active app also gets the key. Wildcard (*): the hotkey also works while other modifiers are down. Modifiers only: the hotkey is a modifier alone, for example Ctrl. Allow risky keys: lets you save a key that people need alone, such as the left or right mouse button, Space, Enter, Esc, letters or arrows. Mouse buttons 4 and 5, the middle button, F keys and any key with Ctrl, Alt or Win need no option.";
 
   const MODIFIERS_HELP = "This setting holds modifier keys only: Ctrl, Alt, Shift and Win, one or more. Left/right modifiers: Left Alt and Right Alt are different keys.";
 
@@ -55,13 +55,28 @@
     untrack(() => void model.startOnOpen());
   });
 
-  // Mouse buttons are recorded only over the recording area. The page stops their own action there, for example back navigation of button 4.
+  // Mouse buttons are recorded only over the recording area; the left and right buttons only with a modifier held.
+  // A recorded press does nothing else: no text selection, no autoscroll, no back navigation of button 4, no context menu, and no click on our page.
+  // The rest of that press (button up, click, context menu) comes after the recording ended, so it is stopped on the window for a short time.
+  let swallow: { button: number; until: number } | null = null;
+
   function onAreaMouse(event: MouseEvent): void {
-    if (model.recordMouse(event.button, event)) { event.preventDefault(); event.stopPropagation(); }
+    if (!model.recordMouse(event.button, event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    swallow = { button: event.button, until: Date.now() + 1500 };
   }
 
-  function stopAreaDefault(event: MouseEvent): void {
-    if (model.recording && event.button !== 0 && event.button !== 2) event.preventDefault();
+  function swallowRestOfPress(event: MouseEvent): void {
+    if (!swallow) return;
+    if (Date.now() > swallow.until) { swallow = null; return; }
+    const button = event.type === "contextmenu" ? 2 : event.button;
+    if (button !== swallow.button) return;
+    event.preventDefault();
+    event.stopPropagation();
+    // The last event of a press: click for the left button, the context menu for the right one, auxclick for the others.
+    const last = button === 0 ? "click" : button === 2 ? "contextmenu" : "auxclick";
+    if (event.type === last) swallow = null;
   }
 
   function onAreaWheel(event: WheelEvent): void {
@@ -86,14 +101,14 @@
   }
 </script>
 
-<svelte:window onkeydowncapture={onKeydown} onblur={() => model.onBlur()} />
+<svelte:window onkeydowncapture={onKeydown} onblur={() => model.onBlur()} onmouseupcapture={swallowRestOfPress} onclickcapture={swallowRestOfPress} onauxclickcapture={swallowRestOfPress} oncontextmenucapture={swallowRestOfPress} />
 
 {#if request}
   <WindowDialog title={request.title} autoHeight initialSize={{ width: 560 }} blocked={Boolean(confirmation.current)} onClose={() => model.close()} onFocusReturn={focusBack}>
     <div class="recorder">
       <div class="recorder-body">
         <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <section class="recorder-display" class:recording={model.recording} data-shortcut-recording={model.recording ? "" : undefined} aria-live="polite" onmousedown={onAreaMouse} onmouseup={stopAreaDefault} onauxclick={stopAreaDefault} onwheel={onAreaWheel}>
+        <section class="recorder-display" class:recording={model.recording} data-shortcut-recording={model.recording ? "" : undefined} aria-live="polite" onmousedown={onAreaMouse} onwheel={onAreaWheel}>
           <span class="display-keys" aria-label={model.recording ? "Recording: press the keys" : `Hotkey: ${model.readable}`}>
             {#if keycaps.length}
               {#each keycaps as key, idx (idx)}{#if key === "&"}<span class="joiner">&amp;</span>{:else}<Keycap text={key} large pulsing={model.recording} />{/if}{/each}
@@ -102,7 +117,7 @@
             {/if}
           </span>
           {#if model.recording}
-            <span class="display-hint"><HotkeyHint bindings={[{ key: "Escape" }]} /> cancels{#if model.options.mouse && !model.options.modifiersOnly && !model.keyKind} · mouse buttons and the wheel count here{/if}</span>
+            <span class="display-hint"><HotkeyHint bindings={[{ key: "Escape" }]} /> cancels{#if model.options.mouse && !model.options.modifiersOnly && !model.keyKind} · mouse buttons and the wheel count here, the left and right button with a modifier{/if}</span>
           {/if}
         </section>
 
