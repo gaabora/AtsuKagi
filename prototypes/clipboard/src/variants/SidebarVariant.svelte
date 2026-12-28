@@ -13,10 +13,18 @@
   import PreviewPopup from "../parts/PreviewPopup.svelte";
   import SearchBox from "../parts/SearchBox.svelte";
   import SourceBadge from "../parts/SourceBadge.svelte";
+  import ClipDetails from "../parts/ClipDetails.svelte";
+  import ComboButton from "@karatala/ui-rachana/UiComboButton.svelte";
+  import type { SidebarPlacement } from "./catalog";
 
   // Variant B, "Side panel at the screen edge" (idea from Rememory): a tall panel at the right edge with a rail of tabs.
   // The rail has Home, Favorites, type tabs and tags. Tags are colored chips on the cards. A selection mode works on many entries.
-  let { model }: { model: ClipboardModel } = $props();
+  // Title row buttons: the panel opens at the screen edge or next to the mouse; two panes (Ctrl+E) add ClipDetails at the right.
+  let { model, placement = $bindable("edge"), expanded = $bindable(false) }: { model: ClipboardModel; placement?: SidebarPlacement; expanded?: boolean } = $props();
+  let details = $state<ClipDetails>();
+  // Two icon buttons in the title row with a list of choices (Rachana UiComboButton). The button shows the icon of the current choice.
+  const placementOptions = [{ value: "edge", label: "Screen edge", path: icons.atEdge }, { value: "mouse", label: "Next to mouse", path: icons.atMouse }];
+  const paneOptions = [{ value: "one", label: "One pane", path: icons.onePane }, { value: "two", label: "Two panes", path: icons.twoPanes }];
   let search = $state<HTMLInputElement>();
   let list = $state<HTMLElement>();
   let menu = $state<MenuState | null>(null);
@@ -43,7 +51,9 @@
   }
 
   function onKey(event: KeyboardEvent): void {
-    if (menu) return;
+    if (menu || details?.isEditing() || event.target instanceof HTMLTextAreaElement) return;
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "e") { expanded = !expanded; event.preventDefault(); return; }
+    if (event.key === "F4" && expanded) { details?.startEdit(); event.preventDefault(); return; }
     if (handleClipKey(model, event, { focusSearch: () => search?.focus(), openMenu: () => menu = menuAtClip(list, model.selected?.id) })) event.preventDefault();
   }
 
@@ -54,10 +64,10 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="sidebar-variant" onkeydown={onKey}>
+<div class="sidebar-variant" class:expanded class:at-mouse={placement === "mouse"} onkeydown={onKey}>
   <nav class="rail" aria-label="Tabs">
     {#each tabs as tab (tab.id)}
-      <Button variant="icon" filled={false} label={tab.label} active={activeTab.id === tab.id} class="rail-button" onclick={() => openTab(tab)}>
+      <Button variant="icon" filled={activeTab.id === tab.id} label={tab.label} active={activeTab.id === tab.id} class="rail-button" onclick={() => openTab(tab)}>
         {#if tab.icon}<Icon path={tab.icon} size={18} />{:else}<span class="tag-dot" style:background={tab.color}></span>{/if}
       </Button>
     {/each}
@@ -69,6 +79,8 @@
   <div class="main">
     <div class="title-row">
       <h2>{activeTab.label}</h2>
+      <ComboButton label="Open at" value={placement} options={placementOptions} menuStyle="list" onchange={value => placement = value as SidebarPlacement} />
+      <ComboButton label="Panes (Ctrl+E)" value={expanded ? "two" : "one"} options={paneOptions} menuStyle="list" onchange={value => expanded = value === "two"} />
       <Button variant="icon" filled={false} active={model.windowPinned} label="Keep panel open (Ctrl+P)" onclick={() => model.windowPinned = !model.windowPinned}><Icon path={model.windowPinned ? icons.pinned : icons.pin} size={16} /></Button>
       <Button variant="icon" tone="close" label="Close panel" onclick={() => model.status = "Esc or a click outside closes the panel."}><Icon path={icons.close} size={16} /></Button>
     </div>
@@ -118,20 +130,30 @@
       <div class="foot">Clips count: {model.visible.length}</div>
     {/if}
   </div>
-  <PreviewPopup {model} side="left" />
+  {#if expanded}
+    <section class="details" aria-label="Entry details"><ClipDetails {model} bind:this={details} /></section>
+  {:else}
+    <PreviewPopup {model} side={placement === "mouse" ? "right" : "left"} />
+  {/if}
 </div>
 
 {#if menu && menuClip}
-  <ClipMenu {model} clip={menuClip} left={menu.left} top={menu.top} onClose={() => { menu = null; search?.focus(); }} />
+  <ClipMenu {model} clip={menuClip} left={menu.left} top={menu.top} onClose={() => { menu = null; search?.focus(); }} onEdit={expanded ? () => details?.startEdit() : undefined} />
 {/if}
 
 <style>
-  .sidebar-variant { display: flex; width: 400px; height: 100%; border-radius: 10px 0 0 10px; background: var(--theme-workbench-surface); box-shadow: -8px 0 30px rgb(0 0 0 / 40%); position: relative; }
-  .rail { border-radius: 10px 0 0 10px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 4px; background: var(--theme-workbench-background); }
+  .sidebar-variant { display: flex; width: 400px; height: 100%; border-radius: 10px 0 0 10px; background: var(--karatala-color-surface); box-shadow: -8px 0 30px rgb(0 0 0 / 40%); position: relative; }
+  .rail { border-radius: 10px 0 0 10px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 4px; background: var(--karatala-color-background); }
   .rail-space { flex: 1; }
-  .rail :global(.rail-button[aria-pressed="true"]) { color: var(--theme-workbench-accent); box-shadow: inset 3px 0 0 var(--theme-workbench-accent); }
+  /* The active tab is a filled (accent) button, no side line. */
+  .rail :global(.rail-button[aria-pressed="true"]) { color: var(--karatala-color-on-accent, #fff); }
   .tag-dot { width: 12px; height: 12px; border-radius: 50%; }
   .main { position: relative; display: flex; flex: 1; flex-direction: column; min-width: 0; }
+  .sidebar-variant.expanded { width: 960px; max-width: 100%; }
+  .expanded .main { flex: none; width: 360px; }
+  .sidebar-variant.at-mouse { border-radius: 10px; box-shadow: 0 10px 30px rgb(0 0 0 / 40%); }
+  .details { display: flex; flex: 1; min-width: 0; padding: 12px 14px; background: var(--karatala-color-background); border-radius: 0 10px 10px 0; }
+  .sidebar-variant:not(.at-mouse) .details { border-radius: 0; }
   .title-row { display: flex; align-items: center; gap: 2px; padding: 8px 6px 4px 12px; }
   h2 { flex: 1; margin: 0; font-size: 17px; font-weight: var(--ui-weight-strong); }
   .search-row { display: flex; gap: 6px; padding: 4px 12px 8px; }
@@ -139,22 +161,22 @@
   .list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 0 12px 10px; }
   .card { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 8px; background: var(--theme-workbench-raised); outline: 0; }
   .card:hover { background: var(--theme-workbench-hover); }
-  .card.current { box-shadow: inset 3px 0 0 var(--theme-workbench-accent); }
+  .card.current { box-shadow: inset 3px 0 0 var(--karatala-color-accent); }
   .card.selecting { padding-left: 36px; }
-  .checkbox { position: absolute; top: 10px; left: 10px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 4px; box-shadow: inset 0 0 0 1.5px var(--theme-workbench-muted); font-size: 12px; }
-  .checkbox.checked { background: var(--theme-workbench-accent); color: #fff; box-shadow: none; }
+  .checkbox { position: absolute; top: 10px; left: 10px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 4px; box-shadow: inset 0 0 0 1.5px var(--karatala-color-muted); font-size: 12px; }
+  .checkbox.checked { background: var(--karatala-color-accent); color: #fff; box-shadow: none; }
   .tags { display: flex; flex-wrap: wrap; gap: 4px; }
-  .tag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 10px; background: color-mix(in srgb, var(--tag-color, var(--theme-workbench-muted)) 35%, transparent); font-size: var(--ui-font-small); }
-  .tag.note { background: transparent; color: var(--theme-workbench-muted); padding-left: 0; }
-  .meta { display: flex; align-items: center; justify-content: space-between; color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
+  .tag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 10px; background: color-mix(in srgb, var(--tag-color, var(--karatala-color-muted)) 35%, transparent); font-size: var(--ui-font-small); }
+  .tag.note { background: transparent; color: var(--karatala-color-muted); padding-left: 0; }
+  .meta { display: flex; align-items: center; justify-content: space-between; color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
   .meta-right { display: inline-flex; align-items: center; gap: 6px; }
-  .hover-actions { position: absolute; top: 4px; right: 4px; display: none; gap: 0; padding: 1px; border-radius: 6px; background: var(--theme-workbench-surface); }
+  .hover-actions { position: absolute; top: 4px; right: 4px; display: none; gap: 0; padding: 1px; border-radius: 6px; background: var(--karatala-color-surface); }
   .card:hover .hover-actions { display: flex; }
   .fav-mark { position: absolute; top: 6px; right: 8px; color: #ffb22e; }
-  .pin-mark { position: absolute; top: 6px; right: 26px; color: var(--theme-workbench-muted); }
+  .pin-mark { position: absolute; top: 6px; right: 26px; color: var(--karatala-color-muted); }
   .card:hover .fav-mark, .card:hover .pin-mark { display: none; }
-  .empty { margin: 40px 12px; text-align: center; color: var(--theme-workbench-muted); }
+  .empty { margin: 40px 12px; text-align: center; color: var(--karatala-color-muted); }
   .selection-bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--theme-workbench-raised); }
   .selection-bar span { flex: 1; }
-  .foot { padding: 6px 12px 8px; color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
+  .foot { padding: 6px 12px 8px; color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
 </style>

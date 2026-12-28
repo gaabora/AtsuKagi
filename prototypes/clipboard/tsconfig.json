@@ -11,6 +11,6 @@
     "types": ["vite/client"],
     "lib": ["ES2023", "DOM", "DOM.Iterable"]
   },
-  "include": ["src/**/*.ts", "src/**/*.svelte", "../../ui/src/theme.ts"],
+  "include": ["src/**/*.ts", "src/**/*.svelte", "../../ui/src/theme.ts", "../../ui/src/presets/*.json"],
   "exclude": ["src/**/*.test.ts"]
 }

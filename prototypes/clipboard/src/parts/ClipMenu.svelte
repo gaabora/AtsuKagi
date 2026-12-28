@@ -48,7 +48,7 @@
 </ContextMenu>
 
 <style>
-  .example { margin-left: auto; padding-left: 16px; color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
+  .example { margin-left: auto; padding-left: 16px; color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
   .check { width: 12px; }
   .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
 </style>

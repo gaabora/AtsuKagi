@@ -14,5 +14,5 @@
 
 <style>
   .search { position: relative; display: flex; flex: 1; min-width: 0; }
-  .search-icon { position: absolute; left: 7px; top: 7px; display: flex; color: var(--theme-workbench-muted); pointer-events: none; }
+  .search-icon { position: absolute; left: 7px; top: 7px; display: flex; color: var(--karatala-color-muted); pointer-events: none; }
 </style>

@@ -10,6 +10,7 @@
   "dependencies": {
     "@karatala/karatala-ts": "file:../../vendor/shared/packages/karatala-ts",
     "@karatala/ui": "file:../../vendor/shared/packages/ui",
+    "@karatala/ui-rachana": "file:../../vendor/shared/packages/ui-rachana",
     "@karatala/ui-theme": "file:../../vendor/shared/packages/ui-theme",
     "@mdi/js": "7.4.47",
     "svelte": "5.57.3"

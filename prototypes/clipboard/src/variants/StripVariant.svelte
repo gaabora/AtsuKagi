@@ -89,27 +89,27 @@
 {/if}
 
 <style>
-  .strip-variant { position: relative; display: flex; flex-direction: column; gap: 8px; width: 100%; height: 268px; padding: 10px 12px 12px; border-radius: 12px 12px 0 0; background: color-mix(in srgb, var(--theme-workbench-surface) 92%, transparent); backdrop-filter: blur(16px); box-shadow: 0 -8px 30px rgb(0 0 0 / 40%); }
+  .strip-variant { position: relative; display: flex; flex-direction: column; gap: 8px; width: 100%; height: 268px; padding: 10px 12px 12px; border-radius: 12px 12px 0 0; background: color-mix(in srgb, var(--karatala-color-surface) 92%, transparent); backdrop-filter: blur(16px); box-shadow: 0 -8px 30px rgb(0 0 0 / 40%); }
   .bar { display: flex; align-items: center; gap: 8px; }
   .search { display: flex; width: 260px; }
   .tabs { display: flex; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-  .tab { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 28px; padding: 0 10px; border: 0; border-radius: var(--karatala-radius-control, 6px); background: transparent; color: var(--theme-workbench-foreground); cursor: pointer; }
+  .tab { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 28px; padding: 0 10px; border: 0; border-radius: var(--karatala-radius-control, 6px); background: transparent; color: var(--karatala-color-text); cursor: pointer; }
   .tab:hover { background: var(--theme-workbench-hover); }
-  .tab[aria-selected="true"] { background: var(--theme-workbench-raised); color: var(--theme-workbench-accent); }
+  .tab[aria-selected="true"] { background: var(--theme-workbench-raised); color: var(--karatala-color-accent); }
   .dot { width: 9px; height: 9px; border-radius: 50%; }
   .kinds { display: flex; }
   .all { font-size: 11px; font-weight: var(--ui-weight-strong); }
   .cards { display: flex; gap: 10px; flex: 1; min-height: 0; overflow-x: auto; overflow-y: hidden; padding: 2px 2px 6px; scroll-padding: 0 12px; }
   .card { display: flex; flex-direction: column; flex: none; width: 220px; border-radius: 10px; background: var(--theme-workbench-raised); overflow: hidden; outline: 0; cursor: default; box-shadow: inset 0 3px 0 var(--kind-color); }
   .card:hover { background: var(--theme-workbench-hover); }
-  .card[aria-selected="true"] { box-shadow: inset 0 3px 0 var(--kind-color), 0 0 0 2px var(--theme-workbench-accent); }
+  .card[aria-selected="true"] { box-shadow: inset 0 3px 0 var(--kind-color), 0 0 0 2px var(--karatala-color-accent); }
   .card-head { display: flex; align-items: center; gap: 4px; padding: 8px 8px 4px 10px; }
   .kind { display: inline-flex; flex: 1; align-items: center; gap: 4px; color: var(--kind-color); font-size: var(--ui-font-small); font-weight: var(--ui-weight-strong); }
   .star { display: inline-flex; color: #ffb22e; }
   .card-body { flex: 1; min-height: 0; padding: 2px 10px; overflow: hidden; }
   .card-body.centered { display: grid; place-items: center; }
-  .card-foot { display: flex; justify-content: space-between; gap: 6px; padding: 4px 10px 8px; color: var(--theme-workbench-muted); font-size: var(--ui-font-small); white-space: nowrap; }
+  .card-foot { display: flex; justify-content: space-between; gap: 6px; padding: 4px 10px 8px; color: var(--karatala-color-muted); font-size: var(--ui-font-small); white-space: nowrap; }
   .card-foot > span:first-child { overflow: hidden; text-overflow: ellipsis; }
   .number { margin-left: 6px; padding: 0 4px; border-radius: 3px; box-shadow: inset 0 0 0 1px currentColor; font-size: 10px; }
-  .empty { margin: auto; color: var(--theme-workbench-muted); }
+  .empty { margin: auto; color: var(--karatala-color-muted); }
 </style>

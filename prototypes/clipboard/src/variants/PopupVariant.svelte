@@ -111,29 +111,29 @@
 
 <style>
   .popup-variant { position: relative; display: flex; flex-direction: column; gap: 8px; width: 380px; height: 100%; }
-  .chips { display: flex; align-items: center; gap: 4px; padding: 5px; border-radius: 18px; background: var(--theme-workbench-surface); box-shadow: 0 6px 20px rgb(0 0 0 / 35%); overflow-x: auto; scrollbar-width: none; }
-  .chip { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 28px; padding: 0 11px; border: 0; border-radius: 14px; background: transparent; color: var(--theme-workbench-foreground); cursor: pointer; }
+  .chips { display: flex; align-items: center; gap: 4px; padding: 5px; border-radius: 18px; background: var(--karatala-color-surface); box-shadow: 0 6px 20px rgb(0 0 0 / 35%); overflow-x: auto; scrollbar-width: none; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 28px; padding: 0 11px; border: 0; border-radius: 14px; background: transparent; color: var(--karatala-color-text); cursor: pointer; }
   .chip:hover { background: var(--theme-workbench-hover); }
   .chip[aria-selected="true"] { background: var(--theme-workbench-raised); font-weight: var(--ui-weight-strong); }
   .dot { width: 9px; height: 9px; border-radius: 50%; }
-  .panel { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; border-radius: 14px; background: var(--theme-workbench-surface); box-shadow: 0 10px 30px rgb(0 0 0 / 40%); overflow: hidden; }
+  .panel { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; border-radius: 14px; background: var(--karatala-color-surface); box-shadow: 0 10px 30px rgb(0 0 0 / 40%); overflow: hidden; }
   .head { display: flex; align-items: center; gap: 2px; padding: 10px 8px 6px 10px; }
   .filter { padding: 0 10px 6px; overflow-x: auto; }
   .paused { margin: 0 10px 6px; padding: 4px 8px; border-radius: 5px; background: color-mix(in srgb, var(--theme-status-changed) 22%, transparent); color: var(--theme-status-changed); font-size: var(--ui-font-small); }
   .list { flex: 1; min-height: 0; overflow-y: auto; padding: 2px 8px 8px; display: flex; flex-direction: column; gap: 6px; }
   .card { display: flex; gap: 10px; padding: 9px 10px; border-radius: 9px; background: var(--theme-workbench-raised); cursor: default; outline: 0; }
   .card:hover { background: var(--theme-workbench-hover); }
-  .card[aria-selected="true"] { background: var(--theme-list-selectionBackground); color: var(--theme-list-selectionForeground); }
+  .card[aria-selected="true"] { background: var(--karatala-color-selection); color: var(--karatala-color-on-selection); }
   .card[aria-selected="true"] .meta, .card[aria-selected="true"] .note { color: inherit; opacity: 0.8; }
   .card[aria-selected="true"] :global(.link) { color: inherit; }
   .card-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
   .note { font-weight: var(--ui-weight-strong); }
-  .meta { display: flex; align-items: center; gap: 3px; color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
+  .meta { display: flex; align-items: center; gap: 3px; color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
   .marks { display: flex; flex-direction: column; align-items: center; gap: 4px; }
   .number { min-width: 16px; padding: 0 3px; border-radius: 3px; text-align: center; font-size: 11px; opacity: 0.6; box-shadow: inset 0 0 0 1px currentColor; }
   .star { color: #ffb22e; display: inline-flex; }
-  .empty { margin: 24px 8px; text-align: center; color: var(--theme-workbench-muted); }
-  .foot { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px 6px 14px; color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
+  .empty { margin: 24px 8px; text-align: center; color: var(--karatala-color-muted); }
+  .foot { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px 6px 14px; color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
   .keys { position: absolute; right: 10px; bottom: 40px; z-index: 10; display: grid; grid-template-columns: auto auto; gap: 4px 12px; padding: 10px 12px; border-radius: 8px; background: var(--theme-workbench-raised); box-shadow: 0 8px 24px rgb(0 0 0 / 45%); font-size: var(--ui-font-small); }
   .key { font-weight: var(--ui-weight-strong); white-space: nowrap; }
 </style>

@@ -32,7 +32,7 @@
   .preview.right { left: calc(100% + 12px); }
   .preview.top { inset: auto auto calc(100% + 12px) 50%; width: 560px; max-height: 420px; transform: translateX(-50%); }
   .preview-head { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 10px; }
-  .preview-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--theme-workbench-muted); font-size: var(--ui-font-small); }
+  .preview-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
   .preview-body { flex: 1; min-height: 0; overflow: auto; padding: 4px 12px 12px; }
-  .preview-note { display: flex; align-items: center; gap: 6px; padding: 8px 12px; color: var(--theme-workbench-muted); }
+  .preview-note { display: flex; align-items: center; gap: 6px; padding: 8px 12px; color: var(--karatala-color-muted); }
 </style>

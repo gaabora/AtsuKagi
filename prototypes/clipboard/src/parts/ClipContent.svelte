@@ -31,13 +31,13 @@
 <style>
   .text { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
   .code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; }
-  .link { color: var(--theme-workbench-accent); }
-  .masked { display: inline-flex; align-items: center; gap: 6px; color: var(--theme-workbench-muted); letter-spacing: 2px; }
+  .link { color: var(--karatala-color-accent); }
+  .masked { display: inline-flex; align-items: center; gap: 6px; color: var(--karatala-color-muted); letter-spacing: 2px; }
   .image { display: block; max-width: 100%; border-radius: 4px; object-fit: contain; }
   .color { display: inline-flex; align-items: center; gap: 8px; }
   .swatch { width: 22px; height: 22px; border-radius: 5px; box-shadow: inset 0 0 0 1px rgb(127 127 127 / 40%); }
   .files { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .file { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .file-path { color: var(--theme-workbench-muted); font-size: var(--ui-font-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .file-path { color: var(--karatala-color-muted); font-size: var(--ui-font-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>
