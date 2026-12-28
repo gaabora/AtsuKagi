@@ -88,6 +88,8 @@ class AKGui extends AKBase {
     functions["GetDriveVolumes"] := (wv) => this.App.GetDriveVolumesForSettings()
     functions["GetSwapRules"] := (wv, *) => this.App.GetSwapRulesForSettings()
     functions["SaveSwapRules"] := (wv, payload:="") => this.App.SaveSwapRulesFromSettings(payload)
+    functions["GetHotkeyModes"] := (wv, *) => this.App.GetHotkeyModesForSettings()
+    functions["SaveHotkeyModes"] := (wv, payload:="") => this.App.SaveHotkeyModesFromSettings(payload)
     functions["SaveAutomations"] := (wv, payload:="") => this.App.SaveAutomationsFromSettings(payload)
     functions["RunAutomation"] := (wv, automationId:="") => this.App.RunAutomationFromSettings(automationId)
     functions["TestAutomationAction"] := (wv, automationId:="") => this.App.TestAutomationActionFromSettings(automationId)

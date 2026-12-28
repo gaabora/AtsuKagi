@@ -4,6 +4,7 @@
 //! Hotkeys are subscriptions. Add and remove them at any time with `subscribe` and `unsubscribe`.
 
 use crate::hotkey::{Hotkey, Side};
+use crate::hotkey_modes::{Leave, ModeRun, ModeStep};
 use crate::hotkey_record::{RecordOptions, Recorded, Recording};
 use crate::keys::{Key, ModifierKind};
 use crate::swap_rules::Mapping;
@@ -57,6 +58,8 @@ pub struct Outcome {
     pub recorded: Option<Recorded>,
     /// The user pressed a key that a rule changes. Send these keys in its place, in this order.
     pub send: Vec<KeyEvent>,
+    /// A hotkey mode is on and this event changed it: run an action, show another level or layer, or hide the menu.
+    pub mode: Option<ModeStep>,
 }
 
 /// A key that a rule changed when it went down. It keeps its new key until the release.
@@ -106,6 +109,8 @@ pub struct InputEngine {
     recording: Option<Recording>,
     /// Releases that no key event brought: a rule went off while its key was down.
     waiting: Vec<KeyEvent>,
+    /// The hotkey mode that is on. While it is on, no hotkey fires and the keys go to the mode.
+    mode: Option<ModeRun>,
 }
 
 const KINDS: [ModifierKind; 4] = [ModifierKind::Ctrl, ModifierKind::Shift, ModifierKind::Alt, ModifierKind::Win];
@@ -144,6 +149,7 @@ impl InputEngine {
     pub fn set_suspended(&mut self, suspended: bool) {
         self.suspended = suspended;
         if suspended {
+            self.mode = None;
             self.release_changed(|_| true);
             self.armed.clear();
         }
@@ -175,6 +181,29 @@ impl InputEngine {
         self.prefixes.clear();
         self.capture = None;
         self.changed.clear();
+        self.mode = None;
+    }
+
+    /// Starts a hotkey mode with the modifiers that are down now as its entry modifiers. A mode that is on already ends first.
+    pub fn start_mode(&mut self, table: Arc<crate::hotkey_modes::ModeTable>, name: &str) -> Result<(), String> {
+        let held: Vec<Key> = self.held.iter().copied().collect();
+        self.mode = Some(ModeRun::start(table, name, &held)?);
+        Ok(())
+    }
+
+    /// Ends the mode without an event: a timeout, another window, the lock screen. True when a mode was on.
+    pub fn end_mode(&mut self) -> bool {
+        self.mode.take().is_some()
+    }
+
+    pub fn mode(&self) -> Option<&ModeRun> {
+        self.mode.as_ref()
+    }
+
+    /// The modifiers that count in the mode now, and the modifier keys that are down.
+    pub fn mode_layer(&self) -> Option<(crate::hotkey_modes::ModSet, Vec<Key>)> {
+        let run = self.mode.as_ref()?;
+        Some((run.counted(&self.held), self.held.iter().copied().filter(|key| key.is_sided_modifier()).collect()))
     }
 
     /// Starts a capture: the release of `end` or a press of `cancel` ends it, and the outcome of that event tells how. The press and release of `cancel` do not reach the programs.
@@ -192,6 +221,7 @@ impl InputEngine {
         self.release_changed(|_| true);
         self.armed.clear();
         self.prefixes.clear();
+        self.mode = None;
         self.recording = Some(Recording::new(options));
     }
 
@@ -332,11 +362,52 @@ impl InputEngine {
                 return Outcome { capture: Some(CaptureEnd::Done), ..self.on_release(end) };
             }
         }
+        if self.mode.is_some() {
+            return self.on_mode(event);
+        }
         if event.pressed {
             self.on_press(event.key)
         } else {
             self.on_release(event.key)
         }
+    }
+
+    /// A key while a hotkey mode is on. No hotkey fires. A press that the mode uses or ends with is blocked, and so is its release. A release always does the normal work, so a key that went down before the mode (the F1 of Alt+F1) goes up in the programs as usual.
+    fn on_mode(&mut self, event: KeyEvent) -> Outcome {
+        let key = event.key;
+        if !event.pressed {
+            let outcome = self.on_release(key);
+            let run = self.mode.as_mut().expect("on_mode runs only in a mode");
+            let was_entry = run.entry.remove(&key);
+            let layer = key.is_sided_modifier() && !was_entry;
+            return Outcome { mode: (layer || was_entry).then_some(ModeStep::Layer), ..outcome };
+        }
+        if key.is_mouse() {
+            // A click or the wheel ends the mode and is a normal event again.
+            self.mode = None;
+            return Outcome { mode: Some(ModeStep::Left(Leave::Click)), ..self.on_press(key) };
+        }
+        let is_repeat = !key.is_wheel() && !self.held.insert(key);
+        if key.is_sided_modifier() {
+            let is_entry = self.mode.as_ref().is_some_and(|run| run.entry.contains(&key));
+            return Outcome { mode: (!is_entry && !is_repeat).then_some(ModeStep::Layer), ..Outcome::default() };
+        }
+        if is_repeat {
+            // A held key never acts again. A key that was blocked stays blocked.
+            return Outcome { block: self.blocked.contains(&key), ..Outcome::default() };
+        }
+        let run = self.mode.as_mut().expect("on_mode runs only in a mode");
+        let counted = run.counted(&self.held);
+        let step = run.on_press(key, counted);
+        if matches!(step, ModeStep::Run { .. } | ModeStep::Left(_)) {
+            self.mode = None;
+        }
+        if step == ModeStep::Left(Leave::PassedKey) {
+            return Outcome { mode: Some(step), ..Outcome::default() };
+        }
+        self.blocked.insert(key);
+        let mask = self.held_modifiers().iter().any(|held| matches!(held.modifier_kind(), Some(ModifierKind::Alt | ModifierKind::Win)));
+        Outcome { block: true, mask, mode: Some(step), ..Outcome::default() }
     }
 
     fn is_held_back(&self, key: Key) -> bool {
@@ -477,6 +548,72 @@ mod tests {
 
     fn fired(outcome: &Outcome) -> &[BindingId] {
         &outcome.fired
+    }
+
+    fn mode_table(text: &str) -> Arc<crate::hotkey_modes::ModeTable> {
+        let lines: Vec<(String, String)> = text.lines().filter_map(|line| line.split_once('=')).map(|(name, value)| (name.to_string(), value.to_string())).collect();
+        let (table, problems) = crate::hotkey_modes::ModeTable::parse(&lines, &|_| Vec::new());
+        assert!(problems.is_empty(), "{problems:?}");
+        Arc::new(table)
+    }
+
+    #[test]
+    fn a_hotkey_mode_takes_the_keys_until_it_ends() {
+        let mut engine = engine(&["!F1", "e"]);
+        let table = mode_table("W.E=Maximize\nW.+M=Minimize\nW.S=EnterHotkeyMode(W.Send)\nW.Send.1=Go(1)");
+        assert_eq!(fired(&press(&mut engine, "LAlt")).len(), 0);
+        let entry = press(&mut engine, "F1");
+        assert_eq!(entry.fired.len(), 1);
+        engine.start_mode(table.clone(), "W").unwrap();
+        // The entry key goes up as usual: blocked, because its press was blocked, and with no mode step.
+        assert_eq!((release(&mut engine, "F1").block, engine.mode().is_some()), (true, true));
+        let repeat = press(&mut engine, "LAlt");
+        assert_eq!((repeat.block, repeat.mode.clone()), (false, None), "the held Alt of the entry repeats and changes nothing");
+        // E with Alt still held: Alt of the entry does not count. The key is blocked, the action runs, Alt gets a mask.
+        let run = press(&mut engine, "E");
+        assert_eq!((run.block, run.mask, run.fired.len()), (true, true, 0), "the hotkey E does not fire in a mode");
+        assert_eq!(run.mode, Some(ModeStep::Run { action: "Maximize".to_string(), key: key("E") }));
+        assert!(engine.mode().is_none());
+        assert!(release(&mut engine, "E").block, "the release of a blocked press is blocked");
+        release(&mut engine, "LAlt");
+        assert_eq!(fired(&press(&mut engine, "E")).len(), 1, "after the mode the hotkeys work again");
+        release(&mut engine, "E");
+
+        engine.start_mode(table.clone(), "W").unwrap();
+        assert_eq!(press(&mut engine, "LShift").mode, Some(ModeStep::Layer), "a new modifier shows its layer");
+        assert!(!press(&mut engine, "LShift").block && press(&mut engine, "LShift").mode.is_none(), "a repeat of Shift changes nothing");
+        assert_eq!(press(&mut engine, "M").mode, Some(ModeStep::Run { action: "Minimize".to_string(), key: key("M") }));
+        release(&mut engine, "M");
+        release(&mut engine, "LShift");
+
+        engine.start_mode(table.clone(), "W").unwrap();
+        assert_eq!((press(&mut engine, "S").mode, engine.mode().unwrap().level().name.as_str()), (Some(ModeStep::Level), "W.Send"));
+        release(&mut engine, "S");
+        let held_s = press(&mut engine, "S");
+        assert!(held_s.mode.is_some(), "a new press of S is no repeat");
+        assert_eq!(held_s.mode, Some(ModeStep::Left(Leave::OtherKey)));
+        assert!(held_s.block, "another key is swallowed by default");
+        release(&mut engine, "S");
+
+        engine.start_mode(table.clone(), "W").unwrap();
+        let escape = press(&mut engine, "Esc");
+        assert_eq!((escape.block, escape.mode), (true, Some(ModeStep::Left(Leave::Escape))));
+        assert!(release(&mut engine, "Esc").block);
+
+        engine.start_mode(table.clone(), "W").unwrap();
+        let click = press(&mut engine, "LButton");
+        assert_eq!((click.block, click.mode), (false, Some(ModeStep::Left(Leave::Click))));
+        release(&mut engine, "LButton");
+
+        engine.start_mode(table.clone(), "W").unwrap();
+        engine.set_suspended(true);
+        assert!(engine.mode().is_none(), "suspend ends the mode");
+        engine.set_suspended(false);
+        engine.start_mode(table, "W").unwrap();
+        engine.begin_recording(RecordOptions::default());
+        assert!(engine.mode().is_none(), "a recording ends the mode");
+        engine.end_recording();
+        assert!(engine.start_mode(mode_table("A.E=X"), "Missing").is_err());
     }
 
     #[test]

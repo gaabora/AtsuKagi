@@ -1803,6 +1803,25 @@ class AKApp extends AKBase {
     }
   }
 
+  ; Hotkey modes for the settings page. Both return JSON with ok, modes (name, title, options as the file has them, keys) and problems.
+  GetHotkeyModesForSettings() {
+    pluginInstance := this._findPluginInstanceById("HotkeyModes")
+    if (!pluginInstance || !HasMethod(pluginInstance, "GetModesJson"))
+      return this._jsonAtomicResult(false, "Hotkey Modes plugin is not loaded")
+    return pluginInstance.GetModesJson()
+  }
+
+  SaveHotkeyModesFromSettings(payload) {
+    pluginInstance := this._findPluginInstanceById("HotkeyModes")
+    if (!pluginInstance || !HasMethod(pluginInstance, "SaveModesJson"))
+      return this._jsonAtomicResult(false, "Hotkey Modes plugin is not loaded")
+    try return pluginInstance.SaveModesJson(payload)
+    catch Error as saveError {
+      this.outputDebugLine(AKApp.LOG_ERROR, "Saving hotkey modes failed: " saveError.Message, Map("source", "HotkeyModes", "settingRef", Map("page", "plugin-HotkeyModes")))
+      return this._jsonAtomicResult(false, saveError.Message)
+    }
+  }
+
   ; Read-only metrics history for the settings page. Works while collection is off, as long as the history file exists.
   GetMetricsHistoryForSettings(requestText) {
     pluginInstance := this._findPluginInstanceById("MetricsLogger")
@@ -2829,6 +2848,9 @@ class AKApp extends AKBase {
   ; }
 
   _runHotkeyAction(some*) {
+    ; While a hotkey mode is on, its keys belong to the mode and no hotkey runs (plugins/HotkeyModes.ahk).
+    if (HasProp(this, "HotkeyModeFilter") && IsObject(this.HotkeyModeFilter) && this.HotkeyModeFilter.Call(A_ThisHotkey))
+      return
     hotkeyName := this._translatedRuns.Get(A_ThisHotkey, A_ThisHotkey)
     if (!this._assignedHotkeys.Has(hotkeyName)) {
       this.outputDebugLine(AKApp.LOG_DEBUG, "Hotkey " A_ThisHotkey " was changed to some other, skipping") ; this is maybe implicit fail but since looks like ahk2 dont have yet proper way to unbind hotkey so
