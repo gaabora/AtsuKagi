@@ -10,6 +10,8 @@ class ClipboardPanel {
   static WIDE_WIDTH := 960
   static MOUSE_HEIGHT := 620
   static ICON_SIZE := 32
+  ; The background of the KoMandir theme (workbench.background). The window and the web view show it until the page has its own colors.
+  static BACK_COLOR := "181818"
   ; A short loss of the focus does not close the panel.
   static LEAVE_MS := 120
 
@@ -29,6 +31,9 @@ class ClipboardPanel {
     this.Target := 0
     rules := Map("functions", Map(), "allowsPage", WebViewHost.IsProjectPage.Bind(WebViewHost), "featuresOff", ["AreDefaultContextMenusEnabled", "IsStatusBarEnabled", "IsZoomControlEnabled", "AreBrowserAcceleratorKeysEnabled"], "projectFolder", true)
     this._gui := WebViewHost.Create("+AlwaysOnTop -Caption +ToolWindow -DPIScale", "Haribol clipboard", WebViewHost.LoaderSettings(ClipboardPanel.WIDTH, ClipboardPanel.MOUSE_HEIGHT), rules)
+    ; Dark, not the light grey of Windows, while the page loads.
+    this._gui.BackColor := ClipboardPanel.BACK_COLOR
+    this._gui.Control.DefaultBackgroundColor := ClipboardPanel.BACK_COLOR
     this._gui.Control.wv.add_WebMessageReceived(ObjBindMethod(this, "_receive"))
     this._gui.Navigate(ClipboardPanel.PAGE)
     this._leaveTimer := ObjBindMethod(this, "_leave")
@@ -61,6 +66,8 @@ class ClipboardPanel {
       return
     place := ClipboardPanel.PlaceFor(this._anchor, ClipboardPanel._workAreaAt(this._anchor), A_ScreenDPI / 96, atMouse, isWide)
     this._gui.Show("x" place.Left " y" place.Top " w" place.Width " h" place.Height)
+    ; The window gets its size while it is hidden, so the Size event of WebViewGui can be missing.
+    WebViewHost.Fit(this._gui)
   }
 
   ; The rectangle of the panel in screen pixels. workArea is {left, top, right, bottom}. No operating system call.

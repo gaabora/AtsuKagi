@@ -30,6 +30,14 @@ class WebViewHost {
     return view
   }
 
+  ; Sets the web view of a WebViewGui to the whole client area of its window. Call it after each Show or Move that can change the size.
+  ; WebViewGui changes the web view only in its Size event, and that event does not always come, for example for a size that changes while the window is hidden. Then the page stays at the start size in the upper left corner.
+  static Fit(view) {
+    view.GetClientPos(,, &clientWidth, &clientHeight)
+    if (clientWidth > 0 && clientHeight > 0)
+      view.Control.Move(0, 0, clientWidth, clientHeight)
+  }
+
   ; True for a page of the project folder.
   static IsProjectPage(uri) => InStr(uri, WebViewHost.PROJECT_ORIGIN) = 1
 
