@@ -8,6 +8,7 @@ _debug.js
 logs/
 !ui/src/logs/
 *.sqlite3
+*.sqlite3-*
 device-input-bindings.json
 device-input-bindings.json.pending
 synthetic-workspaces.json
@@ -17,6 +18,8 @@ node_modules/
 synthetic-workspaces.thumbnails.cache*
 native/target/
 workspaces.state
+workspaces-native.state
+config.ini.before-*
 clipboard-history.json*
 clipboard-secrets.json*
 clipboard-images/
