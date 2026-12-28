@@ -10,6 +10,7 @@ use crate::input_api::*;
 use crate::window_api::*;
 use crate::window_control::WindowsControl;
 use haribol_core::actions::{ActionRegistry, Trigger};
+use haribol_core::device_input::{BackendEvent, DeviceBackend, Input as DeviceEvent, InputEvent};
 use haribol_core::dock::{Entry, Layout, Settings};
 use haribol_core::drag::{DragController, DragKind};
 use haribol_core::general::GeneralModule;
@@ -118,6 +119,72 @@ fn press_f24(live: bool) -> Result<(usize, Vec<Seen>), String> {
     Ok((fired, seen))
 }
 
+/// The keys of the combination that the self test presses. LWin alone opens the Start menu, so the check also sees if the mask key came first.
+static OWN_SEEN: Mutex<Vec<(u16, bool)>> = Mutex::new(Vec::new());
+const LWIN: u16 = 0x5B;
+
+unsafe extern "system" fn on_own_witness(code: i32, wparam: usize, lparam: isize) -> isize {
+    if code == HC_ACTION {
+        let info = &*(lparam as *const KeyboardHookInfo);
+        if let Ok(mut seen) = OWN_SEEN.lock() {
+            seen.push((info.code as u16, info.flags & LLKHF_UP == 0));
+        }
+    }
+    CallNextHookEx(0, code, wparam, lparam)
+}
+
+/// Presses Win+F24 as a device whose combinations are only for Haribol, or as another one. The answer has the keys that the programs got and the controls that Device Input got.
+fn press_own_chord(is_chosen: bool) -> Result<(Vec<(u16, bool)>, Vec<(String, bool)>), String> {
+    OWN_SEEN.lock().map_err(|_| "the witness list is broken")?.clear();
+    let witness = Witness::start_with(on_own_witness)?;
+    let (sender, _messages) = mpsc::channel();
+    let hooks = InputHooks::start(SharedEngine::default(), sender, false)?;
+    let (sender, events) = mpsc::channel();
+    let devices = crate::device_input::WindowsDevices::start(move |event| drop(sender.send(event)))?;
+    let wait_for_list = Instant::now() + Duration::from_secs(10);
+    while !matches!(events.recv_timeout(wait_for_list.saturating_duration_since(Instant::now())).map_err(|_| "no list of devices came")?, BackendEvent::Devices(_)) {}
+    crate::own_keys::set_test(true);
+    let path = if is_chosen { crate::own_keys::TEST_PATH } else { "ANOTHER-DEVICE" };
+    let held = devices.hold_back(&[path.to_string()].into());
+    let pressed = held.and_then(|()| {
+        let key = |name| Key::from_name(name).ok_or("the core has no such key");
+        crate::input::send_unmarked(&[KeyEvent::press(key("LWin")?)])?;
+        std::thread::sleep(Duration::from_millis(12));
+        crate::input::send_unmarked(&[KeyEvent::press(key("F24")?), KeyEvent::press(key("F24")?), KeyEvent::release(key("F24")?), KeyEvent::release(key("LWin")?)])
+    });
+    std::thread::sleep(Duration::from_millis(150));
+    crate::own_keys::set_test(false);
+    drop(devices);
+    drop(hooks);
+    drop(witness);
+    pressed?;
+    let controls = events.try_iter().filter_map(|event| match event {
+        BackendEvent::Input(InputEvent { input: DeviceEvent::Chord { id, is_pressed }, .. }) => Some((id, is_pressed)),
+        _ => None,
+    }).collect();
+    let seen = OWN_SEEN.lock().map_err(|_| "the witness list is broken")?.clone();
+    Ok((seen, controls))
+}
+
+fn check_own_keys(lines: &mut Vec<String>) -> bool {
+    let mut passed = true;
+    let is_down = || unsafe { GetAsyncKeyState(i32::from(LWIN)) } < 0;
+    match press_own_chord(true) {
+        Ok((seen, controls)) => {
+            let mask = crate::key_codes::MASK_CODE;
+            passed &= check(lines, "own keys: the programs get no F24 and Win goes up behind the mask key", seen == [(LWIN, true), (mask, true), (mask, false), (LWIN, false)] && !is_down(), format!("the programs got {seen:?}, Win is down: {}", is_down()));
+            let id = "Custom.Chord_Win_F24".to_string();
+            passed &= check(lines, "own keys: Device Input gets the combination once", controls == [(id.clone(), true), (id, false)], format!("{controls:?}"));
+        }
+        Err(problem) => passed &= check(lines, "own keys", false, problem),
+    }
+    match press_own_chord(false) {
+        Ok((seen, controls)) => passed &= check(lines, "own keys: the same combination of another device reaches the programs", seen == [(LWIN, true), (F24, true), (F24, true), (F24, false), (LWIN, false)] && controls.is_empty() && !is_down(), format!("the programs got {seen:?}, {controls:?}")),
+        Err(problem) => passed &= check(lines, "own keys", false, problem),
+    }
+    passed
+}
+
 /// The begin and the end of one call of the slow hook.
 type HookCall = (Instant, Instant);
 
@@ -209,6 +276,7 @@ pub fn run_input() -> (Vec<String>, bool) {
         Err(problem) => passed &= check(&mut lines, "live", false, problem),
     }
     passed &= check_order(&mut lines);
+    passed &= check_own_keys(&mut lines);
     // No device has this number, so the measurement must start, end and show no key.
     let quiet = crate::device_order::measure("FFFF:FFFF", Duration::from_millis(300));
     passed &= check(&mut lines, "order: the measurement for one device shows nothing of the others", quiet.as_ref().is_ok_and(|report| report.len() == 2 && report.iter().all(|line| line.contains(": 0 seen"))), format!("{quiet:?}"));

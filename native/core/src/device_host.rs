@@ -3,14 +3,14 @@
 
 use crate::actions::{Action, ActionRegistry, Module};
 use crate::device_bindings::{action_name, action_text, control_label, is_trigger, saved_action, similar_action, Bindings, Request, Source};
-use crate::device_input::{hex, path_key, BackendEvent, Control, Device, DeviceBackend, DeviceKind, InputEvent, Inventory, State};
+use crate::device_input::{hex, is_modifier_control, path_key, BackendEvent, Control, Device, DeviceBackend, DeviceKind, InputEvent, Inventory, Route, State};
 use crate::device_k20::K20Mode;
 use crate::device_profile::{button_candidates, Profile};
 use crate::device_protection::Protection;
 use crate::device_sessions::{Observed, Sessions};
 use crate::json::{object, Json};
 use crate::settings_page::{failure, success};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
 pub const PLUGIN: &str = "DeviceInput";
@@ -81,6 +81,8 @@ pub struct DeviceInputHost {
     rows: BTreeMap<String, Row>,
     events: VecDeque<Json>,
     last_input: Option<(String, String)>,
+    /// The inputs whose key combinations and media keys the programs do not get now.
+    held_back: BTreeSet<String>,
     status: String,
     is_problem: bool,
     /// The state that the page got last, and its number.
@@ -125,6 +127,7 @@ impl DeviceInputHost {
             rows: BTreeMap::new(),
             events: VecDeque::new(),
             last_input: None,
+            held_back: BTreeSet::new(),
             shown: Json::Null,
             version: 0,
         }
@@ -174,6 +177,40 @@ impl DeviceInputHost {
         }
     }
 
+    /// Tells the backend which inputs keep their key combinations and media keys for Haribol: the running ones with this option. All others, and all of them after a stop, reach the programs.
+    fn hold_back(&mut self) {
+        let is_own = |session: &crate::device_sessions::Session| session.device.can_have_own_keys() && session.route == Route::Observed && self.bindings.record(&session.source.path).is_some_and(|record| record.has_own_keys);
+        let wanted: BTreeSet<String> = self.sessions.iter().filter(|(_, session)| !self.is_suspended && is_own(session)).map(|(key, _)| key.clone()).collect();
+        if wanted == self.held_back {
+            return;
+        }
+        match self.backend.hold_back(&wanted) {
+            Ok(()) => self.held_back = wanted,
+            Err(problem) => {
+                self.warn(format!("The key combinations of this device still reach the other programs. {problem}"));
+                if !self.held_back.is_empty() && self.backend.hold_back(&BTreeSet::new()).is_ok() {
+                    self.held_back.clear();
+                }
+            }
+        }
+    }
+
+    fn save_own_keys(&mut self, has_own_keys: bool) -> Result<(), String> {
+        let has_other_keyboard = groups(&self.inventory).values().any(|group| group.id != self.selected && group.members.iter().any(|(_, device)| device.kind == DeviceKind::Keyboard && device.identity.is_physical));
+        if has_own_keys && !has_other_keyboard {
+            return Err("This is the only keyboard, so its key combinations stay for all programs.".to_string());
+        }
+        let sources: Vec<Source> = self.selected_members().iter().filter(|device| device.can_have_own_keys()).filter_map(|device| self.ready_source(&device.path).ok()).collect();
+        if sources.is_empty() {
+            return Err("Click Start first: this option belongs to a running device with keys.".to_string());
+        }
+        for source in &sources {
+            self.bindings.save_own_keys(source, has_own_keys)?;
+        }
+        self.say(if has_own_keys { "The key combinations and media keys of this device are only for Haribol while it runs." } else { "All keys of this device reach all programs again." });
+        Ok(())
+    }
+
     fn stop_watching(&mut self) {
         if let Some(watch) = self.watch.take() {
             if watch.is_direct && self.sessions.get(&watch.key).is_none() {
@@ -191,6 +228,7 @@ impl DeviceInputHost {
         self.protection.clear("Input stopped. Check the main keyboard again.");
         self.stop_inputs(reason);
         self.say(reason);
+        self.hold_back();
     }
 
     /// The window of the page is gone. Running inputs go on, but half edited things end with actions off.
@@ -240,6 +278,7 @@ impl DeviceInputHost {
                 self.arm(registry);
             }
         }
+        self.hold_back();
     }
 
     fn on_devices(&mut self, inventory: Inventory) {
@@ -306,7 +345,7 @@ impl DeviceInputHost {
             row.mark = "button";
             row.hits += 1;
         }
-        let is_wanted = self.watch.as_ref().is_some_and(|watch| (watch.key.is_empty() || watch.key == key) && (watch.is_direct == (event.route == crate::device_input::Route::Direct)) && (watch.has_mouse || !is_mouse) && (watch.has_movement || !event.is_movement()));
+        let is_wanted = self.watch.as_ref().is_some_and(|watch| (watch.key.is_empty() || watch.key == key) && (watch.is_direct == (event.route == Route::Direct)) && (watch.has_mouse || !is_mouse) && (watch.has_movement || !event.is_movement()));
         if is_wanted {
             self.note(event.tick, &self.row_name(key), event.kind_name(), event.details());
         }
@@ -320,7 +359,9 @@ impl DeviceInputHost {
     fn on_control(&mut self, control: &Control, source: &Source) {
         self.note_control(control);
         let is_selected = self.sessions.get(&path_key(&control.path)).is_some_and(|session| session.device.identity.group == self.selected);
-        if is_selected && control.reset.is_none() {
+        // The modifier key of a combination comes first. It is not the button that the user means.
+        let is_part = self.held_back.contains(&path_key(&control.path)) && is_modifier_control(&control.id);
+        if is_selected && !is_part && control.reset.is_none() {
             let is_start = matches!(control.state, State::Press | State::Step);
             if is_start {
                 self.last_input = Some((control.path.clone(), control.trigger()));
@@ -595,6 +636,7 @@ impl DeviceInputHost {
             "EditAssignment" => self.edit_assignment(text(0), text(1)).map(done),
             "SaveAssignment" => self.save_assignment(text(0), registry).map(done),
             "RemoveAssignment" => self.change_binding(text(0), text(1), None).map(done),
+            "SetOwnKeys" => self.save_own_keys(is_yes(0)).map(done),
             "OpenProfile" => self.open_profile(text(0)),
             "ReadPreview" => self.read_preview().map(done),
             "TakeSample" => self.sample(value(0).number().unwrap_or(-1.0) as usize),
@@ -646,6 +688,7 @@ impl DeviceInputHost {
             }
             _ => return None,
         };
+        self.hold_back();
         self.arm(registry);
         Some(result.unwrap_or_else(|problem| {
             self.warn(problem.clone());
@@ -681,6 +724,9 @@ impl DeviceInputHost {
                 ("isK20", has(&Device::is_k20).into()),
                 ("isMouse", has(&Device::is_mouse).into()),
                 ("isKeyboard", has(&|device| device.kind == DeviceKind::Keyboard).into()),
+                ("canOwnKeys", has(&Device::can_have_own_keys).into()),
+                ("hasOwnKeys", group.members.iter().any(|(key, _)| self.bindings.record(key).is_some_and(|record| record.has_own_keys)).into()),
+                ("areKeysHeld", group.members.iter().any(|(key, _)| self.held_back.contains(*key)).into()),
                 ("isMainKeyboard", has(&|device| device.kind == DeviceKind::Keyboard && device.identity.is_known && device.identity.is_physical).into()),
                 ("count", group.members.iter().map(|(key, _)| self.bindings.record(key).map_or(0, |record| record.bindings.len() as u32)).sum::<u32>().into()),
                 ("inputs", inputs.into()),
@@ -824,7 +870,8 @@ mod tests {
     use super::*;
     use crate::device_bindings::testing::MemoryStore;
     use crate::device_input::testing::{device, key_event, report_event};
-    use crate::device_input::{Identity, Route};
+    use crate::device_input::{Identity, Input};
+    use crate::keys::Key;
     use crate::device_k20::testing::{k20, FakeK20, Folder};
     use crate::device_sessions::testing::FakeBackend;
 
@@ -912,6 +959,91 @@ mod tests {
         assert_eq!(request.key, PRESS);
         scene.host.finished(&request, "ShowDeviceInput", None);
         assert!(scene.store.file.borrow().as_ref().unwrap().write().contains(PRESS));
+    }
+
+    fn key(code: u16, name: &str, is_pressed: bool) -> InputEvent {
+        InputEvent { input: Input::Key { scan: code, code, side: 1, is_pressed, key: Key::from_name(name) }, ..key_event(KEYS, is_pressed, 0, 10) }
+    }
+
+    fn chord(is_pressed: bool) -> InputEvent {
+        InputEvent { input: Input::Chord { id: "Custom.Chord_Win_D".to_string(), is_pressed }, ..key_event(KEYS, is_pressed, 0, 11) }
+    }
+
+    impl Scene {
+        fn held_back(&self) -> Vec<String> {
+            self.backend.held_back.borrow().iter().cloned().collect()
+        }
+
+        /// A mouse with a keyboard and a media input, beside a main keyboard.
+        fn with_own_keys(name: &str) -> Scene {
+            let mut scene = Scene::new(name);
+            scene.list(vec![device(KEYS, "one", DeviceKind::Keyboard), device("MEDIA", "one", DeviceKind::Hid), device("POINTER", "one", DeviceKind::Mouse), device("MAIN", "two", DeviceKind::Keyboard)]);
+            scene.ok("Select", &["one".into()]);
+            assert!(scene.call("SetOwnKeys", &[true.into()]).text_of("error").contains("Start"));
+            scene.ok("Start", &[]);
+            assert!(scene.held_back().is_empty(), "off until the user turns it on");
+            scene.ok("SetOwnKeys", &[true.into()]);
+            scene
+        }
+    }
+
+    #[test]
+    fn a_combination_is_learned_as_one_button_and_runs_its_action() {
+        let mut scene = Scene::with_own_keys("own-learn");
+        assert_eq!(scene.held_back(), [KEYS, "MEDIA"]);
+        scene.ok("EditAssignment", &["".into(), "".into()]);
+        scene.input(key(0x5B, "LWin", true));
+        assert_eq!(scene.state().get("assignment").unwrap().text_of("key"), "", "Win alone is not the button");
+        scene.input(chord(true));
+        assert_eq!(scene.state().get("assignment").unwrap().text_of("label"), "Win+D");
+        scene.input(chord(false));
+        scene.ok("SaveAssignment", &["ShowDeviceInput".into()]);
+        assert!(is_on(&scene.state(), "isActive"), "no key counts as held");
+        scene.input(key(0x5B, "LWin", true));
+        scene.input(chord(true));
+        assert_eq!(scene.host.next_action().unwrap().key, "Custom.Chord_Win_D.press");
+        assert_eq!(scene.host.next_action(), None);
+    }
+
+    #[test]
+    fn own_keys_end_with_the_device_and_come_back_only_with_start() {
+        let mut scene = Scene::with_own_keys("own-end");
+        let all = |scene: &mut Scene| scene.ok("Start", &[]);
+        scene.ok("StopAll", &[]);
+        assert!(scene.held_back().is_empty());
+        all(&mut scene);
+        assert_eq!(scene.held_back(), [KEYS, "MEDIA"], "the option is saved");
+        scene.ok("StopDevice", &[]);
+        assert!(scene.held_back().is_empty());
+        all(&mut scene);
+        scene.host.is_suspended = true;
+        scene.host.pause("Haribol is disabled.");
+        assert!(scene.held_back().is_empty());
+        scene.host.is_suspended = false;
+        all(&mut scene);
+        scene.list(vec![device("MAIN", "two", DeviceKind::Keyboard)]);
+        assert!(scene.held_back().is_empty(), "the receiver is unplugged");
+        scene.list(vec![device(KEYS, "one", DeviceKind::Keyboard), device("MAIN", "two", DeviceKind::Keyboard)]);
+        assert!(scene.held_back().is_empty(), "it comes back, but nobody clicked Start");
+        all(&mut scene);
+        assert_eq!(scene.held_back(), [KEYS]);
+        scene.ok("SetOwnKeys", &[false.into()]);
+        assert!(scene.held_back().is_empty());
+    }
+
+    #[test]
+    fn a_refused_hold_and_an_only_keyboard_say_so() {
+        let mut scene = Scene::with_own_keys("own-refused");
+        scene.ok("StopAll", &[]);
+        scene.backend.refuses_hold.set(true);
+        scene.ok("Start", &[]);
+        let state = scene.state();
+        assert!(is_on(&state, "isProblem") && state.text_of("status").contains("no hook") && is_on(&state, "isRunning"));
+        let mut scene = Scene::new("own-only");
+        scene.list(vec![device(KEYS, "one", DeviceKind::Keyboard)]);
+        scene.ok("Select", &["one".into()]);
+        scene.ok("Start", &[]);
+        assert!(scene.call("SetOwnKeys", &[true.into()]).text_of("error").contains("only keyboard"));
     }
 
     #[test]

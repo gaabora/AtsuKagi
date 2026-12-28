@@ -173,6 +173,24 @@ impl InputEngine {
         }
     }
 
+    /// The settings window, a hotkey mode or a running action such as a drag needs all keys now, or Haribol is suspended.
+    pub fn needs_all_keys(&self) -> bool {
+        self.suspended || self.recording.is_some() || self.capture.is_some() || self.mode.is_some()
+    }
+
+    /// The backend takes a held key away from the hotkeys, and its real release will not come here. Nothing fires. The answer is the key that the programs see as down, so the backend must release it there.
+    pub fn forget(&mut self, key: Key) -> Option<Key> {
+        let (logical, is_seen) = match self.changed.remove(&key) {
+            Some(changed) => (changed.logical, changed.is_sent),
+            None => (key, !self.is_held_back(key)),
+        };
+        self.held.remove(&logical);
+        self.blocked.remove(&logical);
+        self.armed.remove(&logical);
+        self.prefixes.remove(&logical);
+        is_seen.then_some(logical)
+    }
+
     /// Forgets all keys. Use it when the input desktop changed and releases can be lost.
     pub fn reset(&mut self) {
         self.held.clear();
@@ -614,6 +632,22 @@ mod tests {
         assert!(engine.mode().is_none(), "a recording ends the mode");
         engine.end_recording();
         assert!(engine.start_mode(mode_table("A.E=X"), "Missing").is_err());
+    }
+
+    #[test]
+    fn a_forgotten_key_fires_nothing_and_tells_what_the_programs_see() {
+        let mut engine = engine(&["~LWin up", "#d", "CapsLock & a"]);
+        press(&mut engine, "LWin");
+        assert_eq!(engine.forget(key("LWin")), Some(key("LWin")));
+        assert!(engine.held_modifiers().is_empty() && fired(&press(&mut engine, "D")).is_empty(), "Win does not count any more");
+        press(&mut engine, "CapsLock");
+        assert_eq!(engine.forget(key("CapsLock")), None, "the programs never saw it");
+        engine.set_mappings(vec![Mapping { physical: key("RWin"), logical: key("RCtrl"), apps: Vec::new() }]);
+        press(&mut engine, "RWin");
+        assert_eq!(engine.forget(key("RWin")), Some(key("RCtrl")));
+        assert!(engine.held_modifiers().is_empty() && !engine.needs_all_keys());
+        engine.set_suspended(true);
+        assert!(engine.needs_all_keys());
     }
 
     #[test]

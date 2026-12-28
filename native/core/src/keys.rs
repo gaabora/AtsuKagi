@@ -83,6 +83,15 @@ impl Key {
         }
     }
 
+    /// The name with letters and digits only: a sign key gets its code, for example `vkBA`.
+    pub fn plain_name(self) -> String {
+        let name = self.name();
+        match CODES.iter().find(|(_, known)| *known == name).filter(|_| name.len() == 1) {
+            Some((code, _)) => format!("vk{code:02X}"),
+            None => name,
+        }
+    }
+
     /// A wheel step has no release.
     pub fn is_wheel(self) -> bool {
         self.is_one_of(&["WheelUp", "WheelDown", "WheelLeft", "WheelRight"])

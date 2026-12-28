@@ -281,6 +281,8 @@ pub mod testing {
         pub reading: RefCell<BTreeSet<String>>,
         pub identities: RefCell<BTreeMap<String, Identity>>,
         pub has_no_controls: Cell<bool>,
+        pub held_back: RefCell<BTreeSet<String>>,
+        pub refuses_hold: Cell<bool>,
     }
 
     impl DeviceBackend for Rc<FakeBackend> {
@@ -304,6 +306,9 @@ pub mod testing {
             (**self).is_reading(path)
         }
         fn watch_movement(&self, _is_on: bool) {}
+        fn hold_back(&self, paths: &BTreeSet<String>) -> Result<(), String> {
+            (**self).hold_back(paths)
+        }
         fn key_label(&self, scan: u16, code: u16, side: u8) -> Option<String> {
             (**self).key_label(scan, code, side)
         }
@@ -338,6 +343,14 @@ pub mod testing {
         }
 
         fn watch_movement(&self, _is_on: bool) {}
+
+        fn hold_back(&self, paths: &BTreeSet<String>) -> Result<(), String> {
+            if self.refuses_hold.get() && !paths.is_empty() {
+                return Err("no hook".to_string());
+            }
+            *self.held_back.borrow_mut() = paths.clone();
+            Ok(())
+        }
 
         fn key_label(&self, _scan: u16, code: u16, _side: u8) -> Option<String> {
             (code == 0x41).then(|| "A".to_string())

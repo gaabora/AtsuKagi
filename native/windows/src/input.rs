@@ -3,7 +3,7 @@
 //! The hooks run in their own thread, which does nothing else: Windows removes a hook that answers too slowly.
 //! The hook only asks the engine and puts the result into a channel. Actions and key sending run in the thread that reads the channel.
 
-use crate::api::Message;
+use crate::api::{DispatchMessageW, Message};
 use crate::input_api::*;
 use crate::key_codes::{code_of, key_from_code, MASK_CODE};
 use haribol_core::drag::PointerWatch;
@@ -258,12 +258,21 @@ fn note_typing() {
     });
 }
 
+/// True: the key belongs to a device whose keys are only for Haribol (`own_keys.rs`).
+fn is_own_key(key: Key, flags: u32) -> bool {
+    let engine = STATE.with(|state| state.borrow().as_ref().filter(|state| !state.observe).map(|state| state.engine.clone()));
+    engine.is_some_and(|engine| crate::own_keys::on_key(key, flags & LLKHF_UP == 0, flags & LLKHF_INJECTED != 0, &engine))
+}
+
 unsafe extern "system" fn on_keyboard(code: i32, wparam: usize, lparam: isize) -> isize {
     if code == HC_ACTION {
         let info = &*(lparam as *const KeyboardHookInfo);
         note_use(info.flags & LLKHF_INJECTED != 0);
         if info.extra_info != SIGNATURE {
             if let Some(key) = key_from_code(info.code as u16, info.flags & LLKHF_EXTENDED != 0) {
+                if is_own_key(key, info.flags) {
+                    return 1;
+                }
                 if handle(key, info.flags & LLKHF_UP == 0) {
                     return 1;
                 }
@@ -336,9 +345,20 @@ impl InputHooks {
             if keyboard == 0 || mouse == 0 {
                 let _ = ready_sender.send(Err("Windows refused the keyboard or mouse hook".to_string()));
             } else {
+                if !observe {
+                    crate::own_keys::open();
+                }
                 let _ = ready_sender.send(Ok(GetCurrentThreadId()));
                 let mut message = Message::default();
-                while GetMessageW(&mut message, 0, 0, 0) > 0 {}
+                while GetMessageW(&mut message, 0, 0, 0) > 0 {
+                    if message.message == crate::device_input::WM_INPUT {
+                        crate::own_keys::on_message(message.lparam);
+                    }
+                    DispatchMessageW(&message);
+                }
+                if !observe {
+                    crate::own_keys::close();
+                }
             }
             for hook in [keyboard, mouse] {
                 if hook != 0 {
@@ -426,6 +446,12 @@ pub fn send_mask() -> Result<(), String> {
     send(&mask_inputs())
 }
 
+/// Releases modifier keys for the programs while the user still holds them. The key without meaning comes first, so that no menu opens.
+pub(crate) fn release_quietly(keys: &[Key]) -> Result<(), String> {
+    let releases: Vec<Input> = keys.iter().filter_map(|key| key_input(*key, false)).collect();
+    if releases.is_empty() { Ok(()) } else { send(&[&mask_inputs()[..], &releases].concat()) }
+}
+
 /// Sends a key together with one modifier key, for example Ctrl+C, also while the user holds other modifier keys for a hotkey. Those go up for the moment and come down again, so the program sees only the two keys.
 pub fn send_chord(modifier: Key, key: Key) -> Result<(), String> {
     let wanted = modifier.modifier_kind();
@@ -454,8 +480,15 @@ pub fn tap_key(key: Key) -> Result<(), String> {
 
 /// Sends one press and release of a keyboard key without the mark of Haribol, so the hooks take it as a key of the user. Only the self test uses it.
 pub(crate) fn tap_unmarked(key: Key) -> Result<(), String> {
-    let (code, extended) = code_of(key).ok_or_else(|| format!("{} is not a keyboard key", key.name()))?;
-    let mut inputs = [keyboard_input(code, extended, true), keyboard_input(code, extended, false)];
+    if code_of(key).is_none() {
+        return Err(format!("{} is not a keyboard key", key.name()));
+    }
+    send_unmarked(&[KeyEvent::press(key), KeyEvent::release(key)])
+}
+
+/// The same for some presses and releases of keyboard keys in one block.
+pub(crate) fn send_unmarked(events: &[KeyEvent]) -> Result<(), String> {
+    let mut inputs: Vec<Input> = events.iter().filter_map(|event| code_of(event.key).map(|(code, extended)| keyboard_input(code, extended, event.pressed))).collect();
     for input in &mut inputs {
         input.data.keyboard.extra_info = 0;
     }

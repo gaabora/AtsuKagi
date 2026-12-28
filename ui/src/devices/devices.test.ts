@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createSettingsDevData } from "../host/fixtures";
 import { isOk } from "../host/HostBridge";
 import { ExampleDeviceHost } from "./ExampleDeviceHost";
-import { axisSources, bitPlace, emptyProfile, fieldAt, newAxis, newField, newRuleId, ruleWords } from "./profile";
+import { axisSources, bitPlace, canBeOwn, emptyProfile, fieldAt, newAxis, newField, newRuleId, ruleWords } from "./profile";
 import { DeviceStore } from "./store.svelte";
 
 globalThis.document ??= { hidden: false } as Document;
@@ -57,6 +57,18 @@ describe("device store", () => {
     expect((await store.call("Start")).error).toContain("raw mode");
     expect(isOk(await store.call("UseK20Raw"))).toBe(true);
     expect(store.isGroupRunning).toBe(true);
+  });
+
+  test("the keys of a device are only for Haribol while it runs", async () => {
+    const { store } = await open();
+    await store.select("mouse");
+    expect((await store.call("SetOwnKeys", true)).error).toContain("Start");
+    await store.call("Start");
+    await store.call("SetOwnKeys", true);
+    expect(store.group).toMatchObject({ canOwnKeys: true, hasOwnKeys: true, areKeysHeld: true });
+    await store.call("StopDevice");
+    expect(store.group).toMatchObject({ hasOwnKeys: true, areKeysHeld: false });
+    expect(["Custom.Chord_Win_D.press", "HID.R03.P000C.L0000.U0223.press", "Key.SC001E.VK41.E0.press", "Custom.Dial.press"].map(canBeOwn)).toEqual([true, true, false, false]);
   });
 
   test("RemapKeyTo is called Send a key for a device", async () => {

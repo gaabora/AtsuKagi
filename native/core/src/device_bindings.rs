@@ -6,6 +6,7 @@ use crate::actions::ActionRegistry;
 use crate::device_input::{path_key, Control};
 use crate::device_profile::{ending, hid_parts, is_control_name, upper_hex, Profile};
 use crate::json::{object, Json};
+use crate::keys::{Key, ModifierKind};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 
@@ -44,6 +45,8 @@ pub struct Record {
     pub source: Source,
     pub bindings: BTreeMap<String, Json>,
     pub profile: Profile,
+    /// The programs do not get the key combinations and the media keys of this input (`device_own_keys`). The AutoHotkey version ignores this field and drops it when it saves the input.
+    pub has_own_keys: bool,
 }
 
 pub type Records = BTreeMap<String, Record>;
@@ -181,6 +184,29 @@ fn key_parts(name: &str) -> Option<(u16, u16, u8)> {
     parts.next().is_none().then_some(found)
 }
 
+const CHORD: &str = "Custom.Chord_";
+const CHORD_PARTS: [(ModifierKind, &str); 4] = [(ModifierKind::Ctrl, "Ctrl"), (ModifierKind::Shift, "Shift"), (ModifierKind::Alt, "Alt"), (ModifierKind::Win, "Win")];
+
+/// The control of a key combination, for example `Custom.Chord_Win_D`. The AutoHotkey version refuses a file with a kind of control that it does not know, so this is a name that it accepts.
+pub fn chord_id(kinds: &[ModifierKind], key: Key) -> String {
+    let parts: String = CHORD_PARTS.iter().filter(|(kind, _)| kinds.contains(kind)).map(|(_, name)| format!("{name}_")).collect();
+    format!("{CHORD}{parts}{}", key.plain_name())
+}
+
+/// `Win+D` for `Custom.Chord_Win_D`.
+fn chord_label(control: &str) -> Option<String> {
+    let mut rest = control.strip_prefix(CHORD)?;
+    let mut label = String::new();
+    for (_, name) in CHORD_PARTS {
+        if let Some(next) = rest.strip_prefix(name).and_then(|rest| rest.strip_prefix('_')) {
+            label += &format!("{name}+");
+            rest = next;
+        }
+    }
+    let key = Key::from_name(rest).filter(|_| !label.is_empty())?;
+    Some(label + &key.name())
+}
+
 /// The name of a control for the user. `key_label` gives the name of a key.
 pub fn control_label(key: &str, key_label: &dyn Fn(u16, u16, u8) -> Option<String>) -> String {
     let control = key.rsplit_once('.').map_or(key, |(control, _)| control);
@@ -198,6 +224,9 @@ pub fn control_label(key: &str, key_label: &dyn Fn(u16, u16, u8) -> Option<Strin
             None => format!("{}{sign}", if name.starts_with("Horizontal") { "Horizontal wheel" } else { "Wheel" }),
         };
     }
+    if let Some(label) = chord_label(control) {
+        return label + released;
+    }
     let Some(([_, page, _, usage], _)) = hid_parts(key) else { return key.to_string() };
     let known = match (page, usage) {
         (9, _) => return format!("Button {usage}{released}"),
@@ -210,6 +239,17 @@ pub fn control_label(key: &str, key_label: &dyn Fn(u16, u16, u8) -> Option<Strin
         (12, 0xE2) => "Mute",
         (12, 0xE9) => "Volume up",
         (12, 0xEA) => "Volume down",
+        (12, 0x183) => "Media player",
+        (12, 0x18A) => "Mail",
+        (12, 0x192) => "Calculator",
+        (12, 0x194) => "My computer",
+        (12, 0x221) => "Browser Search",
+        (12, 0x223) => "Browser Home",
+        (12, 0x224) => "Browser Back",
+        (12, 0x225) => "Browser Forward",
+        (12, 0x226) => "Browser Stop",
+        (12, 0x227) => "Browser Refresh",
+        (12, 0x22A) => "Browser Favorites",
         (12, _) => return format!("Media control {usage}{}", ending(key)),
         (1, 0x30) => "X axis",
         (1, 0x31) => "Y axis",
@@ -262,7 +302,7 @@ fn read_records(file: &Json) -> Result<Records, String> {
             }
             let part = |name: &str| target.iter().find(|(known, _)| known == name).and_then(|(_, value)| value.text()).filter(|text| !text.is_empty()).map(str::to_string).ok_or("Invalid saved device");
             let source = Source { path: part("path")?, id: part("usbInstanceId")?, profile: "k20".to_string(), layout: part("firmware")? };
-            Ok(Records::from([(path_key(&source.path), Record { source, bindings, profile: Profile::default() })]))
+            Ok(Records::from([(path_key(&source.path), Record { source, bindings, ..Record::default() })]))
         }
         (Some(2.0), Some(Json::Object(devices))) => devices.iter().map(|(key, record)| {
             let source = record.get("target").and_then(Source::read).ok_or("Invalid saved device")?;
@@ -270,14 +310,20 @@ fn read_records(file: &Json) -> Result<Records, String> {
                 return Err("Saved device path does not match".to_string());
             }
             let profile = record.get("profile").map_or(Ok(Profile::default()), Profile::read)?;
-            Ok((key.clone(), Record { source, bindings: bindings_of(record)?, profile }))
+            Ok((key.clone(), Record { source, bindings: bindings_of(record)?, profile, has_own_keys: record.get("ownKeys").and_then(Json::bool) == Some(true) }))
         }).collect(),
         _ => Err("Invalid device bindings file version".to_string()),
     }
 }
 
 fn write_records(records: &Records) -> Json {
-    let devices = records.iter().map(|(key, record)| (key.clone(), object([("target", record.source.json()), ("bindings", Json::Object(record.bindings.iter().map(|(key, action)| (key.clone(), action.clone())).collect())), ("profile", record.profile.json())]))).collect();
+    let devices = records.iter().map(|(key, record)| {
+        let mut parts = vec![("target".to_string(), record.source.json()), ("bindings".to_string(), Json::Object(record.bindings.iter().map(|(key, action)| (key.clone(), action.clone())).collect())), ("profile".to_string(), record.profile.json())];
+        if record.has_own_keys {
+            parts.push(("ownKeys".to_string(), true.into()));
+        }
+        (key.clone(), Json::Object(parts))
+    }).collect();
     object([("schemaVersion", 2.into()), ("devices", Json::Object(devices))])
 }
 
@@ -361,11 +407,17 @@ impl Bindings {
         self.save(record)
     }
 
+    /// Saves if the programs get the key combinations and the media keys of an input.
+    pub fn save_own_keys(&mut self, source: &Source, has_own_keys: bool) -> Result<(), String> {
+        let record = self.record_for(source)?;
+        self.save(Record { has_own_keys, ..record })
+    }
+
     /// Saves the profile of an input. The assignments of controls that it does not have any more go away.
     pub fn save_profile(&mut self, source: &Source, profile: Profile) -> Result<(), String> {
         let mut record = self.record_for(source)?;
         self.disable_source("Profile changed. Click Start to use it.", &source.path);
-        record.bindings.retain(|key, _| !key.starts_with("Custom.") && !key.starts_with("Axis.") || profile.label(key).is_some());
+        record.bindings.retain(|key, _| !key.starts_with("Custom.") && !key.starts_with("Axis.") || key.starts_with(CHORD) || profile.label(key).is_some());
         record.profile = profile;
         self.save(record)
     }
@@ -479,7 +531,7 @@ mod tests {
     }
 
     fn two_inputs() -> (Bindings, MemoryStore) {
-        let records: Records = ["INPUT-A", "INPUT-B"].map(|path| (path.to_string(), Record { source: source(path), bindings: BTreeMap::from([(KEY.to_string(), action("TestAction"))]), profile: Profile::default() })).into();
+        let records: Records = ["INPUT-A", "INPUT-B"].map(|path| (path.to_string(), Record { source: source(path), bindings: BTreeMap::from([(KEY.to_string(), action("TestAction"))]), ..Record::default() })).into();
         let store = MemoryStore::default();
         *store.file.borrow_mut() = Some(write_records(&records));
         (Bindings::new(Box::new(store.clone())), store)
@@ -580,6 +632,29 @@ mod tests {
     }
 
     #[test]
+    fn own_keys_are_saved_beside_the_assignments_and_a_new_profile_keeps_combinations() {
+        let (mut bindings, store) = two_inputs();
+        assert!(!store.file.borrow().as_ref().unwrap().write().contains("ownKeys"));
+        bindings.save_own_keys(&source("INPUT-A"), true).unwrap();
+        let chord = format!("{}.press", chord_id(&[ModifierKind::Win], Key::from_name("D").unwrap()));
+        bindings.save_binding(&source("INPUT-A"), &chord, Some(action("TestAction"))).unwrap();
+        bindings.save_profile(&source("INPUT-A"), Profile::default()).unwrap();
+        let read = Bindings::new(Box::new(store));
+        assert!(read.record("INPUT-A").is_some_and(|record| record.has_own_keys && record.bindings.contains_key(&chord)));
+        assert!(!read.record("INPUT-B").unwrap().has_own_keys);
+    }
+
+    #[test]
+    fn every_combination_has_a_name_that_both_versions_accept() {
+        for key in Key::all().into_iter().filter(|key| key.modifier_kind().is_none()) {
+            let id = chord_id(&[ModifierKind::Win, ModifierKind::Ctrl], key);
+            assert!(is_trigger(&format!("{id}.press")), "{id}");
+            assert_eq!(chord_label(&id), Some(format!("Ctrl+Win+{}", key.name())));
+        }
+        assert_eq!(chord_label("Custom.Chord_D"), None);
+    }
+
+    #[test]
     fn the_old_file_of_the_k20_is_read_and_written_new_only_by_a_save() {
         let old = r#"{"bindings":{"K20.Button13.press":{"name":"GoToPrevDesktop","params":[]}},"schemaVersion":1,"target":{"firmware":"HUION_T21h_230511","path":"\\\\?\\hid#k20","usbInstanceId":"USB\\VID_256C&PID_0069\\1"}}"#;
         let store = MemoryStore::default();
@@ -635,7 +710,7 @@ mod tests {
     #[test]
     fn controls_have_short_names() {
         let label = |key: &str| control_label(key, &|_, code, _| (code == 0x41).then(|| "A".to_string()));
-        for (key, name) in [("K20.Button07.release", "Button 07 released"), ("K20.WheelNegative.step", "Wheel -"), ("Mouse.Button4.press", "Mouse button 4"), ("Mouse.HorizontalWheelPositive.step", "Horizontal wheel +"), ("Key.SC001E.VK41.E0.release", "A released"), ("Key.SC001E.VK99.E0.press", "Key 99"), ("HID.R01.P000C.L0000.U00E9.press", "Volume up"), ("HID.R01.P0009.L0000.U0003.release", "Button 3 released"), ("HID.R01.P0001.L0000.U0037.Negative.step", "Dial -"), ("HID.R01.PFF00.L0000.U0A01.press", "Control 0A01"), ("strange", "strange")] {
+        for (key, name) in [("K20.Button07.release", "Button 07 released"), ("K20.WheelNegative.step", "Wheel -"), ("Mouse.Button4.press", "Mouse button 4"), ("Mouse.HorizontalWheelPositive.step", "Horizontal wheel +"), ("Key.SC001E.VK41.E0.release", "A released"), ("Key.SC001E.VK99.E0.press", "Key 99"), ("HID.R01.P000C.L0000.U00E9.press", "Volume up"), ("HID.R03.P000C.L0000.U0223.press", "Browser Home"), ("Custom.Chord_Win_D.press", "Win+D"), ("Custom.Chord_Ctrl_Shift_vkBA.release", "Ctrl+Shift+; released"), ("HID.R01.P0009.L0000.U0003.release", "Button 3 released"), ("HID.R01.P0001.L0000.U0037.Negative.step", "Dial -"), ("HID.R01.PFF00.L0000.U0A01.press", "Control 0A01"), ("strange", "strange")] {
             assert_eq!(label(key), name);
         }
     }

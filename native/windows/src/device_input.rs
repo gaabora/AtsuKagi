@@ -1,6 +1,6 @@
 //! The backend of Device Input on Windows. It follows `includes/WindowsRawInputBackend.ahk` and the readers of `includes/WindowsHidInputBackend.ahk`.
 //! One own thread has a hidden window that gets Raw Input and reads the list of the devices. An input that Raw Input does not give has a reader with its own thread.
-//! It only observes: no key is blocked, nothing is written to a device, and no driver changes.
+//! It only observes: nothing is written to a device, and no driver changes. Only `hold_back` keeps some keys from the programs, in the keyboard hook (`own_keys.rs`).
 
 use crate::api::{DispatchMessageW, Message, MsgWaitForMultipleObjects, PeekMessageW, PM_REMOVE, QS_ALLINPUT};
 use crate::hid_api::{check_k20, device_name, hid_paths, ids_of_path, read_hid, read_identity, request_k20_raw, text_of, usb_device_id, windows_error, HidFacts, HidFile, HidFormat};
@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::c_void;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -89,9 +89,9 @@ extern "system" {
     fn WTSFreeMemory(memory: *mut c_void);
 }
 
-type Tell = Arc<dyn Fn(BackendEvent) + Send + Sync>;
+pub(crate) type Tell = Arc<dyn Fn(BackendEvent) + Send + Sync>;
 
-fn tick() -> u64 {
+pub(crate) fn tick() -> u64 {
     unsafe { GetTickCount64() }
 }
 
@@ -202,6 +202,22 @@ fn read_raw(handle: isize, kind: usize, path: String) -> Result<RawDevice, Strin
     Ok(RawDevice { name: device_name(&path).unwrap_or_else(|| name.to_string()), path, kind, ids, usage_page, usage })
 }
 
+/// Keyboards and media keys. The hook reads them itself while it keeps the keys of a device.
+const HOOK_USAGES: [(u16, u16); 2] = [(1, 6), (0x0C, 1)];
+
+/// Windows gives each kind of Raw Input to one window of a program. This says which one has the kinds of `HOOK_USAGES`.
+#[derive(Default)]
+struct Owner {
+    /// The window of the watcher.
+    window: isize,
+    is_hook: bool,
+}
+
+fn register_for(page: u16, usage: u16, window: isize) -> bool {
+    let entry = Registration { page, usage, flags: RIDEV_INPUTSINK | RIDEV_DEVNOTIFY, window };
+    unsafe { RegisterRawInputDevices(&entry, 1, std::mem::size_of::<Registration>() as u32) != 0 }
+}
+
 /// The thread with the hidden window.
 struct Watcher {
     window: isize,
@@ -212,6 +228,7 @@ struct Watcher {
     registered: BTreeSet<(u16, u16)>,
     shown: Option<Inventory>,
     wants_movement: Arc<AtomicBool>,
+    owner: Arc<Mutex<Owner>>,
 }
 
 impl Watcher {
@@ -223,8 +240,12 @@ impl Watcher {
         if !self.registered.insert((page, usage)) {
             return;
         }
-        let entry = Registration { page, usage, flags: RIDEV_INPUTSINK | RIDEV_DEVNOTIFY, window: self.window };
-        if unsafe { RegisterRawInputDevices(&entry, 1, std::mem::size_of::<Registration>() as u32) } == 0 {
+        let owner = self.owner.lock().unwrap_or_else(PoisonError::into_inner);
+        // The hook has these now. `hold_back` gives them to this window later.
+        if owner.is_hook && HOOK_USAGES.contains(&(page, usage)) {
+            return;
+        }
+        if !register_for(page, usage, self.window) {
             self.problem(windows_error(&format!("Windows gives no input of the kind {page:04X}:{usage:04X}")));
         }
     }
@@ -473,28 +494,32 @@ pub struct WindowsDevices {
     tell: Tell,
     readers: RefCell<HashMap<String, Reader>>,
     wants_movement: Arc<AtomicBool>,
+    owner: Arc<Mutex<Owner>>,
 }
 
 impl WindowsDevices {
     pub fn start(tell: impl Fn(BackendEvent) + Send + Sync + 'static) -> Result<WindowsDevices, String> {
         let (tell, wants_movement): (Tell, _) = (Arc::new(tell), Arc::new(AtomicBool::new(false)));
         let (ready_sender, ready) = mpsc::channel::<Result<u32, String>>();
-        let (thread_tell, movement) = (tell.clone(), wants_movement.clone());
+        let owner = Arc::new(Mutex::new(Owner::default()));
+        let (thread_tell, movement, thread_owner) = (tell.clone(), wants_movement.clone(), owner.clone());
         let thread = std::thread::spawn(move || {
             let window = match message_window() {
                 Ok(window) => window,
                 Err(problem) => return drop(ready_sender.send(Err(problem))),
             };
+            thread_owner.lock().unwrap_or_else(PoisonError::into_inner).window = window;
             let _ = ready_sender.send(Ok(unsafe { GetCurrentThreadId() }));
-            Watcher { window, tell: thread_tell, raw: HashMap::new(), hid: BTreeMap::new(), identities: HashMap::new(), registered: BTreeSet::new(), shown: None, wants_movement: movement }.run();
+            Watcher { window, tell: thread_tell, raw: HashMap::new(), hid: BTreeMap::new(), identities: HashMap::new(), registered: BTreeSet::new(), shown: None, wants_movement: movement, owner: thread_owner }.run();
         });
         let thread_id = ready.recv().map_err(|_| "The thread of the device input ended")??;
-        Ok(WindowsDevices { thread_id, thread: Some(thread), tell, readers: RefCell::default(), wants_movement })
+        Ok(WindowsDevices { thread_id, thread: Some(thread), tell, readers: RefCell::default(), wants_movement, owner })
     }
 }
 
 impl Drop for WindowsDevices {
     fn drop(&mut self) {
+        let _ = self.hold_back(&BTreeSet::new());
         self.readers.borrow_mut().clear();
         unsafe { PostThreadMessageW(self.thread_id, WM_QUIT, 0, 0) };
         if let Some(thread) = self.thread.take() {
@@ -538,6 +563,33 @@ impl DeviceBackend for WindowsDevices {
 
     fn watch_movement(&self, is_on: bool) {
         self.wants_movement.store(is_on, Ordering::Relaxed);
+    }
+
+    fn hold_back(&self, paths: &BTreeSet<String>) -> Result<(), String> {
+        let mut owner = self.owner.lock().unwrap_or_else(PoisonError::into_inner);
+        let give_back = |owner: &Owner| {
+            for (page, usage) in HOOK_USAGES {
+                register_for(page, usage, owner.window);
+            }
+        };
+        if paths.is_empty() {
+            crate::own_keys::choose(paths, None);
+            if std::mem::take(&mut owner.is_hook) {
+                give_back(&owner);
+            }
+            return Ok(());
+        }
+        if !owner.is_hook {
+            let window = crate::own_keys::window().ok_or("The keyboard hook of Haribol does not run.")?;
+            if !HOOK_USAGES.iter().all(|(page, usage)| register_for(*page, *usage, window)) {
+                let problem = windows_error("Windows gives no keys to the hook");
+                give_back(&owner);
+                return Err(problem);
+            }
+            owner.is_hook = true;
+        }
+        crate::own_keys::choose(paths, Some(self.tell.clone()));
+        Ok(())
     }
 
     fn key_label(&self, _scan: u16, code: u16, side: u8) -> Option<String> {

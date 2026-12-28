@@ -7,6 +7,7 @@
   import K20Raw from "./K20Raw.svelte";
   import K20Return from "./K20Return.svelte";
   import KeyboardCheckPanel from "./KeyboardCheckPanel.svelte";
+  import OwnKeys from "./OwnKeys.svelte";
   import ProfilePanel from "./ProfilePanel.svelte";
   import type { DeviceStore } from "./store.svelte";
 
@@ -41,7 +42,9 @@
   {#if needsRaw && now.k20.isReadable}<K20Raw {store} />{/if}
   <div class="tabs"><SegmentedControl label="Part of the device" value={tab} options={TABS} onChange={next => void open(next)} /></div>
   {#key group.id}
-    {#if tab === "buttons"}<AssignmentList {store} />
+    {#if tab === "buttons"}
+      {#if group.canOwnKeys}<OwnKeys {store} {group} />{/if}
+      <AssignmentList {store} />
     {:else if tab === "profile"}<ProfilePanel {store} {group} />
     {:else}<KeyboardCheckPanel {store} {group} />{/if}
   {/key}

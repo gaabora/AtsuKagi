@@ -100,6 +100,35 @@ async function checkProfile(page: Page): Promise<void> {
   await shot(page, "4-protection");
 }
 
+/** The option that keeps Win+D and Browser Home of a mouse for Haribol. */
+async function checkOwnKeys(page: Page): Promise<void> {
+  const toggle = `${node("[data-own-keys]")}.querySelector("input, button, [role=switch]")`;
+  await page.click(node('[data-device="mouse"]'), "mouse");
+  await waitFor(() => page.eval<boolean>(`${node(".device-head h1")}.textContent === "Example Mouse"`), "mouse");
+  await page.click(segment("Part of the device", "buttons"), "buttons tab");
+  await waitFor(() => has(page, node("[data-own-keys]")), "option of the own keys");
+  check(await page.eval<boolean>(`${toggle}.disabled`), "Own keys: the option needs a running device");
+  await page.click(node("[data-start]"), "Start the mouse");
+  await waitFor(() => page.eval<boolean>(`!${toggle}.disabled`), "running mouse");
+  check(/Single keys.*are not blocked/s.test(await page.eval(`${node("[data-own-keys]")}.textContent`)), "Own keys: the text says that single keys are not blocked");
+  await page.click(toggle, "Own keys");
+  await waitFor(() => has(page, node(".ui-confirm-popover")), "question about the own keys");
+  await shot(page, "10-own-keys-question");
+  await page.click(`[...document.querySelectorAll(".ui-confirm-popover button")].find(entry => entry.textContent.trim() === "Turn on")`, "Turn on");
+  await waitFor(() => page.eval<boolean>(`/they do only what you assign/.test(${node("[data-own-keys]")}.textContent)`), "own keys are on");
+  await page.click(node("[data-add]"), "Add for the mouse");
+  await waitFor(() => page.eval<boolean>(`/Win\\+D/.test(${node(".learned")}?.textContent ?? "")`), "learned combination");
+  await page.click(node("[data-assignment-editor] .ui-dropdown"), "mouse: action list");
+  await page.click(`[...document.querySelectorAll('[role="listbox"] [role="option"]')].find(option => /Send a key/.test(option.textContent))`, "mouse: Send a key");
+  await sleep(200);
+  check(!/cannot block them/.test(await page.eval(`${node("[data-assignment-editor]")}.textContent`)), "Own keys: no warning about a key that Windows does not get");
+  await shot(page, "11-own-keys");
+  await page.click(node("[data-cancel]"), "Cancel");
+  await sleep(200);
+  if (await has(page, node(".leave-prompt"))) await page.click(button("Discard"), "Discard");
+  await waitFor(async () => !(await has(page, node("[data-assignment-editor]"))), "closed editor of the mouse");
+}
+
 async function checkDiagnostics(page: Page): Promise<void> {
   await page.click(segment("Page", "diagnostics"), "diagnostics");
   await waitFor(() => page.eval<boolean>(`document.querySelectorAll("[data-row]").length === 6`), "rows of the diagnostics");
@@ -127,6 +156,7 @@ await inEdge(PORT, DEBUG_PORT, async page => {
   await open(page, "default");
   await checkAssignments(page);
   await checkProfile(page);
+  await checkOwnKeys(page);
   await checkDiagnostics(page);
   await checkSizes(page);
   await press(page, "Escape");

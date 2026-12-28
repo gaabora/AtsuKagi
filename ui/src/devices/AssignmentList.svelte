@@ -8,6 +8,7 @@
   import { isOk } from "../host/HostBridge";
   import { confirmation } from "../overlays/confirm.svelte";
   import { ICONS } from "./icons";
+  import { canBeOwn } from "./profile";
   import type { DeviceStore } from "./store.svelte";
   import type { Assignment } from "./types";
 
@@ -24,6 +25,8 @@
   const rowOf = (entry: { path: string; key: string }) => `${entry.path}|${entry.key}`;
   const openRow = $derived(open && row === rowOf(open) && list.some(entry => rowOf(entry) === row) ? row : "");
   const replaced = $derived(open?.key && !openRow ? list.find(entry => rowOf(entry) === rowOf(open)) : undefined);
+  /** The programs do not get the button itself. */
+  const isOwn = $derived(!!open && !!store.group?.areKeysHeld && canBeOwn(open.key));
   const isDirty = $derived(!!open && action !== startAction);
 
   async function edit(entry?: Assignment, next = entry?.action ?? ""): Promise<void> {
@@ -70,7 +73,7 @@
     </div>
     {#if replaced}<p class="note">This button already has an action: {words(replaced)}. Save replaces it.</p>{/if}
     <ActionEditor text={action} catalog={store.catalog} onChange={(text, missing) => { action = text; canSave = !missing.length && !!text; error = ""; }} onCheck={text => store.checkAction(text)} />
-    {#if /^\s*RemapKeyTo\b/.test(action)}<p class="note">Windows still gets the own keys of this device too. Haribol cannot block them.</p>{/if}
+    {#if !isOwn && /^\s*RemapKeyTo\b/.test(action)}<p class="note">Windows still gets the own keys of this device too. Haribol cannot block them.</p>{/if}
     {#if error}<p class="problem" role="alert">{error}</p>{/if}
     <div class="shortcut-editor-footer">
       <Button data-cancel="" onclick={() => void cancel()}>Cancel</Button>

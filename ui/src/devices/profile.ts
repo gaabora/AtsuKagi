@@ -42,6 +42,9 @@ export function axisSources(profile: DeviceProfile, live: { axis: string; axisLa
 }
 
 /** The place of a bit in words. Byte 0 is the number of the report. */
+/** A key combination or a media key: the controls that a device can keep for Haribol. */
+export const canBeOwn = (key: string): boolean => key.startsWith("Custom.Chord_") || /^HID\.R\w+\.P000C\./.test(key);
+
 export const bitPlace = (offset: number) => `byte ${Math.floor(offset / 8)}, bit ${offset % 8}`;
 
 export function ruleWords(rule: ProfileField | ProfileAxis): string {

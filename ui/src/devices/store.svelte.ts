@@ -14,7 +14,7 @@ const POLL_MS = 250;
 const HIDDEN_POLL_MS = 2000;
 
 /** RemapKeyTo changes a key only as a hotkey. For a device it sends the key. */
-const forDevices = (item: CatalogAction): CatalogAction => item.key === "RemapKeyTo" ? { ...item, label: "Send a key", action: { ...item.action, label: "Send a key", description: "Sends one key press to the active app. Windows still gets the own input of the device." } } : item;
+const forDevices = (item: CatalogAction): CatalogAction => item.key === "RemapKeyTo" ? { ...item, label: "Send a key", action: { ...item.action, label: "Send a key", description: "Sends one key press to the active app. Windows still gets the own input of the device, except the keys that are only for Haribol." } } : item;
 
 export class DeviceStore {
   look = $state.raw<PageLook | null>(null);

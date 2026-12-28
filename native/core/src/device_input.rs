@@ -76,6 +76,11 @@ impl Device {
         self.kind == DeviceKind::Mouse || self.kind == DeviceKind::Hid && self.usage_page == 1 && matches!(self.usage, 1 | 2)
     }
 
+    /// Its key combinations or media keys can be only for Haribol (`device_own_keys`).
+    pub fn can_have_own_keys(&self) -> bool {
+        self.is_observed && (self.kind == DeviceKind::Keyboard || (self.usage_page, self.usage) == (12, 1))
+    }
+
     /// What this input is, for the user.
     pub fn role(&self) -> &'static str {
         match self.usage_page {
@@ -116,6 +121,8 @@ pub enum Input {
     Mouse { pressed: u8, released: u8, wheel: i32, horizontal: i32, moved: (i32, i32) },
     /// The first byte is the number of the report, also when the device sends none (then 0). `data` is a copy of at most `REPORT_LIMIT` bytes, `length` is the full length.
     Report { data: Vec<u8>, length: usize },
+    /// A key combination that the programs do not get (`device_own_keys`), by the name of its control.
+    Chord { id: String, is_pressed: bool },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -139,7 +146,7 @@ impl InputEvent {
     /// Only a press, a wheel step or a report tells which device the user touched.
     pub fn can_identify(&self) -> bool {
         match &self.input {
-            Input::Key { is_pressed, .. } => *is_pressed,
+            Input::Key { is_pressed, .. } | Input::Chord { is_pressed, .. } => *is_pressed,
             Input::Mouse { pressed, wheel, horizontal, .. } => *pressed != 0 || *wheel != 0 || *horizontal != 0,
             Input::Report { .. } => true,
         }
@@ -147,7 +154,7 @@ impl InputEvent {
 
     pub fn kind_name(&self) -> &'static str {
         match (&self.input, self.route) {
-            (Input::Key { .. }, _) => "Keyboard",
+            (Input::Key { .. } | Input::Chord { .. }, _) => "Keyboard",
             (Input::Mouse { .. }, _) => "Mouse",
             (_, Route::Observed) => "HID",
             (_, Route::Direct) => "Direct HID",
@@ -160,6 +167,7 @@ impl InputEvent {
             Input::Key { scan, code, side, is_pressed, .. } => format!("{} scan={scan:04X} vk={code:02X} side={side}", if *is_pressed { "down" } else { "up" }),
             Input::Mouse { pressed, released, wheel, horizontal, moved } => format!("pressed={pressed:02X} released={released:02X} wheel={wheel} horizontal={horizontal} x={} y={}", moved.0, moved.1),
             Input::Report { data, length } => format!("bytes={length} {}{}", hex(data), if *length > data.len() { " [clipped]" } else { "" }),
+            Input::Chord { id, is_pressed } => format!("{} {id}, only for Haribol", if *is_pressed { "down" } else { "up" }),
         }
     }
 }
@@ -268,6 +276,10 @@ pub trait DeviceBackend {
     fn watch_movement(&self, is_on: bool);
     /// The name of a key, as the user knows it.
     fn key_label(&self, scan: u16, code: u16, side: u8) -> Option<String>;
+    /// The programs do not get the key combinations and the media keys of these inputs any more, by the rules of `device_own_keys`. The list replaces the one before; an empty one ends it.
+    fn hold_back(&self, paths: &BTreeSet<String>) -> Result<(), String> {
+        if paths.is_empty() { Ok(()) } else { Err("This system cannot keep the key combinations of one device for Haribol.".to_string()) }
+    }
     /// True when `take` works for this input.
     fn can_take(&self, _path: &str) -> bool {
         false
@@ -277,6 +289,11 @@ pub trait DeviceBackend {
         Err("This system cannot block the keys of one device without a driver.".to_string())
     }
     fn give_back(&self, _path: &str) {}
+}
+
+/// The control of a modifier key alone, by its Windows code.
+pub fn is_modifier_control(id: &str) -> bool {
+    id.starts_with("Key.") && id.split('.').nth(2).is_some_and(|code| matches!(code, "VK10" | "VK11" | "VK12" | "VK5B" | "VK5C" | "VKA0" | "VKA1" | "VKA2" | "VKA3" | "VKA4" | "VKA5"))
 }
 
 /// Turns the events of one input into named controls. A key that repeats gives one press.
@@ -303,6 +320,13 @@ impl ControlReader {
             // 255 is no key: a keyboard sends it when too many keys are down.
             Input::Key { scan: 255, .. } | Input::Key { code: 255, .. } => {}
             Input::Key { scan, code, side, is_pressed, .. } => self.button(&mut controls, &format!("Key.SC{scan:04X}.VK{code:02X}.E{}", side & 3), *is_pressed, tick),
+            Input::Chord { id, is_pressed } => {
+                // The programs got the release of the modifier keys now, and no event tells of the real one later.
+                for modifier in self.held.iter().filter(|held| *is_pressed && is_modifier_control(held)).cloned().collect::<Vec<_>>() {
+                    self.button(&mut controls, &modifier, false, tick);
+                }
+                self.button(&mut controls, id, *is_pressed, tick);
+            }
             Input::Mouse { pressed, released, wheel, horizontal, .. } => {
                 for number in 0..5 {
                     for (bits, is_pressed) in [(pressed, true), (released, false)] {
@@ -454,6 +478,17 @@ mod tests {
         assert_eq!(first.read(&key_event("first", false, 0, 103), None)[0].state, State::Release);
         assert_eq!((first.held(), second.held()), (0, 1));
         assert!(first.read(&key_event("first", false, 0, 104), None).is_empty(), "a release without a press is nothing");
+    }
+
+    #[test]
+    fn a_combination_ends_the_press_of_its_modifier_key() {
+        let mut reader = ControlReader::new("keys");
+        let event = |input| InputEvent { path: "keys".to_string(), tick: 1, route: Route::Observed, input };
+        let chord = |is_pressed| event(Input::Chord { id: "Custom.Chord_Win_D".to_string(), is_pressed });
+        reader.read(&event(Input::Key { scan: 0x5B, code: 0x5B, side: 1, is_pressed: true, key: Key::from_name("LWin") }), None);
+        let names = |controls: Vec<Control>| controls.iter().map(Control::trigger).collect::<Vec<_>>();
+        assert_eq!(names(reader.read(&chord(true), None)), ["Key.SC005B.VK5B.E1.release", "Custom.Chord_Win_D.press"]);
+        assert_eq!((names(reader.read(&chord(false), None)), reader.held()), (vec!["Custom.Chord_Win_D.release".to_string()], 0));
     }
 
     #[test]

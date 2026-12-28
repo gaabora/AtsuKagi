@@ -28,6 +28,7 @@ pub mod metrics;
 pub mod mode_menu;
 pub mod notice_window;
 pub mod overview_window;
+mod own_keys;
 pub mod page_window;
 pub mod quick_panel;
 mod paint;

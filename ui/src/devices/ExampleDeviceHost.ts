@@ -12,7 +12,7 @@ export type DeviceScenario = (typeof DEVICE_SCENARIOS)[number];
 const LEARN_MS = 700;
 
 function group(id: string, name: string, number: number, roles: string[], more: Partial<DeviceGroup> = {}): DeviceGroup {
-  return { id, name, number, isK20: false, isMouse: false, isKeyboard: false, isMainKeyboard: false, count: 0, inputs: roles.map((role, idx) => ({ path: `${id}.${idx}`, role, number: number + idx, isRunning: false, isReady: false })), ...more };
+  return { id, name, number, isK20: false, isMouse: false, isKeyboard: false, isMainKeyboard: false, canOwnKeys: more.isKeyboard === true, hasOwnKeys: false, areKeysHeld: false, count: 0, inputs: roles.map((role, idx) => ({ path: `${id}.${idx}`, role, number: number + idx, isRunning: false, isReady: false })), ...more };
 }
 
 function exampleGroups(): DeviceGroup[] {
@@ -20,7 +20,7 @@ function exampleGroups(): DeviceGroup[] {
     group("k20", "Huion K20", 1, ["K20 buttons"], { isK20: true }),
     group("pad", "Example Macro Pad", 2, ["Keyboard", "Media buttons", "Custom HID"], { isKeyboard: true }),
     group("keyboard", "Example Keyboard", 5, ["Keyboard"], { isKeyboard: true, isMainKeyboard: true }),
-    group("mouse", "Example Mouse", 6, ["Mouse"], { isMouse: true }),
+    group("mouse", "Example Mouse", 6, ["Mouse"], { isMouse: true, canOwnKeys: true }),
   ];
 }
 
@@ -61,7 +61,7 @@ export class ExampleDeviceHost implements DeviceHost {
 
   private answer(known: number, section: string): HostResult {
     const { state } = this;
-    for (const entry of state.groups) entry.count = this.saved[entry.id]?.length ?? 0;
+    for (const entry of state.groups) Object.assign(entry, { count: this.saved[entry.id]?.length ?? 0, areKeysHeld: entry.hasOwnKeys && entry.inputs.some(input => input.isRunning) });
     state.assignments = this.saved[state.selected] ?? [];
     if (section === "diagnostics") state.diagnostics ??= { rows: this.rows(), events: [], isWatching: false, watched: "", find: "", isRemote: false };
     else if (state.diagnostics) { delete state.diagnostics; this.version += 1; }
@@ -101,6 +101,7 @@ export class ExampleDeviceHost implements DeviceHost {
       case "Start": if (!this.chosen) return "Choose a connected device first."; if (this.chosen.isK20 && !state.k20.isPending) return "Switch the K20 to its raw mode first."; this.running(this.chosen, true); return this.say("Running. Add an assignment, or use the saved ones.");
       case "StopDevice": this.running(this.chosen, false); return this.say("Device stopped. Other devices go on.");
       case "StopAll": this.stopEditing(); state.groups.forEach(entry => this.running(entry, false)); return this.say("All devices stopped.");
+      case "SetOwnKeys": if (!this.chosen?.inputs.some(input => input.isRunning)) return "Click Start first: this option belongs to a running device with keys."; this.chosen.hasOwnKeys = args[0] === true; return this.say(this.chosen.hasOwnKeys ? "The key combinations and media keys of this device are only for Haribol while it runs." : "All keys of this device reach all programs again.");
       case "EditAssignment": return this.edit(text(0), text(1));
       case "SaveAssignment": return this.saveAssignment(text(0));
       case "RemoveAssignment": this.saved[state.selected] = (this.saved[state.selected] ?? []).filter(entry => entry.path !== args[0] || entry.key !== args[1]); return this.say("Saved.");
@@ -147,8 +148,9 @@ export class ExampleDeviceHost implements DeviceHost {
     if (!key) this.learning = setTimeout(() => {
       if (!this.state.assignment) return;
       this.version += 1;
-      this.state.lastInput = "Button 2";
-      Object.assign(this.state.assignment, { path: this.chosen!.inputs[0]!.path, key: "Button2.press", label: "Button 2" });
+      const learned = this.chosen!.hasOwnKeys ? { key: "Custom.Chord_Win_D.press", label: "Win+D" } : { key: "Button2.press", label: "Button 2" };
+      this.state.lastInput = learned.label;
+      Object.assign(this.state.assignment, { path: this.chosen!.inputs[0]!.path, ...learned });
     }, LEARN_MS);
     return "";
   }

@@ -18,6 +18,7 @@ pub mod descriptions;
 pub mod device_bindings;
 pub mod device_host;
 pub mod device_input;
+pub mod device_own_keys;
 pub mod device_k20;
 pub mod device_profile;
 pub mod device_protection;

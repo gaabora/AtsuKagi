@@ -12,6 +12,12 @@ export interface DeviceGroup {
   isKeyboard: boolean;
   /** A real keyboard of this computer, so it can be the main keyboard of the check. */
   isMainKeyboard: boolean;
+  /** It has keys or media keys that can be only for Haribol. */
+  canOwnKeys: boolean;
+  /** The user turned this on. It works only while the device runs. */
+  hasOwnKeys: boolean;
+  /** The other programs do not get them now. */
+  areKeysHeld: boolean;
   /** Saved assignments. */
   count: number;
   inputs: DeviceInputPart[];
