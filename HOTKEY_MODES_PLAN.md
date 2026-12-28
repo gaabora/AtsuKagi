@@ -1,6 +1,8 @@
 # Hotkey modes (leader key menus): plan
 
-Status: a plan only. Nothing of it runs in the hotkey engine yet. A clickable sample of the overlay is in the browser preview: `http://127.0.0.1:3220/?scenario=hotkey-mode` (dark) and `&theme=light` (`ui/src/hotkeys/modes/`, invented data).
+Status: steps 1 to 4 are done in both versions (✅ below); step 5, the live run, waits for the owner. Code: `plugins/HotkeyModes.ahk` with `plugins/HotkeyModes/`, `native/core/src/hotkey_modes.rs`, the mode in `native/core/src/input.rs`, `native/windows/src/mode_menu.rs`, and the pages in `ui/src/hotkeys/modes/`. Browser preview: the menu page `/hotkey-mode.html` (`&theme=light`), the clickable sample `/?scenario=hotkey-mode`, and the page Hotkey Modes with `?scenario=default` (invented data).
+
+Where the result differs from the first plan: the menu has no Auto view; mouse buttons are never mode keys (a click ends the mode); the other hotkeys of the app stay on and give their keys to the mode; the menu is in the middle of the monitor of the active window, not near the pointer.
 
 ## What the user gets
 
@@ -27,7 +29,8 @@ Windows.@timeout=0
 
 - A mode is a name; a dot makes a deeper level. A key is the key name of the hotkey format (`E`, `1`, `F5`, `Space`, `;` written as `vkBA`), with modifiers if wanted (`+E` is Shift+E inside the mode).
 - `EnterHotkeyMode(name)` is a normal action, so any hotkey, a device button, a tray click or an automation can open a mode, and the action editor and the conflict check already know it.
-- Options start with `@`: `@title`, `@timeout` (milliseconds, 0 = none), `@other` (`leave` or `pass`, see below), `@show` (`always`, `after` a delay in ms, `never`), `@view` (`auto`, `keyboard`, `list`, see "The menu").
+- Options start with `@`: `@title`, `@timeout` (milliseconds, 0 = none, at most 600000), `@other` (`leave` or `pass`, see below), `@show` (`always`, `never`, or a delay in ms up to 5000), `@view` (`keyboard` or `list`). A next level takes the options of its top mode, but not its title.
+- A wrong line is a sentence in the log and on the settings page; the other lines work. Escape, Backspace, modifiers alone and mouse buttons cannot be mode keys.
 
 ## Enter and leave
 
@@ -48,19 +51,21 @@ Windows.@timeout=0
 
 - One keyboard component for the menu and for the mini keyboard of the hotkey editor (`ui/src/hotkeys/KeyboardBoard.svelte`): the same compact keyboard with Ctrl, Win, Alt and Shift on both sides, in two looks.
 - In the menu a key of the mode is tinted by its group (window, desktops, close, more keys) with the theme colors of the category icons; the key name is at the top left, the second layout letter small beside it, and the action name inside the key, up to two lines. A key that opens a deeper level has a `›` mark. Keys with nothing to do are flat and quiet, but readable.
-- `@view`: `keyboard`, `list` (only the keys of the mode, by group, for a small menu), or `auto` (the default: the list for a level with six keys or fewer and for a narrow screen; the Shift keys do not count, so holding Shift never changes the view).
+- `@view`: `keyboard` (the default) or `list` (only the keys of the mode, by group, for a small menu). A keyboard that does not fit the monitor gets smaller.
+- Inside a key the action name is the main text, at the left; the key letter is quiet at the top right with the Russian letter smaller beside it; the `›` of a next level is at the bottom right. Groups are the plugins of the actions.
+- The window takes no focus and is above the others: `WS_EX_NOACTIVATE` in both versions, a page window of the kind `Overlay` in Rust. It opens hidden at the start, and it shows only after the page has drawn and sent its size, so there is no white flash. The keys work also when the menu is late.
 
 ## Keys inside the mode
 
 - The keys of the mode are swallowed: no program gets them.
 - Escape is swallowed.
 - Other keys: by default (`@other=leave`) the key ends the mode and is swallowed too, so a typo types nothing. With `@other=pass` the key ends the mode and goes to the program, as in Vim-like leader keys. The sample shows `leave`.
-- Mouse buttons: a click ends the mode and goes to the program. A mode key can be a mouse button 4/5, the middle button or the wheel; the left and right buttons are never mode keys.
+- Mouse buttons: a click ends the mode and goes to the program. Mouse buttons are never mode keys.
 - Key repeat of a mode key does not run the action again.
 
 ## Safety: the keyboard is never left blocked
 
-- AutoHotkey: the mode is an `InputHook("L0", "{Escape}")` with `KeyOpt("{All}", "S")` for swallow and `KeyOpt` on each key of the mode, `OnKeyDown` for the choice, and `VisibleNonText`/`VisibleText` false. An InputHook ends by itself with `Stop()`, a timeout or the end key, and Windows takes the hook away if the script hangs (LowLevelHooksTimeout), so no key stays blocked. The other hotkeys of the app are off while the mode is on (`HotIf` on a flag), like during a recording.
+- AutoHotkey: the mode is an `InputHook("L0 I1")` with `VisibleText` and `VisibleNonText` false (the keys are swallowed), `KeyOpt("{All}", "N")` for `OnKeyDown`/`OnKeyUp`, and the modifiers visible (`V N`). A key of `@other=pass` is sent again after the end. An InputHook ends by itself with `Stop()`, a timeout or the end key, and Windows takes the hook away if the script hangs (LowLevelHooksTimeout), so no key stays blocked. The other hotkeys of the app stay on, but `AKApp._runHotkeyAction` gives their keys to the mode (`HotkeyModeFilter`), so the order of the hooks does not matter.
 - Rust core: a new state of the engine in `input.rs`, next to `capture`: `mode: Option<ModeState>`. Each press is matched against the table of the level; the outcome says block, fire, or leave. The engine already answers "block or pass" for each event, so no second hook is needed. A watchdog in the main loop ends a mode that is on for more than 60 seconds without a key, even with `@timeout=0`, and logs it.
 - A key that is down when the mode starts (the `F1` of `Alt+F1`): its release goes to the program as usual, never swallowed alone.
 
@@ -88,8 +93,8 @@ Windows.@timeout=0
 
 ## Steps
 
-1. Core: `[HOTKEY_MODES]` reading, the cycle check and the action `EnterHotkeyMode`, with tests in both versions (no input).
-2. Engine: the mode state in `input.rs` and the InputHook in AHK, with the safety rules above and tests that feed events, never real keys.
-3. Overlay window: a layered or WebView window without focus that shows the sample page with real data, near the pointer.
-4. Settings page with the mini keyboard editor.
+1. ✅ Core: `[HOTKEY_MODES]` reading, the cycle check and the action `EnterHotkeyMode`, with tests in both versions (no input).
+2. ✅ Engine: the mode state in `input.rs` and the InputHook in AHK, with the safety rules above and tests that feed events, never real keys.
+3. ✅ Menu window: a WebView window without focus with `ui/dist/hotkey-mode.html`, on the monitor of the active window.
+4. ✅ Settings page with the keyboard editor (`HotkeyModesPanel.svelte`).
 5. A live run only with the owner's yes.

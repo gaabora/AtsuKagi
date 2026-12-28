@@ -18,7 +18,7 @@ class HotkeyModes extends AKPlugin {
       "plugin", Map(
         "id", "HotkeyModes",
         "title", "Hotkey Modes",
-        "description", "A hotkey opens a menu of keys: press one key to run its action. Escape or another key closes it.",
+        "description", "A hotkey opens a menu of keys: press one key to run its action. Escape or another key closes it",
         "category", "Input Management"
       ),
       "page", Map(
@@ -273,7 +273,7 @@ class HotkeyModes extends AKPlugin {
     show := this._run.Level["show"]
     if (show = "never") {
       if this._menu
-      try this._menu.Hide()
+        try this._menu.Hide()
       return
     }
     delay := IsInteger(show) ? show : 0

@@ -51,6 +51,7 @@
 - `Rachana` sends `RachanaCommand` and `RachanaControl` to the running Rachana score editor: one synchronous POST to its loopback control API with short timeouts. It reads the session token from `<profile>\tmp\open-session.json` (standard folder `%LOCALAPPDATA%\Rachana`, or the `ProfileFolder` setting for a portable Rachana) and reads it again after status 403. After a failed connection it skips requests for 2 seconds and shows the same failure at most one time in 3 seconds. Rachana owns Zones, modifiers and hold rules; the plugin keeps no surface state and never starts Rachana.
 - `MetricsLogger` collects local system, app, and drive metrics only when enabled. Its tray action opens the local history report.
 - `SwapButtonsHandler` swaps or changes keys and mouse buttons by rules; it has no rules by default.
+- `HotkeyModes` opens a menu of keys with `EnterHotkeyMode(mode)` from `[HOTKEY_MODES]`; one key runs its action. See `HotkeyModes/AGENTS.md`.
 - Use AutoHotkey v2 syntax and existing plugin naming conventions.
 
 ## Work Guidance
@@ -69,6 +70,7 @@
 - [`Automations/AGENTS.md`](Automations/AGENTS.md): automation validation, scheduling, persistence, battery monitoring, and Windows system adapters.
 - [`Clipboard/AGENTS.md`](Clipboard/AGENTS.md): the clipboard history, its encrypted file for secrets, and the side panel with its page.
 - [`ControlSurface/AGENTS.md`](ControlSurface/AGENTS.md): the on-screen control surface window, its page, Surface and Zone files.
+- [`HotkeyModes/AGENTS.md`](HotkeyModes/AGENTS.md): hotkey modes, their section, the InputHook, the menu window, and the exits.
 - [`MetricsLogger/AGENTS.md`](MetricsLogger/AGENTS.md): metrics sources, local history, and reports.
 - [`SwapButtonsHandler/AGENTS.md`](SwapButtonsHandler/AGENTS.md): key and button rules, hotkeys that follow them, and input safety.
 - [`Workspaces/AGENTS.md`](Workspaces/AGENTS.md): the small workspace plugin with switching and the overview.

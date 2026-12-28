@@ -86,6 +86,13 @@ Map device keys, buttons, and wheel steps to Haribol actions.
 - **ShowDeviceInput()** - Open device controls, HID profiles, and assignments.
 - **PauseDeviceInput()** - Stop input and actions for all devices.
 
+## HotkeyModes
+
+A hotkey opens a menu of keys: press one key to run its action. Escape or another key closes it.
+
+- **EnterHotkeyMode(mode)** - Show the menu of a hotkey mode. A key of the mode runs its action; Escape or another key closes it.
+  - `mode` (string): The name of the mode in [HOTKEY_MODES], for example Windows.
+
 ## MetricsLogger
 
 Keep local history of system, app, and drive metrics.

@@ -17,6 +17,7 @@
 #Include plugins\Clipboard.ahk
 #Include plugins\ControlSurface.ahk
 #Include plugins\DeviceInput.ahk
+#Include plugins\HotkeyModes.ahk
 #Include plugins\MetricsLogger.ahk
 #Include plugins\Rachana.ahk
 #Include plugins\RDPWindowHandler.ahk
@@ -37,7 +38,7 @@ Suspend(true)
 
 class ActionCatalog {
   ; GeneralHandlers is in includes/, the others are plugins/<name>.ahk.
-  static PLUGINS := [GeneralHandlers, Automations, Clipboard, ControlSurface, DeviceInput, MetricsLogger, Rachana, RDPWindowHandler, ShellMessageHook, SwapButtonsHandler, TextLocaleManager, TextToSpeech, TouchGesturesSimulator, VirtualDesktopManager, WindowManager, WindowResizeDialog, WindowStash, WinDrag, Workspaces]
+  static PLUGINS := [GeneralHandlers, Automations, Clipboard, ControlSurface, DeviceInput, HotkeyModes, MetricsLogger, Rachana, RDPWindowHandler, ShellMessageHook, SwapButtonsHandler, TextLocaleManager, TextToSpeech, TouchGesturesSimulator, VirtualDesktopManager, WindowManager, WindowResizeDialog, WindowStash, WinDrag, Workspaces]
   ; Facts that are not in a description.
   static NOTES := Map(
     "Automations", "Schedules use five fields: minute, hour, day of month, month, and weekday. Intervals are stored in milliseconds and support ``1000-59999 ms``.",
