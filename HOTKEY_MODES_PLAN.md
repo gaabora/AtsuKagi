@@ -27,13 +27,28 @@ Windows.@timeout=0
 
 - A mode is a name; a dot makes a deeper level. A key is the key name of the hotkey format (`E`, `1`, `F5`, `Space`, `;` written as `vkBA`), with modifiers if wanted (`+E` is Shift+E inside the mode).
 - `EnterHotkeyMode(name)` is a normal action, so any hotkey, a device button, a tray click or an automation can open a mode, and the action editor and the conflict check already know it.
-- Options start with `@`: `@title`, `@timeout` (milliseconds, 0 = none), `@other` (`leave` or `pass`, see below), `@show` (`always`, `after` a delay in ms, `never`).
+- Options start with `@`: `@title`, `@timeout` (milliseconds, 0 = none), `@other` (`leave` or `pass`, see below), `@show` (`always`, `after` a delay in ms, `never`), `@view` (`auto`, `keyboard`, `list`, see "The menu").
 
 ## Enter and leave
 
 - Enter: the action starts the mode and the overlay. If the mode is on already, the same hotkey leaves it (a toggle), so the user is never stuck.
 - Modifiers still held from `Alt+F1`: the mode waits for nothing. The first key press is read without the modifiers that were down when the mode started, until each of them goes up once. So `Alt+F1` then `E` works with Alt still held, and `Alt` up alone does nothing. A modifier that is pressed again inside the mode counts (`+E`).
 - Leave: after an action, Escape, another key, the timeout (if set), a click outside, a focus change to another window of another program, the lock screen, Suspend, a config reload, and the end of Haribol.
+
+## Modifier layers (Shift + E)
+
+- A level can have keys with a modifier (`Windows.+M=MinimizeOtherWindows`). Each modifier set is a layer: the plain keys, the Shift keys, and so on.
+- While the modifier of a layer is held, the menu shows that layer at once: its keys are lit and named, the plain keys go quiet. When it goes up, the plain keys come back. The modifier key itself is lit in the menu ("2 more") when its layer has keys, and a click on it switches the layer (for the mouse).
+- A modifier alone never leaves the mode and is swallowed only if it has a layer; otherwise it goes to the program as usual.
+- Held modifiers after the entry: the rule above stays. A modifier that was down at the entry (the Alt of `Alt+F1`) is shown as held and is ignored until it goes up once, so it never opens its own layer by accident. So a mode that `Shift+F1` enters gets its Shift layer only after Shift went up and down again. A modifier that was not down at the entry (Shift after `Alt+F1`) opens its layer at once, even while Alt is still held.
+- A key with a modifier that has no layer (Ctrl + E when the mode has no Ctrl keys) is an other key: it ends the mode.
+- AutoHotkey: the InputHook sees the modifier state in `OnKeyDown`; the overlay gets the layer from `GetKeyState` on each modifier change (`KeyOpt` with `N` on the modifiers). Rust: the engine already tracks the modifiers; the layer is part of the mode state.
+
+## The menu
+
+- One keyboard component for the menu and for the mini keyboard of the hotkey editor (`ui/src/hotkeys/KeyboardBoard.svelte`): the same compact keyboard with Ctrl, Win, Alt and Shift on both sides, in two looks.
+- In the menu a key of the mode is tinted by its group (window, desktops, close, more keys) with the theme colors of the category icons; the key name is at the top left, the second layout letter small beside it, and the action name inside the key, up to two lines. A key that opens a deeper level has a `›` mark. Keys with nothing to do are flat and quiet, but readable.
+- `@view`: `keyboard`, `list` (only the keys of the mode, by group, for a small menu), or `auto` (the default: the list for a level with six keys or fewer and for a narrow screen; the Shift keys do not count, so holding Shift never changes the view).
 
 ## Keys inside the mode
 
