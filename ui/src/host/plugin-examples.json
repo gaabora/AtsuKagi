@@ -1040,7 +1040,82 @@
    "icon": "icons10-translation",
    "id": "TextLocaleManager",
    "navOrder": 100,
-   "sections": [],
+   "sections": [
+    {
+     "fields": [
+      {
+       "choice": "list",
+       "control": "select",
+       "default": "",
+       "description": "A window without a rule gets this layout each time it becomes active",
+       "key": "DefaultLayout",
+       "label": "Default layout",
+       "options": [
+        {
+         "label": "Do not switch",
+         "value": ""
+        },
+        {
+         "label": "English (ENG)",
+         "value": "ENG"
+        },
+        {
+         "label": "Russian (RUS)",
+         "value": "RUS"
+        }
+       ],
+       "pluginId": "TextLocaleManager",
+       "scope": "plugin",
+       "type": "string",
+       "validation": {},
+       "value": ""
+      },
+      {
+       "control": "layout-rules",
+       "default": "[]",
+       "description": "A window of the list gets its own layout each time it becomes active. You can still switch by hand",
+       "key": "LayoutRules",
+       "label": "Layouts for programs",
+       "options": [
+        {
+         "label": "English (ENG)",
+         "value": "ENG"
+        },
+        {
+         "label": "Russian (RUS)",
+         "value": "RUS"
+        }
+       ],
+       "pluginId": "TextLocaleManager",
+       "scope": "plugin",
+       "type": "string",
+       "validation": {},
+       "value": "[]"
+      }
+     ],
+     "id": "Automatic layout",
+     "title": "Automatic layout"
+    },
+    {
+     "fields": [
+      {
+       "control": "switch",
+       "default": 1,
+       "description": "A short tip with the layout and Caps Lock at the first letter in a window, after a pause of 5 seconds and after a change of Caps Lock",
+       "key": "ShowTypingTip",
+       "label": "Show the layout when typing starts",
+       "options": [],
+       "pluginId": "TextLocaleManager",
+       "scope": "plugin",
+       "type": "boolean",
+       "validation": {},
+       "value": 1
+      }
+     ],
+     "id": "Typing",
+     "title": "Typing"
+    }
+   ],
    "title": "Text Locale Manager"
   },
   {

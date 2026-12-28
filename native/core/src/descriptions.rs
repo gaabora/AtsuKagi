@@ -176,6 +176,7 @@ impl Descriptions {
                 "WorkspaceQuick.DEFAULT" => value_after(QUICK, "static DEFAULT := ", &|_, _| None).ok(),
                 "A_IsCompiled" => Some(1.into()),
                 "this._keyboardLayoutChoices" => Some(choices(&layouts.keyboard)),
+                "this._defaultLayoutChoices" => Some(choices(&[vec![(String::new(), "Do not switch".to_string())], layouts.keyboard.clone()].concat())),
                 "this._textLayoutChoices" => Some(choices(&layouts.text)),
                 _ => value_after(source, &format!("static {} := ", name.rsplit('.').next()?), &|_, _| None).ok(),
             }
@@ -345,6 +346,11 @@ mod tests {
         assert_eq!(layout.text_of("control"), "select");
         assert_eq!(layout.get("validation").and_then(|validation| validation.get("required")), Some(&Json::Bool(false)));
         assert_eq!(list_of(layout, "options")[0].text_of("value"), "ENG");
+        // The automatic layout: the default can be off, and the page shows its own control for the rules.
+        let fields: Vec<&Json> = list_of(page("TextLocaleManager").unwrap(), "sections").iter().flat_map(|section| list_of(section, "fields")).collect();
+        let values = |place: usize| list_of(fields[place], "options").iter().map(|option| option.text_of("value")).collect::<Vec<_>>();
+        assert_eq!((fields[0].text_of("key"), values(0)), ("DefaultLayout", vec!["", "ENG"]));
+        assert_eq!((fields[1].text_of("key"), fields[1].text_of("control"), values(1)), ("LayoutRules", "layout-rules", vec!["ENG"]));
     }
 
     #[test]

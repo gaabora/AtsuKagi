@@ -43,7 +43,7 @@ Notes:
 | `VirtualDesktopManager` | Switch desktops, move windows between desktops, rename desktops | Stable |
 | `Workspaces` | Eight workspaces on the same Windows desktop, an overview of them, and a dock | Available |
 | `TouchGesturesSimulator` | Mouse-driven touch gesture simulation | Stable |
-| `TextLocaleManager` | Keyboard layout switching and text layout conversion | Stable |
+| `TextLocaleManager` | Keyboard layout switching, a layout for each program, a tip with the layout when typing starts, and text layout conversion | Stable |
 | `Automations` | Scheduled and conditional actions, battery monitoring, OSD tools, and safe window tasks | Available |
 | `ControlSurface` | On-screen picture of a hardware control surface; its buttons run Haribol actions from a Zone file | New; mouse only, no MIDI yet |
 | `TextToSpeech` | Windows SAPI speech support placeholder | Experimental |

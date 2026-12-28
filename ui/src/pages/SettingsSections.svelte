@@ -5,6 +5,7 @@
   import { useAppContext } from "../context";
   import { askRemoveFieldHotkey, openFieldRecorder, removeListKey, type FieldTarget } from "../hotkeys/assign";
   import type { FieldDescriptor, FieldValue, SettingsSection } from "../settings/types";
+  import LayoutRulesField from "../windows/LayoutRulesField.svelte";
 
   let { sections, scope, pluginId = "", errorFor, onSave }: { sections: SettingsSection[]; scope: "general" | "plugin"; pluginId?: string; errorFor(field: FieldDescriptor): string | undefined; onSave(field: FieldDescriptor, value: FieldValue): Promise<boolean> } = $props();
   const { store, recorder } = useAppContext();
@@ -18,7 +19,7 @@
   <section class="settings-group" data-section-id={section.id || section.title}>
     <h2>{section.title || section.id}</h2>
     {#each section.fields ?? [] as field, fieldIdx (`${field.key || `field-${fieldIdx}`}`)}
-      {#if scope === "general" && field.key === THEME_FIELD}<ThemeField {store} />{:else}<SettingsField
+      {#if scope === "general" && field.key === THEME_FIELD}<ThemeField {store} />{:else if field.control === "layout-rules"}<LayoutRulesField {field} error={errorFor(field)} onSave={value => onSave(field, value)} onOpenWindows={() => store.host.getOpenWindows()} />{:else}<SettingsField
         {field}
         error={errorFor(field)}
         onSave={value => onSave(field, value)}

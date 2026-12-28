@@ -22,6 +22,8 @@ const LINE: f64 = 20.0;
 const MARGIN: (f64, f64) = (12.0, 8.0);
 /// The tip is this far right of and below the pointer.
 const OFFSET: i32 = 16;
+/// A tip at the text cursor is this far under it.
+const CARET_GAP: i32 = 4;
 /// The colors of a card.
 const CARD_BACK: u32 = 0xFF17_2033;
 const CARD_TITLE: u32 = 0xFF7D_D3FC;
@@ -57,6 +59,8 @@ fn wide(text: &str) -> Vec<u16> {
 enum Place {
     /// A tip near the pointer.
     Pointer,
+    /// A tip under the text cursor, or near the pointer when no text cursor is known.
+    Caret,
     /// A card that goes away by itself.
     Info,
     /// A card that takes a click.
@@ -129,8 +133,12 @@ fn paint(layer: &mut Layer, request: &Request) {
     }
     let mut point = Point::default();
     unsafe { GetCursorPos(&mut point) };
-    // At the right or bottom edge of the screen the tip stays inside.
     let (mut left, mut top) = (point.x + OFFSET, point.y + OFFSET);
+    if let Some((x, y)) = Some(request).filter(|request| request.place == Place::Caret).and_then(|_| crate::layout::caret_place()) {
+        point = Point { x, y };
+        (left, top) = (x, y + CARET_GAP);
+    }
+    // At the right or bottom edge of the screen the tip stays inside.
     if let Some(area) = WindowsWorkspaceWindows::default().work_area_at(point.x, point.y) {
         left = left.min(area.left + area.width - width.round() as i32).max(area.left);
         top = top.min(area.top + area.height - height.round() as i32).max(area.top);
@@ -187,7 +195,7 @@ impl NoticeWindows {
                     match request.place {
                         Place::Note => new_note = Some(request),
                         Place::Info => new_card = Some(request),
-                        Place::Pointer => new_tip = Some(request),
+                        Place::Pointer | Place::Caret => new_tip = Some(request),
                     }
                 }
                 let look = cards.lock().unwrap_or_else(|poison| poison.into_inner()).clone();
@@ -243,6 +251,10 @@ impl NoticeWindows {
 impl Notices for NoticeWindows {
     fn tip(&self, text: &str, milliseconds: u32) {
         self.send(Request { title: String::new(), text: text.to_string(), milliseconds, place: Place::Pointer, on_click: None });
+    }
+
+    fn tip_at_caret(&self, text: &str, milliseconds: u32) {
+        self.send(Request { title: String::new(), text: text.to_string(), milliseconds, place: Place::Caret, on_click: None });
     }
 
     fn info(&self, text: &str) {

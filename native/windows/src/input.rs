@@ -28,6 +28,8 @@ pub enum InputMessage {
     Replay(Key),
     /// The pointer moved to this place of the screen. Sent only while a pointer watch is on.
     Pointer(i32, i32),
+    /// The user pressed a letter key that goes to the program, with the state of Caps Lock. Which key it was stays unknown. Sent only while someone watches the typing.
+    Typing(bool),
     /// The capture of an action ended: by the release of its key (false) or by the cancel key (true).
     CaptureEnded(bool),
     /// A window got the focus.
@@ -98,6 +100,11 @@ impl PointerWatch for WindowsPointerWatch {
     }
 }
 
+/// Turns the `Typing` messages on and off.
+pub fn watch_typing(wanted: bool) {
+    TYPING_WANTED.store(wanted, Ordering::Relaxed);
+}
+
 /// Reads the next message for the main thread. Pointer moves that wait in a row become one, the newest: a window needs only the last place.
 pub fn next_message(receiver: &mpsc::Receiver<InputMessage>, waiting: &mut Option<InputMessage>) -> Option<InputMessage> {
     let mut message = match waiting.take() {
@@ -125,6 +132,7 @@ const REPAIR_PAUSE: Duration = Duration::from_secs(2);
 
 static SENDING: AtomicBool = AtomicBool::new(false);
 static POINTER_WANTED: AtomicBool = AtomicBool::new(false);
+static TYPING_WANTED: AtomicBool = AtomicBool::new(false);
 /// The time of the last key, button or move of a real device, from `GetTickCount64`. 0: the hooks saw nothing yet.
 static USED_AT: AtomicU64 = AtomicU64::new(0);
 
@@ -138,6 +146,7 @@ struct LastInput {
 #[link(name = "user32")]
 extern "system" {
     fn GetLastInputInfo(info: *mut LastInput) -> i32;
+    fn GetKeyState(code: i32) -> i16;
 }
 
 #[link(name = "kernel32")]
@@ -221,6 +230,25 @@ fn handle(key: Key, pressed: bool) -> bool {
     })
 }
 
+/// True for the keys A to Z and the sign keys, which are letters too in many layouts, for example Russian.
+fn is_letter_key(code: u32) -> bool {
+    matches!(code, 0x41..=0x5A | 0xBA..=0xC0 | 0xDB..=0xDF | 0xE2)
+}
+
+/// Tells the main thread that the user types. A shortcut with Ctrl, Alt or Win is no typing.
+fn note_typing() {
+    let is_down = |code: i32| unsafe { GetAsyncKeyState(code) } < 0;
+    if [0x11, 0x12, 0x5B, 0x5C].into_iter().any(is_down) {
+        return;
+    }
+    let has_caps_lock = unsafe { GetKeyState(0x14) } & 1 != 0;
+    STATE.with(|state| {
+        if let Some(state) = state.borrow().as_ref() {
+            let _ = state.sender.send(InputMessage::Typing(has_caps_lock));
+        }
+    });
+}
+
 unsafe extern "system" fn on_keyboard(code: i32, wparam: usize, lparam: isize) -> isize {
     if code == HC_ACTION {
         let info = &*(lparam as *const KeyboardHookInfo);
@@ -231,6 +259,9 @@ unsafe extern "system" fn on_keyboard(code: i32, wparam: usize, lparam: isize) -
                     return 1;
                 }
             }
+        }
+        if TYPING_WANTED.load(Ordering::Relaxed) && info.flags & (LLKHF_UP | LLKHF_INJECTED) == 0 && is_letter_key(info.code) {
+            note_typing();
         }
     }
     CallNextHookEx(0, code, wparam, lparam)
@@ -470,6 +501,13 @@ mod tests {
         assert_eq!(mouse_event(WM_MOUSEWHEEL, (120u16 as u32) << 16), Some(("WheelUp", true)));
         assert_eq!(mouse_event(WM_MOUSEWHEEL, ((-120i16) as u16 as u32) << 16), Some(("WheelDown", true)));
         assert_eq!(mouse_event(0x0200, 0), None, "a pointer move is not a key");
+    }
+
+    #[test]
+    fn letters_and_signs_are_typing() {
+        assert!([0x41, 0x5A, 0xBA, 0xDE, 0xE2].into_iter().all(is_letter_key));
+        // Space, a digit, Win, a number of the number block, F1 and Shift.
+        assert!(![0x20, 0x31, 0x5B, 0x60, 0x70, 0xA0].into_iter().any(is_letter_key));
     }
 
     #[test]

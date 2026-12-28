@@ -3,6 +3,7 @@
 #![allow(non_snake_case)]
 
 use crate::api::{Hwnd, NativeRect};
+use crate::window_api::Point;
 use haribol_core::descriptions::Layouts;
 use haribol_core::text_locale::{layout_name, InstalledLayout, LayoutControl, TextLayout};
 
@@ -31,6 +32,7 @@ extern "system" {
     fn SendMessageTimeoutW(hwnd: Hwnd, message: u32, wparam: usize, lparam: isize, flags: u32, milliseconds: u32, result: *mut usize) -> isize;
     fn GetWindowThreadProcessId(hwnd: Hwnd, process_id: *mut u32) -> u32;
     fn GetKeyboardLayout(thread_id: u32) -> isize;
+    fn ClientToScreen(hwnd: Hwnd, point: *mut Point) -> i32;
 }
 
 const HKEY_CURRENT_USER: isize = 0x8000_0001u32 as i32 as isize;
@@ -135,12 +137,26 @@ pub fn choices() -> Layouts {
 
 pub struct WindowsLayouts;
 
-/// The control with the keyboard focus, or the active window.
-fn target() -> Result<Hwnd, String> {
+/// The focus and the text cursor of the active program.
+fn active_thread() -> Option<GuiThreadInfo> {
     unsafe {
         let mut info: GuiThreadInfo = std::mem::zeroed();
         info.size = std::mem::size_of::<GuiThreadInfo>() as u32;
-        let focus = if GetGUIThreadInfo(0, &mut info) != 0 { info.focus } else { 0 };
+        (GetGUIThreadInfo(0, &mut info) != 0).then_some(info)
+    }
+}
+
+/// The place under the text cursor on the screen. None: the program draws its own text cursor and does not tell Windows about it, as many programs with a web page inside do.
+pub fn caret_place() -> Option<(i32, i32)> {
+    let info = active_thread().filter(|info| info.caret != 0 && info.caret_rect.bottom - info.caret_rect.top > 1)?;
+    let mut point = Point { x: info.caret_rect.left, y: info.caret_rect.bottom };
+    (unsafe { ClientToScreen(info.caret, &mut point) } != 0).then_some((point.x, point.y))
+}
+
+/// The control with the keyboard focus, or the active window.
+fn target() -> Result<Hwnd, String> {
+    unsafe {
+        let focus = active_thread().map_or(0, |info| info.focus);
         let hwnd = if focus != 0 { focus } else { GetForegroundWindow() };
         if hwnd == 0 {
             return Err("no window has the keyboard".to_string());

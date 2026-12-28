@@ -4,6 +4,10 @@
 pub trait Notices {
     /// A small text near the pointer that goes away after this time.
     fn tip(&self, text: &str, milliseconds: u32);
+    /// The same tip at the text cursor of the program that has the keyboard. It is near the pointer when the program does not tell where its text cursor is.
+    fn tip_at_caret(&self, text: &str, milliseconds: u32) {
+        self.tip(text, milliseconds);
+    }
     /// A larger text that the user has time to read.
     fn info(&self, text: &str);
     /// A note in the corner of the screen. A click on it closes it and runs `on_click`, on a thread of the backend.

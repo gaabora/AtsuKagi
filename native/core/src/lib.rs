@@ -5,6 +5,7 @@ pub mod action_text;
 pub mod actions;
 pub mod ahk_literals;
 pub mod admin_move;
+pub mod auto_layout;
 pub mod automations;
 pub mod border;
 pub mod clipboard;

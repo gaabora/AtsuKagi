@@ -5,9 +5,11 @@
 #Include DescriptorTestHelpers.ahk
 #Include ..\lib\helpers.ahk
 #Include ..\lib\Notify.ahk
+#Include ..\lib\jsongo.ahk
 #Include ..\includes\AKBase.ahk
 #Include ..\includes\AKPlugin.ahk
 #Include ..\includes\WindowsConstants.ahk
+#Include ..\includes\WindowLists.ahk
 #Include ..\plugins\TextLocaleManager.ahk
 
 
@@ -74,6 +76,34 @@ class TextLocaleManagerSpy extends TextLocaleManagerTestPlugin {
    }
 }
 
+; The windows 1 to 5: program, class and title.
+class TextLocaleWindowsFake {
+   static LIST := [["Telegram.exe", "Qt", "Chat"], ["Code.exe", "Chrome_WidgetWin_1", "main.rs"], ["chrome.exe", "Chrome_WidgetWin_1", "Telegram Web"], ["chrome.exe", "Chrome_WidgetWin_1", "News"], ["explorer.exe", "Shell_TrayWnd", "Bar"]]
+   static Program(hwnd) => this.LIST[hwnd][1]
+   static Path(hwnd) => ""
+   static ClassName(hwnd) => this.LIST[hwnd][2]
+   static Title(hwnd) => this.LIST[hwnd][3]
+}
+
+class TextLocaleManagerAutoSpy extends TextLocaleManagerTestPlugin {
+   Current := 0x04090409
+   Requests := ""
+   Tips := ""
+   Warnings := 0
+
+   _getKeyboardLayoutCode() => this.Current
+   _requestKeyboardLayout(layoutHkl, requestFlags, targetHwnd) {
+      this.Current := layoutHkl
+      this.Requests .= layoutHkl = 0x04190419 ? "RUS " : "ENG "
+   }
+   _showTypingTip(text) => this.Tips .= text ";"
+   _warnLayoutRule(problem) => this.Warnings += 1
+   Activate(windows*) {
+      for hwnd in windows
+         this._applyWindowLayout(hwnd, TextLocaleWindowsFake)
+   }
+}
+
 class TextLocaleManagerEnumerationTestPlugin extends TextLocaleManager {
    ActiveLayoutHandles := []
    ConfiguredLayoutKlids := []
@@ -98,7 +128,7 @@ class TextLocaleManagerTests {
          "SwapTextLayout",
          "SwitchSelectedTextLayout",
          "SwitchSelectedTextCase"
-      ], [])
+      ], ["DefaultLayout", "LayoutRules", "ShowTypingTip"])
    }
 
    T02_SwapTextLayoutConvertsMixedEnRuText() {
@@ -269,6 +299,65 @@ class TextLocaleManagerTests {
       this.ExpectedException := ValueError("Both text layout names are required")
       plugin := this._newPlugin()
       plugin._getTextLayoutPair("EN", "")
+   }
+
+   T18_WindowsGetTheLayoutOfTheirRuleOrTheDefault() {
+      global Yunit
+      plugin := this._newAutoSpy("ENG", '[{"window":"exe:telegram.exe","layout":"RUS"},{"window":"exe:chrome.exe","layout":"0x00000409"},{"window":"exe:chrome.exe +title:telegram","layout":"RU"}]')
+      plugin.Activate(2, 1, 5, 1, 2, 3, 4)
+      Yunit.assert(!plugin.Warnings && plugin.Requests = "RUS ENG RUS ENG ", "the taskbar and a window that has its layout get no request: " plugin.Requests)
+      plugin.Current := 0x04190419
+      plugin.Activate(2)
+      Yunit.assert(plugin.Requests = "RUS ENG RUS ENG ENG ", "a manual choice ends when the window becomes active again")
+   }
+
+   T19_WithoutADefaultOnlyRulesSwitch() {
+      global Yunit
+      plugin := this._newAutoSpy("", '[{"window":"exe:Telegram.exe","layout":"RUS"}]')
+      plugin.Activate(1, 2)
+      Yunit.assert(plugin.Requests = "RUS " && !plugin.Warnings)
+      plugin := this._newAutoSpy("", "[]")
+      plugin.Activate(1, 2)
+      Yunit.assert(plugin.Requests = "" && !plugin.Warnings)
+   }
+
+   T20_WrongRulesAreSkipped() {
+      global Yunit
+      plugin := this._newAutoSpy("Klingon", '[{"window":"","layout":"RUS"},{"window":"exe:a.exe","layout":"x"},{"window":"title~:(","layout":"RUS"},7,{"window":"exe:b.exe","layout":"RUS"}]')
+      Yunit.assert(plugin.Warnings = 5 && plugin._layoutPatterns.Length = 1 && !plugin._defaultLayout, plugin.Warnings " warnings")
+      Yunit.assert(this._newAutoSpy("ENG", "{").Warnings = 1 && this._newAutoSpy("ENG", "{}").Warnings = 1 && this._newAutoSpy("ENG", "").Warnings = 0)
+   }
+
+   T21_TheTipShowsWhenTypingStarts() {
+      global Yunit
+      plugin := this._newAutoSpy("", "[]")
+      for now in [1000, 1100, 5900]
+         plugin._onTyping(now, false)
+      Yunit.assert(plugin.Tips = "ENG;", plugin.Tips)
+      plugin._onTyping(10900, false)
+      plugin._onTyping(11000, true)
+      plugin._onTyping(11100, true)
+      plugin._onTyping(11200, false)
+      Yunit.assert(plugin.Tips = "ENG;ENG;ENG CAPS;ENG;", plugin.Tips)
+      plugin._onForegroundEvent(0, 3, 0)
+      plugin.Current := 0x04190419
+      plugin._onTyping(11300, false)
+      Yunit.assert(plugin.Tips = "ENG;ENG;ENG CAPS;ENG;RUS;", plugin.Tips)
+   }
+
+   T22_TheDefaultCanBeOff() {
+      global Yunit
+      choices := this._newPlugin()._defaultLayoutChoices()
+      Yunit.assert(choices.Length = 3 && choices[1]["value"] = "" && choices[2]["value"] = "ENG" && choices[3]["value"] = "RUS")
+   }
+
+   _newAutoSpy(defaultLayout := "", rules := "[]") {
+      global TextLocaleManagerAutoSpy, TextLocaleManagerTestApp
+      plugin := TextLocaleManagerAutoSpy(TextLocaleManagerTestApp())
+      plugin._init()
+      plugin.Config := Map("DefaultLayout", defaultLayout, "LayoutRules", rules, "ShowTypingTip", true)
+      plugin._readLayoutRules()
+      return plugin
    }
 
    _newPlugin() {

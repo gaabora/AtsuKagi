@@ -516,6 +516,36 @@ async function checkChoices(page: Page): Promise<void> {
   await page.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 800, deviceScaleFactor: 1, mobile: false });
   await sleep(300);
 }
+/** Text Locale Manager: the rows of the layout rules. A typed program and an open one get a row, a row changes its layout and goes away, and nothing is cut. */
+async function checkLayoutRules(page: Page): Promise<void> {
+  const where = "Layout rules";
+  if (!(await openPage(page, "Text Locale Manager"))) return;
+  const box = `document.querySelector('[data-field-key="LayoutRules"]')`;
+  const rows = () => page.eval<string>(`[...${box}.querySelectorAll("li")].map(row => row.dataset.window + "=" + row.querySelector(".ui-dropdown").textContent.trim()).join(";")`);
+  await page.click(`${box}.querySelector(".program-name")`, `${where}: program`);
+  await page.send("Input.insertText", { text: "Telegram" });
+  await press(page, "Enter");
+  await sleep(200);
+  check(await rows() === "exe:Telegram.exe=Russian (RUS)", `${where}: a typed program gets a row (${await rows()})`);
+  await page.click(`${box}.querySelector(".picker-open button")`, `${where}: Add open window`);
+  await sleep(200);
+  await page.click(`document.querySelector(".open-windows-list .open-window")`, `${where}: an open window`);
+  await sleep(200);
+  check((await rows()).split(";").length === 2, `${where}: an open window gets a row (${await rows()})`);
+  await page.click(`${box}.querySelector("li:last-child .ui-dropdown")`, `${where}: layout`);
+  await page.click(`[...document.querySelectorAll('[role="listbox"] [role="option"]')].find(option => option.textContent.includes("ENG"))`, `${where}: English`);
+  await sleep(200);
+  check(/=Russian \(RUS\);.*=English \(ENG\)$/.test(await rows()), `${where}: only the changed row has the new layout (${await rows()})`);
+  for (const width of [560, 1100]) {
+    await page.send("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: false });
+    await sleep(300);
+    check(await page.eval<boolean>(`[...${box}.querySelectorAll("li, li > *, .picker-line > *")].every(item => item.getBoundingClientRect().right <= ${box}.getBoundingClientRect().right + 1)`), `${where}: at the width ${width} nothing is cut`);
+  }
+  await page.click(`${box}.querySelector('button[aria-label="Remove Telegram.exe"]')`, `${where}: remove`);
+  await sleep(200);
+  check(!/Telegram/.test(await rows()) && (await rows()) !== "", `${where}: the removed row is gone (${await rows()})`);
+}
+
 async function openPage(page: Page, name: string): Promise<boolean> {
   const selector = `[...document.querySelectorAll(".nav-item")].find(item => item.textContent.trim() === ${JSON.stringify(name)})`;
   if (!(await page.click(selector, `navigation ${name}`))) return false;
@@ -680,6 +710,7 @@ async function main(): Promise<void> {
     await checkAutomationAction(page);
     await checkWindowColors(page);
     await checkChoices(page);
+    await checkLayoutRules(page);
     // A long page in a short window: the page title stays at the top.
     await openPage(page, "General");
     await checkTrayEditor(page);

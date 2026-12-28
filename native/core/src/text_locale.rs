@@ -295,7 +295,7 @@ pub struct TextLocaleModule {
 }
 
 /// How long the tip with the layout name stays, as in the AutoHotkey version.
-const TIP_MS: u32 = 1000;
+pub(crate) const TIP_MS: u32 = 1000;
 
 fn show_layout(layouts: &dyn LayoutControl, notices: &dyn Notices) -> bool {
     match layouts.current() {

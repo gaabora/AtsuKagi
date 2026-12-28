@@ -9,6 +9,7 @@
 
 use haribol_core::actions::ActionRegistry;
 use haribol_core::config::Ini;
+use haribol_core::auto_layout::{AutoLayout, AutoLayoutSettings};
 use haribol_core::automations::{Automations, AutomationsModule};
 use haribol_core::clipboard::ClipboardSettings;
 use haribol_core::clipboard_host::{ClipboardEvent, ClipboardModule};
@@ -429,6 +430,16 @@ fn run() -> Result<bool, String> {
     if is_on("TextLocaleManager") {
         registry.add_module(&TextLocaleModule { layouts: Rc::new(WindowsLayouts), selection: selection.clone(), notices: notices.clone() })?;
     }
+    // The layout that follows the active window, and the tip when typing starts. Only in the live mode.
+    let read_auto_layout = |ini: &Ini| {
+        let settings = AutoLayoutSettings::read(|name| ini.get("TextLocaleManager", name).map(str::to_string));
+        for problem in &settings.problems {
+            log::warning("TextLocaleManager", problem);
+        }
+        haribol_windows::input::watch_typing(settings.has_tip);
+        settings
+    };
+    let mut auto_layout = (live && is_on("TextLocaleManager")).then(|| AutoLayout::new(Rc::new(WindowsLayouts), notices.clone(), read_auto_layout(&ini)));
     // Windows wait at the screen edges only in the live mode. Without it the actions are known and do nothing.
     let stash = (live && is_on("WindowStash")).then(|| StashWindows::start(stash_options(&ini, config_path, &blocked_classes)));
     let send_to_stash: Rc<dyn Fn(StashCommand)> = match &stash {
@@ -785,6 +796,12 @@ fn run() -> Result<bool, String> {
                 Ok(())
             }
             InputMessage::Pointer(x, y) => drags.on_pointer((x, y)),
+            InputMessage::Typing(has_caps_lock) => {
+                if let Some(auto_layout) = auto_layout.as_mut().filter(|_| !is_suspended) {
+                    auto_layout.on_typing(space_windows.now_ms(), has_caps_lock);
+                }
+                Ok(())
+            }
             InputMessage::CaptureEnded(cancelled) if gestures.is_active() => gestures.finish(cancelled).and_then(|action| match action {
                 Some((action, trigger)) => runtime.registry.run(&action, &trigger).map(|_| ()),
                 None => Ok(()),
@@ -796,7 +813,11 @@ fn run() -> Result<bool, String> {
                 if has_workspaces {
                     switcher.borrow_mut().on_foreground(id);
                 }
-                Ok(())
+                // The windows of Haribol keep their layout. When the focus is already in another window, that window has its own message.
+                match auto_layout.as_mut().filter(|_| !is_suspended && space_windows.foreground() == Some(id) && space_windows.process_of(id) != std::process::id()) {
+                    Some(auto_layout) => auto_layout.on_window(id, &WindowsReader),
+                    None => Ok(()),
+                }
             }
             InputMessage::TitleChanged(id) => {
                 switcher.borrow_mut().on_title_changed(id);
@@ -832,6 +853,9 @@ fn run() -> Result<bool, String> {
                         for problem in haribol_core::swap_rules::load(&chord.engine, &fresh) {
                             log::warning("SwapButtonsHandler", &problem);
                         }
+                    }
+                    if let Some(auto_layout) = auto_layout.as_mut().filter(|_| !is_same("TextLocaleManager")) {
+                        auto_layout.settings = read_auto_layout(&fresh);
                     }
                     let icon_actions = haribol_core::tray_clicks::read(&fresh);
                     if let Some(icon) = app_icon.as_ref().filter(|_| icon_actions != haribol_core::tray_clicks::read(&current.borrow())) {

@@ -15,6 +15,22 @@ class TextLocaleManager extends AKPlugin { ; TODO: needs review, maybe some fixe
   HOTKEY_CTRL_SHIFT_LEFT := '^+{Left}'
   HOTKEY_CTRL_SHIFT_RIGHT := '^+{Right}'
 
+  static TIP_MS := 1000
+  ; After a pause this long the next letter shows the tip again.
+  static TYPING_PAUSE_MS := 5000
+  ; A to Z and the sign keys, which are letters too in many layouts, for example Russian.
+  static LETTER_KEYS := [[0x41, 0x5A], [0xBA, 0xC0], [0xDB, 0xDF], [0xE2, 0xE2]]
+
+  ; The layout of a window without a rule (0: it keeps its layout), and the window patterns of the rules. Each pattern has the property layoutData.
+  _defaultLayout := 0
+  _layoutPatterns := []
+  _foregroundHook := 0
+  _typingHook := 0
+  ; The time of the last letter in this window. 0: the next letter is the first one.
+  _typedAt := 0
+  _hadCapsLock := false
+  _typingTip := {idx: 0, shownAt: 0}
+
   ; ── Descriptor API (Phase 1+) ─────────────────────────────────────────────────
   __DescribePlugin() {
     return Map(
@@ -28,7 +44,11 @@ class TextLocaleManager extends AKPlugin { ; TODO: needs review, maybe some fixe
         "description", "Configure keyboard layout switching and text conversion",
         "icon", "icons10-translation"
       ),
-      "config", [],
+      "config", [
+        Map("key", "DefaultLayout", "label", "Default layout", "description", "A window without a rule gets this layout each time it becomes active", "type", "string", "control", "select", "choice", "list", "options", this._defaultLayoutChoices(), "default", "", "section", "Automatic layout"),
+        Map("key", "LayoutRules", "label", "Layouts for programs", "description", "A window of the list gets its own layout each time it becomes active. You can still switch by hand", "type", "string", "control", "layout-rules", "options", this._keyboardLayoutChoices(), "default", "[]", "section", "Automatic layout"),
+        Map("key", "ShowTypingTip", "label", "Show the layout when typing starts", "description", "A short tip with the layout and Caps Lock at the first letter in a window, after a pause of 5 seconds and after a change of Caps Lock", "type", "boolean", "control", "switch", "default", true, "section", "Typing")
+      ],
       "actions", [
         Map(
           "action", "ShowCurrentKeyboardLayout",
@@ -104,6 +124,153 @@ class TextLocaleManager extends AKPlugin { ; TODO: needs review, maybe some fixe
 
     this.USER_KEYBOARD_LAYOUTS := this._getUsersKeyboardLayouts()
     this._refreshSupportedLayoutPairs()
+  }
+
+  OnPluginsReady() {
+    this._readLayoutRules()
+    this._watchTyping()
+    this._foregroundCallback := CallbackCreate(ObjBindMethod(this, "_onForegroundEvent"), , 7)
+    ; Only the change of the active window, without the windows of Haribol (WINEVENT_SKIPOWNPROCESS).
+    this._foregroundHook := DllCall("SetWinEventHook", "UInt", 3, "UInt", 3, "Ptr", 0, "Ptr", this._foregroundCallback, "UInt", 0, "UInt", 0, "UInt", 2, "Ptr")
+    OnExit(ObjBindMethod(this, "_stopAutoLayout"))
+  }
+
+  OnConfigChanged(key, value) {
+    if (key = "ShowTypingTip")
+      this._watchTyping()
+    else
+      this._readLayoutRules()
+  }
+
+  _stopAutoLayout(*) {
+    if (this._foregroundHook)
+      DllCall("UnhookWinEvent", "Ptr", this._foregroundHook)
+    this._foregroundHook := 0
+    if (this._typingHook)
+      this._typingHook.Stop()
+    this._typingHook := 0
+  }
+
+  ; The layout of the active window. native/core/src/auto_layout.rs has the same rules.
+  ; LayoutRules is a JSON list, for example [{"window":"exe:Telegram.exe","layout":"RUS"}]. A wrong rule is skipped and the others work.
+  _readLayoutRules() {
+    this._defaultLayout := Trim("" this.Config["DefaultLayout"]) = "" ? 0 : this._layoutOfRule(this.Config["DefaultLayout"])
+    this._layoutPatterns := []
+    rulesText := Trim("" this.Config["LayoutRules"])
+    if (rulesText = "")
+      return
+    rules := 0
+    try rules := jsongo.Parse(rulesText)
+    if (!(rules is Array))
+      return this._warnLayoutRule("the layout rules are not a JSON list")
+    for rule in rules {
+      patterns := rule is Map ? WindowPatterns.Parse([rule.Get("window", "")]) : []
+      if (!patterns.Length) {
+        this._warnLayoutRule("a layout rule has no window")
+        continue
+      }
+      pattern := patterns[1]
+      if (pattern.HasOwnProp("problem")) {
+        this._warnLayoutRule(pattern.problem)
+        continue
+      }
+      if (pattern.layoutData := this._layoutOfRule(rule.Get("layout", "")))
+        this._layoutPatterns.Push(pattern)
+    }
+  }
+
+  _layoutOfRule(layoutNameOrId) {
+    layoutData := 0
+    if (Trim("" layoutNameOrId) != "")
+      try layoutData := this._resolveInstalledKeyboardLayout(layoutNameOrId)
+    if (!layoutData)
+      this._warnLayoutRule('the layout "' layoutNameOrId '" is not known or was not added for the current user')
+    return layoutData
+  }
+
+  _warnLayoutRule(problem) {
+    this.outputDebugLine(AKBase.LOG_WARNING, "Automatic layout: " problem, Map("source", "TextLocaleManager", "settingRef", Map("page", "plugin-TextLocaleManager")))
+  }
+
+  _onForegroundEvent(hookHandle, eventId, windowHwnd, *) {
+    this._typedAt := 0
+    if (windowHwnd)
+      SetTimer(() => this._followWindow(windowHwnd), -1)
+  }
+
+  ; When the focus is already in another window, that window has its own event.
+  _followWindow(windowHwnd) {
+    if (A_IsSuspended || DllCall("GetForegroundWindow", "Ptr") != windowHwnd)
+      return
+    try this._applyWindowLayout(windowHwnd)
+    catch Error as err
+      this._warnLayoutRule(err.Message)
+  }
+
+  ; The window gets the layout of its rule each time it becomes active. The desktop, the taskbar, the start menu and the window switcher get none.
+  _applyWindowLayout(windowHwnd, windows := WindowReader) {
+    if ((!this._defaultLayout && !this._layoutPatterns.Length) || WindowLists.FitsBuiltIn(windowHwnd, "", windows))
+      return
+    pattern := WindowPatterns.Best(this._layoutPatterns, windowHwnd, windows)
+    layoutData := pattern ? pattern.layoutData : this._defaultLayout
+    if (layoutData && this._normalizeKeyboardLayoutHandle(this._getKeyboardLayoutCode()) != this._normalizeKeyboardLayoutHandle(layoutData.hkl))
+      this._requestKeyboardLayout(layoutData.hkl, KeyboardInputFlags.INPUTLANGCHANGE_SYSCHARSET, this._getKeyboardLayoutTargetHwnd())
+  }
+
+  ; The tip when typing starts. The hook lets all keys pass, collects no text (L0) and ignores keys that Haribol sends (I1). It only tells that a letter key went down.
+  _watchTyping() {
+    if (this._typingHook)
+      this._typingHook.Stop()
+    this._typingHook := 0
+    if (!this.Config["ShowTypingTip"])
+      return
+    letterKeys := ""
+    for range in TextLocaleManager.LETTER_KEYS {
+      loop range[2] - range[1] + 1
+        letterKeys .= "{vk" Format("{:X}", range[1] + A_Index - 1) "}"
+    }
+    this._typingHook := InputHook("V L0 I1")
+    this._typingHook.KeyOpt(letterKeys, "N")
+    this._typingHook.OnKeyDown := (*) => this._onLetterKey()
+    this._typingHook.Start()
+  }
+
+  ; A shortcut with Ctrl, Alt or Win is no typing.
+  _onLetterKey() {
+    if (!A_IsSuspended && !GetKeyState("Ctrl") && !GetKeyState("Alt") && !GetKeyState("LWin") && !GetKeyState("RWin"))
+      this._onTyping(A_TickCount, GetKeyState("CapsLock", "T"))
+  }
+
+  ; The tip shows at the first letter in a window, after a pause and after a change of Caps Lock.
+  _onTyping(now, hasCapsLock) {
+    isStart := !this._typedAt || now - this._typedAt >= TextLocaleManager.TYPING_PAUSE_MS || hasCapsLock != this._hadCapsLock
+    this._typedAt := now
+    this._hadCapsLock := hasCapsLock
+    if (isStart)
+      this._showTypingTip(this.GetCurrentKeyboardLayoutName() (hasCapsLock ? " CAPS" : ""))
+  }
+
+  ; Under the text cursor, or near the pointer when the program does not tell where its text cursor is. A tip that still shows is replaced.
+  _showTypingTip(text) {
+    caret := this._caretPlace()
+    idx := this._typingTip.idx && A_TickCount - this._typingTip.shownAt < TextLocaleManager.TIP_MS ? this._typingTip.idx : 0
+    this._typingTip := {idx: this.ToolTip(text, caret ? caret.x : -1, caret ? caret.y + 4 : -1, TextLocaleManager.TIP_MS, idx), shownAt: A_TickCount}
+  }
+
+  ; The place under the text cursor on the screen, or 0.
+  _caretPlace() {
+    ; GUITHREADINFO: the window of the text cursor, and after it the rectangle of the text cursor in this window.
+    caretOffset := 8 + 5 * A_PtrSize
+    rectOffset := caretOffset + A_PtrSize
+    info := Buffer(rectOffset + 16, 0)
+    NumPut("UInt", info.Size, info)
+    if (!DllCall("GetGUIThreadInfo", "UInt", 0, "Ptr", info) || !(caretHwnd := NumGet(info, caretOffset, "Ptr")))
+      return 0
+    if (NumGet(info, rectOffset + 12, "Int") - NumGet(info, rectOffset + 4, "Int") <= 1)
+      return 0
+    point := Buffer(8)
+    NumPut("Int", NumGet(info, rectOffset, "Int"), "Int", NumGet(info, rectOffset + 12, "Int"), point)
+    return DllCall("ClientToScreen", "Ptr", caretHwnd, "Ptr", point) ? {x: NumGet(point, 0, "Int"), y: NumGet(point, 4, "Int")} : 0
   }
 
   SwapTextLayout(incorrectText, layoutA, layoutB) { ;;;
@@ -311,6 +478,8 @@ class TextLocaleManager extends AKPlugin { ; TODO: needs review, maybe some fixe
     }
     return choices
   }
+
+  _defaultLayoutChoices() => [Map("value", "", "label", "Do not switch"), this._keyboardLayoutChoices()*]
 
   ; Layouts that text can be converted between, and that are installed.
   _textLayoutChoices() {
