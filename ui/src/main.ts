@@ -4,6 +4,8 @@ import "@karatala/ui/controls.css";
 import "@karatala/ui-theme/tokens.css";
 import "./styles.css";
 import App from "./App.svelte";
+import HotkeyModeSample from "./hotkeys/modes/HotkeyModeSample.svelte";
+import { applyTheme } from "./theme";
 import { AhkHostBridge, hasWebViewHost, type HostBridge } from "./host/HostBridge";
 import { BrowserMockBridge } from "./host/BrowserMockBridge";
 import { isBrowserScenario } from "./host/fixtures";
@@ -84,6 +86,15 @@ function start(snapshot?: Snapshot): void {
   if (mock) window.SettingsPageBridge.applyState(structuredClone(mock.data));
 }
 
+/** ?scenario=hotkey-mode shows only the sample of a hotkey mode, in the browser preview. &theme=light shows it light. */
+function startHotkeyModeSample(): void {
+  applyTheme(params.get("theme") === "light" ? "light" : "komandir");
+  document.title = "Hotkey mode sample";
+  const target = document.getElementById("root");
+  if (target) mount(HotkeyModeSample, { target });
+}
+
 // In WebView2 the page starts at once, so an early applyState from AHK is never lost. Only the snapshot preview waits for the snapshot.
-if (!hasWebViewHost() && !wantsExamples) void readSnapshot().then(start);
+if (!hasWebViewHost() && requestedScenario === "hotkey-mode") startHotkeyModeSample();
+else if (!hasWebViewHost() && !wantsExamples) void readSnapshot().then(start);
 else start();
