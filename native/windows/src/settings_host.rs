@@ -12,7 +12,7 @@ use haribol_core::actions::ActionRegistry;
 use haribol_core::automations::{is_page_call, Automations};
 use haribol_core::config::Ini;
 use haribol_core::descriptions::{Descriptions, GENERAL};
-use haribol_core::hotkey_record::RecordOptions;
+use haribol_core::hotkey_record::{RecordOptions, Recorded};
 use haribol_core::json::{object, Json};
 use haribol_core::log;
 use haribol_core::runtime::{lock, SharedEngine};
@@ -237,9 +237,9 @@ impl SettingsHost {
     }
 
     /// The user pressed a key while the window records a hotkey.
-    pub fn on_recorded(&self, raw: String, display: String) {
+    pub fn on_recorded(&self, recorded: Recorded) {
         if let Some(window) = &self.window {
-            window.post(&object([("type", "recorded".into()), ("value", object([("raw", raw.into()), ("display", display.into())]))]));
+            window.post(&object([("type", "recorded".into()), ("value", object([("raw", recorded.raw.into()), ("display", recorded.display.into()), ("final", recorded.is_final.into())]))]));
         }
     }
 

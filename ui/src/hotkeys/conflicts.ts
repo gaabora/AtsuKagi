@@ -1,7 +1,7 @@
 // Finds another command that already uses a hotkey, so the recorder can warn before saving.
 // The host still has the final check (AKApp compares virtual key codes); this one compares AHK text.
 import { actionArgumentsOf, actionNameOf } from "../settings/actionText";
-import { parseHotkey } from "../settings/hotkeys";
+import { parseHotkey, physicalKeyName } from "../settings/hotkeys";
 import { fieldControl } from "../settings/keyFields";
 import type { FieldDescriptor, HotkeyEntry, SettingsPageDescriptor } from "../settings/types";
 
@@ -17,7 +17,8 @@ export interface HotkeySources { entries: readonly HotkeyEntry[]; generalPage?: 
 
 const KEY_ALIASES: Record<string, string> = { escape: "esc", del: "delete", ins: "insert", pageup: "pgup", pagedown: "pgdn", return: "enter" };
 
-const keyName = (key: string) => { const lower = key.trim().toLowerCase(); return KEY_ALIASES[lower] ?? lower; };
+// The same key in every layout counts as one: "у", "e" and "vk45" are the E key.
+const keyName = (key: string) => { const lower = physicalKeyName(key).toLowerCase(); return KEY_ALIASES[lower] ?? lower; };
 
 /** Text that is the same for equal hotkeys: "~*!^w", "^!W" and "!^w" all give "!^|w". Flags *, ~ and $ do not count. */
 export function hotkeyIdentity(hotkey: string): string {

@@ -449,7 +449,7 @@ class AKGui extends AKBase {
     this._resumeHotkeysAfterRecording()
 
     ; Set the callback to push updates to JS
-    this._hotkeyRecorder.OnKeyRecorded := (rawHotkey, displayString) => this._pushHotkeyUpdate(nw, rawHotkey, displayString)
+    this._hotkeyRecorder.OnKeyRecorded := (rawHotkey, displayString, isFinal := false) => this._pushHotkeyUpdate(nw, rawHotkey, displayString, isFinal)
 
     ; Suspend app hotkeys while recording so captured keys do not trigger actions.
     this._suspendHotkeysForRecording()
@@ -475,12 +475,13 @@ class AKGui extends AKBase {
     ))
   }
 
-  _pushHotkeyUpdate(nw, rawHotkey, displayString) {
+  ; final: the combination is complete and the page stops the recording. Other reports show the keys that are held now; the text can be empty.
+  _pushHotkeyUpdate(nw, rawHotkey, displayString, isFinal := false) {
     if (this._settingsGui = 0)
       return
 
     ; Swapped keys record as the key they now send.
-    logicalHotkey := this.App.LogicalHotkeyForRecording(rawHotkey)
+    logicalHotkey := rawHotkey = "" ? "" : this.App.LogicalHotkeyForRecording(rawHotkey)
     if (logicalHotkey != rawHotkey) {
       rawHotkey := logicalHotkey
       try displayString := convertToReadableHotkey(rawHotkey)
@@ -489,7 +490,8 @@ class AKGui extends AKBase {
     ; Build JSON payload
     payload := jsongo.Stringify(Map(
       "raw", rawHotkey,
-      "display", displayString
+      "display", displayString,
+      "final", isFinal ? true : false
     ))
 
     ; Push to JS via ExecuteScriptAsync

@@ -1068,9 +1068,9 @@ fn run() -> Result<bool, String> {
                 }
                 Ok(())
             }
-            InputMessage::Recorded(raw, display) => {
+            InputMessage::Recorded(recorded) => {
                 if let Some(host) = &settings_host {
-                    host.on_recorded(raw, display);
+                    host.on_recorded(recorded);
                 }
                 Ok(())
             }

@@ -11,10 +11,32 @@ const MOUSE_KEYS: Record<string, string> = {
 const SIDE_PREFIXES: Record<string, string> = { "<^": "LCtrl", ">^": "RCtrl", "<!": "LAlt", ">!": "RAlt", "<+": "LShift", ">+": "RShift", "<#": "LWin", ">#": "RWin" };
 const SINGLE_PREFIXES: Record<string, string> = { "*": "Wildcard", "~": "Passthrough", "^": "Ctrl", "!": "Alt", "+": "Shift", "#": "Win" };
 
-/** Readable name of one AHK key, for example "XButton1" gives "Mouse Button 4". */
-export function humanizeKeyName(key: string): string {
+// The keys of the Russian layout on the same place as the US keys. An old recording could save the letter of the layout ("у" for E).
+const RUSSIAN_KEYS = "йq цw уe кr еt нy гu шi щo зp х[ ъ] фa ыs вd аf пg рh оj лk дl ж; э' яz чx сc мv иb тn ьm б, ю. ё`";
+const LAYOUT_KEYS: Record<string, string> = Object.fromEntries(RUSSIAN_KEYS.split(" ").map(pair => [pair[0]!, pair[1]!.toUpperCase()]));
+const SYMBOL_CODES: Record<string, string> = { BA: ";", BB: "=", BC: ",", BD: "-", BE: ".", BF: "/", C0: "`", DB: "[", DC: "\\", DD: "]", DE: "'" };
+
+/**
+ * The key by its place on the keyboard, the same in every layout: "у" and "vk45" give "E", "vkBA" gives ";". Other names stay as they are.
+ * The hotkeys of the host work by the key too, so this is the name to show and to compare.
+ */
+export function physicalKeyName(key: string): string {
   const text = `${key ?? ""}`.trim();
+  const layoutKey = LAYOUT_KEYS[text.toLowerCase()];
+  if (layoutKey) return layoutKey;
+  const match = /^vk([0-9a-f]{2})(?:sc[0-9a-f]{3})?$/i.exec(text);
+  if (!match) return text;
+  const code = match[1]!.toUpperCase();
+  const number = parseInt(code, 16);
+  if ((number >= 0x30 && number <= 0x39) || (number >= 0x41 && number <= 0x5a)) return String.fromCharCode(number);
+  return SYMBOL_CODES[code] ?? text;
+}
+
+/** Readable name of one AHK key, for example "XButton1" gives "Mouse Button 4". A letter shows large, by its key: "e" and "у" give "E". */
+export function humanizeKeyName(key: string): string {
+  const text = physicalKeyName(key);
   if (!text) return "";
+  if (/^[a-z]$/.test(text)) return text.toUpperCase();
   if (Object.hasOwn(MOUSE_KEYS, text)) return MOUSE_KEYS[text];
   // A key in Send format, such as {Escape}.
   let match = /^\{(\w+)\}$/.exec(text);

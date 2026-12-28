@@ -28,6 +28,7 @@ testFiles := [
    "WindowColorSettingsTests.ahk",
    "ActionFormatTests.ahk",
    "HotkeyExclusionsTests.ahk",
+   "HotkeyRecorderTests.ahk",
    "ActionCatalogTests.ahk",
    "WebViewHostTests.ahk",
    "WindowInfoTests.ahk",

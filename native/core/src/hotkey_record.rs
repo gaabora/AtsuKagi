@@ -29,12 +29,16 @@ pub struct Recorded {
     pub raw: String,
     /// The text for the user, for example `LCtrl + F8`.
     pub display: String,
+    /// The combination is complete, and the page stops the recording. Other texts only show the keys that are held now, and can be empty.
+    pub is_final: bool,
 }
 
 pub struct Recording {
     options: RecordOptions,
     modifiers: Vec<Key>,
     has_key: bool,
+    /// The modifiers at the last modifier press: the result of modifiers alone.
+    held: Recorded,
     pub last: Recorded,
 }
 
@@ -57,7 +61,7 @@ fn shown_name(key: Key) -> String {
 
 impl Recording {
     pub fn new(options: RecordOptions) -> Recording {
-        Recording { options, modifiers: Vec::new(), has_key: false, last: Recorded::default() }
+        Recording { options, modifiers: Vec::new(), has_key: false, held: Recorded::default(), last: Recorded::default() }
     }
 
     /// The text of the modifier keys that are down, with this key after them.
@@ -79,21 +83,31 @@ impl Recording {
             raw.push_str(&key.name());
             names.push(shown_name(key));
         }
-        Recorded { raw, display: names.join(" + ") }
+        Recorded { raw, display: names.join(" + "), is_final: key.is_some() }
     }
 
     /// `logical` is the key that the programs get for this key. The answer is the new text, or None when the event changes nothing.
+    /// A modifier press or release shows the modifiers that are held now. The first other key is final. With modifiers alone, the release of the last modifier is final and gives the modifiers that were held together.
+    /// The left and right mouse buttons are never recorded: they click the buttons of the window, for example Cancel. The mini keyboard of the page chooses them.
     pub fn on_event(&mut self, event: KeyEvent, logical: Key) -> Option<Recorded> {
         if event.key.is_sided_modifier() {
+            let was_held = self.modifiers.contains(&event.key);
+            if event.pressed == was_held {
+                return None;
+            }
             self.modifiers.retain(|key| *key != event.key);
             if event.pressed {
                 self.modifiers.push(event.key);
-            } else if !self.options.is_modifiers_only || self.has_key || self.modifiers.is_empty() {
-                return None;
+                self.held = self.text(None);
+                self.last = self.held.clone();
+            } else if self.modifiers.is_empty() && self.options.is_modifiers_only && !self.has_key && !self.held.raw.is_empty() {
+                self.last = Recorded { is_final: true, ..self.held.clone() };
+            } else {
+                self.last = self.text(None);
             }
-            self.last = self.text(None);
         } else {
-            if !event.pressed || (event.key.is_mouse() && !self.options.has_mouse) {
+            let is_click = logical == Key::from_name("LButton").unwrap() || logical == Key::from_name("RButton").unwrap();
+            if !event.pressed || (event.key.is_mouse() && (!self.options.has_mouse || is_click)) {
                 return None;
             }
             self.has_key = true;
@@ -114,7 +128,7 @@ mod tests {
             let (pressed, name) = (!event.starts_with('-'), event.trim_start_matches('-'));
             let key = Key::from_name(name).unwrap();
             if let Some(recorded) = recording.on_event(KeyEvent { key, pressed }, key) {
-                texts.push(format!("{} = {}", recorded.raw, recorded.display));
+                texts.push(format!("{} = {}{}", recorded.raw, recorded.display, if recorded.is_final { " (final)" } else { "" }));
             }
         }
         texts
@@ -123,14 +137,16 @@ mod tests {
     #[test]
     fn each_press_gives_the_text_of_the_hotkey() {
         let options = RecordOptions { has_mouse: true, ..RecordOptions::default() };
-        assert_eq!(record(options, &["RCtrl", "LShift", "a", "-a", "-LShift", "WheelUp"]), ["^ = Ctrl", "^+ = Ctrl + Shift", "^+A = Ctrl + Shift + A", "^WheelUp = Ctrl + Mouse Wheel Up"]);
-        assert_eq!(record(RecordOptions::default(), &["LButton"]).len(), 0);
+        assert_eq!(record(options, &["RCtrl", "RCtrl", "LShift", "a", "-a", "-LShift", "WheelUp"]), ["^ = Ctrl", "^+ = Ctrl + Shift", "^+A = Ctrl + Shift + A (final)", "^ = Ctrl", "^WheelUp = Ctrl + Mouse Wheel Up (final)"]);
+        assert_eq!(record(RecordOptions::default(), &["XButton1"]).len(), 0);
+        assert_eq!(record(options, &["LButton", "RButton", "-LButton"]).len(), 0, "a click on the window is no hotkey");
+        assert_eq!(record(options, &["LCtrl", "-LCtrl"]), ["^ = Ctrl", " = "], "a modifier alone is no hotkey");
     }
 
     #[test]
     fn sides_and_modifiers_alone_are_wanted_options() {
         let options = RecordOptions { has_sides: true, is_modifiers_only: true, ..RecordOptions::default() };
-        assert_eq!(record(options, &["RAlt", "LCtrl", "-LCtrl", "-RAlt"]), [">! = RAlt", "<^>! = LCtrl + RAlt", ">! = RAlt"]);
+        assert_eq!(record(options, &["RAlt", "LCtrl", "-LCtrl", "-RAlt"]), [">! = RAlt", "<^>! = LCtrl + RAlt", ">! = RAlt", "<^>! = LCtrl + RAlt (final)"]);
         assert_eq!(RecordOptions::read("{\"keyboard\":true,\"mouse\":false,\"joystick\":false,\"lrModifiers\":true,\"markOnly\":true}"), options);
         assert_eq!(RecordOptions::read(""), RecordOptions { has_mouse: true, ..RecordOptions::default() });
     }

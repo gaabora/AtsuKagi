@@ -77,7 +77,7 @@ pub enum InputMessage {
     /// Another program, or Haribol itself, changed the config file.
     ConfigChanged,
     /// The settings window records a hotkey: its text for the config and its text for the user.
-    Recorded(String, String),
+    Recorded(haribol_core::hotkey_record::Recorded),
     /// It is time to look at the automations.
     Automations,
     /// Five seconds passed. Workspaces looks at the windows and the monitors.
@@ -211,7 +211,7 @@ fn handle(key: Key, pressed: bool) -> bool {
             return false;
         }
         if let Some(recorded) = outcome.recorded {
-            let _ = state.sender.send(InputMessage::Recorded(recorded.raw, recorded.display));
+            let _ = state.sender.send(InputMessage::Recorded(recorded));
         }
         // The changed key goes out from here and not from the main thread, so an action that runs never delays a button.
         if let Err(problem) = send_events(&outcome.send) {

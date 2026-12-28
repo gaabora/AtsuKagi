@@ -6,7 +6,7 @@
   import Keycap from "@karatala/ui/UiKeycap.svelte";
   import SegmentedControl from "@karatala/ui/UiSegmentedControl.svelte";
   import { tick } from "svelte";
-  import { humanizeKeyName, type ModifierName } from "../settings/hotkeys";
+  import { humanizeKeyName, physicalKeyName, type ModifierName } from "../settings/hotkeys";
   import { PICKER_BLOCKS, blockOfKey, isPickerKey, type PickerKey } from "./keyboard";
 
   let { label = "Key", value, modifiers = [], modifierChoices = [], keysDisabled = false, onKey, onToggleModifier }: {
@@ -28,7 +28,8 @@
   let focusKey = $state("");
   const block = $derived(PICKER_BLOCKS.find(entry => entry.id === blockId) ?? PICKER_BLOCKS[0]!);
   const blockKeys = $derived(block.rows.flat());
-  const selected = $derived(`${value ?? ""}`.trim().toLowerCase());
+  // A key saved by the letter of another layout ("у") or by its code ("vk45") is the same key on the keyboard.
+  const selected = $derived(physicalKeyName(`${value ?? ""}`).toLowerCase());
   const other = $derived(value && !isPickerKey(value) ? value : "");
   // One key of the block takes Tab: the chosen one, else the last one moved to, else the first.
   const tabKey = $derived(blockKeys.find(entry => entry.value.toLowerCase() === selected)?.value ?? (blockKeys.some(entry => entry.value === focusKey) ? focusKey : blockKeys[0]?.value ?? ""));

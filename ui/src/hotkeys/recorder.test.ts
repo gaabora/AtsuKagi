@@ -92,8 +92,10 @@ test("Escape first cancels recording and keeps the old hotkey, then the next Esc
   expect(recorder.tab).toBe("auto");
   await recorder.toggleRecording();
   expect(recorder.recording).toBe(true);
-  recorder.onRecorded({ raw: "!F3", display: "Alt + F3" });
-  expect(recorder.pendingRaw).toBe("!F3");
+  // A held modifier shows live and changes nothing yet.
+  recorder.onRecorded({ raw: "!", display: "Alt", final: false });
+  expect(recorder.liveRaw).toBe("!");
+  expect(recorder.pendingRaw).toBe("^F2");
 
   // AHK reports the Escape: recording stops, the old value returns and the window stays open.
   recorder.onRecorded({ raw: "Escape" });
@@ -285,4 +287,83 @@ test("keys for an action without its values are not saved, and the other owner k
   recorder.pendingRaw = "^F8";
   expect(await recorder.apply()).toBe(true);
   expect(steps).toEqual(["replace", "save ^F8 free"]);
+});
+test("the first complete combination ends the recording at once, with no timer", async () => {
+  const recorder = new HotkeyRecorderModel(createFakeBridge({ kind: "ahk", startHotkeyRecording: async () => ({ success: true }) }));
+  recorder.open({ title: "Assign", hotkey: "F2", defaultHotkey: "", trigger: null, save: async () => ({ ok: true }) });
+  await recorder.startOnOpen();
+  expect(recorder.recording).toBe(true);
+  recorder.onRecorded({ raw: "^", final: false });
+  recorder.onRecorded({ raw: "^+", final: false });
+  expect(recorder.liveRaw).toBe("^+");
+  recorder.onRecorded({ raw: "^+K", final: true });
+  expect(recorder.recording).toBe(false);
+  expect(recorder.pendingRaw).toBe("^+K");
+  // A host without the final flag: a report with a key is final.
+  await recorder.toggleRecording();
+  recorder.onRecorded({ raw: "!F3" });
+  expect([recorder.recording, recorder.pendingRaw]).toEqual([false, "!F3"]);
+});
+
+test("mouse buttons count only over the recording area, never the left and right buttons", async () => {
+  const recorder = new HotkeyRecorderModel(createFakeBridge({ kind: "ahk", startHotkeyRecording: async () => ({ success: true }) }));
+  recorder.open({ title: "Assign", hotkey: "F2", defaultHotkey: "", trigger: null, save: async () => ({ ok: true }) });
+  await recorder.startOnOpen();
+  const none = { ctrlKey: false, altKey: false, shiftKey: false, metaKey: false };
+  expect(recorder.recordMouse(0, none)).toBe(false);
+  expect(recorder.recordMouse(2, none)).toBe(false);
+  expect(recorder.recording).toBe(true);
+  expect(recorder.recordMouse(3, { ...none, ctrlKey: true })).toBe(true);
+  expect([recorder.recording, recorder.pendingRaw]).toEqual([false, "^XButton1"]);
+  // Not recording: the wheel scrolls as usual.
+  expect(recorder.recordMouse("WheelUp", none)).toBe(false);
+  await recorder.toggleRecording();
+  recorder.setOption("sideModifiers", true);
+  recorder.onRecorded({ raw: ">^", final: false });
+  expect(recorder.recordMouse("WheelDown", { ...none, ctrlKey: true })).toBe(true);
+  expect(recorder.pendingRaw).toBe(">^WheelDown");
+});
+
+test("focus loss and Save stop the recording and keep the hotkey from before", async () => {
+  const saved: string[] = [];
+  const recorder = new HotkeyRecorderModel(createFakeBridge({ kind: "ahk", startHotkeyRecording: async () => ({ success: true }) }));
+  recorder.open({ title: "Assign", hotkey: "F2", defaultHotkey: "", trigger: null, save: async next => { saved.push(next); return { ok: true }; } });
+  await recorder.startOnOpen();
+  recorder.onRecorded({ raw: "^", final: false });
+  recorder.onBlur();
+  expect([recorder.recording, recorder.pendingRaw, recorder.liveRaw]).toEqual([false, "F2", ""]);
+  await recorder.toggleRecording();
+  expect(await recorder.apply()).toBe(true);
+  expect(saved).toEqual(["F2"]);
+});
+
+test("modifiers alone end when the last one goes up, and a key setting retries a wrong combination", async () => {
+  const recorder = new HotkeyRecorderModel(createFakeBridge({ kind: "ahk", startHotkeyRecording: async () => ({ success: true }) }));
+  recorder.open({ title: "Choose", hotkey: "!", defaultHotkey: "", trigger: null, kind: "modifiers", save: async () => ({ ok: true }) });
+  await recorder.startOnOpen();
+  recorder.onRecorded({ raw: "!+", final: false });
+  recorder.onRecorded({ raw: "!", final: false });
+  expect(recorder.recording).toBe(true);
+  recorder.onRecorded({ raw: "!+", final: true });
+  expect([recorder.recording, recorder.pendingRaw]).toEqual([false, "!+"]);
+  recorder.open({ title: "Choose", hotkey: "LShift", defaultHotkey: "", trigger: null, kind: "key", save: async () => ({ ok: true }) });
+  await recorder.startOnOpen();
+  recorder.onRecorded({ raw: "<^E", final: true });
+  expect(recorder.recording).toBe(true);
+  expect(recorder.error).toContain("one key only");
+  recorder.onRecorded({ raw: ">+", final: true });
+  expect([recorder.recording, recorder.pendingRaw]).toEqual([false, "RShift"]);
+});
+
+test("a key shows and compares by its place on the keyboard, in every layout", () => {
+  expect(humanizeHotkey("!у")).toBe("Alt + E");
+  expect(humanizeHotkey("^vk45")).toBe("Ctrl + E");
+  expect(humanizeHotkey("#vkBA")).toBe("Win + ;");
+  expect(humanizeHotkey("+ж")).toBe("Shift + ;");
+  expect(humanizeHotkey("!e")).toBe("Alt + E");
+  expect(hotkeyIdentity("!у")).toBe(hotkeyIdentity("!E"));
+  expect(hotkeyIdentity("^vk45")).toBe(hotkeyIdentity("^e"));
+  expect(hotkeyIdentity("^б")).toBe(hotkeyIdentity("^,"));
+  expect(hotkeyIdentity("CapsLock & ц")).toBe(hotkeyIdentity("CapsLock & w"));
+  expect(hotkeyIdentity("!у")).not.toBe(hotkeyIdentity("!y"));
 });

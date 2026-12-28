@@ -25,7 +25,9 @@
   const MODIFIERS_HELP = "This setting holds modifier keys only: Ctrl, Alt, Shift and Win, one or more. Left/right modifiers: Left Alt and Right Alt are different keys.";
 
   const request = $derived(model.request);
-  const keycaps = $derived(model.partialDisplay ? [] : hotkeyKeycaps(model.pendingRaw));
+  // While recording the display shows the keys that are held now, and the hotkey from before only after the recording.
+  const shownRaw = $derived(model.recording ? model.liveRaw : model.pendingRaw);
+  const keycaps = $derived(model.partialDisplay ? [] : hotkeyKeycaps(shownRaw));
   const modifierChoices = $derived<ModifierName[]>(model.options.sideModifiers ? SIDE_MODIFIERS : GENERIC_MODIFIERS);
   const canRemove = $derived(Boolean(request?.remove && request.hotkey));
   const conflict = $derived(model.conflict);
@@ -44,6 +46,29 @@
     showMore = untrack(() => model.options.passthrough || model.options.wildcard);
   });
 
+  // A new request starts recording at once, so the user only presses the keys.
+  let startedFor: object | null = null;
+  $effect(() => {
+    const current = model.request;
+    if (!current || current === startedFor) return;
+    startedFor = current;
+    untrack(() => void model.startOnOpen());
+  });
+
+  // Mouse buttons are recorded only over the recording area. The page stops their own action there, for example back navigation of button 4.
+  function onAreaMouse(event: MouseEvent): void {
+    if (model.recordMouse(event.button, event)) { event.preventDefault(); event.stopPropagation(); }
+  }
+
+  function stopAreaDefault(event: MouseEvent): void {
+    if (model.recording && event.button !== 0 && event.button !== 2) event.preventDefault();
+  }
+
+  function onAreaWheel(event: WheelEvent): void {
+    const name = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? (event.deltaX > 0 ? "WheelRight" : "WheelLeft") : event.deltaY < 0 ? "WheelUp" : "WheelDown";
+    if (model.recordMouse(name, event)) event.preventDefault();
+  }
+
   function focusBack(): void {
     if (returnTarget?.isConnected) returnTarget.focus();
     else if (returnRow?.isConnected) returnRow.querySelector<HTMLElement>(".hotkey-assign")?.focus();
@@ -61,22 +86,23 @@
   }
 </script>
 
-<svelte:window onkeydowncapture={onKeydown} />
+<svelte:window onkeydowncapture={onKeydown} onblur={() => model.onBlur()} />
 
 {#if request}
   <WindowDialog title={request.title} autoHeight initialSize={{ width: 560 }} blocked={Boolean(confirmation.current)} onClose={() => model.close()} onFocusReturn={focusBack}>
     <div class="recorder">
       <div class="recorder-body">
-        <section class="recorder-display" class:recording={model.recording} data-shortcut-recording={model.recording ? "" : undefined} aria-live="polite">
-          <span class="display-keys" aria-label={`Hotkey: ${model.readable}`}>
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <section class="recorder-display" class:recording={model.recording} data-shortcut-recording={model.recording ? "" : undefined} aria-live="polite" onmousedown={onAreaMouse} onmouseup={stopAreaDefault} onauxclick={stopAreaDefault} onwheel={onAreaWheel}>
+          <span class="display-keys" aria-label={model.recording ? "Recording: press the keys" : `Hotkey: ${model.readable}`}>
             {#if keycaps.length}
               {#each keycaps as key, idx (idx)}{#if key === "&"}<span class="joiner">&amp;</span>{:else}<Keycap text={key} large pulsing={model.recording} />{/if}{/each}
             {:else}
-              <span class="display-text">{model.recording ? "Press keys" : model.readable}</span>
+              <span class="display-text">{model.recording ? (model.partialDisplay || "Press keys") : model.readable}</span>
             {/if}
           </span>
           {#if model.recording}
-            <span class="display-hint"><HotkeyHint bindings={[{ key: "Escape" }]} /> cancels · {model.secondsLeft} s left</span>
+            <span class="display-hint"><HotkeyHint bindings={[{ key: "Escape" }]} /> cancels{#if model.options.mouse && !model.options.modifiersOnly && !model.keyKind} · mouse buttons and the wheel count here{/if}</span>
           {/if}
         </section>
 
@@ -94,7 +120,7 @@
 
         {#if model.tab === "auto"}
           <section class="recorder-auto" aria-label="Auto Detect">
-            <Button tone={model.recording ? "danger" : "primary"} disabled={!model.canRecord} onclick={() => model.toggleRecording()}>{model.recording ? "Stop" : "Record"}</Button>
+            <Button tone={model.recording ? "danger" : "primary"} filled={!model.recording} disabled={!model.canRecord} onclick={() => model.toggleRecording()}>{model.recording ? "Stop" : model.pendingRaw ? "Record again" : "Record"}</Button>
             {#if !model.canRecord}<span class="help">Recording works only in the app. Use Manual Setup here.</span>{/if}
           </section>
         {:else}
@@ -158,7 +184,7 @@
         <Button variant="icon" label="Reset to the default hotkey" title="Reset to the default hotkey" disabled={!request.defaultHotkey} onclick={() => model.reset()}><Icon name="navigation.reload" size={16} /></Button>
         <span class="spacer"></span>
         <Button onclick={() => model.close()}>Cancel</Button>
-        <Button tone={conflict ? "danger" : "primary"} disabled={model.recording || model.saving} onclick={save}>{conflict ? "Replace" : "Save"}</Button>
+        <Button tone={conflict ? "danger" : "primary"} disabled={model.saving} onclick={save}>{conflict ? "Replace" : "Save"}</Button>
       </footer>
     </div>
   </WindowDialog>

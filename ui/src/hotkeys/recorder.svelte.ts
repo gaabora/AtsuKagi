@@ -47,9 +47,16 @@ export function singleKeyOf(raw: string): string {
   return parsed.modifiers.length ? "" : parsed.key;
 }
 
-export interface RecordedKey { raw?: string; display?: string }
+/**
+ * A report of the host while recording. final: the combination is complete (a key that is not a modifier, or for modifiers alone the release of the last one).
+ * Other reports only show the modifiers that are held now; raw can be empty. A host without final makes a report with a key final.
+ */
+export interface RecordedKey { raw?: string; display?: string; final?: boolean | number }
 
-export const RECORD_SECONDS = 5;
+/** Mouse buttons that the recording area takes itself. The left and right buttons click the window, so only the mini keyboard chooses them. */
+const AREA_MOUSE_BUTTONS: Record<number, string> = { 1: "MButton", 3: "XButton1", 4: "XButton2" };
+
+export interface MouseModifiers { ctrlKey: boolean; altKey: boolean; shiftKey: boolean; metaKey: boolean }
 
 /** One key press can reach the page and AHK. An Escape in the page this soon after a cancel belongs to the same press. */
 export const ESCAPE_GRACE_MS = 500;
@@ -85,7 +92,8 @@ export class HotkeyRecorderModel {
   status = $state("");
   error = $state("");
   recording = $state(false);
-  secondsLeft = $state(0);
+  /** The modifiers that are held now while recording, for example "^+". */
+  liveRaw = $state("");
   choice = $state<ActionChoice | null>(null);
   choiceValue = $state("");
   saving = $state(false);
@@ -94,9 +102,6 @@ export class HotkeyRecorderModel {
   /** Another command that uses the pending hotkey. */
   conflict = $derived(this.pendingRaw && !this.partialDisplay ? this.request?.findConflict?.(this.pendingRaw) ?? null : null);
 
-  private deadline = 0;
-  private tickTimer: ReturnType<typeof setInterval> | null = null;
-  private stopTimer: ReturnType<typeof setTimeout> | null = null;
   private captured = false;
   private customStep = 0;
   private pendingPrefix = "";
@@ -112,8 +117,8 @@ export class HotkeyRecorderModel {
   get canRecord(): boolean { return this.bridge.kind !== "browser"; }
 
   open(request: RecorderRequest): void {
-    this.clearTimers();
     void this.stopHost();
+    this.liveRaw = "";
     this.request = request;
     this.pendingRaw = `${request.hotkey ?? ""}`.trim();
     this.options = defaultOptions(this.pendingRaw);
@@ -128,15 +133,15 @@ export class HotkeyRecorderModel {
     this.saving = false;
     this.setManualFromRaw(this.pendingRaw, true);
     this.error = "";
-    this.status = this.keyKind ? (this.canRecord ? "Press Record, then press one key. A modifier alone counts, with its side." : "Choose one key: a modifier or another key.") : this.modifiersKind ?(this.canRecord ? "Press Record, then hold the modifier keys." : "Choose the modifier keys.") : this.canRecord ? "Press Record, then press the keys." : "Choose modifiers and a key.";
+    this.status = this.keyKind ? (this.canRecord ? "Press one key. A modifier alone counts, with its side." : "Choose one key: a modifier or another key.") : this.modifiersKind ? (this.canRecord ? "Hold the modifier keys, then let them go." : "Choose the modifier keys.") : this.canRecord ? "Press the keys." : "Choose modifiers and a key.";
     this.choice = request.action ? actionChoiceFor(request.action.name, request.action.handler, request.action.choices, request.action.parameters) : null;
     this.choiceValue = this.choice?.selected ?? "";
   }
 
   close(): void {
-    this.clearTimers();
     void this.stopHost();
     this.recording = false;
+    this.liveRaw = "";
     this.request = null;
   }
 
@@ -201,10 +206,16 @@ export class HotkeyRecorderModel {
   }
 
   // --- Auto Detect ---
+  // The window starts recording when it opens. The first complete combination ends it at once: no timer.
+  // Keys come from the host. Mouse buttons come from the page, and only over the recording area, so a click on Cancel or Save is never a hotkey.
+
+  /** Starts recording when the window opens on Auto Detect and the host can record. */
+  async startOnOpen(): Promise<void> {
+    if (this.canRecord && this.tab === "auto" && !this.recording && this.request) await this.toggleRecording();
+  }
 
   async toggleRecording(): Promise<void> {
     if (this.recording) { this.stopRecording(); return; }
-    this.clearTimers();
     this.beforeRecording = this.pendingRaw;
     await this.startHost();
     if (!this.recording) return;
@@ -212,22 +223,17 @@ export class HotkeyRecorderModel {
     this.customStep = 0;
     this.pendingPrefix = "";
     this.cancelledAt = 0;
-    this.deadline = Date.now() + RECORD_SECONDS * 1000;
-    this.secondsLeft = RECORD_SECONDS;
-    this.status = "Recording. Press the keys now.";
-    this.tickTimer = setInterval(() => { this.secondsLeft = this.remainingSeconds(); }, 250);
-    this.stopTimer = setTimeout(() => this.stopRecording(), RECORD_SECONDS * 1000);
-  }
-
-  private remainingSeconds(): number {
-    return this.deadline ? Math.max(0, Math.ceil((this.deadline - Date.now()) / 1000)) : 0;
+    this.liveRaw = "";
+    this.partialDisplay = "";
+    this.status = this.keyKind ? "Recording. Press one key." : this.modifiersKind ? "Recording. Hold the modifier keys, then let them go." : "Recording. Press the keys now.";
   }
 
   private async startHost(): Promise<void> {
     if (this.tab === "manual") { this.recording = false; return; }
     await this.stopHost();
-    // A held key may be a modifier alone, so AHK also reports a modifier that is released without another key.
-    const options = { keyboard: true, mouse: this.options.mouse, joystick: this.options.gamepad, lrModifiers: this.options.sideModifiers, markOnly: this.options.modifiersOnly || this.keyKind };
+    // A held key may be a modifier alone, so the host also reports a modifier that is released without another key.
+    // The host records no mouse buttons: the page takes them over the recording area (recordMouse).
+    const options = { keyboard: true, mouse: false, joystick: this.options.gamepad, lrModifiers: this.options.sideModifiers, markOnly: this.options.modifiersOnly || this.keyKind };
     const fallback = `Could not start key recording. Use Manual Setup instead: choose modifiers and a key, ${EXAMPLE}.`;
     try {
       const result = await this.bridge.startHotkeyRecording(options);
@@ -254,10 +260,11 @@ export class HotkeyRecorderModel {
     const captured = this.captured;
     void this.stopHost();
     this.recording = false;
+    this.liveRaw = "";
     this.customStep = 0;
     this.pendingPrefix = "";
-    this.clearTimers();
     this.captured = false;
+    if (wasRecording && !captured) this.partialDisplay = "";
     if (captured) this.status = "Captured. Press Save, or Record to try again.";
     else if (wasRecording) this.status = "No key captured. Press Record to try again.";
   }
@@ -275,6 +282,13 @@ export class HotkeyRecorderModel {
     this.cancelledAt = Date.now();
   }
 
+  /** The window lost the focus: the recording ends, and nothing stays hooked. A key captured before stays. */
+  onBlur(): void {
+    if (!this.recording) return;
+    if (this.captured) this.stopRecording();
+    else this.cancelRecording();
+  }
+
   /**
    * Escape pressed in the page. Returns true when the recorder used it, so the window stays open:
    * while recording it cancels the recording, and an Escape right after a cancel is the same key press.
@@ -290,32 +304,50 @@ export class HotkeyRecorderModel {
     return sameKeyPress;
   }
 
-  private clearTimers(): void {
-    if (this.tickTimer) clearInterval(this.tickTimer);
-    if (this.stopTimer) clearTimeout(this.stopTimer);
-    this.tickTimer = null;
-    this.stopTimer = null;
-    this.deadline = 0;
-    this.secondsLeft = 0;
+  /**
+   * A mouse button or a wheel step over the recording area while recording. button is MouseEvent.button, or a wheel name such as "WheelUp".
+   * Returns true when it was recorded, so the page stops the default action (for example back navigation of button 4).
+   */
+  recordMouse(button: number | string, held: MouseModifiers): boolean {
+    if (!this.recording || !this.options.mouse || this.options.modifiersOnly || this.keyKind) return false;
+    const name = typeof button === "string" ? button : AREA_MOUSE_BUTTONS[button];
+    if (!name) return false;
+    this.onRecorded({ raw: `${this.mouseModifiers(held)}${name}`, final: true });
+    return true;
   }
 
-  /** Key reported by AHK while recording. A plain Escape cancels the recording unless risky hotkeys are allowed. */
+  /** The modifiers of a mouse press: the sides that the host reported, else the flags of the mouse event. */
+  private mouseModifiers(held: MouseModifiers): string {
+    if (this.options.sideModifiers && /[<>]/.test(this.liveRaw)) return parseHotkey(this.liveRaw).modifiers.join("");
+    return `${held.ctrlKey ? "^" : ""}${held.altKey ? "!" : ""}${held.shiftKey ? "+" : ""}${held.metaKey ? "#" : ""}`;
+  }
+
+  /** Key reported by the host while recording. A plain Escape cancels the recording unless risky hotkeys are allowed. */
   onRecorded(data: RecordedKey): void {
     if (!this.recording || !this.request) return;
     const raw = `${data?.raw ?? ""}`.trim();
+    const parsed = parseHotkey(raw);
+    const isFinal = data?.final === undefined ? Boolean(parsed.key) : Boolean(data.final);
+    if (!isFinal) {
+      // Only modifiers are held: show them live. The custom modifier mode shows its first key instead.
+      if (!this.customStep) this.liveRaw = raw;
+      return;
+    }
     if (!raw) return;
     if (/^(Esc|Escape)$/i.test(raw) && !this.options.allowRisky) { this.cancelRecording(); return; }
     if (this.options.customModifier) { this.captureCustom(raw); return; }
     if (this.keyKind) {
       const key = singleKeyOf(raw);
+      // A wrong combination keeps the recording on, so the next try needs no click.
       if (!key) { this.error = `Press one key only, not ${humanizeHotkey(raw)}. A modifier alone counts, for example Left Shift.`; return; }
       this.captured = true;
       this.setCaptured(key, humanizeHotkey(key), "Captured. Press Save, or Record to try again.");
+      this.stopRecording();
       return;
     }
     this.captured = true;
-    const seconds = this.remainingSeconds();
-    this.setCaptured(raw, data.display || humanizeHotkey(raw), this.tab === "auto" && seconds > 0 ? "Captured. Keep pressing to change it, or wait." : "Captured. Press Save, or Record to try again.");
+    this.setCaptured(raw, data.display || humanizeHotkey(raw), "Captured. Press Save, or Record to try again.");
+    this.stopRecording();
   }
 
   private captureCustom(raw: string): void {
@@ -324,7 +356,7 @@ export class HotkeyRecorderModel {
     if (this.customStep === 0) {
       this.pendingPrefix = key;
       this.customStep = 1;
-      this.deadline = Date.now() + RECORD_SECONDS * 1000;
+      this.liveRaw = "";
       this.status = `Custom modifier: ${humanizeKeyName(key)}. Now press the second key.`;
       this.partialDisplay = `${humanizeKeyName(key)} & ...`;
       return;
@@ -351,7 +383,7 @@ export class HotkeyRecorderModel {
 
   reset(): void {
     void this.stopHost();
-    this.clearTimers();
+    this.liveRaw = "";
     this.pendingRaw = `${this.request?.defaultHotkey ?? ""}`.trim();
     this.partialDisplay = "";
     this.setManualFromRaw(this.pendingRaw, true);
@@ -363,10 +395,8 @@ export class HotkeyRecorderModel {
   async apply(): Promise<boolean> {
     const request = this.request;
     if (!request || this.saving) return false;
-    if (this.recording) {
-      this.error = "Cannot save while recording. Press Stop or Escape first, then save.";
-      return false;
-    }
+    // Save while recording stops it. A key that was not complete yet does not count, so the hotkey from before is saved.
+    if (this.recording) { this.cancelRecording(); this.cancelledAt = 0; }
     if (request.kind === "modifiers") return this.applySetting(request, parseHotkey(this.pendingRaw).modifiers.join(""), "No modifier keys chosen. Choose one or more, for example Alt + Shift.");
     // A letter is stored small, as the plugins write them ("e"); the mini keyboard shows it large.
     if (request.kind === "key") return this.applySetting(request, this.pendingRaw.trim().replace(/^[A-Z]$/, letter => letter.toLowerCase()), "No key chosen. Choose one, for example Left Shift.");
