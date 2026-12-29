@@ -533,8 +533,11 @@ impl ModeRun {
     }
 }
 
+/// The lines of the section as (key, value), and the problems of their actions.
+pub type PageLines = (Vec<(String, String)>, Vec<String>);
+
 /// The settings page sends the modes as JSON (`SaveHotkeyModes`). The lines for the config file, or the first problem.
-pub fn lines_of_page(payload: &str, problems_of: &dyn Fn(&str) -> Vec<String>) -> Result<(Vec<(String, String)>, Vec<String>), String> {
+pub fn lines_of_page(payload: &str, problems_of: &dyn Fn(&str) -> Vec<String>) -> Result<PageLines, String> {
     let parsed = Json::parse(payload).map_err(|_| "The modes are not valid JSON.".to_string())?;
     let modes = parsed.get("modes").and_then(Json::list).ok_or_else(|| "The modes are missing.".to_string())?;
     let mut lines = Vec::new();
@@ -575,8 +578,11 @@ pub fn lines_of_page(payload: &str, problems_of: &dyn Fn(&str) -> Vec<String>) -
 }
 
 /// The action EnterHotkeyMode(mode). enter starts the mode in the engine and shows the menu; it says why when it cannot.
+/// Starts a mode, or says why it cannot.
+pub type EnterMode = Rc<dyn Fn(&str) -> Result<(), String>>;
+
 pub struct HotkeyModesModule {
-    pub enter: Rc<dyn Fn(&str) -> Result<(), String>>,
+    pub enter: EnterMode,
 }
 
 impl Module for HotkeyModesModule {
