@@ -354,8 +354,15 @@ impl WebView {
         unsafe { method::<unsafe extern "system" fn(Object, *const NativeRect) -> i32>(self.controller, 6)(self.controller, &bounds) >= 0 }
     }
 
+    /// WebView2 draws the page only while this is on. A web view that starts in a hidden window starts with it off.
     pub fn set_visible(&self, visible: bool) -> bool {
         unsafe { method::<Put>(self.controller, 4)(self.controller, i32::from(visible)) >= 0 }
+    }
+
+    pub fn is_visible(&self) -> bool {
+        let mut visible = 0i32;
+        unsafe { method::<unsafe extern "system" fn(Object, *mut i32) -> i32>(self.controller, 3)(self.controller, &mut visible) };
+        visible != 0
     }
 
     /// Keys go to the page. The window itself must be active before this.

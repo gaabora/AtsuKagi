@@ -36,6 +36,9 @@ const HWND_TOPMOST: Hwnd = -1;
 const SWP_SHOWWINDOW: u32 = 0x40;
 /// A short loss of the focus does not count.
 const LEAVE_MS: u32 = 120;
+/// The timer for the first "ready" of the page. The timer of the panel focus is 1.
+const READY_TIMER: usize = 2;
+const READY_MS: u32 = 10_000;
 const BLACK_BRUSH: i32 = 4;
 const IDC_ARROW: usize = 32512;
 const WS_EX_TOPMOST: u32 = 0x8;
@@ -150,6 +153,8 @@ enum Command {
     /// The color of the window around the page, as 0xBBGGRR.
     Background(u32),
     DeveloperTools,
+    /// For the self test: does WebView2 draw the page now?
+    AskVisible(mpsc::Sender<bool>),
     /// The owner dropped the window. A poster can still hold the channel open.
     End,
 }
@@ -190,6 +195,8 @@ thread_local! {
     static NORMAL_PLACE: Cell<Option<Rect>> = const { Cell::new(None) };
     /// The panel lost the focus, and its owner does not know it yet.
     static HAS_LEFT: Cell<bool> = const { Cell::new(false) };
+    /// The time for the first "ready" of the page is over.
+    static IS_READY_LATE: Cell<bool> = const { Cell::new(false) };
 }
 
 fn wide(text: &str) -> Vec<u16> {
@@ -203,6 +210,16 @@ fn fit(hwnd: Hwnd) {
         unsafe { GetClientRect(hwnd, &mut client) };
         client.top = top_strip(hwnd);
         view.set_area(client);
+    }
+}
+
+/// WebView2 draws the page only while the window shows. A web view that starts in a hidden window does not draw until it is told, and the window stayed black (the clipboard panel, the menu of a hotkey mode). It also saves work while the window is hidden or minimized.
+fn sync_visible(hwnd: Hwnd) {
+    if let Some(view) = VIEW.with_borrow(Clone::clone) {
+        let is_shown = unsafe { IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 };
+        if view.is_visible() != is_shown {
+            view.set_visible(is_shown);
+        }
     }
 }
 
@@ -271,6 +288,7 @@ unsafe extern "system" fn on_message(hwnd: Hwnd, message: u32, wparam: usize, lp
     match message {
         WM_SIZE => {
             fit(hwnd);
+            sync_visible(hwnd);
             0
         }
         WM_CLOSE if IS_PANEL.get() => {
@@ -284,6 +302,11 @@ unsafe extern "system" fn on_message(hwnd: Hwnd, message: u32, wparam: usize, lp
         }
         WM_ACTIVATE if IS_PANEL.get() && wparam & 0xFFFF == 0 => {
             SetTimer(hwnd, 1, LEAVE_MS, 0);
+            0
+        }
+        WM_TIMER if wparam == READY_TIMER => {
+            KillTimer(hwnd, READY_TIMER);
+            IS_READY_LATE.set(true);
             0
         }
         WM_TIMER => {
@@ -362,8 +385,10 @@ fn run(look: &PageLook, places: PagePlaces, tell: &Rc<dyn Fn(PageEvent)>, starte
     };
     VIEW.set(Some(view.clone()));
     fit(hwnd);
+    sync_visible(hwnd);
     view.navigate(&format!("{PROJECT_ORIGIN}{}", look.page));
-    let (mut waiting, mut message, mut is_dropped) = (Vec::new(), Message::default(), false);
+    unsafe { SetTimer(hwnd, READY_TIMER, READY_MS, 0) };
+    let (mut waiting, mut message, mut is_dropped, mut is_reloaded) = (Vec::new(), Message::default(), false, false);
     while !IS_CLOSED.get() && !is_dropped {
         unsafe {
             while PeekMessageW(&mut message, 0, 0, 0, PM_REMOVE) != 0 {
@@ -392,6 +417,9 @@ fn run(look: &PageLook, places: PagePlaces, tell: &Rc<dyn Fn(PageEvent)>, starte
                 Ok(Command::DeveloperTools) => {
                     view.open_developer_tools();
                 }
+                Ok(Command::AskVisible(answer)) => {
+                    let _ = answer.send(view.is_visible());
+                }
                 Ok(Command::Focus) => unsafe {
                     if IsIconic(hwnd) != 0 {
                         ShowWindow(hwnd, SW_RESTORE);
@@ -407,6 +435,18 @@ fn run(look: &PageLook, places: PagePlaces, tell: &Rc<dyn Fn(PageEvent)>, starte
                     break;
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
+            }
+        }
+        sync_visible(hwnd);
+        // A page that does not say "ready" in time loads once more, so the window does not stay empty. The log tells it.
+        if IS_READY_LATE.take() && !is_ready.get() {
+            if is_reloaded {
+                haribol_core::log::warning("core", &format!("the page {} is still not ready after a second load", look.page));
+            } else {
+                haribol_core::log::warning("core", &format!("the page {} did not say ready in {} s, so it loads again", look.page, READY_MS / 1000));
+                is_reloaded = true;
+                view.navigate(&format!("{PROJECT_ORIGIN}{}", look.page));
+                unsafe { SetTimer(hwnd, READY_TIMER, READY_MS, 0) };
             }
         }
         // The page starts after the window, so early messages wait.
@@ -503,6 +543,13 @@ impl PageWindow {
 
     pub fn open_developer_tools(&self) {
         self.send(Command::DeveloperTools);
+    }
+
+    /// True when WebView2 draws the page. None when the window does not answer in time.
+    pub fn is_page_visible(&self) -> Option<bool> {
+        let (answer, receiver) = mpsc::channel();
+        self.send(Command::AskVisible(answer));
+        receiver.recv_timeout(std::time::Duration::from_secs(2)).ok()
     }
 
     /// For an answer that another thread makes. None after the end.

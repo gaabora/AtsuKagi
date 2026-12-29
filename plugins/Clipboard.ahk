@@ -112,7 +112,7 @@ class Clipboard extends AKPlugin {
       return
     if (!this._panel) {
       this._isPreparing := true
-      try this._panel := ClipboardPanel(ObjBindMethod(this, "_onMessage"), () => this._panel.Close(false))
+      try this._panel := ClipboardPanel(ObjBindMethod(this, "_onMessage"), () => this._panel.Close(false), (text) => this.App.outputDebugLine(AKApp.LOG_WARNING, text, Map("source", "Clipboard")))
       finally this._isPreparing := false
     }
     this._panel.IsOpen := true

@@ -133,8 +133,11 @@ unsafe extern "system" fn on_own_witness(code: i32, wparam: usize, lparam: isize
     CallNextHookEx(0, code, wparam, lparam)
 }
 
-/// Presses Win+F24 as a device whose combinations are only for Haribol, or as another one. The answer has the keys that the programs got and the controls that Device Input got.
-fn press_own_chord(is_chosen: bool) -> Result<(Vec<(u16, bool)>, Vec<(String, bool)>), String> {
+/// The keys that the programs got (key, is down) and the controls that Device Input got (name, is down).
+type ChordSeen = (Vec<(u16, bool)>, Vec<(String, bool)>);
+
+/// Presses Win+F24 as a device whose combinations are only for Haribol, or as another one.
+fn press_own_chord(is_chosen: bool) -> Result<ChordSeen, String> {
     OWN_SEEN.lock().map_err(|_| "the witness list is broken")?.clear();
     let witness = Witness::start_with(on_own_witness)?;
     let (sender, _messages) = mpsc::channel();
@@ -903,6 +906,19 @@ pub fn run_web() -> (Vec<String>, bool) {
         });
         let answer = receiver.recv_timeout(Duration::from_secs(20));
         passed &= check(&mut lines, "web: the page of the clipboard history loads in a hidden panel", answer == Ok(PageEvent::Ready), format!("{answer:?}"));
+        drop(window);
+        // A window that starts hidden (the clipboard panel, the menu of a hotkey mode) must draw its page when it shows. It shows far outside the screens and never takes the focus.
+        let (events, receiver) = std::sync::mpsc::channel();
+        let window = PageWindow::open(PageLook { title: "Haribol self test hidden start", page: "ui/dist/hotkey-mode.html", size: (400, 200), kind: PageKind::Overlay, is_shown: false, app: None }, places.clone(), move |event| {
+            let _ = events.send(event);
+        });
+        let answer = receiver.recv_timeout(Duration::from_secs(20));
+        let hidden = window.is_page_visible();
+        window.show(Rect { left: -20000, top: -20000, width: 400, height: 200 });
+        let shown = wait_until(|| window.is_page_visible() == Some(true));
+        window.hide();
+        let hidden_again = wait_until(|| window.is_page_visible() == Some(false));
+        passed &= check(&mut lines, "web: a page window that starts hidden draws its page only while it is shown", answer == Ok(PageEvent::Ready) && hidden == Some(false) && shown && hidden_again, format!("{answer:?}, hidden {hidden:?}, shown {shown}, hidden again {hidden_again}"));
         drop(window);
         // The settings page calls its host as in the AutoHotkey version. The start script of the core makes messages of these calls.
         if places.project_folder.join("ui/dist/index.html").is_file() {

@@ -15,12 +15,17 @@ class ClipboardPanel {
   ; A short loss of the focus does not close the panel.
   static LEAVE_MS := 120
 
-  ; messageHandler gets each message of the page as a Map. leaveHandler runs when another window gets the focus.
+  ; A page that does not say "ready" in this time loads once more, so the panel does not stay empty.
+  static READY_MS := 10000
+
+  ; messageHandler gets each message of the page as a Map. leaveHandler runs when another window gets the focus. warnHandler gets a text for the log.
   ; A parameter with the name onMessage would hide the function OnMessage in this method.
-  __New(messageHandler, leaveHandler) {
+  __New(messageHandler, leaveHandler, warnHandler := "") {
     this._onMessage := messageHandler
     this._onLeave := leaveHandler
+    this._onWarn := warnHandler
     this._isReady := false
+    this._isReloaded := false
     this._waiting := []
     this._icons := Map()
     this._anchor := {X: 0, Y: 0}
@@ -36,6 +41,7 @@ class ClipboardPanel {
     this._gui.Control.DefaultBackgroundColor := ClipboardPanel.BACK_COLOR
     this._gui.Control.wv.add_WebMessageReceived(ObjBindMethod(this, "_receive"))
     this._gui.Navigate(ClipboardPanel.PAGE)
+    SetTimer(ObjBindMethod(this, "_checkReady"), -ClipboardPanel.READY_MS)
     this._leaveTimer := ObjBindMethod(this, "_leave")
     ; WM_ACTIVATE.
     OnMessage(0x6, ObjBindMethod(this, "_onActivate"))
@@ -130,6 +136,24 @@ class ClipboardPanel {
     ; WA_INACTIVE.
     if (windowHwnd = this._gui.Hwnd && !(wParam & 0xFFFF) && this.IsOpen && !this.KeepOpen)
       SetTimer(this._leaveTimer, -ClipboardPanel.LEAVE_MS)
+  }
+
+  _checkReady() {
+    if (this._isReady)
+      return
+    if (this._isReloaded) {
+      this._warn("The page " ClipboardPanel.PAGE " is still not ready after a second load")
+      return
+    }
+    this._warn("The page " ClipboardPanel.PAGE " did not say ready in " ClipboardPanel.READY_MS // 1000 " s, so it loads again")
+    this._isReloaded := true
+    try this._gui.Navigate(ClipboardPanel.PAGE)
+    SetTimer(ObjBindMethod(this, "_checkReady"), -ClipboardPanel.READY_MS)
+  }
+
+  _warn(text) {
+    if (this._onWarn)
+      this._onWarn.Call(text)
   }
 
   _leave() {
