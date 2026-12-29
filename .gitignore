@@ -20,6 +20,7 @@ native/target/
 workspaces.state
 workspaces-native.state
 config.ini.before-*
+.deleted/
 clipboard-history.json*
 clipboard-secrets.json*
 clipboard-images/
