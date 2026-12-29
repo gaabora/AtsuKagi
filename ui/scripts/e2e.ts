@@ -74,6 +74,9 @@ async function pickKey(page: Page, key: string, where: string, expectPressed = t
 async function chooseOption(page: Page, pattern: string, where: string): Promise<string> {
   const option = `(() => { const options = [...document.querySelectorAll('[role="listbox"] [role="option"]:not([aria-disabled="true"])')]; return options.find(option => new RegExp(${JSON.stringify(pattern)}).test(option.textContent)) ?? options.find(option => option.getAttribute("aria-selected") !== "true"); })()`;
   const text = await page.eval<string>(`${option}?.textContent.replace("✓", "").trim() ?? ""`);
+  // Without a match the click takes another option, and only a later check would fail, far from the cause.
+  const isMatched = await page.eval<boolean>(`[...document.querySelectorAll('[role="listbox"] [role="option"]:not([aria-disabled="true"])')].some(option => new RegExp(${JSON.stringify(pattern)}).test(option.textContent))`);
+  if (text && !isMatched) check(false, `${where}: no option matches ${pattern}, so the test takes ${text}`);
   if (text) await page.click(option, `${where}: option ${text}`);
   else check(false, `${where}: the list has an option`);
   await sleep(150);
@@ -347,9 +350,9 @@ async function checkExclusions(page: Page, row: (hotkey: string) => string, edit
   await page.click(editorButton("More conditions"), "Exclusions: More conditions");
   await typeIn(`document.querySelector(".condition-text")`, "My notes");
   await page.click(`document.querySelector('.exclusions .ui-dropdown[aria-label="Add list"]')`, "Exclusions: Add list");
-  await chooseOption(page, "^NoMoveResize", "Exclusions: list");
+  await chooseOption(page, "^\\s*NoMoveResize", "Exclusions: list");
   await page.click(`document.querySelector('.exclusions .ui-dropdown[aria-label="Add list"]')`, "Exclusions: Add a built-in list");
-  await chooseOption(page, "^Taskbar", "Exclusions: built-in list");
+  await chooseOption(page, "^\\s*Taskbar", "Exclusions: built-in list");
   await page.click(`[...document.querySelectorAll(".exclusions [role='radio'], .exclusions button")].find(button => button.getAttribute("aria-label") === "Either")`, "Exclusions: Either");
   await page.click(`document.querySelector('.window-chip[data-value="exe:notepad.exe"] button')`, "Exclusions: remove a program");
   await save();
