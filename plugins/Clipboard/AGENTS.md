@@ -43,6 +43,7 @@ All are next to `config.ini` and are not in Git.
 - A page window is made at the first use, not at the start, because a web view uses memory. Then it stays hidden for the rest of the run.
 - The panel closes when another window gets the focus, unless the user keeps it open (Ctrl+P). That state is not saved.
 - Paste: the entry goes on the clipboard, the window that was active before the panel gets the focus, then Ctrl+V. The entry stays on the clipboard.
+- Copy (the button of an entry, the menu, Ctrl+C), in the Rust version: the host answers `copied` (the page shows a check on the button and the note "Copied") or `copyFailed` with the problem (a red note). After a good copy the panel closes in 600 ms and gives the focus back, unless the user keeps it open. The AutoHotkey version sends no answer, so its page shows no note. The self test checks the whole copy (listener, host, message, clipboard) in a window station of its own, with fake entries, so the clipboard of the user does not change.
 - The page sends each change as a message and shows the state that comes back. It keeps no second copy of the truth.
 - A parameter or variable with the name of a built-in function hides that function in its method. `onMessage` and `isSet` broke the first version.
 - A picture gets the same hash each time, so a repeated copy moves the old entry to the top. The text of the entry is only a caption.

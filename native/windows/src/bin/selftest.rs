@@ -10,6 +10,10 @@ fn main() {
     if words.first().is_some_and(|word| word == haribol_windows::selftest::VICTIM) {
         return haribol_windows::selftest::run_victim(&words[1..]);
     }
+    // The clipboard check starts this program in a window station of its own.
+    if words.first().is_some_and(|word| word == haribol_windows::selftest::CLIPBOARD_STATION) {
+        return haribol_windows::selftest::run_clipboard_station(&words[1..]);
+    }
     let wanted = |word: &str| words.is_empty() || words.iter().any(|given| given == word);
     let mut all_passed = true;
     // The key check runs first, because Windows treats a process that sent keys in another way (`set_topmost`), and Haribol sends keys all the time.

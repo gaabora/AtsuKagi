@@ -20,6 +20,8 @@ const CLEANUP_MS: u64 = 60_000;
 const OWN_WRITE_MS: u64 = 2000;
 /// After a paste the panel that stays open takes the focus again.
 const REFOCUS_MS: u64 = 120;
+/// After a copy the page shows a check this long, then the panel closes, unless the user keeps it open.
+const COPIED_CLOSE_MS: u64 = 600;
 
 const EDIT_CHECK_MS: u64 = 2000;
 /// A longer text is not recorded. It counts UTF-16 units.
@@ -201,6 +203,8 @@ pub struct ClipboardHost {
     cleanup_at: u64,
     edit_at: Option<u64>,
     refocus_at: Option<u64>,
+    /// The panel closes at this time after a copy.
+    close_at: Option<u64>,
     /// The screenshot editor shows a secret picture, so its result is a secret too.
     is_editor_secret: bool,
     /// The result of the editor that waits for the place of its file.
@@ -244,6 +248,7 @@ impl ClipboardHost {
             cleanup_at: system.ticks() + CLEANUP_MS,
             edit_at: None,
             refocus_at: None,
+            close_at: None,
             is_editor_secret: false,
             editor_result: None,
             thumb: None,
@@ -362,13 +367,19 @@ impl ClipboardHost {
     /// Milliseconds until `tick` has work again.
     pub fn next_tick(&self) -> u64 {
         let frame_at = self.kept.as_ref().filter(|kept| kept.id.is_some()).map(|kept| kept.drop_at);
-        [Some(self.cleanup_at), self.save_at, self.edit_at, self.refocus_at, frame_at, self.thumb.as_ref().map(|thumb| thumb.tick_at)].into_iter().flatten().min().unwrap_or(0).saturating_sub(self.system.ticks())
+        [Some(self.cleanup_at), self.save_at, self.edit_at, self.refocus_at, self.close_at, frame_at, self.thumb.as_ref().map(|thumb| thumb.tick_at)].into_iter().flatten().min().unwrap_or(0).saturating_sub(self.system.ticks())
     }
 
     /// Does the work whose time came.
     pub fn tick(&mut self) {
         let now = self.system.ticks();
         let is_due = |time: Option<u64>| time.is_some_and(|time| time <= now);
+        if is_due(self.close_at) {
+            self.close_at = None;
+            if !self.keeps_open {
+                self.close(true);
+            }
+        }
         if is_due(self.refocus_at) {
             self.refocus_at = None;
             if self.is_open {
@@ -443,6 +454,7 @@ impl ClipboardHost {
             self.target = Some(window);
         }
         self.anchor = self.system.pointer();
+        self.close_at = None;
         self.is_open = true;
         self.place();
         self.post_state();
@@ -896,9 +908,7 @@ impl ClipboardHost {
         match (kind, clip) {
             ("close", _) => self.close(true),
             ("paste", Some(_)) => self.paste(id, message.text_of("text")),
-            ("copy", Some(_)) => {
-                self.write(id, "");
-            }
+            ("copy", Some(_)) => self.copy(id),
             ("image", Some(clip)) if clip.picture.is_some() => {
                 let address = self.picture_bytes(id).map(|bytes| self.system.preview(&bytes)).unwrap_or_default();
                 self.system.post(&object([("type", "image".into()), ("id", id.into()), ("url", address.into())]));
@@ -976,7 +986,12 @@ impl ClipboardHost {
 
     /// Puts the entry on the clipboard, or the changed text of it. False when it did not work.
     fn write(&mut self, id: &str, text: &str) -> bool {
-        let Some(clip) = self.store.find(id).cloned() else { return false };
+        self.write_entry(id, text).is_ok()
+    }
+
+    /// As write, with the problem.
+    fn write_entry(&mut self, id: &str, text: &str) -> Result<(), String> {
+        let Some(clip) = self.store.find(id).cloned() else { return Err("the entry is gone".to_string()) };
         let written = match &clip.picture {
             Some(picture) if text.is_empty() => {
                 self.note_own(&picture.hash);
@@ -993,7 +1008,20 @@ impl ClipboardHost {
             self.own = None;
             self.warn("The entry is not on the clipboard", problem);
         }
-        written.is_ok()
+        written
+    }
+
+    /// "Copy" of the panel (the button, the menu, Ctrl+C): the page shows a check or a short problem. Then the panel closes, unless the user keeps it open, and the focus goes back to the window of the user, so Ctrl+V pastes there.
+    fn copy(&mut self, id: &str) {
+        match self.write_entry(id, "") {
+            Ok(()) => {
+                self.system.post(&object([("type", "copied".into()), ("id", id.into())]));
+                if !self.keeps_open {
+                    self.close_at = Some(self.system.ticks() + COPIED_CLOSE_MS);
+                }
+            }
+            Err(problem) => self.system.post(&object([("type", "copyFailed".into()), ("id", id.into()), ("problem", problem.into())])),
+        }
     }
 
     /// `text` is the changed text of "Paste as", or empty.
@@ -1150,11 +1178,21 @@ mod tests {
         /// What the host asked the system to do, in order.
         done: RefCell<Vec<String>>,
         can_paste: Cell<bool>,
+        /// Another program holds the clipboard: each write fails.
+        is_busy: Cell<bool>,
     }
 
     impl FakeSystem {
         fn note(&self, text: impl Into<String>) {
             self.done.borrow_mut().push(text.into());
+        }
+
+        fn write_as(&self, note: String) -> Result<(), String> {
+            if self.is_busy.get() {
+                return Err("another program holds the clipboard".to_string());
+            }
+            self.note(note);
+            Ok(())
         }
 
         fn last(&self, kind: &str) -> Option<Json> {
@@ -1209,16 +1247,13 @@ mod tests {
             Ok(())
         }
         fn write_text(&self, text: &str) -> Result<(), String> {
-            self.note(format!("text {text}"));
-            Ok(())
+            self.write_as(format!("text {text}"))
         }
         fn write_files(&self, paths: &[&str]) -> Result<(), String> {
-            self.note(format!("files {}", paths.join("|")));
-            Ok(())
+            self.write_as(format!("files {}", paths.join("|")))
         }
         fn write_picture(&self, bytes: &[u8]) -> Result<(), String> {
-            self.note(format!("picture {}", bytes[0]));
-            Ok(())
+            self.write_as(format!("picture {}", bytes[0]))
         }
         fn preview(&self, bytes: &[u8]) -> String {
             format!("preview {}", bytes[0])
@@ -1313,7 +1348,7 @@ mod tests {
     fn scene(name: &str, settings: &[(&str, &str)]) -> Scene {
         let folder = TestFolder::new(&format!("clipboard-host-{name}"));
         let source = Source { name: "Code".to_string(), path: "C:\\Code.exe".to_string() };
-        let system = Rc::new(FakeSystem { has_frame: Cell::new(false), ticks: Cell::new(1_000_000), content: RefCell::new(Content::Nothing), picture: RefCell::default(), source: RefCell::new(source), posted: RefCell::default(), posted_views: RefCell::default(), pointer: Cell::new((10, 10)), done: RefCell::default(), can_paste: Cell::new(true) });
+        let system = Rc::new(FakeSystem { has_frame: Cell::new(false), ticks: Cell::new(1_000_000), content: RefCell::new(Content::Nothing), picture: RefCell::default(), source: RefCell::new(source), posted: RefCell::default(), posted_views: RefCell::default(), pointer: Cell::new((10, 10)), done: RefCell::default(), can_paste: Cell::new(true), is_busy: Cell::new(false) });
         let host = host_in(&folder.0, &system, settings);
         Scene { folder, system, host }
     }
@@ -1495,6 +1530,54 @@ mod tests {
         scene.say(r#"{"type":"paste","id":"c2"}"#);
         scene.host.on_event(ClipboardEvent::TogglePanel);
         assert_eq!(scene.take_done(), ["show 620", "text ONE", "paste 77", "focus", "text two", "text two", "paste 77", "tell The entry is on the clipboard. Paste it with Ctrl+V", "hide Some(77)"]);
+    }
+
+    #[test]
+    fn copy_puts_each_kind_on_the_clipboard_shows_a_check_and_closes_the_panel_by_its_setting() {
+        let mut scene = scene("copy", &[]);
+        scene.copy("plain text");
+        scene.copy("https://example.com/fake");
+        scene.system.content.replace(Content::Files("C:\\fake\\one.txt\nC:\\fake\\two.txt".to_string()));
+        scene.host.on_event(ClipboardEvent::Changed);
+        scene.copy_picture(5);
+        scene.copy("Pa$sw0rd");
+        scene.host.on_event(ClipboardEvent::TogglePanel);
+        scene.take_done();
+        let copied = |scene: &Scene| scene.system.last("copied").map(|message| message.text_of("id").to_string());
+        // Text: the page gets the check, the panel closes a moment later and gives the focus back.
+        scene.say(r#"{"type":"copy","id":"c1"}"#);
+        assert_eq!((scene.take_done(), copied(&scene)), (vec!["text plain text".to_string()], Some("c1".to_string())));
+        assert!(scene.host.next_tick() <= COPIED_CLOSE_MS);
+        scene.wait(COPIED_CLOSE_MS);
+        assert_eq!(scene.take_done(), ["hide Some(77)"]);
+        // The own write is no new copy: the entry does not move.
+        scene.copy("plain text");
+        assert_eq!(scene.texts(), ["Pa$sw0rd", "Picture 4 x 3", "C:\\fake\\one.txt\nC:\\fake\\two.txt", "https://example.com/fake", "plain text"]);
+        // With the panel kept open it stays. A link, the files, the picture and a secret without a password.
+        scene.host.on_event(ClipboardEvent::TogglePanel);
+        scene.say(r#"{"type":"keepOpen","value":true}"#);
+        for id in ["c2", "c3", "c4", "c5"] {
+            scene.say(&format!(r#"{{"type":"copy","id":"{id}"}}"#));
+            assert_eq!(copied(&scene).as_deref(), Some(id));
+        }
+        scene.wait(COPIED_CLOSE_MS);
+        assert_eq!(scene.take_done(), ["show 620", "text https://example.com/fake", "files C:\\fake\\one.txt|C:\\fake\\two.txt", "picture 5", "text Pa$sw0rd"]);
+        // A busy clipboard: a short problem for the page and a notice, and the panel stays.
+        scene.say(r#"{"type":"keepOpen","value":false}"#);
+        scene.system.is_busy.set(true);
+        scene.system.posted.take();
+        scene.say(r#"{"type":"copy","id":"c1"}"#);
+        scene.wait(COPIED_CLOSE_MS);
+        let failed = scene.system.last("copyFailed").unwrap();
+        assert_eq!((failed.text_of("id"), failed.text_of("problem"), copied(&scene)), ("c1", "another program holds the clipboard", None));
+        assert_eq!(scene.take_done(), ["tell The entry is not on the clipboard"]);
+        // With a password a locked secret asks for it first and copies nothing.
+        scene.system.is_busy.set(false);
+        scene.say(r#"{"type":"password","current":"","next":"open"}"#);
+        scene.say(r#"{"type":"lock"}"#);
+        scene.take_done();
+        scene.say(r#"{"type":"copy","id":"c5"}"#);
+        assert!(scene.system.last("locked").is_some() && scene.take_done().is_empty());
     }
 
     #[test]

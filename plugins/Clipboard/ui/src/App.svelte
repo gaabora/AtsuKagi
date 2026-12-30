@@ -139,7 +139,7 @@
             {#if clip.kind === "image"}<Button variant="icon" filled={false} label={`Open in ${model.settings.editors[0] ?? "the default program"}`} onclick={event => { event.stopPropagation(); model.openImage(clip.id, model.settings.editors.length ? 1 : 0); }}><Icon path={icons.openIn} size={15} /></Button>{/if}
             {#if clip.sensitive}<Button variant="icon" filled={false} label={model.isHidden(clip) ? "Show value" : "Hide value"} onclick={event => { event.stopPropagation(); model.toggleRevealed(clip.id); }}><Icon path={model.isHidden(clip) ? icons.show : icons.hide} size={15} /></Button>{/if}
             <Button variant="icon" filled={false} label={clip.favorite ? "Remove from Favorites" : "Add to Favorites"} onclick={event => { event.stopPropagation(); model.toggleFavorite(clip.id); }}><Icon path={clip.favorite ? icons.favorite : icons.favoriteOff} size={15} /></Button>
-            <Button variant="icon" filled={false} label="Copy" onclick={event => { event.stopPropagation(); model.copy(clip.id); }}><Icon path={icons.copy} size={15} /></Button>
+            <Button variant="icon" filled={false} label={model.isCopied(clip.id) ? "Copied" : "Copy (Ctrl+C)"} onclick={event => { event.stopPropagation(); model.copy(clip.id); }}><Icon path={model.isCopied(clip.id) ? icons.copied : icons.copy} size={15} /></Button>
             <Button variant="icon" filled={false} label="Delete" onclick={event => { event.stopPropagation(); model.remove(clip.id); }}><Icon path={icons.remove} size={15} /></Button>
           </div>
           {#if clip.favorite}<span class="fav-mark"><Icon path={icons.favorite} size={13} /></span>{/if}
@@ -150,6 +150,7 @@
       {/each}
     </div>
 
+    {#if model.copyNote}<div class="copy-note" class:failed={!model.copyNote.ok} role="status"><Icon path={model.copyNote.ok ? icons.copied : icons.close} size={14} />{model.copyNote.text}</div>{/if}
     {#if model.undoOffered}
       <div class="undo-bar" role="status">
         <span>Deleted {model.lastDelete.count} {model.lastDelete.count === 1 ? "entry" : "entries"}</span>
@@ -229,5 +230,7 @@
   .selection-bar span { flex: 1; }
   .undo-bar { display: flex; align-items: center; gap: 8px; margin: 0 12px 6px; padding: 4px 6px 4px 12px; border-radius: 8px; background: var(--karatala-color-field); }
   .undo-bar span { flex: 1; }
+  .copy-note { display: flex; align-items: center; gap: 6px; margin: 0 12px 6px; padding: 4px 12px; border-radius: 8px; background: color-mix(in srgb, var(--theme-status-ok, #5fb878) 20%, transparent); color: var(--theme-status-ok, #5fb878); font-size: var(--ui-font-small); }
+  .copy-note.failed { background: color-mix(in srgb, var(--theme-status-error, #ef7272) 20%, transparent); color: var(--theme-status-error, #ef7272); }
   .foot { display: flex; align-items: center; justify-content: space-between; padding: 2px 8px 4px 12px; color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
 </style>

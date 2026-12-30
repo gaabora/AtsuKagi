@@ -7,13 +7,13 @@ export type ClipFields = { favorite?: boolean; pinned?: boolean; note?: string; 
 export type ToHost = { type: "ready" } | { type: "close" } | SecretRequest | { type: "remove"; ids: string[] } | { type: "clear" } | { type: "undo" } | { type: "groups"; groups: ClipGroup[] } | { type: "setting"; key: "OpenAt" | "TwoPanes" | "Paused"; value: string | boolean } | { type: "settings" } | { type: "keepOpen"; value: boolean } | { type: "unlock"; password: string; then?: SecretRequest } | { type: "lock" } | { type: "password"; current: string; next: string };
 /** The last delete that the user can take back: its number in this run of Haribol! and how many entries. The number 0: there is none. */
 export type LastDelete = { number: number; count: number };
-export type FromHost = { type: "state"; clips: Clip[]; groups: ClipGroup[]; settings: PanelSettings; undo: LastDelete } | { type: "show"; id: string } | { type: "image"; id: string; url: string } | { type: "hide" } | { type: "secret"; id: string; text: string } | { type: "locked"; then?: SecretRequest; wrong: boolean; waitMs: number } | { type: "passwordResult"; ok: boolean } | { type: "icon"; program: string; url: string };
+export type FromHost = { type: "state"; clips: Clip[]; groups: ClipGroup[]; settings: PanelSettings; undo: LastDelete } | { type: "show"; id: string } | { type: "image"; id: string; url: string } | { type: "hide" } | { type: "secret"; id: string; text: string } | { type: "locked"; then?: SecretRequest; wrong: boolean; waitMs: number } | { type: "passwordResult"; ok: boolean } | { type: "icon"; program: string; url: string } | { type: "copied"; id: string } | { type: "copyFailed"; id: string; problem: string };
 
 type Raw = Record<string, unknown>;
 type WebView = { postMessage(message: unknown): void; addEventListener(name: "message", listener: (event: { data: unknown }) => void): void };
 
-// Without Haribol! the messages go to the console, and a test sends messages to the window.
-const webview = (window as unknown as { chrome?: { webview?: WebView } }).chrome?.webview;
+// Without Haribol! the messages go to the console, and a test sends messages to the window. A unit test has no window.
+const webview = typeof window === "undefined" ? undefined : (window as unknown as { chrome?: { webview?: WebView } }).chrome?.webview;
 export const send = (message: ToHost) => { if (webview) webview.postMessage(message); else console.log("to Haribol!", JSON.stringify(message)); };
 
 const kinds: ClipKind[] = ["text", "link", "image", "file", "color", "code"];
@@ -42,6 +42,8 @@ export function converted(data: unknown): FromHost | undefined {
     case "locked": return { type: "locked", then: raw.then && typeof raw.then === "object" ? raw.then as SecretRequest : undefined, wrong: !!raw.wrong, waitMs: Number(raw.waitMs) || 0 };
     case "passwordResult": return { type: "passwordResult", ok: !!raw.ok };
     case "icon": return { type: "icon", program: text(raw.program), url: text(raw.url) };
+    case "copied": return { type: "copied", id: text(raw.id) };
+    case "copyFailed": return { type: "copyFailed", id: text(raw.id), problem: text(raw.problem) };
   }
   return undefined;
 }

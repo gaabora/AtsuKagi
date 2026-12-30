@@ -10,6 +10,11 @@ export type PasswordAsk = { mode: "unlock"; then?: SecretRequest; wrong: boolean
 
 /** The bar with "Undo" stays this long after a delete. */
 const undoBarMs = 8000;
+/** The note after a copy stays this long, and longer when the copy did not work. */
+export const copiedNoteMs = 1500;
+export const copyFailedNoteMs = 5000;
+/** What Haribol! answered to the last copy: the check on the Copy button and a short note. */
+export type CopyNote = { id: string; ok: boolean; text: string };
 const groupColors = ["#c86dd7", "#e8a33d", "#2aabee", "#ef7272", "#5fb878", "#9aa0a6"];
 
 export class ClipboardModel {
@@ -36,6 +41,8 @@ export class ClipboardModel {
   shown = $state(0);
   /** The last delete that Haribol! can take back. Haribol! keeps the deleted entries, not the page. */
   lastDelete = $state<LastDelete>({ number: 0, count: 0 });
+  copyNote = $state<CopyNote | null>(null);
+  private copyTimer: ReturnType<typeof setTimeout> | undefined;
   /** True for some seconds after a delete: the bar with "Undo" shows. */
   undoOffered = $state(false);
   private undoTimer: ReturnType<typeof setTimeout> | undefined;
@@ -67,6 +74,8 @@ export class ClipboardModel {
         this.images = new Map(this.images).set(message.id, message.url);
       } else if (message.type === "hide") {
         this.hideSecrets();
+        clearTimeout(this.copyTimer);
+        this.copyNote = null;
         this.passwordAsk = null;
       } else if (message.type === "secret") {
         this.revealed = new Map(this.revealed).set(message.id, message.text);
@@ -76,6 +85,10 @@ export class ClipboardModel {
         this.passwordAsk = message.ok ? null : { mode: "set", wrong: true };
       } else if (message.type === "icon") {
         this.icons = new Map(this.icons).set(message.program, message.url);
+      } else if (message.type === "copied") {
+        this.showCopyNote({ id: message.id, ok: true, text: "Copied" });
+      } else if (message.type === "copyFailed") {
+        this.showCopyNote({ id: message.id, ok: false, text: `Not copied: ${message.problem}` });
       }
     });
     send({ type: "ready" });
@@ -189,6 +202,17 @@ export class ClipboardModel {
 
   copy(id: string): void {
     send({ type: "copy", id });
+  }
+
+  /** True for some time after Haribol! put this entry on the clipboard. */
+  isCopied(id: string): boolean {
+    return !!this.copyNote?.ok && this.copyNote.id === id;
+  }
+
+  private showCopyNote(note: CopyNote): void {
+    clearTimeout(this.copyTimer);
+    this.copyNote = note;
+    this.copyTimer = setTimeout(() => this.copyNote = null, note.ok ? copiedNoteMs : copyFailedNoteMs);
   }
 
   private update(id: string, fields: ClipFields): void {

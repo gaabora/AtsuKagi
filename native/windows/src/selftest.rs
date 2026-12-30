@@ -535,6 +535,178 @@ fn check_workspaces(lines: &mut Vec<String>, window: WindowId) -> bool {
     passed
 }
 
+/// The word that makes the self test the program that checks "copy" of the clipboard panel. It runs in a window station of its own, which has its own clipboard: the clipboard of the user never changes.
+pub const CLIPBOARD_STATION: &str = "clipboard-station";
+
+mod station_api {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    pub struct StartupInfo {
+        pub size: u32,
+        pub reserved: *const u16,
+        pub desktop: *const u16,
+        pub title: *const u16,
+        pub numbers: [u32; 7],
+        pub flags: u32,
+        pub show: u16,
+        pub reserved_size: u16,
+        pub reserved_bytes: *const u8,
+        pub handles: [isize; 3],
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    pub struct ProcessInfo {
+        pub process: isize,
+        pub thread: isize,
+        pub process_id: u32,
+        pub thread_id: u32,
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        pub fn CreateWindowStationW(name: *const u16, flags: u32, access: u32, security: *const c_void) -> isize;
+        pub fn CreateDesktopW(name: *const u16, device: *const u16, mode: *const c_void, flags: u32, access: u32, security: *const c_void) -> isize;
+        pub fn CloseWindowStation(station: isize) -> i32;
+        pub fn CloseDesktop(desktop: isize) -> i32;
+        pub fn GetProcessWindowStation() -> isize;
+        pub fn SetProcessWindowStation(station: isize) -> i32;
+        pub fn GetOpenClipboardWindow() -> isize;
+        pub fn GetUserObjectInformationW(object: isize, index: i32, info: *mut u16, length: u32, needed: *mut u32) -> i32;
+    }
+
+    // launch.rs has the same function with its own types of the same form.
+    #[allow(clashing_extern_declarations)]
+    #[link(name = "kernel32")]
+    extern "system" {
+        pub fn CreateProcessW(application: *const u16, command: *mut u16, process_security: *const c_void, thread_security: *const c_void, inherits: i32, flags: u32, environment: *const c_void, folder: *const u16, startup: *const StartupInfo, info: *mut ProcessInfo) -> i32;
+        pub fn WaitForSingleObject(handle: isize, milliseconds: u32) -> u32;
+        pub fn TerminateProcess(process: isize, code: u32) -> i32;
+        pub fn CloseHandle(handle: isize) -> i32;
+        pub fn GetLastError() -> u32;
+    }
+}
+
+/// The name of the window station of this process.
+fn station_name() -> String {
+    object_name(unsafe { station_api::GetProcessWindowStation() })
+}
+
+/// The name of a window station or a desktop.
+fn object_name(object: isize) -> String {
+    let mut name = [0u16; 128];
+    let mut needed = 0;
+    unsafe { station_api::GetUserObjectInformationW(object, 2, name.as_mut_ptr(), 256, &mut needed) };
+    String::from_utf16_lossy(&name[..name.iter().position(|unit| *unit == 0).unwrap_or(0)])
+}
+
+/// Runs in the window station of the check, with a fake history in `folder`: two copies of another program, then "copy" of the first entry as the panel sends it. Writes the text on the clipboard after it to `result_file`.
+pub fn run_clipboard_station(words: &[String]) {
+    use station_api::GetOpenClipboardWindow;
+    let [result_file, folder] = words else { return };
+    let answer = |text: String| {
+        let _ = std::fs::write(result_file, text);
+    };
+    // Never the clipboard of the user.
+    if station_name().eq_ignore_ascii_case("WinSta0") || station_name().is_empty() {
+        return answer(format!("not in an own window station: {}", station_name()));
+    }
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    // HWND_MESSAGE: a window that never shows. It is the other program that copies.
+    let writer = unsafe { CreateWindowExW(0, wide("STATIC").as_ptr(), std::ptr::null(), 0, 0, 0, 0, 0, -3, 0, 0, std::ptr::null()) };
+    let put_text = |text: &str| -> Result<(), String> {
+        crate::text_selection::open(writer)?;
+        let bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).chain([0, 0]).collect();
+        unsafe { crate::text_selection::EmptyClipboard() };
+        let result = crate::text_selection::put(crate::text_selection::CF_UNICODETEXT, &bytes);
+        unsafe { crate::text_selection::CloseClipboard() };
+        result
+    };
+    // The copies for picture editors go to the temporary folder: here the folder of the check, not the one of the running Haribol.
+    std::env::set_var("TMP", folder);
+    std::env::set_var("TEMP", folder);
+    let settings = haribol_core::clipboard::ClipboardSettings::read(|_| None);
+    let (messages, _ignored) = mpsc::channel();
+    let start = crate::clipboard::ClipboardStart { settings, config_path: String::new(), folder: std::path::PathBuf::from(folder), places: None };
+    let history = crate::clipboard::WindowsClipboardHistory::start(start, messages);
+    // The writer reads its messages while it waits: a new owner of the clipboard tells the old one with a sent message (WM_DESTROYCLIPBOARD), and a writer that only slept held the copy of Haribol back.
+    let pause = || {
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_millis(400) {
+            let mut message = Message::default();
+            while unsafe { PeekMessageW(&mut message, 0, 0, 0, PM_REMOVE) } != 0 {
+                unsafe { DispatchMessageW(&message) };
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let copied = put_text("first fake entry").and_then(|()| {
+        pause();
+        put_text("second fake entry")
+    });
+    if let Err(problem) = copied {
+        return answer(format!("the fake copies failed: {problem}"));
+    }
+    pause();
+    let before = crate::text_selection::read_text().map(Option::unwrap_or_default).unwrap_or_else(|problem| format!("unreadable: {problem}, open by {}", unsafe { GetOpenClipboardWindow() }));
+    let _ = history.sender().send(haribol_core::clipboard_host::ClipboardEvent::Message(r#"{"type":"copy","id":"c1"}"#.to_string()));
+    pause();
+    let text = crate::text_selection::read_text().map(Option::unwrap_or_default).unwrap_or_else(|problem| format!("unreadable: {problem}, open by {} (writer {writer})", unsafe { GetOpenClipboardWindow() }));
+    drop(history);
+    answer(format!("before {before}, copied {text}"));
+}
+
+/// "Copy" of the clipboard panel puts the entry on the clipboard of Windows: the listener, the host with a fake history, the message of the page and the clipboard. In a window station of its own.
+fn check_clipboard_copy(lines: &mut Vec<String>) -> bool {
+    use station_api::*;
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let id = std::process::id();
+    let (folder, result_file) = (std::env::temp_dir().join(format!("haribol-selftest-clipboard-{id}")), std::env::temp_dir().join(format!("haribol-selftest-clipboard-{id}.txt")));
+    let _ = std::fs::create_dir_all(&folder);
+    // WINSTA_ALL_ACCESS; the desktop is made in the station, so this process goes there for a moment.
+    // Without a name: Windows gives one from the logon session, and a user without administrator rights may only do so.
+    let station = unsafe { CreateWindowStationW(std::ptr::null(), 0, 0x37F, std::ptr::null()) };
+    let name = object_name(station);
+    if station == 0 {
+        return check(lines, "clipboard: copy of the panel puts the entry on the clipboard", false, format!("Windows made no window station: error {}", unsafe { GetLastError() }));
+    }
+    let own = unsafe { GetProcessWindowStation() };
+    let desktop = unsafe {
+        SetProcessWindowStation(station);
+        // GENERIC_ALL.
+        let desktop = CreateDesktopW(wide("Default").as_ptr(), std::ptr::null(), std::ptr::null(), 0, 0x1000_0000, std::ptr::null());
+        SetProcessWindowStation(own);
+        desktop
+    };
+    let program = std::env::current_exe().unwrap_or_default();
+    let mut command = wide(&format!("\"{}\" {CLIPBOARD_STATION} \"{}\" \"{}\"", program.display(), result_file.display(), folder.display()));
+    let place = wide(&format!("{name}\\Default"));
+    let startup = StartupInfo { size: std::mem::size_of::<StartupInfo>() as u32, reserved: std::ptr::null(), desktop: place.as_ptr(), title: std::ptr::null(), numbers: [0; 7], flags: 0, show: 0, reserved_size: 0, reserved_bytes: std::ptr::null(), handles: [0; 3] };
+    let mut info = ProcessInfo::default();
+    // CREATE_NO_WINDOW.
+    let is_started = desktop != 0 && unsafe { CreateProcessW(std::ptr::null(), command.as_mut_ptr(), std::ptr::null(), std::ptr::null(), 0, 0x0800_0000, std::ptr::null(), std::ptr::null(), &startup, &mut info) } != 0;
+    if is_started {
+        unsafe {
+            if WaitForSingleObject(info.process, 30_000) != 0 {
+                TerminateProcess(info.process, 1);
+            }
+            CloseHandle(info.thread);
+            CloseHandle(info.process);
+        }
+    }
+    let result = std::fs::read_to_string(&result_file).unwrap_or_else(|_| "no answer".to_string());
+    let _ = std::fs::remove_file(&result_file);
+    let _ = std::fs::remove_dir_all(&folder);
+    unsafe {
+        if desktop != 0 {
+            CloseDesktop(desktop);
+        }
+        CloseWindowStation(station);
+    }
+    check(lines, "clipboard: copy of the panel puts the entry on the clipboard (own window station, fake entries)", is_started && result == "before second fake entry, copied first fake entry", if is_started { result } else { "the test program did not start in the window station".to_string() })
+}
+
 /// The word that makes the self test the program that the guard check ends by force.
 pub const VICTIM: &str = "guard-victim";
 
@@ -1201,6 +1373,7 @@ pub fn run_web() -> (Vec<String>, bool) {
         lines.push("     the page of the overview is not built (plugins/Workspaces/ui/dist), so its check did not run".to_string());
     }
     unsafe { DestroyWindow(hwnd) };
+    passed &= check_clipboard_copy(&mut lines);
     (lines, passed)
 }
 
