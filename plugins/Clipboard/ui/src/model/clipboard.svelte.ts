@@ -1,5 +1,5 @@
 // The state of the panel: the entries that Haribol! sent, the filters and the selection. Each change of an entry is a message to Haribol!, and the new state comes back.
-import { listen, send, type ClipFields, type SecretRequest } from "../host.ts";
+import { listen, send, type ClipFields, type LastDelete, type SecretRequest } from "../host.ts";
 import { changeText, matchesQuery, type TextChange } from "./text.ts";
 import type { Clip, ClipGroup, KindFilter, PanelSettings } from "./types.ts";
 
@@ -8,6 +8,8 @@ export type Collection = string;
 /** The password dialog: to open a secret, or to set, change or remove the password. */
 export type PasswordAsk = { mode: "unlock"; then?: SecretRequest; wrong: boolean; waitMs: number } | { mode: "set"; wrong: boolean };
 
+/** The bar with "Undo" stays this long after a delete. */
+const undoBarMs = 8000;
 const groupColors = ["#c86dd7", "#e8a33d", "#2aabee", "#ef7272", "#5fb878", "#9aa0a6"];
 
 export class ClipboardModel {
@@ -32,6 +34,11 @@ export class ClipboardModel {
   now = $state(Date.now());
   /** Goes up at each open of the panel, so the view can take the focus. */
   shown = $state(0);
+  /** The last delete that Haribol! can take back. Haribol! keeps the deleted entries, not the page. */
+  lastDelete = $state<LastDelete>({ number: 0, count: 0 });
+  /** True for some seconds after a delete: the bar with "Undo" shows. */
+  undoOffered = $state(false);
+  private undoTimer: ReturnType<typeof setTimeout> | undefined;
 
   /** Pinned entries first, then by time of the last copy. */
   readonly visible = $derived.by(() => {
@@ -48,6 +55,7 @@ export class ClipboardModel {
         this.clips = message.clips;
         this.groups = message.groups;
         this.settings = message.settings;
+        this.offerUndo(message.undo);
         this.now = Date.now();
         if (!message.settings.unlocked) this.hideSecrets();
         if (!this.groups.some(group => group.id === this.collection) && !["all", "favorites", "pinned", "secrets"].includes(this.collection)) this.collection = "all";
@@ -228,6 +236,21 @@ export class ClipboardModel {
   removeGroup(id: string): void {
     send({ type: "groups", groups: this.groups.filter(group => group.id !== id) });
     if (this.collection === id) this.setCollection("all");
+  }
+
+  /** Shows the bar with "Undo" for a new delete, and hides it when that delete is gone. */
+  private offerUndo(next: LastDelete): void {
+    const isNew = next.count > 0 && next.number !== this.lastDelete.number;
+    this.lastDelete = next;
+    if (!isNew && next.count > 0) return;
+    clearTimeout(this.undoTimer);
+    this.undoOffered = isNew;
+    if (isNew) this.undoTimer = setTimeout(() => this.undoOffered = false, undoBarMs);
+  }
+
+  /** Asks Haribol! to bring the entries of the last delete back. Ctrl+Z works also after the bar is gone, while Haribol! keeps them. */
+  undoDelete(): void {
+    if (this.lastDelete.count) send({ type: "undo" });
   }
 
   remove(id: string): void {

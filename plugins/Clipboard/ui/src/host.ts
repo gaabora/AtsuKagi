@@ -4,8 +4,10 @@ import type { Clip, ClipGroup, ClipKind, PanelSettings } from "./model/types.ts"
 /** A message that needs the password first. Haribol! sends it back in "locked", and the page repeats it inside "unlock". */
 export type SecretRequest = { type: "paste"; id: string; text?: string } | { type: "copy"; id: string } | { type: "reveal"; id: string } | { type: "image"; id: string } | { type: "open"; id: string; /** Number of the editor from 1, or 0 for the default program. */ editor: number } | { type: "saveAs"; id: string } | { type: "edit"; id: string } | { type: "update"; id: string; fields: ClipFields };
 export type ClipFields = { favorite?: boolean; pinned?: boolean; note?: string; text?: string; groups?: string[]; secret?: boolean };
-export type ToHost = { type: "ready" } | { type: "close" } | SecretRequest | { type: "remove"; ids: string[] } | { type: "clear" } | { type: "groups"; groups: ClipGroup[] } | { type: "setting"; key: "OpenAt" | "TwoPanes" | "Paused"; value: string | boolean } | { type: "settings" } | { type: "keepOpen"; value: boolean } | { type: "unlock"; password: string; then?: SecretRequest } | { type: "lock" } | { type: "password"; current: string; next: string };
-export type FromHost = { type: "state"; clips: Clip[]; groups: ClipGroup[]; settings: PanelSettings } | { type: "show"; id: string } | { type: "image"; id: string; url: string } | { type: "hide" } | { type: "secret"; id: string; text: string } | { type: "locked"; then?: SecretRequest; wrong: boolean; waitMs: number } | { type: "passwordResult"; ok: boolean } | { type: "icon"; program: string; url: string };
+export type ToHost = { type: "ready" } | { type: "close" } | SecretRequest | { type: "remove"; ids: string[] } | { type: "clear" } | { type: "undo" } | { type: "groups"; groups: ClipGroup[] } | { type: "setting"; key: "OpenAt" | "TwoPanes" | "Paused"; value: string | boolean } | { type: "settings" } | { type: "keepOpen"; value: boolean } | { type: "unlock"; password: string; then?: SecretRequest } | { type: "lock" } | { type: "password"; current: string; next: string };
+/** The last delete that the user can take back: its number in this run of Haribol! and how many entries. The number 0: there is none. */
+export type LastDelete = { number: number; count: number };
+export type FromHost = { type: "state"; clips: Clip[]; groups: ClipGroup[]; settings: PanelSettings; undo: LastDelete } | { type: "show"; id: string } | { type: "image"; id: string; url: string } | { type: "hide" } | { type: "secret"; id: string; text: string } | { type: "locked"; then?: SecretRequest; wrong: boolean; waitMs: number } | { type: "passwordResult"; ok: boolean } | { type: "icon"; program: string; url: string };
 
 type Raw = Record<string, unknown>;
 type WebView = { postMessage(message: unknown): void; addEventListener(name: "message", listener: (event: { data: unknown }) => void): void };
@@ -31,7 +33,7 @@ export function converted(data: unknown): FromHost | undefined {
   switch (raw.type) {
     case "state": {
       const settings = record(raw.settings);
-      return { type: "state", clips: list(raw.clips).map(entry => clipOf(record(entry))), groups: list(raw.groups).map(entry => ({ id: text(record(entry).id), name: text(record(entry).name), color: text(record(entry).color) })), settings: { openAt: settings.openAt === "mouse" ? "mouse" : "edge", twoPanes: !!settings.twoPanes, paused: !!settings.paused, keepOpen: !!settings.keepOpen, hasPassword: !!settings.hasPassword, unlocked: !!settings.unlocked, editors: list(settings.editors).map(text) } };
+      return { type: "state", clips: list(raw.clips).map(entry => clipOf(record(entry))), groups: list(raw.groups).map(entry => ({ id: text(record(entry).id), name: text(record(entry).name), color: text(record(entry).color) })), settings: { openAt: settings.openAt === "mouse" ? "mouse" : "edge", twoPanes: !!settings.twoPanes, paused: !!settings.paused, keepOpen: !!settings.keepOpen, hasPassword: !!settings.hasPassword, unlocked: !!settings.unlocked, editors: list(settings.editors).map(text) }, undo: { number: Number(record(raw.undo).number) || 0, count: Number(record(raw.undo).count) || 0 } };
     }
     case "show": return { type: "show", id: text(raw.id) };
     case "hide": return { type: "hide" };

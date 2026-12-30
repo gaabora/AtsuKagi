@@ -27,6 +27,8 @@ export function handleClipKey(model: ClipboardModel, event: KeyboardEvent, targe
     return true;
   }
   if (event.key === "Delete" && id && (!inSearch || searchEmpty)) { model.remove(id); return true; }
+  // Haribol! keeps the deleted entries for some minutes. In a search box with a text the key belongs to that text.
+  if (ctrl && key === "z" && !event.shiftKey && (!inSearch || searchEmpty)) { model.undoDelete(); return true; }
   if (ctrl && key === "d" && id) { model.toggleFavorite(id); return true; }
   if (ctrl && key === "t" && id) { model.togglePinned(id); return true; }
   if (ctrl && key === "p") { model.toggleKeepOpen(); return true; }

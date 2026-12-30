@@ -11,11 +11,24 @@ const press = (key: string, code: string, more: Partial<KeyboardEvent> = {}) => 
 
 function fakeModel() {
   const calls: string[] = [];
-  const model = { query: "", selected: { id: "first" }, previewOpen: false, toggleFavorite: () => calls.push("favorite"), togglePinned: () => calls.push("pinned"), toggleKeepOpen: () => calls.push("keep open"), copy: () => calls.push("copy"), pasteNumber: (number: number) => calls.push(`paste ${number}`) };
+  const model = { query: "", selected: { id: "first" }, previewOpen: false, toggleFavorite: () => calls.push("favorite"), togglePinned: () => calls.push("pinned"), toggleKeepOpen: () => calls.push("keep open"), copy: () => calls.push("copy"), undoDelete: () => calls.push("undo"), pasteNumber: (number: number) => calls.push(`paste ${number}`) };
   return { model: model as unknown as ClipboardModel, calls };
 }
 
 describe("panel keys", () => {
+  test("Ctrl+Z takes a delete back, but not while the search box has a text", () => {
+    const { model, calls } = fakeModel();
+    const targets = { focusSearch: () => {} };
+    const search = new (globals.HTMLInputElement as new () => EventTarget)();
+    expect(handleClipKey(model, press("я", "KeyZ"), targets)).toBe(true);
+    expect(handleClipKey(model, press("z", "KeyZ", { target: search }), targets)).toBe(true);
+    // With a text in the search box Ctrl+Z belongs to that text. Ctrl+Shift+Z is no undo.
+    (model as unknown as { query: string }).query = "abc";
+    expect(handleClipKey(model, press("z", "KeyZ", { target: search }), targets)).toBe(false);
+    expect(handleClipKey(model, press("Z", "KeyZ", { shiftKey: true }), targets)).toBe(false);
+    expect(calls).toEqual(["undo", "undo"]);
+  });
+
   test("a shortcut letter comes from the place of the key, also in a Russian layout", () => {
     expect(commandKey(press("в", "KeyD"))).toBe("d");
     expect(commandKey(press("У", "KeyE"))).toBe("e");

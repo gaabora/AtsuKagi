@@ -149,6 +149,12 @@
       {/each}
     </div>
 
+    {#if model.undoOffered}
+      <div class="undo-bar" role="status">
+        <span>Deleted {model.lastDelete.count} {model.lastDelete.count === 1 ? "entry" : "entries"}</span>
+        <Button title="Ctrl+Z" onclick={() => { model.undoDelete(); search?.focus(); }}>Undo</Button>
+      </div>
+    {/if}
     {#if model.selectionMode}
       <div class="selection-bar">
         <span>{model.marked.size} selected</span>
@@ -217,5 +223,7 @@
   .empty { margin: 40px 12px; text-align: center; color: var(--karatala-color-muted); }
   .selection-bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--karatala-color-field); }
   .selection-bar span { flex: 1; }
+  .undo-bar { display: flex; align-items: center; gap: 8px; margin: 0 12px 6px; padding: 4px 6px 4px 12px; border-radius: 8px; background: var(--karatala-color-field); }
+  .undo-bar span { flex: 1; }
   .foot { display: flex; align-items: center; justify-content: space-between; padding: 2px 8px 4px 12px; color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
 </style>
