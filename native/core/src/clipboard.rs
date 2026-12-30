@@ -345,6 +345,8 @@ pub struct ClipboardSettings {
     /// The command names of the small preview, with commas between them.
     pub thumb_commands: String,
     pub thumb_seconds: u64,
+    /// The picture of all monitors behind a screenshot stays in memory this long. 0: it is not kept.
+    pub frame_minutes: u64,
     pub thumb_corner: Corner,
     /// The name and the program of each editor for pictures.
     pub editors: Vec<(String, String)>,
@@ -384,6 +386,7 @@ impl ClipboardSettings {
             },
             thumb_commands: text("ThumbnailCommands", "edit, saveAs, panel, delete"),
             thumb_seconds: number("ThumbnailSeconds", 6, 2, 60) as u64,
+            frame_minutes: number("ScreenshotFrameMinutes", 10, 0, 120) as u64,
             thumb_corner: Corner::read(&text("ThumbnailCorner", "bottomRight")),
             editors: editors(&text("ImageEditors", "Paint=mspaint.exe")),
             screenshot_folder: text("ScreenshotFolder", ""),

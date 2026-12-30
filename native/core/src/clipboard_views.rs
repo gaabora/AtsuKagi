@@ -53,6 +53,57 @@ pub fn label_place(region: Rect, label: (i32, i32), bounds: Rect) -> (i32, i32) 
     (region.left.min(bounds.left + bounds.width - label.0).max(bounds.left), top)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PartKind {
+    Window,
+    Monitor,
+}
+
+/// A window or a monitor on the screen, at the moment of a screenshot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScreenPart {
+    pub kind: PartKind,
+    pub rect: Rect,
+}
+
+/// What the system knows about its picture of all monitors. The pixels stay in the system.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Frame {
+    /// All monitors together.
+    pub bounds: Rect,
+    /// The windows from the top one down, then the monitors. A window has its visible frame, without the part outside of `bounds`.
+    pub parts: Vec<ScreenPart>,
+    /// The visible frame of the active window.
+    pub active: Option<Rect>,
+    pub pointer: (i32, i32),
+}
+
+/// The part of `rect` that is inside `bounds`. None when nothing of it is inside.
+pub fn inside_of(rect: Rect, bounds: Rect) -> Option<Rect> {
+    let (left, top) = (rect.left.max(bounds.left), rect.top.max(bounds.top));
+    let (right, bottom) = ((rect.left + rect.width).min(bounds.left + bounds.width), (rect.top + rect.height).min(bounds.top + bounds.height));
+    (right > left && bottom > top).then_some(Rect { left, top, width: right - left, height: bottom - top })
+}
+
+/// The window under the point, else the monitor: the first part of the list that has the point.
+pub fn part_at(parts: &[ScreenPart], point: (i32, i32)) -> Option<Rect> {
+    parts.iter().map(|part| part.rect).find(|rect| is_inside(*rect, point))
+}
+
+/// The monitor with the point. None when the point is on no monitor.
+pub fn monitor_at(parts: &[ScreenPart], point: (i32, i32)) -> Option<Rect> {
+    parts.iter().filter(|part| part.kind == PartKind::Monitor).map(|part| part.rect).find(|rect| is_inside(*rect, point))
+}
+
+/// The frame for the page of the editor (`frame` of the message `picture`): the part of the screenshot, the windows and the monitors, in the pixels of the full picture.
+pub fn frame_message(frame: &Frame, chosen: Rect) -> crate::json::Json {
+    use crate::json::{object, Json};
+    let (x, y) = (|rect: Rect| Json::from(rect.left - frame.bounds.left), |rect: Rect| Json::from(rect.top - frame.bounds.top));
+    let area = |part: &ScreenPart| object([("kind", if part.kind == PartKind::Window { "window" } else { "monitor" }.into()), ("x", x(part.rect)), ("y", y(part.rect)), ("width", part.rect.width.into()), ("height", part.rect.height.into())]);
+    let areas: Vec<Json> = frame.parts.iter().map(area).collect();
+    object([("chosen", object([("x", x(chosen)), ("y", y(chosen)), ("width", chosen.width.into()), ("height", chosen.height.into())])), ("areas", areas.into())])
+}
+
 /// The corner of the work area for the preview.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Corner {
@@ -171,6 +222,26 @@ mod tests {
         assert_eq!(label_place(Rect { left: 100, top: 700, width: 300, height: 370 }, label, screens), (100, 670));
         assert_eq!(label_place(Rect { left: 1900, top: 0, width: 20, height: 1080 }, label, screens), (1830, 6));
         assert_eq!(label_place(Rect { left: -1920, top: 10, width: 5, height: 5 }, label, screens), (-1920, 21));
+    }
+
+    #[test]
+    fn the_part_under_the_pointer_is_the_top_window_else_the_monitor() {
+        let rect = |left, top, width, height| Rect { left, top, width, height };
+        let screens = rect(-1920, 0, 3840, 1080);
+        let part = |kind, rect| ScreenPart { kind, rect };
+        let parts = [part(PartKind::Window, rect(100, 100, 300, 200)), part(PartKind::Window, rect(0, 0, 1920, 1040)), part(PartKind::Monitor, rect(-1920, 0, 1920, 1080)), part(PartKind::Monitor, rect(0, 0, 1920, 1080))];
+        assert_eq!(part_at(&parts, (150, 150)), Some(rect(100, 100, 300, 200)));
+        assert_eq!(part_at(&parts, (50, 50)), Some(rect(0, 0, 1920, 1040)));
+        assert_eq!(part_at(&parts, (50, 1060)), Some(rect(0, 0, 1920, 1080)));
+        assert_eq!(part_at(&parts, (-5, 5)), Some(rect(-1920, 0, 1920, 1080)));
+        assert_eq!((part_at(&parts, (5000, 5)), part_at(&[], (5, 5))), (None, None));
+        assert_eq!((monitor_at(&parts, (150, 150)), monitor_at(&parts, (-1, 0)), monitor_at(&parts, (0, 2000))), (Some(rect(0, 0, 1920, 1080)), Some(rect(-1920, 0, 1920, 1080)), None));
+        // A window with a part outside of the screens loses that part.
+        assert_eq!(inside_of(rect(-1928, -8, 500, 400), screens), Some(rect(-1920, 0, 492, 392)));
+        assert_eq!((inside_of(rect(1900, 1000, 500, 400), screens), inside_of(rect(1920, 0, 100, 100), screens)), (Some(rect(1900, 1000, 20, 80)), None));
+        // The page gets places in the full picture, whose corner is the corner of the screens.
+        let frame = Frame { bounds: screens, parts: parts[..1].to_vec(), active: None, pointer: (0, 0) };
+        assert_eq!(frame_message(&frame, rect(-1900, 10, 30, 40)).write(), r#"{"chosen":{"x":20,"y":10,"width":30,"height":40},"areas":[{"kind":"window","x":2020,"y":100,"width":300,"height":200}]}"#);
     }
 
     #[test]

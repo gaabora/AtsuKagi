@@ -1,4 +1,4 @@
-//! The selection of a region of the screen for a screenshot: a picture of all monitors, a little dark, in one window over all of them; the user drags a rectangle, and the answer is the picture of that rectangle. It follows `plugins/Clipboard/RegionSelect.ahk`.
+//! The picture of all monitors for a screenshot (`ScreenFrame`), the windows and monitors on it (`screen_parts`), and the selection of a region of it: the picture, a little dark, in one window over all monitors. A click takes the window or the monitor under the pointer, a drag takes a free rectangle. It follows `plugins/Clipboard/Windows/RegionWindow.ahk`.
 //! The picture of the screen is made before the window, so the window is never in the answer. The process knows the scale of each monitor, so each place is in real pixels. Windows 10 LTSC has no program for `ms-screenclip:`; that is why Haribol has its own selection.
 
 use crate::api::*;
@@ -6,10 +6,10 @@ use crate::clipboard_image;
 use crate::paint_api::{CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject};
 use crate::window_api::*;
 use haribol_core::clipboard_host::Picture;
-use haribol_core::clipboard_views::{label_place, region_between, region_label};
+use haribol_core::clipboard_views::{inside_of, label_place, part_at, region_between, region_label, PartKind, ScreenPart};
 use haribol_core::Rect;
-use std::cell::Cell;
-use std::sync::mpsc;
+use std::cell::{Cell, RefCell};
+use std::sync::{mpsc, Mutex};
 
 const WM_DESTROY: u32 = 0x0002;
 const WM_ACTIVATE: u32 = 0x0006;
@@ -49,6 +49,12 @@ const LABEL_POINTS: i32 = 10;
 /// The label goes this far from the pointer while no drag runs.
 const HINT_OFFSET: i32 = 18;
 const HINT: &str = "Drag to select a region. Esc or the right button cancels.";
+/// After the size of the window or the monitor under the pointer.
+const CLICK_HINT: &str = "A click takes it, a drag takes a region. Esc cancels.";
+/// WS_EX_TRANSPARENT: the mouse goes through such a window, so it is no part of the screen for the user.
+const MOUSE_GOES_THROUGH: isize = 0x20;
+/// The windows of the desktop itself. Under the pointer they are the monitor.
+const DESKTOP_CLASSES: [&str; 2] = ["Progman", "WorkerW"];
 /// The window looks at the Esc key this often: it gets no key while another window has the focus.
 const KEY_TICK_MS: u32 = 50;
 
@@ -99,6 +105,7 @@ extern "system" {
     fn SetTimer(hwnd: Hwnd, number: usize, milliseconds: u32, callback: isize) -> usize;
     fn GetAsyncKeyState(code: i32) -> i16;
     fn GetDpiForWindow(hwnd: Hwnd) -> u32;
+    fn EnumDisplayMonitors(context: isize, clip: *const NativeRect, callback: unsafe extern "system" fn(isize, isize, *mut NativeRect, isize) -> i32, parameter: isize) -> i32;
 }
 
 #[link(name = "gdi32")]
@@ -141,6 +148,91 @@ impl Memory {
     }
 }
 
+/// The picture of all monitors at one moment, in memory. It goes away with this value.
+pub struct ScreenFrame {
+    memory: Memory,
+    /// All monitors together, in screen places.
+    pub bounds: Rect,
+    /// One thread at a time works with the picture.
+    busy: Mutex<()>,
+}
+
+// The picture is a GDI object of the process, and `busy` keeps two threads from using it at the same time.
+unsafe impl Send for ScreenFrame {}
+unsafe impl Sync for ScreenFrame {}
+
+impl ScreenFrame {
+    /// Takes the picture now. None when Windows gives none.
+    pub fn capture() -> Option<ScreenFrame> {
+        unsafe {
+            let metric = |index: i32| GetSystemMetrics(ALL_SCREENS + index);
+            let bounds = Rect { left: metric(0), top: metric(1), width: metric(2), height: metric(3) };
+            if bounds.width < 1 || bounds.height < 1 {
+                return None;
+            }
+            let screen = GetDC(0);
+            let frame = ScreenFrame { memory: Memory::new(screen, bounds.width, bounds.height), bounds, busy: Mutex::new(()) };
+            let is_copied = BitBlt(frame.memory.context, 0, 0, bounds.width, bounds.height, screen, bounds.left, bounds.top, COPY_SCREEN) != 0;
+            ReleaseDC(0, screen);
+            is_copied.then_some(frame)
+        }
+    }
+
+    /// A rectangle of the picture, in screen places, without the part outside of the monitors.
+    pub fn part(&self, part: Rect) -> Option<Picture> {
+        let part = inside_of(part, self.bounds)?;
+        let _busy = self.busy.lock().ok()?;
+        clipboard_image::from_context(self.memory.context, Rect { left: part.left - self.bounds.left, top: part.top - self.bounds.top, ..part })
+    }
+}
+
+impl Drop for ScreenFrame {
+    fn drop(&mut self) {
+        unsafe { self.memory.free() };
+    }
+}
+
+fn rect_of(rect: &NativeRect) -> Rect {
+    Rect { left: rect.left, top: rect.top, width: rect.right - rect.left, height: rect.bottom - rect.top }
+}
+
+/// The visible frame of a window, without the invisible border for the resize.
+fn visible_frame(hwnd: Hwnd) -> Option<Rect> {
+    let mut frame = NativeRect::default();
+    let is_read = hwnd != 0 && unsafe { DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, (&mut frame as *mut NativeRect).cast(), 16) } == 0;
+    is_read.then(|| rect_of(&frame))
+}
+
+/// The windows on the screen from the top one down, then the monitors, and the frame of the active window. All without the parts outside of `bounds`.
+pub fn screen_parts(bounds: Rect) -> (Vec<ScreenPart>, Option<Rect>) {
+    unsafe extern "system" fn add_window(hwnd: Hwnd, parameter: isize) -> i32 {
+        (*(parameter as *mut Vec<Hwnd>)).push(hwnd);
+        1
+    }
+    unsafe extern "system" fn add_monitor(_monitor: isize, _context: isize, rect: *mut NativeRect, parameter: isize) -> i32 {
+        if let Some(rect) = rect.as_ref() {
+            (*(parameter as *mut Vec<Rect>)).push(rect_of(rect));
+        }
+        1
+    }
+    let is_shown = |hwnd: Hwnd| unsafe {
+        let (mut cloaked, mut class) = (0u32, [0u16; 64]);
+        DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, (&mut cloaked as *mut u32).cast(), 4);
+        let length = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
+        IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 && cloaked == 0 && GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & MOUSE_GOES_THROUGH == 0 && !DESKTOP_CLASSES.contains(&String::from_utf16_lossy(&class[..length]).as_str())
+    };
+    let (mut windows, mut monitors): (Vec<Hwnd>, Vec<Rect>) = (Vec::new(), Vec::new());
+    unsafe {
+        // Windows gives the windows in their order on the screen, the top one first.
+        EnumWindows(add_window, &mut windows as *mut Vec<Hwnd> as isize);
+        EnumDisplayMonitors(0, std::ptr::null(), add_monitor, &mut monitors as *mut Vec<Rect> as isize);
+    }
+    let part = |kind: PartKind, rect: Rect| inside_of(rect, bounds).map(|rect| ScreenPart { kind, rect });
+    let windows = windows.into_iter().filter(|hwnd| is_shown(*hwnd)).filter_map(visible_frame).filter_map(|rect| part(PartKind::Window, rect));
+    let parts = windows.chain(monitors.into_iter().filter_map(|rect| part(PartKind::Monitor, rect))).collect();
+    (parts, visible_frame(unsafe { GetForegroundWindow() }).and_then(|rect| inside_of(rect, bounds)))
+}
+
 /// The state of the one selection of this thread.
 #[derive(Clone, Copy)]
 struct Selection {
@@ -153,6 +245,8 @@ struct Selection {
     /// The place where the drag started. None: no drag runs.
     start: Option<(i32, i32)>,
     pointer: (i32, i32),
+    /// The window or the monitor under the pointer. A click takes it.
+    hovered: Option<Rect>,
     chosen: Option<Rect>,
     is_closing: bool,
 }
@@ -160,7 +254,9 @@ struct Selection {
 const NOWHERE: Rect = Rect { left: 0, top: 0, width: 0, height: 0 };
 
 thread_local! {
-    static SELECTION: Cell<Selection> = const { Cell::new(Selection { frozen: 0, dark: 0, font: 0, bounds: NOWHERE, start: None, pointer: (0, 0), chosen: None, is_closing: false }) };
+    static SELECTION: Cell<Selection> = const { Cell::new(Selection { frozen: 0, dark: 0, font: 0, bounds: NOWHERE, start: None, pointer: (0, 0), hovered: None, chosen: None, is_closing: false }) };
+    /// The windows and the monitors of the selection of this thread.
+    static PARTS: RefCell<Vec<ScreenPart>> = const { RefCell::new(Vec::new()) };
 }
 
 fn place_of(lparam: isize) -> (i32, i32) {
@@ -176,13 +272,20 @@ unsafe fn paint(hwnd: Hwnd, selection: Selection) {
     let mut paint: PaintStruct = std::mem::zeroed();
     let context = BeginPaint(hwnd, &mut paint);
     let bounds = selection.bounds;
-    let region = selection.start.and_then(|start| region_between(start, selection.pointer, bounds));
-    let text = wide(&region.map_or(HINT.to_string(), region_label));
+    // The rectangle of the drag, else the window or the monitor under the pointer.
+    let dragged = selection.start.and_then(|start| region_between(start, selection.pointer, bounds));
+    let region = dragged.or(selection.hovered);
+    let text = wide(&match (dragged, selection.hovered) {
+        (Some(region), _) => region_label(region),
+        (None, Some(region)) => format!("{}. {CLICK_HINT}", region_label(region)),
+        (None, None) => HINT.to_string(),
+    });
     let font_before = SelectObject(context, selection.font);
     let mut measured = NativeRect::default();
     DrawTextW(context, text.as_ptr(), -1, &mut measured, TEXT_MEASURE);
     let size = (measured.right - measured.left + 2 * LABEL_PADDING.0, measured.bottom - measured.top + 2 * LABEL_PADDING.1);
-    let near = region.unwrap_or(Rect { left: selection.pointer.0 + HINT_OFFSET, top: selection.pointer.1 + HINT_OFFSET, width: 0, height: 0 });
+    // The text of a window under the pointer stays at the pointer: under a window as high as the monitor it has no room.
+    let near = dragged.unwrap_or(Rect { left: selection.pointer.0 + HINT_OFFSET, top: selection.pointer.1 + HINT_OFFSET, width: 0, height: 0 });
     let corner = label_place(near, size, bounds);
     let mut label = in_window(Rect { left: corner.0, top: corner.1, width: size.0, height: size.1 }, bounds);
     // The frame is one pixel around the region, so the region shows the picture as it will be.
@@ -244,15 +347,17 @@ unsafe extern "system" fn on_message(hwnd: Hwnd, message: u32, wparam: usize, lp
             let pointer = on_screen(place_of(lparam));
             if pointer != selection.pointer {
                 selection.pointer = pointer;
+                selection.hovered = PARTS.with(|parts| part_at(&parts.borrow(), pointer));
                 SELECTION.with(|state| state.set(selection));
                 InvalidateRect(hwnd, std::ptr::null(), 0);
             }
             0
         }
         WM_LBUTTONUP => {
-            // A click without a drag takes no picture, and the selection goes on.
+            // A click without a drag takes the window or the monitor under the pointer. With nothing there the selection goes on.
             if let Some(start) = selection.start.take() {
-                selection.chosen = region_between(start, on_screen(place_of(lparam)), selection.bounds);
+                let end = on_screen(place_of(lparam));
+                selection.chosen = region_between(start, end, selection.bounds).or_else(|| PARTS.with(|parts| part_at(&parts.borrow(), end)));
                 if selection.chosen.is_some() {
                     close(selection);
                 } else {
@@ -289,18 +394,15 @@ unsafe extern "system" fn on_message(hwnd: Hwnd, message: u32, wparam: usize, lp
     }
 }
 
-/// Shows the selection and waits for the user. None: the user gave up, or Windows gave no picture.
-/// `started` gets the window, for a check. `takes_focus` is false only in a check: the window of the user stays active.
-pub fn select(started: Option<&mpsc::Sender<Hwnd>>, takes_focus: bool) -> Option<Picture> {
+/// Shows the selection on the picture of the screen and waits for the user. The answer is in screen places. None: the user gave up.
+/// `parts` are the windows and the monitors of the picture (`screen_parts`). `started` gets the window, for a check. `takes_focus` is false only in a check: the window of the user stays active.
+pub fn select(frame: &ScreenFrame, parts: &[ScreenPart], started: Option<&mpsc::Sender<Hwnd>>, takes_focus: bool) -> Option<Rect> {
+    // No other thread works with the picture while the selection shows it.
+    let _busy = frame.busy.lock().ok()?;
     unsafe {
-        let metric = |index: i32| GetSystemMetrics(ALL_SCREENS + index);
-        let bounds = Rect { left: metric(0), top: metric(1), width: metric(2), height: metric(3) };
-        if bounds.width < 1 || bounds.height < 1 {
-            return None;
-        }
+        let (bounds, frozen) = (frame.bounds, frame.memory);
         let screen = GetDC(0);
-        let (frozen, dark, shade) = (Memory::new(screen, bounds.width, bounds.height), Memory::new(screen, bounds.width, bounds.height), Memory::new(screen, 1, 1));
-        let is_copied = BitBlt(frozen.context, 0, 0, bounds.width, bounds.height, screen, bounds.left, bounds.top, COPY_SCREEN) != 0;
+        let (dark, shade) = (Memory::new(screen, bounds.width, bounds.height), Memory::new(screen, 1, 1));
         ReleaseDC(0, screen);
         BitBlt(dark.context, 0, 0, bounds.width, bounds.height, frozen.context, 0, 0, SRCCOPY);
         PatBlt(shade.context, 0, 0, 1, 1, BLACKNESS);
@@ -315,11 +417,13 @@ pub fn select(started: Option<&mpsc::Sender<Hwnd>>, takes_focus: bool) -> Option
         GetCursorPos(&mut pointer);
         let ex_style = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | if takes_focus { 0 } else { WS_EX_NOACTIVATE };
         let title = wide("Haribol region selection");
-        let hwnd = if is_copied { CreateWindowExW(ex_style, class_name.as_ptr(), title.as_ptr(), WS_POPUP, bounds.left, bounds.top, bounds.width, bounds.height, 0, 0, 0, std::ptr::null()) } else { 0 };
+        let hwnd = CreateWindowExW(ex_style, class_name.as_ptr(), title.as_ptr(), WS_POPUP, bounds.left, bounds.top, bounds.width, bounds.height, 0, 0, 0, std::ptr::null());
         let mut font = 0;
         if hwnd != 0 {
             font = CreateFontW(-(LABEL_POINTS * GetDpiForWindow(hwnd).max(96) as i32 / 72), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, wide("Segoe UI").as_ptr());
-            SELECTION.with(|state| state.set(Selection { frozen: frozen.context, dark: dark.context, font, bounds, start: None, pointer: (pointer.x, pointer.y), chosen: None, is_closing: false }));
+            let pointer = (pointer.x, pointer.y);
+            PARTS.with(|state| state.replace(parts.to_vec()));
+            SELECTION.with(|state| state.set(Selection { frozen: frozen.context, dark: dark.context, font, bounds, start: None, pointer, hovered: part_at(parts, pointer), chosen: None, is_closing: false }));
             ShowWindow(hwnd, if takes_focus { SW_SHOW } else { SW_SHOW_NO_ACTIVATE });
             if takes_focus {
                 SetForegroundWindow(hwnd);
@@ -335,13 +439,11 @@ pub fn select(started: Option<&mpsc::Sender<Hwnd>>, takes_focus: bool) -> Option
             }
         }
         let chosen = if hwnd == 0 { None } else { SELECTION.with(Cell::get).chosen };
-        let picture = chosen.and_then(|region| clipboard_image::from_context(frozen.context, Rect { left: region.left - bounds.left, top: region.top - bounds.top, ..region }));
         if font != 0 {
             DeleteObject(font);
         }
-        frozen.free();
         dark.free();
-        picture
+        chosen
     }
 }
 

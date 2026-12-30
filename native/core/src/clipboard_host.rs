@@ -5,7 +5,7 @@ use crate::action_text::Param;
 use crate::actions::{Action, Module};
 use crate::clipboard::{is_true, kind_of, place_for, AfterScreenshot, ClipboardSettings, ClipboardStore, Password, PictureInfo, Source};
 use crate::clipboard_files::{read_list, state_of, write_list, write_whole, FileState, PictureCopies, PictureFolder, Protection};
-use crate::clipboard_views::{editor_number, editor_place, editor_result, is_inside, thumb_commands, thumb_place, thumb_remaining, ResultUse, THUMB_TICK_MS};
+use crate::clipboard_views::{editor_number, editor_place, editor_result, frame_message, is_inside, monitor_at, thumb_commands, thumb_place, thumb_remaining, Frame, ResultUse, THUMB_TICK_MS};
 use crate::json::{object, Json};
 use crate::png::{base64, from_base64};
 use crate::sensitive_text;
@@ -69,10 +69,14 @@ pub trait ClipboardSystem {
     fn active_source(&self) -> Source;
     fn picture(&self) -> Option<Picture>;
     fn picture_of(&self, bytes: Vec<u8>) -> Option<Picture>;
-    /// The active window, or the monitor with the pointer.
-    fn screen(&self, area: ScreenArea) -> Option<Picture>;
-    /// Lets the user select a region of the screen with the mouse. The answer comes as `ClipboardEvent::RegionChosen`, also when the user gives up.
-    fn start_region(&self) -> Result<(), String>;
+    /// Takes the picture of all monitors now and keeps it in memory, in the place of the one before. The answer says what is on that picture.
+    fn capture(&self) -> Option<Frame>;
+    /// A rectangle of the kept picture, in screen places.
+    fn frame_part(&self, part: Rect) -> Option<Picture>;
+    /// Forgets the kept picture.
+    fn drop_frame(&self);
+    /// Lets the user select a region of the kept picture with the mouse: a click takes the window or the monitor under the pointer, a drag takes a free rectangle. The answer comes as `ClipboardEvent::RegionChosen`, also when the user gives up.
+    fn select_region(&self, frame: &Frame) -> Result<(), String>;
     fn write_text(&self, text: &str) -> Result<(), String>;
     fn write_files(&self, paths: &[&str]) -> Result<(), String>;
     fn write_picture(&self, bytes: &[u8]) -> Result<(), String>;
@@ -125,8 +129,8 @@ pub enum ClipboardEvent {
     TogglePanel,
     ToggleRecording,
     Screenshot(ScreenArea),
-    /// The picture of the region that the user selected for a screenshot. None: the user gave up.
-    RegionChosen(Option<Picture>),
+    /// The region that the user selected for a screenshot, in screen places. None: the user gave up.
+    RegionChosen(Option<Rect>),
     Settings(Box<ClipboardSettings>),
     /// A message of the page as JSON text.
     Message(String),
@@ -202,6 +206,17 @@ pub struct ClipboardHost {
     /// The result of the editor that waits for the place of its file.
     editor_result: Option<Vec<u8>>,
     thumb: Option<Thumb>,
+    kept: Option<Kept>,
+}
+
+/// The picture of all monitors behind the last screenshot. The system has its pixels, in memory only and never in a file: a full screen can show private things that the user left out of the screenshot. It goes away after `ScreenshotFrameMinutes`, at the next screenshot, and when its entry is gone. While it is here, the editor can change the part of the screen.
+struct Kept {
+    frame: Frame,
+    /// The part that the screenshot took.
+    chosen: Rect,
+    /// The entry of the screenshot. None while the user selects the region.
+    id: Option<String>,
+    drop_at: u64,
 }
 
 impl ClipboardHost {
@@ -221,6 +236,7 @@ impl ClipboardHost {
             sent_icons: HashSet::new(),
             own: None,
             region: None,
+            kept: None,
             unlocked_until: 0,
             wrong_count: 0,
             retry_at: 0,
@@ -273,12 +289,18 @@ impl ClipboardHost {
                 self.system.tell(if self.settings.is_paused { "Clipboard recording is paused" } else { "Clipboard recording is on" });
             }
             ClipboardEvent::Screenshot(area) => self.take_screenshot(area),
-            ClipboardEvent::RegionChosen(picture) => {
-                if let (Some(source), Some(picture)) = (self.region.take(), picture) {
-                    self.use_screenshot(Some(picture), source);
+            ClipboardEvent::RegionChosen(part) => {
+                if let Some(source) = self.region.take() {
+                    match (part, self.kept.take()) {
+                        (Some(part), Some(kept)) => self.finish_screenshot(kept.frame, part, source),
+                        _ => self.drop_frame(),
+                    }
                 }
             }
-            ClipboardEvent::Settings(settings) => self.use_settings(*settings),
+            ClipboardEvent::Settings(settings) => {
+                self.use_settings(*settings);
+                self.check_frame();
+            }
             ClipboardEvent::Message(text) => {
                 if let Ok(message) = Json::parse(&text) {
                     self.on_message(&message);
@@ -335,7 +357,8 @@ impl ClipboardHost {
 
     /// Milliseconds until `tick` has work again.
     pub fn next_tick(&self) -> u64 {
-        [Some(self.cleanup_at), self.save_at, self.edit_at, self.refocus_at, self.thumb.as_ref().map(|thumb| thumb.tick_at)].into_iter().flatten().min().unwrap_or(0).saturating_sub(self.system.ticks())
+        let frame_at = self.kept.as_ref().filter(|kept| kept.id.is_some()).map(|kept| kept.drop_at);
+        [Some(self.cleanup_at), self.save_at, self.edit_at, self.refocus_at, frame_at, self.thumb.as_ref().map(|thumb| thumb.tick_at)].into_iter().flatten().min().unwrap_or(0).saturating_sub(self.system.ticks())
     }
 
     /// Does the work whose time came.
@@ -362,6 +385,9 @@ impl ClipboardHost {
             if thumb.remaining_ms <= 0 {
                 self.hide_thumb();
             }
+        }
+        if self.kept.as_ref().is_some_and(|kept| kept.id.is_some() && kept.drop_at <= now) {
+            self.drop_frame();
         }
         if self.cleanup_at <= now {
             self.cleanup_at = now + CLEANUP_MS;
@@ -487,24 +513,47 @@ impl ClipboardHost {
     fn take_screenshot(&mut self, area: ScreenArea) {
         // The preview of the screenshot before must not be in the new one.
         self.hide_thumb();
-        let source = self.system.active_source();
-        if area == ScreenArea::Region {
-            // A second hotkey does nothing while the user selects.
-            if self.region.is_none() {
-                self.region = Some(source);
-                if let Err(problem) = self.system.start_region() {
-                    self.region = None;
-                    self.warn("The screenshot did not work", &problem);
-                }
-            }
+        // A hotkey does nothing while the user selects a region.
+        if self.region.is_some() {
             return;
         }
-        self.use_screenshot(self.system.screen(area), source);
+        let source = self.system.active_source();
+        // The picture of the screen is taken now, before a selection starts, so the moment is not lost.
+        self.kept = None;
+        let Some(frame) = self.system.capture() else {
+            self.system.tell("The screenshot did not work");
+            return;
+        };
+        let part = match area {
+            ScreenArea::Region => {
+                match self.system.select_region(&frame) {
+                    Ok(()) => {
+                        self.region = Some(source);
+                        self.kept = Some(Kept { chosen: frame.bounds, frame, id: None, drop_at: u64::MAX });
+                    }
+                    Err(problem) => {
+                        self.drop_frame();
+                        self.warn("The screenshot did not work", &problem);
+                    }
+                }
+                return;
+            }
+            ScreenArea::Window => frame.active,
+            ScreenArea::Monitor => monitor_at(&frame.parts, frame.pointer),
+        };
+        match part {
+            Some(part) => self.finish_screenshot(frame, part, source),
+            None => {
+                self.drop_frame();
+                self.system.tell("The screenshot did not work");
+            }
+        }
     }
 
-    /// Puts the screenshot on the clipboard and records it.
-    fn use_screenshot(&mut self, picture: Option<Picture>, source: Source) {
-        let Some(picture) = picture else {
+    /// Cuts the screenshot from the picture of the screen, puts it on the clipboard and records it.
+    fn finish_screenshot(&mut self, frame: Frame, part: Rect, source: Source) {
+        let Some(picture) = self.system.frame_part(part) else {
+            self.drop_frame();
             self.system.tell("The screenshot did not work");
             return;
         };
@@ -512,12 +561,30 @@ impl ClipboardHost {
         if let Err(problem) = self.system.write_picture(&picture.bytes) {
             self.warn("The screenshot is not on the clipboard", &problem);
         }
-        self.on_screenshot(&picture, source);
+        self.on_screenshot(&picture, source, frame, part);
     }
 
-    /// Records the screenshot and does what the settings say.
-    fn on_screenshot(&mut self, picture: &Picture, source: Source) {
-        let Some(id) = self.add_picture(picture, "Screenshot", source, "") else { return };
+    fn drop_frame(&mut self) {
+        self.kept = None;
+        self.system.drop_frame();
+    }
+
+    /// Forgets the picture of the screen when its entry is gone or the setting says to keep none.
+    fn check_frame(&mut self) {
+        let is_gone = |kept: &Kept| kept.id.as_ref().is_some_and(|id| self.settings.frame_minutes == 0 || self.store.find(id).is_none());
+        if self.kept.as_ref().is_some_and(is_gone) {
+            self.drop_frame();
+        }
+    }
+
+    /// Records the screenshot and does what the settings say. `frame` is the picture of the screen that it came from.
+    fn on_screenshot(&mut self, picture: &Picture, source: Source, frame: Frame, chosen: Rect) {
+        let Some(id) = self.add_picture(picture, "Screenshot", source, "") else { return self.drop_frame() };
+        if self.settings.frame_minutes == 0 {
+            self.drop_frame();
+        } else {
+            self.kept = Some(Kept { frame, chosen, id: Some(id.clone()), drop_at: self.system.ticks() + self.settings.frame_minutes * 60_000 });
+        }
         let folder = self.settings.screenshot_folder.clone();
         if !folder.is_empty() {
             let path = Path::new(&folder).join(format!("Screenshot {}.png", self.system.time_name()));
@@ -608,8 +675,14 @@ impl ClipboardHost {
                 self.editor_result = None;
                 let (area, scale) = self.system.work_area(self.system.pointer());
                 self.system.show_editor(editor_place(area, scale));
+                let address = |bytes: &[u8]| Json::from(format!("data:image/png;base64,{}", base64(bytes)));
+                // With the picture of the screen behind the screenshot the page gets all of it, and the screenshot is its crop.
+                let full = self.kept.as_ref().filter(|kept| kept.id.as_deref() == Some(id)).and_then(|kept| Some((self.system.frame_part(kept.frame.bounds)?, frame_message(&kept.frame, kept.chosen))));
                 // The page keeps its shapes when the same entry comes again.
-                self.system.post_editor(&object([("type", "picture".into()), ("id", id.into()), ("url", format!("data:image/png;base64,{}", base64(&bytes)).into())]));
+                self.system.post_editor(&match full {
+                    Some((screen, frame)) => object([("type", "picture".into()), ("id", id.into()), ("url", address(&screen.bytes)), ("frame", frame)]),
+                    None => object([("type", "picture".into()), ("id", id.into()), ("url", address(&bytes))]),
+                });
             }
             Err(problem) => self.warn("The picture could not be opened in the screenshot editor", &problem),
         }
@@ -721,6 +794,7 @@ impl ClipboardHost {
     }
 
     fn changed(&mut self) {
+        self.check_frame();
         self.save_soon();
         self.post_state();
     }
@@ -1036,7 +1110,15 @@ mod tests {
     use crate::clipboard_files::tests::{TestFolder, TestProtection};
     use std::cell::{Cell, RefCell};
 
+    /// All monitors of the tests, the monitor with the pointer, the active window, and a region that the user selects.
+    const SCREEN: Rect = Rect { left: 0, top: 0, width: 3000, height: 1000 };
+    const MONITOR: Rect = Rect { left: 0, top: 0, width: 1920, height: 1000 };
+    const WINDOW: Rect = Rect { left: 100, top: 100, width: 300, height: 200 };
+    const REGION: Rect = Rect { left: 150, top: 120, width: 40, height: 30 };
+
     struct FakeSystem {
+        /// True while the system keeps a picture of all monitors.
+        has_frame: Cell<bool>,
         ticks: Cell<u64>,
         content: RefCell<Content>,
         picture: RefCell<Option<Picture>>,
@@ -1090,11 +1172,19 @@ mod tests {
         fn picture_of(&self, bytes: Vec<u8>) -> Option<Picture> {
             Some(picture(bytes[0]))
         }
-        fn screen(&self, _area: ScreenArea) -> Option<Picture> {
-            Some(picture(9))
+        fn capture(&self) -> Option<Frame> {
+            self.has_frame.set(true);
+            let part = |kind, rect| crate::clipboard_views::ScreenPart { kind, rect };
+            Some(Frame { bounds: SCREEN, parts: vec![part(crate::clipboard_views::PartKind::Window, WINDOW), part(crate::clipboard_views::PartKind::Monitor, MONITOR)], active: Some(WINDOW), pointer: self.pointer.get() })
         }
-
-        fn start_region(&self) -> Result<(), String> {
+        /// The whole screen is picture 8, the region of the tests is picture 2, the window and the monitor are picture 9.
+        fn frame_part(&self, part: Rect) -> Option<Picture> {
+            self.has_frame.get().then(|| picture(if part == SCREEN { 8 } else if part == REGION { 2 } else { 9 }))
+        }
+        fn drop_frame(&self) {
+            self.has_frame.set(false);
+        }
+        fn select_region(&self, _frame: &Frame) -> Result<(), String> {
             self.note("region");
             Ok(())
         }
@@ -1203,7 +1293,7 @@ mod tests {
     fn scene(name: &str, settings: &[(&str, &str)]) -> Scene {
         let folder = TestFolder::new(&format!("clipboard-host-{name}"));
         let source = Source { name: "Code".to_string(), path: "C:\\Code.exe".to_string() };
-        let system = Rc::new(FakeSystem { ticks: Cell::new(1_000_000), content: RefCell::new(Content::Nothing), picture: RefCell::default(), source: RefCell::new(source), posted: RefCell::default(), posted_views: RefCell::default(), pointer: Cell::new((10, 10)), done: RefCell::default(), can_paste: Cell::new(true) });
+        let system = Rc::new(FakeSystem { has_frame: Cell::new(false), ticks: Cell::new(1_000_000), content: RefCell::new(Content::Nothing), picture: RefCell::default(), source: RefCell::new(source), posted: RefCell::default(), posted_views: RefCell::default(), pointer: Cell::new((10, 10)), done: RefCell::default(), can_paste: Cell::new(true) });
         let host = host_in(&folder.0, &system, settings);
         Scene { folder, system, host }
     }
@@ -1354,8 +1444,8 @@ mod tests {
         scene.copy("a text in between");
         scene.copy_picture(3);
         assert!(scene.texts().is_empty(), "a picture on the clipboard is not the screenshot");
-        scene.host.on_event(ClipboardEvent::RegionChosen(Some(picture(2))));
-        scene.host.on_event(ClipboardEvent::RegionChosen(Some(picture(2))));
+        scene.host.on_event(ClipboardEvent::RegionChosen(Some(REGION)));
+        scene.host.on_event(ClipboardEvent::RegionChosen(Some(REGION)));
         assert_eq!((scene.texts(), scene.host.store.clips[0].source.name.as_str()), (vec!["Screenshot 4 x 3"], "Active"));
         assert_eq!(scene.take_done(), ["region", "picture 2", "menu Edit|Open in A && B|Open in the default program|Save as...||Show in the clipboard panel|Delete"]);
         assert!(folder.join("Screenshot 2026-12-27 14-05-09.png").exists());
@@ -1363,8 +1453,9 @@ mod tests {
         scene.host.on_event(ClipboardEvent::Screenshot(ScreenArea::Region));
         scene.host.on_event(ClipboardEvent::RegionChosen(None));
         scene.host.on_event(ClipboardEvent::Screenshot(ScreenArea::Region));
+        assert!(scene.system.has_frame.get());
         scene.host.on_event(ClipboardEvent::RegionChosen(None));
-        assert_eq!((scene.host.store.clips.len(), scene.take_done()), (1, vec!["region".to_string(), "region".to_string()]));
+        assert_eq!((scene.host.store.clips.len(), scene.take_done(), scene.system.has_frame.get()), (1, vec!["region".to_string(), "region".to_string()], false));
         scene.host.on_event(ClipboardEvent::MenuChoice("c1".to_string(), 1));
         let copy = scene.folder.0.join("copies").join("Clipboard 2026-12-27 14-05-09.png");
         assert_eq!(scene.take_done(), [format!("open ab.exe {}", copy.display())]);
@@ -1477,7 +1568,7 @@ mod tests {
         scene.host.on_event(ClipboardEvent::Screenshot(ScreenArea::Monitor));
         scene.host.on_event(ClipboardEvent::Screenshot(ScreenArea::Region));
         assert_eq!(scene.take_done(), ["picture 9", "thumb 720 564", "hide thumb", "region"]);
-        scene.host.on_event(ClipboardEvent::RegionChosen(Some(picture(2))));
+        scene.host.on_event(ClipboardEvent::RegionChosen(Some(REGION)));
         scene.host.on_event(ClipboardEvent::ThumbMessage(r#"{"type":"command","id":"editor1"}"#.to_string()));
         let copy = scene.folder.0.join("copies").join("Clipboard 2026-12-27 14-05-09.png");
         assert_eq!(scene.take_done(), ["picture 2".to_string(), "thumb 720 564".to_string(), "hide thumb".to_string(), format!("open mspaint.exe {}", copy.display())]);
@@ -1489,6 +1580,50 @@ mod tests {
         scene.system.take_views();
         scene.host.on_event(ClipboardEvent::ThumbMessage(r#"{"type":"command","id":"edit"}"#.to_string()));
         assert_eq!((scene.take_done(), types(&scene.system.take_views())), (vec!["hide thumb".to_string(), "editor 50".to_string()], vec!["hide", "picture"]));
+    }
+
+    #[test]
+    fn the_editor_gets_the_full_screen_of_the_last_screenshot_for_a_time() {
+        let mut scene = scene("frame", &[("ScreenshotAfter", "nothing"), ("ScreenshotFrameMinutes", "2")]);
+        let edit = |scene: &mut Scene, id: &str| {
+            scene.host.on_event(ClipboardEvent::EditorClosed);
+            scene.host.edit_picture(id);
+            scene.system.take_views().pop().unwrap()
+        };
+        scene.host.on_event(ClipboardEvent::Screenshot(ScreenArea::Region));
+        scene.host.on_event(ClipboardEvent::Screenshot(ScreenArea::Window));
+        assert_eq!(scene.take_done(), ["region"], "a hotkey does nothing while the user selects");
+        scene.host.on_event(ClipboardEvent::RegionChosen(Some(REGION)));
+        // The page gets all monitors (picture 8), and the screenshot is a part of it.
+        let sent = edit(&mut scene, "c1");
+        assert_eq!((sent.text_of("id"), sent.text_of("url")), ("c1", format!("data:image/png;base64,{}", base64(&[8; 20])).as_str()));
+        assert_eq!(sent.get("frame").unwrap().write(), r#"{"chosen":{"x":150,"y":120,"width":40,"height":30},"areas":[{"kind":"window","x":100,"y":100,"width":300,"height":200},{"kind":"monitor","x":0,"y":0,"width":1920,"height":1000}]}"#);
+        // Another picture has no full screen. A new screenshot takes the place of the one before.
+        scene.copy_picture(5);
+        assert!(edit(&mut scene, "c2").get("frame").is_none());
+        scene.host.on_event(ClipboardEvent::Screenshot(ScreenArea::Monitor));
+        assert!(edit(&mut scene, "c1").get("frame").is_none());
+        let sent = edit(&mut scene, "c3");
+        assert_eq!(sent.get("frame").and_then(|frame| frame.get("chosen")).map(Json::write).as_deref(), Some(r#"{"x":0,"y":0,"width":1920,"height":1000}"#));
+        // After the time the system forgets it, and the editor gets the screenshot as it is.
+        scene.wait(2 * 60_000 - 1);
+        assert!(scene.system.has_frame.get());
+        scene.wait(1);
+        assert!(!scene.system.has_frame.get());
+        let sent = edit(&mut scene, "c3");
+        assert_eq!((sent.get("frame").is_none(), sent.text_of("url")), (true, format!("data:image/png;base64,{}", base64(&[9; 20])).as_str()));
+        // It goes away with its entry, and with the setting 0 it is never kept.
+        scene.host.on_event(ClipboardEvent::Screenshot(ScreenArea::Window));
+        assert!(scene.system.has_frame.get());
+        scene.host.remove(&["c3".into()]);
+        assert!(!scene.system.has_frame.get());
+        scene.host.on_event(ClipboardEvent::Screenshot(ScreenArea::Window));
+        let mut settings = scene.host.settings.clone();
+        settings.frame_minutes = 0;
+        scene.host.on_event(ClipboardEvent::Settings(Box::new(settings)));
+        assert!(!scene.system.has_frame.get());
+        scene.host.on_event(ClipboardEvent::Screenshot(ScreenArea::Monitor));
+        assert!(!scene.system.has_frame.get());
     }
 
     #[test]

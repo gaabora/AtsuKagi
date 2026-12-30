@@ -12,12 +12,14 @@ use crate::window_api::{CreateWindowExW, DestroyWindow, GetCursorPos, GetForegro
 use crate::workspace_windows::{file_time_text, write_config_value, WindowsReader, WindowsWorkspaceWindows};
 use haribol_core::clipboard::{ClipboardSettings, Source};
 use haribol_core::clipboard_files::Protection;
-use haribol_core::clipboard_host::{ClipboardEvent, ClipboardHost, ClipboardSystem, Content, Picture, ScreenArea};
+use crate::region_select::{screen_parts, ScreenFrame};
+use haribol_core::clipboard_host::{ClipboardEvent, ClipboardHost, ClipboardSystem, Content, Picture};
+use haribol_core::clipboard_views::Frame;
+use std::sync::Arc;
 use haribol_core::general::Launcher;
 use haribol_core::json::Json;
 use haribol_core::keys::Key;
 use haribol_core::window_patterns::WindowReader;
-use haribol_core::workspaces::WorkspaceWindows;
 use haribol_core::{Rect, WindowId};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -115,6 +117,8 @@ struct WindowsClipboard {
     thumb: RefCell<Option<PageWindow>>,
     /// The page of the small preview runs, so the window can show.
     is_thumb_ready: Cell<bool>,
+    /// The picture of all monitors of the last screenshot, in memory only.
+    frame: RefCell<Option<Arc<ScreenFrame>>>,
     windows: WindowsWorkspaceWindows,
 }
 
@@ -189,27 +193,29 @@ impl ClipboardSystem for WindowsClipboard {
         clipboard_image::from_bytes(bytes)
     }
 
-    fn screen(&self, area: ScreenArea) -> Option<Picture> {
-        let area = if area == ScreenArea::Window {
-            let mut frame = NativeRect::default();
-            let hwnd = unsafe { GetForegroundWindow() };
-            let is_read = hwnd != 0 && unsafe { DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, (&mut frame as *mut NativeRect).cast(), 16) } == 0;
-            is_read.then_some(Rect { left: frame.left, top: frame.top, width: frame.right - frame.left, height: frame.bottom - frame.top })?
-        } else {
-            let (x, y) = self.pointer();
-            self.windows.monitors().iter().filter_map(|monitor| {
-                let sides: Vec<i32> = monitor.bounds.split(',').filter_map(|part| part.trim().parse().ok()).collect();
-                let [left, top, right, bottom] = sides[..] else { return None };
-                Some(Rect { left, top, width: right - left, height: bottom - top })
-            }).find(|area| (area.left..area.left + area.width).contains(&x) && (area.top..area.top + area.height).contains(&y))?
-        };
-        clipboard_image::from_screen(area)
+    fn capture(&self) -> Option<Frame> {
+        // The picture first: the list of the windows needs more time, and the moment of the hotkey counts.
+        let frame = ScreenFrame::capture();
+        let bounds = frame.as_ref().map(|frame| frame.bounds);
+        *self.frame.borrow_mut() = frame.map(Arc::new);
+        let (parts, active) = screen_parts(bounds?);
+        Some(Frame { bounds: bounds?, parts, active, pointer: self.pointer() })
     }
 
-    fn start_region(&self) -> Result<(), String> {
-        let events = self.events.clone();
+    fn frame_part(&self, part: Rect) -> Option<Picture> {
+        self.frame.borrow().as_ref()?.part(part)
+    }
+
+    fn drop_frame(&self) {
+        // A selection that still runs has its own hold on the picture.
+        *self.frame.borrow_mut() = None;
+    }
+
+    fn select_region(&self, frame: &Frame) -> Result<(), String> {
+        let (events, parts) = (self.events.clone(), frame.parts.clone());
+        let picture = self.frame.borrow().clone().ok_or("no picture of the screen")?;
         let select = move || {
-            let _ = events.send(ClipboardEvent::RegionChosen(crate::region_select::select(None, true)));
+            let _ = events.send(ClipboardEvent::RegionChosen(crate::region_select::select(&picture, &parts, None, true)));
         };
         std::thread::Builder::new().name("region select".to_string()).spawn(select).map(|_| ()).map_err(|problem| problem.to_string())
     }
@@ -484,7 +490,7 @@ impl WindowsClipboardHistory {
         let (thread_id, owner) = ready.recv().unwrap_or((0, 0));
         let host_events = events.clone();
         let host = std::thread::spawn(move || {
-            let system = Rc::new(WindowsClipboard { owner, started: Instant::now(), events: host_events, messages, config_path: start.config_path, places: start.places, panel: RefCell::new(None), editor: RefCell::new(None), thumb: RefCell::new(None), is_thumb_ready: Cell::new(false), windows: WindowsWorkspaceWindows::default() });
+            let system = Rc::new(WindowsClipboard { owner, started: Instant::now(), events: host_events, messages, config_path: start.config_path, places: start.places, panel: RefCell::new(None), editor: RefCell::new(None), thumb: RefCell::new(None), is_thumb_ready: Cell::new(false), frame: RefCell::new(None), windows: WindowsWorkspaceWindows::default() });
             let mut host = ClipboardHost::new(system.clone(), start.settings, &start.folder, std::env::temp_dir().join("Haribol").join("clipboard"));
             loop {
                 match receiver.recv_timeout(Duration::from_millis(host.next_tick())) {

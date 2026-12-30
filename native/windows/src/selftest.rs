@@ -639,21 +639,36 @@ fn check_region(lines: &mut Vec<String>) -> bool {
     const LEFT_DOWN: u32 = 0x0201;
     const LEFT_UP: u32 = 0x0202;
     const RIGHT_UP: u32 = 0x0205;
-    let drag = |end: u32| {
+    use crate::region_select::{screen_parts, select, ScreenFrame};
+    let Some(frame) = ScreenFrame::capture().map(std::sync::Arc::new) else {
+        return check(lines, "region: take the picture of all monitors", false, "Windows gave no picture".to_string());
+    };
+    let (bounds, (parts, _active)) = (frame.bounds, screen_parts(frame.bounds));
+    // The pointer goes from the first place to the second one, in the places of the window, and the last message ends the selection.
+    let drag = |from: (i32, i32), to: (i32, i32), end: u32| {
         let (started, window) = mpsc::channel();
-        let thread = std::thread::spawn(move || crate::region_select::select(Some(&started), false));
-        let place = |x: isize, y: isize| y << 16 | x;
+        let (frame, parts) = (frame.clone(), parts.clone());
+        let thread = std::thread::spawn(move || select(&frame, &parts, Some(&started), false));
+        let place = |at: (i32, i32)| (at.1 as isize) << 16 | at.0 as isize;
         let hwnd = window.recv_timeout(Duration::from_secs(5)).unwrap_or(0);
-        // The last message ends a selection that did not end: the check must not leave the window over the screen.
-        for (message, at) in [(MOVE, place(40, 30)), (LEFT_DOWN, place(40, 30)), (MOVE, place(90, 50)), (MOVE, place(140, 90)), (end, place(140, 90)), (RIGHT_UP, place(0, 0))] {
+        // One more message ends a selection that did not end: the check must not leave the window over the screen.
+        for (message, at) in [(MOVE, place(from)), (LEFT_DOWN, place(from)), (MOVE, place(to)), (end, place(to)), (RIGHT_UP, 0)] {
             unsafe { crate::window_api::PostMessageW(hwnd, message, 0, at) };
             std::thread::sleep(Duration::from_millis(40));
         }
-        (hwnd != 0, thread.join().ok().flatten().map(|picture| (picture.info.width, picture.info.height)))
+        (hwnd != 0, thread.join().ok().flatten())
     };
-    let taken = drag(LEFT_UP);
-    let mut passed = check(lines, "region: a drag gives the picture of the rectangle", taken == (true, Some((100, 60))), format!("the window opened and the size of the picture: {taken:?}"));
-    let given_up = drag(RIGHT_UP);
+    let wanted = Rect { left: bounds.left + 40, top: bounds.top + 30, width: 100, height: 60 };
+    let taken = drag((40, 30), (140, 90), LEFT_UP);
+    let size = taken.1.and_then(|part| frame.part(part)).map(|picture| (picture.info.width, picture.info.height));
+    let mut passed = check(lines, "region: a drag gives the rectangle and its picture", taken == (true, Some(wanted)) && size == Some((100, 60)), format!("the window opened and the rectangle: {taken:?}, the size of the picture: {size:?}"));
+    // The middle of the first monitor has a window or the monitor itself under it.
+    let monitor = parts.iter().find(|part| part.kind == haribol_core::clipboard_views::PartKind::Monitor).map(|part| part.rect);
+    let middle = monitor.map_or((50, 50), |monitor| (monitor.left - bounds.left + monitor.width / 2, monitor.top - bounds.top + monitor.height / 2));
+    let under = haribol_core::clipboard_views::part_at(&parts, (middle.0 + bounds.left, middle.1 + bounds.top));
+    let clicked = drag(middle, middle, LEFT_UP);
+    passed &= check(lines, "region: a click takes the window or the monitor under the pointer", monitor.is_some() && under.is_some() && clicked == (true, under), format!("{} parts, under the pointer {under:?}, the click gave {clicked:?}", parts.len()));
+    let given_up = drag((40, 30), (140, 90), RIGHT_UP);
     passed &= check(lines, "region: the right button gives up", given_up == (true, None), format!("{given_up:?}"));
     passed
 }
