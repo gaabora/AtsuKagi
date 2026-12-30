@@ -11,7 +11,7 @@
 
   // The buttons of the window under the pointer (names from fitButtons), or of its workspace. hidden: the buttons that did not fit; they are in the "more" menu.
   // A button with choices and no action of its own opens them on a click (menuOpen Click: App closes them on a click outside and Esc) or under the pointer (Hover). A button with an action keeps its choices under the pointer.
-  let { item, cell, cells, buttons = [], hidden = [], rect, isUp = false, isLeft = false, bridge, menuOpen = "Click", open, onOpen, onSwap }: { item?: Item; cell: Cell; cells: Cell[]; buttons?: string[]; hidden?: string[]; rect: Rect; isUp?: boolean; isLeft?: boolean; bridge?: "right"; menuOpen?: string; open?: string; onOpen?(name?: string): void; onSwap?(): void } = $props();
+  let { item, cell, cells, buttons = [], hidden = [], rect, isUp = false, isLeft = false, isLate = false, bridge, menuOpen = "Click", open, onOpen, onSwap }: { item?: Item; isLate?: boolean; cell: Cell; cells: Cell[]; buttons?: string[]; hidden?: string[]; rect: Rect; isUp?: boolean; isLeft?: boolean; bridge?: "right"; menuOpen?: string; open?: string; onOpen?(name?: string): void; onSwap?(): void } = $props();
   const run = (name: string, value: string | number | number[] = "") => {
     send({ type: "command", name, id: item?.id ?? 0, workspace: cell.workspace, value });
     onOpen?.(undefined);
@@ -49,7 +49,7 @@
   </div>
 {/snippet}
 
-<div class="tools" class:up={isUp} class:left={isLeft} class:upright={Boolean(bridge)} role="toolbar" aria-label={item ? "Window" : "Workspace"} data-id={item?.id} data-workspace={cell.workspace} style:left={`${rect.left}px`} style:top={`${rect.top}px`} style:width={`${rect.width}px`} style:height={`${rect.height}px`}>
+<div class="tools" class:up={isUp} class:left={isLeft} class:upright={Boolean(bridge)} class:late={isLate} role="toolbar" aria-label={item ? "Window" : "Workspace"} data-id={item?.id} data-workspace={cell.workspace} style:--from={bridge && cell.active ? 0.4 : 0} style:left={`${rect.left}px`} style:top={`${rect.top}px`} style:width={`${rect.width}px`} style:height={`${rect.height}px`}>
   {#if item}
     {#each buttons as name (name)}
       {#if name === "move"}{@render tool("Send to a workspace", mdiApplicationExport, undefined, targets)}
@@ -75,6 +75,18 @@
 
 <style>
   .tools { position: absolute; z-index: 1002; display: flex; align-items: center; justify-content: center; border-radius: 8px; background: var(--karatala-color-surface); box-shadow: 0 1px 6px rgb(0 0 0 / 50%); }
+  /* A toolbar and its choices fade in. The toolbar of the current workspace starts at the opacity of its dimmed copy. */
+  .tools { animation: tools-in 110ms ease-out backwards; }
+  /* The buttons of a window come after a moment. Until then they are not there for the pointer either. */
+  .tools.late { animation-name: tools-late; animation-delay: var(--overview-tools-delay, 300ms); }
+  @keyframes tools-in { from { opacity: var(--from, 0); } }
+  @keyframes tools-late { from { opacity: 0; visibility: hidden; } }
+  .tools .choices { animation: choices-in 100ms ease-out backwards; }
+  /* Choices that open under the pointer wait longer, so a pointer on its way to another button does not open them. */
+  .tools .tool.hover:hover > .choices { animation-name: choices-late; animation-delay: var(--overview-choices-delay, 400ms); }
+  @keyframes choices-in { from { opacity: 0; transform: scale(.97); } }
+  @keyframes choices-late { from { opacity: 0; visibility: hidden; transform: scale(.97); } }
+  @media (prefers-reduced-motion: reduce) { .tools, .tools .choices { animation: none; } }
   .tool > :global(.ui-button.ui-button) { width: 28px; height: 28px; }
   /* A pin that is on keeps its button, in the accent color. */
   .tool.on > :global(.ui-button.ui-button) { color: var(--karatala-color-accent); }

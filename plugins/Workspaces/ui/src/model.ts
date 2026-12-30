@@ -84,10 +84,13 @@ export function placeLabels(cells: Cell[], items: Item[], sizeOf: (id: number) =
   for (const { workspace, rect: cell } of cells) {
     const rowTop = cell.top + cell.height - rowHeight;
     const blocked: Rect[] = [{ left: cell.left, top: rowTop, width: cell.width, height: rowHeight }, { left: cell.left + (cell.width - nameSize.width) / 2, top: cell.top, ...nameSize }];
-    const row: number[] = [];
-    const own = items.filter(entry => entry.workspace === workspace);
+   const own = items.filter(entry => entry.workspace === workspace);
     const middleOf = (set: Item[]) => (Math.min(...set.map(item => item.rect.left)) + Math.max(...set.map(item => item.rect.left + item.rect.width))) / 2;
-    const sets = overlapsOf(own).sort((first, second) => middleOf(first) - middleOf(second));
+    // Every window has its icon on a plate in the row: the windows that overlap share one, and all the others share one more.
+    const sets = overlapsOf(own);
+    const others = own.filter(item => item.labelled && !sets.some(set => set.includes(item)));
+    if (others.length) sets.push(others);
+    sets.sort((first, second) => middleOf(first) - middleOf(second));
     for (const item of own) {
       if (item.labelled) {
         const full = item.minimized ? undefined : findPlace(item.rect, sizeOf(item.id), blocked);
@@ -95,14 +98,13 @@ export function placeLabels(cells: Cell[], items: Item[], sizeOf: (id: number) =
         if (place) {
           blocked.push(place);
           places.set(item.id, { left: place.left, top: place.top, iconOnly: !full });
-        } else if (!sets.some(set => set.includes(item))) row.push(item.id);
+        }
       }
       if (!item.minimized) blocked.push(item.rect);
     }
     const gap = 8;
-    const step = Math.min(iconSize + 6, (cell.width - 2 * gap - 2 * gap * sets.length) / (row.length + sets.flat().length));
-    row.forEach((id, idx) => places.set(id, { left: Math.round(cell.left + gap + idx * step), top: rowTop, iconOnly: true, inRow: true }));
-    let start = cell.left + gap + row.length * step;
+    const step = Math.min(iconSize + 6, (cell.width - 2 * gap - 2 * gap * sets.length) / sets.flat().length);
+   let start = cell.left + gap;
     let rest = sets.reduce((sum, set) => sum + set.length * step + gap, 0);
     for (const set of sets) {
       const width = set.length * step + gap;

@@ -82,6 +82,20 @@
     const rect = drag?.rects[drag.id];
     return Boolean(rect && item.id !== drag?.id && touches(rect, { ...place, ...(place.iconOnly ? { width: iconSize, height: iconSize } : sizes.get(item.id) ?? { width: 0, height: 0 }) }));
   };
+  /** The buttons of a window go to the corner of its visible part where they cover neither its own icon and name nor the icons in the row: top right first, then top left, bottom right, bottom left. */
+  function toolsOf(item: Item, cell: Rect, count: number): Rect {
+    const first = windowTools(item, cell, count), inset = frameWidth + 2;
+    const left = Math.max(item.rect.left, cell.left) + inset, bottom = Math.min(item.rect.top + item.rect.height, cell.top + cell.height) - inset - first.height;
+    const place = places.get(item.id), size = sizes.get(item.id);
+    const blocked: Rect[] = groups.filter(group => group.workspace === item.workspace).map(group => group.rect);
+    if (place && !place.inRow) blocked.push({ left: place.left, top: place.top, ...(place.iconOnly || !size ? { width: iconSize, height: iconSize } : size) });
+    // On a window without a free corner the row lies half above its top edge, when the workspace has room there. The place that covers least wins; the order decides between equal ones.
+    const corners = [first, { ...first, left }, { ...first, top: bottom }, { ...first, left, top: bottom }].filter(rect => rect.left >= left && rect.top >= first.top);
+    const above = { ...first, top: item.rect.top - Math.round(first.height / 2) };
+    if (above.top >= cell.top) corners.push(above);
+    const covered = (rect: Rect) => blocked.reduce((sum, other) => sum + Math.max(0, Math.min(rect.left + rect.width, other.left + other.width) - Math.max(rect.left, other.left)) * Math.max(0, Math.min(rect.top + rect.height, other.top + other.height) - Math.max(rect.top, other.top)), 0);
+    return corners.reduce((best, rect) => covered(rect) < covered(best) ? rect : best, first);
+  }
   const box =(rect: Rect) => `left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px`;
 
   // Haribol! cuts the pictures out of the strip, so it may use a new size only after the page has drawn it.
@@ -212,7 +226,7 @@
     if ((event.target as Element).closest("aside")) return;
     event.preventDefault();
     move(event);
-    if (target.workspace) send({ type: "press", button: event.button, id: target.id ?? 0, workspace: target.workspace });
+    if (target.workspace) send({ type: "press", button: event.button, id: target.id ?? 0, workspace: target.workspace, row: isInRow });
   }
 
   function release(): void {
@@ -279,8 +293,8 @@
         {/each}
       </defs>
       {#each frames as { id, workspace, rect, pinned, framed, above } (id)}
-        <!-- Thin in a workspace that is neither the current one nor under the pointer. -->
-        {@const width = id === goal || id === drag?.id || target.workspace === workspace || map.cells.some(cell => cell.active && cell.workspace === workspace) ? frameWidth : 2}
+        <!-- Always as wide as the room that the picture leaves, so no gap shows between a frame and its picture and nothing changes its size under the pointer. -->
+        {@const width = frameWidth}
         <g clip-path={id === drag?.id ? undefined : `url(#cell-${workspace})`}>
           <g class="frame" class:pinned class:last={active.has(id)} class:lit={target.workspace === workspace} class:goal={id === goal} class:bare={!framed} class:out={id !== goal && isOut(id)} mask={above.length ? `url(#window-${id})` : undefined}>
             {@render ring(rect, width)}
@@ -328,9 +342,11 @@
         <div class="row-title" style:left={`${rowTitle.left}px`} style:top={`${rowTitle.top}px`}><span class="title">{hovered.title}</span></div>
       {:else if hovered && !hovered.minimized}
         {@const fitted = fitButtons(hovered, rect, windowButtons(hovered, map.settings.buttons))}
-        {@const tools = windowTools(hovered, rect, fitted.shown.length)}
-        <!-- The choices need about 240 px. -->
-        <Tools item={hovered} cell={hoveredCell} cells={map.cells} buttons={fitted.shown} hidden={fitted.hidden} rect={tools} isUp={tools.top + 240 > map.height} isLeft={tools.left + tools.width < 240} menuOpen={map.settings.menuOpen} open={toolMenu} onOpen={name => { toolMenu = name; }} />
+        {@const tools = toolsOf(hovered, rect, fitted.shown.length)}
+        <!-- The choices need about 240 px. Each window gets its buttons anew, so they wait a moment each time: a pointer that only passes does not see them. -->
+        {#key hovered.id}
+          <Tools item={hovered} cell={hoveredCell} cells={map.cells} buttons={fitted.shown} hidden={fitted.hidden} rect={tools} isLate isUp={tools.top + 240 > map.height} isLeft={tools.left + tools.width < 240} menuOpen={map.settings.menuOpen} open={toolMenu} onOpen={name => { toolMenu = name; }} />
+        {/key}
       {/if}
     {/if}
     {#if lifted && liftedRect}
@@ -354,25 +370,30 @@
   main.shown { opacity: 1; transition: opacity 90ms ease-out; }
   main > * { position: absolute; }
   /* The current workspace and one with a color have an outline in that color, the others in the black of the map. */
-  section { border-radius: calc(var(--radius) - var(--frame)); box-shadow: 0 0 0 var(--frame) var(--color, #000); background: rgb(0 0 0 / 38%); transition: background-color 80ms; }
+  section { border-radius: calc(var(--radius) - var(--frame)); box-shadow: 0 0 0 var(--frame) var(--color, #000); background: rgb(0 0 0 / var(--overview-dim, 38%)); transition: background-color 140ms; }
   /* The square corners of the live pictures are covered in the color of the outline. */
   section::before { --size: calc(var(--radius) - var(--frame)); --corner: transparent calc(var(--size) - .5px), var(--color, #000) var(--size); position: absolute; inset: 0; content: ""; pointer-events: none;
     background: radial-gradient(circle at 100% 100%, var(--corner)) 0 0, radial-gradient(circle at 0 100%, var(--corner)) 100% 0, radial-gradient(circle at 100% 0, var(--corner)) 0 100%, radial-gradient(circle at 0 0, var(--corner)) 100% 100%; background-repeat: no-repeat; background-size: var(--size) var(--size); }
   section.active { --color: var(--karatala-color-accent); }
   .tile { border: 2px solid var(--karatala-color-accent); border-radius: calc(var(--radius) + var(--frame)); opacity: 0; transition: opacity 90ms; pointer-events: none; }
-  .tile.lit { opacity: 1; }
-  .dim { top: 0; left: 0; opacity: .4; }
+  .tile.lit { opacity: var(--overview-tile, 1); }
+  /* The dimmed toolbar takes the place of the full one, so it fades from full. */
+  .dim { top: 0; left: 0; opacity: .4; animation: dim-in 140ms ease-out; }
+  .dim :global(.tools) { animation: none; }
+  @keyframes dim-in { from { opacity: 1; } }
+  .row-title { animation: title-in 100ms ease-out; }
+  @keyframes title-in { from { opacity: 0; } }
   section:is(.active, .hovered) { background: transparent; }
   main.swaps { cursor: grabbing; }
   section.swapped { --color: var(--karatala-color-accent); background: color-mix(in srgb, var(--karatala-color-accent) 25%, transparent); }
   .name { position: absolute; z-index: 1; top: 0; left: 50%; max-width: 80%; padding: 0 12px 4px; overflow: hidden; border-radius: 0 0 8px 8px; background: var(--color, var(--theme-workbench-border)); color: #fff; text-overflow: ellipsis; white-space: pre; transform: translateX(-50%); }
   .frames { inset: 0; width: 100%; height: 100%; pointer-events: none; }
-  .frame { --mark: #aaa; fill: none; stroke: #181818; }
+  .frame { --mark: #aaa; fill: none; stroke: var(--overview-frame, #181818); transition: stroke 120ms; }
   .frame.lit { --mark: #fff; }
   .frame.last, .mark { stroke: var(--mark); }
   .frame.pinned { stroke: var(--pinned); }
   .frame.bare { stroke: none; }
-  .frame.goal { stroke: var(--karatala-color-accent); }
+  .frame.goal { stroke: var(--overview-goal, var(--karatala-color-accent)); }
   /* The search leaves these out. */
   .frame.out { fill: rgb(0 0 0 / 70%); }
   .label.out { opacity: .2; }
@@ -393,5 +414,6 @@
   .label.hush > * { opacity: 0; transition-delay: 0s; }
   .lifted-frame { border: var(--frame) solid var(--karatala-color-accent); border-radius: var(--radius); }
   .guide { z-index: 1000; min-width: 2px; min-height: 2px; background: var(--guide); pointer-events: none; }
-  aside { display: grid; grid-template-rows: auto 1fr auto; gap: 10px; justify-items: center; padding: 14px 18px; border-radius: calc(var(--radius) - var(--frame)); background: var(--karatala-color-surface); text-align: center; }
+  /* The column is as wide as the card, also where the search or the hints would need more. */
+  aside { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr auto; gap: 10px; justify-items: center; padding: 14px 18px; border-radius: calc(var(--radius) - var(--frame)); background: var(--karatala-color-surface); text-align: center; }
 </style>

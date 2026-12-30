@@ -72,6 +72,8 @@ pub struct MapDrag {
     /// The workspace under the pointer at the press.
     pub workspace: Option<u8>,
     pub is_resize: bool,
+    /// The press was on the icon of the window in the row of its workspace, away from its picture. A move then starts with the middle of the window at the pointer.
+    pub centered: bool,
     /// The pointer went far enough, so this is a drag and not a click.
     pub moved: bool,
     quick: bool,
@@ -99,7 +101,7 @@ fn shape_of(shapes: &[(WindowId, Edges)], id: WindowId) -> Option<Edges> {
 impl MapDrag {
     pub fn new(pointer: (i32, i32), window: Option<WindowId>, workspace: Option<u8>, is_resize: bool) -> MapDrag {
         let nowhere = Edges { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 };
-        MapDrag { start: pointer, window, workspace, is_resize, moved: false, quick: false, grab: None, nearby: HashMap::new(), shapes: Vec::new(), guides: Vec::new(), resized_at: None, source: nowhere, place: workspace.unwrap_or(1), pointer }
+        MapDrag { start: pointer, window, workspace, is_resize, centered: false, moved: false, quick: false, grab: None, nearby: HashMap::new(), shapes: Vec::new(), guides: Vec::new(), resized_at: None, source: nowhere, place: workspace.unwrap_or(1), pointer }
     }
 
     /// The pointer moved, or a key of the drag changed. `items` are the windows of the map from the bottom to the top. `magnet` is in pixels of the desktop. None: nothing changes.
@@ -114,6 +116,10 @@ impl MapDrag {
             self.moved = true;
             self.source = map.to_plane(item.window.workspace, &Edges::of(item.window.frame));
             self.place = item.window.workspace;
+            if self.centered && !self.is_resize {
+                let (frame, at) = (Edges::of(item.window.frame), map.to_desktop(item.window.workspace, self.start.0, self.start.1));
+                self.source = map.to_plane(item.window.workspace, &frame.shift(at.0 - (frame.left + frame.right) / 2.0, at.1 - (frame.top + frame.bottom) / 2.0));
+            }
         }
         self.pointer = pointer;
         let (mut pictures, mut sizes, mut size, mut rects) = (Vec::new(), Vec::new(), String::new(), Vec::new());
@@ -364,6 +370,19 @@ mod tests {
         // Esc: the window did not get another size, so nothing changes.
         assert!(drag.landings(&map, &items, true, Some(1), &|_| false).is_empty());
         assert_eq!(drag.landings(&map, &items, true, Some(1), &|_| true), [Landing { window: 7, workspace: 1, rect: Some(Edges::of(items[0].window.frame)), raise: false }]);
+    }
+
+    #[test]
+    fn a_drag_from_the_icon_in_the_row_takes_the_window_by_its_middle() {
+        let (map, items) = (map(), vec![item(7, 1, (1000, 100, 800, 500))]);
+        // The icon is away from the middle of the window, at this point of the desktop. The window stays far from the edges, so no magnet takes it.
+        let start = middle_of(&map, 1, (900, 600, 2, 2));
+        let mut drag = MapDrag::new(start, Some(7), Some(1), false);
+        drag.centered = true;
+        let step = drag.on_move(&map, &items, hand((start.0 - 30, start.1 - 30)), MAGNET, 0, &OneScreen).unwrap();
+        let (moved, at) = (step.sizes[0].1, map.to_desktop(1, start.0 - 30, start.1 - 30));
+        assert!(((moved.left + moved.right) / 2.0 - at.0).abs() < 0.001 && ((moved.top + moved.bottom) / 2.0 - at.1).abs() < 0.001);
+        assert!((moved.width() - 800.0).abs() < 0.001 && (moved.height() - 500.0).abs() < 0.001);
     }
 
     #[test]

@@ -76,13 +76,14 @@
     <p>{status}</p>
   {/if}
 </div>
-<footer><Hints hints={isFocused ? hintsOf(chosen) : hints} /></footer>
+<!-- The settings need the room of the hints. -->
+{#if !isSettings}<footer><Hints hints={isFocused ? hintsOf(chosen) : hints} /></footer>{/if}
 
 <style>
   /* Search, settings and close in one row, all as high as the search. */
   header { display: flex; align-items: center; gap: 6px; width: 100%; }
   header :global(.ui-icon-button.ui-icon-button) { flex: none; width: 34px; height: 34px; }
-  .search { display: flex; flex: 1; align-items: center; gap: 8px; height: 34px; padding: 0 8px 0 10px; border-radius: 8px; background: var(--karatala-color-field); color: var(--karatala-color-muted); }
+  .search { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; height: 34px; padding: 0 8px 0 10px; border-radius: 8px; background: var(--karatala-color-field); color: var(--karatala-color-muted); }
   .search:focus-within { outline: 1px solid var(--karatala-color-accent); }
   input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: none; background: transparent; color: var(--karatala-color-text); }
   .body { display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 8px; width: 100%; min-height: 0; overflow-y: auto; }
@@ -91,4 +92,7 @@
   .settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); column-gap: 40px; width: min(920px, 100%); text-align: left; }
   .row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 36px; }
   .row > span { flex: none; }
+  /* Room for two rows of hints, so the name above does not jump when a second row comes. */
+  footer { display: grid; align-content: end; min-height: 56px; }
+  .body { scrollbar-width: thin; scrollbar-color: var(--theme-workbench-border) transparent; }
 </style>

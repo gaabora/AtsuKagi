@@ -72,6 +72,8 @@
   /* The label is at the side away from the edge. */
   .label { position: absolute; top: 50%; right: calc(100% + 10px); padding: 3px 9px; border-radius: 8px; background: color-mix(in srgb, var(--karatala-color-background) 92%, transparent); white-space: nowrap; transform: translateY(-50%) scale(.8); pointer-events: none; }
   .left .label { right: auto; left: calc(100% + 10px); }
+  .label, .choices { animation: quick-in 100ms ease-out; }
+  @keyframes quick-in { from { opacity: 0; } }
   .choices { position: absolute; right: calc(100% + 6px); display: grid; min-width: 150px; padding: 4px; }
   .left .choices { right: auto; left: calc(100% + 6px); }
   .choices button { padding: 6px 10px; border: 0; border-radius: 6px; background: transparent; color: inherit; text-align: left; cursor: pointer; }

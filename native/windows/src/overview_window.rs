@@ -1217,7 +1217,9 @@ impl OverviewHost {
                     unsafe { crate::window_api::GetCursorPos(&mut point) };
                     self.minimums.borrow_mut().clear();
                     self.sizes.clear();
-                    self.drag = Some(MapDrag::new((point.x - self.screen.left, point.y - self.screen.top), window.map(|window| window.id), workspace, button == 2));
+                    let mut drag = MapDrag::new((point.x - self.screen.left, point.y - self.screen.top), window.map(|window| window.id), workspace, button == 2);
+                    drag.centered = message.get("row").and_then(Json::bool).unwrap_or(false);
+                    self.drag = Some(drag);
                     self.window.send(OverviewCommand::Watch { button: if button == 2 { 2 } else { 1 }, quick: code_of_name(&self.settings.quick_key), sticky: code_of_name(&self.settings.sticky_key) });
                 }
                 _ => {}

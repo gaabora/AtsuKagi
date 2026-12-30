@@ -18,12 +18,20 @@ test("a label goes to the free place nearest to the middle", () => {
 test("covered and minimized windows have their icon in the row, and windows that overlap share a plate", () => {
   const { places, groups } = placeLabels([cell], [item(1, 0, 350), item(2, 100, 200), item(3, 300, 100), item(4, 0, 100, { minimized: true })], () => ({ width: 120, height: 60 }));
   expect(places.get(1)?.iconOnly).toBe(false);
-  expect(groups).toHaveLength(1);
-  expect(groups[0]).toMatchObject({ ids: [1, 2, 3], rect: { left: 139 }, icons: [{ id: 1, left: 145 }, { id: 3, left: 221 }] });
+  // The minimized window overlaps nothing, so it has the plate of the other windows.
+  expect(groups.map(group => group.ids)).toEqual([[4], [1, 2, 3]]);
+  expect(groups[1]).toMatchObject({ ids: [1, 2, 3], rect: { left: 139 }, icons: [{ id: 1, left: 145 }, { id: 3, left: 221 }] });
   expect(places.get(2)).toEqual({ left: 183, top: 196, iconOnly: true, inRow: true });
   expect(places.get(3)?.iconOnly).toBe(true);
   expect(places.get(3)!.top).toBeLessThan(196);
-  expect(places.get(4)).toEqual({ left: 8, top: 196, iconOnly: true, inRow: true });
+  expect(places.get(4)).toEqual({ left: 33, top: 196, iconOnly: true, inRow: true });
+});
+
+test("windows that do not overlap share one plate with a copy of each icon", () => {
+  const { places, groups } = placeLabels([cell], [item(1, 0, 200), item(2, 300, 200)], () => ({ width: 120, height: 60 }));
+  expect(groups).toHaveLength(1);
+  expect(groups[0]).toMatchObject({ ids: [1, 2], icons: [{ id: 1 }, { id: 2 }] });
+  expect(places.get(1)?.inRow).toBeUndefined();
 });
 
 test("plates stay in the workspace and do not cover each other", () => {
