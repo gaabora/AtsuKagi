@@ -1,9 +1,10 @@
 // Messages between the page and WorkspaceView.ahk. Haribol! counts in screen pixels, the page in its own pixels.
 import type { Drag, MapState, Rect } from "./model.ts";
+import type { Found } from "./search.ts";
 
 export type Menu = { left: number; top: number; id: number; workspace: number };
-export type FromHost = { type: "state"; state: MapState } | { type: "show" } | { type: "hide" } | { type: "icon"; id: number; url: string } | { type: "drag"; drag: Drag | 0 } | ({ type: "menu" } & Menu);
-export type ToHost = { type: "ready" } | { type: "close" } | { type: "direction"; bit: number } | { type: "sprites"; id: number; frame: Rect; label: Rect; offsetX: number; offsetY: number } | { type: "settled" } | { type: "press"; button: number; id: number; workspace: number } | { type: "command"; name: string; id?: number; workspace?: number; value?: string | number | number[]; color?: string } | { type: "setting"; plugin: string; key: string; value: string | number } | { type: "settings" };
+export type FromHost = { type: "state"; state: MapState } | { type: "show" } | { type: "hide" } | { type: "icon"; id: number; url: string } | { type: "drag"; drag: Drag | 0 } | ({ type: "found" } & Found) | { type: "foundIcon"; id: number; url: string } | ({ type: "menu" } & Menu);
+export type ToHost = { type: "ready" } | { type: "close" } | { type: "direction"; bit: number } | { type: "sprites"; id: number; frame: Rect; label: Rect; offsetX: number; offsetY: number } | { type: "settled" } | { type: "press"; button: number; id: number; workspace: number } | { type: "command"; name: string; id?: number; workspace?: number; value?: string | number | number[]; color?: string } | { type: "setting"; plugin: string; key: string; value: string | number } | { type: "settings" } | { type: "find"; number: number; query: string } | { type: "choose"; id: number; isNew: boolean };
 type WebView = { postMessage(message: unknown): void; addEventListener(name: "message", listener: (event: { data: FromHost }) => void): void };
 
 // Without Haribol! the messages come from example.ts.

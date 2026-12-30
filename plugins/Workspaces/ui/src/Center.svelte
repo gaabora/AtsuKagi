@@ -9,12 +9,14 @@
   import UiSwitch from "@karatala/ui/UiSwitch.svelte";
   import Hints from "./Hints.svelte";
   import { send } from "./host.ts";
-  import { searchHints, segmentsOf, type Hint, type Item, type Option } from "./model.ts";
+  import Results from "./Results.svelte";
+  import { segmentsOf, type Hint, type Option } from "./model.ts";
+  import { hintsOf, nextResult, type Result } from "./search.ts";
 
   // The middle of the map: the search, then its results, the settings or the name of what is under the pointer, then the hints.
-  let { title, status, hints, options, icons, results, chosen, query = $bindable(), isSettings = $bindable(), onChoose, onOpen }: { title: string; status: string; hints: Hint[]; options: Option[]; icons: Record<number, string>; results: Item[]; chosen?: Item; query: string; isSettings: boolean; onChoose(item?: Item): void; onOpen(item: Item): void } = $props();
+  let { title, status, hints, options, icons, foundIcons, finds, isWaiting, results, chosen, query = $bindable(), isSettings = $bindable(), onChoose, onOpen, onEnter }: { title: string; status: string; hints: Hint[]; options: Option[]; icons: Record<number, string>; foundIcons: Record<number, string>; finds: boolean; isWaiting: boolean; results: Result[]; chosen?: Result; query: string; isSettings: boolean; onChoose(result?: Result): void; onOpen(result: Result, isNew: boolean): void; onEnter(isNew: boolean): void } = $props();
   let input: HTMLInputElement;
-  let list = $state<HTMLElement>();
+  const searchName = $derived(finds ? "Search windows, programs, actions" : "Find a window");
   let isFocused = $state(false);
   const save = ({ plugin, key }: Option, value: string | number) => send({ type: "setting", plugin, key, value });
 
@@ -32,21 +34,19 @@
       onChoose();
       input.blur();
     } else if (event.key === "Enter") {
-      if (chosen) onOpen(chosen);
+      onEnter(event.shiftKey);
     } else if (step) {
-      if (chosen) onChoose(results[(results.indexOf(chosen) + step + results.length) % results.length]!);
+      onChoose(nextResult(results, chosen, step));
     } else return;
     event.preventDefault();
     event.stopPropagation();
   }
-
-  $effect(() => { if (chosen) list?.querySelector(`[data-id="${chosen.id}"]`)?.scrollIntoView({ block: "nearest" }); });
 </script>
 
 <header>
   <label class="search">
     <UiIcon path={mdiMagnify} size={16} />
-    <input bind:this={input} bind:value={query} placeholder="Find a window" aria-label="Find a window" spellcheck="false" autocomplete="off" onkeydown={key} onfocus={() => { isFocused = true; isSettings = false; }} onblur={() => { isFocused = false; }} />
+    <input bind:this={input} bind:value={query} placeholder={searchName} aria-label={searchName} spellcheck="false" autocomplete="off" onkeydown={key} onfocus={() => { isFocused = true; isSettings = false; }} onblur={() => { isFocused = false; }} />
     {#if !isFocused}<UiKeycap text="F" tone="gray" />{/if}
   </label>
   <UiButton class="ui-icon-button" variant="icon" label="Settings" aria-pressed={isSettings} onclick={() => { isSettings = !isSettings; query = ""; }}><UiIcon path={mdiCogOutline} size={18} /></UiButton>
@@ -70,21 +70,13 @@
     </div>
     <UiButton onclick={() => send({ type: "settings" })}>All settings</UiButton>
   {:else if query.trim()}
-    <div class="results" role="listbox" aria-label="Windows" bind:this={list}>
-      {#each results as item (item.id)}
-        <div class="result" class:chosen={item === chosen} role="option" tabindex="-1" aria-selected={item === chosen} data-id={item.id} data-workspace={item.workspace} onclick={() => onOpen(item)} onkeydown={key}>
-          <img src={icons[item.id]} alt="" draggable="false" />
-          <span class="title">{item.title || item.app}</span>
-          <span class="number">{item.workspace}</span>
-        </div>
-      {:else}<p>No windows found</p>{/each}
-    </div>
+    <Results {results} {chosen} {icons} {foundIcons} hasGroups={finds} {isWaiting} {onOpen} />
   {:else}
     <h1>{title}</h1>
     <p>{status}</p>
   {/if}
 </div>
-<footer><Hints hints={isFocused ? searchHints : hints} /></footer>
+<footer><Hints hints={isFocused ? hintsOf(chosen) : hints} /></footer>
 
 <style>
   /* Search, settings and close in one row, all as high as the search. */
@@ -96,12 +88,6 @@
   .body { display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 8px; width: 100%; min-height: 0; overflow-y: auto; }
   h1 { max-height: 2.6em; margin: 0; overflow: hidden; font-size: 20px; font-weight: var(--ui-weight-strong); line-height: 1.3; overflow-wrap: anywhere; }
   p { min-height: 1.35em; margin: 0; color: var(--karatala-color-muted); }
-  .results { align-self: center; width: min(720px, 100%); margin-bottom: auto; }
-  .result { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 10px; border-radius: 6px; text-align: left; cursor: pointer; }
-  .result.chosen { background: var(--karatala-color-accent); color: #fff; }
-  .result img { width: 20px; height: 20px; object-fit: contain; }
-  .title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .number { opacity: .7; }
   .settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); column-gap: 40px; width: min(920px, 100%); text-align: left; }
   .row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 36px; }
   .row > span { flex: none; }

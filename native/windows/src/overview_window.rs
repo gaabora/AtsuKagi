@@ -12,11 +12,13 @@ use crate::paint_api::{ShowWindow, SW_HIDE, WS_POPUP};
 use crate::thumbnail::{wait_for_frame, Thumbnail};
 use crate::web_view::{is_project_page, WebView, WebViewSetup, PROJECT_ORIGIN};
 use crate::window_api::{CreateWindowExW, DestroyWindow, GetSystemMetrics, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW};
-use crate::workspace_windows::WindowsWorkspaceWindows;
+use crate::program_search::{ProgramNews, SearchHost};
+use crate::workspace_windows::{program_path, WindowsWorkspaceWindows};
 use haribol_core::dock::Edge;
 use haribol_core::json::{object, Json};
 use haribol_core::quick::{Quick, QuickMode};
 use haribol_core::map_drag::{picture_at, Desk, Hand, Landing, MapDrag};
+use haribol_core::program_search::Choice;
 use haribol_core::overview::{items, Camera, Item, Map, MapWindow, FRAME, GAP};
 use haribol_core::shape::{part, tile, Magnet, Minimum};
 use haribol_core::snap::Edges;
@@ -176,6 +178,8 @@ impl OverviewSettings {
             ("buttons", self.buttons.iter().map(|name| name.as_str().into()).collect::<Vec<Json>>().into()),
             ("options", self.options.clone()),
             ("menuOpen", self.menu_open.as_str().into()),
+            // The search also finds programs and actions. The AutoHotkey version does not say so, and its page finds only windows.
+            ("finds", true.into()),
         ])
     }
 }
@@ -797,6 +801,8 @@ pub struct OverviewHost {
     quick_rect: Option<Rect>,
     /// The items of the quick panel whose icon the page has.
     quick_icons: std::collections::HashSet<usize>,
+    /// The search for programs and actions.
+    pub search: Option<SearchHost>,
 }
 
 /// What a drag asks the desktop.
@@ -825,7 +831,7 @@ impl Desk for HostDesk<'_> {
 impl OverviewHost {
     pub fn new(window: OverviewWindow, settings: OverviewSettings) -> OverviewHost {
         let quick = Quick::load(&settings.quick_items);
-        OverviewHost { window, settings, insets: HashMap::new(), items: Vec::new(), icons: std::collections::HashSet::new(), screen: Rect { left: 0, top: 0, width: 0, height: 0 }, map: None, drag: None, sizes: HashMap::new(), minimums: RefCell::default(), started: Instant::now(), escaped_at: None, is_open: false, problem: None, program_rules: None, rule: None, dock_room: None, quick, is_on: None, quick_rect: None, quick_icons: std::collections::HashSet::new() }
+        OverviewHost { window, settings, insets: HashMap::new(), items: Vec::new(), icons: std::collections::HashSet::new(), screen: Rect { left: 0, top: 0, width: 0, height: 0 }, map: None, drag: None, sizes: HashMap::new(), minimums: RefCell::default(), started: Instant::now(), escaped_at: None, is_open: false, problem: None, program_rules: None, rule: None, dock_room: None, quick, is_on: None, quick_rect: None, quick_icons: std::collections::HashSet::new(), search: None }
     }
 
     /// The items of the quick panel as the page shows them. None while the panel is off.
@@ -1052,6 +1058,9 @@ impl OverviewHost {
             self.close(switcher, active, None);
         } else {
             switcher.remember_focus();
+            if let Some(search) = self.search.as_mut() {
+                search.on_open();
+            }
             let scene = self.scene(switcher, windows);
             self.window.send(OverviewCommand::Open(scene));
             self.is_open = true;
@@ -1070,6 +1079,49 @@ impl OverviewHost {
         self.is_open = false;
         self.rule = None;
         self.drag = None;
+    }
+
+    /// The main windows of the map with the path of their program, the top window first.
+    fn window_paths(&self, windows: &WindowsWorkspaceWindows) -> Vec<(WindowId, String)> {
+        let main = self.items.iter().rev().map(|item| &item.window).filter(|window| window.root == window.id && windows.exists(window.id));
+        main.map(|window| (window.id, program_path(window.id as Hwnd))).collect()
+    }
+
+    /// The page searches for programs and actions.
+    pub fn find(&mut self, query: &str, number: f64, windows: &WindowsWorkspaceWindows) {
+        let paths = self.window_paths(windows);
+        if let Some(search) = self.search.as_mut().filter(|_| self.is_open) {
+            self.window.send(OverviewCommand::Post(search.find(query, number, &paths).write()));
+        }
+    }
+
+    /// The thread of the programs has a new list or an icon.
+    pub fn on_programs(&mut self, news: ProgramNews, windows: &WindowsWorkspaceWindows) {
+        let Some(search) = self.search.as_mut() else { return };
+        match news {
+            ProgramNews::List(programs) => {
+                if let Some((query, number)) = search.set_programs(programs) {
+                    self.find(&query, number, windows);
+                }
+            }
+            ProgramNews::Icon(id, address) => {
+                search.has_icon(id);
+                self.window.send(OverviewCommand::Post(object([("type", "foundIcon".into()), ("id", id.into()), ("url", address.into())]).write()));
+            }
+        }
+    }
+
+    /// The user chose a program or an action. The map closes first, so a new window comes above the desktop. The answer is what the program must start or run.
+    pub fn choose(&mut self, id: u64, is_new: bool, switcher: &mut Switcher, windows: &WindowsWorkspaceWindows) -> Option<Choice> {
+        let choice = self.search.as_ref().filter(|_| self.is_open)?.choose(id, is_new, &self.window_paths(windows))?;
+        let active = switcher.active();
+        if let Choice::Window(id) = choice {
+            let workspace = self.items.iter().find(|item| item.window.id == id).map_or(active, |item| item.window.workspace);
+            self.close(switcher, workspace, Some(id));
+            return None;
+        }
+        self.close(switcher, active, None);
+        Some(choice)
     }
 
     /// The main windows of a workspace. Dialogs follow their owner.

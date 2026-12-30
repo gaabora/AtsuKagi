@@ -151,6 +151,11 @@ impl Runtime {
         entries.collect()
     }
 
+    /// The text and the action of each subscribed hotkey, the oldest first.
+    pub fn hotkey_texts(&self) -> Vec<(&str, &str)> {
+        self.bound.values().map(|bound| (bound.hotkey_text.as_str(), bound.action_text.as_str())).collect()
+    }
+
     pub fn bound_count(&self) -> usize {
         self.bound.len()
     }

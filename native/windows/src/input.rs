@@ -82,6 +82,8 @@ pub enum InputMessage {
     DropCloseRule(String),
     /// The user picked a new item for the quick panel of the overview in a dialog of Windows: its kind (app, folder or file) and its path.
     QuickPicked(String, String),
+    /// The program search of the overview has a new list or an icon.
+    Programs(crate::program_search::ProgramNews),
     /// The wait for a second direction key is over. The number names the wait, so only the newest one counts.
     GoDirection(u64),
     /// A thread of a module has a title and a sentence for the user.

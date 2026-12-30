@@ -55,13 +55,14 @@ use haribol_core::text_locale::TextLocaleModule;
 use haribol_core::touch::{GestureController, TouchModule};
 use haribol_windows::settings_host::{SettingsHost, SETTINGS_PAGE};
 use haribol_windows::stash_window::{StashOptions, StashWindows};
-use haribol_windows::launch::WindowsLauncher;
+use haribol_windows::launch::{open_with_explorer, WindowsLauncher};
+use haribol_core::program_search::{actions_for_search, Choice};
+use haribol_windows::program_search::SearchHost;
 use haribol_windows::quick_panel::{pick, variable};
 use haribol_core::quick::Run;
 use haribol_core::hotkey::Hotkey;
 use haribol_core::keys::Key;
 use haribol_core::runtime::lock;
-use haribol_core::general::Launcher;
 use haribol_windows::layout::WindowsLayouts;
 use haribol_windows::speaker::{SpeechEvent, SystemSpeaker};
 use haribol_windows::window_control::WindowsControl;
@@ -686,6 +687,9 @@ fn run() -> Result<bool, String> {
                     (rules.is_everywhere(root, &WindowsReader), rules.workspace_of(root, &WindowsReader, false))
                 }));
                 host.is_on = Some(Box::new(is_setting_on.clone()));
+                if live {
+                    host.search = Some(SearchHost::start(Path::new(config_path).with_file_name("programs.json"), sender.clone()));
+                }
                 overview = Some(host);
             }
             None => log::warning("Workspaces", &format!("the overview is off: no WebView2 loader in {}", project_folder.display())),
@@ -796,6 +800,9 @@ fn run() -> Result<bool, String> {
     let started = ini.clone();
     // Device Input reads no device before the user opens its window.
     let mut devices = DevicePage::new(config_path, page_places.clone(), sender.clone(), Box::new(move |name| is_plugin_on(&started, name)));
+    if let Some(host) = settings_host.as_mut() {
+        host.search = overview.as_ref().and_then(|overview| overview.search.as_ref()).map(|search| search.reader.clone());
+    }
     let mut was_suspended = false;
     let mut mode_menu = ModeMenu::new(page_places.clone().filter(|_| live), sender.clone());
     if is_on("HotkeyModes") && !mode_table.borrow().levels().is_empty() {
@@ -1450,6 +1457,40 @@ fn run() -> Result<bool, String> {
                 }
                 _ => Ok(()),
             },
+            InputMessage::Programs(news) => {
+                if let Some(overview) = overview.as_mut() {
+                    overview.on_programs(news, &space_windows);
+                }
+                Ok(())
+            }
+            // The search for programs and actions needs the actions, so it runs here.
+            InputMessage::Overview(OverviewEvent::Page(text)) if Json::parse(&text).is_ok_and(|message| matches!(message.text_of("type"), "find" | "choose")) => {
+                let message = Json::parse(&text).unwrap_or(Json::Null);
+                let choice = overview.as_mut().and_then(|overview| {
+                    if message.text_of("type") == "choose" {
+                        space_windows.note_hotkey();
+                        let is_new = message.get("isNew").and_then(Json::bool).unwrap_or(false);
+                        return overview.choose(message.number_of("id").unwrap_or(0.0) as u64, is_new, &mut switcher.borrow_mut(), &space_windows);
+                    }
+                    if let Some(search) = overview.search.as_mut().filter(|search| search.needs_actions) {
+                        if action_labels.is_none() {
+                            action_labels = haribol_core::descriptions::Descriptions::read(&haribol_windows::layout::choices()).ok();
+                        }
+                        let label_of = |name: &str| action_name(action_labels.as_ref(), &[], name).0;
+                        search.set_actions(actions_for_search(runtime.registry(), &runtime.hotkey_texts(), &label_of));
+                    }
+                    overview.find(message.text_of("query"), message.number_of("number").unwrap_or(0.0), &space_windows);
+                    None
+                });
+                match choice {
+                    Some(Choice::Start(target)) => open_with_explorer(&target).map_err(|problem| format!("search: {problem}")),
+                    Some(Choice::Action(text)) => runtime.run(&text).map(|_| ()).map_err(|problem| {
+                        notices.tip(&format!("{text}: {problem}"), RULE_TIP_MS);
+                        problem
+                    }),
+                    Some(Choice::Window(_)) | None => Ok(()),
+                }
+            }
             InputMessage::Overview(event) => match overview.as_mut() {
                 Some(overview) => {
                     // A direction key of the page waits for a second key, like the switch keys.
@@ -1483,8 +1524,7 @@ fn run() -> Result<bool, String> {
                                 }
                                 match run {
                                     Run::Open(target) => {
-                                        // Explorer starts the target, so it never gets the rights of an elevated Haribol.
-                                        if let Err(problem) = WindowsLauncher.launch(&format!("explorer.exe \"{target}\"")) {
+                                        if let Err(problem) = open_with_explorer(&target) {
                                             log::warning("Workspaces", &format!("quick panel: {problem}"));
                                         }
                                     }

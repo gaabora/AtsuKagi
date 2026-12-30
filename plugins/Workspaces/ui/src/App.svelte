@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import { provideKomandirUiHost } from "@karatala/ui/host.ts";
   import Center from "./Center.svelte";
   import QuickPanel from "./QuickPanel.svelte";
@@ -7,7 +7,8 @@
   import MapMenu from "./MapMenu.svelte";
   import Tools from "./Tools.svelte";
   import { listen, rectToScreen, send, toScreen, type FromHost, type Menu } from "./host.ts";
-  import { findWindows, followDrag, frameRadius, framesOf, frameWidth, hintsFor, iconSize, lastWindow, placeLabels, titleOf, touches, fitButtons, windowButtons, windowTools, workspaceToolsRect, tileRect, type Drag, type Group, type Item, type MapState, type Modifiers, type Place, type Rect, type Size, type Target } from "./model.ts";
+  import { followDrag, frameRadius, framesOf, frameWidth, hintsFor, iconSize, lastWindow, placeLabels, titleOf, touches, fitButtons, windowButtons, windowTools, workspaceToolsRect, tileRect, type Drag, type Group, type Item, type MapState, type Modifiers, type Place, type Rect, type Size, type Target } from "./model.ts";
+  import { resultsOf, type Found, type Result } from "./search.ts";
 
   provideKomandirUiHost({});
   const directions: Record<string, number> = { KeyW: 1, ArrowUp: 1, KeyD: 2, ArrowRight: 2, KeyS: 4, ArrowDown: 4, KeyA: 8, ArrowLeft: 8 };
@@ -36,12 +37,23 @@
   const labels: Record<number, HTMLElement | null> = {};
   // A window that fills the screen needs no mark.
   const active = $derived(new Set(map?.settings.outline ? map.cells.map(cell => lastWindow(map!.items, cell.workspace)).filter(item => item && !item.full).map(item => item!.id) : []));
-  const results = $derived(findWindows(map?.items ?? [], map?.cells ?? [], query));
+  /** Haribol! finds programs and actions too. findNumber is the number of the query that the page has now. */
+  const finds = $derived(Boolean(map?.settings.finds));
+  let found = $state.raw<Found>();
+  let findNumber = $state(0);
+  const isWaiting = $derived(finds && Boolean(query.trim()) && found?.number !== findNumber);
+  const foundIcons = $state<Record<number, string>>({});
+  /** The key of the result that the arrow keys or the pointer chose. */
+  let picked = $state<string>();
+  let pointed: string | undefined;
+  /** Enter came before the answer to the query. It opens the picked result, or the first one, when the answer is here. */
+  let early: { isNew: boolean; key?: string } | undefined;
+  const results = $derived(resultsOf(map?.items ?? [], map?.cells ?? [], query, found, isWaiting));
   /** The search result that Enter opens. The pointer and the arrow keys change it. */
-  const chosen = $derived(results.find(item => item.id === target.id) ?? results[0]);
-  const isOut = (id: number) => Boolean(query.trim()) && !results.some(item => item.id === id);
+  const chosen = $derived(results.find(({ key }) => key === picked) ?? results.find(result => result.kind === "window" && result.item.id === target.id) ?? results[0]);
+  const isOut = (id: number) => Boolean(query.trim()) && !results.some(result => result.kind === "window" && result.item.id === id);
   /** A click or Enter opens this window: the one under the pointer, else the last active one of the workspace, else the search result. */
-  const goal = $derived(drag?.id ?? (target.id || (target.workspace ? lastWindow(map?.items ?? [], target.workspace) : chosen)?.id));
+  const goal = $derived(drag?.id ?? (target.id || (target.workspace ? lastWindow(map?.items ?? [], target.workspace) : chosen?.kind === "window" ? chosen.item : undefined)?.id));
   const frames = $derived(framesOf(map?.items ?? [], drag).filter(({ id, framed }) => (framed || id === goal || query.trim()) && (!isLifted || id !== lifted?.id))
     // The whole frame of the goal is visible, also where higher windows cover it.
     .map(frame => frame.id === goal ? { ...frame, above: [] } : frame).sort((first, second) => Number(first.id === goal) - Number(second.id === goal)));
@@ -107,6 +119,15 @@
       lifted = undefined;
       send({ type: "settled" });
     } else if (message.type === "icon") icons[message.id] = message.url;
+    else if (message.type === "foundIcon") foundIcons[message.id] = message.url;
+    else if (message.type === "found") {
+      if (message.number !== findNumber) return;
+      found = message;
+      const wanted = early;
+      early = undefined;
+      const result = wanted && (wanted.key ? results.find(({ key }) => key === wanted.key) : chosen);
+      if (wanted && result) open(result, wanted.isNew);
+    }
     else if (message.type === "drag") {
       drag = message.drag || undefined;
       if (drag && drag.id !== lifted?.id) [lifted, isLifted] = [map?.items.find(item => item.id === drag?.id), false];
@@ -123,6 +144,30 @@
       (document.activeElement as HTMLElement | null)?.blur();
       if (!shown) target = { kind: "none" };
     }
+  }
+
+  // Each change of the query is a new question. The answer to an older one does not count.
+  $effect(() => {
+    const text = query;
+    untrack(() => {
+      picked = early = undefined;
+      if (!finds) return;
+      findNumber++;
+      if (text.trim()) send({ type: "find", number: findNumber, query: text });
+      else found = undefined;
+    });
+  });
+
+  function choose(result?: Result): void {
+    picked = result?.key;
+    target = result?.kind === "window" ? { kind: "window", id: result.item.id, workspace: result.item.workspace } : { kind: "none" };
+  }
+
+  /** The page sends only the number of a program or an action. isNew: a new copy of the program, also when it has a window. */
+  function open(result: Result | undefined, isNew: boolean): void {
+    if (result?.kind === "window") send({ type: "command", name: "open", id: result.item.id, workspace: result.item.workspace });
+    else if (isWaiting) early = { isNew, key: picked };
+    else if (result) send({ type: "choose", id: result.kind === "program" ? result.program.id : result.action.id, isNew });
   }
 
   function modifiers(event: KeyboardEvent | PointerEvent): void {
@@ -143,7 +188,12 @@
     const row = (event.target as Element).closest<HTMLElement>("[data-row]");
     isInRow = Boolean(row?.dataset.id);
     dock = row ? workspace : 0;
-    if (id !== (target.id ?? 0) || workspace !== (target.workspace ?? 0)) target = { kind: id ? "window" : workspace ? "workspace" : "none", id, workspace };
+    if (id !== (target.id ?? 0) || workspace !== (target.workspace ?? 0)) {
+      target = { kind: id ? "window" : workspace ? "workspace" : "none", id, workspace };
+      if (id) picked = undefined;
+    }
+    const key = (event.target as Element).closest<HTMLElement>("[data-result]")?.dataset.result;
+    if (key !== pointed) picked = pointed = key;
   }
 
   // Haribol! follows the pointer itself until the button is up, so a drag does not wait for messages. It answers a right click with "menu".
@@ -263,8 +313,8 @@
     {#if map.quick}<QuickPanel quick={map.quick} {icons} />{/if}
     <aside style={box(map.center)}>
       {#if map.rule}<RuleCard rule={map.rule} workspace={map.cells.find(cell => cell.active)?.workspace ?? 1} />{:else}
-      <Center bind:this={center} bind:query bind:isSettings {title} {status} {hints} options={map.settings.options} {icons} {results} {chosen}
-        onChoose={item => { target = item ? { kind: "window", id: item.id, workspace: item.workspace } : { kind: "none" }; }} onOpen={item => send({ type: "command", name: "open", id: item.id, workspace: item.workspace })} />{/if}
+      <Center bind:this={center} bind:query bind:isSettings {title} {status} {hints} options={map.settings.options} {icons} {foundIcons} {finds} {isWaiting} {results} {chosen}
+        onChoose={choose} onOpen={(result, isNew) => { picked = result.key; open(result, isNew); }} onEnter={isNew => open(chosen, isNew)} />{/if}
     </aside>
     <!-- The toolbar of the current workspace is there dimmed, so the user knows where to find it. -->
     {#each map.cells.filter(cell => cell.active && cell !== hoveredCell && !drag && !menu && !swap) as cell (cell.workspace)}

@@ -1,6 +1,7 @@
 // The page in a normal browser with an example map, without Haribol!. bun build.ts --example <folder> builds it, bun example.ts builds and serves it.
 // The screen is the browser viewport. Window places are parts of a workspace, so a new viewport size gives a new layout. Commands change the example data only. Drawn rectangles stand in for the live window pictures. Haribol! sends drag messages, so drag does not work here.
 import { handleMessages } from "./example-bridge.ts";
+import { searchExample } from "./example-search.ts";
 import "./main.ts";
 import type { FromHost, ToHost } from "./host.ts";
 import { frameWidth, quickIconId, type Item, type Option, type QuickItem, type Rect, type RuleState, type Settings } from "./model.ts";
@@ -74,7 +75,7 @@ function state(): FromHost {
     const rect = { left: origin.left + part.left * origin.width, top: origin.top + part.top * origin.height, width: part.width * origin.width, height: part.height * origin.height };
     return { id: example.id, workspace, title: example.title, rect, minimized: Boolean(example.minimized), pinned: Boolean(example.pinned), full: Boolean(example.maximized), framed: !example.maximized, focused: example.id === focused, labelled: true, covered: false, maximized: Boolean(example.maximized), everywhere: Boolean(example.everywhere), always: Boolean(example.always), ruled: example.ruled ?? 0, app: example.app };
   });
-  const settings: Settings = { middle: option("MiddleClickAction") as Settings["middle"], shiftMiddle: "pin", quickKey: "LControl", stickyKey: "LShift", color: "#2080dd", pinned: "#aaccff", outline: Boolean(option("OutlineActiveWindow")), buttons: ["move", "pin", "minimize", "maximize", "close"], menuOpen: option("OverviewMenuOpen") as Settings["menuOpen"], options };
+  const settings: Settings = { middle: option("MiddleClickAction") as Settings["middle"], shiftMiddle: "pin", quickKey: "LControl", stickyKey: "LShift", color: "#2080dd", pinned: "#aaccff", outline: Boolean(option("OutlineActiveWindow")), buttons: ["move", "pin", "minimize", "maximize", "close"], menuOpen: option("OverviewMenuOpen") as Settings["menuOpen"], options, finds: true };
   drawPictures(spots.map(spot => cell(...spot)), items);
   const scale = devicePixelRatio || 1, scaled = (rect: Rect): Rect => ({ left: rect.left * scale, top: rect.top * scale, width: rect.width * scale, height: rect.height * scale });
   return { type: "state", state: { height: innerHeight * scale, center: scaled(cell(1, 1)), items: items.map(item => ({ ...item, rect: scaled(item.rect) })), settings, cells: spots.map((spot, idx) => ({ workspace: idx + 1, rect: scaled(cell(...spot)), name: looks.get(idx + 1)?.name ?? "", color: looks.get(idx + 1)?.color ?? "", active: idx + 1 === active })), quick: quick && { rect: scaled(quick), items: quickItems }, rule } };
@@ -132,6 +133,10 @@ function run({ name, id, workspace, value, color }: Extract<ToHost, { type: "com
 handleMessages(message => {
   if (message.type === "ready") { post(state()); for (const { id } of windows) post({ type: "icon", id, url: icon(id) }); quickItems.forEach((item, idx) => { if (item.kind === "app") post({ type: "icon", id: quickIconId(idx), url: icon(idx + 20) }); }); post({ type: "show" }); }
   else if (message.type === "command") run(message);
+  else if (message.type === "find") {
+    // As Haribol!, the answer and the icons come a moment later.
+    setTimeout(() => { const found = searchExample(message.query, message.number, windows); post({ type: "found", ...found }); for (const { id } of found.programs) if (id !== 7) post({ type: "foundIcon", id, url: icon(id + 40) }); }, 40);
+  }
   else if (message.type === "setting") { const entry = options.find(candidate => candidate.key === message.key); if (entry) { entry.value = message.value; post(state()); } }
   else if (message.type === "press" && message.button === 0) { const target = find(message.id); active = target?.workspace ?? message.workspace; if (target) { focused = target.id; target.minimized = false; } post(state()); }
   else if (message.type === "press" && message.button === 1 && message.id) run({ type: "command", name: option("MiddleClickAction") as string, id: message.id, workspace: message.workspace });

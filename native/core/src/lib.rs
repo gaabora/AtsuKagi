@@ -50,6 +50,7 @@ pub mod notice;
 pub mod options;
 pub mod overview;
 pub mod png;
+pub mod program_search;
 pub mod programs;
 pub mod programs_page;
 pub mod quick;

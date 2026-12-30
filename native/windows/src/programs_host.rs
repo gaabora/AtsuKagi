@@ -3,6 +3,7 @@
 
 use crate::api::Hwnd;
 use crate::page_window::PagePoster;
+use crate::program_search::ProgramReader;
 use crate::programs::{icon_address, read_details, system_apps};
 use crate::quick_panel::browse_folder;
 use haribol_core::json::Json;
@@ -35,10 +36,11 @@ pub(crate) struct ProgramsHost {
 }
 
 impl ProgramsHost {
-    pub(crate) fn start(file: PathBuf) -> ProgramsHost {
+    /// `search` hears of each change.
+    pub(crate) fn start(file: PathBuf, search: Option<ProgramReader>) -> ProgramsHost {
         let (orders, receiver) = mpsc::channel();
         let sender = orders.clone();
-        std::thread::spawn(move || run(ProgramsPage::new(file), &receiver, &sender));
+        std::thread::spawn(move || run(ProgramsPage::new(file), &receiver, &sender, search.as_ref()));
         ProgramsHost { orders }
     }
 
@@ -54,7 +56,10 @@ impl Drop for ProgramsHost {
     }
 }
 
-fn run(mut page: ProgramsPage, receiver: &mpsc::Receiver<Order>, sender: &mpsc::Sender<Order>) {
+fn run(mut page: ProgramsPage, receiver: &mpsc::Receiver<Order>, sender: &mpsc::Sender<Order>, search: Option<&ProgramReader>) {
+    let tell = |name: &str, answer: &Json| if let Some(search) = search.filter(|_| answer.get("error").is_none()) {
+        search.after_call(name);
+    };
     // The number of the reading that counts. Another number ends an old reading early.
     let current = Arc::new(AtomicU32::new(0));
     for order in receiver {
@@ -81,6 +86,7 @@ fn run(mut page: ProgramsPage, receiver: &mpsc::Receiver<Order>, sender: &mpsc::
                 }
                 _ => {
                     let mut answer = page.call(&name, &arguments);
+                    tell(&name, &answer);
                     if start_reading(&mut page, &current, sender) && answer.get("error").is_none() {
                         answer = page.call("GetPrograms", &arguments);
                     }
@@ -93,6 +99,7 @@ fn run(mut page: ProgramsPage, receiver: &mpsc::Receiver<Order>, sender: &mpsc::
                     Some(path) => page.add_folder(&path, known_list),
                     None => page.call("GetPrograms", &arguments),
                 };
+                tell("AddProgramFolder", &answer);
                 if start_reading(&mut page, &current, sender) && answer.get("error").is_none() {
                     answer = page.call("GetPrograms", &arguments);
                 }

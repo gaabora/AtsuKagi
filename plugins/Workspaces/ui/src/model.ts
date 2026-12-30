@@ -8,7 +8,8 @@ export type Item = { id: number; workspace: number; rect: Rect; title: string; m
 export type MiddleAction = "none" | "close" | "minimize" | "pin";
 /** A setting of a plugin, as its descriptor has it, with the value of now. */
 export type Option = { plugin: string; key: string; label: string; description?: string; type: string; value: string | number; options?: { value: string; label: string; icon?: string; short?: string }[]; choice?: string; validation?: { min?: number; max?: number; step?: number } };
-export type Settings = { middle: MiddleAction; shiftMiddle: MiddleAction; quickKey: string; stickyKey: string; color: string; pinned: string; outline: boolean; buttons: string[]; options: Option[]; menuOpen: "Click" | "Hover" };
+/** finds: the search also finds programs and actions (only the Rust version, see search.ts). */
+export type Settings = { middle: MiddleAction; shiftMiddle: MiddleAction; quickKey: string; stickyKey: string; color: string; pinned: string; outline: boolean; buttons: string[]; options: Option[]; menuOpen: "Click" | "Hover"; finds?: boolean };
 /** An item of the quick panel. The page sends only its number; Haribol! keeps what it runs. icon: a name for a switch (outline, dock, clipboard). on: a switch that is on. */
 export type QuickItem = { kind: "app" | "folder" | "file" | "link" | "action" | "toggle" | "settings" | "clock" | "separator"; label: string; icon?: string; on?: boolean };
 /** The quick panel and its strip at the free side of the map. Haribol! keeps room for the strip. */
@@ -232,5 +233,5 @@ export function hintsFor(target: Target, held: Modifiers, settings: Settings, dr
     return hints;
   }
   const hints: Hint[] = target.kind === "workspace" ? [{ mouse: "left", text: "Go to the workspace" }, { mouse: "right", text: "Menu" }] : [];
-  return [...hints, { key: "WASD", text: "Go" }, { key: "F", text: "Find a window" }, { key: "Esc", text: "Close" }];
+  return [...hints, { key: "WASD", text: "Go" }, { key: "F", text: settings.finds ? "Search" : "Find a window" }, { key: "Esc", text: "Close" }];
 }

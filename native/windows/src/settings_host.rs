@@ -4,6 +4,7 @@
 use crate::dock_window::DockEvent;
 use crate::input::InputMessage;
 use crate::page_window::{AppLook, PageEvent, PageKind, PageLook, PagePlaces, PageWindow};
+use crate::program_search::ProgramReader;
 use crate::programs_host::{is_programs_call, ProgramsHost};
 use crate::quick_panel::browse;
 use crate::tray_icon::theme_value;
@@ -83,6 +84,8 @@ pub struct SettingsHost {
     pub automations: Option<Rc<Automations>>,
     /// The page `Programs`. It starts with its first call and ends with the window.
     programs: Option<ProgramsHost>,
+    /// The program search of the overview, which reads the same file.
+    pub search: Option<ProgramReader>,
     /// Knows the voices for the page of text to speech. None while the plugin is off.
     pub speaker: Option<Rc<dyn Speaker>>,
     /// `window_colors::CHANGES` as the page knows it.
@@ -97,7 +100,7 @@ pub struct SettingsHost {
 impl SettingsHost {
     /// `is_running` is true for a plugin that runs since the start of the program.
     pub fn new(config_path: &str, places: PagePlaces, sender: mpsc::Sender<InputMessage>, engine: SharedEngine, is_running: Box<dyn Fn(&str) -> bool>) -> SettingsHost {
-        SettingsHost { config_path: config_path.to_string(), places, sender, engine, is_running, descriptions: None, window: None, is_ready: false, open_page: String::new(), token: 0, needs_state: false, automations: None, programs: None, speaker: None, seen_colors: 0, is_log_open: false, seen_log: -1, is_shown: true }
+        SettingsHost { config_path: config_path.to_string(), places, sender, engine, is_running, descriptions: None, window: None, is_ready: false, open_page: String::new(), token: 0, needs_state: false, automations: None, programs: None, search: None, speaker: None, seen_colors: 0, is_log_open: false, seen_log: -1, is_shown: true }
     }
 
     pub fn is_open(&self) -> bool {
@@ -344,7 +347,8 @@ impl SettingsHost {
             // The programs and their file have a thread of their own.
             _ if is_programs_call(name) => {
                 let (poster, owner, file) = (window.poster()?, window.hwnd(), Path::new(&self.config_path).with_file_name("programs.json"));
-                self.programs.get_or_insert_with(|| ProgramsHost::start(file)).call(name, arguments, id, poster, owner);
+                let search = self.search.clone();
+                self.programs.get_or_insert_with(|| ProgramsHost::start(file, search)).call(name, arguments, id, poster, owner);
                 return None;
             }
             _ if is_page_call(name) => return Some(self.automations.as_ref().map_or_else(|| failure("Automations plugin is not loaded"), |automations| automations.page_call(name, arguments, registry))),

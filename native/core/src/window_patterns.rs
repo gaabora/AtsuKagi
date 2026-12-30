@@ -233,10 +233,15 @@ const SKIPPED_CLASSES: [&str; 7] = ["tooltips_class32", "#32768", "SysShadow", "
 /// A program that runs many different programs (a script host, a runtime, a web view): a rule for one of its windows needs the title too.
 const SHARED_PROGRAMS: [&str; 21] = ["AutoHotkey.exe", "AutoHotkey32.exe", "AutoHotkey64.exe", "AutoHotkeyUX.exe", "python.exe", "pythonw.exe", "node.exe", "bun.exe", "deno.exe", "java.exe", "javaw.exe", "electron.exe", "msedgewebview2.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe", "rundll32.exe", "dllhost.exe", "ApplicationFrameHost.exe"];
 
+/// True for a program that runs many different programs, so its file does not tell what a window is.
+pub fn is_shared_program(program: &str) -> bool {
+    SHARED_PROGRAMS.iter().any(|shared| shared.eq_ignore_ascii_case(program))
+}
+
 /// The entry of a window for a rule: the program, and for a shared program also the title.
 pub fn rule_entry(program: &str, title: &str) -> String {
     let title = title.trim();
-    if !title.is_empty() && SHARED_PROGRAMS.iter().any(|shared| shared.eq_ignore_ascii_case(program)) {
+    if !title.is_empty() && is_shared_program(program) {
         format!("exe:{program} +title:{}", title.replace(',', " "))
     } else {
         format!("exe:{program}")

@@ -49,6 +49,15 @@ pub fn open_document(target: &str) -> Result<(), String> {
     Err(format!("Windows cannot start \"{target}\""))
 }
 
+/// Explorer starts the target (a file, a folder, an address or an app of the system), so it never gets the rights of an elevated Haribol.
+pub fn open_with_explorer(target: &str) -> Result<(), String> {
+    // A path has no quote. A text with one could give Explorer more arguments.
+    if target.contains('"') {
+        return Err(format!("cannot start {target}: it has a quote"));
+    }
+    WindowsLauncher.launch(&format!("explorer.exe \"{target}\""))
+}
+
 pub struct WindowsLauncher;
 
 impl Launcher for WindowsLauncher {

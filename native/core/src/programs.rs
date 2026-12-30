@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 /// What the search knows of one program. The backend reads the description and the icon.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Program {
     pub name: String,
     /// The full path, or the name that the system starts an app with. The marks use it.
@@ -98,6 +98,15 @@ enum Pattern {
 }
 
 impl Pattern {
+    /// The backend reads the description and the icon from the file, which takes time.
+    fn needs_details(&self) -> bool {
+        matches!(self, Pattern::NoIcon | Pattern::Text(Field::Description, _))
+    }
+
+    fn fits_without_details(&self, program: &Program) -> bool {
+        self.needs_details() || self.fits(program)
+    }
+
     fn parse(text: &str) -> Result<Pattern, String> {
         let (kind, value) = text.split_once(':').ok_or_else(|| format!("\"{text}\" needs a kind, for example name:{text}"))?;
         let (kind, value) = (kind.trim().to_lowercase(), value.trim());
@@ -234,6 +243,15 @@ impl Programs {
         self.without_marks(program)
     }
 
+    /// True when only the description or the icon of the program can tell if it shows. The search reads these details for no other program.
+    pub fn wants_details(&self, program: &Program) -> bool {
+        if self.marks.contains_key(&normal(&program.path)) {
+            return false;
+        }
+        let deciding = self.rules.iter().rev().find(|rule| rule.patterns.iter().all(|pattern| pattern.fits_without_details(program)));
+        deciding.is_some_and(|rule| rule.patterns.iter().any(Pattern::needs_details))
+    }
+
     fn without_marks(&self, program: &Program) -> (bool, Why) {
         if let Some((idx, rule)) = self.rules.iter().enumerate().rev().find(|(_, rule)| rule.fits(program)) {
             return (rule.shows, Why::Rule(idx));
@@ -284,6 +302,15 @@ impl Programs {
         let rules = self.rules.iter().map(|rule| Json::Text(rule.text.clone()));
         let marks = self.marks.values().map(|mark| object([("path", Json::Text(mark.path.clone())), ("show", Json::Bool(mark.shows))]));
         object([("folders", Json::List(folders.collect())), ("rules", Json::List(rules.collect())), ("marks", Json::List(marks.collect()))]).write_lines()
+    }
+
+    /// The settings of the file. A missing file has no folders and no rules.
+    pub fn read(file: &Path) -> Result<Programs, String> {
+        match std::fs::read_to_string(file) {
+            Ok(text) => Programs::load(text.trim_start_matches('\u{FEFF}')),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Programs::default()),
+            Err(error) => Err(error.to_string()),
+        }
     }
 
     /// A file with an error gives an error and no half list, so the caller does not write over the work of the user.
@@ -412,6 +439,19 @@ mod tests {
         assert_eq!(programs.decide(&paint), (false, Why::Rule(2)), "the last rule decides");
         programs.mark(&["c:/windows/system32/MSPAINT.exe"], Some(true));
         assert_eq!(programs.decide(&paint), (true, Why::Mark));
+    }
+
+    #[test]
+    fn details_are_read_only_where_they_decide() {
+        let rules = |texts: &[&str]| Programs { rules: texts.iter().map(|text| Rule::parse(text).unwrap()).collect(), ..Programs::default() };
+        let tool = program(r"C:\Tools\help.exe");
+        assert!(!rules(&["hide name:help"]).wants_details(&tool));
+        assert!(rules(&[r"hide icon:none +path:\Tools\"]).wants_details(&tool) && !rules(&[r"hide icon:none +path:\Games\"]).wants_details(&tool));
+        assert!(!rules(&["hide description:viewer", "show name:help"]).wants_details(&tool), "a later rule decides");
+        assert!(rules(&["show name:help", "hide description:viewer"]).wants_details(&tool));
+        let mut marked = rules(&["hide icon:none"]);
+        marked.set_mark(&tool.path, Some(true));
+        assert!(!marked.wants_details(&tool));
     }
 
     #[test]

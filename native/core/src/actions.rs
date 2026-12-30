@@ -122,6 +122,21 @@ impl ActionRegistry {
         Some((action.name, value))
     }
 
+    /// The actions that run without a value, sorted by name.
+    pub fn names_without_values(&self) -> Vec<&'static str> {
+        self.actions.values().map(|registered| &registered.action).filter(|action| action.params.iter().all(|param| param.default.is_some())).map(|action| action.name).collect()
+    }
+
+    /// True when the text runs this action with only its defaults.
+    pub fn is_default_call(&self, text: &str, name: &str) -> bool {
+        let call = parse_call(text);
+        let Some(registered) = self.actions.get(&call.name.to_ascii_lowercase()).filter(|_| call.name.eq_ignore_ascii_case(name)) else {
+            return false;
+        };
+        let (values, problems) = bind(registered.action.name, &call.arguments, &registered.action.params);
+        problems.is_empty() && registered.action.params.iter().zip(&values).all(|(param, value)| value.is_none() || value.as_deref() == param.default)
+    }
+
     pub fn run(&self, text: &str, trigger: &Trigger) -> ActionResult {
         let call = parse_call(text);
         let Some(registered) = self.actions.get(&call.name.to_ascii_lowercase()) else {

@@ -15,7 +15,7 @@
 <div class="programs-page">
   <header class="page-header">
     <h1>Programs</h1>
-    <p>The programs for the search. New programs show at once, unless a rule or a folder hides them. The search window itself is not ready yet.</p>
+    <p>The programs that the search of the workspace overview finds. New programs show at once, unless a rule or a folder hides them.</p>
   </header>
   {#if model.state?.problem}
     <div class="programs-problem" role="alert"><p class="programs-error">{model.state.problem}</p><Button text="Try again" onclick={() => void model.load()} /></div>

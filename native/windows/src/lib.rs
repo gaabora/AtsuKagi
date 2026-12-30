@@ -37,6 +37,7 @@ pub mod overview_window;
 mod own_keys;
 pub mod page_window;
 mod program_icons;
+pub mod program_search;
 pub mod programs;
 mod programs_host;
 pub mod quick_panel;
