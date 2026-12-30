@@ -3,5 +3,8 @@
   "private": true,
   "scripts": {
     "dev": "bun run includes/ui/dev/server.ts"
+  },
+  "devDependencies": {
+    "sharp": "^0.35.6"
   }
 }
