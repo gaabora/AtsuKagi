@@ -3,8 +3,8 @@ import type { HostResult } from "../host/HostBridge";
 import { exampleActionProblems } from "../host/actionCheck";
 import type { CatalogAction } from "../actions/actionForm";
 import type { DeviceHost } from "./host";
-import { emptyProfile, type DeviceProfile } from "./profile";
-import type { Assignment, DeviceGroup, DeviceState, DiagnosticsRow } from "./types";
+import { emptyProfile, gestureOf, type DeviceProfile } from "./profile";
+import type { Assignment, DeviceGroup, DeviceState, DiagnosticsRow, Gesture } from "./types";
 
 export const DEVICE_SCENARIOS = ["default", "k20", "empty"] as const;
 export type DeviceScenario = (typeof DEVICE_SCENARIOS)[number];
@@ -103,6 +103,7 @@ export class ExampleDeviceHost implements DeviceHost {
       case "StopAll": this.stopEditing(); state.groups.forEach(entry => this.running(entry, false)); return this.say("All devices stopped.");
       case "SetOwnKeys": if (!this.chosen?.inputs.some(input => input.isRunning)) return "Click Start first: this option belongs to a running device with keys."; this.chosen.hasOwnKeys = args[0] === true; return this.say(this.chosen.hasOwnKeys ? "The key combinations and media keys of this device are only for Haribol while it runs." : "All keys of this device reach all programs again.");
       case "EditAssignment": return this.edit(text(0), text(1));
+      case "SetGesture": return this.setGesture(text(0) as Gesture);
       case "SaveAssignment": return this.saveAssignment(text(0));
       case "RemoveAssignment": this.saved[state.selected] = (this.saved[state.selected] ?? []).filter(entry => entry.path !== args[0] || entry.key !== args[1]); return this.say("Saved.");
       case "StopEditing": this.stopEditing(); return this.say("Editing ended. Click Start to use the actions.");
@@ -152,6 +153,14 @@ export class ExampleDeviceHost implements DeviceHost {
       this.state.lastInput = learned.label;
       Object.assign(this.state.assignment, { path: this.chosen!.inputs[0]!.path, ...learned });
     }, LEARN_MS);
+    return "";
+  }
+
+  private setGesture(gesture: Gesture): string {
+    const open = this.state.assignment, old = gestureOf(open?.key ?? "");
+    if (!open || !old) return "Only a single button can be held or pressed twice.";
+    const name = open.label.replace(/, (held|double press)$/, "");
+    Object.assign(open, { key: open.key.replace(/\w+$/, gesture), label: name + { press: "", hold: ", held", double: ", double press" }[gesture] });
     return "";
   }
 

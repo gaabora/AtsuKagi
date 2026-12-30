@@ -25,6 +25,9 @@ export interface DeviceGroup {
 
 export interface Assignment { path: string; key: string; label: string; action: string; problem: string; similar: string }
 
+/** How the user presses the button of an assignment. */
+export type Gesture = "press" | "hold" | "double";
+
 /** key and label are empty while the page waits for a button of the device. */
 export interface OpenAssignment { path: string; key: string; label: string; note: string }
 export interface OpenProfile { path: string; isReading: boolean; isMismatch: boolean; canEditFields: boolean; preview: string; reportId: number; axis: string; axisLabel: string }

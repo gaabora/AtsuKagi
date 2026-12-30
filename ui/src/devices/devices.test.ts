@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createSettingsDevData } from "../host/fixtures";
 import { isOk } from "../host/HostBridge";
 import { ExampleDeviceHost } from "./ExampleDeviceHost";
-import { axisSources, bitPlace, canBeOwn, emptyProfile, fieldAt, newAxis, newField, newRuleId, ruleWords } from "./profile";
+import { axisSources, bitPlace, canBeOwn, emptyProfile, fieldAt, gestureOf, newAxis, newField, newRuleId, ruleWords } from "./profile";
 import { DeviceStore } from "./store.svelte";
 
 globalThis.document ??= { hidden: false } as Document;
@@ -69,6 +69,12 @@ describe("device store", () => {
     await store.call("StopDevice");
     expect(store.group).toMatchObject({ hasOwnKeys: true, areKeysHeld: false });
     expect(["Custom.Chord_Win_D.press", "HID.R03.P000C.L0000.U0223.press", "Key.SC001E.VK41.E0.press", "Custom.Dial.press"].map(canBeOwn)).toEqual([true, true, false, false]);
+  });
+
+  test("only a single button has a gesture to choose", async () => {
+    expect(["K20.Button01.press", "K20.Button01.hold", "Custom.Chord_Win_D.double", "K20.WheelPositive.step", "K20.Button01+K20.Button02.press", ""].map(gestureOf)).toEqual(["press", "hold", "double", undefined, undefined, undefined]);
+    const { store } = await open();
+    expect(isOk(await store.call("SetGesture", "hold"))).toBe(false);
   });
 
   test("RemapKeyTo is called Send a key for a device", async () => {

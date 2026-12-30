@@ -3,6 +3,7 @@
 
 use crate::action_text::{bind, parse_call, quote_if_needed, write_call};
 use crate::actions::ActionRegistry;
+use crate::device_gestures::{is_gesture, Gestures};
 use crate::device_input::{path_key, Control};
 use crate::device_profile::{ending, hid_parts, is_control_name, upper_hex, Profile};
 use crate::json::{object, Json};
@@ -43,6 +44,7 @@ impl Source {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Record {
     pub source: Source,
+    /// The gestures too. In the file they are in a field of their own: the AutoHotkey version ignores it, and drops it when it saves the input.
     pub bindings: BTreeMap<String, Json>,
     pub profile: Profile,
     /// The programs do not get the key combinations and the media keys of this input (`device_own_keys`). The AutoHotkey version ignores this field and drops it when it saves the input.
@@ -281,6 +283,7 @@ pub struct Bindings {
     /// The file is damaged. Nothing is saved over it and no action runs.
     pub load_error: Option<String>,
     enabled: BTreeMap<String, Source>,
+    gestures: Gestures,
     waiting: VecDeque<Request>,
     pub status: String,
 }
@@ -291,6 +294,17 @@ fn read_records(file: &Json) -> Result<Records, String> {
         match bindings.iter().find(|(key, action)| !is_trigger(key) || !is_action(action)) {
             Some((key, _)) => Err(format!("Invalid device binding: {key}")),
             None => Ok(bindings.iter().cloned().collect()),
+        }
+    };
+    let gestures_of = |record: &Json| -> Result<BTreeMap<String, Json>, String> {
+        let gestures = match record.get("gestures") {
+            None => return Ok(BTreeMap::new()),
+            Some(Json::Object(gestures)) => gestures,
+            Some(_) => return Err("Invalid saved device".to_string()),
+        };
+        match gestures.iter().find(|(key, action)| !is_gesture(key) || !is_action(action)) {
+            Some((key, _)) => Err(format!("Invalid device gesture: {key}")),
+            None => Ok(gestures.iter().cloned().collect()),
         }
     };
     match (file.number_of("schemaVersion"), file.get("devices")) {
@@ -310,7 +324,9 @@ fn read_records(file: &Json) -> Result<Records, String> {
                 return Err("Saved device path does not match".to_string());
             }
             let profile = record.get("profile").map_or(Ok(Profile::default()), Profile::read)?;
-            Ok((key.clone(), Record { source, bindings: bindings_of(record)?, profile, has_own_keys: record.get("ownKeys").and_then(Json::bool) == Some(true) }))
+            let mut bindings = bindings_of(record)?;
+            bindings.extend(gestures_of(record)?);
+            Ok((key.clone(), Record { source, bindings, profile, has_own_keys: record.get("ownKeys").and_then(Json::bool) == Some(true) }))
         }).collect(),
         _ => Err("Invalid device bindings file version".to_string()),
     }
@@ -318,7 +334,11 @@ fn read_records(file: &Json) -> Result<Records, String> {
 
 fn write_records(records: &Records) -> Json {
     let devices = records.iter().map(|(key, record)| {
-        let mut parts = vec![("target".to_string(), record.source.json()), ("bindings".to_string(), Json::Object(record.bindings.iter().map(|(key, action)| (key.clone(), action.clone())).collect())), ("profile".to_string(), record.profile.json())];
+        let (gestures, bindings): (Vec<_>, Vec<_>) = record.bindings.iter().map(|(key, action)| (key.clone(), action.clone())).partition(|(key, _)| is_gesture(key));
+        let mut parts = vec![("target".to_string(), record.source.json()), ("bindings".to_string(), Json::Object(bindings)), ("profile".to_string(), record.profile.json())];
+        if !gestures.is_empty() {
+            parts.push(("gestures".to_string(), Json::Object(gestures)));
+        }
         if record.has_own_keys {
             parts.push(("ownKeys".to_string(), true.into()));
         }
@@ -334,7 +354,7 @@ impl Bindings {
             Err(problem) => (Records::new(), Some(problem)),
         };
         let status = load_error.as_ref().map_or_else(|| "Actions are off.".to_string(), |problem| format!("Cannot load bindings. {problem}"));
-        Bindings { store, records, load_error, enabled: BTreeMap::new(), waiting: VecDeque::new(), status }
+        Bindings { store, records, load_error, enabled: BTreeMap::new(), gestures: Gestures::default(), waiting: VecDeque::new(), status }
     }
 
     pub fn place(&self) -> String {
@@ -396,7 +416,7 @@ impl Bindings {
     pub fn save_binding(&mut self, source: &Source, key: &str, action: Option<Json>) -> Result<(), String> {
         self.disable("Assignments changed. Click Start when ready.");
         let mut record = self.record_for(source)?;
-        if !is_trigger(key) {
+        if !is_trigger(key) && !is_gesture(key) {
             return Err("Press a device button or turn a wheel first".to_string());
         }
         match action {
@@ -417,7 +437,8 @@ impl Bindings {
     pub fn save_profile(&mut self, source: &Source, profile: Profile) -> Result<(), String> {
         let mut record = self.record_for(source)?;
         self.disable_source("Profile changed. Click Start to use it.", &source.path);
-        record.bindings.retain(|key, _| !key.starts_with("Custom.") && !key.starts_with("Axis.") || key.starts_with(CHORD) || profile.label(key).is_some());
+        let is_kept = |key: &str| !key.starts_with("Custom.") && !key.starts_with("Axis.") || key.starts_with(CHORD) || profile.label(key).is_some();
+        record.bindings.retain(|key, _| key.split('+').all(is_kept));
         record.profile = profile;
         self.save(record)
     }
@@ -438,6 +459,7 @@ impl Bindings {
 
     pub fn disable(&mut self, reason: &str) {
         self.enabled.clear();
+        self.gestures.clear();
         self.waiting.clear();
         self.status = reason.to_string();
     }
@@ -446,22 +468,44 @@ impl Bindings {
     pub fn disable_source(&mut self, reason: &str, path: &str) {
         let key = path_key(path);
         self.enabled.remove(&key);
+        self.gestures.forget(&key);
         self.waiting.retain(|request| path_key(&request.source.path) != key);
         self.status = reason.to_string();
     }
 
-    /// Puts the action of a control into the queue. Nothing runs here.
+    /// Puts the actions of a control into the queue. Nothing runs here.
     pub fn queue(&mut self, control: &Control, source: &Source) {
         if control.reset.is_some() || !self.is_source_enabled(&source.path) || !self.fits(source) || control.path != source.path {
             return;
         }
-        let key = control.trigger();
+        let path = path_key(&source.path);
+        let Some(record) = self.records.get(&path) else { return };
+        for key in self.gestures.on_control(&path, control, &record.bindings) {
+            self.add(key, source, control.tick);
+        }
+    }
+
+    /// Puts the actions of the gestures whose time is over into the queue.
+    pub fn wake(&mut self, tick: u64) {
+        for (path, key) in self.gestures.due(tick) {
+            if let Some(source) = self.enabled.get(&path).cloned() {
+                self.add(key, &source, tick);
+            }
+        }
+    }
+
+    /// The time when `wake` has work next.
+    pub fn next_wake(&self) -> Option<u64> {
+        self.gestures.next()
+    }
+
+    fn add(&mut self, key: String, source: &Source, tick: u64) {
         let Some(action) = self.record(&source.path).and_then(|record| record.bindings.get(&key)).cloned() else { return };
         if self.waiting.len() >= QUEUE_LIMIT {
             self.disable("Action queue is full. Actions stopped; enable them again when ready.");
             return;
         }
-        self.waiting.push_back(Request { key, action, source: source.clone(), tick: control.tick });
+        self.waiting.push_back(Request { key, action, source: source.clone(), tick });
     }
 
     /// The next action. `source_of` gives the input that runs now at a path.
@@ -642,6 +686,32 @@ mod tests {
         let read = Bindings::new(Box::new(store));
         assert!(read.record("INPUT-A").is_some_and(|record| record.has_own_keys && record.bindings.contains_key(&chord)));
         assert!(!read.record("INPUT-B").unwrap().has_own_keys);
+    }
+
+    #[test]
+    fn gestures_have_their_own_field_in_the_file_and_run_from_the_queue() {
+        let (mut bindings, store) = two_inputs();
+        assert!(!store.file.borrow().as_ref().unwrap().write().contains("gestures"));
+        for key in ["K20.Button01.hold", "K20.Button01+K20.Button02.press"] {
+            bindings.save_binding(&source("INPUT-A"), key, Some(action("TestAction"))).unwrap();
+        }
+        let file = store.file.borrow().clone().unwrap();
+        let record = file.get("devices").and_then(|devices| devices.get("INPUT-A")).unwrap();
+        let names = |field: &str| match record.get(field) {
+            Some(Json::Object(entries)) => entries.iter().map(|(key, _)| key.clone()).collect::<Vec<_>>(),
+            _ => Vec::new(),
+        };
+        assert_eq!((names("bindings"), names("gestures")), (vec![KEY.to_string()], vec!["K20.Button01+K20.Button02.press".to_string(), "K20.Button01.hold".to_string()]));
+        assert_eq!(Bindings::new(Box::new(store)).records(), bindings.records());
+        bindings.enable(&source("INPUT-A"), &|_| true).unwrap();
+        bindings.queue(&press("INPUT-A", 100), &source("INPUT-A"));
+        assert_eq!((bindings.waiting(), bindings.next_wake()), (0, Some(600)));
+        bindings.wake(2000);
+        assert_eq!(bindings.take_next(&same, 2001).unwrap().key, "K20.Button01.hold");
+        bindings.queue(&Control::new("INPUT-A", 2100, "K20.Button01", State::Release, 0), &source("INPUT-A"));
+        bindings.queue(&press("INPUT-A", 2200), &source("INPUT-A"));
+        bindings.disable_source("Input stopped", "INPUT-A");
+        assert_eq!(bindings.next_wake(), None);
     }
 
     #[test]

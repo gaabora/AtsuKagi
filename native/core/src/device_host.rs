@@ -3,6 +3,7 @@
 
 use crate::actions::{Action, ActionRegistry, Module};
 use crate::device_bindings::{action_name, action_text, control_label, is_trigger, saved_action, similar_action, Bindings, Request, Source};
+use crate::device_gestures::{gesture_label, is_gesture, with_gesture};
 use crate::device_input::{hex, is_modifier_control, path_key, BackendEvent, Control, Device, DeviceBackend, DeviceKind, InputEvent, Inventory, Route, State};
 use crate::device_k20::K20Mode;
 use crate::device_profile::{button_candidates, Profile};
@@ -25,8 +26,8 @@ const CANDIDATES_SHOWN: usize = 16;
 enum Editing {
     #[default]
     None,
-    /// An assignment. An empty key waits for a button of the selected device.
-    Assignment { path: String, key: String, note: String },
+    /// An assignment. An empty key waits for a button of the selected device. `held` is the learned button while it is still down: another control now makes a combination.
+    Assignment { path: String, key: String, held: String, note: String },
     Profile { path: String, samples: [Option<Vec<u8>>; 4] },
     Protection,
 }
@@ -366,9 +367,15 @@ impl DeviceInputHost {
             if is_start {
                 self.last_input = Some((control.path.clone(), control.trigger()));
             }
-            if let Editing::Assignment { path, key, note } = &mut self.editing {
+            if let Editing::Assignment { path, key, held, note } = &mut self.editing {
                 if key.is_empty() && is_start {
                     (*path, *key, *note) = (control.path.clone(), control.trigger(), String::new());
+                    *held = if control.state == State::Press { control.id.clone() } else { String::new() };
+                } else if !held.is_empty() && *path == control.path && is_start {
+                    *key = format!("{held}+{}", control.trigger());
+                    held.clear();
+                } else if *path == control.path && *held == control.id {
+                    held.clear();
                 } else if key.is_empty() && control.state == State::Value {
                     *note = "This control reports a position, so it needs an axis rule in Profiles. Press a button or turn a wheel.".to_string();
                 }
@@ -377,8 +384,14 @@ impl DeviceInputHost {
         self.bindings.queue(control, source);
     }
 
+    /// The milliseconds until a gesture has its next step without an event of the device. Then the program calls `next_action`.
+    pub fn next_wake(&self) -> Option<u64> {
+        self.bindings.next_wake().map(|time| time.saturating_sub(self.backend.now()))
+    }
+
     /// The next action that a device asked for. The program runs it with `action_text` and gives the result to `finished`.
     pub fn next_action(&mut self) -> Option<Request> {
+        self.bindings.wake(self.backend.now());
         if self.bindings.waiting() == 0 {
             return None;
         }
@@ -409,7 +422,8 @@ impl DeviceInputHost {
     }
 
     fn label(&self, path: &str, key: &str) -> String {
-        self.bindings.record(path).and_then(|record| record.profile.label(key)).unwrap_or_else(|| control_label(key, &|scan, code, side| self.backend.key_label(scan, code, side)))
+        let label = |key: &str| self.bindings.record(path).and_then(|record| record.profile.label(key)).unwrap_or_else(|| control_label(key, &|scan, code, side| self.backend.key_label(scan, code, side)));
+        gesture_label(key, &label)
     }
 
     fn selected_members(&self) -> Vec<Device> {
@@ -464,12 +478,20 @@ impl DeviceInputHost {
             }
         } else {
             self.ready_source(path)?;
-            if !is_trigger(key) {
+            if !is_trigger(key) && !is_gesture(key) {
                 return Err("This is not a button or a wheel step.".to_string());
             }
         }
         self.lock_actions("Editing an assignment. Actions are stopped.");
-        self.editing = Editing::Assignment { path: path.to_string(), key: key.to_string(), note: String::new() };
+        self.editing = Editing::Assignment { path: path.to_string(), key: key.to_string(), held: String::new(), note: String::new() };
+        Ok(())
+    }
+
+    /// The user chooses if the learned button acts when it is pressed, held or pressed twice.
+    fn set_gesture(&mut self, gesture: &str) -> Result<(), String> {
+        let Editing::Assignment { key, held, .. } = &mut self.editing else { return Err("No assignment is open.".to_string()) };
+        *key = with_gesture(key, gesture).ok_or("Only a single button can be held or pressed twice.")?;
+        held.clear();
         Ok(())
     }
 
@@ -634,6 +656,7 @@ impl DeviceInputHost {
                 Ok(done(()))
             }
             "EditAssignment" => self.edit_assignment(text(0), text(1)).map(done),
+            "SetGesture" => self.set_gesture(text(0)).map(done),
             "SaveAssignment" => self.save_assignment(text(0), registry).map(done),
             "RemoveAssignment" => self.change_binding(text(0), text(1), None).map(done),
             "SetOwnKeys" => self.save_own_keys(is_yes(0)).map(done),
@@ -756,7 +779,7 @@ impl DeviceInputHost {
         ];
         match &self.editing {
             Editing::None => {}
-            Editing::Assignment { path, key, note } => state.push(("assignment".to_string(), object([("path", path.as_str().into()), ("key", key.as_str().into()), ("label", if key.is_empty() { String::new() } else { self.label(path, key) }.into()), ("note", note.as_str().into())]))),
+            Editing::Assignment { path, key, note, .. } => state.push(("assignment".to_string(), object([("path", path.as_str().into()), ("key", key.as_str().into()), ("label", if key.is_empty() { String::new() } else { self.label(path, key) }.into()), ("note", note.as_str().into())]))),
             Editing::Profile { path, .. } => state.push(("profile".to_string(), self.preview(path))),
             Editing::Protection => state.push(("protection".to_string(), object([("status", self.protection.status.as_str().into()), ("isStarted", self.protection.is_started().into()), ("isConfirmed", self.protection.is_confirmed().into())]))),
         }
@@ -959,6 +982,57 @@ mod tests {
         assert_eq!(request.key, PRESS);
         scene.host.finished(&request, "ShowDeviceInput", None);
         assert!(scene.store.file.borrow().as_ref().unwrap().write().contains(PRESS));
+    }
+
+    #[test]
+    fn a_learned_button_can_wait_for_a_hold() {
+        let mut scene = Scene::with_devices("hold");
+        scene.assign();
+        assert!(scene.call("SetGesture", &["hold".into()]).text_of("error").contains("No assignment"));
+        scene.ok("EditAssignment", &["".into(), "".into()]);
+        assert!(scene.call("SetGesture", &["hold".into()]).text_of("error").contains("single button"));
+        scene.input(key_event(KEYS, true, 0, 1));
+        scene.ok("SetGesture", &["hold".into()]);
+        scene.input(key(0x42, "B", true));
+        assert_eq!(scene.state().get("assignment").unwrap().text_of("label"), "A, held", "the chosen gesture stays");
+        scene.input(key(0x42, "B", false));
+        scene.input(key_event(KEYS, false, 0, 2));
+        scene.ok("SaveAssignment", &["PauseDeviceInput".into()]);
+        assert_eq!(scene.host.next_wake(), None);
+        scene.input(key_event(KEYS, true, 0, 0));
+        assert_eq!((scene.host.next_action(), scene.host.next_wake()), (None, Some(500)));
+        scene.backend.clock.set(501);
+        assert_eq!(scene.host.next_action().unwrap().key, "Key.SC001E.VK41.E0.hold");
+        scene.ok("RemoveAssignment", &[KEYS.into(), "Key.SC001E.VK41.E0.hold".into()]);
+        assert_eq!(scene.state().get("assignments").and_then(Json::list).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_second_button_during_the_first_one_makes_a_combination() {
+        let mut scene = Scene::with_devices("combination");
+        scene.ok("Select", &["one".into()]);
+        scene.ok("Start", &[]);
+        scene.ok("EditAssignment", &["".into(), "".into()]);
+        scene.input(key_event(KEYS, true, 0, 1));
+        scene.input(key(0x42, "B", true));
+        scene.input(key(0x43, "C", true));
+        assert_eq!(scene.state().get("assignment").unwrap().text_of("label"), "A + Key 42");
+        for event in [key(0x43, "C", false), key(0x42, "B", false), key_event(KEYS, false, 0, 11)] {
+            scene.input(event);
+        }
+        scene.ok("SaveAssignment", &["ShowDeviceInput".into()]);
+        scene.input(key(0x42, "B", true));
+        assert_eq!(scene.host.next_action(), None, "the second button alone does nothing");
+        scene.input(key(0x42, "B", false));
+        scene.input(key_event(KEYS, true, 0, 12));
+        scene.input(key(0x42, "B", true));
+        assert_eq!(scene.host.next_action().unwrap().key, "Key.SC001E.VK41.E0+Key.SC0042.VK42.E1.press");
+        // After the release of the first button another button is no part of a combination.
+        scene.ok("EditAssignment", &["".into(), "".into()]);
+        for event in [key(0x42, "B", false), key_event(KEYS, false, 0, 13), key_event(KEYS, true, 0, 14), key_event(KEYS, false, 0, 15), key(0x42, "B", true)] {
+            scene.input(event);
+        }
+        assert_eq!(scene.state().get("assignment").unwrap().text_of("label"), "A");
     }
 
     fn key(code: u16, name: &str, is_pressed: bool) -> InputEvent {

@@ -1,4 +1,5 @@
 // The profile of one input as the page edits it: fields (which bits of a report are a button or a value) and axis rules (how a position becomes steps or presses).
+import type { Gesture } from "./types";
 // The core checks each change (CheckProfile, native/core/src/device_profile.rs). This file only makes new rules and words.
 
 export type FieldKind = "button" | "relative" | "absolute";
@@ -43,6 +44,9 @@ export function axisSources(profile: DeviceProfile, live: { axis: string; axisLa
 
 /** The place of a bit in words. Byte 0 is the number of the report. */
 /** A key combination or a media key: the controls that a device can keep for Haribol. */
+/** press, hold or double of a single button. Undefined for a wheel and for a combination. */
+export const gestureOf = (key: string): Gesture | undefined => /^[^+]+\.(press|hold|double)$/.exec(key)?.[1] as Gesture | undefined;
+
 export const canBeOwn = (key: string): boolean => key.startsWith("Custom.Chord_") || /^HID\.R\w+\.P000C\./.test(key);
 
 export const bitPlace = (offset: number) => `byte ${Math.floor(offset / 8)}, bit ${offset % 8}`;

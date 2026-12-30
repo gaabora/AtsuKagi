@@ -43,6 +43,9 @@ async function checkAssignments(page: Page): Promise<void> {
   await waitFor(() => has(page, node("[data-assignment-editor]")), "assignment editor");
   check(await isDisabled(page, "[data-save]") && /Press a button/.test(await page.eval(`${node(".learned")}.textContent`)), "Assignment: it waits for a button and cannot be saved");
   await waitFor(() => page.eval<boolean>(`/Button 2/.test(${node(".learned")}.textContent)`), "learned button");
+  await page.click(segment("How you press the button", "hold"), "Assignment: hold");
+  await waitFor(() => page.eval<boolean>(`/Button 2, held/.test(${node(".learned")}.textContent) && /half a second/.test(${node("[data-assignment-editor]")}.textContent)`), "held button");
+  await shot(page, "12-gesture");
   await page.click(node('[data-assignment-editor] .ui-dropdown'), "Assignment: action list");
   await page.click(`[...document.querySelectorAll('[role="listbox"] [role="option"]')].find(option => /Send a key/.test(option.textContent)) ?? document.querySelector('[role="listbox"] [role="option"]')`, "Assignment: Send a key");
   await sleep(200);

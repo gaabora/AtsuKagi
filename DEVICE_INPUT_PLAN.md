@@ -275,7 +275,7 @@ Do not offer a blocking or PnP takeover mode until recovery works for that backe
 
 ## Future output and platforms
 
-- Start gestures with explicit rules for tap, hold, double tap, button chords, and dial movement. Add only the gesture types needed by real devices.
+- ✅ (Rust version: hold, double press and combinations; a dial step can end a combination) Start gestures with explicit rules for tap, hold, double tap, button chords, and dial movement. Add only the gesture types needed by real devices.
 - MIDI input becomes internal controls: Note On/Off, CC, and other supported messages. Handle Note On with zero velocity as Note Off. Keep channel and endpoint identity.
 - MIDI output is separate from input. A virtual MIDI port and a virtual HID keyboard are different features. Prevent routes that feed output back into themselves and release held notes when a route stops.
 - Sending a key to an app and creating a visible virtual keyboard are separate operations. Add OS devices only when an output use case needs them.
@@ -292,7 +292,7 @@ Do not offer a blocking or PnP takeover mode until recovery works for that backe
 2. **Create internal controls:** ✅ Add standard controls, vendor bit fields, editable profiles, axis rules, OS physical grouping, and several active sources. Implementation is present; manual checks remain for real packets, axis rules, parallel devices, source isolation, and disconnect recovery.
 3. **Run actions:** ✅ Connect K20 and standard controls to central actions with saved per-device records. Basic K20 use is confirmed. Check generic paths and version 1 data conversion. Check that the main keyboard cannot trigger another device's assignments. Check suspend and failure cleanup.
 4. **Add safe blocking where supported:** Physical grouping and the primary-keyboard proof are implemented as preparation only. Ordinary-key suppression is not implemented. Resolve the driver dependency, then add the helper, trial restore, and a verified fail-open backend. Check UAC cancel, owner/helper failure, primary unplug, target unplug, reconnect, and sleep before enabling normal use.
-5. **Add gestures and MIDI:** add the requested gesture rules, MIDI input, and output adapters. Check press/release and note cleanup, loops, and device loss.
+5. **Add gestures and MIDI:** (✅ gestures, Rust version; MIDI and output adapters are open) add the requested gesture rules, MIDI input, and output adapters. Check press/release and note cleanup, loops, and device loss.
 6. **Add native backends:** move the shared model to C++ or Rust and add each OS adapter with clear capability reporting. Reuse saved control names and binding behavior where their meaning is the same. The model and the Windows adapter are in the Rust core `native/`, with a Svelte page in `ui/src/devices/`; the plan for macOS and Linux is under "Device input backends" in `native/AGENTS.md`.
 
 ## Technical references

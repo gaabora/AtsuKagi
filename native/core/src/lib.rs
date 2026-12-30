@@ -18,6 +18,7 @@ pub mod control_surface;
 pub mod cron;
 pub mod descriptions;
 pub mod device_bindings;
+pub mod device_gestures;
 pub mod device_host;
 pub mod device_input;
 pub mod device_own_keys;

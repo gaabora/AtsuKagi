@@ -38,13 +38,15 @@ pub struct DevicePage {
     is_suspended: bool,
     window: Option<PageWindow>,
     descriptions: Option<Descriptions>,
+    /// The end of the running wait for a gesture.
+    wakes_at: Option<Instant>,
     /// False only in the self test.
     pub is_shown: bool,
 }
 
 impl DevicePage {
     pub fn new(config_path: &str, places: Option<PagePlaces>, sender: mpsc::Sender<InputMessage>, is_running: Box<dyn Fn(&str) -> bool>) -> DevicePage {
-        DevicePage { config_path: PathBuf::from(config_path), places, sender, is_running, host: None, is_suspended: false, window: None, descriptions: None, is_shown: true }
+        DevicePage { config_path: PathBuf::from(config_path), places, sender, is_running, host: None, is_suspended: false, window: None, descriptions: None, wakes_at: None, is_shown: true }
     }
 
     fn beside_config(&self, name: &str) -> PathBuf {
@@ -127,6 +129,24 @@ impl DevicePage {
         if host.has_actions() {
             let _ = self.sender.send(InputMessage::DeviceActions);
         }
+        self.wait_for_gesture();
+    }
+
+    /// A held button and the time after a short press send no event, so a thread tells when the gesture has its next step.
+    fn wait_for_gesture(&mut self) {
+        let Some(wait) = self.host.as_ref().and_then(DeviceInputHost::next_wake) else { return };
+        // The clock of the device events has steps of 16 ms, so a wait of 0 must not send messages without a pause.
+        let wait = Duration::from_millis(wait.max(5));
+        let now = Instant::now();
+        if self.wakes_at.is_some_and(|time| time > now && time <= now + wait) {
+            return;
+        }
+        self.wakes_at = Some(now + wait);
+        let sender = self.sender.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(wait);
+            let _ = sender.send(InputMessage::DeviceActions);
+        });
     }
 
     pub fn on_page(&mut self, event: PageEvent, registry: &ActionRegistry) -> Result<(), String> {

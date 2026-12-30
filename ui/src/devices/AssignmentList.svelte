@@ -3,14 +3,18 @@
   import { untrack } from "svelte";
   import Button from "@karatala/ui/UiButton.svelte";
   import Keycap from "@karatala/ui/UiKeycap.svelte";
+  import SegmentedControl from "@karatala/ui/UiSegmentedControl.svelte";
   import ActionEditor from "../actions/ActionEditor.svelte";
   import { actionWords, readAction } from "../actions/actionForm";
   import { isOk } from "../host/HostBridge";
   import { confirmation } from "../overlays/confirm.svelte";
   import { ICONS } from "./icons";
-  import { canBeOwn } from "./profile";
+  import { canBeOwn, gestureOf } from "./profile";
   import type { DeviceStore } from "./store.svelte";
-  import type { Assignment } from "./types";
+  import type { Assignment, Gesture } from "./types";
+
+  const GESTURES = [{ value: "press", label: "press" }, { value: "hold", label: "hold" }, { value: "double", label: "double press" }] as const;
+  const GESTURE_NOTES: Record<Gesture, string> = { press: "", hold: "Runs after the button is down for half a second. A short press then acts when you release the button.", double: "Runs at the second press. A single press then acts a short moment later." };
 
   let { store }: { store: DeviceStore } = $props();
   const open = $derived(store.state?.assignment);
@@ -27,6 +31,8 @@
   const replaced = $derived(open?.key && !openRow ? list.find(entry => rowOf(entry) === rowOf(open)) : undefined);
   /** The programs do not get the button itself. */
   const isOwn = $derived(!!open && !!store.group?.areKeysHeld && canBeOwn(open.key));
+  /** Only a new assignment has the choice: the row of a saved one belongs to its gesture. */
+  const gesture = $derived(open && !openRow ? gestureOf(open.key) : undefined);
   const isDirty = $derived(!!open && action !== startAction);
 
   async function edit(entry?: Assignment, next = entry?.action ?? ""): Promise<void> {
@@ -68,9 +74,13 @@
 {#snippet editor()}
   <div class="shortcut-editor" data-assignment-editor="">
     <div class="learned">
-      {#if open?.key}<Keycap large text={open.label} />{:else}<Keycap large tone="gray" pulsing text="?" /><span role="status">{open?.note || "Press a button of the device or turn its wheel."}</span>{/if}
+      {#if open?.key}<Keycap large text={open.label} />{:else}<Keycap large tone="gray" pulsing text="?" /><span role="status">{open?.note || "Press a button of the device or turn its wheel. For a combination, hold one button and use another."}</span>{/if}
       {#if open?.key}<Button variant="text" filled={false} title="Learn another button for this action" onclick={() => void store.call("EditAssignment", "", "")}>other button</Button>{/if}
     </div>
+    {#if gesture}
+      <div class="gesture"><SegmentedControl label="How you press the button" value={gesture} options={GESTURES} onChange={(next: Gesture) => void store.call("SetGesture", next)} /></div>
+      {#if GESTURE_NOTES[gesture]}<p class="note">{GESTURE_NOTES[gesture]}</p>{/if}
+    {/if}
     {#if replaced}<p class="note">This button already has an action: {words(replaced)}. Save replaces it.</p>{/if}
     <ActionEditor text={action} catalog={store.catalog} onChange={(text, missing) => { action = text; canSave = !missing.length && !!text; error = ""; }} onCheck={text => store.checkAction(text)} />
     {#if !isOwn && /^\s*RemapKeyTo\b/.test(action)}<p class="note">Windows still gets the own keys of this device too. Haribol cannot block them.</p>{/if}
@@ -112,6 +122,7 @@
   .note { margin: 2px 8px; color: var(--karatala-color-muted); font-size: var(--ui-font-small); }
   .problem { margin: 4px 8px; color: var(--delete); }
   .learned { display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 6px 8px; }
+  .gesture { padding: 0 8px 6px; }
   .row-problem { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; padding: 0 8px 4px; color: var(--delete); font-size: var(--ui-font-small); }
   .add { margin: 10px 0 0; }
 </style>
