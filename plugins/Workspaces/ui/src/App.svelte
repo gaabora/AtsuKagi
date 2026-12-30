@@ -99,6 +99,8 @@
   }
   /** The toolbar of a workspace as a part of its outline: as high as the outline, and up to the pictures, so it covers the round left corners of the outline. */
   const sideOf = (cell: Cell) => { const rect = workspaceToolsRect(cell); return { ...rect, top: rect.top - frameWidth, width: cell.rect.left - rect.left, height: rect.height + 2 * frameWidth }; };
+  /** The window with an outline: the dragged one, the one under the pointer, or the search result that Enter opens. */
+  const outlined = $derived(drag?.id ?? (target.id || (query.trim() ? goal : undefined)));
   /** The workspace of the goal, while the pointer is on a window or on an icon. */
   const goalWorkspace = $derived(target.id ? map?.items.find(item => item.id === goal)?.workspace : undefined);
   const box =(rect: Rect) => `left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px`;
@@ -300,12 +302,12 @@
         <!-- Always as wide as the room that the picture leaves, so no gap shows between a frame and its picture and nothing changes its size under the pointer. -->
         {@const width = frameWidth}
         <g clip-path={id === drag?.id ? undefined : `url(#cell-${workspace})`}>
-          <g class="frame" class:pinned class:last={active.has(id)} class:lit={target.workspace === workspace} class:goal={id === goal} class:bare={!framed} class:out={id !== goal && isOut(id)} mask={above.length ? `url(#window-${id})` : undefined}>
-            <!-- The frame itself is dark. A mark (last active, pinned) is a thin line at its outer edge, so not every window has a bright outline. Only the goal has the whole frame in its color. -->
+          <g class="frame" class:pinned class:last={active.has(id)} class:lit={target.workspace === workspace} class:goal={id === outlined} class:shade={Boolean(outlined) && id !== outlined && workspace === goalWorkspace} class:bare={!framed} class:out={id !== goal && isOut(id)} mask={above.length ? `url(#window-${id})` : undefined}>
+            <!-- Only the window under the pointer has an outline. The base is there to shade the other windows of its workspace, and for the variants of the look that draw a frame or thin marks (last active, pinned) on every window. -->
             <g class="base">{@render ring(rect, width)}</g>
-            {#if framed}{@render ring(rect, id === goal ? width : 2)}{/if}
+            {#if id === outlined}{@render ring(rect, width)}{:else if framed}<g class="thin">{@render ring(rect, 2)}</g>{/if}
             <!-- A pinned window that is also the last active one shows both colors. -->
-            {#if pinned && active.has(id) && id !== goal}<g class="mark">{@render ring(rect, 1)}</g>{/if}
+            {#if pinned && active.has(id) && id !== outlined}<g class="mark">{@render ring(rect, 1)}</g>{/if}
           </g>
         </g>
       {/each}
@@ -394,16 +396,18 @@
   section.swapped { background: color-mix(in srgb, var(--karatala-color-accent) 25%, transparent); }
   .name { position: absolute; z-index: 1; top: 0; left: 50%; max-width: 80%; padding: 0 12px 4px; overflow: hidden; border-radius: 0 0 8px 8px; background: var(--tab); color: #fff; text-overflow: ellipsis; white-space: pre; transform: translateX(-50%); }
   .frames { inset: 0; width: 100%; height: 100%; pointer-events: none; }
-  .frame { --mark: #aaa; fill: none; stroke: var(--overview-frame, #181818); transition: stroke 120ms; }
+  .frame { --mark: #aaa; fill: none; stroke: none; }
   .frame.lit { --mark: #fff; }
-  .frame.last, .mark { stroke: var(--mark); }
-  .frame.pinned { stroke: var(--pinned); }
-  .frame.bare { stroke: none; }
-  .frame .base { fill: none; stroke: var(--overview-frame, #181818); }
+  .frame .base { fill: rgb(0 0 0 / 0%); stroke: var(--overview-frame, transparent); transition: fill 180ms; }
   .frame.bare .base { stroke: none; }
+  .frame :is(.thin, .mark) { stroke-opacity: var(--overview-marks, 0); }
+  .frame.pinned .thin { stroke: var(--pinned); }
+  .frame.last .thin, .frame .mark { stroke: var(--mark); }
   .frame.goal { stroke: var(--overview-goal, var(--karatala-color-accent)); }
+  /* A variant of the look: the other windows of the workspace are darker while the pointer is on a window. */
+  .frame.shade .base { fill: rgb(0 0 0 / var(--overview-shade, 0%)); }
   /* The search leaves these out. */
-  .frame.out { fill: rgb(0 0 0 / 70%); }
+  .frame.out .base { fill: rgb(0 0 0 / 70%); }
   .label.out { opacity: .2; }
   .label { z-index: 1000; display: grid; justify-items: center; gap: 3px; width: max-content; max-width: 150px; }
   .icon { width: 32px; height: 32px; }

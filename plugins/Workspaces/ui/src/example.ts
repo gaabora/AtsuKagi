@@ -100,8 +100,10 @@ function drawPictures(desktops: Rect[], items: Item[]) {
 const variants: [string, string, [string, string][]][] = [
   ["Window buttons after", "--overview-tools-delay", [["300 ms", "300ms"], ["0", "0ms"], ["150", "150ms"], ["600", "600ms"]]],
   ["Hover menus after", "--overview-choices-delay", [["400 ms", "400ms"], ["0", "0ms"], ["200", "200ms"], ["800", "800ms"]]],
-  ["Window frames", "--overview-frame", [["dark", "#181818"], ["black", "#000"], ["gray", "#555"], ["glass", "rgb(255 255 255 / 22%)"]]],
-  ["Frame under the pointer", "--overview-goal", [["accent", ""], ["white", "#fff"], ["guide", "#2080dd"]]],
+  ["Frame of every window", "--overview-frame", [["none", ""], ["dark", "#181818"], ["gray", "#555"], ["glass", "rgb(255 255 255 / 22%)"]]],
+  ["Marks: last active, pinned", "--overview-marks", [["off", ""], ["on", "1"]]],
+  ["Frame under the pointer", "--overview-goal", [["accent", ""], ["white", "#fff"], ["guide", "#2080dd"], ["none", "transparent"]]],
+  ["Other windows darker", "--overview-shade", [["off", ""], ["25%", "25%"], ["40%", "40%"], ["55%", "55%"]]],
   ["Other workspaces dimmed", "--overview-dim", [["38%", "38%"], ["0", "0%"], ["20%", "20%"], ["55%", "55%"]]],
 ];
 const looksPanel = document.createElement("div");
