@@ -383,8 +383,10 @@ pub fn icon_pixels(icon: isize, size: i32) -> Option<Vec<u8>> {
 
 /// The picture of an icon of Windows, ready for a canvas, and a pale copy for a minimized window.
 pub struct IconPicture {
-    /// The icon that the picture came from.
+    /// The icon that the picture came from. 0 for an icon from a program file.
     pub icon: isize,
+    /// The width of the picture.
+    pub side: i32,
     pub image: isize,
     pub pale: isize,
     // The two images use these pixels, so they live as long as the images.
@@ -393,6 +395,39 @@ pub struct IconPicture {
 }
 
 impl IconPicture {
+    /// From the pixels of `icon_pixels`. A picture that is larger than `most` is made smaller once here, so each frame of the dock has less work.
+    pub fn from_pixels(mut pixels: Vec<u8>, side: i32, most: i32) -> Option<IconPicture> {
+        if side <= 0 || most <= 0 || pixels.len() != (side * side * 4) as usize {
+            return None;
+        }
+        start();
+        pixels.as_chunks_mut::<4>().0.iter_mut().for_each(|pixel| pixel.swap(0, 2));
+        let mut pale_pixels = pixels.clone();
+        pale_pixels.iter_mut().skip(3).step_by(4).for_each(|alpha| *alpha = (f64::from(*alpha) * 0.45) as u8);
+        let mut picture = IconPicture { icon: 0, side: side.min(most), image: 0, pale: 0, _pixels: pixels, _pale_pixels: pale_pixels };
+        unsafe {
+            GdipCreateBitmapFromScan0(side, side, side * 4, FORMAT_ARGB, picture._pixels.as_mut_ptr(), &mut picture.image);
+            GdipCreateBitmapFromScan0(side, side, side * 4, FORMAT_ARGB, picture._pale_pixels.as_mut_ptr(), &mut picture.pale);
+            if side > most {
+                for image in [&mut picture.image, &mut picture.pale] {
+                    let (mut small, mut graphics) = (0isize, 0isize);
+                    GdipCreateBitmapFromScan0(most, most, 0, FORMAT_ARGB, std::ptr::null_mut(), &mut small);
+                    if small == 0 || GdipGetImageGraphicsContext(small, &mut graphics) != 0 {
+                        GdipDisposeImage(small);
+                        continue;
+                    }
+                    GdipSetInterpolationMode(graphics, 7);
+                    GdipSetPixelOffsetMode(graphics, 4);
+                    GdipDrawImageRect(graphics, *image, 0.0, 0.0, most as f32, most as f32);
+                    GdipDeleteGraphics(graphics);
+                    GdipDisposeImage(*image);
+                    *image = small;
+                }
+            }
+        }
+        (picture.image != 0).then_some(picture)
+    }
+
     /// GDI+ loses the transparency of modern icons, so the pixels of an icon with transparency are read directly. Old icons have no transparency in their pixels: GDI+ is right for them.
     pub fn new(icon: isize) -> Option<IconPicture> {
         start();
@@ -400,11 +435,12 @@ impl IconPicture {
         if icon == 0 || unsafe { GetIconInfo(icon, &mut info) } == 0 {
             return None;
         }
-        let mut picture = IconPicture { icon, image: 0, pale: 0, _pixels: Vec::new(), _pale_pixels: Vec::new() };
+        let mut picture = IconPicture { icon, side: 0, image: 0, pale: 0, _pixels: Vec::new(), _pale_pixels: Vec::new() };
         unsafe {
             let mut bitmap: BitmapInfo = std::mem::zeroed();
             if info.color != 0 && GetObjectW(info.color, std::mem::size_of::<BitmapInfo>() as i32, &mut bitmap as *mut BitmapInfo as *mut std::ffi::c_void) != 0 && bitmap.bits_pixel == 32 && bitmap.width > 0 && bitmap.height > 0 {
                 let (width, height) = (bitmap.width, bitmap.height);
+                picture.side = width;
                 let mut header = BitmapHeader { size: 40, width, height: -height, planes: 1, bit_count: 32, ..BitmapHeader::default() };
                 let mut pixels = vec![0u8; (width * height * 4) as usize];
                 let screen = GetDC(0);

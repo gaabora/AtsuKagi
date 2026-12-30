@@ -33,6 +33,7 @@ pub mod hotkey_exclusions;
 pub mod hotkey_modes;
 pub mod hotkey_record;
 pub mod hotkey_settings;
+pub mod icon_file;
 pub mod input;
 pub mod json;
 pub mod keys;

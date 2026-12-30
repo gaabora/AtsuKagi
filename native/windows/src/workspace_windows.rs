@@ -179,7 +179,7 @@ pub(crate) fn process_of(hwnd: Hwnd) -> u32 {
 }
 
 /// The full path of the program of a window. Empty for a closed window and for a program that Windows does not let read.
-fn program_path(hwnd: Hwnd) -> String {
+pub(crate) fn program_path(hwnd: Hwnd) -> String {
     let process_id = process_of(hwnd);
     if process_id == 0 {
         return String::new();

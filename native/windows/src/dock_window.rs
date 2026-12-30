@@ -7,6 +7,7 @@ use crate::input::InputMessage;
 use crate::input_api::{GetAsyncKeyState, GetCurrentThreadId, PostThreadMessageW, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_QUIT};
 use crate::paint::{Canvas, IconPicture, WorkspacePicture};
 use crate::paint_api::*;
+use crate::program_icons::ProgramIcons;
 use crate::window_api::{CreateWindowExW, DestroyWindow, GetCursorPos, GetForegroundWindow, GetSystemMetrics, Point, PostMessageW, SendMessageTimeoutW, SetWindowPos, HWND_TOPMOST, SMTO_ABORTIFHUNG, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW};
 use crate::thumbnail::Thumbnail;
 use haribol_core::dock::{bounds_of, DockDrag, Spot, MIDDLE, fit_picture, mark_place, put_back_under, PREVIEW_DELAY_MS, menu_lines, DeskColor, MenuChoice, Edge, Entry, Frame, Layout, Look, Reveal, Settings, Step, BOUNCE_MS, LABEL_HEIGHT, LABEL_WIDTH, MARGIN};
@@ -14,6 +15,7 @@ use haribol_core::window_color::mix;
 use haribol_core::workspaces::{Monitor, WorkspaceWindows};
 use haribol_core::WindowId;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -318,7 +320,8 @@ struct Painter {
     layout: Option<Layout>,
     canvas: Option<Canvas>,
     frame: Option<Frame>,
-    icons: HashMap<WindowId, IconPicture>,
+    icons: HashMap<WindowId, Rc<IconPicture>>,
+    programs: ProgramIcons,
     /// The colors of the windows of the scene.
     colors: HashMap<WindowId, u32>,
     slide: Slide,
@@ -369,7 +372,7 @@ impl Drop for Card {
 impl Painter {
     fn new(hwnd: Hwnd, shared: Arc<Mutex<Shared>>, sender: mpsc::Sender<InputMessage>, shell_message: u32) -> Painter {
         let slide = Slide { from: 0.0, to: 0.0, start: Instant::now(), duration_ms: 0.0 };
-        Painter { hwnd, shared, sender, shell_message, scene: DockScene::default(), version: 0, reveal: Reveal::default(), layout: None, canvas: None, frame: None, icons: HashMap::new(), colors: HashMap::new(), slide, hover: 0.0, is_visible: false, painted: String::new(), mark: 0, marked: None, hovered: None, hovered_since: Instant::now(), card: None, thumbnails: HashMap::new(), peek: None, stack: Vec::new(), drag: None, moved: None, skips_click: false, raised_at: None }
+        Painter { hwnd, shared, sender, shell_message, scene: DockScene::default(), version: 0, reveal: Reveal::default(), layout: None, canvas: None, frame: None, icons: HashMap::new(), programs: ProgramIcons::start(unsafe { GetCurrentThreadId() }), colors: HashMap::new(), slide, hover: 0.0, is_visible: false, painted: String::new(), mark: 0, marked: None, hovered: None, hovered_since: Instant::now(), card: None, thumbnails: HashMap::new(), peek: None, stack: Vec::new(), drag: None, moved: None, skips_click: false, raised_at: None }
     }
 
     fn tell(&self, event: DockEvent) {
@@ -438,16 +441,37 @@ impl Painter {
         let used: Vec<WindowId> = self.scene.entries.iter().filter_map(|entry| entry.window).collect();
         self.icons.retain(|window, _| used.contains(window));
         self.colors = used.iter().map(|window| (*window, crate::window_colors::color_of(&self.scene.colors_file, *window))).collect();
+        self.read_icons();
+        self.sync_thumbnails();
+    }
+
+    /// The icon of each window: the one of its program in the size of the dock, or the one that the window tells. An icon that is not ready comes with `take_ready`.
+    fn read_icons(&mut self) {
+        // As large as an icon gets under the pointer.
+        let Some(side) = self.layout.as_ref().map(|layout| (f64::from(layout.size) * layout.grow).ceil() as i32) else {
+            return;
+        };
+        let used: Vec<WindowId> = self.scene.entries.iter().filter_map(|entry| entry.window).collect();
         for window in used {
+            let path = crate::workspace_windows::program_path(window as Hwnd);
+            // A window of a store app belongs to ApplicationFrameHost: its own icon is the right one.
+            let is_host = path.to_ascii_lowercase().ends_with("\\applicationframehost.exe");
+            if let Some(picture) = Some(&path).filter(|path| !path.is_empty() && !is_host).and_then(|path| self.programs.of(path, side)) {
+                self.icons.insert(window, picture);
+                continue;
+            }
+            // With a new size the old icon of the program stays until the new one is ready.
+            if self.icons.get(&window).is_some_and(|picture| picture.icon == 0) {
+                continue;
+            }
             let icon = icon_of(window);
             if self.icons.get(&window).is_none_or(|picture| picture.icon != icon) {
                 match IconPicture::new(icon) {
-                    Some(picture) => self.icons.insert(window, picture),
+                    Some(picture) => self.icons.insert(window, Rc::new(picture)),
                     None => self.icons.remove(&window),
                 };
             }
         }
-        self.sync_thumbnails();
     }
 
     /// Makes the layout of the scene and a canvas of its size. False without a monitor.
@@ -662,6 +686,10 @@ impl Painter {
     /// One look at the pointer and one frame. Answers true while something moves.
     fn step(&mut self) -> bool {
         self.read_scene();
+        if self.programs.take_ready() {
+            self.read_icons();
+            self.painted.clear();
+        }
         let hand = hand();
         self.look_at_drag(hand);
         let is_dragged = self.is_dragged();
@@ -780,10 +808,10 @@ impl Painter {
                     if !is_shown {
                         let side = icon.width.min(icon.height) * 0.55;
                         let middle = haribol_core::dock::Box { left: icon.left + (icon.width - side) / 2.0, top: icon.top + (icon.height - side) / 2.0, width: side, height: side };
-                        draw_window_icon(canvas, self.icons.get(&window), entry.minimized, &middle, side, text, color);
+                        draw_window_icon(canvas, self.icons.get(&window).map(Rc::as_ref), entry.minimized, &middle, side, text, color);
                     }
                 }
-                Some(window) => draw_window_icon(canvas, self.icons.get(&window), entry.minimized, &icon, *grown, text, color),
+                Some(window) => draw_window_icon(canvas, self.icons.get(&window).map(Rc::as_ref), entry.minimized, &icon, *grown, text, color),
             }
             if entry.focused {
                 let dot = layout.canvas_box(start + grown / 2.0 - 2.5, frame.away + pad / 2.0 - 2.5, 5.0, 5.0);
