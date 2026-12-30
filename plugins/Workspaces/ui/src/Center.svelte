@@ -85,7 +85,8 @@
   header :global(.ui-icon-button.ui-icon-button) { flex: none; width: 34px; height: 34px; }
   .search { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; height: 34px; padding: 0 8px 0 10px; border-radius: 8px; background: var(--karatala-color-field); color: var(--karatala-color-muted); }
   .search:focus-within { outline: 1px solid var(--karatala-color-accent); }
-  input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: none; background: transparent; color: var(--karatala-color-text); }
+  /* The box around the field has the outline. The shared style of text fields (a line at the bottom, its own corners and background) is stronger than a rule of this file, so it needs !important here. */
+  input { flex: 1; min-width: 0; height: 100%; padding: 0 !important; border: 0 !important; border-radius: 0 !important; outline: none; background: transparent !important; color: var(--karatala-color-text); }
   .body { display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 8px; width: 100%; min-height: 0; overflow-y: auto; }
   h1 { max-height: 2.6em; margin: 0; overflow: hidden; font-size: 20px; font-weight: var(--ui-weight-strong); line-height: 1.3; overflow-wrap: anywhere; }
   p { min-height: 1.35em; margin: 0; color: var(--karatala-color-muted); }
