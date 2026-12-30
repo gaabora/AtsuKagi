@@ -7,6 +7,8 @@
 #Include ..\plugins\Clipboard\ClipboardStore.ahk
 #Include ..\plugins\Clipboard\ClipboardFiles.ahk
 #Include ..\plugins\Clipboard\ClipboardPanel.ahk
+#Include ..\plugins\Clipboard\ClipboardEditor.ahk
+#Include ..\plugins\Clipboard\ScreenshotThumb.ahk
 #Include ..\plugins\Clipboard\Windows\DataProtection.ahk
 #Include ..\plugins\Clipboard\Windows\ClipboardImage.ahk
 #Include ..\plugins\Clipboard\ClipboardImages.ahk
@@ -18,7 +20,7 @@ if (A_Args.Length && A_Args[1] = "--cli") {
 } else
    Yunit.Use(YunitWindow).Test(ClipboardTests)
 
-; ClipboardPanel.ahk names these classes of WebViewToo. No test makes a window.
+; ClipboardPanel.ahk and ClipboardPage.ahk name these classes of WebViewToo. No test makes a window.
 class WebViewGui {
 }
 class WebViewCtrl {
@@ -218,6 +220,68 @@ class ClipboardTests {
       Yunit.assert(picture.Width = 1 && picture.Height = 1 && ClipboardImages.IsHash(picture.Hash))
       Yunit.assert(InStr(ClipboardImage.Preview(png, 100, 100), "data:image/png;base64,iVBOR") = 1)
       Yunit.assert(ClipboardImage.FromBytes(Buffer(50, 1)) = 0 && ClipboardImage.Preview(Buffer(50, 1), 10, 10) = "")
+   }
+
+   EditorResultIsRead() {
+      ; The page sends "png|<what>|<Base64>". A red picture of 1 x 1 pixel.
+      base64 := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="
+      result := ClipboardEditor.Result("png|copy|" base64)
+      Yunit.assert(result.Use == "copy" && result.Base64 == base64)
+      for text in ["", "png|copy|", "png|copy", "png|other|" base64, "jpg|copy|" base64, "PNG|done|" base64, base64]
+         Yunit.assert(ClipboardEditor.Result(text) = 0, text)
+      bytes := ClipboardImage.FromBase64(result.Base64)
+      picture := ClipboardImage.FromBytes(bytes)
+      Yunit.assert(picture.Width = 1 && picture.Height = 1)
+      ; The data address of the picture gives the same bytes back.
+      url := ClipboardImage.DataUrl(bytes)
+      Yunit.assert(url == "data:image/png;base64," base64 && ClipboardImage.FromBase64(SubStr(url, 23)).Size = bytes.Size)
+      Yunit.assert(ClipboardImage.FromBase64("") = 0 && ClipboardImage.FromBase64("not Base64 !") = 0)
+   }
+
+   EditorStartsInTheMiddle() {
+      place := ClipboardEditor.PlaceFor({left: 0, top: 0, right: 1920, bottom: 1040}, 1)
+      Yunit.assert(place.Width = ClipboardEditor.WIDTH && place.Height = ClipboardEditor.HEIGHT && place.Left = (1920 - ClipboardEditor.WIDTH) // 2 && place.Top = (1040 - ClipboardEditor.HEIGHT) // 2)
+      ; On a small monitor, or at a large scale, the window takes a part of the work area.
+      place := ClipboardEditor.PlaceFor({left: -1280, top: 100, right: 0, bottom: 820}, 1.5)
+      Yunit.assert(place.Width = 1152 && place.Height = 648 && place.Left = -1216 && place.Top = 136)
+   }
+
+   ThumbCommandsComeFromTheSetting() {
+      editors := ImageExports.Editors("Paint=mspaint.exe; GIMP=gimp.exe")
+      commands := ScreenshotThumb.Commands("edit, saveAs , EDITOR2,, panel, delete, edit, editor3, editor0, fly, Copy, close, editor1", editors)
+      ids := "", labels := ""
+      for command in commands
+         ids .= command["id"] ",", labels .= command["label"] ","
+      Yunit.assert(ids == "edit,saveAs,editor2,panel,delete,copy,close,editor1,", ids)
+      Yunit.assert(labels == "Edit,Save as...,Open in GIMP,Show in the clipboard panel,Delete,Copy again,Close,Open in Paint,", labels)
+      Yunit.assert(ScreenshotThumb.Commands("", editors).Length = 0 && ScreenshotThumb.Commands("editor1", []).Length = 0)
+      Yunit.assert(ScreenshotThumb.EditorNumber("editor2") = 2 && ScreenshotThumb.EditorNumber("edit") = 0 && ScreenshotThumb.EditorNumber("editor") = 0)
+   }
+
+   ThumbStaysInItsCorner() {
+      workArea := {left: 0, top: 0, right: 1920, bottom: 1040}
+      ; A picture of 1920 x 1080 in a box of 248: 140 high. With buttons: 140 + 16 + 6 + 28.
+      place := ScreenshotThumb.PlaceFor(workArea, 1, "bottomRight", 1920, 1080, 4)
+      Yunit.assert(place.Width = 264 && place.Height = 190 && place.Left = 1920 - 16 - 264 && place.Top = 1040 - 16 - 190)
+      place := ScreenshotThumb.PlaceFor(workArea, 1, "topLeft", 1920, 1080, 0)
+      Yunit.assert(place.Height = 156 && place.Left = 16 && place.Top = 16)
+      ; A high picture and a wide picture stay inside the limits of the picture box.
+      Yunit.assert(ScreenshotThumb.PlaceFor(workArea, 1, "bottomLeft", 100, 3000, 0).Height = ScreenshotThumb.PICTURE_MAX + 16)
+      Yunit.assert(ScreenshotThumb.PlaceFor(workArea, 1, "topRight", 3000, 20, 0).Height = ScreenshotThumb.PICTURE_MIN + 16)
+      ; At 150 % on a second monitor at the left.
+      place := ScreenshotThumb.PlaceFor({left: -1280, top: 0, right: 0, bottom: 720}, 1.5, "bottomRight", 1920, 1080, 4)
+      Yunit.assert(place.Width = 396 && place.Height = 285 && place.Left = -24 - 396 && place.Top = 720 - 24 - 285)
+      ; An unknown corner is the bottom right one. A tiny work area gives a window inside it.
+      Yunit.assert(ScreenshotThumb.PlaceFor(workArea, 1, "", 100, 100, 0).Left = 1920 - 16 - 264)
+      place := ScreenshotThumb.PlaceFor({left: 0, top: 0, right: 200, bottom: 100}, 1, "bottomRight", 100, 100, 4)
+      Yunit.assert(place.Left = 0 && place.Top = 0 && place.Width = 200 && place.Height = 100)
+   }
+
+   ThumbWaitsWhileThePointerIsOver() {
+      tick := ScreenshotThumb.TICK_MS
+      Yunit.assert(ScreenshotThumb.Remaining(6000, false, tick) = 6000 - tick && ScreenshotThumb.Remaining(6000, true, tick) = 6000)
+      ; After the pointer leaves, the preview stays a moment.
+      Yunit.assert(ScreenshotThumb.Remaining(100, true, tick) = ScreenshotThumb.LEAVE_MS && ScreenshotThumb.Remaining(100, false, tick) <= 0)
    }
 
    WindowsEncryptsAndHashes() {

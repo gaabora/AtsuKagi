@@ -109,11 +109,26 @@ class ClipboardImage {
       bytes := ClipboardImage._save(bitmap)
     }
     DllCall("gdiplus\GdipDisposeImage", "Ptr", bitmap)
+    return ClipboardImage.DataUrl(bytes)
+  }
+
+  ; The PNG file as a data address for a page.
+  static DataUrl(bytes) {
     ; CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF.
     DllCall("crypt32\CryptBinaryToStringW", "Ptr", bytes, "UInt", bytes.Size, "UInt", 0x40000001, "Ptr", 0, "UInt*", &characters := 0)
     text := Buffer(characters * 2)
     DllCall("crypt32\CryptBinaryToStringW", "Ptr", bytes, "UInt", bytes.Size, "UInt", 0x40000001, "Ptr", text, "UInt*", &characters)
     return "data:image/png;base64," StrGet(text, "UTF-16")
+  }
+
+  ; The bytes of a Base64 text as a Buffer, or 0 for a text that is not Base64.
+  static FromBase64(text) {
+    ; CRYPT_STRING_BASE64.
+    if (text = "" || !DllCall("crypt32\CryptStringToBinaryW", "Str", text, "UInt", 0, "UInt", 1, "Ptr", 0, "UInt*", &size := 0, "Ptr", 0, "Ptr", 0) || !size)
+      return 0
+    bytes := Buffer(size)
+    DllCall("crypt32\CryptStringToBinaryW", "Str", text, "UInt", 0, "UInt", 1, "Ptr", bytes, "UInt*", &size, "Ptr", 0, "Ptr", 0)
+    return bytes
   }
 
   ; The length of the PNG at this address, or 0 for other data. Windows can give more memory than the file needs, so the end is the IEND part.

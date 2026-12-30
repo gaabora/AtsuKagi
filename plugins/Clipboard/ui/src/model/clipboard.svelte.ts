@@ -94,6 +94,11 @@ export class ClipboardModel {
     send({ type: "open", id, editor });
   }
 
+  /** Opens the picture in the screenshot editor of Haribol!, a window of its own. */
+  editImage(id: string): void {
+    send({ type: "edit", id });
+  }
+
   saveImageAs(id: string): void {
     send({ type: "saveAs", id });
   }

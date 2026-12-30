@@ -32,6 +32,7 @@
     </ContextSubmenu>
   {/if}
   {#if clip.kind === "image"}
+    <Button role="menuitem" onclick={run(() => model.editImage(clip.id))}><Icon path={icons.edit} size={16} /><span class="ui-menu-caption">Edit</span><span class="example">F4</span></Button>
     <ContextSubmenu label="Open in">
       {#each model.settings.editors as editor, idx}<Button role="menuitem" onclick={run(() => model.openImage(clip.id, idx + 1))}><span class="ui-menu-caption">{editor}</span></Button>{/each}
       <Button role="menuitem" onclick={run(() => model.openImage(clip.id, 0))}><span class="ui-menu-caption">Default program</span></Button>

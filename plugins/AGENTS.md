@@ -68,7 +68,7 @@
 ## Child DOX Index
 
 - [`Automations/AGENTS.md`](Automations/AGENTS.md): automation validation, scheduling, persistence, battery monitoring, and Windows system adapters.
-- [`Clipboard/AGENTS.md`](Clipboard/AGENTS.md): the clipboard history, its encrypted file for secrets, and the side panel with its page.
+- [`Clipboard/AGENTS.md`](Clipboard/AGENTS.md): the clipboard history, its encrypted file for secrets, the side panel, the screenshot editor and the small preview after a screenshot, with their pages.
 - [`ControlSurface/AGENTS.md`](ControlSurface/AGENTS.md): the on-screen control surface window, its page, Surface and Zone files.
 - [`HotkeyModes/AGENTS.md`](HotkeyModes/AGENTS.md): hotkey modes, their section, the InputHook, the menu window, and the exits.
 - [`MetricsLogger/AGENTS.md`](MetricsLogger/AGENTS.md): metrics sources, local history, and reports.

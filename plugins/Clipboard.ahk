@@ -2,6 +2,8 @@
 #Include Clipboard\ClipboardStore.ahk
 #Include Clipboard\ClipboardFiles.ahk
 #Include Clipboard\ClipboardPanel.ahk
+#Include Clipboard\ClipboardEditor.ahk
+#Include Clipboard\ScreenshotThumb.ahk
 #Include Clipboard\ClipboardImages.ahk
 #Include Clipboard\ImageExports.ahk
 #Include Clipboard\Windows\ClipboardImage.ahk
@@ -27,7 +29,7 @@ class Clipboard extends AKPlugin {
   ; The settings that the buttons of the panel change.
   static PANEL_SETTINGS := ["OpenAt", "TwoPanes", "Paused"]
   ; These messages of the page read or change a secret, so they need the password when one is set.
-  static SECRET_MESSAGES := ["paste", "copy", "reveal", "image", "open", "saveAs"]
+  static SECRET_MESSAGES := ["paste", "copy", "reveal", "image", "open", "saveAs", "edit"]
 
   __DescribePlugin() {
     return Map(
@@ -42,8 +44,11 @@ class Clipboard extends AKPlugin {
         Map("key", "DetectSecrets", "label", "Find passwords and keys", "description", "A copy that looks like a password, an access key or a card number becomes a secret entry. The file of the secret entries (clipboard-secrets.json) is always encrypted, and the panel shows such an entry with a lock. You can also mark an entry by hand", "type", "boolean", "control", "checkbox", "default", true, "section", "Secrets"),
         Map("key", "SecretKeep", "label", "Remove secret entries after", "description", "Favorite and pinned entries stay", "type", "string", "control", "select", "options", [Map("value", "10m", "label", "10 minutes"), Map("value", "1h", "label", "1 hour"), Map("value", "1d", "label", "1 day"), Map("value", "7d", "label", "7 days"), Map("value", "30d", "label", "30 days"), Map("value", "never", "label", "Never")], "default", "1d", "section", "Secrets"),
         Map("key", "SecretUnlockMinutes", "label", "Ask for the password again after (minutes)", "description", "Only with a password for the secret entries. Set the password with the lock button of the panel", "type", "integer", "control", "range", "default", 5, "validation", Map("min", 1, "max", 60, "step", 1), "section", "Secrets"),
-        Map("key", "ScreenshotAfter", "label", "After a screenshot", "description", "The picture is in the history and on the clipboard in any case", "type", "string", "control", "select", "options", [Map("value", "menu", "label", "Show a menu at the pointer"), Map("value", "editor", "label", "Open in the first editor"), Map("value", "panel", "label", "Open the clipboard panel"), Map("value", "nothing", "label", "Nothing more")], "default", "menu", "section", "Screenshots"),
-        Map("key", "ImageEditors", "label", "Picture editors", "description", "Name=program with semicolons between them, for example: Paint=mspaint.exe; GIMP=C:\Program Files\GIMP\gimp.exe. An editor gets a copy. When you save there, the changed picture comes back as a new entry", "type", "string", "default", "Paint=mspaint.exe", "section", "Screenshots"),
+        Map("key", "ScreenshotAfter", "label", "After a screenshot", "description", "The picture is in the history and on the clipboard in any case", "type", "string", "control", "select", "options", [Map("value", "thumbnail", "label", "Show a small preview with commands"), Map("value", "menu", "label", "Show a menu at the pointer"), Map("value", "edit", "label", "Open in the screenshot editor of Haribol"), Map("value", "editor", "label", "Open in the first program of Picture editors"), Map("value", "panel", "label", "Open the clipboard panel"), Map("value", "nothing", "label", "Nothing more")], "default", "thumbnail", "section", "Screenshots"),
+        Map("key", "ThumbnailCommands", "label", "Buttons of the small preview", "description", "Names with commas between them, in the order of the buttons: edit (the screenshot editor of Haribol), copy (copy again), saveAs, editor1 (the first program of Picture editors; editor2 is the second), panel (show in the clipboard panel), delete, close. A click on the picture always opens the screenshot editor", "type", "string", "default", "edit, saveAs, panel, delete", "section", "Screenshots"),
+        Map("key", "ThumbnailSeconds", "label", "Small preview stays (seconds)", "description", "The time does not run while the pointer is over the preview", "type", "integer", "control", "range", "default", 6, "validation", Map("min", 2, "max", 60, "step", 1), "section", "Screenshots"),
+        Map("key", "ThumbnailCorner", "label", "Small preview place", "description", "A corner of the monitor with the pointer", "type", "string", "control", "select", "options", [Map("value", "bottomRight", "label", "Bottom right"), Map("value", "bottomLeft", "label", "Bottom left"), Map("value", "topRight", "label", "Top right"), Map("value", "topLeft", "label", "Top left")], "default", "bottomRight", "section", "Screenshots"),
+        Map("key", "ImageEditors", "label", "Picture editors", "description", "Other programs for pictures. Name=program with semicolons between them, for example: Paint=mspaint.exe; GIMP=C:\Program Files\GIMP\gimp.exe. A program gets a copy. When you save there, the changed picture comes back as a new entry", "type", "string", "default", "Paint=mspaint.exe", "section", "Screenshots"),
         Map("key", "ScreenshotFolder", "label", "Save each screenshot to this folder", "description", "The full path of a folder. Empty: the screenshots are only in the history", "type", "string", "default", "", "section", "Screenshots"),
         Map("key", "OpenAt", "label", "Panel place", "description", "At the right edge of the monitor with the pointer, or next to the pointer", "type", "string", "control", "select", "options", [Map("value", "edge", "label", "Screen edge"), Map("value", "mouse", "label", "Next to the pointer")], "default", "edge", "section", "Panel"),
         Map("key", "TwoPanes", "label", "Two panes", "description", "The list and the details of the selected entry side by side. Ctrl+E in the panel", "type", "boolean", "control", "checkbox", "default", false, "section", "Panel")
@@ -69,6 +74,12 @@ class Clipboard extends AKPlugin {
     ; Until this time the next picture on the clipboard is a screenshot of this program.
     this._regionUntil := 0, this._regionSource := 0
     this._panel := 0
+    this._editor := 0
+    ; True while the editor shows a secret picture. Its result is a secret too.
+    this._editorSecret := false
+    this._thumb := 0
+    ; The entry of the screenshot in the small preview.
+    this._thumbClipId := ""
     this._isPreparing := false
     this._ownText := "", this._ownUntil := 0
     this._unlockedUntil := 0, this._wrongCount := 0, this._retryAt := 0
@@ -121,6 +132,11 @@ class Clipboard extends AKPlugin {
   }
 
   TakeScreenshot(area := "region") {
+    ; The preview of the last screenshot must not be in the new one.
+    if (this._thumb && this._thumb.IsShown) {
+      this._thumb.Hide()
+      Sleep(60)
+    }
     source := ClipboardSystem.Active()
     if (area = "region") {
       this._regionUntil := A_TickCount + Clipboard.REGION_MS, this._regionSource := source
@@ -165,7 +181,9 @@ class Clipboard extends AKPlugin {
         this._warn("The screenshot could not be saved to " folder, writeError)
     }
     switch this.Config["ScreenshotAfter"] {
+      case "thumbnail": this._showThumb(clip, picture)
       case "menu": this._showPictureMenu(clip)
+      case "edit": this._editPicture(clip)
       case "editor": this._openPicture(clip, 1)
       case "panel": (this._panel && this._panel.IsOpen) ? 0 : this._openPanel(clip["id"])
     }
@@ -173,6 +191,7 @@ class Clipboard extends AKPlugin {
 
   _showPictureMenu(clip) {
     commands := Menu()
+    commands.Add("Edit", this._menuCommand("_editPicture", clip))
     for index, editor in ImageExports.Editors(this.Config["ImageEditors"])
       commands.Add("Open in " StrReplace(editor.Name, "&", "&&"), this._menuCommand("_openPicture", clip, index))
     commands.Add("Open in the default program", this._menuCommand("_openPicture", clip, 0))
@@ -200,12 +219,116 @@ class Clipboard extends AKPlugin {
   }
 
   _savePictureAs(clip) {
+    try this._saveBytesAs(this._images.Read(clip["image"]))
+    catch Error as readError
+      this._warn("The picture could not be read", readError)
+  }
+
+  _saveBytesAs(bytes) {
     path := FileSelect("S16", "Picture " FormatTime(, "yyyy-MM-dd HH-mm-ss") ".png", "Save the picture", "PNG (*.png)")
     if (path = "")
-      return
-    try ImageExports.Write(RegExMatch(path, "i)\.png$") ? path : path ".png", this._images.Read(clip["image"]))
-    catch Error as writeError
+      return false
+    try ImageExports.Write(RegExMatch(path, "i)\.png$") ? path : path ".png", bytes)
+    catch Error as writeError {
       this._warn("The picture could not be saved", writeError)
+      return false
+    }
+    return true
+  }
+
+  ; The small preview of a new screenshot in a corner of the monitor with the pointer. It takes no focus.
+  _showThumb(clip, picture) {
+    if (!this._thumb) {
+      try this._thumb := ScreenshotThumb(ObjBindMethod(this, "_onThumbCommand"), ObjBindMethod(this, "_logWarning"))
+      catch Error as windowError {
+        this._warn("The small preview could not be made", windowError)
+        return
+      }
+    }
+    commands := ScreenshotThumb.Commands(this.Config["ThumbnailCommands"], ImageExports.Editors(this.Config["ImageEditors"]))
+    scale := A_ScreenDPI / 96
+    place := ScreenshotThumb.PlaceFor(this._pointerWorkArea(), scale, this.Config["ThumbnailCorner"], picture.Width, picture.Height, commands.Length)
+    this._thumbClipId := clip["id"]
+    this._thumb.Show(ClipboardImage.Preview(picture.Bytes, place.Width, Round(ScreenshotThumb.PICTURE_MAX * scale)), commands, place, this.Config["ThumbnailSeconds"])
+  }
+
+  _onThumbCommand(id) {
+    clip := this._store.Find(this._thumbClipId)
+    this._thumb.Hide()
+    if (!clip)
+      return
+    switch id {
+      case "edit": this._editPicture(clip)
+      case "copy": this._write(clip)
+      case "saveAs": this._savePictureAs(clip)
+      case "panel": this._openPanel(clip["id"])
+      case "delete": this._remove([clip["id"]])
+      default:
+        if (editorNumber := ScreenshotThumb.EditorNumber(id))
+          this._openPicture(clip, editorNumber)
+    }
+  }
+
+  _pointerWorkArea() {
+    previousMode := A_CoordModeMouse
+    CoordMode("Mouse", "Screen")
+    MouseGetPos(&pointerX, &pointerY)
+    CoordMode("Mouse", previousMode)
+    monitors := WindowInfo.Monitors()
+    return monitors[Max(1, WindowInfo.MonitorAt(pointerX, pointerY))].workArea
+  }
+
+  _logWarning(text) {
+    this.App.outputDebugLine(AKApp.LOG_WARNING, text, Map("source", "Clipboard"))
+  }
+
+  ; Opens the picture of the entry in the screenshot editor of Haribol. A secret picture needs the password first: then the panel opens and asks for it.
+  _editPicture(clip) {
+    if (clip["kind"] != "image")
+      return
+    if (clip["secret"] != "" && !this._isUnlocked()) {
+      this._openPanel(clip["id"])
+      return
+    }
+    try {
+      url := ClipboardImage.DataUrl(this._images.Read(clip["image"]))
+      if (!this._editor)
+        this._editor := ClipboardEditor(ObjBindMethod(this, "_onEditorResult"), ObjBindMethod(this, "_onEditorClosed"), ObjBindMethod(this, "_logWarning"))
+      this._editorSecret := clip["secret"] != ""
+      this._editor.Open(clip["id"], url, this._pointerWorkArea())
+    } catch Error as openError
+      this._warn("The picture could not be opened in the screenshot editor", openError)
+  }
+
+  ; The result of the editor. "done" and "copy" store it as a new entry and put it on the clipboard; the entry of the first picture stays. "saveAs" writes a file.
+  _onEditorResult(use, base64) {
+    bytes := ClipboardImage.FromBase64(base64)
+    picture := bytes ? ClipboardImage.FromBytes(bytes) : 0
+    if (!picture) {
+      this._editor.Notice("The result could not be read")
+      return
+    }
+    if (use = "saveAs") {
+      this._editor.OwnDialogs()
+      if (this._saveBytesAs(picture.Bytes))
+        this._editor.Notice("Saved")
+      return
+    }
+    if (!this._addPicture(picture, "Edited picture", {Name: "", Path: ""}, this._editorSecret ? "manual" : ""))
+      return
+    this._own(picture.Hash)
+    isCopied := ClipboardImage.ToClipboard(picture.Bytes)
+    if (use = "done")
+      this._editor.Close()
+    else
+      this._editor.Notice(isCopied ? "Copied. The result is also in the clipboard history" : "The result is in the clipboard history, but the clipboard is busy")
+  }
+
+  ; The page forgets a secret picture when the window hides. After "done" it forgets its picture by itself.
+  _onEditorClosed() {
+    if (this._editorSecret)
+      this._editor.Clear()
+    this._editorSecret := false
   }
 
   ; A copy that an editor saved comes back as a new entry.
@@ -403,6 +526,11 @@ class Clipboard extends AKPlugin {
           return
         this._panel.Close(false)
         type = "open" ? this._openPicture(clip, message.Get("editor", 0)) : this._savePictureAs(clip)
+      case "edit":
+        if (!clip || clip["kind"] != "image")
+          return
+        this._panel.Close(false)
+        this._editPicture(clip)
       case "reveal": clip ? this._panel.Post("secret", "id", id, "text", clip["text"]) : 0
       case "update": this._update(clip, message.Get("fields", 0))
       case "remove": this._remove(message.Get("ids", 0))

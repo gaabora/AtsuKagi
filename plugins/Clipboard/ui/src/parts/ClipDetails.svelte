@@ -72,6 +72,7 @@
         <Button tone="primary" onclick={() => { model.setText(clip.id, draft); editing = false; }}>Save (Ctrl+Enter)</Button>
       {:else}
         {#if textual && !hidden}<Button onclick={startEdit}>Edit (F4)</Button>{/if}
+        {#if clip.kind === "image"}<Button onclick={() => model.editImage(clip.id)}>Edit (F4)</Button>{/if}
         <Button onclick={() => model.copy(clip.id)}>Copy</Button>
         <Button tone="primary" onclick={() => model.paste(clip.id)}>Paste (Enter)</Button>
       {/if}

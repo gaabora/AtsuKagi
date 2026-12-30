@@ -57,6 +57,7 @@
   function onKey(event: KeyboardEvent): void {
     if (menu || ask || model.passwordAsk || details?.isEditing() || event.target instanceof HTMLTextAreaElement) return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "e") { model.setTwoPanes(!expanded); event.preventDefault(); return; }
+    if (event.key === "F4" && model.selected?.kind === "image") { model.editImage(model.selected.id); event.preventDefault(); return; }
     if (event.key === "F4" && expanded) { details?.startEdit(); event.preventDefault(); return; }
     if (handleClipKey(model, event, { focusSearch: () => search?.focus(), openMenu: () => menu = menuAtClip(list, model.selected?.id) })) event.preventDefault();
   }
@@ -133,6 +134,7 @@
             <span class="meta-right">{relativeTime(clip.copiedAt, model.now)}<SourceBadge source={clip.source} icon={model.icons.get(clip.source.program)} size={16} /></span>
           </div>
           <div class="hover-actions">
+            {#if clip.kind === "image"}<Button variant="icon" filled={false} label="Edit (F4)" onclick={event => { event.stopPropagation(); model.editImage(clip.id); }}><Icon path={icons.edit} size={15} /></Button>{/if}
             {#if clip.kind === "image"}<Button variant="icon" filled={false} label={`Open in ${model.settings.editors[0] ?? "the default program"}`} onclick={event => { event.stopPropagation(); model.openImage(clip.id, model.settings.editors.length ? 1 : 0); }}><Icon path={icons.openIn} size={15} /></Button>{/if}
             {#if clip.sensitive}<Button variant="icon" filled={false} label={model.isHidden(clip) ? "Show value" : "Hide value"} onclick={event => { event.stopPropagation(); model.toggleRevealed(clip.id); }}><Icon path={model.isHidden(clip) ? icons.show : icons.hide} size={15} /></Button>{/if}
             <Button variant="icon" filled={false} label={clip.favorite ? "Remove from Favorites" : "Add to Favorites"} onclick={event => { event.stopPropagation(); model.toggleFavorite(clip.id); }}><Icon path={clip.favorite ? icons.favorite : icons.favoriteOff} size={15} /></Button>
