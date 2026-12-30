@@ -170,6 +170,9 @@ pub fn parse_key(text: &str) -> Result<(Key, ModSet), String> {
         return Err(format!("the key \"{text}\" of a mode can have ^, !, + and # only"));
     }
     let hotkey = Hotkey::parse(text)?;
+    if hotkey.key.is_gamepad() {
+        return Err("a mode has no buttons of a gamepad".to_string());
+    }
     let key = hotkey.key;
     if key.is_mouse() {
         return Err(format!("\"{text}\": a mode key is a keyboard key. A click leaves the mode"));

@@ -4,6 +4,7 @@
 //! The hook only asks the engine and puts the result into a channel. Actions and key sending run in the thread that reads the channel.
 
 use crate::api::{DispatchMessageW, Message};
+use crate::gamepad::GamepadWatch;
 use crate::input_api::*;
 use crate::key_codes::{code_of, key_from_code, MASK_CODE};
 use haribol_core::drag::PointerWatch;
@@ -205,7 +206,7 @@ fn handle(key: Key, pressed: bool) -> bool {
         let outcome = {
             let mut engine = lock(&state.engine);
             let now = Instant::now();
-            if now.duration_since(state.last_event.replace(now)) >= REPAIR_PAUSE && !SENDING.load(Ordering::Relaxed) {
+            if now.duration_since(state.last_event.replace(now)) >= REPAIR_PAUSE && !key.is_gamepad() && !SENDING.load(Ordering::Relaxed) {
                 engine.release_missing(&is_physically_down);
             }
             engine.on_event(KeyEvent { key, pressed })
@@ -327,15 +328,17 @@ unsafe extern "system" fn on_mouse(code: i32, wparam: usize, lparam: isize) -> i
     CallNextHookEx(0, code, wparam, lparam)
 }
 
-/// The keyboard and mouse hooks. They stop when this value is dropped.
+/// The keyboard and mouse hooks, and the thread that reads gamepads. They stop when this value is dropped.
 pub struct InputHooks {
     thread_id: u32,
     thread: Option<JoinHandle<()>>,
+    _gamepads: Option<GamepadWatch>,
 }
 
 impl InputHooks {
     /// Starts the hook thread. With `observe` no event is ever held back and only `Fired` messages are sent.
     pub fn start(engine: SharedEngine, sender: mpsc::Sender<InputMessage>, observe: bool) -> Result<InputHooks, String> {
+        let (pad_engine, pad_sender) = (engine.clone(), sender.clone());
         let (ready_sender, ready) = mpsc::channel::<Result<u32, String>>();
         let thread = std::thread::Builder::new().name("haribol-input".to_string()).spawn(move || unsafe {
             STATE.with(|state| *state.borrow_mut() = Some(HookState { engine, sender, observe, last_event: Cell::new(Instant::now()) }));
@@ -369,7 +372,18 @@ impl InputHooks {
         });
         let thread = thread.map_err(|error| format!("the input thread did not start: {error}"))?;
         match ready.recv() {
-            Ok(Ok(thread_id)) => Ok(InputHooks { thread_id, thread: Some(thread) }),
+            Ok(Ok(thread_id)) => {
+                // The gamepad thread has its own state for `handle`. Its answer does not matter: a press of a gamepad cannot be held back.
+                let state_engine = pad_engine.clone();
+                let prepare = move || STATE.with(|state| *state.borrow_mut() = Some(HookState { engine: state_engine, sender: pad_sender, observe, last_event: Cell::new(Instant::now()) }));
+                let gamepads = GamepadWatch::start(pad_engine, prepare, |event| {
+                    handle(event.key, event.pressed);
+                });
+                if let Err(problem) = &gamepads {
+                    haribol_core::log::warning("Gamepad", problem);
+                }
+                Ok(InputHooks { thread_id, thread: Some(thread), _gamepads: gamepads.ok() })
+            }
             Ok(Err(problem)) => Err(problem),
             Err(_) => Err("the input thread stopped before the hooks were ready".to_string()),
         }

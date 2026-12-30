@@ -25,6 +25,10 @@ const CODES: &[(u16, &str)] = &[(0x01, "LButton"), (0x02, "RButton"), (0x04, "MB
 const LETTERS: u16 = 300;
 const DIGITS: u16 = 330;
 const FUNCTION_KEYS: u16 = 350;
+/// The buttons of gamepads: 32 for each pad.
+const GAMEPADS: u16 = 1000;
+const MOST_PADS: u8 = 16;
+const MOST_BUTTONS: u8 = 32;
 
 /// One key, mouse button or wheel step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -64,6 +68,23 @@ impl Key {
         name.get(..2).filter(|start| start.eq_ignore_ascii_case("vk")).and_then(|_| u16::from_str_radix(&name[2..], 16).ok()).and_then(Key::from_code)
     }
 
+    /// A button of a gamepad. The pads and the buttons count from 1.
+    pub fn gamepad(pad: u8, button: u8) -> Option<Key> {
+        ((1..=MOST_PADS).contains(&pad) && (1..=MOST_BUTTONS).contains(&button)).then(|| Key(GAMEPADS + u16::from(pad - 1) * u16::from(MOST_BUTTONS) + u16::from(button - 1)))
+    }
+
+    /// Finds a button of a gamepad by the name of AutoHotkey: `1Joy2`, or `Joy2` for the first pad. `from_name` does not know these names, because such a button is only good for a hotkey: nobody can send it or change it to another key.
+    pub fn gamepad_from_name(name: &str) -> Option<Key> {
+        let lower = name.trim().to_ascii_lowercase();
+        let (pad, button) = lower.split_once("joy")?;
+        let number = |text: &str| Some(text).filter(|text| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())).and_then(|text| text.parse::<u8>().ok());
+        Key::gamepad(if pad.is_empty() { 1 } else { number(pad)? }, number(button)?)
+    }
+
+    pub fn is_gamepad(self) -> bool {
+        self.0 >= GAMEPADS
+    }
+
     fn from_code(code: u16) -> Option<Key> {
         match code {
             0x30..=0x39 => Some(Key(DIGITS + code - 0x30)),
@@ -79,6 +100,10 @@ impl Key {
             number if (number as usize) < NAMED.len() => NAMED[number as usize].to_string(),
             number if (LETTERS..LETTERS + 26).contains(&number) => ((b'A' + (number - LETTERS) as u8) as char).to_string(),
             number if (DIGITS..DIGITS + 10).contains(&number) => ((b'0' + (number - DIGITS) as u8) as char).to_string(),
+            number if number >= GAMEPADS => {
+                let (pad, button) = ((number - GAMEPADS) / u16::from(MOST_BUTTONS), (number - GAMEPADS) % u16::from(MOST_BUTTONS));
+                format!("{}Joy{}", pad + 1, button + 1)
+            }
             number => format!("F{}", number - FUNCTION_KEYS),
         }
     }
@@ -142,7 +167,7 @@ impl Key {
         (self.0 as usize) < NAMED.len() && names.contains(&NAMED[self.0 as usize])
     }
 
-    /// All keys with a name, for the tables of the backends and for tests.
+    /// All keys of keyboards and mice with a name, for the tables of the backends and for tests.
     pub fn all() -> Vec<Key> {
         let named = (0..NAMED.len() as u16).map(Key);
         let letters = (0..26).map(|idx| Key(LETTERS + idx));
@@ -161,6 +186,16 @@ mod tests {
         for key in Key::all() {
             assert_eq!(Key::from_name(&key.name()), Some(key), "{}", key.name());
         }
+    }
+
+    #[test]
+    fn gamepad_buttons_have_the_names_of_autohotkey() {
+        let name = |text: &str| Key::gamepad_from_name(text).map(Key::name).unwrap_or_default();
+        assert_eq!([name("1Joy2"), name("joy2"), name("16JOY32")], ["1Joy2", "1Joy2", "16Joy32"]);
+        assert_eq!(["Joy", "JoyX", "1JoyPOV", "0Joy1", "17Joy1", "1Joy0", "1Joy33", "+1Joy1", "F1"].map(name), [""; 9]);
+        assert_eq!(Key::from_name("1Joy2"), None, "no action can send a button of a gamepad");
+        let button = Key::gamepad(2, 1).unwrap();
+        assert!(button.is_gamepad() && !button.is_mouse() && button.modifier_kind().is_none() && !Key::from_name("F24").unwrap().is_gamepad());
     }
 
     #[test]

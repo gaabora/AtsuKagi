@@ -3,6 +3,7 @@
 //! - `^` Ctrl, `+` Shift, `!` Alt, `#` Win. `<` or `>` before one of them means only the left or only the right key.
 //! - `*` the hotkey also works when more modifier keys are down. `~` the key also reaches the program. `$` has no meaning here.
 //! - ` Up` after the key means the release of the key.
+//! - `1Joy2` is button 2 of the first gamepad, `Joy2` too. As in AutoHotkey it works with any modifier keys down, and its press also reaches the programs.
 //! - `First & Second` means Second while First is down. Such a hotkey ignores the modifier keys.
 
 use crate::keys::{Key, ModifierKind};
@@ -75,7 +76,8 @@ impl Hotkey {
             return Err(format!("{problem} in the hotkey \"{trimmed}\""));
         }
         let (key, on_release) = parse_key(key_name, trimmed)?;
-        Ok(Hotkey { modifiers: flags.modifiers, key, prefix: None, wildcard: flags.wildcard, pass_through: flags.pass_through, on_release })
+        let wildcard = flags.wildcard || (key.is_gamepad() && flags.modifiers == Modifiers::default());
+        Ok(Hotkey { modifiers: flags.modifiers, key, prefix: None, wildcard, pass_through: flags.pass_through, on_release })
     }
 }
 
@@ -140,7 +142,7 @@ fn parse_key(name: &str, whole: &str) -> Result<(Key, bool), String> {
         Some(_) => (name[..name.len() - 3].trim(), true),
         None => (name, false),
     };
-    let key = Key::from_name(name).ok_or_else(|| format!("unknown key \"{name}\" in the hotkey \"{whole}\""))?;
+    let key = Key::from_name(name).or_else(|| Key::gamepad_from_name(name)).ok_or_else(|| format!("unknown key \"{name}\" in the hotkey \"{whole}\""))?;
     if on_release && key.is_wheel() {
         return Err(format!("a wheel step has no release, in the hotkey \"{whole}\""));
     }
@@ -192,6 +194,17 @@ mod tests {
         let equals = Hotkey::parse("^=").unwrap();
         assert_eq!(equals.key, key("="));
         assert_eq!(Hotkey::parse("=").unwrap().key, key("="));
+    }
+
+    #[test]
+    fn a_gamepad_button_works_with_any_modifiers() {
+        let plain = Hotkey::parse("1Joy2").unwrap();
+        assert!(plain.wildcard && plain.key.is_gamepad());
+        assert_eq!(Hotkey::parse("joy2").unwrap(), plain);
+        let with_ctrl = Hotkey::parse("^2Joy10").unwrap();
+        assert!(!with_ctrl.wildcard && with_ctrl.modifiers.ctrl == Side::Any);
+        assert!(Hotkey::parse("1Joy1 & 1Joy2").is_err(), "the first key of a combination must be held back, and that is not possible here");
+        assert!(Hotkey::parse("1JoyX").is_err() && Hotkey::parse("1JoyPOV").is_err());
     }
 
     #[test]

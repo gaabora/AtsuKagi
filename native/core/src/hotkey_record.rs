@@ -8,6 +8,7 @@ use crate::keys::{Key, ModifierKind};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RecordOptions {
     pub has_mouse: bool,
+    pub has_gamepad: bool,
     /// `<^` and `>^` in place of `^`.
     pub has_sides: bool,
     /// Modifier keys without another key are a result too, also when one of them goes up.
@@ -15,11 +16,11 @@ pub struct RecordOptions {
 }
 
 impl RecordOptions {
-    /// The options as the page sends them. Without `mouse` the mouse counts.
+    /// The options as the page sends them. Without `mouse` the mouse counts, and without `joystick` the gamepads.
     pub fn read(text: &str) -> RecordOptions {
         let options = Json::parse(text).unwrap_or(Json::Null);
         let flag = |name: &str| options.get(name).map(|value| value.bool().unwrap_or_else(|| value.number().is_some_and(|number| number != 0.0)));
-        RecordOptions { has_mouse: flag("mouse").unwrap_or(true), has_sides: flag("lrModifiers").unwrap_or(false), is_modifiers_only: flag("markOnly").unwrap_or(false) }
+        RecordOptions { has_mouse: flag("mouse").unwrap_or(true), has_gamepad: flag("joystick").unwrap_or(true), has_sides: flag("lrModifiers").unwrap_or(false), is_modifiers_only: flag("markOnly").unwrap_or(false) }
     }
 }
 
@@ -44,6 +45,9 @@ pub struct Recording {
 
 fn shown_name(key: Key) -> String {
     let name = key.name();
+    if let Some((pad, button)) = name.split_once("Joy").filter(|_| key.is_gamepad()) {
+        return format!("Gamepad {pad} Button {button}");
+    }
     match name.as_str() {
         "LButton" => "Mouse Left",
         "RButton" => "Mouse Right",
@@ -62,6 +66,10 @@ fn shown_name(key: Key) -> String {
 impl Recording {
     pub fn new(options: RecordOptions) -> Recording {
         Recording { options, modifiers: Vec::new(), has_key: false, held: Recorded::default(), last: Recorded::default() }
+    }
+
+    pub(crate) fn wants_gamepad(&self) -> bool {
+        self.options.has_gamepad
     }
 
     /// The text of the modifier keys that are down, with this key after them.
@@ -107,7 +115,7 @@ impl Recording {
             }
         } else {
             let is_click = logical == Key::from_name("LButton").unwrap() || logical == Key::from_name("RButton").unwrap();
-            if !event.pressed || (event.key.is_mouse() && (!self.options.has_mouse || is_click)) {
+            if !event.pressed || (event.key.is_gamepad() && !self.options.has_gamepad) || (event.key.is_mouse() && (!self.options.has_mouse || is_click)) {
                 return None;
             }
             self.has_key = true;
@@ -126,7 +134,7 @@ mod tests {
         let mut texts = Vec::new();
         for event in events {
             let (pressed, name) = (!event.starts_with('-'), event.trim_start_matches('-'));
-            let key = Key::from_name(name).unwrap();
+            let key = Key::from_name(name).or_else(|| Key::gamepad_from_name(name)).unwrap();
             if let Some(recorded) = recording.on_event(KeyEvent { key, pressed }, key) {
                 texts.push(format!("{} = {}{}", recorded.raw, recorded.display, if recorded.is_final { " (final)" } else { "" }));
             }
@@ -144,10 +152,17 @@ mod tests {
     }
 
     #[test]
+    fn a_gamepad_button_is_a_hotkey_when_it_is_wanted() {
+        let options = RecordOptions { has_gamepad: true, ..RecordOptions::default() };
+        assert_eq!(record(options, &["2Joy10", "-2Joy10"]), ["2Joy10 = Gamepad 2 Button 10 (final)"]);
+        assert_eq!(record(RecordOptions::default(), &["1Joy1"]).len(), 0);
+    }
+
+    #[test]
     fn sides_and_modifiers_alone_are_wanted_options() {
         let options = RecordOptions { has_sides: true, is_modifiers_only: true, ..RecordOptions::default() };
         assert_eq!(record(options, &["RAlt", "LCtrl", "-LCtrl", "-RAlt"]), [">! = RAlt", "<^>! = LCtrl + RAlt", ">! = RAlt", "<^>! = LCtrl + RAlt (final)"]);
         assert_eq!(RecordOptions::read("{\"keyboard\":true,\"mouse\":false,\"joystick\":false,\"lrModifiers\":true,\"markOnly\":true}"), options);
-        assert_eq!(RecordOptions::read(""), RecordOptions { has_mouse: true, ..RecordOptions::default() });
+        assert_eq!(RecordOptions::read(""), RecordOptions { has_mouse: true, has_gamepad: true, ..RecordOptions::default() });
     }
 }

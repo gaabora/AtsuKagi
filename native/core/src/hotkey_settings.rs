@@ -417,7 +417,8 @@ mod tests {
         // The risky hotkey is saved already, so another action for it is no new risk.
         assert_eq!(saved(wanted(Some("Space"), "Space", "RemapKeyTo(F15)")).unwrap().changes, [Change::new(HOTKEYS, "Space", Some("RemapKeyTo(F15)"))]);
         assert_eq!(first_problem(saved(HotkeySave { exclusions: "[1]".to_string(), ..wanted(None, "F2", "RemapKeyTo(F15)") }).unwrap()), "Window exclusions: the text is not a JSON object");
-        let unknown = saved(wanted(None, "1Joy2", "RemapKeyTo(F15)")).unwrap();
+        assert_eq!(saved(wanted(None, "1Joy2", "RemapKeyTo(F15)")).unwrap().changes, [Change::new(HOTKEYS, "1Joy2", Some("RemapKeyTo(F15)"))]);
+        let unknown = saved(wanted(None, "1JoyX", "RemapKeyTo(F15)")).unwrap();
         assert_eq!((unknown.reply.text_of("error"), unknown.changes.len()), ("Hotkey bind failed", 0));
         assert_eq!(saved(wanted(Some("F9"), "F2", "RemapKeyTo(F15)")), Err("Hotkey to replace was not found: F9".to_string()));
         assert_eq!(saved(wanted(Some(""), "F2", "RemapKeyTo(F15)")), Err("Missing hotkey to replace".to_string()));

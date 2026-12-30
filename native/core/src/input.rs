@@ -107,6 +107,8 @@ pub struct InputEngine {
     /// Tells the file name of the active program in lower case, for the rules of some programs.
     pub active_program: Option<Arc<dyn Fn() -> String + Send + Sync>>,
     recording: Option<Recording>,
+    /// Called when `wants_gamepad` can have become true, so the backend sleeps until then. It runs while the engine is locked, so it must not ask the engine.
+    pub on_gamepad_wish: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Releases that no key event brought: a rule went off while its key was down.
     waiting: Vec<KeyEvent>,
     /// The hotkey mode that is on. While it is on, no hotkey fires and the keys go to the mode.
@@ -122,8 +124,23 @@ fn names_key(wanted: Key, pressed: Key) -> bool {
 impl InputEngine {
     pub fn subscribe(&mut self, hotkey: Hotkey, condition: Option<Condition>, always: bool) -> BindingId {
         self.next_id += 1;
+        let is_gamepad = hotkey.key.is_gamepad();
         self.bindings.push(Binding { id: self.next_id, hotkey, condition, always });
+        if is_gamepad {
+            self.wish_gamepad();
+        }
         self.next_id
+    }
+
+    fn wish_gamepad(&self) {
+        if let Some(wish) = &self.on_gamepad_wish {
+            wish();
+        }
+    }
+
+    /// A hotkey of a gamepad exists, or the settings window records one now. Without this nobody needs to read the gamepads.
+    pub fn wants_gamepad(&self) -> bool {
+        self.recording.as_ref().is_some_and(Recording::wants_gamepad) || self.bindings.iter().any(|binding| binding.hotkey.key.is_gamepad())
     }
 
     /// Returns false when the hotkey is not subscribed.
@@ -241,6 +258,9 @@ impl InputEngine {
         self.prefixes.clear();
         self.mode = None;
         self.recording = Some(Recording::new(options));
+        if options.has_gamepad {
+            self.wish_gamepad();
+        }
     }
 
     /// None: nothing was recorded, because no recording runs.
@@ -400,6 +420,11 @@ impl InputEngine {
             let layer = key.is_sided_modifier() && !was_entry;
             return Outcome { mode: (layer || was_entry).then_some(ModeStep::Layer), ..outcome };
         }
+        if key.is_gamepad() {
+            // A mode is for the keyboard. The button goes to the game.
+            self.held.insert(key);
+            return Outcome::default();
+        }
         if key.is_mouse() {
             // A click or the wheel ends the mode and is a normal event again.
             self.mode = None;
@@ -554,6 +579,30 @@ mod tests {
             engine.subscribe(Hotkey::parse(text).unwrap(), None, false);
         }
         engine
+    }
+
+    #[test]
+    fn a_gamepad_is_wanted_only_for_its_hotkeys_and_a_recording() {
+        let mut engine = engine(&["F1"]);
+        let wishes = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let count = wishes.clone();
+        engine.on_gamepad_wish = Some(Arc::new(move || { count.fetch_add(1, Ordering::Relaxed); }));
+        engine.subscribe(Hotkey::parse("F2").unwrap(), None, false);
+        assert!(!engine.wants_gamepad() && wishes.load(Ordering::Relaxed) == 0);
+        let button = Key::gamepad(1, 2).unwrap();
+        let id = engine.subscribe(Hotkey::parse("1Joy2").unwrap(), None, false);
+        assert!(engine.wants_gamepad() && wishes.load(Ordering::Relaxed) == 1);
+        engine.on_event(KeyEvent::press(key("LCtrl")));
+        assert_eq!(engine.on_event(KeyEvent::press(button)).fired, [id], "a held modifier does not matter");
+        assert!(engine.on_event(KeyEvent::release(button)).fired.is_empty());
+        engine.unsubscribe(id);
+        assert!(!engine.wants_gamepad());
+        engine.begin_recording(RecordOptions { has_mouse: true, ..RecordOptions::default() });
+        assert!(!engine.wants_gamepad());
+        engine.begin_recording(RecordOptions { has_gamepad: true, ..RecordOptions::default() });
+        assert!(engine.wants_gamepad() && wishes.load(Ordering::Relaxed) == 2);
+        engine.end_recording();
+        assert!(!engine.wants_gamepad());
     }
 
     fn press(engine: &mut InputEngine, name: &str) -> Outcome {
