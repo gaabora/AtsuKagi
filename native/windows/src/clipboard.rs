@@ -267,8 +267,11 @@ impl ClipboardSystem for WindowsClipboard {
 
     fn ask_path(&self, name: &str, id: &str) {
         let (events, name, id) = (self.events.clone(), name.to_string(), id.to_string());
+        // `Save as` of the editor belongs to its window, so the dialog cannot get lost behind it. The panel and the small preview hide, so their dialog has no owner.
+        let editor = self.editor.borrow().as_ref().map_or(0, PageWindow::hwnd);
+        let owner = if unsafe { GetForegroundWindow() } == editor { editor } else { 0 };
         std::thread::spawn(move || {
-            if let Some(path) = crate::quick_panel::ask_picture_path(&name) {
+            if let Some(path) = crate::quick_panel::ask_picture_path(owner, &name) {
                 let _ = events.send(ClipboardEvent::SavePath(id, PathBuf::from(path)));
             }
         });

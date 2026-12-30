@@ -18,6 +18,7 @@ const WM_SIZE: u32 = 0x0005;
 const WM_ACTIVATE: u32 = 0x0006;
 const WM_TIMER: u32 = 0x0113;
 const WM_ERASEBKGND: u32 = 0x0014;
+const WM_GETMINMAXINFO: u32 = 0x0024;
 const WM_WINDOWPOSCHANGED: u32 = 0x0047;
 const WM_NCCALCSIZE: u32 = 0x0083;
 const WM_NCHITTEST: u32 = 0x0084;
@@ -30,6 +31,8 @@ const SM_CYSIZEFRAME: i32 = 33;
 const SM_CXPADDEDBORDER: i32 = 92;
 /// The user pulls the top edge of a window without a title by this strip above its page, at 96 DPI.
 const TOP_STRIP: i32 = 4;
+/// The least size of the page of a `PageKind::Window`, at 96 DPI, as in the AutoHotkey version.
+pub(crate) const LEAST_SIZE: (i32, i32) = (480, 320);
 const WS_POPUP: u32 = 0x8000_0000;
 const SW_HIDE: i32 = 0;
 const HWND_TOPMOST: Hwnd = -1;
@@ -44,6 +47,16 @@ const IDC_ARROW: usize = 32512;
 const WS_EX_TOPMOST: u32 = 0x8;
 const SM_CXSCREEN: i32 = 0;
 const SM_CYSCREEN: i32 = 1;
+
+/// MINMAXINFO.
+#[repr(C)]
+struct MinMaxInfo {
+    reserved: Point,
+    max_size: Point,
+    max_place: Point,
+    least_size: Point,
+    most_size: Point,
+}
 
 #[repr(C)]
 struct WindowClass {
@@ -189,6 +202,7 @@ thread_local! {
     static IS_PANEL: Cell<bool> = const { Cell::new(false) };
     static IS_OVERLAY: Cell<bool> = const { Cell::new(false) };
     static IS_APP: Cell<bool> = const { Cell::new(false) };
+    static HAS_LEAST_SIZE: Cell<bool> = const { Cell::new(false) };
     static IS_GUARDED: Cell<bool> = const { Cell::new(false) };
     /// The user wants to close the window, and the page asks first.
     static HAS_CLOSE_WISH: Cell<bool> = const { Cell::new(false) };
@@ -293,6 +307,12 @@ unsafe extern "system" fn on_message(hwnd: Hwnd, message: u32, wparam: usize, lp
             sync_visible(hwnd);
             0
         }
+        WM_GETMINMAXINFO if HAS_LEAST_SIZE.get() => {
+            let mut outer = NativeRect { left: 0, top: 0, right: scaled_for(hwnd, LEAST_SIZE.0), bottom: scaled_for(hwnd, LEAST_SIZE.1) };
+            AdjustWindowRectEx(&mut outer, WS_OVERLAPPEDWINDOW, 0, 0);
+            (*(lparam as *mut MinMaxInfo)).least_size = Point { x: outer.right - outer.left, y: outer.bottom - outer.top };
+            0
+        }
         WM_CLOSE if IS_PANEL.get() => {
             HAS_LEFT.set(true);
             0
@@ -328,6 +348,7 @@ fn run(look: &PageLook, places: PagePlaces, tell: &Rc<dyn Fn(PageEvent)>, starte
         // The second window finds the class registered; that is no error.
         RegisterClassExW(&class);
         IS_APP.set(look.kind == PageKind::App);
+        HAS_LEAST_SIZE.set(look.kind == PageKind::Window);
         let scaled = |value: i32| value * GetDpiForSystem().max(96) as i32 / 96;
         let (style, ex_style) = match look.kind {
             PageKind::Tool => (WS_OVERLAPPEDWINDOW, WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE),

@@ -173,7 +173,8 @@ fn open_file(owner: Hwnd, title: &str, filter: &str, folder: Option<&std::path::
 }
 
 /// The dialog of Windows for the place of a new PNG file. It waits for the user, so it needs its own thread.
-pub fn ask_picture_path(name: &str) -> Option<String> {
+/// The window `owner` takes no input until the dialog closes; 0 for no owner.
+pub fn ask_picture_path(owner: Hwnd, name: &str) -> Option<String> {
     let mut file = [0u16; PATH_SIZE];
     for (unit, letter) in file.iter_mut().zip(wide(name)) {
         *unit = letter;
@@ -181,6 +182,7 @@ pub fn ask_picture_path(name: &str) -> Option<String> {
     let (title, filter, extension) = (wide("Save the picture"), wide("PNG (*.png)\0*.png\0"), wide("png"));
     let mut request: OpenFileName = unsafe { std::mem::zeroed() };
     request.size = std::mem::size_of::<OpenFileName>() as u32;
+    request.owner = owner;
     request.filter = filter.as_ptr();
     request.file = file.as_mut_ptr();
     request.file_size = PATH_SIZE as u32;

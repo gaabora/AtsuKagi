@@ -967,6 +967,12 @@ pub fn run_web() -> (Vec<String>, bool) {
             });
             let answer = receiver.recv_timeout(Duration::from_secs(20));
             passed &= check(&mut lines, &format!("web: the page of the {name} loads in a hidden window"), answer == Ok(PageEvent::Ready) && window.is_page_visible() == Some(false), format!("{answer:?}"));
+            if name == "screenshot editor" {
+                unsafe { SetWindowPos(window.hwnd(), 0, 0, 0, 50, 50, SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER) };
+                let frame = WindowsControl.frame(window.hwnd() as WindowId);
+                let least = crate::page_window::LEAST_SIZE;
+                passed &= check(&mut lines, "web: the screenshot editor has a least size", frame.is_some_and(|frame| frame.width >= least.0 && frame.height >= least.1), format!("{frame:?}"));
+            }
             drop(window);
         }
         // A window that starts hidden (the clipboard panel, the menu of a hotkey mode) must draw its page when it shows. It shows far outside the screens and never takes the focus.
