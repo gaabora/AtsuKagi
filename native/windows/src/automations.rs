@@ -275,6 +275,10 @@ impl AutomationSystem for WindowsAutomations {
         self.notices.note(title, text, milliseconds, Box::new(|| {}));
     }
 
+    fn note_with_bar(&self, title: &str, text: &str, milliseconds: u32, bar: haribol_core::notice::Bar) {
+        self.notices.note_with_bar(title, text, milliseconds, bar);
+    }
+
     fn log(&self, text: &str) {
         haribol_core::log::info("Automations", text);
     }

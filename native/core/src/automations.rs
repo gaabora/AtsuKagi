@@ -8,6 +8,7 @@ use crate::cron::{end_of_day, time_digits, Schedule};
 use crate::json::{object, Json};
 use crate::settings_page::{failure, success};
 use crate::keys::Key;
+use crate::notice::{Bar, Urgency};
 use crate::window_patterns::WindowReader;
 use crate::WindowId;
 use std::cell::{Cell, RefCell};
@@ -129,6 +130,7 @@ pub trait AutomationSystem {
     /// False when it does not run.
     fn stop_screensaver(&self) -> bool;
     fn note(&self, title: &str, text: &str, milliseconds: u32);
+    fn note_with_bar(&self, title: &str, text: &str, milliseconds: u32, bar: Bar);
     fn log(&self, text: &str);
 }
 
@@ -976,10 +978,12 @@ impl Automations {
             format!("{} - {state}", battery.percent.map_or("Charge unknown".to_string(), |percent| format!("{percent}%"))),
             remaining.map_or("Remaining time unknown".to_string(), |(seconds, is_told)| format!("{} {}remaining", duration_text(seconds), if is_told { "" } else { "estimated " })),
         ];
-        let mut is_critical = false;
+        let mut urgency = Urgency::Normal;
         match self.system.battery_policy() {
             Ok(policy) => {
-                is_critical = percent <= policy.critical_level;
+                if battery.percent.is_some() {
+                    urgency = if percent <= policy.critical_level { Urgency::Critical } else if percent <= policy.low_level { Urgency::Warning } else { Urgency::Normal };
+                }
                 lines.push(format!("Low {}%: {}; critical {}%: {}", policy.low_level, policy.low_action, policy.critical_level, policy.critical_action));
                 if let Some((seconds, false)) = remaining.filter(|_| !battery.is_charging && percent > policy.critical_level) {
                     lines.push(format!("Estimated critical level in {}", duration_text((seconds as f64 * f64::from(percent - policy.critical_level) / f64::from(percent)).round() as i64)));
@@ -990,7 +994,11 @@ impl Automations {
                 lines.push("Windows battery policy is unavailable.".to_string());
             }
         }
-        self.system.note("Battery", &lines.join("\n"), if is_critical { 9000 } else { 6000 });
+        let (text, milliseconds) = (lines.join("\n"), if urgency == Urgency::Critical { 9000 } else { 6000 });
+        match battery.percent {
+            Some(percent) => self.system.note_with_bar("Battery", &text, milliseconds, Bar { percent: percent.clamp(0, 100) as u8, urgency }),
+            None => self.system.note("Battery", &text, milliseconds),
+        }
         Ok(true)
     }
 
@@ -1092,6 +1100,7 @@ mod tests {
         idle: Cell<u64>,
         active: Cell<WindowId>,
         battery: RefCell<Battery>,
+        bars: RefCell<Vec<(u32, Bar)>>,
         samples: RefCell<Vec<Battery>>,
         done: RefCell<Vec<String>>,
         logged: RefCell<Vec<String>>,
@@ -1191,6 +1200,10 @@ mod tests {
         fn note(&self, title: &str, text: &str, _milliseconds: u32) {
             let _ = self.note_done(format!("{title}: {text}"));
         }
+        fn note_with_bar(&self, title: &str, text: &str, milliseconds: u32, bar: Bar) {
+            self.note(title, text, milliseconds);
+            self.bars.borrow_mut().push((milliseconds, bar));
+        }
         fn log(&self, text: &str) {
             self.logged.borrow_mut().push(text.to_string());
         }
@@ -1241,6 +1254,7 @@ mod tests {
             ticks: Cell::new(0),
             idle: Cell::new(0),
             active: Cell::new(1),
+            bars: RefCell::default(),
             battery: RefCell::new(Battery { sampled_at: 100_000, source: PowerSource::Battery, is_charging: false, has_battery: true, percent: Some(50), remaining_seconds: None }),
             samples: RefCell::default(),
             done: RefCell::default(),
@@ -1438,6 +1452,12 @@ mod tests {
         assert_eq!(plan.act("ShowLowBatteryOsd()"), Ok(true));
         assert_eq!(plan.system.done.borrow()[0], "Battery: 50% - discharging\n5:00:00 estimated remaining\nLow 20%: Do nothing; critical 5%: Hibernate\nEstimated critical level in 4:30:00");
         assert_eq!(plan.system.samples.borrow().len(), 3, "one new sample, and the very old one is gone");
+        // The bar has the color of the levels of Windows.
+        for percent in [20, 5] {
+            plan.system.battery.borrow_mut().percent = Some(percent);
+            assert_eq!(plan.act("ShowLowBatteryOsd()"), Ok(true));
+        }
+        assert_eq!(*plan.system.bars.borrow(), [(6000, Bar { percent: 50, urgency: Urgency::Normal }), (6000, Bar { percent: 20, urgency: Urgency::Warning }), (9000, Bar { percent: 5, urgency: Urgency::Critical })]);
     }
 
     #[test]

@@ -8,7 +8,7 @@ use crate::paint::Canvas;
 use crate::window_api::*;
 use crate::workspace_windows::WindowsWorkspaceWindows;
 use haribol_core::Rect;
-use haribol_core::notice::{short, wrap, CardLook, Notices};
+use haribol_core::notice::{short, wrap, Bar, CardLook, Notices};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -30,6 +30,9 @@ const CARD_TITLE: u32 = 0xFF7D_D3FC;
 const CARD_TEXT: u32 = 0xFFF8_FAFC;
 /// The height of a line of a card in heights of its font.
 const CARD_LINE: f64 = 1.4;
+/// The bar of a note at 96 DPI: its least width, its height and the space above it.
+const BAR: (f64, f64, f64) = (240.0, 6.0, 9.0);
+const BAR_BACK: u32 = 0xFF40_4040;
 const MF_SEPARATOR: u32 = 0x800;
 const TPM_RETURNCMD: u32 = 0x100;
 /// The space between a card and the edges of the work area, at 96 DPI, and the longest line of a note in letters.
@@ -73,6 +76,7 @@ struct Request {
     /// 0: the time of the settings.
     milliseconds: u32,
     place: Place,
+    bar: Option<Bar>,
     on_click: Option<Box<dyn FnOnce() + Send>>,
 }
 
@@ -95,8 +99,9 @@ fn paint_card(layer: &mut Layer, request: &Request, look: &CardLook, shift: i32)
     }
     let font_of = |is_title: bool| if is_title { title_font } else { text_font };
     let line_height = |is_title: bool| (f64::from(font_of(is_title)) * CARD_LINE).round();
-    let text_width = lines.iter().map(|(line, is_title)| canvas.measure(line, font_of(*is_title), *is_title)).fold(0.0, f64::max).min(widest);
-    let (width, height) = ((text_width + 2.0 * padding.0 + 2.0).round(), (lines.iter().map(|(_, is_title)| line_height(*is_title)).sum::<f64>() + 2.0 * padding.1).round());
+    let text_width = lines.iter().map(|(line, is_title)| canvas.measure(line, font_of(*is_title), *is_title)).fold(0.0, f64::max).max(if request.bar.is_some() { BAR.0 * scale } else { 0.0 }).min(widest);
+    let bar_room = if request.bar.is_some() { (BAR.1 + BAR.2) * scale } else { 0.0 };
+    let (width, height) = ((text_width + 2.0 * padding.0 + 2.0).round(), (lines.iter().map(|(_, is_title)| line_height(*is_title)).sum::<f64>() + bar_room + 2.0 * padding.1).round());
     let mut canvas = Canvas::new(width as i32, height as i32);
     canvas.set_font(&look.font);
     canvas.clear();
@@ -109,6 +114,13 @@ fn paint_card(layer: &mut Layer, request: &Request, look: &CardLook, shift: i32)
     for (line, is_title) in &lines {
         canvas.draw_text(line, padding.0, top, width - 2.0 * padding.0 + 2.0, line_height(*is_title), if *is_title { CARD_TITLE } else { CARD_TEXT }, font_of(*is_title), false, *is_title);
         top += line_height(*is_title);
+    }
+    if let Some(bar) = request.bar {
+        let (top, height) = (top + BAR.2 * scale, BAR.1 * scale);
+        canvas.fill_round(padding.0, top, text_width, height, height / 2.0, BAR_BACK);
+        if bar.percent > 0 {
+            canvas.fill_round(padding.0, top, (text_width * f64::from(bar.percent.min(100)) / 100.0).max(height), height, height / 2.0, 0xFF00_0000 | bar.urgency.color());
+        }
     }
     let screen = unsafe { Rect { left: 0, top: 0, width: GetSystemMetrics(SM_CXSCREEN), height: GetSystemMetrics(SM_CYSCREEN) } };
     let area = WindowsWorkspaceWindows::default().work_area_at(0, 0).unwrap_or(screen);
@@ -242,6 +254,11 @@ impl NoticeWindows {
         *self.look.lock().unwrap_or_else(|poison| poison.into_inner()) = look;
     }
 
+    fn send_note(&self, title: &str, text: &str, milliseconds: u32, bar: Option<Bar>, on_click: Option<Box<dyn FnOnce() + Send>>) {
+        let lines: Vec<String> = text.lines().map(|line| short(line, LINE_LIMIT)).collect();
+        self.send(Request { title: short(title, LINE_LIMIT), text: lines.join("\n"), milliseconds, place: Place::Note, bar, on_click });
+    }
+
     fn send(&self, request: Request) {
         let _ = self.requests.send(request);
         unsafe { PostThreadMessageW(self.thread_id, WM_APP, 0, 0) };
@@ -250,20 +267,23 @@ impl NoticeWindows {
 
 impl Notices for NoticeWindows {
     fn tip(&self, text: &str, milliseconds: u32) {
-        self.send(Request { title: String::new(), text: text.to_string(), milliseconds, place: Place::Pointer, on_click: None });
+        self.send(Request { title: String::new(), text: text.to_string(), milliseconds, place: Place::Pointer, bar: None, on_click: None });
     }
 
     fn tip_at_caret(&self, text: &str, milliseconds: u32) {
-        self.send(Request { title: String::new(), text: text.to_string(), milliseconds, place: Place::Caret, on_click: None });
+        self.send(Request { title: String::new(), text: text.to_string(), milliseconds, place: Place::Caret, bar: None, on_click: None });
     }
 
     fn info(&self, text: &str) {
-        self.send(Request { title: String::new(), text: text.to_string(), milliseconds: 0, place: Place::Info, on_click: None });
+        self.send(Request { title: String::new(), text: text.to_string(), milliseconds: 0, place: Place::Info, bar: None, on_click: None });
     }
 
     fn note(&self, title: &str, text: &str, milliseconds: u32, on_click: Box<dyn FnOnce() + Send>) {
-        let lines: Vec<String> = text.lines().map(|line| short(line, LINE_LIMIT)).collect();
-        self.send(Request { title: short(title, LINE_LIMIT), text: lines.join("\n"), milliseconds, place: Place::Note, on_click: Some(on_click) });
+        self.send_note(title, text, milliseconds, None, Some(on_click));
+    }
+
+    fn note_with_bar(&self, title: &str, text: &str, milliseconds: u32, bar: Bar) {
+        self.send_note(title, text, milliseconds, Some(bar), None);
     }
 
     fn choose(&self, lines: &[&str]) -> Option<usize> {

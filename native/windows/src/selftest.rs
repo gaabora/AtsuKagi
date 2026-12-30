@@ -693,6 +693,10 @@ fn check_notices(lines: &mut Vec<String>) -> bool {
     }
     let is_clicked = clicks.recv_timeout(std::time::Duration::from_secs(2)).is_ok();
     passed &= check(lines, "notices: a click on a note runs its action and closes it", is_shown && is_clicked && wait_until(|| !is_tip_shown()), format!("shown {is_shown}, clicked {is_clicked}"));
+    let bar = haribol_core::notice::Bar { percent: 60, urgency: haribol_core::notice::Urgency::Warning };
+    notices.note_with_bar("Haribol self test", "A note with a bar", 700, bar);
+    let is_shown = wait_until(is_tip_shown);
+    passed &= check(lines, "notices: a note with a bar shows and goes away", is_shown && wait_until(|| !is_tip_shown()), format!("shown {is_shown}"));
     drop(notices);
     let layouts = crate::layout::WindowsLayouts;
     let (current, installed) = (layouts.current(), layouts.installed());

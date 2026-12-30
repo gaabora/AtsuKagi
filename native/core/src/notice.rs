@@ -12,8 +12,38 @@ pub trait Notices {
     fn info(&self, text: &str);
     /// A note in the corner of the screen. A click on it closes it and runs `on_click`, on a thread of the backend.
     fn note(&self, title: &str, text: &str, milliseconds: u32, on_click: Box<dyn FnOnce() + Send>);
+    /// The same note with a bar under its text, and without an action for a click.
+    fn note_with_bar(&self, title: &str, text: &str, milliseconds: u32, _bar: Bar) {
+        self.note(title, text, milliseconds, Box::new(|| {}));
+    }
     /// A menu at the pointer. An empty line is a separator. The answer is the place of the chosen line, or None when the user closes the menu.
     fn choose(&self, lines: &[&str]) -> Option<usize>;
+}
+
+/// A part of a whole, for example the charge of the battery, as a bar in a note.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bar {
+    /// From 0 to 100.
+    pub percent: u8,
+    pub urgency: Urgency,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Urgency {
+    Normal,
+    Warning,
+    Critical,
+}
+
+impl Urgency {
+    /// 0xRRGGBB, the colors of `plugins/Automations/WindowsAutomationOsd.ahk`.
+    pub fn color(self) -> u32 {
+        match self {
+            Urgency::Normal => 0x4CC2FF,
+            Urgency::Warning => 0xF5A524,
+            Urgency::Critical => 0xE5484D,
+        }
+    }
 }
 
 /// A text for one line of a note: a long title of a window gets three dots at its end.
