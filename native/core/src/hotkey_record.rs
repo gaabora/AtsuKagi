@@ -46,7 +46,15 @@ pub struct Recording {
 fn shown_name(key: Key) -> String {
     let name = key.name();
     if let Some((pad, button)) = name.split_once("Joy").filter(|_| key.is_gamepad()) {
-        return format!("Gamepad {pad} Button {button}");
+        // As `humanizeKeyName` of the settings window says it.
+        return match button.strip_suffix("Min").map(|axis| (axis, "Low")).or(button.strip_suffix("Max").map(|axis| (axis, "High"))) {
+            Some((axis, end)) => format!("Gamepad {pad} Axis {axis} {end}"),
+            None => match (button.strip_prefix("Pad"), button.strip_prefix("Stick")) {
+                (Some(direction), _) => format!("Gamepad {pad} D-Pad {direction}"),
+                (_, Some(direction)) => format!("Gamepad {pad} Stick {direction}"),
+                _ => format!("Gamepad {pad} Button {button}"),
+            },
+        };
     }
     match name.as_str() {
         "LButton" => "Mouse Left",
@@ -155,6 +163,9 @@ mod tests {
     fn a_gamepad_button_is_a_hotkey_when_it_is_wanted() {
         let options = RecordOptions { has_gamepad: true, ..RecordOptions::default() };
         assert_eq!(record(options, &["2Joy10", "-2Joy10"]), ["2Joy10 = Gamepad 2 Button 10 (final)"]);
+        assert_eq!(record(options, &["1JoyPadUp"]), ["1JoyPadUp = Gamepad 1 D-Pad Up (final)"]);
+        assert_eq!(record(options, &["-1JoyUMin", "1JoyUMax"]), ["1JoyUMax = Gamepad 1 Axis U High (final)"]);
+        assert_eq!(record(options, &["1JoyStickLeft"]), ["1JoyStickLeft = Gamepad 1 Stick Left (final)"]);
         assert_eq!(record(RecordOptions::default(), &["1Joy1"]).len(), 0);
     }
 

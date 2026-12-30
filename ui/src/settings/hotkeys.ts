@@ -47,6 +47,11 @@ export function humanizeKeyName(key: string): string {
   if (match) return `Gamepad ${match[1]} D-Pad`;
   match = /^(\d+)Joy([XYZRUV])$/i.exec(text);
   if (match) return `Gamepad ${match[1]} Axis ${match[2].toUpperCase()}`;
+  // Only the Rust version has hotkeys for one direction of the D-pad, a stick or another axis. `shown_name` in native/core/src/hotkey_record.rs says the same words.
+  match = /^(\d+)Joy(Pad|Stick)(Up|Down|Left|Right)$/i.exec(text);
+  if (match) return `Gamepad ${match[1]} ${match[2]!.toLowerCase() === "pad" ? "D-Pad" : "Stick"} ${match[3]![0]!.toUpperCase()}${match[3]!.slice(1).toLowerCase()}`;
+  match = /^(\d+)Joy([ZRUV])(Min|Max)$/i.exec(text);
+  if (match) return `Gamepad ${match[1]} Axis ${match[2]!.toUpperCase()} ${match[3]!.toLowerCase() === "min" ? "Low" : "High"}`;
   match = /^Joy(\d+)$/i.exec(text);
   if (match) return `Gamepad Button ${match[1]}`;
   return text;

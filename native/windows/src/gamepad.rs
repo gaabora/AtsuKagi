@@ -1,9 +1,9 @@
-//! Reads the buttons of gamepads for the hotkey engine, with `joyGetPosEx` as AutoHotkey does, so a button has the same number in both versions.
+//! Reads the buttons, the D-pad and the sticks of gamepads for the hotkey engine, with `joyGetPosEx` as AutoHotkey does, so a button has the same number in both versions.
 //!
 //! The thread sleeps until a hotkey of a gamepad exists or the settings window records one (`InputEngine::wants_gamepad`). Then it looks for pads. Without a pad it sleeps until Windows tells that a device came. Only with a pad it asks for the buttons again and again.
 //! It only reads: nothing is sent to a pad, and a press cannot be held back from the programs.
 
-use haribol_core::gamepad::Pads;
+use haribol_core::gamepad::{PadState, Pads};
 use haribol_core::input::KeyEvent;
 use haribol_core::runtime::{lock, SharedEngine};
 use std::ffi::c_void;
@@ -31,7 +31,8 @@ struct JoyInfo {
     reserved: [u32; 2],
 }
 
-const JOY_RETURNBUTTONS: u32 = 0x80;
+/// JOY_RETURNALL: the six axes, the D-pad and the buttons.
+const JOY_RETURNALL: u32 = 0xFF;
 
 /// CM_NOTIFY_FILTER for the devices of one interface class. The class stands at the start of the largest member, 400 bytes.
 #[repr(C, align(8))]
@@ -68,10 +69,10 @@ enum Wake {
     Stop,
 }
 
-/// The buttons of a pad, counted from 1. None: no such pad.
-fn read_buttons(pad: u8) -> Option<u32> {
-    let mut info = JoyInfo { size: std::mem::size_of::<JoyInfo>() as u32, flags: JOY_RETURNBUTTONS, ..JoyInfo::default() };
-    (unsafe { joyGetPosEx(u32::from(pad) - 1, &mut info) } == 0).then_some(info.buttons)
+/// The state of a pad, counted from 1. None: no such pad.
+fn read_pad(pad: u8) -> Option<PadState> {
+    let mut info = JoyInfo { size: std::mem::size_of::<JoyInfo>() as u32, flags: JOY_RETURNALL, ..JoyInfo::default() };
+    (unsafe { joyGetPosEx(u32::from(pad) - 1, &mut info) } == 0).then_some(PadState { buttons: info.buttons, hat: info.hat, axes: info.axes })
 }
 
 unsafe extern "system" fn on_device(_notice: isize, context: *const c_void, action: u32, _data: *const c_void, _size: u32) -> u32 {
@@ -119,10 +120,10 @@ pub(crate) struct GamepadWatch {
 impl GamepadWatch {
     /// `prepare` runs first in the new thread, and `on_event` gets each press and release there.
     pub fn start(engine: SharedEngine, prepare: impl FnOnce() + Send + 'static, on_event: impl Fn(KeyEvent) + Send + 'static) -> Result<GamepadWatch, String> {
-        GamepadWatch::with_reader(engine, read_buttons, prepare, on_event)
+        GamepadWatch::with_reader(engine, read_pad, prepare, on_event)
     }
 
-    fn with_reader(engine: SharedEngine, read: impl Fn(u8) -> Option<u32> + Send + 'static, prepare: impl FnOnce() + Send + 'static, on_event: impl Fn(KeyEvent) + Send + 'static) -> Result<GamepadWatch, String> {
+    fn with_reader(engine: SharedEngine, read: impl Fn(u8) -> Option<PadState> + Send + 'static, prepare: impl FnOnce() + Send + 'static, on_event: impl Fn(KeyEvent) + Send + 'static) -> Result<GamepadWatch, String> {
         let (sender, receiver) = mpsc::channel();
         let wake = sender.clone();
         lock(&engine).on_gamepad_wish = Some(Arc::new(move || {
@@ -148,7 +149,7 @@ impl Drop for GamepadWatch {
     }
 }
 
-fn watch(engine: &SharedEngine, receiver: &mpsc::Receiver<Wake>, sender: mpsc::Sender<Wake>, read: impl Fn(u8) -> Option<u32>, on_event: impl Fn(KeyEvent)) {
+fn watch(engine: &SharedEngine, receiver: &mpsc::Receiver<Wake>, sender: mpsc::Sender<Wake>, read: impl Fn(u8) -> Option<PadState>, on_event: impl Fn(KeyEvent)) {
     let mut pads = Pads::default();
     let mut notice = None;
     let mut looks: Vec<Instant> = Vec::new();
@@ -211,7 +212,7 @@ mod tests {
     fn the_layouts_are_the_ones_of_windows() {
         assert_eq!(std::mem::size_of::<JoyInfo>(), 52);
         assert_eq!((std::mem::size_of::<NotifyFilter>(), std::mem::offset_of!(NotifyFilter, class)), (416, 16));
-        assert_eq!(std::mem::offset_of!(JoyInfo, buttons), 32);
+        assert_eq!((std::mem::offset_of!(JoyInfo, axes), std::mem::offset_of!(JoyInfo, buttons), std::mem::offset_of!(JoyInfo, hat)), (8, 32, 40));
     }
 
     #[test]
@@ -222,7 +223,7 @@ mod tests {
         let (count, state) = (reads.clone(), buttons.clone());
         let read = move |pad| {
             count.fetch_add(1, Ordering::Relaxed);
-            (pad == 1).then(|| state.load(Ordering::Relaxed))
+            (pad == 1).then(|| PadState::of_buttons(state.load(Ordering::Relaxed)))
         };
         let watch = GamepadWatch::with_reader(engine.clone(), read, || {}, move |event: KeyEvent| events.send(event).unwrap()).unwrap();
         std::thread::sleep(Duration::from_millis(60));

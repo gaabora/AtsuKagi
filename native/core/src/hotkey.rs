@@ -3,7 +3,7 @@
 //! - `^` Ctrl, `+` Shift, `!` Alt, `#` Win. `<` or `>` before one of them means only the left or only the right key.
 //! - `*` the hotkey also works when more modifier keys are down. `~` the key also reaches the program. `$` has no meaning here.
 //! - ` Up` after the key means the release of the key.
-//! - `1Joy2` is button 2 of the first gamepad, `Joy2` too. As in AutoHotkey it works with any modifier keys down, and its press also reaches the programs.
+//! - `1Joy2` is button 2 of the first gamepad, `Joy2` too. `1JoyPadUp` and `1JoyStickLeft` are its D-pad and its stick (only in this version). As in AutoHotkey it works with any modifier keys down, and its press also reaches the programs.
 //! - `First & Second` means Second while First is down. Such a hotkey ignores the modifier keys.
 
 use crate::keys::{Key, ModifierKind};
@@ -205,6 +205,7 @@ mod tests {
         assert!(!with_ctrl.wildcard && with_ctrl.modifiers.ctrl == Side::Any);
         assert!(Hotkey::parse("1Joy1 & 1Joy2").is_err(), "the first key of a combination must be held back, and that is not possible here");
         assert!(Hotkey::parse("1JoyX").is_err() && Hotkey::parse("1JoyPOV").is_err());
+        assert_eq!(Hotkey::parse("1JoyPadUp").map(|hotkey| (hotkey.wildcard, hotkey.key.name())), Ok((true, "1JoyPadUp".to_string())));
     }
 
     #[test]

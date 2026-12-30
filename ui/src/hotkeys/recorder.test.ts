@@ -375,6 +375,7 @@ test("modifiers alone end when the last one goes up, and a key setting retries a
 test("a key shows and compares by its place on the keyboard, in every layout", () => {
   expect(humanizeHotkey("!у")).toBe("Alt + E");
   expect(humanizeHotkey("^vk45")).toBe("Ctrl + E");
+  expect(["1Joy2", "1JoyPadUp", "2joystickleft", "^1JoyUMax", "1JoyPOV"].map(humanizeHotkey)).toEqual(["Gamepad 1 Button 2", "Gamepad 1 D-Pad Up", "Gamepad 2 Stick Left", "Ctrl + Gamepad 1 Axis U High", "Gamepad 1 D-Pad"]);
   expect(humanizeHotkey("#vkBA")).toBe("Win + ;");
   expect(humanizeHotkey("+ж")).toBe("Shift + ;");
   expect(humanizeHotkey("!e")).toBe("Alt + E");

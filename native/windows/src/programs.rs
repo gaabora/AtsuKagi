@@ -278,7 +278,7 @@ unsafe fn picture_pixels(picture: isize) -> Option<(u32, u32, Vec<u8>)> {
         return None;
     }
     let is_opaque = pixels.iter().skip(3).step_by(4).all(|alpha| *alpha == 0);
-    for pixel in pixels.chunks_exact_mut(4) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
         // Windows gives blue, green, red, each already multiplied by the alpha.
         pixel.swap(0, 2);
         if is_opaque {
