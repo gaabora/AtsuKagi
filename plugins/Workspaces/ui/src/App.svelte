@@ -99,13 +99,18 @@
   }
   /** The toolbar of a workspace as a part of its outline: as high as the outline, and up to the pictures, so it covers the round left corners of the outline. */
   const sideOf = (cell: Cell) => { const rect = workspaceToolsRect(cell); return { ...rect, top: rect.top - frameWidth, width: cell.rect.left - rect.left, height: rect.height + 2 * frameWidth }; };
+  /** True when Windows asks for less motion. */
+  let isCalm = $state(matchMedia("(prefers-reduced-motion: reduce)").matches);
+  $effect(() => { const query = matchMedia("(prefers-reduced-motion: reduce)"), update = () => { isCalm = query.matches; }; query.addEventListener("change", update); return () => query.removeEventListener("change", update); });
   /** The look of the map from the settings of Haribol!. A version that does not send a setting gets its default. */
   const look = $derived.by(() => {
     const valueOf = (key: string) => map?.settings.options.find(option => option.key === key)?.value;
     const numberOf = (key: string, normal: number) => { const value = valueOf(key); return value === undefined || value === "" || Number.isNaN(Number(value)) ? normal : Number(value); };
-    const frame = String(valueOf("OverviewHoverFrame") ?? "off");
-    return { toolsDelay: numberOf("OverviewToolsDelay", 300), menuDelay: numberOf("OverviewMenuDelay", 400), shade: numberOf("OverviewShade", 25), dim: numberOf("OverviewDim", 38), hasFrames: Boolean(numberOf("OverviewWindowFrames", 0)), hasPins: Boolean(numberOf("OverviewPinnedOutline", 0)), isAccent: Boolean(numberOf("OverviewHoverAccent", 1)), goal: frame === "accent" ? "var(--karatala-color-accent)" : frame === "white" ? "#fff" : "transparent" };
+    const frame = String(valueOf("OverviewHoverFrame") ?? "off"), motion = String(valueOf("Motion") ?? "auto");
+    return { isStill: motion === "off" || motion !== "on" && isCalm, toolsDelay: numberOf("OverviewToolsDelay", 300), menuDelay: numberOf("OverviewMenuDelay", 400), shade: numberOf("OverviewShade", 25), dim: numberOf("OverviewDim", 38), hasFrames: Boolean(numberOf("OverviewWindowFrames", 0)), hasPins: Boolean(numberOf("OverviewPinnedOutline", 0)), isAccent: Boolean(numberOf("OverviewHoverAccent", 1)), goal: frame === "accent" ? "var(--karatala-color-accent)" : frame === "white" ? "#fff" : "transparent" };
   });
+  // The general setting Motion. Without motion the fades and slides have no length; the delays stay, they are not motion.
+  $effect(() => { document.documentElement.classList.toggle("still", look.isStill); });
   /** The color of the outline of a workspace: its own, else the accent for the current one, else the black of the map. */
   const colorOf = (cell: Cell) => cell.color ? `#${cell.color}` : cell.active ? "var(--karatala-color-accent)" : "#000";
   /** The window with an outline: the dragged one, the one under the pointer, or the search result that Enter opens. */
@@ -350,7 +355,7 @@
     <!-- The toolbar of a workspace is there only while the pointer is on the workspace. It fades in and out with the accent color of the outline. -->
     {#each hoveredCell && !drag && !menu && !swap ? [hoveredCell] : [] as cell (cell.workspace)}
       {@const cellTools = sideOf(cell)}
-      <div class="side" in:fade={{ duration: 160 }} out:fade={{ duration: 120 }}>
+      <div class="side" in:fade={{ duration: look.isStill ? 0 : 160 }} out:fade={{ duration: look.isStill ? 0 : 120 }}>
         <Tools {cell} cells={map.cells} rect={cellTools} color={look.isAccent ? undefined : colorOf(cell)} bridge={cellTools.bridge} isUp={cellTools.top + cellTools.height / 2 > map.height / 2} menuOpen={map.settings.menuOpen} open={toolMenu} onOpen={name => { toolMenu = name; }} onSwap={() => { swap = { from: cell.workspace }; }} />
       </div>
     {/each}

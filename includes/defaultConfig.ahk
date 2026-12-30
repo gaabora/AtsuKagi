@@ -29,6 +29,7 @@ ProcessGeneralConfigSection(configSection) { ;TODO: obsolete, need to check is i
   SetPropIfNotExist(configSection, "ReloadAppHotkey"              , "^#!Backspace")
   SetPropIfNotExist(configSection, "SuspendAppHotkey"             , "^#!Esc")
   SetPropIfNotExist(configSection, "DarkTheme"                    , -1)
+  SetPropIfNotExist(configSection, "Motion"                       , "auto")
   SetPropIfNotExist(configSection, "UIScalingPercent"             , 100)
   SetPropIfNotExist(configSection, "SettingsUi"                   , "svelte")
   SetPropIfNotExist(configSection, "ModifierHotkeysHint"          , "Alt=!, Ctrl=^, Shift=+, LWin=#, AltGr=<^>!")

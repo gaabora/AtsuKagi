@@ -13,3 +13,5 @@
 @property --tab { syntax: "<color>"; inherits: true; initial-value: #000; }
 * { box-sizing: border-box; user-select: none; }
 html, body { height: 100%; margin: 0; overflow: hidden; background: transparent; color: var(--karatala-color-text); }
+/* The general setting Motion is off, or it follows Windows and Windows asks for less motion: a change shows at once. A delay stays. */
+html.still *, html.still *::before, html.still *::after { animation-duration: 0s !important; transition-duration: 0s !important; }

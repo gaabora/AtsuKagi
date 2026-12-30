@@ -33,7 +33,8 @@ const MIDDLE_ACTIONS: &[Choice] = &[("none", "Nothing", ""), ("close", "Close th
 const BUTTON: &str = "In the overview, on the window under the pointer";
 const HIDDEN_BUTTON: &str = "Else it is only in the ... menu of the window. A pin that is on always has its own button";
 
-const SETTINGS: [Setting; 39] = [
+const SETTINGS: [Setting; 40] = [
+    Setting { plugin: "GENERAL", key: "Motion", label: "Motion", description: "The short fades and slides in the windows of Haribol!. auto follows the animation setting of Windows. off keeps the delays and shows a change at once", control: Control::Choice("auto", &[("auto", "auto", ""), ("on", "on", ""), ("off", "off", "")]) },
     setting("OverviewAnimationMs", "Overview open and close time (ms)", "How long the overview zooms in and out. Zero opens and closes it at once", Control::Number(150, 0, 500, 10)),
     setting("OverviewGap", "Overview gap (px)", "The space between the workspaces of the overview and at the screen edges, the same in all directions. The toolbar of a workspace stands upright in the gap at its left and needs 40. From the next open", Control::Number(40, 4, 80, 2)),
     setting("QuickPanel", "Quick panel", "In the overview, at the side away from the dock: shortcuts, Haribol actions, switches and a clock. auto: only where the map leaves room, so the workspaces stay as large. Right click on an item to move or remove it", Control::Choice("auto", &[("auto", "auto", ""), ("on", "on", ""), ("off", "off", "")])),
@@ -143,14 +144,14 @@ mod tests {
         });
         let list = options.list().unwrap();
         let find = |key: &str| list.iter().find(|option| option.text_of("key") == key).unwrap();
-        assert_eq!(list.len(), 39);
+        assert_eq!(list.len(), 40);
         assert_eq!(find("DockPlace").number_of("value"), Some(37.0), "a drag saves tenths, the page shows whole percents");
         assert_eq!((find("DockAutoHide").number_of("value"), find("DockEnabled").number_of("value"), find("WindowButtonPin").number_of("value")), (Some(0.0), Some(1.0), Some(0.0)));
         assert_eq!((find("DockEdge").text_of("value"), find("OverviewMenuOpen").text_of("value")), ("bottom", "Click"));
         assert_eq!((find("SnappingDistance").text_of("plugin"), find("SnappingDistance").number_of("value"), find("DockIconSize").number_of("value")), ("WinDrag", Some(24.0), Some(40.0)));
         assert_eq!(find("SnappingDistance").get("validation").unwrap().write(), r#"{"min":10,"max":100,"step":2}"#);
         assert_eq!(find("OverviewMenuOpen").get("options").unwrap().list().unwrap()[1].write(), r#"{"value":"Hover","label":"Under the pointer","short":"hover"}"#);
-        let last: Vec<&str> = list[35..].iter().map(|option| option.text_of("key")).collect();
+        let last: Vec<&str> = list[36..].iter().map(|option| option.text_of("key")).collect();
         assert_eq!(last, ["EnableSnapping", "SnappingDistance", "SnapToWindows", "SnapToWindowsDistance"]);
         assert!(list.iter().all(|option| !option.text_of("key").contains("Glass")));
     }
@@ -161,7 +162,8 @@ mod tests {
         assert_eq!(text_of("Workspaces", "DockIconSize", &Json::from(500)).as_deref(), Some("64"));
         assert_eq!(text_of("Workspaces", "DockIconSize", &Json::from("32")).as_deref(), Some("32"));
         assert_eq!(text_of("Workspaces", "DockEdge", &Json::from("right")).as_deref(), Some("right"));
-        for (plugin, key, value) in [("Workspaces", "DockEdge", "middle"), ("Workspaces", "QuickItems", "[]"), ("GENERAL", "DockEdge", "left"), ("Workspaces", "DockIconSize", "x")] {
+        assert_eq!(text_of("GENERAL", "Motion", &Json::from("off")).as_deref(), Some("off"));
+        for (plugin, key, value) in [("Workspaces", "DockEdge", "middle"), ("Workspaces", "QuickItems", "[]"), ("GENERAL", "DockEdge", "left"), ("GENERAL", "Motion", "slow"), ("Workspaces", "DockIconSize", "x")] {
             assert_eq!(text_of(plugin, key, &Json::from(value)), None, "{key}");
         }
         assert!(is_on_by_default("Workspaces", "TrayIcon") && !is_on_by_default("Workspaces", "WindowButtonPin") && !is_on_by_default("Clipboard", "TrayIcon"));

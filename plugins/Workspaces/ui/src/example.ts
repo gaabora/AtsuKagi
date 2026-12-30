@@ -35,6 +35,7 @@ const options: Option[] = [
   { plugin: "Workspaces", key: "MiddleClickAction", label: "Middle click on a window", type: "string", value: "close", options: ["none", "close", "minimize", "pin"].map(value => ({ value, label: value })) },
   { plugin: "Workspaces", key: "OutlineActiveWindow", label: "Outline the active window", type: "boolean", value: 0 },
   { plugin: "Workspaces", key: "QuickPanel", label: "Quick panel", type: "string", value: "auto", options: ["auto", "on", "off"].map(value => ({ value, label: value })) },
+  { plugin: "GENERAL", key: "Motion", label: "Motion", type: "string", value: "auto", options: ["auto", "on", "off"].map(value => ({ value, label: value })) },
   { plugin: "Workspaces", key: "OverviewHoverAccent", label: "Accent color on the workspace under the pointer", type: "boolean", value: 1 },
   { plugin: "Workspaces", key: "OverviewHoverFrame", label: "Outline of the window under the pointer", type: "string", value: "off", options: ["off", "accent", "white"].map(value => ({ value, label: value })) },
   { plugin: "Workspaces", key: "OverviewShade", label: "Darken the other windows (%)", type: "integer", value: 25, validation: { min: 0, max: 80, step: 5 } },
