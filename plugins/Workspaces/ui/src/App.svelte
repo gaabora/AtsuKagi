@@ -292,7 +292,7 @@
 <svelte:window onpointermove={move} onpointerdown={press} onpointerup={release} onkeydown={key} onkeyup={modifiers} oncontextmenu={event => event.preventDefault()} />
 
 {#if map}
-  <main class:shown class:swaps={swap} class:accents={look.isAccent} style:--overview-tools-delay={`${look.toolsDelay}ms`} style:--overview-choices-delay={`${look.menuDelay}ms`} style:--overview-shade={`${look.shade}%`} style:--overview-dim={`${look.dim}%`} style:--overview-frame={look.hasFrames ? "#181818" : "transparent"} style:--overview-pin={look.hasPins ? 1 : 0} style:--overview-goal={look.goal} style:--frame={`${frameWidth}px`} style:--radius={`${frameRadius}px`} style:--guide={map.settings.color} style:--pinned={map.settings.pinned}>
+  <main class:shown class:swaps={swap} class:accents={look.isAccent} style:--overview-tools-delay={`${look.toolsDelay}ms`} style:--overview-choices-delay={`${look.menuDelay}ms`} style:--overview-shade={`${look.shade}%`} style:--overview-dim={`${look.dim}%`} style:--overview-frame={look.hasFrames ? "#181818" : "transparent"} style:--overview-pin={look.hasPins ? 1 : 0} style:--overview-goal={look.goal} style:--overview-pointed={look.goal === "transparent" ? undefined : look.goal} style:--frame={`${frameWidth}px`} style:--radius={`${frameRadius}px`} style:--guide={map.settings.color} style:--pinned={map.settings.pinned}>
     {#each map.cells as cell (cell.workspace)}
       <section data-workspace={cell.workspace} class:active={cell.active} class:hovered={target.workspace === cell.workspace} class:tooled={hoveredCell === cell && !drag && !menu && !swap} class:swapped={swap && (swap.from === cell.workspace || swap.to === cell.workspace)} style={box(cell.rect)} style:--own={cell.color ? `#${cell.color}` : undefined}>
         <span class="name">{cell.workspace}{cell.name ? `  ${cell.name}` : ""}</span>
@@ -316,7 +316,7 @@
         <!-- Always as wide as the room that the picture leaves, so no gap shows between a frame and its picture and nothing changes its size under the pointer. -->
         {@const width = frameWidth}
         <g clip-path={id === drag?.id ? undefined : `url(#cell-${workspace})`}>
-          <g class="frame" class:pinned class:last={active.has(id)} class:lit={target.workspace === workspace} class:goal={id === outlined} class:shade={Boolean(outlined) && id !== outlined && workspace === goalWorkspace} class:bare={!framed} class:out={id !== goal && isOut(id)} mask={above.length ? `url(#window-${id})` : undefined}>
+          <g class="frame" class:pinned class:last={active.has(id)} class:lit={target.workspace === workspace} class:goal={id === outlined} class:pointed={isInRow && !drag && id === outlined} class:shade={Boolean(outlined) && id !== outlined && workspace === goalWorkspace} class:bare={!framed} class:out={id !== goal && isOut(id)} mask={above.length ? `url(#window-${id})` : undefined}>
             <!-- The settings decide what a window has: an outline under the pointer, a dark frame (the base, which also shades the other windows of the workspace), thin lines for the last active window and the windows kept on top. -->
             <g class="base">{@render ring(rect, width)}</g>
             {#if id === outlined}{@render ring(rect, width)}{:else if framed}<g class="thin">{@render ring(rect, 2)}</g>{/if}
@@ -420,6 +420,8 @@
   .frame.pinned .thin, .frame .mark { stroke: var(--pinned); stroke-opacity: var(--overview-pin, 0); }
   .frame.last .thin { stroke: var(--mark); stroke-opacity: 1; }
   .frame.goal { stroke: var(--overview-goal, var(--karatala-color-accent)); }
+  /* The pointer is on the icon in the row, away from the window, so the outline shows which window it is, also where the setting gives a window under the pointer none. */
+  .frame.goal.pointed { stroke: var(--overview-pointed, var(--karatala-color-accent)); }
   /* A variant of the look: the other windows of the workspace are darker while the pointer is on a window. */
   .frame.shade .base { fill: rgb(0 0 0 / var(--overview-shade, 0%)); }
   /* The search leaves these out. */
