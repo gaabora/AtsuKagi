@@ -351,7 +351,11 @@ impl ClipboardHost {
                 self.thumb = None;
                 self.warn("The small preview of a screenshot does not work", &problem);
             }
-            ClipboardEvent::Stop => self.save(),
+            ClipboardEvent::Stop => {
+                // The next run does not know the deletes that the user can still take back, so their pictures go now.
+                self.store.removed.clear();
+                self.save();
+            }
         }
     }
 
@@ -391,7 +395,9 @@ impl ClipboardHost {
         }
         if self.cleanup_at <= now {
             self.cleanup_at = now + CLEANUP_MS;
-            if self.expire() > 0 {
+            // A delete that is too old to take back: its pictures go with the next save.
+            let is_forgotten = self.store.forget_old_deletes(self.system.now());
+            if self.expire() > 0 || is_forgotten {
                 self.changed();
             }
         }
@@ -862,7 +868,10 @@ impl ClipboardHost {
             ("editors", settings.editors.iter().map(|(name, _)| name.as_str().into()).collect::<Vec<Json>>().into()),
         ]);
         let clips: Vec<Json> = self.store.clips.iter().map(|clip| clip.for_page()).collect();
-        self.system.post(&object([("type", "state".into()), ("clips", clips.into()), ("groups", self.store.groups.clone().into()), ("settings", page_settings)]));
+        // The last delete that the user can take back: its number and how many entries. The number 0: there is none.
+        let (number, count) = self.store.removed.last().map_or((0, 0), |removal| (removal.number, removal.clips.len()));
+        let undo = object([("number", number.into()), ("count", (count as u64).into())]);
+        self.system.post(&object([("type", "state".into()), ("clips", clips.into()), ("groups", self.store.groups.clone().into()), ("settings", page_settings), ("undo", undo)]));
         // The page keeps the icons, so each program costs time only once.
         for clip in &self.store.clips {
             let program = &clip.source.path;
@@ -915,10 +924,11 @@ impl ClipboardHost {
             }
             ("remove", _) => self.remove(message.get("ids").and_then(Json::list).unwrap_or_default()),
             ("clear", _) => {
-                if self.store.clear_unprotected() > 0 {
+                if self.store.clear_unprotected(self.system.now()) > 0 {
                     self.changed();
                 }
             }
+            ("undo", _) => self.undo(),
             ("groups", _) => {
                 if let Some(groups) = message.get("groups").and_then(Json::list) {
                     self.store.groups = groups.to_vec();
@@ -948,8 +958,18 @@ impl ClipboardHost {
         }
     }
 
+    /// A delete of the user. The user can take it back (`undo`).
     fn remove(&mut self, ids: &[Json]) {
-        if self.store.remove_where(|clip| ids.iter().any(|id| id.text() == Some(&clip.id))) > 0 {
+        if self.store.delete_where(self.system.now(), |clip| ids.iter().any(|id| id.text() == Some(&clip.id))) > 0 {
+            self.changed();
+        }
+    }
+
+    /// Takes the last delete of the user back. The cleanup of old secrets and the limits work at once, so the undo brings back nothing that they remove.
+    fn undo(&mut self) {
+        if self.store.undo(self.system.now()) > 0 {
+            self.expire();
+            self.trim();
             self.changed();
         }
     }
@@ -1372,7 +1392,8 @@ mod tests {
         scene.copy_picture(1);
         scene.wait(SAVE_DELAY_MS);
         std::fs::write(&path, "changed by another program").unwrap();
-        scene.host.store.clear_unprotected();
+        scene.host.store.clear_unprotected(0);
+        scene.host.store.removed.clear();
         scene.copy("two");
         scene.wait(SAVE_DELAY_MS);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "changed by another program");
@@ -1380,6 +1401,75 @@ mod tests {
         let again = host_in(&scene.folder.0, &scene.system, &[]);
         assert!(again.store.clips.is_empty() && !path.exists());
         assert_eq!(std::fs::read_to_string(scene.folder.0.join("clipboard-history.json.unreadable-20261227140509")).unwrap(), "changed by another program");
+    }
+
+    #[test]
+    fn the_user_can_take_a_delete_back_with_its_picture() {
+        let mut scene = scene("undo", &[]);
+        let (list, file) = (scene.folder.0.join("clipboard-history.json"), scene.folder.0.join("clipboard-images").join(format!("{}.png", "1".repeat(64))));
+        let undo_of = |scene: &Scene| scene.system.last("state").and_then(|state| state.get("undo").map(Json::write)).unwrap_or_default();
+        scene.copy("one");
+        scene.copy_picture(1);
+        scene.copy("two");
+        scene.host.on_event(ClipboardEvent::TogglePanel);
+        assert_eq!(undo_of(&scene), r#"{"number":0,"count":0}"#);
+        // The page says which entries go. The file loses them, the picture file stays for the undo.
+        scene.say(r#"{"type":"remove","ids":["c1","c2"]}"#);
+        scene.wait(SAVE_DELAY_MS);
+        assert_eq!((scene.texts(), undo_of(&scene).as_str(), std::fs::read_to_string(&list).unwrap().contains("\"one\""), file.exists()), (vec!["two"], r#"{"number":1,"count":2}"#, false, true));
+        scene.say(r#"{"type":"undo"}"#);
+        scene.wait(SAVE_DELAY_MS);
+        assert_eq!((scene.texts(), undo_of(&scene).as_str(), std::fs::read_to_string(&list).unwrap().contains("\"one\"")), (vec!["two", "Picture 4 x 3", "one"], r#"{"number":0,"count":0}"#, true));
+        assert_eq!(scene.host.picture_bytes("c2").map(|bytes| bytes.len()), Ok(20));
+        scene.say(r#"{"type":"undo"}"#);
+        assert_eq!(scene.texts().len(), 3, "an undo with nothing to take back does nothing");
+        // "Delete the history" is one delete. After the time it cannot come back, and the picture file goes.
+        scene.say(r#"{"type":"clear"}"#);
+        assert_eq!((scene.texts().len(), undo_of(&scene).as_str()), (0, r#"{"number":2,"count":3}"#));
+        scene.wait(crate::clipboard::UNDO_SECONDS as u64 * 1000 - CLEANUP_MS);
+        assert!(file.exists());
+        scene.wait(CLEANUP_MS);
+        scene.wait(SAVE_DELAY_MS);
+        scene.say(r#"{"type":"undo"}"#);
+        assert_eq!((scene.texts().len(), undo_of(&scene).as_str(), file.exists()), (0, r#"{"number":0,"count":0}"#, false));
+        // The end of the program forgets the deletes, so no picture stays without its entry.
+        scene.copy_picture(1);
+        scene.wait(SAVE_DELAY_MS);
+        scene.say(r#"{"type":"clear"}"#);
+        scene.wait(SAVE_DELAY_MS);
+        assert!(file.exists());
+        scene.host.on_event(ClipboardEvent::Stop);
+        assert!(!file.exists() && scene.host.store.removed.is_empty());
+    }
+
+    #[test]
+    fn an_undo_brings_no_old_secret_and_no_entry_over_the_limit_back() {
+        let mut scene = scene("undo-rules", &[("HistoryLimit", "50")]);
+        scene.copy("Pa$sw0rd");
+        // Five minutes before the secret gets too old the user deletes it, and takes the delete back when it is too old.
+        scene.wait(86_400_000 - 300_000);
+        assert_eq!(scene.texts(), ["Pa$sw0rd"]);
+        scene.say(r#"{"type":"remove","ids":["c1"]}"#);
+        scene.wait(400_000);
+        assert_eq!(scene.host.store.removed.len(), 1);
+        scene.say(r#"{"type":"undo"}"#);
+        assert!(scene.texts().is_empty() && scene.host.store.removed.is_empty());
+        // A delete of a secret keeps it a secret: it comes back as one, and the file of the normal entries never has it.
+        scene.copy("Pa$sw0rd");
+        scene.say(r#"{"type":"remove","ids":["c2"]}"#);
+        scene.say(r#"{"type":"undo"}"#);
+        scene.wait(SAVE_DELAY_MS);
+        assert!(scene.host.store.clips[0].is_secret() && !std::fs::read_to_string(scene.folder.0.join("clipboard-history.json")).unwrap().contains("Pa$sw0rd"));
+        // The limit counts after an undo too: the oldest entry goes, as with a new copy.
+        scene.say(r#"{"type":"remove","ids":["c2"]}"#);
+        scene.host.store.removed.clear();
+        for number in 0..50 {
+            scene.copy(&format!("text {number}"));
+        }
+        scene.say(r#"{"type":"remove","ids":["c3"]}"#);
+        scene.copy("one more");
+        scene.say(r#"{"type":"undo"}"#);
+        assert_eq!((scene.texts().len(), scene.texts().last().copied()), (50, Some("text 1")));
     }
 
     #[test]

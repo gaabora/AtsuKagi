@@ -140,11 +140,28 @@ pub struct Password {
     pub hash: String,
 }
 
+/// The user can take a delete back for this time, in seconds.
+pub const UNDO_SECONDS: i64 = 600;
+/// The store keeps not more than this number of deletes.
+pub const UNDO_DELETES: usize = 20;
+
+/// The entries of one delete of the user, newest first, until the user takes it back or its time ends.
+pub struct Removal {
+    /// The number of this delete in this run. The page knows a new delete by it.
+    pub number: u64,
+    /// Seconds since 1970, as `Clip::copied_at`.
+    pub at: i64,
+    pub clips: Vec<Clip>,
+}
+
 #[derive(Default)]
 pub struct ClipboardStore {
     pub clips: Vec<Clip>,
     pub groups: Vec<Json>,
     pub password: Option<Password>,
+    /// The deletes that the user can take back, the last one at the end. In memory only: the files never have them, and the end of the program forgets them.
+    pub removed: Vec<Removal>,
+    last_removal: u64,
     last_id: u64,
 }
 
@@ -231,13 +248,50 @@ impl ClipboardStore {
         self.remove_where(|clip| clip.is_secret() && !clip.is_protected() && now - clip.copied_at >= keep_seconds)
     }
 
-    pub fn clear_unprotected(&mut self) -> usize {
-        self.remove_where(|clip| !clip.is_protected())
+    /// A delete of the user: removes the entries for which the answer is true, keeps them for `undo`, and tells how many.
+    /// The limit and the cleanup of old secrets do not come here: nobody can take them back.
+    pub fn delete_where(&mut self, now: i64, matches: impl Fn(&Clip) -> bool) -> usize {
+        let (deleted, kept): (Vec<Clip>, Vec<Clip>) = std::mem::take(&mut self.clips).into_iter().partition(|clip| matches(clip));
+        self.clips = kept;
+        let count = deleted.len();
+        if count > 0 {
+            self.last_removal += 1;
+            self.removed.push(Removal { number: self.last_removal, at: now, clips: deleted });
+            let extra = self.removed.len().saturating_sub(UNDO_DELETES);
+            self.removed.drain(..extra);
+        }
+        count
     }
 
-    /// The hash of each picture, with true when its entry is a secret.
+    /// The delete of all entries that are not protected. The user can take it back.
+    pub fn clear_unprotected(&mut self, now: i64) -> usize {
+        self.delete_where(now, |clip| !clip.is_protected())
+    }
+
+    /// Forgets the deletes that are too old for `undo`. True when it forgot one: then their pictures can go.
+    pub fn forget_old_deletes(&mut self, now: i64) -> bool {
+        let before = self.removed.len();
+        self.removed.retain(|removal| now - removal.at < UNDO_SECONDS);
+        self.removed.len() != before
+    }
+
+    /// Takes the last delete back and tells how many entries came back. Each entry goes to its place by its time, with all its fields.
+    pub fn undo(&mut self, now: i64) -> usize {
+        self.forget_old_deletes(now);
+        let Some(removal) = self.removed.pop() else { return 0 };
+        let count = removal.clips.len();
+        for clip in removal.clips {
+            // After the entries of the same time, so entries of one delete keep their order.
+            let place = self.clips.iter().position(|other| other.copied_at < clip.copied_at).unwrap_or(self.clips.len());
+            self.clips.insert(place, clip);
+        }
+        count
+    }
+
+    /// The hash of each picture, with true when its entry is a secret. The pictures of the deletes that the user can take back are in it too, so their files stay as they are.
     pub fn pictures(&self) -> HashMap<String, bool> {
-        self.clips.iter().filter_map(|clip| Some((clip.picture.as_ref()?.hash.clone(), clip.is_secret()))).collect()
+        let waiting = self.removed.iter().flat_map(|removal| &removal.clips);
+        waiting.chain(&self.clips).filter_map(|clip| Some((clip.picture.as_ref()?.hash.clone(), clip.is_secret()))).collect()
     }
 
     pub fn has_secrets(&self) -> bool {
@@ -448,7 +502,46 @@ mod tests {
         let old = store.clips[2].id.clone();
         store.change(&old, &object([("pinned", true.into()), ("note", "n".into()), ("copyCount", 9.into())]));
         assert_eq!((store.trim(1, None), store.clips.len(), store.clips[1].note.as_str(), store.clips[1].copy_count), (1, 2, "n", 1));
-        assert_eq!((store.clear_unprotected(), store.clips.len()), (1, 1));
+        assert_eq!((store.clear_unprotected(5), store.clips.len()), (1, 1));
+    }
+
+    #[test]
+    fn the_user_can_take_a_delete_back_for_some_time() {
+        let mut store = ClipboardStore::default();
+        for (time, text) in [(10, "a"), (20, "b"), (20, "c"), (30, "d"), (40, "e")] {
+            store.add("text", text, Source::default(), time, if text == "d" { "password" } else { "" }, None);
+        }
+        store.add("image", "Picture 10 x 12", Source::default(), 50, "manual", picture("h"));
+        let texts = |store: &ClipboardStore| store.clips.iter().map(|clip| clip.text.clone()).collect::<Vec<_>>().join(" ");
+        let id_of = |store: &ClipboardStore, text: &str| store.clips.iter().find(|clip| clip.text == text).unwrap().id.clone();
+        let (before, changed) = (texts(&store), id_of(&store, "b"));
+        store.change(&changed, &object([("favorite", true.into()), ("note", "n".into()), ("groups", vec![Json::from("g")].into())]));
+        // Two deletes. The second one has a secret, a picture, and two entries of the same time.
+        assert_eq!((store.delete_where(100, |clip| clip.text == "a"), store.delete_where(100, |_| false)), (1, 0));
+        assert_eq!(store.delete_where(110, |clip| clip.text != "e"), 4);
+        assert_eq!((texts(&store).as_str(), store.removed.len(), store.removed[1].number, store.removed[1].clips.len()), ("e", 2, 2, 4));
+        // The files do not have the deleted entries, but the picture stays, protected as before.
+        assert!(!store.content(false).write().contains("\"b\"") && !store.has_secrets());
+        assert_eq!(store.pictures(), HashMap::from([("h".to_string(), true)]));
+        // A new copy comes in between. The last delete comes back first, each entry at its place with its fields.
+        store.add("text", "f", Source::default(), 115, "", None);
+        assert_eq!((store.undo(120), texts(&store).as_str()), (4, "f Picture 10 x 12 e d c b"));
+        let back = store.find(&changed).unwrap();
+        assert_eq!((back.is_favorite, back.note.as_str(), back.groups.len(), store.find(&id_of(&store, "d")).unwrap().secret.as_str()), (true, "n", 1, "password"));
+        assert_eq!((store.undo(130), texts(&store).as_str(), store.undo(130)), (1, "f Picture 10 x 12 e d c b a", 0));
+        assert_eq!(before, "Picture 10 x 12 e d c b a");
+        // After the time a delete cannot come back, and its picture is not wanted any more.
+        store.delete_where(200, |clip| clip.picture.is_some());
+        assert!(!store.forget_old_deletes(200 + UNDO_SECONDS - 1) && store.forget_old_deletes(200 + UNDO_SECONDS));
+        assert_eq!((store.undo(900), store.pictures().len()), (0, 0));
+        store.delete_where(1000, |clip| clip.text == "a");
+        assert_eq!(store.undo(1000 + UNDO_SECONDS), 0);
+        // Only the last deletes stay.
+        for time in 0..UNDO_DELETES as i64 + 3 {
+            store.add("text", "again", Source::default(), 2000 + time, "", None);
+            store.delete_where(2000 + time, |clip| clip.text == "again");
+        }
+        assert_eq!((store.removed.len(), store.removed[0].number), (UNDO_DELETES, 8));
     }
 
     #[test]
