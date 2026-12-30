@@ -9,7 +9,7 @@
     "build": "bun scripts/build.ts",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "bun test",
-    "test:e2e": "bun scripts/e2e.ts && bun scripts/e2e-devices.ts && bun scripts/e2e-modes.ts"
+    "test:e2e": "bun scripts/e2e.ts && bun scripts/e2e-devices.ts && bun scripts/e2e-modes.ts && bun scripts/e2e-programs.ts"
   },
   "dependencies": {
     "@karatala/karatala-ts": "file:../vendor/shared/packages/karatala-ts",

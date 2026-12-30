@@ -16,6 +16,7 @@
   import HotkeysPage from "./pages/HotkeysPage.svelte";
   import ExclusionsPage from "./pages/ExclusionsPage.svelte";
   import WindowColorsPage from "./pages/WindowColorsPage.svelte";
+  import ProgramsPage from "./pages/ProgramsPage.svelte";
   import LogsPage from "./logs/LogsPage.svelte";
   import SettingsSearch from "./search/SettingsSearch.svelte";
   import SettingsIcon from "./SettingsIcon.svelte";
@@ -24,7 +25,7 @@
   import ConfirmLayer from "./overlays/ConfirmLayer.svelte";
   import { HotkeyRecorderModel, type RecordedKey } from "./hotkeys/recorder.svelte";
   import { provideAppContext } from "./context";
-  import { EXCLUSIONS_PAGE, GENERAL_PAGE, HOTKEYS_PAGE, LOGS_PAGE, PLUGINS_PAGE, WINDOW_COLORS_PAGE, pluginPageKey, type SettingRef, type SettingsStore } from "./settings/store.svelte";
+  import { EXCLUSIONS_PAGE, GENERAL_PAGE, HOTKEYS_PAGE, LOGS_PAGE, PLUGINS_PAGE, PROGRAMS_PAGE, WINDOW_COLORS_PAGE, pluginPageKey, type SettingRef, type SettingsStore } from "./settings/store.svelte";
   import { applyTheme, themeColors } from "./theme";
   import { THEME_GROUPS, modeForPalette } from "./themes/ownThemes";
 
@@ -83,6 +84,7 @@
     { key: HOTKEYS_PAGE, label: "Hotkeys" },
     { key: EXCLUSIONS_PAGE, label: "Exclusions" },
     { key: WINDOW_COLORS_PAGE, label: "Window colors" },
+    ...(store.state?.hasPrograms ? [{ key: PROGRAMS_PAGE, label: "Programs" }] : []),
     { key: LOGS_PAGE, label: "Logs" },
   ]);
   const currentPluginPage = $derived(store.visiblePluginPages.find(page => pluginPageKey(page.id) === store.page));
@@ -159,6 +161,8 @@
       <ExclusionsPage />
     {:else if store.page === WINDOW_COLORS_PAGE}
       <WindowColorsPage />
+    {:else if store.page === PROGRAMS_PAGE}
+      <ProgramsPage />
     {:else if store.page === LOGS_PAGE}
       <LogsPage {store} />
     {:else if currentPluginPage}

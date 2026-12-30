@@ -139,7 +139,7 @@ pub fn pick(kind: &str, sender: mpsc::Sender<InputMessage>) {
     std::thread::spawn(move || {
         // The dialog belongs to the page of the overview, so it shows above it. The class too: the AutoHotkey version has a window with the same title.
         let owner = unsafe { FindWindowW(wide("HaribolOverview").as_ptr(), wide("Haribol workspace map").as_ptr()) };
-        let path = with_com(|| if kind == "folder" { pick_folder(owner) } else { pick_file(owner, kind == "app") });
+        let path = with_com(|| if kind == "folder" { pick_folder(owner, "Add a folder to the quick panel") } else { pick_file(owner, kind == "app") });
         if let Some(path) = path.filter(|path| !path.is_empty()) {
             let _ = sender.send(InputMessage::QuickPicked(kind, path));
         }
@@ -192,9 +192,14 @@ pub fn ask_picture_path(owner: Hwnd, name: &str) -> Option<String> {
     with_com(|| unsafe { GetSaveFileNameW(&mut request) } != 0).then(|| text_of(&file))
 }
 
-fn pick_folder(owner: Hwnd) -> Option<String> {
+/// The dialog of Windows in which the user picks a folder. It waits for the user, so it needs its own thread.
+pub fn browse_folder(owner: Hwnd, title: &str) -> Option<String> {
+    with_com(|| pick_folder(owner, title)).filter(|path| !path.is_empty())
+}
+
+fn pick_folder(owner: Hwnd, title: &str) -> Option<String> {
     let (mut name, mut path) = ([0u16; PATH_SIZE], [0u16; PATH_SIZE]);
-    let title = wide("Add a folder to the quick panel");
+    let title = wide(title);
     unsafe {
         let mut info = BrowseInfo { owner, root: std::ptr::null(), display_name: name.as_mut_ptr(), title: title.as_ptr(), flags: BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE, callback: std::ptr::null(), callback_value: 0, image: 0 };
         let list = SHBrowseForFolderW(&mut info);

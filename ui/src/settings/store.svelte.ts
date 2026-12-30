@@ -19,6 +19,8 @@ export const EXCLUSIONS_PAGE = "exclusions";
 export const pluginPageKey = (pluginId: string) => `plugin-${pluginId}`;
 /** One color for each program (lib/WindowLook.ahk, window-colors.ini): the dock of Workspaces and the Window Stash handles use it. */
 export const WINDOW_COLORS_PAGE = "window-colors";
+/** The programs of the program search, only in the Rust version (state.hasPrograms). */
+export const PROGRAMS_PAGE = "programs";
 const FIXED_PAGES = new Set([GENERAL_PAGE, PLUGINS_PAGE, HOTKEYS_PAGE, EXCLUSIONS_PAGE, WINDOW_COLORS_PAGE, LOGS_PAGE]);
 
 /** The General setting with the built-in theme. The own colors over it are in theme.ini (state.ownTheme). */
@@ -165,7 +167,7 @@ export class SettingsStore {
 
   /** A hidden or unknown page returns to Plugins, as the current WebView does. */
   ensureVisiblePage(): void {
-    if (FIXED_PAGES.has(this.page)) return;
+    if (FIXED_PAGES.has(this.page) || this.page === PROGRAMS_PAGE && this.state?.hasPrograms) return;
     if (!this.visiblePluginPages.some(page => pluginPageKey(page.id) === this.page)) this.page = PLUGINS_PAGE;
   }
 

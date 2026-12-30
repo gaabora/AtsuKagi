@@ -4,6 +4,7 @@
 use crate::dock_window::DockEvent;
 use crate::input::InputMessage;
 use crate::page_window::{AppLook, PageEvent, PageKind, PageLook, PagePlaces, PageWindow};
+use crate::programs_host::{is_programs_call, ProgramsHost};
 use crate::quick_panel::browse;
 use crate::tray_icon::theme_value;
 use crate::window_colors;
@@ -79,6 +80,8 @@ pub struct SettingsHost {
     needs_state: bool,
     /// None while the plugin is off.
     pub automations: Option<Rc<Automations>>,
+    /// The page `Programs`. It starts with its first call and ends with the window.
+    programs: Option<ProgramsHost>,
     /// `window_colors::CHANGES` as the page knows it.
     seen_colors: u64,
     /// The page `Logs` is open, and the number of the newest line that the page has.
@@ -91,7 +94,7 @@ pub struct SettingsHost {
 impl SettingsHost {
     /// `is_running` is true for a plugin that runs since the start of the program.
     pub fn new(config_path: &str, places: PagePlaces, sender: mpsc::Sender<InputMessage>, engine: SharedEngine, is_running: Box<dyn Fn(&str) -> bool>) -> SettingsHost {
-        SettingsHost { config_path: config_path.to_string(), places, sender, engine, is_running, descriptions: None, window: None, is_ready: false, open_page: String::new(), token: 0, needs_state: false, automations: None, seen_colors: 0, is_log_open: false, seen_log: -1, is_shown: true }
+        SettingsHost { config_path: config_path.to_string(), places, sender, engine, is_running, descriptions: None, window: None, is_ready: false, open_page: String::new(), token: 0, needs_state: false, automations: None, programs: None, seen_colors: 0, is_log_open: false, seen_log: -1, is_shown: true }
     }
 
     pub fn is_open(&self) -> bool {
@@ -175,6 +178,8 @@ impl SettingsHost {
             String::new()
         });
         more.push(("ownTheme", own_theme.into()));
+        // The AutoHotkey version has no page `Programs`, so the page shows it only with this field.
+        more.push(("hasPrograms", true.into()));
         let (lines, newest) = log::since(-1);
         self.seen_log = newest;
         more.push(("logs", lines.into()));
@@ -233,6 +238,7 @@ impl SettingsHost {
     fn close(&mut self) {
         lock(&self.engine).end_recording();
         self.window = None;
+        self.programs = None;
         self.is_log_open = false;
     }
 
@@ -314,6 +320,12 @@ impl SettingsHost {
                     let path = browse(owner, "Select file", filter, &start_folder(&current, &folder)).unwrap_or_default();
                     poster.post(&reply(id, shorter(&path, &folder).into()));
                 });
+                return None;
+            }
+            // The programs and their file have a thread of their own.
+            _ if is_programs_call(name) => {
+                let (poster, owner, file) = (window.poster()?, window.hwnd(), Path::new(&self.config_path).with_file_name("programs.json"));
+                self.programs.get_or_insert_with(|| ProgramsHost::start(file)).call(name, arguments, id, poster, owner);
                 return None;
             }
             _ if is_page_call(name) => return Some(self.automations.as_ref().map_or_else(|| failure("Automations plugin is not loaded"), |automations| automations.page_call(name, arguments, registry))),

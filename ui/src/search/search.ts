@@ -63,6 +63,7 @@ export function searchEntries(state: SettingsState | null, hotkeys: HotkeyEntry[
   for (const list of state?.windowLists ?? []) entries.push({ page: "exclusions", key: list.name, title: list.name, description: `Window list: ${list.windows.join(", ")}`, path: "Exclusions", keys: [] });
   entries.push({ page: "window-colors", title: "Window colors", description: "One color for each program, for the dock and the stash handles", path: "Window colors", keys: [] });
   for (const row of windowColors) entries.push({ page: "window-colors", key: row.program, title: row.program, description: `Window color: ${rowWords(row)}`, path: "Window colors", keys: [] });
+  if (state?.hasPrograms) entries.push({ page: "programs", title: "Programs", description: "Folders, rules and marks: the programs that the program search shows", path: "Programs", keys: [] });
   return entries;
 }
 

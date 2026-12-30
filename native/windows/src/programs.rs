@@ -3,6 +3,8 @@
 
 #![allow(non_snake_case)]
 
+use crate::paint_api::{BitmapHeader, DeleteObject, GetDC, GetDIBits, ReleaseDC};
+use haribol_core::png::png_address;
 use haribol_core::programs::Program;
 use std::ffi::c_void;
 
@@ -17,11 +19,18 @@ const NAME_IN_FOLDER: u32 = 0x8001_8001;
 struct Guid(u32, u16, u16, [u8; 8]);
 
 #[repr(C)]
+struct Size(i32, i32);
+
+#[repr(C)]
 struct PropertyKey(Guid, u32);
 
 const SHELL_ITEM: Guid = Guid(0x43826d1e, 0xe718, 0x42ee, [0xbc, 0x55, 0xa1, 0xe2, 0x61, 0xc3, 0x7b, 0xfe]);
 const SHELL_ITEM_2: Guid = Guid(0x7e9fb0d3, 0x919f, 0x4307, [0xab, 0x2e, 0x9b, 0x18, 0x60, 0x31, 0x0c, 0x93]);
 const ENUM_SHELL_ITEMS: Guid = Guid(0x70629033, 0xe363, 0x4a28, [0xa5, 0x67, 0x0d, 0xb7, 0x80, 0x06, 0xe6, 0xd7]);
+/// IShellItemImageFactory.
+const IMAGE_FACTORY: Guid = Guid(0xbcc18b79, 0xba16, 0x442f, [0x80, 0xc4, 0x8a, 0x59, 0xc3, 0x0c, 0x46, 0x3b]);
+/// SIIGBF_ICONONLY.
+const ONLY_ICON: u32 = 0x4;
 /// BHID_EnumItems.
 const ITEMS_OF_FOLDER: Guid = Guid(0x94f60519, 0x2850, 0x4924, [0xaa, 0x5a, 0xd1, 0x5e, 0x84, 0x86, 0x80, 0x39]);
 /// System.Link.TargetParsingPath and System.Link.Arguments.
@@ -53,6 +62,7 @@ type QueryInterface = unsafe extern "system" fn(Object, *const Guid, *mut Object
 type BindToHandler = unsafe extern "system" fn(Object, Object, *const Guid, *const Guid, *mut Object) -> i32;
 type GetDisplayName = unsafe extern "system" fn(Object, u32, *mut *mut u16) -> i32;
 type GetString = unsafe extern "system" fn(Object, *const PropertyKey, *mut *mut u16) -> i32;
+type GetImage = unsafe extern "system" fn(Object, Size, u32, *mut isize) -> i32;
 type Next = unsafe extern "system" fn(Object, u32, *mut Object, *mut u32) -> i32;
 
 /// A COM object that goes back to Windows at its end.
@@ -137,6 +147,54 @@ pub fn read_details(program: &mut Program) {
     }
 }
 
+/// The icon that Explorer shows for a file or an app of the system list, as an address for the page. It can be slow, so call it on an own thread.
+pub fn icon_address(path: &str, side: i32) -> Option<String> {
+    unsafe {
+        let is_started = CoInitializeEx(std::ptr::null(), APARTMENT_THREADED) >= 0;
+        let picture = Held::from_call(|object| SHCreateItemFromParsingName(wide(path).as_ptr(), std::ptr::null_mut(), &IMAGE_FACTORY, object)).ok().and_then(|factory| {
+            let mut picture = 0;
+            let answer = factory.method::<GetImage>(3)(factory.0, Size(side, side), ONLY_ICON, &mut picture);
+            (answer >= 0 && picture != 0).then_some(picture)
+        });
+        if is_started {
+            CoUninitialize();
+        }
+        let picture = picture?;
+        let pixels = picture_pixels(picture);
+        DeleteObject(picture);
+        let (width, height, pixels) = pixels?;
+        png_address(width, height, &pixels)
+    }
+}
+
+/// The size of a picture of 32 bits and its pixels: red, green, blue and alpha, the top line first.
+unsafe fn picture_pixels(picture: isize) -> Option<(u32, u32, Vec<u8>)> {
+    let screen = GetDC(0);
+    let mut header = BitmapHeader { size: 40, ..BitmapHeader::default() };
+    let is_known = GetDIBits(screen, picture, 0, 0, std::ptr::null_mut(), &mut header, 0) != 0;
+    let (width, height) = (header.width, header.height.abs());
+    let is_good = is_known && (1..=256).contains(&width) && (1..=256).contains(&height);
+    let mut pixels = vec![0u8; if is_good { (width * height * 4) as usize } else { 0 }];
+    let mut header = BitmapHeader { size: 40, width, height: -height, planes: 1, bit_count: 32, ..BitmapHeader::default() };
+    let is_read = is_good && GetDIBits(screen, picture, 0, height as u32, pixels.as_mut_ptr(), &mut header, 0) != 0;
+    ReleaseDC(0, screen);
+    if !is_read {
+        return None;
+    }
+    let is_opaque = pixels.iter().skip(3).step_by(4).all(|alpha| *alpha == 0);
+    for pixel in pixels.chunks_exact_mut(4) {
+        // Windows gives blue, green, red, each already multiplied by the alpha.
+        pixel.swap(0, 2);
+        if is_opaque {
+            pixel[3] = 255;
+        } else if pixel[3] > 0 {
+            let alpha = u32::from(pixel[3]);
+            pixel[..3].iter_mut().for_each(|color| *color = (u32::from(*color) * 255 / alpha).min(255) as u8);
+        }
+    }
+    Some((width as u32, height as u32, pixels))
+}
+
 /// `FileDescription` in the first language of the file.
 fn description(path: &str) -> Option<String> {
     let path = wide(path);
@@ -174,6 +232,15 @@ mod tests {
         let mut missing = Program::from_path(r"C:\no such folder\nothing.exe");
         read_details(&mut missing);
         assert_eq!((missing.description.as_str(), missing.has_icon), ("", Some(false)));
+    }
+
+    #[test]
+    fn a_file_and_an_app_of_the_system_have_an_icon() {
+        let explorer = format!(r"{}\explorer.exe", std::env::var("WINDIR").unwrap());
+        for path in [explorer.as_str(), system_apps().unwrap()[0].path.as_str()] {
+            assert!(icon_address(path, 32).is_some_and(|address| address.starts_with("data:image/png;base64,")));
+        }
+        assert_eq!(icon_address(r"C:\no such folder\nothing.exe", 32), None);
     }
 
     #[test]

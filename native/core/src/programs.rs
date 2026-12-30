@@ -29,7 +29,7 @@ pub struct Program {
     pub has_icon: Option<bool>,
 }
 
-fn normal(text: &str) -> String {
+pub(crate) fn normal(text: &str) -> String {
     text.replace('/', "\\").to_lowercase()
 }
 
@@ -243,9 +243,9 @@ impl Programs {
         folder.map_or((true, Why::System), |(idx, folder)| (folder.shows, Why::Folder(idx)))
     }
 
-    /// Sets the marks of one move along the column. The answer gives the old marks for `restore`.
-    pub fn mark(&mut self, paths: &[&str], shows: bool) -> Vec<(String, Option<bool>)> {
-        paths.iter().map(|path| (path.to_string(), self.set_mark(path, Some(shows)))).collect()
+    /// Sets the marks of one move along the column, or takes them away with None. The answer gives the old marks for `restore`.
+    pub fn mark(&mut self, paths: &[&str], shows: Option<bool>) -> Vec<(String, Option<bool>)> {
+        paths.iter().map(|path| (path.to_string(), self.set_mark(path, shows))).collect()
     }
 
     /// Takes one `mark` back. It goes from the end, so a path that came two times gets its first state.
@@ -265,10 +265,14 @@ impl Programs {
         old.map(|mark| mark.shows)
     }
 
-    /// The places of the programs that change when this rule comes to the end of the list.
-    pub fn preview(&self, rule: &Rule, programs: &[Program]) -> Vec<usize> {
-        let changes = |program: &Program| rule.fits(program) && self.decide(program).1 != Why::Mark && self.decide(program).0 != rule.shows;
-        programs.iter().enumerate().filter(|(_, program)| changes(program)).map(|(idx, _)| idx).collect()
+    /// The places of the programs that change when this rule comes to the end of the list, or in the place of the rule `replaces`.
+    pub fn preview(&self, rule: &Rule, replaces: Option<usize>, programs: &[Program]) -> Vec<usize> {
+        let mut next = self.clone();
+        match replaces.and_then(|idx| next.rules.get_mut(idx)) {
+            Some(old) => *old = rule.clone(),
+            None => next.rules.push(rule.clone()),
+        }
+        programs.iter().enumerate().filter(|(_, program)| self.decide(program).0 != next.decide(program).0).map(|(idx, _)| idx).collect()
     }
 
     /// The text of the file with the settings.
@@ -406,7 +410,7 @@ mod tests {
         assert_eq!(programs.decide(&help), (false, Why::Rule(0)));
         programs.rules.push(Rule::parse(r"hide path:\Windows\").unwrap());
         assert_eq!(programs.decide(&paint), (false, Why::Rule(2)), "the last rule decides");
-        programs.mark(&["c:/windows/system32/MSPAINT.exe"], true);
+        programs.mark(&["c:/windows/system32/MSPAINT.exe"], Some(true));
         assert_eq!(programs.decide(&paint), (true, Why::Mark));
     }
 
@@ -421,9 +425,9 @@ mod tests {
     #[test]
     fn one_move_along_the_column_goes_back_in_one_step() {
         let mut programs = Programs::default();
-        programs.mark(&["a.exe"], true);
+        programs.mark(&["a.exe"], Some(true));
         let before = programs.clone();
-        let old = programs.mark(&["a.exe", "b.exe", "A.EXE"], false);
+        let old = programs.mark(&["a.exe", "b.exe", "A.EXE"], Some(false));
         assert_eq!(programs.decide(&program("b.exe")), (false, Why::Mark));
         programs.restore(&old);
         assert_eq!(programs.decide(&program("a.exe")), before.decide(&program("a.exe")));
@@ -433,15 +437,16 @@ mod tests {
     #[test]
     fn the_preview_counts_only_real_changes() {
         let mut programs = Programs { rules: vec![Rule::parse("hide name:help2").unwrap()], ..Programs::default() };
-        programs.mark(&["help3.exe"], true);
+        programs.mark(&["help3.exe"], Some(true));
         let list = ["help1.exe", "help2.exe", "help3.exe", "paint.exe"].map(program);
-        assert_eq!(programs.preview(&Rule::parse("hide name:help").unwrap(), &list), vec![0]);
+        assert_eq!(programs.preview(&Rule::parse("hide name:help").unwrap(), None, &list), vec![0]);
+        assert_eq!(programs.preview(&Rule::parse("hide name:paint").unwrap(), Some(0), &list), vec![1, 3], "help2 comes back");
     }
 
     #[test]
     fn the_file_keeps_everything_and_an_error_loads_nothing() {
         let mut programs = Programs { folders: vec![folder(r"C:\Мои программы", false)], rules: vec![Rule::parse(r#"hide name~:^(a|"b")"#).unwrap()], ..Programs::default() };
-        programs.mark(&[r"C:\Tools\Paint.exe"], false);
+        programs.mark(&[r"C:\Tools\Paint.exe"], Some(false));
         assert_eq!(Programs::load(&programs.text()).unwrap(), programs);
         assert_eq!(Programs::load("{}").unwrap(), Programs::default());
         for text in ["", "[]", r#"{"rules":["hide"]}"#, r#"{"rules":3}"#, r#"{"marks":[{"path":"a"}]}"#, r#"{"folders":[{"show":true,"types":[]}]}"#] {

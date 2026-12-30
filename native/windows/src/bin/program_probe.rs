@@ -32,7 +32,7 @@ fn main() {
     let mut settings = Programs::default();
     settings.folders.push(folder);
     for text in ["hide icon:none", "hide name:unins", "hide name~:help|readme"] {
-        let hidden = Rule::parse(text).map(|rule| settings.preview(&rule, &programs).len());
+        let hidden = Rule::parse(text).map(|rule| settings.preview(&rule, None, &programs).len());
         println!("{text}: {hidden:?}");
     }
 }

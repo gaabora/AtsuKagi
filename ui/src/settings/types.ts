@@ -89,6 +89,8 @@ export interface SettingsState {
   plugins?: PluginsState;
   hotkeys?: HotkeyEntry[];
   windowLists?: WindowList[];
+  /** Only the Rust version has the Programs page. */
+  hasPrograms?: boolean;
   defaultActionHotkeys?: Record<string, string[]>;
   logs?: LogEntry[];
   logLevelFilter?: number[];
