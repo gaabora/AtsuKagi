@@ -11,7 +11,7 @@
 
   // The buttons of the window under the pointer (names from fitButtons), or of its workspace. hidden: the buttons that did not fit; they are in the "more" menu.
   // A button with choices and no action of its own opens them on a click (menuOpen Click: App closes them on a click outside and Esc) or under the pointer (Hover). A button with an action keeps its choices under the pointer.
-  let { item, cell, cells, buttons = [], hidden = [], rect, isUp = false, isLeft = false, isLate = false, color, bridge, menuOpen = "Click", open, onOpen, onSwap }: { item?: Item; isLate?: boolean; color?: string; cell: Cell; cells: Cell[]; buttons?: string[]; hidden?: string[]; rect: Rect; isUp?: boolean; isLeft?: boolean; bridge?: "right"; menuOpen?: string; open?: string; onOpen?(name?: string): void; onSwap?(): void } = $props();
+  let { item, cell, cells, buttons = [], hidden = [], rect, isUp = false, isLeft = false, isLate = false, bridge, menuOpen = "Click", open, onOpen, onSwap }: { item?: Item; isLate?: boolean; cell: Cell; cells: Cell[]; buttons?: string[]; hidden?: string[]; rect: Rect; isUp?: boolean; isLeft?: boolean; bridge?: "right"; menuOpen?: string; open?: string; onOpen?(name?: string): void; onSwap?(): void } = $props();
   const run = (name: string, value: string | number | number[] = "") => {
     send({ type: "command", name, id: item?.id ?? 0, workspace: cell.workspace, value });
     onOpen?.(undefined);
@@ -49,7 +49,7 @@
   </div>
 {/snippet}
 
-<div class="tools" class:up={isUp} class:left={isLeft} class:upright={Boolean(bridge)} class:late={isLate} role="toolbar" aria-label={item ? "Window" : "Workspace"} data-id={item?.id} data-workspace={cell.workspace} style:--from={bridge && cell.active ? 1 : 0} style:--side={color} style:left={`${rect.left}px`} style:top={`${rect.top}px`} style:width={`${rect.width}px`} style:height={`${rect.height}px`}>
+<div class="tools" class:up={isUp} class:left={isLeft} class:upright={Boolean(bridge)} class:late={isLate} role="toolbar" aria-label={item ? "Window" : "Workspace"} data-id={item?.id} data-workspace={cell.workspace} style:--from={bridge && cell.active ? 1 : 0} style:left={`${rect.left}px`} style:top={`${rect.top}px`} style:width={`${rect.width}px`} style:height={`${rect.height}px`}>
   {#if item}
     {#each buttons as name (name)}
       {#if name === "move"}{@render tool("Send to a workspace", mdiApplicationExport, undefined, targets)}
@@ -76,17 +76,16 @@
 <style>
   .tools { position: absolute; z-index: 1002; display: flex; align-items: center; justify-content: center; border-radius: 8px; background: var(--karatala-color-surface); box-shadow: 0 1px 6px rgb(0 0 0 / 50%); }
   /* A toolbar and its choices fade in. The toolbar of the current workspace starts at the opacity of its dimmed copy. */
-  .tools { animation: tools-in 110ms ease-out backwards; }
+  .tools { animation: tools-in 180ms ease-out backwards; }
   /* The buttons of a window come after a moment. Until then they are not there for the pointer either. */
   .tools.late { animation-name: tools-late; animation-delay: var(--overview-tools-delay, 300ms); }
   @keyframes tools-in { from { opacity: var(--from, 0); } }
   @keyframes tools-late { from { opacity: 0; visibility: hidden; } }
-  .tools .choices { animation: choices-in 100ms ease-out backwards; }
+  .tools .choices { animation: choices-in 160ms ease-out backwards; }
   /* Choices that open under the pointer wait longer, so a pointer on its way to another button does not open them. */
   .tools .tool.hover:hover > .choices { animation-name: choices-late; animation-delay: var(--overview-choices-delay, 400ms); }
   @keyframes choices-in { from { opacity: 0; transform: scale(.97); } }
   @keyframes choices-late { from { opacity: 0; visibility: hidden; transform: scale(.97); } }
-  @media (prefers-reduced-motion: reduce) { .tools, .tools .choices { animation: none; } }
   .tool > :global(.ui-button.ui-button) { width: 28px; height: 28px; }
   /* A pin that is on keeps its button, in the accent color. */
   .tool.on > :global(.ui-button.ui-button) { color: var(--karatala-color-accent); }
@@ -96,8 +95,8 @@
   .tools.up .choices { top: auto; bottom: 100%; }
   .tools.left .choices { right: auto; left: 0; }
   /* The toolbar of a workspace stands upright at its left, in groups, with the handle at the bottom. Its choices open over the workspace, next to the button. An empty strip to the workspace keeps it under the pointer on its way. */
-  /* It has the color of the outline of the workspace and reaches under it, so the two are one shape. */
-  .tools.upright { flex-direction: column; justify-content: flex-start; gap: 2px; padding: 6px calc(var(--frame, 4px) + 4px) 6px 0; border-radius: var(--radius, 12px) 0 0 var(--radius, 12px); background: var(--side, #000); box-shadow: none; color: #fff; }
+  /* It has the accent color, as the outline of a workspace under the pointer, and reaches up to the pictures, so the two are one shape. */
+  .tools.upright { flex-direction: column; justify-content: flex-start; gap: 2px; padding: 6px 0; border-radius: var(--radius, 12px) 0 0 var(--radius, 12px); background: var(--karatala-color-accent); box-shadow: none; color: #fff; }
   .tools.upright .tool > :global(.ui-button.ui-button) { color: inherit; }
   .tools.upright .tool { position: relative; }
   .tools.upright .handle { margin-top: auto; }

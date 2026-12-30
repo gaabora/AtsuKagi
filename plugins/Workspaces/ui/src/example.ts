@@ -102,7 +102,6 @@ const variants: [string, string, [string, string][]][] = [
   ["Hover menus after", "--overview-choices-delay", [["400 ms", "400ms"], ["0", "0ms"], ["200", "200ms"], ["800", "800ms"]]],
   ["Window frames", "--overview-frame", [["dark", "#181818"], ["black", "#000"], ["gray", "#555"], ["glass", "rgb(255 255 255 / 22%)"]]],
   ["Frame under the pointer", "--overview-goal", [["accent", ""], ["white", "#fff"], ["guide", "#2080dd"]]],
-  ["Ring around the workspace", "--overview-tile", [["on", "1"], ["off", "0"]]],
   ["Other workspaces dimmed", "--overview-dim", [["38%", "38%"], ["0", "0%"], ["20%", "20%"], ["55%", "55%"]]],
 ];
 const looksPanel = document.createElement("div");

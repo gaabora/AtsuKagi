@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
+  import { fade } from "svelte/transition";
   import { provideKomandirUiHost } from "@karatala/ui/host.ts";
   import Center from "./Center.svelte";
   import QuickPanel from "./QuickPanel.svelte";
@@ -7,7 +8,7 @@
   import MapMenu from "./MapMenu.svelte";
   import Tools from "./Tools.svelte";
   import { listen, rectToScreen, send, toScreen, type FromHost, type Menu } from "./host.ts";
-  import { followDrag, frameRadius, framesOf, frameWidth, hintsFor, iconSize, lastWindow, placeLabels, titleOf, touches, fitButtons, windowButtons, windowTools, workspaceToolsRect, tileRect, type Cell, type Drag, type Group, type Item, type MapState, type Modifiers, type Place, type Rect, type Size, type Target } from "./model.ts";
+  import { followDrag, frameRadius, framesOf, frameWidth, hintsFor, iconSize, lastWindow, placeLabels, titleOf, touches, fitButtons, windowButtons, windowTools, workspaceToolsRect, type Cell, type Drag, type Group, type Item, type MapState, type Modifiers, type Place, type Rect, type Size, type Target } from "./model.ts";
   import { resultsOf, type Found, type Result } from "./search.ts";
 
   provideKomandirUiHost({});
@@ -97,9 +98,7 @@
     return corners.reduce((best, rect) => covered(rect) < covered(best) ? rect : best, first);
   }
   /** The toolbar of a workspace as a part of its outline: as high as the outline, and up to the pictures, so it covers the round left corners of the outline. */
-  const sideOf = (cell: Cell) => { const rect = workspaceToolsRect(cell); return { ...rect, top: rect.top - frameWidth, width: rect.width + 4 + frameWidth, height: rect.height + 2 * frameWidth }; };
-  /** The color of the outline of a workspace: its own, else the accent for the current one, else the black of the map. */
-  const colorOf = (cell: Cell) => cell.color ? `#${cell.color}` : cell.active ? "var(--karatala-color-accent)" : "#000";
+  const sideOf = (cell: Cell) => { const rect = workspaceToolsRect(cell); return { ...rect, top: rect.top - frameWidth, width: cell.rect.left - rect.left, height: rect.height + 2 * frameWidth }; };
   /** The workspace of the goal, while the pointer is on a window or on an icon. */
   const goalWorkspace = $derived(target.id ? map?.items.find(item => item.id === goal)?.workspace : undefined);
   const box =(rect: Rect) => `left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px`;
@@ -279,10 +278,9 @@
 {#if map}
   <main class:shown class:swaps={swap} style:--frame={`${frameWidth}px`} style:--radius={`${frameRadius}px`} style:--guide={map.settings.color} style:--pinned={map.settings.pinned}>
     {#each map.cells as cell (cell.workspace)}
-      <section data-workspace={cell.workspace} class:active={cell.active} class:hovered={target.workspace === cell.workspace} class:swapped={swap && (swap.from === cell.workspace || swap.to === cell.workspace)} style={box(cell.rect)} style:--color={cell.color ? `#${cell.color}` : undefined}>
+      <section data-workspace={cell.workspace} class:active={cell.active} class:hovered={target.workspace === cell.workspace} class:swapped={swap && (swap.from === cell.workspace || swap.to === cell.workspace)} style={box(cell.rect)} style:--own={cell.color ? `#${cell.color}` : undefined}>
         <span class="name">{cell.workspace}{cell.name ? `  ${cell.name}` : ""}</span>
       </section>
-      <div class="tile" class:lit={target.workspace === cell.workspace && !swap} style={box(tileRect(cell))}></div>
     {/each}
     <svg class="frames" aria-hidden="true">
       <defs>
@@ -338,14 +336,15 @@
       <Center bind:this={center} bind:query bind:isSettings {title} {status} {hints} options={map.settings.options} {icons} {foundIcons} {finds} {isWaiting} {results} {chosen}
         onChoose={choose} onOpen={(result, isNew) => { picked = result.key; open(result, isNew); }} onEnter={isNew => open(chosen, isNew)} />{/if}
     </aside>
-    <!-- The toolbar of the current workspace is always there as a part of its outline, with dimmed buttons, so the user knows where to find it. -->
-    {#each map.cells.filter(cell => cell.active && cell !== hoveredCell && !drag && !menu && !swap) as cell (cell.workspace)}
-      <div class="dim"><Tools {cell} cells={map.cells} rect={sideOf(cell)} color={colorOf(cell)} bridge="right" /></div>
+    <!-- The toolbar of a workspace is there only while the pointer is on the workspace. It fades in and out with the accent color of the outline. -->
+    {#each hoveredCell && !drag && !menu && !swap ? [hoveredCell] : [] as cell (cell.workspace)}
+      {@const cellTools = sideOf(cell)}
+      <div class="side" in:fade={{ duration: 160 }} out:fade={{ duration: 120 }}>
+        <Tools {cell} cells={map.cells} rect={cellTools} bridge={cellTools.bridge} isUp={cellTools.top + cellTools.height / 2 > map.height / 2} menuOpen={map.settings.menuOpen} open={toolMenu} onOpen={name => { toolMenu = name; }} onSwap={() => { swap = { from: cell.workspace }; }} />
+      </div>
     {/each}
     {#if hoveredCell && !drag && !menu && !swap}
       {@const { rect } = hoveredCell}
-      {@const cellTools = sideOf(hoveredCell)}
-      <Tools cell={hoveredCell} cells={map.cells} rect={cellTools} color={colorOf(hoveredCell)} bridge={cellTools.bridge} isUp={cellTools.top + cellTools.height / 2 > map.height / 2} menuOpen={map.settings.menuOpen} open={toolMenu} onOpen={name => { toolMenu = name; }} onSwap={() => { swap = { from: hoveredCell.workspace }; }} />
       {#if rowTitle && hovered}
         <div class="row-title" style:left={`${rowTitle.left}px`} style:top={`${rowTitle.top}px`}><span class="title">{hovered.title}</span></div>
       {:else if hovered && !hovered.minimized}
@@ -378,22 +377,22 @@
   main.shown { opacity: 1; transition: opacity 90ms ease-out; }
   main > * { position: absolute; }
   /* The current workspace and one with a color have an outline in that color, the others in the black of the map. */
-  section { border-radius: calc(var(--radius) - var(--frame)); box-shadow: 0 0 0 var(--frame) var(--color, #000); background: rgb(0 0 0 / var(--overview-dim, 38%)); transition: background-color 140ms; }
+  /* --desk and --tab are registered colors (styles.css), so a change of them is a smooth change of the outline, the corners and the name together. */
+  section { --desk: var(--own, #000); --tab: var(--own, var(--theme-workbench-border)); border-radius: calc(var(--radius) - var(--frame)); box-shadow: 0 0 0 var(--frame) var(--desk); background: rgb(0 0 0 / var(--overview-dim, 38%)); transition: background-color 180ms, --desk 180ms, --tab 180ms; }
   /* The square corners of the live pictures are covered in the color of the outline. */
-  section::before { --size: calc(var(--radius) - var(--frame)); --corner: transparent calc(var(--size) - .5px), var(--color, #000) var(--size); position: absolute; inset: 0; content: ""; pointer-events: none;
+  section::before { --size: calc(var(--radius) - var(--frame)); --corner: transparent calc(var(--size) - .5px), var(--desk) var(--size); position: absolute; inset: 0; content: ""; pointer-events: none;
     background: radial-gradient(circle at 100% 100%, var(--corner)) 0 0, radial-gradient(circle at 0 100%, var(--corner)) 100% 0, radial-gradient(circle at 100% 0, var(--corner)) 0 100%, radial-gradient(circle at 0 0, var(--corner)) 100% 100%; background-repeat: no-repeat; background-size: var(--size) var(--size); }
-  section.active { --color: var(--karatala-color-accent); }
-  .tile { border: 2px solid var(--karatala-color-accent); border-radius: calc(var(--radius) + 4px); opacity: 0; transition: opacity 90ms; pointer-events: none; }
-  .tile.lit { opacity: var(--overview-tile, 1); }
-  .dim { top: 0; left: 0; }
-  .dim :global(.tools) { animation: none; }
-  .dim :global(:is(.tool, .separator)) { opacity: .45; }
+  section.active { --desk: var(--own, var(--karatala-color-accent)); --tab: var(--own, var(--karatala-color-accent)); }
+  /* Under the pointer the outline, the name and the toolbar of a workspace have the accent color, whatever its own color is. */
+  section:is(.hovered, .swapped) { --desk: var(--karatala-color-accent); --tab: var(--karatala-color-accent); }
+  .side { top: 0; left: 0; }
+  .side :global(.tools) { animation: none; }
   .row-title { animation: title-in 100ms ease-out; }
   @keyframes title-in { from { opacity: 0; } }
   section:is(.active, .hovered) { background: transparent; }
   main.swaps { cursor: grabbing; }
-  section.swapped { --color: var(--karatala-color-accent); background: color-mix(in srgb, var(--karatala-color-accent) 25%, transparent); }
-  .name { position: absolute; z-index: 1; top: 0; left: 50%; max-width: 80%; padding: 0 12px 4px; overflow: hidden; border-radius: 0 0 8px 8px; background: var(--color, var(--theme-workbench-border)); color: #fff; text-overflow: ellipsis; white-space: pre; transform: translateX(-50%); }
+  section.swapped { background: color-mix(in srgb, var(--karatala-color-accent) 25%, transparent); }
+  .name { position: absolute; z-index: 1; top: 0; left: 50%; max-width: 80%; padding: 0 12px 4px; overflow: hidden; border-radius: 0 0 8px 8px; background: var(--tab); color: #fff; text-overflow: ellipsis; white-space: pre; transform: translateX(-50%); }
   .frames { inset: 0; width: 100%; height: 100%; pointer-events: none; }
   .frame { --mark: #aaa; fill: none; stroke: var(--overview-frame, #181818); transition: stroke 120ms; }
   .frame.lit { --mark: #fff; }

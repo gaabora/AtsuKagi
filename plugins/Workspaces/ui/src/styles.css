@@ -8,5 +8,8 @@
   font: var(--ui-font-normal)/1.35 var(--ui-font-family);
 }
 :root :is(button, input) { font: inherit; }
+/* The colors of a workspace on the map. Registered, so a transition can change them. */
+@property --desk { syntax: "<color>"; inherits: true; initial-value: #000; }
+@property --tab { syntax: "<color>"; inherits: true; initial-value: #000; }
 * { box-sizing: border-box; user-select: none; }
 html, body { height: 100%; margin: 0; overflow: hidden; background: transparent; color: var(--karatala-color-text); }
