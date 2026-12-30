@@ -6,7 +6,7 @@ Where the result differs from the first plan: the menu has no Auto view; mouse b
 
 ## What the user gets
 
-- A hotkey such as `Alt+F1` enters a mode. While the mode is on, a small mini keyboard shows near the pointer or at the center of the active monitor: the keys of the mode are lit and carry the names of their actions, the other keys are dim.
+- A hotkey such as `Alt+F1` enters a mode. While the mode is on, a small mini keyboard shows in the middle of the monitor of the active window: the keys of the mode are lit and carry the names of their actions, the other keys are dim.
 - A key of the mode runs its action and the mode ends. A key can also open a deeper mode (`W` › Send to › `3`), and Backspace goes one level up.
 - Escape ends the mode, and nothing runs. Any other key also ends the mode (see "Other keys" below).
 

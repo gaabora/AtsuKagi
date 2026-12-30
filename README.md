@@ -39,7 +39,8 @@ Notes:
 |---|---|---|
 | `WindowManager` | Minimize, maximize, fullscreen, on-top, transparency, window info | Stable |
 | `WindowResizeDialog` | Numeric and keyboard-driven window resizing and positioning | Stable |
-| `KDEMoverSizer` | Drag-based moving/resizing with snapping and axis lock | Stable |
+| `WinDrag` | Drag-based moving/resizing with snapping and axis lock | Stable |
+| `WindowStash` | Hides a window at a screen edge and brings it back with a handle | Available |
 | `VirtualDesktopManager` | Switch desktops, move windows between desktops, rename desktops | Stable |
 | `Workspaces` | Eight workspaces on the same Windows desktop, an overview of them, and a dock | Available |
 | `TouchGesturesSimulator` | Mouse-driven touch gesture simulation | Stable |
@@ -47,7 +48,12 @@ Notes:
 | `Automations` | Scheduled and conditional actions, battery monitoring, OSD tools, and safe window tasks | Available |
 | `ControlSurface` | On-screen picture of a hardware control surface; its buttons run Haribol actions from a Zone file | New; mouse only, no MIDI yet |
 | `TextToSpeech` | Windows SAPI speech support placeholder | Experimental |
-| `SwapButtonsHandler` | Future mouse button remapping | Experimental |
+| `SwapButtonsHandler` | Swaps or changes keys and mouse buttons, in every program or only in some | Available |
+| `HotkeyModes` | A hotkey opens a menu of keys; one key runs its action | Available |
+| `Clipboard` | A history of copied texts, pictures and files, screenshots with an editor, and an encrypted place for passwords | Available |
+| `DeviceInput` | Runs actions from the keys, buttons and wheels of one chosen device | Available |
+| `MetricsLogger` | Keeps a local history of system, app and drive numbers | Available |
+| `Rachana` | Controls the Rachana score editor | Available |
 | `ShellMessageHook` | Low-level shell window event hooks | Experimental |
 | `RDPWindowHandler` | RDP-specific window handling | Experimental |
 

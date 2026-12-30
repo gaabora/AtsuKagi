@@ -2,7 +2,7 @@
 
 ## Current state
 
-Haribol! is currently a Windows utility written in AutoHotkey v2. It extends the normal Windows shell instead of replacing it.
+Haribol! is currently a Windows utility written in AutoHotkey v2, with a Rust version of its core in `native/`. It extends the normal Windows shell instead of replacing it.
 
 The current version already provides:
 
@@ -15,7 +15,7 @@ The current version already provides:
 - Keyboard layout switching and correction of text typed with the wrong layout.
 - Plugins, per-window blocklists, settings UI, logs, and configuration checks.
 
-This Windows/AHK version is the working base and a place to test behavior. A likely version 1 is a native cross-platform C++ application with feature parity and a larger window-policy system.
+This Windows/AHK version is the working base and a place to test behavior. Version 1 is planned as a native cross-platform application with feature parity and a larger window-policy system. Its language is Rust (the first plan was C++), see [`native/AGENTS.md`](native/AGENTS.md).
 
 ## Main goal
 
@@ -31,10 +31,10 @@ Where possible, built-in shell parts such as the taskbar, Dock, desktop icons, a
 
 The planned workspace model does not need native Windows virtual desktops, macOS Spaces, or Linux workspaces. Each window can instead receive one or more workspace tags.
 
-The first Windows version is the `Workspaces` plugin, see
-[`plugins/Workspaces/AGENTS.md`](plugins/Workspaces/AGENTS.md).
+The first Windows version works: the `Workspaces` plugin with eight workspaces, an overview and a dock, see
+[`plugins/Workspaces/AGENTS.md`](plugins/Workspaces/AGENTS.md). It moves the windows of the other workspaces outside the screen. The stack below is an older idea that it does not use.
 
-The intended stack is:
+The intended stack was:
 
 ```text
 inactive workspace windows
@@ -77,15 +77,15 @@ Rules should be configurable per application. For example:
 
 Keyboard hooks and disabled system shortcuts reduce unwanted switching, but they are not enough. Applications can activate themselves, so foreground, creation, visibility, and stacking events must also be monitored.
 
-## Native C++ design
+## Native design
 
-The C++ version should be an event-driven core with small native backends, not a line-by-line port of PyWinCtl or the AHK code.
+The native version should be an event-driven core with small native backends, not a line-by-line port of PyWinCtl or the AHK code.
 
 The portable core can own workspaces, rules, layouts, focus history, monitor state, transactions, configuration, and optional scripting. Native backends should only expose window discovery, geometry, stacking, focus, visibility, close, topmost, events, and platform capabilities.
 
-Lua may be embedded later for reloadable rules and hotkeys while timing-sensitive work stays in C++.
+Lua may be embedded later for reloadable rules and hotkeys while timing-sensitive work stays in Rust.
 
-Suggested order: reach current Windows feature parity first, add the synthetic workspace and policy engine, then add other platform backends without weakening the Windows behavior.
+Suggested order: reach current Windows feature parity first, then the policy engine, then add other platform backends without weakening the Windows behavior.
 
 ## Platform notes
 
