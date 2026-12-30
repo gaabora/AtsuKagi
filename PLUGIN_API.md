@@ -139,42 +139,9 @@ An action without `"params"` gets its values unchecked. Give an action without a
 
 ---
 
-## Legacy Metadata Helpers (Compatibility)
+## Legacy Metadata Helper
 
-`__ConfigHelp()`, `__UsageHelp()`, and `__ActionsHelp()` are legacy compatibility helpers.
-Prefer `__DescribePlugin()` for all new plugins.
-
-Deprecation note:
-These helpers are maintained for backward compatibility only and may be removed in a future cleanup pass.
-Treat `__DescribePlugin()` as the single source of truth for plugin metadata.
-
-### `__ConfigHelp()`
-Returns a string describing all config keys this plugin uses.
-
-**Example:**
-```autohotkey
-__ConfigHelp() {
-  return "EnableFeature (default: true): enable/disable core feature. ThresholdMs (default: 500): timeout in milliseconds"
-}
-```
-
-**Used for:** Settings UI documentation, plugin configuration validation.
-
----
-
-### `__UsageHelp()`
-Returns a one-sentence user-friendly description of what plugin does.
-
-**Example:**
-```autohotkey
-__UsageHelp() {
-  return "Switch between keyboard layouts and convert mistyped text between EN/RU online"
-}
-```
-
-**Used for:** Plugin status display, user reference.
-
----
+`__DescribePlugin()` is the single source of truth for plugin metadata. `__ActionsHelp()` makes the list of actions from it, and `AKApp.AddPlugin` registers the actions with this list. A new plugin does not need its own `__ActionsHelp()`.
 
 ### `__ActionsHelp()`
 Returns a `Map` of `actionName => "actionName(params) - description"`.
@@ -196,7 +163,7 @@ __ActionsHelp() {
 - One action per line in format: `name := "name(params) - description"`
 - Return empty Map() if plugin has no user-callable actions
 
-**Used for:** Help display. Hotkey validation and ACTION_CATALOG.md use `__DescribePlugin()`.
+**Used for:** Registration of the actions. Hotkey validation and ACTION_CATALOG.md use `__DescribePlugin()`.
 
 ---
 

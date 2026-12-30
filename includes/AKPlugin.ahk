@@ -114,38 +114,8 @@ class AKPlugin extends AKBase {
     return true
   }
 
-  __ConfigHelp() { ; TODO: obsolete, remove everywhere
-    
-    descriptor := this.__GetPluginDescriptor()
-    if (!descriptor || descriptor.Count = 0)
-      return ""
-    
-    schema := this.__GetConfigSchema()
-    result := ""
-    for fieldDesc in schema {
-      if (fieldDesc.Has("key") && fieldDesc.Has("description")) {
-        if (result)
-          result .= "`n"
-        key := fieldDesc["key"]
-        desc := fieldDesc["description"]
-        defaultVal := fieldDesc.Has("default") ? fieldDesc["default"] : ""
-        result .= key " (default: '" defaultVal "'): " desc
-      }
-    }
-    return result
-  }
-
-  __UsageHelp() { ; TODO: obsolete, remove everywhere
-    descriptor := this.__GetPluginDescriptor()
-    if (descriptor && descriptor.Has("plugin")) {
-      plugin := descriptor["plugin"]
-      if (plugin.Has("description"))
-        return plugin["description"]
-    }
-    return "write help message for the plugin"
-  }
-
-  __ActionsHelp() { ; TODO: obsolete, remove everywhere
+  ; The actions as "name(params) - description". AKApp.AddPlugin registers the actions of the plugin from it.
+  __ActionsHelp() {
     results := Map()
     descriptor := this.__GetPluginDescriptor()
     if (!descriptor || descriptor.Count = 0)
