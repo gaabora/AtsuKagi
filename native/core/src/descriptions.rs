@@ -8,14 +8,15 @@ use crate::config::Ini;
 use crate::json::{object, Json};
 
 /// The plugins of the AutoHotkey version that this core has, with their source.
-const PLUGINS: [(&str, &str); 17] = [
+const PLUGINS: [(&str, &str); 18] = [
     ("Automations", include_str!("../../../plugins/Automations.ahk")),
+    // Only this core has the brightness and the key hints, so their texts are here.
+    (crate::brightness::MODULE, include_str!("brightness_settings.txt")),
     ("Clipboard", include_str!("../../../plugins/Clipboard.ahk")),
     ("ControlSurface", include_str!("../../../plugins/ControlSurface.ahk")),
     ("DeviceInput", include_str!("../../../plugins/DeviceInput.ahk")),
     ("GeneralHandlers", include_str!("../../../includes/GeneralHandlers.ahk")),
     ("HotkeyModes", include_str!("../../../plugins/HotkeyModes.ahk")),
-    // Only this core has the key hints, so their text is here.
     (crate::key_hints::SECTION, include_str!("key_hints_settings.txt")),
     ("MetricsLogger", include_str!("../../../plugins/MetricsLogger.ahk")),
     ("Rachana", include_str!("../../../plugins/Rachana.ahk")),
@@ -357,14 +358,29 @@ mod tests {
     }
 
     #[test]
-    fn the_example_of_the_browser_preview_is_the_real_page_of_the_key_hints() {
-        let pages = descriptions().plugin_pages(&Ini::parse(""), &ActionRegistry::default(), &|id| id == crate::key_hints::SECTION);
-        let page = &pages.list().unwrap()[0];
-        assert_eq!(page.write_lines().trim(), include_str!("../../../ui/src/host/key-hints-example.json").replace("\r\n", "\n").trim(), "copy the left text into the file");
-        // The settings that the core reads are the ones that the page shows.
-        let source = include_str!("key_hints.rs");
-        for field in list_of(page, "sections").iter().flat_map(|section| list_of(section, "fields")) {
-            assert!(source.contains(&format!("\"{}\"", field.text_of("key"))), "{}", field.text_of("key"));
+    fn the_examples_of_the_browser_preview_are_the_real_pages_that_only_this_core_has() {
+        let mut registry = ActionRegistry::default();
+        registry.add_module(&crate::brightness::BrightnessModule { pointer: std::rc::Rc::new(|| None), send: std::rc::Rc::new(|_| {}) }).unwrap();
+        let examples = [
+            (crate::brightness::MODULE, include_str!("../../../ui/src/host/brightness-example.json"), include_str!("brightness.rs")),
+            (crate::key_hints::SECTION, include_str!("../../../ui/src/host/key-hints-example.json"), include_str!("key_hints.rs")),
+        ];
+        // HARIBOL_WRITE_EXAMPLES=1 writes the files again.
+        let is_write = std::env::var_os("HARIBOL_WRITE_EXAMPLES").is_some();
+        for (id, example, source) in examples {
+            let pages = descriptions().plugin_pages(&Ini::parse(""), &registry, &|plugin| plugin == id);
+            let page = &pages.list().unwrap()[0];
+            if is_write {
+                let name = if id == crate::key_hints::SECTION { "key-hints".to_string() } else { id.to_lowercase() };
+                std::fs::write(format!("{}/../../ui/src/host/{name}-example.json", env!("CARGO_MANIFEST_DIR")), page.write_lines().trim().to_string() + "\n").unwrap();
+                continue;
+            }
+            assert_eq!(page.write_lines().trim(), example.replace("\r\n", "\n").trim(), "{id}: run this test with HARIBOL_WRITE_EXAMPLES=1");
+            // The settings that the core reads are the ones that the page shows, and each action has its description.
+            for field in list_of(page, "sections").iter().flat_map(|section| list_of(section, "fields")) {
+                assert!(source.contains(&format!("\"{}\"", field.text_of("key"))), "{}", field.text_of("key"));
+            }
+            assert_eq!(list_of(page, "actions").len(), registry.names().iter().filter(|(module, _)| *module == id).count(), "{id}");
         }
     }
 

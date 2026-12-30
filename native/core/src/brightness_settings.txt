@@ -1,0 +1,22 @@
+; The actions of the brightness (`brightness.rs`), in the form that `descriptions.rs` reads from the plugins of the AutoHotkey version.
+; Only the Rust version has them, so this text is here and not in the folder `plugins`. Nothing runs it.
+  __DescribePlugin() {
+    return Map(
+      "plugin", Map(
+        "id", "Brightness",
+        "title", "Brightness",
+        "description", "Change the brightness of the monitors with hotkeys, over DDC/CI",
+        "category", "System"
+      ),
+      "page", Map(
+        "description", "Give the actions hotkeys, for example Win + Ctrl + wheel up and down. The value goes to the monitor itself, over DDC/CI: some monitors have a switch for it in their own menu. It does not work over Remote Desktop",
+        "icon", "icons10-brightness"
+      ),
+      "config", [],
+      "actions", [
+        Map("action", "ChangeBrightness", "label", "Change brightness", "description", "Make a monitor brighter or darker by one step", "category", "Power", "params", [Map("name", "step", "label", "Step (%)", "description", "Below 0 makes it darker", "type", "integer", "default", 10, "validation", Map("min", -100, "max", 100, "step", 5)), Map("name", "monitor", "label", "Monitor", "description", "", "type", "string", "default", "cursor", "options", [Map("value", "cursor", "label", "under the mouse"), Map("value", "all", "label", "all"), Map("value", "1", "label", "1"), Map("value", "2", "label", "2"), Map("value", "3", "label", "3"), Map("value", "4", "label", "4")])]),
+        Map("action", "SetBrightness", "label", "Set brightness", "description", "Give a monitor this brightness", "category", "Power", "params", [Map("name", "value", "label", "Brightness (%)", "description", "", "type", "integer", "validation", Map("min", 0, "max", 100, "step", 5)), Map("name", "monitor", "label", "Monitor", "description", "", "type", "string", "default", "cursor", "options", [Map("value", "cursor", "label", "under the mouse"), Map("value", "all", "label", "all"), Map("value", "1", "label", "1"), Map("value", "2", "label", "2"), Map("value", "3", "label", "3"), Map("value", "4", "label", "4")])])
+      ],
+      "hooks", []
+    )
+  }

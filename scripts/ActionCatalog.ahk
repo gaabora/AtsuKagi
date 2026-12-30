@@ -36,9 +36,15 @@
 ; RDPWindowHandler.ahk has a key binding of its own at file level. It must not work here.
 Suspend(true)
 
+; Only the Rust version has these actions. Their description is a text of the Rust core with one method in the form of the plugins.
+class RustBrightness {
+  #Include native\core\src\brightness_settings.txt
+}
+
 class ActionCatalog {
   ; GeneralHandlers is in includes/, the others are plugins/<name>.ahk.
   static PLUGINS := [GeneralHandlers, Automations, Clipboard, ControlSurface, DeviceInput, HotkeyModes, MetricsLogger, Rachana, RDPWindowHandler, ShellMessageHook, SwapButtonsHandler, TextLocaleManager, TextToSpeech, TouchGesturesSimulator, VirtualDesktopManager, WindowManager, WindowResizeDialog, WindowStash, WinDrag, Workspaces]
+  static RUST_ONLY := [RustBrightness]
   ; Facts that are not in a description.
   static NOTES := Map(
     "Automations", "Schedules use five fields: minute, hour, day of month, month, and weekday. Intervals are stored in milliseconds and support ``1000-59999 ms``.",
@@ -55,17 +61,22 @@ class ActionCatalog {
     text .= "- A value that is left out has its default. After a value with a name, all values need names.`n"
     text .= "- Put a text with a comma, parenthesis, quote, equals sign, or outer spaces in quotes. Write a quote inside it as two quotes: ``Run(cmdLine=`"notepad.exe `"`"C:\my file.txt`"`"`")``.`n"
     text .= "- ``window=active`` is the active window. ``window=cursor`` is the window under the cursor; without one the action does nothing.`n"
-    for plugin in this.PLUGINS {
-      descriptor := this.Descriptor(plugin)
-      actions := descriptor.Get("actions", [])
-      if (!actions.Length)
-        continue
-      text .= "`n## " descriptor["plugin"]["id"] "`n`n" descriptor["plugin"]["description"] ".`n`n"
-      for action in actions
-        text .= this._describe(action)
-      if (this.NOTES.Has(descriptor["plugin"]["id"]))
-        text .= "`n" this.NOTES[descriptor["plugin"]["id"]] "`n"
-    }
+    for plugin in this.PLUGINS
+      text .= this._section(this.Descriptor(plugin))
+    for plugin in this.RUST_ONLY
+      text .= this._section(this.Descriptor(plugin), "**Only in the Rust version.** ")
+    return text
+  }
+
+  static _section(descriptor, prefix := "") {
+    actions := descriptor.Get("actions", [])
+    if (!actions.Length)
+      return ""
+    text := "`n## " descriptor["plugin"]["id"] "`n`n" prefix descriptor["plugin"]["description"] ".`n`n"
+    for action in actions
+      text .= this._describe(action)
+    if (this.NOTES.Has(descriptor["plugin"]["id"]))
+      text .= "`n" this.NOTES[descriptor["plugin"]["id"]] "`n"
     return text
   }
 

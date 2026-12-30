@@ -5,6 +5,7 @@ mod api;
 pub mod app_icon;
 pub mod automations;
 pub mod border_window;
+pub mod brightness;
 pub mod clipboard;
 pub mod clipboard_image;
 pub mod color_pick_window;

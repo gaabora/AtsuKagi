@@ -11,6 +11,7 @@ use haribol_core::actions::ActionRegistry;
 use haribol_core::config::Ini;
 use haribol_core::auto_layout::{AutoLayout, AutoLayoutSettings};
 use haribol_core::automations::{Automations, AutomationsModule};
+use haribol_core::brightness::{self, BrightnessModule};
 use haribol_core::clipboard::ClipboardSettings;
 use haribol_core::clipboard_host::{ClipboardEvent, ClipboardModule};
 use haribol_core::control_surface::ControlSurfaceModule;
@@ -23,6 +24,7 @@ use haribol_core::dock::{Order, Requests};
 use haribol_core::drag::{DragController, DragOptions, WinDragModule, Zones};
 use haribol_core::general::GeneralModule;
 use haribol_core::log;
+use haribol_core::notice::{Bar, Urgency};
 use haribol_core::overview::OverviewModule;
 use haribol_windows::workspace_windows::WindowsDragDesk;
 use haribol_windows::app_icon::{AppIcon, AppIconEvent};
@@ -111,6 +113,8 @@ fn close_by_rule(id: WindowId, rule: &str, notices: &dyn haribol_core::notice::N
 /// How long the note of a closed window and the tips of the window rules stay.
 const CLOSE_NOTE_MS: u32 = 6000;
 const RULE_TIP_MS: u32 = 1500;
+/// How long the note with a new brightness stays.
+const BRIGHTNESS_MS: u32 = 1500;
 /// How long a sentence of a module stays.
 const TELL_MS: u32 = 7000;
 
@@ -525,6 +529,12 @@ fn run() -> Result<bool, String> {
         registry.add_module(&ControlSurfaceModule { toggle: Rc::new(move || {
             let _ = surface_sender.send(InputMessage::ToggleControlSurface);
         }) })?;
+    }
+    if is_on(brightness::MODULE) {
+        let (pointer_control, report_sender) = (control.clone(), sender.clone());
+        registry.add_module(&BrightnessModule { pointer: Rc::new(move || pointer_control.pointer()), send: Rc::new(haribol_windows::brightness::sender(move |report| {
+            let _ = report_sender.send(InputMessage::Brightness(report));
+        })) })?;
     }
     let (show_sender, pause_sender) = (sender.clone(), sender.clone());
     if is_on("DeviceInput") {
@@ -1071,6 +1081,14 @@ fn run() -> Result<bool, String> {
                 Ok(_) => Err(format!("{config_path} is empty now, so the old settings stay")),
                 Err(error) => Err(format!("cannot read {config_path} again, so the old settings stay: {error}")),
             },
+            InputMessage::Brightness(brightness::Report::Changed(text, percent)) => {
+                notices.note_with_bar(brightness::MODULE, &text, BRIGHTNESS_MS, Bar { percent, urgency: Urgency::Normal });
+                Ok(())
+            }
+            InputMessage::Brightness(brightness::Report::Problem(text)) => {
+                notices.note(brightness::MODULE, &text, TELL_MS, Box::new(|| {}));
+                Ok(())
+            }
             InputMessage::Tell(title, text) => {
                 notices.note(title, &text, TELL_MS, Box::new(|| {}));
                 Ok(())

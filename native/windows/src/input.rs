@@ -86,6 +86,8 @@ pub enum InputMessage {
     PauseDevices,
     /// Device Input: a new list, an event of a device, or a problem.
     Device(haribol_core::device_input::BackendEvent),
+    /// The thread of the monitors has a new brightness, or a problem.
+    Brightness(haribol_core::brightness::Report),
     /// More actions of devices wait for their turn.
     DeviceActions,
     /// Another program, or Haribol itself, changed the config file.

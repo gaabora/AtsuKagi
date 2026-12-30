@@ -706,6 +706,9 @@ fn check_notices(lines: &mut Vec<String>) -> bool {
     let is_shown = wait_until(is_tip_shown);
     passed &= check(lines, "notices: a note with a bar shows and goes away", is_shown && wait_until(|| !is_tip_shown()), format!("shown {is_shown}"));
     drop(notices);
+    // It only reads. A monitor without DDC/CI and a remote desktop give a sentence for the user.
+    let levels = crate::brightness::read_all();
+    passed &= check(lines, "brightness: the monitors answer, or say why not", !levels.is_empty() && levels.iter().all(|(name, _)| !name.is_empty()), format!("{levels:?}"));
     let layouts = crate::layout::WindowsLayouts;
     let (current, installed) = (layouts.current(), layouts.installed());
     passed &= check(lines, "layouts: the current layout and the layouts of the user are known", current.is_some() && !installed.is_empty(), format!("current {current:?}, installed {installed:?}"));

@@ -8,6 +8,7 @@ pub mod admin_move;
 pub mod auto_layout;
 pub mod automations;
 pub mod border;
+pub mod brightness;
 pub mod clipboard;
 pub mod clipboard_files;
 pub mod clipboard_host;

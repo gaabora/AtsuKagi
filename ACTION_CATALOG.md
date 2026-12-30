@@ -276,3 +276,14 @@ Eight workspaces and an overview.
   - `target` (string) `active`, `cursor`.
 - **SwitchWorkspace(workspace=1)** - 1 is the top one, then clockwise to 8.
   - `workspace` (integer) 1 to 8: 1 to 8.
+
+## Brightness
+
+**Only in the Rust version.** Change the brightness of the monitors with hotkeys, over DDC/CI.
+
+- **ChangeBrightness(step=10, monitor=cursor)** - Make a monitor brighter or darker by one step.
+  - `step` (integer) -100 to 100: Below 0 makes it darker.
+  - `monitor` (string) `cursor`, `all`, `1`, `2`, `3`, `4`.
+- **SetBrightness(value, monitor=cursor)** - Give a monitor this brightness.
+  - `value` (integer) 0 to 100.
+  - `monitor` (string) `cursor`, `all`, `1`, `2`, `3`, `4`.

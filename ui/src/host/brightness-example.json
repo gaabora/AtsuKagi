@@ -1,0 +1,132 @@
+{
+  "id": "Brightness",
+  "enabled": true,
+  "title": "Brightness",
+  "description": "Give the actions hotkeys, for example Win + Ctrl + wheel up and down. The value goes to the monitor itself, over DDC/CI: some monitors have a switch for it in their own menu. It does not work over Remote Desktop",
+  "icon": "icons10-brightness",
+  "navOrder": 100,
+  "sections": [],
+  "actions": [
+    {
+      "action": "ChangeBrightness",
+      "label": "Change brightness",
+      "description": "Make a monitor brighter or darker by one step",
+      "category": "Power",
+      "firstArgChoices": [],
+      "params": [
+        {
+          "key": "step",
+          "label": "Step (%)",
+          "description": "Below 0 makes it darker",
+          "type": "integer",
+          "control": "number",
+          "options": [],
+          "validation": {
+            "min": -100,
+            "max": 100,
+            "step": 5,
+            "required": false
+          },
+          "default": 10
+        },
+        {
+          "key": "monitor",
+          "label": "Monitor",
+          "description": "",
+          "type": "string",
+          "control": "select",
+          "options": [
+            {
+              "value": "cursor",
+              "label": "under the mouse"
+            },
+            {
+              "value": "all",
+              "label": "all"
+            },
+            {
+              "value": "1",
+              "label": "1"
+            },
+            {
+              "value": "2",
+              "label": "2"
+            },
+            {
+              "value": "3",
+              "label": "3"
+            },
+            {
+              "value": "4",
+              "label": "4"
+            }
+          ],
+          "validation": {
+            "required": false
+          },
+          "default": "cursor"
+        }
+      ]
+    },
+    {
+      "action": "SetBrightness",
+      "label": "Set brightness",
+      "description": "Give a monitor this brightness",
+      "category": "Power",
+      "firstArgChoices": [],
+      "params": [
+        {
+          "key": "value",
+          "label": "Brightness (%)",
+          "description": "",
+          "type": "integer",
+          "control": "number",
+          "options": [],
+          "validation": {
+            "min": 0,
+            "max": 100,
+            "step": 5,
+            "required": true
+          }
+        },
+        {
+          "key": "monitor",
+          "label": "Monitor",
+          "description": "",
+          "type": "string",
+          "control": "select",
+          "options": [
+            {
+              "value": "cursor",
+              "label": "under the mouse"
+            },
+            {
+              "value": "all",
+              "label": "all"
+            },
+            {
+              "value": "1",
+              "label": "1"
+            },
+            {
+              "value": "2",
+              "label": "2"
+            },
+            {
+              "value": "3",
+              "label": "3"
+            },
+            {
+              "value": "4",
+              "label": "4"
+            }
+          ],
+          "validation": {
+            "required": false
+          },
+          "default": "cursor"
+        }
+      ]
+    }
+  ]
+}

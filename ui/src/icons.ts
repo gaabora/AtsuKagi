@@ -95,6 +95,7 @@ const ICONS = {
 /** Plugin IDs as the plugins send them (plugins/*.ahk). */
 const PLUGIN_ICONS: Record<string, SettingsIcon> = {
   Automations: ICONS.schedule,
+  Brightness: ICONS.power,
   Clipboard: ICONS.textConversion,
   ControlSurface: ICONS.gestureSettings,
   DeviceInput: ICONS.deviceInput,
