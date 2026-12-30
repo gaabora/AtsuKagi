@@ -100,7 +100,8 @@ class Clipboard extends AKPlugin {
       this._saveSoon(false), this._saveSoon(true)
     OnClipboardChange(ObjBindMethod(this, "_onClipboardChange"))
     SetTimer(ObjBindMethod(this, "_cleanup"), Clipboard.CLEANUP_MS)
-    OnExit((*) => (this._save(), 0))
+    ; The next run does not know the deletes that the user can still take back, so their pictures go at the end.
+    OnExit((*) => (this._store.Removed := [], this._save(), 0))
   }
 
   OnConfigChanged(key, value) {
@@ -476,13 +477,23 @@ class Clipboard extends AKPlugin {
     this._addPicture(picture, "Picture", source)
   }
 
-  ; Runs each minute: removes old secret entries.
+  ; Runs each minute: removes old secret entries, and forgets the deletes that are too old to take back. The pictures of those go with the save.
   _cleanup() {
-    if (this._expire()) {
+    isForgotten := this._store.ForgetOldDeletes(Clipboard.Now())
+    if (this._expire() || isForgotten) {
       this._checkFrame()
       this._saveSoon(true)
       this._postState()
     }
+  }
+
+  ; Takes the last delete of the user back. The cleanup of old secrets and the limits work at once, so the undo brings back nothing that they remove.
+  _undo() {
+    if (!this._store.Undo(Clipboard.Now()))
+      return
+    this._expire()
+    this._trim()
+    this._changed()
   }
 
   _expire() => Clipboard.KEEP_SECONDS.Has(this.Config["SecretKeep"]) ? this._store.Expire(Clipboard.Now(), Clipboard.KEEP_SECONDS[this.Config["SecretKeep"]]) : 0
@@ -550,7 +561,7 @@ class Clipboard extends AKPlugin {
       programs.Push(clip["program"])
     }
     settings := Map("openAt", this.Config["OpenAt"], "twoPanes", this.Config["TwoPanes"] ? 1 : 0, "paused", this.Config["Paused"] ? 1 : 0, "keepOpen", this._panel.KeepOpen ? 1 : 0, "hasPassword", this._store.Password ? 1 : 0, "unlocked", this._isUnlocked() ? 1 : 0, "editors", editors)
-    this._panel.Post("state", "clips", clips, "groups", this._store.Groups, "settings", settings)
+    this._panel.Post("state", "clips", clips, "groups", this._store.Groups, "settings", settings, "undo", this._store.LastDelete())
     this._panel.PostIcons(programs)
   }
 
@@ -583,7 +594,8 @@ class Clipboard extends AKPlugin {
       case "reveal": clip ? this._panel.Post("secret", "id", id, "text", clip["text"]) : 0
       case "update": this._update(clip, message.Get("fields", 0))
       case "remove": this._remove(message.Get("ids", 0))
-      case "clear": this._changed(this._store.ClearUnprotected())
+      case "clear": this._changed(this._store.ClearUnprotected(Clipboard.Now()))
+      case "undo": this._undo()
       case "groups": this._setGroups(message.Get("groups", 0))
       case "setting": ArrayContains(Clipboard.PANEL_SETTINGS, message.Get("key", "")) ? this.App.SavePluginSetting("Clipboard", message["key"], jsongo.Stringify(message.Get("value", ""))) : 0
       case "settings":
@@ -621,13 +633,10 @@ class Clipboard extends AKPlugin {
     this._changed()
   }
 
+  ; A delete of the user. The user can take it back (_undo).
   _remove(ids) {
-    if (!(ids is Array))
-      return
-    count := 0
-    for id in ids
-      count += this._store.Remove(id)
-    this._changed(count)
+    if (ids is Array)
+      this._changed(this._store.Delete(ids, Clipboard.Now()))
   }
 
   _setGroups(groups) {

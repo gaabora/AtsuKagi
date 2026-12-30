@@ -5,8 +5,17 @@ class ClipboardStore {
   ; The fields of an entry that the user can change.
   static CHANGEABLE := ["favorite", "pinned", "note", "text", "groups"]
 
+  ; The user can take a delete back for this time, in seconds.
+  static UNDO_SECONDS := 600
+  ; The store keeps not more than this number of deletes.
+  static UNDO_DELETES := 20
+
   __New() {
     this.Clips := []
+    ; The deletes that the user can take back, the last one at the end. Each is {Number, At, Clips}: its number in this run, its time as "copiedAt", and its entries, newest first.
+    ; In memory only: the files never have them, and the end of the program forgets them.
+    this.Removed := []
+    this._lastDelete := 0
     this.Groups := []
     ; 0, or a Map with "salt" and "hash" of the password for secret entries.
     this.Password := 0
@@ -57,6 +66,7 @@ class ClipboardStore {
     return 0
   }
 
+  ; Removes an entry for ever. A delete of the user is Delete.
   Remove(id) {
     for index, clip in this.Clips {
       if (clip["id"] = id) {
@@ -107,12 +117,59 @@ class ClipboardStore {
   ; Removes the secret entries that are older than keepSeconds and not protected. Returns the number of removed entries.
   Expire(now, keepSeconds) => this._removeWhere((clip) => clip["secret"] != "" && !ClipboardStore.IsProtected(clip) && now - clip["copiedAt"] >= keepSeconds)
 
-  ; Removes all entries that are not protected.
-  ClearUnprotected() => this._removeWhere((clip) => !ClipboardStore.IsProtected(clip))
+  ; A delete of the user: removes the entries with these ids, keeps them for Undo, and returns how many.
+  ; The limit and the cleanup of old secrets do not come here: nobody can take them back.
+  Delete(ids, now) {
+    wanted := Map()
+    for id in ids
+      wanted[String(id)] := true
+    return this._deleteWhere(now, (clip) => wanted.Has(clip["id"]))
+  }
 
-  ; The pictures of all entries as a Map: hash -> true when the entry is a secret.
+  ; The delete of all entries that are not protected. The user can take it back.
+  ClearUnprotected(now) => this._deleteWhere(now, (clip) => !ClipboardStore.IsProtected(clip))
+
+  ; Forgets the deletes that are too old for Undo. True when it forgot one: then their pictures can go.
+  ForgetOldDeletes(now) {
+    forgotten := false
+    while (this.Removed.Length && now - this.Removed[1].At >= ClipboardStore.UNDO_SECONDS) {
+      this.Removed.RemoveAt(1)
+      forgotten := true
+    }
+    return forgotten
+  }
+
+  ; Takes the last delete back and returns how many entries came back. Each entry goes to its place by its time, with all its fields.
+  Undo(now) {
+    this.ForgetOldDeletes(now)
+    if (!this.Removed.Length)
+      return 0
+    removal := this.Removed.Pop()
+    for clip in removal.Clips {
+      ; After the entries of the same time, so entries of one delete keep their order.
+      place := 1
+      while (place <= this.Clips.Length && this.Clips[place]["copiedAt"] >= clip["copiedAt"])
+        place += 1
+      this.Clips.InsertAt(place, clip)
+    }
+    return removal.Clips.Length
+  }
+
+  ; The last delete that the user can take back, as a Map for the page: "number" and "count". The number 0: there is none.
+  LastDelete() {
+    last := this.Removed.Length ? this.Removed[this.Removed.Length] : 0
+    return Map("number", last ? last.Number : 0, "count", last ? last.Clips.Length : 0)
+  }
+
+  ; The pictures of all entries as a Map: hash -> true when the entry is a secret. The pictures of the deletes that the user can take back are in it too, so their files stay as they are.
   Images() {
     images := Map()
+    for removal in this.Removed {
+      for clip in removal.Clips {
+        if (clip["kind"] = "image")
+          images[clip["image"]] := clip["secret"] != ""
+      }
+    }
     for clip in this.Clips {
       if (clip["kind"] = "image")
         images[clip["image"]] := clip["secret"] != ""
@@ -182,6 +239,22 @@ class ClipboardStore {
   }
 
   _newId() => "c" this._nextId++
+
+  _deleteWhere(now, matches) {
+    deleted := [], index := 1
+    while (index <= this.Clips.Length) {
+      if (matches(this.Clips[index]))
+        deleted.Push(this.Clips.RemoveAt(index))
+      else
+        index += 1
+    }
+    if (deleted.Length) {
+      this.Removed.Push({Number: ++this._lastDelete, At: now, Clips: deleted})
+      if (this.Removed.Length > ClipboardStore.UNDO_DELETES)
+        this.Removed.RemoveAt(1)
+    }
+    return deleted.Length
+  }
 
   _removeWhere(matches) {
     removed := 0, index := 1

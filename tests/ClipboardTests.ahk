@@ -88,7 +88,75 @@ class ClipboardTests {
          texts .= clip["text"] ","
       Yunit.assert(texts == "entry 6,entry 5,entry 2,entry 1,", texts)
       Yunit.assert(this.store.Clips[4]["favorite"] = 1 && this.store.Clips[3]["note"] == "keep" && this.store.Clips[3]["secret"] == "")
-      Yunit.assert(this.store.ClearUnprotected() = 2 && this.store.Clips.Length = 2)
+      Yunit.assert(this.store.ClearUnprotected(7) = 2 && this.store.Clips.Length = 2)
+   }
+
+   UserCanTakeADeleteBackForSomeTime() {
+      store := this.store
+      texts() {
+         joined := ""
+         for clip in store.Clips
+            joined .= (joined = "" ? "" : " ") clip["text"]
+         return joined
+      }
+      idOf(text) {
+         for clip in store.Clips {
+            if (clip["text"] == text)
+               return clip["id"]
+         }
+      }
+      for entry in [[10, "a"], [20, "b"], [20, "c"], [30, "d"], [40, "e"]]
+         store.Add("text", entry[2], "", "", entry[1], entry[2] == "d" ? "password" : "")
+      store.Add("image", "Picture 10 x 12", "", "", 50, "manual", {Hash: "h", Width: 10, Height: 12})
+      changed := idOf("b"), secretId := idOf("d")
+      store.Change(changed, Map("favorite", 1, "note", "n", "groups", ["g"]))
+      Yunit.assert(texts() == "Picture 10 x 12 e d c b a", texts())
+      ; Two deletes. The second one has a secret, a picture, and two entries of the same time.
+      Yunit.assert(store.Delete([idOf("a")], 100) = 1 && store.Delete(["none"], 100) = 0 && store.Delete([], 100) = 0)
+      Yunit.assert(store.Delete([idOf("b"), idOf("c"), secretId, idOf("Picture 10 x 12")], 110) = 4)
+      last := store.LastDelete()
+      Yunit.assert(texts() == "e" && store.Removed.Length = 2 && last["number"] = 2 && last["count"] = 4)
+      ; The files do not have the deleted entries, but the picture stays, protected as before.
+      images := store.Images()
+      Yunit.assert(store.Content(false)["clips"].Length = 1 && store.Content(true)["clips"].Length = 0 && !store.HasSecrets() && images.Count = 1 && images["h"] = true)
+      ; A new copy comes in between. The last delete comes back first, each entry at its place with its fields.
+      store.Add("text", "f", "", "", 115)
+      Yunit.assert(store.Undo(120) = 4 && texts() == "f Picture 10 x 12 e d c b", texts())
+      back := store.Find(changed)
+      Yunit.assert(back["favorite"] = 1 && back["note"] == "n" && back["groups"].Length = 1 && store.Find(secretId)["secret"] == "password")
+      Yunit.assert(store.Undo(130) = 1 && texts() == "f Picture 10 x 12 e d c b a" && store.Undo(130) = 0 && store.LastDelete()["number"] = 0)
+      ; After the time a delete cannot come back, and its picture is not wanted any more.
+      store.Delete([idOf("Picture 10 x 12")], 200)
+      Yunit.assert(!store.ForgetOldDeletes(200 + ClipboardStore.UNDO_SECONDS - 1) && store.ForgetOldDeletes(200 + ClipboardStore.UNDO_SECONDS))
+      Yunit.assert(store.Undo(900) = 0 && store.Images().Count = 0)
+      store.Delete([idOf("a")], 1000)
+      Yunit.assert(store.Undo(1000 + ClipboardStore.UNDO_SECONDS) = 0)
+      ; "Delete the history" is one delete, and the protected entry stays. An entry that comes back goes after an entry of the same second that stayed.
+      Yunit.assert(store.ClearUnprotected(1100) = 4 && texts() == "b" && store.Undo(1101) = 4 && texts() == "f e d b c", texts())
+      ; Only the last deletes stay.
+      loop ClipboardStore.UNDO_DELETES + 3 {
+         again := store.Add("text", "again", "", "", 2000 + A_Index)
+         store.Delete([again["id"]], 2000 + A_Index)
+      }
+      Yunit.assert(store.Removed.Length = ClipboardStore.UNDO_DELETES && store.Removed[1].Number = 9, store.Removed[1].Number)
+   }
+
+   PictureOfADeleteStaysUntilNobodyCanTakeItBack() {
+      hash := ClipboardTests._testHash("c"), folder := this.directory "\undo-images"
+      images := ClipboardImages(folder, DataProtection)
+      images.Save(hash, Buffer(100, 5), true)
+      clip := this.store.Add("image", "Picture 10 x 12", "", "", 50, "manual", {Hash: hash, Width: 10, Height: 12})
+      this.store.Delete([clip["id"]], 100)
+      images.Sync(this.store.Images())
+      ; The file stays encrypted, and no plain copy comes.
+      Yunit.assert(FileExist(folder "\" hash ".bin") && !FileExist(folder "\" hash ".png"))
+      this.store.Undo(110)
+      images.Sync(this.store.Images())
+      Yunit.assert(this.store.Clips.Length = 1 && images.Read(hash).Size = 100)
+      this.store.Delete([clip["id"]], 200)
+      this.store.ForgetOldDeletes(200 + ClipboardStore.UNDO_SECONDS)
+      images.Sync(this.store.Images())
+      Yunit.assert(!FileExist(folder "\" hash ".bin"))
    }
 
    OldSecretsExpire() {
