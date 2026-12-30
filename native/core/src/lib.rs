@@ -47,6 +47,7 @@ pub mod notice;
 pub mod options;
 pub mod overview;
 pub mod png;
+pub mod programs;
 pub mod quick;
 pub mod regex;
 pub mod rachana;
