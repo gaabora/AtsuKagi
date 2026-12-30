@@ -4,6 +4,7 @@
   import { installHoverInput } from "@karatala/karatala-ts/dom-input/hover-input";
   import { provideKomandirUiHost } from "@karatala/ui/host.ts";
   import WindowTitleBar from "@karatala/ui/UiWindowTitleBar.svelte";
+  import WindowIcon from "@karatala/ui/UiWindowIcon.svelte";
   import KeySearch from "./search/KeySearch.svelte";
   import IconButton from "@karatala/ui/UiButton.svelte";
   import Button from "@karatala/ui/UiButton.svelte";
@@ -125,7 +126,8 @@
 
 <div class="settings-window">
   <div class="title-bar">
-    <WindowTitleBar>
+    <!-- The window buttons are the shared ones: the icons of UiWindowIcon, and the red close cross of the title bar itself. -->
+    <WindowTitleBar onclose={() => store.closeSettings()} closeLabel="Close settings">
       {#snippet heading()}<span class="window-title">{store.state?.title || "Haribol! Settings"}</span>{/snippet}
       {#snippet center()}<div class="title-search"><SettingsSearch {store} onNavigate={result => store.goTo(result)} /><KeySearch {store} onNavigate={result => store.goTo(result)} /></div>{/snippet}
       {#snippet actions()}
@@ -133,9 +135,8 @@
         {#if onResetPreview}<Button class="preview-reset" onclick={onResetPreview}>{resetLabel}</Button>{/if}
       {/snippet}
       <IconButton variant="icon" filled={false} label="Minimize" onclick={() => store.minimize()}>
-        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5h10" stroke="currentColor" stroke-width="1.2" /></svg>
+        <WindowIcon name="minimize" />
       </IconButton>
-      <IconButton variant="icon" tone="close" label="Close settings" onclick={() => store.closeSettings()}><Icon name="sharedControls.remove" size={16} /></IconButton>
     </WindowTitleBar>
   </div>
 

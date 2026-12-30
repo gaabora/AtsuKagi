@@ -1,6 +1,7 @@
 <script lang="ts">
   import Button from "@karatala/ui/UiButton.svelte";
   import Icon from "@karatala/ui/UiIcon.svelte";
+  import WindowIcon from "@karatala/ui/UiWindowIcon.svelte";
   import ComboButton from "@karatala/ui-rachana/UiComboButton.svelte";
   import { onMount, tick } from "svelte";
   import { ClipboardModel } from "./model/clipboard.svelte.ts";
@@ -108,7 +109,7 @@
       <ComboButton label="Open at" value={model.settings.openAt} options={placementOptions} menuStyle="list" onchange={value => model.setOpenAt(value === "mouse" ? "mouse" : "edge")} />
       <ComboButton label="Panes (Ctrl+E)" value={expanded ? "two" : "one"} options={paneOptions} menuStyle="list" onchange={value => model.setTwoPanes(value === "two")} />
       <Button variant="icon" filled={false} active={model.settings.keepOpen} label="Keep the panel open (Ctrl+P)" onclick={() => model.toggleKeepOpen()}><Icon path={model.settings.keepOpen ? icons.pinned : icons.pin} size={16} /></Button>
-      <Button variant="icon" tone="close" label="Close (Esc)" onclick={() => model.close()}><Icon path={icons.close} size={16} /></Button>
+      <Button variant="icon" tone="close" filled={false} label="Close (Esc)" onclick={() => model.close()}><WindowIcon name="close" /></Button>
     </div>
     <div class="search-row">
       <SearchBox {model} bind:input={search} />
@@ -200,6 +201,9 @@
   .expanded .main { flex: none; width: 340px; }
   .details { display: flex; flex: 1; min-width: 0; padding: 12px 14px; background: var(--karatala-color-background); }
   .title-row { display: flex; align-items: center; gap: 2px; padding: 8px 6px 4px 12px; }
+  /* The close cross as in the shared window title bar: red, no surface, and it glows on hover. */
+  .title-row :global(.ui-button.ui-button.ui-button.ui-close-button), .title-row :global(.ui-button.ui-button.ui-button.ui-close-button:is(:hover, :active, :focus)) { background: transparent; box-shadow: none; transform: none; }
+  .title-row :global(.ui-button.ui-button.ui-button.ui-close-button:hover:not(:disabled)) { filter: drop-shadow(0 0 4px color-mix(in srgb, currentColor 80%, transparent)); }
   h2 { flex: 1; margin: 0; font-size: 17px; font-weight: var(--ui-weight-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .search-row { display: flex; gap: 6px; padding: 4px 12px 8px; }
   .paused { margin: 0 12px 8px; padding: 4px 8px; border-radius: 5px; background: color-mix(in srgb, var(--theme-status-changed, #e8a33d) 22%, transparent); color: var(--theme-status-changed, #e8a33d); font-size: var(--ui-font-small); }

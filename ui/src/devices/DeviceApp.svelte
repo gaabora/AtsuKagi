@@ -8,6 +8,7 @@
   import SegmentedControl from "@karatala/ui/UiSegmentedControl.svelte";
   import Tooltip from "@karatala/ui/UiTooltip.svelte";
   import WindowTitleBar from "@karatala/ui/UiWindowTitleBar.svelte";
+  import WindowIcon from "@karatala/ui/UiWindowIcon.svelte";
   import ConfirmLayer from "../overlays/ConfirmLayer.svelte";
   import { THEME_FIELD } from "../settings/store.svelte";
   import { applyTheme, resolveTheme } from "../theme";
@@ -47,12 +48,12 @@
 
 <div class="device-window">
   <div class="title-bar">
-    <WindowTitleBar>
+    <!-- The window buttons are the shared ones: the icons of UiWindowIcon, and the red close cross of the title bar itself. -->
+    <WindowTitleBar onclose={() => void store.close()} closeLabel="Close. Running devices go on.">
       {#snippet heading()}<span class="window-title">Device input</span>{/snippet}
       {#snippet center()}<div class="sections"><SegmentedControl label="Page" value={store.section} options={SECTIONS} onChange={(section: Section) => void store.show(section)} /></div>{/snippet}
       {#snippet actions()}{#if store.host.isExample}<span class="example-note">Examples</span>{/if}{/snippet}
-      <Button variant="icon" filled={false} label="Minimize" onclick={() => void store.call("Minimize")}><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5h10" stroke="currentColor" stroke-width="1.2" /></svg></Button>
-      <Button variant="icon" tone="close" label="Close. Running devices go on." onclick={() => void store.close()}><Icon name="sharedControls.remove" size={16} /></Button>
+      <Button variant="icon" filled={false} label="Minimize" onclick={() => void store.call("Minimize")}><WindowIcon name="minimize" /></Button>
     </WindowTitleBar>
   </div>
 
