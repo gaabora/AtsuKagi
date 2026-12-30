@@ -13,6 +13,7 @@
   import TableRow from "@karatala/ui/UiTableRow.svelte";
   import { ALL_SOURCES, LEVEL_FILTERS, countNewer, filterLogs, formatLogLine, formatLogLines, isAtEnd, lastId, levelFilterFor, levelName, levelsUpTo, logSources, normalizeLogs, settingTarget, shortTime, type LevelFilterValue, type LogLine } from "./logs";
   import { LOG_BUFFER_SIZE, type SettingsStore } from "../settings/store.svelte";
+  import { commandKey, isCommand } from "../fields/commandKey";
 
   let { store }: { store: SettingsStore } = $props();
 
@@ -91,7 +92,7 @@
   }
 
   function onRowKey(event: KeyboardEvent & { currentTarget: HTMLElement }, line: LogLine): void {
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c") {
+    if (isCommand(event) && commandKey(event) === "c") {
       event.preventDefault();
       void copy(formatLogLine(line), 1);
       return;

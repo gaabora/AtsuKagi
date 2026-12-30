@@ -11,7 +11,7 @@
   import ClipDetails from "./parts/ClipDetails.svelte";
   import ClipMenu from "./parts/ClipMenu.svelte";
   import { icons, kindIcons } from "./parts/icons.ts";
-  import { handleClipKey } from "./parts/keys.ts";
+  import { commandKey, handleClipKey, isCommand } from "./parts/keys.ts";
   import { menuAtClip, menuAtPointer, scrollToClip, type MenuState } from "./parts/panel.ts";
   import PreviewPopup from "./parts/PreviewPopup.svelte";
   import SearchBox from "./parts/SearchBox.svelte";
@@ -56,7 +56,7 @@
 
   function onKey(event: KeyboardEvent): void {
     if (menu || ask || model.passwordAsk || details?.isEditing() || event.target instanceof HTMLTextAreaElement) return;
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "e") { model.setTwoPanes(!expanded); event.preventDefault(); return; }
+    if (isCommand(event) && commandKey(event) === "e") { model.setTwoPanes(!expanded); event.preventDefault(); return; }
     if (event.key === "F4" && model.selected?.kind === "image") { model.editImage(model.selected.id); event.preventDefault(); return; }
     if (event.key === "F4" && expanded) { details?.startEdit(); event.preventDefault(); return; }
     if (handleClipKey(model, event, { focusSearch: () => search?.focus(), openMenu: () => menu = menuAtClip(list, model.selected?.id) })) event.preventDefault();

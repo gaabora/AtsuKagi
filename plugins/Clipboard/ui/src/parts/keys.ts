@@ -1,11 +1,15 @@
 // The keys of the panel. Most keys work while the search box has focus.
 import type { ClipboardModel } from "../model/clipboard.svelte";
+// A letter of a shortcut comes from the place of its key, so Ctrl+D works in every keyboard layout. The settings page uses the same helper.
+import { commandKey, isCommand } from "../../../../../ui/src/fields/commandKey.ts";
+
+export { commandKey, isCommand };
 
 export interface KeyTargets { focusSearch(): void; openMenu?(): void }
 
 /** Returns true when the key was used. */
 export function handleClipKey(model: ClipboardModel, event: KeyboardEvent, targets: KeyTargets): boolean {
-  const ctrl = event.ctrlKey || event.metaKey;
+  const ctrl = isCommand(event), key = commandKey(event);
   const inSearch = event.target instanceof HTMLInputElement;
   const searchEmpty = !model.query;
   const id = model.selected?.id;
@@ -14,7 +18,7 @@ export function handleClipKey(model: ClipboardModel, event: KeyboardEvent, targe
   if (event.key === "PageDown" || event.key === "PageUp") { model.move(event.key === "PageDown" ? 5 : -5); return true; }
   if ((event.key === "Home" || event.key === "End") && (!inSearch || searchEmpty)) { model.moveToEdge(event.key === "End"); return true; }
   if (event.key === "Enter") { model.paste(id); return true; }
-  if (ctrl && /^[1-9]$/.test(event.key)) { model.pasteNumber(Number(event.key)); return true; }
+  if (ctrl && /^[1-9]$/.test(key)) { model.pasteNumber(Number(key)); return true; }
   if (event.key === " " && (!inSearch || searchEmpty)) { model.previewOpen = !model.previewOpen; return true; }
   if (event.key === "Escape") {
     if (model.previewOpen) model.previewOpen = false;
@@ -23,11 +27,11 @@ export function handleClipKey(model: ClipboardModel, event: KeyboardEvent, targe
     return true;
   }
   if (event.key === "Delete" && id && (!inSearch || searchEmpty)) { model.remove(id); return true; }
-  if (ctrl && event.key.toLowerCase() === "d" && id) { model.toggleFavorite(id); return true; }
-  if (ctrl && event.key.toLowerCase() === "t" && id) { model.togglePinned(id); return true; }
-  if (ctrl && event.key.toLowerCase() === "p") { model.toggleKeepOpen(); return true; }
-  if (ctrl && event.key.toLowerCase() === "f") { targets.focusSearch(); return true; }
-  if (ctrl && event.key.toLowerCase() === "c" && id && (!inSearch || !window.getSelection()?.toString())) { model.copy(id); return true; }
+  if (ctrl && key === "d" && id) { model.toggleFavorite(id); return true; }
+  if (ctrl && key === "t" && id) { model.togglePinned(id); return true; }
+  if (ctrl && key === "p") { model.toggleKeepOpen(); return true; }
+  if (ctrl && key === "f") { targets.focusSearch(); return true; }
+  if (ctrl && key === "c" && id && (!inSearch || !window.getSelection()?.toString())) { model.copy(id); return true; }
   if ((event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) && targets.openMenu) { targets.openMenu(); return true; }
   return false;
 }

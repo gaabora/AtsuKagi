@@ -5,6 +5,7 @@
   import Button from "@karatala/ui/UiButton.svelte";
   import { searchEntries, searchSettings, type SearchResult } from "./search";
   import { humanizeHotkey } from "../settings/hotkeys";
+  import { commandKey, isCommand } from "../fields/commandKey";
   import type { SettingsStore } from "../settings/store.svelte";
 
   let { store, onNavigate }: { store: SettingsStore; onNavigate(result: SearchResult): void } = $props();
@@ -58,7 +59,7 @@
 
   onMount(() => {
     const shortcut = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k" || document.querySelector("[aria-modal='true']")) return;
+      if (!isCommand(event) || commandKey(event) !== "k" || document.querySelector("[aria-modal='true']")) return;
       event.preventDefault();
       input?.focus();
       input?.select();
