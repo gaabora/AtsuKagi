@@ -1,5 +1,5 @@
 // End-to-end check of the keyboard editor of the hotkey modes in Microsoft Edge, with the example data of the preview: a key moves with the mouse
-// and with the keyboard, two keys change places, Undo and Escape. Then the key hints: their settings page and their picture as a keyboard and as a list. With HARIBOL_UI_E2E_SHOTS=<folder> it also writes pictures. Run: bun run test:e2e
+// and with the keyboard, two keys change places, Undo and Escape. Then the key hints: their settings page and their picture as a keyboard and as a list. Also the page of text to speech. With HARIBOL_UI_E2E_SHOTS=<folder> it also writes pictures. Run: bun run test:e2e
 import { join } from "node:path";
 import { check, consoleErrors, inEdge, press, sleep, waitFor, type Page } from "./edge-page.ts";
 
@@ -94,6 +94,12 @@ await inEdge(PORT, DEBUG_PORT, async page => {
   await shot(page, "hints-1-settings");
   await page.click(`document.querySelector('[data-field-key="ClosedIn"] .window-chip button')`, "Remove the program");
   check(await page.eval<boolean>(`!document.querySelector('[data-field-key="ClosedIn"] .window-chip')`), "Hints: a program leaves the list");
+  // Text to speech, with invented voices.
+  await page.click(`[...document.querySelectorAll(".nav-item")].find(item => item.textContent.trim() === "Text-to-Speech")`, "Text-to-Speech in the navigation");
+  await waitFor(() => page.eval<boolean>(`!!document.querySelector('[data-field-key="VoiceRussian"]')`), "the settings of text to speech");
+  check(await page.eval<boolean>(`["russian", "english", "japanese"].every(word => document.querySelector('[data-field-key="Language"]').textContent.includes(word)) && ["auto", "Irina", "Pavel"].every(word => document.querySelector('[data-field-key="VoiceRussian"]').textContent.includes(word))`), "Speech: the languages and the voices of a language are there");
+  check(await page.eval<boolean>(`["Speak text", "Speak selected text", "Speak the time", "Stop speaking"].every(word => document.querySelector(".settings-content").textContent.includes(word))`), "Speech: the page has the four actions");
+  await shot(page, "speech");
   const hintKey = (name: string) => page.eval<string>(`document.querySelector('[data-key="${name}"]')?.getAttribute("aria-label") ?? ""`);
   await page.send("Page.navigate", { url: `http://127.0.0.1:${PORT}/hotkey-mode.html?example=hints` });
   await waitFor(() => page.eval<boolean>(`!!document.querySelector('[data-key="LWin"]')`), "the picture of the key hints");

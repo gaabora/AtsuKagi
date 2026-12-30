@@ -122,6 +122,7 @@ const PLUGIN_ICONS: Record<string, SettingsIcon> = {
 
 /** Action categories as the plugins send them (PluginAction.category). A category that is not here has no icon. */
 const CATEGORY_ICONS: Record<string, SettingsIcon> = {
+  Speech: ICONS.speech,
   "Automations": ICONS.schedule,
   "Clipboard": ICONS.textConversion,
   "Power": ICONS.power,

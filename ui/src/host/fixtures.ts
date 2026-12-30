@@ -1,11 +1,12 @@
 // Browser preview examples. They follow includes/ui/dev/fixtures.js and the General schema in includes/AKApp.ahk.
 // These are UI examples only, not a second host validation implementation.
 import PLUGIN_EXAMPLES from "./plugin-examples.json";
-// Only the Rust version has these pages, so scripts/update-examples.ts does not find them. A test in native/core/src/descriptions.rs keeps the files equal to the real pages.
+// Only the Rust version has these pages (its text to speech takes the place of the draft page), so scripts/update-examples.ts does not find them. A test in native/core/src/descriptions.rs keeps the files equal to the real pages.
 import BRIGHTNESS from "./brightness-example.json";
 import HOT_CORNERS from "./hot-corners-example.json";
 import ISLANDS from "./islands-example.json";
 import KEY_HINTS from "./key-hints-example.json";
+import SPEECH from "./text-to-speech-example.json";
 import type { FieldDescriptor, OpenWindow, PluginAction, SettingsPageDescriptor, SettingsState } from "../settings/types";
 import type { Automation, AutomationRuntime } from "../automations/types";
 
@@ -59,7 +60,7 @@ const RUST_PAGES = [BRIGHTNESS, HOT_CORNERS, ISLANDS, KEY_HINTS];
 
 /** The plugin pages of the examples are the real descriptors from scripts/update-examples.ts (plugin-examples.json, values are defaults). */
 function pluginPages(): SettingsPageDescriptor[] {
-  return structuredClone([...PLUGIN_EXAMPLES.pages, ...RUST_PAGES]) as unknown as SettingsPageDescriptor[];
+  return structuredClone([...PLUGIN_EXAMPLES.pages.map(page => page.id === SPEECH.id ? SPEECH : page), ...RUST_PAGES]) as unknown as SettingsPageDescriptor[];
 }
 
 function automation(id: string, name: string, action: string, triggers: Automation["triggers"], conditions: Automation["conditions"] = []): Automation {

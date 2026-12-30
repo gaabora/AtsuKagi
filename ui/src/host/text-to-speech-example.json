@@ -1,0 +1,206 @@
+{
+  "id": "TextToSpeech",
+  "enabled": true,
+  "title": "Text-to-Speech",
+  "description": "Speaks a text, the selected text or the time with the voices of the system. A text in more than one language gets a voice for each of them. Windows adds voices in its settings: Time and language, Speech",
+  "icon": "icons10-messages",
+  "navOrder": 100,
+  "sections": [
+    {
+      "id": "Speech",
+      "title": "Speech",
+      "fields": [
+        {
+          "key": "Enabled",
+          "label": "Text to speech",
+          "description": "Works at once, without a new start",
+          "type": "boolean",
+          "default": 1,
+          "section": "Speech",
+          "pluginId": "TextToSpeech",
+          "control": "switch",
+          "value": 1,
+          "scope": "plugin"
+        },
+        {
+          "key": "Language",
+          "label": "Main language",
+          "description": "For the time, and for text whose own language has no voice",
+          "type": "string",
+          "control": "select",
+          "options": [
+            {
+              "value": "ru",
+              "label": "russian"
+            },
+            {
+              "value": "en",
+              "label": "english"
+            },
+            {
+              "value": "ja",
+              "label": "japanese"
+            }
+          ],
+          "default": "ru",
+          "section": "Speech",
+          "pluginId": "TextToSpeech",
+          "value": "ru",
+          "scope": "plugin"
+        },
+        {
+          "key": "Rate",
+          "label": "Speed (%)",
+          "description": "100 is the normal speed",
+          "type": "integer",
+          "control": "range",
+          "default": 100,
+          "validation": {
+            "min": 50,
+            "max": 300,
+            "step": 10
+          },
+          "section": "Speech",
+          "pluginId": "TextToSpeech",
+          "value": 100,
+          "scope": "plugin"
+        },
+        {
+          "key": "Volume",
+          "label": "Volume (%)",
+          "description": "",
+          "type": "integer",
+          "control": "range",
+          "default": 100,
+          "validation": {
+            "min": 0,
+            "max": 100,
+            "step": 5
+          },
+          "section": "Speech",
+          "pluginId": "TextToSpeech",
+          "value": 100,
+          "scope": "plugin"
+        }
+      ]
+    },
+    {
+      "id": "Voices",
+      "title": "Voices",
+      "fields": [
+        {
+          "key": "VoiceRussian",
+          "label": "Russian",
+          "description": "",
+          "type": "string",
+          "control": "select",
+          "options": [
+            {
+              "value": "auto",
+              "label": "auto"
+            },
+            {
+              "value": "Microsoft Irina",
+              "label": "Irina"
+            },
+            {
+              "value": "Microsoft Pavel",
+              "label": "Pavel"
+            }
+          ],
+          "default": "auto",
+          "section": "Voices",
+          "pluginId": "TextToSpeech",
+          "value": "auto",
+          "scope": "plugin"
+        },
+        {
+          "key": "VoiceEnglish",
+          "label": "English",
+          "description": "",
+          "type": "string",
+          "control": "select",
+          "options": [
+            {
+              "value": "auto",
+              "label": "auto"
+            },
+            {
+              "value": "Microsoft Zira",
+              "label": "Zira"
+            }
+          ],
+          "default": "auto",
+          "section": "Voices",
+          "pluginId": "TextToSpeech",
+          "value": "auto",
+          "scope": "plugin"
+        },
+        {
+          "key": "VoiceJapanese",
+          "label": "Japanese",
+          "description": "",
+          "type": "string",
+          "control": "select",
+          "options": [
+            {
+              "value": "auto",
+              "label": "auto"
+            }
+          ],
+          "default": "auto",
+          "section": "Voices",
+          "pluginId": "TextToSpeech",
+          "value": "auto",
+          "scope": "plugin"
+        }
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "action": "Speak",
+      "label": "Speak text",
+      "description": "Speak a text. A new text stops the old one",
+      "category": "Speech",
+      "firstArgChoices": [],
+      "params": [
+        {
+          "key": "text",
+          "label": "Text",
+          "description": "",
+          "type": "string",
+          "control": "text",
+          "options": [],
+          "validation": {
+            "required": true
+          }
+        }
+      ]
+    },
+    {
+      "action": "SpeakSelectedText",
+      "label": "Speak selected text",
+      "description": "Speak the selected text of the active program",
+      "category": "Speech",
+      "firstArgChoices": [],
+      "params": []
+    },
+    {
+      "action": "SpeakCurrentTime",
+      "label": "Speak the time",
+      "description": "Speak the time in the main language",
+      "category": "Speech",
+      "firstArgChoices": [],
+      "params": []
+    },
+    {
+      "action": "StopSpeaking",
+      "label": "Stop speaking",
+      "description": "Stop the voice",
+      "category": "Speech",
+      "firstArgChoices": [],
+      "params": []
+    }
+  ]
+}
