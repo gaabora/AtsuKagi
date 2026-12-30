@@ -2,7 +2,7 @@
 // A mode is a level; a next level has a name with a dot (Windows.SendTo) and is opened by the action EnterHotkeyMode(Windows.SendTo).
 // The hosts check every line (HotkeyModeTable.ahk, hotkey_modes.rs); the page checks only what it needs for a clear form.
 import type { CatalogAction } from "../../actions/actionForm";
-import { configKey, type HostMenuState } from "./menuModel";
+import { boardKey, configKey, modsWords, normalMods, type HostMenuState } from "./menuModel";
 
 export const ENTER_ACTION = "EnterHotkeyMode";
 
@@ -26,6 +26,28 @@ export function keyText(layer: string, board: string): string {
 export function splitKey(text: string): [string, string] {
   const match = /^([\^!+#]*)(.+)$/.exec(text.trim());
   return match ? [match[1]!, match[2]!] : ["", text.trim()];
+}
+
+/** One text for a key however the file writes it: "!^e" and "^!E" are the same key. */
+export function normalKey(text: string): string {
+  const [mods, key] = splitKey(text);
+  return `${normalMods(mods)}${key.toLowerCase()}`;
+}
+
+/** The key in words: "^+E" gives "Ctrl + Shift + E", "vkBE" gives ".". */
+export function keyWords(text: string): string {
+  const [mods, key] = splitKey(text);
+  return [...modsWords(mods), boardKey(key)].join(" + ");
+}
+
+/** The keys of a level after the action of `from` moved to `to`. When `to` has an action, the two keys change places, so no action is lost. */
+export function moveKey(keys: ModeKeyEntry[], from: string, to: string): ModeKeyEntry[] {
+  const [first, second] = [normalKey(from), normalKey(to)];
+  if (first === second || !keys.some(entry => normalKey(entry.key) === first)) return keys;
+  return keys.map(entry => {
+    const key = normalKey(entry.key);
+    return key === first ? { ...entry, key: to } : key === second ? { ...entry, key: from } : entry;
+  });
 }
 
 /** The name of the next level that an action opens, or "". */

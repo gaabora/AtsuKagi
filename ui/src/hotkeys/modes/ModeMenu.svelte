@@ -4,12 +4,12 @@
   // Inside a key the action name is the main text, left aligned; the key letter is quiet at the top right, with the Russian letter of the
   // same key smaller beside it; a key that opens the next level has › at the bottom right. Keys with nothing to do are flat and quiet.
   import Keycap from "@karatala/ui/UiKeycap.svelte";
-  import KeyboardBoard, { type BoardKeyState } from "../KeyboardBoard.svelte";
+  import KeyboardBoard, { type BoardDrag, type BoardKeyState } from "../KeyboardBoard.svelte";
   import type { PickerKey } from "../keyboard";
   import { KEY_ROWS, modsWords, signOfModifier, type MenuKey, type MenuModel } from "./menuModel";
   import { russianLegend } from "./sampleMode";
 
-  let { model, onPress, chosen = "", flash = "", editing = false }: {
+  let { model, onPress, chosen = "", flash = "", editing = false, drag }: {
     model: MenuModel;
     /** A click on a key. Without it the keys are only a picture. */
     onPress?(entry: PickerKey): void;
@@ -19,6 +19,8 @@
     flash?: string;
     /** The editor: free keys stay readable and every key can be clicked. */
     editing?: boolean;
+    /** The editor: the user can pull a key to another key. */
+    drag?: BoardDrag;
   } = $props();
 
   const trail = $derived(model.trail.join(" › "));
@@ -85,7 +87,7 @@
       {/each}
     </div>
   {:else}
-    <KeyboardBoard rows={KEY_ROWS} label="Keys of this mode" size="large" {stateOf} {groupOf} {ariaLabelOf} {titleOf} onPress={entry => onPress?.(entry)}>
+    <KeyboardBoard rows={KEY_ROWS} label="Keys of this mode" size="large" {stateOf} {groupOf} {ariaLabelOf} {titleOf} {drag} onPress={entry => onPress?.(entry)}>
       {#snippet face(entry)}
         {@const label = labelOf(entry)}
         {@const legend = russianLegend(entry.value)}

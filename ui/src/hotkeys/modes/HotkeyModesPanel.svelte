@@ -12,9 +12,10 @@
   import { openModeRecorder } from "../assign";
   import type { PickerKey } from "../keyboard";
   import { confirmation } from "../../overlays/confirm.svelte";
+  import type { BoardDrag } from "../KeyboardBoard.svelte";
   import ModeMenu from "./ModeMenu.svelte";
-  import { menuModel, normalMods, signOfModifier } from "./menuModel";
-  import { ENTER_ACTION, editorState, isModeName, isTopMode, keyText, nextOf, sampleModes, splitKey, titleOf, topOf, withoutLevel, type HotkeyModeEntry, type HotkeyModesReply } from "./modes";
+  import { menuModel, signOfModifier } from "./menuModel";
+  import { ENTER_ACTION, editorState, isModeName, isTopMode, keyText, keyWords, moveKey, nextOf, normalKey, sampleModes, titleOf, topOf, withoutLevel, type HotkeyModeEntry, type HotkeyModesReply, type ModeKeyEntry } from "./modes";
 
   const { store, recorder } = useAppContext();
   const ids = $props.id();
@@ -32,6 +33,10 @@
   let chosenKey = $state("");
   let newName = $state("");
   let actionProblem = $state("");
+  /** The key whose action waits for its new key, chosen with a click or Enter on the board. */
+  let moving = $state("");
+  /** The keys of a level from before the last move, for Undo. */
+  let beforeMove = $state<{ level: string; keys: ModeKeyEntry[] } | null>(null);
 
   const dirty = $derived(JSON.stringify(draft) !== JSON.stringify(saved));
   const level = $derived(draft.find(mode => mode.name === chosenName) ?? draft[0]);
@@ -40,11 +45,6 @@
   const chosenEntry = $derived(level?.keys.find(entry => normalKey(entry.key) === normalKey(chosenText)));
   const entryHotkeys = $derived(level && isTopMode(level.name) ? store.hotkeyEntries.filter(entry => entry.action.replace(/\s/g, "").toLowerCase() === `${ENTER_ACTION}(${level.name})`.replace(/\s/g, "").toLowerCase()).map(entry => entry.hotKey) : []);
   const actionNames = $derived(store.actionCatalog.filter(item => item.key !== ENTER_ACTION));
-
-  function normalKey(text: string): string {
-    const [mods, key] = splitKey(text);
-    return `${normalMods(mods)}${key.toLowerCase()}`;
-  }
 
   async function load(): Promise<void> {
     loading = true;
@@ -61,6 +61,8 @@
     if (!draft.some(mode => mode.name === chosenName)) chosenName = draft[0]?.name ?? "";
     chosenKey = "";
     actionProblem = "";
+    moving = "";
+    beforeMove = null;
   }
 
   async function save(): Promise<boolean> {
@@ -75,6 +77,7 @@
     saved = reply.modes ?? $state.snapshot(draft);
     draft = structuredClone($state.snapshot(saved));
     problems = reply.problems ?? [];
+    beforeMove = null;
     message = { tone: "ok", text: "Modes saved. They work now." };
     return true;
   }
@@ -83,6 +86,43 @@
     if (!level) return;
     draft = draft.map(mode => mode.name === level.name ? { ...mode, ...change } : mode);
     message = null;
+    beforeMove = null;
+  }
+
+  /** Gives the action of one key to another key of the level. Two keys with actions change places. */
+  function move(from: string, to: string): void {
+    if (!level) return;
+    const keys = moveKey(level.keys, from, to);
+    if (keys === level.keys) return;
+    const isSwap = level.keys.some(entry => normalKey(entry.key) === normalKey(to));
+    const before = { level: level.name, keys: $state.snapshot(level.keys) };
+    changeLevel({ keys });
+    beforeMove = before;
+    actionProblem = "";
+    message = { tone: "ok", text: isSwap ? `${keyWords(from)} and ${keyWords(to)} changed places.` : `Moved from ${keyWords(from)} to ${keyWords(to)}.` };
+  }
+
+  function undoMove(): void {
+    const before = beforeMove;
+    if (!before) return;
+    draft = draft.map(mode => mode.name === before.level ? { ...mode, keys: before.keys } : mode);
+    beforeMove = null;
+    chosenKey = "";
+    message = { tone: "ok", text: "The keys are back." };
+  }
+
+  const canTake = (entry: PickerKey) => !entry.modifier && !REFUSED.has(entry.value);
+  const drag: BoardDrag = {
+    canStart: entry => canTake(entry) && !!level?.keys.some(key => normalKey(key.key) === normalKey(keyText(layer, entry.value))),
+    canDrop: canTake,
+    onDrop: (from, to) => { moving = ""; move(keyText(layer, from.value), keyText(layer, to.value)); chosenKey = to.value; },
+  };
+
+  function cancelMove(event: KeyboardEvent): void {
+    if (!moving || event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    moving = "";
   }
 
   function addMode(name: string, title = name): void {
@@ -117,6 +157,7 @@
   function press(entry: PickerKey): void {
     if (entry.modifier) { const sign = signOfModifier(entry.value); layer = layer === sign ? "" : sign; chosenKey = ""; return; }
     if (REFUSED.has(entry.value)) { message = { tone: "error", text: `${entry.name} closes the mode or goes back, so it cannot have an action.` }; return; }
+    if (moving) { const from = moving; moving = ""; move(from, keyText(layer, entry.value)); chosenKey = entry.value; return; }
     chosenKey = chosenKey === entry.value ? "" : entry.value;
     actionProblem = "";
     message = null;
@@ -170,6 +211,8 @@
   $effect(() => { const active = dirty; untrack(() => void store.host.setCloseGuard(active)); return () => { void store.host.setCloseGuard(false); }; });
 </script>
 
+<svelte:window onkeydowncapture={cancelMove} />
+
 <section class="modes-panel" aria-labelledby={`${ids}-heading`} aria-busy={loading || saving}>
   <div class="modes-head">
     <h2 id={`${ids}-heading`}>Modes</h2>
@@ -194,7 +237,7 @@
           {#each ordered as mode (mode.name)}
             {@const count = problemsOf(mode.name).length}
             <li style={`--depth: ${depthOf(mode.name)}`}>
-              <button type="button" class="mode-item" class:chosen={mode.name === level.name} aria-current={mode.name === level.name ? "true" : undefined} onclick={() => { chosenName = mode.name; chosenKey = ""; layer = ""; }}>
+              <button type="button" class="mode-item" class:chosen={mode.name === level.name} aria-current={mode.name === level.name ? "true" : undefined} onclick={() => { chosenName = mode.name; chosenKey = ""; layer = ""; moving = ""; }}>
                 <span class="mode-name">{titleOf(mode)}</span>
                 <small>{mode.keys.length} key{mode.keys.length === 1 ? "" : "s"}{#if count} · {count} problem{count === 1 ? "" : "s"}{/if}</small>
               </button>
@@ -252,13 +295,18 @@
         </div>
 
         <div class="board-place">
-          <ModeMenu {model} chosen={chosenKey} editing onPress={press} />
+          <ModeMenu {model} chosen={chosenKey} editing {drag} onPress={press} />
         </div>
 
-        {#if chosenKey}
+        {#if moving}
+          <div class="key-form" role="status">
+            <span>Choose the new key for <strong>{keyWords(moving)}</strong>. A modifier key shows its layer. A key with an action changes places with it.</span>
+            <Button onclick={() => { moving = ""; }}>Cancel the move</Button>
+          </div>
+        {:else if chosenKey}
           {@const next = nextOf(chosenEntry?.action ?? "")}
           <div class="key-form" aria-label={`Key ${chosenText}`}>
-            <strong>{chosenText.replace(/\^/g, "Ctrl + ").replace(/!/g, "Alt + ").replace(/\+(?=.)/, "Shift + ").replace(/#/g, "Win + ")}</strong>
+            <strong>{keyWords(chosenText)}</strong>
             {#if next}
               <span>opens <button type="button" class="link" onclick={() => { chosenName = next; chosenKey = ""; layer = ""; }}>{next}</button></span>
             {:else}
@@ -266,6 +314,7 @@
                 oninput={event => setAction(event.currentTarget.value)} onchange={event => void checkAction(event.currentTarget.value)} />
               <Button onclick={makeNextLevel}>Next level</Button>
             {/if}
+            {#if chosenEntry}<Button onclick={() => { moving = chosenText; }}>Move to another key</Button>{/if}
             {#if chosenEntry}<Button tone="danger" onclick={removeKey}>Remove key</Button>{/if}
             {#if actionProblem}<p class="key-error" role="alert">{actionProblem}</p>{/if}
           </div>
@@ -273,7 +322,7 @@
             {#each actionNames as item (item.key)}<option value={item.key}>{item.label} ({item.group})</option>{/each}
           </datalist>
         {:else}
-          <p class="hint">Click a key to give it an action. A modifier key shows its layer.</p>
+          <p class="hint">Click a key to give it an action. Pull a key to another key to move its action. A modifier key shows its layer.</p>
         {/if}
 
         {#each problemsOf(level.name) as text (text)}<p class="key-error">{text}</p>{/each}
@@ -282,7 +331,7 @@
   {/if}
 
   <div class="modes-footer">
-    {#if message}<p class={["modes-message", message.tone]} role={message.tone === "error" ? "alert" : "status"}>{message.text}</p>{/if}
+    {#if message}<p class={["modes-message", message.tone]} role={message.tone === "error" ? "alert" : "status"}>{message.text}{#if beforeMove}{" "}<button type="button" class="link" onclick={undoMove}>Undo</button>{/if}</p>{/if}
     {#if dirty}<span class="hint">Unsaved changes</span>{/if}
     <Button onclick={reset} disabled={!dirty || saving}>Cancel</Button>
     <Button tone="primary" onclick={() => void save()} disabled={!dirty || saving}>Save</Button>

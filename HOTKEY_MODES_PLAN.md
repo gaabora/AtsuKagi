@@ -82,7 +82,7 @@ Windows.@timeout=0
 ## Settings page
 
 - A page "Hotkey modes" (or a tab of Hotkeys): a list of modes, each with its entry hotkey, title and options as segments (`@other`: leave · pass; `@show`: always · after · never).
-- The editor is the mini keyboard itself: click a key, choose the action in the action editor that the Hotkeys page uses, or "Deeper mode". The lit keys and their names look as in the overlay, so the user sees what they will get. Drag a binding to another key to move it.
+- The editor is the mini keyboard itself: click a key, choose the action in the action editor that the Hotkeys page uses, or "Deeper mode". The lit keys and their names look as in the overlay, so the user sees what they will get. Drag a binding to another key to move it (done; "Move to another key" does the same from the keyboard, two keys with actions change places, and Undo takes the last move back).
 - The recorder of the entry hotkey is the normal one.
 
 ## What AutoHotkey offers, and what it does not
