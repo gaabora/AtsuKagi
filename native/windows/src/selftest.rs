@@ -776,6 +776,109 @@ fn check_dock(lines: &mut Vec<String>, window: WindowId) -> bool {
     passed
 }
 
+/// The clock and the tray for a moment, with a hand of its own. The window for the icons has another class than the taskbar, so no program of the user hears about it.
+fn check_islands(lines: &mut Vec<String>) -> bool {
+    use crate::dock_window::{Hand, TEST_HAND};
+    use crate::island_window::{IslandEvent, Islands};
+    use haribol_core::dock::{bounds_of, Edge};
+    use haribol_core::islands::{IslandSettings, Kind, GAP};
+    const CLASS: &str = "HaribolTestTray";
+    const ICON_MESSAGE: u32 = 0x8052;
+    const WM_LBUTTONUP: u32 = 0x0202;
+    let monitors = WindowsWorkspaceWindows::default().monitors();
+    let Some((area, bounds)) = monitors.iter().find(|monitor| monitor.primary).and_then(|monitor| Some((monitor.work_area, bounds_of(monitor)?))) else {
+        return check(lines, "islands: find the primary monitor", false, format!("{monitors:?}"));
+    };
+    let hold = |hand: Option<Hand>| {
+        if let Ok(mut test_hand) = TEST_HAND.lock() {
+            *test_hand = hand;
+        }
+    };
+    let hand_at = |pointer: (i32, i32), is_down: bool| hold(Some(Hand { pointer, is_down, is_escape: false }));
+    let middle = (area.left + area.width / 2, area.top + area.height / 2);
+    hand_at(middle, false);
+    let foreground = unsafe { GetForegroundWindow() };
+    let (sender, receiver) = mpsc::channel();
+    // The clock at the left end, so it is not over the close button of a window of the user. An active window never hides the islands here.
+    let settings = IslandSettings::read(|name| match name {
+        "HideIslands" => Some("never".to_string()),
+        "ClockPlace" => Some("0".to_string()),
+        _ => None,
+    });
+    let islands = match Islands::start_for(CLASS, settings, sender) {
+        Ok(islands) => islands,
+        Err(problem) => {
+            hold(None);
+            return check(lines, "islands: make the windows", false, problem);
+        }
+    };
+    let [clock, tray, popup] = islands.windows().map(|window| window as crate::api::Hwnd);
+    let frame = |hwnd: crate::api::Hwnd| {
+        let mut rect = NativeRect::default();
+        unsafe { GetWindowRect(hwnd, &mut rect) };
+        (rect.left, rect.top, rect.right, rect.bottom)
+    };
+    let is_visible = |hwnd: crate::api::Hwnd| unsafe { IsWindowVisible(hwnd) } != 0;
+    let post = |hwnd: crate::api::Hwnd, message: u32, point: (i32, i32)| {
+        let (x, y) = (point.0 - frame(hwnd).0, point.1 - frame(hwnd).1);
+        unsafe { PostMessageW(hwnd, message, 0, ((y as u16 as isize) << 16) | x as u16 as isize) };
+    };
+    let click = |hwnd: crate::api::Hwnd, point: (i32, i32)| {
+        hand_at(point, true);
+        post(hwnd, WM_LBUTTONDOWN, point);
+        std::thread::sleep(Duration::from_millis(60));
+        hand_at(point, false);
+        post(hwnd, WM_LBUTTONUP, point);
+    };
+    let corner = |hwnd: crate::api::Hwnd| (frame(hwnd).0, frame(hwnd).1);
+    let is_shown = wait_until(|| is_visible(clock) && is_visible(tray) && corner(clock) == (area.left + GAP, area.top + GAP) && frame(tray).2 == area.left + area.width - GAP);
+    let mut passed = check(lines, "islands: the clock and the tray show at their edges and take no focus", is_shown && unsafe { GetForegroundWindow() } == foreground, format!("clock {:?}, tray {:?}. A full screen window in front keeps them away", frame(clock), frame(tray)));
+    // The icon belongs to a hidden window of the self test, which gets the click.
+    let owner = crate::icon_window::open_for("Haribol self test icon", ICON_MESSAGE);
+    let width = || frame(tray).2 - frame(tray).0;
+    let before = width();
+    let add = || crate::tray_host::send_test_icon(CLASS, owner, ICON_MESSAGE, "Haribol self test");
+    let is_added = add() && wait_until(|| width() > before);
+    let with_icon = width();
+    let is_same = add() && !wait_until(|| width() != with_icon);
+    passed &= check(lines, "islands: an icon of a program comes to the tray one time", owner != 0 && is_added && is_same, format!("the width was {before}, then {with_icon} and {}", width()));
+    // The first cell, before the layout.
+    let icon = (frame(tray).0 + 23, (frame(tray).1 + frame(tray).3) / 2);
+    click(tray, icon);
+    let mut told = Vec::new();
+    let is_told = wait_until(crate::icon_window::has_next);
+    while let Some(message) = crate::icon_window::next() {
+        told.push(message);
+    }
+    passed &= check(lines, "islands: a click on an icon goes to its program", is_told && told.contains(&crate::icon_window::IconMessage::Mouse(WM_LBUTTONUP as isize)), format!("{told:?}"));
+    unsafe { DestroyWindow(owner) };
+    let on_clock = (frame(clock).0 + 20, (frame(clock).1 + frame(clock).3) / 2);
+    click(clock, on_clock);
+    let is_open = wait_until(|| is_visible(popup) && frame(popup).1 == frame(clock).3 + GAP);
+    click(clock, on_clock);
+    let is_closed = wait_until(|| !is_visible(popup));
+    passed &= check(lines, "islands: a click on the clock opens and closes the month", is_open && is_closed, format!("open {is_open}, closed {is_closed}"));
+    // To the right end of the lower edge, where the tray is: the tray goes beside it.
+    let events = || receiver.try_iter().filter_map(|message| if let InputMessage::Island(event) = message { Some(event) } else { None }).collect::<Vec<_>>();
+    let _ = events();
+    let end = (bounds.2 - 5, bounds.3 - 5);
+    hand_at(on_clock, true);
+    post(clock, WM_LBUTTONDOWN, on_clock);
+    std::thread::sleep(Duration::from_millis(60));
+    hand_at(end, true);
+    let is_there = wait_until(|| frame(clock).2 == area.left + area.width - GAP && frame(clock).3 == area.top + area.height - GAP && frame(tray).2 == frame(clock).0 - GAP);
+    hand_at(end, false);
+    post(clock, WM_LBUTTONUP, end);
+    std::thread::sleep(Duration::from_millis(100));
+    let told = events();
+    let is_told = matches!(told[..], [IslandEvent::Placed(Kind::Clock, spot, corner)] if spot.edge == Edge::Bottom && spot.place == 1000 && corner == (bounds.0, bounds.1));
+    passed &= check(lines, "islands: a drag moves the clock beside the tray and tells its place once", is_there && is_told, format!("clock {:?}, tray {:?}, told {told:?}", frame(clock), frame(tray)));
+    drop(islands);
+    hold(None);
+    passed &= check(lines, "islands: the windows are gone after their end", unsafe { IsWindow(clock) == 0 && IsWindow(tray) == 0 }, String::new());
+    passed
+}
+
 /// Drags the dock of the self test with a hand of its own: the mouse of the user stays free and no config file is written.
 fn check_dock_drag(lines: &mut Vec<String>, dock: &DockWindow, receiver: &mpsc::Receiver<InputMessage>, scene: &DockScene) -> bool {
     use crate::dock_window::{Hand, TEST_HAND};
@@ -1163,6 +1266,7 @@ pub fn run_windows() -> (Vec<String>, bool) {
     passed &= check_notices(&mut lines);
     passed &= check_region(&mut lines);
     passed &= check_dock(&mut lines, window);
+    passed &= check_islands(&mut lines);
     for (action, name, reached) in steps {
         // The state from before says what went wrong: a window that some other program already put on top leaves that state at the toggle.
         let before = (WindowsControl.is_topmost(window), reached());

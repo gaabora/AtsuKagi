@@ -123,6 +123,14 @@ fn language_name(language: u16) -> String {
     if length > 1 { String::from_utf16_lossy(&name[..length as usize - 1]) } else { "Layout".to_string() }
 }
 
+/// The two letters of the language of a layout, as `en`, for the tray island.
+pub(crate) fn language_code(layout: u32) -> String {
+    const LOCALE_SISO639LANGNAME: u32 = 0x59;
+    let mut name = [0u16; 16];
+    let length = unsafe { GetLocaleInfoW(layout & 0xFFFF, LOCALE_SISO639LANGNAME, name.as_mut_ptr(), name.len() as i32) };
+    if length > 1 { String::from_utf16_lossy(&name[..length as usize - 1]) } else { "?".to_string() }
+}
+
 /// The layouts that the user can choose for an action in the settings window: only those that Haribol can switch to.
 pub fn choices() -> Layouts {
     let languages: Vec<u16> = WindowsLayouts.installed().iter().filter(|layout| layout.is_usable).filter_map(|layout| u32::from_str_radix(&layout.identifier, 16).ok()).map(|identifier| (identifier & 0xFFFF) as u16).collect();
@@ -215,6 +223,7 @@ mod tests {
 
     #[test]
     fn a_language_has_its_english_name() {
+        assert_eq!((language_code(0x0409_0409).as_str(), language_code(0x0419_0419).as_str()), ("en", "ru"));
         assert_eq!((language_name(0x0409).as_str(), language_name(0x0419).as_str()), ("English", "Russian"));
     }
 

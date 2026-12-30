@@ -491,7 +491,7 @@ impl Drop for Stage {
 /// The pictures of a scene in a map window: the desktop of each workspace, the windows from the bottom to the top, then the taskbar of each workspace.
 fn pictures_of(window: Hwnd, scene: &OverviewScene) -> Vec<Picture> {
     let find = |class: &str| unsafe { FindWindowW(wide(class).as_ptr(), std::ptr::null()) };
-    let (desktop, taskbar) = (find("Progman"), find("Shell_TrayWnd"));
+    let (desktop, taskbar) = (find("Progman"), crate::tray_host::windows_taskbar());
     let mut pictures = Vec::new();
     let mut add = |source: Hwnd, workspace: u8, frame: Rect, framed: bool, covered: bool| {
         if let Some(thumbnail) = Thumbnail::register(window as WindowId, source as WindowId) {

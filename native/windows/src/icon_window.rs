@@ -26,12 +26,13 @@ pub(crate) enum IconMessage {
 thread_local! {
     /// Each icon has its own thread, so one list is enough.
     static ARRIVED: RefCell<VecDeque<IconMessage>> = const { RefCell::new(VecDeque::new()) };
+    static MOUSE_MESSAGE: Cell<u32> = const { Cell::new(ICON_MESSAGE) };
     static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
 }
 
 unsafe extern "system" fn on_message(hwnd: Hwnd, message: u32, wparam: usize, lparam: isize) -> isize {
     let arrived = match message {
-        ICON_MESSAGE => IconMessage::Mouse(lparam),
+        _ if message == MOUSE_MESSAGE.get() => IconMessage::Mouse(lparam),
         _ if message != 0 && message == TASKBAR_CREATED.get() => IconMessage::TaskbarCreated,
         _ => return DefWindowProcW(hwnd, message, wparam, lparam),
     };
@@ -42,6 +43,12 @@ unsafe extern "system" fn on_message(hwnd: Hwnd, message: u32, wparam: usize, lp
 
 /// Makes the window on this thread, or 0. The loop of the thread must dispatch all its messages.
 pub(crate) fn open(title: &str) -> Hwnd {
+    open_for(title, ICON_MESSAGE)
+}
+
+/// The same with another number for the messages of the mouse.
+pub(crate) fn open_for(title: &str, mouse_message: u32) -> Hwnd {
+    MOUSE_MESSAGE.set(mouse_message);
     unsafe {
         TASKBAR_CREATED.set(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()));
         let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, wide("STATIC").as_ptr(), wide(title).as_ptr(), WS_POPUP, 0, 0, 1, 1, 0, 0, 0, std::ptr::null());

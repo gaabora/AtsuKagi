@@ -56,6 +56,8 @@ pub enum InputMessage {
     Shown(WindowId),
     /// The dock of Workspaces: the user clicked it, it comes, or a window flashes.
     Dock(crate::dock_window::DockEvent),
+    /// The islands: the user moved one, hid an icon, or wants the settings.
+    Island(crate::island_window::IslandEvent),
     /// A click on the workspace icon in the tray, or a line of its menu.
     Tray(crate::tray_icon::TrayEvent),
     /// The same for the icon of Haribol itself.

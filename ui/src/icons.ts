@@ -102,6 +102,7 @@ const PLUGIN_ICONS: Record<string, SettingsIcon> = {
   HotCorners: ICONS.detection,
   // A menu of keys: the list icon in the color of the next-level keys.
   HotkeyModes: icon("list", list, PURPLE),
+  Islands: ICONS.schedule,
   KeyHints: ICONS.hotkeys,
   MetricsLogger: ICONS.metrics,
   Rachana: ICONS.windowState,

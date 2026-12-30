@@ -8,9 +8,9 @@ use crate::config::Ini;
 use crate::json::{object, Json};
 
 /// The plugins of the AutoHotkey version that this core has, with their source.
-const PLUGINS: [(&str, &str); 19] = [
+const PLUGINS: [(&str, &str); 20] = [
     ("Automations", include_str!("../../../plugins/Automations.ahk")),
-    // Only this core has the brightness, the hot corners and the key hints, so their texts are here.
+    // Only this core has the brightness, the hot corners, the islands and the key hints, so their texts are here.
     (crate::brightness::MODULE, include_str!("brightness_settings.txt")),
     ("Clipboard", include_str!("../../../plugins/Clipboard.ahk")),
     ("ControlSurface", include_str!("../../../plugins/ControlSurface.ahk")),
@@ -18,6 +18,7 @@ const PLUGINS: [(&str, &str); 19] = [
     ("GeneralHandlers", include_str!("../../../includes/GeneralHandlers.ahk")),
     (crate::hot_corners::SECTION, include_str!("hot_corners_settings.txt")),
     ("HotkeyModes", include_str!("../../../plugins/HotkeyModes.ahk")),
+    (crate::islands::SECTION, include_str!("islands_settings.txt")),
     (crate::key_hints::SECTION, include_str!("key_hints_settings.txt")),
     ("MetricsLogger", include_str!("../../../plugins/MetricsLogger.ahk")),
     ("Rachana", include_str!("../../../plugins/Rachana.ahk")),
@@ -365,6 +366,7 @@ mod tests {
         let examples = [
             (crate::brightness::MODULE, include_str!("../../../ui/src/host/brightness-example.json"), include_str!("brightness.rs")),
             (crate::hot_corners::SECTION, include_str!("../../../ui/src/host/hot-corners-example.json"), include_str!("hot_corners.rs")),
+            (crate::islands::SECTION, include_str!("../../../ui/src/host/islands-example.json"), include_str!("islands.rs")),
             (crate::key_hints::SECTION, include_str!("../../../ui/src/host/key-hints-example.json"), include_str!("key_hints.rs")),
         ];
         // HARIBOL_WRITE_EXAMPLES=1 writes the files again.

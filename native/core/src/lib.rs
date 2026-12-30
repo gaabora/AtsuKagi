@@ -38,6 +38,7 @@ pub mod hotkey_record;
 pub mod hotkey_settings;
 pub mod icon_file;
 pub mod input;
+pub mod islands;
 pub mod json;
 pub mod key_hints;
 pub mod keys;
@@ -70,6 +71,7 @@ pub mod theme_files;
 pub mod touch;
 pub mod tray;
 pub mod tray_clicks;
+pub mod tray_icons;
 pub mod window_actions;
 pub mod workspaces;
 

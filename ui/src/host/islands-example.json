@@ -1,0 +1,132 @@
+{
+  "id": "Islands",
+  "enabled": true,
+  "title": "Islands",
+  "description": "The tray and the clock as small bars, each at its own place. Drag an island to any place at any edge. Drag an icon of the tray to put it behind the arrow, and back. The taskbar of Windows stays as it is",
+  "icon": "icons10-corners",
+  "navOrder": 100,
+  "sections": [
+    {
+      "id": "Clock",
+      "title": "Clock",
+      "fields": [
+        {
+          "key": "ShowClock",
+          "label": "Clock",
+          "description": "A click opens the month",
+          "type": "boolean",
+          "default": 1,
+          "section": "Clock",
+          "pluginId": "Islands",
+          "control": "switch",
+          "value": 1,
+          "scope": "plugin"
+        },
+        {
+          "key": "ShowDate",
+          "label": "Date",
+          "description": "",
+          "type": "boolean",
+          "default": 1,
+          "section": "Clock",
+          "pluginId": "Islands",
+          "control": "switch",
+          "value": 1,
+          "scope": "plugin"
+        },
+        {
+          "key": "ShowSeconds",
+          "label": "Seconds",
+          "description": "",
+          "type": "boolean",
+          "default": 0,
+          "section": "Clock",
+          "pluginId": "Islands",
+          "control": "switch",
+          "value": 0,
+          "scope": "plugin"
+        }
+      ]
+    },
+    {
+      "id": "Look",
+      "title": "Look",
+      "fields": [
+        {
+          "key": "HideIslands",
+          "label": "Hide",
+          "description": "A hidden island comes back when the mouse rests at its edge",
+          "type": "string",
+          "control": "segmented",
+          "options": [
+            {
+              "value": "never",
+              "label": "never"
+            },
+            {
+              "value": "covered",
+              "label": "over a window"
+            },
+            {
+              "value": "always",
+              "label": "always"
+            }
+          ],
+          "default": "covered",
+          "section": "Look",
+          "pluginId": "Islands",
+          "value": "covered",
+          "scope": "plugin"
+        },
+        {
+          "key": "IslandHeight",
+          "label": "Height (px)",
+          "description": "",
+          "type": "integer",
+          "control": "range",
+          "default": 38,
+          "validation": {
+            "min": 28,
+            "max": 64,
+            "step": 2
+          },
+          "section": "Look",
+          "pluginId": "Islands",
+          "value": 38,
+          "scope": "plugin"
+        }
+      ]
+    },
+    {
+      "id": "Tray",
+      "title": "Tray",
+      "fields": [
+        {
+          "key": "ShowTray",
+          "label": "Tray",
+          "description": "The icons of the programs. Windows has no official way for this, so an update of Windows can break it",
+          "type": "boolean",
+          "default": 1,
+          "section": "Tray",
+          "pluginId": "Islands",
+          "control": "switch",
+          "value": 1,
+          "scope": "plugin"
+        },
+        {
+          "key": "ShowLayout",
+          "label": "Keyboard layout",
+          "description": "A click takes the next layout",
+          "type": "boolean",
+          "default": 1,
+          "section": "Tray",
+          "pluginId": "Islands",
+          "control": "switch",
+          "value": 1,
+          "scope": "plugin"
+        }
+      ]
+    }
+  ],
+  "actions": []
+}

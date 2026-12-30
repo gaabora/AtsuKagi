@@ -71,7 +71,7 @@ pub(crate) struct Hand {
 /// The self test drags its own dock with this hand and leaves the mouse of the user alone.
 pub(crate) static TEST_HAND: Mutex<Option<Hand>> = Mutex::new(None);
 
-fn hand() -> Hand {
+pub(crate) fn hand() -> Hand {
     if let Some(hand) = TEST_HAND.lock().ok().and_then(|hand| *hand) {
         return hand;
     }

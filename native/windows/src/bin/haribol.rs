@@ -18,8 +18,10 @@ use haribol_core::control_surface::ControlSurfaceModule;
 use haribol_core::hotkey_modes::{HotkeyModesModule, Leave, ModeStep, ModeTable};
 use haribol_core::key_hints::{self, Hint, HintHotkey, HintSettings};
 use haribol_core::hot_corners::{self, CornerSettings};
+use haribol_core::islands::{self, IslandSettings};
 use haribol_windows::hint_window::{HintWindow, HINT_PAGE};
 use haribol_windows::hot_corners::HotCorners;
+use haribol_windows::island_window::{IslandEvent, Islands};
 use haribol_windows::mode_menu::{ModeMenu, MODE_PAGE};
 use haribol_core::device_host::DeviceInputModule;
 use haribol_core::dock::{Order, Requests};
@@ -133,6 +135,10 @@ fn hint_settings(ini: &Ini) -> HintSettings {
 
 fn corner_settings(ini: &Ini) -> CornerSettings {
     CornerSettings::read(|name| ini.get(hot_corners::SECTION, name).map(str::to_string))
+}
+
+fn island_settings(ini: &Ini) -> IslandSettings {
+    IslandSettings::read(|name| ini.get(islands::SECTION, name).map(str::to_string))
 }
 
 /// The window classes that get no Ctrl+C.
@@ -775,6 +781,8 @@ fn run() -> Result<bool, String> {
     // The key hints show only while the hotkeys work.
     let mut key_hints = HintWindow::new(page_places.clone().filter(|_| live && is_on(key_hints::SECTION)), sender.clone(), hint_settings(&ini));
     let mut corners = (live && is_on(hot_corners::SECTION)).then(|| HotCorners::new(corner_settings(&ini), sender.clone()));
+    // Without the islands the rest of Haribol still works.
+    let island_windows = (live && is_on(islands::SECTION)).then(|| Islands::start(island_settings(&ini), sender.clone())).and_then(|started| started.map_err(|problem| log::warning(islands::SECTION, &problem)).ok());
     // The names of the actions in the menu come from the descriptions of the settings window, read once at the first menu.
     let mut action_labels: Option<haribol_core::descriptions::Descriptions> = None;
     let mode_engine = engine.clone();
@@ -1102,6 +1110,9 @@ fn run() -> Result<bool, String> {
                     if let Some(corners) = &mut corners {
                         corners.set(corner_settings(&fresh));
                     }
+                    if let Some(island_windows) = island_windows.as_ref().filter(|_| !is_same(islands::SECTION)) {
+                        island_windows.set(island_settings(&fresh));
+                    }
                     let is_surface_new = !is_same("ControlSurface");
                     current.replace(fresh);
                     if let Some(window) = control_surface.as_ref().filter(|_| is_surface_new) {
@@ -1173,6 +1184,32 @@ fn run() -> Result<bool, String> {
                 for (key, text, default) in [("DockMonitor", name, ""), ("DockEdge", spot.edge.name().to_string(), "left"), ("DockPlace", spot.percent(), "50")] {
                     let is_same = current.borrow().get("Workspaces", key).unwrap_or(default).trim().eq_ignore_ascii_case(&text);
                     is_settings_new |= !is_same && save_setting("Workspaces", key, &text);
+                }
+                Ok(())
+            }
+            InputMessage::Island(event) => {
+                let default_edge = |kind: islands::Kind| kind.default_edge().name();
+                let changes = match event {
+                    // An empty monitor is the primary one, as for the dock.
+                    IslandEvent::Placed(kind, spot, corner) => {
+                        let monitors = space_windows.monitors();
+                        let name = haribol_core::dock::monitor_at(&monitors, corner).map(|place| &monitors[place]).filter(|monitor| !monitor.primary).map(|monitor| monitor.name.clone()).unwrap_or_default();
+                        let [_, edge, place, monitor] = kind.keys();
+                        vec![(monitor, name, ""), (edge, spot.edge.name().to_string(), default_edge(kind)), (place, spot.percent(), "100")]
+                    }
+                    IslandEvent::Hidden(icons) => vec![("HiddenIcons", icons, "")],
+                    IslandEvent::Off(kind) => vec![(kind.keys()[0], "0".to_string(), "1")],
+                    IslandEvent::Settings => {
+                        let _ = quick_sender.send(InputMessage::ShowSettings(format!("plugin-{}", islands::SECTION)));
+                        Vec::new()
+                    }
+                };
+                for (key, text, default) in changes {
+                    let is_same = current.borrow().get(islands::SECTION, key).unwrap_or(default).trim().eq_ignore_ascii_case(&text);
+                    is_settings_new |= !is_same && save_setting(islands::SECTION, key, &text);
+                }
+                if let Some(island_windows) = &island_windows {
+                    island_windows.set(island_settings(&current.borrow()));
                 }
                 Ok(())
             }

@@ -193,6 +193,21 @@ impl Canvas {
         }
     }
 
+    /// A line through these points, for example an arrow.
+    pub fn stroke_line(&self, points: &[(f64, f64)], color: u32, thickness: f64) {
+        unsafe {
+            let (mut path, mut pen) = (0isize, 0isize);
+            GdipCreatePath(0, &mut path);
+            for pair in points.windows(2) {
+                GdipAddPathLine(path, pair[0].0 as f32, pair[0].1 as f32, pair[1].0 as f32, pair[1].1 as f32);
+            }
+            GdipCreatePen1(color, thickness as f32, 2, &mut pen);
+            GdipDrawPath(self.graphics, pen, path);
+            GdipDeletePen(pen);
+            GdipDeletePath(path);
+        }
+    }
+
     /// A soft shadow around a round box, a little lower than the box. `alpha` is from 0 to 255.
     pub fn shadow(&self, left: f64, top: f64, width: f64, height: f64, radius: f64, spread: i32, alpha: f64) {
         let ring = |step: i32| (left - f64::from(step), top - f64::from(step) + f64::from(spread) / 3.0, left + width + f64::from(step), top - f64::from(step) + f64::from(spread) / 3.0 + height + 2.0 * f64::from(step));
