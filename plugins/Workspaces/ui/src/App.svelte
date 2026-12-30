@@ -99,6 +99,15 @@
   }
   /** The toolbar of a workspace as a part of its outline: as high as the outline, and up to the pictures, so it covers the round left corners of the outline. */
   const sideOf = (cell: Cell) => { const rect = workspaceToolsRect(cell); return { ...rect, top: rect.top - frameWidth, width: cell.rect.left - rect.left, height: rect.height + 2 * frameWidth }; };
+  /** The look of the map from the settings of Haribol!. A version that does not send a setting gets its default. */
+  const look = $derived.by(() => {
+    const valueOf = (key: string) => map?.settings.options.find(option => option.key === key)?.value;
+    const numberOf = (key: string, normal: number) => { const value = valueOf(key); return value === undefined || value === "" || Number.isNaN(Number(value)) ? normal : Number(value); };
+    const frame = String(valueOf("OverviewHoverFrame") ?? "off");
+    return { toolsDelay: numberOf("OverviewToolsDelay", 300), menuDelay: numberOf("OverviewMenuDelay", 400), shade: numberOf("OverviewShade", 25), dim: numberOf("OverviewDim", 38), hasFrames: Boolean(numberOf("OverviewWindowFrames", 0)), hasPins: Boolean(numberOf("OverviewPinnedOutline", 0)), isAccent: Boolean(numberOf("OverviewHoverAccent", 1)), goal: frame === "accent" ? "var(--karatala-color-accent)" : frame === "white" ? "#fff" : "transparent" };
+  });
+  /** The color of the outline of a workspace: its own, else the accent for the current one, else the black of the map. */
+  const colorOf = (cell: Cell) => cell.color ? `#${cell.color}` : cell.active ? "var(--karatala-color-accent)" : "#000";
   /** The window with an outline: the dragged one, the one under the pointer, or the search result that Enter opens. */
   const outlined = $derived(drag?.id ?? (target.id || (query.trim() ? goal : undefined)));
   /** The workspace of the goal, while the pointer is on a window or on an icon. */
@@ -278,7 +287,7 @@
 <svelte:window onpointermove={move} onpointerdown={press} onpointerup={release} onkeydown={key} onkeyup={modifiers} oncontextmenu={event => event.preventDefault()} />
 
 {#if map}
-  <main class:shown class:swaps={swap} style:--frame={`${frameWidth}px`} style:--radius={`${frameRadius}px`} style:--guide={map.settings.color} style:--pinned={map.settings.pinned}>
+  <main class:shown class:swaps={swap} class:accents={look.isAccent} style:--overview-tools-delay={`${look.toolsDelay}ms`} style:--overview-choices-delay={`${look.menuDelay}ms`} style:--overview-shade={`${look.shade}%`} style:--overview-dim={`${look.dim}%`} style:--overview-frame={look.hasFrames ? "#181818" : "transparent"} style:--overview-pin={look.hasPins ? 1 : 0} style:--overview-goal={look.goal} style:--frame={`${frameWidth}px`} style:--radius={`${frameRadius}px`} style:--guide={map.settings.color} style:--pinned={map.settings.pinned}>
     {#each map.cells as cell (cell.workspace)}
       <section data-workspace={cell.workspace} class:active={cell.active} class:hovered={target.workspace === cell.workspace} class:swapped={swap && (swap.from === cell.workspace || swap.to === cell.workspace)} style={box(cell.rect)} style:--own={cell.color ? `#${cell.color}` : undefined}>
         <span class="name">{cell.workspace}{cell.name ? `  ${cell.name}` : ""}</span>
@@ -303,11 +312,11 @@
         {@const width = frameWidth}
         <g clip-path={id === drag?.id ? undefined : `url(#cell-${workspace})`}>
           <g class="frame" class:pinned class:last={active.has(id)} class:lit={target.workspace === workspace} class:goal={id === outlined} class:shade={Boolean(outlined) && id !== outlined && workspace === goalWorkspace} class:bare={!framed} class:out={id !== goal && isOut(id)} mask={above.length ? `url(#window-${id})` : undefined}>
-            <!-- Only the window under the pointer has an outline. The base is there to shade the other windows of its workspace, and for the variants of the look that draw a frame or thin marks (last active, pinned) on every window. -->
+            <!-- The settings decide what a window has: an outline under the pointer, a dark frame (the base, which also shades the other windows of the workspace), thin lines for the last active window and the windows kept on top. -->
             <g class="base">{@render ring(rect, width)}</g>
             {#if id === outlined}{@render ring(rect, width)}{:else if framed}<g class="thin">{@render ring(rect, 2)}</g>{/if}
             <!-- A pinned window that is also the last active one shows both colors. -->
-            {#if pinned && active.has(id) && id !== outlined}<g class="mark">{@render ring(rect, 1)}</g>{/if}
+            {#if pinned && active.has(id) && id !== outlined}<g class="mark">{@render ring({ left: rect.left + 2, top: rect.top + 2, width: rect.width - 4, height: rect.height - 4 }, 2)}</g>{/if}
           </g>
         </g>
       {/each}
@@ -342,7 +351,7 @@
     {#each hoveredCell && !drag && !menu && !swap ? [hoveredCell] : [] as cell (cell.workspace)}
       {@const cellTools = sideOf(cell)}
       <div class="side" in:fade={{ duration: 160 }} out:fade={{ duration: 120 }}>
-        <Tools {cell} cells={map.cells} rect={cellTools} bridge={cellTools.bridge} isUp={cellTools.top + cellTools.height / 2 > map.height / 2} menuOpen={map.settings.menuOpen} open={toolMenu} onOpen={name => { toolMenu = name; }} onSwap={() => { swap = { from: cell.workspace }; }} />
+        <Tools {cell} cells={map.cells} rect={cellTools} color={look.isAccent ? undefined : colorOf(cell)} bridge={cellTools.bridge} isUp={cellTools.top + cellTools.height / 2 > map.height / 2} menuOpen={map.settings.menuOpen} open={toolMenu} onOpen={name => { toolMenu = name; }} onSwap={() => { swap = { from: cell.workspace }; }} />
       </div>
     {/each}
     {#if hoveredCell && !drag && !menu && !swap}
@@ -385,8 +394,8 @@
   section::before { --size: calc(var(--radius) - var(--frame)); --corner: transparent calc(var(--size) - .5px), var(--desk) var(--size); position: absolute; inset: 0; content: ""; pointer-events: none;
     background: radial-gradient(circle at 100% 100%, var(--corner)) 0 0, radial-gradient(circle at 0 100%, var(--corner)) 100% 0, radial-gradient(circle at 100% 0, var(--corner)) 0 100%, radial-gradient(circle at 0 0, var(--corner)) 100% 100%; background-repeat: no-repeat; background-size: var(--size) var(--size); }
   section.active { --desk: var(--own, var(--karatala-color-accent)); --tab: var(--own, var(--karatala-color-accent)); }
-  /* Under the pointer the outline, the name and the toolbar of a workspace have the accent color, whatever its own color is. */
-  section:is(.hovered, .swapped) { --desk: var(--karatala-color-accent); --tab: var(--karatala-color-accent); }
+  /* Under the pointer the outline, the name and the toolbar of a workspace have the accent color, whatever its own color is. A setting turns this off. */
+  section.swapped, main.accents section.hovered { --desk: var(--karatala-color-accent); --tab: var(--karatala-color-accent); }
   .side { top: 0; left: 0; }
   .side :global(.tools) { animation: none; }
   .row-title { animation: title-in 100ms ease-out; }
@@ -400,9 +409,9 @@
   .frame.lit { --mark: #fff; }
   .frame .base { fill: rgb(0 0 0 / 0%); stroke: var(--overview-frame, transparent); transition: fill 180ms; }
   .frame.bare .base { stroke: none; }
-  .frame :is(.thin, .mark) { stroke-opacity: var(--overview-marks, 0); }
-  .frame.pinned .thin { stroke: var(--pinned); }
-  .frame.last .thin, .frame .mark { stroke: var(--mark); }
+  /* Thin lines by the settings: the windows kept on top, and the last active window of a workspace. A window that is both has the second line inside the first. */
+  .frame.pinned .thin, .frame .mark { stroke: var(--pinned); stroke-opacity: var(--overview-pin, 0); }
+  .frame.last .thin { stroke: var(--mark); stroke-opacity: 1; }
   .frame.goal { stroke: var(--overview-goal, var(--karatala-color-accent)); }
   /* A variant of the look: the other windows of the workspace are darker while the pointer is on a window. */
   .frame.shade .base { fill: rgb(0 0 0 / var(--overview-shade, 0%)); }

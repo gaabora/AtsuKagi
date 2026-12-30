@@ -152,7 +152,7 @@ impl OverviewSettings {
             sticky_key: state_key(&text("WinDrag", "StickyResizeModifier", "LShift")),
             color: color("WinDrag", "OverlayColor", "2080DD"),
             pinned: color("WindowManager", "WindowOnTopBorderColor", "AACCFF"),
-            outline: flag("OutlineActiveWindow", true),
+            outline: flag("OutlineActiveWindow", false),
             buttons: WINDOW_BUTTONS.iter().filter(|name| flag(&format!("WindowButton{name}"), matches!(**name, "Minimize" | "Maximize" | "Close"))).map(|name| name.to_lowercase()).collect(),
             animation_ms: number("OverviewAnimationMs", 150).clamp(0, 2000) as u64,
             quick_mode: QuickMode::from_name(&text("Workspaces", "QuickPanel", "auto")),

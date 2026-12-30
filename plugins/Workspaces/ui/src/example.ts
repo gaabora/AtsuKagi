@@ -33,8 +33,16 @@ const options: Option[] = [
   { plugin: "Workspaces", key: "OverviewGap", label: "Gap between workspaces (px)", type: "integer", value: 40, validation: { min: 4, max: 80, step: 2 } },
   { plugin: "Workspaces", key: "OverviewMenuOpen", label: "Open the window menu", type: "string", value: "Click", options: ["Click", "Hover"].map(value => ({ value, label: value })) },
   { plugin: "Workspaces", key: "MiddleClickAction", label: "Middle click on a window", type: "string", value: "close", options: ["none", "close", "minimize", "pin"].map(value => ({ value, label: value })) },
-  { plugin: "Workspaces", key: "OutlineActiveWindow", label: "Outline the active window", type: "boolean", value: 1 },
+  { plugin: "Workspaces", key: "OutlineActiveWindow", label: "Outline the active window", type: "boolean", value: 0 },
   { plugin: "Workspaces", key: "QuickPanel", label: "Quick panel", type: "string", value: "auto", options: ["auto", "on", "off"].map(value => ({ value, label: value })) },
+  { plugin: "Workspaces", key: "OverviewHoverAccent", label: "Accent color on the workspace under the pointer", type: "boolean", value: 1 },
+  { plugin: "Workspaces", key: "OverviewHoverFrame", label: "Outline of the window under the pointer", type: "string", value: "off", options: ["off", "accent", "white"].map(value => ({ value, label: value })) },
+  { plugin: "Workspaces", key: "OverviewShade", label: "Darken the other windows (%)", type: "integer", value: 25, validation: { min: 0, max: 80, step: 5 } },
+  { plugin: "Workspaces", key: "OverviewDim", label: "Darken the other workspaces (%)", type: "integer", value: 38, validation: { min: 0, max: 80, step: 2 } },
+  { plugin: "Workspaces", key: "OverviewWindowFrames", label: "Frame around every window", type: "boolean", value: 0 },
+  { plugin: "Workspaces", key: "OverviewPinnedOutline", label: "Outline the windows kept on top", type: "boolean", value: 0 },
+  { plugin: "Workspaces", key: "OverviewToolsDelay", label: "Window buttons delay (ms)", type: "integer", value: 300, validation: { min: 0, max: 1000, step: 50 } },
+  { plugin: "Workspaces", key: "OverviewMenuDelay", label: "Hover menu delay (ms)", type: "integer", value: 400, validation: { min: 0, max: 1500, step: 50 } },
 ];
 const option = (key: string) => options.find(entry => entry.key === key)!.value;
 
@@ -95,48 +103,6 @@ function drawPictures(desktops: Rect[], items: Item[]) {
     return picture;
   }));
 }
-
-// Temporary: switches at the top right to compare variants of the look. Each one sets a CSS variable that the page reads; the first value is the look of the page without the switch.
-const variants: [string, string, [string, string][]][] = [
-  ["Window buttons after", "--overview-tools-delay", [["300 ms", "300ms"], ["0", "0ms"], ["150", "150ms"], ["600", "600ms"]]],
-  ["Hover menus after", "--overview-choices-delay", [["400 ms", "400ms"], ["0", "0ms"], ["200", "200ms"], ["800", "800ms"]]],
-  ["Frame of every window", "--overview-frame", [["none", ""], ["dark", "#181818"], ["gray", "#555"], ["glass", "rgb(255 255 255 / 22%)"]]],
-  ["Marks: last active, pinned", "--overview-marks", [["off", ""], ["on", "1"]]],
-  ["Frame under the pointer", "--overview-goal", [["accent", ""], ["white", "#fff"], ["guide", "#2080dd"], ["none", "transparent"]]],
-  ["Other windows darker", "--overview-shade", [["off", ""], ["25%", "25%"], ["40%", "40%"], ["55%", "55%"]]],
-  ["Other workspaces dimmed", "--overview-dim", [["38%", "38%"], ["0", "0%"], ["20%", "20%"], ["55%", "55%"]]],
-];
-const looksPanel = document.createElement("div");
-looksPanel.dataset.uiOverlay = "";
-looksPanel.style.cssText = "position:fixed;z-index:6000;top:6px;right:70px;display:grid;gap:5px;padding:8px 10px;border-radius:10px;background:rgb(30 30 30 / 94%);box-shadow:inset 0 0 0 1px rgb(255 255 255 / 18%);color:#ddd;font:12px 'Segoe UI',sans-serif";
-function drawLooks(isOpen: boolean) {
-  const style = document.documentElement.style, button = "padding:2px 7px;border:0;border-radius:5px;color:inherit;font:inherit;cursor:pointer";
-  looksPanel.replaceChildren();
-  const head = document.createElement("button");
-  head.textContent = isOpen ? "Look variants  ×" : "Look variants";
-  head.style.cssText = `${button};background:transparent;font-weight:600;text-align:left`;
-  head.onclick = () => drawLooks(!isOpen);
-  looksPanel.append(head);
-  if (!isOpen) return;
-  for (const [label, name, values] of variants) {
-    const row = document.createElement("div"), text = document.createElement("span");
-    row.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:12px";
-    text.textContent = label;
-    const set = document.createElement("span");
-    set.style.cssText = "display:flex;gap:2px";
-    values.forEach(([caption, value], idx) => {
-      const choice = document.createElement("button"), isOn = style.getPropertyValue(name) === value || !style.getPropertyValue(name) && !idx;
-      choice.textContent = caption;
-      choice.style.cssText = `${button};background:${isOn ? "#3d7eff" : "rgb(255 255 255 / 10%)"}`;
-      choice.onclick = () => { if (idx && value) style.setProperty(name, value); else style.removeProperty(name); drawLooks(true); };
-      set.append(choice);
-    });
-    row.append(text, set);
-    looksPanel.append(row);
-  }
-}
-drawLooks(false);
-document.documentElement.append(looksPanel);
 
 const post = (message: FromHost) => window.postMessage(message);
 const icon = (id: number) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect x="2" y="2" width="28" height="28" rx="7" fill="hsl(${id * 47 % 360} 70% 50%)"/></svg>`)}`;

@@ -33,13 +33,21 @@ const MIDDLE_ACTIONS: &[Choice] = &[("none", "Nothing", ""), ("close", "Close th
 const BUTTON: &str = "In the overview, on the window under the pointer";
 const HIDDEN_BUTTON: &str = "Else it is only in the ... menu of the window. A pin that is on always has its own button";
 
-const SETTINGS: [Setting; 31] = [
+const SETTINGS: [Setting; 39] = [
     setting("OverviewAnimationMs", "Overview open and close time (ms)", "How long the overview zooms in and out. Zero opens and closes it at once", Control::Number(150, 0, 500, 10)),
     setting("OverviewGap", "Overview gap (px)", "The space between the workspaces of the overview and at the screen edges, the same in all directions. The toolbar of a workspace stands upright in the gap at its left and needs 40. From the next open", Control::Number(40, 4, 80, 2)),
     setting("QuickPanel", "Quick panel", "In the overview, at the side away from the dock: shortcuts, Haribol actions, switches and a clock. auto: only where the map leaves room, so the workspaces stay as large. Right click on an item to move or remove it", Control::Choice("auto", &[("auto", "auto", ""), ("on", "on", ""), ("off", "off", "")])),
     setting("OverviewMenuOpen", "Open the ... menus", "In the overview: the more menu of a window and the menus of the workspace toolbar. A click outside or Esc closes them", Control::Choice("Click", &[("Click", "On a click", "click"), ("Hover", "Under the pointer", "hover")])),
     setting("TrayIcon", "Workspace icon in the tray", "A second tray icon: an arrow from the middle towards the current workspace, in its color. A click opens and closes the overview, the right click has the workspaces", Control::Switch(true)),
-    setting("OutlineActiveWindow", "Outline the active window", "In the overview: white under the pointer, grey on the other workspaces", Control::Switch(true)),
+    setting("OutlineActiveWindow", "Outline the active window", "In the overview: a thin line around the last active window of each workspace, white under the pointer, grey on the others", Control::Switch(false)),
+    setting("OverviewHoverAccent", "Accent color on the workspace under the pointer", "In the overview: its outline, its name and its toolbar take the accent color. Off: they keep the color of the workspace", Control::Switch(true)),
+    setting("OverviewHoverFrame", "Outline of the window under the pointer", "In the overview", Control::Choice("off", &[("off", "off", ""), ("accent", "Accent color", "accent"), ("white", "White", "white")])),
+    setting("OverviewShade", "Darken the other windows (%)", "In the overview: while the pointer is on a window, the other windows of its workspace get darker. Zero turns it off", Control::Number(25, 0, 80, 5)),
+    setting("OverviewDim", "Darken the other workspaces (%)", "In the overview: the workspaces that are neither the current one nor under the pointer", Control::Number(38, 0, 80, 2)),
+    setting("OverviewWindowFrames", "Frame around every window", "In the overview: a dark frame around each window picture", Control::Switch(false)),
+    setting("OverviewPinnedOutline", "Outline the windows kept on top", "In the overview: a thin line in the color of the always on top border", Control::Switch(false)),
+    setting("OverviewToolsDelay", "Window buttons delay (ms)", "In the overview: how long the pointer rests on a window before its buttons come", Control::Number(300, 0, 1000, 50)),
+    setting("OverviewMenuDelay", "Hover menu delay (ms)", "In the overview: how long the pointer rests on a button before a menu opens under it", Control::Number(400, 0, 1500, 50)),
     setting("MiddleClickAction", "Middle click on a window", "In the overview", Control::Choice("close", MIDDLE_ACTIONS)),
     setting("ShiftMiddleClickAction", "Shift and middle click on a window", "In the overview", Control::Choice("pin", MIDDLE_ACTIONS)),
     setting("DockEnabled", "Dock", "A small bar at the edge of the screen with the windows of the current workspace", Control::Switch(true)),
@@ -135,14 +143,14 @@ mod tests {
         });
         let list = options.list().unwrap();
         let find = |key: &str| list.iter().find(|option| option.text_of("key") == key).unwrap();
-        assert_eq!(list.len(), 31);
+        assert_eq!(list.len(), 39);
         assert_eq!(find("DockPlace").number_of("value"), Some(37.0), "a drag saves tenths, the page shows whole percents");
         assert_eq!((find("DockAutoHide").number_of("value"), find("DockEnabled").number_of("value"), find("WindowButtonPin").number_of("value")), (Some(0.0), Some(1.0), Some(0.0)));
         assert_eq!((find("DockEdge").text_of("value"), find("OverviewMenuOpen").text_of("value")), ("bottom", "Click"));
         assert_eq!((find("SnappingDistance").text_of("plugin"), find("SnappingDistance").number_of("value"), find("DockIconSize").number_of("value")), ("WinDrag", Some(24.0), Some(40.0)));
         assert_eq!(find("SnappingDistance").get("validation").unwrap().write(), r#"{"min":10,"max":100,"step":2}"#);
         assert_eq!(find("OverviewMenuOpen").get("options").unwrap().list().unwrap()[1].write(), r#"{"value":"Hover","label":"Under the pointer","short":"hover"}"#);
-        let last: Vec<&str> = list[27..].iter().map(|option| option.text_of("key")).collect();
+        let last: Vec<&str> = list[35..].iter().map(|option| option.text_of("key")).collect();
         assert_eq!(last, ["EnableSnapping", "SnappingDistance", "SnapToWindows", "SnapToWindowsDistance"]);
         assert!(list.iter().all(|option| !option.text_of("key").contains("Glass")));
     }
