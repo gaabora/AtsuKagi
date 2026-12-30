@@ -1,0 +1,128 @@
+{
+  "id": "KeyHints",
+  "enabled": true,
+  "title": "Key Hints",
+  "description": "Hold a modifier key for a moment: a keyboard shows what its hotkeys do. It is only a picture: all keys and clicks work as usual, and it goes away at the next key, click or release",
+  "icon": "icons10-keyboard",
+  "navOrder": 100,
+  "sections": [
+    {
+      "id": "Key hints",
+      "title": "Key hints",
+      "fields": [
+        {
+          "key": "Enabled",
+          "label": "Show key hints",
+          "description": "Works at once, without a new start",
+          "type": "boolean",
+          "default": 1,
+          "section": "Key hints",
+          "pluginId": "KeyHints",
+          "control": "switch",
+          "value": 1,
+          "scope": "plugin"
+        },
+        {
+          "key": "DelayMs",
+          "label": "Wait before the hints (ms)",
+          "description": "How long you hold the modifier key",
+          "type": "integer",
+          "control": "range",
+          "default": 600,
+          "validation": {
+            "min": 200,
+            "max": 3000,
+            "step": 50
+          },
+          "section": "Key hints",
+          "pluginId": "KeyHints",
+          "value": 600,
+          "scope": "plugin"
+        },
+        {
+          "key": "View",
+          "label": "View",
+          "description": "A keyboard with the names in its keys, or a list in groups",
+          "type": "string",
+          "control": "select",
+          "options": [
+            {
+              "value": "keyboard",
+              "label": "keyboard"
+            },
+            {
+              "value": "list",
+              "label": "list"
+            }
+          ],
+          "default": "keyboard",
+          "section": "Key hints",
+          "pluginId": "KeyHints",
+          "value": "keyboard",
+          "scope": "plugin"
+        }
+      ]
+    },
+    {
+      "id": "Modifier keys that open the hints",
+      "title": "Modifier keys that open the hints",
+      "fields": [
+        {
+          "key": "OpenWithWin",
+          "label": "Win",
+          "description": "",
+          "type": "boolean",
+          "default": 1,
+          "section": "Modifier keys that open the hints",
+          "pluginId": "KeyHints",
+          "control": "switch",
+          "value": 1,
+          "scope": "plugin"
+        },
+        {
+          "key": "OpenWithAlt",
+          "label": "Alt",
+          "description": "",
+          "type": "boolean",
+          "default": 1,
+          "section": "Modifier keys that open the hints",
+          "pluginId": "KeyHints",
+          "control": "switch",
+          "value": 1,
+          "scope": "plugin"
+        },
+        {
+          "key": "OpenWithCtrl",
+          "label": "Ctrl",
+          "description": "Shift alone never opens the hints, but it changes them while they are open",
+          "type": "boolean",
+          "default": 1,
+          "section": "Modifier keys that open the hints",
+          "pluginId": "KeyHints",
+          "control": "switch",
+          "value": 1,
+          "scope": "plugin"
+        }
+      ]
+    },
+    {
+      "id": "Programs",
+      "title": "Programs",
+      "fields": [
+        {
+          "key": "ClosedIn",
+          "label": "No hints in these programs",
+          "description": "While a window of these programs is active, the hints stay closed. The hotkeys still work",
+          "type": "string",
+          "control": "window-list",
+          "default": "",
+          "section": "Programs",
+          "pluginId": "KeyHints",
+          "value": "",
+          "scope": "plugin"
+        }
+      ]
+    }
+  ],
+  "actions": []
+}

@@ -26,7 +26,8 @@ export type GroupColor = "blue" | "green" | "orange" | "accent" | "purple";
 const COLORS: GroupColor[] = ["blue", "green", "orange", "accent"];
 export const NEXT_GROUP = { id: "next", label: "More keys", color: "purple" as GroupColor };
 
-export interface MenuKey { board: string; mods: string; label: string; action: string; next: string; group: string; color: GroupColor }
+/** cap: the words for a key that is not on the board, such as "Mouse Wheel Up". */
+export interface MenuKey { board: string; mods: string; label: string; action: string; next: string; group: string; color: GroupColor; cap?: string }
 export interface MenuGroup { id: string; label: string; color: GroupColor }
 export interface MenuModel {
   trail: string[];
@@ -39,6 +40,10 @@ export interface MenuModel {
   layers: Record<string, number>;
   groups: MenuGroup[];
   canGoBack: boolean;
+  /** Only for the key hints (keyHints.ts): the number of hotkeys after one more modifier key, by the key on the board. */
+  more?: Record<string, number>;
+  /** Only for the key hints: hotkeys on mouse buttons and other keys that are not on the board. */
+  others?: MenuKey[];
 }
 
 /** The keys of the menu: Escape and F1-F12, then the full keyboard. The editor uses the same rows (KeyboardBoard.svelte). */
@@ -85,18 +90,20 @@ export function actionLabel(action: string, actions: HostMenuState["actions"]): 
   return first && first.length <= 12 ? `${label} ${first}` : label;
 }
 
+/** The color of a group. A new group goes to the end of the list with the next color. */
+export function colorOfGroup(groups: MenuGroup[], id: string, label = groupLabel(id)): GroupColor {
+  let found = groups.find(entry => entry.id === id);
+  if (!found) {
+    found = { id, label, color: COLORS[groups.filter(entry => entry.id !== NEXT_GROUP.id).length % COLORS.length]! };
+    groups.push(found);
+  }
+  return found.color;
+}
+
 /** The menu from the state of the host. */
 export function menuModel(state: HostMenuState): MenuModel {
   const layer = normalMods(state.layer ?? "");
   const groups: MenuGroup[] = [];
-  const colorOf = (group: string): GroupColor => {
-    let found = groups.find(entry => entry.id === group);
-    if (!found) {
-      found = { id: group, label: groupLabel(group), color: COLORS[groups.filter(entry => entry.id !== NEXT_GROUP.id).length % COLORS.length]! };
-      groups.push(found);
-    }
-    return found.color;
-  };
   const lit: Record<string, MenuKey> = {};
   const layers: Record<string, number> = {};
   for (const key of state.keys) {
@@ -113,7 +120,7 @@ export function menuModel(state: HostMenuState): MenuModel {
     }
     const name = /^\s*(\w+)/.exec(key.action)?.[1] ?? key.action;
     const group = state.actions[name]?.group ?? "";
-    lit[board] = { board, mods, label: actionLabel(key.action, state.actions), action: key.action, next: "", group, color: colorOf(group) };
+    lit[board] = { board, mods, label: actionLabel(key.action, state.actions), action: key.action, next: "", group, color: colorOfGroup(groups, group) };
   }
   // The groups in the order of their colors, the next levels last.
   groups.sort((first, second) => (first.id === NEXT_GROUP.id ? 1 : 0) - (second.id === NEXT_GROUP.id ? 1 : 0));

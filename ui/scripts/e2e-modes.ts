@@ -1,5 +1,5 @@
 // End-to-end check of the keyboard editor of the hotkey modes in Microsoft Edge, with the example data of the preview: a key moves with the mouse
-// and with the keyboard, two keys change places, Undo and Escape. With HARIBOL_UI_E2E_SHOTS=<folder> it also writes pictures. Run: bun run test:e2e
+// and with the keyboard, two keys change places, Undo and Escape. Then the key hints: their settings page and their picture as a keyboard and as a list. With HARIBOL_UI_E2E_SHOTS=<folder> it also writes pictures. Run: bun run test:e2e
 import { join } from "node:path";
 import { check, consoleErrors, inEdge, press, sleep, waitFor, type Page } from "./edge-page.ts";
 
@@ -83,6 +83,28 @@ await inEdge(PORT, DEBUG_PORT, async page => {
   await page.click(button("Save"), "Save");
   await sleep(200);
   check(/Modes saved/.test(await message(page)) && !(await page.eval<boolean>(`!!${button("Undo")}`)), `Modes: the changed keys are saved (${await message(page)})`);
+
+  // The key hints of the Rust core. The preview has their settings page with the defaults.
+  await page.click(`[...document.querySelectorAll(".nav-item")].find(item => item.textContent.trim() === "Key Hints")`, "Key Hints in the navigation");
+  await waitFor(() => page.eval<boolean>(`!!document.querySelector('[data-field-key="ClosedIn"]')`), "the settings of the key hints");
+  await page.eval(`(() => { const name = document.querySelector('[data-field-key="ClosedIn"] .program-name'); name.value = "invented"; name.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+  await sleep(60);
+  await page.click(`document.querySelector('[data-field-key="ClosedIn"] [aria-label="Add program"]')`, "Add program");
+  check(await page.eval<boolean>(`document.querySelector('[data-field-key="ClosedIn"] .window-chip')?.textContent.trim() === "invented.exe"`), "Hints: a program goes to the list");
+  await shot(page, "hints-1-settings");
+  await page.click(`document.querySelector('[data-field-key="ClosedIn"] .window-chip button')`, "Remove the program");
+  check(await page.eval<boolean>(`!document.querySelector('[data-field-key="ClosedIn"] .window-chip')`), "Hints: a program leaves the list");
+  const hintKey = (name: string) => page.eval<string>(`document.querySelector('[data-key="${name}"]')?.getAttribute("aria-label") ?? ""`);
+  await page.send("Page.navigate", { url: `http://127.0.0.1:${PORT}/hotkey-mode.html?example=hints` });
+  await waitFor(() => page.eval<boolean>(`!!document.querySelector('[data-key="LWin"]')`), "the picture of the key hints");
+  check(/Held/.test(await hintKey("LWin")) && !/Held/.test(await hintKey("RWin")), "Hints: only the side that is down is held");
+  check(/6 more/.test(await hintKey("RShift")) && /2 more/.test(await hintKey("RAlt")) && /nothing/.test(await hintKey("LAlt")), "Hints: a modifier key says how many hotkeys it adds");
+  check(/: Home$/.test(await hintKey("J")) && /Workspace up/.test(await hintKey("W")), "Hints: a key says the key that it gives, or its action");
+  check(await page.eval<boolean>(`document.querySelectorAll(".other-key").length === 3 && !document.querySelector(".mode-hint")`), "Hints: the mouse has a row, and there is no Escape");
+  await shot(page, "hints-2-keyboard");
+  await page.send("Page.navigate", { url: `http://127.0.0.1:${PORT}/hotkey-mode.html?example=hints&view=list` });
+  await waitFor(() => page.eval<boolean>(`document.querySelectorAll(".list-item").length === 12`), "the list of the key hints");
+  await shot(page, "hints-3-list");
   check(consoleErrors.length === 0, `no console errors: ${consoleErrors.slice(0, 5).join(" | ")}`);
 }).catch(error => { console.error(error); process.exit(1); });
 

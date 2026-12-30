@@ -1,6 +1,8 @@
 // Browser preview examples. They follow includes/ui/dev/fixtures.js and the General schema in includes/AKApp.ahk.
 // These are UI examples only, not a second host validation implementation.
 import PLUGIN_EXAMPLES from "./plugin-examples.json";
+// Only the Rust version has the key hints, so scripts/update-examples.ts does not find them. A test in native/core/src/descriptions.rs keeps this file equal to the real page.
+import KEY_HINTS from "./key-hints-example.json";
 import type { FieldDescriptor, OpenWindow, PluginAction, SettingsPageDescriptor, SettingsState } from "../settings/types";
 import type { Automation, AutomationRuntime } from "../automations/types";
 
@@ -52,7 +54,7 @@ function generalPage(): SettingsPageDescriptor {
 
 /** The plugin pages of the examples are the real descriptors from scripts/update-examples.ts (plugin-examples.json, values are defaults). */
 function pluginPages(): SettingsPageDescriptor[] {
-  return structuredClone(PLUGIN_EXAMPLES.pages) as unknown as SettingsPageDescriptor[];
+  return structuredClone([...PLUGIN_EXAMPLES.pages, KEY_HINTS]) as unknown as SettingsPageDescriptor[];
 }
 
 function automation(id: string, name: string, action: string, triggers: Automation["triggers"], conditions: Automation["conditions"] = []): Automation {
@@ -100,7 +102,7 @@ export function createSettingsDevData(scenario: BrowserScenario): SettingsState 
     title: scenario === "save-error" ? "Haribol! - Browser preview (save errors)" : "Haribol! - Browser preview",
     theme: "light",
     generalPage: generalPage(),
-    plugins: { available: PLUGIN_EXAMPLES.available, disabled: PLUGIN_EXAMPLES.disabled, pages, debugLevels: { WindowManager: 4 }, globalDebugLevel: 3 },
+    plugins: { available: [...PLUGIN_EXAMPLES.available, KEY_HINTS.id], disabled: PLUGIN_EXAMPLES.disabled, pages, debugLevels: { WindowManager: 4 }, globalDebugLevel: 3 },
     hotkeys: [
       { hotKey: "^#!Backspace", action: "ReloadApp()" },
       { hotKey: "!CapsLock", action: "ToggleWorkspaceOverview()" },
