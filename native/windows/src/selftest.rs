@@ -251,6 +251,47 @@ fn check(lines: &mut Vec<String>, name: &str, passed: bool, details: String) -> 
 
 /// Reads the list of the devices and the format of their reports. It reads no reports, sends nothing to a device and changes no mode.
 pub fn run_devices() -> (Vec<String>, bool) {
+    list_devices()
+}
+
+/// Lists the installed voices and speaks invented words with the volume 0, so nobody hears it. A computer without voices gets a line and no failure.
+pub fn run_speech() -> (Vec<String>, bool) {
+    use crate::speaker::{SpeechEvent, SystemSpeaker};
+    use haribol_core::speech::{split_by_language, Language, Phrase, Speaker, SpeechSettings};
+    let mut lines = Vec::new();
+    let (events, receiver) = mpsc::channel();
+    let speaker = SystemSpeaker::start(move |event| {
+        let _ = events.send(match event {
+            SpeechEvent::Voices => "voices".to_string(),
+            SpeechEvent::Problem(problem) => problem,
+        });
+    });
+    speaker.voices();
+    let answer = receiver.recv_timeout(Duration::from_secs(20)).unwrap_or_else(|_| "no answer in 20 s".to_string());
+    let voices = speaker.voices();
+    lines.extend(voices.iter().map(|voice| format!("     {} ({})", voice.name, voice.language)));
+    let mut passed = check(&mut lines, "speech: the engine starts and lists its voices", answer == "voices" && speaker.is_available(), answer);
+    if voices.is_empty() || !passed {
+        return (lines, passed);
+    }
+    let phrase = || Phrase { parts: split_by_language("one два 三 four", Language::Russian), settings: SpeechSettings { volume: 0, rate: 300, ..SpeechSettings::read(|_| None) } };
+    // Each new phrase stops the old one. Without the drop of old phrases this takes much longer.
+    let started = Instant::now();
+    (0..20).for_each(|_| speaker.speak(phrase()));
+    let asked = started.elapsed();
+    speaker.stop();
+    speaker.speak(phrase());
+    let missing: Vec<String> = Language::ALL.into_iter().filter(|language| !voices.iter().any(|voice| voice.speaks(*language))).map(|language| language.code().to_string()).collect();
+    let mut problems = Vec::new();
+    while let Ok(problem) = receiver.recv_timeout(Duration::from_secs(3)) {
+        problems.push(problem);
+    }
+    passed &= check(&mut lines, "speech: the caller does not wait", asked < Duration::from_millis(50), format!("{asked:?}"));
+    passed &= check(&mut lines, "speech: many phrases without sound, and one sentence for each language without a voice", speaker.is_available() && problems.len() == missing.len(), format!("no voice for {missing:?}, told: {problems:?}"));
+    (lines, passed)
+}
+
+fn list_devices() -> (Vec<String>, bool) {
     let mut lines = Vec::new();
     let found = crate::device_input::count_devices();
     let passed = check(&mut lines, "devices: the inputs and the formats of their reports", found.as_ref().is_ok_and(|(count, _)| *count > 0), format!("{found:?}"));

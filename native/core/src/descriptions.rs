@@ -6,9 +6,10 @@ use crate::actions::ActionRegistry;
 use crate::ahk_literals::{pairs, returned, value_after};
 use crate::config::Ini;
 use crate::json::{object, Json};
+use crate::speech::{Language, Voice};
 
 /// The plugins of the AutoHotkey version that this core has, with their source.
-const PLUGINS: [(&str, &str); 20] = [
+const PLUGINS: [(&str, &str); 21] = [
     ("Automations", include_str!("../../../plugins/Automations.ahk")),
     // Only this core has the brightness, the hot corners, the islands and the key hints, so their texts are here.
     (crate::brightness::MODULE, include_str!("brightness_settings.txt")),
@@ -24,6 +25,8 @@ const PLUGINS: [(&str, &str); 20] = [
     ("Rachana", include_str!("../../../plugins/Rachana.ahk")),
     ("SwapButtonsHandler", include_str!("../../../plugins/SwapButtonsHandler.ahk")),
     ("TextLocaleManager", include_str!("../../../plugins/TextLocaleManager.ahk")),
+    // The plugin of the AutoHotkey version is a draft without settings.
+    (crate::speech::SECTION, include_str!("speech_settings.txt")),
     ("TouchGesturesSimulator", include_str!("../../../plugins/TouchGesturesSimulator.ahk")),
     ("WinDrag", include_str!("../../../plugins/WinDrag.ahk")),
     ("WindowManager", include_str!("../../../plugins/WindowManager.ahk")),
@@ -57,12 +60,13 @@ const NOT_HERE: [(&str, &str); 11] = [
     ("WindowStash", "ShowWindowContent"),
 ];
 
-/// Choices that only the running system knows: the keyboard layouts, each with its value and its label.
+/// Choices that only the running system knows: the keyboard layouts, each with its value and its label, and the voices.
 #[derive(Clone, Debug, Default)]
 pub struct Layouts {
     pub keyboard: Vec<(String, String)>,
     /// The layouts that a text can go between.
     pub text: Vec<(String, String)>,
+    pub voices: Vec<Voice>,
 }
 
 pub struct Descriptions {
@@ -175,8 +179,14 @@ pub fn first_choices(action: &Json) -> Json {
 impl Descriptions {
     pub fn read(layouts: &Layouts) -> Result<Descriptions, String> {
         let choices = |list: &[(String, String)]| Json::List(list.iter().map(|(value, label)| object([("value", value.as_str().into()), ("label", label.as_str().into())])).collect());
+        let voices_of = |code: &str| {
+            let language = Language::ALL.into_iter().find(|language| language.code() == code)?;
+            let voices = layouts.voices.iter().filter(|voice| voice.speaks(language)).map(|voice| (voice.name.clone(), voice.name.trim_start_matches("Microsoft ").to_string()));
+            Some(choices(&[("auto".to_string(), "auto".to_string())].into_iter().chain(voices).collect::<Vec<_>>()))
+        };
         let names = |source: &'static str| {
-            move |name: &str, _: &[Json]| match name {
+            move |name: &str, values: &[Json]| match name {
+                "this._voiceChoices" => voices_of(values.first()?.text()?),
                 "ActionFormat.WindowParam" => value_after(ACTION_FORMAT, "static WindowParam() => ", &|_, _| None).ok(),
                 "TrayIconActions.DescribeFields" => tray_fields().ok(),
                 "WorkspaceQuick.DEFAULT" => value_after(QUICK, "static DEFAULT := ", &|_, _| None).ok(),
@@ -286,9 +296,10 @@ mod tests {
     use super::*;
     use crate::action_text::Param;
     use crate::actions::{Action, Module};
+    use std::rc::Rc;
 
     fn descriptions() -> Descriptions {
-        Descriptions::read(&Layouts { keyboard: vec![("ENG".into(), "English (ENG)".into())], text: vec![("EN".into(), "English (EN)".into())] }).unwrap()
+        Descriptions::read(&Layouts { keyboard: vec![("ENG".into(), "English (ENG)".into())], text: vec![("EN".into(), "English (EN)".into())], voices: [("Microsoft Irina", "ru-RU"), ("Microsoft Pavel", "ru-RU"), ("Microsoft Zira", "en-US")].map(|(name, language)| Voice { name: name.into(), language: language.into() }).into() }).unwrap()
     }
 
     #[test]
@@ -363,11 +374,14 @@ mod tests {
     fn the_examples_of_the_browser_preview_are_the_real_pages_that_only_this_core_has() {
         let mut registry = ActionRegistry::default();
         registry.add_module(&crate::brightness::BrightnessModule { pointer: std::rc::Rc::new(|| None), send: std::rc::Rc::new(|_| {}) }).unwrap();
+        use crate::speech::{tests::{module, Fake, SilentSpeaker}, SpeechSettings};
+        registry.add_module(&module(&Rc::new(SilentSpeaker::default()), &Rc::new(Fake::default()), Rc::new(|| SpeechSettings::read(|_| None)))).unwrap();
         let examples = [
             (crate::brightness::MODULE, include_str!("../../../ui/src/host/brightness-example.json"), include_str!("brightness.rs")),
             (crate::hot_corners::SECTION, include_str!("../../../ui/src/host/hot-corners-example.json"), include_str!("hot_corners.rs")),
             (crate::islands::SECTION, include_str!("../../../ui/src/host/islands-example.json"), include_str!("islands.rs")),
             (crate::key_hints::SECTION, include_str!("../../../ui/src/host/key-hints-example.json"), include_str!("key_hints.rs")),
+            (crate::speech::SECTION, include_str!("../../../ui/src/host/text-to-speech-example.json"), include_str!("speech.rs")),
         ];
         // HARIBOL_WRITE_EXAMPLES=1 writes the files again.
         let is_write = std::env::var_os("HARIBOL_WRITE_EXAMPLES").is_some();

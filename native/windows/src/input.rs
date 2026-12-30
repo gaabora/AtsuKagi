@@ -44,6 +44,8 @@ pub enum InputMessage {
     CornerClick,
     /// A wait in a hot corner ended. The number names the visit.
     CornerWait(u64),
+    /// The installed voices are known now.
+    Voices,
     /// The capture of an action ended: by the release of its key (false) or by the cancel key (true).
     CaptureEnded(bool),
     /// A window got the focus.

@@ -41,6 +41,7 @@ pub mod input;
 pub mod islands;
 pub mod json;
 pub mod key_hints;
+pub mod speech;
 pub mod keys;
 pub mod log;
 pub mod map_drag;

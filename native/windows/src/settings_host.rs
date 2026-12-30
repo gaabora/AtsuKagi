@@ -12,12 +12,13 @@ use crate::workspace_windows::{is_savable, open_windows, read_config, write_chan
 use haribol_core::actions::ActionRegistry;
 use haribol_core::automations::{is_page_call, Automations};
 use haribol_core::config::Ini;
-use haribol_core::descriptions::{Descriptions, GENERAL};
+use haribol_core::descriptions::{Descriptions, Layouts, GENERAL};
 use haribol_core::hotkey_record::{RecordOptions, Recorded};
 use haribol_core::json::{object, Json};
 use haribol_core::log;
 use haribol_core::runtime::{lock, SharedEngine};
 use haribol_core::settings_page::{failure, success, Now};
+use haribol_core::speech::Speaker;
 use haribol_core::settings_window::{bridge, fit, open_parts, parse_bounds, reply, DEFAULT_SIZE, PAGE_SCRIPT};
 use haribol_core::theme_files::ThemeFiles;
 use haribol_core::window_color::{color_choice, program_name};
@@ -82,6 +83,8 @@ pub struct SettingsHost {
     pub automations: Option<Rc<Automations>>,
     /// The page `Programs`. It starts with its first call and ends with the window.
     programs: Option<ProgramsHost>,
+    /// Knows the voices for the page of text to speech. None while the plugin is off.
+    pub speaker: Option<Rc<dyn Speaker>>,
     /// `window_colors::CHANGES` as the page knows it.
     seen_colors: u64,
     /// The page `Logs` is open, and the number of the newest line that the page has.
@@ -94,7 +97,7 @@ pub struct SettingsHost {
 impl SettingsHost {
     /// `is_running` is true for a plugin that runs since the start of the program.
     pub fn new(config_path: &str, places: PagePlaces, sender: mpsc::Sender<InputMessage>, engine: SharedEngine, is_running: Box<dyn Fn(&str) -> bool>) -> SettingsHost {
-        SettingsHost { config_path: config_path.to_string(), places, sender, engine, is_running, descriptions: None, window: None, is_ready: false, open_page: String::new(), token: 0, needs_state: false, automations: None, programs: None, seen_colors: 0, is_log_open: false, seen_log: -1, is_shown: true }
+        SettingsHost { config_path: config_path.to_string(), places, sender, engine, is_running, descriptions: None, window: None, is_ready: false, open_page: String::new(), token: 0, needs_state: false, automations: None, programs: None, speaker: None, seen_colors: 0, is_log_open: false, seen_log: -1, is_shown: true }
     }
 
     pub fn is_open(&self) -> bool {
@@ -137,6 +140,22 @@ impl SettingsHost {
         read_config(&self.config_path).map_err(|error| format!("cannot read {}: {error}", self.config_path))
     }
 
+    /// Reads the descriptions with the choices of this computer. The voices come later when nobody asked for them before (`on_voices`).
+    fn read_descriptions(&mut self) -> Result<(), String> {
+        let voices = self.speaker.as_ref().map(|speaker| speaker.voices()).unwrap_or_default();
+        self.descriptions = Some(Descriptions::read(&Layouts { voices, ..crate::layout::choices() })?);
+        Ok(())
+    }
+
+    /// The voices are known now, so the page gets them.
+    pub fn on_voices(&mut self, registry: &ActionRegistry) -> Result<(), String> {
+        if self.descriptions.is_none() {
+            return Ok(());
+        }
+        self.read_descriptions()?;
+        if self.is_ready { self.post_state(registry, true) } else { Ok(()) }
+    }
+
     /// Opens the window, or brings the open one to the front. `open_page` is a target of `open_parts`, or empty.
     pub fn show(&mut self, open_page: &str, registry: &ActionRegistry) -> Result<(), String> {
         self.open_page = open_page.to_string();
@@ -151,7 +170,7 @@ impl SettingsHost {
             return Err(format!("The settings page is not built: {PAGE} is missing. Run bun run build in the folder ui."));
         }
         if self.descriptions.is_none() {
-            self.descriptions = Some(Descriptions::read(&crate::layout::choices())?);
+            self.read_descriptions()?;
         }
         let ini = self.read_ini()?;
         let bounds_file = self.bounds_file();

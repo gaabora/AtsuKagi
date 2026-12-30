@@ -6,6 +6,8 @@ publish = false
 
 [dependencies]
 haribol-core = { path = "../core" }
+# Only `src/speaker.rs` uses it. The default feature is only for Linux.
+tts = { version = "=0.26.3", default-features = false }
 
 [[bin]]
 name = "window-probe"

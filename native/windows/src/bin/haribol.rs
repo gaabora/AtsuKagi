@@ -50,6 +50,7 @@ use haribol_core::rachana::RachanaModule;
 use haribol_core::resize_dialog::{ResizeDialogModule, ResizeSettings};
 use haribol_core::swap_rules::SwapModule;
 use haribol_core::stash::{StashCommand, StashModule};
+use haribol_core::speech::{Speaker, SpeechModule, SpeechSettings};
 use haribol_core::text_locale::TextLocaleModule;
 use haribol_core::touch::{GestureController, TouchModule};
 use haribol_windows::settings_host::{SettingsHost, SETTINGS_PAGE};
@@ -62,6 +63,7 @@ use haribol_core::keys::Key;
 use haribol_core::runtime::lock;
 use haribol_core::general::Launcher;
 use haribol_windows::layout::WindowsLayouts;
+use haribol_windows::speaker::{SpeechEvent, SystemSpeaker};
 use haribol_windows::window_control::WindowsControl;
 use haribol_core::json::{object, Json};
 use haribol_core::window_patterns::{preview, RecentWindow, Rules, WindowReader, CLOSE_LIST};
@@ -127,6 +129,10 @@ fn action_name(descriptions: Option<&haribol_core::descriptions::Descriptions>, 
     let label = descriptions.and_then(|descriptions| descriptions.action(name)).map(|action| action.text_of("label").to_string()).filter(|label| !label.is_empty()).unwrap_or_else(|| name.to_string());
     let module = modules.iter().find(|(_, action)| action.eq_ignore_ascii_case(name)).map_or("", |(module, _)| *module);
     (label, module.to_string())
+}
+
+fn speech_settings(ini: &Ini) -> SpeechSettings {
+    SpeechSettings::read(|name| ini.get(haribol_core::speech::SECTION, name).map(str::to_string))
 }
 
 fn hint_settings(ini: &Ini) -> HintSettings {
@@ -472,6 +478,20 @@ fn run() -> Result<bool, String> {
     if is_on("TextLocaleManager") {
         registry.add_module(&TextLocaleModule { layouts: Rc::new(WindowsLayouts), selection: selection.clone(), notices: notices.clone() })?;
     }
+    // The voice starts at the first phrase, on its own thread.
+    let speaker: Option<Rc<dyn Speaker>> = is_on(haribol_core::speech::SECTION).then(|| {
+        let speech_sender = sender.clone();
+        Rc::new(SystemSpeaker::start(move |event| {
+            let _ = speech_sender.send(match event {
+                SpeechEvent::Voices => InputMessage::Voices,
+                SpeechEvent::Problem(problem) => InputMessage::Tell("Text to speech", problem),
+            });
+        })) as Rc<dyn Speaker>
+    });
+    if let Some(speaker) = &speaker {
+        let speech_config = current.clone();
+        registry.add_module(&SpeechModule { speaker: speaker.clone(), selection: selection.clone(), notices: notices.clone(), settings: Rc::new(move || speech_settings(&speech_config.borrow())), clock: haribol_windows::workspace_windows::local_time })?;
+    }
     // The layout that follows the active window, and the tip when typing starts. Only in the live mode.
     let read_auto_layout = |ini: &Ini| {
         let settings = AutoLayoutSettings::read(|name| ini.get("TextLocaleManager", name).map(str::to_string));
@@ -770,6 +790,9 @@ fn run() -> Result<bool, String> {
     if let Some(host) = settings_host.as_mut().filter(|_| is_on("Automations")) {
         host.automations = Some(automations.clone());
     }
+    if let Some(host) = settings_host.as_mut() {
+        host.speaker = speaker.clone();
+    }
     let started = ini.clone();
     // Device Input reads no device before the user opens its window.
     let mut devices = DevicePage::new(config_path, page_places.clone(), sender.clone(), Box::new(move |name| is_plugin_on(&started, name)));
@@ -807,6 +830,9 @@ fn run() -> Result<bool, String> {
                 control_surface = None;
                 mode_menu.hide();
                 key_hints.block();
+                if let Some(speaker) = &speaker {
+                    speaker.stop();
+                }
             }
             devices.set_suspended(is_suspended);
             if let Some(icon) = &app_icon {
@@ -943,6 +969,7 @@ fn run() -> Result<bool, String> {
                 wants_hints = key_hints.on_wait();
                 Ok(())
             }
+            InputMessage::Voices => settings_host.as_mut().map_or(Ok(()), |host| host.on_voices(runtime.registry())),
             InputMessage::HintKey => {
                 key_hints.block();
                 Ok(())
@@ -1112,6 +1139,9 @@ fn run() -> Result<bool, String> {
                     }
                     if let Some(island_windows) = island_windows.as_ref().filter(|_| !is_same(islands::SECTION)) {
                         island_windows.set(island_settings(&fresh));
+                    }
+                    if let Some(speaker) = speaker.as_ref().filter(|_| !speech_settings(&fresh).is_on) {
+                        speaker.stop();
                     }
                     let is_surface_new = !is_same("ControlSurface");
                     current.replace(fresh);
@@ -1687,6 +1717,9 @@ fn run() -> Result<bool, String> {
         if let Err(problem) = result {
             log::error(source, &problem);
         }
+    }
+    if let Some(speaker) = &speaker {
+        speaker.stop();
     }
     // No key stays down by a rule after the end.
     lock(&chord.engine).set_mappings(Vec::new());

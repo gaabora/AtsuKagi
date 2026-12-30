@@ -140,7 +140,7 @@ pub fn choices() -> Layouts {
         (name.clone(), label(*language, &name))
     });
     let text = [("EN", TextLayout::En), ("RU", TextLayout::Ru)].into_iter().filter(|(_, layout)| languages.contains(&layout.language()));
-    Layouts { keyboard: keyboard.collect(), text: text.map(|(name, layout)| (name.to_string(), label(layout.language(), name))).collect() }
+    Layouts { keyboard: keyboard.collect(), text: text.map(|(name, layout)| (name.to_string(), label(layout.language(), name))).collect(), voices: Vec::new() }
 }
 
 pub struct WindowsLayouts;

@@ -68,6 +68,33 @@ The built page of the screenshot editor has the code of one drawing library in i
 - License: MIT, see [MIT.txt](MIT.txt). The copyright lines of that file are the ones of Konva.
 - Authors: Eric Rowell (KineticJS, 2011 - 2013), Anton Lavrenov (Konva, 2014 - present).
 
+## Rust crates of native/
+
+`native/windows` uses the crate `tts` for text to speech, and `tts` brings the other crates. Cargo gets their source from crates.io; it is not in the repository. The exact versions are in `native/Cargo.lock`. That file also names crates for other systems, which a build on Windows does not use. They are all permissive too; `speech-dispatcher` and `speech-dispatcher-sys` (Linux) give a choice of LGPL-2.1, MIT or Apache-2.0, and we take MIT.
+
+- License: MIT, see [MIT.txt](MIT.txt) for the text; the copyright lines are in this table. Where a crate gives a choice of MIT or Apache-2.0, we take MIT. `unicode-ident` also has data under the Unicode license, see [Unicode-3.0.txt](Unicode-3.0.txt).
+
+| Crate | Version | Copyright line or authors | In the program |
+| --- | --- | --- | --- |
+| tts | 0.26.3 | Nolan Darilek (https://github.com/ndarilek/tts-rs) | yes |
+| dyn-clonable | 0.9.2 | Jacob Brown | yes |
+| dyn-clonable-impl | 0.9.2 | Jacob Brown | only for the build |
+| dyn-clone | 1.0.20 | David Tolnay | yes |
+| lazy_static | 1.5.1 | Marvin Löbel | yes |
+| log | 0.4.35 | Copyright (c) 2014 The Rust Project Developers | yes |
+| oxilangtag | 0.1.6 | Copyright (c) 2015-2021 Pyfisch Tpt | yes |
+| thiserror | 1.0.69 | David Tolnay | yes |
+| thiserror-impl | 1.0.69 | David Tolnay | only for the build |
+| windows, windows-core | 0.58.0 | Copyright (c) Microsoft Corporation. | yes |
+| windows-implement, windows-interface | 0.58.0 | Copyright (c) Microsoft Corporation. | only for the build |
+| windows-result | 0.2.0 | Copyright (c) Microsoft Corporation. | yes |
+| windows-strings | 0.1.0 | Copyright (c) Microsoft Corporation. | yes |
+| windows-targets, windows_x86_64_msvc | 0.52.6 | Copyright (c) Microsoft Corporation. | yes |
+| proc-macro2 | 1.0.113 | David Tolnay, Alex Crichton | only for the build |
+| quote | 1.0.47 | David Tolnay | only for the build |
+| syn | 2.0.119 | David Tolnay | only for the build |
+| unicode-ident | 1.0.27 | David Tolnay; Copyright © 1991-2023 Unicode, Inc. | only for the build |
+
 ## Other third-party code with its own license file
 
 These folders keep the license file that came with them, because the folder is the original package. They are listed here so this file is complete.

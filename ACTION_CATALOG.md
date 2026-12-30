@@ -287,3 +287,13 @@ Eight workspaces and an overview.
 - **SetBrightness(value, monitor=cursor)** - Give a monitor this brightness.
   - `value` (integer) 0 to 100.
   - `monitor` (string) `cursor`, `all`, `1`, `2`, `3`, `4`.
+
+## TextToSpeech
+
+**Only in the Rust version.** Speaks a text, the selected text or the time with the voices of the system.
+
+- **Speak(text)** - Speak a text. A new text stops the old one.
+  - `text` (string).
+- **SpeakSelectedText()** - Speak the selected text of the active program.
+- **SpeakCurrentTime()** - Speak the time in the main language.
+- **StopSpeaking()** - Stop the voice.

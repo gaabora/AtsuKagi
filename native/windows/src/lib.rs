@@ -48,6 +48,7 @@ pub mod selftest;
 pub mod settings_host;
 pub mod sqlite;
 pub mod stash_window;
+pub mod speaker;
 pub mod text_selection;
 pub mod thumbnail;
 pub mod touch;

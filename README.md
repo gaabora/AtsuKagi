@@ -47,7 +47,7 @@ Notes:
 | `TextLocaleManager` | Keyboard layout switching, a layout for each program, a tip with the layout when typing starts, and text layout conversion | Stable |
 | `Automations` | Scheduled and conditional actions, battery monitoring, OSD tools, and safe window tasks | Available |
 | `ControlSurface` | On-screen picture of a hardware control surface; its buttons run Haribol actions from a Zone file | New; mouse only, no MIDI yet |
-| `TextToSpeech` | Windows SAPI speech support placeholder | Experimental |
+| `TextToSpeech` | Speaks a text, the selected text or the time. Only in the Rust version; the AutoHotkey plugin is a placeholder | Experimental |
 | `SwapButtonsHandler` | Swaps or changes keys and mouse buttons, in every program or only in some | Available |
 | `HotkeyModes` | A hotkey opens a menu of keys; one key runs its action | Available |
 | `Clipboard` | A history of copied texts, pictures and files, screenshots with an editor, and an encrypted place for passwords | Available |

@@ -1,0 +1,32 @@
+; The settings and actions of text to speech (`speech.rs`), in the form that `descriptions.rs` reads from the plugins of the AutoHotkey version.
+; `plugins/TextToSpeech.ahk` is only a draft without actions, so this text is here. Only `scripts/ActionCatalog.ahk` runs it.
+  __DescribePlugin() {
+    return Map(
+      "plugin", Map(
+        "id", "TextToSpeech",
+        "title", "Text-to-Speech",
+        "description", "Speaks a text, the selected text or the time with the voices of the system",
+        "category", "Accessibility"
+      ),
+      "page", Map(
+        "description", "Speaks a text, the selected text or the time with the voices of the system. A text in more than one language gets a voice for each of them. Windows adds voices in its settings: Time and language, Speech",
+        "icon", "icons10-messages"
+      ),
+      "config", [
+        Map("key", "Enabled", "label", "Text to speech", "description", "Works at once, without a new start", "type", "boolean", "default", true, "section", "Speech"),
+        Map("key", "Language", "label", "Main language", "description", "For the time, and for text whose own language has no voice", "type", "string", "control", "select", "options", [Map("value", "ru", "label", "russian"), Map("value", "en", "label", "english"), Map("value", "ja", "label", "japanese")], "default", "ru", "section", "Speech"),
+        Map("key", "Rate", "label", "Speed (%)", "description", "100 is the normal speed", "type", "integer", "control", "range", "default", 100, "validation", Map("min", 50, "max", 300, "step", 10), "section", "Speech"),
+        Map("key", "Volume", "label", "Volume (%)", "description", "", "type", "integer", "control", "range", "default", 100, "validation", Map("min", 0, "max", 100, "step", 5), "section", "Speech"),
+        Map("key", "VoiceRussian", "label", "Russian", "description", "", "type", "string", "control", "select", "options", this._voiceChoices("ru"), "default", "auto", "section", "Voices"),
+        Map("key", "VoiceEnglish", "label", "English", "description", "", "type", "string", "control", "select", "options", this._voiceChoices("en"), "default", "auto", "section", "Voices"),
+        Map("key", "VoiceJapanese", "label", "Japanese", "description", "", "type", "string", "control", "select", "options", this._voiceChoices("ja"), "default", "auto", "section", "Voices")
+      ],
+      "actions", [
+        Map("action", "Speak", "label", "Speak text", "description", "Speak a text. A new text stops the old one", "params", [Map("name", "text", "label", "Text", "type", "string")], "category", "Speech"),
+        Map("action", "SpeakSelectedText", "label", "Speak selected text", "description", "Speak the selected text of the active program", "params", [], "category", "Speech"),
+        Map("action", "SpeakCurrentTime", "label", "Speak the time", "description", "Speak the time in the main language", "params", [], "category", "Speech"),
+        Map("action", "StopSpeaking", "label", "Stop speaking", "description", "Stop the voice", "params", [], "category", "Speech")
+      ],
+      "hooks", []
+    )
+  }

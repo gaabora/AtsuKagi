@@ -129,6 +129,7 @@ fn shared() -> MutexGuard<'static, Log> {
 }
 
 fn write(level: u8, source: &str, text: &str) {
+    let text = crate::speech::hide_spoken_text(text);
     if level <= WARNING {
         eprintln!("{source}: {text}");
     } else {
