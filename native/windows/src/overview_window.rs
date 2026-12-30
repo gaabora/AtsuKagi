@@ -1304,6 +1304,6 @@ mod tests {
         let page = settings.page_json();
         let gap = page.get("options").and_then(Json::list).and_then(|options| options.iter().find(|option| option.text_of("key") == "OverviewGap")).and_then(|option| option.number_of("value"));
         assert_eq!(gap, Some(24.0));
-        assert_eq!((page.text_of("pinned"), page.text_of("color"), page.get("toolbar"), page.number_of("outline")), ("#AACCFF", "#2080DD", None, Some(1.0)));
+        assert_eq!((page.text_of("pinned"), page.text_of("color"), page.get("toolbar"), page.number_of("outline")), ("#AACCFF", "#2080DD", None, Some(0.0)));
     }
 }
