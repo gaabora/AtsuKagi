@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { pushed, redone, startHistory, undone } from "./history.ts";
+import { shortcutKey } from "./keys.ts";
 import { areaInside, emptyPicture, exportArea, fitZoom, withChanged, withCrop, withoutShape, withShape, zoomStep, MAX_ZOOM, MIN_ZOOM } from "./picture.ts";
 import { areaBetween, boundsOf, contrastOf, defaultStyle, fontSizeFor, isLongDrag, moved, nextStep, restyled, shapeFromDrag, type Shape } from "./shapes.ts";
 
@@ -112,5 +113,19 @@ describe("history", () => {
     let history = startHistory(0);
     for (let idx = 1; idx <= 10; idx += 1) history = pushed(history, idx, 3);
     expect(history.past).toEqual([7, 8, 9]);
+  });
+});
+
+describe("keys", () => {
+  test("a shortcut is found by the place of its key in every layout", () => {
+    expect(shortcutKey("z", "KeyZ")).toBe("z");
+    expect(shortcutKey("я", "KeyZ")).toBe("z");
+    expect(shortcutKey("Я", "KeyZ")).toBe("z");
+    expect(shortcutKey(")", "Digit0")).toBe("0");
+    expect(shortcutKey("Enter", "Enter")).toBe("enter");
+    expect(shortcutKey("Delete", "Delete")).toBe("delete");
+    expect(shortcutKey("ArrowLeft", "ArrowLeft")).toBe("arrowleft");
+    expect(shortcutKey("1", "Numpad1")).toBe("1");
+    expect(shortcutKey("z", "")).toBe("z");
   });
 });

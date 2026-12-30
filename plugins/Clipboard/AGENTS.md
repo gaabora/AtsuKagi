@@ -59,6 +59,7 @@ All are next to `config.ini` and are not in Git.
 - The export has the size of the picture, or of the crop, at any zoom and any scale of the screen: `renderPicture` draws on a new stage with one pixel for one pixel of the picture.
 - The shapes are plain objects in pixels of the picture. Each change makes a new picture object and one step of the undo history; the view builds its Konva nodes again from the model. Do not keep state in a node.
 - The cover block is a solid fill, not a blur: a blur of a password can sometimes be read back.
+- A shortcut with a letter or a digit is found by the place of its key (`shortcutKey` in `ui/src/editor/model/keys.ts`, from `event.code`), not by the letter: with a Russian layout the key Z gives "я", and Ctrl+Z did nothing. Use it for each new key of the editor.
 - The page keeps its shapes when the same entry opens again. It forgets the picture after `done`, and Haribol sends `clear` when the window with a secret picture hides.
 
 ### Small preview

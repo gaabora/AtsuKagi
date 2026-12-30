@@ -6,6 +6,7 @@
   import { listen, send, sendResult, type ResultUse } from "./host.ts";
   import { icons, lineIcons } from "./icons.ts";
   import { pushed, redone, startHistory, undone } from "./model/history.ts";
+  import { shortcutKey } from "./model/keys.ts";
   import { emptyPicture, exportArea, fitZoom, withChanged, withoutShape, withShape, zoomStep, type Picture } from "./model/picture.ts";
   import { colors, defaultStyle, fontSizeFor, moved, restyled, sizes, type Point, type Style, type TextShape, type Tool } from "./model/shapes.ts";
   import { newId, PictureView, renderPicture, TEXT_FONT, TEXT_LINE_HEIGHT } from "./view.ts";
@@ -165,7 +166,7 @@
 
   function onKey(event: KeyboardEvent): void {
     if (event.target instanceof HTMLTextAreaElement) return;
-    const ctrl = event.ctrlKey || event.metaKey, key = event.key.toLowerCase();
+    const ctrl = event.ctrlKey || event.metaKey, key = shortcutKey(event.key, event.code);
     const used = () => event.preventDefault();
     if (ctrl && key === "z") { if (event.shiftKey) redo(); else undo(); return used(); }
     if (ctrl && key === "y") { redo(); return used(); }
