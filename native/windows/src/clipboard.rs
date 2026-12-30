@@ -207,7 +207,11 @@ impl ClipboardSystem for WindowsClipboard {
     }
 
     fn start_region(&self) -> Result<(), String> {
-        open_document("ms-screenclip:")
+        let events = self.events.clone();
+        let select = move || {
+            let _ = events.send(ClipboardEvent::RegionChosen(crate::region_select::select(None, true)));
+        };
+        std::thread::Builder::new().name("region select".to_string()).spawn(select).map(|_| ()).map_err(|problem| problem.to_string())
     }
 
     fn write_text(&self, text: &str) -> Result<(), String> {

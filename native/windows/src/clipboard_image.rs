@@ -200,20 +200,26 @@ pub fn to_clipboard(owner: Hwnd, bytes: &[u8]) -> Result<(), String> {
 
 /// A rectangle of the screen.
 pub fn from_screen(area: Rect) -> Option<Picture> {
+    let screen = unsafe { GetDC(0) };
+    let picture = from_context(screen, area);
+    unsafe { ReleaseDC(0, screen) };
+    picture
+}
+
+/// A rectangle of a drawing context: the screen, or a picture in memory.
+pub fn from_context(source: isize, area: Rect) -> Option<Picture> {
     if area.width < 1 || area.height < 1 {
         return None;
     }
     let bitmap = unsafe {
-        let screen = GetDC(0);
-        let memory = CreateCompatibleDC(screen);
-        let picture = CreateCompatibleBitmap(screen, area.width, area.height);
+        let memory = CreateCompatibleDC(source);
+        let picture = CreateCompatibleBitmap(source, area.width, area.height);
         let previous = SelectObject(memory, picture);
-        let is_copied = BitBlt(memory, 0, 0, area.width, area.height, screen, area.left, area.top, COPY_SCREEN) != 0;
+        let is_copied = BitBlt(memory, 0, 0, area.width, area.height, source, area.left, area.top, COPY_SCREEN) != 0;
         SelectObject(memory, previous);
         let bitmap = if is_copied { Bitmap::from_picture(picture) } else { None };
         DeleteObject(picture);
         DeleteDC(memory);
-        ReleaseDC(0, screen);
         bitmap
     };
     from_bytes(bitmap?.png()?)

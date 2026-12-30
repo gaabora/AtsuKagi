@@ -32,6 +32,7 @@ pub mod overview_window;
 mod own_keys;
 pub mod page_window;
 pub mod quick_panel;
+pub mod region_select;
 mod paint;
 mod paint_api;
 pub mod resize_dialog;

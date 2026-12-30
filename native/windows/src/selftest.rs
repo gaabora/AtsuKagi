@@ -633,6 +633,31 @@ fn check_border(lines: &mut Vec<String>, window: WindowId) -> bool {
 }
 
 /// Shows a tip near the pointer for a moment and reads the keyboard layouts. The tip takes no clicks and no focus.
+/// Selects a region of the screen without real input: the window of the selection gets the mouse messages by post, and it does not take the focus. The screen is a little dark for a moment.
+fn check_region(lines: &mut Vec<String>) -> bool {
+    const MOVE: u32 = 0x0200;
+    const LEFT_DOWN: u32 = 0x0201;
+    const LEFT_UP: u32 = 0x0202;
+    const RIGHT_UP: u32 = 0x0205;
+    let drag = |end: u32| {
+        let (started, window) = mpsc::channel();
+        let thread = std::thread::spawn(move || crate::region_select::select(Some(&started), false));
+        let place = |x: isize, y: isize| y << 16 | x;
+        let hwnd = window.recv_timeout(Duration::from_secs(5)).unwrap_or(0);
+        // The last message ends a selection that did not end: the check must not leave the window over the screen.
+        for (message, at) in [(MOVE, place(40, 30)), (LEFT_DOWN, place(40, 30)), (MOVE, place(90, 50)), (MOVE, place(140, 90)), (end, place(140, 90)), (RIGHT_UP, place(0, 0))] {
+            unsafe { crate::window_api::PostMessageW(hwnd, message, 0, at) };
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        (hwnd != 0, thread.join().ok().flatten().map(|picture| (picture.info.width, picture.info.height)))
+    };
+    let taken = drag(LEFT_UP);
+    let mut passed = check(lines, "region: a drag gives the picture of the rectangle", taken == (true, Some((100, 60))), format!("the window opened and the size of the picture: {taken:?}"));
+    let given_up = drag(RIGHT_UP);
+    passed &= check(lines, "region: the right button gives up", given_up == (true, None), format!("{given_up:?}"));
+    passed
+}
+
 fn check_notices(lines: &mut Vec<String>) -> bool {
     use haribol_core::notice::Notices;
     use haribol_core::text_locale::LayoutControl;
@@ -1035,6 +1060,7 @@ pub fn run_windows() -> (Vec<String>, bool) {
     passed &= check_guard(&mut lines);
     passed &= check_border(&mut lines, window);
     passed &= check_notices(&mut lines);
+    passed &= check_region(&mut lines);
     passed &= check_dock(&mut lines, window);
     for (action, name, reached) in steps {
         // The state from before says what went wrong: a window that some other program already put on top leaves that state at the toggle.

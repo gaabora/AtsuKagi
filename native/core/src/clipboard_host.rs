@@ -20,8 +20,7 @@ const CLEANUP_MS: u64 = 60_000;
 const OWN_WRITE_MS: u64 = 2000;
 /// After a paste the panel that stays open takes the focus again.
 const REFOCUS_MS: u64 = 120;
-/// The user has this long to select a region of the screen. A picture on the clipboard in this time is the screenshot.
-const REGION_MS: u64 = 60_000;
+
 const EDIT_CHECK_MS: u64 = 2000;
 /// A longer text is not recorded. It counts UTF-16 units.
 const MAX_TEXT: usize = 200_000;
@@ -72,7 +71,7 @@ pub trait ClipboardSystem {
     fn picture_of(&self, bytes: Vec<u8>) -> Option<Picture>;
     /// The active window, or the monitor with the pointer.
     fn screen(&self, area: ScreenArea) -> Option<Picture>;
-    /// Starts the region selection of the system. The picture comes to the clipboard when the user is done.
+    /// Lets the user select a region of the screen with the mouse. The answer comes as `ClipboardEvent::RegionChosen`, also when the user gives up.
     fn start_region(&self) -> Result<(), String>;
     fn write_text(&self, text: &str) -> Result<(), String>;
     fn write_files(&self, paths: &[&str]) -> Result<(), String>;
@@ -126,6 +125,8 @@ pub enum ClipboardEvent {
     TogglePanel,
     ToggleRecording,
     Screenshot(ScreenArea),
+    /// The picture of the region that the user selected for a screenshot. None: the user gave up.
+    RegionChosen(Option<Picture>),
     Settings(Box<ClipboardSettings>),
     /// A message of the page as JSON text.
     Message(String),
@@ -187,8 +188,8 @@ pub struct ClipboardHost {
     sent_icons: HashSet<String>,
     /// The content of the last own write, and the time until its event is not a new copy.
     own: Option<(String, u64)>,
-    /// A region selection runs until this time, for this program.
-    region: Option<(u64, Source)>,
+    /// A region selection runs. This program was active when it started.
+    region: Option<Source>,
     unlocked_until: u64,
     wrong_count: u32,
     retry_at: u64,
@@ -272,6 +273,11 @@ impl ClipboardHost {
                 self.system.tell(if self.settings.is_paused { "Clipboard recording is paused" } else { "Clipboard recording is on" });
             }
             ClipboardEvent::Screenshot(area) => self.take_screenshot(area),
+            ClipboardEvent::RegionChosen(picture) => {
+                if let (Some(source), Some(picture)) = (self.region.take(), picture) {
+                    self.use_screenshot(Some(picture), source);
+                }
+            }
             ClipboardEvent::Settings(settings) => self.use_settings(*settings),
             ClipboardEvent::Message(text) => {
                 if let Ok(message) = Json::parse(&text) {
@@ -442,17 +448,16 @@ impl ClipboardHost {
     }
 
     fn on_change(&mut self) {
-        let is_screenshot = self.region.as_ref().is_some_and(|(until, _)| self.system.ticks() < *until);
-        if self.settings.is_paused && !is_screenshot {
+        if self.settings.is_paused {
             return;
         }
         let (kind, text) = match self.system.content() {
             Content::Nothing => return,
-            Content::Other => return self.on_picture(is_screenshot),
+            Content::Other => return self.on_picture(),
             Content::Files(text) => ("file", text),
             Content::Text(text) => (kind_of(&text), text),
         };
-        if self.settings.is_paused || text.trim_matches([' ', '\t', '\r', '\n']).is_empty() || text.encode_utf16().count() > MAX_TEXT || self.is_own(&text) {
+        if text.trim_matches([' ', '\t', '\r', '\n']).is_empty() || text.encode_utf16().count() > MAX_TEXT || self.is_own(&text) {
             return;
         }
         let source = self.system.source();
@@ -465,23 +470,17 @@ impl ClipboardHost {
         self.changed();
     }
 
-    fn on_picture(&mut self, is_screenshot: bool) {
-        if !is_screenshot && self.settings.image_limit == 0 {
+    fn on_picture(&mut self) {
+        if self.settings.image_limit == 0 {
             return;
         }
         let source = self.system.source();
-        if !is_screenshot && self.is_excluded(&source) {
+        if self.is_excluded(&source) {
             return;
         }
         let Some(picture) = self.system.picture() else { return };
-        if self.is_own(&picture.info.hash) {
-            return;
-        }
-        match self.region.take().filter(|_| is_screenshot) {
-            Some((_, source)) => self.on_screenshot(&picture, source),
-            None => {
-                self.add_picture(&picture, "Picture", source, "");
-            }
+        if !self.is_own(&picture.info.hash) {
+            self.add_picture(&picture, "Picture", source, "");
         }
     }
 
@@ -490,14 +489,22 @@ impl ClipboardHost {
         self.hide_thumb();
         let source = self.system.active_source();
         if area == ScreenArea::Region {
-            self.region = Some((self.system.ticks() + REGION_MS, source));
-            if let Err(problem) = self.system.start_region() {
-                self.region = None;
-                self.warn("The screenshot did not work", &problem);
+            // A second hotkey does nothing while the user selects.
+            if self.region.is_none() {
+                self.region = Some(source);
+                if let Err(problem) = self.system.start_region() {
+                    self.region = None;
+                    self.warn("The screenshot did not work", &problem);
+                }
             }
             return;
         }
-        let Some(picture) = self.system.screen(area) else {
+        self.use_screenshot(self.system.screen(area), source);
+    }
+
+    /// Puts the screenshot on the clipboard and records it.
+    fn use_screenshot(&mut self, picture: Option<Picture>, source: Source) {
+        let Some(picture) = picture else {
             self.system.tell("The screenshot did not work");
             return;
         };
@@ -1086,6 +1093,7 @@ mod tests {
         fn screen(&self, _area: ScreenArea) -> Option<Picture> {
             Some(picture(9))
         }
+
         fn start_region(&self) -> Result<(), String> {
             self.note("region");
             Ok(())
@@ -1342,13 +1350,21 @@ mod tests {
         let folder = scene.folder.0.join("saved");
         scene.host.settings.screenshot_folder = folder.display().to_string();
         scene.host.on_event(ClipboardEvent::Screenshot(ScreenArea::Region));
+        scene.host.on_event(ClipboardEvent::Screenshot(ScreenArea::Region));
         scene.copy("a text in between");
-        scene.copy_picture(2);
-        assert_eq!((scene.texts(), scene.host.store.clips[0].source.name.as_str()), (vec!["Screenshot 4 x 3"], "Active"));
-        assert_eq!(scene.take_done(), ["region", "menu Edit|Open in A && B|Open in the default program|Save as...||Show in the clipboard panel|Delete"]);
-        assert!(folder.join("Screenshot 2026-12-27 14-05-09.png").exists());
         scene.copy_picture(3);
-        assert_eq!(scene.host.store.clips.len(), 1, "the next picture is no screenshot");
+        assert!(scene.texts().is_empty(), "a picture on the clipboard is not the screenshot");
+        scene.host.on_event(ClipboardEvent::RegionChosen(Some(picture(2))));
+        scene.host.on_event(ClipboardEvent::RegionChosen(Some(picture(2))));
+        assert_eq!((scene.texts(), scene.host.store.clips[0].source.name.as_str()), (vec!["Screenshot 4 x 3"], "Active"));
+        assert_eq!(scene.take_done(), ["region", "picture 2", "menu Edit|Open in A && B|Open in the default program|Save as...||Show in the clipboard panel|Delete"]);
+        assert!(folder.join("Screenshot 2026-12-27 14-05-09.png").exists());
+        // The user gives up: nothing is recorded, and the next selection can start.
+        scene.host.on_event(ClipboardEvent::Screenshot(ScreenArea::Region));
+        scene.host.on_event(ClipboardEvent::RegionChosen(None));
+        scene.host.on_event(ClipboardEvent::Screenshot(ScreenArea::Region));
+        scene.host.on_event(ClipboardEvent::RegionChosen(None));
+        assert_eq!((scene.host.store.clips.len(), scene.take_done()), (1, vec!["region".to_string(), "region".to_string()]));
         scene.host.on_event(ClipboardEvent::MenuChoice("c1".to_string(), 1));
         let copy = scene.folder.0.join("copies").join("Clipboard 2026-12-27 14-05-09.png");
         assert_eq!(scene.take_done(), [format!("open ab.exe {}", copy.display())]);
@@ -1461,10 +1477,10 @@ mod tests {
         scene.host.on_event(ClipboardEvent::Screenshot(ScreenArea::Monitor));
         scene.host.on_event(ClipboardEvent::Screenshot(ScreenArea::Region));
         assert_eq!(scene.take_done(), ["picture 9", "thumb 720 564", "hide thumb", "region"]);
-        scene.copy_picture(2);
+        scene.host.on_event(ClipboardEvent::RegionChosen(Some(picture(2))));
         scene.host.on_event(ClipboardEvent::ThumbMessage(r#"{"type":"command","id":"editor1"}"#.to_string()));
         let copy = scene.folder.0.join("copies").join("Clipboard 2026-12-27 14-05-09.png");
-        assert_eq!(scene.take_done(), ["thumb 720 564".to_string(), "hide thumb".to_string(), format!("open mspaint.exe {}", copy.display())]);
+        assert_eq!(scene.take_done(), ["picture 2".to_string(), "thumb 720 564".to_string(), "hide thumb".to_string(), format!("open mspaint.exe {}", copy.display())]);
         scene.host.on_event(ClipboardEvent::Screenshot(ScreenArea::Window));
         scene.host.on_event(ClipboardEvent::ThumbMessage(r#"{"type":"command","id":"delete"}"#.to_string()));
         assert_eq!(scene.texts(), ["Screenshot 4 x 3"]);

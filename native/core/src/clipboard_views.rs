@@ -1,4 +1,4 @@
-//! The two more windows of the clipboard history without their windows: the screenshot editor and the small preview after a screenshot. It follows `plugins/Clipboard/ClipboardEditor.ahk` and `plugins/Clipboard/ScreenshotThumb.ahk`.
+//! The other windows of the clipboard history without their windows: the screenshot editor, the small preview after a screenshot and the selection of a region of the screen. It follows `plugins/Clipboard/ClipboardEditor.ahk`, `plugins/Clipboard/ScreenshotThumb.ahk` and `plugins/Clipboard/RegionSelect.ahk`.
 //! The sizes are for a screen at 100 %. The ones of the preview are the same as in `plugins/Clipboard/ui/src/thumb/Thumb.svelte`.
 
 use crate::Rect;
@@ -21,6 +21,37 @@ pub const THUMB_TICK_MS: u64 = 200;
 const LEAVE_MS: i64 = 1500;
 /// The command names of the setting `ThumbnailCommands` with their texts. `editor1`, `editor2` and so on are the programs of the setting `ImageEditors`.
 const LABELS: [(&str, &str); 6] = [("edit", "Edit"), ("copy", "Copy again"), ("saveAs", "Save as..."), ("panel", "Show in the clipboard panel"), ("delete", "Delete"), ("close", "Close")];
+
+/// A drag that is shorter than this in one direction is a click, and a click takes no picture.
+const REGION_MIN: i32 = 3;
+/// The room between the selected region and the text with its size.
+const LABEL_GAP: i32 = 6;
+
+/// The rectangle between the two ends of a drag, inside `bounds` (all monitors together). None for a drag that is too short.
+pub fn region_between(start: (i32, i32), end: (i32, i32), bounds: Rect) -> Option<Rect> {
+    let inside = |point: (i32, i32)| (point.0.clamp(bounds.left, bounds.left + bounds.width), point.1.clamp(bounds.top, bounds.top + bounds.height));
+    let (start, end) = (inside(start), inside(end));
+    let region = Rect { left: start.0.min(end.0), top: start.1.min(end.1), width: (start.0 - end.0).abs(), height: (start.1 - end.1).abs() };
+    (region.width >= REGION_MIN && region.height >= REGION_MIN).then_some(region)
+}
+
+/// The size of the region as the user reads it.
+pub fn region_label(region: Rect) -> String {
+    format!("{} x {}", region.width, region.height)
+}
+
+/// The corner of the text with the size: under the region, else above it, else inside it at the top.
+pub fn label_place(region: Rect, label: (i32, i32), bounds: Rect) -> (i32, i32) {
+    let (bottom, edge) = (region.top + region.height, bounds.top + bounds.height);
+    let top = if bottom + LABEL_GAP + label.1 <= edge {
+        bottom + LABEL_GAP
+    } else if region.top - LABEL_GAP - label.1 >= bounds.top {
+        region.top - LABEL_GAP - label.1
+    } else {
+        region.top + LABEL_GAP
+    };
+    (region.left.min(bounds.left + bounds.width - label.0).max(bounds.left), top)
+}
 
 /// The corner of the work area for the preview.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,6 +149,29 @@ mod tests {
     use super::*;
 
     const AREA: Rect = Rect { left: 0, top: 0, width: 1920, height: 1040 };
+
+    #[test]
+    fn a_drag_gives_a_region_inside_the_screens() {
+        let screens = Rect { left: -1920, top: 0, width: 3840, height: 1080 };
+        assert_eq!(region_between((100, 50), (400, 250), screens), Some(Rect { left: 100, top: 50, width: 300, height: 200 }));
+        assert_eq!(region_between((400, 250), (-100, 50), screens), Some(Rect { left: -100, top: 50, width: 500, height: 200 }));
+        assert_eq!(region_between((1800, 1000), (5000, 5000), screens), Some(Rect { left: 1800, top: 1000, width: 120, height: 80 }));
+        assert_eq!(region_between((-5000, -5), (-1900, 30), screens), Some(Rect { left: -1920, top: 0, width: 20, height: 30 }));
+        for (start, end) in [((10, 10), (10, 10)), ((10, 10), (12, 300)), ((10, 10), (300, 12)), ((3000, 10), (4000, 500))] {
+            assert_eq!(region_between(start, end, screens), None, "{start:?} {end:?}");
+        }
+        assert_eq!(region_between((10, 10), (13, 13), screens).map(region_label).as_deref(), Some("3 x 3"));
+    }
+
+    #[test]
+    fn the_size_text_stays_near_the_region_and_on_the_screens() {
+        let screens = Rect { left: -1920, top: 0, width: 3840, height: 1080 };
+        let label = (90, 24);
+        assert_eq!(label_place(Rect { left: 100, top: 50, width: 300, height: 200 }, label, screens), (100, 256));
+        assert_eq!(label_place(Rect { left: 100, top: 700, width: 300, height: 370 }, label, screens), (100, 670));
+        assert_eq!(label_place(Rect { left: 1900, top: 0, width: 20, height: 1080 }, label, screens), (1830, 6));
+        assert_eq!(label_place(Rect { left: -1920, top: 10, width: 5, height: 5 }, label, screens), (-1920, 21));
+    }
 
     #[test]
     fn the_result_of_the_editor_is_read() {
