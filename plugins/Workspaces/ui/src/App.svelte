@@ -294,7 +294,7 @@
 {#if map}
   <main class:shown class:swaps={swap} class:accents={look.isAccent} style:--overview-tools-delay={`${look.toolsDelay}ms`} style:--overview-choices-delay={`${look.menuDelay}ms`} style:--overview-shade={`${look.shade}%`} style:--overview-dim={`${look.dim}%`} style:--overview-frame={look.hasFrames ? "#181818" : "transparent"} style:--overview-pin={look.hasPins ? 1 : 0} style:--overview-goal={look.goal} style:--frame={`${frameWidth}px`} style:--radius={`${frameRadius}px`} style:--guide={map.settings.color} style:--pinned={map.settings.pinned}>
     {#each map.cells as cell (cell.workspace)}
-      <section data-workspace={cell.workspace} class:active={cell.active} class:hovered={target.workspace === cell.workspace} class:swapped={swap && (swap.from === cell.workspace || swap.to === cell.workspace)} style={box(cell.rect)} style:--own={cell.color ? `#${cell.color}` : undefined}>
+      <section data-workspace={cell.workspace} class:active={cell.active} class:hovered={target.workspace === cell.workspace} class:tooled={hoveredCell === cell && !drag && !menu && !swap} class:swapped={swap && (swap.from === cell.workspace || swap.to === cell.workspace)} style={box(cell.rect)} style:--own={cell.color ? `#${cell.color}` : undefined}>
         <span class="name">{cell.workspace}{cell.name ? `  ${cell.name}` : ""}</span>
       </section>
     {/each}
@@ -394,6 +394,8 @@
   main > * { position: absolute; }
   /* The current workspace and one with a color have an outline in that color, the others in the black of the map. */
   /* --desk and --tab are registered colors (styles.css), so a change of them is a smooth change of the outline, the corners and the name together. */
+  /* With its toolbar a workspace has square outer corners at the left: the toolbar goes on from the outline in one line, with no step where the round corner would start. The inner corners stay round. */
+  section.tooled { border-top-left-radius: 0; border-bottom-left-radius: 0; }
   section { --desk: var(--own, #000); --tab: var(--own, var(--theme-workbench-border)); border-radius: calc(var(--radius) - var(--frame)); box-shadow: 0 0 0 var(--frame) var(--desk); background: rgb(0 0 0 / var(--overview-dim, 38%)); transition: background-color 180ms, --desk 180ms, --tab 180ms; }
   /* The square corners of the live pictures are covered in the color of the outline. */
   section::before { --size: calc(var(--radius) - var(--frame)); --corner: transparent calc(var(--size) - .5px), var(--desk) var(--size); position: absolute; inset: 0; content: ""; pointer-events: none;
