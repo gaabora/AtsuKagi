@@ -8,6 +8,7 @@
 #Include Clipboard\ImageExports.ahk
 #Include Clipboard\Windows\ClipboardImage.ahk
 #Include Clipboard\Windows\ClipboardSystem.ahk
+#Include Clipboard\Windows\ScreenFrame.ahk
 #Include Clipboard\Windows\RegionWindow.ahk
 #Include Clipboard\Windows\DataProtection.ahk
 
@@ -71,8 +72,13 @@ class Clipboard extends AKPlugin {
     this._exports := ImageExports(A_Temp "\Haribol\clipboard")
     this._exports.Clean()
     this._editTimer := ObjBindMethod(this, "_takeEdited")
-    ; The open region selection, and the program that was active when it started.
-    this._regionWindow := 0, this._regionSource := 0
+    ; The open region selection, the program that was active when it started, and its picture of the screen.
+    this._regionWindow := 0, this._regionSource := 0, this._regionFrame := 0
+    ; The picture of all monitors behind the last screenshot as {Frame, Chosen, Id}: a ScreenFrame, the region of the screenshot and its entry. In memory only, for ScreenshotFrameMinutes.
+    this._kept := 0
+    this._frameTimer := ObjBindMethod(this, "_dropFrame")
+    ; The entry whose picture of all monitors the page of the editor has. "" when it has none.
+    this._editorFrameId := ""
     this._panel := 0
     this._editor := 0
     ; True while the editor shows a secret picture. Its result is a secret too.
@@ -106,6 +112,8 @@ class Clipboard extends AKPlugin {
       this._save()
     } else if (key = "SecretKeep")
       this._cleanup()
+    else if (key = "ScreenshotFrameMinutes")
+      this._checkFrame()
     else if ((key = "OpenAt" || key = "TwoPanes") && this._panel)
       this._panel.Place(this.Config["OpenAt"] = "mouse", this.Config["TwoPanes"])
     this._postState()
@@ -137,57 +145,77 @@ class Clipboard extends AKPlugin {
       this._thumb.Hide()
       Sleep(60)
     }
+    ; A second hotkey does nothing while the user selects.
+    if (this._regionWindow)
+      return
+    ; The picture of all monitors is made now, before a selection starts. Each screenshot is a part of it.
+    this._dropFrame()
+    frame := ScreenFrame()
     source := ClipboardSystem.Active()
-    if (area = "region") {
-      ; A second hotkey does nothing while the user selects.
-      if (this._regionWindow)
-        return
-      this._regionSource := source
-      this._regionWindow := RegionWindow(ObjBindMethod(this, "_onRegion"))
-      if (!this._regionWindow.IsOpen) {
-        this._regionWindow := 0
-        this.ShowInfo("The screenshot did not work", "Clipboard", 3000, "warning")
-      }
+    if (area != "region") {
+      this._finishScreenshot(frame, area = "window" ? frame.Active : RegionSelect.PartAt(frame.Parts, frame.Pointer.X, frame.Pointer.Y, "monitor"), source)
       return
     }
-    this._useScreenshot(area = "window" ? this._windowPicture() : this._monitorPicture(), source)
+    this._regionSource := source, this._regionFrame := frame
+    this._regionWindow := RegionWindow(frame, ObjBindMethod(this, "_onRegion"))
+    if (!this._regionWindow.IsOpen) {
+      this._regionWindow := 0
+      this._onRegion(0)
+      this.ShowInfo("The screenshot did not work", "Clipboard", 3000, "warning")
+    }
   }
 
-  ; The region selection is done. picture is 0 when the user gave up.
-  _onRegion(picture) {
+  ; The region selection is done. region is 0 when the user gave up.
+  _onRegion(region) {
     this._regionWindow := 0
-    if (picture)
-      this._useScreenshot(picture, this._regionSource)
+    frame := this._regionFrame, this._regionFrame := 0
+    if (region)
+      this._finishScreenshot(frame, region, this._regionSource)
+    else if (frame)
+      frame.Free()
   }
 
-  ; Puts the screenshot on the clipboard and records it.
-  _useScreenshot(picture, source) {
+  ; Cuts the screenshot from the picture of all monitors, puts it on the clipboard and records it.
+  _finishScreenshot(frame, region, source) {
+    picture := region ? frame.Part(region) : 0
     if (!picture) {
+      frame.Free()
       this.ShowInfo("The screenshot did not work", "Clipboard", 3000, "warning")
       return
     }
     this._own(picture.Hash)
     ClipboardImage.ToClipboard(picture.Bytes)
-    this._screenshot(picture, source)
+    this._screenshot(picture, source, frame, region)
   }
 
-  _windowPicture() {
-    frame := (activeHwnd := WinExist("A")) ? WindowInfo.ReadDwmFrame(activeHwnd) : 0
-    return frame ? ClipboardImage.FromScreen(frame.left, frame.top, frame.right - frame.left, frame.bottom - frame.top) : 0
+  ; Forgets the picture of all monitors. A hidden page of the editor forgets its copy too; an open one keeps what the user sees until the window hides.
+  _dropFrame() {
+    SetTimer(this._frameTimer, 0)
+    if (!this._kept)
+      return
+    this._kept.Frame.Free()
+    this._kept := 0
+    if (this._editorFrameId != "" && this._editor && !this._editor.IsShown) {
+      this._editor.Clear()
+      this._editorFrameId := ""
+    }
   }
 
-  _monitorPicture() {
-    previousMode := A_CoordModeMouse
-    CoordMode("Mouse", "Screen")
-    MouseGetPos(&pointerX, &pointerY)
-    CoordMode("Mouse", previousMode)
-    monitor := WindowInfo.Monitors()[Max(1, WindowInfo.MonitorAt(pointerX, pointerY))]
-    return ClipboardImage.FromScreen(monitor.left, monitor.top, monitor.right - monitor.left, monitor.bottom - monitor.top)
+  ; Forgets the picture of all monitors when its entry is gone or the setting says to keep none.
+  _checkFrame() {
+    if (this._kept && (this.Config["ScreenshotFrameMinutes"] <= 0 || !this._store.Find(this._kept.Id)))
+      this._dropFrame()
   }
 
-  ; Records the screenshot and does what the settings say.
-  _screenshot(picture, source) {
+  ; Records the screenshot and does what the settings say. frame is the picture of all monitors that it came from, region its part.
+  _screenshot(picture, source, frame, region) {
     clip := this._addPicture(picture, "Screenshot", source)
+    minutes := this.Config["ScreenshotFrameMinutes"]
+    if (clip && minutes > 0) {
+      this._kept := {Frame: frame, Chosen: region, Id: clip["id"]}
+      SetTimer(this._frameTimer, -minutes * 60000)
+    } else
+      frame.Free()
     if (!clip)
       return
     folder := Trim(this.Config["ScreenshotFolder"])
@@ -309,11 +337,15 @@ class Clipboard extends AKPlugin {
       return
     }
     try {
-      url := ClipboardImage.DataUrl(this._images.Read(clip["image"]))
+      ; With the picture of all monitors behind the screenshot the page gets all of it, and the screenshot is its crop.
+      kept := (this._kept && this._kept.Id == clip["id"]) ? this._kept : 0
+      screen := kept ? kept.Frame.Part(kept.Frame.Whole) : 0
+      url := ClipboardImage.DataUrl(screen ? screen.Bytes : this._images.Read(clip["image"]))
       if (!this._editor)
         this._editor := ClipboardEditor(ObjBindMethod(this, "_onEditorResult"), ObjBindMethod(this, "_onEditorClosed"), ObjBindMethod(this, "_logWarning"))
       this._editorSecret := clip["secret"] != ""
-      this._editor.Open(clip["id"], url, this._pointerWorkArea())
+      this._editorFrameId := screen ? clip["id"] : ""
+      this._editor.Open(clip["id"], url, this._pointerWorkArea(), screen ? RegionSelect.FrameJson(kept.Frame.Bounds, kept.Chosen, kept.Frame.Parts) : "")
     } catch Error as openError
       this._warn("The picture could not be opened in the screenshot editor", openError)
   }
@@ -342,10 +374,13 @@ class Clipboard extends AKPlugin {
       this._editor.Notice(isCopied ? "Copied. The result is also in the clipboard history" : "The result is in the clipboard history, but the clipboard is busy")
   }
 
-  ; The page forgets a secret picture when the window hides. After "done" it forgets its picture by itself.
+  ; The page forgets a secret picture when the window hides, and a picture of all monitors that Haribol does not keep any more. After "done" it forgets its picture by itself.
   _onEditorClosed() {
-    if (this._editorSecret)
+    isFrameGone := this._editorFrameId != "" && !(this._kept && this._kept.Id == this._editorFrameId)
+    if (this._editorSecret || isFrameGone) {
       this._editor.Clear()
+      this._editorFrameId := ""
+    }
     this._editorSecret := false
   }
 
@@ -444,6 +479,7 @@ class Clipboard extends AKPlugin {
   ; Runs each minute: removes old secret entries.
   _cleanup() {
     if (this._expire()) {
+      this._checkFrame()
       this._saveSoon(true)
       this._postState()
     }
@@ -571,6 +607,7 @@ class Clipboard extends AKPlugin {
   _changed(count := 1) {
     if (!count)
       return
+    this._checkFrame()
     this._saveSoon(false), this._saveSoon(true)
     this._postState()
   }

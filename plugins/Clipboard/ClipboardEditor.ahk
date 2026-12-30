@@ -21,9 +21,13 @@ class ClipboardEditor {
 
   Hwnd => this._page.Hwnd
 
+  ; True while the window is on the screen.
+  IsShown => DllCall("IsWindowVisible", "Ptr", this._page.Hwnd) != 0
+
   ; Shows the picture of the entry. The page keeps its shapes when the same entry comes again. url is the data address of its PNG file. workArea is the room for the first place of the window.
-  Open(entryId, url, workArea) {
-    this._page.PostJson('{"type":"picture","id":' jsongo.Stringify(entryId) ',"url":"' url '"}')
+  ; With frameJson (RegionSelect.FrameJson) the picture is all monitors, and the page shows the screenshot as a part of it that the user can change.
+  Open(entryId, url, workArea, frameJson := "") {
+    this._page.PostJson(ClipboardEditor.PictureMessage(entryId, url, frameJson))
     if (this._isPlaced)
       this._page.Gui.Show()
     else {
@@ -55,6 +59,9 @@ class ClipboardEditor {
   OwnDialogs() {
     this._page.Gui.Opt("+OwnDialogs")
   }
+
+  ; The message "picture" for the page. No operating system call.
+  static PictureMessage(entryId, url, frameJson := "") => '{"type":"picture","id":' jsongo.Stringify(entryId) ',"url":"' url '"' (frameJson = "" ? "" : ',"frame":' frameJson) '}'
 
   ; The first rectangle of the window: in the middle of the work area, not larger than a part of it. The size is the client area. No operating system call.
   static PlaceFor(workArea, scale) {

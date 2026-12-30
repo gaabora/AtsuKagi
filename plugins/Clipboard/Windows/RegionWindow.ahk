@@ -1,6 +1,6 @@
 #Include ..\RegionSelect.ahk
-#Include ClipboardImage.ahk
-; The Windows part of the region selection: a picture of all monitors, a little dark, in one window over all of them. The user drags a rectangle, and the answer is the picture of that rectangle.
+#Include ScreenFrame.ahk
+; The Windows part of the region selection: the picture of all monitors (a ScreenFrame), a little dark, in one window over all of them. A click takes the window or the monitor under the pointer, a drag takes a free rectangle. The answer is the region on the screen.
 ; The picture of the screen is made before the window, so the window is never in the answer. Windows 10 LTSC has no program for "ms-screenclip:"; that is why Haribol has its own selection.
 class RegionWindow {
   ; How dark the screen is outside the selection: 0 is not at all, 255 is black.
@@ -16,42 +16,36 @@ class RegionWindow {
   static HINT_OFFSET := 18
   ; The window looks at the Esc key this often: it gets no key while another window has the focus.
   static TICK_MS := 50
-  ; DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: each place is in real pixels, also with monitors of different scales.
-  static REAL_PIXELS := -4
 
-  ; Opens the selection. doneHandler gets the picture of the region ({Bytes, Width, Height, Hash}), or 0 when the user gave up. It runs one time, after the window is closed.
-  ; IsOpen is false after the call when Windows gave no picture of the screen; doneHandler does not run then. isShown is false only in a test: the window gets its messages but is not on the screen.
-  __New(doneHandler, isShown := true) {
+  ; Opens the selection on the picture of the screen (a ScreenFrame; the caller keeps and frees it). doneHandler gets the region on the screen ({Left, Top, Width, Height}), or 0 when the user gave up. It runs one time, after the window is closed.
+  ; IsOpen is false after the call when the frame has no picture; doneHandler does not run then. isShown is false only in a test: the window gets its messages but is not on the screen.
+  __New(frame, doneHandler, isShown := true) {
     this._onDone := doneHandler
+    this._frame := frame
     this._start := 0, this._chosen := 0, this._handlers := Map()
     this.IsOpen := false, this.Hwnd := 0
-    previousContext := DllCall("SetThreadDpiAwarenessContext", "Ptr", RegionWindow.REAL_PIXELS, "Ptr")
+    if (!frame.IsValid)
+      return
+    previousContext := DllCall("SetThreadDpiAwarenessContext", "Ptr", ScreenFrame.REAL_PIXELS, "Ptr")
     try {
-      ; SM_XVIRTUALSCREEN and the three after it.
-      this._bounds := {left: SysGet(76), top: SysGet(77), right: SysGet(76) + SysGet(78), bottom: SysGet(77) + SysGet(79)}
-      width := SysGet(78), height := SysGet(79)
-      if (width < 1 || height < 1)
-        return
+      this._bounds := frame.Bounds
+      width := this._bounds.right - this._bounds.left, height := this._bounds.bottom - this._bounds.top
       screenDc := DllCall("GetDC", "Ptr", 0, "Ptr")
-      this._frozen := RegionWindow._memory(screenDc, width, height), this._dark := RegionWindow._memory(screenDc, width, height)
-      shade := RegionWindow._memory(screenDc, 1, 1)
-      ; SRCCOPY | CAPTUREBLT.
-      isCopied := DllCall("BitBlt", "Ptr", this._frozen.Dc, "Int", 0, "Int", 0, "Int", width, "Int", height, "Ptr", screenDc, "Int", this._bounds.left, "Int", this._bounds.top, "UInt", 0x40CC0020)
+      this._dark := ScreenFrame.Memory(screenDc, width, height)
+      shade := ScreenFrame.Memory(screenDc, 1, 1)
       DllCall("ReleaseDC", "Ptr", 0, "Ptr", screenDc)
-      DllCall("BitBlt", "Ptr", this._dark.Dc, "Int", 0, "Int", 0, "Int", width, "Int", height, "Ptr", this._frozen.Dc, "Int", 0, "Int", 0, "UInt", 0xCC0020)
+      DllCall("BitBlt", "Ptr", this._dark.Dc, "Int", 0, "Int", 0, "Int", width, "Int", height, "Ptr", frame.Dc, "Int", 0, "Int", 0, "UInt", 0xCC0020)
       ; BLACKNESS. The last value of GdiAlphaBlend is a BLENDFUNCTION: its third byte is how strong the source is.
       DllCall("PatBlt", "Ptr", shade.Dc, "Int", 0, "Int", 0, "Int", 1, "Int", 1, "UInt", 0x42)
       DllCall("GdiAlphaBlend", "Ptr", this._dark.Dc, "Int", 0, "Int", 0, "Int", width, "Int", height, "Ptr", shade.Dc, "Int", 0, "Int", 0, "Int", 1, "Int", 1, "UInt", RegionWindow.SHADE << 16)
-      RegionWindow._free(shade)
-      if (!isCopied) {
-        RegionWindow._free(this._frozen), RegionWindow._free(this._dark)
-        return
-      }
+      ScreenFrame.FreeMemory(shade)
       this._gui := Gui("+AlwaysOnTop -Caption +ToolWindow -DPIScale", "Haribol region selection")
       this.Hwnd := this._gui.Hwnd
       scale := Max(DllCall("GetDpiForWindow", "Ptr", this.Hwnd, "UInt"), 96)
       this._font := DllCall("CreateFontW", "Int", -(RegionWindow.LABEL_POINTS * scale // 72), "Int", 0, "Int", 0, "Int", 0, "Int", 400, "UInt", 0, "UInt", 0, "UInt", 0, "UInt", 1, "UInt", 0, "UInt", 0, "UInt", 5, "UInt", 0, "WStr", "Segoe UI", "Ptr")
-      this._pointer := RegionWindow._pointerPlace()
+      this._pointer := frame.Pointer
+      ; The window or the monitor under the pointer. A click takes it.
+      this._hovered := RegionSelect.PartAt(frame.Parts, this._pointer.X, this._pointer.Y)
       ; WM_PAINT, WM_ERASEBKGND, WM_SETCURSOR, WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONUP, WM_ACTIVATE.
       for message, method in Map(0x0F, "_onPaint", 0x14, "_onErase", 0x20, "_onCursor", 0x200, "_onMove", 0x201, "_onDown", 0x202, "_onUp", 0x205, "_onRightUp", 0x06, "_onActivate") {
         this._handlers[message] := ObjBindMethod(this, method)
@@ -67,27 +61,8 @@ class RegionWindow {
       DllCall("SetThreadDpiAwarenessContext", "Ptr", previousContext, "Ptr")
   }
 
-  ; Closes the selection without a picture.
+  ; Closes the selection without an answer.
   Cancel() => this._close()
-
-  ; A picture in memory with its drawing context.
-  static _memory(screenDc, width, height) {
-    memoryDc := DllCall("CreateCompatibleDC", "Ptr", screenDc, "Ptr")
-    picture := DllCall("CreateCompatibleBitmap", "Ptr", screenDc, "Int", width, "Int", height, "Ptr")
-    return {Dc: memoryDc, Picture: picture, Before: DllCall("SelectObject", "Ptr", memoryDc, "Ptr", picture, "Ptr")}
-  }
-
-  static _free(memory) {
-    DllCall("SelectObject", "Ptr", memory.Dc, "Ptr", memory.Before)
-    DllCall("DeleteObject", "Ptr", memory.Picture)
-    DllCall("DeleteDC", "Ptr", memory.Dc)
-  }
-
-  ; The pointer in screen pixels. The call must run with REAL_PIXELS.
-  static _pointerPlace() {
-    DllCall("GetCursorPos", "Ptr", point := Buffer(8, 0))
-    return {X: NumGet(point, 0, "Int"), Y: NumGet(point, 4, "Int")}
-  }
 
   ; The place of a mouse message on the screen. The message has the place in the window, and the two numbers have a sign.
   _placeOf(lParam) {
@@ -112,14 +87,17 @@ class RegionWindow {
     if (hwnd != this.Hwnd)
       return
     context := DllCall("BeginPaint", "Ptr", hwnd, "Ptr", paint := Buffer(72, 0), "Ptr")
-    region := this._region()
-    text := region ? RegionSelect.Label(region) : RegionSelect.HINT
+    ; The rectangle of the drag, else the window or the monitor under the pointer.
+    dragged := this._region()
+    region := dragged ? dragged : this._hovered
+    text := dragged ? RegionSelect.Label(dragged) : this._hovered ? RegionSelect.Label(this._hovered) ". " RegionSelect.CLICK_HINT : RegionSelect.HINT
     fontBefore := DllCall("SelectObject", "Ptr", context, "Ptr", this._font, "Ptr")
     ; DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX: only measure.
     DllCall("DrawTextW", "Ptr", context, "WStr", text, "Int", -1, "Ptr", measured := Buffer(16, 0), "UInt", 0xC20)
     labelWidth := NumGet(measured, 8, "Int") - NumGet(measured, 0, "Int") + 2 * RegionWindow.LABEL_PADDING_X
     labelHeight := NumGet(measured, 12, "Int") - NumGet(measured, 4, "Int") + 2 * RegionWindow.LABEL_PADDING_Y
-    near := region ? region : {Left: this._pointer.X + RegionWindow.HINT_OFFSET, Top: this._pointer.Y + RegionWindow.HINT_OFFSET, Width: 0, Height: 0}
+    ; The text of a window under the pointer stays at the pointer: under a window as high as the monitor it has no room.
+    near := dragged ? dragged : {Left: this._pointer.X + RegionWindow.HINT_OFFSET, Top: this._pointer.Y + RegionWindow.HINT_OFFSET, Width: 0, Height: 0}
     corner := RegionSelect.LabelPlace(near, labelWidth, labelHeight, this._bounds)
     label := this._rect(corner.Left, corner.Top, labelWidth, labelHeight)
     ; The frame is one pixel around the region, so the region shows the picture as it will be.
@@ -133,7 +111,7 @@ class RegionWindow {
     DllCall("SelectClipRgn", "Ptr", context, "Ptr", 0)
     if (region) {
       left := region.Left - this._bounds.left, top := region.Top - this._bounds.top
-      DllCall("BitBlt", "Ptr", context, "Int", left, "Int", top, "Int", region.Width, "Int", region.Height, "Ptr", this._frozen.Dc, "Int", left, "Int", top, "UInt", 0xCC0020)
+      DllCall("BitBlt", "Ptr", context, "Int", left, "Int", top, "Int", region.Width, "Int", region.Height, "Ptr", this._frame.Dc, "Int", left, "Int", top, "UInt", 0xCC0020)
       this._exclude(context, label)
       brush := DllCall("CreateSolidBrush", "UInt", RegionWindow.FRAME_COLOR, "Ptr")
       DllCall("FrameRect", "Ptr", context, "Ptr", frame, "Ptr", brush)
@@ -180,6 +158,7 @@ class RegionWindow {
     place := this._placeOf(lParam)
     if (place.X != this._pointer.X || place.Y != this._pointer.Y) {
       this._pointer := place
+      this._hovered := RegionSelect.PartAt(this._frame.Parts, place.X, place.Y)
       this._redraw()
     }
     return 0
@@ -190,8 +169,8 @@ class RegionWindow {
       return
     if (this._start) {
       this._pointer := this._placeOf(lParam)
-      this._chosen := this._region()
-      ; A click without a drag takes no picture, and the selection goes on.
+      ; A click without a drag takes the window or the monitor under the pointer. With nothing there the selection goes on.
+      this._chosen := (dragged := this._region()) ? dragged : RegionSelect.PartAt(this._frame.Parts, this._pointer.X, this._pointer.Y)
       if (this._chosen)
         this._close()
       else {
@@ -232,13 +211,10 @@ class RegionWindow {
     this._handlers := Map()
     DllCall("ReleaseCapture")
     this._gui.Destroy()
-    picture := 0
-    if (region := this._chosen)
-      picture := ClipboardImage.FromContext(this._frozen.Dc, region.Left - this._bounds.left, region.Top - this._bounds.top, region.Width, region.Height)
-    RegionWindow._free(this._frozen), RegionWindow._free(this._dark)
+    ScreenFrame.FreeMemory(this._dark)
     DllCall("DeleteObject", "Ptr", this._font)
     ; The handler runs after this message of the window is done.
-    doneHandler := this._onDone, this._onDone := 0
-    SetTimer(() => doneHandler(picture), -1)
+    doneHandler := this._onDone, this._onDone := 0, chosen := this._chosen, this._frame := 0
+    SetTimer(() => doneHandler(chosen), -1)
   }
 }

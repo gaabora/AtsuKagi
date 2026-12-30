@@ -311,27 +311,58 @@ class ClipboardTests {
    }
 
    ; The window is not on the screen here. It gets the mouse messages by post.
-   RegionWindowGivesThePictureOfADrag() {
-      drag(lastMessage) {
-         answer := {Picture: "none"}
-         window := RegionWindow((picture) => answer.Picture := picture, false)
+   RegionWindowGivesTheRegionOfADragAndOfAClick() {
+      frame := ScreenFrame()
+      Yunit.assert(frame.IsValid && frame.Parts.Length > 0 && frame.Parts[frame.Parts.Length].Kind == "monitor", "the picture of all monitors")
+      ; The pointer goes from the first place to the second one, in the places of the window, and the last message ends the selection.
+      drag(fromX, fromY, toX, toY, lastMessage) {
+         answer := {Region: "none"}
+         window := RegionWindow(frame, (region) => answer.Region := region, false)
          if (!window.IsOpen)
             return "not open"
          ; WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_MOUSEMOVE, then the last message. The place is in the window: x in the low word.
-         for step in [[0x200, 40, 30], [0x201, 40, 30], [0x200, 140, 90], [lastMessage, 140, 90]]
+         for step in [[0x200, fromX, fromY], [0x201, fromX, fromY], [0x200, toX, toY], [lastMessage, toX, toY]]
             DllCall("PostMessageW", "Ptr", window.Hwnd, "UInt", step[1], "Ptr", 0, "Ptr", step[3] << 16 | step[2])
          loop 200 {
-            if (answer.Picture != "none")
+            if (answer.Region != "none")
                break
             Sleep(10)
          }
          window.Cancel()
-         return answer.Picture
+         return answer.Region
       }
-      picture := drag(0x202)
-      Yunit.assert(IsObject(picture) && picture.Width = 100 && picture.Height = 60 && picture.Bytes.Size > 0, IsObject(picture) ? picture.Width " x " picture.Height : String(picture))
+      same(first, second) => IsObject(first) && IsObject(second) && first.Left = second.Left && first.Top = second.Top && first.Width = second.Width && first.Height = second.Height
+      region := drag(40, 30, 140, 90, 0x202)
+      Yunit.assert(same(region, {Left: frame.Bounds.left + 40, Top: frame.Bounds.top + 30, Width: 100, Height: 60}), IsObject(region) ? region.Left " " region.Top " " region.Width " x " region.Height : String(region))
+      picture := frame.Part(region)
+      Yunit.assert(IsObject(picture) && picture.Width = 100 && picture.Height = 60 && picture.Bytes.Size > 0)
+      ; A click without a drag takes the window or the monitor under the pointer: here the middle of the last monitor.
+      monitor := frame.Parts[frame.Parts.Length]
+      middleX := monitor.Left + monitor.Width // 2, middleY := monitor.Top + monitor.Height // 2
+      under := RegionSelect.PartAt(frame.Parts, middleX, middleY)
+      Yunit.assert(same(drag(middleX - frame.Bounds.left, middleY - frame.Bounds.top, middleX - frame.Bounds.left, middleY - frame.Bounds.top, 0x202), under))
       ; WM_RBUTTONUP: the user gives up.
-      Yunit.assert(drag(0x205) = 0)
+      Yunit.assert(drag(40, 30, 140, 90, 0x205) = 0)
+      ; The picture of all monitors, and no picture after Free.
+      whole := frame.Part(frame.Whole)
+      Yunit.assert(whole.Width = frame.Bounds.right - frame.Bounds.left && whole.Height = frame.Bounds.bottom - frame.Bounds.top)
+      frame.Free()
+      Yunit.assert(!frame.IsValid && frame.Part(region) = 0)
+   }
+
+   PartOfTheScreenUnderThePointerIsTheTopWindowElseTheMonitor() {
+      screens := {left: -1920, top: 0, right: 1920, bottom: 1080}
+      parts := [{Kind: "window", Left: 100, Top: 100, Width: 300, Height: 200}, {Kind: "window", Left: 0, Top: 0, Width: 800, Height: 600}, {Kind: "monitor", Left: -1920, Top: 0, Width: 1920, Height: 1080}, {Kind: "monitor", Left: 0, Top: 0, Width: 1920, Height: 1080}]
+      at(pointX, pointY, kind := "") => (part := RegionSelect.PartAt(parts, pointX, pointY, kind)) ? part.Left " " part.Top " " part.Width " " part.Height : "none"
+      Yunit.assert(at(150, 150) == "100 100 300 200" && at(50, 50) == "0 0 800 600" && at(1000, 700) == "0 0 1920 1080" && at(-5, 5) == "-1920 0 1920 1080")
+      ; The right and the bottom edge are outside.
+      Yunit.assert(at(400, 150) == "0 0 800 600" && at(99, 100) == "0 0 800 600" && at(5000, 5) == "none")
+      Yunit.assert(at(150, 150, "monitor") == "0 0 1920 1080" && at(-1, 1079, "monitor") == "-1920 0 1920 1080")
+      inside := RegionSelect.Inside({Left: 1900, Top: 1000, Width: 500, Height: 400}, screens)
+      Yunit.assert(inside.Left = 1900 && inside.Top = 1000 && inside.Width = 20 && inside.Height = 80 && !RegionSelect.Inside({Left: 1920, Top: 0, Width: 100, Height: 100}, screens))
+      ; The page gets places in the picture of all monitors, whose corner is the corner of the screens.
+      Yunit.assert(RegionSelect.FrameJson(screens, {Left: -1900, Top: 10, Width: 30, Height: 40}, [parts[1], parts[3]]) == '{"chosen":{"x":20,"y":10,"width":30,"height":40},"areas":[{"kind":"window","x":2020,"y":100,"width":300,"height":200},{"kind":"monitor","x":0,"y":0,"width":1920,"height":1080}]}')
+      Yunit.assert(ClipboardEditor.PictureMessage("c1", "data:x") == '{"type":"picture","id":"c1","url":"data:x"}' && ClipboardEditor.PictureMessage("c1", "data:x", '{"a":1}') == '{"type":"picture","id":"c1","url":"data:x","frame":{"a":1}}')
    }
 
    WindowsEncryptsAndHashes() {
