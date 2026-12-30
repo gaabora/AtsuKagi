@@ -15,6 +15,8 @@ use haribol_core::clipboard::ClipboardSettings;
 use haribol_core::clipboard_host::{ClipboardEvent, ClipboardModule};
 use haribol_core::control_surface::ControlSurfaceModule;
 use haribol_core::hotkey_modes::{HotkeyModesModule, Leave, ModeStep, ModeTable};
+use haribol_core::key_hints::{self, Hint, HintHotkey, HintSettings};
+use haribol_windows::hint_window::{HintWindow, HINT_PAGE};
 use haribol_windows::mode_menu::{ModeMenu, MODE_PAGE};
 use haribol_core::device_host::DeviceInputModule;
 use haribol_core::dock::{Order, Requests};
@@ -112,6 +114,17 @@ const RULE_TIP_MS: u32 = 1500;
 /// How long a sentence of a module stays.
 const TELL_MS: u32 = 7000;
 
+/// The label of an action and the module that has it, for the menu of a hotkey mode and for the key hints.
+fn action_name(descriptions: Option<&haribol_core::descriptions::Descriptions>, modules: &[(&'static str, &'static str)], name: &str) -> (String, String) {
+    let label = descriptions.and_then(|descriptions| descriptions.action(name)).map(|action| action.text_of("label").to_string()).filter(|label| !label.is_empty()).unwrap_or_else(|| name.to_string());
+    let module = modules.iter().find(|(_, action)| action.eq_ignore_ascii_case(name)).map_or("", |(module, _)| *module);
+    (label, module.to_string())
+}
+
+fn hint_settings(ini: &Ini) -> HintSettings {
+    HintSettings::read(|name| ini.get(key_hints::SECTION, name).map(str::to_string))
+}
+
 /// The window classes that get no Ctrl+C.
 fn no_copy_of(ini: &Ini) -> &str {
     ini.get("BLOCKLISTS", "NoCtrlCHotkey").or_else(|| ini.get("BLACKLISTS", "NoCtrlCHotkey")).unwrap_or_default()
@@ -150,6 +163,12 @@ impl Chord {
                 _ => {}
             }
         }
+    }
+
+    /// The direction keys for the key hints.
+    fn hints(&self) -> Vec<HintHotkey> {
+        let words = [("w", "Workspace up"), ("d", "Workspace right"), ("s", "Workspace down"), ("a", "Workspace left")];
+        words.into_iter().filter_map(|(name, label)| Some(HintHotkey { hotkey: Hotkey::parse(&format!("{}{name}", self.modifier)).ok()?, condition: None, hint: Hint::Words(label.to_string(), "Workspaces".to_string()) })).filter(|_| !self.ids.is_empty()).collect()
     }
 
     /// A direction key went down. Keys that are still down count too: hold W and press D for the top right corner. The answer comes as `InputMessage::GoDirection` after the wait for a second key.
@@ -523,7 +542,8 @@ fn run() -> Result<bool, String> {
         }))?;
     }
     // The settings are read at each opening, so a change of the config file counts.
-    let (resize_dialog, resize_config) = (haribol_windows::resize_dialog::ResizeDialog::default(), current.clone());
+    let (resize_dialog, resize_config) = (Rc::new(haribol_windows::resize_dialog::ResizeDialog::default()), current.clone());
+    let opened_dialog = resize_dialog.clone();
     if is_on("WindowResizeDialog") {
         registry.add_module(&ResizeDialogModule { control: control.clone(), blocked_classes: blocked_classes.clone(), toggle: Rc::new(move |window| {
             let settings = ResizeSettings::read(|key| resize_config.borrow().get("WindowResizeDialog", key).map(str::to_string));
@@ -736,6 +756,8 @@ fn run() -> Result<bool, String> {
     if is_on("HotkeyModes") && !mode_table.borrow().levels().is_empty() {
         mode_menu.prewarm();
     }
+    // The key hints show only while the hotkeys work.
+    let mut key_hints = HintWindow::new(page_places.clone().filter(|_| live && is_on(key_hints::SECTION)), sender.clone(), hint_settings(&ini));
     // The names of the actions in the menu come from the descriptions of the settings window, read once at the first menu.
     let mut action_labels: Option<haribol_core::descriptions::Descriptions> = None;
     let mode_engine = engine.clone();
@@ -759,6 +781,7 @@ fn run() -> Result<bool, String> {
             if is_suspended {
                 control_surface = None;
                 mode_menu.hide();
+                key_hints.block();
             }
             devices.set_suspended(is_suspended);
             if let Some(icon) = &app_icon {
@@ -770,6 +793,7 @@ fn run() -> Result<bool, String> {
         }
         let mut is_settings_new = false;
         let mut icon_action = None;
+        let mut wants_hints = false;
         // After these messages the windows, the focus or the requests can be different.
         let changes_dock = matches!(message, InputMessage::GoDirection(_) | InputMessage::Fired(_) | InputMessage::Foreground(_) | InputMessage::TitleChanged(_) | InputMessage::Tick | InputMessage::ConfigChanged | InputMessage::DropCloseRule(_) | InputMessage::Dock(_) | InputMessage::Tray(_) | InputMessage::AppIcon(_) | InputMessage::Overview(_) | InputMessage::ToggleOverview | InputMessage::MakeRule(_)) && !matches!(message, InputMessage::Overview(OverviewEvent::Hand { is_down: true, is_escape: false, .. }));
         let source = if matches!(message, InputMessage::Fired(_)) { "hotkeys" } else { "core" };
@@ -857,11 +881,8 @@ fn run() -> Result<bool, String> {
                     action_labels = haribol_core::descriptions::Descriptions::read(&haribol_windows::layout::choices()).ok();
                 }
                 let modules = runtime.registry().names();
-                let labels = |name: &str| {
-                    let label = action_labels.as_ref().and_then(|descriptions| descriptions.action(name)).map(|action| action.text_of("label").to_string()).filter(|label| !label.is_empty()).unwrap_or_else(|| name.to_string());
-                    let module = modules.iter().find(|(_, action)| action.eq_ignore_ascii_case(name)).map_or("", |(module, _)| *module);
-                    (label, module.to_string())
-                };
+                let labels = |name: &str| action_name(action_labels.as_ref(), &modules, name);
+                key_hints.block();
                 let engine = lock(&mode_engine);
                 match (engine.mode(), engine.mode_layer()) {
                     (Some(run), Some((layer, held))) => {
@@ -886,6 +907,22 @@ fn run() -> Result<bool, String> {
             }
             InputMessage::Page(MODE_PAGE, event) => {
                 mode_menu.on_page(event);
+                Ok(())
+            }
+            InputMessage::HintModifiers(held) => {
+                wants_hints = key_hints.on_modifiers(held);
+                Ok(())
+            }
+            InputMessage::HintWait => {
+                wants_hints = key_hints.on_wait();
+                Ok(())
+            }
+            InputMessage::HintKey => {
+                key_hints.block();
+                Ok(())
+            }
+            InputMessage::Page(HINT_PAGE, event) => {
+                key_hints.on_page(event);
                 Ok(())
             }
             InputMessage::Mask => send_mask(),
@@ -913,6 +950,8 @@ fn run() -> Result<bool, String> {
                     mode_menu.hide();
                 }
                 lock(&chord.engine).leave_programs();
+                // Some hotkeys are off in the new window, or it is a program without hints.
+                wants_hints = key_hints.is_shown();
                 borders.follow(Some(id).filter(has_active_border));
                 if has_workspaces {
                     switcher.borrow_mut().on_foreground(id);
@@ -1007,6 +1046,7 @@ fn run() -> Result<bool, String> {
                     if let Some(metrics) = metrics.as_ref().filter(|_| !is_same("MetricsLogger")) {
                         metrics.set(metrics_settings(&fresh));
                     }
+                    key_hints.set(hint_settings(&fresh));
                     let is_surface_new = !is_same("ControlSurface");
                     current.replace(fresh);
                     if let Some(window) = control_surface.as_ref().filter(|_| is_surface_new) {
@@ -1514,6 +1554,21 @@ fn run() -> Result<bool, String> {
             let modifier = switch_modifier_of(&current.borrow());
             if has_workspaces && modifier != chord.modifier {
                 chord.bind(&modifier);
+            }
+        }
+        if wants_hints {
+            let active = control.active();
+            let is_busy = lock(&chord.engine).needs_all_keys() || overview.as_ref().is_some_and(|overview| overview.is_open) || opened_dialog.window().is_some_and(|dialog| active == Some(dialog));
+            if is_busy || key_hints.is_closed_in(active) {
+                key_hints.block();
+            } else {
+                if action_labels.is_none() {
+                    action_labels = haribol_core::descriptions::Descriptions::read(&haribol_windows::layout::choices()).ok();
+                }
+                let modules = runtime.registry().names();
+                let picture = key_hints::picture(&[runtime.hint_hotkeys(), chord.hints()].concat(), key_hints.held());
+                let theme = current.borrow().get("GENERAL", "DarkTheme").and_then(|text| text.trim().parse::<i64>().ok()).unwrap_or(1);
+                key_hints.show(&picture, &|name| action_name(action_labels.as_ref(), &modules, name), theme);
             }
         }
         if let Some(tray) = tray.as_mut() {

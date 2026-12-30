@@ -45,6 +45,7 @@ const READY_MS: u32 = 10_000;
 const BLACK_BRUSH: i32 = 4;
 const IDC_ARROW: usize = 32512;
 const WS_EX_TOPMOST: u32 = 0x8;
+const WS_EX_TRANSPARENT: u32 = 0x20;
 const SM_CXSCREEN: i32 = 0;
 const SM_CYSCREEN: i32 = 1;
 
@@ -123,6 +124,8 @@ pub enum PageKind {
     App,
     /// A window without a title above the others that never takes the focus, also at `show`: the menu of a hotkey mode. The keys stay with the window of the user.
     Overlay,
+    /// An `Overlay` that is only a picture: clicks and the wheel go through it to the window below. The key hints use it.
+    Picture,
     /// A normal window with the title of Windows and a button in the taskbar, not above the others: the screenshot editor. It comes with `show`, takes the focus, and the user can change its size.
     Window,
 }
@@ -355,6 +358,7 @@ fn run(look: &PageLook, places: PagePlaces, tell: &Rc<dyn Fn(PageEvent)>, starte
             PageKind::Panel => (WS_POPUP, WS_EX_TOPMOST | WS_EX_TOOLWINDOW),
             PageKind::App => (WS_OVERLAPPEDWINDOW, 0),
             PageKind::Overlay => (WS_POPUP, WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE),
+            PageKind::Picture => (WS_POPUP, WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED as u32 | WS_EX_TRANSPARENT),
             PageKind::Window => (WS_OVERLAPPEDWINDOW, 0),
         };
         let mut outer = NativeRect { left: 0, top: 0, right: scaled(look.size.0), bottom: scaled(look.size.1) };
@@ -365,10 +369,14 @@ fn run(look: &PageLook, places: PagePlaces, tell: &Rc<dyn Fn(PageEvent)>, starte
         CreateWindowExW(ex_style, class_name.as_ptr(), wide(look.title).as_ptr(), style, place.left, place.top, place.width, place.height, 0, 0, 0, std::ptr::null())
     };
     IS_PANEL.set(look.kind == PageKind::Panel);
-    IS_OVERLAY.set(look.kind == PageKind::Overlay);
+    IS_OVERLAY.set(matches!(look.kind, PageKind::Overlay | PageKind::Picture));
     let _ = started.send((unsafe { GetCurrentThreadId() }, hwnd));
     if hwnd == 0 {
         return Err(format!("Windows made no window for {}", look.title));
+    }
+    if look.kind == PageKind::Picture {
+        // Windows shows a layered window only after it knows its opacity.
+        unsafe { SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA) };
     }
     if look.kind == PageKind::App {
         // Windows asks for the size of the page again, now without the title.

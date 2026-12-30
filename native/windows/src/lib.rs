@@ -20,6 +20,7 @@ pub mod fake_screensaver;
 mod gamepad;
 pub mod guard;
 mod hid_api;
+pub mod hint_window;
 mod icon_window;
 pub mod input;
 mod input_api;

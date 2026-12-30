@@ -10,11 +10,12 @@ use crate::key_codes::{code_of, key_from_code, MASK_CODE};
 use haribol_core::drag::PointerWatch;
 use haribol_core::general::KeySender;
 use haribol_core::input::{BindingId, CaptureEnd, KeyEvent};
+use haribol_core::key_hints::HeldModifiers;
 use haribol_core::keys::{Key, ModifierKind};
 use haribol_core::runtime::{lock, SharedEngine};
 use haribol_core::WindowId;
 use std::cell::{Cell, RefCell};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -31,6 +32,12 @@ pub enum InputMessage {
     Pointer(i32, i32),
     /// The user pressed a letter key that goes to the program, with the state of Caps Lock. Which key it was stays unknown. Sent only while someone watches the typing.
     Typing(bool),
+    /// The key hints: other modifier keys are down now. Sent only while the hints are on (`watch_hints`).
+    HintModifiers(HeldModifiers),
+    /// The key hints: another key, a button or the wheel was pressed while a modifier key is down. Which one it was stays unknown. One time until all modifier keys are up.
+    HintKey,
+    /// A wait of the key hints ended.
+    HintWait,
     /// The capture of an action ended: by the release of its key (false) or by the cancel key (true).
     CaptureEnded(bool),
     /// A window got the focus.
@@ -112,6 +119,34 @@ pub fn watch_typing(wanted: bool) {
     TYPING_WANTED.store(wanted, Ordering::Relaxed);
 }
 
+/// Turns the messages of the key hints on and off.
+pub fn watch_hints(wanted: bool) {
+    HINT_HELD.store(0, Ordering::Relaxed);
+    HINT_IS_TOLD.store(false, Ordering::Relaxed);
+    HINTS_WANTED.store(wanted, Ordering::Relaxed);
+}
+
+/// Shift, Ctrl, Alt and both Win keys, as Windows knows them.
+pub(crate) const MODIFIER_CODES: [i32; 5] = [0x10, 0x11, 0x12, 0x5B, 0x5C];
+/// The five buttons of a mouse.
+pub(crate) const MOUSE_CODES: [i32; 5] = [0x01, 0x02, 0x04, 0x05, 0x06];
+
+pub(crate) fn is_anything_down(codes: &[i32]) -> bool {
+    codes.iter().any(|code| unsafe { GetAsyncKeyState(*code) } < 0)
+}
+
+/// Tells the key hints what changed: at most one message for each change of the modifier keys, and one for the first other key.
+fn tell_hints(sender: &mpsc::Sender<InputMessage>, held: HeldModifiers, is_other_key: bool) {
+    if HINT_HELD.swap(held.bits(), Ordering::Relaxed) != held.bits() {
+        let _ = sender.send(InputMessage::HintModifiers(held));
+    }
+    if held.is_empty() {
+        HINT_IS_TOLD.store(false, Ordering::Relaxed);
+    } else if is_other_key && !HINT_IS_TOLD.swap(true, Ordering::Relaxed) {
+        let _ = sender.send(InputMessage::HintKey);
+    }
+}
+
 /// Reads the next message for the main thread. Pointer moves that wait in a row become one, the newest: a window needs only the last place.
 pub fn next_message(receiver: &mpsc::Receiver<InputMessage>, waiting: &mut Option<InputMessage>) -> Option<InputMessage> {
     let mut message = match waiting.take() {
@@ -140,6 +175,10 @@ const REPAIR_PAUSE: Duration = Duration::from_secs(2);
 static SENDING: AtomicBool = AtomicBool::new(false);
 static POINTER_WANTED: AtomicBool = AtomicBool::new(false);
 static TYPING_WANTED: AtomicBool = AtomicBool::new(false);
+static HINTS_WANTED: AtomicBool = AtomicBool::new(false);
+/// The modifier keys that the key hints know, and that they know of another key. All threads that call `handle` share them.
+static HINT_HELD: AtomicU8 = AtomicU8::new(0);
+static HINT_IS_TOLD: AtomicBool = AtomicBool::new(false);
 /// The time of the last key, button or move of a real device, from `GetTickCount64`. 0: the hooks saw nothing yet.
 static USED_AT: AtomicU64 = AtomicU64::new(0);
 
@@ -203,14 +242,19 @@ fn handle(key: Key, pressed: bool) -> bool {
         let Some(state) = state.as_ref() else {
             return false;
         };
-        let outcome = {
+        let (outcome, hints) = {
             let mut engine = lock(&state.engine);
             let now = Instant::now();
             if now.duration_since(state.last_event.replace(now)) >= REPAIR_PAUSE && !key.is_gamepad() && !SENDING.load(Ordering::Relaxed) {
                 engine.release_missing(&is_physically_down);
             }
-            engine.on_event(KeyEvent { key, pressed })
+            let outcome = engine.on_event(KeyEvent { key, pressed });
+            let hints = HINTS_WANTED.load(Ordering::Relaxed).then(|| (engine.held_sides(), pressed && !engine.logical_key(key).is_sided_modifier()));
+            (outcome, hints)
         };
+        if let Some((held, is_other_key)) = hints {
+            tell_hints(&state.sender, held, is_other_key);
+        }
         for id in &outcome.fired {
             let _ = state.sender.send(InputMessage::Fired(*id));
         }
@@ -262,7 +306,16 @@ fn note_typing() {
 /// True: the key belongs to a device whose keys are only for Haribol (`own_keys.rs`).
 fn is_own_key(key: Key, flags: u32) -> bool {
     let engine = STATE.with(|state| state.borrow().as_ref().filter(|state| !state.observe).map(|state| state.engine.clone()));
-    engine.is_some_and(|engine| crate::own_keys::on_key(key, flags & LLKHF_UP == 0, flags & LLKHF_INJECTED != 0, &engine))
+    let is_own = engine.is_some_and(|engine| crate::own_keys::on_key(key, flags & LLKHF_UP == 0, flags & LLKHF_INJECTED != 0, &engine));
+    if is_own && flags & LLKHF_UP == 0 && HINTS_WANTED.load(Ordering::Relaxed) {
+        // The engine does not see this key, but for the key hints it is another key.
+        STATE.with(|state| {
+            if let Some(state) = state.borrow().as_ref() {
+                tell_hints(&state.sender, HeldModifiers::from_bits(HINT_HELD.load(Ordering::Relaxed)), true);
+            }
+        });
+    }
+    is_own
 }
 
 unsafe extern "system" fn on_keyboard(code: i32, wparam: usize, lparam: isize) -> isize {
@@ -557,6 +610,20 @@ mod tests {
         assert_eq!(mouse_event(WM_MOUSEWHEEL, (120u16 as u32) << 16), Some(("WheelUp", true)));
         assert_eq!(mouse_event(WM_MOUSEWHEEL, ((-120i16) as u16 as u32) << 16), Some(("WheelDown", true)));
         assert_eq!(mouse_event(0x0200, 0), None, "a pointer move is not a key");
+    }
+
+    #[test]
+    fn the_key_hints_hear_each_change_once_and_never_which_key() {
+        let (sender, receiver) = mpsc::channel();
+        let held = |names: &[&str]| HeldModifiers::of(names.iter().filter_map(|name| Key::from_name(name)));
+        watch_hints(false);
+        // Typing without modifier keys, then Win with repeats, two other keys, the release, and Win with one key again.
+        for (names, is_other_key) in [(&[][..], true), (&["LWin"], false), (&["LWin"], false), (&["LWin"], true), (&["LWin"], true), (&["LWin", "LShift"], false), (&[], false), (&["LWin"], false), (&["LWin"], true)] {
+            tell_hints(&sender, held(names), is_other_key);
+        }
+        let win = || InputMessage::HintModifiers(held(&["LWin"]));
+        assert_eq!(receiver.try_iter().collect::<Vec<_>>(), [win(), InputMessage::HintKey, InputMessage::HintModifiers(held(&["LWin", "LShift"])), InputMessage::HintModifiers(held(&[])), win(), InputMessage::HintKey]);
+        watch_hints(false);
     }
 
     #[test]

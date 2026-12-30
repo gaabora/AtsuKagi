@@ -149,7 +149,7 @@ pub struct ModeTable {
 }
 
 /// The name of a key for the config file. A dot, an equals sign and a semicolon have another meaning there.
-fn key_text(key: Key) -> String {
+pub(crate) fn key_text(key: Key) -> String {
     match key.name().as_str() {
         "." => "vkBE".to_string(),
         "=" => "vkBB".to_string(),

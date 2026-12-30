@@ -988,6 +988,7 @@ pub fn run_web() -> (Vec<String>, bool) {
         let hidden_again = wait_until(|| window.is_page_visible() == Some(false));
         passed &= check(&mut lines, "web: a page window that starts hidden draws its page only while it is shown", answer == Ok(PageEvent::Ready) && hidden == Some(false) && shown && hidden_again, format!("{answer:?}, hidden {hidden:?}, shown {shown}, hidden again {hidden_again}"));
         drop(window);
+        passed &= check_key_hints(&mut lines, places.clone());
         // The settings page calls its host as in the AutoHotkey version. The start script of the core makes messages of these calls.
         if places.project_folder.join("ui/dist/index.html").is_file() {
             let (events, receiver) = std::sync::mpsc::channel();
@@ -1054,6 +1055,69 @@ pub fn run_web() -> (Vec<String>, bool) {
     }
     unsafe { DestroyWindow(hwnd) };
     (lines, passed)
+}
+
+#[link(name = "user32")]
+extern "system" {
+    fn GetDC(hwnd: isize) -> isize;
+    fn ReleaseDC(hwnd: isize, context: isize) -> i32;
+}
+
+#[link(name = "gdi32")]
+extern "system" {
+    fn GetPixel(context: isize, x: i32, y: i32) -> u32;
+}
+
+/// Shows the key hints with invented keys for a moment above an own small window: the page answers with its size, the picture is on the screen, clicks go through it, and the focus stays.
+fn check_key_hints(lines: &mut Vec<String>, places: crate::page_window::PagePlaces) -> bool {
+    use crate::page_window::{PageEvent, PageWindow};
+    use haribol_core::key_hints::{picture, HeldModifiers, Hint, HintHotkey};
+    let hotkeys = [("#E", "Invented one"), ("#F24", "Invented two"), ("+#E", "Invented three")].map(|(hotkey, words)| HintHotkey { hotkey: haribol_core::hotkey::Hotkey::parse(hotkey).expect("an invented hotkey"), condition: None, hint: Hint::Words(words.to_string(), "Self test".to_string()) });
+    let state = picture(&hotkeys, HeldModifiers::of(Key::from_name("LWin"))).json(haribol_core::hotkey_modes::View::Keyboard, &|name| (name.to_string(), String::new()));
+    let haribol_core::json::Json::Object(mut fields) = state else {
+        return check(lines, "web: the key hints", false, "no state".to_string());
+    };
+    fields.extend([("picture".to_string(), 7u32.into()), ("theme".to_string(), 1.into())]);
+    let (events, receiver) = mpsc::channel();
+    let window = PageWindow::open(crate::hint_window::HINT_LOOK, places, move |event| {
+        let _ = events.send(event);
+    });
+    let ready = receiver.recv_timeout(Duration::from_secs(20));
+    window.post(&haribol_core::json::Json::Object(fields));
+    let answer = receiver.recv_timeout(Duration::from_secs(5));
+    let is_size = matches!(&answer, Ok(PageEvent::Message(text)) if haribol_core::json::Json::parse(text).is_ok_and(|size| size.text_of("type") == "size" && size.number_of("picture") == Some(7.0) && size.number_of("width") > Some(100.0) && size.number_of("height") > Some(100.0)));
+    let mut passed = check(lines, "web: the page of the key hints answers with its size", ready == Ok(PageEvent::Ready) && is_size, format!("{ready:?}, {answer:?}"));
+
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let place = Rect { left: 120, top: 120, width: 320, height: 200 };
+    // Without SS_NOTIFY a STATIC window lets clicks through itself, so WindowFromPoint would never name it.
+    const SS_NOTIFY: u32 = 0x100;
+    let below = unsafe { CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wide("STATIC").as_ptr(), wide("Haribol self test below").as_ptr(), WS_OVERLAPPEDWINDOW | SS_NOTIFY, place.left, place.top, place.width, place.height, 0, 0, 0, std::ptr::null()) };
+    const SWP_SHOWWINDOW: u32 = 0x40;
+    unsafe { SetWindowPos(below, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW) };
+    // The middle of the window, away from its title.
+    let points: Vec<Point> = (0..12).map(|idx| Point { x: place.left + 30 + idx * 20, y: place.top + 100 }).collect();
+    let colors = || unsafe {
+        let screen = GetDC(0);
+        let colors: Vec<u32> = points.iter().map(|point| GetPixel(screen, point.x, point.y)).collect();
+        ReleaseDC(0, screen);
+        colors
+    };
+    let is_below = || points.iter().all(|point| unsafe { WindowFromPoint(*point) } == below);
+    let is_below_first = wait_until(is_below);
+    std::thread::sleep(Duration::from_millis(100));
+    let (before, active) = (colors(), unsafe { GetForegroundWindow() });
+    window.show(place);
+    let is_drawn = wait_until(|| colors().iter().zip(&before).all(|(now, old)| now != old));
+    let after = colors();
+    let is_visible = unsafe { IsWindowVisible(window.hwnd()) != 0 };
+    passed &= check(lines, "web: the key hints are on the screen", is_below_first && is_visible && is_drawn, format!("the window below was free: {is_below_first}, shown: {is_visible}, colors before {before:X?}, after {after:X?}"));
+    passed &= check(lines, "web: clicks go through the key hints, and the focus stays", is_below() && unsafe { GetForegroundWindow() } == active, format!("the window at the points is the one below: {}, the active window stayed: {}", is_below(), unsafe { GetForegroundWindow() } == active));
+    window.hide();
+    passed &= check(lines, "web: the key hints go away", wait_until(|| unsafe { IsWindowVisible(window.hwnd()) == 0 }), String::new());
+    drop(window);
+    unsafe { DestroyWindow(below) };
+    passed
 }
 
 /// Returns the report lines and true when every check passed.

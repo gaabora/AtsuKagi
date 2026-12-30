@@ -6,6 +6,7 @@ use crate::config::Ini;
 use crate::hotkey::Hotkey;
 use crate::hotkey_exclusions::ExclusionSource;
 use crate::input::{BindingId, Condition, InputEngine};
+use crate::key_hints::{Hint, HintHotkey};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -67,6 +68,8 @@ pub struct Runtime {
     pub registry: ActionRegistry,
     engine: SharedEngine,
     bound: BTreeMap<BindingId, Bound>,
+    /// The windows where a hotkey is off. The engine has the same checks; the key hints ask them too.
+    conditions: BTreeMap<BindingId, Condition>,
     /// The hotkeys that came from the config.
     from_config: Vec<BindingId>,
     /// Reads the windows for the hotkeys that are off in some windows (`HOTKEY_EXCLUSIONS`). None: every hotkey works in every window.
@@ -75,7 +78,7 @@ pub struct Runtime {
 
 impl Runtime {
     pub fn new(registry: ActionRegistry, engine: SharedEngine) -> Runtime {
-        Runtime { registry, engine, bound: BTreeMap::new(), from_config: Vec::new(), exclusions: None }
+        Runtime { registry, engine, bound: BTreeMap::new(), conditions: BTreeMap::new(), from_config: Vec::new(), exclusions: None }
     }
 
     pub fn registry(&self) -> &ActionRegistry {
@@ -90,13 +93,15 @@ impl Runtime {
             return Err(problems);
         }
         let trigger = Trigger { key: Some(hotkey.key), hotkey_text: hotkey_text.to_string() };
-        let id = lock(&self.engine).subscribe(hotkey, condition, always);
+        let id = lock(&self.engine).subscribe(hotkey, condition.clone(), always);
+        self.conditions.extend(condition.map(|condition| (id, condition)));
         self.bound.insert(id, Bound { hotkey_text: hotkey_text.to_string(), action_text: action_text.to_string(), trigger });
         Ok(id)
     }
 
     pub fn unbind(&mut self, id: BindingId) -> bool {
         lock(&self.engine).unsubscribe(id);
+        self.conditions.remove(&id);
         self.bound.remove(&id).is_some()
     }
 
@@ -135,6 +140,15 @@ impl Runtime {
 
     pub fn bound(&self, id: BindingId) -> Option<&Bound> {
         self.bound.get(&id)
+    }
+
+    /// The subscribed hotkeys for the key hints, the oldest first.
+    pub fn hint_hotkeys(&self) -> Vec<HintHotkey> {
+        let entries = self.bound.iter().filter_map(|(id, bound)| {
+            let remap_target = self.registry.value_of(&bound.action_text, "Hotkey").filter(|(name, _)| *name == "RemapKeyTo").and_then(|(_, target)| target);
+            Some(HintHotkey { hotkey: Hotkey::parse(&bound.hotkey_text).ok()?, condition: self.conditions.get(id).cloned(), hint: Hint::of_action(&bound.action_text, remap_target.as_deref()) })
+        });
+        entries.collect()
     }
 
     pub fn bound_count(&self) -> usize {
@@ -224,6 +238,18 @@ mod tests {
         let (first, second, fixed) = (press(&engine, "F1"), press(&engine, "F2"), press(&engine, "F5"));
         assert!(first.is_empty() && fixed.len() == 1);
         assert_eq!(second.iter().map(|id| runtime.bound(*id).unwrap().action_text.as_str()).collect::<Vec<_>>(), ["RemapKeyTo(B)"]);
+    }
+
+    #[test]
+    fn the_key_hints_get_the_hotkeys_with_their_conditions() {
+        let (mut runtime, _, _) = runtime();
+        runtime.bind_config(&Ini::parse("[HOTKEYS]\n>!J=RemapKeyTo(Hotkey=1)\n#E=DoNothing\nF9=Missing\n"));
+        let off = runtime.bind("#F", "DoNothing", Some(Arc::new(|| false)), false).unwrap();
+        let hotkeys = runtime.hint_hotkeys();
+        assert_eq!(hotkeys.iter().map(|entry| entry.hint.clone()).collect::<Vec<_>>(), [Hint::Gives(Key::from_name("1").unwrap()), Hint::Action("DoNothing".into()), Hint::Action("DoNothing".into())]);
+        assert_eq!(hotkeys.iter().map(|entry| entry.condition.as_ref().map(|condition| condition())).collect::<Vec<_>>(), [None, None, Some(false)]);
+        runtime.unbind(off);
+        assert_eq!((runtime.hint_hotkeys().len(), runtime.conditions.len()), (2, 0));
     }
 
     #[test]

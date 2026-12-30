@@ -1,0 +1,27 @@
+; The settings of the key hints (`key_hints.rs`), in the form that `descriptions.rs` reads from the plugins of the AutoHotkey version.
+; Only the Rust version has key hints, so this text is here and not in the folder `plugins`. Nothing runs it.
+  __DescribePlugin() {
+    return Map(
+      "plugin", Map(
+        "id", "KeyHints",
+        "title", "Key Hints",
+        "description", "Hold Win, Alt or Ctrl for a moment to see what the hotkeys with these keys do",
+        "category", "Input Management"
+      ),
+      "page", Map(
+        "description", "Hold a modifier key for a moment: a keyboard shows what its hotkeys do. It is only a picture: all keys and clicks work as usual, and it goes away at the next key, click or release",
+        "icon", "icons10-keyboard"
+      ),
+      "config", [
+        Map("key", "Enabled", "label", "Show key hints", "description", "Works at once, without a new start", "type", "boolean", "default", true, "section", "Key hints"),
+        Map("key", "DelayMs", "label", "Wait before the hints (ms)", "description", "How long you hold the modifier key", "type", "integer", "control", "range", "default", 600, "validation", Map("min", 200, "max", 3000, "step", 50), "section", "Key hints"),
+        Map("key", "View", "label", "View", "description", "A keyboard with the names in its keys, or a list in groups", "type", "string", "control", "select", "options", [Map("value", "keyboard", "label", "keyboard"), Map("value", "list", "label", "list")], "default", "keyboard", "section", "Key hints"),
+        Map("key", "OpenWithWin", "label", "Win", "description", "", "type", "boolean", "default", true, "section", "Modifier keys that open the hints"),
+        Map("key", "OpenWithAlt", "label", "Alt", "description", "", "type", "boolean", "default", true, "section", "Modifier keys that open the hints"),
+        Map("key", "OpenWithCtrl", "label", "Ctrl", "description", "Shift alone never opens the hints, but it changes them while they are open", "type", "boolean", "default", true, "section", "Modifier keys that open the hints"),
+        Map("key", "ClosedIn", "label", "No hints in these programs", "description", "While a window of these programs is active, the hints stay closed. The hotkeys still work", "type", "string", "control", "window-list", "default", "", "section", "Programs")
+      ],
+      "actions", [],
+      "hooks", []
+    )
+  }

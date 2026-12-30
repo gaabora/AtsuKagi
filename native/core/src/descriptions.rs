@@ -8,13 +8,15 @@ use crate::config::Ini;
 use crate::json::{object, Json};
 
 /// The plugins of the AutoHotkey version that this core has, with their source.
-const PLUGINS: [(&str, &str); 16] = [
+const PLUGINS: [(&str, &str); 17] = [
     ("Automations", include_str!("../../../plugins/Automations.ahk")),
     ("Clipboard", include_str!("../../../plugins/Clipboard.ahk")),
     ("ControlSurface", include_str!("../../../plugins/ControlSurface.ahk")),
     ("DeviceInput", include_str!("../../../plugins/DeviceInput.ahk")),
     ("GeneralHandlers", include_str!("../../../includes/GeneralHandlers.ahk")),
     ("HotkeyModes", include_str!("../../../plugins/HotkeyModes.ahk")),
+    // Only this core has the key hints, so their text is here.
+    (crate::key_hints::SECTION, include_str!("key_hints_settings.txt")),
     ("MetricsLogger", include_str!("../../../plugins/MetricsLogger.ahk")),
     ("Rachana", include_str!("../../../plugins/Rachana.ahk")),
     ("SwapButtonsHandler", include_str!("../../../plugins/SwapButtonsHandler.ahk")),
@@ -352,6 +354,18 @@ mod tests {
         let values = |place: usize| list_of(fields[place], "options").iter().map(|option| option.text_of("value")).collect::<Vec<_>>();
         assert_eq!((fields[0].text_of("key"), values(0)), ("DefaultLayout", vec!["", "ENG"]));
         assert_eq!((fields[1].text_of("key"), fields[1].text_of("control"), values(1)), ("LayoutRules", "layout-rules", vec!["ENG"]));
+    }
+
+    #[test]
+    fn the_example_of_the_browser_preview_is_the_real_page_of_the_key_hints() {
+        let pages = descriptions().plugin_pages(&Ini::parse(""), &ActionRegistry::default(), &|id| id == crate::key_hints::SECTION);
+        let page = &pages.list().unwrap()[0];
+        assert_eq!(page.write_lines().trim(), include_str!("../../../ui/src/host/key-hints-example.json").replace("\r\n", "\n").trim(), "copy the left text into the file");
+        // The settings that the core reads are the ones that the page shows.
+        let source = include_str!("key_hints.rs");
+        for field in list_of(page, "sections").iter().flat_map(|section| list_of(section, "fields")) {
+            assert!(source.contains(&format!("\"{}\"", field.text_of("key"))), "{}", field.text_of("key"));
+        }
     }
 
     #[test]

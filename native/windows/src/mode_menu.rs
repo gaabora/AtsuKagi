@@ -31,6 +31,19 @@ pub enum ModeWait {
     Watchdog,
 }
 
+/// The room for the page in the work area of a monitor, in CSS pixels. The page gets smaller when it does not fit.
+pub(crate) fn room_of((work, dpi): (Rect, u32)) -> Json {
+    let css = |pixels: i32| (pixels * 96 / dpi as i32 - 2 * MARGIN).max(200);
+    object([("width", css(work.width).into()), ("height", css(work.height).into())])
+}
+
+/// The place in the middle of the work area for the size that the page tells. None: the size is not usable.
+pub(crate) fn place_of((work, dpi): (Rect, u32), message: &Json) -> Option<Rect> {
+    let pixels = |name: &str| (message.number_of(name).unwrap_or(0.0) * f64::from(dpi) / 96.0).ceil() as i32;
+    let (width, height) = (pixels("width").min(work.width), pixels("height").min(work.height));
+    (width > 0 && height > 0).then(|| Rect { left: work.left + (work.width - width) / 2, top: work.top + (work.height - height) / 2, width, height })
+}
+
 pub struct ModeMenu {
     places: Option<PagePlaces>,
     sender: Sender<InputMessage>,
@@ -90,12 +103,10 @@ impl ModeMenu {
         if timeout_ms > 0 {
             self.wait(ModeWait::Timeout, self.stamp, timeout_ms);
         }
-        let (work, dpi) = self.monitor;
-        let css = |pixels: i32| (pixels * 96 / dpi as i32 - 2 * MARGIN).max(200);
         let Json::Object(mut fields) = state else {
             return;
         };
-        fields.push(("room".to_string(), object([("width", css(work.width).into()), ("height", css(work.height).into())])));
+        fields.push(("room".to_string(), room_of(self.monitor)));
         fields.push(("theme".to_string(), Json::Number(theme as f64)));
         self.state = Some(Json::Object(fields));
         let was_shown = self.wants_shown;
@@ -153,13 +164,8 @@ impl ModeMenu {
                 if message.text_of("type") != "size" || !self.wants_shown || self.state.is_none() {
                     return;
                 }
-                let (work, dpi) = self.monitor;
-                let pixels = |css: f64| (css * f64::from(dpi) / 96.0).ceil() as i32;
-                let (width, height) = (pixels(message.number_of("width").unwrap_or(0.0)).min(work.width), pixels(message.number_of("height").unwrap_or(0.0)).min(work.height));
-                if width > 0 && height > 0 {
-                    if let Some(window) = &self.window {
-                        window.show(Rect { left: work.left + (work.width - width) / 2, top: work.top + (work.height - height) / 2, width, height });
-                    }
+                if let (Some(window), Some(place)) = (&self.window, place_of(self.monitor, &message)) {
+                    window.show(place);
                 }
             }
             PageEvent::Failed(problem) => {

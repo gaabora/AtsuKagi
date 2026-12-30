@@ -6,6 +6,7 @@
 use crate::hotkey::{Hotkey, Side};
 use crate::hotkey_modes::{Leave, ModeRun, ModeStep};
 use crate::hotkey_record::{RecordOptions, Recorded, Recording};
+use crate::key_hints::HeldModifiers;
 use crate::keys::{Key, ModifierKind};
 use crate::swap_rules::Mapping;
 use std::collections::{BTreeMap, BTreeSet};
@@ -180,6 +181,16 @@ impl InputEngine {
     /// The modifier keys that are down and that the programs also see as down.
     pub fn held_modifiers(&self) -> Vec<Key> {
         self.held.iter().copied().filter(|key| key.is_sided_modifier() && !self.is_held_back(*key)).collect()
+    }
+
+    /// All modifier keys that are down, for the key hints.
+    pub fn held_sides(&self) -> HeldModifiers {
+        HeldModifiers::of(self.held.iter().copied().filter(|key| key.is_sided_modifier()))
+    }
+
+    /// The key that a pressed key gives now by a rule of the Swap Buttons Handler, or the key itself.
+    pub fn logical_key(&self, key: Key) -> Key {
+        self.changed.get(&key).map_or(key, |changed| changed.logical)
     }
 
     /// Forgets modifier keys that are not down any more. A release can get lost, for example on the lock screen.
