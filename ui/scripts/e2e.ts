@@ -287,6 +287,31 @@ async function checkTrayEditor(page: Page): Promise<void> {
   check(await page.eval<boolean>(`!${row}?.querySelector(".tray-edit")`), `${where}: a choice without values has no pencil`);
 }
 
+/** The page of the hot corners: the picture of the screen and the action of each corner. */
+async function checkCorners(page: Page): Promise<void> {
+  const where = "Hot corners";
+  if (!(await openPage(page, "Hot Corners"))) return;
+  const corner = (key: string) => `document.querySelector('.corner[data-corner="${key}"]')`;
+  const row = (key: string) => `document.querySelector('.tray-row[data-tray-key="${key}"]')`;
+  // The check of all lists above has given each corner an action.
+  for (const key of ["TopLeft", "TopRight", "BottomLeft", "BottomRight"]) {
+    await page.click(`${row(key)}?.querySelector(".ui-dropdown")`, `${where}: action of ${key}`);
+    await chooseOption(page, "^\\s*Nothing", `${where}: Nothing`);
+  }
+  await sleep(200);
+  check(await page.eval<boolean>(`document.querySelectorAll(".corner-screen .corner").length === 4 && !document.querySelector(".corner-screen .on")`), `${where}: four corners, all off`);
+  await page.click(corner("BottomRight"), `${where}: the corner in the picture`);
+  check(await page.eval<boolean>(`${row("BottomRight")}?.contains(document.activeElement) ?? false`), `${where}: a click on a corner goes to its row`);
+  await page.click(`${row("TopLeft")}?.querySelector(".ui-dropdown")`, `${where}: action of the top left corner`);
+  await chooseOption(page, "^\\s*Show the workspace overview", `${where}: the overview`);
+  await page.click(`${row("BottomRight")}?.querySelector(".ui-dropdown")`, `${where}: action of the bottom right corner`);
+  await chooseOption(page, ": Minimize window\\s*$", `${where}: Minimize window`);
+  await sleep(200);
+  check(await page.eval<boolean>(`${corner("TopLeft")}.matches(".on") && /overview/i.test(${corner("TopLeft")}.textContent) && /^\\s*Minimize window\\s*$/.test(${corner("BottomRight")}.textContent) && document.querySelectorAll(".corner-screen .on").length === 2`), `${where}: the picture shows the actions`);
+  check(await page.eval<boolean>(`!!${row("BottomRight")}?.querySelector(".tray-edit") && !${row("TopLeft")}?.querySelector(".tray-edit")`), `${where}: only an action with values has a pencil`);
+  check(await page.eval<boolean>(`[...document.querySelectorAll(".corner-screen .corner")].every(item => { const own = item.getBoundingClientRect(), all = item.parentElement.getBoundingClientRect(); return own.left >= all.left && own.right <= all.right && own.top >= all.top && own.bottom <= all.bottom; })`), `${where}: the corners stay in the picture`);
+}
+
 /** The action of an automation rule: the shared editor with its problems, and a saved rule that is only opened stays the same. */
 async function checkAutomationAction(page: Page): Promise<void> {
   const where = "Automations";
@@ -715,6 +740,7 @@ async function main(): Promise<void> {
     await checkChoices(page);
     await checkLayoutRules(page);
     // A long page in a short window: the page title stays at the top.
+    await checkCorners(page);
     await openPage(page, "General");
     await checkTrayEditor(page);
     await page.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 240, deviceScaleFactor: 1, mobile: false });

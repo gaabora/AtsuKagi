@@ -41,7 +41,7 @@ pub fn accent_color() -> u32 {
     color & 0x00FF_FFFF
 }
 
-fn monitors() -> Vec<Rect> {
+pub(crate) fn monitors() -> Vec<Rect> {
     // Windows gives the rectangle of each monitor to the callback.
     unsafe extern "system" fn add(_monitor: isize, _context: isize, rect: *mut NativeRect, parameter: isize) -> i32 {
         let monitors = &mut *(parameter as *mut Vec<Rect>);

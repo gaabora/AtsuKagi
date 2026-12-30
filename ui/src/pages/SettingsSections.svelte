@@ -6,6 +6,7 @@
   import { askRemoveFieldHotkey, openFieldRecorder, removeListKey, type FieldTarget } from "../hotkeys/assign";
   import type { FieldDescriptor, FieldValue, SettingsSection } from "../settings/types";
   import LayoutRulesField from "../windows/LayoutRulesField.svelte";
+  import CornersSection from "./CornersSection.svelte";
   import WindowListField from "../windows/WindowListField.svelte";
 
   let { sections, scope, pluginId = "", errorFor, onSave }: { sections: SettingsSection[]; scope: "general" | "plugin"; pluginId?: string; errorFor(field: FieldDescriptor): string | undefined; onSave(field: FieldDescriptor, value: FieldValue): Promise<boolean> } = $props();
@@ -17,7 +18,7 @@
 </script>
 
 {#each sections as section, sectionIdx (`${section.id || section.title || `section-${sectionIdx}`}`)}
-  <section class="settings-group" data-section-id={section.id || section.title}>
+  {#if pluginId === "HotCorners" && section.id === "Corners"}<CornersSection {store} {pluginId} fields={section.fields ?? []} />{:else}<section class="settings-group" data-section-id={section.id || section.title}>
     <h2>{section.title || section.id}</h2>
     {#each section.fields ?? [] as field, fieldIdx (`${field.key || `field-${fieldIdx}`}`)}
       {#if scope === "general" && field.key === THEME_FIELD}<ThemeField {store} />{:else if field.control === "layout-rules"}<LayoutRulesField {field} error={errorFor(field)} onSave={value => onSave(field, value)} onOpenWindows={() => store.host.getOpenWindows()} />{:else if field.control === "window-list"}<WindowListField {field} error={errorFor(field)} onSave={value => onSave(field, value)} onOpenWindows={() => store.host.getOpenWindows()} />{:else}<SettingsField
@@ -28,5 +29,5 @@
         onRemoveHotkey={(trigger, index) => index === undefined ? askRemoveFieldHotkey(store, target(field), trigger) : void removeListKey(store, target(field), index)}
         onBrowse={scope === "general" && BROWSE_KEYS.has(field.key) ? () => store.host.browseForFile(`${field.value ?? ""}`) : undefined} />{/if}
     {/each}
-  </section>
+  </section>{/if}
 {/each}

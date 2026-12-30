@@ -17,7 +17,9 @@ use haribol_core::clipboard_host::{ClipboardEvent, ClipboardModule};
 use haribol_core::control_surface::ControlSurfaceModule;
 use haribol_core::hotkey_modes::{HotkeyModesModule, Leave, ModeStep, ModeTable};
 use haribol_core::key_hints::{self, Hint, HintHotkey, HintSettings};
+use haribol_core::hot_corners::{self, CornerSettings};
 use haribol_windows::hint_window::{HintWindow, HINT_PAGE};
+use haribol_windows::hot_corners::HotCorners;
 use haribol_windows::mode_menu::{ModeMenu, MODE_PAGE};
 use haribol_core::device_host::DeviceInputModule;
 use haribol_core::dock::{Order, Requests};
@@ -127,6 +129,10 @@ fn action_name(descriptions: Option<&haribol_core::descriptions::Descriptions>, 
 
 fn hint_settings(ini: &Ini) -> HintSettings {
     HintSettings::read(|name| ini.get(key_hints::SECTION, name).map(str::to_string))
+}
+
+fn corner_settings(ini: &Ini) -> CornerSettings {
+    CornerSettings::read(|name| ini.get(hot_corners::SECTION, name).map(str::to_string))
 }
 
 /// The window classes that get no Ctrl+C.
@@ -768,6 +774,7 @@ fn run() -> Result<bool, String> {
     }
     // The key hints show only while the hotkeys work.
     let mut key_hints = HintWindow::new(page_places.clone().filter(|_| live && is_on(key_hints::SECTION)), sender.clone(), hint_settings(&ini));
+    let mut corners = (live && is_on(hot_corners::SECTION)).then(|| HotCorners::new(corner_settings(&ini), sender.clone()));
     // The names of the actions in the menu come from the descriptions of the settings window, read once at the first menu.
     let mut action_labels: Option<haribol_core::descriptions::Descriptions> = None;
     let mode_engine = engine.clone();
@@ -803,9 +810,10 @@ fn run() -> Result<bool, String> {
         }
         let mut is_settings_new = false;
         let mut icon_action = None;
+        let mut is_corner = false;
         let mut wants_hints = false;
         // After these messages the windows, the focus or the requests can be different.
-        let changes_dock = matches!(message, InputMessage::GoDirection(_) | InputMessage::Fired(_) | InputMessage::Foreground(_) | InputMessage::TitleChanged(_) | InputMessage::Tick | InputMessage::ConfigChanged | InputMessage::DropCloseRule(_) | InputMessage::Dock(_) | InputMessage::Tray(_) | InputMessage::AppIcon(_) | InputMessage::Overview(_) | InputMessage::ToggleOverview | InputMessage::MakeRule(_)) && !matches!(message, InputMessage::Overview(OverviewEvent::Hand { is_down: true, is_escape: false, .. }));
+        let changes_dock = matches!(message, InputMessage::GoDirection(_) | InputMessage::Fired(_) | InputMessage::Foreground(_) | InputMessage::TitleChanged(_) | InputMessage::Tick | InputMessage::CornerWait(_) | InputMessage::ConfigChanged | InputMessage::DropCloseRule(_) | InputMessage::Dock(_) | InputMessage::Tray(_) | InputMessage::AppIcon(_) | InputMessage::Overview(_) | InputMessage::ToggleOverview | InputMessage::MakeRule(_)) && !matches!(message, InputMessage::Overview(OverviewEvent::Hand { is_down: true, is_escape: false, .. }));
         let source = if matches!(message, InputMessage::Fired(_)) { "hotkeys" } else { "core" };
         let result = match message {
             InputMessage::Fired(id) if chord.ids.contains_key(&id) => {
@@ -935,6 +943,26 @@ fn run() -> Result<bool, String> {
                 key_hints.on_page(event);
                 Ok(())
             }
+            InputMessage::Corner(corner) => {
+                if let Some(corners) = &mut corners {
+                    corners.on_corner(corner);
+                }
+                Ok(())
+            }
+            InputMessage::CornerClick => {
+                if let Some(corners) = &mut corners {
+                    corners.block();
+                }
+                Ok(())
+            }
+            InputMessage::CornerWait(stamp) => {
+                // A drag, a hotkey mode, a recorded hotkey and suspended hotkeys come first.
+                let is_busy = lock(&chord.engine).needs_all_keys();
+                let is_map_open = overview.as_ref().is_some_and(|overview| overview.is_open);
+                icon_action = corners.as_mut().and_then(|corners| corners.on_wait(stamp, control.pointer(), is_map_open)).filter(|_| !is_busy);
+                is_corner = true;
+                Ok(())
+            }
             InputMessage::Mask => send_mask(),
             InputMessage::Replay(key) => tap_key(key),
             InputMessage::Pointer(x, y) if gestures.is_active() => {
@@ -1057,6 +1085,9 @@ fn run() -> Result<bool, String> {
                         metrics.set(metrics_settings(&fresh));
                     }
                     key_hints.set(hint_settings(&fresh));
+                    if let Some(corners) = &mut corners {
+                        corners.set(corner_settings(&fresh));
+                    }
                     let is_surface_new = !is_same("ControlSurface");
                     current.replace(fresh);
                     if let Some(window) = control_surface.as_ref().filter(|_| is_surface_new) {
@@ -1105,6 +1136,9 @@ fn run() -> Result<bool, String> {
                 Ok(())
             }
             InputMessage::Tick => {
+                if let Some(corners) = &mut corners {
+                    corners.look_at_monitors();
+                }
                 borders.forget_closed(|id| space_windows.exists(id));
                 if has_workspaces {
                     switcher.borrow_mut().tick();
@@ -1533,8 +1567,8 @@ fn run() -> Result<bool, String> {
                 let _ = quick_sender.send(InputMessage::ToggleOverview);
             }
             Some(action) => {
-                // An action for the active window must not get the taskbar.
-                if let Some(window) = app_icon.as_ref().and_then(AppIcon::window_to_return_to).filter(|window| space_windows.is_shown(*window)) {
+                // An action for the active window must not get the taskbar after a click on the icon. A corner changes no focus.
+                if let Some(window) = app_icon.as_ref().filter(|_| !is_corner).and_then(AppIcon::window_to_return_to).filter(|window| space_windows.is_shown(*window)) {
                     space_windows.focus(Some(window));
                 }
                 space_windows.note_hotkey();

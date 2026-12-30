@@ -29,6 +29,7 @@ pub mod dock;
 pub mod drag;
 pub mod general;
 pub mod guard;
+pub mod hot_corners;
 pub mod hotkey;
 pub mod hotkey_exclusions;
 pub mod hotkey_modes;

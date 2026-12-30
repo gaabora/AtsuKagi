@@ -22,6 +22,7 @@ mod gamepad;
 pub mod guard;
 mod hid_api;
 pub mod hint_window;
+pub mod hot_corners;
 mod icon_window;
 pub mod input;
 mod input_api;

@@ -111,7 +111,8 @@ fn config_text(field: Option<&Json>, payload: &str) -> Result<String, String> {
     }
 }
 
-fn is_tray_field(field: &Json) -> bool {
+/// The value of the field is an action, `settings`, `overview` or `none`: a click on the icon in the tray, or a corner of the screen.
+fn is_action_field(field: &Json) -> bool {
     field.text_of("control") == "tray-action"
 }
 
@@ -202,13 +203,18 @@ impl Now<'_> {
         }
         let field = self.descriptions.field(GENERAL, key).ok_or_else(|| format!("Unknown [GENERAL] key: {key}"))?;
         let value = config_text(Some(field), payload)?;
-        if is_tray_field(field) && !matches!(value.as_str(), "" | "none" | "settings" | "overview") {
-            let problems = action_problems(&value, self);
+        Ok(self.save_value(field, GENERAL, key, &value))
+    }
+
+    /// Saves a checked value. An action with a problem is not saved.
+    fn save_value(&self, field: &Json, section: &str, key: &str, value: &str) -> Outcome {
+        if is_action_field(field) && !matches!(value, "" | "none" | "settings" | "overview") {
+            let problems = action_problems(value, self);
             if let Some(first) = problems.first() {
-                return Ok(object([("ok", false.into()), ("error", first.message.as_str().into()), ("parameterProblems", problem_list(&problems))]).into());
+                return object([("ok", false.into()), ("error", first.message.as_str().into()), ("parameterProblems", problem_list(&problems))]).into();
             }
         }
-        Ok(Outcome { reply: success(Vec::new()), changes: vec![Change::new(GENERAL, key, Some(&value))], needs_state: false })
+        Outcome { reply: success(Vec::new()), changes: vec![Change::new(section, key, Some(value))], needs_state: false }
     }
 
     fn save_plugin(&self, plugin: &str, key: &str, payload: &str) -> Result<Outcome, String> {
@@ -218,7 +224,7 @@ impl Now<'_> {
         // The page shows only described settings, so another key is a mistake and not a new line for the file.
         let field = self.descriptions.field(plugin, key).filter(|_| plugin != GENERAL).ok_or_else(|| format!("Unknown [{plugin}] key: {key}"))?;
         let value = config_text(Some(field), payload)?;
-        Ok(Outcome { reply: success(Vec::new()), changes: vec![Change::new(plugin, key, Some(&value))], needs_state: false })
+        Ok(self.save_value(field, plugin, key, &value))
     }
 
     fn known_plugin(&self, plugin: &str) -> Result<&'static str, String> {
@@ -297,6 +303,7 @@ mod tests {
         assert_eq!(saved("Workspaces", "QuickItems", "\"[{\\\"kind\\\":\\\"app\\\"}]\""), "[{\"kind\":\"app\"}]");
         assert_eq!(saved(GENERAL, "TrayClick", "\"RemapKeyTo(F13)\""), "RemapKeyTo(F13)");
         assert_eq!(saved(GENERAL, "TrayClick", "\"none\""), "none");
+        assert_eq!((saved("HotCorners", "TopLeft", "\"overview\"").as_str(), saved("HotCorners", "TopRight", "\"RemapKeyTo(F13)\"").as_str()), ("overview", "RemapKeyTo(F13)"));
     }
 
     #[test]
@@ -307,6 +314,7 @@ mod tests {
         assert_eq!(problem(&call("", "SaveGeneralSetting", &["WelcomeMessage", "\"a\\n[HOTKEYS]\""])), "Welcome Message must be one line of text");
         assert_eq!(problem(&call("", "SavePluginSetting", &["Workspaces", "", "1"])), "Missing pluginId or key");
         assert_eq!(problem(&call("", "SavePluginSetting", &["Workspaces", "Nothing", "1"])), "Unknown [Workspaces] key: Nothing");
+        assert!(!problem(&call("", "SavePluginSetting", &["HotCorners", "TopLeft", "\"Missing()\""])).is_empty());
         let tray = call("", "SaveGeneralSetting", &["TrayClick", "\"Missing()\""]);
         assert!(problem(&tray).starts_with("Unknown action: Missing. "));
         assert_eq!(tray.reply.get("parameterProblems").and_then(Json::list).map(<[Json]>::len), Some(1));

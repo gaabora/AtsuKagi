@@ -99,6 +99,7 @@ const PLUGIN_ICONS: Record<string, SettingsIcon> = {
   Clipboard: ICONS.textConversion,
   ControlSurface: ICONS.gestureSettings,
   DeviceInput: ICONS.deviceInput,
+  HotCorners: ICONS.detection,
   // A menu of keys: the list icon in the color of the next-level keys.
   HotkeyModes: icon("list", list, PURPLE),
   KeyHints: ICONS.hotkeys,

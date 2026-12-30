@@ -2,13 +2,13 @@
 //! It has its own thread, because Windows gives mouse clicks only to a thread that reads messages. The main thread gives it a scene; it tells the main thread what the user clicked.
 //! The window never takes the focus (WS_EX_NOACTIVATE), and its empty pixels let the clicks through.
 
-use crate::api::{DispatchMessageW, GetAncestor, GetWindowLongPtrW, GetWindowRect, Hwnd, IsWindow, GA_ROOTOWNER, IsZoomed, GWL_EXSTYLE, WS_EX_TOPMOST, Message, MsgWaitForMultipleObjects, NativeRect, PeekMessageW, PM_REMOVE, QS_ALLINPUT};
+use crate::api::{DispatchMessageW, GetAncestor, GetWindowLongPtrW, GetWindowRect, Hwnd, IsWindow, GetWindowThreadProcessId, GA_ROOT, GA_ROOTOWNER, IsZoomed, GWL_EXSTYLE, WS_EX_TOPMOST, Message, MsgWaitForMultipleObjects, NativeRect, PeekMessageW, PM_REMOVE, QS_ALLINPUT};
 use crate::input::InputMessage;
 use crate::input_api::{GetAsyncKeyState, GetCurrentThreadId, PostThreadMessageW, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_QUIT};
 use crate::paint::{Canvas, IconPicture, WorkspacePicture};
 use crate::paint_api::*;
 use crate::program_icons::ProgramIcons;
-use crate::window_api::{CreateWindowExW, DestroyWindow, GetCursorPos, GetForegroundWindow, GetSystemMetrics, Point, PostMessageW, SendMessageTimeoutW, SetWindowPos, HWND_TOPMOST, SMTO_ABORTIFHUNG, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW};
+use crate::window_api::{CreateWindowExW, DestroyWindow, GetCursorPos, GetForegroundWindow, GetSystemMetrics, Point, PostMessageW, SendMessageTimeoutW, SetWindowPos, WindowFromPoint, HWND_TOPMOST, SMTO_ABORTIFHUNG, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW};
 use crate::thumbnail::Thumbnail;
 use haribol_core::dock::{bounds_of, DockDrag, Spot, MIDDLE, fit_picture, mark_place, put_back_under, PREVIEW_DELAY_MS, menu_lines, DeskColor, MenuChoice, Edge, Entry, Frame, Layout, Look, Reveal, Settings, Step, BOUNCE_MS, LABEL_HEIGHT, LABEL_WIDTH, MARGIN};
 use haribol_core::window_color::mix;
@@ -222,12 +222,22 @@ fn lighter(color: u32) -> u32 {
 }
 
 /// The window covers its whole monitor and is not maximized: a game, a video, a presentation. Not the desktop.
-fn is_full_screen(hwnd: Hwnd, monitor: (i32, i32, i32, i32)) -> bool {
+pub(crate) fn is_full_screen(hwnd: Hwnd, monitor: (i32, i32, i32, i32)) -> bool {
     if hwnd == 0 || unsafe { IsZoomed(hwnd) } != 0 || crate::workspace_windows::is_desktop_or_shell(hwnd) {
         return false;
     }
     let mut rect = NativeRect::default();
     unsafe { GetWindowRect(hwnd, &mut rect) != 0 && rect.left <= monitor.0 && rect.top <= monitor.1 && rect.right >= monitor.2 && rect.bottom >= monitor.3 }
+}
+
+/// A window of Haribol that is above all others is at this point: the dock or the handle of a stashed window. The settings window is not above all others.
+pub(crate) fn is_own_bar_at(x: i32, y: i32) -> bool {
+    let mut process = 0;
+    unsafe {
+        let window = GetAncestor(WindowFromPoint(Point { x, y }), GA_ROOT);
+        GetWindowThreadProcessId(window, &mut process);
+        process == std::process::id() && is_pinned(window as WindowId)
+    }
 }
 
 /// The icon of a window, or a tile of the window color with the first letter of the title. A minimized window is pale.

@@ -8,14 +8,15 @@ use crate::config::Ini;
 use crate::json::{object, Json};
 
 /// The plugins of the AutoHotkey version that this core has, with their source.
-const PLUGINS: [(&str, &str); 18] = [
+const PLUGINS: [(&str, &str); 19] = [
     ("Automations", include_str!("../../../plugins/Automations.ahk")),
-    // Only this core has the brightness and the key hints, so their texts are here.
+    // Only this core has the brightness, the hot corners and the key hints, so their texts are here.
     (crate::brightness::MODULE, include_str!("brightness_settings.txt")),
     ("Clipboard", include_str!("../../../plugins/Clipboard.ahk")),
     ("ControlSurface", include_str!("../../../plugins/ControlSurface.ahk")),
     ("DeviceInput", include_str!("../../../plugins/DeviceInput.ahk")),
     ("GeneralHandlers", include_str!("../../../includes/GeneralHandlers.ahk")),
+    (crate::hot_corners::SECTION, include_str!("hot_corners_settings.txt")),
     ("HotkeyModes", include_str!("../../../plugins/HotkeyModes.ahk")),
     (crate::key_hints::SECTION, include_str!("key_hints_settings.txt")),
     ("MetricsLogger", include_str!("../../../plugins/MetricsLogger.ahk")),
@@ -363,6 +364,7 @@ mod tests {
         registry.add_module(&crate::brightness::BrightnessModule { pointer: std::rc::Rc::new(|| None), send: std::rc::Rc::new(|_| {}) }).unwrap();
         let examples = [
             (crate::brightness::MODULE, include_str!("../../../ui/src/host/brightness-example.json"), include_str!("brightness.rs")),
+            (crate::hot_corners::SECTION, include_str!("../../../ui/src/host/hot-corners-example.json"), include_str!("hot_corners.rs")),
             (crate::key_hints::SECTION, include_str!("../../../ui/src/host/key-hints-example.json"), include_str!("key_hints.rs")),
         ];
         // HARIBOL_WRITE_EXAMPLES=1 writes the files again.
@@ -371,7 +373,8 @@ mod tests {
             let pages = descriptions().plugin_pages(&Ini::parse(""), &registry, &|plugin| plugin == id);
             let page = &pages.list().unwrap()[0];
             if is_write {
-                let name = if id == crate::key_hints::SECTION { "key-hints".to_string() } else { id.to_lowercase() };
+                // HotCorners has the file hot-corners-example.json.
+                let name: String = id.char_indices().flat_map(|(place, letter)| (place > 0 && letter.is_uppercase()).then_some('-').into_iter().chain(letter.to_lowercase())).collect();
                 std::fs::write(format!("{}/../../ui/src/host/{name}-example.json", env!("CARGO_MANIFEST_DIR")), page.write_lines().trim().to_string() + "\n").unwrap();
                 continue;
             }

@@ -38,6 +38,12 @@ pub enum InputMessage {
     HintKey,
     /// A wait of the key hints ended.
     HintWait,
+    /// The mouse came to a hot corner, or left it (None). Sent only while a corner has an action.
+    Corner(Option<haribol_core::hot_corners::Corner>),
+    /// A button or the wheel was used in a hot corner.
+    CornerClick,
+    /// A wait in a hot corner ended. The number names the visit.
+    CornerWait(u64),
     /// The capture of an action ended: by the release of its key (false) or by the cancel key (true).
     CaptureEnded(bool),
     /// A window got the focus.
@@ -360,20 +366,31 @@ fn mouse_event(message: u32, data: u32) -> Option<(&'static str, bool)> {
     }
 }
 
+/// Sends a message from the hook to the main thread.
+fn tell(message: InputMessage) {
+    STATE.with(|state| {
+        if let Some(state) = state.borrow().as_ref() {
+            let _ = state.sender.send(message);
+        }
+    });
+}
+
 unsafe extern "system" fn on_mouse(code: i32, wparam: usize, lparam: isize) -> isize {
     if code == HC_ACTION {
         let info = &*(lparam as *const MouseHookInfo);
         note_use(info.flags & LLMHF_INJECTED != 0);
         if wparam as u32 == WM_MOUSEMOVE {
             if POINTER_WANTED.load(Ordering::Relaxed) {
-                STATE.with(|state| {
-                    if let Some(state) = state.borrow().as_ref() {
-                        let _ = state.sender.send(InputMessage::Pointer(info.x, info.y));
-                    }
-                });
+                tell(InputMessage::Pointer(info.x, info.y));
+            }
+            if let Some(corner) = crate::hot_corners::on_move(info.x, info.y) {
+                tell(InputMessage::Corner(corner));
             }
         } else if info.extra_info != SIGNATURE {
             if let Some((name, pressed)) = mouse_event(wparam as u32, info.data) {
+                if crate::hot_corners::is_inside() {
+                    tell(InputMessage::CornerClick);
+                }
                 if Key::from_name(name).is_some_and(|key| handle(key, pressed)) {
                     return 1;
                 }

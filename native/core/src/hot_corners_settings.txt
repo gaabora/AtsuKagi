@@ -1,0 +1,28 @@
+; The settings of the hot corners (`hot_corners.rs`), in the form that `descriptions.rs` reads from the plugins of the AutoHotkey version.
+; Only the Rust version has them, so this text is here and not in the folder `plugins`. Nothing runs it.
+  __DescribePlugin() {
+    return Map(
+      "plugin", Map(
+        "id", "HotCorners",
+        "title", "Hot Corners",
+        "description", "Rest the mouse in a corner of the screen to run an action",
+        "category", "Input Management"
+      ),
+      "page", Map(
+        "description", "Rest the mouse in a corner of the screen for a moment to run its action. It runs once, then the mouse must leave the corner. A click there works as usual and runs nothing, and a drag into a corner runs nothing",
+        "icon", "icons10-corners"
+      ),
+      "config", [
+        Map("key", "TopLeft", "label", "Top left", "description", "", "type", "string", "control", "tray-action", "default", "none", "section", "Corners"),
+        Map("key", "TopRight", "label", "Top right", "description", "", "type", "string", "control", "tray-action", "default", "none", "section", "Corners"),
+        Map("key", "BottomLeft", "label", "Bottom left", "description", "", "type", "string", "control", "tray-action", "default", "none", "section", "Corners"),
+        Map("key", "BottomRight", "label", "Bottom right", "description", "", "type", "string", "control", "tray-action", "default", "none", "section", "Corners"),
+        Map("key", "DelayMs", "label", "Wait in the corner (ms)", "description", "How long the mouse rests there before the action runs", "type", "integer", "control", "range", "default", 250, "validation", Map("min", 50, "max", 3000, "step", 50), "section", "When"),
+        Map("key", "Monitors", "label", "With several monitors", "description", "The four outer corners of the whole desktop, or the corners of each monitor", "type", "string", "control", "segmented", "options", [Map("value", "desktop", "label", "whole desktop"), Map("value", "each", "label", "each monitor")], "default", "desktop", "section", "When"),
+        Map("key", "OffInFullScreen", "label", "Off in full screen", "description", "While a game, a video or a presentation covers the monitor", "type", "boolean", "default", true, "section", "When"),
+        Map("key", "OffIn", "label", "Off in these programs", "description", "While a window of these programs is active, the corners do nothing", "type", "string", "control", "window-list", "default", "", "section", "When")
+      ],
+      "actions", [],
+      "hooks", []
+    )
+  }

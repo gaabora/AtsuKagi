@@ -1,0 +1,134 @@
+{
+  "id": "HotCorners",
+  "enabled": true,
+  "title": "Hot Corners",
+  "description": "Rest the mouse in a corner of the screen for a moment to run its action. It runs once, then the mouse must leave the corner. A click there works as usual and runs nothing, and a drag into a corner runs nothing",
+  "icon": "icons10-corners",
+  "navOrder": 100,
+  "sections": [
+    {
+      "id": "Corners",
+      "title": "Corners",
+      "fields": [
+        {
+          "key": "TopLeft",
+          "label": "Top left",
+          "description": "",
+          "type": "string",
+          "control": "tray-action",
+          "default": "none",
+          "section": "Corners",
+          "pluginId": "HotCorners",
+          "value": "none",
+          "scope": "plugin"
+        },
+        {
+          "key": "TopRight",
+          "label": "Top right",
+          "description": "",
+          "type": "string",
+          "control": "tray-action",
+          "default": "none",
+          "section": "Corners",
+          "pluginId": "HotCorners",
+          "value": "none",
+          "scope": "plugin"
+        },
+        {
+          "key": "BottomLeft",
+          "label": "Bottom left",
+          "description": "",
+          "type": "string",
+          "control": "tray-action",
+          "default": "none",
+          "section": "Corners",
+          "pluginId": "HotCorners",
+          "value": "none",
+          "scope": "plugin"
+        },
+        {
+          "key": "BottomRight",
+          "label": "Bottom right",
+          "description": "",
+          "type": "string",
+          "control": "tray-action",
+          "default": "none",
+          "section": "Corners",
+          "pluginId": "HotCorners",
+          "value": "none",
+          "scope": "plugin"
+        }
+      ]
+    },
+    {
+      "id": "When",
+      "title": "When",
+      "fields": [
+        {
+          "key": "DelayMs",
+          "label": "Wait in the corner (ms)",
+          "description": "How long the mouse rests there before the action runs",
+          "type": "integer",
+          "control": "range",
+          "default": 250,
+          "validation": {
+            "min": 50,
+            "max": 3000,
+            "step": 50
+          },
+          "section": "When",
+          "pluginId": "HotCorners",
+          "value": 250,
+          "scope": "plugin"
+        },
+        {
+          "key": "Monitors",
+          "label": "With several monitors",
+          "description": "The four outer corners of the whole desktop, or the corners of each monitor",
+          "type": "string",
+          "control": "segmented",
+          "options": [
+            {
+              "value": "desktop",
+              "label": "whole desktop"
+            },
+            {
+              "value": "each",
+              "label": "each monitor"
+            }
+          ],
+          "default": "desktop",
+          "section": "When",
+          "pluginId": "HotCorners",
+          "value": "desktop",
+          "scope": "plugin"
+        },
+        {
+          "key": "OffInFullScreen",
+          "label": "Off in full screen",
+          "description": "While a game, a video or a presentation covers the monitor",
+          "type": "boolean",
+          "default": 1,
+          "section": "When",
+          "pluginId": "HotCorners",
+          "control": "switch",
+          "value": 1,
+          "scope": "plugin"
+        },
+        {
+          "key": "OffIn",
+          "label": "Off in these programs",
+          "description": "While a window of these programs is active, the corners do nothing",
+          "type": "string",
+          "control": "window-list",
+          "default": "",
+          "section": "When",
+          "pluginId": "HotCorners",
+          "value": "",
+          "scope": "plugin"
+        }
+      ]
+    }
+  ],
+  "actions": []
+}
