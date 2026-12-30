@@ -2,7 +2,7 @@
 
 use crate::action_text::Param;
 use crate::actions::{Action, Module};
-use crate::window_actions::{target, window_param, WindowControl};
+use crate::window_actions::{target, window_param, BlockedClasses, WindowControl};
 use crate::WindowId;
 use std::rc::Rc;
 
@@ -113,7 +113,7 @@ impl HeldKeys {
 
 pub struct ResizeDialogModule {
     pub control: Rc<dyn WindowControl>,
-    pub blocked_classes: Vec<String>,
+    pub blocked_classes: BlockedClasses,
     /// Opens the dialog for a window, or closes the open one. None: the action found no window that may change.
     pub toggle: Rc<dyn Fn(Option<WindowId>) -> bool>,
 }
@@ -130,7 +130,10 @@ impl Module for ResizeDialogModule {
             name: "ShowResizeWindowDialog",
             description: "Change the size and the place of a window with numbers and keys. Again: close the dialog",
             params,
-            handler: Box::new(move |invocation| Ok(toggle(target(control.as_ref(), &blocked_classes, invocation).map_err(|problem| format!("ShowResizeWindowDialog: {problem}"))?))),
+            handler: Box::new(move |invocation| {
+                let window = target(control.as_ref(), &blocked_classes.borrow(), invocation).map_err(|problem| format!("ShowResizeWindowDialog: {problem}"))?;
+                Ok(toggle(window))
+            }),
         }]
     }
 }

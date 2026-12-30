@@ -11,7 +11,7 @@ use crate::workspace_windows::{local_time, WindowsReader, WindowsWorkspaceWindow
 use haribol_core::automations::{AutomationSystem, Battery, BatteryHistory, BatteryPolicy, PowerSource, ScreensaverStart, WindowOperation};
 use haribol_core::keys::Key;
 use haribol_core::notice::Notices;
-use haribol_core::window_actions::{may_change, WindowControl};
+use haribol_core::window_actions::{may_change, BlockedClasses, WindowControl};
 use haribol_core::window_patterns::WindowReader;
 use haribol_core::workspaces::WorkspaceWindows;
 use haribol_core::{Rect, WindowId};
@@ -148,13 +148,13 @@ impl BatteryHistory for SampleFile {
 
 pub struct WindowsAutomations {
     samples: SampleFile,
-    blocked_classes: Vec<String>,
+    blocked_classes: BlockedClasses,
     notices: Rc<dyn Notices>,
     pub screensaver: FakeScreensaver,
 }
 
 impl WindowsAutomations {
-    pub fn new(history: PathBuf, blocked_classes: Vec<String>, notices: Rc<dyn Notices>, screensaver: FakeScreensaver) -> WindowsAutomations {
+    pub fn new(history: PathBuf, blocked_classes: BlockedClasses, notices: Rc<dyn Notices>, screensaver: FakeScreensaver) -> WindowsAutomations {
         WindowsAutomations { samples: SampleFile { path: history, open_problem: RefCell::default(), database: RefCell::default() }, blocked_classes, notices, screensaver }
     }
 }
@@ -202,7 +202,7 @@ impl AutomationSystem for WindowsAutomations {
     }
 
     fn may_change(&self, window: WindowId) -> bool {
-        may_change(&WindowsControl, &self.blocked_classes, window)
+        may_change(&WindowsControl, &self.blocked_classes.borrow(), window)
     }
 
     fn apply(&self, window: WindowId, operation: WindowOperation) -> Result<(), String> {
@@ -286,7 +286,7 @@ mod tests {
     use haribol_core::notice::NoNotices;
 
     fn system(history: PathBuf) -> WindowsAutomations {
-        WindowsAutomations::new(history, vec!["Shell_TrayWnd".to_string()], Rc::new(NoNotices), FakeScreensaver::new(Default::default()))
+        WindowsAutomations::new(history, Rc::new(RefCell::new(vec!["Shell_TrayWnd".to_string()])), Rc::new(NoNotices), FakeScreensaver::new(Default::default()))
     }
 
     #[test]

@@ -433,7 +433,7 @@ fn check_drag(lines: &mut Vec<String>, window: WindowId) -> bool {
         return check(lines, "drag: read the pointer", false, "Windows did not tell the place of the pointer".to_string());
     };
     let engine = SharedEngine::default();
-    let controller = DragController::new(Rc::new(OneWindow { window, pointer: Some(pointer) }),engine.clone(), Rc::new(NoWatch), Vec::new());
+    let controller = DragController::new(Rc::new(OneWindow { window, pointer: Some(pointer) }),engine.clone(), Rc::new(NoWatch), Default::default());
     let trigger = Trigger { key: Some(key), hotkey_text: "F24".to_string() };
     let frame_is = |wanted: Option<Rect>| wait_until(|| wanted.is_some() && WindowsControl.frame(window) == wanted);
     let before = WindowsControl.frame(window);
@@ -1052,7 +1052,7 @@ pub fn run_windows() -> (Vec<String>, bool) {
     unsafe { ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE) };
     let window = hwnd as WindowId;
     let mut registry = ActionRegistry::default();
-    let added = registry.add_module(&WindowManagerModule { control: Rc::new(OneWindow { window, pointer: WindowsControl.pointer() }), blocked_classes: Vec::new(), options: Rc::new(std::cell::Cell::new(haribol_core::window_actions::ManagerOptions::read(|_| None))), full_screen: Rc::default(), borders: None });
+    let added = registry.add_module(&WindowManagerModule { control: Rc::new(OneWindow { window, pointer: WindowsControl.pointer() }), blocked_classes: Default::default(), options: Rc::new(std::cell::Cell::new(haribol_core::window_actions::ManagerOptions::read(|_| None))), full_screen: Rc::default(), borders: None });
     let run = |text: &str| registry.run(text, &Trigger::default());
     let steps: [(&str, &str, &dyn Fn() -> bool); 12] = [
         ("ToggleWindowOnTop", "the window goes on top", &|| WindowsControl.is_topmost(window)),

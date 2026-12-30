@@ -32,7 +32,7 @@ use haribol_windows::tray_icon::{TrayEvent, TrayIcon, TrayScene};
 use haribol_windows::overview_window::{OverviewEvent, OverviewHost, OverviewSettings, OverviewWindow};
 use haribol_windows::web_view::find_loader;
 use haribol_core::runtime::{AppModule, Runtime, SharedEngine};
-use haribol_core::window_actions::{may_change, parse_border_color, parse_classes, Borders, ManagerOptions, WindowControl, WindowManagerModule};
+use haribol_core::window_actions::{may_change, parse_border_color, parse_classes, Borders, BlockedClasses, ManagerOptions, WindowControl, WindowManagerModule};
 use haribol_windows::drag_feedback::{DragFeedbackWindows, FeedbackLook};
 use haribol_windows::device_page::{DevicePage, DEVICE_PAGE};
 use haribol_windows::dock_window::{settings_of, DockEvent, DockScene, DockWindow};
@@ -206,10 +206,15 @@ fn drag_feedback(ini: &Ini) -> Rc<DragFeedbackWindows> {
     Rc::new(DragFeedbackWindows::start(FeedbackLook { color, opacity }))
 }
 
-fn stash_options(ini: &Ini, config_path: &str, blocked_classes: &[String]) -> StashOptions {
+/// The window classes that no window action touches.
+fn blocked_classes_of(ini: &Ini) -> Vec<String> {
+    parse_classes(ini.get("GENERAL", "BlocklistGlobalWindowClasses").unwrap_or_default())
+}
+
+fn stash_options(ini: &Ini, config_path: &str) -> StashOptions {
     let mut options = StashOptions::read(|name| ini.get("WindowStash", name).map(str::to_string), Path::new(config_path).with_file_name("window-colors.ini"));
     let no_move = ini.get("BLOCKLISTS", "NoMoveResize").or_else(|| ini.get("BLACKLISTS", "NoMoveResize")).unwrap_or_default();
-    options.blocked_classes = blocked_classes.iter().cloned().chain(parse_classes(no_move).into_iter().filter(|entry| !entry.contains(':'))).collect();
+    options.blocked_classes = blocked_classes_of(ini).into_iter().chain(parse_classes(no_move).into_iter().filter(|entry| !entry.contains(':'))).collect();
     options
 }
 
@@ -284,7 +289,7 @@ fn run() -> Result<bool, String> {
         WindowsControl.under_cursor().is_some_and(|id| haribol_core::window_patterns::matches(&patterns, id, &WindowsReader))
     });
     registry.add_module(&GeneralModule { sender: Rc::new(WindowsKeySender { engine: engine.clone() }), launcher: Rc::new(WindowsLauncher), notices: notices.clone(), is_in_list })?;
-    let blocked_classes = parse_classes(ini.get("GENERAL", "BlocklistGlobalWindowClasses").unwrap_or_default());
+    let blocked_classes: BlockedClasses = Rc::new(RefCell::new(blocked_classes_of(&ini)));
     // A window on top has a colored border, and the active window too when `ActiveWindowBorderEnabled` is on. Borders show only in the live mode.
     let has_borders = live && is_on("WindowManager");
     // Windows 11 draws the colored border. On an older Windows Haribol draws it itself, with the look of the settings `WindowBorder...`.
@@ -447,7 +452,7 @@ fn run() -> Result<bool, String> {
         haribol_windows::guard::start(&Path::new(config_path).with_file_name("logs").join("guard.log"), None);
     }
     // Windows wait at the screen edges only in the live mode. Without it the actions are known and do nothing.
-    let stash = (live && is_on("WindowStash")).then(|| StashWindows::start(stash_options(&ini, config_path, &blocked_classes)));
+    let stash = (live && is_on("WindowStash")).then(|| StashWindows::start(stash_options(&ini, config_path)));
     let send_to_stash: Rc<dyn Fn(StashCommand)> = match &stash {
         Some(stash) => Rc::new(stash.sender()),
         None => Rc::new(|_| {}),
@@ -735,7 +740,7 @@ fn run() -> Result<bool, String> {
     let mut action_labels: Option<haribol_core::descriptions::Descriptions> = None;
     let mode_engine = engine.clone();
     let _hooks = InputHooks::start(engine, sender, !live)?;
-    let has_active_border = |id: &WindowId| may_change(control.as_ref(), &blocked_classes, *id) && can_show_active_border(*id);
+    let has_active_border = |id: &WindowId| may_change(control.as_ref(), &blocked_classes.borrow(), *id) && can_show_active_border(*id);
     // The window that is active at the start sends no event.
     borders.follow(control.active().filter(has_active_border));
     let mut waiting = None;
@@ -965,6 +970,10 @@ fn run() -> Result<bool, String> {
                         bind_icon_wheel(&mut icon_wheel, &icon_actions);
                     }
                     is_settings_new = !(is_same("Workspaces") && is_same("WinDrag") && is_same("WindowManager"));
+                    let are_classes_new = *blocked_classes.borrow() != blocked_classes_of(&fresh);
+                    if are_classes_new {
+                        blocked_classes.replace(blocked_classes_of(&fresh));
+                    }
                     notice_windows.set_look(card_look(&fresh));
                     if !is_same("WindowManager") {
                         manager.set(manager_options(&fresh));
@@ -987,8 +996,8 @@ fn run() -> Result<bool, String> {
                             drags.feedback.replace(Some(drag_feedback(&fresh)));
                         }
                     }
-                    if let Some(stash) = stash.as_ref().filter(|_| !(is_same("WindowStash") && lists_same)) {
-                        stash.set(stash_options(&fresh, config_path, &blocked_classes));
+                    if let Some(stash) = stash.as_ref().filter(|_| are_classes_new || !(is_same("WindowStash") && lists_same)) {
+                        stash.set(stash_options(&fresh, config_path));
                     }
                     selection.set_list(no_copy_of(&fresh));
                     let is_rules_new = rules.borrow_mut().read_again(|name| fresh.get("BLOCKLISTS", name).map(str::to_string));

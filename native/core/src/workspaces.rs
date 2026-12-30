@@ -4,7 +4,7 @@
 
 use crate::action_text::Param;
 use crate::actions::{Action, ActionResult, Invocation, Module};
-use crate::window_actions::{target, window_param, WindowControl};
+use crate::window_actions::{target, window_param, BlockedClasses, WindowControl};
 use crate::{Rect, WindowId};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -892,7 +892,7 @@ pub struct WorkspacesModule {
     pub switcher: Rc<RefCell<Switcher>>,
     /// Finds the active window or the window under the pointer for the actions that move a window.
     pub control: Rc<dyn WindowControl>,
-    pub blocked_classes: Vec<String>,
+    pub blocked_classes: BlockedClasses,
     /// Puts the program of a window into the window list `AllWorkspaces`, or takes it out. False when the window has no program. None: no action for it.
     pub toggle_program: Option<Rc<dyn Fn(WindowId) -> bool>>,
 }
@@ -955,7 +955,7 @@ impl WorkspacesModule {
             description,
             params,
             handler: Box::new(move |invocation| -> ActionResult {
-                let Some(window) = target(control.as_ref(), &blocked_classes, invocation).map_err(|problem| format!("{name}: {problem}"))? else {
+                let Some(window) = target(control.as_ref(), &blocked_classes.borrow(), invocation).map_err(|problem| format!("{name}: {problem}"))? else {
                     return Ok(false);
                 };
                 let mut switcher = switcher.borrow_mut();
@@ -1256,7 +1256,7 @@ mod tests {
         desktop.open(1, 1);
         let switcher = Rc::new(RefCell::new(switcher));
         let mut registry = ActionRegistry::default();
-        registry.add_module(&WorkspacesModule { switcher: switcher.clone(), control: Rc::new(Pointer { desktop: desktop.clone() }), blocked_classes: Vec::new(), toggle_program: None }).unwrap();
+        registry.add_module(&WorkspacesModule { switcher: switcher.clone(), control: Rc::new(Pointer { desktop: desktop.clone() }), blocked_classes: BlockedClasses::default(), toggle_program: None }).unwrap();
         let run = |text: &str| registry.run(text, &Trigger::default());
         assert_eq!(run("SwitchWorkspace(1)"), Ok(false), "the active workspace needs no switch");
         assert_eq!(run("SwitchWorkspace(workspace=7)"), Ok(true));
@@ -1271,7 +1271,7 @@ mod tests {
         desktop.open(2, 2);
         let switcher = Rc::new(RefCell::new(switcher));
         let mut registry = ActionRegistry::default();
-        registry.add_module(&WorkspacesModule { switcher: switcher.clone(), control: Rc::new(Pointer { desktop: desktop.clone() }), blocked_classes: Vec::new(), toggle_program: None }).unwrap();
+        registry.add_module(&WorkspacesModule { switcher: switcher.clone(), control: Rc::new(Pointer { desktop: desktop.clone() }), blocked_classes: BlockedClasses::default(), toggle_program: None }).unwrap();
         let run = |text: &str| registry.run(text, &Trigger::default());
         assert_eq!(run("SwitchToPrevWorkspace"), Ok(true));
         assert_eq!(switcher.borrow().active(), 8, "before 1 comes 8");

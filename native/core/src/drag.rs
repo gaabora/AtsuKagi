@@ -9,7 +9,7 @@ use crate::action_text::Param;
 use crate::actions::{Action, ActionResult, Module, Trigger};
 use crate::keys::Key;
 use crate::runtime::{lock, SharedEngine};
-use crate::window_actions::{may_change, WindowControl};
+use crate::window_actions::{may_change, BlockedClasses, WindowControl};
 use crate::shape::{grab, limits, links, move_to, quick_position, resize, Grab, Link, Magnet, Minimum, Shaped};
 use crate::snap::{guide_area, visible_edges, Axis, EdgePart, Edges, Snap};
 use crate::{Rect, WindowId};
@@ -233,7 +233,7 @@ pub struct DragController {
     pub control: Rc<dyn WindowControl>,
     pub engine: SharedEngine,
     pub pointer_watch: Rc<dyn PointerWatch>,
-    pub blocked_classes: Vec<String>,
+    pub blocked_classes: BlockedClasses,
     /// The desk and the feel of the magnet, which can change while the program runs. None: a window follows the pointer exactly.
     pub snap: Option<(Rc<dyn DragDesk>, Cell<Magnet>)>,
     pub options: Cell<DragOptions>,
@@ -246,7 +246,7 @@ pub struct DragController {
 }
 
 impl DragController {
-    pub fn new(control: Rc<dyn WindowControl>, engine: SharedEngine, pointer_watch: Rc<dyn PointerWatch>, blocked_classes: Vec<String>) -> DragController {
+    pub fn new(control: Rc<dyn WindowControl>, engine: SharedEngine, pointer_watch: Rc<dyn PointerWatch>, blocked_classes: BlockedClasses) -> DragController {
         DragController { control, engine, pointer_watch, blocked_classes, snap: None, options: Cell::default(), feedback: RefCell::new(None), before_zone: RefCell::default(), active: RefCell::new(None), pull: RefCell::new(None) }
     }
 
@@ -262,7 +262,7 @@ impl DragController {
             return Ok(false);
         }
         let control = self.control.as_ref();
-        let Some(window) = control.under_cursor().filter(|id| may_change(control, &self.blocked_classes, *id)) else {
+        let Some(window) = control.under_cursor().filter(|id| may_change(control, &self.blocked_classes.borrow(), *id)) else {
             return Ok(false);
         };
         let (Some(pointer), Some(frame)) = (control.pointer(), control.frame(window)) else {
@@ -616,7 +616,7 @@ mod tests {
         let watch = Rc::new(FakeWatch::default());
         let engine = SharedEngine::default();
         lock(&engine).subscribe(Hotkey::parse("LButton").unwrap(), None, false);
-        let controller = Rc::new(DragController::new(desktop.clone(), engine.clone(), watch.clone(), vec!["Shell_TrayWnd".to_string()]));
+        let controller = Rc::new(DragController::new(desktop.clone(), engine.clone(), watch.clone(), Rc::new(RefCell::new(vec!["Shell_TrayWnd".to_string()]))));
         let mut registry = ActionRegistry::default();
         registry.add_module(&WinDragModule { controller: controller.clone() }).unwrap();
         Scene { desktop, watch, controller, registry, engine }
@@ -710,7 +710,7 @@ mod tests {
         // The window touches its neighbor at x = 1000. The pointer holds the right bottom corner.
         let mut scene = scene((950, 600), rect(193, 100, 814, 607), false, "Editor");
         let desk = Rc::new(FakeDesk::default());
-        let mut controller = DragController::new(scene.desktop.clone(), scene.engine.clone(), scene.watch.clone(), Vec::new());
+        let mut controller = DragController::new(scene.desktop.clone(), scene.engine.clone(), scene.watch.clone(), BlockedClasses::default());
         controller.snap = Some((desk.clone(), Cell::new(Magnet { screen: 10.0, windows: 20.0, resistance: 50.0 })));
         scene.controller = Rc::new(controller);
         scene.registry = ActionRegistry::default();
@@ -731,7 +731,7 @@ mod tests {
     fn the_quick_key_gives_a_place_by_the_pointer_alone() {
         let mut scene = scene((500, 400), rect(93, 100, 814, 607), false, "Editor");
         let desk = Rc::new(FakeDesk::default());
-        let mut controller = DragController::new(scene.desktop.clone(), scene.engine.clone(), scene.watch.clone(), Vec::new());
+        let mut controller = DragController::new(scene.desktop.clone(), scene.engine.clone(), scene.watch.clone(), BlockedClasses::default());
         controller.snap = Some((desk.clone(), Cell::new(Magnet { screen: 10.0, windows: 20.0, resistance: 50.0 })));
         scene.controller = Rc::new(controller);
         scene.registry = ActionRegistry::default();
@@ -764,7 +764,7 @@ mod tests {
     #[test]
     fn with_a_desk_the_window_goes_to_the_edges_of_the_screen_and_of_windows() {
         let mut scene = scene((500, 400), rect(93, 100, 814, 607), false, "Editor");
-        let mut controller = DragController::new(scene.desktop.clone(), scene.engine.clone(), scene.watch.clone(), Vec::new());
+        let mut controller = DragController::new(scene.desktop.clone(), scene.engine.clone(), scene.watch.clone(), BlockedClasses::default());
         controller.snap = Some((Rc::new(FakeDesk::default()), Cell::new(Magnet { screen: 10.0, windows: 20.0, resistance: 50.0 })));
         scene.controller = Rc::new(controller);
         scene.registry = ActionRegistry::default();
@@ -795,7 +795,7 @@ mod tests {
         assert_eq!(zone_at((10, 500), area, Zones { on_release: false, ..all }), None);
 
         let mut scene = scene((500, 400), rect(93, 100, 814, 607), false, "Editor");
-        let mut controller = DragController::new(scene.desktop.clone(), scene.engine.clone(), scene.watch.clone(), Vec::new());
+        let mut controller = DragController::new(scene.desktop.clone(), scene.engine.clone(), scene.watch.clone(), BlockedClasses::default());
         controller.snap = Some((Rc::new(FakeDesk::default()), Cell::new(Magnet { screen: 10.0, windows: 20.0, resistance: 50.0 })));
         controller.options.set(DragOptions { zones: Some(all), show_tip: true, ..DragOptions::default() });
         let shown = Rc::new(FakeFeedback::default());
@@ -839,7 +839,7 @@ mod tests {
     #[test]
     fn without_the_content_a_frame_shows_the_place_and_a_zone_makes_the_corners_square() {
         let mut scene = scene((500, 400), rect(93, 100, 814, 607), false, "Editor");
-        let mut controller = DragController::new(scene.desktop.clone(), scene.engine.clone(), scene.watch.clone(), Vec::new());
+        let mut controller = DragController::new(scene.desktop.clone(), scene.engine.clone(), scene.watch.clone(), BlockedClasses::default());
         controller.snap = Some((Rc::new(FakeDesk::default()), Cell::new(Magnet { screen: 0.0, windows: 0.0, resistance: 50.0 })));
         let zones = Some(Zones { on_release: true, threshold: 50, half_screen: true, quarter_corners: true, maximize_on_top: true, minimize_on_bottom: true });
         controller.options.set(DragOptions { zones, bring_to_front: true, show_content: ShowContent { on_move: false, ..ShowContent::default() }, ..DragOptions::default() });

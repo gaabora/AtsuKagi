@@ -70,6 +70,9 @@ pub fn window_param() -> Param {
     Param::optional("window", "active")
 }
 
+/// The classes of `[GENERAL] BlocklistGlobalWindowClasses` that all window actions share. The program puts the new list here when the config file changes.
+pub type BlockedClasses = Rc<RefCell<Vec<String>>>;
+
 /// The class names of `[GENERAL] BlocklistGlobalWindowClasses`, divided by spaces or commas.
 pub fn parse_classes(text: &str) -> Vec<String> {
     text.split([' ', ',', '\t']).filter(|name| !name.is_empty()).map(str::to_string).collect()
@@ -176,7 +179,7 @@ impl ManagerOptions {
 pub struct WindowManagerModule {
     pub control: Rc<dyn WindowControl>,
     /// Windows of these classes never change, for example the desktop and the taskbar.
-    pub blocked_classes: Vec<String>,
+    pub blocked_classes: BlockedClasses,
     pub options: Rc<std::cell::Cell<ManagerOptions>>,
     /// The windows that `ToggleWindowFullScreen` made full screen, with what to put back.
     pub full_screen: Rc<RefCell<HashMap<WindowId, BeforeFullScreen>>>,
@@ -243,9 +246,9 @@ impl WindowManagerModule {
             name,
             description,
             params,
-            handler: Box::new(move |invocation| match target(control.as_ref(), &blocked_classes, invocation).map_err(|problem| format!("{name}: {problem}"))? {
-                Some(window) => change(control.as_ref(), window, invocation),
-                None => Ok(false),
+            handler: Box::new(move |invocation| {
+                let window = target(control.as_ref(), &blocked_classes.borrow(), invocation).map_err(|problem| format!("{name}: {problem}"))?;
+                window.map_or(Ok(false), |window| change(control.as_ref(), window, invocation))
             }),
         }
     }
@@ -295,7 +298,7 @@ impl Module for WindowManagerModule {
                 params: vec![],
                 // The AutoHotkey version measured from the active window. The window under the pointer is what the hotkeys mean.
                 handler: Box::new(move |_| {
-                    let Some(window) = control.under_cursor().filter(|id| may_change(control.as_ref(), &blocked_classes, *id)) else {
+                    let Some(window) = control.under_cursor().filter(|id| may_change(control.as_ref(), &blocked_classes.borrow(), *id)) else {
                         return Ok(false);
                     };
                     Ok(control.pointer_below_top(window).is_some_and(|distance| distance < title_options.get().titlebar_height))
@@ -478,7 +481,7 @@ mod tests {
     fn registry(desktop: FakeDesktop) -> (ActionRegistry, Rc<FakeDesktop>) {
         let desktop = Rc::new(desktop);
         let mut registry = ActionRegistry::default();
-        registry.add_module(&WindowManagerModule { control: desktop.clone(), blocked_classes: parse_classes("WorkerW Progman, Shell_TrayWnd"), options: Rc::new(std::cell::Cell::new(ManagerOptions::read(|_| None))), full_screen: Rc::default(), borders: Some(Rc::new(Borders::new(desktop.clone(), None))) }).unwrap();
+        registry.add_module(&WindowManagerModule { control: desktop.clone(), blocked_classes: Rc::new(RefCell::new(parse_classes("WorkerW Progman, Shell_TrayWnd"))), options: Rc::new(std::cell::Cell::new(ManagerOptions::read(|_| None))), full_screen: Rc::default(), borders: Some(Rc::new(Borders::new(desktop.clone(), None))) }).unwrap();
         (registry, desktop)
     }
 
@@ -520,6 +523,19 @@ mod tests {
         assert_eq!(run(&registry, "ToggleWindowOnTop(0xFF7B52, active)"), Ok(true), "an on-top window can leave this state");
         assert_eq!(run(&registry, "ToggleWindowOnTop"), Ok(false), "a maximized window does not go on top");
         assert_eq!(*desktop.done.borrow(), ["topmost 1 true", "border 1 Some(11193599)", "topmost 1 false", "border 1 None"]);
+    }
+
+    #[test]
+    fn a_new_list_of_blocked_classes_counts_at_once() {
+        let desktop = Rc::new(FakeDesktop { active: Some(1), ..FakeDesktop::default() });
+        let blocked_classes = BlockedClasses::default();
+        let mut registry = ActionRegistry::default();
+        registry.add_module(&WindowManagerModule { control: desktop.clone(), blocked_classes: blocked_classes.clone(), options: Rc::new(std::cell::Cell::new(ManagerOptions::read(|_| None))), full_screen: Rc::default(), borders: None }).unwrap();
+        assert_eq!(run(&registry, "MinimizeWindow"), Ok(true));
+        blocked_classes.replace(vec![desktop.class_name(1)]);
+        assert_eq!(run(&registry, "MinimizeWindow"), Ok(false));
+        blocked_classes.borrow_mut().clear();
+        assert_eq!(run(&registry, "MinimizeWindow"), Ok(true));
     }
 
     #[test]
