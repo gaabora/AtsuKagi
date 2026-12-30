@@ -8,6 +8,7 @@
 #Include Clipboard\ImageExports.ahk
 #Include Clipboard\Windows\ClipboardImage.ahk
 #Include Clipboard\Windows\ClipboardSystem.ahk
+#Include Clipboard\Windows\RegionWindow.ahk
 #Include Clipboard\Windows\DataProtection.ahk
 
 ; The clipboard history: records each copied text, picture and file list, takes screenshots, keeps probable secrets in an encrypted file of their own, and pastes an entry from a side panel.
@@ -18,8 +19,6 @@ class Clipboard extends AKPlugin {
   static OWN_WRITE_MS := 2000
   ; After a paste the panel that stays open takes the focus again.
   static REFOCUS_MS := 120
-  ; The user has this long to select a region of the screen. A picture on the clipboard in this time is the screenshot.
-  static REGION_MS := 60000
   static EDIT_CHECK_MS := 2000
   ; The largest preview in the page, in pixels.
   static PREVIEW_WIDTH := 1000
@@ -71,8 +70,8 @@ class Clipboard extends AKPlugin {
     this._exports := ImageExports(A_Temp "\Haribol\clipboard")
     this._exports.Clean()
     this._editTimer := ObjBindMethod(this, "_takeEdited")
-    ; Until this time the next picture on the clipboard is a screenshot of this program.
-    this._regionUntil := 0, this._regionSource := 0
+    ; The open region selection, and the program that was active when it started.
+    this._regionWindow := 0, this._regionSource := 0
     this._panel := 0
     this._editor := 0
     ; True while the editor shows a secret picture. Its result is a secret too.
@@ -139,11 +138,29 @@ class Clipboard extends AKPlugin {
     }
     source := ClipboardSystem.Active()
     if (area = "region") {
-      this._regionUntil := A_TickCount + Clipboard.REGION_MS, this._regionSource := source
-      ClipboardSystem.StartRegionSelection()
+      ; A second hotkey does nothing while the user selects.
+      if (this._regionWindow)
+        return
+      this._regionSource := source
+      this._regionWindow := RegionWindow(ObjBindMethod(this, "_onRegion"))
+      if (!this._regionWindow.IsOpen) {
+        this._regionWindow := 0
+        this.ShowInfo("The screenshot did not work", "Clipboard", 3000, "warning")
+      }
       return
     }
-    picture := area = "window" ? this._windowPicture() : this._monitorPicture()
+    this._useScreenshot(area = "window" ? this._windowPicture() : this._monitorPicture(), source)
+  }
+
+  ; The region selection is done. picture is 0 when the user gave up.
+  _onRegion(picture) {
+    this._regionWindow := 0
+    if (picture)
+      this._useScreenshot(picture, this._regionSource)
+  }
+
+  ; Puts the screenshot on the clipboard and records it.
+  _useScreenshot(picture, source) {
     if (!picture) {
       this.ShowInfo("The screenshot did not work", "Clipboard", 3000, "warning")
       return
@@ -408,11 +425,10 @@ class Clipboard extends AKPlugin {
   }
 
   _onPicture() {
-    isScreenshot := A_TickCount < this._regionUntil
-    if (!isScreenshot && (this.Config["Paused"] || !this.Config["ImageLimit"]) || ClipboardSystem.IsPrivate())
+    if (this.Config["Paused"] || !this.Config["ImageLimit"] || ClipboardSystem.IsPrivate())
       return
     source := ClipboardSystem.Source()
-    if (!isScreenshot && ArrayContains(Clipboard.ProgramNames(this.Config["ExcludedPrograms"]), StrLower(source.Name)))
+    if (ArrayContains(Clipboard.ProgramNames(this.Config["ExcludedPrograms"]), StrLower(source.Name)))
       return
     picture := ClipboardImage.FromClipboard()
     if (!picture)
@@ -421,11 +437,7 @@ class Clipboard extends AKPlugin {
       this._ownText := ""
       return
     }
-    if (isScreenshot) {
-      this._regionUntil := 0
-      this._screenshot(picture, this._regionSource)
-    } else
-      this._addPicture(picture, "Picture", source)
+    this._addPicture(picture, "Picture", source)
   }
 
   ; Runs each minute: removes old secret entries.

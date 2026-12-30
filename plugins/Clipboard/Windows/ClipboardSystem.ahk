@@ -56,9 +56,6 @@ class ClipboardSystem {
     return {Name: "", Path: ""}
   }
 
-  ; Starts the region selection of Windows. The picture comes to the clipboard when the user is done.
-  static StartRegionSelection() => Run("ms-screenclip:")
-
   ; Puts a text or a list of files (one path in each line) on the clipboard.
   static Write(kind, text) {
     if (kind = "file" && ClipboardSystem._writeFiles(StrSplit(Trim(text, "`r`n"), "`n", "`r")))

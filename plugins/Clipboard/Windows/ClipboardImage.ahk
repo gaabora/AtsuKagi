@@ -38,18 +38,26 @@ class ClipboardImage {
   static FromScreen(left, top, width, height) {
     if (width < 1 || height < 1)
       return 0
-    LayeredPaint.Start()
     screenDc := DllCall("GetDC", "Ptr", 0, "Ptr")
-    memoryDc := DllCall("CreateCompatibleDC", "Ptr", screenDc, "Ptr")
-    picture := DllCall("CreateCompatibleBitmap", "Ptr", screenDc, "Int", width, "Int", height, "Ptr")
+    picture := ClipboardImage.FromContext(screenDc, left, top, width, height)
+    DllCall("ReleaseDC", "Ptr", 0, "Ptr", screenDc)
+    return picture
+  }
+
+  ; A rectangle of a drawing context (the screen, or a picture in memory), or 0.
+  static FromContext(sourceDc, left, top, width, height) {
+    if (width < 1 || height < 1)
+      return 0
+    LayeredPaint.Start()
+    memoryDc := DllCall("CreateCompatibleDC", "Ptr", sourceDc, "Ptr")
+    picture := DllCall("CreateCompatibleBitmap", "Ptr", sourceDc, "Int", width, "Int", height, "Ptr")
     previous := DllCall("SelectObject", "Ptr", memoryDc, "Ptr", picture, "Ptr")
     ; SRCCOPY | CAPTUREBLT.
-    DllCall("BitBlt", "Ptr", memoryDc, "Int", 0, "Int", 0, "Int", width, "Int", height, "Ptr", screenDc, "Int", left, "Int", top, "UInt", 0x40CC0020)
+    DllCall("BitBlt", "Ptr", memoryDc, "Int", 0, "Int", 0, "Int", width, "Int", height, "Ptr", sourceDc, "Int", left, "Int", top, "UInt", 0x40CC0020)
     DllCall("SelectObject", "Ptr", memoryDc, "Ptr", previous)
     DllCall("gdiplus\GdipCreateBitmapFromHBITMAP", "Ptr", picture, "Ptr", 0, "Ptr*", &bitmap := 0)
     DllCall("DeleteObject", "Ptr", picture)
     DllCall("DeleteDC", "Ptr", memoryDc)
-    DllCall("ReleaseDC", "Ptr", 0, "Ptr", screenDc)
     return ClipboardImage._take(bitmap)
   }
 

@@ -11,6 +11,7 @@
 #Include ..\plugins\Clipboard\ScreenshotThumb.ahk
 #Include ..\plugins\Clipboard\Windows\DataProtection.ahk
 #Include ..\plugins\Clipboard\Windows\ClipboardImage.ahk
+#Include ..\plugins\Clipboard\Windows\RegionWindow.ahk
 #Include ..\plugins\Clipboard\ClipboardImages.ahk
 #Include ..\plugins\Clipboard\ImageExports.ahk
 
@@ -282,6 +283,55 @@ class ClipboardTests {
       Yunit.assert(ScreenshotThumb.Remaining(6000, false, tick) = 6000 - tick && ScreenshotThumb.Remaining(6000, true, tick) = 6000)
       ; After the pointer leaves, the preview stays a moment.
       Yunit.assert(ScreenshotThumb.Remaining(100, true, tick) = ScreenshotThumb.LEAVE_MS && ScreenshotThumb.Remaining(100, false, tick) <= 0)
+   }
+
+   RegionOfADragStaysInsideTheScreens() {
+      screens := {left: -1920, top: 0, right: 1920, bottom: 1080}
+      region := RegionSelect.Between(400, 250, -100, 50, screens)
+      Yunit.assert(region.Left = -100 && region.Top = 50 && region.Width = 500 && region.Height = 200 && RegionSelect.Label(region) == "500 x 200")
+      region := RegionSelect.Between(1800, 1000, 5000, 5000, screens)
+      Yunit.assert(region.Left = 1800 && region.Top = 1000 && region.Width = 120 && region.Height = 80)
+      region := RegionSelect.Between(-5000, -5, -1900, 30, screens)
+      Yunit.assert(region.Left = -1920 && region.Top = 0 && region.Width = 20 && region.Height = 30)
+      ; A click, a thin drag and a drag outside of the screens take no picture.
+      Yunit.assert(!RegionSelect.Between(10, 10, 10, 10, screens) && !RegionSelect.Between(10, 10, 12, 300, screens) && !RegionSelect.Between(10, 10, 300, 12, screens) && !RegionSelect.Between(3000, 10, 4000, 500, screens))
+      Yunit.assert(RegionSelect.Between(10, 10, 13, 13, screens).Width = 3)
+   }
+
+   RegionSizeTextStaysNearTheRegion() {
+      screens := {left: -1920, top: 0, right: 1920, bottom: 1080}
+      place := RegionSelect.LabelPlace({Left: 100, Top: 50, Width: 300, Height: 200}, 90, 24, screens)
+      Yunit.assert(place.Left = 100 && place.Top = 256)
+      ; No room under the region: above it. No room above it too: inside it.
+      place := RegionSelect.LabelPlace({Left: 100, Top: 700, Width: 300, Height: 370}, 90, 24, screens)
+      Yunit.assert(place.Left = 100 && place.Top = 670)
+      place := RegionSelect.LabelPlace({Left: 1900, Top: 0, Width: 20, Height: 1080}, 90, 24, screens)
+      Yunit.assert(place.Left = 1830 && place.Top = 6)
+      Yunit.assert(RegionSelect.LabelPlace({Left: -1920, Top: 10, Width: 5, Height: 5}, 90, 24, screens).Left = -1920)
+   }
+
+   ; The window is not on the screen here. It gets the mouse messages by post.
+   RegionWindowGivesThePictureOfADrag() {
+      drag(lastMessage) {
+         answer := {Picture: "none"}
+         window := RegionWindow((picture) => answer.Picture := picture, false)
+         if (!window.IsOpen)
+            return "not open"
+         ; WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_MOUSEMOVE, then the last message. The place is in the window: x in the low word.
+         for step in [[0x200, 40, 30], [0x201, 40, 30], [0x200, 140, 90], [lastMessage, 140, 90]]
+            DllCall("PostMessageW", "Ptr", window.Hwnd, "UInt", step[1], "Ptr", 0, "Ptr", step[3] << 16 | step[2])
+         loop 200 {
+            if (answer.Picture != "none")
+               break
+            Sleep(10)
+         }
+         window.Cancel()
+         return answer.Picture
+      }
+      picture := drag(0x202)
+      Yunit.assert(IsObject(picture) && picture.Width = 100 && picture.Height = 60 && picture.Bytes.Size > 0, IsObject(picture) ? picture.Width " x " picture.Height : String(picture))
+      ; WM_RBUTTONUP: the user gives up.
+      Yunit.assert(drag(0x205) = 0)
    }
 
    WindowsEncryptsAndHashes() {
