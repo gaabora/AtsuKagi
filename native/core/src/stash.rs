@@ -236,6 +236,11 @@ pub trait StashDesk {
     fn move_to(&self, id: WindowId, frame: Rect);
     /// Moves the window from its place to the frame in this time, in step with the screen. The call returns at the end.
     fn glide(&self, id: WindowId, frame: Rect, milliseconds: u64);
+    /// The user pulls a revealed window along its edge. A desk can show a colored frame there in place of the window; `end_drag` takes it away, and the window comes with `move_to`.
+    fn drag_to(&self, id: WindowId, frame: Rect) {
+        self.move_to(id, frame);
+    }
+    fn end_drag(&self) {}
     fn border(&self, id: WindowId, frame: Rect) -> Border;
     /// All monitors, and the place of the main one in the list.
     fn screens(&self) -> (Vec<Screen>, usize);
@@ -659,7 +664,7 @@ impl Stash {
         self.set_revealed_frame(place, moved, None);
         pull.inward = if goes_inward { inward.min(self.settings.handle.drag_distance.max(1)) } else { 0 };
         if goes_along && pull.was_revealed {
-            self.desk.move_to(pull.window, moved);
+            self.desk.drag_to(pull.window, moved);
         }
         self.show_pulled_handle(place, pull.inward);
         self.pull = Some(pull);
@@ -668,6 +673,7 @@ impl Stash {
     /// The end of a press: a full pull gives the window back, a click shows or hides it, and a pull along the edge keeps the new place.
     pub fn release(&mut self) {
         let Some(pull) = self.pull.take() else { return };
+        self.desk.end_drag();
         let Some(place) = self.place(pull.window) else { return };
         let id = pull.window;
         if pull.inward >= self.settings.handle.drag_distance.max(1) {
@@ -904,6 +910,12 @@ mod tests {
             self.done.borrow_mut().push(format!("glide {id}"));
             self.frames.borrow_mut().insert(id, frame);
         }
+        fn drag_to(&self, id: WindowId, frame: Rect) {
+            self.done.borrow_mut().push(format!("drag {id} {}", frame.top));
+        }
+        fn end_drag(&self) {
+            self.done.borrow_mut().push("end drag".to_string());
+        }
         fn border(&self, _id: WindowId, _frame: Rect) -> Border {
             BORDER
         }
@@ -1044,6 +1056,20 @@ mod tests {
         stash.release();
         assert!(stash.is_empty() && !desk.is_minimized(1));
         assert_eq!(desk.frame(1), Some(rect(-7, 433, 814, 607)));
+    }
+
+    #[test]
+    fn a_revealed_window_gets_its_new_place_at_the_end_of_a_pull() {
+        let (desk, mut stash) = stash_with(&[(1, rect(400, 200, 814, 607)), (2, rect(0, 0, 500, 500))]);
+        stash.stash(Some(1), Edge::Left).unwrap();
+        stash.reveal(1, RevealMode::Handle);
+        desk.done.borrow_mut().clear();
+        stash.press(1, (5, 500));
+        stash.pull_to((7, 600));
+        assert_eq!(desk.frame(1), Some(rect(-7, 200, 814, 607)), "the desk shows only a frame");
+        stash.release();
+        assert_eq!((desk.frame(1), stash.windows()[0].revealed), (Some(rect(-7, 300, 814, 607)), true));
+        assert_eq!(*desk.done.borrow(), ["drag 1 300", "end drag"]);
     }
 
     #[test]

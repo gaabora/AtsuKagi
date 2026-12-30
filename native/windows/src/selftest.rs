@@ -673,6 +673,14 @@ fn check_region(lines: &mut Vec<String>) -> bool {
     passed
 }
 
+/// The colored frame of the stash moves in place of the test window, and the window comes back to its place.
+fn check_stash_ghost(lines: &mut Vec<String>, window: WindowId) -> bool {
+    let Some(before) = WindowsControl.frame(window) else { return check(lines, "stash: the test window has a frame", false, String::new()) };
+    let result = crate::stash_window::check_ghost(window, Rect { left: before.left + 30, ..before });
+    let _ = WindowsControl.set_frame(window, before);
+    check(lines, "stash: a colored frame moves in place of the window", result.is_ok(), format!("{result:?}"))
+}
+
 fn check_notices(lines: &mut Vec<String>) -> bool {
     use haribol_core::notice::Notices;
     use haribol_core::text_locale::LayoutControl;
@@ -1076,6 +1084,7 @@ pub fn run_windows() -> (Vec<String>, bool) {
     passed &= check_drag(&mut lines, window);
     passed &= check_resize_dialog(&mut lines, window);
     passed &= check_workspaces(&mut lines, window);
+    passed &= check_stash_ghost(&mut lines, window);
     passed &= check_guard(&mut lines);
     passed &= check_border(&mut lines, window);
     passed &= check_notices(&mut lines);

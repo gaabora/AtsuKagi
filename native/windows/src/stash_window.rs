@@ -3,6 +3,7 @@
 //! All of it works on one own thread, so an animation or a wait for a window does not hold the hotkeys back.
 
 use crate::api::*;
+use crate::drag_feedback::Layer;
 use crate::input_api::{GetAsyncKeyState, GetCurrentThreadId, PostThreadMessageW, WM_LBUTTONDOWN, WM_QUIT, WM_RBUTTONUP};
 use crate::paint::Canvas;
 use crate::paint_api::{ShowWindow, SS_NOTIFY, WS_EX_LAYERED_STYLE, WS_EX_TOPMOST_STYLE, WS_POPUP};
@@ -60,8 +61,18 @@ pub struct HandleLook {
     pub color: u32,
     pub grip_color: u32,
     pub opacity: u8,
+    /// With `ShowWindowContent` off a colored frame moves in place of the window, and the window comes at the end.
+    pub ghost: Option<GhostLook>,
     /// `window-colors.ini`: the colors that the user gave to programs. The AutoHotkey version writes it.
     pub colors_file: PathBuf,
+}
+
+/// The colored frame that moves in place of a window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GhostLook {
+    /// For handles of one fixed color. Else the frame has the color of its window.
+    pub color: u32,
+    pub opacity: u8,
 }
 
 /// All settings of the stash.
@@ -95,6 +106,7 @@ impl StashOptions {
             color: color("HandleColor", 0xFF2D55),
             grip_color: color("HandleGripColor", 0x202020),
             opacity: number("HandleOpacity", 245, 0, 255) as u8,
+            ghost: (!flag("ShowWindowContent", true)).then(|| GhostLook { color: color("OverlayColor", 0x6B8AFD), opacity: number("OverlayOpacity", 210, 20, 255) as u8 }),
             colors_file,
         };
         StashOptions { settings, look, poll_ms: number("PollInterval", 50, 20, 250) as u64, blocked_classes: Vec::new() }
@@ -108,12 +120,19 @@ struct Handle {
     shown: Option<(Rect, u8)>,
 }
 
+/// The window of the colored frame, with the size and the color of its last picture.
+struct Ghost {
+    layer: Layer,
+    shown: Option<(i32, i32, u32)>,
+}
+
 /// The desktop of the stash. It lives on the stash thread.
 struct Desk {
     look: RefCell<HandleLook>,
     size: Cell<HandleSize>,
     windows: WindowsWorkspaceWindows,
     handles: RefCell<HashMap<WindowId, Handle>>,
+    ghost: RefCell<Option<Ghost>>,
     /// The opacity that a window had before it became unseen.
     seen: RefCell<HashMap<WindowId, Option<u8>>>,
     started: Instant,
@@ -127,12 +146,47 @@ fn wait_until(is_done: impl Fn() -> bool) {
 }
 
 impl Desk {
+    fn new(look: HandleLook, size: HandleSize) -> Desk {
+        Desk { look: RefCell::new(look), size: Cell::new(size), windows: WindowsWorkspaceWindows::default(), handles: RefCell::default(), ghost: RefCell::default(), seen: RefCell::default(), started: Instant::now() }
+    }
+
     fn color_of(&self, id: WindowId) -> u32 {
         let look = self.look.borrow();
         if look.is_fixed {
             return look.color;
         }
         crate::window_colors::color_of(&look.colors_file, id)
+    }
+
+    /// Shows the colored frame of a window here. False when the window itself moves.
+    fn show_ghost(&self, id: WindowId, frame: Rect) -> bool {
+        let Some(look) = self.look.borrow().ghost else { return false };
+        if frame.width <= 0 || frame.height <= 0 {
+            return true;
+        }
+        let mut ghost = self.ghost.borrow_mut();
+        let ghost = ghost.get_or_insert_with(|| Ghost { layer: Layer::new(), shown: None });
+        // The color is read once for each move: it is in a file.
+        if let Some((width, height, _)) = ghost.shown {
+            if (width, height) == (frame.width, frame.height) {
+                unsafe { SetWindowPos(ghost.layer.hwnd, HWND_TOPMOST, frame.left, frame.top, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE) };
+                return true;
+            }
+        }
+        let color = ghost.shown.map_or_else(|| if self.look.borrow().is_fixed { look.color } else { self.color_of(id) }, |shown| shown.2);
+        let canvas = Canvas::new(frame.width, frame.height);
+        canvas.clear();
+        canvas.fill_round(0.0, 0.0, f64::from(frame.width), f64::from(frame.height), 8.0, 0xFF00_0000 | color);
+        ghost.layer.show(&canvas, frame.left, frame.top, look.opacity);
+        ghost.shown = Some((frame.width, frame.height, color));
+        true
+    }
+
+    fn hide_ghost(&self) {
+        if let Some(ghost) = self.ghost.borrow_mut().as_mut() {
+            ghost.layer.hide();
+            ghost.shown = None;
+        }
     }
 
     fn window_of(&self, handle: Hwnd) -> Option<WindowId> {
@@ -229,8 +283,16 @@ impl StashDesk for Desk {
             let share = (began.elapsed().as_secs_f64() * 1000.0 / milliseconds.max(1) as f64).min(1.0);
             // Fast at the start and slow at the end.
             let eased = 1.0 - (1.0 - share).powi(3);
-            self.move_to(id, Rect { left: between(start.left, frame.left, eased), top: between(start.top, frame.top, eased), width: between(start.width, frame.width, eased), height: between(start.height, frame.height, eased) });
+            let step = Rect { left: between(start.left, frame.left, eased), top: between(start.top, frame.top, eased), width: between(start.width, frame.width, eased), height: between(start.height, frame.height, eased) };
+            let is_ghost = self.show_ghost(id, step);
+            if !is_ghost {
+                self.move_to(id, step);
+            }
             if share >= 1.0 || !self.exists(id) {
+                if is_ghost {
+                    self.move_to(id, frame);
+                    self.hide_ghost();
+                }
                 return;
             }
             // One step for each picture of the screen.
@@ -238,6 +300,16 @@ impl StashDesk for Desk {
                 std::thread::sleep(Duration::from_millis(8));
             }
         }
+    }
+
+    fn drag_to(&self, id: WindowId, frame: Rect) {
+        if !self.show_ghost(id, frame) {
+            self.move_to(id, frame);
+        }
+    }
+
+    fn end_drag(&self) {
+        self.hide_ghost();
     }
 
     fn border(&self, id: WindowId, frame: Rect) -> Border {
@@ -398,7 +470,7 @@ enum Order {
 }
 
 fn run(mut options: StashOptions, orders: mpsc::Receiver<Order>) {
-    let desk = Rc::new(Desk { look: RefCell::new(options.look.clone()), size: Cell::new(options.settings.handle), windows: WindowsWorkspaceWindows::default(), handles: RefCell::default(), seen: RefCell::default(), started: Instant::now() });
+    let desk = Rc::new(Desk::new(options.look.clone(), options.settings.handle));
     let mut stash = Stash::new(desk.clone(), options.settings);
     let (mut screens, mut screens_changed_at) = (desk.screens().0, None::<Instant>);
     let mut message = Message::default();
@@ -541,6 +613,27 @@ impl Drop for StashWindows {
     }
 }
 
+/// For the self test, with `ShowWindowContent` off: a pull shows the colored frame and leaves the window, and a move ends with the window at its new place and without the frame. The text says what was wrong.
+pub(crate) fn check_ghost(id: WindowId, frame: Rect) -> Result<(), String> {
+    let options = StashOptions::read(|name| (name == "ShowWindowContent").then(|| "0".to_string()), PathBuf::new());
+    let desk = Desk::new(options.look, options.settings.handle);
+    let before = desk.frame(id);
+    let ghost_place = || desk.ghost.borrow().as_ref().filter(|ghost| unsafe { IsWindowVisible(ghost.layer.hwnd) } != 0).and_then(|ghost| desk.frame(ghost.layer.hwnd as WindowId));
+    for step in [Rect { top: frame.top + 20, ..frame }, frame] {
+        desk.drag_to(id, step);
+        if ghost_place() != Some(step) || desk.frame(id) != before {
+            return Err(format!("a pull to {step:?}: the frame is at {:?}, the window at {:?}", ghost_place(), desk.frame(id)));
+        }
+    }
+    desk.end_drag();
+    let left = ghost_place();
+    desk.glide(id, frame, 120);
+    if left.is_some() || ghost_place().is_some() || desk.frame(id) != Some(frame) {
+        return Err(format!("after the pull the frame is at {left:?}; after the move it is at {:?}, the window at {:?}", ghost_place(), desk.frame(id)));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -561,6 +654,10 @@ mod tests {
         assert_eq!((options.settings.animation_ms, options.settings.handle.length, options.settings.handle.thickness, options.poll_ms), (90, 160, 14, 100));
         assert_eq!((options.look.is_fixed, options.look.color, options.look.grip_color, options.look.opacity), (false, 0xED3DF8, 0x202020, 245));
         assert_eq!((options.settings.hover_tolerance, options.settings.lock_pull_axis, options.settings.shift_focus, options.settings.settle_ms), (64, false, true, 200));
+        // Without the content of the window a colored frame moves, with the defaults of the AutoHotkey version.
+        assert_eq!(options.look.ghost, None);
+        let ghost = StashOptions::read(|name| (name == "ShowWindowContent").then(|| "0".to_string()), PathBuf::new()).look.ghost;
+        assert_eq!(ghost, Some(GhostLook { color: 0x6B8AFD, opacity: 210 }));
         let still = StashOptions::read(|name| (name == "AnimateTransitions").then(|| "0".to_string()), PathBuf::new());
         assert_eq!(still.settings.animation_ms, 0);
     }
