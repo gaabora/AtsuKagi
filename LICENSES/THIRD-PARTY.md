@@ -58,6 +58,16 @@ Icons for the settings navigation and the action categories of the new settings 
 | lucide/square-mouse-pointer.svg | src/icon-assets.json, key lucide:square-mouse-pointer | b4c2aa57 |
 | lucide/palette.svg | not from KoMandir: the Lucide icon "palette" (shapes of icons/palette.svg of Lucide), in the same form as the files above | - |
 
+## plugins/Clipboard/ui/dist/editor.js
+
+The built page of the screenshot editor has the code of one drawing library in it. The source of the library is not in the repository: `bun install` in `plugins/Clipboard/ui` gets it.
+
+### Konva
+
+- Source project: Konva, https://github.com/konvajs/konva, npm package `konva` version 10.14.0 (pinned in `plugins/Clipboard/ui/package.json`). Only the core and the shapes Arrow, Circle, Image, Line, Rect, Text and Transformer are in the build.
+- License: MIT, see [MIT.txt](MIT.txt). The copyright lines of that file are the ones of Konva.
+- Authors: Eric Rowell (KineticJS, 2011 - 2013), Anton Lavrenov (Konva, 2014 - present).
+
 ## Other third-party code with its own license file
 
 These folders keep the license file that came with them, because the folder is the original package. They are listed here so this file is complete.

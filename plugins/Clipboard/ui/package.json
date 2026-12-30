@@ -13,6 +13,7 @@
     "@karatala/ui-rachana": "file:../../../vendor/shared/packages/ui-rachana",
     "@karatala/ui-theme": "file:../../../vendor/shared/packages/ui-theme",
     "@mdi/js": "7.4.47",
+    "konva": "10.14.0",
     "svelte": "5.57.3"
   },
   "devDependencies": {
