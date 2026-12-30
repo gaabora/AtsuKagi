@@ -5,6 +5,7 @@
   import { onMount } from "svelte";
   import { listen, send, sendResult, type ResultUse } from "./host.ts";
   import { icons, lineIcons } from "./icons.ts";
+  import { cropFor, modeOf, modesOf, type AreaMode, type Frame } from "./model/frame.ts";
   import { pushed, redone, startHistory, undone } from "./model/history.ts";
   import { shortcutKey } from "./model/keys.ts";
   import { emptyPicture, exportArea, fitZoom, withChanged, withoutShape, withShape, zoomStep, type Picture } from "./model/picture.ts";
@@ -27,6 +28,12 @@
   const toolKeys: Record<string, Tool> = { v: "select", a: "arrow", r: "rect", t: "text", n: "step", m: "marker", b: "cover", c: "crop" };
   const sizeOptions = sizes.map((size, idx) => ({ value: `${size}`, label: ["Thin", "Medium", "Thick"][idx], path: lineIcons[idx] }));
   const zoomOptions = [{ value: "fit", label: "Fit the window (Ctrl+0)", path: icons.fit }, { value: "actual", label: "100 % (Ctrl+1)", text: "1:1" }];
+  const areaLooks: Record<AreaMode, { label: string; path: string }> = {
+    chosen: { label: "The part of the screenshot", path: icons.areaChosen },
+    window: { label: "The window", path: icons.areaWindow },
+    monitor: { label: "The monitor", path: icons.areaMonitor },
+    screen: { label: "The whole screen. The crop tool (C) then takes a new region", path: icons.areaScreen },
+  };
   const colorNames: Record<string, string> = { "#e5484d": "Red", "#f76b15": "Orange", "#ffc53d": "Yellow", "#30a46c": "Green", "#3e63dd": "Blue", "#ffffff": "White", "#111111": "Black" };
 
   let history = $state.raw(startHistory<Picture>(emptyPicture));
@@ -36,6 +43,8 @@
   let image = $state.raw<HTMLImageElement | null>(null);
   /** The id of the clipboard entry of the picture. */
   let entryId = $state("");
+  /** Set while Haribol! still has the full picture of the screen: the picture is that full picture, and the screenshot is a crop of it. */
+  let frame = $state.raw<Frame | null>(null);
   let zoomMode = $state<"fit" | "actual" | "custom">("fit");
   let customZoom = $state(1);
   let room = $state({ width: 0, height: 0 });
@@ -53,6 +62,8 @@
   const area = $derived(exportArea(picture, imageSize));
   const zoom = $derived(zoomMode === "fit" ? fitZoom(room, area) : zoomMode === "actual" ? 1 : customZoom);
   const selected = $derived(picture.shapes.find(shape => shape.id === selectedId));
+  const areaOptions = $derived(frame && image ? modesOf(frame, imageSize).map(mode => ({ value: mode, ...areaLooks[mode] })) : []);
+  const areaMode = $derived(frame && image ? modeOf(picture.crop, frame, imageSize) : null);
 
   onMount(() => {
     view = new PictureView(canvasHolder!, { change: apply, select, editText: startText });
@@ -61,7 +72,7 @@
     // A listener of Svelte for the wheel cannot stop the scroll.
     viewport!.addEventListener("wheel", onWheel, { passive: false });
     listen(message => {
-      if (message.type === "picture") loadPicture(message.id, message.url);
+      if (message.type === "picture") loadPicture(message.id, message.url, message.frame);
       else if (message.type === "clear") reset();
       else if (message.type === "notice") showNotice(message.text);
     });
@@ -77,16 +88,28 @@
   });
 
   /** The same entry again keeps the shapes: the user closed the window and opened it again. */
-  function loadPicture(id: string, url: string): void {
+  function loadPicture(id: string, url: string, nextFrame?: Frame): void {
     if (image && id === entryId) return;
     const next = new Image();
-    next.onload = () => { reset(); entryId = id; image = next; };
+    next.onload = () => {
+      reset(); entryId = id; image = next; frame = nextFrame ?? null;
+      // The full picture of the screen starts with the screenshot as its crop. This first crop is not a step of the undo history.
+      if (nextFrame) history = startHistory<Picture>({ shapes: [], crop: cropFor("chosen", nextFrame, { width: next.naturalWidth, height: next.naturalHeight }) ?? null });
+    };
     next.src = url;
+  }
+
+  /** Changes the part of the screen that the result has. The shapes stay at their places on the screen. */
+  function setArea(mode: AreaMode): void {
+    if (!frame || !image) return;
+    commitText();
+    const crop = cropFor(mode, frame, imageSize);
+    if (crop !== undefined) apply({ ...picture, crop });
   }
 
   function reset(): void {
     history = startHistory<Picture>(emptyPicture);
-    image = null; entryId = ""; selectedId = null; textEdit = null; zoomMode = "fit"; tool = "arrow";
+    image = null; entryId = ""; frame = null; selectedId = null; textEdit = null; zoomMode = "fit"; tool = "arrow";
   }
 
   function showNotice(text: string): void {
@@ -214,6 +237,7 @@
       <Button variant="icon" filled={false} label="Delete the selected shape (Del)" disabled={!selected} onclick={removeSelected}><Icon path={icons.remove} size={18} /></Button>
       {#if picture.crop}<Button variant="icon" filled={false} label="Remove the crop" onclick={() => apply({ ...picture, crop: null })}><Icon path={icons.noCrop} size={18} /></Button>{/if}
     </span>
+    {#if areaOptions.length > 1}<SegmentedControl label="Part of the screen" options={areaOptions} value={areaMode} toolbar arrowKeys={false} onChange={setArea} />{/if}
     <span class="space"></span>
     <SegmentedControl label="Zoom" options={zoomOptions} value={zoomMode === "custom" ? null : zoomMode} toolbar arrowKeys={false} onChange={value => zoomMode = value === "actual" ? "actual" : "fit"} />
     <span class="group">

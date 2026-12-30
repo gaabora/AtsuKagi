@@ -1,10 +1,13 @@
 // Messages between the editor page and ClipboardEditor.ahk. The page gets no host function.
 // A result picture goes to Haribol! as one text, not as JSON, because a large picture in JSON is slow to read there: "png|<what>|<Base64 of the PNG file>".
 
+import { frameOf, type Frame } from "./model/frame.ts";
+
 /** done: store the result and close. copy: store the result, the window stays. saveAs: ask for a file name and write the file. */
 export type ResultUse = "done" | "copy" | "saveAs";
 export type ToHost = { type: "ready" } | { type: "close" };
-export type FromHost = { type: "picture"; id: string; url: string } | { type: "clear" } | { type: "notice"; text: string };
+/** With frame, url is the full picture of the screen, and frame says which part of it is the screenshot. */
+export type FromHost = { type: "picture"; id: string; url: string; frame?: Frame } | { type: "clear" } | { type: "notice"; text: string };
 
 type WebView = { postMessage(message: unknown): void; addEventListener(name: "message", listener: (event: { data: unknown }) => void): void };
 
@@ -31,7 +34,7 @@ const text = (value: unknown) => value === undefined || value === null ? "" : St
 export function converted(data: unknown): FromHost | undefined {
   const raw = data && typeof data === "object" ? data as Record<string, unknown> : {};
   switch (raw.type) {
-    case "picture": return text(raw.url).startsWith(PNG_START) ? { type: "picture", id: text(raw.id), url: text(raw.url) } : undefined;
+    case "picture": return text(raw.url).startsWith(PNG_START) ? { type: "picture", id: text(raw.id), url: text(raw.url), frame: frameOf(raw.frame) } : undefined;
     case "clear": return { type: "clear" };
     case "notice": return { type: "notice", text: text(raw.text) };
   }
