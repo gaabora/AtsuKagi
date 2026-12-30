@@ -9,7 +9,7 @@
 
 use haribol_core::actions::ActionRegistry;
 use haribol_core::config::Ini;
-use haribol_core::auto_layout::{AutoLayout, AutoLayoutSettings};
+use haribol_core::auto_layout::{AutoLayout, AutoLayoutSettings, CHECK_WAITS_MS};
 use haribol_core::automations::{Automations, AutomationsModule};
 use haribol_core::brightness::{self, BrightnessModule};
 use haribol_core::clipboard::ClipboardSettings;
@@ -996,10 +996,24 @@ fn run() -> Result<bool, String> {
                 }
                 // The windows of Haribol keep their layout. When the focus is already in another window, that window has its own message.
                 match auto_layout.as_mut().filter(|_| !is_suspended && space_windows.foreground() == Some(id) && space_windows.process_of(id) != std::process::id()) {
-                    Some(auto_layout) => auto_layout.on_window(id, &WindowsReader),
+                    Some(auto_layout) => auto_layout.on_window(id, &WindowsReader).map(|()| {
+                        let check_sender = quick_sender.clone();
+                        std::thread::spawn(move || {
+                            let mut waited = 0;
+                            for wait in CHECK_WAITS_MS {
+                                std::thread::sleep(Duration::from_millis(wait - waited));
+                                waited = wait;
+                                let _ = check_sender.send(InputMessage::LayoutCheck(id));
+                            }
+                        });
+                    }),
                     None => Ok(()),
                 }
             }
+            InputMessage::LayoutCheck(id) => match auto_layout.as_mut().filter(|_| !is_suspended && space_windows.foreground() == Some(id) && space_windows.process_of(id) != std::process::id()) {
+                Some(auto_layout) => auto_layout.on_check(id, &WindowsReader),
+                None => Ok(()),
+            },
             InputMessage::TitleChanged(id) => {
                 switcher.borrow_mut().on_title_changed(id);
                 rules.borrow_mut().note_title(id, &WindowsReader);

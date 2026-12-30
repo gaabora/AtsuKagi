@@ -13,6 +13,8 @@ use std::rc::Rc;
 
 /// After a pause this long the next letter shows the tip again.
 const TYPING_PAUSE_MS: u64 = 5000;
+/// The waits from a change of the window to each new look at its layout, in milliseconds. By default Windows has one layout for all windows and can carry the layout of the last window over after the new window is active, so the first look can come too early.
+pub const CHECK_WAITS_MS: [u64; 3] = [60, 180, 400];
 
 /// The settings of `[TextLocaleManager]`: `DefaultLayout`, `LayoutRules` and `ShowTypingTip`.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -95,6 +97,11 @@ impl AutoLayout {
     /// A window became active. It gets the layout of its rule, each time.
     pub fn on_window(&mut self, id: WindowId, reader: &dyn WindowReader) -> Result<(), String> {
         self.typed_at = None;
+        self.on_check(id, reader)
+    }
+
+    /// A short time later the window is still active. The backend calls it after each of `CHECK_WAITS_MS`, so a layout that Windows changed late is corrected.
+    pub fn on_check(&mut self, id: WindowId, reader: &dyn WindowReader) -> Result<(), String> {
         if !self.settings.has_rules() || matches(&self.system, id, reader) {
             return Ok(());
         }
@@ -210,6 +217,20 @@ mod tests {
         layouts.asked.borrow_mut().clear();
         auto.on_window(2, &Desk).unwrap();
         assert_eq!(*layouts.asked.borrow(), [0x0409]);
+    }
+
+    #[test]
+    fn a_layout_that_windows_changes_late_is_corrected() {
+        let (layouts, notices, mut auto) = started(settings("ENG", r#"[{"window":"exe:Telegram.exe","layout":"RUS"}]"#));
+        auto.on_window(2, &Desk).unwrap();
+        assert!(layouts.asked.borrow().is_empty(), "the window looks right at first");
+        auto.on_typing(1000, false);
+        layouts.current.set(0x0419_0419);
+        auto.on_check(2, &Desk).unwrap();
+        auto.on_check(2, &Desk).unwrap();
+        assert_eq!(*layouts.asked.borrow(), [0x0409], "one request, and none when the layout is right");
+        auto.on_typing(1100, false);
+        assert_eq!(notices.0.borrow().len(), 1, "a check is no new window for the tip");
     }
 
     #[test]

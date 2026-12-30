@@ -48,6 +48,8 @@ pub enum InputMessage {
     CaptureEnded(bool),
     /// A window got the focus.
     Foreground(WindowId),
+    /// A short time after that: is the keyboard layout of this window still right?
+    LayoutCheck(WindowId),
     /// A top-level window got a new title.
     TitleChanged(WindowId),
     /// A top-level window appeared, also one that is shown only for a moment.
