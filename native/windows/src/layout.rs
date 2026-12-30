@@ -5,7 +5,7 @@
 use crate::api::{Hwnd, NativeRect};
 use crate::window_api::Point;
 use haribol_core::descriptions::Layouts;
-use haribol_core::text_locale::{layout_name, InstalledLayout, LayoutControl, TextLayout};
+use haribol_core::text_locale::{layout_name, InstalledLayout, LayoutControl};
 
 #[repr(C)]
 struct GuiThreadInfo {
@@ -33,11 +33,19 @@ extern "system" {
     fn GetWindowThreadProcessId(hwnd: Hwnd, process_id: *mut u32) -> u32;
     fn GetKeyboardLayout(thread_id: u32) -> isize;
     fn ClientToScreen(hwnd: Hwnd, point: *mut Point) -> i32;
+    fn MapVirtualKeyExW(code: u32, kind: u32, layout: isize) -> u32;
+    fn ToUnicodeEx(key: u32, scan: u32, state: *const u8, buffer: *mut u16, size: i32, flags: u32, layout: isize) -> i32;
 }
 
 const HKEY_CURRENT_USER: isize = 0x8000_0001u32 as i32 as isize;
 const KEY_READ: u32 = 0x0002_0019;
 const LOCALE_SENGLISHLANGUAGENAME: u32 = 0x1001;
+/// The keys with letters and signs, by their scan code: the row of the digits, the three rows of letters, and the key beside the left Shift that only some keyboards have. That one is the last, because its signs are often on another key too.
+const SIGN_KEYS: [std::ops::RangeInclusive<u32>; 5] = [0x29..=0x29, 0x02..=0x0D, 0x10..=0x1B, 0x1E..=0x28, 0x2B..=0x35];
+const EXTRA_KEY: u32 = 0x56;
+const MAPVK_VSC_TO_VK_EX: u32 = 3;
+/// `ToUnicodeEx` does not touch the state of the keyboard, so a dead key of the user stays. Windows 10 1607 and newer.
+const KEEP_STATE: u32 = 4;
 const SMTO_ABORTIFHUNG: u32 = 2;
 const ERROR_ACCESS_DENIED: u32 = 5;
 const ERROR_NO_MORE_ITEMS: i32 = 259;
@@ -117,6 +125,23 @@ fn loaded_layouts() -> Vec<isize> {
     layouts[..count].to_vec()
 }
 
+/// The sign of a key in a loaded layout. A dead key gives its accent. None: the key has no sign, or more than one.
+fn sign_of(scan: u32, has_shift: bool, layout: isize) -> Option<char> {
+    let (mut state, mut buffer) = ([0u8; 256], [0u16; 8]);
+    if has_shift {
+        state[0x10] = 0x80;
+    }
+    let count = unsafe {
+        let key = MapVirtualKeyExW(scan, MAPVK_VSC_TO_VK_EX, layout);
+        if key == 0 {
+            return None;
+        }
+        ToUnicodeEx(key, scan, state.as_ptr(), buffer.as_mut_ptr(), buffer.len() as i32, KEEP_STATE, layout)
+    };
+    let mut signs = char::decode_utf16(buffer[..count.unsigned_abs().min(8) as usize].iter().copied()).map_while(Result::ok);
+    signs.next().filter(|sign| signs.next().is_none() && !sign.is_control())
+}
+
 fn language_name(language: u16) -> String {
     let mut name = [0u16; 128];
     let length = unsafe { GetLocaleInfoW(u32::from(language), LOCALE_SENGLISHLANGUAGENAME, name.as_mut_ptr(), name.len() as i32) };
@@ -133,14 +158,16 @@ pub(crate) fn language_code(layout: u32) -> String {
 
 /// The layouts that the user can choose for an action in the settings window: only those that Haribol can switch to.
 pub fn choices() -> Layouts {
-    let languages: Vec<u16> = WindowsLayouts.installed().iter().filter(|layout| layout.is_usable).filter_map(|layout| u32::from_str_radix(&layout.identifier, 16).ok()).map(|identifier| (identifier & 0xFFFF) as u16).collect();
+    let languages: Vec<u16> = WindowsLayouts.installed().iter().filter(|layout| layout.is_usable).filter_map(InstalledLayout::language).collect();
     let label = |language: u16, name: &str| format!("{} ({name})", language_name(language));
-    let keyboard = languages.iter().map(|language| {
-        let name = layout_name(u32::from(*language));
-        (name.clone(), label(*language, &name))
-    });
-    let text = [("EN", TextLayout::En), ("RU", TextLayout::Ru)].into_iter().filter(|(_, layout)| languages.contains(&layout.language()));
-    Layouts { keyboard: keyboard.collect(), text: text.map(|(name, layout)| (name.to_string(), label(layout.language(), name))).collect(), voices: Vec::new() }
+    let list = |name_of: fn(u16) -> String| languages.iter().map(|language| (name_of(*language), label(*language, &name_of(*language)))).collect();
+    // EN and RU are the names of the AutoHotkey version, which knows only these two for a text.
+    let text_name = |language: u16| match language {
+        0x0409 => "EN".to_string(),
+        0x0419 => "RU".to_string(),
+        other => layout_name(u32::from(other)),
+    };
+    Layouts { keyboard: list(|language| layout_name(u32::from(language))), text: list(text_name), voices: Vec::new() }
 }
 
 pub struct WindowsLayouts;
@@ -215,6 +242,11 @@ impl LayoutControl for WindowsLayouts {
             InstalledLayout { identifier: identifier.clone(), is_usable }
         }).collect()
     }
+
+    fn signs(&self, language: u16) -> Vec<[Option<char>; 2]> {
+        let Some(layout) = loaded_layouts().into_iter().find(|layout| (*layout & 0xFFFF) as u16 == language) else { return Vec::new() };
+        SIGN_KEYS.into_iter().flatten().chain([EXTRA_KEY]).map(|scan| [sign_of(scan, false, layout), sign_of(scan, true, layout)]).collect()
+    }
 }
 
 #[cfg(test)]
@@ -225,6 +257,20 @@ mod tests {
     fn a_language_has_its_english_name() {
         assert_eq!((language_code(0x0409_0409).as_str(), language_code(0x0419_0419).as_str()), ("en", "ru"));
         assert_eq!((language_name(0x0409).as_str(), language_name(0x0419).as_str()), ("English", "Russian"));
+    }
+
+    /// Only for the layouts that this computer has.
+    #[test]
+    fn the_keys_of_a_loaded_layout_have_their_signs() {
+        let languages: Vec<u16> = loaded_layouts().into_iter().map(|layout| (layout & 0xFFFF) as u16).collect();
+        for (language, plain, shifted) in [(0x0409, "`1234567890-=qwertyuiop[]asdfghjkl;'\\zxcvbnm,./\\", "~!@#$%^&*()_+QWERTYUIOP{}ASDFGHJKL:\"|ZXCVBNM<>?|"), (0x0419, "ё1234567890-=йцукенгшщзхъфывапролджэ\\ячсмитьбю.\\", "Ё!\"№;%:?*()_+ЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭ/ЯЧСМИТЬБЮ,/")] {
+            if languages.iter().filter(|known| **known == language).count() == 1 {
+                let signs = WindowsLayouts.signs(language);
+                let row = |shift: usize| signs.iter().map(|key| key[shift].unwrap_or('-')).collect::<String>();
+                assert_eq!((row(0).as_str(), row(1).as_str()), (plain, shifted));
+            }
+        }
+        assert!(WindowsLayouts.signs(0).is_empty());
     }
 
     #[test]

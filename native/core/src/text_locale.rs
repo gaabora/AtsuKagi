@@ -6,6 +6,7 @@
 use crate::action_text::Param;
 use crate::actions::{Action, Module};
 use crate::notice::Notices;
+use crate::text_layout::{repair, KeySigns};
 use std::rc::Rc;
 
 /// Changes the keyboard layout of the program that has the keyboard. Each operating system has its own control.
@@ -22,6 +23,10 @@ pub trait LayoutControl {
     fn installed(&self) -> Vec<InstalledLayout> {
         Vec::new()
     }
+    /// The signs of the keys in the layout of a language: for each key its sign alone and with Shift. All layouts have the same keys in the same order. Empty: the system does not tell it.
+    fn signs(&self, _language: u16) -> Vec<[Option<char>; 2]> {
+        Vec::new()
+    }
 }
 
 /// A keyboard layout of the user.
@@ -31,6 +36,12 @@ pub struct InstalledLayout {
     pub identifier: String,
     /// False when the system cannot tell which loaded layout this one is, so Haribol cannot switch to it.
     pub is_usable: bool,
+}
+
+impl InstalledLayout {
+    pub fn language(&self) -> Option<u16> {
+        u32::from_str_radix(&self.identifier, 16).ok().map(|identifier| (identifier & 0xFFFF) as u16)
+    }
 }
 
 /// The short names of the layout languages, as `INPUT_LOCALES.LAYOUTS` of the AutoHotkey version has them.
@@ -57,11 +68,7 @@ pub fn describe_layouts(layouts: &[InstalledLayout]) -> String {
     let mut text = String::new();
     for layout in layouts {
         let value = u32::from_str_radix(&layout.identifier, 16).unwrap_or(0);
-        let support = match layout.identifier.as_str() {
-            "00000409" if layout.is_usable => "supported as EN",
-            "00000419" if layout.is_usable => "supported as RU",
-            _ => "unsupported",
-        };
+        let support = if layout.is_usable { "supported" } else { "unsupported" };
         text.push_str(&format!("{} (0x{} {value}) - {support}\n", layout_name(value & 0xFFFF), layout.identifier));
     }
     text
@@ -200,88 +207,32 @@ pub trait TextSelection {
     fn paste(&self, text: &str) -> Result<(), String>;
 }
 
-/// A layout that text can change into.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TextLayout {
-    En,
-    Ru,
-}
+/// The signs of EN and RU, key by key. The search of programs uses them, so it needs no backend.
+const EN_SIGNS: &str = "~#QWERTYUIOP{}ASDFGHJKLZXCVBNM<>`qwertyuiop[]asdfghjkl'zxcvbnm:\";,.@$^&|?/";
+const RU_SIGNS: &str = "Ё№ЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЯЧСМИТЬБЮёйцукенгшщзхъфывапролдэячсмитьЖЭжбю\";:?/,.";
 
-/// The signs of the two layouts, key by key. The groups go from the surest sign of a layout to the least sure, so the first sign that only one layout has tells the layout of a text.
-const EN_GROUPS: [&str; 4] = ["~#QWERTYUIOP{}ASDFGHJKLZXCVBNM<>`qwertyuiop[]asdfghjkl'zxcvbnm", ":\";,.", "@$^&|", "?/"];
-const RU_GROUPS: [&str; 4] = ["Ё№ЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЯЧСМИТЬБЮёйцукенгшщзхъфывапролдэячсмить", "ЖЭжбю", "\";:?/", ",."];
-
-impl TextLayout {
-    fn groups(self) -> [&'static str; 4] {
-        match self {
-            TextLayout::En => EN_GROUPS,
-            TextLayout::Ru => RU_GROUPS,
-        }
-    }
-
-    pub fn other(self) -> TextLayout {
-        match self {
-            TextLayout::En => TextLayout::Ru,
-            TextLayout::Ru => TextLayout::En,
-        }
-    }
-
-    /// The language identifier of Windows.
-    pub fn language(self) -> u16 {
-        match self {
-            TextLayout::En => 0x0409,
-            TextLayout::Ru => 0x0419,
-        }
-    }
-
-    pub fn from_name(name: &str) -> Option<TextLayout> {
-        match name.trim().to_ascii_uppercase().as_str() {
-            "EN" => Some(TextLayout::En),
-            "RU" => Some(TextLayout::Ru),
-            _ => None,
-        }
-    }
-
-    fn has(self, sign: char) -> bool {
-        self.groups().iter().any(|group| group.contains(sign))
-    }
-
-    /// The sign on the same key of the other layout.
-    fn convert(self, sign: char) -> char {
-        for (group, other) in self.groups().iter().zip(self.other().groups()) {
-            if let Some(place) = group.chars().position(|own| own == sign) {
-                return other.chars().nth(place).unwrap_or(sign);
-            }
-        }
-        sign
+/// The text as the same keys give it in the other layout, EN or RU, and the language of the new text. None: no sign tells the layout, so the text stays.
+pub fn swap_text_layout(text: &str) -> (String, Option<u16>) {
+    let signs = |language: u16, signs: &str| KeySigns { language, keys: signs.chars().map(|sign| [Some(sign), None]).collect() };
+    match repair(text, &[signs(0x0409, EN_SIGNS), signs(0x0419, RU_SIGNS)], None) {
+        Some((new_text, language)) => (new_text, Some(language)),
+        None => (text.to_string(), None),
     }
 }
 
-/// The text as the same keys give it in the other layout, and the layout of the new text. None: no sign tells the layout, so the text stays.
-pub fn swap_text_layout(text: &str) -> (String, Option<TextLayout>) {
-    // The first sign that only one layout has tells what the text is now.
-    let Some(old) = text.chars().find_map(|sign| match (TextLayout::En.has(sign), TextLayout::Ru.has(sign)) {
-        (true, false) => Some(TextLayout::En),
-        (false, true) => Some(TextLayout::Ru),
-        _ => None,
-    }) else {
-        return (text.to_string(), None);
+/// The languages of the parameters of `SwitchSelectedTextLayout`, or all languages of the user when both are empty.
+fn languages_to_repair(first: &str, second: &str, installed: &[InstalledLayout]) -> Result<Vec<u16>, String> {
+    let usable: Vec<u16> = installed.iter().filter(|layout| layout.is_usable).filter_map(InstalledLayout::language).collect();
+    if first.trim().is_empty() && second.trim().is_empty() {
+        return if usable.len() > 1 { Ok(usable) } else { Err("SwitchSelectedTextLayout: it needs two keyboard layouts of different languages".to_string()) };
+    }
+    let language = |text: &str| {
+        let language = parse_language(text).or_else(|| language_of_name(text)).ok_or_else(|| format!("SwitchSelectedTextLayout: \"{text}\" is not a layout name such as ENG and not a layout number such as 0x0409"))?;
+        if usable.contains(&language) { Ok(language) } else { Err(format!("SwitchSelectedTextLayout: the user has no keyboard layout \"{text}\", or more than one of this language")) }
     };
-    let (mut old, mut new_text) = (old, String::new());
-    for sign in text.chars() {
-        let mut converted = old.convert(sign);
-        if converted == sign {
-            // A text of both layouts: from this sign on it goes the other way.
-            converted = old.other().convert(sign);
-            if converted != sign {
-                old = old.other();
-            }
-        }
-        new_text.push(converted);
-    }
-    (new_text, Some(old.other()))
+    let pair = vec![language(first)?, language(second)?];
+    if pair[0] == pair[1] { Err("SwitchSelectedTextLayout: the two layouts are the same".to_string()) } else { Ok(pair) }
 }
-
 /// True for one line with its line end: some editors copy the whole line when nothing is selected.
 pub fn is_whole_line(text: &str) -> bool {
     let line = text.strip_suffix("\r\n").or_else(|| text.strip_suffix('\n')).or_else(|| text.strip_suffix('\r'));
@@ -368,21 +319,18 @@ impl Module for TextLocaleModule {
             }),
         }, Action {
             name: "SwitchSelectedTextLayout",
-            description: "Repair selected text that was typed in the wrong keyboard layout, between EN and RU, and switch to the layout of the new text",
+            description: "Repair selected text that was typed in the wrong keyboard layout, between two layouts or between all layouts of the user, and switch to the layout of the new text",
             params: vec![Param::optional("layoutA", ""), Param::optional("layoutB", "")],
             handler: Box::new(move |invocation| {
                 let (first, second) = (invocation.text("layoutA"), invocation.text("layoutB"));
-                if !(first.trim().is_empty() && second.trim().is_empty()) {
-                    let pair = (TextLayout::from_name(&first), TextLayout::from_name(&second));
-                    if !matches!(pair, (Some(first), Some(second)) if first != second) {
-                        return Err(format!("SwitchSelectedTextLayout: the core knows only the layouts EN and RU, not \"{first}\" and \"{second}\""));
-                    }
-                }
+                let languages = languages_to_repair(&first, &second, &swap_layouts.installed())?;
+                let signs: Vec<KeySigns> = languages.iter().map(|&language| KeySigns { language, keys: swap_layouts.signs(language) }).collect();
                 let selected = selection.copy()?;
-                let (new_text, new_layout) = swap_text_layout(&selected);
-                let Some(new_layout) = new_layout.filter(|_| new_text != selected) else { return Ok(false) };
+                // With another layout now, a text that fits both layouts of a pair is from the first one.
+                let current = swap_layouts.current().map(|layout| (layout & 0xFFFF) as u16).filter(|current| languages.contains(current)).or(languages.first().copied().filter(|_| !first.trim().is_empty()));
+                let Some((new_text, language)) = repair(&selected, &signs, current) else { return Ok(false) };
                 selection.paste(&new_text)?;
-                swap_layouts.switch_to(new_layout.language())?;
+                swap_layouts.switch_to(language)?;
                 show_layout(swap_layouts.as_ref(), swap_notices.as_ref());
                 Ok(true)
             }),
@@ -414,7 +362,12 @@ mod tests {
             Some(0x0419_0419)
         }
         fn installed(&self) -> Vec<InstalledLayout> {
-            vec![InstalledLayout { identifier: "00000409".to_string(), is_usable: true }, InstalledLayout { identifier: "00010419".to_string(), is_usable: true }]
+            let layout = |identifier: &str, is_usable| InstalledLayout { identifier: identifier.to_string(), is_usable };
+            vec![layout("00000409", true), layout("00010419", true), layout("00000407", true), layout("00000415", false)]
+        }
+        fn signs(&self, language: u16) -> Vec<[Option<char>; 2]> {
+            use crate::text_layout::tests::{english, german, russian};
+            [english(), russian(), german()].into_iter().find(|signs| signs.language == language).map(|signs| signs.keys).unwrap_or_default()
         }
     }
 
@@ -455,11 +408,11 @@ mod tests {
 
     #[test]
     fn text_of_the_wrong_layout_changes_into_the_other_one() {
-        assert_eq!(swap_text_layout("ghbdtn"), ("привет".to_string(), Some(TextLayout::Ru)));
-        assert_eq!(swap_text_layout("руддщ цщкдв"), ("hello world".to_string(), Some(TextLayout::En)));
-        assert_eq!(swap_text_layout("Ghbdtn? rfr ltkf&"), ("Привет, как дела?".to_string(), Some(TextLayout::Ru)));
+        assert_eq!(swap_text_layout("ghbdtn"), ("привет".to_string(), Some(0x0419)));
+        assert_eq!(swap_text_layout("руддщ цщкдв"), ("hello world".to_string(), Some(0x0409)));
+        assert_eq!(swap_text_layout("Ghbdtn? rfr ltkf&"), ("Привет, как дела?".to_string(), Some(0x0419)));
         // Signs that both layouts have at other keys follow the layout of the letters.
-        assert_eq!(swap_text_layout("z ,eле"), ("я буkt".to_string(), Some(TextLayout::En)));
+        assert_eq!(swap_text_layout("z ,eле"), ("я буkt".to_string(), Some(0x0409)));
         assert_eq!(swap_text_layout("123 456"), ("123 456".to_string(), None));
         assert_eq!(swap_text_layout(""), (String::new(), None));
         assert!(is_whole_line("one line\r\n") && is_whole_line("\n") && !is_whole_line("one line") && !is_whole_line("two\nlines\n"));
@@ -473,8 +426,15 @@ mod tests {
         *selection.selected.borrow_mut() = "ghbdtn".to_string();
         assert_eq!(run("SwitchSelectedTextLayout"), Ok(true));
         assert_eq!(run("SwitchSelectedTextLayout(RU, EN)"), Ok(true));
-        assert!(run("SwitchSelectedTextLayout(EN, DE)").unwrap_err().contains("only the layouts EN and RU"));
+        // One layout alone, a layout that the user does not have, one that Haribol cannot use, and a pair of the same layout.
+        for (call, problem) in [("SwitchSelectedTextLayout(EN)", "not a layout name"), ("SwitchSelectedTextLayout(EN, FRA)", "has no keyboard layout"), ("SwitchSelectedTextLayout(EN, 0x0415)", "has no keyboard layout"), ("SwitchSelectedTextLayout(EN, ENG)", "the same")] {
+            assert!(run(call).unwrap_err().contains(problem), "{call}");
+        }
         assert_eq!((selection.pasted.borrow().clone(), layouts.asked.borrow().clone()), (vec!["привет".to_string(); 2], vec!["0x0419".to_string(); 2]));
+        // The current layout is Russian and not in the pair, so the text is from the first layout of the pair.
+        *selection.selected.borrow_mut() = "sch;n".to_string();
+        assert_eq!(run("SwitchSelectedTextLayout(ENG, GER)"), Ok(true));
+        assert_eq!((selection.pasted.borrow().last().cloned(), layouts.asked.borrow().last().cloned()), (Some("schön".to_string()), Some("0x0407".to_string())));
     }
 
     #[test]
@@ -503,7 +463,7 @@ mod tests {
         assert_eq!(run("SwitchKeyboardLayout()"), Ok(true));
         assert_eq!(run("ShowUsersKeyboardLayouts"), Ok(true));
         assert_eq!(run("GetCurrentKeyboardLayoutName"), Ok(true));
-        assert_eq!(*notices.shown.borrow(), ["tip RUS", "tip RUS", "info ENG (0x00000409 1033) - supported as EN\nRUS (0x00010419 66585) - unsupported"]);
+        assert_eq!(*notices.shown.borrow(), ["tip RUS", "tip RUS", "info ENG (0x00000409 1033) - supported\nRUS (0x00010419 66585) - supported\nGER (0x00000407 1031) - supported\n0x415 (0x00000415 1045) - unsupported"]);
         assert_eq!((layout_name(0x0409), layout_name(0x0422_0422), language_of_name(" ru "), language_of_name("xx")), ("ENG".to_string(), "0x4220422".to_string(), Some(0x0419), None));
 
         // The menu: no choice changes nothing, a choice puts the changed text in place.

@@ -68,6 +68,7 @@ pub mod window_color;
 pub mod window_lists;
 pub mod window_patterns;
 pub mod swap_rules;
+pub mod text_layout;
 pub mod text_locale;
 pub mod theme_files;
 pub mod touch;
