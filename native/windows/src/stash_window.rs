@@ -278,6 +278,7 @@ impl StashDesk for Desk {
 
     fn glide(&self, id: WindowId, frame: Rect, milliseconds: u64) {
         let Some(start) = self.frame(id) else { return };
+        let milliseconds = if crate::motion::is_still() { 0 } else { milliseconds };
         let (began, between) = (Instant::now(), |from: i32, to: i32, share: f64| from + (f64::from(to - from) * share).round() as i32);
         loop {
             let share = (began.elapsed().as_secs_f64() * 1000.0 / milliseconds.max(1) as f64).min(1.0);

@@ -12,6 +12,7 @@
   import ConfirmLayer from "../overlays/ConfirmLayer.svelte";
   import { THEME_FIELD } from "../settings/store.svelte";
   import { applyTheme, resolveTheme } from "../theme";
+  import { applyMotion, watchSystemMotion } from "../motion";
   import { readOwnTheme } from "../themes/ownThemes";
   import DevicePanel from "./DevicePanel.svelte";
   import DiagnosticsPanel from "./DiagnosticsPanel.svelte";
@@ -38,6 +39,9 @@
     return () => systemDarkQuery.removeEventListener("change", update);
   });
   const generalValue = (key: string) => store.look?.generalPage?.sections?.flatMap(section => section.fields ?? []).find(field => field.key === key)?.value;
+  let systemMotion = $state(0);
+  onMount(() => watchSystemMotion(() => { systemMotion += 1; }));
+  $effect(() => { void systemMotion; applyMotion(generalValue("Motion")); });
   $effect(() => { applyTheme(resolveTheme(generalValue(THEME_FIELD), store.look?.theme, systemDark), readOwnTheme(store.look?.ownTheme).colors); });
   $effect(() => {
     const zoom = Math.min(200, Math.max(50, Number(generalValue("UIScalingPercent")) || 100)) / 100;

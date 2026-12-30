@@ -320,6 +320,7 @@ fn run() -> Result<bool, String> {
         let _ = reload_sender.send(InputMessage::Reload);
     }) })?;
     let notice_windows = Rc::new(haribol_windows::notice_window::NoticeWindows::start());
+    haribol_windows::motion::configure(ini.get("GENERAL", "Motion").unwrap_or_default());
     notice_windows.set_look(card_look(&ini));
     let notices: Rc<dyn haribol_core::notice::Notices> = notice_windows.clone();
     // `SkipIfBlocklisted` asks if the window under the pointer is in a window list.
@@ -1107,6 +1108,7 @@ fn run() -> Result<bool, String> {
                     if are_classes_new {
                         blocked_classes.replace(blocked_classes_of(&fresh));
                     }
+                    haribol_windows::motion::configure(fresh.get("GENERAL", "Motion").unwrap_or_default());
                     notice_windows.set_look(card_look(&fresh));
                     if !is_same("WindowManager") {
                         manager.set(manager_options(&fresh));

@@ -248,7 +248,7 @@ impl Surface {
         if self.opacity == target {
             return false;
         }
-        let change = self.faded_at.elapsed().as_secs_f64() * 1000.0 / FADE_MS;
+        let change = if crate::motion::is_still() { 1.0 } else { self.faded_at.elapsed().as_secs_f64() * 1000.0 / FADE_MS };
         self.faded_at = Instant::now();
         self.opacity = if self.is_wanted { (self.opacity + change).min(1.0) } else { (self.opacity - change).max(0.0) };
         if self.opacity == 0.0 && !self.is_wanted {

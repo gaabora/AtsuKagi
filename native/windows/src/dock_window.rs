@@ -707,6 +707,7 @@ impl Painter {
     }
 
     fn start_slide(&mut self, target: f64, immediate: bool) {
+        let immediate = immediate || crate::motion::is_still();
         let from = if immediate { target } else { self.slide.value() };
         self.slide = Slide { from, to: target, start: Instant::now(), duration_ms: if immediate { 0.0 } else if target > 0.0 { SHOW_MS } else { HIDE_ANIMATION_MS } };
         self.painted.clear();

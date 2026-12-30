@@ -27,6 +27,7 @@
   import { provideAppContext } from "./context";
   import { EXCLUSIONS_PAGE, GENERAL_PAGE, HOTKEYS_PAGE, LOGS_PAGE, PLUGINS_PAGE, PROGRAMS_PAGE, WINDOW_COLORS_PAGE, pluginPageKey, type SettingRef, type SettingsStore } from "./settings/store.svelte";
   import { applyTheme, themeColors } from "./theme";
+  import { applyMotion, watchSystemMotion } from "./motion";
   import { THEME_GROUPS, modeForPalette } from "./themes/ownThemes";
 
   let { store, onResetPreview, resetLabel = "Reset examples", previewNote }: { store: SettingsStore; onResetPreview?: () => void; resetLabel?: string; previewNote?: string } = $props();
@@ -56,6 +57,10 @@
   });
   $effect(() => { const shown = store.themePreview ?? store.theme; applyTheme(store.themePalette(shown.mode), shown.colors); });
   $effect(() => { document.title = store.state?.title || "Haribol! Settings"; });
+  // Motion on the General page: without it every fade and slide of the page has no length.
+  let systemMotion = $state(0);
+  onMount(() => watchSystemMotion(() => { systemMotion += 1; }));
+  $effect(() => { void systemMotion; applyMotion(store.state?.generalPage?.sections?.flatMap(section => section.fields ?? []).find(entry => entry.key === "Motion")?.value); });
 
   // UI Scale on the General page scales the whole document, so popups and dialogs follow it.
   $effect(() => {

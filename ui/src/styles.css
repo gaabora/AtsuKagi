@@ -52,3 +52,5 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: var(--karata
 .shortcut-controls { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px; min-width: 0; }
 .shortcut-editor { padding: 4px 0 8px; border-top: 1px solid color-mix(in srgb, var(--theme-workbench-border) 50%, transparent); }
 .shortcut-editor-footer { display: flex; justify-content: flex-end; gap: 6px; padding: 4px 8px 0; }
+/* The General setting Motion is off, or it follows Windows and Windows asks for less motion: a change shows at once. A delay stays. */
+html.still *, html.still *::before, html.still *::after { animation-duration: 0s !important; transition-duration: 0s !important; }

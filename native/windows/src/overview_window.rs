@@ -154,7 +154,7 @@ impl OverviewSettings {
             pinned: color("WindowManager", "WindowOnTopBorderColor", "AACCFF"),
             outline: flag("OutlineActiveWindow", false),
             buttons: WINDOW_BUTTONS.iter().filter(|name| flag(&format!("WindowButton{name}"), matches!(**name, "Minimize" | "Maximize" | "Close"))).map(|name| name.to_lowercase()).collect(),
-            animation_ms: if text("GENERAL", "Motion", "auto").eq_ignore_ascii_case("off") { 0 } else { number("OverviewAnimationMs", 150).clamp(0, 2000) as u64 },
+            animation_ms: number("OverviewAnimationMs", 150).clamp(0, 2000) as u64,
             quick_mode: QuickMode::from_name(&text("Workspaces", "QuickPanel", "auto")),
             quick_items: text("Workspaces", "QuickItems", haribol_core::quick::DEFAULT),
             magnet: Magnet {
@@ -475,7 +475,7 @@ impl Stage {
 
     fn animate(&self, from: Camera, to: Camera) {
         let started = Instant::now();
-        while self.animation_ms > 0 && started.elapsed() < Duration::from_millis(self.animation_ms) {
+        while self.animation_ms > 0 && !crate::motion::is_still() && started.elapsed() < Duration::from_millis(self.animation_ms) {
             self.draw(self.map.camera_between(from, to, started.elapsed().as_secs_f64() * 1000.0 / self.animation_ms as f64));
             wait_for_frame();
         }
