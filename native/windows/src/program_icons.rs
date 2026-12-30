@@ -3,6 +3,8 @@
 
 use crate::input_api::PostThreadMessageW;
 use crate::paint::{icon_pixels, IconPicture};
+use crate::clipboard_image::icon_pixels_of;
+use crate::programs::store_logo;
 use haribol_core::icon_file::best_icon;
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -77,8 +79,21 @@ fn icon_of_file(path: &str, side: i32) -> Option<(isize, i32)> {
     }
 }
 
-/// The picture of the icon of a program, not larger than `side`. None for a file without an icon.
+/// Between an app of the Store and its program file. No file name can have it.
+pub(crate) const APP_END: char = '|';
+
+/// The picture of the icon of a program, not larger than `side`. None for a file without an icon. For an app of the Store the text is `app|file`: its logo comes from its package, and only without one from the file.
 pub(crate) fn load(path: &str, side: i32) -> Option<IconPicture> {
+    let (app, path) = path.split_once(APP_END).unwrap_or(("", path));
+    if let Some(logo) = Some(app).filter(|app| !app.is_empty()).and_then(|app| store_logo(app, side)) {
+        let pixels = std::fs::read(logo).ok().and_then(|bytes| icon_pixels_of(&bytes));
+        if let Some(picture) = pixels.and_then(|(own_side, pixels)| IconPicture::from_pixels(pixels, own_side, side)) {
+            return Some(picture);
+        }
+    }
+    if path.is_empty() {
+        return None;
+    }
     let (icon, own_side) = icon_of_file(path, side)?;
     let pixels = icon_pixels(icon, own_side);
     unsafe { DestroyIcon(icon) };
@@ -152,6 +167,21 @@ mod tests {
         assert_eq!(load(&format!("{windows}\\explorer.exe"), 60).map(|picture| picture.side), Some(60));
         assert!(load(&format!("{windows}\\no such program.exe"), 60).is_none());
         assert!(load(&format!("{windows}\\win.ini"), 60).is_none());
+    }
+
+    #[test]
+    fn an_app_of_the_store_gives_the_logo_of_its_package() {
+        let apps = crate::programs::system_apps().unwrap();
+        let names = apps.iter().filter_map(|app| app.path.strip_prefix(crate::programs::APPS_FOLDER)).filter(|name| name.contains('!'));
+        // Not each app has such a logo, and a Windows without the Store has none.
+        for (name, logo) in names.filter_map(|name| Some((name, store_logo(name, 60)?))) {
+            let picture = load(&format!("{name}{APP_END}"), 60).unwrap_or_else(|| panic!("{name}: {}", logo.display()));
+            assert!((16..=60).contains(&picture.side), "{name}: {}", picture.side);
+        }
+        let explorer = format!("no.such.app!App{APP_END}{}\\explorer.exe", std::env::var("WINDIR").unwrap());
+        assert_eq!(load(&explorer, 60).map(|picture| picture.side), Some(60), "without a logo the file has the icon");
+        assert!(load(&format!("no.such.app!App{APP_END}"), 60).is_none());
+        assert_eq!(crate::programs::store_app_of(0), None);
     }
 
     #[test]

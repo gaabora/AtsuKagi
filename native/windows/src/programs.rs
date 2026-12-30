@@ -3,10 +3,13 @@
 
 #![allow(non_snake_case)]
 
+use crate::api::{GetWindowThreadProcessId, Hwnd};
 use crate::paint_api::{BitmapHeader, DeleteObject, GetDC, GetDIBits, ReleaseDC};
+use haribol_core::icon_file::best_logo;
 use haribol_core::png::png_address;
 use haribol_core::programs::Program;
 use std::ffi::c_void;
+use std::path::{Path, PathBuf};
 
 /// `launch::open_document` starts an app with this text and its name in the folder of the apps.
 pub const APPS_FOLDER: &str = r"shell:AppsFolder\";
@@ -37,8 +40,35 @@ const ITEMS_OF_FOLDER: Guid = Guid(0x94f60519, 0x2850, 0x4924, [0xaa, 0x5a, 0xd1
 const LINK_TARGET: PropertyKey = PropertyKey(Guid(0xb9b4b3fc, 0x2b51, 0x4a42, [0xb5, 0xd8, 0x32, 0x41, 0x46, 0xaf, 0xcf, 0x25]), 2);
 const LINK_ARGUMENTS: PropertyKey = PropertyKey(Guid(0x436f2667, 0x14e2, 0x4feb, [0xb3, 0x0a, 0x14, 0x6c, 0x53, 0xb5, 0xb6, 0x74]), 100);
 
+/// System.AppUserModel.ID, System.AppUserModel.PackageInstallPath and System.Tile.SmallLogoPath, and the interface IPropertyStore.
+const APP_ID: PropertyKey = PropertyKey(Guid(0x9f4c2855, 0x9f79, 0x4b39, [0xa8, 0xd0, 0xe1, 0xd4, 0x2d, 0xe1, 0xd5, 0xf3]), 5);
+const PACKAGE_FOLDER: PropertyKey = PropertyKey(Guid(0x9f4c2855, 0x9f79, 0x4b39, [0xa8, 0xd0, 0xe1, 0xd4, 0x2d, 0xe1, 0xd5, 0xf3]), 15);
+const SMALL_LOGO: PropertyKey = PropertyKey(Guid(0x86d40b4d, 0x9069, 0x443c, [0x81, 0x9a, 0x2a, 0x54, 0x09, 0x0d, 0xcc, 0xec]), 2);
+const PROPERTY_STORE: Guid = Guid(0x886d8eeb, 0x8cf2, 0x4446, [0x8d, 0x02, 0xcd, 0xba, 0x1d, 0xbd, 0xcf, 0x99]);
+const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+/// VT_LPWSTR.
+const TEXT_VALUE: u16 = 31;
+
+/// PROPVARIANT.
+#[repr(C)]
+#[derive(Default)]
+struct PropertyValue {
+    kind: u16,
+    reserved: [u16; 3],
+    data: usize,
+    more: usize,
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn OpenProcess(access: u32, inherit: i32, process_id: u32) -> isize;
+    fn CloseHandle(handle: isize) -> i32;
+    fn GetApplicationUserModelId(process: isize, length: *mut u32, id: *mut u16) -> i32;
+}
+
 #[link(name = "ole32")]
 extern "system" {
+    fn PropVariantClear(value: *mut PropertyValue) -> i32;
     fn CoInitializeEx(reserved: *const c_void, model: u32) -> i32;
     fn CoUninitialize();
     fn CoTaskMemFree(memory: *mut c_void);
@@ -47,6 +77,7 @@ extern "system" {
 #[link(name = "shell32")]
 extern "system" {
     fn SHCreateItemFromParsingName(name: *const u16, context: Object, interface: *const Guid, item: *mut Object) -> i32;
+    fn SHGetPropertyStoreForWindow(window: Hwnd, interface: *const Guid, store: *mut Object) -> i32;
     fn ExtractIconExW(path: *const u16, index: i32, large: *mut isize, small: *mut isize, count: u32) -> u32;
 }
 
@@ -63,6 +94,7 @@ type BindToHandler = unsafe extern "system" fn(Object, Object, *const Guid, *con
 type GetDisplayName = unsafe extern "system" fn(Object, u32, *mut *mut u16) -> i32;
 type GetString = unsafe extern "system" fn(Object, *const PropertyKey, *mut *mut u16) -> i32;
 type GetImage = unsafe extern "system" fn(Object, Size, u32, *mut isize) -> i32;
+type GetValue = unsafe extern "system" fn(Object, *const PropertyKey, *mut PropertyValue) -> i32;
 type Next = unsafe extern "system" fn(Object, u32, *mut Object, *mut u32) -> i32;
 
 /// A COM object that goes back to Windows at its end.
@@ -99,10 +131,18 @@ unsafe fn text_from(call: impl FnOnce(*mut *mut u16) -> i32) -> String {
     if call(&mut text) < 0 || text.is_null() {
         return String::new();
     }
-    let length = (0..).take_while(|place| *text.add(*place) != 0).count();
-    let result = String::from_utf16_lossy(std::slice::from_raw_parts(text, length));
+    let result = text_at(text);
     CoTaskMemFree(text.cast());
     result
+}
+
+/// The text at this address, up to its zero.
+unsafe fn text_at(text: *const u16) -> String {
+    if text.is_null() {
+        return String::new();
+    }
+    let length = (0..).take_while(|place| *text.add(*place) != 0).count();
+    String::from_utf16_lossy(std::slice::from_raw_parts(text, length))
 }
 
 /// The apps that the start menu can show, with the ones of the Store.
@@ -136,6 +176,62 @@ unsafe fn read_apps() -> Result<Vec<Program>, i32> {
         apps.push(app);
     }
     Ok(apps)
+}
+
+/// The app of the Store that a window belongs to, as its name in the folder of the apps. The window of such an app is often one of ApplicationFrameHost, which tells the app in a property.
+/// It sends no message to the window, so a program that hangs does not hold it back.
+pub(crate) fn store_app_of(window: Hwnd) -> Option<String> {
+    let id = unsafe { Some(app_id_of_window(window)).filter(|id| !id.is_empty()).or_else(|| app_id_of_process(window)) }?;
+    // Only an app of a package has this sign in its name. Another program can give its window any name.
+    id.contains('!').then_some(id)
+}
+
+unsafe fn app_id_of_window(window: Hwnd) -> String {
+    let Ok(properties) = Held::from_call(|object| SHGetPropertyStoreForWindow(window, &PROPERTY_STORE, object)) else {
+        return String::new();
+    };
+    let mut value = PropertyValue::default();
+    if properties.method::<GetValue>(5)(properties.0, &APP_ID, &mut value) < 0 {
+        return String::new();
+    }
+    let id = if value.kind == TEXT_VALUE { text_at(value.data as *const u16) } else { String::new() };
+    PropVariantClear(&mut value);
+    id
+}
+
+unsafe fn app_id_of_process(window: Hwnd) -> Option<String> {
+    let mut id = 0;
+    GetWindowThreadProcessId(window, &mut id);
+    let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id);
+    if process == 0 {
+        return None;
+    }
+    let (mut name, mut length) = ([0u16; 200], 200u32);
+    let is_found = GetApplicationUserModelId(process, &mut length, name.as_mut_ptr()) == 0;
+    CloseHandle(process);
+    is_found.then(|| text_at(name.as_ptr()))
+}
+
+/// The file with the logo of an app of the Store, without the colored tile that `icon_address` has. None when the package has none. It reads a folder, so call it on an own thread.
+pub(crate) fn store_logo(app: &str, side: i32) -> Option<PathBuf> {
+    let (folder, logo) = unsafe {
+        let is_started = CoInitializeEx(std::ptr::null(), APARTMENT_THREADED) >= 0;
+        let texts = Held::from_call(|object| SHCreateItemFromParsingName(wide(&format!("{APPS_FOLDER}{app}")).as_ptr(), std::ptr::null_mut(), &SHELL_ITEM_2, object)).ok().map(|item| {
+            let text = |key: &PropertyKey| text_from(|text| item.method::<GetString>(17)(item.0, key, text));
+            (text(&PACKAGE_FOLDER), text(&SMALL_LOGO))
+        });
+        if is_started {
+            CoUninitialize();
+        }
+        texts?
+    };
+    if folder.is_empty() || logo.is_empty() {
+        return None;
+    }
+    let logo = Path::new(&folder).join(logo);
+    let folder = logo.parent()?;
+    let names: Vec<String> = std::fs::read_dir(folder).ok()?.flatten().filter_map(|entry| entry.file_name().into_string().ok()).collect();
+    best_logo(&names, logo.file_name()?.to_str()?, side).map(|name| folder.join(name))
 }
 
 /// Reads the description of the file, and for a program of a folder if the file has an icon. A shortcut and a script get no answer about the icon, and an app of the system list too: its shortcut can have an icon of its own.

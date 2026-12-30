@@ -27,6 +27,7 @@ const PNG_ENCODER: [u8; 16] = [0x06, 0xF4, 0x7C, 0x55, 0x04, 0x1A, 0xD3, 0x11, 0
 extern "system" {
     fn GdipCreateBitmapFromHBITMAP(picture: isize, palette: isize, bitmap: *mut isize) -> i32;
     fn GdipCreateHBITMAPFromBitmap(bitmap: isize, picture: *mut isize, background: u32) -> i32;
+    fn GdipBitmapGetPixel(bitmap: isize, x: i32, y: i32, color: *mut u32) -> i32;
     fn GdipGetImageWidth(image: isize, width: *mut u32) -> i32;
     fn GdipGetImageHeight(image: isize, height: *mut u32) -> i32;
     fn GdipSaveImageToStream(image: isize, stream: isize, encoder: *const u8, parameters: *const c_void) -> i32;
@@ -139,6 +140,25 @@ fn png_size(bytes: &[u8]) -> Option<usize> {
             return (offset <= bytes.len()).then_some(offset);
         }
     }
+}
+
+/// The pixels of a square PNG of at most 256 pixels: its side, and red, green, blue and alpha for each pixel, the top line first.
+pub(crate) fn icon_pixels_of(bytes: &[u8]) -> Option<(i32, Vec<u8>)> {
+    let bitmap = Bitmap::load(bytes)?;
+    let (side, height) = bitmap.size();
+    if side != height || !(1..=256).contains(&side) {
+        return None;
+    }
+    let mut pixels = Vec::with_capacity((side * side * 4) as usize);
+    for place in 0..side * side {
+        let mut color = 0u32;
+        if unsafe { GdipBitmapGetPixel(bitmap.0, (place % side) as i32, (place / side) as i32, &mut color) } != 0 {
+            return None;
+        }
+        let [blue, green, red, alpha] = color.to_le_bytes();
+        pixels.extend([red, green, blue, alpha]);
+    }
+    Some((side as i32, pixels))
 }
 
 /// The picture of a PNG file. None when it is damaged or too large.

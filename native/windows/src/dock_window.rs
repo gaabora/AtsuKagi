@@ -7,7 +7,7 @@ use crate::input::InputMessage;
 use crate::input_api::{GetAsyncKeyState, GetCurrentThreadId, PostThreadMessageW, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_QUIT};
 use crate::paint::{Canvas, IconPicture, WorkspacePicture};
 use crate::paint_api::*;
-use crate::program_icons::ProgramIcons;
+use crate::program_icons::{ProgramIcons, APP_END};
 use crate::window_api::{CreateWindowExW, DestroyWindow, GetCursorPos, GetForegroundWindow, GetSystemMetrics, Point, PostMessageW, SendMessageTimeoutW, SetWindowPos, WindowFromPoint, HWND_TOPMOST, SMTO_ABORTIFHUNG, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW};
 use crate::thumbnail::Thumbnail;
 use haribol_core::dock::{bounds_of, DockDrag, Spot, MIDDLE, fit_picture, mark_place, put_back_under, PREVIEW_DELAY_MS, menu_lines, DeskColor, MenuChoice, Edge, Entry, Frame, Layout, Look, Reveal, Settings, Step, BOUNCE_MS, LABEL_HEIGHT, LABEL_WIDTH, MARGIN};
@@ -332,6 +332,8 @@ struct Painter {
     frame: Option<Frame>,
     icons: HashMap<WindowId, Rc<IconPicture>>,
     programs: ProgramIcons,
+    /// The apps of the Store by their windows.
+    store_apps: HashMap<WindowId, String>,
     /// The colors of the windows of the scene.
     colors: HashMap<WindowId, u32>,
     slide: Slide,
@@ -382,7 +384,7 @@ impl Drop for Card {
 impl Painter {
     fn new(hwnd: Hwnd, shared: Arc<Mutex<Shared>>, sender: mpsc::Sender<InputMessage>, shell_message: u32) -> Painter {
         let slide = Slide { from: 0.0, to: 0.0, start: Instant::now(), duration_ms: 0.0 };
-        Painter { hwnd, shared, sender, shell_message, scene: DockScene::default(), version: 0, reveal: Reveal::default(), layout: None, canvas: None, frame: None, icons: HashMap::new(), programs: ProgramIcons::start(unsafe { GetCurrentThreadId() }), colors: HashMap::new(), slide, hover: 0.0, is_visible: false, painted: String::new(), mark: 0, marked: None, hovered: None, hovered_since: Instant::now(), card: None, thumbnails: HashMap::new(), peek: None, stack: Vec::new(), drag: None, moved: None, skips_click: false, raised_at: None }
+        Painter { hwnd, shared, sender, shell_message, scene: DockScene::default(), version: 0, reveal: Reveal::default(), layout: None, canvas: None, frame: None, icons: HashMap::new(), programs: ProgramIcons::start(unsafe { GetCurrentThreadId() }), store_apps: HashMap::new(), colors: HashMap::new(), slide, hover: 0.0, is_visible: false, painted: String::new(), mark: 0, marked: None, hovered: None, hovered_since: Instant::now(), card: None, thumbnails: HashMap::new(), peek: None, stack: Vec::new(), drag: None, moved: None, skips_click: false, raised_at: None }
     }
 
     fn tell(&self, event: DockEvent) {
@@ -462,11 +464,10 @@ impl Painter {
             return;
         };
         let used: Vec<WindowId> = self.scene.entries.iter().filter_map(|entry| entry.window).collect();
+        self.store_apps.retain(|window, _| used.contains(window));
         for window in used {
-            let path = crate::workspace_windows::program_path(window as Hwnd);
-            // A window of a store app belongs to ApplicationFrameHost: its own icon is the right one.
-            let is_host = path.to_ascii_lowercase().ends_with("\\applicationframehost.exe");
-            if let Some(picture) = Some(&path).filter(|path| !path.is_empty() && !is_host).and_then(|path| self.programs.of(path, side)) {
+            let path = self.icon_path(window);
+            if let Some(picture) = Some(&path).filter(|path| !path.is_empty()).and_then(|path| self.programs.of(path, side)) {
                 self.icons.insert(window, picture);
                 continue;
             }
@@ -482,6 +483,28 @@ impl Painter {
                 };
             }
         }
+    }
+
+    /// The program whose icon a window gets, as `program_icons::load` wants it. Empty when only the window has an icon.
+    fn icon_path(&mut self, window: WindowId) -> String {
+        if let Some(app) = self.store_apps.get(&window) {
+            return app.clone();
+        }
+        let path = crate::workspace_windows::program_path(window as Hwnd);
+        let lower = path.to_ascii_lowercase();
+        // ApplicationFrameHost holds the windows of many apps, and its own icon is none of them.
+        let is_host = lower.ends_with("\\applicationframehost.exe");
+        if !is_host && !lower.contains("\\windowsapps\\") {
+            return path;
+        }
+        let file = if is_host { String::new() } else { path };
+        // A new window can get the name of its app a moment later, so without a name the next scene asks again.
+        let Some(app) = crate::programs::store_app_of(window as Hwnd) else {
+            return file;
+        };
+        let text = format!("{app}{APP_END}{file}");
+        self.store_apps.insert(window, text.clone());
+        text
     }
 
     /// Makes the layout of the scene and a canvas of its size. False without a monitor.
