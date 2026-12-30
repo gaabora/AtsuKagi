@@ -11,7 +11,7 @@
 
   // The buttons of the window under the pointer (names from fitButtons), or of its workspace. hidden: the buttons that did not fit; they are in the "more" menu.
   // A button with choices and no action of its own opens them on a click (menuOpen Click: App closes them on a click outside and Esc) or under the pointer (Hover). A button with an action keeps its choices under the pointer.
-  let { item, cell, cells, buttons = [], hidden = [], rect, isUp = false, isLeft = false, isLate = false, bridge, menuOpen = "Click", open, onOpen, onSwap }: { item?: Item; isLate?: boolean; cell: Cell; cells: Cell[]; buttons?: string[]; hidden?: string[]; rect: Rect; isUp?: boolean; isLeft?: boolean; bridge?: "right"; menuOpen?: string; open?: string; onOpen?(name?: string): void; onSwap?(): void } = $props();
+  let { item, cell, cells, buttons = [], hidden = [], rect, isUp = false, isLeft = false, isLate = false, color, bridge, menuOpen = "Click", open, onOpen, onSwap }: { item?: Item; isLate?: boolean; color?: string; cell: Cell; cells: Cell[]; buttons?: string[]; hidden?: string[]; rect: Rect; isUp?: boolean; isLeft?: boolean; bridge?: "right"; menuOpen?: string; open?: string; onOpen?(name?: string): void; onSwap?(): void } = $props();
   const run = (name: string, value: string | number | number[] = "") => {
     send({ type: "command", name, id: item?.id ?? 0, workspace: cell.workspace, value });
     onOpen?.(undefined);
@@ -49,7 +49,7 @@
   </div>
 {/snippet}
 
-<div class="tools" class:up={isUp} class:left={isLeft} class:upright={Boolean(bridge)} class:late={isLate} role="toolbar" aria-label={item ? "Window" : "Workspace"} data-id={item?.id} data-workspace={cell.workspace} style:--from={bridge && cell.active ? 0.4 : 0} style:left={`${rect.left}px`} style:top={`${rect.top}px`} style:width={`${rect.width}px`} style:height={`${rect.height}px`}>
+<div class="tools" class:up={isUp} class:left={isLeft} class:upright={Boolean(bridge)} class:late={isLate} role="toolbar" aria-label={item ? "Window" : "Workspace"} data-id={item?.id} data-workspace={cell.workspace} style:--from={bridge && cell.active ? 1 : 0} style:--side={color} style:left={`${rect.left}px`} style:top={`${rect.top}px`} style:width={`${rect.width}px`} style:height={`${rect.height}px`}>
   {#if item}
     {#each buttons as name (name)}
       {#if name === "move"}{@render tool("Send to a workspace", mdiApplicationExport, undefined, targets)}
@@ -96,10 +96,12 @@
   .tools.up .choices { top: auto; bottom: 100%; }
   .tools.left .choices { right: auto; left: 0; }
   /* The toolbar of a workspace stands upright at its left, in groups, with the handle at the bottom. Its choices open over the workspace, next to the button. An empty strip to the workspace keeps it under the pointer on its way. */
-  .tools.upright { flex-direction: column; justify-content: flex-start; gap: 2px; padding: 2px 0; }
+  /* It has the color of the outline of the workspace and reaches under it, so the two are one shape. */
+  .tools.upright { flex-direction: column; justify-content: flex-start; gap: 2px; padding: 6px calc(var(--frame, 4px) + 4px) 6px 0; border-radius: var(--radius, 12px) 0 0 var(--radius, 12px); background: var(--side, #000); box-shadow: none; color: #fff; }
+  .tools.upright .tool > :global(.ui-button.ui-button) { color: inherit; }
   .tools.upright .tool { position: relative; }
   .tools.upright .handle { margin-top: auto; }
-  .tools.upright .separator { width: 18px; height: 1px; margin: 3px 0; background: var(--theme-workbench-border); }
+  .tools.upright .separator { width: 18px; height: 1px; margin: 3px 0; background: rgb(255 255 255 / 28%); }
   .tools.upright .choices { top: 0; right: auto; left: 100%; }
   .tools.upright.up .choices { top: auto; bottom: 0; }
   .tools.upright::before { position: absolute; top: 0; bottom: 0; left: 100%; width: 10px; content: ""; }

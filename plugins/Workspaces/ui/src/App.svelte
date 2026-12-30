@@ -7,7 +7,7 @@
   import MapMenu from "./MapMenu.svelte";
   import Tools from "./Tools.svelte";
   import { listen, rectToScreen, send, toScreen, type FromHost, type Menu } from "./host.ts";
-  import { followDrag, frameRadius, framesOf, frameWidth, hintsFor, iconSize, lastWindow, placeLabels, titleOf, touches, fitButtons, windowButtons, windowTools, workspaceToolsRect, tileRect, type Drag, type Group, type Item, type MapState, type Modifiers, type Place, type Rect, type Size, type Target } from "./model.ts";
+  import { followDrag, frameRadius, framesOf, frameWidth, hintsFor, iconSize, lastWindow, placeLabels, titleOf, touches, fitButtons, windowButtons, windowTools, workspaceToolsRect, tileRect, type Cell, type Drag, type Group, type Item, type MapState, type Modifiers, type Place, type Rect, type Size, type Target } from "./model.ts";
   import { resultsOf, type Found, type Result } from "./search.ts";
 
   provideKomandirUiHost({});
@@ -96,6 +96,12 @@
     const covered = (rect: Rect) => blocked.reduce((sum, other) => sum + Math.max(0, Math.min(rect.left + rect.width, other.left + other.width) - Math.max(rect.left, other.left)) * Math.max(0, Math.min(rect.top + rect.height, other.top + other.height) - Math.max(rect.top, other.top)), 0);
     return corners.reduce((best, rect) => covered(rect) < covered(best) ? rect : best, first);
   }
+  /** The toolbar of a workspace as a part of its outline: as high as the outline, and up to the pictures, so it covers the round left corners of the outline. */
+  const sideOf = (cell: Cell) => { const rect = workspaceToolsRect(cell); return { ...rect, top: rect.top - frameWidth, width: rect.width + 4 + frameWidth, height: rect.height + 2 * frameWidth }; };
+  /** The color of the outline of a workspace: its own, else the accent for the current one, else the black of the map. */
+  const colorOf = (cell: Cell) => cell.color ? `#${cell.color}` : cell.active ? "var(--karatala-color-accent)" : "#000";
+  /** The workspace of the goal, while the pointer is on a window or on an icon. */
+  const goalWorkspace = $derived(target.id ? map?.items.find(item => item.id === goal)?.workspace : undefined);
   const box =(rect: Rect) => `left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px`;
 
   // Haribol! cuts the pictures out of the strip, so it may use a new size only after the page has drawn it.
@@ -297,9 +303,11 @@
         {@const width = frameWidth}
         <g clip-path={id === drag?.id ? undefined : `url(#cell-${workspace})`}>
           <g class="frame" class:pinned class:last={active.has(id)} class:lit={target.workspace === workspace} class:goal={id === goal} class:bare={!framed} class:out={id !== goal && isOut(id)} mask={above.length ? `url(#window-${id})` : undefined}>
-            {@render ring(rect, width)}
+            <!-- The frame itself is dark. A mark (last active, pinned) is a thin line at its outer edge, so not every window has a bright outline. Only the goal has the whole frame in its color. -->
+            <g class="base">{@render ring(rect, width)}</g>
+            {#if framed}{@render ring(rect, id === goal ? width : 2)}{/if}
             <!-- A pinned window that is also the last active one shows both colors. -->
-            {#if pinned && active.has(id) && id !== goal}<g class="mark">{@render ring(rect, width / 2)}</g>{/if}
+            {#if pinned && active.has(id) && id !== goal}<g class="mark">{@render ring(rect, 1)}</g>{/if}
           </g>
         </g>
       {/each}
@@ -313,13 +321,13 @@
     {#each drag ? [] : groups as { workspace, rect, ids, icons: copies } (ids[0])}
       <div class="group" data-workspace={workspace} data-row style={box(rect)}></div>
       {#each copies as { id, left } (id)}
-        <div class="label icon-only" class:goal={id === goal} class:out={isOut(id)} data-workspace={workspace} data-id={id} data-row style:left={`${left}px`} style:top={`${rect.top + 4}px`}><span class="icon"><img src={icons[id]} alt="" draggable="false" /></span></div>
+        <div class="label icon-only" class:goal={id === goal} class:faint={workspace === goalWorkspace && id !== goal} class:out={isOut(id)} data-workspace={workspace} data-id={id} data-row style:left={`${left}px`} style:top={`${rect.top + 4}px`}><span class="icon"><img src={icons[id]} alt="" draggable="false" /></span></div>
       {/each}
     {/each}
     {#each map.items as item (item.id)}
       {#if item.labelled}
         {@const place = followDrag(item, places.get(item.id) ?? { left: 0, top: 0, iconOnly: false }, drag)}
-        <div class="label" class:icon-only={place.iconOnly} class:minimized={item.minimized} class:dragged={item.id === drag?.id} class:goal={item.id === goal} class:out={isOut(item.id)} class:away={isLifted && item.id === lifted?.id || isUnder(item, place)} class:hush={dock === item.workspace && !place.inRow && item.id !== hovered?.id} bind:this={labels[item.id]} data-workspace={item.workspace} data-id={item.id} data-row={place.inRow || undefined} style:left={`${place.left}px`} style:top={`${place.top}px`}>
+        <div class="label" class:icon-only={place.iconOnly} class:minimized={item.minimized} class:dragged={item.id === drag?.id} class:goal={item.id === goal} class:faint={Boolean(place.inRow) && item.workspace === goalWorkspace && item.id !== goal} class:out={isOut(item.id)} class:away={isLifted && item.id === lifted?.id || isUnder(item, place)} class:hush={dock === item.workspace && !place.inRow && item.id !== hovered?.id} bind:this={labels[item.id]} data-workspace={item.workspace} data-id={item.id} data-row={place.inRow || undefined} style:left={`${place.left}px`} style:top={`${place.top}px`}>
           {@render labelContent(item)}
         </div>
       {/if}
@@ -330,14 +338,14 @@
       <Center bind:this={center} bind:query bind:isSettings {title} {status} {hints} options={map.settings.options} {icons} {foundIcons} {finds} {isWaiting} {results} {chosen}
         onChoose={choose} onOpen={(result, isNew) => { picked = result.key; open(result, isNew); }} onEnter={isNew => open(chosen, isNew)} />{/if}
     </aside>
-    <!-- The toolbar of the current workspace is there dimmed, so the user knows where to find it. -->
+    <!-- The toolbar of the current workspace is always there as a part of its outline, with dimmed buttons, so the user knows where to find it. -->
     {#each map.cells.filter(cell => cell.active && cell !== hoveredCell && !drag && !menu && !swap) as cell (cell.workspace)}
-      <div class="dim"><Tools {cell} cells={map.cells} rect={workspaceToolsRect(cell)} bridge="right" /></div>
+      <div class="dim"><Tools {cell} cells={map.cells} rect={sideOf(cell)} color={colorOf(cell)} bridge="right" /></div>
     {/each}
     {#if hoveredCell && !drag && !menu && !swap}
       {@const { rect } = hoveredCell}
-      {@const cellTools = workspaceToolsRect(hoveredCell)}
-      <Tools cell={hoveredCell} cells={map.cells} rect={cellTools} bridge={cellTools.bridge} isUp={cellTools.top + cellTools.height / 2 > map.height / 2} menuOpen={map.settings.menuOpen} open={toolMenu} onOpen={name => { toolMenu = name; }} onSwap={() => { swap = { from: hoveredCell.workspace }; }} />
+      {@const cellTools = sideOf(hoveredCell)}
+      <Tools cell={hoveredCell} cells={map.cells} rect={cellTools} color={colorOf(hoveredCell)} bridge={cellTools.bridge} isUp={cellTools.top + cellTools.height / 2 > map.height / 2} menuOpen={map.settings.menuOpen} open={toolMenu} onOpen={name => { toolMenu = name; }} onSwap={() => { swap = { from: hoveredCell.workspace }; }} />
       {#if rowTitle && hovered}
         <div class="row-title" style:left={`${rowTitle.left}px`} style:top={`${rowTitle.top}px`}><span class="title">{hovered.title}</span></div>
       {:else if hovered && !hovered.minimized}
@@ -375,12 +383,11 @@
   section::before { --size: calc(var(--radius) - var(--frame)); --corner: transparent calc(var(--size) - .5px), var(--color, #000) var(--size); position: absolute; inset: 0; content: ""; pointer-events: none;
     background: radial-gradient(circle at 100% 100%, var(--corner)) 0 0, radial-gradient(circle at 0 100%, var(--corner)) 100% 0, radial-gradient(circle at 100% 0, var(--corner)) 0 100%, radial-gradient(circle at 0 0, var(--corner)) 100% 100%; background-repeat: no-repeat; background-size: var(--size) var(--size); }
   section.active { --color: var(--karatala-color-accent); }
-  .tile { border: 2px solid var(--karatala-color-accent); border-radius: calc(var(--radius) + var(--frame)); opacity: 0; transition: opacity 90ms; pointer-events: none; }
+  .tile { border: 2px solid var(--karatala-color-accent); border-radius: calc(var(--radius) + 4px); opacity: 0; transition: opacity 90ms; pointer-events: none; }
   .tile.lit { opacity: var(--overview-tile, 1); }
-  /* The dimmed toolbar takes the place of the full one, so it fades from full. */
-  .dim { top: 0; left: 0; opacity: .4; animation: dim-in 140ms ease-out; }
+  .dim { top: 0; left: 0; }
   .dim :global(.tools) { animation: none; }
-  @keyframes dim-in { from { opacity: 1; } }
+  .dim :global(:is(.tool, .separator)) { opacity: .45; }
   .row-title { animation: title-in 100ms ease-out; }
   @keyframes title-in { from { opacity: 0; } }
   section:is(.active, .hovered) { background: transparent; }
@@ -393,6 +400,8 @@
   .frame.last, .mark { stroke: var(--mark); }
   .frame.pinned { stroke: var(--pinned); }
   .frame.bare { stroke: none; }
+  .frame .base { fill: none; stroke: var(--overview-frame, #181818); }
+  .frame.bare .base { stroke: none; }
   .frame.goal { stroke: var(--overview-goal, var(--karatala-color-accent)); }
   /* The search leaves these out. */
   .frame.out { fill: rgb(0 0 0 / 70%); }
@@ -402,7 +411,10 @@
   .icon img { width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 1px 2px rgb(0 0 0 / 60%)); }
   .title { display: -webkit-box; max-width: 100%; overflow: hidden; border: solid transparent; border-width: 2px 8px 3px; border-radius: 8px; background: color-mix(in srgb, var(--karatala-color-background) 88%, transparent) border-box; font-size: var(--ui-font-small); line-height: 1.25; text-align: center; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
   .icon-only .title { display: none; }
-  .icon-only.goal .icon { border-radius: 6px; outline: 2px solid var(--karatala-color-accent); outline-offset: 2px; }
+  /* In the row the icon of the window that a click opens is larger, and the other icons of its workspace are dimmed. */
+  [data-row] .icon { transition: transform 120ms ease-out, opacity 120ms; }
+  [data-row].goal .icon { transform: scale(1.22); }
+  [data-row].faint .icon { opacity: .4; }
   .row-title { z-index: 1003; display: grid; justify-items: center; width: 260px; transform: translate(-50%, calc(-100% - 6px)); pointer-events: none; }
   .group { z-index: 1000; border-radius: 8px; background: color-mix(in srgb, var(--karatala-color-background) 88%, transparent); }
   .minimized { opacity: .65; }
