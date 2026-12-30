@@ -1,6 +1,7 @@
 //! The clipboard history in memory, its settings and the place of its panel. It follows `plugins/Clipboard/ClipboardStore.ahk` and the settings of `plugins/Clipboard.ahk`.
 //! The list has the newest entry first. A favorite or pinned entry is protected: the limit and the cleanup never remove it.
 
+use crate::clipboard_views::Corner;
 use crate::json::{object, Json};
 use crate::options::is_on_text;
 use crate::Rect;
@@ -315,7 +316,12 @@ fn is_color(text: &str) -> bool {
 /// What happens after a screenshot. The picture is in the history and on the clipboard in any case.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum AfterScreenshot {
+    /// The small preview in a corner of the screen.
+    Thumbnail,
     Menu,
+    /// The screenshot editor of Haribol.
+    Edit,
+    /// The first program of `ImageEditors`.
     Editor,
     Panel,
     Nothing,
@@ -336,6 +342,10 @@ pub struct ClipboardSettings {
     pub secret_keep: Option<i64>,
     pub unlock_minutes: u64,
     pub after_screenshot: AfterScreenshot,
+    /// The command names of the small preview, with commas between them.
+    pub thumb_commands: String,
+    pub thumb_seconds: u64,
+    pub thumb_corner: Corner,
     /// The name and the program of each editor for pictures.
     pub editors: Vec<(String, String)>,
     pub screenshot_folder: String,
@@ -364,12 +374,17 @@ impl ClipboardSettings {
                 _ => None,
             },
             unlock_minutes: number("SecretUnlockMinutes", 5, 1, 60) as u64,
-            after_screenshot: match text("ScreenshotAfter", "menu").to_lowercase().as_str() {
+            after_screenshot: match text("ScreenshotAfter", "thumbnail").to_lowercase().as_str() {
+                "thumbnail" => AfterScreenshot::Thumbnail,
                 "menu" => AfterScreenshot::Menu,
+                "edit" => AfterScreenshot::Edit,
                 "editor" => AfterScreenshot::Editor,
                 "panel" => AfterScreenshot::Panel,
                 _ => AfterScreenshot::Nothing,
             },
+            thumb_commands: text("ThumbnailCommands", "edit, saveAs, panel, delete"),
+            thumb_seconds: number("ThumbnailSeconds", 6, 2, 60) as u64,
+            thumb_corner: Corner::read(&text("ThumbnailCorner", "bottomRight")),
             editors: editors(&text("ImageEditors", "Paint=mspaint.exe")),
             screenshot_folder: text("ScreenshotFolder", ""),
             opens_at_mouse: text("OpenAt", "edge").eq_ignore_ascii_case("mouse"),
@@ -474,11 +489,14 @@ mod tests {
     #[test]
     fn the_settings_have_the_defaults_of_the_other_version() {
         let settings = ClipboardSettings::read(|_| None);
-        assert_eq!((settings.history_limit, settings.image_limit, settings.secret_keep, settings.unlock_minutes, settings.after_screenshot), (500, 100, Some(86400), 5, AfterScreenshot::Menu));
+        assert_eq!((settings.history_limit, settings.image_limit, settings.secret_keep, settings.unlock_minutes, settings.after_screenshot), (500, 100, Some(86400), 5, AfterScreenshot::Thumbnail));
+        assert_eq!((settings.thumb_commands.as_str(), settings.thumb_seconds, settings.thumb_corner), ("edit, saveAs, panel, delete", 6, Corner { is_left: false, is_top: false }));
         assert_eq!((settings.excluded_programs[0].as_str(), settings.editors[0].0.as_str(), settings.detect_secrets, settings.is_paused), ("keepass", "Paint", true, false));
         let settings = ClipboardSettings::read(|name| Some(match name { "HistoryLimit" => "9", "SecretKeep" => "never", "OpenAt" => "mouse", "ImageEditors" => "\"C:\\My Tools\\edit.exe\";; Empty=", _ => "1" }.to_string()));
         assert_eq!((settings.history_limit, settings.secret_keep, settings.opens_at_mouse), (50, None, true));
         assert_eq!(settings.editors, [("edit".to_string(), "C:\\My Tools\\edit.exe".to_string())]);
+        let settings = ClipboardSettings::read(|name| Some(match name { "ScreenshotAfter" => " Edit ", "ThumbnailSeconds" => "900", "ThumbnailCorner" => "topLeft", _ => "" }.to_string()));
+        assert_eq!((settings.after_screenshot, settings.thumb_seconds, settings.thumb_corner, settings.thumb_commands.as_str()), (AfterScreenshot::Edit, 60, Corner { is_left: true, is_top: true }, ""));
     }
 
     #[test]

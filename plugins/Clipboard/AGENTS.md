@@ -46,6 +46,7 @@ All are next to `config.ini` and are not in Git.
 - `ClipboardImages.Sync` deletes only pictures that this run knows from an entry. The pictures of a history file that could not be read stay.
 - The page gets no picture with the list. It asks for a preview (`image`) when the entry comes into view. A picture of a secret entry needs the password like its text, and the page forgets it when the panel hides.
 - Pictures have their own limit (`ImageLimit`).
+- The Rust core has the same plugin (`native/core/src/clipboard*.rs`, `native/windows/src/clipboard.rs`) and loads the same built pages. A change of the behavior, of a setting or of a page message goes into both versions in the same piece of work (see `native/AGENTS.md`).
 - Screenshots: `region` starts the region selection of Windows (`ms-screenclip:`), and the next picture on the clipboard within one minute is the screenshot. `window` and `monitor` copy the screen. A screenshot is recorded also while recording is paused. The preview of the last screenshot hides before a new one.
 - Another program gets a copy in `%TEMP%\Haribol\clipboard`, also of a secret picture, because the user asked to open it. For 4 hours Haribol looks each 2 s if a program saved a copy; the changed picture comes back as a new entry, and a changed copy of a secret stays a secret. Copies older than 2 days are deleted at the start.
 

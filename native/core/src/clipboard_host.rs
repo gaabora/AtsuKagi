@@ -5,6 +5,7 @@ use crate::action_text::Param;
 use crate::actions::{Action, Module};
 use crate::clipboard::{is_true, kind_of, place_for, AfterScreenshot, ClipboardSettings, ClipboardStore, Password, PictureInfo, Source};
 use crate::clipboard_files::{read_list, state_of, write_list, write_whole, FileState, PictureCopies, PictureFolder, Protection};
+use crate::clipboard_views::{editor_number, editor_place, editor_result, is_inside, thumb_commands, thumb_place, thumb_remaining, ResultUse, THUMB_TICK_MS};
 use crate::json::{object, Json};
 use crate::png::{base64, from_base64};
 use crate::sensitive_text;
@@ -25,7 +26,9 @@ const EDIT_CHECK_MS: u64 = 2000;
 /// A longer text is not recorded. It counts UTF-16 units.
 const MAX_TEXT: usize = 200_000;
 /// These messages of the page read or change a secret, so they need the password when one is set.
-const SECRET_MESSAGES: [&str; 6] = ["paste", "copy", "reveal", "image", "open", "saveAs"];
+const SECRET_MESSAGES: [&str; 7] = ["paste", "copy", "reveal", "image", "open", "saveAs", "edit"];
+/// The id of `ask_path` for the result of the screenshot editor. An entry never has this id.
+const EDITOR_SAVE: &str = "editor";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScreenArea {
@@ -103,6 +106,16 @@ pub trait ClipboardSystem {
     fn hide_panel(&self, focus: Option<WindowId>);
     fn focus_panel(&self);
     fn post(&self, message: &Json);
+    /// Shows the window of the screenshot editor with the focus. The first call makes the window at this place; after that the window keeps the place of the user.
+    fn show_editor(&self, place: Rect);
+    /// Closes the window of the screenshot editor, and its page forgets the picture.
+    fn close_editor(&self);
+    fn post_editor(&self, message: &Json);
+    /// Shows the small preview here, above the other windows and without the focus. The first call makes the window; it shows when its page is ready, and `ClipboardEvent::ThumbReady` tells it.
+    fn show_thumb(&self, place: Rect);
+    /// Hides the small preview. It is off the screen when this returns, so a screenshot does not have it.
+    fn hide_thumb(&self);
+    fn post_thumb(&self, message: &Json);
     fn protection(&self) -> &dyn Protection;
 }
 
@@ -122,6 +135,18 @@ pub enum ClipboardEvent {
     PanelFailed(String),
     MenuChoice(String, usize),
     SavePath(String, PathBuf),
+    /// A message of the page of the screenshot editor as JSON text.
+    EditorMessage(String),
+    /// The user closed the window of the screenshot editor.
+    EditorClosed,
+    /// The screenshot editor cannot work. The text says why.
+    EditorFailed(String),
+    /// The page of the small preview runs.
+    ThumbReady,
+    /// A message of the page of the small preview as JSON text.
+    ThumbMessage(String),
+    /// The small preview cannot work. The text says why.
+    ThumbFailed(String),
     /// The program ends. The host saves its files.
     Stop,
 }
@@ -134,6 +159,16 @@ struct ListFile {
     is_blocked: bool,
     /// The file after the last read or write of this run.
     seen: FileState,
+}
+
+/// The small preview that shows now.
+struct Thumb {
+    /// The entry of the screenshot.
+    id: String,
+    place: Rect,
+    remaining_ms: i64,
+    /// The next look at the pointer.
+    tick_at: u64,
 }
 
 pub struct ClipboardHost {
@@ -161,6 +196,11 @@ pub struct ClipboardHost {
     cleanup_at: u64,
     edit_at: Option<u64>,
     refocus_at: Option<u64>,
+    /// The screenshot editor shows a secret picture, so its result is a secret too.
+    is_editor_secret: bool,
+    /// The result of the editor that waits for the place of its file.
+    editor_result: Option<Vec<u8>>,
+    thumb: Option<Thumb>,
 }
 
 impl ClipboardHost {
@@ -187,6 +227,9 @@ impl ClipboardHost {
             cleanup_at: system.ticks() + CLEANUP_MS,
             edit_at: None,
             refocus_at: None,
+            is_editor_secret: false,
+            editor_result: None,
+            thumb: None,
             system,
         };
         host.copies.clean();
@@ -247,9 +290,38 @@ impl ClipboardHost {
             ClipboardEvent::SavePath(id, path) => {
                 let has_ending = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("png"));
                 let path = if has_ending { path } else { PathBuf::from(format!("{}.png", path.display())) };
-                if let Err(problem) = self.picture_bytes(&id).and_then(|bytes| write_whole(&path, &bytes)) {
-                    self.warn("The picture could not be saved", &problem);
+                let is_of_editor = id == EDITOR_SAVE;
+                let bytes = if is_of_editor { self.editor_result.take().ok_or("the editor has no result".to_string()) } else { self.picture_bytes(&id) };
+                match bytes.and_then(|bytes| write_whole(&path, &bytes)) {
+                    Ok(()) if is_of_editor => self.tell_editor("Saved"),
+                    Ok(()) => {}
+                    Err(problem) => self.warn("The picture could not be saved", &problem),
                 }
+            }
+            ClipboardEvent::EditorMessage(text) => self.on_editor_message(&text),
+            ClipboardEvent::EditorClosed => self.forget_editor(),
+            ClipboardEvent::EditorFailed(problem) => {
+                self.forget_editor();
+                self.warn("The screenshot editor does not work", &problem);
+            }
+            ClipboardEvent::ThumbReady => {
+                // The time starts when the user can see the preview.
+                let seconds = self.settings.thumb_seconds;
+                if let Some(thumb) = &mut self.thumb {
+                    thumb.remaining_ms = seconds as i64 * 1000;
+                    self.system.show_thumb(thumb.place);
+                }
+            }
+            ClipboardEvent::ThumbMessage(text) => {
+                if let Ok(message) = Json::parse(&text) {
+                    if message.text_of("type") == "command" {
+                        self.on_thumb_command(message.text_of("id"));
+                    }
+                }
+            }
+            ClipboardEvent::ThumbFailed(problem) => {
+                self.thumb = None;
+                self.warn("The small preview of a screenshot does not work", &problem);
             }
             ClipboardEvent::Stop => self.save(),
         }
@@ -257,7 +329,7 @@ impl ClipboardHost {
 
     /// Milliseconds until `tick` has work again.
     pub fn next_tick(&self) -> u64 {
-        [Some(self.cleanup_at), self.save_at, self.edit_at, self.refocus_at].into_iter().flatten().min().unwrap_or(0).saturating_sub(self.system.ticks())
+        [Some(self.cleanup_at), self.save_at, self.edit_at, self.refocus_at, self.thumb.as_ref().map(|thumb| thumb.tick_at)].into_iter().flatten().min().unwrap_or(0).saturating_sub(self.system.ticks())
     }
 
     /// Does the work whose time came.
@@ -277,6 +349,13 @@ impl ClipboardHost {
                 }
             }
             self.edit_at = self.copies.is_watching().then_some(now + EDIT_CHECK_MS);
+        }
+        if let Some(thumb) = self.thumb.as_mut().filter(|thumb| thumb.tick_at <= now) {
+            thumb.remaining_ms = thumb_remaining(thumb.remaining_ms, is_inside(thumb.place, self.system.pointer()));
+            thumb.tick_at = now + THUMB_TICK_MS;
+            if thumb.remaining_ms <= 0 {
+                self.hide_thumb();
+            }
         }
         if self.cleanup_at <= now {
             self.cleanup_at = now + CLEANUP_MS;
@@ -407,6 +486,8 @@ impl ClipboardHost {
     }
 
     fn take_screenshot(&mut self, area: ScreenArea) {
+        // The preview of the screenshot before must not be in the new one.
+        self.hide_thumb();
         let source = self.system.active_source();
         if area == ScreenArea::Region {
             self.region = Some((self.system.ticks() + REGION_MS, source));
@@ -439,18 +520,22 @@ impl ClipboardHost {
             }
         }
         match self.settings.after_screenshot {
+            AfterScreenshot::Thumbnail => self.show_thumb(&id, picture),
             AfterScreenshot::Menu => {
                 let editors = self.settings.editors.iter().map(|(name, _)| format!("Open in {}", name.replace('&', "&&")));
                 let rest = ["Open in the default program", "Save as...", "", "Show in the clipboard panel", "Delete"].map(str::to_string);
-                self.system.show_menu(editors.chain(rest).collect(), &id);
+                self.system.show_menu(std::iter::once("Edit".to_string()).chain(editors).chain(rest).collect(), &id);
             }
+            AfterScreenshot::Edit => self.edit_picture(&id),
             AfterScreenshot::Editor => self.open_picture(&id, 1),
             AfterScreenshot::Panel if !self.is_open => self.open(&id),
             _ => {}
         }
     }
 
+    /// The first line is "Edit", then come the editors and the rest.
     fn on_menu(&mut self, id: &str, line: usize) {
+        let Some(line) = line.checked_sub(1) else { return self.edit_picture(id) };
         match line.checked_sub(self.settings.editors.len()) {
             None => self.open_picture(id, line + 1),
             Some(0) => self.open_picture(id, 0),
@@ -459,6 +544,120 @@ impl ClipboardHost {
             Some(4) => self.remove(&[id.into()]),
             _ => {}
         }
+    }
+
+    /// The small preview of a new screenshot in a corner of the monitor with the pointer. It takes no focus.
+    fn show_thumb(&mut self, id: &str, picture: &Picture) {
+        let commands = thumb_commands(&self.settings.thumb_commands, &self.settings.editors);
+        let (area, scale) = self.system.work_area(self.system.pointer());
+        let place = thumb_place(area, scale, self.settings.thumb_corner, (picture.info.width, picture.info.height), commands.len());
+        let lines: Vec<Json> = commands.iter().map(|(id, label)| object([("id", id.as_str().into()), ("label", label.as_str().into())])).collect();
+        self.system.show_thumb(place);
+        self.system.post_thumb(&object([("type", "show".into()), ("url", self.system.preview(&picture.bytes).into()), ("commands", lines.into())]));
+        self.thumb = Some(Thumb { id: id.to_string(), place, remaining_ms: self.settings.thumb_seconds as i64 * 1000, tick_at: self.system.ticks() + THUMB_TICK_MS });
+    }
+
+    fn hide_thumb(&mut self) {
+        if self.thumb.take().is_some() {
+            self.system.hide_thumb();
+            self.system.post_thumb(&object([("type", "hide".into())]));
+        }
+    }
+
+    /// A button of the small preview. A click on its picture is "edit".
+    fn on_thumb_command(&mut self, command: &str) {
+        let Some(thumb) = &self.thumb else { return };
+        let id = thumb.id.clone();
+        self.hide_thumb();
+        if self.store.find(&id).is_none() {
+            return;
+        }
+        match command {
+            "edit" => self.edit_picture(&id),
+            "copy" => {
+                self.write(&id, "");
+            }
+            "saveAs" => self.save_picture_as(&id),
+            "panel" => self.open(&id),
+            "delete" => self.remove(&[id.as_str().into()]),
+            other => {
+                if let Some(number) = editor_number(other) {
+                    self.open_picture(&id, number);
+                }
+            }
+        }
+    }
+
+    /// Opens the picture of the entry in the screenshot editor. A secret picture needs the password first: then the panel opens and asks for it.
+    fn edit_picture(&mut self, id: &str) {
+        let Some(clip) = self.store.find(id).filter(|clip| clip.picture.is_some()) else { return };
+        let is_secret = clip.is_secret();
+        if is_secret && !self.is_unlocked() {
+            return self.open(id);
+        }
+        match self.picture_bytes(id) {
+            Ok(bytes) => {
+                self.is_editor_secret = is_secret;
+                self.editor_result = None;
+                let (area, scale) = self.system.work_area(self.system.pointer());
+                self.system.show_editor(editor_place(area, scale));
+                // The page keeps its shapes when the same entry comes again.
+                self.system.post_editor(&object([("type", "picture".into()), ("id", id.into()), ("url", format!("data:image/png;base64,{}", base64(&bytes)).into())]));
+            }
+            Err(problem) => self.warn("The picture could not be opened in the screenshot editor", &problem),
+        }
+    }
+
+    fn on_editor_message(&mut self, text: &str) {
+        match Json::parse(text) {
+            // The result is a text and no object, so a large picture costs less time in the page.
+            Ok(Json::Text(result)) => {
+                if let Some((result_use, encoded)) = editor_result(&result) {
+                    self.on_editor_result(result_use, encoded);
+                }
+            }
+            Ok(message) if message.text_of("type") == "close" => {
+                self.forget_editor();
+                self.system.close_editor();
+            }
+            _ => {}
+        }
+    }
+
+    /// `Done` and `Copy` store the result as a new entry and put it on the clipboard; the entry of the first picture stays. `SaveAs` writes a file.
+    fn on_editor_result(&mut self, result_use: ResultUse, encoded: &str) {
+        let Some(picture) = from_base64(encoded).and_then(|bytes| self.system.picture_of(bytes)) else { return self.tell_editor("The result could not be read") };
+        if result_use == ResultUse::SaveAs {
+            self.system.ask_path(&format!("Picture {}.png", self.system.time_name()), EDITOR_SAVE);
+            self.editor_result = Some(picture.bytes);
+            return;
+        }
+        if self.add_picture(&picture, "Edited picture", Source::default(), if self.is_editor_secret { "manual" } else { "" }).is_none() {
+            return;
+        }
+        self.note_own(&picture.info.hash);
+        let written = self.system.write_picture(&picture.bytes);
+        if let Err(problem) = &written {
+            self.own = None;
+            self.system.log(&format!("The result of the editor is not on the clipboard: {problem}"));
+        }
+        if result_use == ResultUse::Done {
+            self.forget_editor();
+            self.system.close_editor();
+        } else {
+            self.tell_editor(if written.is_ok() { "Copied. The result is also in the clipboard history" } else { "The result is in the clipboard history, but the clipboard is busy" });
+        }
+    }
+
+    /// A short text in the status line of the editor page.
+    fn tell_editor(&self, text: &str) {
+        self.system.post_editor(&object([("type", "notice".into()), ("text", text.into())]));
+    }
+
+    /// The window of the editor is gone, or goes now.
+    fn forget_editor(&mut self) {
+        self.is_editor_secret = false;
+        self.editor_result = None;
     }
 
     fn picture_bytes(&self, id: &str) -> Result<Vec<u8>, String> {
@@ -621,6 +820,10 @@ impl ClipboardHost {
             ("saveAs", Some(clip)) if clip.picture.is_some() => {
                 self.close(false);
                 self.save_picture_as(id);
+            }
+            ("edit", Some(clip)) if clip.picture.is_some() => {
+                self.close(false);
+                self.edit_picture(id);
             }
             ("reveal", Some(clip)) => self.system.post(&object([("type", "secret".into()), ("id", id.into()), ("text", clip.text.into())])),
             ("update", Some(_)) => {
@@ -832,6 +1035,9 @@ mod tests {
         picture: RefCell<Option<Picture>>,
         source: RefCell<Source>,
         posted: RefCell<Vec<Json>>,
+        /// The messages for the pages of the editor and of the small preview.
+        posted_views: RefCell<Vec<Json>>,
+        pointer: Cell<(i32, i32)>,
         /// What the host asked the system to do, in order.
         done: RefCell<Vec<String>>,
         can_paste: Cell<bool>,
@@ -844,6 +1050,11 @@ mod tests {
 
         fn last(&self, kind: &str) -> Option<Json> {
             self.posted.borrow().iter().rev().find(|message| message.text_of("type") == kind).cloned()
+        }
+
+        /// The types of the messages for the editor and the small preview since the last call.
+        fn take_views(&self) -> Vec<Json> {
+            self.posted_views.take()
         }
     }
 
@@ -926,7 +1137,7 @@ mod tests {
             Some(77)
         }
         fn pointer(&self) -> (i32, i32) {
-            (10, 10)
+            self.pointer.get()
         }
         fn work_area(&self, _point: (i32, i32)) -> (Rect, f64) {
             (Rect { left: 0, top: 0, width: 1000, height: 800 }, 1.0)
@@ -942,6 +1153,24 @@ mod tests {
         }
         fn post(&self, message: &Json) {
             self.posted.borrow_mut().push(message.clone());
+        }
+        fn show_editor(&self, place: Rect) {
+            self.note(format!("editor {}", place.left));
+        }
+        fn close_editor(&self) {
+            self.note("close editor");
+        }
+        fn post_editor(&self, message: &Json) {
+            self.posted_views.borrow_mut().push(message.clone());
+        }
+        fn show_thumb(&self, place: Rect) {
+            self.note(format!("thumb {} {}", place.left, place.top));
+        }
+        fn hide_thumb(&self) {
+            self.note("hide thumb");
+        }
+        fn post_thumb(&self, message: &Json) {
+            self.posted_views.borrow_mut().push(message.clone());
         }
         fn protection(&self) -> &dyn Protection {
             &TestProtection
@@ -966,7 +1195,7 @@ mod tests {
     fn scene(name: &str, settings: &[(&str, &str)]) -> Scene {
         let folder = TestFolder::new(&format!("clipboard-host-{name}"));
         let source = Source { name: "Code".to_string(), path: "C:\\Code.exe".to_string() };
-        let system = Rc::new(FakeSystem { ticks: Cell::new(1_000_000), content: RefCell::new(Content::Nothing), picture: RefCell::default(), source: RefCell::new(source), posted: RefCell::default(), done: RefCell::default(), can_paste: Cell::new(true) });
+        let system = Rc::new(FakeSystem { ticks: Cell::new(1_000_000), content: RefCell::new(Content::Nothing), picture: RefCell::default(), source: RefCell::new(source), posted: RefCell::default(), posted_views: RefCell::default(), pointer: Cell::new((10, 10)), done: RefCell::default(), can_paste: Cell::new(true) });
         let host = host_in(&folder.0, &system, settings);
         Scene { folder, system, host }
     }
@@ -1109,18 +1338,18 @@ mod tests {
 
     #[test]
     fn a_screenshot_goes_to_the_history_and_to_an_editor() {
-        let mut scene = scene("screenshot", &[("Paused", "1"), ("ImageLimit", "0"), ("ImageEditors", "A & B=ab.exe")]);
+        let mut scene = scene("screenshot", &[("Paused", "1"), ("ImageLimit", "0"), ("ImageEditors", "A & B=ab.exe"), ("ScreenshotAfter", "menu")]);
         let folder = scene.folder.0.join("saved");
         scene.host.settings.screenshot_folder = folder.display().to_string();
         scene.host.on_event(ClipboardEvent::Screenshot(ScreenArea::Region));
         scene.copy("a text in between");
         scene.copy_picture(2);
         assert_eq!((scene.texts(), scene.host.store.clips[0].source.name.as_str()), (vec!["Screenshot 4 x 3"], "Active"));
-        assert_eq!(scene.take_done(), ["region", "menu Open in A && B|Open in the default program|Save as...||Show in the clipboard panel|Delete"]);
+        assert_eq!(scene.take_done(), ["region", "menu Edit|Open in A && B|Open in the default program|Save as...||Show in the clipboard panel|Delete"]);
         assert!(folder.join("Screenshot 2026-12-27 14-05-09.png").exists());
         scene.copy_picture(3);
         assert_eq!(scene.host.store.clips.len(), 1, "the next picture is no screenshot");
-        scene.host.on_event(ClipboardEvent::MenuChoice("c1".to_string(), 0));
+        scene.host.on_event(ClipboardEvent::MenuChoice("c1".to_string(), 1));
         let copy = scene.folder.0.join("copies").join("Clipboard 2026-12-27 14-05-09.png");
         assert_eq!(scene.take_done(), [format!("open ab.exe {}", copy.display())]);
         std::fs::write(&copy, [5; 30]).unwrap();
@@ -1130,10 +1359,120 @@ mod tests {
         let target = scene.folder.0.join("chosen");
         scene.host.on_event(ClipboardEvent::SavePath("c1".to_string(), target.clone()));
         assert_eq!(std::fs::read(target.with_extension("png")).unwrap(), [2; 20]);
-        scene.host.on_event(ClipboardEvent::MenuChoice("c1".to_string(), 5));
+        scene.host.on_event(ClipboardEvent::MenuChoice("c1".to_string(), 6));
         assert_eq!(scene.texts(), ["Edited picture 4 x 3"]);
         scene.host.on_event(ClipboardEvent::Screenshot(ScreenArea::Window));
         assert_eq!((scene.texts()[0], scene.take_done()[0].as_str()), ("Screenshot 4 x 3", "picture 9"));
+    }
+
+    fn types(messages: &[Json]) -> Vec<&str> {
+        messages.iter().map(|message| message.text_of("type")).collect()
+    }
+
+    /// The result text of the editor page for a picture of these bytes.
+    fn result(result_use: &str, number: u8) -> ClipboardEvent {
+        ClipboardEvent::EditorMessage(Json::from(format!("png|{result_use}|{}", base64(&[number; 20]))).write())
+    }
+
+    #[test]
+    fn the_editor_gets_a_picture_and_its_result_is_a_new_entry() {
+        let mut scene = scene("editor", &[]);
+        scene.copy("a text");
+        scene.copy_picture(1);
+        scene.host.on_event(ClipboardEvent::TogglePanel);
+        scene.say(r#"{"type":"edit","id":"c1"}"#);
+        scene.say(r#"{"type":"edit","id":"c2"}"#);
+        assert_eq!(scene.take_done(), ["show 620", "hide None", "editor 50"]);
+        let sent = scene.system.take_views();
+        assert_eq!((types(&sent), sent[0].text_of("id"), sent[0].text_of("url")), (vec!["picture"], "c2", format!("data:image/png;base64,{}", base64(&[1; 20])).as_str()));
+        // A copy: the result is in the history and on the clipboard, and its clipboard event is no second entry.
+        scene.host.on_event(result("copy", 7));
+        scene.copy_picture(7);
+        assert_eq!((scene.texts(), scene.take_done()), (vec!["Edited picture 4 x 3", "Picture 4 x 3", "a text"], vec!["picture 7".to_string()]));
+        assert_eq!(scene.system.take_views()[0].text_of("text"), "Copied. The result is also in the clipboard history");
+        // A file: the bytes wait for the place.
+        scene.host.on_event(result("saveAs", 8));
+        let target = scene.folder.0.join("edited");
+        scene.host.on_event(ClipboardEvent::SavePath(EDITOR_SAVE.to_string(), target.clone()));
+        assert_eq!((std::fs::read(target.with_extension("png")).unwrap(), scene.take_done(), scene.texts().len()), (vec![8; 20], vec!["ask Picture 2026-12-27 14-05-09.png".to_string()], 3));
+        assert_eq!(scene.system.take_views()[0].text_of("text"), "Saved");
+        // Other texts do nothing, and "done" closes the window.
+        scene.host.on_event(ClipboardEvent::EditorMessage(r#""png|done|not Base64""#.to_string()));
+        scene.host.on_event(ClipboardEvent::EditorMessage(r#""gif|done|QUJD""#.to_string()));
+        assert_eq!((types(&scene.system.take_views()), scene.take_done().len()), (vec!["notice"], 0));
+        scene.host.on_event(result("done", 9));
+        scene.host.on_event(ClipboardEvent::EditorMessage(r#"{"type":"close"}"#.to_string()));
+        assert_eq!((scene.texts().len(), scene.take_done()), (4, vec!["picture 9".to_string(), "close editor".to_string(), "close editor".to_string()]));
+    }
+
+    #[test]
+    fn a_secret_picture_needs_the_password_for_the_editor_and_its_result_is_a_secret() {
+        let mut scene = scene("editor-secret", &[("ScreenshotAfter", "edit")]);
+        scene.copy_picture(1);
+        scene.host.on_event(ClipboardEvent::TogglePanel);
+        scene.say(r#"{"type":"update","id":"c1","fields":{"secret":true}}"#);
+        scene.say(r#"{"type":"password","current":"","next":"open"}"#);
+        scene.say(r#"{"type":"lock"}"#);
+        scene.say(r#"{"type":"edit","id":"c1"}"#);
+        assert!(scene.system.last("locked").is_some() && scene.system.take_views().is_empty());
+        scene.say(r#"{"type":"unlock","password":"open","then":{"type":"edit","id":"c1"}}"#);
+        assert_eq!(types(&scene.system.take_views()), ["picture"]);
+        scene.host.on_event(result("copy", 7));
+        assert_eq!(scene.host.store.clips.iter().map(|clip| clip.secret.as_str()).collect::<Vec<_>>(), ["manual", "manual"]);
+        // After the window closed, a result is no secret any more. A screenshot opens in the editor at once.
+        scene.host.on_event(ClipboardEvent::EditorClosed);
+        scene.take_done();
+        scene.host.on_event(ClipboardEvent::Screenshot(ScreenArea::Monitor));
+        assert_eq!((scene.take_done(), scene.host.store.clips[0].secret.as_str(), scene.system.take_views().last().map(|message| message.text_of("id").to_string())), (vec!["picture 9".to_string(), "editor 50".to_string()], "", Some("c3".to_string())));
+    }
+
+    #[test]
+    fn a_screenshot_shows_a_small_preview_for_a_time() {
+        let mut scene = scene("thumb", &[("ThumbnailCommands", "edit, delete, editor1, editor2"), ("ThumbnailSeconds", "2")]);
+        scene.host.on_event(ClipboardEvent::Screenshot(ScreenArea::Window));
+        // 248 * 3 / 4 is 186, so the picture has its largest height, 170. With the padding and the buttons the window is 220 high.
+        assert_eq!(scene.take_done(), ["picture 9", "thumb 720 564"]);
+        let sent = scene.system.take_views();
+        let commands: Vec<&str> = sent[0].get("commands").and_then(Json::list).unwrap().iter().map(|command| command.text_of("label")).collect();
+        assert_eq!((types(&sent), sent[0].text_of("url"), commands), (vec!["show"], "preview 9", vec!["Edit", "Delete", "Open in Paint"]));
+        assert_eq!(scene.host.next_tick(), THUMB_TICK_MS);
+        // The page is ready later: the time starts again.
+        scene.wait(1000);
+        scene.host.on_event(ClipboardEvent::ThumbReady);
+        for _ in 0..9 {
+            scene.wait(THUMB_TICK_MS);
+        }
+        // The time does not run while the pointer is over the preview, and the preview stays a moment after that.
+        scene.system.pointer.set((800, 600));
+        for _ in 0..20 {
+            scene.wait(THUMB_TICK_MS);
+        }
+        scene.system.pointer.set((10, 10));
+        for _ in 0..7 {
+            scene.wait(THUMB_TICK_MS);
+        }
+        assert_eq!(scene.take_done(), ["thumb 720 564"]);
+        scene.wait(THUMB_TICK_MS);
+        assert_eq!((scene.take_done(), types(&scene.system.take_views())), (vec!["hide thumb".to_string()], vec!["hide"]));
+        scene.host.on_event(ClipboardEvent::ThumbMessage(r#"{"type":"command","id":"delete"}"#.to_string()));
+        assert_eq!(scene.texts(), ["Screenshot 4 x 3"], "a preview that is gone runs no command");
+        // The preview goes away before the next screenshot, and a command works on the entry of the newest one.
+        scene.system.picture.replace(None);
+        scene.host.on_event(ClipboardEvent::Screenshot(ScreenArea::Monitor));
+        scene.host.on_event(ClipboardEvent::Screenshot(ScreenArea::Region));
+        assert_eq!(scene.take_done(), ["picture 9", "thumb 720 564", "hide thumb", "region"]);
+        scene.copy_picture(2);
+        scene.host.on_event(ClipboardEvent::ThumbMessage(r#"{"type":"command","id":"editor1"}"#.to_string()));
+        let copy = scene.folder.0.join("copies").join("Clipboard 2026-12-27 14-05-09.png");
+        assert_eq!(scene.take_done(), ["thumb 720 564".to_string(), "hide thumb".to_string(), format!("open mspaint.exe {}", copy.display())]);
+        scene.host.on_event(ClipboardEvent::Screenshot(ScreenArea::Window));
+        scene.host.on_event(ClipboardEvent::ThumbMessage(r#"{"type":"command","id":"delete"}"#.to_string()));
+        assert_eq!(scene.texts(), ["Screenshot 4 x 3"]);
+        scene.host.on_event(ClipboardEvent::Screenshot(ScreenArea::Window));
+        scene.take_done();
+        scene.system.take_views();
+        scene.host.on_event(ClipboardEvent::ThumbMessage(r#"{"type":"command","id":"edit"}"#.to_string()));
+        assert_eq!((scene.take_done(), types(&scene.system.take_views())), (vec!["hide thumb".to_string(), "editor 50".to_string()], vec!["hide", "picture"]));
     }
 
     #[test]

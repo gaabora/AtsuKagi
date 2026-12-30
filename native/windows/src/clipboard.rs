@@ -1,4 +1,4 @@
-//! The clipboard history on Windows. One thread hears each change of the clipboard, a second one runs the `ClipboardHost` of the core, and the panel is a page window with its own thread. It follows `plugins/Clipboard/Windows/ClipboardSystem.ahk` and `plugins/Clipboard/ClipboardPanel.ahk`.
+//! The clipboard history on Windows. One thread hears each change of the clipboard, a second one runs the `ClipboardHost` of the core, and the panel, the screenshot editor and the small preview after a screenshot are page windows with their own threads. It follows `plugins/Clipboard/Windows/ClipboardSystem.ahk`, `plugins/Clipboard/ClipboardPanel.ahk`, `ClipboardEditor.ahk` and `ScreenshotThumb.ahk`.
 
 use crate::api::*;
 use crate::clipboard_image;
@@ -19,7 +19,7 @@ use haribol_core::keys::Key;
 use haribol_core::window_patterns::WindowReader;
 use haribol_core::workspaces::WorkspaceWindows;
 use haribol_core::{Rect, WindowId};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc;
@@ -34,6 +34,8 @@ const SW_RESTORE: i32 = 9;
 const ICON_SIZE: i32 = 32;
 /// The window of the user has this long to become active before the paste key.
 const ACTIVATE_WAIT: Duration = Duration::from_millis(500);
+/// Windows needs this long to draw the screen without the small preview.
+const REDRAW_WAIT: Duration = Duration::from_millis(60);
 
 #[link(name = "user32")]
 extern "system" {
@@ -109,6 +111,10 @@ struct WindowsClipboard {
     config_path: String,
     places: Option<PagePlaces>,
     panel: RefCell<Option<PageWindow>>,
+    editor: RefCell<Option<PageWindow>>,
+    thumb: RefCell<Option<PageWindow>>,
+    /// The page of the small preview runs, so the window can show.
+    is_thumb_ready: Cell<bool>,
     windows: WindowsWorkspaceWindows,
 }
 
@@ -344,6 +350,76 @@ impl ClipboardSystem for WindowsClipboard {
         self.with_panel(|panel| panel.post(message));
     }
 
+    /// The window is made new for each use: a closed editor holds no picture and no memory.
+    fn show_editor(&self, place: Rect) {
+        let mut editor = self.editor.borrow_mut();
+        if let Some(editor) = editor.as_ref() {
+            return editor.focus();
+        }
+        let Some(places) = self.places.clone() else {
+            let _ = self.events.send(ClipboardEvent::EditorFailed("no WebView2 loader in the project folder".to_string()));
+            return;
+        };
+        let events = self.events.clone();
+        let window = PageWindow::open(EDITOR_LOOK, places, move |event| {
+            let _ = events.send(match event {
+                PageEvent::Ready | PageEvent::Left => return,
+                PageEvent::Message(text) => ClipboardEvent::EditorMessage(text),
+                PageEvent::Closed => ClipboardEvent::EditorClosed,
+                PageEvent::Failed(problem) => ClipboardEvent::EditorFailed(problem),
+            });
+        });
+        window.show(place);
+        *editor = Some(window);
+    }
+
+    fn close_editor(&self) {
+        self.editor.take();
+    }
+
+    fn post_editor(&self, message: &Json) {
+        if let Some(editor) = self.editor.borrow().as_ref() {
+            editor.post(message);
+        }
+    }
+
+    /// The window is made at the first screenshot and then only hides. It shows when its page runs, so the user never sees an empty window.
+    fn show_thumb(&self, place: Rect) {
+        let mut thumb = self.thumb.borrow_mut();
+        if thumb.is_none() {
+            let Some(places) = self.places.clone() else {
+                let _ = self.events.send(ClipboardEvent::ThumbFailed("no WebView2 loader in the project folder".to_string()));
+                return;
+            };
+            let events = self.events.clone();
+            self.is_thumb_ready.set(false);
+            *thumb = Some(PageWindow::open(THUMB_LOOK, places, move |event| {
+                let _ = events.send(match event {
+                    PageEvent::Ready => ClipboardEvent::ThumbReady,
+                    PageEvent::Message(text) => ClipboardEvent::ThumbMessage(text),
+                    PageEvent::Left => return,
+                    PageEvent::Closed => ClipboardEvent::ThumbFailed("the window is closed".to_string()),
+                    PageEvent::Failed(problem) => ClipboardEvent::ThumbFailed(problem),
+                });
+            }));
+        }
+        if let Some(thumb) = thumb.as_ref().filter(|_| self.is_thumb_ready.get()) {
+            thumb.show(place);
+        }
+    }
+
+    fn hide_thumb(&self) {
+        if self.thumb.borrow().as_ref().is_some_and(PageWindow::hide_now) {
+            std::thread::sleep(REDRAW_WAIT);
+        }
+    }
+
+    fn post_thumb(&self, message: &Json) {
+        if let Some(thumb) = self.thumb.borrow().as_ref() {
+            thumb.post(message);
+        }
+    }
+
     fn protection(&self) -> &dyn Protection {
         &WindowsProtection
     }
@@ -351,6 +427,12 @@ impl ClipboardSystem for WindowsClipboard {
 
 /// The panel. The self test opens the same page and never shows it.
 pub const PANEL_LOOK: PageLook = PageLook { title: "Haribol clipboard", page: "plugins/Clipboard/ui/dist/index.html", size: (380, 620), kind: PageKind::Panel, is_shown: false, app: None };
+
+/// The screenshot editor: a normal window that the user can resize, not above the others. The host gives its place.
+pub const EDITOR_LOOK: PageLook = PageLook { title: "Haribol screenshot editor", page: "plugins/Clipboard/ui/dist/editor.html", size: (1200, 800), kind: PageKind::Window, is_shown: false, app: None };
+
+/// The small preview after a screenshot: above the others, without a title, and it never takes the focus.
+pub const THUMB_LOOK: PageLook = PageLook { title: "Haribol screenshot preview", page: "plugins/Clipboard/ui/dist/thumb.html", size: (264, 170), kind: PageKind::Overlay, is_shown: false, app: None };
 
 /// Hears each change of the clipboard until the thread gets WM_QUIT.
 fn listen(events: &mpsc::Sender<ClipboardEvent>, ready: &mpsc::Sender<(u32, Hwnd)>) {
@@ -398,14 +480,19 @@ impl WindowsClipboardHistory {
         let (thread_id, owner) = ready.recv().unwrap_or((0, 0));
         let host_events = events.clone();
         let host = std::thread::spawn(move || {
-            let system = Rc::new(WindowsClipboard { owner, started: Instant::now(), events: host_events, messages, config_path: start.config_path, places: start.places, panel: RefCell::new(None), windows: WindowsWorkspaceWindows::default() });
+            let system = Rc::new(WindowsClipboard { owner, started: Instant::now(), events: host_events, messages, config_path: start.config_path, places: start.places, panel: RefCell::new(None), editor: RefCell::new(None), thumb: RefCell::new(None), is_thumb_ready: Cell::new(false), windows: WindowsWorkspaceWindows::default() });
             let mut host = ClipboardHost::new(system.clone(), start.settings, &start.folder, std::env::temp_dir().join("Haribol").join("clipboard"));
             loop {
                 match receiver.recv_timeout(Duration::from_millis(host.next_tick())) {
                     Ok(ClipboardEvent::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     Ok(event) => {
-                        if matches!(event, ClipboardEvent::PanelFailed(_)) {
-                            system.panel.take();
+                        // A window that is gone or broken is dropped here, so the next use makes a new one.
+                        match &event {
+                            ClipboardEvent::PanelFailed(_) => drop(system.panel.take()),
+                            ClipboardEvent::EditorClosed | ClipboardEvent::EditorFailed(_) => drop(system.editor.take()),
+                            ClipboardEvent::ThumbFailed(_) => drop(system.thumb.take()),
+                            ClipboardEvent::ThumbReady => system.is_thumb_ready.set(true),
+                            _ => {}
                         }
                         host.on_event(event);
                     }

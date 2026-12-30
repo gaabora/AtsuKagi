@@ -907,6 +907,16 @@ pub fn run_web() -> (Vec<String>, bool) {
         let answer = receiver.recv_timeout(Duration::from_secs(20));
         passed &= check(&mut lines, "web: the page of the clipboard history loads in a hidden panel", answer == Ok(PageEvent::Ready), format!("{answer:?}"));
         drop(window);
+        // The screenshot editor and the small preview after a screenshot, both hidden. The editor gets no picture.
+        for (name, look) in [("screenshot editor", crate::clipboard::EDITOR_LOOK), ("small preview of a screenshot", crate::clipboard::THUMB_LOOK)] {
+            let (events, receiver) = std::sync::mpsc::channel();
+            let window = PageWindow::open(look, places.clone(), move |event| {
+                let _ = events.send(event);
+            });
+            let answer = receiver.recv_timeout(Duration::from_secs(20));
+            passed &= check(&mut lines, &format!("web: the page of the {name} loads in a hidden window"), answer == Ok(PageEvent::Ready) && window.is_page_visible() == Some(false), format!("{answer:?}"));
+            drop(window);
+        }
         // A window that starts hidden (the clipboard panel, the menu of a hotkey mode) must draw its page when it shows. It shows far outside the screens and never takes the focus.
         let (events, receiver) = std::sync::mpsc::channel();
         let window = PageWindow::open(PageLook { title: "Haribol self test hidden start", page: "ui/dist/hotkey-mode.html", size: (400, 200), kind: PageKind::Overlay, is_shown: false, app: None }, places.clone(), move |event| {

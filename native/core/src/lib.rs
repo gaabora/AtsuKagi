@@ -11,6 +11,7 @@ pub mod border;
 pub mod clipboard;
 pub mod clipboard_files;
 pub mod clipboard_host;
+pub mod clipboard_views;
 pub mod config;
 pub mod control_surface;
 pub mod cron;

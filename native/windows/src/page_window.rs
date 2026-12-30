@@ -110,6 +110,8 @@ pub enum PageKind {
     App,
     /// A window without a title above the others that never takes the focus, also at `show`: the menu of a hotkey mode. The keys stay with the window of the user.
     Overlay,
+    /// A normal window with the title of Windows and a button in the taskbar, not above the others: the screenshot editor. It comes with `show`, takes the focus, and the user can change its size.
+    Window,
 }
 
 /// What a window of the kind `App` needs more.
@@ -332,6 +334,7 @@ fn run(look: &PageLook, places: PagePlaces, tell: &Rc<dyn Fn(PageEvent)>, starte
             PageKind::Panel => (WS_POPUP, WS_EX_TOPMOST | WS_EX_TOOLWINDOW),
             PageKind::App => (WS_OVERLAPPEDWINDOW, 0),
             PageKind::Overlay => (WS_POPUP, WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE),
+            PageKind::Window => (WS_OVERLAPPEDWINDOW, 0),
         };
         let mut outer = NativeRect { left: 0, top: 0, right: scaled(look.size.0), bottom: scaled(look.size.1) };
         AdjustWindowRectEx(&mut outer, style, 0, ex_style);
@@ -400,6 +403,12 @@ fn run(look: &PageLook, places: PagePlaces, tell: &Rc<dyn Fn(PageEvent)>, starte
                 Ok(Command::Post(text)) => waiting.push(text),
                 Ok(Command::Show(place)) if IS_OVERLAY.get() => unsafe {
                     SetWindowPos(hwnd, HWND_TOPMOST, place.left, place.top, place.width, place.height, SWP_SHOWWINDOW | SWP_NOACTIVATE);
+                },
+                // The top of the normal windows, not above them for all time.
+                Ok(Command::Show(place)) if look.kind == PageKind::Window => unsafe {
+                    SetWindowPos(hwnd, 0, place.left, place.top, place.width, place.height, SWP_SHOWWINDOW);
+                    SetForegroundWindow(hwnd);
+                    view.focus_page();
                 },
                 Ok(Command::Show(place)) => unsafe {
                     SetWindowPos(hwnd, HWND_TOPMOST, place.left, place.top, place.width, place.height, SWP_SHOWWINDOW);
@@ -521,6 +530,17 @@ impl PageWindow {
 
     pub fn hide(&self) {
         self.send(Command::Hide);
+    }
+
+    /// Hides the window before this returns, so a screenshot that comes next does not have it. True when the window was on the screen.
+    pub fn hide_now(&self) -> bool {
+        let was_shown = unsafe { IsWindowVisible(self.hwnd) != 0 };
+        if was_shown {
+            unsafe { ShowWindow(self.hwnd, SW_HIDE) };
+        }
+        // A `show` that still waits must not bring the window back, and the thread of the window turns the drawing of its page off.
+        self.send(Command::Hide);
+        was_shown
     }
 
     pub fn focus(&self) {
