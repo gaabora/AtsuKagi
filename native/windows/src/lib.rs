@@ -37,6 +37,7 @@ mod own_keys;
 pub mod page_window;
 mod program_icons;
 pub mod programs;
+mod programs_host;
 pub mod quick_panel;
 pub mod region_select;
 mod paint;

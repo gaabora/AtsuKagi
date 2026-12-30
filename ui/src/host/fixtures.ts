@@ -124,6 +124,7 @@ export function createSettingsDevData(scenario: BrowserScenario): SettingsState 
       { name: "Desktop", windows: ["class:Progman", "class:WorkerW"], usedBy: "Built in: windows of Windows itself. They come with the app and cannot change.", builtIn: true },
       { name: "Taskbar", windows: ["class:Shell_TrayWnd", "class:Shell_SecondaryTrayWnd", "class:TaskListThumbnailWnd"], usedBy: "Built in: windows of Windows itself. They come with the app and cannot change.", builtIn: true },
     ],
+    hasPrograms: true,
     defaultActionHotkeys: { ToggleWorkspaceOverview: ["!CapsLock"], ToggleWindowOnTop: ["#!Up"] },
     logs: [
       { id: 1, level: 3, time: time(0), text: "Haribol! started", source: "core" },
