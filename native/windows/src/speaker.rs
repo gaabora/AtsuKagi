@@ -17,6 +17,8 @@ pub enum SpeechEvent {
 
 enum Command {
     Speak(Phrase, u64),
+    /// A short phrase about an action: the number of the phrase or stop before it, and its own number.
+    Feedback(Phrase, u64, u64),
     Stop,
     ReadVoices,
 }
@@ -25,6 +27,8 @@ enum Command {
 struct Shared {
     /// The number of the newest phrase or stop. An older phrase that is not spoken yet is dropped.
     newest: AtomicU64,
+    /// The number of the newest short phrase about an action. It never drops a phrase that the user asked for.
+    newest_feedback: AtomicU64,
     is_broken: AtomicBool,
     voices: Mutex<Option<Vec<Voice>>>,
 }
@@ -82,6 +86,8 @@ impl Engine {
 
 fn work(commands: mpsc::Receiver<Command>, shared: &Shared, on_event: impl Fn(SpeechEvent)) {
     let mut engine: Option<Engine> = None;
+    // The last phrase is one that the user asked for.
+    let mut is_for_user = false;
     let mut told: Vec<String> = Vec::new();
     let mut tell = |problem: String| {
         if !told.contains(&problem) {
@@ -91,10 +97,17 @@ fn work(commands: mpsc::Receiver<Command>, shared: &Shared, on_event: impl Fn(Sp
     };
     for command in commands {
         let is_newest = |number: u64| shared.newest.load(Ordering::Relaxed) == number;
-        match (&command, engine.as_mut()) {
+        let is_newest_feedback = |number: u64| shared.newest_feedback.load(Ordering::Relaxed) == number;
+        match (&command, engine.as_ref()) {
             (Command::Speak(_, number), _) if !is_newest(*number) => continue,
+            (Command::Feedback(_, number, own), _) if !is_newest(*number) || !is_newest_feedback(*own) => continue,
+            // The user still listens to a text.
+            (Command::Feedback(..), Some(engine)) if is_for_user && engine.tts.is_speaking().unwrap_or(false) => continue,
             (Command::Stop, None) => continue,
             _ => {}
+        }
+        if !matches!(command, Command::ReadVoices) {
+            is_for_user = matches!(command, Command::Speak(..));
         }
         // The library uses `unwrap` in some places. Its panic must not end the speech for the rest of the run.
         let result = catch_unwind(AssertUnwindSafe(|| -> Result<Vec<String>, tts::Error> {
@@ -109,6 +122,7 @@ fn work(commands: mpsc::Receiver<Command>, shared: &Shared, on_event: impl Fn(Sp
             };
             match &command {
                 Command::Speak(phrase, number) => engine.speak(phrase, || is_newest(*number)),
+                Command::Feedback(phrase, number, own) => engine.speak(phrase, || is_newest(*number) && is_newest_feedback(*own)),
                 Command::Stop => engine.tts.stop().map(|_| Vec::new()),
                 Command::ReadVoices => Ok(Vec::new()),
             }
@@ -150,6 +164,11 @@ impl SystemSpeaker {
 impl Speaker for SystemSpeaker {
     fn speak(&self, phrase: Phrase) {
         let _ = self.commands.send(Command::Speak(phrase, self.next_number()));
+    }
+
+    fn speak_feedback(&self, phrase: Phrase) {
+        let own = self.shared.newest_feedback.fetch_add(1, Ordering::Relaxed) + 1;
+        let _ = self.commands.send(Command::Feedback(phrase, self.shared.newest.load(Ordering::Relaxed), own));
     }
 
     fn stop(&self) {

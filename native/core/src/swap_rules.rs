@@ -275,8 +275,9 @@ impl Module for SwapModule {
             name: "ToggleSwapRules",
             description: "Turn all rules that change keys off, or on again",
             params: vec![],
-            handler: Box::new(move |_| {
+            handler: Box::new(move |invocation| {
                 let is_paused = lock(&engine).toggle_mappings();
+                invocation.registry.note_state(!is_paused);
                 notices.info(if is_paused { "Key rules are off" } else { "Key rules are on" });
                 Ok(true)
             }),

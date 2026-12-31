@@ -336,13 +336,25 @@ impl SettingsHost {
             // The dialog waits for the user, so it has its own thread. The answer is the text of the path, empty without a choice.
             "BrowseForFile" => {
                 let (poster, owner, folder) = (window.poster()?, window.hwnd(), self.places.project_folder.clone());
-                let (current, is_program) = (text(0), text(1) == "program");
+                let (current, kind) = (text(0), text(1));
                 std::thread::spawn(move || {
-                    let filter = if is_program { "Programs\0*.exe;*.lnk;*.bat;*.cmd;*.ahk\0\0" } else { "Audio Files\0*.wav;*.mp3;*.ogg;*.flac\0\0" };
+                    let filter = match kind.as_str() {
+                        "program" => "Programs\0*.exe;*.lnk;*.bat;*.cmd;*.ahk\0\0",
+                        "wav" => "WAV files\0*.wav\0\0",
+                        _ => "Audio Files\0*.wav;*.mp3;*.ogg;*.flac\0\0",
+                    };
                     let path = browse(owner, "Select file", filter, &start_folder(&current, &folder)).unwrap_or_default();
                     poster.post(&reply(id, shorter(&path, &folder).into()));
                 });
                 return None;
+            }
+            // Only this version has it. The main loop plays and shows the rule.
+            "TestFeedback" => {
+                let rule = Json::parse(&text(0)).and_then(|rule| haribol_core::feedback::Rule::read(&rule));
+                return Some(rule.map_or_else(|problem| failure(&problem), |_| {
+                    let _ = self.sender.send(InputMessage::TestFeedback(text(0)));
+                    success(Vec::new())
+                }));
             }
             // The programs and their file have a thread of their own.
             _ if is_programs_call(name) => {

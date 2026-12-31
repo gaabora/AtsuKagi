@@ -18,6 +18,7 @@ use haribol_core::control_surface::{is_lit, ControlSurfaceModule, Facts};
 use haribol_core::hotkey_modes::{HotkeyModesModule, Leave, ModeStep, ModeTable};
 use haribol_core::key_hints::{self, Hint, HintHotkey, HintSettings};
 use haribol_core::hot_corners::{self, CornerSettings};
+use haribol_core::feedback::{self, Feedback, FeedbackSettings, Given, Place};
 use haribol_core::islands::{self, IslandSettings};
 use haribol_windows::hint_window::{HintWindow, HINT_PAGE};
 use haribol_windows::hot_corners::HotCorners;
@@ -50,7 +51,8 @@ use haribol_core::rachana::RachanaModule;
 use haribol_core::resize_dialog::{ResizeDialogModule, ResizeSettings};
 use haribol_core::swap_rules::SwapModule;
 use haribol_core::stash::{StashCommand, StashModule};
-use haribol_core::speech::{Speaker, SpeechModule, SpeechSettings};
+use haribol_core::sounds::{SoundModule, Sounds};
+use haribol_core::speech::{say_feedback, Speaker, SpeechModule, SpeechSettings};
 use haribol_core::text_locale::TextLocaleModule;
 use haribol_core::touch::{GestureController, TouchModule};
 use haribol_windows::settings_host::{SettingsHost, SETTINGS_PAGE};
@@ -65,6 +67,8 @@ use haribol_core::hotkey::Hotkey;
 use haribol_core::keys::Key;
 use haribol_core::runtime::lock;
 use haribol_windows::layout::WindowsLayouts;
+use haribol_windows::layout_watch::LayoutWatch;
+use haribol_windows::sound_player::SoundPlayer;
 use haribol_windows::speaker::{SpeechEvent, SystemSpeaker};
 use haribol_windows::window_control::WindowsControl;
 use haribol_core::json::{object, Json};
@@ -128,7 +132,21 @@ const BRIGHTNESS_MS: u32 = 1500;
 /// How long a sentence of a module stays.
 const TELL_MS: u32 = 7000;
 
-/// The label of an action and the module that has it, for the menu of a hotkey mode and for the key hints.
+/// How long a tip of a feedback rule stays: longer for a long text.
+fn reading_ms(text: &str) -> u32 {
+    (RULE_TIP_MS + 40 * text.chars().count() as u32).min(TELL_MS)
+}
+
+/// The rules for the feedback of actions. The log gets the rules that cannot work.
+fn feedback_settings(ini: &Ini) -> FeedbackSettings {
+    let settings = FeedbackSettings::read(|name| ini.get(feedback::SECTION, name).map(str::to_string));
+    for problem in &settings.problems {
+        log::warning(feedback::SECTION, problem);
+    }
+    settings
+}
+
+/// The label of an action and the module that has it, for the menu of a hotkey mode, the key hints and the feedback.
 fn action_name(descriptions: Option<&haribol_core::descriptions::Descriptions>, modules: &[(&'static str, &'static str)], name: &str) -> (String, String) {
     let label = descriptions.and_then(|descriptions| descriptions.action(name)).map(|action| action.text_of("label").to_string()).filter(|label| !label.is_empty()).unwrap_or_else(|| name.to_string());
     let module = modules.iter().find(|(_, action)| action.eq_ignore_ascii_case(name)).map_or("", |(module, _)| *module);
@@ -506,6 +524,21 @@ fn run() -> Result<bool, String> {
         let speech_config = current.clone();
         registry.add_module(&SpeechModule { speaker: speaker.clone(), selection: selection.clone(), notices: notices.clone(), settings: Rc::new(move || speech_settings(&speech_config.borrow())), clock: haribol_windows::workspace_windows::local_time })?;
     }
+    // The sounds have a thread of their own. While the hotkeys are off, Haribol makes no sound.
+    let sounds: Option<Rc<dyn Sounds>> = is_on(feedback::SECTION).then(|| {
+        let sound_sender = sender.clone();
+        Rc::new(SoundPlayer::start(haribol_windows::web_view::plain_folder(Path::new(config_path)), move |problem| {
+            let _ = sound_sender.send(InputMessage::Tell("Sound", problem));
+        })) as Rc<dyn Sounds>
+    });
+    if let Some(sounds) = &sounds {
+        let (volume_config, volume_engine) = (current.clone(), engine.clone());
+        let volume = move || {
+            let is_quiet = lock(&volume_engine).is_suspended();
+            (!is_quiet).then(|| FeedbackSettings::read(|name| volume_config.borrow().get(feedback::SECTION, name).map(str::to_string)).volume)
+        };
+        registry.add_module(&SoundModule { sounds: sounds.clone(), volume: Rc::new(volume) })?;
+    }
     // The layout that follows the active window, and the tip when typing starts. Only in the live mode.
     let read_auto_layout = |ini: &Ini| {
         let settings = AutoLayoutSettings::read(|name| ini.get("TextLocaleManager", name).map(str::to_string));
@@ -816,6 +849,31 @@ fn run() -> Result<bool, String> {
     if let Some(host) = settings_host.as_mut() {
         host.search = overview.as_ref().and_then(|overview| overview.search.as_ref()).map(|search| search.reader.clone());
     }
+    // What the user gets after an action. Only the live mode runs actions.
+    let has_feedback = live && sounds.is_some();
+    let watch_layouts = |settings: &FeedbackSettings| {
+        let layout_sender = quick_sender.clone();
+        (has_feedback && settings.wants_layouts()).then(|| LayoutWatch::start(move |layout| {
+            let _ = layout_sender.send(InputMessage::Layout(layout));
+        }))
+    };
+    let mut feedback_rules = feedback_settings(&ini);
+    let mut layout_watch = watch_layouts(&feedback_rules);
+    let mut action_feedback = Feedback::default();
+    let give = |given: &Given, volume: u32| {
+        if let (Some(sounds), Some(sound)) = (&sounds, &given.sound) {
+            sounds.play(sound, volume);
+        }
+        match &given.show {
+            Some((Place::Tip, text)) => notices.tip(text, reading_ms(text)),
+            Some((Place::Card, text)) => notices.note(APP_NAME, text, reading_ms(text), Box::new(|| {})),
+            None => {}
+        }
+        if let (Some(speaker), Some(phrase)) = (&speaker, &given.speak) {
+            say_feedback(phrase, speech_settings(&current.borrow()), speaker.as_ref());
+        }
+    };
+    let mut was_quiet = false;
     let mut was_suspended = false;
     let mut mode_menu = ModeMenu::new(page_places.clone().filter(|_| live), sender.clone());
     if is_on("HotkeyModes") && !mode_table.borrow().levels().is_empty() {
@@ -850,9 +908,6 @@ fn run() -> Result<bool, String> {
                 control_surface.close();
                 mode_menu.hide();
                 key_hints.block();
-                if let Some(speaker) = &speaker {
-                    speaker.stop();
-                }
             }
             devices.set_suspended(is_suspended);
             if let Some(icon) = &app_icon {
@@ -864,6 +919,8 @@ fn run() -> Result<bool, String> {
         }
         let mut is_settings_new = false;
         let mut icon_action = None;
+        // The problem of an action from a place that always tells it. It shows when no feedback rule shows it.
+        let mut problem_tip = None;
         let mut is_corner = false;
         let mut wants_hints = false;
         // After these messages the windows, the focus or the requests can be different.
@@ -990,6 +1047,22 @@ fn run() -> Result<bool, String> {
                 Ok(())
             }
             InputMessage::Voices => settings_host.as_mut().map_or(Ok(()), |host| host.on_voices(runtime.registry())),
+            InputMessage::Layout(layout) => {
+                if !is_suspended {
+                    give(&feedback_rules.for_layout(&layout), feedback_rules.volume);
+                }
+                Ok(())
+            }
+            InputMessage::TestFeedback(text) => Json::parse(&text).and_then(|rule| feedback::Rule::read(&rule)).map(|rule| {
+                if action_labels.is_none() {
+                    action_labels = haribol_core::descriptions::Descriptions::read(&haribol_windows::layout::choices()).ok();
+                }
+                let mut given = feedback::test_rule(&rule, |name| action_name(action_labels.as_ref(), &[], name).0);
+                if is_suspended {
+                    (given.sound, given.speak) = (None, None);
+                }
+                give(&given, feedback_rules.volume);
+            }),
             InputMessage::HintKey => {
                 key_hints.block();
                 Ok(())
@@ -1165,7 +1238,14 @@ fn run() -> Result<bool, String> {
                         speaker.stop();
                     }
                     let is_surface_new = !is_same("ControlSurface");
+                    let is_feedback_new = !is_same(feedback::SECTION);
                     current.replace(fresh);
+                    if is_feedback_new {
+                        feedback_rules = feedback_settings(&current.borrow());
+                        if feedback_rules.wants_layouts() != layout_watch.is_some() {
+                            layout_watch = watch_layouts(&feedback_rules);
+                        }
+                    }
                     if is_surface_new {
                         control_surface.post(&surface_files());
                     }
@@ -1437,6 +1517,8 @@ fn run() -> Result<bool, String> {
                     if let Some(action) = control_surface.on_message(&text) {
                         space_windows.note_hotkey();
                         if let Err(problem) = runtime.run(&action) {
+                            // The page shows the problem.
+                            runtime.registry().mark_told();
                             control_surface.tell_problem(&action, problem);
                         }
                     }
@@ -1496,10 +1578,7 @@ fn run() -> Result<bool, String> {
                 });
                 match choice {
                     Some(Choice::Start(target)) => open_with_explorer(&target).map_err(|problem| format!("search: {problem}")),
-                    Some(Choice::Action(text)) => runtime.run(&text).map(|_| ()).map_err(|problem| {
-                        notices.tip(&format!("{text}: {problem}"), RULE_TIP_MS);
-                        problem
-                    }),
+                    Some(Choice::Action(text)) => runtime.run(&text).map(|_| ()).inspect_err(|problem| problem_tip = Some(format!("{text}: {problem}"))),
                     Some(Choice::Window(_)) | None => Ok(()),
                 }
             }
@@ -1706,10 +1785,38 @@ fn run() -> Result<bool, String> {
                 }
                 space_windows.note_hotkey();
                 if let Err(problem) = runtime.run(action) {
-                    notices.tip(&format!("{action}: {problem}"), RULE_TIP_MS);
+                    problem_tip = Some(format!("{action}: {problem}"));
                 }
             }
             None => {}
+        }
+        // The results of all actions of this message, from every caller.
+        let reports = runtime.registry().take_reports();
+        let is_quiet = lock(&chord.engine).is_suspended();
+        if is_quiet && !was_quiet {
+            if let Some(speaker) = &speaker {
+                speaker.stop();
+            }
+            if let Some(sounds) = &sounds {
+                sounds.stop();
+            }
+        }
+        was_quiet = is_quiet;
+        // While the hotkeys are off, only the switch itself gives feedback.
+        for report in reports.iter().filter(|report| has_feedback && (!is_quiet || report.leaf == "ToggleAppSuspend")) {
+            let given = action_feedback.on_report(report, &feedback_rules, space_windows.now_ms(), |name| {
+                if action_labels.is_none() {
+                    action_labels = haribol_core::descriptions::Descriptions::read(&haribol_windows::layout::choices()).ok();
+                }
+                action_name(action_labels.as_ref(), &[], name).0
+            });
+            if given.show.is_some() && matches!(report.outcome, haribol_core::actions::Outcome::Failed(_)) {
+                problem_tip = None;
+            }
+            give(&given, feedback_rules.volume);
+        }
+        if let Some(text) = problem_tip {
+            notices.tip(&text, reading_ms(&text));
         }
         if let Some(host) = settings_host.as_mut() {
             host.look_at_colors();
@@ -1786,6 +1893,10 @@ fn run() -> Result<bool, String> {
     if let Some(speaker) = &speaker {
         speaker.stop();
     }
+    if let Some(sounds) = &sounds {
+        sounds.stop();
+    }
+    drop(layout_watch);
     // No key stays down by a rule after the end.
     lock(&chord.engine).set_mappings(Vec::new());
     send_waiting(&chord.engine);

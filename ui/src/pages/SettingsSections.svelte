@@ -5,6 +5,7 @@
   import { useAppContext } from "../context";
   import { askRemoveFieldHotkey, openFieldRecorder, removeListKey, type FieldTarget } from "../hotkeys/assign";
   import type { FieldDescriptor, FieldValue, SettingsSection } from "../settings/types";
+  import FeedbackRulesField from "../feedback/FeedbackRulesField.svelte";
   import LayoutRulesField from "../windows/LayoutRulesField.svelte";
   import CornersSection from "./CornersSection.svelte";
   import WindowListField from "../windows/WindowListField.svelte";
@@ -21,7 +22,7 @@
   {#if pluginId === "HotCorners" && section.id === "Corners"}<CornersSection {store} {pluginId} fields={section.fields ?? []} />{:else}<section class="settings-group" data-section-id={section.id || section.title}>
     <h2>{section.title || section.id}</h2>
     {#each section.fields ?? [] as field, fieldIdx (`${field.key || `field-${fieldIdx}`}`)}
-      {#if scope === "general" && field.key === THEME_FIELD}<ThemeField {store} />{:else if field.control === "layout-rules"}<LayoutRulesField {field} error={errorFor(field)} onSave={value => onSave(field, value)} onOpenWindows={() => store.host.getOpenWindows()} />{:else if field.control === "window-list"}<WindowListField {field} error={errorFor(field)} onSave={value => onSave(field, value)} onOpenWindows={() => store.host.getOpenWindows()} />{:else}<SettingsField
+      {#if scope === "general" && field.key === THEME_FIELD}<ThemeField {store} />{:else if field.control === "layout-rules"}<LayoutRulesField {field} error={errorFor(field)} onSave={value => onSave(field, value)} onOpenWindows={() => store.host.getOpenWindows()} />{:else if field.control === "feedback-rules"}<FeedbackRulesField {field} error={errorFor(field)} catalog={store.actionCatalog} onSave={value => onSave(field, value)} />{:else if field.control === "window-list"}<WindowListField {field} error={errorFor(field)} onSave={value => onSave(field, value)} onOpenWindows={() => store.host.getOpenWindows()} />{:else}<SettingsField
         {field}
         error={errorFor(field)}
         onSave={value => onSave(field, value)}

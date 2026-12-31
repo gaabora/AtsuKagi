@@ -305,7 +305,9 @@ impl Module for WindowManagerModule {
                 }),
             },
             self.action("ToggleWindowTransparency", "Make the window transparent, or normal again", vec![Param::optional("TransparencyValue", "-1")], move |control, window, invocation| {
-                if control.opacity(window).is_some() {
+                let is_transparent = control.opacity(window).is_some();
+                invocation.registry.note_state(!is_transparent);
+                if is_transparent {
                     return control.set_opacity(window, None).map(|()| true);
                 }
                 let text = invocation.text("TransparencyValue");
@@ -316,12 +318,21 @@ impl Module for WindowManagerModule {
                 };
                 control.set_opacity(window, Some(opacity)).map(|()| true)
             }),
-            self.action("ToggleWindowFullScreen", "Make the window cover the whole screen without its frame, or put it back", vec![], move |control, window, _| toggle_full_screen(control, &full_screen, window)),
-            self.action("ToggleWindowFrame", "Hide the title bar of the window, or show it again", vec![], |control, window, _| control.set_caption(window, !control.has_caption(window)).map(|()| true)),
+            self.action("ToggleWindowFullScreen", "Make the window cover the whole screen without its frame, or put it back", vec![], move |control, window, invocation| {
+                invocation.registry.note_state(!full_screen.borrow().contains_key(&window));
+                toggle_full_screen(control, &full_screen, window)
+            }),
+            self.action("ToggleWindowFrame", "Hide the title bar of the window, or show it again", vec![], |control, window, invocation| {
+                let shows = !control.has_caption(window);
+                invocation.registry.note_state(shows);
+                control.set_caption(window, shows).map(|()| true)
+            }),
             self.action("MinimizeWindow", "Minimize the window", vec![], |control, window, _| control.minimize(window).map(|()| true)),
             self.action("CloseWindow", "Ask the window to close", vec![], |control, window, _| control.close(window).map(|()| true)),
-            self.action("ToggleWindowMaximized", "Maximize the window, or restore a maximized window", vec![], |control, window, _| {
-                if control.is_maximized(window) {
+            self.action("ToggleWindowMaximized", "Maximize the window, or restore a maximized window", vec![], |control, window, invocation| {
+                let is_maximized = control.is_maximized(window);
+                invocation.registry.note_state(!is_maximized);
+                if is_maximized {
                     control.restore(window).map(|()| true)
                 } else {
                     control.maximize(window).map(|()| true)
@@ -331,6 +342,7 @@ impl Module for WindowManagerModule {
             self.action("ToggleWindowOnTop", "Keep the window above the other windows, or stop that. A window on top has a colored border. A maximized window is refused", vec![Param::optional("BorderColor", "-1")], move |control, window, invocation| {
                 if control.is_topmost(window) {
                     control.set_topmost(window, false)?;
+                    invocation.registry.note_state(false);
                     if let Some(borders) = &on_top_borders {
                         borders.set(window, None);
                     }
@@ -340,6 +352,7 @@ impl Module for WindowManagerModule {
                     return Ok(false);
                 }
                 control.set_topmost(window, true)?;
+                invocation.registry.note_state(true);
                 if let Some(borders) = &on_top_borders {
                     borders.set(window, Some(parse_border_color(&invocation.text("BorderColor")).unwrap_or(top_options.get().on_top_color)));
                 }
@@ -521,7 +534,9 @@ mod tests {
         assert_eq!(run(&registry, "ToggleWindowOnTop"), Ok(true));
         desktop.maximized.borrow_mut().push(1);
         assert_eq!(run(&registry, "ToggleWindowOnTop(0xFF7B52, active)"), Ok(true), "an on-top window can leave this state");
+        registry.take_reports();
         assert_eq!(run(&registry, "ToggleWindowOnTop"), Ok(false), "a maximized window does not go on top");
+        assert!(registry.take_reports().is_empty());
         assert_eq!(*desktop.done.borrow(), ["topmost 1 true", "border 1 Some(11193599)", "topmost 1 false", "border 1 None"]);
     }
 
@@ -591,8 +606,10 @@ mod tests {
         assert_eq!(run(&registry, "ToggleWindowTransparency(200)"), Ok(true));
         assert!(run(&registry, "ToggleWindowTransparency(300)").is_ok(), "a transparent window always becomes normal");
         assert!(run(&registry, "ToggleWindowTransparency(300)").unwrap_err().contains("from 0 to 255"));
+        registry.take_reports();
         assert_eq!(run(&registry, "ToggleWindowFrame"), Ok(true));
         assert_eq!(run(&registry, "ToggleWindowFrame"), Ok(true));
+        assert_eq!(registry.take_reports().into_iter().map(|report| report.outcome).collect::<Vec<_>>(), [crate::actions::Outcome::Off, crate::actions::Outcome::On]);
         assert_eq!(*desktop.done.borrow(), ["opacity 1 Some(120)", "opacity 1 None", "opacity 1 Some(200)", "opacity 1 None", "caption 1 false", "caption 1 true"]);
     }
 

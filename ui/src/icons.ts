@@ -94,6 +94,7 @@ const ICONS = {
 
 /** Plugin IDs as the plugins send them (plugins/*.ahk). */
 const PLUGIN_ICONS: Record<string, SettingsIcon> = {
+  ActionFeedback: ICONS.events,
   Automations: ICONS.schedule,
   Brightness: ICONS.power,
   Clipboard: ICONS.textConversion,
@@ -123,6 +124,7 @@ const PLUGIN_ICONS: Record<string, SettingsIcon> = {
 /** Action categories as the plugins send them (PluginAction.category). A category that is not here has no icon. */
 const CATEGORY_ICONS: Record<string, SettingsIcon> = {
   Speech: ICONS.speech,
+  Sound: ICONS.events,
   "Automations": ICONS.schedule,
   "Clipboard": ICONS.textConversion,
   "Power": ICONS.power,

@@ -123,6 +123,8 @@ pub struct Phrase {
 pub trait Speaker {
     /// Speaks a phrase. The phrase before it stops.
     fn speak(&self, phrase: Phrase);
+    /// Speaks a short phrase about an action. It never stops a text that the user asked to hear: then nobody hears the short phrase. It stops another short phrase.
+    fn speak_feedback(&self, phrase: Phrase);
     fn stop(&self);
     /// The installed voices as far as they are known. The first call only starts to read them.
     fn voices(&self) -> Vec<Voice>;
@@ -212,6 +214,14 @@ pub struct SpeechModule {
     pub clock: fn() -> i64,
 }
 
+/// Speaks a short text about an action. The text to speech must be on.
+pub fn say_feedback(text: &str, settings: SpeechSettings, speaker: &dyn Speaker) {
+    let parts = split_by_language(text, settings.language);
+    if settings.is_on && text.chars().any(char::is_alphanumeric) {
+        speaker.speak_feedback(Phrase { parts, settings });
+    }
+}
+
 /// Gives a text to the speaker. False: there is nothing to say, or the voice did not start.
 fn say(text: &str, settings: SpeechSettings, speaker: &dyn Speaker, notices: &dyn Notices) -> bool {
     if !text.chars().any(char::is_alphanumeric) {
@@ -298,6 +308,7 @@ pub(crate) mod tests {
     #[derive(Default)]
     pub(crate) struct SilentSpeaker {
         said: RefCell<Vec<Phrase>>,
+        said_shortly: RefCell<Vec<Phrase>>,
         stops: Cell<u32>,
         is_broken: Cell<bool>,
     }
@@ -305,6 +316,9 @@ pub(crate) mod tests {
     impl Speaker for SilentSpeaker {
         fn speak(&self, phrase: Phrase) {
             self.said.borrow_mut().push(phrase);
+        }
+        fn speak_feedback(&self, phrase: Phrase) {
+            self.said_shortly.borrow_mut().push(phrase);
         }
         fn stop(&self) {
             self.stops.set(self.stops.get() + 1);
@@ -446,6 +460,16 @@ pub(crate) mod tests {
         said();
         assert_eq!((run("Speak(one)"), run("SpeakSelectedText"), run("SpeakCurrentTime"), said()), (Ok(false), Ok(false), Ok(false), vec![]));
         assert_eq!((run("StopSpeaking"), speaker.stops.get()), (Ok(true), 1));
+    }
+
+    #[test]
+    fn feedback_is_no_phrase_of_the_user() {
+        let speaker = SilentSpeaker::default();
+        say_feedback("On top: включено", settings(&[]), &speaker);
+        say_feedback("...", settings(&[]), &speaker);
+        say_feedback("off", settings(&[("Enabled", "0")]), &speaker);
+        assert_eq!((speaker.said.borrow().len(), speaker.said_shortly.borrow().len()), (0, 1));
+        assert_eq!(speaker.said_shortly.borrow()[0].parts, [(Language::English, "On top: ".to_string()), (Language::Russian, "включено".to_string())]);
     }
 
     #[test]

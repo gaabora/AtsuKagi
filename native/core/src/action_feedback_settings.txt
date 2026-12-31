@@ -1,0 +1,25 @@
+; The settings and the action of the feedback for actions (`feedback.rs`, `sounds.rs`), in the form that `descriptions.rs` reads from the plugins of the AutoHotkey version.
+; Only the Rust version has it, so this text is here. Only `scripts/ActionCatalog.ahk` runs it.
+  __DescribePlugin() {
+    return Map(
+      "plugin", Map(
+        "id", "ActionFeedback",
+        "title", "Action Feedback",
+        "description", "A sound, a text or a spoken phrase after an action, and for a new keyboard layout",
+        "category", "Accessibility"
+      ),
+      "page", Map(
+        "description", "A sound, a text or a spoken phrase after an action, and for a new keyboard layout. For each action only the narrowest rule works",
+        "icon", "icons10-messages"
+      ),
+      "config", [
+        Map("key", "Enabled", "label", "Feedback", "description", "Turns all rules on or off", "type", "boolean", "default", true, "section", "Feedback"),
+        Map("key", "Volume", "label", "Sound volume (%)", "description", "Also for the action Play a sound. A spoken phrase has the volume of Text-to-Speech", "type", "integer", "control", "range", "default", 40, "validation", Map("min", 0, "max", 100, "step", 5), "section", "Feedback"),
+        Map("key", "Rules", "label", "Rules", "description", "", "type", "string", "control", "feedback-rules", "options", this._keyboardLayoutChoices(), "default", '[{"when":"action","name":"","result":"failed","sound":"failed","show":"tip"}]', "section", "Rules")
+      ],
+      "actions", [
+        Map("action", "PlaySound", "label", "Play a sound", "description", "Play a short sound", "params", [Map("name", "name", "label", "Sound", "description", "click, done, failed, on, off, low, high, or the path of a WAV file", "type", "string")], "category", "Sound")
+      ],
+      "hooks", []
+    )
+  }

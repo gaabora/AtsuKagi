@@ -2,6 +2,7 @@
 // These are UI examples only, not a second host validation implementation.
 import PLUGIN_EXAMPLES from "./plugin-examples.json";
 // Only the Rust version has these pages (its text to speech takes the place of the draft page), so scripts/update-examples.ts does not find them. A test in native/core/src/descriptions.rs keeps the files equal to the real pages.
+import ACTION_FEEDBACK from "./action-feedback-example.json";
 import BRIGHTNESS from "./brightness-example.json";
 import HOT_CORNERS from "./hot-corners-example.json";
 import ISLANDS from "./islands-example.json";
@@ -57,7 +58,7 @@ function generalPage(): SettingsPageDescriptor {
   };
 }
 
-const RUST_PAGES = [BRIGHTNESS, HOT_CORNERS, ISLANDS, KEY_HINTS];
+const RUST_PAGES = [ACTION_FEEDBACK, BRIGHTNESS, HOT_CORNERS, ISLANDS, KEY_HINTS];
 
 /** The plugin pages of the examples are the real descriptors from scripts/update-examples.ts (plugin-examples.json, values are defaults). */
 function pluginPages(): SettingsPageDescriptor[] {

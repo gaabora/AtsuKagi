@@ -2,7 +2,7 @@
 //! The records are read again when the file changes, so a change in the settings window of the AutoHotkey version works here at once.
 
 use crate::action_text::Param;
-use crate::actions::{Action, ActionRegistry, ActionResult, Module, Trigger as ActionTrigger};
+use crate::actions::{Action, ActionRegistry, ActionResult, Module, Source, Trigger as ActionTrigger};
 use crate::clipboard_files::{state_of, write_whole, FileState};
 use crate::cron::{end_of_day, time_digits, Schedule};
 use crate::json::{object, Json};
@@ -738,13 +738,14 @@ impl Automations {
         let set_running = |is_running: bool| self.state.borrow_mut().runs.entry(automation.id.clone()).or_default().is_running = is_running;
         set_running(true);
         let started = self.system.local_time();
-        let result = registry.run(&automation.action, &ActionTrigger::default());
+        let result = registry.run_from(Source::Automation, &automation.action, &ActionTrigger::default());
         set_running(false);
         if automation.logs_runs {
             self.system.log(&format!("automation {} ({}) {}: {}{}", automation.id, automation.name, if result.is_ok() { "completed" } else { "failed" }, automation.action, result.as_ref().err().map(|problem| format!(" - {problem}")).unwrap_or_default()));
         }
         if let (Err(problem), true) = (&result, automation.notifies) {
             self.system.note(&format!("Automation {}", automation.name), problem, 7000);
+            registry.mark_told();
         }
         // The times that passed while the action was busy are left out.
         let ticks = self.system.ticks();
@@ -791,6 +792,13 @@ impl Automations {
         let automation = self.find(id, registry)?;
         self.check_free(&automation)?;
         self.execute(&automation, registry).map(|_| true)
+    }
+
+    /// The three actions that turn an automation on or off tell the new state.
+    fn switch(&self, is_enabled: Option<bool>, invocation: &crate::actions::Invocation) -> ActionResult {
+        let is_enabled = self.set_enabled(&invocation.text("automationId"), is_enabled, invocation.registry)?;
+        invocation.registry.note_state(is_enabled);
+        Ok(is_enabled)
     }
 
     /// Changes only `enabled` of one record in the file. `None` turns it to the other state.
@@ -891,6 +899,10 @@ impl Automations {
             "ShowLowBatteryOsd" => self.show_battery().map(|_| success(Vec::new())),
             _ => self.show_sleep(registry).map(|_| success(Vec::new())),
         };
+        // The page shows the problem.
+        if answer.is_err() && matches!(name, "RunAutomation" | "TestAutomationAction") {
+            registry.mark_told();
+        }
         answer.unwrap_or_else(|problem| failure(&problem))
     }
 
@@ -1069,9 +1081,9 @@ impl Module for AutomationsModule {
                 Ok(is_run)
             }),
             action("TestAutomationAction", "Run only the action of an automation", id(), |automations, invocation| automations.test(&invocation.text("automationId"), invocation.registry)),
-            action("EnableAutomation", "Enable an automation", id(), |automations, invocation| automations.set_enabled(&invocation.text("automationId"), Some(true), invocation.registry)),
-            action("DisableAutomation", "Disable an automation", id(), |automations, invocation| automations.set_enabled(&invocation.text("automationId"), Some(false), invocation.registry)),
-            action("ToggleAutomation", "Enable or disable an automation", id(), |automations, invocation| automations.set_enabled(&invocation.text("automationId"), None, invocation.registry)),
+            action("EnableAutomation", "Enable an automation", id(), |automations, invocation| automations.switch(Some(true), invocation)),
+            action("DisableAutomation", "Disable an automation", id(), |automations, invocation| automations.switch(Some(false), invocation)),
+            action("ToggleAutomation", "Enable or disable an automation", id(), |automations, invocation| automations.switch(None, invocation)),
             action("PreventSleep", "Send a key that keeps the computer awake", vec![Param::optional("hotkey", "RShift")], |automations, invocation| automations.system.tap(key_of(&invocation.text("hotkey"))?).map(|()| true)),
             action("ShowLowBatteryOsd", "Show the battery and what Windows does at its low levels", vec![], |automations, _| automations.show_battery()),
             action("ShowTimeUntilSleep", "Show the time until the computer sleeps", vec![], |automations, invocation| automations.show_sleep(invocation.registry)),

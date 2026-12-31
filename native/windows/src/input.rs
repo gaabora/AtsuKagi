@@ -46,6 +46,10 @@ pub enum InputMessage {
     CornerWait(u64),
     /// The installed voices are known now.
     Voices,
+    /// The active window has another keyboard layout now, by its short name. Sent only while a feedback rule for a layout exists.
+    Layout(String),
+    /// The test button of a feedback rule: the rule as JSON.
+    TestFeedback(String),
     /// The capture of an action ended: by the release of its key (false) or by the cancel key (true).
     CaptureEnded(bool),
     /// A window got the focus.

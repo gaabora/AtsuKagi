@@ -277,6 +277,13 @@ Eight workspaces and an overview.
 - **SwitchWorkspace(workspace=1)** - 1 is the top one, then clockwise to 8.
   - `workspace` (integer) 1 to 8: 1 to 8.
 
+## ActionFeedback
+
+**Only in the Rust version.** A sound, a text or a spoken phrase after an action, and for a new keyboard layout.
+
+- **PlaySound(name)** - Play a short sound.
+  - `name` (string): click, done, failed, on, off, low, high, or the path of a WAV file.
+
 ## Brightness
 
 **Only in the Rust version.** Change the brightness of the monitors with hotkeys, over DDC/CI.

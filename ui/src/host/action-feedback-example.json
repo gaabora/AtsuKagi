@@ -1,0 +1,91 @@
+{
+  "id": "ActionFeedback",
+  "enabled": true,
+  "title": "Action Feedback",
+  "description": "A sound, a text or a spoken phrase after an action, and for a new keyboard layout. For each action only the narrowest rule works",
+  "icon": "icons10-messages",
+  "navOrder": 100,
+  "sections": [
+    {
+      "id": "Feedback",
+      "title": "Feedback",
+      "fields": [
+        {
+          "key": "Enabled",
+          "label": "Feedback",
+          "description": "Turns all rules on or off",
+          "type": "boolean",
+          "default": 1,
+          "section": "Feedback",
+          "pluginId": "ActionFeedback",
+          "control": "switch",
+          "value": 1,
+          "scope": "plugin"
+        },
+        {
+          "key": "Volume",
+          "label": "Sound volume (%)",
+          "description": "Also for the action Play a sound. A spoken phrase has the volume of Text-to-Speech",
+          "type": "integer",
+          "control": "range",
+          "default": 40,
+          "validation": {
+            "min": 0,
+            "max": 100,
+            "step": 5
+          },
+          "section": "Feedback",
+          "pluginId": "ActionFeedback",
+          "value": 40,
+          "scope": "plugin"
+        }
+      ]
+    },
+    {
+      "id": "Rules",
+      "title": "Rules",
+      "fields": [
+        {
+          "key": "Rules",
+          "label": "Rules",
+          "description": "",
+          "type": "string",
+          "control": "feedback-rules",
+          "options": [
+            {
+              "value": "ENG",
+              "label": "English (ENG)"
+            }
+          ],
+          "default": "[{\"when\":\"action\",\"name\":\"\",\"result\":\"failed\",\"sound\":\"failed\",\"show\":\"tip\"}]",
+          "section": "Rules",
+          "pluginId": "ActionFeedback",
+          "value": "[{\"when\":\"action\",\"name\":\"\",\"result\":\"failed\",\"sound\":\"failed\",\"show\":\"tip\"}]",
+          "scope": "plugin"
+        }
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "action": "PlaySound",
+      "label": "Play a sound",
+      "description": "Play a short sound",
+      "category": "Sound",
+      "firstArgChoices": [],
+      "params": [
+        {
+          "key": "name",
+          "label": "Sound",
+          "description": "click, done, failed, on, off, low, high, or the path of a WAV file",
+          "type": "string",
+          "control": "text",
+          "options": [],
+          "validation": {
+            "required": true
+          }
+        }
+      ]
+    }
+  ]
+}

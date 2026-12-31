@@ -9,9 +9,10 @@ use crate::json::{object, Json};
 use crate::speech::{Language, Voice};
 
 /// The plugins of the AutoHotkey version that this core has, with their source.
-const PLUGINS: [(&str, &str); 21] = [
+const PLUGINS: [(&str, &str); 22] = [
+    // Only this core has the feedback for actions, the brightness, the hot corners, the islands and the key hints, so their texts are here.
+    (crate::feedback::SECTION, include_str!("action_feedback_settings.txt")),
     ("Automations", include_str!("../../../plugins/Automations.ahk")),
-    // Only this core has the brightness, the hot corners, the islands and the key hints, so their texts are here.
     (crate::brightness::MODULE, include_str!("brightness_settings.txt")),
     ("Clipboard", include_str!("../../../plugins/Clipboard.ahk")),
     ("ControlSurface", include_str!("../../../plugins/ControlSurface.ahk")),
@@ -376,7 +377,9 @@ mod tests {
         registry.add_module(&crate::brightness::BrightnessModule { pointer: std::rc::Rc::new(|| None), send: std::rc::Rc::new(|_| {}) }).unwrap();
         use crate::speech::{tests::{module, Fake, SilentSpeaker}, SpeechSettings};
         registry.add_module(&module(&Rc::new(SilentSpeaker::default()), &Rc::new(Fake::default()), Rc::new(|| SpeechSettings::read(|_| None)))).unwrap();
+        registry.add_module(&crate::sounds::SoundModule { sounds: Rc::new(crate::sounds::tests::SilentSounds::default()), volume: Rc::new(|| None) }).unwrap();
         let examples = [
+            (crate::feedback::SECTION, include_str!("../../../ui/src/host/action-feedback-example.json"), include_str!("feedback.rs")),
             (crate::brightness::MODULE, include_str!("../../../ui/src/host/brightness-example.json"), include_str!("brightness.rs")),
             (crate::hot_corners::SECTION, include_str!("../../../ui/src/host/hot-corners-example.json"), include_str!("hot_corners.rs")),
             (crate::islands::SECTION, include_str!("../../../ui/src/host/islands-example.json"), include_str!("islands.rs")),
@@ -401,6 +404,12 @@ mod tests {
             }
             assert_eq!(list_of(page, "actions").len(), registry.names().iter().filter(|(module, _)| *module == id).count(), "{id}");
         }
+    }
+
+    #[test]
+    fn the_feedback_page_shows_the_rules_that_the_core_uses() {
+        let descriptions = descriptions();
+        assert_eq!(descriptions.field(crate::feedback::SECTION, "Rules").unwrap().text_of("default"), crate::feedback::DEFAULT_RULES);
     }
 
     #[test]

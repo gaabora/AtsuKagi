@@ -46,10 +46,12 @@ impl Module for AppModule {
             name: "ToggleAppSuspend",
             description: "Turn all hotkeys off or on again",
             params: Vec::<Param>::new(),
-            handler: Box::new(move |_| {
+            handler: Box::new(move |invocation| {
                 let mut engine = lock(&engine);
                 let suspended = !engine.is_suspended();
                 engine.set_suspended(suspended);
+                // On means that the hotkeys work.
+                invocation.registry.note_state(!suspended);
                 Ok(suspended)
             }),
         };

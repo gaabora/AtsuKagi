@@ -312,6 +312,34 @@ async function checkCorners(page: Page): Promise<void> {
   check(await page.eval<boolean>(`[...document.querySelectorAll(".corner-screen .corner")].every(item => { const own = item.getBoundingClientRect(), all = item.parentElement.getBoundingClientRect(); return own.left >= all.left && own.right <= all.right && own.top >= all.top && own.bottom <= all.bottom; })`), `${where}: the corners stay in the picture`);
 }
 
+/** The page of the feedback for actions: the rule of the default, a new rule with an action, a sound and a text, the test button and the end of a rule. */
+async function checkFeedback(page: Page): Promise<void> {
+  const where = "Action feedback";
+  if (!(await openPage(page, "Action Feedback"))) return;
+  const row = (idx: number) => `document.querySelector('.feedback-rules [data-rule="${idx}"]')`;
+  const words = (idx: number) => page.eval<string>(`[...${row(idx)}?.querySelectorAll(".rule-when, .rule-gives") ?? []].map(part => part.textContent.trim()).join(" | ")`);
+  const field = (key: string, rest: string) => `${row(1)}?.querySelector('[data-field-key="${key}"] ${rest}')`;
+  check(await words(0) === "Any action, failed | sound failed, tip", `${where}: the default rule (${await words(0)})`);
+  await page.click(`document.querySelector(".rule-add")`, `${where}: Add a rule`);
+  await sleep(200);
+  check(await page.eval<boolean>(`${row(1)}?.querySelector(".rule-fields")?.contains(document.activeElement) ?? false`), `${where}: a new rule opens with the focus in it`);
+  check(await words(1) === "Any action, done | nothing" && await page.eval<boolean>(`!${field("text", "input")}`), `${where}: a new rule does nothing yet (${await words(1)})`);
+  await page.click(field("name", ".ui-dropdown"), `${where}: the action list`);
+  await chooseOption(page, ": Minimize window\\s*$", `${where}: Minimize window`);
+  await page.click(field("sound", ".ui-dropdown"), `${where}: the sound list`);
+  await chooseOption(page, "^\\s*high\\s*", `${where}: the sound high`);
+  await page.click(`[...${row(1)}.querySelectorAll('[data-field-key="show"] button')].find(button => button.textContent.trim() === "at the mouse")`, `${where}: a text at the mouse`);
+  await sleep(200);
+  check(await words(1) === "Minimize window, done | sound high, tip" && await page.eval<boolean>(`!!${field("text", "input")}`), `${where}: the row says what the rule gives (${await words(1)})`);
+  await page.click(`${row(1)}?.querySelector(".rule-test")`, `${where}: Test`);
+  await sleep(100);
+  check(await page.eval<boolean>(`!document.querySelector('.feedback-rules [role="alert"]')`), `${where}: the test tells no problem`);
+  check(await page.eval<boolean>(`(() => { const box = document.querySelector(".feedback-rules").getBoundingClientRect(); return [...document.querySelectorAll(".feedback-rules button, .feedback-rules input")].every(item => item.getBoundingClientRect().right <= box.right + 1); })()`), `${where}: nothing goes over the edge`);
+  await page.click(`${row(1)}?.querySelector(".rule-remove")`, `${where}: Remove`);
+  await sleep(200);
+  check(await page.eval<boolean>(`!${row(1)} && ${row(0)}?.querySelector(".rule-edit") === document.activeElement`), `${where}: the rule is gone and the focus is on the next one`);
+}
+
 /** The action of an automation rule: the shared editor with its problems, and a saved rule that is only opened stays the same. */
 async function checkAutomationAction(page: Page): Promise<void> {
   const where = "Automations";
@@ -741,6 +769,7 @@ async function main(): Promise<void> {
     await checkLayoutRules(page);
     // A long page in a short window: the page title stays at the top.
     await checkCorners(page);
+    await checkFeedback(page);
     await openPage(page, "General");
     await checkTrayEditor(page);
     await page.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 240, deviceScaleFactor: 1, mobile: false });
