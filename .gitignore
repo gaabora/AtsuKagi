@@ -24,3 +24,5 @@ config.ini.before-*
 clipboard-history.json*
 clipboard-secrets.json*
 clipboard-images/
+programs.json*
+program-use.json*

@@ -4,7 +4,9 @@
 
 use crate::clipboard_files::write_whole;
 use crate::json::{object, Json};
-use crate::programs::{normal, Folder, Program, Programs, Rule, Why};
+use crate::program_search::program_key;
+use crate::programs::{normal, short_names_of, Folder, Program, Programs, Rule, Why};
+use crate::search_use::SharedUse;
 use crate::settings_page::{failure, success};
 use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
@@ -16,7 +18,7 @@ const DEFAULT_DEPTH: u32 = 2;
 const DEFAULT_TYPES: [&str; 2] = ["exe", "lnk"];
 
 /// The calls that `ProgramsPage::call` answers.
-pub const CALLS: [&str; 7] = ["GetPrograms", "ReadPrograms", "MarkPrograms", "UndoProgramMarks", "SaveProgramRules", "PreviewProgramRule", "SaveProgramFolders"];
+pub const CALLS: [&str; 9] = ["GetPrograms", "ReadPrograms", "MarkPrograms", "UndoProgramMarks", "SaveProgramRules", "PreviewProgramRule", "SaveProgramFolders", "SaveProgramShortNames", "ForgetProgramUse"];
 
 /// What the backend found in one folder.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -54,11 +56,13 @@ pub struct ProgramsPage {
     read_places: Option<Places>,
     reading: u32,
     is_reading: bool,
+    /// What the user chose in the search. The search changes it too.
+    uses: SharedUse,
 }
 
 impl ProgramsPage {
-    pub fn new(file: PathBuf) -> ProgramsPage {
-        let mut page = ProgramsPage { file, settings: Programs::default(), known_text: None, problem: String::new(), rows: Vec::new(), counts: Vec::new(), list: 0, undo: Vec::new(), read_places: None, reading: 0, is_reading: false };
+    pub fn new(file: PathBuf, uses: SharedUse) -> ProgramsPage {
+        let mut page = ProgramsPage { file, settings: Programs::default(), known_text: None, problem: String::new(), rows: Vec::new(), counts: Vec::new(), list: 0, undo: Vec::new(), read_places: None, reading: 0, is_reading: false, uses };
         page.refresh();
         page
     }
@@ -168,6 +172,13 @@ impl ProgramsPage {
                 Ok(())
             })),
             "SaveProgramFolders" => self.save_folders(argument(1)),
+            "SaveProgramShortNames" => self.save_short_names(argument(1).text().unwrap_or_default(), argument(2).text().unwrap_or_default()),
+            // Without a path the use of all programs and actions goes away.
+            "ForgetProgramUse" => {
+                let key = argument(1).text().map(program_key);
+                self.uses.change(|uses| uses.forget(key.as_deref()));
+                Ok(())
+            }
             "PreviewProgramRule" => return self.preview(argument(0).text().unwrap_or_default(), argument(1).number()),
             _ => return failure(&format!("{name} is not known")),
         };
@@ -200,6 +211,26 @@ impl ProgramsPage {
         })?;
         self.undo.pop();
         Ok(())
+    }
+
+    /// A short name belongs to one program. One that only a program has that is not here any more goes to the new program.
+    fn save_short_names(&mut self, path: &str, text: &str) -> Result<(), String> {
+        if !self.has(path) {
+            return Err("The list of the programs changed. Try again.".to_string());
+        }
+        let names = short_names_of(text)?;
+        let known: HashMap<String, String> = self.rows.iter().map(|program| (normal(&program.path), program.name.clone())).collect();
+        self.change(|settings| {
+            while let Some((name, other)) = settings.short_name_taken(path, &names).map(|(name, other)| (name.to_string(), other.to_string())) {
+                if let Some(program) = known.get(&normal(&other)) {
+                    return Err(format!("{name} is a short name of {program} already ({other})."));
+                }
+                let rest = settings.short_names(&other).iter().filter(|old| **old != name).cloned().collect();
+                settings.set_short_names(&other, rest);
+            }
+            settings.set_short_names(path, names);
+            Ok(())
+        })
     }
 
     /// The page can change and remove the folders of the list, but it cannot add one.
@@ -250,7 +281,11 @@ impl ProgramsPage {
             };
             Json::List(vec![shows.into(), kind.into(), (place as u64).into()])
         }).collect();
-        let mut parts = vec![("list", self.list.into()), ("reading", self.is_reading.into()), ("problem", self.problem.as_str().into()), ("undo", (self.undo.len() as u64).into()), ("folders", folders.into()), ("rules", rules.into()), ("decisions", decisions.into())];
+        // Only the programs that have short names, and the ones that the user chose in the search.
+        let short_names = self.rows.iter().map(|program| (program.path.clone(), self.settings.short_names(&program.path))).filter(|(_, names)| !names.is_empty()).map(|(path, names)| (path, names.join(", ").into())).collect();
+        let uses = self.uses.get();
+        let counts = self.rows.iter().filter(|_| !uses.is_empty()).map(|program| (program.path.clone(), uses.count(&program_key(&program.path)))).filter(|(_, count)| *count > 0).map(|(path, count)| (path, count.into())).collect();
+        let mut parts = vec![("shortNames", Json::Object(short_names)), ("uses", Json::Object(counts)), ("hasUse", (!uses.is_empty()).into()), ("list", self.list.into()), ("reading", self.is_reading.into()), ("problem", self.problem.as_str().into()), ("undo", (self.undo.len() as u64).into()), ("folders", folders.into()), ("rules", rules.into()), ("decisions", decisions.into())];
         if known_list.number() != Some(f64::from(self.list)) {
             let rows: Vec<Json> = self.rows.iter().map(|program| object([("path", program.path.as_str().into()), ("name", program.name.as_str().into()), ("description", program.description.as_str().into()), ("file", program.file().into())])).collect();
             parts.push(("rows", rows.into()));
@@ -307,7 +342,7 @@ mod tests {
     }
 
     fn page_with_rows(place: &Place) -> ProgramsPage {
-        let mut page = ProgramsPage::new(place.file());
+        let mut page = ProgramsPage::new(place.file(), SharedUse::default());
         let reading = page.wants_reading().unwrap();
         page.on_found(reading.number, ["a.exe", "b.exe", "help.exe"].map(Program::from_path).to_vec(), Vec::new(), true);
         page
@@ -320,7 +355,7 @@ mod tests {
     #[test]
     fn rows_come_once_and_an_old_reading_does_not_count() {
         let place = Place::new("rows");
-        let mut page = ProgramsPage::new(place.file());
+        let mut page = ProgramsPage::new(place.file(), SharedUse::default());
         let first = page.wants_reading().unwrap();
         assert!(page.wants_reading().is_none());
         assert_eq!(page.call("GetPrograms", &[Json::Null]).get("reading"), Some(&true.into()));
@@ -374,6 +409,32 @@ mod tests {
         page.call("SaveProgramFolders", &[Json::Null, list(r#"[{"path":"C:\\Tools","depth":99,"types":["*.EXE",".exe","bat"],"show":false}]"#)]);
         assert_eq!(page.wants_reading().unwrap().folders, [Folder { path: r"C:\Tools".into(), depth: DEEPEST, types: vec!["exe".into(), "bat".into()], shows: false }]);
         assert!(page.call("SaveProgramFolders", &[Json::Null, list(r#"[{"path":"C:\\Tools","types":["e/x"]}]"#)]).get("error").is_some());
+    }
+
+    #[test]
+    fn a_short_name_is_saved_with_its_program_and_the_other_owner_is_named() {
+        let place = Place::new("short-names");
+        std::fs::write(place.file(), r#"{"shortNames":[{"path":"gone.exe","names":["old","x"]}]}"#).unwrap();
+        let mut page = page_with_rows(&place);
+        let mut save = |path: &str, text: &str| page.call("SaveProgramShortNames", &[Json::Null, path.into(), text.into()]);
+        assert_eq!(save("a.exe", " ps,photo ps").get("shortNames"), Some(&list(r#"{"a.exe":"ps, photo"}"#)));
+        assert_eq!(save("b.exe", "PS").text_of("error"), "ps is a short name of a already (a.exe).");
+        assert_eq!(save("b.exe", "old").get("shortNames"), Some(&list(r#"{"a.exe":"ps, photo","b.exe":"old"}"#)), "nobody uses it any more");
+        assert_eq!(save("a.exe", "").get("shortNames"), Some(&list(r#"{"b.exe":"old"}"#)));
+        assert!(save("other.exe", "y").get("error").is_some());
+        assert_eq!((page.settings.short_names("gone.exe"), page_with_rows(&place).settings.short_names("b.exe")), (&["x".to_string()][..], &["old".to_string()][..]));
+    }
+
+    #[test]
+    fn the_use_of_one_program_or_of_all_is_forgotten() {
+        let place = Place::new("use");
+        let mut page = page_with_rows(&place);
+        let uses = page.uses.clone();
+        ["program a.exe", "program a.exe", "program b.exe", "action Mute"].iter().for_each(|key| uses.change(|uses| uses.add(key, "x", 0)));
+        assert_eq!(page.call("GetPrograms", &[]).get("uses"), Some(&list(r#"{"a.exe":2,"b.exe":1}"#)));
+        assert_eq!(page.call("ForgetProgramUse", &[Json::Null, "a.exe".into()]).get("uses"), Some(&list(r#"{"b.exe":1}"#)));
+        let answer = page.call("ForgetProgramUse", &[Json::Null, Json::Null]);
+        assert!(answer.get("hasUse") == Some(&false.into()) && uses.get().is_empty() && !place.file().exists());
     }
 
     #[test]

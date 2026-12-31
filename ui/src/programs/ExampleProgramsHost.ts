@@ -58,6 +58,8 @@ export class ExampleProgramsHost implements ProgramsHost {
   private folders: ProgramFolder[] = [{ path: "C:\\Tools", depth: 2, types: ["exe", "lnk"], show: true, programs: 1200, closed: 2 }];
   private rules = ["hide name:unins"];
   private marks = new Map<string, boolean>();
+  private shortNames: Record<string, string> = { [`${START_MENU}Example.0`]: "pt", [`${START_MENU}Example.7`]: "code, ed" };
+  private uses: Record<string, number> = { [`${START_MENU}Example.0`]: 3, [`${START_MENU}Example.4`]: 128 };
   private history: [string, boolean | undefined][][] = [];
   private rows: ProgramRow[] = [];
   private list = 0;
@@ -84,7 +86,7 @@ export class ExampleProgramsHost implements ProgramsHost {
 
   private reply(list: number): ProgramsReply {
     const rules = this.parsed(this.rules);
-    return structuredClone({ ok: true, list: this.list, reading: Date.now() < this.readyAt, problem: "", undo: this.history.length, folders: this.folders, rules: this.rules, decisions: this.rows.map(row => this.decide(rules, row)), ...(list === this.list ? {} : { rows: this.rows }) });
+    return structuredClone({ ok: true, list: this.list, reading: Date.now() < this.readyAt, problem: "", undo: this.history.length, folders: this.folders, rules: this.rules, shortNames: this.shortNames, uses: this.uses, hasUse: Object.keys(this.uses).length > 0, decisions: this.rows.map(row => this.decide(rules, row)), ...(list === this.list ? {} : { rows: this.rows }) });
   }
 
   private failure(list: number, error: string): ProgramsReply { return { ...this.reply(list), ok: false, error }; }
@@ -134,6 +136,21 @@ export class ExampleProgramsHost implements ProgramsHost {
   async addFolder(list: number) {
     this.folders.push({ path: `D:\\Example ${this.folders.length}`, depth: 2, types: ["exe", "lnk"], show: true, programs: 25, closed: 0 });
     this.read();
+    return this.reply(list);
+  }
+
+  async saveShortNames(list: number, path: string, text: string) {
+    const names = [...new Set(text.split(/[\s,;]+/).filter(Boolean))];
+    for (const [other, taken] of Object.entries(this.shortNames)) {
+      const name = other === path ? undefined : taken.split(", ").find(known => names.some(entry => entry.toLowerCase() === known.toLowerCase()));
+      if (name) return this.failure(list, `${name} is a short name of ${this.rows.find(row => row.path === other)?.name} already (${other}).`);
+    }
+    if (names.length) this.shortNames[path] = names.join(", "); else delete this.shortNames[path];
+    return this.reply(list);
+  }
+
+  async forgetUse(list: number, path: string | null) {
+    if (path === null) this.uses = {}; else delete this.uses[path];
     return this.reply(list);
   }
 

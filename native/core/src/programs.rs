@@ -27,6 +27,26 @@ pub struct Program {
     pub description: String,
     /// None: nobody looked yet. Then `icon:none` does not fit.
     pub has_icon: Option<bool>,
+    /// The short names that the user gave it, see `Programs::short_names`. Only the search needs them here.
+    pub short_names: Vec<String>,
+}
+
+/// A program can have so many short names.
+const MOST_SHORT_NAMES: usize = 8;
+const LONGEST_SHORT_NAME: usize = 20;
+
+/// The short names in a text of the user, for example "ps, photo". A space or a comma is between them.
+pub fn short_names_of(text: &str) -> Result<Vec<String>, String> {
+    let mut names: Vec<String> = Vec::new();
+    for name in text.split(|letter: char| letter.is_whitespace() || matches!(letter, ',' | ';')).filter(|name| !name.is_empty()) {
+        if name.chars().count() > LONGEST_SHORT_NAME {
+            return Err(format!("The short name {name} is longer than {LONGEST_SHORT_NAME} letters."));
+        }
+        if !names.iter().any(|known| known.to_lowercase() == name.to_lowercase()) {
+            names.push(name.to_string());
+        }
+    }
+    if names.len() > MOST_SHORT_NAMES { Err(format!("A program can have {MOST_SHORT_NAMES} short names.")) } else { Ok(names) }
 }
 
 pub(crate) fn normal(text: &str) -> String {
@@ -227,11 +247,19 @@ struct Mark {
     shows: bool,
 }
 
+/// The short names of one program, with its path as it was.
+#[derive(Clone, Debug, PartialEq)]
+struct ShortNames {
+    path: String,
+    names: Vec<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Programs {
     pub folders: Vec<Folder>,
     pub rules: Vec<Rule>,
     marks: BTreeMap<String, Mark>,
+    short_names: BTreeMap<String, ShortNames>,
 }
 
 impl Programs {
@@ -283,6 +311,26 @@ impl Programs {
         old.map(|mark| mark.shows)
     }
 
+    pub fn short_names(&self, path: &str) -> &[String] {
+        self.short_names.get(&normal(path)).map_or(&[], |entry| &entry.names)
+    }
+
+    /// Another program that has one of these short names: the name and the path of the program.
+    pub fn short_name_taken(&self, path: &str, names: &[String]) -> Option<(&str, &str)> {
+        let key = normal(path);
+        let mut others = self.short_names.iter().filter(|(other, _)| **other != key).flat_map(|(_, entry)| entry.names.iter().map(|name| (name.as_str(), entry.path.as_str())));
+        others.find(|(taken, _)| names.iter().any(|name| name.to_lowercase() == taken.to_lowercase()))
+    }
+
+    /// Gives a program these short names in place of the old ones. The caller looks first if another program has one of them.
+    pub fn set_short_names(&mut self, path: &str, names: Vec<String>) {
+        if names.is_empty() {
+            self.short_names.remove(&normal(path));
+        } else {
+            self.short_names.insert(normal(path), ShortNames { path: path.to_string(), names });
+        }
+    }
+
     /// The places of the programs that change when this rule comes to the end of the list, or in the place of the rule `replaces`.
     pub fn preview(&self, rule: &Rule, replaces: Option<usize>, programs: &[Program]) -> Vec<usize> {
         let mut next = self.clone();
@@ -301,7 +349,8 @@ impl Programs {
         });
         let rules = self.rules.iter().map(|rule| Json::Text(rule.text.clone()));
         let marks = self.marks.values().map(|mark| object([("path", Json::Text(mark.path.clone())), ("show", Json::Bool(mark.shows))]));
-        object([("folders", Json::List(folders.collect())), ("rules", Json::List(rules.collect())), ("marks", Json::List(marks.collect()))]).write_lines()
+        let short_names = self.short_names.values().map(|entry| object([("path", Json::Text(entry.path.clone())), ("names", Json::List(entry.names.iter().map(|name| Json::Text(name.clone())).collect()))]));
+        object([("folders", Json::List(folders.collect())), ("rules", Json::List(rules.collect())), ("marks", Json::List(marks.collect())), ("shortNames", Json::List(short_names.collect()))]).write_lines()
     }
 
     /// The settings of the file. A missing file has no folders and no rules.
@@ -336,6 +385,14 @@ impl Programs {
         }
         for item in list("marks")? {
             programs.set_mark(&path_of(item)?, Some(shows_of(item)?));
+        }
+        for item in list("shortNames")? {
+            let (path, names) = (path_of(item)?, item.get("names").and_then(Json::list).ok_or("an entry has no short names")?);
+            let names = short_names_of(&names.iter().filter_map(Json::text).collect::<Vec<&str>>().join(" "))?;
+            if let Some((name, other)) = programs.short_name_taken(&path, &names) {
+                return Err(format!("the short name {name} is there two times, for {other} and for {path}"));
+            }
+            programs.set_short_names(&path, names);
         }
         Ok(programs)
     }
@@ -487,11 +544,25 @@ mod tests {
     fn the_file_keeps_everything_and_an_error_loads_nothing() {
         let mut programs = Programs { folders: vec![folder(r"C:\Мои программы", false)], rules: vec![Rule::parse(r#"hide name~:^(a|"b")"#).unwrap()], ..Programs::default() };
         programs.mark(&[r"C:\Tools\Paint.exe"], Some(false));
+        programs.set_short_names(r"C:\Tools\Paint.exe", vec!["ps".into(), "краска".into()]);
         assert_eq!(Programs::load(&programs.text()).unwrap(), programs);
         assert_eq!(Programs::load("{}").unwrap(), Programs::default());
-        for text in ["", "[]", r#"{"rules":["hide"]}"#, r#"{"rules":3}"#, r#"{"marks":[{"path":"a"}]}"#, r#"{"folders":[{"show":true,"types":[]}]}"#] {
+        for text in ["", "[]", r#"{"rules":["hide"]}"#, r#"{"rules":3}"#, r#"{"marks":[{"path":"a"}]}"#, r#"{"folders":[{"show":true,"types":[]}]}"#, r#"{"shortNames":[{"path":"a","names":["ps"]},{"path":"b","names":["PS"]}]}"#] {
             assert!(Programs::load(text).is_err(), "{text}");
         }
+    }
+
+    #[test]
+    fn a_short_name_belongs_to_one_program() {
+        assert_eq!(short_names_of(" ps, Photo;PS  x ").unwrap(), ["ps", "Photo", "x"]);
+        assert!(short_names_of("").unwrap().is_empty() && short_names_of(&"a".repeat(21)).is_err() && short_names_of("1 2 3 4 5 6 7 8 9").is_err());
+        let mut programs = Programs::default();
+        programs.set_short_names(r"C:\a\Paint.exe", vec!["ps".into()]);
+        assert_eq!(programs.short_names("c:/A/paint.exe"), ["ps"]);
+        assert_eq!(programs.short_name_taken("b.exe", &["x".into(), "PS".into()]), Some(("ps", r"C:\a\Paint.exe")));
+        assert_eq!(programs.short_name_taken(r"C:\a\PAINT.exe", &["ps".into()]), None, "its own name");
+        programs.set_short_names(r"C:\a\Paint.exe", Vec::new());
+        assert_eq!(programs, Programs::default());
     }
 
     #[test]

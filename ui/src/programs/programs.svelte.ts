@@ -58,6 +58,11 @@ export class ProgramsModel {
   undo() { return this.show(this.run(() => this.host.undoMarks(this.list))); }
   addFolder() { return this.show(this.run(() => this.host.addFolder(this.list))); }
   saveFolders(folders: ProgramsReply["folders"]) { return this.show(this.run(() => this.host.saveFolders(this.list, folders))); }
+  /** The table shows a problem beside the names. */
+  saveShortNames(path: string, names: string) { return this.run(() => this.host.saveShortNames(this.list, path, names)); }
+  forgetUse(path: string) { return this.show(this.run(() => this.host.forgetUse(this.list, path))); }
+  /** The question that asks first shows a problem. */
+  forgetAllUse() { return this.run(() => this.host.forgetUse(this.list, null)); }
   saveRules(rules: string[]) { return this.run(() => this.host.saveRules(this.list, rules)); }
 
   /** Reads the icons of the rows on the screen. Rows that left the screen before their turn are not read. */

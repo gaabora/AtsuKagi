@@ -15,12 +15,12 @@ export function folderOf(row: ProgramRow): string {
 }
 
 /** The places of the rows that fit all words of the search and the filter. */
-export function visibleRows(rows: ProgramRow[], decisions: Decision[], query: string, filter: ShownFilter): number[] {
+export function visibleRows(rows: ProgramRow[], decisions: Decision[], query: string, filter: ShownFilter, shortNames: Record<string, string> = {}): number[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const places: number[] = [];
   rows.forEach((row, idx) => {
     if (filter !== "all" && !!decisions[idx]?.[0] !== (filter === "shown")) return;
-    const text = words.length ? `${row.name}\n${row.description}\n${row.file}`.toLowerCase() : "";
+    const text = words.length ? `${row.name}\n${row.description}\n${row.file}\n${shortNames[row.path] ?? ""}`.toLowerCase() : "";
     if (words.every(word => text.includes(word))) places.push(idx);
   });
   return places;

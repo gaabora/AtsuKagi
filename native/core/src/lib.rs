@@ -59,6 +59,7 @@ pub mod regex;
 pub mod rachana;
 pub mod resize_dialog;
 pub mod runtime;
+pub mod search_use;
 pub mod sensitive_text;
 pub mod settings_page;
 pub mod settings_window;

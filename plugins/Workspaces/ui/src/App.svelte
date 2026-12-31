@@ -51,7 +51,7 @@
   let early: { isNew: boolean; key?: string } | undefined;
   const results = $derived(resultsOf(map?.items ?? [], map?.cells ?? [], query, found, isWaiting));
   /** The search result that Enter opens. The pointer and the arrow keys change it. */
-  const chosen = $derived(results.find(({ key }) => key === picked) ?? results.find(result => result.kind === "window" && result.item.id === target.id) ?? results[0]);
+  const chosen = $derived(results.find(({ key }) => key === picked) ?? (found?.first && !isWaiting ? undefined : results.find(result => result.kind === "window" && result.item.id === target.id)) ?? results[0]);
   const isOut = (id: number) => Boolean(query.trim()) && !results.some(result => result.kind === "window" && result.item.id === id);
   /** A click or Enter opens this window: the one under the pointer, else the last active one of the workspace, else the search result. */
   const goal = $derived(drag?.id ?? (target.id || (target.workspace ? lastWindow(map?.items ?? [], target.workspace) : chosen?.kind === "window" ? chosen.item : undefined)?.id));
@@ -205,6 +205,12 @@
     else if (result) send({ type: "choose", id: result.kind === "program" ? result.program.id : result.action.id, isNew });
   }
 
+  /** Enter waits for the answer, unless the user picked a result: the first result can be another one then. */
+  function enter(isNew: boolean): void {
+    if (isWaiting && !picked) early = { isNew };
+    else open(chosen, isNew);
+  }
+
   function modifiers(event: KeyboardEvent | PointerEvent): void {
     if (event.ctrlKey !== held.ctrl || event.shiftKey !== held.shift || event.altKey !== held.alt || event.metaKey !== held.meta) held = { ctrl: event.ctrlKey, shift: event.shiftKey, alt: event.altKey, meta: event.metaKey };
   }
@@ -225,7 +231,7 @@
     dock = row ? workspace : 0;
     if (id !== (target.id ?? 0) || workspace !== (target.workspace ?? 0)) {
       target = { kind: id ? "window" : workspace ? "workspace" : "none", id, workspace };
-      if (id) picked = undefined;
+      if (id) picked = `window ${id}`;
     }
     const key = (event.target as Element).closest<HTMLElement>("[data-result]")?.dataset.result;
     if (key !== pointed) picked = pointed = key;
@@ -350,7 +356,7 @@
     <aside style={box(map.center)}>
       {#if map.rule}<RuleCard rule={map.rule} workspace={map.cells.find(cell => cell.active)?.workspace ?? 1} />{:else}
       <Center bind:this={center} bind:query bind:isSettings {title} {status} {hints} options={map.settings.options} {icons} {foundIcons} {finds} {isWaiting} {results} {chosen}
-        onChoose={choose} onOpen={(result, isNew) => { picked = result.key; open(result, isNew); }} onEnter={isNew => open(chosen, isNew)} />{/if}
+        onChoose={choose} onOpen={(result, isNew) => { picked = result.key; open(result, isNew); }} onEnter={enter} />{/if}
     </aside>
     <!-- The toolbar of a workspace is there only while the pointer is on the workspace. It fades in and out with the accent color of the outline. -->
     {#each hoveredCell && !drag && !menu && !swap ? [hoveredCell] : [] as cell (cell.workspace)}

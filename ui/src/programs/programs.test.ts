@@ -12,6 +12,7 @@ test("the filter joins the words of the search with shown and hidden", () => {
   expect(visibleRows(rows, decisions, "", "all")).toEqual([0, 1, 2]);
   expect(visibleRows(rows, decisions, "tools", "hidden")).toEqual([1]);
   expect(visibleRows(rows, decisions, "PICTURES paint", "shown")).toEqual([0]);
+  expect(visibleRows(rows, decisions, "PT", "all", { [rows[2]!.path]: "pt" })).toEqual([2]);
 });
 
 test("a row says its folder and why it shows", () => {
@@ -49,6 +50,22 @@ test("the model keeps the rows, saves marks and takes the last move back", async
   expect(model.state!.decisions.slice(0, 3)).toEqual([[true, "system", 0], [true, "system", 0], [true, "system", 0]]);
   await model.wantIcons(paths);
   expect(Object.keys(model.icons)).toEqual(paths);
+  model.close();
+});
+
+test("short names and the use change in one call, and a taken name says whose it is", async () => {
+  const model = new ProgramsModel(new ExampleProgramsHost());
+  await model.load();
+  const [paint, notes] = model.rows.map(entry => entry.path) as [string, string];
+  expect(await model.saveShortNames(notes, "no  PT")).toEqual({ ok: false, error: `pt is a short name of Paint already (${paint}).` });
+  expect(model.error).toBe("");
+  await model.saveShortNames(paint, "");
+  expect((await model.saveShortNames(notes, "no;PT no")).ok).toBe(true);
+  expect([model.state!.shortNames[paint], model.state!.shortNames[notes]]).toEqual([undefined, "no, PT"]);
+  await model.forgetUse(paint);
+  expect([model.state!.uses[paint], model.state!.hasUse]).toEqual([undefined, true]);
+  await model.forgetAllUse();
+  expect(model.state!.hasUse).toBe(false);
   model.close();
 });
 

@@ -1,4 +1,4 @@
-// End-to-end check of the Programs page with invented programs: the marks of a move along the column, Esc, Shift, Ctrl+Z, the filter, the rules and the folders.
+// End-to-end check of the Programs page with invented programs: the marks of a move along the column, Esc, Shift, Ctrl+Z, the filter, the short names, the use, the rules and the folders.
 // Run: bun scripts/e2e-programs.ts. HARIBOL_UI_E2E_SHOTS=<folder> writes pictures, HARIBOL_UI_E2E_ZOOM=0.85 runs it at that UI Scale.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -122,6 +122,51 @@ await inEdge(PORT, DEBUG_PORT, async page => {
   check(await page.eval<boolean>(`!document.querySelector("[data-row]")`), "the filter shown has none of them");
   await page.click(byText("all"), "the filter all");
   await type(page, ".table-search input", "");
+
+  // Short names: Enter saves, a taken name says whose it is, Esc brings the saved ones back, a row that leaves the screen is saved.
+  await page.eval(`document.querySelector(".table-view").scrollTop = 0`);
+  await sleep(150);
+  const names = (row: number) => page.eval<string>(`document.querySelector('[data-row="${row}"] [data-names]').value`);
+  const write = async (row: number, text: string) => {
+    await page.click(`document.querySelector('[data-row="${row}"] [data-names]')`, "the short names");
+    await page.eval(`document.activeElement.select()`);
+    await page.send("Input.insertText", { text });
+  };
+  const nameProblem = () => page.eval<string>(`document.querySelector(".programs-table .programs-error")?.textContent ?? ""`);
+  await write(1, "no  nt");
+  await press(page, "Enter");
+  await sleep(150);
+  check(await names(1) === "no, nt", `Enter saves the names (${await names(1)})`);
+  await write(2, "pt");
+  await press(page, "Enter");
+  await sleep(150);
+  check(/^pt is a short name of Paint already/.test(await nameProblem()) && await names(2) === "pt", `a taken name says whose it is (${await nameProblem()})`);
+  await shot(page, "programs-9-names");
+  await page.eval(`document.querySelector('[data-row="2"] [data-names]').focus()`);
+  await press(page, "Escape");
+  check(await names(2) === "" && await nameProblem() === "", "Esc brings the saved names back");
+  await write(3, "view");
+  await page.eval(`document.querySelector(".table-view").scrollTop = 4000`);
+  await sleep(250);
+  await page.eval(`document.querySelector(".table-view").scrollTop = 0`);
+  await sleep(250);
+  check(await names(3) === "view", "names in a row that leaves the screen are saved");
+  await type(page, ".table-search input", "view");
+  check(/^\d+ found/.test(await countText(page)) && await names(0) === "view", "the search of the table finds a short name");
+  await type(page, ".table-search input", "");
+
+  // The use.
+  const use = (row: number) => page.eval<string>(`document.querySelector('[data-row="${row}"] .program-use').textContent.trim()`);
+  check(await use(0) === "3" && await use(4) === "128", "the table shows how often a program was chosen");
+  await page.click(`document.querySelector('[data-row="0"] .program-use button')`, "forget one");
+  check(await use(0) === "" && await use(4) === "128", "the use of one program is forgotten");
+  const forget = `document.querySelector('.table-top button[aria-label^="Forget"]')`;
+  await page.click(forget, "forget all");
+  check(await use(4) === "128", "forget all asks first");
+  await shot(page, "programs-10-forget");
+  await page.click(`[...document.querySelectorAll("button")].find(item => item.textContent.trim() === "Forget")`, "Forget");
+  await sleep(150);
+  check(await use(4) === "" && await page.eval<boolean>(`${forget}.disabled`), "the use of all programs is forgotten");
 
   // Rules.
   await page.click(byText("hide help, readme"), "a ready rule");

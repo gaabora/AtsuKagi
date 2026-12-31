@@ -25,7 +25,7 @@
         <span class="muted">{result.item.workspace}</span>
       {:else if result.kind === "program"}
         {#if foundIcons[result.program.id]}<img src={foundIcons[result.program.id]} alt="" draggable="false" />{:else}<UiIcon path={mdiApplicationOutline} size={20} />{/if}
-        <span class="title">{result.program.name}{#if result.folder}<span class="muted folder">{result.folder}</span>{/if}</span>
+        <span class="title">{result.program.name}{#if result.program.short}<span class="short" title="Short name">{result.program.short}</span>{/if}{#if result.folder}<span class="muted folder">{result.folder}</span>{/if}</span>
         {#if result.workspace}<span class="muted">{result.workspace}</span>{/if}
       {:else}
         <UiIcon path={mdiLightningBolt} size={20} />
@@ -46,5 +46,6 @@
   .title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .muted { opacity: .7; }
   .folder { margin-left: 10px; font-size: var(--ui-font-small); }
+  .short { margin-left: 8px; padding: 1px 6px; border-radius: 4px; background: rgb(127 127 127 / 28%); font-size: var(--ui-font-small); }
   .keys { display: flex; flex: none; gap: 4px; }
 </style>

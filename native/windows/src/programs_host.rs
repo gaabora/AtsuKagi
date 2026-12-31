@@ -1,15 +1,16 @@
 //! The Windows side of the settings page `Programs` (`haribol_core::programs_page`). One thread owns the page, its file and its answers, so the main loop never waits for it.
-//! The reading of the folders, the icons and the folder dialog have threads of their own. All of it only reads, except for `programs.json`.
+//! The reading of the folders, the icons and the folder dialog have threads of their own. All of it only reads, except for `programs.json` and the use of the search.
 
 use crate::api::Hwnd;
 use crate::page_window::PagePoster;
-use crate::program_search::ProgramReader;
+use crate::program_search::{open_use, ProgramReader};
 use crate::programs::{icon_address, read_details, system_apps};
 use crate::quick_panel::browse_folder;
 use haribol_core::json::Json;
 use haribol_core::log;
 use haribol_core::programs::{join, scan, Program};
 use haribol_core::programs_page::{FolderCount, ProgramsPage, Reading, CALLS};
+use haribol_core::search_use::SharedUse;
 use haribol_core::settings_page::success;
 use haribol_core::settings_window::reply;
 use std::collections::HashMap;
@@ -40,7 +41,10 @@ impl ProgramsHost {
     pub(crate) fn start(file: PathBuf, search: Option<ProgramReader>) -> ProgramsHost {
         let (orders, receiver) = mpsc::channel();
         let sender = orders.clone();
-        std::thread::spawn(move || run(ProgramsPage::new(file), &receiver, &sender, search.as_ref()));
+        std::thread::spawn(move || {
+            let uses: SharedUse = search.as_ref().map_or_else(|| open_use(&file), |search| search.uses.clone());
+            run(ProgramsPage::new(file, uses), &receiver, &sender, search.as_ref());
+        });
         ProgramsHost { orders }
     }
 

@@ -27,6 +27,12 @@ export interface ProgramsReply extends HostResult {
   undo: number;
   folders: ProgramFolder[];
   rules: string[];
+  /** Path to the short names of the program, for example "ps, photo". Only programs that have some. */
+  shortNames: Record<string, string>;
+  /** Path to the number of times that the user chose the program in the search. */
+  uses: Record<string, number>;
+  /** The search remembers the use of some program or action. */
+  hasUse: boolean;
   /** One for each row, in the order of the rows. */
   decisions: Decision[];
   rows?: ProgramRow[];
@@ -49,6 +55,10 @@ export interface ProgramsHost {
   saveFolders(list: number, folders: ProgramFolder[]): Promise<ProgramsReply>;
   /** Opens the folder dialog of Windows. */
   addFolder(list: number): Promise<ProgramsReply>;
+  /** A space or a comma is between the names. A name that another program has is an error. */
+  saveShortNames(list: number, path: string, names: string): Promise<ProgramsReply>;
+  /** null forgets the use of all programs and actions. */
+  forgetUse(list: number, path: string | null): Promise<ProgramsReply>;
   /** "" for a program without an icon. */
   icons(paths: string[]): Promise<IconsReply>;
 }
@@ -70,6 +80,8 @@ class RustProgramsHost implements ProgramsHost {
   preview(rule: string, replaces: number | null) { return this.call("PreviewProgramRule", rule, replaces) as Promise<PreviewReply>; }
   saveFolders(list: number, folders: ProgramFolder[]) { return this.call("SaveProgramFolders", list, folders.map(({ path, depth, types, show }) => ({ path, depth, types: [...types], show }))) as Promise<ProgramsReply>; }
   addFolder(list: number) { return this.call("AddProgramFolder", list) as Promise<ProgramsReply>; }
+  saveShortNames(list: number, path: string, names: string) { return this.call("SaveProgramShortNames", list, path, names) as Promise<ProgramsReply>; }
+  forgetUse(list: number, path: string | null) { return this.call("ForgetProgramUse", list, path) as Promise<ProgramsReply>; }
   icons(paths: string[]) { return this.call("GetProgramIcons", paths) as Promise<IconsReply>; }
 }
 

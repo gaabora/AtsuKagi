@@ -6,12 +6,13 @@ use crate::programs::{icon_address, read_details, system_apps};
 use haribol_core::log;
 use haribol_core::program_search::{Choice, FoundAction, ProgramSearch};
 use haribol_core::programs::{join, scan, Folder, Program, Programs};
+use haribol_core::search_use::SharedUse;
 use haribol_core::WindowId;
 use haribol_core::json::Json;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 const ICON_SIDE: i32 = 32;
 /// The overview reads the programs again when it opens, but not more often than this.
@@ -35,28 +36,42 @@ enum Order {
     ReadAll,
 }
 
+fn now() -> i64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |time| time.as_secs() as i64)
+}
+
+/// What the user chose in the search, from `program-use.json` beside this `programs.json`.
+pub(crate) fn open_use(programs: &Path) -> SharedUse {
+    SharedUse::open(programs.with_file_name("program-use.json"), now())
+}
+
 /// Tells the reading thread what to do. It never waits.
 #[derive(Clone)]
-pub struct ProgramReader(mpsc::Sender<Order>);
+pub struct ProgramReader {
+    orders: mpsc::Sender<Order>,
+    /// The page `Programs` shows the use and forgets it.
+    pub(crate) uses: SharedUse,
+}
 
 impl ProgramReader {
     fn start(file: PathBuf, sender: mpsc::Sender<InputMessage>) -> ProgramReader {
+        let uses = open_use(&file);
         let (orders, receiver) = mpsc::channel();
         std::thread::spawn(move || run(file, &receiver, &|programs| sender.send(InputMessage::Programs(ProgramNews::List(programs))).is_ok()));
-        ProgramReader(orders)
+        ProgramReader { orders, uses }
     }
 
     /// A call of the page `Programs` was done.
     pub(crate) fn after_call(&self, name: &str) {
         match name {
-            "MarkPrograms" | "UndoProgramMarks" | "SaveProgramRules" | "SaveProgramFolders" | "AddProgramFolder" => self.order(Order::Settings),
+            "MarkPrograms" | "UndoProgramMarks" | "SaveProgramRules" | "SaveProgramFolders" | "AddProgramFolder" | "SaveProgramShortNames" => self.order(Order::Settings),
             "ReadPrograms" => self.order(Order::ReadAll),
             _ => {}
         }
     }
 
     fn order(&self, order: Order) {
-        let _ = self.0.send(order);
+        let _ = self.orders.send(order);
     }
 }
 
@@ -77,7 +92,7 @@ fn read_rows(folders: &[Folder], old: Vec<Row>) -> Vec<Row> {
 }
 
 fn shown_of(settings: &Programs, rows: &[Row]) -> Vec<Program> {
-    rows.iter().filter(|row| (row.has_details || !settings.wants_details(&row.program)) && settings.decide(&row.program).0).map(|row| row.program.clone()).collect()
+    rows.iter().filter(|row| (row.has_details || !settings.wants_details(&row.program)) && settings.decide(&row.program).0).map(|row| Program { short_names: settings.short_names(&row.program.path).to_vec(), ..row.program.clone() }).collect()
 }
 
 /// `publish` is false when nobody listens any more.
@@ -175,7 +190,7 @@ impl SearchHost {
         reader.order(Order::Read);
         let (icons, receiver) = mpsc::channel();
         std::thread::spawn(move || run_icons(&receiver, &sender));
-        SearchHost { search: ProgramSearch::default(), reader, icons, known_icons: HashSet::new(), read_at: Instant::now(), needs_actions: true, last: None }
+        SearchHost { search: ProgramSearch::new(reader.uses.clone()), reader, icons, known_icons: HashSet::new(), read_at: Instant::now(), needs_actions: true, last: None }
     }
 
     /// The overview opens.
@@ -197,7 +212,7 @@ impl SearchHost {
     /// The answer for the page. The icons come later.
     pub(crate) fn find(&mut self, query: &str, number: f64, windows: &[(WindowId, String)]) -> Json {
         self.last = Some((query.to_string(), number));
-        let answer = self.search.find(query, number, windows);
+        let answer = self.search.find(query, number, windows, now());
         let wanted: Vec<(u64, String)> = self.search.shown_programs().into_iter().filter(|(id, _)| !self.known_icons.contains(id)).collect();
         if !wanted.is_empty() {
             let _ = self.icons.send(wanted);
@@ -216,7 +231,7 @@ impl SearchHost {
     }
 
     pub(crate) fn choose(&self, id: u64, is_new: bool, windows: &[(WindowId, String)]) -> Option<Choice> {
-        self.search.choose(id, is_new, windows)
+        self.search.choose(id, is_new, windows, now())
     }
 }
 
@@ -254,6 +269,16 @@ mod tests {
         let has = |name: &str| found[0].iter().any(|program| program.path.to_lowercase().ends_with(&format!("\\{name}")));
         assert!(has("explorer.exe") && !has("notepad.exe"));
         assert!(found[0].iter().all(|program| program.has_icon.is_none() && program.description.is_empty()));
+    }
+
+    #[test]
+    fn a_short_name_comes_with_its_program_but_does_not_show_a_hidden_one() {
+        let windows = std::env::var("WINDIR").unwrap();
+        let names = ["explorer.exe", "notepad.exe"].map(|file| format!(r#"{{"path":{},"names":["{}"]}}"#, Json::from(format!(r"{windows}\{file}")).write(), &file[..2]));
+        let settings = windows_folder(r#""hide exe:notepad.exe""#).trim_end_matches('}').to_string() + &format!(r#","shortNames":[{}]}}"#, names.join(","));
+        let found = lists(&settings, &[Order::Settings]);
+        let named: Vec<&Program> = found[0].iter().filter(|program| !program.short_names.is_empty()).collect();
+        assert!(named.len() == 1 && named[0].path.to_lowercase().ends_with("explorer.exe") && named[0].short_names == ["ex"]);
     }
 
     #[test]
