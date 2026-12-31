@@ -7,7 +7,7 @@ use crate::hotkey_settings::{hotkeys_json, EXCLUSIONS, HOTKEYS};
 use crate::config::Ini;
 use crate::json::{object, Json};
 use crate::settings_page::{success, Change, Now, Outcome};
-use crate::window_patterns::{built_in_lists, close_problem, parse, parse_list, Pattern, CLOSE_LIST};
+use crate::window_patterns::{built_in_lists, close_problem, parse, parse_list, Pattern, CLOSE_LIST, FOCUS_LIST, NO_FOCUS_LIST};
 
 pub const LISTS: &str = "BLOCKLISTS";
 const BUILT_IN_USE: &str = "Built in: windows of Windows itself. They come with the app and cannot change.";
@@ -25,6 +25,8 @@ fn fixed_lists() -> Vec<(String, String)> {
         ("AllWorkspaces", "Used by Workspaces: these programs are on all workspaces. They never go away and never ask in the dock."),
         (CLOSE_LIST, "Used by Workspaces: a window of these entries gets one normal close request when it appears. Each entry needs a program and a title or a class."),
         ("NotManaged", "Used by Workspaces: no workspace hides or moves these windows."),
+        (NO_FOCUS_LIST, "Used by Workspaces: these windows cannot take the focus by themselves. The window before gets it back, and a note tells it. A click, Alt+Tab and the taskbar work as usual."),
+        (FOCUS_LIST, "Used by Workspaces: these windows may take the focus. A window on another workspace brings you there and does not ask in the dock."),
     ].map(|(name, used_by)| (name.to_string(), used_by.to_string())).to_vec();
     lists.extend((1..=8).map(|workspace| (format!("OnWorkspace{workspace}"), format!("Used by Workspaces: a new window of these programs opens on workspace {workspace}."))));
     lists

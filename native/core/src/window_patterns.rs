@@ -251,6 +251,16 @@ pub fn rule_entry(program: &str, title: &str) -> String {
 pub const EVERYWHERE_LIST: &str = "AllWorkspaces";
 pub const IGNORE_LIST: &str = "NotManaged";
 pub const CLOSE_LIST: &str = "AutoClose";
+pub const NO_FOCUS_LIST: &str = "NeverTakesFocus";
+pub const FOCUS_LIST: &str = "MayTakeFocus";
+
+/// What the user wants when a window takes the focus by itself. `Usual`: no list has it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FocusRule {
+    Usual,
+    Allowed,
+    Denied,
+}
 
 pub fn workspace_list(workspace: u8) -> String {
     format!("OnWorkspace{workspace}")
@@ -301,7 +311,7 @@ pub fn preview(entry: &str, open: &[WindowId], reader: &dyn WindowReader) -> (Ve
     (open.iter().filter(|id| matches(&patterns, **id, reader)).map(|id| reader.title(*id)).take(50).collect(), String::new())
 }
 
-/// The window rules of Workspaces from the lists of `[BLOCKLISTS]`: `AllWorkspaces`, `NotManaged`, `OnWorkspace1` to `OnWorkspace8` and `AutoClose`.
+/// The window rules of Workspaces from the lists of `[BLOCKLISTS]`: `AllWorkspaces`, `NotManaged`, `OnWorkspace1` to `OnWorkspace8`, `AutoClose`, `NeverTakesFocus` and `MayTakeFocus`.
 /// The answers for each window are kept until a list changes, so a switch reads no program names.
 #[derive(Default)]
 pub struct Rules {
@@ -310,6 +320,8 @@ pub struct Rules {
     ignored: Vec<Pattern>,
     workspaces: Vec<Vec<Pattern>>,
     close: Vec<Pattern>,
+    no_focus: Vec<Pattern>,
+    may_focus: Vec<Pattern>,
     built_in: Vec<Pattern>,
     known_everywhere: HashMap<WindowId, bool>,
     known_ignored: HashMap<WindowId, bool>,
@@ -334,7 +346,7 @@ impl Rules {
     /// The config changed. True when one of the lists has a new text. The windows that already got their close request stay known.
     pub fn read_again(&mut self, get: impl Fn(&str) -> Option<String>) -> bool {
         let mut texts = HashMap::new();
-        let names = [EVERYWHERE_LIST.to_string(), IGNORE_LIST.to_string(), CLOSE_LIST.to_string()].into_iter().chain((1..=8).map(workspace_list));
+        let names = [EVERYWHERE_LIST, IGNORE_LIST, CLOSE_LIST, NO_FOCUS_LIST, FOCUS_LIST].map(str::to_string).into_iter().chain((1..=8).map(workspace_list));
         for name in names {
             if let Some(text) = get(&name) {
                 texts.insert(name, text);
@@ -356,6 +368,8 @@ impl Rules {
         self.everywhere = parse_list(self.text(EVERYWHERE_LIST));
         self.ignored = parse_list(self.text(IGNORE_LIST));
         self.workspaces = (1..=8).map(|workspace| parse_list(self.text(&workspace_list(workspace)))).collect();
+        self.no_focus = parse_list(self.text(NO_FOCUS_LIST));
+        self.may_focus = parse_list(self.text(FOCUS_LIST));
         self.problems.clear();
         self.close.clear();
         for pattern in parse_list(self.text(CLOSE_LIST)) {
@@ -397,6 +411,19 @@ impl Rules {
         }
         let patterns = &self.ignored;
         *self.known_ignored.entry(id).or_insert_with(|| matches(patterns, id, reader))
+    }
+
+    /// May this window take the focus by itself? The narrowest entry wins, at the same narrowness `NeverTakesFocus`.
+    /// `is_same_program`: the user already works in this program. Then an entry of `NeverTakesFocus` for the whole program does not count, or the user could not open its next window.
+    pub fn focus_rule(&self, id: WindowId, is_same_program: bool, reader: &dyn WindowReader) -> FocusRule {
+        let is_whole_program = |pattern: &Pattern| pattern.parts.iter().all(|part| matches!(part.kind, Kind::Exe | Kind::Path));
+        let denied = best(&self.no_focus, id, reader).filter(|pattern| !(is_same_program && is_whole_program(pattern))).map_or(0, Pattern::narrowness);
+        let allowed = best(&self.may_focus, id, reader).map_or(0, Pattern::narrowness);
+        match (denied, allowed) {
+            (0, 0) => FocusRule::Usual,
+            _ if denied >= allowed => FocusRule::Denied,
+            _ => FocusRule::Allowed,
+        }
     }
 
     /// The workspace of the lists `OnWorkspace1` to `OnWorkspace8`, or 0. The narrowest entry wins, at the same narrowness the lower number.
@@ -482,7 +509,7 @@ impl Rules {
         list
     }
 
-    /// Saves the rule of the card. `action` is `workspace`, `everywhere`, `ignore` or `close`. One rule for each entry: it leaves the other lists first. The error says why not.
+    /// Saves the rule of the card. `action` is `workspace`, `everywhere`, `ignore`, `close`, `noFocus` or `mayFocus`. An entry has one rule for its place and one for the focus: it leaves the other lists of the same kind first. The error says why not.
     pub fn save_rule(&mut self, entry: &str, action: &str, workspace: u8) -> Result<Change, String> {
         let patterns = parse([entry]);
         let [pattern] = &patterns[..] else {
@@ -496,6 +523,8 @@ impl Rules {
             "everywhere" => EVERYWHERE_LIST.to_string(),
             "ignore" => IGNORE_LIST.to_string(),
             "close" => CLOSE_LIST.to_string(),
+            "noFocus" => NO_FOCUS_LIST.to_string(),
+            "mayFocus" => FOCUS_LIST.to_string(),
             _ => return Err("Choose what the rule does.".to_string()),
         };
         if let Some(problem) = close_problem(pattern).filter(|_| action == "close") {
@@ -503,8 +532,11 @@ impl Rules {
         }
         let entry = pattern.text();
         let mut change = Change { entry: entry.clone(), ..Change::default() };
-        let others = (1..=8).map(workspace_list).chain([EVERYWHERE_LIST.to_string(), IGNORE_LIST.to_string(), CLOSE_LIST.to_string()]);
-        for other in others.filter(|other| *other != name) {
+        let others: Vec<String> = match action {
+            "noFocus" | "mayFocus" => [NO_FOCUS_LIST, FOCUS_LIST].map(str::to_string).into(),
+            _ => (1..=8).map(workspace_list).chain([EVERYWHERE_LIST, IGNORE_LIST, CLOSE_LIST].map(str::to_string)).collect(),
+        };
+        for other in others.into_iter().filter(|other| *other != name) {
             if let Some((entries, true)) = self.list_without(&other, &entry) {
                 self.save(&mut change, &other, &entries);
             }
@@ -671,6 +703,25 @@ mod tests {
         // The user changed the config file in another program: the new lists count, and a window that got its close request gets no second one.
         assert!(!rules.read_again(rules_text) && rules.read_again(|name| (name == "AutoClose").then(|| "exe:bun.exe +title:tests".to_string())));
         assert!(!rules.is_everywhere(3, &later) && rules.workspace_of(1, &later, true) == 0 && rules.problems.is_empty() && rules.close_rule_of(2, &later, true).is_none());
+    }
+
+    #[test]
+    fn the_narrowest_focus_rule_wins_and_a_program_may_open_its_own_windows() {
+        let desk = desk();
+        let mut rules = Rules::new(|name| match name {
+            "NeverTakesFocus" => Some("exe:bun.exe, exe:Notes.exe +title:part 2, class:ToolWindow".to_string()),
+            "MayTakeFocus" => Some("exe:bun.exe +title:tests, class:ToolWindow".to_string()),
+            _ => None,
+        });
+        let of = |rules: &Rules, id: WindowId, is_same: bool| rules.focus_rule(id, is_same, &desk);
+        assert_eq!((of(&rules, 1, false), of(&rules, 2, false), of(&rules, 4, false), of(&rules, 5, false)), (FocusRule::Denied, FocusRule::Allowed, FocusRule::Usual, FocusRule::Denied));
+        // The user works in this program: only an entry that names the window itself counts.
+        assert_eq!((of(&rules, 1, true), of(&rules, 3, true)), (FocusRule::Usual, FocusRule::Denied));
+        // The rule card moves an entry between the two lists and leaves the lists of the workspaces alone.
+        rules.save_rule("exe:bun.exe", "workspace", 2).unwrap();
+        let change = rules.save_rule("exe:bun.exe", "mayFocus", 0).unwrap();
+        assert_eq!(change.saved.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["NeverTakesFocus", "MayTakeFocus"]);
+        assert_eq!((of(&rules, 1, false), rules.workspace_of(1, &desk, false)), (FocusRule::Allowed, 2));
     }
 
     #[test]

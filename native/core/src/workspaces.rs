@@ -5,6 +5,7 @@
 use crate::action_text::Param;
 use crate::actions::{Action, ActionResult, Invocation, Module};
 use crate::window_actions::{target, window_param, BlockedClasses, WindowControl};
+use crate::window_patterns::FocusRule;
 use crate::{Rect, WindowId};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -107,6 +108,10 @@ pub trait WorkspaceWindows {
     fn recent_hotkey(&self) -> bool;
     /// The pointer is on a taskbar: a window that gets the focus now was clicked there.
     fn pointer_on_taskbar(&self) -> bool;
+    /// The user just clicked in this window, or holds Alt or Win for a shortcut of the system: the window did not take the focus by itself.
+    fn is_wanted(&self, _id: WindowId) -> bool {
+        false
+    }
     /// Milliseconds from any fixed start.
     fn now_ms(&self) -> u64;
 }
@@ -174,9 +179,19 @@ pub struct Switcher {
     pub is_ignored: Option<Box<dyn Fn(WindowId) -> bool>>,
     /// The workspace of a window rule of the user (the lists `OnWorkspace1` to `OnWorkspace8`), or 0. True reads the window again after its title changed.
     pub rule_of: Option<Box<dyn Fn(WindowId, bool) -> u8>>,
+    /// The focus rule of the user (the lists `NeverTakesFocus` and `MayTakeFocus`) for a window. True: the user already works in the program of the window.
+    pub focus_rule: Option<Box<dyn Fn(WindowId, bool) -> FocusRule>>,
+    /// Called with a window that did not get the focus, at its first try in `DENIAL_MS`.
+    pub on_denied: Option<Box<dyn Fn(WindowId)>>,
+    /// The windows that did not get the focus lately, and when.
+    denials: Vec<(WindowId, u64)>,
     /// A new root window without a rule, and when it came: its title can bring a rule, once.
     rule_wait: HashMap<WindowId, u64>,
 }
+
+/// A program can take the focus again and again. After so many tries in this time it keeps the focus, so the two programs do not fight.
+const DENIAL_MS: u64 = 10_000;
+const MOST_DENIALS: usize = 5;
 
 fn clamp(workspace: u8) -> u8 {
     workspace.clamp(1, WORKSPACE_COUNT)
@@ -288,6 +303,9 @@ impl Switcher {
             is_everywhere: None,
             is_ignored: None,
             rule_of: None,
+            focus_rule: None,
+            on_denied: None,
+            denials: Vec::new(),
             rule_wait: HashMap::new(),
         }
     }
@@ -475,7 +493,11 @@ impl Switcher {
             self.read();
         }
         let workspace = self.homes.get(&root).copied().unwrap_or(self.active);
+        let rule = if is_chosen { FocusRule::Usual } else { self.focus_rule_of(id, root, previous) };
         if workspace == self.active || workspace == 0 {
+            if rule == FocusRule::Denied {
+                self.give_back(id, previous);
+            }
             return;
         }
         // When a window closes or minimizes, the system itself picks the next one, also from another workspace. That is not a choice of the user.
@@ -484,17 +506,47 @@ impl Switcher {
             self.focus(&list, None);
             return;
         }
-        // A window took the focus by itself. With on_request the user stays, the window goes away, and a view asks.
-        if self.on_request.is_some() && (is_new || !is_chosen) {
+        // A window took the focus by itself. With on_request the user stays, the window goes away, and a view asks. A focus rule of the user decides first.
+        if rule == FocusRule::Denied || rule == FocusRule::Usual && self.on_request.is_some() && (is_new || !is_chosen) {
             let mut list = self.read();
             self.arrange_list(&mut list);
             self.focus(&list, previous);
-            if let Some(on_request) = &self.on_request {
-                on_request(id, workspace);
+            match (&self.on_request, &self.on_denied) {
+                (Some(on_request), _) => on_request(id, workspace),
+                (None, Some(on_denied)) => on_denied(id),
+                _ => {}
             }
             return;
         }
         self.switch(workspace, Some(id));
+    }
+
+    /// The focus rule for a window that took the focus. A dialog of the window that the user works in needs no rule: its owner can be blocked until it closes.
+    fn focus_rule_of(&self, id: WindowId, root: WindowId, previous: Option<WindowId>) -> FocusRule {
+        let Some(focus_rule) = &self.focus_rule else { return FocusRule::Usual };
+        if previous.is_some_and(|previous| self.windows.root_of(previous) == root) || self.windows.is_wanted(id) {
+            return FocusRule::Usual;
+        }
+        let process = self.windows.process_of(id);
+        focus_rule(id, process != 0 && previous.is_some_and(|previous| self.windows.process_of(previous) == process))
+    }
+
+    /// The window that had the focus gets it back, and the new window stays behind it. Without such a window the new one keeps the focus.
+    fn give_back(&mut self, id: WindowId, previous: Option<WindowId>) {
+        let Some(previous) = previous.filter(|previous| self.windows.is_shown(*previous)) else { return };
+        let now = self.windows.now_ms();
+        self.denials.retain(|(_, at)| now.saturating_sub(*at) < DENIAL_MS);
+        let tries = self.denials.iter().filter(|(window, _)| *window == id).count();
+        if tries == MOST_DENIALS {
+            self.log(&format!("Window {id} ('{}') keeps the focus: it took it {} times in a short time", self.windows.title_of(id), tries + 1));
+            return;
+        }
+        self.denials.push((id, now));
+        self.foreground = Some(previous);
+        self.windows.focus(Some(previous));
+        if let Some(on_denied) = self.on_denied.as_ref().filter(|_| tries == 0) {
+            on_denied(id);
+        }
     }
 
     /// The title of a window changed. A window with a guessed old window gets the closed window with the most similar title, also one that another guessed window has: then the two change.
@@ -1021,6 +1073,7 @@ mod tests {
         shell: RefCell<Vec<WindowId>>,
         monitors: RefCell<Vec<Monitor>>,
         chosen: RefCell<bool>,
+        clicked: RefCell<Option<WindowId>>,
         now: RefCell<u64>,
     }
 
@@ -1114,6 +1167,9 @@ mod tests {
         }
         fn pointer_on_taskbar(&self) -> bool {
             false
+        }
+        fn is_wanted(&self, id: WindowId) -> bool {
+            *self.clicked.borrow() == Some(id)
         }
         fn now_ms(&self) -> u64 {
             *self.now.borrow()
@@ -1476,6 +1532,59 @@ mod tests {
         *desktop.foreground.borrow_mut() = Some(2);
         switcher.on_foreground(1);
         assert!(desktop.take_done().is_empty());
+    }
+
+    #[test]
+    fn a_focus_rule_gives_the_focus_back_or_brings_the_user_to_the_window() {
+        let (desktop, mut switcher) = scene();
+        desktop.open_program(3, 300, "popup");
+        desktop.open_program(4, 400, "call");
+        desktop.open_program(1, 100, "text");
+        switcher.read();
+        switcher.move_window(4, 3, None);
+        switcher.focus_rule = Some(Box::new(|id, is_same| match id {
+            3 | 5 | 6 if !is_same => FocusRule::Denied,
+            4 => FocusRule::Allowed,
+            _ => FocusRule::Usual,
+        }));
+        let denied = Rc::new(RefCell::new(Vec::new()));
+        let denied_inside = denied.clone();
+        switcher.on_denied = Some(Box::new(move |id| denied_inside.borrow_mut().push(id)));
+        switcher.on_request = Some(Box::new(|_, _| {}));
+        let take = |switcher: &mut Switcher, id: WindowId| {
+            *desktop.foreground.borrow_mut() = Some(id);
+            desktop.take_done();
+            switcher.on_foreground(id);
+            desktop.take_done()
+        };
+        take(&mut switcher, 1);
+
+        // The popup takes the focus again and again: the user hears of it once, and in the end it keeps the focus.
+        for _ in 0..MOST_DENIALS {
+            assert_eq!(take(&mut switcher, 3), ["focus Some(1)"]);
+        }
+        assert!(take(&mut switcher, 3).is_empty() && *denied.borrow() == [3]);
+        take(&mut switcher, 1);
+        *desktop.now.borrow_mut() += DENIAL_MS;
+        assert_eq!((take(&mut switcher, 3), denied.borrow().len()), (vec!["focus Some(1)".to_string()], 2));
+
+        // A click of the user and a hotkey win over the rule.
+        *desktop.clicked.borrow_mut() = Some(3);
+        assert!(take(&mut switcher, 3).is_empty());
+        // A second window of the program that the user works in, and a dialog of its window.
+        desktop.open_program(5, 300, "popup 2");
+        assert!(take(&mut switcher, 5).is_empty());
+        desktop.open(6, 5);
+        assert!(take(&mut switcher, 6).is_empty());
+
+        // The other rule: the user goes to the workspace of the window, although requests are on.
+        take(&mut switcher, 4);
+        assert_eq!(switcher.active(), 3);
+        // Without a window that can have the focus the new one keeps it.
+        desktop.change(4, |window| window.minimized = true);
+        *desktop.clicked.borrow_mut() = None;
+        switcher.move_window(3, 3, None);
+        assert!(!take(&mut switcher, 3).contains(&"focus Some(4)".to_string()));
     }
 
     #[test]

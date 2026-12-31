@@ -618,6 +618,10 @@ impl WorkspaceWindows for WindowsWorkspaceWindows {
         self.last_hotkey.get().is_some_and(|at| at.elapsed() < Duration::from_secs(1))
     }
 
+    fn is_wanted(&self, id: WindowId) -> bool {
+        crate::input::is_wanted(id)
+    }
+
     fn pointer_on_taskbar(&self) -> bool {
         unsafe {
             let mut point = Point::default();

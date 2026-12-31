@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { mdiClose, mdiEarth, mdiEyeOff, mdiMapMarker } from "@mdi/js";
+  import { mdiCancel, mdiClose, mdiEarth, mdiEyeOff, mdiMapMarker, mdiTarget } from "@mdi/js";
   import UiButton from "@karatala/ui/UiButton.svelte";
   import UiIcon from "@karatala/ui/UiIcon.svelte";
   import UiSegmentedControl from "@karatala/ui/UiSegmentedControl.svelte";
@@ -29,12 +29,13 @@
   let timer = 0;
   $effect(() => { const text = entry; clearTimeout(timer); timer = window.setTimeout(() => send({ type: "command", name: "rule-preview", value: text }), 150); });
 
-  const actions = [
+  const actions = $derived([
     { value: "workspace", label: "Open on a workspace", path: mdiMapMarker },
     { value: "everywhere", label: "On all workspaces", path: mdiEarth },
     { value: "ignore", label: "Do not manage", path: mdiEyeOff },
     { value: "close", label: "Close at once", path: mdiClose },
-  ];
+    ...(rule.hasFocusRules ? [{ value: "noFocus", label: "Never takes the focus by itself", path: mdiCancel }, { value: "mayFocus", label: "May take the focus, also from another workspace", path: mdiTarget }] : []),
+  ]);
   const workspaces = Array.from({ length: 8 }, (_, idx) => ({ value: String(idx + 1), label: `Workspace ${idx + 1}`, text: String(idx + 1) }));
   const save = () => send({ type: "command", name: "rule-save", value: JSON.stringify({ entry, action, workspace: Number(target) }) });
 </script>

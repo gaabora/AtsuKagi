@@ -199,6 +199,11 @@ static HINT_HELD: AtomicU8 = AtomicU8::new(0);
 static HINT_IS_TOLD: AtomicBool = AtomicBool::new(false);
 /// The time of the last key, button or move of a real device, from `GetTickCount64`. 0: the hooks saw nothing yet.
 static USED_AT: AtomicU64 = AtomicU64::new(0);
+/// The top-level window of the last press of a mouse button, and its time from `GetTickCount64`.
+static CLICKED_WINDOW: AtomicU64 = AtomicU64::new(0);
+static CLICKED_AT: AtomicU64 = AtomicU64::new(0);
+/// A window gets the focus at most this long after the click on it.
+const CLICK_MS: u64 = 1000;
 
 /// LASTINPUTINFO of Windows.
 #[repr(C)]
@@ -216,6 +221,12 @@ extern "system" {
 #[link(name = "kernel32")]
 extern "system" {
     fn GetTickCount64() -> u64;
+}
+
+/// The user just clicked in this window, or holds Alt or Win: a shortcut of the system for another window.
+pub(crate) fn is_wanted(window: WindowId) -> bool {
+    let is_clicked = CLICKED_WINDOW.load(Ordering::Relaxed) == window && unsafe { GetTickCount64() }.saturating_sub(CLICKED_AT.load(Ordering::Relaxed)) < CLICK_MS;
+    is_clicked || is_anything_down(&[0x12, 0x5B, 0x5C])
 }
 
 /// The time without a real key or mouse, in milliseconds. Keys that programs send do not count. Before the hooks saw something Windows gives the time of any input.
@@ -398,6 +409,11 @@ unsafe extern "system" fn on_mouse(code: i32, wparam: usize, lparam: isize) -> i
             }
         } else if info.extra_info != SIGNATURE {
             if let Some((name, pressed)) = mouse_event(wparam as u32, info.data) {
+                if pressed && matches!(name, "LButton" | "RButton" | "MButton") {
+                    let window = crate::api::GetAncestor(crate::window_api::WindowFromPoint(crate::window_api::Point { x: info.x, y: info.y }), crate::api::GA_ROOT);
+                    CLICKED_WINDOW.store(window as WindowId, Ordering::Relaxed);
+                    CLICKED_AT.store(GetTickCount64(), Ordering::Relaxed);
+                }
                 if crate::hot_corners::is_inside() {
                     tell(InputMessage::CornerClick);
                 }

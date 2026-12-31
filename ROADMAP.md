@@ -69,11 +69,11 @@ New windows and dialogs should be classified before they are allowed to interrup
 
 Rules should be configurable per application. For example:
 
-- Keep a normal window from an inactive app on its assigned workspace and mark that workspace as urgent.
-- Switch to the app's workspace and focus an allowed dialog.
-- Show an allowed dialog without focus.
-- Deny focus, lower, notify about, or close a forbidden popup.
-- Restore the previous approved window when an app steals focus.
+- ✅ Keep a normal window from an inactive app on its assigned workspace and mark that workspace as urgent (a request in the dock).
+- ✅ Switch to the app's workspace and focus an allowed dialog (Rust version, window list `MayTakeFocus`).
+- ✅ Show an allowed dialog without focus (Rust version, window list `NeverTakesFocus`).
+- ✅ Deny focus, lower, notify about, or close a forbidden popup (Rust version, `NeverTakesFocus` and `AutoClose`).
+- ✅ Restore the previous approved window when an app steals focus (Rust version, `NeverTakesFocus`).
 
 Keyboard hooks and disabled system shortcuts reduce unwanted switching, but they are not enough. Applications can activate themselves, so foreground, creation, visibility, and stacking events must also be monitored.
 

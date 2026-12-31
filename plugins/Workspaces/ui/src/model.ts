@@ -19,8 +19,9 @@ export const quickIconId = (idx: number) => -(idx + 1);
 /** A window that appeared lately (WorkspaceRules.Recent), for a new window rule. time is "HH:mm:ss". */
 export type RecentWindow = { id: number; time: string; program: string; className: string; title: string; open: boolean };
 /** The card "Make a rule": the windows to start from, the one picked, and for the entry of the last preview the open windows that fit it, or why it cannot be saved. */
-export type RuleState = { recent: RecentWindow[]; pick: number; matches: string[]; problem: string };
-export type RuleAction = "workspace" | "everywhere" | "ignore" | "close";
+/** hasFocusRules: only the Rust version has rules for the focus. */
+export type RuleState = { recent: RecentWindow[]; pick: number; matches: string[]; problem: string; hasFocusRules?: boolean };
+export type RuleAction = "workspace" | "everywhere" | "ignore" | "close" | "noFocus" | "mayFocus";
 /** The fields of the card as one entry of a window list (WindowPatterns): " +" joins the parts. */
 export function ruleEntry(fields: { program: string; useProgram: boolean; className: string; useClass: boolean; title: string; useTitle: boolean; expression: boolean }): string {
   const parts = [fields.useProgram && fields.program && `exe:${fields.program}`, fields.useClass && fields.className && `class:${fields.className}`, fields.useTitle && fields.title.trim() && `${fields.expression ? "title~" : "title"}:${fields.title.trim().replaceAll(",", fields.expression ? "\\x2C" : " ")}`];

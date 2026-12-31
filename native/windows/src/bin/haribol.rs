@@ -104,7 +104,7 @@ fn rule_card(rules: &Rules, pick: Option<WindowId>, windows: &WindowsWorkspaceWi
     let recent = rules.rule_windows(first).into_iter().map(|window| {
         object([("id", window.id.into()), ("time", window.time.into()), ("program", window.program.into()), ("className", window.class_name.into()), ("title", window.title.into()), ("open", i32::from(windows.exists(window.id)).into())])
     });
-    object([("recent", recent.collect::<Vec<_>>().into()), ("pick", pick.unwrap_or(0).into()), ("matches", Vec::<Json>::new().into()), ("problem", "".into())])
+    object([("recent", recent.collect::<Vec<_>>().into()), ("pick", pick.unwrap_or(0).into()), ("hasFocusRules", true.into()), ("matches", Vec::<Json>::new().into()), ("problem", "".into())])
 }
 
 /// A window rule closed a window: the request, one line for the log and a note. A click on the note turns the rule off.
@@ -121,6 +121,8 @@ fn close_by_rule(id: WindowId, rule: &str, notices: &dyn haribol_core::notice::N
 /// How long the note of a closed window and the tips of the window rules stay.
 const CLOSE_NOTE_MS: u32 = 6000;
 const RULE_TIP_MS: u32 = 1500;
+/// How long the note of a window that did not get the focus stays.
+const FOCUS_NOTE_MS: u32 = 4000;
 /// How long the note with a new brightness stays.
 const BRIGHTNESS_MS: u32 = 1500;
 /// How long a sentence of a module stays.
@@ -391,6 +393,16 @@ fn run() -> Result<bool, String> {
         switcher.is_ignored = rules_for(|rules, root| rules.is_ignored(root, &WindowsReader));
         let desk_rules = rules.clone();
         switcher.rule_of = Some(Box::new(move |root, fresh| desk_rules.borrow_mut().workspace_of(root, &WindowsReader, fresh)));
+        let focus_rules = rules.clone();
+        switcher.focus_rule = Some(Box::new(move |id, is_same_program| focus_rules.borrow().focus_rule(id, is_same_program, &WindowsReader)));
+        let (denied_notices, denied_sender) = (notices.clone(), sender.clone());
+        switcher.on_denied = Some(Box::new(move |id| {
+            let (title, program, sender) = (WindowsReader.title(id), WindowsReader.program(id), denied_sender.clone());
+            log::info("Workspaces", &format!("A window rule kept the focus from '{title}' of {program}"));
+            denied_notices.note(&format!("{program} wanted the focus"), &format!("{title}\nClick here to go to this window"), FOCUS_NOTE_MS, Box::new(move || {
+                let _ = sender.send(InputMessage::Dock(DockEvent::Request(id)));
+            }));
+        }));
     }
     // A change of a window list goes into the config file at once, as the settings page of the AutoHotkey version writes it.
     let save_lists = {
