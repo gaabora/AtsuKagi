@@ -85,6 +85,10 @@ await inEdge(PORT, DEBUG_PORT, async page => {
   check(/Modes saved/.test(await message(page)) && !(await page.eval<boolean>(`!!${button("Undo")}`)), `Modes: the changed keys are saved (${await message(page)})`);
 
   // The key hints of the Rust core. The preview has their settings page with the defaults.
+  await page.click(`[...document.querySelectorAll(".nav-item")].find(item => item.textContent.trim() === "Key History")`, "Key History in the navigation");
+  await waitFor(() => page.eval<boolean>(`!!document.querySelector('[data-field-key="Letters"]')`), "the settings of the key history");
+  check(await page.eval<boolean>(`/passwords/.test(document.querySelector('[data-field-key="Letters"]').textContent) && !document.querySelector('[data-field-key="Letters"] :is([aria-checked="true"], input:checked)')`), "History: letters are off, and the setting warns of passwords");
+  await shot(page, "history-0-settings");
   await page.click(`[...document.querySelectorAll(".nav-item")].find(item => item.textContent.trim() === "Key Hints")`, "Key Hints in the navigation");
   await waitFor(() => page.eval<boolean>(`!!document.querySelector('[data-field-key="ClosedIn"]')`), "the settings of the key hints");
   await page.eval(`(() => { const name = document.querySelector('[data-field-key="ClosedIn"] .program-name'); name.value = "invented"; name.dispatchEvent(new Event("input", { bubbles: true })); })()`);
@@ -111,6 +115,30 @@ await inEdge(PORT, DEBUG_PORT, async page => {
   await page.send("Page.navigate", { url: `http://127.0.0.1:${PORT}/hotkey-mode.html?example=hints&view=list` });
   await waitFor(() => page.eval<boolean>(`document.querySelectorAll(".list-item").length === 12`), "the list of the key hints");
   await shot(page, "hints-3-list");
+
+  // The strip of the key history.
+  const strip = async (query: string) => {
+    await page.send("Page.navigate", { url: `http://127.0.0.1:${PORT}/hotkey-mode.html?page=history${query}` });
+    await waitFor(() => page.eval<boolean>(`!!document.querySelector(".history-strip")`), "the strip of the key history");
+  };
+  const entries = () => page.eval<string[]>(`[...document.querySelectorAll(".history-strip li")].map(entry => entry.getAttribute("aria-label"))`);
+  await page.send("Emulation.setDeviceMetricsOverride", { width: 1920, height: 200, deviceScaleFactor: 1, mobile: false });
+  await strip("");
+  const words = await entries();
+  check(JSON.stringify(words) === JSON.stringify(["Ctrl + C", "Mouse Left, 2 times", "Win + Enter: Toggle maximize", "Ctrl + Mouse Wheel Up, 7 times", "Win + Shift + .: Switch workspace"]), `History: the entries (${words.join(" | ")})`);
+  check(await page.eval<boolean>(`!!document.querySelector(".history-strip .sign") && document.querySelectorAll(".history-strip .mouse").length === 2`), "History: a sign shows that it is on, and the mouse has pictures");
+  check(await page.eval<boolean>(`new Set([...document.querySelectorAll(".history-strip li")].map(entry => Math.round(entry.getBoundingClientRect().top))).size === 1`), "History: the entries stand in one line");
+  await shot(page, "history-1-strip");
+  const height = await page.eval<number>(`document.querySelector(".history-strip").getBoundingClientRect().height`);
+  await strip("&size=200");
+  check(Math.abs(await page.eval<number>(`document.querySelector(".history-strip").getBoundingClientRect().height`) - height * 2) < 4, "History: the size of the setting counts");
+  await shot(page, "history-2-large");
+  await strip("&letters=1");
+  check((await entries()).includes("HELLO␣1") && /letters/.test(await page.eval<string>(`document.querySelector(".sign").textContent`)), "History: letters stand together, and the sign warns of them");
+  await shot(page, "history-3-letters");
+  await strip("&empty=1&theme=light");
+  check((await entries()).length === 0 && await page.eval<boolean>(`document.querySelector(".sign").getBoundingClientRect().width > 0`), "History: without entries the sign stays");
+  await shot(page, "history-4-empty");
   check(consoleErrors.length === 0, `no console errors: ${consoleErrors.slice(0, 5).join(" | ")}`);
 }).catch(error => { console.error(error); process.exit(1); });
 

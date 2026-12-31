@@ -1,5 +1,6 @@
 // The menu window of a hotkey mode, for both versions of Haribol (ui/dist/hotkey-mode.html), and the key hints of the Rust core.
-// In a browser it shows an invented level, and with ?example=hints invented key hints (&view=list, &theme=light).
+// With ?page=history it is the strip of the key history, also only for the Rust core.
+// In a browser it shows an invented level, and with ?example=hints invented key hints (&view=list, &theme=light). ?page=history shows invented keys (&letters=1, &empty=1, &size=200).
 import { mount } from "svelte";
 import "@karatala/ui-theme/komandir.css";
 import "@karatala/ui/controls.css";
@@ -8,6 +9,8 @@ import "./styles.css";
 import ModeMenuPage from "./hotkeys/modes/ModeMenuPage.svelte";
 import type { HostMenuState } from "./hotkeys/modes/menuModel";
 import type { HostHintState } from "./hotkeys/modes/keyHints";
+import KeyHistoryPage from "./hotkeys/history/KeyHistoryPage.svelte";
+import type { HostHistoryState } from "./hotkeys/history/history";
 import { hasWebViewHost } from "./host/HostBridge";
 
 const options = new URLSearchParams(location.search);
@@ -25,6 +28,16 @@ const HINTS: HostHintState = {
   actions: { Run: { label: "Run command", group: "GeneralHandlers" }, ToggleWindowFullScreen: { label: "Toggle full screen", group: "WindowManager" }, ToggleWindowMaximized: { label: "Toggle maximize", group: "WindowManager" }, ToggleWindowOnTop: { label: "Keep on top", group: "WindowManager" }, SwitchWorkspace: { label: "Switch workspace", group: "Workspaces" }, EnterWindowMovingMode: { label: "Move window", group: "WinDrag" }, EnterWindowResizingMode: { label: "Resize window", group: "WinDrag" } },
 };
 
+const HISTORY: HostHistoryState = {
+  type: "history", on: true, place: "bc", size: Number(options.get("size")) || 100, letters: options.get("letters") === "1", room: { width: 1920, height: 1040 }, theme, picture: 1,
+  entries: options.get("empty") === "1" ? [] : [
+    { id: 1, modifiers: ["Ctrl"], keys: ["C"], label: "", count: 1 }, { id: 2, modifiers: [], keys: ["LButton"], label: "", count: 2 },
+    ...(options.get("letters") === "1" ? [{ id: 3, modifiers: [], keys: ["H", "E", "L", "L", "O", "Space", "1"], label: "", count: 1 }] : []),
+    { id: 4, modifiers: ["Win"], keys: ["Enter"], label: "Toggle maximize", count: 1 }, { id: 5, modifiers: ["Ctrl"], keys: ["WheelUp"], label: "", count: 7 }, { id: 6, modifiers: ["Win", "Shift"], keys: ["vkBE"], label: "Switch workspace", count: 1 },
+  ],
+};
+
 const target = document.getElementById("root");
 if (!target) throw new Error("The menu could not start.");
-mount(ModeMenuPage, { target, props: { example: hasWebViewHost() ? null : options.get("example") === "hints" ? HINTS : EXAMPLE } });
+if (options.get("page") === "history") mount(KeyHistoryPage, { target, props: { example: hasWebViewHost() ? null : HISTORY } });
+else mount(ModeMenuPage, { target, props: { example: hasWebViewHost() ? null : options.get("example") === "hints" ? HINTS : EXAMPLE } });

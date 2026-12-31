@@ -192,6 +192,8 @@ pub struct HintSettings {
     pub openers: Vec<ModifierKind>,
     /// The programs where the picture stays closed.
     pub closed_in: Vec<Pattern>,
+    /// Screenshots, recordings and streams do not get the picture.
+    pub is_out_of_capture: bool,
 }
 
 impl HintSettings {
@@ -207,6 +209,7 @@ impl HintSettings {
             view: if is_list { View::List } else { View::Keyboard },
             openers: openers.into_iter().filter(|(name, _)| is_on(name)).map(|(_, kind)| kind).collect(),
             closed_in: parse_list(&get("ClosedIn").unwrap_or_default()),
+            is_out_of_capture: get("HideFromCapture").is_some_and(|text| is_on_text(&text)),
         }
     }
 }
@@ -413,6 +416,7 @@ mod tests {
         let own = read("Enabled=0\nDelayMs=5\nView=List\nOpenWithCtrl=0\nClosedIn=exe:game.exe, exe:b.exe\n");
         assert_eq!((own.is_on, own.delay_ms, own.view, own.closed_in.len()), (false, 200, View::List, 2));
         assert_eq!(own.openers, [ModifierKind::Win, ModifierKind::Alt]);
+        assert!(!plain.is_out_of_capture && read("HideFromCapture=1").is_out_of_capture);
         assert_eq!((read("DelayMs=99999").delay_ms, read("DelayMs=x").delay_ms), (3000, 600));
     }
 

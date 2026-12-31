@@ -46,6 +46,8 @@ const BLACK_BRUSH: i32 = 4;
 const IDC_ARROW: usize = 32512;
 const WS_EX_TOPMOST: u32 = 0x8;
 const WS_EX_TRANSPARENT: u32 = 0x20;
+const WDA_NONE: u32 = 0;
+const WDA_EXCLUDEFROMCAPTURE: u32 = 0x11;
 const SM_CXSCREEN: i32 = 0;
 const SM_CYSCREEN: i32 = 1;
 
@@ -90,6 +92,7 @@ extern "system" {
     fn GetDpiForWindow(hwnd: Hwnd) -> u32;
     fn FillRect(context: isize, rect: *const NativeRect, brush: isize) -> i32;
     fn InvalidateRect(hwnd: Hwnd, rect: *const NativeRect, erase: i32) -> i32;
+    fn SetWindowDisplayAffinity(hwnd: Hwnd, affinity: u32) -> i32;
 }
 
 #[link(name = "gdi32")]
@@ -170,6 +173,7 @@ enum Command {
     Guard(bool),
     /// The color of the window around the page, as 0xBBGGRR.
     Background(u32),
+    HideFromCapture(bool),
     DeveloperTools,
     /// For the self test: does WebView2 draw the page now?
     AskVisible(mpsc::Sender<bool>),
@@ -452,6 +456,11 @@ fn run(look: &PageLook, places: PagePlaces, tell: &Rc<dyn Fn(PageEvent)>, starte
                     BACKGROUND.set(color);
                     unsafe { InvalidateRect(hwnd, std::ptr::null(), 1) };
                 }
+                Ok(Command::HideFromCapture(is_hidden)) => {
+                    if unsafe { SetWindowDisplayAffinity(hwnd, if is_hidden { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE }) } == 0 {
+                        haribol_core::log::warning("core", &format!("Windows cannot keep the window \"{}\" out of screenshots and streams. It needs Windows 10 version 2004 or later", look.title));
+                    }
+                }
                 Ok(Command::DeveloperTools) => {
                     view.open_developer_tools();
                 }
@@ -588,6 +597,11 @@ impl PageWindow {
     /// The color around the page, as 0xBBGGRR.
     pub fn set_background(&self, color: u32) {
         self.send(Command::Background(color));
+    }
+
+    /// Screenshots, recordings and streams do not get the window, but the user sees it.
+    pub fn hide_from_capture(&self, is_hidden: bool) {
+        self.send(Command::HideFromCapture(is_hidden));
     }
 
     pub fn open_developer_tools(&self) {

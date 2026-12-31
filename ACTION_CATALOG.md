@@ -295,6 +295,12 @@ Eight workspaces and an overview.
   - `value` (integer) 0 to 100.
   - `monitor` (string) `cursor`, `all`, `1`, `2`, `3`, `4`.
 
+## KeyHistory
+
+**Only in the Rust version.** Shows the last keys and clicks on the screen, for presentations and streams.
+
+- **ToggleKeyHistory()** - Show the last keys and clicks on the screen, or stop it.
+
 ## TextToSpeech
 
 **Only in the Rust version.** Speaks a text, the selected text or the time with the voices of the system.

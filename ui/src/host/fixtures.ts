@@ -7,6 +7,7 @@ import BRIGHTNESS from "./brightness-example.json";
 import HOT_CORNERS from "./hot-corners-example.json";
 import ISLANDS from "./islands-example.json";
 import KEY_HINTS from "./key-hints-example.json";
+import KEY_HISTORY from "./key-history-example.json";
 import SPEECH from "./text-to-speech-example.json";
 import type { FieldDescriptor, OpenWindow, PluginAction, SettingsPageDescriptor, SettingsState } from "../settings/types";
 import type { Automation, AutomationRuntime } from "../automations/types";
@@ -58,7 +59,7 @@ function generalPage(): SettingsPageDescriptor {
   };
 }
 
-const RUST_PAGES = [ACTION_FEEDBACK, BRIGHTNESS, HOT_CORNERS, ISLANDS, KEY_HINTS];
+const RUST_PAGES = [ACTION_FEEDBACK, BRIGHTNESS, HOT_CORNERS, ISLANDS, KEY_HINTS, KEY_HISTORY];
 
 /** The plugin pages of the examples are the real descriptors from scripts/update-examples.ts (plugin-examples.json, values are defaults). */
 function pluginPages(): SettingsPageDescriptor[] {

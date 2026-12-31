@@ -105,6 +105,7 @@ const PLUGIN_ICONS: Record<string, SettingsIcon> = {
   HotkeyModes: icon("list", list, PURPLE),
   Islands: ICONS.schedule,
   KeyHints: ICONS.hotkeys,
+  KeyHistory: ICONS.hotkeys,
   MetricsLogger: ICONS.metrics,
   Rachana: ICONS.windowState,
   RDPWindowHandler: ICONS.remoteDesktop,

@@ -61,6 +61,9 @@ impl HintWindow {
         watch_hints(is_on);
         if is_on {
             self.prewarm();
+            if let Some(window) = &self.window {
+                window.hide_from_capture(self.settings.is_out_of_capture);
+            }
         } else {
             self.window = None;
         }
@@ -70,9 +73,13 @@ impl HintWindow {
         if let (None, Some(places)) = (&self.window, self.places.clone()) {
             let sender = self.sender.clone();
             self.is_ready = false;
-            self.window = Some(PageWindow::open(HINT_LOOK, places, move |event| {
+            let window = PageWindow::open(HINT_LOOK, places, move |event| {
                 let _ = sender.send(InputMessage::Page(HINT_PAGE, event));
-            }));
+            });
+            if self.settings.is_out_of_capture {
+                window.hide_from_capture(true);
+            }
+            self.window = Some(window);
         }
     }
 

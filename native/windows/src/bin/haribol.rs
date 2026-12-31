@@ -17,10 +17,12 @@ use haribol_core::clipboard_host::{ClipboardEvent, ClipboardModule};
 use haribol_core::control_surface::{is_lit, ControlSurfaceModule, Facts};
 use haribol_core::hotkey_modes::{HotkeyModesModule, Leave, ModeStep, ModeTable};
 use haribol_core::key_hints::{self, Hint, HintHotkey, HintSettings};
+use haribol_core::key_history::{self, HistorySettings, KeyHistoryModule};
 use haribol_core::hot_corners::{self, CornerSettings};
 use haribol_core::feedback::{self, Feedback, FeedbackSettings, Given, Place};
 use haribol_core::islands::{self, IslandSettings};
 use haribol_windows::hint_window::{HintWindow, HINT_PAGE};
+use haribol_windows::history_window::{HistoryWindow, HISTORY_PAGE};
 use haribol_windows::hot_corners::HotCorners;
 use haribol_windows::island_window::{IslandEvent, Islands};
 use haribol_windows::mode_menu::{ModeMenu, MODE_PAGE};
@@ -159,6 +161,14 @@ fn speech_settings(ini: &Ini) -> SpeechSettings {
 
 fn hint_settings(ini: &Ini) -> HintSettings {
     HintSettings::read(|name| ini.get(key_hints::SECTION, name).map(str::to_string))
+}
+
+fn history_settings(ini: &Ini) -> HistorySettings {
+    HistorySettings::read(|name| ini.get(key_history::SECTION, name).map(str::to_string))
+}
+
+fn theme_of(ini: &Ini) -> i64 {
+    ini.get("GENERAL", "DarkTheme").and_then(|text| text.trim().parse::<i64>().ok()).unwrap_or(1)
 }
 
 fn corner_settings(ini: &Ini) -> CornerSettings {
@@ -575,6 +585,12 @@ fn run() -> Result<bool, String> {
     let project_folder = haribol_windows::web_view::plain_folder(Path::new(config_path));
     let data_folder = std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, std::path::PathBuf::from).join("Haribol").join("WebView2");
     let page_places = find_loader(&project_folder).map(|loader| PagePlaces { loader, data_folder, project_folder: project_folder.clone() });
+    // The key history is off until the user turns it on.
+    let key_history = Rc::new(RefCell::new(HistoryWindow::new(page_places.clone().filter(|_| live), sender.clone(), history_settings(&ini))));
+    if is_on(key_history::SECTION) {
+        let (strip, strip_config) = (key_history.clone(), current.clone());
+        registry.add_module(&KeyHistoryModule { toggle: Rc::new(move || strip.borrow_mut().toggle(theme_of(&strip_config.borrow()))) })?;
+    }
     // The history of the clipboard. It has its own threads, so a large picture does not stop the hotkeys.
     let clipboard = (live && is_on("Clipboard")).then(|| WindowsClipboardHistory::start(ClipboardStart { settings: clipboard_settings(&ini), config_path: config_path.to_string(), folder: project_folder.clone(), places: page_places.clone() }, sender.clone()));
     let clipboard_sender = clipboard.as_ref().map(WindowsClipboardHistory::sender);
@@ -909,6 +925,7 @@ fn run() -> Result<bool, String> {
                 mode_menu.hide();
                 key_hints.block();
             }
+            key_history.borrow_mut().pause(is_suspended);
             devices.set_suspended(is_suspended);
             if let Some(icon) = &app_icon {
                 icon.set_suspended(is_suspended);
@@ -1071,6 +1088,36 @@ fn run() -> Result<bool, String> {
                 key_hints.on_page(event);
                 Ok(())
             }
+            InputMessage::HistoryPress(press) => {
+                let action = press.action.clone().or_else(|| press.binding.and_then(|id| runtime.bound(id)).map(|bound| bound.action_text.to_string()));
+                let label = match action {
+                    Some(action) => {
+                        if action_labels.is_none() {
+                            action_labels = haribol_core::descriptions::Descriptions::read(&haribol_windows::layout::choices()).ok();
+                        }
+                        Some(key_history::label_of(&action, |name| action_name(action_labels.as_ref(), &[], name).0))
+                    }
+                    // The direction keys of Workspaces have no line in the config.
+                    None => press.binding.filter(|id| chord.ids.contains_key(id)).and_then(|_| chord.hints().into_iter().find(|hint| hint.hotkey.key == press.pressed.key)).and_then(|hint| match hint.hint {
+                        Hint::Words(label, _) => Some(label),
+                        _ => None,
+                    }),
+                };
+                key_history.borrow_mut().on_press(&press, label);
+                Ok(())
+            }
+            InputMessage::HistoryFocus(number, secret) => {
+                key_history.borrow_mut().on_focus(number, secret);
+                Ok(())
+            }
+            InputMessage::HistoryWait => {
+                key_history.borrow_mut().on_wait();
+                Ok(())
+            }
+            InputMessage::Page(HISTORY_PAGE, event) => {
+                key_history.borrow_mut().on_page(event);
+                Ok(())
+            }
             InputMessage::Corner(corner) => {
                 if let Some(corners) = &mut corners {
                     corners.on_corner(corner);
@@ -1118,6 +1165,7 @@ fn run() -> Result<bool, String> {
                 lock(&chord.engine).leave_programs();
                 // Some hotkeys are off in the new window, or it is a program without hints.
                 wants_hints = key_hints.is_shown();
+                key_history.borrow_mut().on_foreground();
                 borders.follow(Some(id).filter(has_active_border));
                 if has_workspaces {
                     switcher.borrow_mut().on_foreground(id);
@@ -1228,6 +1276,7 @@ fn run() -> Result<bool, String> {
                         metrics.set(metrics_settings(&fresh));
                     }
                     key_hints.set(hint_settings(&fresh));
+                    key_history.borrow_mut().set(history_settings(&fresh), theme_of(&fresh));
                     if let Some(corners) = &mut corners {
                         corners.set(corner_settings(&fresh));
                     }

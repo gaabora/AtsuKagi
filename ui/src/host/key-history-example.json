@@ -1,0 +1,171 @@
+{
+  "id": "KeyHistory",
+  "enabled": true,
+  "title": "Key History",
+  "description": "Shows the last key combinations, special keys and clicks on the screen, for presentations and streams. It is off after each start: give the action a hotkey to turn it on and off. Nothing of it is saved",
+  "icon": "icons10-keyboard",
+  "navOrder": 100,
+  "sections": [
+    {
+      "id": "Content",
+      "title": "Content",
+      "fields": [
+        {
+          "key": "Shows",
+          "label": "Shows",
+          "description": "",
+          "type": "string",
+          "control": "segmented",
+          "options": [
+            {
+              "value": "all",
+              "label": "all"
+            },
+            {
+              "value": "keys",
+              "label": "keys"
+            },
+            {
+              "value": "mouse",
+              "label": "mouse"
+            }
+          ],
+          "default": "all",
+          "section": "Content",
+          "pluginId": "KeyHistory",
+          "value": "all",
+          "scope": "plugin"
+        },
+        {
+          "key": "ClickCircles",
+          "label": "Circles at clicks",
+          "description": "A short circle at the mouse, with another color for each button",
+          "type": "boolean",
+          "default": 1,
+          "section": "Content",
+          "pluginId": "KeyHistory",
+          "control": "switch",
+          "value": 1,
+          "scope": "plugin"
+        },
+        {
+          "key": "Letters",
+          "label": "Letters, digits and signs too",
+          "description": "Careful: everybody who sees your screen can read what you type, also passwords. Haribol! hides the text in a password field only when Windows tells that it is one. Some programs, web pages and terminals do not tell it",
+          "type": "boolean",
+          "default": 0,
+          "section": "Content",
+          "pluginId": "KeyHistory",
+          "control": "switch",
+          "value": 0,
+          "scope": "plugin"
+        }
+      ]
+    },
+    {
+      "id": "Look",
+      "title": "Look",
+      "fields": [
+        {
+          "key": "Place",
+          "label": "Place",
+          "description": "",
+          "type": "string",
+          "control": "segmented",
+          "options": [
+            {
+              "value": "tl",
+              "label": "Top left"
+            },
+            {
+              "value": "tc",
+              "label": "Top center"
+            },
+            {
+              "value": "tr",
+              "label": "Top right"
+            },
+            {
+              "value": "bl",
+              "label": "Bottom left"
+            },
+            {
+              "value": "bc",
+              "label": "Bottom center"
+            },
+            {
+              "value": "br",
+              "label": "Bottom right"
+            }
+          ],
+          "default": "bc",
+          "section": "Look",
+          "pluginId": "KeyHistory",
+          "value": "bc",
+          "scope": "plugin"
+        },
+        {
+          "key": "Size",
+          "label": "Size (%)",
+          "description": "",
+          "type": "integer",
+          "control": "range",
+          "default": 100,
+          "validation": {
+            "min": 50,
+            "max": 300,
+            "step": 10
+          },
+          "section": "Look",
+          "pluginId": "KeyHistory",
+          "value": 100,
+          "scope": "plugin"
+        },
+        {
+          "key": "Entries",
+          "label": "Entries",
+          "description": "How many of them show at the same time",
+          "type": "integer",
+          "control": "range",
+          "default": 5,
+          "validation": {
+            "min": 1,
+            "max": 12,
+            "step": 1
+          },
+          "section": "Look",
+          "pluginId": "KeyHistory",
+          "value": 5,
+          "scope": "plugin"
+        },
+        {
+          "key": "Seconds",
+          "label": "Time on the screen (s)",
+          "description": "",
+          "type": "integer",
+          "control": "range",
+          "default": 4,
+          "validation": {
+            "min": 1,
+            "max": 60,
+            "step": 1
+          },
+          "section": "Look",
+          "pluginId": "KeyHistory",
+          "value": 4,
+          "scope": "plugin"
+        }
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "action": "ToggleKeyHistory",
+      "label": "Key history on or off",
+      "description": "Show the last keys and clicks on the screen, or stop it",
+      "category": "System",
+      "firstArgChoices": [],
+      "params": []
+    }
+  ]
+}

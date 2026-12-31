@@ -60,6 +60,18 @@
           "pluginId": "KeyHints",
           "value": "keyboard",
           "scope": "plugin"
+        },
+        {
+          "key": "HideFromCapture",
+          "label": "Not in screenshots and streams",
+          "description": "You see the hints, but a screenshot, a recording or a shared screen does not",
+          "type": "boolean",
+          "default": 0,
+          "section": "Key hints",
+          "pluginId": "KeyHints",
+          "control": "switch",
+          "value": 0,
+          "scope": "plugin"
         }
       ]
     },

@@ -9,7 +9,7 @@ use crate::json::{object, Json};
 use crate::speech::{Language, Voice};
 
 /// The plugins of the AutoHotkey version that this core has, with their source.
-const PLUGINS: [(&str, &str); 22] = [
+const PLUGINS: [(&str, &str); 23] = [
     // Only this core has the feedback for actions, the brightness, the hot corners, the islands and the key hints, so their texts are here.
     (crate::feedback::SECTION, include_str!("action_feedback_settings.txt")),
     ("Automations", include_str!("../../../plugins/Automations.ahk")),
@@ -22,6 +22,7 @@ const PLUGINS: [(&str, &str); 22] = [
     ("HotkeyModes", include_str!("../../../plugins/HotkeyModes.ahk")),
     (crate::islands::SECTION, include_str!("islands_settings.txt")),
     (crate::key_hints::SECTION, include_str!("key_hints_settings.txt")),
+    (crate::key_history::SECTION, include_str!("key_history_settings.txt")),
     ("MetricsLogger", include_str!("../../../plugins/MetricsLogger.ahk")),
     ("Rachana", include_str!("../../../plugins/Rachana.ahk")),
     ("SwapButtonsHandler", include_str!("../../../plugins/SwapButtonsHandler.ahk")),
@@ -378,12 +379,14 @@ mod tests {
         use crate::speech::{tests::{module, Fake, SilentSpeaker}, SpeechSettings};
         registry.add_module(&module(&Rc::new(SilentSpeaker::default()), &Rc::new(Fake::default()), Rc::new(|| SpeechSettings::read(|_| None)))).unwrap();
         registry.add_module(&crate::sounds::SoundModule { sounds: Rc::new(crate::sounds::tests::SilentSounds::default()), volume: Rc::new(|| None) }).unwrap();
+        registry.add_module(&crate::key_history::KeyHistoryModule { toggle: Rc::new(|| Ok(true)) }).unwrap();
         let examples = [
             (crate::feedback::SECTION, include_str!("../../../ui/src/host/action-feedback-example.json"), include_str!("feedback.rs")),
             (crate::brightness::MODULE, include_str!("../../../ui/src/host/brightness-example.json"), include_str!("brightness.rs")),
             (crate::hot_corners::SECTION, include_str!("../../../ui/src/host/hot-corners-example.json"), include_str!("hot_corners.rs")),
             (crate::islands::SECTION, include_str!("../../../ui/src/host/islands-example.json"), include_str!("islands.rs")),
             (crate::key_hints::SECTION, include_str!("../../../ui/src/host/key-hints-example.json"), include_str!("key_hints.rs")),
+            (crate::key_history::SECTION, include_str!("../../../ui/src/host/key-history-example.json"), include_str!("key_history.rs")),
             (crate::speech::SECTION, include_str!("../../../ui/src/host/text-to-speech-example.json"), include_str!("speech.rs")),
         ];
         // HARIBOL_WRITE_EXAMPLES=1 writes the files again.

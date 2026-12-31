@@ -1461,6 +1461,7 @@ pub fn run_web() -> (Vec<String>, bool) {
         passed &= check(&mut lines, "web: a page window that starts hidden draws its page only while it is shown", answer == Ok(PageEvent::Ready) && hidden == Some(false) && shown && hidden_again, format!("{answer:?}, hidden {hidden:?}, shown {shown}, hidden again {hidden_again}"));
         drop(window);
         passed &= check_key_hints(&mut lines, places.clone());
+        passed &= check_key_history(&mut lines, places.clone());
         // The settings page calls its host as in the AutoHotkey version. The start script of the core makes messages of these calls.
         if places.project_folder.join("ui/dist/index.html").is_file() {
             let (events, receiver) = std::sync::mpsc::channel();
@@ -1539,6 +1540,47 @@ extern "system" {
 #[link(name = "gdi32")]
 extern "system" {
     fn GetPixel(context: isize, x: i32, y: i32) -> u32;
+}
+
+/// Turns the strip of the key history on without a hook, gives it invented keys and a click, and turns it off. It sends no input and takes no focus.
+fn check_key_history(lines: &mut Vec<String>, places: crate::page_window::PagePlaces) -> bool {
+    use crate::history_window::{HistoryWindow, HISTORY_PAGE};
+    use crate::input::HistoryPress;
+    use haribol_core::key_hints::HeldModifiers;
+    use haribol_core::key_history::{HistorySettings, Pressed};
+    let (sender, receiver) = mpsc::channel();
+    let mut strip = HistoryWindow::new(Some(places), sender, HistorySettings::read(|_| None));
+    let active = unsafe { GetForegroundWindow() };
+    let follow = |strip: &mut HistoryWindow, time: Duration, is_done: &dyn Fn(&HistoryWindow) -> bool| {
+        let end = Instant::now() + time;
+        while !is_done(strip) && Instant::now() < end {
+            match receiver.recv_timeout(Duration::from_millis(50)) {
+                Ok(InputMessage::Page(HISTORY_PAGE, event)) => strip.on_page(event),
+                Ok(InputMessage::HistoryWait) => strip.on_wait(),
+                _ => {}
+            }
+        }
+        is_done(strip)
+    };
+    let answer = strip.toggle(1);
+    let is_shown = follow(&mut strip, Duration::from_secs(20), &|strip| strip.shown_window().is_some());
+    let mut passed = check(lines, "web: the key history shows its sign when it is on", answer == Ok(true) && is_shown, format!("{answer:?}, shown: {is_shown}"));
+    let width = |strip: &HistoryWindow| {
+        let mut rect = NativeRect::default();
+        strip.shown_window().map_or(0, |hwnd| unsafe { GetWindowRect(hwnd, &mut rect) } * (rect.right - rect.left))
+    };
+    let empty = width(&strip);
+    for (held, key, place) in [("LCtrl", "C", None), ("", "LButton", Some((200, 200)))] {
+        let pressed = Pressed { key: Key::from_name(key).expect("a known key"), held: HeldModifiers::of(Key::from_name(held)), is_own: false };
+        strip.on_press(&HistoryPress { pressed, binding: None, action: None, place }, None);
+    }
+    let is_wider = follow(&mut strip, Duration::from_secs(5), &|strip| width(strip) > empty);
+    passed &= check(lines, "web: the key history gets wider with its entries", is_wider, format!("{empty} px, then {} px", width(&strip)));
+    let is_narrow = follow(&mut strip, Duration::from_secs(8), &|strip| width(strip) == empty);
+    passed &= check(lines, "web: the entries go away after their time", is_narrow, format!("{} px", width(&strip)));
+    let answer = strip.toggle(1);
+    passed &= check(lines, "web: the key history goes away, and the focus stayed", answer == Ok(false) && strip.shown_window().is_none() && unsafe { GetForegroundWindow() } == active, format!("{answer:?}"));
+    passed
 }
 
 /// Shows the key hints with invented keys for a moment above an own small window: the page answers with its size, the picture is on the screen, clicks go through it, and the focus stays.

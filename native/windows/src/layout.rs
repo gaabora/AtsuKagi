@@ -188,6 +188,11 @@ pub fn caret_place() -> Option<(i32, i32)> {
     (unsafe { ClientToScreen(info.caret, &mut point) } != 0).then_some((point.x, point.y))
 }
 
+/// The control with the keyboard focus, when the active program tells it.
+pub(crate) fn focused_control() -> Option<Hwnd> {
+    active_thread().map(|info| info.focus).filter(|focus| *focus != 0)
+}
+
 /// The control with the keyboard focus, or the active window.
 fn target() -> Result<Hwnd, String> {
     unsafe {

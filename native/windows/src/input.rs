@@ -10,7 +10,9 @@ use crate::key_codes::{code_of, key_from_code, MASK_CODE};
 use haribol_core::drag::PointerWatch;
 use haribol_core::general::KeySender;
 use haribol_core::input::{BindingId, CaptureEnd, KeyEvent};
+use haribol_core::hotkey_modes::ModeStep;
 use haribol_core::key_hints::HeldModifiers;
+use haribol_core::key_history::{Pressed, Secret, Shows};
 use haribol_core::keys::{Key, ModifierKind};
 use haribol_core::runtime::{lock, SharedEngine};
 use haribol_core::WindowId;
@@ -19,6 +21,18 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+/// One press for the key history.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HistoryPress {
+    pub pressed: Pressed,
+    /// The own hotkey that this press ran, for the name of its action.
+    pub binding: Option<BindingId>,
+    /// The same for a key of a hotkey mode.
+    pub action: Option<String>,
+    /// The place of the pointer for a button of the mouse.
+    pub place: Option<(i32, i32)>,
+}
 
 /// What the hook thread asks the main thread to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,6 +52,12 @@ pub enum InputMessage {
     HintKey,
     /// A wait of the key hints ended.
     HintWait,
+    /// The key history: a real key, a button or a wheel step. Unlike all messages above, this one says which key it was. The hook sends it only while the user has the history on (`watch_history`), and a letter, a digit or a sign only with the setting `Letters`.
+    HistoryPress(HistoryPress),
+    /// The answer of a check for a password field, with its number.
+    HistoryFocus(u64, Secret),
+    /// A wait of the key history ended.
+    HistoryWait,
     /// The mouse came to a hot corner, or left it (None). Sent only while a corner has an action.
     Corner(Option<haribol_core::hot_corners::Corner>),
     /// A button or the wheel was used in a hot corner.
@@ -148,6 +168,19 @@ pub fn watch_hints(wanted: bool) {
     HINTS_WANTED.store(wanted, Ordering::Relaxed);
 }
 
+/// Turns the messages of the key history on with these settings, or off. The filter for typed text runs in the hook, so the main thread never gets a letter that may not show.
+pub(crate) fn watch_history(wanted: Option<(Shows, bool)>) {
+    let bits = wanted.map_or(0, |(shows, has_letters)| 1 | u8::from(has_letters) << 1 | (shows as u8) << 2);
+    HISTORY_WANTED.store(bits, Ordering::Relaxed);
+}
+
+/// What the key history may get now.
+fn history_wish() -> Option<(Shows, bool)> {
+    let bits = HISTORY_WANTED.load(Ordering::Relaxed);
+    let shows = [Shows::All, Shows::Keys, Shows::Mouse].into_iter().find(|shows| *shows as u8 == bits >> 2)?;
+    (bits & 1 != 0).then_some((shows, bits & 2 != 0))
+}
+
 /// Shift, Ctrl, Alt and both Win keys, as Windows knows them.
 pub(crate) const MODIFIER_CODES: [i32; 5] = [0x10, 0x11, 0x12, 0x5B, 0x5C];
 /// The five buttons of a mouse.
@@ -201,6 +234,8 @@ static HINTS_WANTED: AtomicBool = AtomicBool::new(false);
 /// The modifier keys that the key hints know, and that they know of another key. All threads that call `handle` share them.
 static HINT_HELD: AtomicU8 = AtomicU8::new(0);
 static HINT_IS_TOLD: AtomicBool = AtomicBool::new(false);
+/// The key history: 0 is off, see `watch_history`.
+static HISTORY_WANTED: AtomicU8 = AtomicU8::new(0);
 /// The time of the last key, button or move of a real device, from `GetTickCount64`. 0: the hooks saw nothing yet.
 static USED_AT: AtomicU64 = AtomicU64::new(0);
 /// The top-level window of the last press of a mouse button, and its time from `GetTickCount64`.
@@ -268,14 +303,24 @@ fn is_physically_down(key: Key) -> bool {
     code_of(key).is_some_and(|(code, _)| unsafe { GetAsyncKeyState(code as i32) } < 0)
 }
 
+/// Where an event comes from. The key history shows only the real keyboard and the real mouse.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    Keyboard,
+    /// With the place of the pointer.
+    Mouse(i32, i32),
+    /// A gamepad, or a program that sends the event.
+    Other,
+}
+
 /// Returns true when the event must not reach the programs.
-fn handle(key: Key, pressed: bool) -> bool {
+fn handle(key: Key, pressed: bool, origin: Origin) -> bool {
     STATE.with(|state| {
         let state = state.borrow();
         let Some(state) = state.as_ref() else {
             return false;
         };
-        let (outcome, hints) = {
+        let (outcome, hints, history) = {
             let mut engine = lock(&state.engine);
             let now = Instant::now();
             if now.duration_since(state.last_event.replace(now)) >= REPAIR_PAUSE && !key.is_gamepad() && !SENDING.load(Ordering::Relaxed) {
@@ -283,8 +328,21 @@ fn handle(key: Key, pressed: bool) -> bool {
             }
             let outcome = engine.on_event(KeyEvent { key, pressed });
             let hints = HINTS_WANTED.load(Ordering::Relaxed).then(|| (engine.held_sides(), pressed && !engine.logical_key(key).is_sided_modifier()));
-            (outcome, hints)
+            // A changed key counts as the key that comes out: a letter must stay a letter for the filter.
+            let history = history_wish().filter(|_| pressed && origin != Origin::Other).and_then(|(shows, has_letters)| {
+                let is_own = outcome.block && (!outcome.fired.is_empty() || outcome.mode.is_some());
+                Some(Pressed { key: engine.logical_key(key), held: engine.held_sides(), is_own }).filter(|pressed| pressed.may_show(shows, has_letters))
+            });
+            (outcome, hints, history)
         };
+        if let Some(pressed) = history {
+            let action = match &outcome.mode {
+                Some(ModeStep::Run { action, .. }) => Some(action.clone()),
+                _ => None,
+            };
+            let place = if let Origin::Mouse(x, y) = origin { Some((x, y)) } else { None };
+            let _ = state.sender.send(InputMessage::HistoryPress(HistoryPress { pressed, binding: outcome.fired.first().copied(), action, place }));
+        }
         if let Some((held, is_other_key)) = hints {
             tell_hints(&state.sender, held, is_other_key);
         }
@@ -360,7 +418,7 @@ unsafe extern "system" fn on_keyboard(code: i32, wparam: usize, lparam: isize) -
                 if is_own_key(key, info.flags) {
                     return 1;
                 }
-                if handle(key, info.flags & LLKHF_UP == 0) {
+                if handle(key, info.flags & LLKHF_UP == 0, if info.flags & LLKHF_INJECTED != 0 { Origin::Other } else { Origin::Keyboard }) {
                     return 1;
                 }
             }
@@ -421,7 +479,8 @@ unsafe extern "system" fn on_mouse(code: i32, wparam: usize, lparam: isize) -> i
                 if crate::hot_corners::is_inside() {
                     tell(InputMessage::CornerClick);
                 }
-                if Key::from_name(name).is_some_and(|key| handle(key, pressed)) {
+                let origin = if info.flags & LLMHF_INJECTED != 0 { Origin::Other } else { Origin::Mouse(info.x, info.y) };
+                if Key::from_name(name).is_some_and(|key| handle(key, pressed, origin)) {
                     return 1;
                 }
             }
@@ -479,7 +538,7 @@ impl InputHooks {
                 let state_engine = pad_engine.clone();
                 let prepare = move || STATE.with(|state| *state.borrow_mut() = Some(HookState { engine: state_engine, sender: pad_sender, observe, last_event: Cell::new(Instant::now()) }));
                 let gamepads = GamepadWatch::start(pad_engine, prepare, |event| {
-                    handle(event.key, event.pressed);
+                    handle(event.key, event.pressed, Origin::Other);
                 });
                 if let Err(problem) = &gamepads {
                     haribol_core::log::warning("Gamepad", problem);
@@ -673,6 +732,91 @@ mod tests {
         let win = || InputMessage::HintModifiers(held(&["LWin"]));
         assert_eq!(receiver.try_iter().collect::<Vec<_>>(), [win(), InputMessage::HintKey, InputMessage::HintModifiers(held(&["LWin", "LShift"])), InputMessage::HintModifiers(held(&[])), win(), InputMessage::HintKey]);
         watch_hints(false);
+    }
+
+    /// The wish of the history is one for the whole process, so two tests that change it must not run at the same time.
+    static HISTORY_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// The whole way through the hook function, with an engine of its own and invented keys. Nothing is sent to Windows.
+    #[test]
+    fn the_key_history_gets_no_letter_and_nothing_while_it_is_off() {
+        let _alone = HISTORY_TEST.lock().unwrap_or_else(|error| error.into_inner());
+        let (sender, receiver) = mpsc::channel();
+        let engine: SharedEngine = Default::default();
+        let id = lock(&engine).subscribe(haribol_core::hotkey::Hotkey::parse("^E").unwrap(), None, false);
+        STATE.with(|state| *state.borrow_mut() = Some(HookState { engine, sender, observe: false, last_event: Cell::new(Instant::now()) }));
+        let key = |name: &str| Key::from_name(name).unwrap();
+        let tap = |name: &str, origin: Origin| [true, false].map(|pressed| handle(key(name), pressed, origin));
+        // The other messages (a hotkey, the key without meaning) do not matter here.
+        let told = || receiver.try_iter().filter_map(|message| if let InputMessage::HistoryPress(press) = message { Some(press) } else { None }).map(|press| (press.pressed.key.name(), press.binding, press.place)).collect::<Vec<_>>();
+        let type_all = || {
+            tap("P", Origin::Keyboard);
+            tap("F5", Origin::Keyboard);
+            tap("F6", Origin::Other);
+            handle(key("LShift"), true, Origin::Keyboard);
+            tap("1", Origin::Keyboard);
+            handle(key("LShift"), false, Origin::Keyboard);
+            handle(key("LCtrl"), true, Origin::Keyboard);
+            tap("E", Origin::Keyboard);
+            handle(key("LCtrl"), false, Origin::Keyboard);
+            tap("LButton", Origin::Mouse(3, 4));
+        };
+        let entry = |name: &str| (name.to_string(), None, None);
+        let (hotkey, click) = (("E".to_string(), Some(id), None), ("LButton".to_string(), None, Some((3, 4))));
+        watch_history(None);
+        type_all();
+        assert_eq!(told(), []);
+        watch_history(Some((Shows::All, false)));
+        type_all();
+        assert_eq!(told(), [entry("F5"), hotkey.clone(), click.clone()]);
+        watch_history(Some((Shows::Mouse, true)));
+        type_all();
+        assert_eq!(told(), [click.clone()]);
+        watch_history(Some((Shows::All, true)));
+        type_all();
+        assert_eq!(told(), [entry("P"), entry("F5"), entry("1"), hotkey, click]);
+        watch_history(None);
+        STATE.with(|state| *state.borrow_mut() = None);
+    }
+
+    /// Typed text never leaves the hook with the default settings: alone, with Shift, with AltGr, and after each new start of the history.
+    #[test]
+    fn typed_text_stays_in_the_hook_also_after_the_history_went_off_and_on() {
+        let _alone = HISTORY_TEST.lock().unwrap_or_else(|error| error.into_inner());
+        let (sender, receiver) = mpsc::channel();
+        STATE.with(|state| *state.borrow_mut() = Some(HookState { engine: Default::default(), sender, observe: false, last_event: Cell::new(Instant::now()) }));
+        let key = |name: &str| Key::from_name(name).unwrap();
+        let typed: Vec<Key> = ('A'..='Z').chain('0'..='9').map(|sign| sign.to_string()).chain(["Space", ";", "/", "`", "[", "\\", "]", "'", ",", "-", ".", "="].map(String::from)).chain((0..10).map(|digit| format!("Numpad{digit}"))).map(|name| key(&name)).collect();
+        let type_all = || {
+            for held in [&[][..], &["LShift"], &["RShift"], &["RAlt"], &["LCtrl", "RAlt"], &["LShift", "LCtrl", "RAlt"]] {
+                held.iter().for_each(|name| { handle(key(name), true, Origin::Keyboard); });
+                typed.iter().for_each(|typed_key| [true, true, false].into_iter().for_each(|pressed| { handle(*typed_key, pressed, Origin::Keyboard); }));
+                held.iter().rev().for_each(|name| { handle(key(name), false, Origin::Keyboard); });
+            }
+        };
+        let presses = || receiver.try_iter().filter(|message| matches!(message, InputMessage::HistoryPress(_))).count();
+        let defaults = haribol_core::key_history::HistorySettings::read(|_| None);
+        for has_letters_before in [false, true, false] {
+            // The user had letters on, turned the history off, and starts it again with the default settings.
+            watch_history(Some((Shows::All, has_letters_before)));
+            watch_history(None);
+            type_all();
+            assert_eq!(presses(), 0, "nothing while it is off");
+            // Shift is already down at the start of the history.
+            handle(key("LShift"), true, Origin::Keyboard);
+            watch_history(Some((defaults.shows, defaults.has_letters)));
+            handle(key("P"), true, Origin::Keyboard);
+            handle(key("P"), false, Origin::Keyboard);
+            handle(key("LShift"), false, Origin::Keyboard);
+            type_all();
+            assert_eq!(presses(), 0, "no typed text with the default settings");
+            // The history does work: a key that writes nothing comes out.
+            handle(key("F5"), true, Origin::Keyboard);
+            handle(key("F5"), false, Origin::Keyboard);
+            assert_eq!(presses(), 1);
+        }
+        watch_history(None);
+        STATE.with(|state| *state.borrow_mut() = None);
     }
 
     #[test]
