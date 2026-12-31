@@ -5,11 +5,12 @@
   import defaultSurface from "./files/FaderPortV2.txt" with { type: "text" };
   import defaultZone from "./files/Home.zon" with { type: "text" };
   import { hasHost, listen, send, type ZoneFile } from "./host.ts";
-  import { createSurfaceSession, type SurfaceSession } from "./surface-session.ts";
+  import { HaribolState } from "./haribol-host.ts";
+  import { createSurfaceSession, withoutSound, type SurfaceSession } from "./surface-session.ts";
 
   /** A failed action stays on the screen for this time. */
   const actionErrorMs = 7000;
-  const builtInZones: ZoneFile[] = [{ name: "Home", text: defaultZone }];
+  const haribol = new HaribolState();
 
   let session: SurfaceSession | null = null;
   let screen = $state.raw<ControlSurfaceScreen | null>(null);
@@ -17,14 +18,15 @@
   let actionError = $state("");
   let actionErrorTimer: ReturnType<typeof setTimeout> | undefined;
 
-  function open(surfaceText: string, zones: readonly ZoneFile[], fileErrors: readonly string[]) {
+  function open(surfaceText: string, zones: readonly ZoneFile[], fileErrors: readonly string[], hasSound: boolean) {
     session?.runtime.dispose();
-    const next = createSurfaceSession(surfaceText || defaultSurface, zones.length ? zones : builtInZones, text => send({ type: "action", text }));
+    const next = createSurfaceSession(surfaceText || defaultSurface, zones.length ? zones : [{ name: "Home", text: hasSound ? defaultZone : withoutSound(defaultZone) }], send, haribol, hasSound);
     session = next;
     next.runtime.onChange = () => { if (session === next) screen = next.screen(); };
     problems = [...fileErrors, ...next.problems];
     next.runtime.refresh();
     screen = next.screen();
+    if (hasSound) send({ type: "watch", actions: next.actions });
   }
   /** Mouse input uses the same path as the device, so hold, double press, modifiers and Zones work the same. */
   function input(action: (target: SurfaceSession["runtime"]) => void) {
@@ -35,16 +37,23 @@
   }
 
   listen(message => {
-    if (message.type === "files") open(message.surface, message.zones, message.errors);
+    if (message.type === "files") open(message.surface, message.zones, message.errors, message.hasSound ?? false);
+    else if (message.type === "state") {
+      haribol.receive(message);
+      input(() => {});
+    }
     else if (message.type === "actionError") {
       actionError = `${message.text}: ${message.error}`;
       clearTimeout(actionErrorTimer);
       actionErrorTimer = setTimeout(() => { actionError = ""; }, actionErrorMs);
     }
   });
-  // Haribol! sends the files after "ready". A browser without Haribol! shows the built-in files.
+  // Haribol! sends the files after "ready". A browser without Haribol! shows the built-in files and an invented volume.
   if (hasHost) send({ type: "ready" });
-  else open("", [], []);
+  else {
+    haribol.receive({ type: "state", soundId: 0, sound: { level: 0.6, isMuted: false }, active: ["RachanaCommand(toggle-loop)"] });
+    open("", [], [], true);
+  }
   onDestroy(() => { clearTimeout(actionErrorTimer); session?.runtime.dispose(); });
 </script>
 

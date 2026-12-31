@@ -14,7 +14,7 @@ use haribol_core::automations::{Automations, AutomationsModule};
 use haribol_core::brightness::{self, BrightnessModule};
 use haribol_core::clipboard::ClipboardSettings;
 use haribol_core::clipboard_host::{ClipboardEvent, ClipboardModule};
-use haribol_core::control_surface::ControlSurfaceModule;
+use haribol_core::control_surface::{is_lit, ControlSurfaceModule, Facts};
 use haribol_core::hotkey_modes::{HotkeyModesModule, Leave, ModeStep, ModeTable};
 use haribol_core::key_hints::{self, Hint, HintHotkey, HintSettings};
 use haribol_core::hot_corners::{self, CornerSettings};
@@ -35,7 +35,7 @@ use haribol_windows::app_icon::{AppIcon, AppIconEvent};
 use haribol_windows::automations::WindowsAutomations;
 use haribol_windows::clipboard::{ClipboardStart, WindowsClipboardHistory};
 use haribol_windows::metrics::{MetricsCollector, MetricsSettings};
-use haribol_windows::page_window::{PageEvent, PageKind, PageLook, PagePlaces, PageWindow};
+use haribol_windows::page_window::{PageEvent, PagePlaces};
 use haribol_windows::tray_icon::{TrayEvent, TrayIcon, TrayScene};
 use haribol_windows::overview_window::{OverviewEvent, OverviewHost, OverviewSettings, OverviewWindow};
 use haribol_windows::web_view::find_loader;
@@ -55,6 +55,7 @@ use haribol_core::text_locale::TextLocaleModule;
 use haribol_core::touch::{GestureController, TouchModule};
 use haribol_windows::settings_host::{SettingsHost, SETTINGS_PAGE};
 use haribol_windows::stash_window::{StashOptions, StashWindows};
+use haribol_windows::surface_page::SurfacePage;
 use haribol_windows::launch::{open_with_explorer, WindowsLauncher};
 use haribol_core::program_search::{actions_for_search, Choice};
 use haribol_windows::program_search::SearchHost;
@@ -267,7 +268,6 @@ fn card_look(ini: &Ini) -> haribol_core::notice::CardLook {
 const APP_NAME: &str = "Haribol!";
 /// Actions with their own line in the menu of the icon in the tray.
 const ICON_LINES: &[(&str, &str)] = &[("Settings", "settings"), ("Show or hide the control surface", "ToggleControlSurface"), ("Key rules on/off", "ToggleSwapRules"), ("Device input", "ShowDeviceInput"), ("Stop all device input", "PauseDeviceInput")];
-const SURFACE_PAGE: &str = "ControlSurface";
 /// The wheel over the icon in the tray runs its action not more often than this.
 const WHEEL_PAUSE: Duration = Duration::from_millis(50);
 
@@ -672,7 +672,7 @@ fn run() -> Result<bool, String> {
     ask_in_dock(dock.is_some() && flag("FocusRequests"));
     // The overview needs the page of the project and the WebView2 loader. Without them the action says why it cannot open.
     let mut overview = None;
-    let mut control_surface: Option<PageWindow> = None;
+    let mut control_surface = SurfacePage::new(sender.clone());
     let surface_files = || {
         let current = current.borrow();
         let path = |key: &str| current.get("ControlSurface", key).unwrap_or_default().to_string();
@@ -835,7 +835,7 @@ fn run() -> Result<bool, String> {
         if is_suspended != was_suspended {
             was_suspended = is_suspended;
             if is_suspended {
-                control_surface = None;
+                control_surface.close();
                 mode_menu.hide();
                 key_hints.block();
                 if let Some(speaker) = &speaker {
@@ -1154,8 +1154,8 @@ fn run() -> Result<bool, String> {
                     }
                     let is_surface_new = !is_same("ControlSurface");
                     current.replace(fresh);
-                    if let Some(window) = control_surface.as_ref().filter(|_| is_surface_new) {
-                        window.post(&surface_files());
+                    if is_surface_new {
+                        control_surface.post(&surface_files());
                     }
                     if is_rules_new {
                         for problem in &rules.borrow().problems {
@@ -1356,20 +1356,18 @@ fn run() -> Result<bool, String> {
                 Ok(())
             }
             InputMessage::ToggleControlSurface => {
-                if control_surface.take().is_none() && live {
+                if control_surface.is_open() {
+                    control_surface.close();
+                } else if live {
                     match page_places.clone() {
-                        Some(places) => {
-                            let look = PageLook { title: "Haribol control surface", page: "plugins/ControlSurface/ui/dist/index.html", size: (760, 420), kind: PageKind::Tool, is_shown: true, app: None };
-                            let page_sender = quick_sender.clone();
-                            let window = PageWindow::open(look, places, move |event| {
-                                let _ = page_sender.send(InputMessage::Page(SURFACE_PAGE, event));
-                            });
-                            window.post(&surface_files());
-                            control_surface = Some(window);
-                        }
+                        Some(places) => control_surface.open(places, &surface_files()),
                         None => notices.tip("The control surface needs the WebView2 loader of the project folder", RULE_TIP_MS),
                     }
                 }
+                Ok(())
+            }
+            InputMessage::Sound(report) => {
+                control_surface.on_sound(report);
                 Ok(())
             }
             InputMessage::Recorded(recorded) => {
@@ -1420,24 +1418,22 @@ fn run() -> Result<bool, String> {
                 }
                 answer
             }
-            InputMessage::Page(_, event) => match (event, &control_surface) {
-                (PageEvent::Message(text), Some(window)) => {
-                    let message = Json::parse(&text).unwrap_or(Json::Null);
-                    if message.text_of("type") == "action" {
+            InputMessage::Page(_, event) => match event {
+                PageEvent::Message(text) => {
+                    if let Some(action) = control_surface.on_message(&text) {
                         space_windows.note_hotkey();
-                        let action = message.text_of("text");
-                        if let Err(problem) = runtime.run(action) {
-                            window.post(&object([("type", "actionError".into()), ("text", action.into()), ("error", problem.into())]));
+                        if let Err(problem) = runtime.run(&action) {
+                            control_surface.tell_problem(&action, problem);
                         }
                     }
                     Ok(())
                 }
-                (PageEvent::Closed, _) => {
-                    control_surface = None;
+                PageEvent::Closed => {
+                    control_surface.close();
                     Ok(())
                 }
-                (PageEvent::Failed(problem), _) => {
-                    control_surface = None;
+                PageEvent::Failed(problem) => {
+                    control_surface.close();
                     notices.note("Control surface", &problem, TELL_MS, Box::new(|| {}));
                     Err(problem)
                 }
@@ -1755,6 +1751,19 @@ fn run() -> Result<bool, String> {
             // The dock stays away while the map is open, or stays above it with DockInOverview.
             let is_map_open = overview.as_ref().is_some_and(|overview| overview.is_open);
             refresh_dock(dock, !is_map_open || dock_in_overview, is_map_open && dock_in_overview);
+        }
+        if control_surface.is_open() {
+            let window = space_windows.foreground().and_then(|id| haribol_core::WindowReader::read_window(&haribol_windows::WindowsReader, id));
+            let facts = Facts {
+                workspace: switcher.borrow().active(),
+                are_key_rules_on: !lock(&chord.engine).are_mappings_paused(),
+                is_overview_open: overview.as_ref().is_some_and(|overview| overview.is_open),
+                is_clipboard_recording: clipboard.is_some() && !is_setting_on("Clipboard", "Paused"),
+                is_window_on_top: window.as_ref().is_some_and(|window| window.topmost),
+                is_window_maximized: window.as_ref().is_some_and(|window| window.maximized),
+                is_automation_on: &|id| automations.is_enabled(id),
+            };
+            control_surface.tell_state(&|action| is_lit(action, &facts));
         }
         if let Err(problem) = result {
             log::error(source, &problem);

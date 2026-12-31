@@ -905,6 +905,11 @@ impl Automations {
         }.filter(|time| !trigger.is_over(*time))).min()
     }
 
+    /// True for a known automation that is on. The answer comes from the last read of the file.
+    pub fn is_enabled(&self, id: &str) -> bool {
+        self.state.borrow().automations.iter().any(|automation| automation.id == id && automation.is_enabled)
+    }
+
     /// The lines of the menu `Automations` of the icon. They are counted again in each new minute and after a change.
     pub fn menu(&self) -> Vec<MenuLine> {
         let now = self.system.local_time();

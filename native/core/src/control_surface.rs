@@ -1,6 +1,7 @@
 //! The on-screen picture of a hardware control surface: its action and the Surface and Zone texts of the user. It follows `plugins/ControlSurface/ControlSurfaceFiles.ahk`.
-//! The page (`plugins/ControlSurface/ui`) owns the Surface and Zone rules. The program only reads the files and runs the action texts that the page sends.
+//! The page (`plugins/ControlSurface/ui`) owns the Surface and Zone rules. The program reads the files, runs the action texts that the page sends, sets the volume, and tells the page the volume and which actions are on.
 
+use crate::action_text::{bind, parse_call, Param};
 use crate::actions::{Action, Module};
 use crate::json::{object, Json};
 use std::path::{Path, PathBuf};
@@ -72,7 +73,78 @@ pub fn files_message(surface_path: &str, zone_path: &str) -> Json {
         let text = read_text(path, "Zone file", &mut errors).filter(|text| !text.is_empty())?;
         Some(object([("name", path.file_stem().unwrap_or_default().to_string_lossy().into_owned().into()), ("text", text.into())]))
     }).collect();
-    object([("type", "files".into()), ("surface", surface.unwrap_or_default().into()), ("zones", zones.into()), ("errors", errors.into_iter().map(Json::from).collect::<Vec<_>>().into())])
+    object([("type", "files".into()), ("hasSound", true.into()), ("surface", surface.unwrap_or_default().into()), ("zones", zones.into()), ("errors", errors.into_iter().map(Json::from).collect::<Vec<_>>().into())])
+}
+
+/// The device that plays sound by default. The level is in thousandths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sound {
+    pub level: u16,
+    pub is_muted: bool,
+}
+
+/// What the page wants. The page counts its wishes, so it knows which one a `SoundReport` already has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SoundChange {
+    pub id: u32,
+    pub level: Option<u16>,
+    pub is_muted: Option<bool>,
+}
+
+impl SoundChange {
+    /// Reads the message `sound` of the page. None when it has no good value.
+    pub fn read(message: &Json) -> Option<SoundChange> {
+        let level = message.number_of("level").filter(|level| level.is_finite()).map(|level| (level.clamp(0.0, 1.0) * 1000.0).round() as u16);
+        let is_muted = message.get("isMuted").and_then(Json::bool);
+        (level.is_some() || is_muted.is_some()).then(|| SoundChange { id: message.number_of("id").unwrap_or(0.0) as u32, level, is_muted })
+    }
+
+    /// A moved fader sends many values. Only the last level and the last mute count.
+    pub fn join(self, next: SoundChange) -> SoundChange {
+        SoundChange { id: next.id, level: next.level.or(self.level), is_muted: next.is_muted.or(self.is_muted) }
+    }
+}
+
+/// The sound now and the last wish of the page that is done. None: the computer has no device that plays sound.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SoundReport {
+    pub id: u32,
+    pub sound: Option<Sound>,
+}
+
+/// What the lights of the buttons show.
+pub struct Facts<'a> {
+    pub workspace: u8,
+    pub are_key_rules_on: bool,
+    pub is_overview_open: bool,
+    pub is_clipboard_recording: bool,
+    /// The active window.
+    pub is_window_on_top: bool,
+    pub is_window_maximized: bool,
+    pub is_automation_on: &'a dyn Fn(&str) -> bool,
+}
+
+/// True when the thing that this action turns on is on now. An action without a known state has no light.
+pub fn is_lit(action: &str, facts: &Facts) -> bool {
+    let call = parse_call(action);
+    let value_of = |param: Param| bind(&call.name, &call.arguments, &[param]).0.into_iter().next().flatten();
+    match call.name.to_ascii_lowercase().as_str() {
+        "switchworkspace" => value_of(Param::optional("workspace", "1")).map_or(Ok(1), |text| text.trim().parse::<u8>()) == Ok(facts.workspace),
+        "toggleswaprules" => facts.are_key_rules_on,
+        "toggleworkspaceoverview" => facts.is_overview_open,
+        "toggleclipboardrecording" => facts.is_clipboard_recording,
+        "togglewindowontop" => facts.is_window_on_top,
+        "togglewindowmaximized" => facts.is_window_maximized,
+        "toggleautomation" => value_of(Param::required("automationId")).is_some_and(|id| (facts.is_automation_on)(&id)),
+        _ => false,
+    }
+}
+
+/// The message `state` for the page.
+pub fn state_message(report: SoundReport, watched: &[String], is_lit: &dyn Fn(&str) -> bool) -> Json {
+    let sound = report.sound.map_or(Json::Null, |sound| object([("level", (f64::from(sound.level) / 1000.0).into()), ("isMuted", sound.is_muted.into())]));
+    let active: Vec<Json> = watched.iter().filter(|action| is_lit(action)).map(|action| action.as_str().into()).collect();
+    object([("type", "state".into()), ("soundId", report.id.into()), ("sound", sound), ("active", active.into())])
 }
 
 pub struct ControlSurfaceModule {
@@ -112,8 +184,32 @@ mod tests {
     }
 
     #[test]
+    fn a_wish_for_the_sound_is_read_and_the_last_one_counts() {
+        let read = |text: &str| SoundChange::read(&Json::parse(text).unwrap());
+        assert_eq!(read(r#"{"type":"sound","id":3,"level":0.4567}"#), Some(SoundChange { id: 3, level: Some(457), is_muted: None }));
+        assert_eq!(read(r#"{"type":"sound","id":4,"level":7}"#).unwrap().level, Some(1000));
+        assert_eq!(read(r#"{"type":"sound","id":5}"#), None);
+        let joined = read(r#"{"id":1,"level":0.1}"#).unwrap().join(read(r#"{"id":2,"isMuted":true}"#).unwrap()).join(read(r#"{"id":3,"level":0.3}"#).unwrap());
+        assert_eq!(joined, SoundChange { id: 3, level: Some(300), is_muted: Some(true) });
+    }
+
+    #[test]
+    fn a_button_is_lit_while_its_thing_is_on() {
+        let facts = Facts { workspace: 3, are_key_rules_on: true, is_overview_open: false, is_clipboard_recording: true, is_window_on_top: false, is_window_maximized: true, is_automation_on: &|id| id == "night" };
+        let lit = |action: &str| is_lit(action, &facts);
+        assert!(lit("SwitchWorkspace(3)") && lit("SwitchWorkspace(workspace=3)") && !lit("SwitchWorkspace(2)") && !lit("SwitchWorkspace") && !lit("SwitchWorkspace(x)"));
+        assert!(lit("ToggleSwapRules") && lit("toggleswaprules()") && !lit("ToggleWorkspaceOverview") && lit("ToggleClipboardRecording"));
+        assert!(!lit("ToggleWindowOnTop") && lit("ToggleWindowMaximized"));
+        assert!(lit("ToggleAutomation(night)") && lit("ToggleAutomation(automationId=\"night\")") && !lit("ToggleAutomation(day)") && !lit("ToggleAutomation"));
+        assert!(!lit("RachanaCommand(play)"));
+        let watched = ["SwitchWorkspace(3)", "RachanaCommand(play)"].map(str::to_string);
+        assert_eq!(state_message(SoundReport { id: 2, sound: Some(Sound { level: 250, is_muted: false }) }, &watched, &lit).write(), r#"{"type":"state","soundId":2,"sound":{"level":0.25,"isMuted":false},"active":["SwitchWorkspace(3)"]}"#);
+        assert_eq!(state_message(SoundReport::default(), &[], &lit).get("sound"), Some(&Json::Null));
+    }
+
+    #[test]
     fn the_files_of_the_user_go_to_the_page() {
-        assert_eq!(files_message(" ", "").write(), r#"{"type":"files","surface":"","zones":[],"errors":[]}"#);
+        assert_eq!(files_message(" ", "").write(), r#"{"type":"files","hasSound":true,"surface":"","zones":[],"errors":[]}"#);
         let folder = std::env::temp_dir().join(format!("haribol-surface-test-{}", std::process::id()));
         std::fs::create_dir_all(folder.join("more")).unwrap();
         let folder_text = folder.to_string_lossy().into_owned();

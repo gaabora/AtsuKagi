@@ -102,6 +102,8 @@ pub enum InputMessage {
     Device(haribol_core::device_input::BackendEvent),
     /// The thread of the monitors has a new brightness, or a problem.
     Brightness(haribol_core::brightness::Report),
+    /// The volume of Windows, while the on-screen control surface is open.
+    Sound(haribol_core::control_surface::SoundReport),
     /// More actions of devices wait for their turn.
     DeviceActions,
     /// Another program, or Haribol itself, changed the config file.
