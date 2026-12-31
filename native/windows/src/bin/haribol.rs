@@ -1248,7 +1248,9 @@ fn run() -> Result<bool, String> {
                         let [_, edge, place, monitor] = kind.keys();
                         vec![(monitor, name, ""), (edge, spot.edge.name().to_string(), default_edge(kind)), (place, spot.percent(), "100")]
                     }
-                    IslandEvent::Hidden(icons) => vec![("HiddenIcons", icons, "")],
+                    IslandEvent::Icons(hidden, order) => vec![("HiddenIcons", hidden, ""), ("IconOrder", order, "")],
+                    IslandEvent::Joined(is_on) => vec![("JoinClock", if is_on { "1" } else { "0" }.to_string(), "0")],
+                    IslandEvent::Shape(shape, lines) => vec![("TrayShape", shape.name().to_string(), "rows"), ("TrayLines", lines.to_string(), "1")],
                     IslandEvent::Off(kind) => vec![(kind.keys()[0], "0".to_string(), "1")],
                     IslandEvent::Settings => {
                         let _ = quick_sender.send(InputMessage::ShowSettings(format!("plugin-{}", islands::SECTION)));

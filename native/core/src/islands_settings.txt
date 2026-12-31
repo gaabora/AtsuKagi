@@ -9,13 +9,17 @@
         "category", "Window Management"
       ),
       "page", Map(
-        "description", "The tray and the clock as small bars, each at its own place. Drag an island to any place at any edge. Drag an icon of the tray to put it behind the arrow, and back. The taskbar of Windows stays as it is",
+        "description", "The tray and the clock as small bars, each at its own place. Drag an island to any place at any edge. Drag an icon of the tray to give it another place. The arrow shows and hides the icons behind its line: drag an icon there to hide it, and back. The taskbar of Windows stays as it is",
         "icon", "icons10-corners"
       ),
       "config", [
         Map("key", "ShowTray", "label", "Tray", "description", "The icons of the programs. Windows has no official way for this, so an update of Windows can break it", "type", "boolean", "default", true, "section", "Tray"),
         Map("key", "ShowLayout", "label", "Keyboard layout", "description", "A click takes the next layout", "type", "boolean", "default", true, "section", "Tray"),
+        Map("key", "TrayShape", "label", "Shape", "description", "", "type", "string", "control", "segmented", "options", [Map("value", "rows", "label", "rows"), Map("value", "columns", "label", "columns")], "default", "rows", "section", "Tray"),
+        Map("key", "TrayLines", "label", "Rows or columns", "description", "More when the icons do not fit on the screen", "type", "string", "control", "segmented", "options", [Map("value", "1", "label", "1"), Map("value", "2", "label", "2"), Map("value", "3", "label", "3"), Map("value", "4", "label", "4")], "default", "1", "section", "Tray"),
+        Map("key", "HideAgainAfter", "label", "Hide icons again (s)", "description", "0: only a click on the arrow hides them", "type", "integer", "control", "range", "default", 10, "validation", Map("min", 0, "max", 60, "step", 1), "section", "Tray"),
         Map("key", "ShowClock", "label", "Clock", "description", "A click opens the month", "type", "boolean", "default", true, "section", "Clock"),
+        Map("key", "JoinClock", "label", "Join with the tray", "description", "One island, the clock at its end", "type", "boolean", "default", false, "section", "Clock"),
         Map("key", "ShowDate", "label", "Date", "description", "", "type", "boolean", "default", true, "section", "Clock"),
         Map("key", "ShowSeconds", "label", "Seconds", "description", "", "type", "boolean", "default", false, "section", "Clock"),
         Map("key", "HideIslands", "label", "Hide", "description", "A hidden island comes back when the mouse rests at its edge", "type", "string", "control", "segmented", "options", [Map("value", "never", "label", "never"), Map("value", "covered", "label", "over a window"), Map("value", "always", "label", "always")], "default", "covered", "section", "Look"),

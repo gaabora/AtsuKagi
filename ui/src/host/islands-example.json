@@ -2,7 +2,7 @@
   "id": "Islands",
   "enabled": true,
   "title": "Islands",
-  "description": "The tray and the clock as small bars, each at its own place. Drag an island to any place at any edge. Drag an icon of the tray to put it behind the arrow, and back. The taskbar of Windows stays as it is",
+  "description": "The tray and the clock as small bars, each at its own place. Drag an island to any place at any edge. Drag an icon of the tray to give it another place. The arrow shows and hides the icons behind its line: drag an icon there to hide it, and back. The taskbar of Windows stays as it is",
   "icon": "icons10-corners",
   "navOrder": 100,
   "sections": [
@@ -20,6 +20,18 @@
           "pluginId": "Islands",
           "control": "switch",
           "value": 1,
+          "scope": "plugin"
+        },
+        {
+          "key": "JoinClock",
+          "label": "Join with the tray",
+          "description": "One island, the clock at its end",
+          "type": "boolean",
+          "default": 0,
+          "section": "Clock",
+          "pluginId": "Islands",
+          "control": "switch",
+          "value": 0,
           "scope": "plugin"
         },
         {
@@ -123,6 +135,75 @@
           "pluginId": "Islands",
           "control": "switch",
           "value": 1,
+          "scope": "plugin"
+        },
+        {
+          "key": "TrayShape",
+          "label": "Shape",
+          "description": "",
+          "type": "string",
+          "control": "segmented",
+          "options": [
+            {
+              "value": "rows",
+              "label": "rows"
+            },
+            {
+              "value": "columns",
+              "label": "columns"
+            }
+          ],
+          "default": "rows",
+          "section": "Tray",
+          "pluginId": "Islands",
+          "value": "rows",
+          "scope": "plugin"
+        },
+        {
+          "key": "TrayLines",
+          "label": "Rows or columns",
+          "description": "More when the icons do not fit on the screen",
+          "type": "string",
+          "control": "segmented",
+          "options": [
+            {
+              "value": "1",
+              "label": "1"
+            },
+            {
+              "value": "2",
+              "label": "2"
+            },
+            {
+              "value": "3",
+              "label": "3"
+            },
+            {
+              "value": "4",
+              "label": "4"
+            }
+          ],
+          "default": "1",
+          "section": "Tray",
+          "pluginId": "Islands",
+          "value": "1",
+          "scope": "plugin"
+        },
+        {
+          "key": "HideAgainAfter",
+          "label": "Hide icons again (s)",
+          "description": "0: only a click on the arrow hides them",
+          "type": "integer",
+          "control": "range",
+          "default": 10,
+          "validation": {
+            "min": 0,
+            "max": 60,
+            "step": 1
+          },
+          "section": "Tray",
+          "pluginId": "Islands",
+          "value": 10,
           "scope": "plugin"
         }
       ]

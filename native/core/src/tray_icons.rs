@@ -232,13 +232,13 @@ impl TrayIcons {
     }
 }
 
-/// The setting `HiddenIcons`: the icons behind the arrow.
+/// A list of icons by their keys: the setting `HiddenIcons`, the icons behind the arrow, and `IconOrder`, the order of the icons.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct HiddenIcons(Vec<String>);
+pub struct IconKeys(Vec<String>);
 
-impl HiddenIcons {
-    pub fn parse(text: &str) -> HiddenIcons {
-        HiddenIcons(text.split('|').map(|key| key.trim().to_ascii_lowercase()).filter(|key| !key.is_empty()).collect())
+impl IconKeys {
+    pub fn parse(text: &str) -> IconKeys {
+        IconKeys(text.split('|').map(|key| key.trim().to_ascii_lowercase()).filter(|key| !key.is_empty()).collect())
     }
 
     /// No file name can have the sign `|`.
@@ -246,17 +246,48 @@ impl HiddenIcons {
         self.0.join("|")
     }
 
-    pub fn has(&self, icon: &TrayIcon) -> bool {
-        self.0.contains(&icon.key())
+    fn place(&self, key: &str) -> Option<usize> {
+        self.0.iter().position(|known| known == key)
     }
 
-    pub fn set(&mut self, icon: &TrayIcon, is_hidden: bool) {
-        let key = icon.key();
-        self.0.retain(|known| *known != key);
-        if is_hidden {
-            self.0.push(key);
+    pub fn set(&mut self, key: &str, is_in: bool) {
+        self.0.retain(|known| known != key);
+        if is_in {
+            self.0.push(key.to_string());
         }
     }
+
+    /// The new order after a drop. `hidden` and `shown` are the keys on both sides with the moved icon at its new place, which is `moved`: the side (true for the hidden one) and the place there. An icon of a program that is closed stays behind the icon that was before it.
+    pub fn arrange(&mut self, hidden: &[String], shown: &[String], moved: (bool, usize)) {
+        let at = if moved.0 { moved.1 } else { hidden.len() + moved.1 };
+        let keys: Vec<&String> = hidden.iter().chain(shown).collect();
+        let Some(moved) = keys.get(at).copied() else {
+            return;
+        };
+        let mut list: Vec<String> = Vec::new();
+        for (place, key) in keys.iter().enumerate() {
+            // Two icons of a program can have the same key. They stay together, at the place of the moved one.
+            if (*key != moved || place == at) && !list.contains(key) {
+                list.push(key.to_string());
+            }
+        }
+        for (place, key) in self.0.iter().enumerate() {
+            if !list.contains(key) {
+                let before = self.0[..place].iter().rev().find(|known| *known != moved);
+                let after = before.and_then(|before| list.iter().position(|known| known == before)).map_or(0, |place| place + 1);
+                list.insert(after, key.clone());
+            }
+        }
+        self.0 = list;
+    }
+}
+
+/// The icons on the hidden side and on the side that stays, by their place in `keys`. An icon without a saved place comes next to the arrow, which is between the two sides.
+pub fn sides(keys: &[String], hidden: &IconKeys, order: &IconKeys) -> (Vec<usize>, Vec<usize>) {
+    let (mut away, mut shown): (Vec<usize>, Vec<usize>) = (0..keys.len()).partition(|place| hidden.place(&keys[*place]).is_some());
+    away.sort_by_key(|place| order.place(&keys[*place]).unwrap_or(usize::MAX));
+    shown.sort_by_key(|place| order.place(&keys[*place]).map_or(0, |place| place + 1));
+    (away, shown)
 }
 
 #[cfg(test)]
@@ -349,15 +380,50 @@ mod tests {
         assert_eq!((new.messages(Gesture::Rest, (0, 0)), new.tip()), (vec![(0x8001, 0, 0x0009_0406)], None));
     }
 
+    fn keys(text: &str) -> Vec<String> {
+        text.split_whitespace().map(str::to_string).collect()
+    }
+
     #[test]
     fn hidden_icons_are_known_by_their_program() {
-        let icon = icons("x", 0).shown().remove(0);
-        let mut hidden = HiddenIcons::parse(" | Other.exe#1 ");
-        assert!(!hidden.has(&icon));
-        hidden.set(&icon, true);
-        hidden.set(&icon, true);
-        assert_eq!((hidden.text().as_str(), HiddenIcons::parse(&hidden.text()).has(&icon)), ("other.exe#1|chat.exe#9", true));
-        hidden.set(&icon, false);
+        let key = icons("x", 0).shown().remove(0).key();
+        let mut hidden = IconKeys::parse(" | Other.exe#1 ");
+        assert_eq!(hidden.place(&key), None);
+        hidden.set(&key, true);
+        hidden.set(&key, true);
+        assert_eq!((hidden.text().as_str(), IconKeys::parse(&hidden.text()).place(&key)), ("other.exe#1|chat.exe#9", Some(1)));
+        hidden.set(&key, false);
         assert_eq!(hidden.text(), "other.exe#1");
+    }
+
+    #[test]
+    fn the_icons_have_the_saved_order_and_a_new_one_is_next_to_the_arrow() {
+        let sides = |hidden: &str, order: &str| {
+            let all = keys("a b c d e");
+            let (hidden, shown) = sides(&all, &IconKeys::parse(hidden), &IconKeys::parse(order));
+            let text = |places: Vec<usize>| places.into_iter().map(|place| all[place].as_str()).collect::<Vec<_>>().join(" ");
+            (text(hidden), text(shown))
+        };
+        assert_eq!(sides("", ""), (String::new(), "a b c d e".to_string()));
+        assert_eq!(sides("b|d", "d|e|x|a"), ("d b".to_string(), "c e a".to_string()));
+    }
+
+    #[test]
+    fn a_drop_saves_the_order_and_a_closed_program_keeps_its_place() {
+        let mut order = IconKeys::default();
+        order.arrange(&keys("h"), &keys("b a c"), (false, 0));
+        assert_eq!(order.text(), "h|b|a|c");
+        // x and y are closed now. The icon c goes to the hidden side.
+        let mut order = IconKeys::parse("x|h|a|y|c|b");
+        order.arrange(&keys("c h"), &keys("a b"), (true, 0));
+        assert_eq!(order.text(), "x|c|h|a|y|b");
+        // The icon before a closed one moves away, and the closed one stays.
+        let mut order = IconKeys::parse("a|b|y|c");
+        order.arrange(&[], &keys("a c b"), (false, 2));
+        assert_eq!(order.text(), "a|y|c|b");
+        // Two icons with one key.
+        let mut order = IconKeys::default();
+        order.arrange(&[], &keys("t a b t"), (false, 3));
+        assert_eq!(order.text(), "a|b|t");
     }
 }

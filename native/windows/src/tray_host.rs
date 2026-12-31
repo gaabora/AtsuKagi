@@ -248,16 +248,22 @@ unsafe fn stay_first(hwnd: Hwnd, class: &[u16]) {
     }
 }
 
-/// The message of `Shell_NotifyIcon` for the self test: adds an icon with a tip and a message number to the window of this class.
-pub(crate) fn send_test_icon(class: &str, owner: Hwnd, callback: u32, tip: &str) -> bool {
+/// The message of `Shell_NotifyIcon` that adds an icon, for tests.
+pub(crate) fn test_message(owner: u32, id: u32, callback: u32, icon: u32, tip: &str) -> Vec<u8> {
     let mut bytes = vec![0u8; 8 + 956];
-    let icon = unsafe { crate::paint_api::LoadIconW(0, crate::paint_api::IDI_APPLICATION) };
-    for (place, value) in [(0, 0x3475_3423u32), (4, 0), (8, 956), (12, owner as u32), (16, 7), (20, 7), (24, callback), (28, icon as u32)] {
+    for (place, value) in [(0, 0x3475_3423u32), (4, 0), (8, 956), (12, owner), (16, id), (20, 7), (24, callback), (28, icon)] {
         bytes[place..place + 4].copy_from_slice(&value.to_le_bytes());
     }
     for (place, unit) in tip.encode_utf16().take(127).enumerate() {
         bytes[32 + place * 2..34 + place * 2].copy_from_slice(&unit.to_le_bytes());
     }
+    bytes
+}
+
+/// Adds an icon to the window of this class, for the self test.
+pub(crate) fn send_test_icon(class: &str, owner: Hwnd, id: u32, callback: u32, tip: &str) -> bool {
+    let icon = unsafe { crate::paint_api::LoadIconW(0, crate::paint_api::IDI_APPLICATION) };
+    let bytes = test_message(owner as u32, id, callback, icon as u32, tip);
     let data = CopyData { kind: KIND_ICON, size: bytes.len() as u32, data: bytes.as_ptr() };
     let mut answer = 0usize;
     unsafe {

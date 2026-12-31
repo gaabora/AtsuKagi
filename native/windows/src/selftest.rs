@@ -998,6 +998,9 @@ fn check_islands(lines: &mut Vec<String>) -> bool {
     const CLASS: &str = "HaribolTestTray";
     const ICON_MESSAGE: u32 = 0x8052;
     const WM_LBUTTONUP: u32 = 0x0202;
+    // The sizes of the tray with its default height.
+    const CELL: i32 = 28;
+    const PAD: i32 = 9;
     let monitors = WindowsWorkspaceWindows::default().monitors();
     let Some((area, bounds)) = monitors.iter().find(|monitor| monitor.primary).and_then(|monitor| Some((monitor.work_area, bounds_of(monitor)?))) else {
         return check(lines, "islands: find the primary monitor", false, format!("{monitors:?}"));
@@ -1013,12 +1016,8 @@ fn check_islands(lines: &mut Vec<String>) -> bool {
     let foreground = unsafe { GetForegroundWindow() };
     let (sender, receiver) = mpsc::channel();
     // The clock at the left end, so it is not over the close button of a window of the user. An active window never hides the islands here.
-    let settings = IslandSettings::read(|name| match name {
-        "HideIslands" => Some("never".to_string()),
-        "ClockPlace" => Some("0".to_string()),
-        _ => None,
-    });
-    let islands = match Islands::start_for(CLASS, settings, sender) {
+    let settings = |more: &[(&str, &str)]| IslandSettings::read(|name| [("HideIslands", "never"), ("ClockPlace", "0")].iter().chain(more).find(|(known, _)| *known == name).map(|(_, text)| text.to_string()));
+    let islands = match Islands::start_for(CLASS, settings(&[]), sender) {
         Ok(islands) => islands,
         Err(problem) => {
             hold(None);
@@ -1050,13 +1049,19 @@ fn check_islands(lines: &mut Vec<String>) -> bool {
     let owner = crate::icon_window::open_for("Haribol self test icon", ICON_MESSAGE);
     let width = || frame(tray).2 - frame(tray).0;
     let before = width();
-    let add = || crate::tray_host::send_test_icon(CLASS, owner, ICON_MESSAGE, "Haribol self test");
-    let is_added = add() && wait_until(|| width() > before);
+    // The tray opens and gets wider in some steps.
+    let rests = || {
+        let first = frame(tray);
+        std::thread::sleep(Duration::from_millis(400));
+        frame(tray) == first
+    };
+    let add = |id: u32| crate::tray_host::send_test_icon(CLASS, owner, id, ICON_MESSAGE, "Haribol self test");
+    let is_added = add(7) && wait_until(|| width() == before + CELL);
     let with_icon = width();
-    let is_same = add() && !wait_until(|| width() != with_icon);
+    let is_same = add(7) && !wait_until(|| width() != with_icon);
     passed &= check(lines, "islands: an icon of a program comes to the tray one time", owner != 0 && is_added && is_same, format!("the width was {before}, then {with_icon} and {}", width()));
-    // The first cell, before the layout.
-    let icon = (frame(tray).0 + 23, (frame(tray).1 + frame(tray).3) / 2);
+    // The first cell after the arrow.
+    let icon = (frame(tray).0 + PAD + CELL + CELL / 2, (frame(tray).1 + frame(tray).3) / 2);
     click(tray, icon);
     let mut told = Vec::new();
     let is_told = wait_until(crate::icon_window::has_next);
@@ -1064,6 +1069,7 @@ fn check_islands(lines: &mut Vec<String>) -> bool {
         told.push(message);
     }
     passed &= check(lines, "islands: a click on an icon goes to its program", is_told && told.contains(&crate::icon_window::IconMessage::Mouse(WM_LBUTTONUP as isize)), format!("{told:?}"));
+    passed &= check_tray(lines, &islands, &receiver, &settings, &add, &rests);
     unsafe { DestroyWindow(owner) };
     let on_clock = (frame(clock).0 + 20, (frame(clock).1 + frame(clock).3) / 2);
     click(clock, on_clock);
@@ -1090,6 +1096,153 @@ fn check_islands(lines: &mut Vec<String>) -> bool {
     hold(None);
     passed &= check(lines, "islands: the windows are gone after their end", unsafe { IsWindow(clock) == 0 && IsWindow(tray) == 0 }, String::new());
     passed
+}
+
+/// Makes the settings of the islands from some names and values.
+type MakeSettings<'a> = &'a dyn Fn(&[(&str, &str)]) -> haribol_core::islands::IslandSettings;
+
+/// The hidden side of the tray, the drags of its icons, its shapes and the joined clock. The tray has one icon at the start and is at the right end of the lower edge.
+fn check_tray(lines: &mut Vec<String>, islands: &crate::island_window::Islands, receiver: &mpsc::Receiver<InputMessage>, settings: MakeSettings, add: &dyn Fn(u32) -> bool, rests: &dyn Fn() -> bool) -> bool {
+    use crate::dock_window::{Hand, TEST_HAND};
+    use crate::island_window::IslandEvent;
+    const WM_LBUTTONUP: u32 = 0x0202;
+    const CELL: i32 = 28;
+    const PAD: i32 = 9;
+    const LINE: i32 = 6;
+    let [clock, tray, popup] = islands.windows().map(|window| window as crate::api::Hwnd);
+    let foreground = unsafe { GetForegroundWindow() };
+    let frame = |hwnd: crate::api::Hwnd| {
+        let mut rect = NativeRect::default();
+        unsafe { GetWindowRect(hwnd, &mut rect) };
+        (rect.left, rect.top, rect.right, rect.bottom)
+    };
+    // The clock is at the left end of the upper edge.
+    let left_end = frame(clock).0;
+    let size = || (frame(tray).2 - frame(tray).0, frame(tray).3 - frame(tray).1);
+    let is_visible = |hwnd: crate::api::Hwnd| unsafe { IsWindowVisible(hwnd) } != 0;
+    let hand = |pointer: (i32, i32), is_down: bool, is_escape: bool| {
+        if let Ok(mut hand) = TEST_HAND.lock() {
+            *hand = Some(Hand { pointer, is_down, is_escape });
+        }
+    };
+    let post = |message: u32, point: (i32, i32)| {
+        let (x, y) = (point.0 - frame(tray).0, point.1 - frame(tray).1);
+        unsafe { PostMessageW(tray, message, 0, ((y as u16 as isize) << 16) | x as u16 as isize) };
+    };
+    let pause = |ms: u64| std::thread::sleep(Duration::from_millis(ms));
+    let away = (frame(tray).0 - 600, frame(tray).1 - 400);
+    // The programs and the numbers of the icons on the hidden side, and the order of all of them.
+    let events = || receiver.try_iter().filter_map(|message| if let InputMessage::Island(event) = message { Some(event) } else { None }).collect::<Vec<_>>();
+    let ids = |text: &str| text.split('|').filter_map(|key| key.rsplit('#').next()).collect::<Vec<_>>().join(" ");
+    let icons_of = |told: &[IslandEvent]| match told {
+        [IslandEvent::Icons(hidden, order)] => Some((ids(hidden), ids(order))),
+        _ => None,
+    };
+    let drag = |from: (i32, i32), to: (i32, i32), is_escape: bool| {
+        let _ = events();
+        hand(from, true, false);
+        post(WM_LBUTTONDOWN, from);
+        pause(80);
+        hand(to, true, false);
+        pause(500);
+        if is_escape {
+            hand(to, true, true);
+            pause(80);
+        }
+        hand(to, false, false);
+        post(WM_LBUTTONUP, to);
+        pause(150);
+        hand(away, false, false);
+        events()
+    };
+    let click = |point: (i32, i32)| {
+        hand(point, true, false);
+        post(WM_LBUTTONDOWN, point);
+        pause(80);
+        hand(point, false, false);
+        post(WM_LBUTTONUP, point);
+        pause(80);
+    };
+    let one = size().0;
+    let is_added = add(8) && add(9) && wait_until(|| size().0 == one + 2 * CELL);
+    let closed = frame(tray);
+    let middle = (closed.1 + closed.3) / 2;
+    // The arrow and the icons stay at these places while the hidden side opens on the left.
+    let arrow = (closed.0 + PAD + CELL / 2, middle);
+    let icon = |place: i32| (arrow.0 + CELL * (place + 1), middle);
+    let hidden_side = (arrow.0 - CELL / 2 - LINE - CELL / 2, middle);
+    let told = drag(icon(2), icon(0), false);
+    let mut passed = check(lines, "islands: a drag gives an icon another place", is_added && icons_of(&told) == Some((String::new(), "9 7 8".to_string())), format!("told {told:?}"));
+    let told = drag(icon(1), hidden_side, true);
+    passed &= check(lines, "islands: Esc ends the drag of an icon and changes nothing", told.is_empty(), format!("told {told:?}"));
+    let told = drag(icon(0), (arrow.0 - 900, middle - 300), false);
+    passed &= check(lines, "islands: a drop beside the tray changes nothing", told.is_empty(), format!("told {told:?}"));
+    let told = drag(icon(0), hidden_side, false);
+    let is_hidden = icons_of(&told) == Some(("9".to_string(), "9 7 8".to_string()));
+    let is_closed = (0..4).any(|_| wait_until(|| size().0 == closed.2 - closed.0 - CELL));
+    passed &= check(lines, "islands: a drag across the line hides an icon, and the hidden side closes again", is_hidden && is_closed, format!("told {told:?}, the tray was {closed:?} and is {:?}", frame(tray)));
+    // One icon less stays, so the arrow is one cell nearer to the end.
+    let arrow = (arrow.0 + CELL, middle);
+    let small = frame(tray);
+    click(arrow);
+    let is_open = wait_until(|| size().0 == small.2 - small.0 + CELL + LINE) && rests();
+    let open = frame(tray);
+    let is_alone = !is_visible(popup) && unsafe { GetForegroundWindow() } == foreground;
+    click(arrow);
+    let is_closed = wait_until(|| frame(tray) == small);
+    passed &= check(lines, "islands: the arrow opens and closes the hidden side in the tray, without a second window and without the focus", is_open && is_alone && is_closed && open.2 == small.2, format!("closed {small:?}, open {open:?}, no second window {is_alone}, closed again {is_closed}"));
+    hand(away, false, false);
+    let state = |more: &[(&'static str, &'static str)]| {
+        let mut all = vec![("HideAgainAfter", "1")];
+        all.extend(more);
+        islands.set(settings(&all));
+    };
+    // All three icons stay now.
+    state(&[]);
+    let is_wide = wait_until(|| frame(tray) == closed);
+    click(arrow_of(frame(tray), PAD, CELL));
+    hand(away, false, false);
+    let is_open = wait_until(|| size().0 > closed.2 - closed.0 + CELL);
+    let is_closed = (0..3).any(|_| wait_until(|| frame(tray) == closed));
+    passed &= check(lines, "islands: the hidden side has a place for a drop, and closes by itself after HideAgainAfter", is_wide && is_open && is_closed, format!("three icons {is_wide}, open {is_open}, closed {is_closed}"));
+    state(&[("TrayLines", "2")]);
+    // Three icons in two rows need two cells, and the arrow and the layout go through both rows.
+    let is_right = wait_until(|| size() == (2 * PAD + 4 * CELL, 38 + CELL)) && rests();
+    passed &= check(lines, "islands: two rows", is_right && frame(tray).3 == closed.3, format!("{:?}", frame(tray)));
+    state(&[("TrayShape", "columns")]);
+    let is_right = wait_until(|| size() == (38, 2 * PAD + 5 * CELL)) && rests();
+    passed &= check(lines, "islands: one column", is_right && (frame(tray).2, frame(tray).3) == (closed.2, closed.3), format!("{:?}", frame(tray)));
+    // At the left end the hidden side is on the right, so the arrow stays under the pointer.
+    state(&[("TrayPlace", "0")]);
+    let is_there = wait_until(|| frame(tray).0 == left_end) && rests();
+    let left = frame(tray);
+    let arrow = (left.2 - PAD - CELL / 2, middle);
+    click(arrow);
+    let is_open = wait_until(|| size().0 > left.2 - left.0 + CELL) && rests() && frame(tray).0 == left.0;
+    click(arrow);
+    let is_closed = wait_until(|| frame(tray) == left);
+    passed &= check(lines, "islands: at the left end the tray opens to the right, and the same arrow closes it", is_there && is_open && is_closed, format!("closed {left:?}, open {is_open}, closed again {is_closed}"));
+    hand(away, false, false);
+    state(&[("JoinClock", "1")]);
+    let is_joined = wait_until(|| !is_visible(clock) && size().0 > closed.2 - closed.0 + 40) && rests();
+    let whole = frame(tray);
+    // The clock is at the end of the island.
+    let on_clock = (whole.2 - 30, middle);
+    click(on_clock);
+    let is_open = wait_until(|| is_visible(popup) && frame(popup).3 == whole.1 - haribol_core::islands::GAP);
+    let month = frame(popup);
+    click(on_clock);
+    let is_closed = wait_until(|| !is_visible(popup));
+    passed &= check(lines, "islands: the clock is in the tray, and a click on it opens and closes the month above it", is_joined && is_open && is_closed && month.2 == whole.2, format!("joined {is_joined}, open {is_open}, closed {is_closed}, tray {whole:?}, month {month:?}"));
+    hand(away, false, false);
+    state(&[]);
+    let is_back = wait_until(|| is_visible(clock) && frame(tray) == closed);
+    passed & check(lines, "islands: the clock goes back to its own place", is_back, format!("clock {:?}, tray {:?}", frame(clock), frame(tray)))
+}
+
+/// The middle of the arrow of a closed tray in one row.
+fn arrow_of(tray: (i32, i32, i32, i32), pad: i32, cell: i32) -> (i32, i32) {
+    (tray.0 + pad + cell / 2, (tray.1 + tray.3) / 2)
 }
 
 /// Drags the dock of the self test with a hand of its own: the mouse of the user stays free and no config file is written.

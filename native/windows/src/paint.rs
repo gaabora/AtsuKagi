@@ -104,6 +104,9 @@ pub struct Canvas {
     screen: isize,
     memory: isize,
     picture: isize,
+    /// The address of the pixels. The picture owns them.
+    #[cfg(test)]
+    pixels: *const u8,
     previous: isize,
     image: isize,
     graphics: isize,
@@ -134,7 +137,16 @@ impl Canvas {
             GdipSetInterpolationMode(graphics, 7);
             GdipSetPixelOffsetMode(graphics, 4);
             GdipSetTextRenderingHint(graphics, 4);
-            Canvas { width, height, screen, memory, picture, previous, image, graphics, family: 0, fonts: HashMap::new(), formats: HashMap::new() }
+            Canvas { width, height, screen, memory, picture, #[cfg(test)] pixels, previous, image, graphics, family: 0, fonts: HashMap::new(), formats: HashMap::new() }
+        }
+    }
+
+    /// A copy of the pixels: blue, green, red and alpha, each color already multiplied by alpha.
+    #[cfg(test)]
+    pub(crate) fn pixels(&self) -> Vec<u8> {
+        unsafe {
+            GdiFlush();
+            std::slice::from_raw_parts(self.pixels, (self.width * self.height * 4) as usize).to_vec()
         }
     }
 

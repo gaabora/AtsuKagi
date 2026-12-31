@@ -1,6 +1,6 @@
 # Haribol panel plan
 
-Status: this plan describes the panel of the old SyntheticWorkspaces plugin. The panel was removed on 2026-12-26, so no step below is in the program now: "Was done" means done in the removed code. The user chose the first step of a new panel on 2026-12-30: each part at its own place. The windows stay in the dock, and the clock and the tray are islands of the Rust version (`native/AGENTS.md`, "Islands"). The other forms (one bar, islands in a row) can come later from the same parts.
+Status: this plan describes the panel of the old SyntheticWorkspaces plugin. The panel was removed on 2026-12-26, so no step below is in the program now: "Was done" means done in the removed code. The user chose the first step of a new panel on 2026-12-30: each part at its own place. The windows stay in the dock, and the clock and the tray are islands of the Rust version (`native/AGENTS.md`, "Islands"). The setting `JoinClock` makes one island of the two. The other forms (one bar, islands in a row) can come later from the same parts.
 
 ## Goal
 
