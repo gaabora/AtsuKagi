@@ -73,7 +73,7 @@ impl DevicePage {
         }
         let places = self.places.clone().ok_or("The window needs the WebView2 loader of the project folder")?;
         if !places.project_folder.join(PAGE).is_file() {
-            return Err(format!("The page is not built: {PAGE} is missing. Run bun run build in the folder ui."));
+            return Err(format!("The page is not built: {PAGE} is missing. Run bun run build:browser in the folder ui."));
         }
         if self.host.is_none() {
             self.host = Some(self.start_host()?);

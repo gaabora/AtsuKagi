@@ -8,7 +8,7 @@
       "runtime": "${config:haribol.paths.ahkRuntime}",
       "type": "ahkdbg",
       "request": "launch",
-      "name": "AHK v2 Debug APP",
+      "name": "Haribol: Dev (desktop, debug)",
       "program": "${workspaceFolder}/Haribol!.ahk",
       "port": 9005,
       "captureStreams": true,
@@ -18,7 +18,7 @@
       "runtime": "${config:haribol.paths.ahkRuntime}",
       "type": "ahkdbg",
       "request": "launch",
-      "name": "AHK v2 Debug current file",
+      "name": "Haribol: Debug current file (AutoHotkey)",
       "program": "${file}",
       "port": 9005,
       "captureStreams": true,
@@ -29,7 +29,7 @@
       "runtime": "${config:haribol.paths.ahkRuntime}",
       "type": "ahkdbg",
       "request": "launch",
-      "name": "AHK v2 Debug IniFileTests",
+      "name": "Haribol: Test (AutoHotkey, IniFile, debug)",
       "program": "${workspaceFolder}/tests/IniFileTests.ahk",
       "port": 9005,
       "captureStreams": true,
@@ -39,7 +39,7 @@
       "runtime": "${config:haribol.paths.ahkRuntime}",
       "type": "ahkdbg",
       "request": "launch",
-      "name": "AHK v2 Debug AllTests",
+      "name": "Haribol: Test (AutoHotkey, debug)",
       "program": "${workspaceFolder}/tests/RunAllTests.ahk",
       "args": ["--debug-output"],
       "port": 9005,
@@ -50,18 +50,18 @@
       "runtime": "${config:haribol.paths.ahkRuntime}",
       "type": "ahkdbg",
       "request": "launch",
-      "name": "AHK v2 Debug AllTests GUI",
+      "name": "Haribol: Test (AutoHotkey, windows, debug)",
       "program": "${workspaceFolder}/tests/RunAllTestsGui.ahk",
       "port": 9005,
       "captureStreams": true,
       "stopOnEntry": false,
     },
-    // The "Rust:" entries need the extension CodeLLDB. On Linux and macOS there is no haribol program yet, so the first three debug the tests of haribol-core there.
+    // The entries of type lldb need the extension CodeLLDB. On Linux and macOS there is no haribol program yet, so the first three debug the tests of haribol-core there.
     {
       "type": "lldb",
       "request": "launch",
-      "name": "Rust: Debug haribol (observe)",
-      "preLaunchTask": "Haribol Rust: Build (debug)",
+      "name": "Haribol: Dev (desktop, watch only, debug)",
+      "preLaunchTask": "Haribol: Build (desktop, debug)",
       "cargo": { "args": ["test", "--no-run", "-p", "haribol-core", "--lib"], "cwd": "${workspaceFolder}/native" },
       "windows": {
         "cargo": { "args": ["build", "-p", "haribol-windows", "--bin", "haribol"], "cwd": "${workspaceFolder}/native" },
@@ -72,8 +72,8 @@
     {
       "type": "lldb",
       "request": "launch",
-      "name": "Rust: Debug haribol (live)",
-      "preLaunchTask": "Haribol Rust: Build (debug)",
+      "name": "Haribol: Dev (desktop, live, debug)",
+      "preLaunchTask": "Haribol: Build (desktop, debug)",
       "cargo": { "args": ["test", "--no-run", "-p", "haribol-core", "--lib"], "cwd": "${workspaceFolder}/native" },
       "windows": {
         "cargo": { "args": ["build", "-p", "haribol-windows", "--bin", "haribol"], "cwd": "${workspaceFolder}/native" },
@@ -84,8 +84,8 @@
     {
       "type": "lldb",
       "request": "launch",
-      "name": "Rust: Debug self test",
-      "preLaunchTask": "Haribol Rust: Build (debug)",
+      "name": "Haribol: Test (real desktop, debug)",
+      "preLaunchTask": "Haribol: Build (desktop, debug)",
       "cargo": { "args": ["test", "--no-run", "-p", "haribol-core", "--lib"], "cwd": "${workspaceFolder}/native" },
       "windows": {
         "cargo": { "args": ["build", "-p", "haribol-windows", "--bin", "selftest"], "cwd": "${workspaceFolder}/native" },
@@ -96,7 +96,7 @@
     {
       "type": "lldb",
       "request": "launch",
-      "name": "Rust: Debug core tests",
+      "name": "Haribol: Test (core, debug)",
       "cargo": { "args": ["test", "--no-run", "-p", "haribol-core", "--lib"], "cwd": "${workspaceFolder}/native" },
       "cwd": "${workspaceFolder}/native/core"
     },
@@ -104,7 +104,7 @@
     {
       "type": "lldb",
       "request": "attach",
-      "name": "Rust: Attach to a running haribol",
+      "name": "Haribol: Attach to the running program",
       "pid": "${command:pickMyProcess}"
     }
   ]

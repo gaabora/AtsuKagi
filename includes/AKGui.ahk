@@ -173,7 +173,7 @@ class AKGui extends AKBase {
       available := !!FileExist(StrReplace(AKGui.SVELTE_SETTINGS_PAGE, "/", "\"))
     if (available)
       return AKGui.SVELTE_SETTINGS_PAGE
-    this.outputDebugLine(AKApp.LOG_WARNING, "SettingsUi=svelte, but " AKGui.SVELTE_SETTINGS_PAGE " is missing (run bun run build in ui/). The legacy settings page opens.", Map("source", "core", "settingRef", Map("page", "general", "key", "SettingsUi")))
+    this.outputDebugLine(AKApp.LOG_WARNING, "SettingsUi=svelte, but " AKGui.SVELTE_SETTINGS_PAGE " is missing (run bun run build:browser in ui/). The legacy settings page opens.", Map("source", "core", "settingRef", Map("page", "general", "key", "SettingsUi")))
     return AKGui.LEGACY_SETTINGS_PAGE
   }
 

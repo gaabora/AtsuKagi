@@ -5,27 +5,52 @@
       "label": "Haribol: Setup",
       "group": "build",
       "type": "process",
-      "command": "bun",
-      "args": ["run", "setup"],
+      "command": "sh",
+      "args": ["scripts/setup.sh"],
+      "windows": { "command": "powershell", "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts/setup.ps1"] },
       "options": { "cwd": "${workspaceFolder}/ui" },
       "problemMatcher": [],
       "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    },
+    {
+      "label": "Haribol: Setup (check only)",
+      "group": "build",
+      "type": "process",
+      "command": "sh",
+      "args": ["scripts/setup.sh", "--check"],
+      "windows": { "command": "powershell", "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts/setup.ps1", "-Check"] },
+      "options": { "cwd": "${workspaceFolder}/ui" },
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    },
+    {
+      "label": "Haribol: Dev (browser)",
+      "detail": "Preview of the settings pages on http://127.0.0.1:3220.",
+      "group": "build",
+      "type": "process",
+      "command": "bun",
+      "args": ["run", "dev:browser"],
+      "options": { "cwd": "${workspaceFolder}/ui" },
+      "isBackground": true,
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "runOptions": { "instanceLimit": 1 }
     },
     {
       "label": "Haribol: Check (file sizes)",
       "group": "build",
       "type": "process",
       "command": "bun",
-      "args": ["run", "lines"],
+      "args": ["run", "check:sizes"],
       "options": { "cwd": "${workspaceFolder}/ui" },
       "problemMatcher": [],
       "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
     },
     {
-      "label": "Haribol: Build (settings UI)",
+      "label": "Haribol: Build (browser)",
       "group": "build",
       "type": "shell",
-      "command": "bun install; if ($?) { bun run build }",
+      "command": "bun install; if ($?) { bun run build:browser }",
       "options": {
         "cwd": "${workspaceRoot}\\ui",
         "shell": {
@@ -34,18 +59,18 @@
         }
       },
       "linux": {
-        "command": "bun install && bun run build",
+        "command": "bun install && bun run build:browser",
         "options": { "cwd": "${workspaceFolder}/ui", "shell": { "executable": "/bin/sh", "args": ["-c"] } }
       },
       "osx": {
-        "command": "bun install && bun run build",
+        "command": "bun install && bun run build:browser",
         "options": { "cwd": "${workspaceFolder}/ui", "shell": { "executable": "/bin/sh", "args": ["-c"] } }
       },
       "problemMatcher": []
     },
     {
-      "label": "Haribol: Build (EXE)",
-      "dependsOn": ["Haribol: Build (settings UI)"],
+      "label": "Haribol: Build (AutoHotkey)",
+      "dependsOn": ["Haribol: Build (browser)"],
       "group": {
         "kind": "build"
       },
@@ -79,7 +104,7 @@
       }
     },
     {
-      "label": "Haribol: Test",
+      "label": "Haribol: Test (AutoHotkey)",
       "type": "shell",
       "command": "${config:haribol.paths.ahkRuntime}",
       "args": [
@@ -108,19 +133,7 @@
       }
     },
     {
-      "label": "Haribol: Test (CLI)",
-      "type": "shell",
-      "command": "${config:haribol.paths.ahkRuntime}",
-      "args": [
-        "tests\\RunAllTests.ahk"
-      ],
-      "group": {
-        "kind": "build"
-      },
-      "problemMatcher": []
-    },
-    {
-      "label": "Haribol: Test (GUI)",
+      "label": "Haribol: Test (AutoHotkey, windows)",
       "type": "shell",
       "command": "${config:haribol.paths.ahkRuntime}",
       "args": [
@@ -132,7 +145,7 @@
       "problemMatcher": []
     },
     {
-      "label": "Haribol: Run (script)",
+      "label": "Haribol: Dev (desktop)",
       "group": {
         "kind": "build"
       },
@@ -161,7 +174,7 @@
       }
     },
     {
-      "label": "Haribol: Run (EXE)",
+      "label": "Haribol: Open (AutoHotkey)",
       "group": {
         "kind": "build"
       },
@@ -170,7 +183,7 @@
       "problemMatcher": []
     },
     {
-      "label": "Haribol Rust: Build",
+      "label": "Haribol: Build (desktop, program only)",
       "detail": "Release build to native/target/release. On Linux and macOS only haribol-core exists, so only it is built there.",
       "group": "build",
       "type": "process",
@@ -182,7 +195,7 @@
       "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
     },
     {
-      "label": "Haribol Rust: Build (debug)",
+      "label": "Haribol: Build (desktop, debug)",
       "detail": "Debug build to native/target/debug. On Linux and macOS only haribol-core exists, so only it is built there.",
       "group": "build",
       "type": "process",
@@ -194,7 +207,7 @@
       "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
     },
     {
-      "label": "Haribol Rust: Check (clippy)",
+      "label": "Haribol: Check (code)",
       "detail": "Clippy for all code and tests, a warning is an error. On Linux and macOS only haribol-core exists, so only it is checked there.",
       "group": "build",
       "type": "process",
@@ -206,7 +219,7 @@
       "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
     },
     {
-      "label": "Haribol Rust: Test",
+      "label": "Haribol: Test",
       "detail": "Unit tests of all crates. On Linux and macOS only haribol-core exists, so only it is tested there.",
       "group": "build",
       "type": "process",
@@ -218,7 +231,7 @@
       "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
     },
     {
-      "label": "Haribol Rust: Test (core)",
+      "label": "Haribol: Test (core)",
       "detail": "Unit tests of haribol-core, the same on Windows, Linux and macOS.",
       "group": "build",
       "type": "process",
@@ -229,7 +242,7 @@
       "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
     },
     {
-      "label": "Haribol Rust: Self test",
+      "label": "Haribol: Test (real desktop)",
       "detail": "Builds and runs the checks on the real desktop: test keys and own test windows. On Linux and macOS only haribol-core exists, so its tests run there instead.",
       "group": "build",
       "type": "process",
@@ -241,13 +254,13 @@
       "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
     },
     {
-      "label": "Haribol Rust: Run (observe)",
-      "detail": "Builds and runs the release without --live: no key is held back and no action runs. On Linux and macOS only haribol-core exists, so its tests run there instead.",
+      "label": "Haribol: Dev (desktop, watch only)",
+      "detail": "Builds and runs the release without --live: no key is held back and no action runs. Only on Windows.",
       "group": "build",
       "type": "process",
-      "command": "cargo",
-      "args": ["test", "-p", "haribol-core"],
-      "dependsOn": "Haribol Rust: Build",
+      "command": "sh",
+      "args": ["-c", "echo 'The Haribol program runs only on Windows for now. Use the task Haribol: Test here.'; exit 1"],
+      "dependsOn": "Haribol: Build (desktop, program only)",
       "windows": {
         "command": "${workspaceFolder}/native/target/release/haribol.exe",
         "args": ["--config", "config.ini"],
@@ -258,13 +271,13 @@
       "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
     },
     {
-      "label": "Haribol Rust: Run (live)",
-      "detail": "Builds and runs the release: hotkeys work and windows move. Close the AutoHotkey version first. On Linux and macOS only haribol-core exists, so its tests run there instead.",
+      "label": "Haribol: Dev (desktop, live)",
+      "detail": "Builds and runs the release: hotkeys work and windows move. Close the AutoHotkey version first. Only on Windows.",
       "group": "build",
       "type": "process",
-      "command": "cargo",
-      "args": ["test", "-p", "haribol-core"],
-      "dependsOn": "Haribol Rust: Build",
+      "command": "sh",
+      "args": ["-c", "echo 'The Haribol program runs only on Windows for now. Use the task Haribol: Test here.'; exit 1"],
+      "dependsOn": "Haribol: Build (desktop, program only)",
       "windows": {
         "command": "${workspaceFolder}/native/target/release/haribol.exe",
         "args": ["--config", "config.ini", "--live"],
@@ -275,12 +288,12 @@
       "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
     },
     {
-      "label": "Haribol Rust: Run built (observe)",
-      "detail": "Runs native/target/release/haribol.exe as it is, without a build and without --live. On Linux and macOS only haribol-core exists, so its tests run there instead.",
+      "label": "Haribol: Open (built program, watch only)",
+      "detail": "Runs native/target/release/haribol.exe as it is, without a build and without --live. Only on Windows.",
       "group": "build",
       "type": "process",
-      "command": "cargo",
-      "args": ["test", "-p", "haribol-core"],
+      "command": "sh",
+      "args": ["-c", "echo 'The Haribol program runs only on Windows for now. Use the task Haribol: Test here.'; exit 1"],
       "windows": {
         "command": "${workspaceFolder}/native/target/release/haribol.exe",
         "args": ["--config", "config.ini"],
@@ -291,12 +304,12 @@
       "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
     },
     {
-      "label": "Haribol Rust: Run built (live)",
-      "detail": "Runs native/target/release/haribol.exe as it is, without a build. Close the AutoHotkey version first. On Linux and macOS only haribol-core exists, so its tests run there instead.",
+      "label": "Haribol: Open (built program)",
+      "detail": "Runs native/target/release/haribol.exe as it is, without a build. Close the AutoHotkey version first. Only on Windows.",
       "group": "build",
       "type": "process",
-      "command": "cargo",
-      "args": ["test", "-p", "haribol-core"],
+      "command": "sh",
+      "args": ["-c", "echo 'The Haribol program runs only on Windows for now. Use the task Haribol: Test here.'; exit 1"],
       "windows": {
         "command": "${workspaceFolder}/native/target/release/haribol.exe",
         "args": ["--config", "config.ini", "--live"],
@@ -307,11 +320,55 @@
       "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
     },
     {
-      "label": "Haribol Rust: Build (pages and release)",
+      "label": "Haribol: Build (desktop)",
       "detail": "Builds the Svelte pages of ui/ and the Rust release at the same time.",
       "group": "build",
-      "dependsOn": ["Haribol: Build (settings UI)", "Haribol Rust: Build"],
+      "dependsOn": ["Haribol: Build (browser)", "Haribol: Build (desktop, program only)"],
       "problemMatcher": []
+    },
+    {
+      "label": "Git: Status",
+      "group": "build",
+      "type": "process",
+      "command": "bun",
+      "args": ["${workspaceFolder}/vendor/shared/tools/repo-sync.ts", "check", "--root", "${workspaceFolder}", "--name", "Haribol"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "runOptions": { "instanceLimit": 1 }
+    },
+    {
+      "label": "Git: Download changes",
+      "group": "build",
+      "type": "process",
+      "command": "bun",
+      "args": ["${workspaceFolder}/vendor/shared/tools/repo-sync.ts", "start", "--root", "${workspaceFolder}", "--name", "Haribol"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "runOptions": { "instanceLimit": 1 }
+    },
+    {
+      "label": "Git: Send commits",
+      "group": "build",
+      "type": "process",
+      "command": "bun",
+      "args": ["${workspaceFolder}/vendor/shared/tools/repo-sync.ts", "handoff", "--root", "${workspaceFolder}", "--name", "Haribol"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "runOptions": { "instanceLimit": 1 }
+    },
+    {
+      "label": "Git: Update shared code",
+      "group": "build",
+      "type": "process",
+      "command": "bun",
+      "args": ["${workspaceFolder}/vendor/shared/tools/repo-sync.ts", "update-deps", "--root", "${workspaceFolder}", "--name", "Haribol"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "runOptions": { "instanceLimit": 1 }
     }
   ]
 }

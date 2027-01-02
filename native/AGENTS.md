@@ -263,7 +263,7 @@ cargo run --release --bin device-order -- 3151:3020 30
 - `haribol --live` changes the input of the working desktop. Ask the user before a run.
 - Checked on 2026-12-25 on Windows: `cargo test`, `selftest input` and `selftest windows` passed. Nobody has checked a key that a person presses, a window of another program, `Run`, `SwitchKeyboardLayout`, the automatic layout and the tip when typing starts (added on 2026-12-28), a drag with a real mouse, a workspace switch with real windows, or `haribol --live`.
 
-The output goes to `native/target/`, which is not in Git. The newest release is in `native/target/release/`. The VS Code tasks `Haribol Rust: ...` and the launch entries `Rust: ...` run the same commands and use the same folder (see `.vscode/AGENTS.md`).
+The output goes to `native/target/`, which is not in Git. The newest release is in `native/target/release/`. The VS Code tasks and launch entries run the same commands and use the same folder (see `.vscode/AGENTS.md`).
 
 ## Measured on 2026-12-19 (477 top-level windows, 34 shown)
 

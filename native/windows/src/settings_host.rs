@@ -170,7 +170,7 @@ impl SettingsHost {
             return Ok(());
         }
         if !self.places.project_folder.join(PAGE).is_file() {
-            return Err(format!("The settings page is not built: {PAGE} is missing. Run bun run build in the folder ui."));
+            return Err(format!("The settings page is not built: {PAGE} is missing. Run bun run build:browser in the folder ui."));
         }
         if self.descriptions.is_none() {
             self.read_descriptions()?;
